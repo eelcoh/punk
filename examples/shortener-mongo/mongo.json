@@ -4,7 +4,31 @@
       "name": "links",
       "indexes": [
         { "keys": ["visits"], "unique": false }
-      ]
+      ],
+      "validator": {
+        "title": "punk",
+        "bsonType": "object",
+        "required": ["_id", "url", "created"],
+        "properties": {
+          "_id": { "bsonType": "string" },
+          "url": { "bsonType": "string" },
+          "created": { "bsonType": ["int", "long"] }
+        }
+      }
+    },
+    {
+      "name": "removed",
+      "indexes": [],
+      "validator": {
+        "title": "punk",
+        "bsonType": "object",
+        "required": ["_id", "url", "created"],
+        "properties": {
+          "_id": { "bsonType": "string" },
+          "url": { "bsonType": "string" },
+          "created": { "bsonType": ["int", "long"] }
+        }
+      }
     }
   ]
 }

@@ -2059,6 +2059,10 @@ pub const Emitter = struct {
     /// collection's declaration (mongo_schema.zig, rule P304).
     mongo_schema_names: std.ArrayList(mongo_schema.Name) = .empty,
     mongo_schema_calls: std.AutoHashMapUnmanaged(*Expr, void) = .empty,
+    /// The names of the platform's `Doc` (`Doc`), and the members its
+    /// import exposes: `Mongo.validate` reads decoders made of them.
+    doc_aliases: std.ArrayList([]const u8) = .empty,
+    doc_exposed: std.ArrayList([]const u8) = .empty,
     /// The name the file uses for the platform's `Db` module, whose
     /// `Db.filter`, `Db.all`, ... make the queries of query.zig.
     db_alias: ?[]const u8 = null,
@@ -3085,12 +3089,19 @@ pub const Emitter = struct {
                 while (names.next()) |n| if (std.mem.eql(u8, n, f.member)) try e.mongo_names.append(e.a, .{ .name = f.member, .what = what });
             };
             if (imp.package != null and std.mem.eql(u8, imp.module, "Mongo")) {
-                const members = [_]struct { []const u8, mongo_schema.Member }{ .{ "collection", .collection }, .{ "index", .index }, .{ "unique", .unique } };
+                const members = [_]struct { []const u8, mongo_schema.Member }{ .{ "collection", .collection }, .{ "index", .index }, .{ "unique", .unique }, .{ "validate", .validate } };
                 for (members) |m| {
                     try e.mongo_schema_names.append(e.a, .{ .name = try std.fmt.allocPrint(e.a, "{s}.{s}", .{ imp.alias, m[0] }), .member = m[1] });
                     const list = imp.exposing orelse continue;
                     var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
                     while (names.next()) |n| if (std.mem.eql(u8, n, m[0])) try e.mongo_schema_names.append(e.a, .{ .name = m[0], .member = m[1] });
+                }
+            }
+            if (imp.package != null and std.mem.eql(u8, imp.module, "Doc")) {
+                try e.doc_aliases.append(e.a, imp.alias);
+                if (imp.exposing) |list| {
+                    var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
+                    while (names.next()) |n| try e.doc_exposed.append(e.a, n);
                 }
             }
             if (imp.package == null or !std.mem.eql(u8, imp.module, "Sql")) continue;
@@ -3389,7 +3400,8 @@ pub const Emitter = struct {
         if (f_ident.* == .ident and e.isSqlQuery(f_ident.ident)) try e.checkSqlLiteral(f_ident.ident, args);
         if (f_ident.* == .ident) if (e.mongoName(f_ident.ident)) |m| try e.checkMongoName(f_ident.ident, m, args);
         if (f_ident.* == .ident) if (mongo_schema.member(e, f_ident.ident)) |m| if (m != .collection and !e.mongo_schema_calls.contains(f_ident)) {
-            return e.errAtRule(f_ident.ident, .mongo_schema, try std.fmt.allocPrint(e.a, "'{s}' declares an index of a collection, with the collection, at the top of the app: links = Mongo.collection \"links\" |> {s} [\"created\"]", .{ f_ident.ident, f_ident.ident }));
+            const example = if (m == .validate) "linkDecoder" else "[\"created\"]";
+            return e.errAtRule(f_ident.ident, .mongo_schema, try std.fmt.allocPrint(e.a, "'{s}' belongs to the declaration of a collection, at the top of the app: links = Mongo.collection \"links\" |> {s} {s}", .{ f_ident.ident, f_ident.ident, example }));
         };
         if (f_ident.* == .ident) if (query.member(e, f_ident.ident)) |m| return query.emit(e, f_ident.ident, m, args);
         if (f_ident.* == .ident) if (try e.helperFor(f_ident.ident)) |h| if (h.tmpl) |tmpl| if (args.len == h.arity) {

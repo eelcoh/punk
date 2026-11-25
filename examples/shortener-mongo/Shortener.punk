@@ -59,11 +59,13 @@ type alias Link =
     }
 
 -- The links, one document each, with the id of the link as the document's
--- `_id`. `GET /stats` looks for the most visited, so `visits` has an index
--- (in `mongo.json`, which the wiring applies when the server starts).
+-- `_id`. It takes the documents `linkDecoder` reads (its validator), and
+-- `GET /stats` looks for the most visited, so `visits` has an index. Both are
+-- in `mongo.json`, which the wiring applies when the server starts.
 links : Mongo.Collection
 links =
     Mongo.collection "links"
+        |> Mongo.validate linkDecoder
         |> Mongo.index ["visits"]
 
 linkDecoder : Doc.Decoder Link
@@ -132,6 +134,7 @@ stats! = fn config ->
 removed : Mongo.Collection
 removed =
     Mongo.collection "removed"
+        |> Mongo.validate linkDecoder
 
 -- `DELETE /<id>`: the link leaves `links` and goes to `removed`, in one
 -- transaction: when either step fails, neither happens.

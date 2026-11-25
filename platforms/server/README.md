@@ -54,7 +54,7 @@ expect toRoute (Http.request Get "/hello") == Just Hello
 | `Sql` | `query : Str -> List Sql.Param -> Sql.Query` (the SQL is a literal, rule P301), parameters `text`, `int`, `float`, `bool`, `posix`, `uuid`, `dec`, `json` (JSON text), `null`, `nullable` |
 | `Db` | the query language: `table` declarations and pipelines (`links \|> Db.filter f \|> Db.first`), `run! : Db.Query a => Result a _`, `toSql` |
 | `Row` | decoders as Elm's `Json.Decode`: `field "url" Row.text`, columns `int`, `float`, `text`, `bool`, `posix`, `uuid`, `dec`, `json` (its text), `nullable`, `mapColumn`, `tryColumn` (`Row.tryColumn Value.parse Row.json`); `map` to `map5`, `succeed`, `fail`, `andThen` |
-| `Mongo` | `collection "links"`, searches `find filter`, `sortBy`, `sortByDescending`, `drop`, `take`, run with `all! decoder`, `first! decoder`, `count!`; `insert! document`, `insertIfNew!`, `update! filter changes`, `delete! filter`; `transaction! (fn _ -> ...)`; indexes with `index ["field"]`, `unique ["field"]` |
+| `Mongo` | `collection "links"`, searches `find filter`, `sortBy`, `sortByDescending`, `drop`, `take`, run with `all! decoder`, `first! decoder`, `count!`; `insert! document`, `insertIfNew!`, `update! filter changes`, `delete! filter`; `transaction! (fn _ -> ...)`; indexes with `index ["field"]`, `unique ["field"]`, a validator with `validate decoder` |
 | `Bson` | values for documents, as Elm's `Json.Encode`: `text`, `int`, `float`, `bool`, `null`, `nullable`, `list`, `object [("url", Bson.text url)]`, `objectId`, `time` (a `Posix`) |
 | `Doc` | decoders for documents, as Elm's `Json.Decode`: `field "url" Doc.text`, `optionalField`, `int`, `float`, `text`, `bool`, `objectId`, `time` (a `Posix`), `list`, `nullable`, `map` to `map5`, `andThen`, `oneOf`, `succeed`, `fail`, `decode` |
 | `Filter` | `equals`, `notEquals`, `lessThan`, `atMost`, `greaterThan`, `atLeast`, `oneOf`, `exists`, `missing` (each `"field" value`), `all [..]`, `any [..]`, `everything` |
@@ -430,25 +430,37 @@ visit! = fn id ->
   validator refuses, "13" a collection the app may not use, "6" no server.
   `Mongo.insertIfNew!` gives `False` instead of "11000". The shortener
   answers 503 for a `MongoErr` and 500 for a `DocErr`.
-- **Indexes in the program.** A collection declares its indexes, at the top
-  of the app (P304):
+- **Indexes and validators in the program.** A collection declares its
+  indexes, and the decoder of its documents, at the top of the app (P304):
 
   ```
   links : Mongo.Collection
   links =
       Mongo.collection "links"
+          |> Mongo.validate linkDecoder
           |> Mongo.index ["created"]
           |> Mongo.unique ["owner", "url"]
   ```
 
-  `punk check --schema` writes them to `mongo.json` next to the app (as it
-  writes the tables to `schema.sql`), and the app doesn't compile while the
-  two differ. The wiring applies the file when the server starts,
+  punk reads the decoder (`Doc.field`, `Doc.optionalField`, `Doc.map` ..
+  `Doc.map5`, `Doc.andThen`, `Doc.oneOf`, `Doc.list`, `Doc.nullable`, the
+  leaf decoders and decoders defined at the top of the app) and makes the
+  JSON schema of the documents it reads: the collection's validator. A
+  document the app couldn't read back is refused when it is written (error
+  "121"), from the app or from anyone else, instead of turning up later as
+  a `DocErr`. A field the decoder doesn't read may be anything.
+
+  `punk check --schema` writes all this to `mongo.json` next to the app (as
+  it writes the tables to `schema.sql`), and the app doesn't compile while
+  the two differ. The wiring applies the file when the server starts,
   `mongo.apply(MONGO_SCHEMA)?` with `include_str!("../../mongo.json")`: it
-  makes the collections and indexes that are missing and drops the indexes
-  punk made (`punk_...`) that the program no longer declares. An index of
-  its own (`_id`, `Mongo::unique_index`) stays, and counts when it has the
-  same fields. The shortener has one on `visits`.
+  makes the collections, indexes and validators that are missing, and drops
+  the indexes (`punk_...`) and validators (titled `punk`) punk made that the
+  program no longer declares. An index of its own (`_id`,
+  `Mongo::unique_index`) stays, and counts when it has the same fields.
+  Documents from before a validator stay as they are. The shortener
+  validates `links` and `removed` with `linkDecoder` and has an index on
+  `visits`.
 - **Transactions.** `Mongo.transaction! (fn _ -> ...)` runs a function of
   operations in one transaction: they see each other's changes, and the
   rest of the world sees them all when it gives `Ok`, none of them when it
@@ -669,7 +681,6 @@ shortener checks it too).
 
 - Mongo: aggregation pipelines
   (grouping, `$lookup`), indexes of collections declared in a module,
-  Mongo on hermit (the driver needs tokio), and schema validators made
-  from the decoders.
+  Mongo on hermit (the driver needs tokio).
 - `Kv.scan` (ambit has it): no app needed it yet.
 - A store that survives a restart on hermit (ambit has none there yet either).

@@ -125,8 +125,9 @@ impl Mongo {
     }
 
     /// Applies the app's `mongo.json` (what `punk check --schema` writes next to it): makes the
-    /// collections it names, and the indexes it declares, and drops the indexes punk made that
-    /// it no longer declares, in any collection. Indexes punk makes are named `punk_...`; others
+    /// collections it names, the indexes it declares and the validators it gives (the JSON
+    /// schema of a collection's decoder: another document is error "121"), and drops the
+    /// indexes and validators punk made that it no longer declares, in any collection. Indexes punk makes are named `punk_...`; others
     /// (`_id`, the wiring's [`Mongo::unique_index`]) stay, and one with the same fields and
     /// uniqueness counts as there already. For the wiring, when the server starts: not limited
     /// to the collections the app may use.
@@ -153,13 +154,55 @@ impl Mongo {
                 names.push(collection.name.clone());
             }
         }
+        let validators: HashMap<String, Option<Document>> = self
+            .database
+            .list_collections()
+            .run()
+            .map_err(mongo_error)?
+            .map(|spec| {
+                spec.map(|spec| {
+                    let validator = spec.options.validator;
+                    (spec.name, validator)
+                })
+            })
+            .collect::<Result<_, _>>()
+            .map_err(mongo_error)?;
         for name in &names {
+            let declared = schema.iter().find(|c| &c.name == name);
+            // The validator: the one declared, or none when punk's is no longer declared.
+            let have = validators.get(name).cloned().flatten();
+            let punks = have
+                .as_ref()
+                .and_then(|v| v.get_document("$jsonSchema").ok())
+                .and_then(|s| s.get_str("title").ok())
+                == Some("punk");
+            let want = declared.and_then(|c| c.validator.clone());
+            let set = match &want {
+                Some(want) => {
+                    have.as_ref()
+                        .and_then(|v| v.get_document("$jsonSchema").ok())
+                        != Some(want)
+                }
+                None => punks,
+            };
+            if set {
+                let validator = match want {
+                    Some(want) => doc! { "$jsonSchema": want },
+                    None => Document::new(),
+                };
+                self.database
+                    .run_command(doc! {
+                        "collMod": name,
+                        "validator": validator,
+                        "validationLevel": "strict",
+                        "validationAction": "error",
+                    })
+                    .run()
+                    .map_err(mongo_error)?;
+                tracing::info!(collection = name, "validator set");
+            }
             let coll = self.collection(name);
-            let declared: &[schema::Index] = schema
-                .iter()
-                .find(|c| &c.name == name)
-                .map(|c| c.indexes.as_slice())
-                .unwrap_or(&[]);
+            let declared: &[schema::Index] = declared.map(|c| c.indexes.as_slice()).unwrap_or(&[]);
             let indexes: Vec<mongodb::IndexModel> = coll
                 .list_indexes()
                 .run()
@@ -657,6 +700,8 @@ mod schema {
     pub struct Collection {
         pub name: String,
         pub indexes: Vec<Index>,
+        /// The JSON schema of the documents it takes.
+        pub validator: Option<Document>,
     }
 
     pub struct Index {
@@ -739,12 +784,42 @@ mod schema {
                     .map_err(|_| bad(format!("{name}: an index without \"unique\"")))?;
                 indexes.push(Index { fields, unique });
             }
+            let validator = match c.get("validator") {
+                None => None,
+                Some(Bson::Document(v)) => {
+                    no_operators(v)?;
+                    Some(v.clone())
+                }
+                Some(_) => return Err(bad(format!("{name}: a validator is an object"))),
+            };
             out.push(Collection {
                 name: name.to_owned(),
                 indexes,
+                validator,
             });
         }
         Ok(out)
+    }
+
+    /// A JSON schema has no operators of Mongo's own (`$where`, `$expr`).
+    fn no_operators(document: &Document) -> Result<(), DbError> {
+        for (key, value) in document {
+            if key.starts_with('$') {
+                return Err(bad(format!("the key {key:?} in a validator")));
+            }
+            match value {
+                Bson::Document(inner) => no_operators(inner)?,
+                Bson::Array(items) => {
+                    for item in items {
+                        if let Bson::Document(inner) = item {
+                            no_operators(inner)?;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// Objects, lists, text, whole numbers, `true`, `false` and `null`: what `mongo.json` has.

@@ -1639,6 +1639,81 @@ test "Mongo indexes: declared with the collection, written to mongo.json (P304)"
     try checkRule("module M exposing (c)\n\nimport pf.Mongo\n\nc : Mongo.Collection\nc = Mongo.collection \"x\" |> Mongo.index [\"a\"]\n", 6, 29, .mongo_schema);
 }
 
+test "Mongo validators: the JSON schema of a decoder (P304)" {
+    const head = "app [main!] { Platform: platform \"p.roc\" }\n\nimport Platform.Mongo\nimport Platform.Doc\n\n";
+    const src = head ++
+        \\links : Mongo.Collection
+        \\links =
+        \\    Mongo.collection "links"
+        \\        |> Mongo.validate linkDecoder
+        \\
+        \\linkDecoder : Doc.Decoder Link
+        \\linkDecoder =
+        \\    Doc.map4 (fn id, url, tags, owner -> { id, url, tags, owner })
+        \\        (Doc.field "_id" Doc.text)
+        \\        (Doc.field "url" Doc.text)
+        \\        (Doc.field "tags" (Doc.list Doc.text))
+        \\        (Doc.optionalField "owner" ownerDecoder)
+        \\        |> Doc.andThen check
+        \\
+        \\ownerDecoder =
+        \\    Doc.map2 (fn name, at -> { name, at })
+        \\        (Doc.field "name" (Doc.nullable Doc.text))
+        \\        (Doc.field "at" (Doc.oneOf [ Doc.time, Doc.map Time.millisToPosix Doc.int ]))
+        \\
+        \\check = fn link -> Doc.succeed link
+        \\
+    ;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: punk.Diagnostic = .{};
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&files)), .read = Files.read };
+    const json = (mod.mongoSchemaAt(a, "app/main.punk", src, null, &diag, reader) catch |err| {
+        std.debug.print("{d}:{d}: {s}\n", .{ diag.line, diag.col, diag.message });
+        return err;
+    }).?;
+    try std.testing.expectEqualStrings(
+        \\{
+        \\  "collections": [
+        \\    {
+        \\      "name": "links",
+        \\      "indexes": [],
+        \\      "validator": {
+        \\        "title": "punk",
+        \\        "bsonType": "object",
+        \\        "required": ["_id", "url", "tags"],
+        \\        "properties": {
+        \\          "_id": { "bsonType": "string" },
+        \\          "url": { "bsonType": "string" },
+        \\          "tags": { "bsonType": "array", "items": { "bsonType": "string" } },
+        \\          "owner": { "anyOf": [{
+        \\            "bsonType": "object",
+        \\            "required": ["name", "at"],
+        \\            "properties": {
+        \\              "name": { "anyOf": [{ "bsonType": "string" }, { "bsonType": "null" }] },
+        \\              "at": { "anyOf": [{ "bsonType": "date" }, { "bsonType": ["int", "long"] }] }
+        \\            }
+        \\          }, { "bsonType": "null" }] }
+        \\        }
+        \\      }
+        \\    }
+        \\  ]
+        \\}
+        \\
+    , json);
+    const with = Files{ .entries = try std.mem.concat(a, [2][]const u8, &.{ files.entries, &.{.{ "app/mongo.json", json }} }) };
+    _ = try mod.toRocWith(a, "app/main.punk", src, .{ .ctx = @ptrCast(@constCast(&with)), .read = Files.read });
+
+    // A decoder punk can't read, a field name made at run time, a decoder of no object.
+    try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.validate (Doc.field \"a\" (if True then Doc.text else Doc.text))\n", 6, 45, .mongo_schema);
+    try checkRule(head ++ "c = fn n -> Mongo.collection \"x\" |> Mongo.validate (Doc.field n Doc.text)\n", 6, 37, .mongo_schema);
+    try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.validate (Doc.field \"a\" Doc.text)\nd = Mongo.validate Doc.text c\n", 7, 5, .mongo_schema);
+    try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.validate Doc.text\n", 6, 29, .mongo_schema);
+    try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.validate d\n\nd = Doc.field \"a\" d\n", 8, 5, .mongo_schema);
+    try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.validate (Doc.map2 (fn a, b -> a) (Doc.field \"a\" Doc.text) (Doc.field \"a\" Doc.int))\n", 6, 45, .mongo_schema);
+}
+
 test "rules: what a module exposes has a type annotation" {
     try checkRule("module M exposing (double)\n\ndouble = fn x -> x * 2\n", 3, 1, .exposed_without_annotation);
     try checkError("module M exposing (..)\n\nf : I64 -> I64\nf = fn x -> x\n\ng = fn x -> x\n", 6, "'g' is exposed, so it needs a type annotation");

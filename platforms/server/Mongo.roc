@@ -50,6 +50,13 @@ Mongo := [].{
     unique : Collection, List(Str) -> Collection
     unique = |coll, _fields| coll
 
+    ## The documents the collection takes: those the decoder reads, in punk
+    ## `Mongo.collection "links" |> Mongo.validate linkDecoder`. punk writes
+    ## the decoder's JSON schema to `mongo.json`, and the wiring makes it the
+    ## collection's validator: another document is error "121". As `index`.
+    validate : Collection, Doc.Decoder(a) -> Collection
+    validate = |coll, _decoder| coll
+
     ## The documents of the collection the filter holds for, in punk
     ## `links |> Mongo.find (Filter.equals "owner" (Bson.text user))`.
     find : Collection, Filter -> Find

@@ -131,7 +131,7 @@ pub fn checkSchema(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer,
                 try stderr.print("{s}: cannot write: {s}\n", .{ mongo_path, @errorName(err) });
                 return error.Failed;
             };
-            try stdout.print("{s}: the indexes of the Mongo collections, which the wiring applies when the server starts\n", .{mongo_path});
+            try stdout.print("{s}: the indexes and validators of the Mongo collections, which the wiring applies when the server starts\n", .{mongo_path});
         }
         // A program with Mongo and without tables has no schema.sql to speak of.
         if (!result.changed and existing == null) return;

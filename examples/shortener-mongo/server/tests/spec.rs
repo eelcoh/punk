@@ -255,8 +255,14 @@ fn a_document_that_does_not_fit_is_500() {
     let Some((app, _, db)) = setup("misfit", 1) else {
         return;
     };
+    // The collection's validator (from `linkDecoder`, in mongo.json) refuses it now...
+    let misfit = doc! { "_id": "abcdefg", "url": "https://x.org", "created": "7" };
+    let refused = db.collection("links").insert_one(misfit.clone()).run();
+    assert!(refused.is_err(), "the validator lets a misfit in");
+    // ...but a document from before the validator can still be there.
     db.collection("links")
-        .insert_one(doc! { "_id": "abcdefg", "url": "https://x.org", "created": "7" })
+        .insert_one(misfit)
+        .bypass_document_validation(true)
         .run()
         .unwrap();
     assert_eq!(

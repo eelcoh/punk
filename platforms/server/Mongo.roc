@@ -139,6 +139,45 @@ Mongo := [].{
     delete! : Collection, Filter => Try(I64, [MongoErr({ code : Str, message : Str }), DocErr(Str)])
     delete! = |coll, filter| changed(run_host!(6, coll.name, Filter.to_nodes(filter), [], [], 0, 0))
 
+    ## Runs the function in one transaction: its operations see each other's
+    ## changes, and the rest of the world sees them all once it gives `Ok`, or
+    ## none of them when it gives `Err`. In punk
+    ## `Mongo.transaction! (fn _ -> ...)`. Mongo has transactions on a replica
+    ## set (one server started with `--replSet` is enough); elsewhere it is
+    ## error "20". Transactions don't nest ("20" too).
+    transaction! : ({} => Try(a, [MongoErr({ code : Str, message : Str }), ..e])) => Try(a, [MongoErr({ code : Str, message : Str }), ..e])
+    transaction! = |f| {
+        begun = begin_host!()
+        if begun.code != "" {
+            Err(MongoErr({ code: begun.code, message: begun.message }))
+        } else {
+            match f({}) {
+                Ok(value) => {
+                    committed = commit_host!()
+                    if committed.code == "" {
+                        Ok(value)
+                    } else {
+                        Err(MongoErr({ code: committed.code, message: committed.message }))
+                    }
+                }
+                Err(problem) => {
+                    _ = rollback_host!()
+                    Err(problem)
+                }
+            }
+        }
+    }
+
+    ## Begins the transaction of `transaction!`: the operations run in it until
+    ## `commit_host!` or `rollback_host!`. An empty code when it went well.
+    begin_host! : () => { code : Str, message : Str }
+
+    ## Ends the transaction: its changes hold.
+    commit_host! : () => { code : Str, message : Str }
+
+    ## Ends the transaction: its changes go.
+    rollback_host! : () => { code : Str, message : Str }
+
     run_find! : Find, U64 => { count : U64, documents : List(List(Bson.Node)), error_code : Str, error_message : Str, ok : Bool }
     run_find! = |query, limit| run_host!(1, query.collection, Filter.to_nodes(query.filter), [], query.sort, query.skip, limit)
 

@@ -54,7 +54,7 @@ expect toRoute (Http.request Get "/hello") == Just Hello
 | `Sql` | `query : Str -> List Sql.Param -> Sql.Query` (the SQL is a literal, rule P301), parameters `text`, `int`, `float`, `bool`, `posix`, `uuid`, `dec`, `json` (JSON text), `null`, `nullable` |
 | `Db` | the query language: `table` declarations and pipelines (`links \|> Db.filter f \|> Db.first`), `run! : Db.Query a => Result a _`, `toSql` |
 | `Row` | decoders as Elm's `Json.Decode`: `field "url" Row.text`, columns `int`, `float`, `text`, `bool`, `posix`, `uuid`, `dec`, `json` (its text), `nullable`, `mapColumn`, `tryColumn` (`Row.tryColumn Value.parse Row.json`); `map` to `map5`, `succeed`, `fail`, `andThen` |
-| `Mongo` | `collection "links"`, searches `find filter`, `sortBy`, `sortByDescending`, `drop`, `take`, run with `all! decoder`, `first! decoder`, `count!`; `insert! document`, `insertIfNew!`, `update! filter changes`, `delete! filter` |
+| `Mongo` | `collection "links"`, searches `find filter`, `sortBy`, `sortByDescending`, `drop`, `take`, run with `all! decoder`, `first! decoder`, `count!`; `insert! document`, `insertIfNew!`, `update! filter changes`, `delete! filter`; `transaction! (fn _ -> ...)` |
 | `Bson` | values for documents, as Elm's `Json.Encode`: `text`, `int`, `float`, `bool`, `null`, `nullable`, `list`, `object [("url", Bson.text url)]`, `objectId`, `time` (a `Posix`) |
 | `Doc` | decoders for documents, as Elm's `Json.Decode`: `field "url" Doc.text`, `optionalField`, `int`, `float`, `text`, `bool`, `objectId`, `time` (a `Posix`), `list`, `nullable`, `map` to `map5`, `andThen`, `oneOf`, `succeed`, `fail`, `decode` |
 | `Filter` | `equals`, `notEquals`, `lessThan`, `atMost`, `greaterThan`, `atLeast`, `oneOf`, `exists`, `missing` (each `"field" value`), `all [..]`, `any [..]`, `everything` |
@@ -430,6 +430,15 @@ visit! = fn id ->
   validator refuses, "13" a collection the app may not use, "6" no server.
   `Mongo.insertIfNew!` gives `False` instead of "11000". The shortener
   answers 503 for a `MongoErr` and 500 for a `DocErr`.
+- **Transactions.** `Mongo.transaction! (fn _ -> ...)` runs a function of
+  operations in one transaction: they see each other's changes, and the
+  rest of the world sees them all when it gives `Ok`, none of them when it
+  gives `Err`. A failed write ends Mongo's transaction (also the "11000" of
+  `insertIfNew!`), so pass its error on. Mongo has transactions on a
+  replica set only: one server started with `--replSet` is enough;
+  elsewhere it is "20". Transactions don't nest ("20"), and one the app
+  leaves open rolls back at the end of the request. The shortener's
+  `DELETE /<id>` moves a link to the collection `removed` this way.
 - **The collections are a capability.** The wiring says which collections
   the app may read and which it may change; any other is "13", whatever the
   database user may do. An app without a document database gets "6" for
@@ -458,7 +467,10 @@ operation that finds no server within 5 seconds is "6" (set
 `serverSelectionTimeoutMS` in the connection string for another limit).
 `Mongo::unique_index` makes a unique index for the wiring; `_id` always has
 one. Tests use `punk_server_mongo::testing::database` (a fresh database on
-`PUNK_TEST_MONGO`).
+`PUNK_TEST_MONGO`; for transactions a replica set, as CI has it:
+`docker run -p 27017:27017 mongo:7 --replSet rs0`, then
+`rs.initiate()` in `mongosh`, and
+`PUNK_TEST_MONGO=mongodb://localhost:27017/?replicaSet=rs0`).
 
 ## Settings and secrets
 
@@ -636,7 +648,7 @@ shortener checks it too).
 - Times, UUIDs, JSON and `numeric` as their own types: convert them in the
   SQL for now.
 
-- Mongo: transactions (they need a replica set), aggregation pipelines
+- Mongo: aggregation pipelines
   (grouping, `$lookup`), indexes declared in punk instead of the wiring,
   Mongo on hermit (the driver needs tokio), and schema validators made
   from the decoders.

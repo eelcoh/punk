@@ -246,3 +246,49 @@ fn tls_checks_the_servers_certificate() {
     assert_eq!(ping("tls=true").unwrap_err().code, "6");
     assert_eq!(ping("tls=false").unwrap_err().code, "6");
 }
+
+#[test]
+fn a_transaction_holds_all_its_changes_or_none() {
+    let Some(db) = testing::database("punk_mongo_transaction", &[("links", Access::ReadWrite)])
+    else {
+        return;
+    };
+    db.insert("links", &link("a", "https://a.test", 1)).unwrap();
+    // A transaction sees its own changes; the rest of the world sees them once it commits.
+    let t = db.begin().unwrap();
+    t.insert("links", &link("b", "https://b.test", 2)).unwrap();
+    assert_eq!(t.count("links", &every()).unwrap(), 2);
+    assert_eq!(db.count("links", &every()).unwrap(), 1);
+    t.commit().unwrap();
+    assert_eq!(db.count("links", &every()).unwrap(), 2);
+    // Rolled back, or dropped without a commit: none of its changes.
+    let t = db.begin().unwrap();
+    assert_eq!(t.delete("links", &equals("_id", text("a"))).unwrap(), 1);
+    t.insert("links", &link("c", "https://c.test", 3)).unwrap();
+    t.rollback().unwrap();
+    let t = db.begin().unwrap();
+    t.insert("links", &link("d", "https://d.test", 4)).unwrap();
+    drop(t);
+    let ids: Vec<Doc> = db
+        .find("links", &every())
+        .unwrap()
+        .into_iter()
+        .map(|d| match d {
+            Doc::Object(fields) => fields[0].1.clone(),
+            other => other,
+        })
+        .collect();
+    assert_eq!(ids, vec![text("a"), text("b")]);
+    // A taken `_id` in a transaction is 11000 too, and the collections are still a capability.
+    let t = db.begin().unwrap();
+    assert_eq!(
+        t.insert("links", &link("a", "https://x.test", 5))
+            .unwrap_err()
+            .code,
+        "11000"
+    );
+    drop(t);
+    let t = db.begin().unwrap();
+    assert_eq!(t.count("other", &every()).unwrap_err().code, "13");
+    assert_eq!(t.begin().err().unwrap().code, "20");
+}

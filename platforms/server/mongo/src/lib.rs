@@ -20,6 +20,7 @@
 //!   or only the authorities in `tlsCAFile`.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use ambit_lockdown::{Grant, Grants};
@@ -27,8 +28,10 @@ pub use mongodb::bson;
 use mongodb::bson::{Bson, Document, doc};
 use mongodb::error::{ErrorKind, WriteFailure};
 use mongodb::options::{ClientOptions, ServerAddress, Tls, TlsOptions};
-use mongodb::sync::{Client, Database};
-use punk_server::{Change, Comparison, DbError, Doc, Documents, Filter, Order, Search};
+use mongodb::sync::{Client, ClientSession, Database};
+use punk_server::{
+    Change, Comparison, DbError, Doc, Documents, DocumentsTransaction, Filter, Order, Search,
+};
 
 /// What the app may do with a collection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +43,9 @@ pub enum Access {
 }
 
 /// One Mongo database, and the collections of it the app may use.
+#[derive(Clone)]
 pub struct Mongo {
+    client: Client,
     database: Database,
     allowed: HashMap<String, Access>,
     hosts: Vec<ServerAddress>,
@@ -72,6 +77,7 @@ impl Mongo {
         let client = Client::with_options(options).map_err(mongo_error)?;
         Ok(Self {
             database: client.database(database),
+            client,
             allowed: HashMap::new(),
             hosts,
             srv,
@@ -143,8 +149,13 @@ impl Mongo {
     }
 }
 
-impl Documents for Mongo {
-    fn find(&self, collection: &str, search: &Search) -> Result<Vec<Doc>, DbError> {
+impl Mongo {
+    fn find_in(
+        &self,
+        session: Option<&mut ClientSession>,
+        collection: &str,
+        search: &Search,
+    ) -> Result<Vec<Doc>, DbError> {
         let coll = self.may(collection, false)?;
         let mut find = coll.find(filter_doc(&search.filter)?).skip(search.skip);
         if !search.sort.is_empty() {
@@ -153,15 +164,29 @@ impl Documents for Mongo {
         if let Some(limit) = search.limit {
             find = find.limit(i64::try_from(limit).unwrap_or(i64::MAX));
         }
-        let cursor = find.run().map_err(mongo_error)?;
         let mut found = Vec::new();
-        for document in cursor {
-            found.push(from_document(document.map_err(mongo_error)?));
+        match session {
+            None => {
+                for document in find.run().map_err(mongo_error)? {
+                    found.push(from_document(document.map_err(mongo_error)?));
+                }
+            }
+            Some(session) => {
+                let mut cursor = find.session(&mut *session).run().map_err(mongo_error)?;
+                for document in cursor.iter(session) {
+                    found.push(from_document(document.map_err(mongo_error)?));
+                }
+            }
         }
         Ok(found)
     }
 
-    fn count(&self, collection: &str, search: &Search) -> Result<u64, DbError> {
+    fn count_in(
+        &self,
+        session: Option<&mut ClientSession>,
+        collection: &str,
+        search: &Search,
+    ) -> Result<u64, DbError> {
         let coll = self.may(collection, false)?;
         let mut count = coll.count_documents(filter_doc(&search.filter)?);
         if search.skip > 0 {
@@ -170,22 +195,35 @@ impl Documents for Mongo {
         if let Some(limit) = search.limit {
             count = count.limit(limit);
         }
-        count.run().map_err(mongo_error)
+        match session {
+            None => count.run(),
+            Some(session) => count.session(session).run(),
+        }
+        .map_err(mongo_error)
     }
 
-    fn insert(&self, collection: &str, document: &Doc) -> Result<(), DbError> {
+    fn insert_in(
+        &self,
+        session: Option<&mut ClientSession>,
+        collection: &str,
+        document: &Doc,
+    ) -> Result<(), DbError> {
         let coll = self.may(collection, true)?;
         let Bson::Document(document) = to_bson(document)? else {
             return Err(DbError::new("2", "a document is an object"));
         };
-        coll.insert_one(document)
-            .run()
-            .map(|_| ())
-            .map_err(mongo_error)
+        let insert = coll.insert_one(document);
+        match session {
+            None => insert.run(),
+            Some(session) => insert.session(session).run(),
+        }
+        .map(|_| ())
+        .map_err(mongo_error)
     }
 
-    fn update(
+    fn update_in(
         &self,
+        session: Option<&mut ClientSession>,
         collection: &str,
         filter: &Filter,
         changes: &[Change],
@@ -193,7 +231,12 @@ impl Documents for Mongo {
         let coll = self.may(collection, true)?;
         let filter = filter_doc(filter)?;
         if changes.is_empty() {
-            return coll.count_documents(filter).run().map_err(mongo_error);
+            let count = coll.count_documents(filter);
+            return match session {
+                None => count.run(),
+                Some(session) => count.session(session).run(),
+            }
+            .map_err(mongo_error);
         }
         let mut set = Document::new();
         let mut unset = Document::new();
@@ -217,18 +260,135 @@ impl Documents for Mongo {
                 update.insert(op, part);
             }
         }
-        coll.update_many(filter, update)
-            .run()
-            .map(|result| result.matched_count)
-            .map_err(mongo_error)
+        let update = coll.update_many(filter, update);
+        match session {
+            None => update.run(),
+            Some(session) => update.session(session).run(),
+        }
+        .map(|result| result.matched_count)
+        .map_err(mongo_error)
+    }
+
+    fn delete_in(
+        &self,
+        session: Option<&mut ClientSession>,
+        collection: &str,
+        filter: &Filter,
+    ) -> Result<u64, DbError> {
+        let coll = self.may(collection, true)?;
+        let delete = coll.delete_many(filter_doc(filter)?);
+        match session {
+            None => delete.run(),
+            Some(session) => delete.session(session).run(),
+        }
+        .map(|result| result.deleted_count)
+        .map_err(mongo_error)
+    }
+}
+
+impl Documents for Mongo {
+    fn find(&self, collection: &str, search: &Search) -> Result<Vec<Doc>, DbError> {
+        self.find_in(None, collection, search)
+    }
+
+    fn count(&self, collection: &str, search: &Search) -> Result<u64, DbError> {
+        self.count_in(None, collection, search)
+    }
+
+    fn insert(&self, collection: &str, document: &Doc) -> Result<(), DbError> {
+        self.insert_in(None, collection, document)
+    }
+
+    fn update(
+        &self,
+        collection: &str,
+        filter: &Filter,
+        changes: &[Change],
+    ) -> Result<u64, DbError> {
+        self.update_in(None, collection, filter, changes)
     }
 
     fn delete(&self, collection: &str, filter: &Filter) -> Result<u64, DbError> {
-        let coll = self.may(collection, true)?;
-        coll.delete_many(filter_doc(filter)?)
-            .run()
-            .map(|result| result.deleted_count)
-            .map_err(mongo_error)
+        self.delete_in(None, collection, filter)
+    }
+
+    /// A transaction in a session of its own. Mongo has transactions on a replica set (one
+    /// server of its own is enough: `--replSet`); a standalone server gives error "20".
+    fn begin(&self) -> Result<Box<dyn DocumentsTransaction>, DbError> {
+        let mut session = self.client.start_session().run().map_err(mongo_error)?;
+        session.start_transaction().run().map_err(mongo_error)?;
+        Ok(Box::new(MongoTransaction {
+            mongo: self.clone(),
+            session: Mutex::new(session),
+        }))
+    }
+}
+
+/// The transaction of `Mongo.transaction!`: the operations run in its session.
+struct MongoTransaction {
+    mongo: Mongo,
+    session: Mutex<ClientSession>,
+}
+
+impl MongoTransaction {
+    fn with<R>(&self, f: impl FnOnce(&mut ClientSession) -> R) -> R {
+        let mut session = self
+            .session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        f(&mut session)
+    }
+}
+
+impl Documents for MongoTransaction {
+    fn find(&self, collection: &str, search: &Search) -> Result<Vec<Doc>, DbError> {
+        self.with(|s| self.mongo.find_in(Some(s), collection, search))
+    }
+
+    fn count(&self, collection: &str, search: &Search) -> Result<u64, DbError> {
+        self.with(|s| self.mongo.count_in(Some(s), collection, search))
+    }
+
+    fn insert(&self, collection: &str, document: &Doc) -> Result<(), DbError> {
+        self.with(|s| self.mongo.insert_in(Some(s), collection, document))
+    }
+
+    fn update(
+        &self,
+        collection: &str,
+        filter: &Filter,
+        changes: &[Change],
+    ) -> Result<u64, DbError> {
+        self.with(|s| self.mongo.update_in(Some(s), collection, filter, changes))
+    }
+
+    fn delete(&self, collection: &str, filter: &Filter) -> Result<u64, DbError> {
+        self.with(|s| self.mongo.delete_in(Some(s), collection, filter))
+    }
+
+    fn begin(&self) -> Result<Box<dyn DocumentsTransaction>, DbError> {
+        Err(DbError::new(
+            "20",
+            "a Mongo transaction is open already: transactions don't nest",
+        ))
+    }
+}
+
+impl DocumentsTransaction for MongoTransaction {
+    fn commit(self: Box<Self>) -> Result<(), DbError> {
+        let mut session = self
+            .session
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        session.commit_transaction().run().map_err(mongo_error)
+    }
+
+    fn rollback(self: Box<Self>) -> Result<(), DbError> {
+        let mut session = self
+            .session
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        session.abort_transaction().run().map_err(mongo_error)
     }
 }
 

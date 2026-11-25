@@ -14,6 +14,9 @@ use punk_server::Documents;
 /// The collection the app uses, and how: the wiring allows it, and no other.
 pub const COLLECTION: &str = "links";
 
+/// The collection `DELETE /<id>` moves a link to, in a Mongo transaction.
+pub const REMOVED: &str = "removed";
+
 pub struct Config {
     /// Prefix for the short URLs this app hands out, e.g. `https://ambit.link`.
     pub base_url: String,

@@ -38,6 +38,18 @@ Mongo := [].{
     collection : Str -> Collection
     collection = |name| { name: name }
 
+    ## An index of the collection on these fields, in punk
+    ## `Mongo.collection "links" |> Mongo.index ["owner", "created"]`, at the
+    ## top of the app. `punk check --schema` writes it to `mongo.json`, which
+    ## the wiring applies when the server starts: here it changes nothing.
+    index : Collection, List(Str) -> Collection
+    index = |coll, _fields| coll
+
+    ## A unique index: no two documents have the same values for these
+    ## fields (a second is error "11000"). As `index`.
+    unique : Collection, List(Str) -> Collection
+    unique = |coll, _fields| coll
+
     ## The documents of the collection the filter holds for, in punk
     ## `links |> Mongo.find (Filter.equals "owner" (Bson.text user))`.
     find : Collection, Filter -> Find

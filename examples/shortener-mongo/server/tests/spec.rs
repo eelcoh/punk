@@ -24,6 +24,7 @@ fn database(name: &str) -> Option<Arc<Mongo>> {
         &format!("punk_shortener_{name}"),
         &[(shortener::COLLECTION, Access::ReadWrite)],
     )?;
+    db.apply(shortener::MONGO_SCHEMA).unwrap();
     Some(Arc::new(db))
 }
 

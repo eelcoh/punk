@@ -351,6 +351,7 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P201` | an exposed value of a module has no type annotation |
 | `P301` | the SQL of `Sql.query` is not a string literal: pass values as parameters (`$1`) |
 | `P303` | the SQL of `Sql.query` names a table the module doesn't declare or a column it doesn't have, gives a parameter of another type than its column (`hits > $1` wants `Sql.int`), or the list doesn't have `$1` up to the last parameter |
+| `P304` | `Mongo.index`/`Mongo.unique` outside the declaration of a collection at the top of the app, a field list that isn't literal names, or indexes that differ from the app's `mongo.json`: run `punk check --schema` |
 | `P302` | a Mongo collection or field name (`Mongo.collection`, `Filter.*`, `Update.*`, `Mongo.sortBy`) is not a string literal, or is empty or starts with `$` |
 | `P401` | a `table` declaration: its row type is not a record of storable columns, its key is not a column, or a policy line is missing |
 | `P402` | a query that can't run in the database: not a pipeline from a table to `Db.all`/`first`/`update`/`delete`, or a function the database can't run |
@@ -800,6 +801,7 @@ Mongo.insertIfNew! : Bson.Value -> Mongo.Collection => Result Bool _ -- False wh
 Mongo.update! : Filter -> List Update -> Mongo.Collection => Result Int _   -- documents matched
 Mongo.delete! : Filter -> Mongo.Collection => Result Int _
 Mongo.transaction! : ({} => Result a _) => Result a _   -- all changes hold on Ok, none on Err; needs a replica set ("20" without)
+Mongo.index, Mongo.unique : List Str -> Mongo.Collection -> Mongo.Collection -- only in a collection's declaration (P304)
 Filter.equals, notEquals, lessThan, atMost, greaterThan, atLeast : Str -> Bson.Value -> Filter
 Filter.oneOf : Str -> List Bson.Value -> Filter    -- Filter.exists, Filter.missing : Str -> Filter
 Filter.all, Filter.any : List Filter -> Filter     -- Filter.everything : Filter

@@ -17,6 +17,10 @@ pub const COLLECTION: &str = "links";
 /// The collection `DELETE /<id>` moves a link to, in a Mongo transaction.
 pub const REMOVED: &str = "removed";
 
+/// The indexes the app declares (`../mongo.json`, made by `punk check --schema`): the wiring
+/// applies them with `Mongo::apply` when the server starts.
+pub const MONGO_SCHEMA: &str = include_str!("../../mongo.json");
+
 pub struct Config {
     /// Prefix for the short URLs this app hands out, e.g. `https://ambit.link`.
     pub base_url: String,

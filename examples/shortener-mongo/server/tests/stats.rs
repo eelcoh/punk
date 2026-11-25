@@ -15,6 +15,8 @@ fn setup(name: &str) -> Option<(impl Handler, Arc<Mongo>)> {
         &format!("punk_shortener_stats_{name}"),
         &[(shortener::COLLECTION, Access::ReadWrite)],
     )?);
+    // As the wiring does: the indexes of the program's mongo.json.
+    db.apply(shortener::MONGO_SCHEMA).unwrap();
     let clock = SimClock::at(UNIX_EPOCH + Duration::from_secs(1_700_000_000));
     let config = shortener::Config {
         base_url: "https://s.test".into(),
@@ -41,6 +43,19 @@ fn stats(app: &impl Handler) -> String {
     let response = app.handle(get("/stats"));
     assert_eq!(response.status(), StatusCode::OK);
     String::from_utf8(response.into_body()).unwrap()
+}
+
+#[test]
+fn the_index_on_visits_is_there() {
+    let Some((_, db)) = setup("index") else {
+        return;
+    };
+    let names = db
+        .collection(shortener::COLLECTION)
+        .list_index_names()
+        .run()
+        .unwrap();
+    assert!(names.contains(&"punk_visits".to_owned()), "{names:?}");
 }
 
 #[test]

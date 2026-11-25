@@ -24,6 +24,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mongo = Mongo::connect(&url, &name)?
         .allow(shortener::COLLECTION, Access::ReadWrite)
         .allow(shortener::REMOVED, Access::ReadWrite);
+    // The indexes of the program's mongo.json, before the first request.
+    mongo.apply(shortener::MONGO_SCHEMA)?;
 
     Lockdown::new()
         .allow(&mongo)

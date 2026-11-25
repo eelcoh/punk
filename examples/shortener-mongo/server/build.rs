@@ -16,6 +16,11 @@ fn main() {
 
     println!("cargo:rerun-if-env-changed=PUNK");
     println!("cargo:rerun-if-changed={}", app.display());
+    // The app doesn't compile when its indexes differ from mongo.json (P304).
+    println!(
+        "cargo:rerun-if-changed={}",
+        manifest.join("../mongo.json").display()
+    );
     println!("cargo:rerun-if-changed={}", punk.display());
     for dir in ["platforms/server", "packages/json"] {
         for entry in std::fs::read_dir(repo.join(dir)).unwrap().flatten() {

@@ -107,6 +107,35 @@ pub fn checkSchema(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer,
             return error.Failed;
         },
     };
+    // The indexes of its Mongo collections, in mongo.json.
+    const mongo_path = try std.fs.path.join(arena, &.{ std.fs.path.dirname(path) orelse ".", "mongo.json" });
+    const mongo_existing: ?[]const u8 = cwd.readFileAlloc(io, mongo_path, arena, .limited(256 * 1024 * 1024)) catch |err| switch (err) {
+        error.FileNotFound => null,
+        else => {
+            try stderr.print("{s}: cannot read: {s}\n", .{ mongo_path, @errorName(err) });
+            return error.Failed;
+        },
+    };
+    const mongo = punk.mongoSchemaAt(arena, path, src, mongo_existing, &diag, reader) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.ParseError => {
+            try stderr.print("{s}:{d}:{d}: {s}\n", .{ path, diag.line, diag.col, diag.message });
+            return error.Failed;
+        },
+    };
+    if (mongo) |json| {
+        if (mongo_existing != null and std.mem.eql(u8, mongo_existing.?, json)) {
+            try stdout.print("{s} is up to date\n", .{mongo_path});
+        } else {
+            cwd.writeFile(io, .{ .sub_path = mongo_path, .data = json }) catch |err| {
+                try stderr.print("{s}: cannot write: {s}\n", .{ mongo_path, @errorName(err) });
+                return error.Failed;
+            };
+            try stdout.print("{s}: the indexes of the Mongo collections, which the wiring applies when the server starts\n", .{mongo_path});
+        }
+        // A program with Mongo and without tables has no schema.sql to speak of.
+        if (!result.changed and existing == null) return;
+    }
     if (!result.changed) {
         try stdout.print("{s} is up to date\n", .{schema_path});
         return;

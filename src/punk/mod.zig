@@ -25,6 +25,15 @@ pub fn schemaAt(arena: std.mem.Allocator, path: []const u8, src: []const u8, exi
 }
 pub const SchemaResult = translate_mod.SchemaResult;
 
+/// What `punk check --schema` writes to the `mongo.json` next to the app at
+/// `path`: the indexes of its Mongo collections. Null when it declares none
+/// and there is no `mongo.json` (`existing`).
+pub fn mongoSchemaAt(arena: std.mem.Allocator, path: []const u8, src: []const u8, existing: ?[]const u8, diag: *Diagnostic, reader: Reader) Error!?[]const u8 {
+    const ctx = try arena.create(LoadCtx);
+    ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse "." };
+    return translate_mod.mongoSchemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load });
+}
+
 /// A resolver for the file at `path` that reads the modules it imports with
 /// `reader`, without its `schema.sql` (for `punk fmt`).
 pub fn resolverFor(arena: std.mem.Allocator, path: []const u8, reader: Reader) std.mem.Allocator.Error!translate_mod.Resolver {
@@ -135,7 +144,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
     var resolver: ?translate_mod.Resolver = null;
     if (reader) |r| {
         load_ctx = .{ .reader = r, .dir = std.fs.path.dirname(path) orelse "." };
-        resolver = .{ .ctx = &load_ctx, .load = load, .schema = loadSchema };
+        resolver = .{ .ctx = &load_ctx, .load = load, .schema = loadSchema, .mongo_schema = loadMongoSchema };
     }
     // `platform "cli"`, `Json: "json"`: the platform or package of that name
     // that came with punk.
@@ -344,6 +353,12 @@ const LoadCtx = struct { reader: Reader, dir: []const u8, depth: u8 = 0 };
 fn loadSchema(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator) ?[]const u8 {
     const ctx: *LoadCtx = @ptrCast(@alignCast(ctx_ptr.?));
     const path = std.fs.path.join(arena, &.{ ctx.dir, "schema.sql" }) catch return null;
+    return ctx.reader.read(ctx.reader.ctx, arena, path);
+}
+
+fn loadMongoSchema(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator) ?[]const u8 {
+    const ctx: *LoadCtx = @ptrCast(@alignCast(ctx_ptr.?));
+    const path = std.fs.path.join(arena, &.{ ctx.dir, "mongo.json" }) catch return null;
     return ctx.reader.read(ctx.reader.ctx, arena, path);
 }
 

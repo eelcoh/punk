@@ -54,7 +54,7 @@ expect toRoute (Http.request Get "/hello") == Just Hello
 | `Sql` | `query : Str -> List Sql.Param -> Sql.Query` (the SQL is a literal, rule P301), parameters `text`, `int`, `float`, `bool`, `posix`, `uuid`, `dec`, `json` (JSON text), `null`, `nullable` |
 | `Db` | the query language: `table` declarations and pipelines (`links \|> Db.filter f \|> Db.first`), `run! : Db.Query a => Result a _`, `toSql` |
 | `Row` | decoders as Elm's `Json.Decode`: `field "url" Row.text`, columns `int`, `float`, `text`, `bool`, `posix`, `uuid`, `dec`, `json` (its text), `nullable`, `mapColumn`, `tryColumn` (`Row.tryColumn Value.parse Row.json`); `map` to `map5`, `succeed`, `fail`, `andThen` |
-| `Mongo` | `collection "links"`, searches `find filter`, `sortBy`, `sortByDescending`, `drop`, `take`, run with `all! decoder`, `first! decoder`, `count!`; `insert! document`, `insertIfNew!`, `update! filter changes`, `delete! filter`; `transaction! (fn _ -> ...)` |
+| `Mongo` | `collection "links"`, searches `find filter`, `sortBy`, `sortByDescending`, `drop`, `take`, run with `all! decoder`, `first! decoder`, `count!`; `insert! document`, `insertIfNew!`, `update! filter changes`, `delete! filter`; `transaction! (fn _ -> ...)`; indexes with `index ["field"]`, `unique ["field"]` |
 | `Bson` | values for documents, as Elm's `Json.Encode`: `text`, `int`, `float`, `bool`, `null`, `nullable`, `list`, `object [("url", Bson.text url)]`, `objectId`, `time` (a `Posix`) |
 | `Doc` | decoders for documents, as Elm's `Json.Decode`: `field "url" Doc.text`, `optionalField`, `int`, `float`, `text`, `bool`, `objectId`, `time` (a `Posix`), `list`, `nullable`, `map` to `map5`, `andThen`, `oneOf`, `succeed`, `fail`, `decode` |
 | `Filter` | `equals`, `notEquals`, `lessThan`, `atMost`, `greaterThan`, `atLeast`, `oneOf`, `exists`, `missing` (each `"field" value`), `all [..]`, `any [..]`, `everything` |
@@ -430,6 +430,25 @@ visit! = fn id ->
   validator refuses, "13" a collection the app may not use, "6" no server.
   `Mongo.insertIfNew!` gives `False` instead of "11000". The shortener
   answers 503 for a `MongoErr` and 500 for a `DocErr`.
+- **Indexes in the program.** A collection declares its indexes, at the top
+  of the app (P304):
+
+  ```
+  links : Mongo.Collection
+  links =
+      Mongo.collection "links"
+          |> Mongo.index ["created"]
+          |> Mongo.unique ["owner", "url"]
+  ```
+
+  `punk check --schema` writes them to `mongo.json` next to the app (as it
+  writes the tables to `schema.sql`), and the app doesn't compile while the
+  two differ. The wiring applies the file when the server starts,
+  `mongo.apply(MONGO_SCHEMA)?` with `include_str!("../../mongo.json")`: it
+  makes the collections and indexes that are missing and drops the indexes
+  punk made (`punk_...`) that the program no longer declares. An index of
+  its own (`_id`, `Mongo::unique_index`) stays, and counts when it has the
+  same fields. The shortener has one on `visits`.
 - **Transactions.** `Mongo.transaction! (fn _ -> ...)` runs a function of
   operations in one transaction: they see each other's changes, and the
   rest of the world sees them all when it gives `Ok`, none of them when it
@@ -465,8 +484,8 @@ against Mozilla's list (built in), or only the authorities in `tlsCAFile`.
 The driver keeps a pool of connections and reconnects by itself; an
 operation that finds no server within 5 seconds is "6" (set
 `serverSelectionTimeoutMS` in the connection string for another limit).
-`Mongo::unique_index` makes a unique index for the wiring; `_id` always has
-one. Tests use `punk_server_mongo::testing::database` (a fresh database on
+`Mongo::apply` makes the indexes of the app's `mongo.json`, and
+`Mongo::unique_index` one for the wiring itself; `_id` always has one. Tests use `punk_server_mongo::testing::database` (a fresh database on
 `PUNK_TEST_MONGO`; for transactions a replica set, as CI has it:
 `docker run -p 27017:27017 mongo:7 --replSet rs0`, then
 `rs.initiate()` in `mongosh`, and
@@ -649,7 +668,7 @@ shortener checks it too).
   SQL for now.
 
 - Mongo: aggregation pipelines
-  (grouping, `$lookup`), indexes declared in punk instead of the wiring,
+  (grouping, `$lookup`), indexes of collections declared in a module,
   Mongo on hermit (the driver needs tokio), and schema validators made
   from the decoders.
 - `Kv.scan` (ambit has it): no app needed it yet.

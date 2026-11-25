@@ -292,3 +292,77 @@ fn a_transaction_holds_all_its_changes_or_none() {
     assert_eq!(t.count("other", &every()).unwrap_err().code, "13");
     assert_eq!(t.begin().err().unwrap().code, "20");
 }
+
+fn index_names(db: &Mongo, collection: &str) -> Vec<String> {
+    let mut names: Vec<String> = db.collection(collection).list_index_names().run().unwrap();
+    names.sort();
+    names
+}
+
+#[test]
+fn mongo_json_makes_and_drops_indexes() {
+    let Some(db) = testing::database("punk_mongo_apply", &[("links", Access::ReadWrite)]) else {
+        return;
+    };
+    let first = r#"{
+  "collections": [
+    {
+      "name": "links",
+      "indexes": [
+        { "keys": ["created"], "unique": false },
+        { "keys": ["owner", "url"], "unique": true }
+      ]
+    }
+  ]
+}
+"#;
+    db.apply(first).unwrap();
+    assert_eq!(
+        index_names(&db, "links"),
+        ["_id_", "punk_created", "punk_owner_url_unique"]
+    );
+    // Once more: nothing changes.
+    db.apply(first).unwrap();
+    assert_eq!(index_names(&db, "links").len(), 3);
+    // The unique index holds.
+    let doc = |id: &str| {
+        object(&[
+            ("_id", text(id)),
+            ("owner", text("ann")),
+            ("url", text("https://a.test")),
+        ])
+    };
+    db.insert("links", &doc("a")).unwrap();
+    assert_eq!(db.insert("links", &doc("b")).unwrap_err().code, "11000");
+    // An index the program no longer declares goes; the wiring's own stays.
+    db.unique_index("links", "url").unwrap();
+    db.apply(r#"{ "collections": [ { "name": "links", "indexes": [ { "keys": ["created"], "unique": false } ] } ] }"#)
+        .unwrap();
+    assert_eq!(index_names(&db, "links"), ["_id_", "punk_created", "url_1"]);
+    // A collection that isn't there yet is made; one the file no longer names loses punk's indexes.
+    db.apply(r#"{ "collections": [ { "name": "visits", "indexes": [ { "keys": ["at"], "unique": false } ] } ] }"#)
+        .unwrap();
+    assert_eq!(index_names(&db, "visits"), ["_id_", "punk_at"]);
+    assert_eq!(index_names(&db, "links"), ["_id_", "url_1"]);
+    // An index that is there with the same fields counts.
+    db.apply(r#"{ "collections": [ { "name": "links", "indexes": [ { "keys": ["url"], "unique": true } ] } ] }"#)
+        .unwrap();
+    assert_eq!(index_names(&db, "links"), ["_id_", "url_1"]);
+}
+
+#[test]
+fn a_broken_mongo_json_is_an_error() {
+    let Some(db) = testing::database("punk_mongo_apply_bad", &[]) else {
+        return;
+    };
+    for bad in [
+        "",
+        "{}",
+        r#"{ "collections": [ { "name": "$x", "indexes": [] } ] }"#,
+        r#"{ "collections": [ { "name": "x", "indexes": [ { "keys": ["$where"], "unique": false } ] } ] }"#,
+        r#"{ "collections": [ { "name": "x", "indexes": [ { "keys": [], "unique": false } ] } ] }"#,
+        r#"{ "collections": [] } x"#,
+    ] {
+        assert!(db.apply(bad).is_err(), "{bad}");
+    }
+}

@@ -19,7 +19,8 @@ pub use database::{
 };
 pub mod documents;
 pub use documents::{
-    Change, Comparison, Doc, Documents, DocumentsTransaction, Filter, Order, Search,
+    Accumulator, Change, Comparison, Doc, Documents, DocumentsTransaction, Filter, Order, Search,
+    Stage,
 };
 
 use ambit_caps::{Clock, Kv, Random};
@@ -734,8 +735,8 @@ enum MongoDone {
 }
 
 /// `Mongo.run_host!`: one operation on the app's document database. `op` is 1 find, 2 count,
-/// 3 insert, 4 insert if new, 5 update, 6 delete; the arguments come in the order of
-/// `Mongo.roc`.
+/// 3 insert, 4 insert if new, 5 update, 6 delete, 7 aggregate (the stages in `document`), 8 count
+/// of an aggregation; the arguments come in the order of `Mongo.roc`.
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_mongo_run(
     op: u8,
@@ -793,6 +794,20 @@ pub extern "C" fn roc_mongo_run(
                         .map(MongoDone::Counted),
                     6 => store
                         .delete(collection, &documents::filter_from_nodes(&filter)?)
+                        .map(MongoDone::Counted),
+                    7 => store
+                        .aggregate(
+                            collection,
+                            &search()?,
+                            &documents::stages_from_nodes(&document)?,
+                        )
+                        .map(MongoDone::Found),
+                    8 => store
+                        .aggregate_count(
+                            collection,
+                            &search()?,
+                            &documents::stages_from_nodes(&document)?,
+                        )
                         .map(MongoDone::Counted),
                     other => Err(DbError::new("2", format!("no operation {other}"))),
                 }

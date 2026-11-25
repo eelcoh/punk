@@ -2062,6 +2062,9 @@ pub const Emitter = struct {
     /// The names of the platform's `Doc` (`Doc`), and the members its
     /// import exposes: `Mongo.validate` reads decoders made of them.
     doc_aliases: std.ArrayList([]const u8) = .empty,
+    /// The names of the platform's `Mongo`, for the names in the arguments
+    /// of `Mongo.lookup` and `Mongo.group` (P302).
+    mongo_aliases: std.ArrayList([]const u8) = .empty,
     doc_exposed: std.ArrayList([]const u8) = .empty,
     /// The name the file uses for the platform's `Db` module, whose
     /// `Db.filter`, `Db.all`, ... make the queries of query.zig.
@@ -2177,6 +2180,12 @@ pub const Emitter = struct {
         .{ .module = "Mongo", .member = "collection" },
         .{ .module = "Mongo", .member = "sortBy" },
         .{ .module = "Mongo", .member = "sortByDescending" },
+        .{ .module = "Mongo", .member = "lookup" },
+        .{ .module = "Mongo", .member = "group" },
+        .{ .module = "Mongo", .member = "sum" },
+        .{ .module = "Mongo", .member = "min" },
+        .{ .module = "Mongo", .member = "max" },
+        .{ .module = "Mongo", .member = "avg" },
         .{ .module = "Filter", .member = "equals" },
         .{ .module = "Filter", .member = "notEquals" },
         .{ .module = "Filter", .member = "lessThan" },
@@ -3089,6 +3098,7 @@ pub const Emitter = struct {
                 while (names.next()) |n| if (std.mem.eql(u8, n, f.member)) try e.mongo_names.append(e.a, .{ .name = f.member, .what = what });
             };
             if (imp.package != null and std.mem.eql(u8, imp.module, "Mongo")) {
+                try e.mongo_aliases.append(e.a, imp.alias);
                 const members = [_]struct { []const u8, mongo_schema.Member }{ .{ "collection", .collection }, .{ "index", .index }, .{ "unique", .unique }, .{ "validate", .validate } };
                 for (members) |m| {
                     try e.mongo_schema_names.append(e.a, .{ .name = try std.fmt.allocPrint(e.a, "{s}.{s}", .{ imp.alias, m[0] }), .member = m[1] });
@@ -3152,6 +3162,51 @@ pub const Emitter = struct {
             }
         }
         return e.errAtRule(at, .mongo_name_not_literal, try std.fmt.allocPrint(e.a, "'{s}' takes the {s} name as text written right here, as in {s}: a name made while the program runs could be chosen by a request. Only values can change, as Bson values.", .{ m.name, kind, example }));
+    }
+
+    /// Rule P302 for the names inside the arguments of `Mongo.lookup` (the
+    /// fields of its record) and `Mongo.group` (the names of the new fields).
+    fn checkMongoStage(e: *Emitter, name: []const u8, args: []*Expr) Error!void {
+        const member = for (e.mongo_aliases.items) |alias| {
+            if (name.len > alias.len + 1 and std.mem.startsWith(u8, name, alias) and name[alias.len] == '.') break name[alias.len + 1 ..];
+        } else return;
+        const is_lookup = std.mem.eql(u8, member, "lookup");
+        const is_group = std.mem.eql(u8, member, "group");
+        if (!is_lookup and !is_group) return;
+        if (args.len < 2) return;
+        var arg = args[1];
+        while (arg.* == .paren) arg = arg.paren;
+        if (is_lookup) {
+            const example = "Mongo.lookup \"person\" { from = people, localField = \"owner\", foreignField = \"_id\" }";
+            if (arg.* != .record or arg.record.base != null) {
+                return e.errAtRule(name, .mongo_name_not_literal, try std.fmt.allocPrint(e.a, "'{s}' takes its fields in a record written right here, as in {s}", .{ name, example }));
+            }
+            for (arg.record.fields) |f| {
+                if (std.mem.eql(u8, f.name, "from")) continue;
+                var one = [_]*Expr{f.value orelse return e.errAtRule(f.name, .mongo_name_not_literal, try std.fmt.allocPrint(e.a, "the {s} of '{s}' is a field name written right here, as in {s}", .{ f.name, name, example }))};
+                try e.checkMongoName(f.name, .{ .name = name, .what = .field }, &one);
+            }
+            return;
+        }
+        const example = "Mongo.group \"owner\" [(\"links\", Mongo.count), (\"visits\", Mongo.sum \"visits\")]";
+        if (arg.* != .list) {
+            return e.errAtRule(name, .mongo_name_not_literal, try std.fmt.allocPrint(e.a, "'{s}' takes the fields of a group in a list written right here, as in {s}", .{ name, example }));
+        }
+        for (arg.list) |item_in| {
+            var item = item_in;
+            while (item.* == .paren) item = item.paren;
+            if (item.* != .tuple or item.tuple.len != 2) {
+                return e.errAtRule(name, .mongo_name_not_literal, try std.fmt.allocPrint(e.a, "each field of '{s}' is a pair of its name and what it holds, as in {s}", .{ name, example }));
+            }
+            var one = [_]*Expr{item.tuple[0]};
+            try e.checkMongoName(name, .{ .name = name, .what = .field }, &one);
+            var lit = item.tuple[0];
+            while (lit.* == .paren) lit = lit.paren;
+            const text = lit.string[1 .. lit.string.len - 1];
+            if (std.mem.findScalar(u8, text, '.') != null or std.mem.eql(u8, text, "_id")) {
+                return e.errAtRule(lit.string, .mongo_name_not_literal, try std.fmt.allocPrint(e.a, "\"{s}\" can't be the name of a field of a group: a new field has a name of one part, and `_id` is the key", .{text}));
+            }
+        }
     }
 
     /// Rule P301: the SQL of a query is text in the program, never text made
@@ -3399,6 +3454,7 @@ pub const Emitter = struct {
         const f_ident = if (func.* == .paren and func.paren.* == .ident) func.paren else func;
         if (f_ident.* == .ident and e.isSqlQuery(f_ident.ident)) try e.checkSqlLiteral(f_ident.ident, args);
         if (f_ident.* == .ident) if (e.mongoName(f_ident.ident)) |m| try e.checkMongoName(f_ident.ident, m, args);
+        if (f_ident.* == .ident) try e.checkMongoStage(f_ident.ident, args);
         if (f_ident.* == .ident) if (mongo_schema.member(e, f_ident.ident)) |m| if (m != .collection and !e.mongo_schema_calls.contains(f_ident)) {
             const example = if (m == .validate) "linkDecoder" else "[\"created\"]";
             return e.errAtRule(f_ident.ident, .mongo_schema, try std.fmt.allocPrint(e.a, "'{s}' belongs to the declaration of a collection, at the top of the app: links = Mongo.collection \"links\" |> {s} {s}", .{ f_ident.ident, f_ident.ident, example }));

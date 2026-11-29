@@ -366,3 +366,61 @@ fn a_broken_mongo_json_is_an_error() {
         assert!(db.apply(bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn mongo_json_sets_and_drops_validators() {
+    let Some(db) = testing::database("punk_mongo_validator", &[("links", Access::ReadWrite)])
+    else {
+        return;
+    };
+    let with = r#"{
+  "collections": [
+    {
+      "name": "links",
+      "indexes": [],
+      "validator": {
+        "title": "punk",
+        "bsonType": "object",
+        "required": ["_id", "url", "created"],
+        "properties": {
+          "_id": { "bsonType": "string" },
+          "url": { "bsonType": "string" },
+          "created": { "bsonType": ["int", "long"] },
+          "owner": { "anyOf": [{ "bsonType": "string" }, { "bsonType": "null" }] }
+        }
+      }
+    }
+  ]
+}
+"#;
+    db.apply(with).unwrap();
+    db.apply(with).unwrap();
+    db.insert("links", &link("a", "https://a.test", 1)).unwrap();
+    // A document the decoder couldn't read is refused when it is written.
+    let wrong = object(&[
+        ("_id", text("b")),
+        ("url", Doc::Int(5)),
+        ("created", Doc::Int(1)),
+    ]);
+    assert_eq!(db.insert("links", &wrong).unwrap_err().code, "121");
+    let missing = object(&[("_id", text("c")), ("url", text("https://c.test"))]);
+    assert_eq!(db.insert("links", &missing).unwrap_err().code, "121");
+    assert_eq!(
+        db.update(
+            "links",
+            &equals("_id", text("a")),
+            &[Change::Set("owner".into(), Doc::Int(3))]
+        )
+        .unwrap_err()
+        .code,
+        "121"
+    );
+    // Without it in mongo.json, punk's validator goes.
+    db.apply(r#"{ "collections": [] }"#).unwrap();
+    db.insert("links", &missing).unwrap();
+    // A validator with an operator of Mongo's own is no JSON schema.
+    assert!(
+        db.apply(r#"{ "collections": [ { "name": "links", "indexes": [], "validator": { "$where": "true" } } ] }"#)
+            .is_err()
+    );
+}

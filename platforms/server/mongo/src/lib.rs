@@ -124,6 +124,86 @@ impl Mongo {
             .map_err(mongo_error)
     }
 
+    /// Applies the app's `mongo.json` (what `punk check --schema` writes next to it): makes the
+    /// collections it names, and the indexes it declares, and drops the indexes punk made that
+    /// it no longer declares, in any collection. Indexes punk makes are named `punk_...`; others
+    /// (`_id`, the wiring's [`Mongo::unique_index`]) stay, and one with the same fields and
+    /// uniqueness counts as there already. For the wiring, when the server starts: not limited
+    /// to the collections the app may use.
+    pub fn apply(&self, mongo_json: &str) -> Result<(), DbError> {
+        let schema = schema::parse(mongo_json)?;
+        let existing = self
+            .database
+            .list_collection_names()
+            .run()
+            .map_err(mongo_error)?;
+        for collection in &schema {
+            if !existing.contains(&collection.name) {
+                match self.database.create_collection(&collection.name).run() {
+                    Ok(()) => tracing::info!(collection = collection.name, "collection made"),
+                    // Made by another server at the same moment.
+                    Err(e) if mongo_error(e.clone()).code == "48" => {}
+                    Err(e) => return Err(mongo_error(e)),
+                }
+            }
+        }
+        let mut names = existing;
+        for collection in &schema {
+            if !names.contains(&collection.name) {
+                names.push(collection.name.clone());
+            }
+        }
+        for name in &names {
+            let coll = self.collection(name);
+            let declared: &[schema::Index] = schema
+                .iter()
+                .find(|c| &c.name == name)
+                .map(|c| c.indexes.as_slice())
+                .unwrap_or(&[]);
+            let indexes: Vec<mongodb::IndexModel> = coll
+                .list_indexes()
+                .run()
+                .map_err(mongo_error)?
+                .collect::<Result<_, _>>()
+                .map_err(mongo_error)?;
+            for index in &indexes {
+                let Some(have) = index.options.as_ref().and_then(|o| o.name.clone()) else {
+                    continue;
+                };
+                if have.starts_with("punk_") && !declared.iter().any(|d| d.name() == have) {
+                    coll.drop_index(&have).run().map_err(mongo_error)?;
+                    tracing::info!(collection = name, index = have, "index dropped");
+                }
+            }
+            for want in declared {
+                let keys = want.keys();
+                let there = indexes.iter().any(|index| {
+                    let unique = index
+                        .options
+                        .as_ref()
+                        .and_then(|o| o.unique)
+                        .unwrap_or(false);
+                    index.keys == keys && unique == want.unique
+                });
+                if there {
+                    continue;
+                }
+                let model = mongodb::IndexModel::builder()
+                    .keys(keys)
+                    .options(
+                        mongodb::options::IndexOptions::builder()
+                            .name(want.name())
+                            .unique(want.unique)
+                            .build(),
+                    )
+                    .build();
+                coll.create_index(model).run().map_err(mongo_error)?;
+                tracing::info!(collection = name, index = want.name(), "index made");
+            }
+        }
+        Ok(())
+    }
+
     fn may(
         &self,
         collection: &str,
@@ -566,6 +646,223 @@ pub mod testing {
             mongo = mongo.allow(collection, *access);
         }
         Some(mongo)
+    }
+}
+
+/// `mongo.json`: the collections of the app and their indexes, as `punk check --schema` writes
+/// them. Read with a small JSON reader of its own (no JSON crate for one file).
+mod schema {
+    use super::*;
+
+    pub struct Collection {
+        pub name: String,
+        pub indexes: Vec<Index>,
+    }
+
+    pub struct Index {
+        pub fields: Vec<String>,
+        pub unique: bool,
+    }
+
+    impl Index {
+        /// `punk_owner_created`, `punk_url_unique`.
+        pub fn name(&self) -> String {
+            let mut name = format!("punk_{}", self.fields.join("_"));
+            if self.unique {
+                name.push_str("_unique");
+            }
+            name
+        }
+
+        pub fn keys(&self) -> Document {
+            let mut keys = Document::new();
+            for field in &self.fields {
+                keys.insert(field, 1);
+            }
+            keys
+        }
+    }
+
+    fn bad(message: impl Into<String>) -> DbError {
+        DbError::new("2", format!("mongo.json: {}", message.into()))
+    }
+
+    pub fn parse(text: &str) -> Result<Vec<Collection>, DbError> {
+        let mut json = Json {
+            text: text.as_bytes(),
+            at: 0,
+        };
+        let value = json.value()?;
+        json.space();
+        if json.at != json.text.len() {
+            return Err(bad("text after the end"));
+        }
+        let Bson::Document(top) = value else {
+            return Err(bad("not an object"));
+        };
+        let collections = top
+            .get_array("collections")
+            .map_err(|_| bad("no list \"collections\""))?;
+        let mut out = Vec::new();
+        for c in collections {
+            let Bson::Document(c) = c else {
+                return Err(bad("a collection is not an object"));
+            };
+            let name = c
+                .get_str("name")
+                .map_err(|_| bad("a collection without a name"))?;
+            punk_server::documents::check_collection(name)?;
+            let mut indexes = Vec::new();
+            for index in c
+                .get_array("indexes")
+                .map_err(|_| bad(format!("{name}: no list \"indexes\"")))?
+            {
+                let Bson::Document(index) = index else {
+                    return Err(bad(format!("{name}: an index is not an object")));
+                };
+                let mut fields = Vec::new();
+                for key in index
+                    .get_array("keys")
+                    .map_err(|_| bad(format!("{name}: an index without keys")))?
+                {
+                    let Bson::String(field) = key else {
+                        return Err(bad(format!("{name}: a key is not text")));
+                    };
+                    punk_server::documents::check_field(field)?;
+                    fields.push(field.clone());
+                }
+                if fields.is_empty() {
+                    return Err(bad(format!("{name}: an index without keys")));
+                }
+                let unique = index
+                    .get_bool("unique")
+                    .map_err(|_| bad(format!("{name}: an index without \"unique\"")))?;
+                indexes.push(Index { fields, unique });
+            }
+            out.push(Collection {
+                name: name.to_owned(),
+                indexes,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Objects, lists, text, whole numbers, `true`, `false` and `null`: what `mongo.json` has.
+    struct Json<'a> {
+        text: &'a [u8],
+        at: usize,
+    }
+
+    impl Json<'_> {
+        fn space(&mut self) {
+            while self.text.get(self.at).is_some_and(u8::is_ascii_whitespace) {
+                self.at += 1;
+            }
+        }
+
+        fn eat(&mut self, byte: u8) -> bool {
+            self.space();
+            if self.text.get(self.at) == Some(&byte) {
+                self.at += 1;
+                true
+            } else {
+                false
+            }
+        }
+
+        fn expect(&mut self, byte: u8) -> Result<(), DbError> {
+            if self.eat(byte) {
+                Ok(())
+            } else {
+                Err(bad(format!(
+                    "expected '{}' at byte {}",
+                    byte as char, self.at
+                )))
+            }
+        }
+
+        fn value(&mut self) -> Result<Bson, DbError> {
+            self.space();
+            match self.text.get(self.at) {
+                Some(b'{') => {
+                    self.at += 1;
+                    let mut out = Document::new();
+                    if self.eat(b'}') {
+                        return Ok(Bson::Document(out));
+                    }
+                    loop {
+                        self.space();
+                        let key = self.string()?;
+                        self.expect(b':')?;
+                        let value = self.value()?;
+                        out.insert(key, value);
+                        if self.eat(b'}') {
+                            return Ok(Bson::Document(out));
+                        }
+                        self.expect(b',')?;
+                    }
+                }
+                Some(b'[') => {
+                    self.at += 1;
+                    let mut out = Vec::new();
+                    if self.eat(b']') {
+                        return Ok(Bson::Array(out));
+                    }
+                    loop {
+                        out.push(self.value()?);
+                        if self.eat(b']') {
+                            return Ok(Bson::Array(out));
+                        }
+                        self.expect(b',')?;
+                    }
+                }
+                Some(b'"') => Ok(Bson::String(self.string()?)),
+                Some(b't') if self.text[self.at..].starts_with(b"true") => {
+                    self.at += 4;
+                    Ok(Bson::Boolean(true))
+                }
+                Some(b'f') if self.text[self.at..].starts_with(b"false") => {
+                    self.at += 5;
+                    Ok(Bson::Boolean(false))
+                }
+                Some(b'n') if self.text[self.at..].starts_with(b"null") => {
+                    self.at += 4;
+                    Ok(Bson::Null)
+                }
+                Some(b'-' | b'0'..=b'9') => {
+                    let start = self.at;
+                    self.at += 1;
+                    while self.text.get(self.at).is_some_and(u8::is_ascii_digit) {
+                        self.at += 1;
+                    }
+                    std::str::from_utf8(&self.text[start..self.at])
+                        .ok()
+                        .and_then(|n| n.parse::<i64>().ok())
+                        .map(Bson::Int64)
+                        .ok_or_else(|| bad(format!("a number at byte {start}")))
+                }
+                _ => Err(bad(format!("unexpected text at byte {}", self.at))),
+            }
+        }
+
+        /// Text without escapes: punk writes names without them.
+        fn string(&mut self) -> Result<String, DbError> {
+            if self.text.get(self.at) != Some(&b'"') {
+                return Err(bad(format!("expected text at byte {}", self.at)));
+            }
+            let start = self.at + 1;
+            let end = self.text[start..]
+                .iter()
+                .position(|&b| b == b'"' || b == b'\\')
+                .map(|n| start + n)
+                .ok_or_else(|| bad("text without its end"))?;
+            if self.text[end] == b'\\' {
+                return Err(bad(format!("an escape at byte {end}")));
+            }
+            self.at = end + 1;
+            String::from_utf8(self.text[start..end].to_vec())
+                .map_err(|_| bad("text that isn't UTF-8"))
+        }
     }
 }
 

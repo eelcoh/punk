@@ -27,6 +27,7 @@ const rules = @import("rules.zig");
 const query = @import("query.zig");
 const rawsql = @import("rawsql.zig");
 const migrate = @import("migrate.zig");
+const mongo_schema = @import("mongo_schema.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Interface = interface.Interface;
@@ -57,6 +58,10 @@ pub const Resolver = struct {
     /// The `schema.sql` next to the module, null when there is none. A
     /// module with tables has to match it (P405, migrate.zig).
     schema: *const fn (ctx: ?*anyopaque, arena: Allocator) ?[]const u8 = noSchema,
+    /// The `mongo.json` next to the module, null when there is none. The
+    /// indexes of an app's collections have to match it (P304,
+    /// mongo_schema.zig).
+    mongo_schema: *const fn (ctx: ?*anyopaque, arena: Allocator) ?[]const u8 = noSchema,
 
     fn noSchema(_: ?*anyopaque, _: Allocator) ?[]const u8 {
         return null;
@@ -230,6 +235,21 @@ pub fn schemaWith(arena: Allocator, src: []const u8, existing: ?[]const u8, diag
 }
 
 pub const SchemaResult = migrate.Result;
+
+/// What `punk check --schema` writes to the app's `mongo.json`: the indexes
+/// of its collections (mongo_schema.zig). Null when the app declares none
+/// and `existing` (its `mongo.json`) is null.
+pub fn mongoSchemaWith(arena: Allocator, src: []const u8, existing: ?[]const u8, diag: *Diagnostic, resolver: ?Resolver) Error!?[]const u8 {
+    const toks = try lex(arena, src, diag);
+    var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
+    const items = try p.parseModule();
+    try renamePackages(arena, items);
+    var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
+    try e.findSqlQuery(items);
+    const collections = try mongo_schema.collect(&e, items);
+    if (collections.len == 0 and existing == null) return null;
+    return try mongo_schema.json(arena, collections);
+}
 
 pub fn punkInterface(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: ?Resolver) Error!Interface {
     const toks = try lex(arena, src, diag);
@@ -2034,6 +2054,11 @@ pub const Emitter = struct {
     /// (`Mongo.collection`, `Filter.equals`, `equals` when it is exposed):
     /// that name has to be written in the program (rule P302).
     mongo_names: std.ArrayList(MongoName) = .empty,
+    /// The names that mean `Mongo.collection`, `Mongo.index` and
+    /// `Mongo.unique`, and the calls of the last two that are part of a
+    /// collection's declaration (mongo_schema.zig, rule P304).
+    mongo_schema_names: std.ArrayList(mongo_schema.Name) = .empty,
+    mongo_schema_calls: std.AutoHashMapUnmanaged(*Expr, void) = .empty,
     /// The name the file uses for the platform's `Db` module, whose
     /// `Db.filter`, `Db.all`, ... make the queries of query.zig.
     db_alias: ?[]const u8 = null,
@@ -2054,7 +2079,7 @@ pub const Emitter = struct {
     /// or migration it declares): the import that brought it in.
     foreign_at: ?[]const u8 = null,
 
-    const MongoName = struct { name: []const u8, what: enum { collection, field } };
+    pub const MongoName = struct { name: []const u8, what: enum { collection, field } };
     pub const ImportedRecord = struct { alias: []const u8, columns: ?[]const query.Column };
 
     /// A table of the program, and where an error about it points: its
@@ -2230,6 +2255,12 @@ pub const Emitter = struct {
         // The app's schema.sql holds the tables of the whole program, so
         // the app checks them; a module's tables come in through it.
         if (moduleHeaderName(items) == null) if (e.resolver) |r| if (r.schema != Resolver.noSchema) try migrate.check(e, items, r.schema(r.ctx, e.a));
+        // The indexes of the collections are in the app's mongo.json.
+        const collections = try mongo_schema.collect(e, items);
+        if (moduleHeaderName(items) != null and collections.len > 0) {
+            return e.errAtRule(collections[0].at, .mongo_schema, "the indexes of a collection are declared in the app for now, next to its mongo.json: move the collection there");
+        }
+        if (moduleHeaderName(items) == null) if (e.resolver) |r| if (r.mongo_schema != Resolver.noSchema) try mongo_schema.check(e, collections, r.mongo_schema(r.ctx, e.a));
         try e.bindItems(items);
         if (moduleHeaderName(items) != null) {
             const iface = try e.interfaceOf(items);
@@ -3053,6 +3084,15 @@ pub const Emitter = struct {
                 var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
                 while (names.next()) |n| if (std.mem.eql(u8, n, f.member)) try e.mongo_names.append(e.a, .{ .name = f.member, .what = what });
             };
+            if (imp.package != null and std.mem.eql(u8, imp.module, "Mongo")) {
+                const members = [_]struct { []const u8, mongo_schema.Member }{ .{ "collection", .collection }, .{ "index", .index }, .{ "unique", .unique } };
+                for (members) |m| {
+                    try e.mongo_schema_names.append(e.a, .{ .name = try std.fmt.allocPrint(e.a, "{s}.{s}", .{ imp.alias, m[0] }), .member = m[1] });
+                    const list = imp.exposing orelse continue;
+                    var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
+                    while (names.next()) |n| if (std.mem.eql(u8, n, m[0])) try e.mongo_schema_names.append(e.a, .{ .name = m[0], .member = m[1] });
+                }
+            }
             if (imp.package == null or !std.mem.eql(u8, imp.module, "Sql")) continue;
             try e.sql_query_names.append(e.a, try std.fmt.allocPrint(e.a, "{s}.query", .{imp.alias}));
             const list = imp.exposing orelse continue;
@@ -3075,7 +3115,7 @@ pub const Emitter = struct {
     /// program, as the SQL of P301: a request can't choose which collection
     /// a query reads or which field it compares, and a name can't be one of
     /// Mongo's operators (`$where`, `$ne`). Values are always `Bson` values.
-    fn checkMongoName(e: *Emitter, at: []const u8, m: MongoName, args: []*Expr) Error!void {
+    pub fn checkMongoName(e: *Emitter, at: []const u8, m: MongoName, args: []*Expr) Error!void {
         const kind = if (m.what == .collection) "collection" else "field";
         const example = if (m.what == .collection) "Mongo.collection \"links\"" else "Filter.equals \"url\" (Bson.text url)";
         if (args.len > 0) {
@@ -3348,6 +3388,9 @@ pub const Emitter = struct {
         const f_ident = if (func.* == .paren and func.paren.* == .ident) func.paren else func;
         if (f_ident.* == .ident and e.isSqlQuery(f_ident.ident)) try e.checkSqlLiteral(f_ident.ident, args);
         if (f_ident.* == .ident) if (e.mongoName(f_ident.ident)) |m| try e.checkMongoName(f_ident.ident, m, args);
+        if (f_ident.* == .ident) if (mongo_schema.member(e, f_ident.ident)) |m| if (m != .collection and !e.mongo_schema_calls.contains(f_ident)) {
+            return e.errAtRule(f_ident.ident, .mongo_schema, try std.fmt.allocPrint(e.a, "'{s}' declares an index of a collection, with the collection, at the top of the app: links = Mongo.collection \"links\" |> {s} [\"created\"]", .{ f_ident.ident, f_ident.ident }));
+        };
         if (f_ident.* == .ident) if (query.member(e, f_ident.ident)) |m| return query.emit(e, f_ident.ident, m, args);
         if (f_ident.* == .ident) if (try e.helperFor(f_ident.ident)) |h| if (h.tmpl) |tmpl| if (args.len == h.arity) {
             try e.markAt(f_ident.ident, 0);

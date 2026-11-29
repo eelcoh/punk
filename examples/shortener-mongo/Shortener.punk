@@ -58,10 +58,13 @@ type alias Link =
     , created : Int
     }
 
--- The links, one document each, with the id of the link as the document's `_id`.
+-- The links, one document each, with the id of the link as the document's
+-- `_id`. `GET /stats` looks for the most visited, so `visits` has an index
+-- (in `mongo.json`, which the wiring applies when the server starts).
 links : Mongo.Collection
 links =
     Mongo.collection "links"
+        |> Mongo.index ["visits"]
 
 linkDecoder : Doc.Decoder Link
 linkDecoder =

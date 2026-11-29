@@ -1573,6 +1573,72 @@ test "rules: Mongo collection and field names are text in the program" {
     try checkRule("app [main!] { Platform: platform \"p.roc\" }\n\nimport Platform.Filter exposing [equals]\n\nf = fn n, v -> equals n v\n", 5, 16, .mongo_name_not_literal);
 }
 
+test "Mongo indexes: declared with the collection, written to mongo.json (P304)" {
+    const head = "app [main!] { Platform: platform \"p.roc\" }\n\nimport Platform.Mongo\n\n";
+    const src = head ++
+        \\links : Mongo.Collection
+        \\links =
+        \\    Mongo.collection "links"
+        \\        |> Mongo.index ["created"]
+        \\        |> Mongo.unique ["owner", "url"]
+        \\
+        \\plain = Mongo.collection "plain"
+        \\
+        \\visits = Mongo.index ["at"] (Mongo.collection "visits")
+        \\
+    ;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: punk.Diagnostic = .{};
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&files)), .read = Files.read };
+    const json = (try mod.mongoSchemaAt(a, "app/main.punk", src, null, &diag, reader)).?;
+    try std.testing.expectEqualStrings(
+        \\{
+        \\  "collections": [
+        \\    {
+        \\      "name": "links",
+        \\      "indexes": [
+        \\        { "keys": ["created"], "unique": false },
+        \\        { "keys": ["owner", "url"], "unique": true }
+        \\      ]
+        \\    },
+        \\    {
+        \\      "name": "visits",
+        \\      "indexes": [
+        \\        { "keys": ["at"], "unique": false }
+        \\      ]
+        \\    }
+        \\  ]
+        \\}
+        \\
+    , json);
+    // With it next to the app, the app compiles; Mongo.index gives the collection.
+    const with = Files{ .entries = try std.mem.concat(a, [2][]const u8, &.{ files.entries, &.{.{ "app/mongo.json", json }} }) };
+    const out = try mod.toRocWith(a, "app/main.punk", src, .{ .ctx = @ptrCast(@constCast(&with)), .read = Files.read });
+    // (Without the platform on disk, in punk's order.)
+    try std.testing.expect(std.mem.find(u8, out, "links = Mongo.unique([\"owner\", \"url\"], Mongo.index([\"created\"], Mongo.collection(\"links\")))") != null);
+    // Without it, or with another, it doesn't.
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/main.punk", src, reader));
+    const other = Files{ .entries = try std.mem.concat(a, [2][]const u8, &.{ files.entries, &.{.{ "app/mongo.json", "{\n  \"collections\": []\n}\n" }} }) };
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/main.punk", src, .{ .ctx = @ptrCast(@constCast(&other)), .read = Files.read }));
+    // An app without indexes needs no mongo.json; once it has one, it says so.
+    try std.testing.expect((try mod.mongoSchemaAt(a, "app/main.punk", head ++ "plain = Mongo.collection \"plain\"\n", null, &diag, reader)) == null);
+    try std.testing.expectEqualStrings("{\n  \"collections\": []\n}\n", (try mod.mongoSchemaAt(a, "app/main.punk", head ++ "plain = Mongo.collection \"plain\"\n", json, &diag, reader)).?);
+
+    // An index outside the declaration of its collection.
+    try checkRule(head ++ "f = fn c -> c |> Mongo.index [\"at\"]\n", 5, 18, .mongo_schema);
+    try checkRule(head ++ "f = fn _ -> Mongo.collection \"x\" |> Mongo.index [\"at\"]\n", 5, 37, .mongo_schema);
+    // Field names as P302 says, in a list.
+    try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.index \"at\"\n", 5, 29, .mongo_schema);
+    try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.index [\"$at\"]\n", 5, 42, .mongo_name_not_literal);
+    try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.index [\"a\", \"a\"]\n", 5, 47, .mongo_schema);
+    try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.index [\"a\"] |> Mongo.unique [\"a\"]\n", 5, 50, .mongo_schema);
+    try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.index [\"a\"]\nd = Mongo.collection \"x\" |> Mongo.index [\"b\"]\n", 6, 29, .mongo_schema);
+    // In a module, for now not.
+    try checkRule("module M exposing (c)\n\nimport pf.Mongo\n\nc : Mongo.Collection\nc = Mongo.collection \"x\" |> Mongo.index [\"a\"]\n", 6, 29, .mongo_schema);
+}
+
 test "rules: what a module exposes has a type annotation" {
     try checkRule("module M exposing (double)\n\ndouble = fn x -> x * 2\n", 3, 1, .exposed_without_annotation);
     try checkError("module M exposing (..)\n\nf : I64 -> I64\nf = fn x -> x\n\ng = fn x -> x\n", 6, "'g' is exposed, so it needs a type annotation");

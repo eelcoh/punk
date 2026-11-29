@@ -1,0 +1,10 @@
+{
+  "collections": [
+    {
+      "name": "links",
+      "indexes": [
+        { "keys": ["visits"], "unique": false }
+      ]
+    }
+  ]
+}

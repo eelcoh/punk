@@ -54,7 +54,7 @@ expect toRoute (Http.request Get "/hello") == Just Hello
 | `Sql` | `query : Str -> List Sql.Param -> Sql.Query` (the SQL is a literal, rule P301), parameters `text`, `int`, `float`, `bool`, `posix`, `uuid`, `dec`, `json` (JSON text), `null`, `nullable` |
 | `Db` | the query language: `table` declarations and pipelines (`links \|> Db.filter f \|> Db.first`), `run! : Db.Query a => Result a _`, `toSql` |
 | `Row` | decoders as Elm's `Json.Decode`: `field "url" Row.text`, columns `int`, `float`, `text`, `bool`, `posix`, `uuid`, `dec`, `json` (its text), `nullable`, `mapColumn`, `tryColumn` (`Row.tryColumn Value.parse Row.json`); `map` to `map5`, `succeed`, `fail`, `andThen` |
-| `Mongo` | `collection "links"`, searches `find filter`, `sortBy`, `sortByDescending`, `drop`, `take`, run with `all! decoder`, `first! decoder`, `count!`; `insert! document`, `insertIfNew!`, `update! filter changes`, `delete! filter`; `transaction! (fn _ -> ...)`; indexes with `index ["field"]`, `unique ["field"]`, a validator with `validate decoder` |
+| `Mongo` | `collection "links"`, searches `find filter`, `sortBy`, `sortByDescending`, `drop`, `take`, run with `all! decoder`, `first! decoder`, `count!`; `insert! document`, `insertIfNew!`, `update! filter changes`, `delete! filter`; `transaction! (fn _ -> ...)`; aggregations with `lookup "person" { from, localField, foreignField }` and `group "owner" [("links", count), ("visits", sum "visits")]`; indexes with `index ["field"]`, `unique ["field"]`, a validator with `validate decoder` |
 | `Bson` | values for documents, as Elm's `Json.Encode`: `text`, `int`, `float`, `bool`, `null`, `nullable`, `list`, `object [("url", Bson.text url)]`, `objectId`, `time` (a `Posix`) |
 | `Doc` | decoders for documents, as Elm's `Json.Decode`: `field "url" Doc.text`, `optionalField`, `int`, `float`, `text`, `bool`, `objectId`, `time` (a `Posix`), `list`, `nullable`, `map` to `map5`, `andThen`, `oneOf`, `succeed`, `fail`, `decode` |
 | `Filter` | `equals`, `notEquals`, `lessThan`, `atMost`, `greaterThan`, `atLeast`, `oneOf`, `exists`, `missing` (each `"field" value`), `all [..]`, `any [..]`, `everything` |
@@ -430,6 +430,28 @@ visit! = fn id ->
   validator refuses, "13" a collection the app may not use, "6" no server.
   `Mongo.insertIfNew!` gives `False` instead of "11000". The shortener
   answers 503 for a `MongoErr` and 500 for a `DocErr`.
+- **Lookups and groups.** A search can take the documents of another
+  collection with it, and group what it finds (an aggregation pipeline,
+  which the host writes as it writes a filter):
+
+  ```
+  links
+      |> Mongo.find Filter.everything
+      |> Mongo.lookup "person" { from = people, localField = "owner", foreignField = "_id" }
+      |> Mongo.group "url" [ ("links", Mongo.count), ("visits", Mongo.sum "visits") ]
+      |> Mongo.sortByDescending "links"
+      |> Mongo.all! urlStatsDecoder
+  ```
+
+  `Mongo.lookup` gives each document a new field, the list of documents of
+  the other collection that match (`$lookup`); the wiring has to let the
+  app read that collection ("13" otherwise). `Mongo.group` makes one
+  document per value of the field, as its `_id`, with fields of
+  `Mongo.count`, `Mongo.sum`, `Mongo.min`, `Mongo.max` and `Mongo.avg`
+  (`$group`). The filter comes first, then the lookups and groups in their
+  order, then `sortBy`, `drop` and `take`, which see the documents the
+  stages made. Every name is written in the program (P302). The shortener's
+  `GET /stats/urls` groups and `GET /removed/<id>` looks up.
 - **Indexes and validators in the program.** A collection declares its
   indexes, and the decoder of its documents, at the top of the app (P304):
 
@@ -679,8 +701,8 @@ shortener checks it too).
 - Times, UUIDs, JSON and `numeric` as their own types: convert them in the
   SQL for now.
 
-- Mongo: aggregation pipelines
-  (grouping, `$lookup`), indexes of collections declared in a module,
+- Mongo: grouping by more than one field or by a computed value,
+  `$unwind` and other stages, indexes of collections declared in a module,
   Mongo on hermit (the driver needs tokio).
 - `Kv.scan` (ambit has it): no app needed it yet.
 - A store that survives a restart on hermit (ambit has none there yet either).

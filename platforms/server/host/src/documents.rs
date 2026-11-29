@@ -83,6 +83,36 @@ pub struct Search {
     pub limit: Option<u64>,
 }
 
+/// A step of an aggregation, after the filter of its search and before its order: the documents
+/// of another collection that go with each document, or groups of documents.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stage {
+    /// `$lookup`: each document gets the field `as_field`, a list of the documents of `from`
+    /// whose `foreign_field` equals its `local_field`.
+    Lookup {
+        from: String,
+        local_field: String,
+        foreign_field: String,
+        as_field: String,
+    },
+    /// `$group`: one document per value of `key` (its `_id`), with these fields.
+    Group {
+        key: String,
+        fields: Vec<(String, Accumulator)>,
+    },
+}
+
+/// What a field of a group holds.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Accumulator {
+    /// How many documents the group has.
+    Count,
+    Sum(String),
+    Min(String),
+    Max(String),
+    Avg(String),
+}
+
 /// A document database the app may use. One app, one database: which one, and which of its
 /// collections the app may read or change, is up to the wiring. Errors carry Mongo's error code
 /// as text ("11000" for a duplicate key).
@@ -96,6 +126,29 @@ pub trait Documents: Send + Sync + 'static {
     -> Result<u64, DbError>;
     /// Removes the documents the filter holds for; gives how many.
     fn delete(&self, collection: &str, filter: &Filter) -> Result<u64, DbError>;
+    /// The documents of an aggregation: the search's filter, the stages, then its order, skip
+    /// and limit. A database without aggregations gives error "2".
+    fn aggregate(
+        &self,
+        _collection: &str,
+        _search: &Search,
+        _stages: &[Stage],
+    ) -> Result<Vec<Doc>, DbError> {
+        Err(DbError::new(
+            "2",
+            "this document database has no aggregations",
+        ))
+    }
+    /// How many documents the aggregation gives.
+    fn aggregate_count(
+        &self,
+        collection: &str,
+        search: &Search,
+        stages: &[Stage],
+    ) -> Result<u64, DbError> {
+        self.aggregate(collection, search, stages)
+            .map(|found| found.len() as u64)
+    }
     /// Begins the transaction of `Mongo.transaction!`: the operations of the app go to it until
     /// it ends. A database without transactions gives error "20" (IllegalOperation), as Mongo
     /// does on a server that isn't a replica set.
@@ -137,6 +190,22 @@ impl<T: Documents + ?Sized> Documents for std::sync::Arc<T> {
     }
     fn delete(&self, collection: &str, filter: &Filter) -> Result<u64, DbError> {
         (**self).delete(collection, filter)
+    }
+    fn aggregate(
+        &self,
+        collection: &str,
+        search: &Search,
+        stages: &[Stage],
+    ) -> Result<Vec<Doc>, DbError> {
+        (**self).aggregate(collection, search, stages)
+    }
+    fn aggregate_count(
+        &self,
+        collection: &str,
+        search: &Search,
+        stages: &[Stage],
+    ) -> Result<u64, DbError> {
+        (**self).aggregate_count(collection, search, stages)
     }
     fn begin(&self) -> Result<Box<dyn DocumentsTransaction>, DbError> {
         (**self).begin()
@@ -234,6 +303,9 @@ pub(crate) mod kind {
     pub const INCREMENT: u8 = 32;
     pub const ASCENDING: u8 = 40;
     pub const DESCENDING: u8 = 41;
+    pub const LOOKUP: u8 = 50;
+    pub const GROUP: u8 = 51;
+    pub const ACCUMULATOR: u8 = 52;
 }
 
 /// A `Bson.Node` as plain Rust: its kind, the key it has in an object, how many nodes after it
@@ -418,6 +490,83 @@ pub fn changes_from_nodes(nodes: &[Node]) -> Result<Vec<Change>, DbError> {
         changes.push(reader.change()?);
     }
     Ok(changes)
+}
+
+/// The name of a field an aggregation makes (`as` of a lookup, a field of a group): one key,
+/// not `_id`, no `.` or `$` (it would be read as a path or an operator).
+pub fn check_new_field(name: &str) -> Result<(), DbError> {
+    check_key(name)?;
+    if name.is_empty() || name.contains('.') || name == "_id" {
+        return Err(bad(format!("{name:?} can't be the name of a new field")));
+    }
+    Ok(())
+}
+
+/// The stages the nodes say: a lookup is a node of kind 50 (`name` the new field, `text` the
+/// other collection) with the two fields as text nodes inside; a group one of kind 51 (`name`
+/// the key) with nodes of kind 52 inside (`name` the new field, `text` what it holds, the field
+/// it reads as a text node inside).
+pub fn stages_from_nodes(nodes: &[Node]) -> Result<Vec<Stage>, DbError> {
+    let mut reader = Reader { nodes, at: 0 };
+    let mut stages = Vec::new();
+    let text = |reader: &mut Reader| -> Result<String, DbError> {
+        let node = reader.next()?;
+        if node.kind != kind::TEXT {
+            return Err(bad("expected a field name"));
+        }
+        check_field(&node.text)?;
+        Ok(node.text.clone())
+    };
+    while reader.at < nodes.len() {
+        let node = reader.next()?;
+        let end = reader.end_of(node)?;
+        match node.kind {
+            kind::LOOKUP => {
+                check_collection(&node.text)?;
+                check_new_field(&node.name)?;
+                let local_field = text(&mut reader)?;
+                let foreign_field = text(&mut reader)?;
+                stages.push(Stage::Lookup {
+                    from: node.text.clone(),
+                    local_field,
+                    foreign_field,
+                    as_field: node.name.clone(),
+                });
+            }
+            kind::GROUP => {
+                check_field(&node.name)?;
+                let mut fields = Vec::new();
+                while reader.at < end {
+                    let acc = reader.next()?;
+                    if acc.kind != kind::ACCUMULATOR {
+                        return Err(bad("a group holds accumulators"));
+                    }
+                    check_new_field(&acc.name)?;
+                    if fields.iter().any(|(name, _)| name == &acc.name) {
+                        return Err(bad(format!("the field {:?} twice in a group", acc.name)));
+                    }
+                    let accumulator = match acc.text.as_str() {
+                        "count" => Accumulator::Count,
+                        "sum" => Accumulator::Sum(text(&mut reader)?),
+                        "min" => Accumulator::Min(text(&mut reader)?),
+                        "max" => Accumulator::Max(text(&mut reader)?),
+                        "avg" => Accumulator::Avg(text(&mut reader)?),
+                        other => return Err(bad(format!("no accumulator {other:?}"))),
+                    };
+                    fields.push((acc.name.clone(), accumulator));
+                }
+                stages.push(Stage::Group {
+                    key: node.name.clone(),
+                    fields,
+                });
+            }
+            other => return Err(bad(format!("a node of kind {other} is not a stage"))),
+        }
+        if reader.at != end {
+            return Err(bad("a stage holds other nodes than it says"));
+        }
+    }
+    Ok(stages)
 }
 
 /// The order the nodes say.

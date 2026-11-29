@@ -1571,6 +1571,16 @@ test "rules: Mongo collection and field names are text in the program" {
     try checkRule(head ++ "c = Mongo.collection \"system.users\"\n", 8, 22, .mongo_name_not_literal);
     try checkRule(head ++ "fs = List.map Filter.missing [ \"a\" ]\n", 8, 15, .mongo_name_not_literal);
     try checkRule("app [main!] { Platform: platform \"p.roc\" }\n\nimport Platform.Filter exposing [equals]\n\nf = fn n, v -> equals n v\n", 5, 16, .mongo_name_not_literal);
+    // Lookups and groups: every name written in the program.
+    try translateOk(head ++ "f = fn q, people -> q |> Mongo.lookup \"person\" { from = people, localField = \"owner\", foreignField = \"_id\" }\n");
+    try translateOk(head ++ "f = fn q -> q |> Mongo.group \"owner\" [ (\"links\", Mongo.count), (\"visits\", Mongo.sum \"visits\") ]\n");
+    try checkRule(head ++ "f = fn q, n -> q |> Mongo.lookup n { from = q, localField = \"a\", foreignField = \"b\" }\n", 8, 21, .mongo_name_not_literal);
+    try checkRule(head ++ "f = fn q, p, l -> q |> Mongo.lookup \"x\" { from = p, localField = l, foreignField = \"b\" }\n", 8, 53, .mongo_name_not_literal);
+    try checkRule(head ++ "f = fn q, r -> q |> Mongo.lookup \"x\" r\n", 8, 21, .mongo_name_not_literal);
+    try checkRule(head ++ "f = fn q, k -> q |> Mongo.group k []\n", 8, 21, .mongo_name_not_literal);
+    try checkRule(head ++ "f = fn q, n -> q |> Mongo.group \"o\" [ (n, Mongo.count) ]\n", 8, 21, .mongo_name_not_literal);
+    try checkRule(head ++ "f = fn q -> q |> Mongo.group \"o\" [ (\"_id\", Mongo.count) ]\n", 8, 37, .mongo_name_not_literal);
+    try checkRule(head ++ "f = fn q, a -> q |> Mongo.group \"o\" [ (\"s\", Mongo.sum a) ]\n", 8, 45, .mongo_name_not_literal);
 }
 
 test "Mongo indexes: declared with the collection, written to mongo.json (P304)" {

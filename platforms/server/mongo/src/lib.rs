@@ -30,7 +30,8 @@ use mongodb::error::{ErrorKind, WriteFailure};
 use mongodb::options::{ClientOptions, ServerAddress, Tls, TlsOptions};
 use mongodb::sync::{Client, ClientSession, Database};
 use punk_server::{
-    Change, Comparison, DbError, Doc, Documents, DocumentsTransaction, Filter, Order, Search,
+    Accumulator, Change, Comparison, DbError, Doc, Documents, DocumentsTransaction, Filter, Order,
+    Search, Stage,
 };
 
 /// What the app may do with a collection.
@@ -304,6 +305,114 @@ impl Mongo {
         Ok(found)
     }
 
+    /// The pipeline of an aggregation: `$match` (the filter), the stages, `$sort`, `$skip`,
+    /// `$limit`, and `$count` for a count. Every collection a `$lookup` reads has to be one the
+    /// app may read.
+    fn aggregate_in(
+        &self,
+        session: Option<&mut ClientSession>,
+        collection: &str,
+        search: &Search,
+        stages: &[Stage],
+        count: bool,
+    ) -> Result<Vec<Document>, DbError> {
+        let coll = self.may(collection, false)?;
+        let mut pipeline = vec![doc! { "$match": filter_doc(&search.filter)? }];
+        for stage in stages {
+            pipeline.push(match stage {
+                Stage::Lookup {
+                    from,
+                    local_field,
+                    foreign_field,
+                    as_field,
+                } => {
+                    self.may(from, false)?;
+                    doc! { "$lookup": {
+                        "from": from,
+                        "localField": local_field,
+                        "foreignField": foreign_field,
+                        "as": as_field,
+                    } }
+                }
+                Stage::Group { key, fields } => {
+                    let mut group = doc! { "_id": format!("${key}") };
+                    for (name, accumulator) in fields {
+                        let value = match accumulator {
+                            Accumulator::Count => doc! { "$sum": 1 },
+                            Accumulator::Sum(field) => doc! { "$sum": format!("${field}") },
+                            Accumulator::Min(field) => doc! { "$min": format!("${field}") },
+                            Accumulator::Max(field) => doc! { "$max": format!("${field}") },
+                            Accumulator::Avg(field) => doc! { "$avg": format!("${field}") },
+                        };
+                        group.insert(name, value);
+                    }
+                    doc! { "$group": group }
+                }
+            });
+        }
+        if !search.sort.is_empty() {
+            pipeline.push(doc! { "$sort": sort_doc(&search.sort) });
+        }
+        if search.skip > 0 {
+            pipeline.push(doc! { "$skip": i64::try_from(search.skip).unwrap_or(i64::MAX) });
+        }
+        if let Some(limit) = search.limit {
+            pipeline.push(doc! { "$limit": i64::try_from(limit).unwrap_or(i64::MAX) });
+        }
+        if count {
+            pipeline.push(doc! { "$count": "n" });
+        }
+        let aggregate = coll.aggregate(pipeline);
+        let mut found = Vec::new();
+        match session {
+            None => {
+                for document in aggregate.run().map_err(mongo_error)? {
+                    found.push(document.map_err(mongo_error)?);
+                }
+            }
+            Some(session) => {
+                let mut cursor = aggregate
+                    .session(&mut *session)
+                    .run()
+                    .map_err(mongo_error)?;
+                for document in cursor.iter(session) {
+                    found.push(document.map_err(mongo_error)?);
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    fn aggregate_docs(
+        &self,
+        session: Option<&mut ClientSession>,
+        collection: &str,
+        search: &Search,
+        stages: &[Stage],
+    ) -> Result<Vec<Doc>, DbError> {
+        Ok(self
+            .aggregate_in(session, collection, search, stages, false)?
+            .into_iter()
+            .map(from_document)
+            .collect())
+    }
+
+    fn aggregate_count_in(
+        &self,
+        session: Option<&mut ClientSession>,
+        collection: &str,
+        search: &Search,
+        stages: &[Stage],
+    ) -> Result<u64, DbError> {
+        let found = self.aggregate_in(session, collection, search, stages, true)?;
+        // `$count` gives no document at all for none.
+        Ok(match found.first().and_then(|d| d.get("n")) {
+            Some(Bson::Int32(n)) => u64::try_from(*n).unwrap_or(0),
+            Some(Bson::Int64(n)) => u64::try_from(*n).unwrap_or(0),
+            _ => 0,
+        })
+    }
+
     fn count_in(
         &self,
         session: Option<&mut ClientSession>,
@@ -435,6 +544,24 @@ impl Documents for Mongo {
         self.delete_in(None, collection, filter)
     }
 
+    fn aggregate(
+        &self,
+        collection: &str,
+        search: &Search,
+        stages: &[Stage],
+    ) -> Result<Vec<Doc>, DbError> {
+        self.aggregate_docs(None, collection, search, stages)
+    }
+
+    fn aggregate_count(
+        &self,
+        collection: &str,
+        search: &Search,
+        stages: &[Stage],
+    ) -> Result<u64, DbError> {
+        self.aggregate_count_in(None, collection, search, stages)
+    }
+
     /// A transaction in a session of its own. Mongo has transactions on a replica set (one
     /// server of its own is enough: `--replSet`); a standalone server gives error "20".
     fn begin(&self) -> Result<Box<dyn DocumentsTransaction>, DbError> {
@@ -487,6 +614,30 @@ impl Documents for MongoTransaction {
 
     fn delete(&self, collection: &str, filter: &Filter) -> Result<u64, DbError> {
         self.with(|s| self.mongo.delete_in(Some(s), collection, filter))
+    }
+
+    fn aggregate(
+        &self,
+        collection: &str,
+        search: &Search,
+        stages: &[Stage],
+    ) -> Result<Vec<Doc>, DbError> {
+        self.with(|s| {
+            self.mongo
+                .aggregate_docs(Some(s), collection, search, stages)
+        })
+    }
+
+    fn aggregate_count(
+        &self,
+        collection: &str,
+        search: &Search,
+        stages: &[Stage],
+    ) -> Result<u64, DbError> {
+        self.with(|s| {
+            self.mongo
+                .aggregate_count_in(Some(s), collection, search, stages)
+        })
     }
 
     fn begin(&self) -> Result<Box<dyn DocumentsTransaction>, DbError> {

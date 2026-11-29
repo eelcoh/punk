@@ -21,6 +21,10 @@ collection `links`, with the link's id as its `_id`.
   (not in ambit's shortener: it shows `Mongo.update!`, sorting and counting).
 - `DELETE /<id>`: moves the link to the collection `removed`, 404 if unknown
   (not in ambit's shortener either: it shows `Mongo.transaction!`).
+- `GET /stats/urls`: the URLs with more than one short link, with how many
+  and their visits (a group: `Mongo.group`).
+- `GET /removed/<id>`: a removed link, and the short links its URL still has
+  (a lookup: `Mongo.lookup`).
 
 The app can only do what the platform hands it: a clock, randomness, a
 database, its configuration and a log. Which database, and which of its
@@ -130,6 +134,74 @@ stats! = fn config ->
     lines = List.map (fn v -> "${config.baseUrl}/${v.id} ${String.fromInt v.visits}\n") top
     Ok (text 200 ("links: ${String.fromInt total}\n" ++ String.concat lines))
 
+-- The URLs with more than one short link: a group per URL, with how many
+-- links and their visits together.
+type alias UrlStats =
+    { url : Str
+    , links : Int
+    , visits : Int
+    }
+
+urlStatsDecoder : Doc.Decoder UrlStats
+urlStatsDecoder =
+    Doc.map3 (fn url, n, visits -> { url, links = n, visits })
+        (Doc.field "_id" Doc.text)
+        (Doc.field "links" Doc.int)
+        (Doc.field "visits" Doc.int)
+
+-- `GET /stats/urls`: one line per URL, the most shortened first.
+urlStats! : Settings => Result Response _
+urlStats! = fn _ ->
+    groups =
+        try
+            (links
+                |> Mongo.find Filter.everything
+                |> Mongo.group "url"
+                    [ ("links", Mongo.count)
+                    , ("visits", Mongo.sum "visits")
+                    ]
+                |> Mongo.sortBy "_id"
+                |> Mongo.sortByDescending "links"
+                |> Mongo.all! urlStatsDecoder
+            )
+    lines =
+        groups
+            |> List.keepIf (fn g -> g.links > 1)
+            |> List.map (fn g -> "${g.url} ${String.fromInt g.links} ${String.fromInt g.visits}\n")
+    Ok (text 200 (String.concat lines))
+
+-- A removed link, with the ids of the links that still have its URL.
+type alias Removed =
+    { link : Link
+    , current : List Str
+    }
+
+removedDecoder : Doc.Decoder Removed
+removedDecoder =
+    Doc.map2 (fn link, current -> { link, current })
+        linkDecoder
+        (Doc.field "current" (Doc.list (Doc.field "_id" Doc.text)))
+
+-- `GET /removed/<id>`: the URL of a removed link, and where it is now.
+removedLink! : Settings -> Str => Result Response _
+removedLink! = fn config, id ->
+    found =
+        try
+            (removed
+                |> Mongo.find (byId id)
+                |> Mongo.lookup "current"
+                    { from = links
+                    , localField = "url"
+                    , foreignField = "url"
+                    }
+                |> Mongo.first! removedDecoder
+            )
+    case found of
+        Nothing -> Ok (text 404 "not found\n")
+        Just r ->
+            now = List.map (fn other -> "${config.baseUrl}/${other}\n") r.current
+            Ok (text 200 ("${r.link.url}\n" ++ String.concat now))
+
 -- The links that were removed, so that their ids stay known.
 removed : Mongo.Collection
 removed =
@@ -172,6 +244,8 @@ handle! = fn config, req ->
         case req.method of
             "POST" if req.path == "/links" -> create! config req.body
             "GET" if req.path == "/stats" -> stats! config
+            "GET" if req.path == "/stats/urls" -> urlStats! config
+            "GET" if String.startsWith "/removed/" req.path -> removedLink! config (Str.dropPrefix "/removed/" req.path)
             "GET" if isId id -> resolve! config id
             "DELETE" if isId id -> remove! id
             _ -> Ok (text 404 "not found\n")

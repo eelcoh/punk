@@ -351,8 +351,8 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P201` | an exposed value of a module has no type annotation |
 | `P301` | the SQL of `Sql.query` is not a string literal: pass values as parameters (`$1`) |
 | `P303` | the SQL of `Sql.query` names a table the module doesn't declare or a column it doesn't have, gives a parameter of another type than its column (`hits > $1` wants `Sql.int`), or the list doesn't have `$1` up to the last parameter |
+| `P302` | a Mongo collection or field name (`Mongo.collection`, `Filter.*`, `Update.*`, `Mongo.sortBy`, `Mongo.lookup`, `Mongo.group`, `Mongo.sum`, ...) is not a string literal, or is empty or starts with `$` |
 | `P304` | `Mongo.index`/`Mongo.unique`/`Mongo.validate` outside the declaration of a collection at the top of the app, a field list that isn't literal names, a decoder punk can't read for a validator, or indexes and validators that differ from the app's `mongo.json`: run `punk check --schema` |
-| `P302` | a Mongo collection or field name (`Mongo.collection`, `Filter.*`, `Update.*`, `Mongo.sortBy`) is not a string literal, or is empty or starts with `$` |
 | `P401` | a `table` declaration: its row type is not a record of storable columns, its key is not a column, or a policy line is missing |
 | `P402` | a query that can't run in the database: not a pipeline from a table to `Db.all`/`first`/`update`/`delete`, or a function the database can't run |
 | `P403` | a query uses a column the table doesn't have, or a value of the wrong type |
@@ -800,6 +800,9 @@ Mongo.insert! : Bson.Value -> Mongo.Collection => Result () _        -- a taken 
 Mongo.insertIfNew! : Bson.Value -> Mongo.Collection => Result Bool _ -- False when the _id is taken
 Mongo.update! : Filter -> List Update -> Mongo.Collection => Result Int _   -- documents matched
 Mongo.delete! : Filter -> Mongo.Collection => Result Int _
+Mongo.lookup : Str -> { from : Mongo.Collection, localField : Str, foreignField : Str } -> Mongo.Find -> Mongo.Find -- $lookup: a new list field
+Mongo.group : Str -> List (Str, Mongo.Accumulator) -> Mongo.Find -> Mongo.Find  -- $group by the field (its _id); sortBy/drop/take come after it
+Mongo.count : Mongo.Accumulator; Mongo.sum, Mongo.min, Mongo.max, Mongo.avg : Str -> Mongo.Accumulator
 Mongo.transaction! : ({} => Result a _) => Result a _   -- all changes hold on Ok, none on Err; needs a replica set ("20" without)
 Mongo.index, Mongo.unique : List Str -> Mongo.Collection -> Mongo.Collection -- only in a collection's declaration (P304)
 Mongo.validate : Doc.Decoder a -> Mongo.Collection -> Mongo.Collection   -- the decoder's JSON schema becomes the validator ("121" for another document)

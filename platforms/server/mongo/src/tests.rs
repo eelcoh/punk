@@ -424,3 +424,114 @@ fn mongo_json_sets_and_drops_validators() {
             .is_err()
     );
 }
+
+#[test]
+fn lookups_and_groups() {
+    let Some(db) = testing::database(
+        "punk_mongo_aggregate",
+        &[("links", Access::ReadWrite), ("people", Access::Read)],
+    ) else {
+        return;
+    };
+    for (id, owner, visits) in [
+        ("a", "ann", 3),
+        ("b", "ann", 4),
+        ("c", "bob", 1),
+        ("d", "cy", 9),
+    ] {
+        let doc = object(&[
+            ("_id", text(id)),
+            ("owner", text(owner)),
+            ("visits", Doc::Int(visits)),
+        ]);
+        db.insert("links", &doc).unwrap();
+    }
+    db.collection("people")
+        .insert_many([
+            doc! { "_id": "ann", "name": "Ann" },
+            doc! { "_id": "bob", "name": "Bob" },
+        ])
+        .run()
+        .unwrap();
+    let by_owner = Stage::Group {
+        key: "owner".into(),
+        fields: vec![
+            ("links".into(), Accumulator::Count),
+            ("visits".into(), Accumulator::Sum("visits".into())),
+            ("most".into(), Accumulator::Max("visits".into())),
+        ],
+    };
+    let mut search = every();
+    search.sort = vec![("visits".into(), Order::Descending)];
+    let groups = db.aggregate("links", &search, &[by_owner.clone()]).unwrap();
+    assert_eq!(
+        groups,
+        vec![
+            object(&[
+                ("_id", text("cy")),
+                ("links", Doc::Int(1)),
+                ("visits", Doc::Int(9)),
+                ("most", Doc::Int(9))
+            ]),
+            object(&[
+                ("_id", text("ann")),
+                ("links", Doc::Int(2)),
+                ("visits", Doc::Int(7)),
+                ("most", Doc::Int(4))
+            ]),
+            object(&[
+                ("_id", text("bob")),
+                ("links", Doc::Int(1)),
+                ("visits", Doc::Int(1)),
+                ("most", Doc::Int(1))
+            ]),
+        ]
+    );
+    assert_eq!(
+        db.aggregate_count("links", &every(), &[by_owner]).unwrap(),
+        3
+    );
+    // A lookup: each link with the people whose `_id` is its owner.
+    let lookup = Stage::Lookup {
+        from: "people".into(),
+        local_field: "owner".into(),
+        foreign_field: "_id".into(),
+        as_field: "person".into(),
+    };
+    let mut search = Search {
+        filter: equals("_id", text("c")),
+        ..every()
+    };
+    let found = db.aggregate("links", &search, &[lookup.clone()]).unwrap();
+    assert_eq!(
+        found,
+        vec![object(&[
+            ("_id", text("c")),
+            ("owner", text("bob")),
+            ("visits", Doc::Int(1)),
+            (
+                "person",
+                Doc::List(vec![object(&[("_id", text("bob")), ("name", text("Bob"))])])
+            ),
+        ])]
+    );
+    search.filter = equals("_id", text("d"));
+    assert_eq!(db.aggregate_count("links", &search, &[lookup]).unwrap(), 1);
+    // The other collection is one the app may read.
+    let secret = Stage::Lookup {
+        from: "secrets".into(),
+        local_field: "owner".into(),
+        foreign_field: "_id".into(),
+        as_field: "s".into(),
+    };
+    assert_eq!(
+        db.aggregate("links", &every(), &[secret]).unwrap_err().code,
+        "13"
+    );
+    // None at all: count 0.
+    let none = Search {
+        filter: equals("_id", text("zzz")),
+        ..every()
+    };
+    assert_eq!(db.aggregate_count("links", &none, &[]).unwrap(), 0);
+}

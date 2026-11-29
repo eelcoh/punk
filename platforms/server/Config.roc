@@ -82,6 +82,24 @@ Config := [].{
         },
     }
 
+    ## The setting as a `Secret` that signs or verifies: an HMAC-SHA256 key,
+    ## such as the key of HS256 JSON Web Tokens. It must have at least 32
+    ## bytes (RFC 7518, section 3.2), so a short or empty key stops the
+    ## server when it starts, not when a token comes in. The message gives
+    ## the name, never the value or its length.
+    signing_key : Str -> Decoder(Secret)
+    signing_key = |name| {
+        run: |settings| match lookup(settings, name) {
+            Err(NotFound) => Err([Missing(name)])
+            Ok(value) =>
+                if Str.count_utf8_bytes(value) < 32 {
+                    Err([Wrong("${name} should be a key of at least 32 bytes")])
+                } else {
+                    Ok(Secret.from_text(value))
+                }
+        },
+    }
+
     ## This value when the setting is missing, in punk
     ## `Config.int "PORT" |> Config.withDefault 8080`. A setting that is there
     ## but doesn't fit is still an error.

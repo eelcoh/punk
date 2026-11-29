@@ -576,8 +576,35 @@ the app is never shared between threads); that takes microseconds.
 A `Secret` has no way back to text: there is no `Secret.toText`, `Log.info!`
 takes a `Str`, and `Str.inspect` and `dbg` show `<secret>`. An app can only
 compare a value with it (`Secret.matches token config.apiKey`, every byte, so
-the time says nothing about where they differ) or, later, hand it to the
-platform (a JWT signing key, J4).
+the time says nothing about where they differ) or hand it to the platform as
+a key.
+
+### Keys for JSON Web Tokens
+
+`Config.signingKey "JWT_KEY"` reads an HMAC-SHA256 key: a `Secret` of at
+least 32 bytes (RFC 7518 asks for the size of the hash), so a short or empty
+key stops the server when it starts (`JWT_KEY should be a key of at least 32
+bytes`, never the key or its length). Its bytes are the bytes of the text.
+
+`Secret.verifyHmacSha256! input mac key` tells whether `mac` is the
+HMAC-SHA256 of `input` with that key. The host computes it, with RustCrypto's
+`hmac` and `sha2` (pure Rust, the versions the Postgres and Mongo drivers
+already use), and compares in constant time: the key never reaches the app's
+code, and punk has no crypto of its own. A key shorter than 32 bytes never
+verifies anything, also when it didn't come from `Config.signingKey`.
+
+That is the check of an HS256 token. The rest of a JWT is pure and lives in
+a package (`Jwt.prepare` gives the `header.payload` bytes and the decoded
+MAC, `Jwt.finish` reads the claims only when the MAC fits):
+
+```
+verifyToken! : Settings -> Int -> Str => Result Jwt.Identity Jwt.Error
+verifyToken! = fn settings, now, token ->
+    unchecked = try Jwt.prepare token
+    { signingInput, mac } = Jwt.macInput unchecked
+    verified = Secret.verifyHmacSha256! signingInput mac settings.jwtKey
+    Jwt.finish settings.policy now verified unchecked
+```
 
 ## What the app can do
 

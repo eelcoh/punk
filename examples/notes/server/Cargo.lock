@@ -662,7 +662,9 @@ version = "0.1.0"
 dependencies = [
  "ambit-caps",
  "ambit-server",
+ "hmac",
  "punk-roc-abi",
+ "sha2",
  "tracing",
 ]
 

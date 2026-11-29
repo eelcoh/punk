@@ -9,16 +9,23 @@ import Platform.Http exposing (Request, Response)
 import Platform.Mongo
 import Platform.Postgres
 import Platform.Row
+import Platform.Secret
 import Platform.Sql
 
-type alias Settings = {}
+type alias Settings = { jwtKey : Secret }
 
 main =
-    { settings = Config.succeed {}, handle! = handle! }
+    { settings =
+        Config.map
+            (fn jwtKey -> { jwtKey = jwtKey })
+            (Config.signingKey "JWT_KEY")
+    , handle! = handle!
+    }
 
 handle! : Settings -> Request => Response
-handle! = fn _, req ->
+handle! = fn settings, req ->
     case req.path of
+        "/hmac" -> hmac! settings.jwtKey req.query
         "/sql/rows" -> sqlResponse (sqlRows! req.query)
         "/sql/affected" -> sqlResponse (sqlAffected! req.query)
         "/sql/transaction" ->
@@ -88,6 +95,23 @@ mongoResponse = fn result ->
         Ok body -> text 200 body
         Err (MongoErr problem) -> text 503 "${problem.code}:${problem.message}"
         Err (DocErr problem) -> text 500 problem
+
+{-| The HMAC-SHA256 of "header.payload" with the key of `app()` in
+roundtrip.rs, computed with Python's `hmac`; "changed" flips its last bit.
+-}
+hmac! : Secret -> Str => Response
+hmac! = fn key, which ->
+    good =
+        [ 187, 137, 87, 0, 69, 35, 176, 61, 18, 242, 230, 152, 74, 141, 57, 241
+        , 127, 28, 87, 253, 76, 56, 179, 174, 119, 225, 184, 67, 156, 138, 211, 17
+        ]
+    mac =
+        case which of
+            "changed" -> List.map (fn b -> if b == 17 then 16 else b) good
+            "short" -> List.take 16 good
+            _ -> good
+    verified = Secret.verifyHmacSha256! (Str.toUtf8 "header.payload") mac key
+    text 200 (if verified then "verified" else "refused")
 
 text : U16 -> Str -> Response
 text = fn status, body ->

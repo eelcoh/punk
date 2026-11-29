@@ -33,6 +33,23 @@ Secret :: { value : Str }.{
         _ => found
     }
 
+    ## Whether `mac` is the HMAC-SHA256 of `input` with this secret as the
+    ## key (the bytes of its text), in punk
+    ## `Secret.verifyHmacSha256! input mac key`. This is the check of an
+    ## HS256 JSON Web Token: `input` is its `header.payload` and `mac` its
+    ## decoded signature (see the jwt package's `Jwt.prepare` and
+    ## `Jwt.finish`). The host computes it with RustCrypto's `hmac` and
+    ## `sha2` and compares in constant time; the key never leaves it. A key
+    ## shorter than 32 bytes never verifies anything (RFC 7518 asks for at
+    ## least the size of the hash): read it with `Config.signingKey`, which
+    ## refuses such a key when the server starts.
+    verify_hmac_sha256! : Secret, List(U8), List(U8) => Bool
+    verify_hmac_sha256! = |secret, input, mac| verify_hmac_sha256_host!(secret.value, input, mac) == 1
+
+    ## What the host gives: 1 when the MAC fits, 0 otherwise. Roc's order:
+    ## the key, the input, the MAC.
+    verify_hmac_sha256_host! : Str, List(U8), List(U8) => U8
+
     ## What `Str.inspect` and `dbg` show.
     to_inspect : Secret -> Str
     to_inspect = |_| "<secret>"

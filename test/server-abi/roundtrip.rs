@@ -14,7 +14,7 @@ fn app() -> App {
         SimClock::at(UNIX_EPOCH),
         SeededRandom::new(1),
         MemKv::new(),
-        Settings::new(),
+        Settings::new().set("JWT_KEY", "a key of at least thirty-two bytes, for the ABI test"),
     )
     .unwrap()
 }
@@ -45,6 +45,29 @@ impl Database for SqlFixture {
             .push((sql.to_owned(), params.to_vec()));
         self.reply.clone()
     }
+}
+
+#[test]
+fn hmac_sha256_input_mac_and_secret_cross_the_abi() {
+    let app = app();
+    assert_response(&app, "/hmac?good", 200, "verified");
+    assert_response(&app, "/hmac?changed", 200, "refused");
+    assert_response(&app, "/hmac?short", 200, "refused");
+}
+
+#[test]
+fn a_short_signing_key_stops_the_app() {
+    let error = App::new(
+        SimClock::at(UNIX_EPOCH),
+        SeededRandom::new(1),
+        MemKv::new(),
+        Settings::new().set("JWT_KEY", "too short"),
+    )
+    .err()
+    .expect("a short key is refused");
+    let message = format!("{error}");
+    assert!(message.contains("JWT_KEY should be a key of at least 32 bytes"), "{message}");
+    assert!(!message.contains("too short"), "{message}");
 }
 
 #[test]

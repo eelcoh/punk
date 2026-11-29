@@ -19,6 +19,8 @@ collection `links`, with the link's id as its `_id`.
 - `GET /<id>`: 302 to the URL, 404 if unknown, 410 once expired.
 - `GET /stats`: how many links there are, and the three most visited
   (not in ambit's shortener: it shows `Mongo.update!`, sorting and counting).
+- `DELETE /<id>`: moves the link to the collection `removed`, 404 if unknown
+  (not in ambit's shortener either: it shows `Mongo.transaction!`).
 
 The app can only do what the platform hands it: a clock, randomness, a
 database, its configuration and a log. Which database, and which of its
@@ -123,6 +125,26 @@ stats! = fn config ->
     lines = List.map (fn v -> "${config.baseUrl}/${v.id} ${String.fromInt v.visits}\n") top
     Ok (text 200 ("links: ${String.fromInt total}\n" ++ String.concat lines))
 
+-- The links that were removed, so that their ids stay known.
+removed : Mongo.Collection
+removed =
+    Mongo.collection "removed"
+
+-- `DELETE /<id>`: the link leaves `links` and goes to `removed`, in one
+-- transaction: when either step fails, neither happens.
+remove! : Str => Result Response _
+remove! = fn id ->
+    Mongo.transaction!
+        (fn _ ->
+            case try findLink! id of
+                Nothing -> Ok (text 404 "not found\n")
+                Just link ->
+                    _ = try Mongo.delete! (byId id) links
+                    _ = try Mongo.insert! (linkDocument link) removed
+                    Log.info! "link removed: ${id}"
+                    Ok (text 200 "removed\n")
+        )
+
 -- Adds the link, unless its id is taken: then it gives `False`.
 insertLink! : Link => Result Bool _
 insertLink! = fn link ->
@@ -145,6 +167,7 @@ handle! = fn config, req ->
             "POST" if req.path == "/links" -> create! config req.body
             "GET" if req.path == "/stats" -> stats! config
             "GET" if isId id -> resolve! config id
+            "DELETE" if isId id -> remove! id
             _ -> Ok (text 404 "not found\n")
     case result of
         Ok response -> response

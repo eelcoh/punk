@@ -551,7 +551,7 @@ fn slow_query_hits_statement_timeout_and_keeps_connection_usable() {
         return;
     };
     let db = db.with_statement_timeout(Some(Duration::from_millis(50)));
-    let err = db.run("SELECT pg_sleep(1)", &[]).unwrap_err();
+    let err = db.run("SELECT pg_sleep(1)::text", &[]).unwrap_err();
     assert_eq!(err.code, "57014", "expected query_canceled, got: {err:?}");
     let rows = db.run("SELECT 1", &[]).unwrap();
     assert_eq!(rows.rows, vec![vec![Value::Int(1)]]);

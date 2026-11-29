@@ -18,7 +18,9 @@ pub use database::{
     Database, DbError, Rows, Transaction, Value, is_decimal, parse_uuid, uuid_text,
 };
 pub mod documents;
-pub use documents::{Change, Comparison, Doc, Documents, Filter, Order, Search};
+pub use documents::{
+    Change, Comparison, Doc, Documents, DocumentsTransaction, Filter, Order, Search,
+};
 
 use ambit_caps::{Clock, Kv, Random};
 use ambit_server::http::{HeaderName, HeaderValue, StatusCode, header};
@@ -348,6 +350,11 @@ struct Open {
     transaction: Box<dyn Transaction>,
 }
 
+thread_local! {
+    /// The transaction of `Mongo.transaction!` that is open on this thread.
+    static OPEN_DOCUMENTS: RefCell<Option<Box<dyn DocumentsTransaction>>> = const { RefCell::new(None) };
+}
+
 fn with_app<R>(app: &App, f: impl FnOnce() -> R) -> R {
     struct Reset(*const App);
     impl Drop for Reset {
@@ -355,6 +362,10 @@ fn with_app<R>(app: &App, f: impl FnOnce() -> R) -> R {
             // A transaction doesn't outlive its request: one the app left open rolls back.
             if OPEN.with(|o| o.borrow_mut().take()).is_some() {
                 tracing::warn!("the app left a transaction open: it was rolled back");
+            }
+            if let Some(open) = OPEN_DOCUMENTS.with(|o| o.borrow_mut().take()) {
+                tracing::warn!("the app left a Mongo transaction open: it was rolled back");
+                let _ = open.rollback();
             }
             CURRENT.with(|c| c.set(self.0));
         }
@@ -640,6 +651,41 @@ pub extern "C" fn roc_pg_rollback() -> RocDone {
     })
 }
 
+/// `Mongo.begin_host!`: begins the transaction of `Mongo.transaction!`. The operations of the
+/// app run in it until it ends. Transactions don't nest.
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_mongo_begin() -> RocDone {
+    RocDone::of(OPEN_DOCUMENTS.with(|open| {
+        let mut open = open.borrow_mut();
+        if open.is_some() {
+            return Err(DbError::new(
+                "20",
+                "a Mongo transaction is open already: transactions don't nest",
+            ));
+        }
+        *open = Some(app(|app| app.documents.begin())?);
+        Ok(())
+    }))
+}
+
+/// `Mongo.commit_host!`: ends the open transaction, its changes hold.
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_mongo_commit() -> RocDone {
+    RocDone::of(match OPEN_DOCUMENTS.with(|open| open.borrow_mut().take()) {
+        Some(open) => open.commit(),
+        None => Err(DbError::new("20", "no Mongo transaction is open")),
+    })
+}
+
+/// `Mongo.rollback_host!`: ends the open transaction, its changes go.
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_mongo_rollback() -> RocDone {
+    RocDone::of(match OPEN_DOCUMENTS.with(|open| open.borrow_mut().take()) {
+        Some(open) => open.rollback(),
+        None => Err(DbError::new("20", "no Mongo transaction is open")),
+    })
+}
+
 fn run_failed(e: &DbError) -> RocRun {
     RocRun {
         affected: 0,
@@ -706,44 +752,51 @@ pub extern "C" fn roc_mongo_run(
     let sort = nodes_of(&sort);
     let result = documents::check_collection(collection).and_then(|()| {
         app(|app| {
-            let store = &app.documents;
-            let search = || -> Result<Search, DbError> {
-                Ok(Search {
-                    filter: documents::filter_from_nodes(&filter)?,
-                    sort: documents::sort_from_nodes(&sort)?,
-                    skip,
-                    limit: if limit == 0 { None } else { Some(limit) },
-                })
-            };
-            let object = || -> Result<Doc, DbError> {
-                match documents::value_from_nodes(&document)? {
-                    object @ Doc::Object(_) => Ok(object),
-                    _ => Err(DbError::new("2", "a document is an object")),
+            OPEN_DOCUMENTS.with(|open| {
+                let open = open.borrow();
+                // In a transaction, its operations go to it.
+                let store: &dyn Documents = match open.as_deref() {
+                    Some(transaction) => transaction,
+                    None => &*app.documents,
+                };
+                let search = || -> Result<Search, DbError> {
+                    Ok(Search {
+                        filter: documents::filter_from_nodes(&filter)?,
+                        sort: documents::sort_from_nodes(&sort)?,
+                        skip,
+                        limit: if limit == 0 { None } else { Some(limit) },
+                    })
+                };
+                let object = || -> Result<Doc, DbError> {
+                    match documents::value_from_nodes(&document)? {
+                        object @ Doc::Object(_) => Ok(object),
+                        _ => Err(DbError::new("2", "a document is an object")),
+                    }
+                };
+                match op {
+                    1 => store.find(collection, &search()?).map(MongoDone::Found),
+                    2 => store.count(collection, &search()?).map(MongoDone::Counted),
+                    3 => store
+                        .insert(collection, &object()?)
+                        .map(|()| MongoDone::Counted(1)),
+                    4 => match store.insert(collection, &object()?) {
+                        Ok(()) => Ok(MongoDone::Counted(1)),
+                        Err(e) if e.code == "11000" => Ok(MongoDone::Counted(0)),
+                        Err(e) => Err(e),
+                    },
+                    5 => store
+                        .update(
+                            collection,
+                            &documents::filter_from_nodes(&filter)?,
+                            &documents::changes_from_nodes(&document)?,
+                        )
+                        .map(MongoDone::Counted),
+                    6 => store
+                        .delete(collection, &documents::filter_from_nodes(&filter)?)
+                        .map(MongoDone::Counted),
+                    other => Err(DbError::new("2", format!("no operation {other}"))),
                 }
-            };
-            match op {
-                1 => store.find(collection, &search()?).map(MongoDone::Found),
-                2 => store.count(collection, &search()?).map(MongoDone::Counted),
-                3 => store
-                    .insert(collection, &object()?)
-                    .map(|()| MongoDone::Counted(1)),
-                4 => match store.insert(collection, &object()?) {
-                    Ok(()) => Ok(MongoDone::Counted(1)),
-                    Err(e) if e.code == "11000" => Ok(MongoDone::Counted(0)),
-                    Err(e) => Err(e),
-                },
-                5 => store
-                    .update(
-                        collection,
-                        &documents::filter_from_nodes(&filter)?,
-                        &documents::changes_from_nodes(&document)?,
-                    )
-                    .map(MongoDone::Counted),
-                6 => store
-                    .delete(collection, &documents::filter_from_nodes(&filter)?)
-                    .map(MongoDone::Counted),
-                other => Err(DbError::new("2", format!("no operation {other}"))),
-            }
+            })
         })
     });
     match result {

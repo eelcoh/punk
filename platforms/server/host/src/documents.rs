@@ -96,6 +96,25 @@ pub trait Documents: Send + Sync + 'static {
     -> Result<u64, DbError>;
     /// Removes the documents the filter holds for; gives how many.
     fn delete(&self, collection: &str, filter: &Filter) -> Result<u64, DbError>;
+    /// Begins the transaction of `Mongo.transaction!`: the operations of the app go to it until
+    /// it ends. A database without transactions gives error "20" (IllegalOperation), as Mongo
+    /// does on a server that isn't a replica set.
+    fn begin(&self) -> Result<Box<dyn DocumentsTransaction>, DbError> {
+        Err(DbError::new(
+            "20",
+            "this document database has no transactions",
+        ))
+    }
+}
+
+/// A transaction of a document database: its operations see each other's changes, and the
+/// rest of the world sees them all after [`DocumentsTransaction::commit`], or none of them.
+/// Dropped without a commit, it rolls back.
+pub trait DocumentsTransaction: Documents {
+    /// Ends it: its changes hold.
+    fn commit(self: Box<Self>) -> Result<(), DbError>;
+    /// Ends it: its changes go.
+    fn rollback(self: Box<Self>) -> Result<(), DbError>;
 }
 
 impl<T: Documents + ?Sized> Documents for std::sync::Arc<T> {
@@ -118,6 +137,9 @@ impl<T: Documents + ?Sized> Documents for std::sync::Arc<T> {
     }
     fn delete(&self, collection: &str, filter: &Filter) -> Result<u64, DbError> {
         (**self).delete(collection, filter)
+    }
+    fn begin(&self) -> Result<Box<dyn DocumentsTransaction>, DbError> {
+        (**self).begin()
     }
 }
 

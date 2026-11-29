@@ -799,6 +799,7 @@ Mongo.insert! : Bson.Value -> Mongo.Collection => Result () _        -- a taken 
 Mongo.insertIfNew! : Bson.Value -> Mongo.Collection => Result Bool _ -- False when the _id is taken
 Mongo.update! : Filter -> List Update -> Mongo.Collection => Result Int _   -- documents matched
 Mongo.delete! : Filter -> Mongo.Collection => Result Int _
+Mongo.transaction! : ({} => Result a _) => Result a _   -- all changes hold on Ok, none on Err; needs a replica set ("20" without)
 Filter.equals, notEquals, lessThan, atMost, greaterThan, atLeast : Str -> Bson.Value -> Filter
 Filter.oneOf : Str -> List Bson.Value -> Filter    -- Filter.exists, Filter.missing : Str -> Filter
 Filter.all, Filter.any : List Filter -> Filter     -- Filter.everything : Filter

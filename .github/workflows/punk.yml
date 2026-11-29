@@ -4,7 +4,7 @@
 #   pinned in build.zig.zon, with punk's seam), run the translator's and the
 #   hosts' unit tests, the golden tests of examples/ (test/golden.sh), and
 #   the server and terminal apps, with Postgres and Mongo in postgres:16 and
-#   mongo:7 containers.
+#   mongo:7 containers (Mongo as a replica set of one, for transactions).
 # - hermit: on the same pushes and PRs, the tutorial's notes API as a Hermit
 #   unikernel in QEMU, against Postgres (test/hermit.sh).
 # - upstream: on the 1st and 15th of each month (and by hand), merge
@@ -51,22 +51,28 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
-      mongo: &mongo
-        image: mongo:7
-        ports:
-          - 27017:27017
-        options: >-
-          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1}).ok'"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
     env:
       PUNK_TEST_POSTGRES: postgres://postgres:punk@localhost:5432/postgres
       PUNK_REQUIRE_POSTGRES: "1"
-      PUNK_TEST_MONGO: mongodb://localhost:27017
+      PUNK_TEST_MONGO: mongodb://localhost:27017/?replicaSet=rs0
       PUNK_REQUIRE_MONGO: "1"
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # ratchet:actions/checkout@v6.0.2
+      - &start_mongo
+        # Not a service container: Mongo has transactions only on a replica set, and a
+        # service can't be started with `--replSet`.
+        name: Start Mongo (a replica set of one)
+        run: |
+          docker run -d --name mongo -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          for i in $(seq 60); do
+            docker exec mongo mongosh --quiet --eval 'db.runCommand({ping:1}).ok' >/dev/null 2>&1 && break
+            sleep 1
+          done
+          docker exec mongo mongosh --quiet --eval 'rs.initiate({_id: "rs0", members: [{_id: 0, host: "localhost:27017"}]})'
+          for i in $(seq 60); do
+            [ "$(docker exec mongo mongosh --quiet --eval 'db.hello().isWritablePrimary')" = true ] && break
+            sleep 1
+          done
       - &setup_zig
         uses: xyzzylabs/setup-zig@09d85d9dbb73308882e7a26e61a8f706eed40df1 # ratchet:xyzzylabs/setup-zig@v1.0.2
         with:
@@ -114,12 +120,11 @@ jobs:
       issues: write
     services:
       postgres: *postgres
-      mongo: *mongo
     env:
       GH_TOKEN: ${{ github.token }}
       PUNK_TEST_POSTGRES: postgres://postgres:punk@localhost:5432/postgres
       PUNK_REQUIRE_POSTGRES: "1"
-      PUNK_TEST_MONGO: mongodb://localhost:27017
+      PUNK_TEST_MONGO: mongodb://localhost:27017/?replicaSet=rs0
       PUNK_REQUIRE_MONGO: "1"
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # ratchet:actions/checkout@v6.0.2
@@ -130,6 +135,7 @@ jobs:
           path: roc
           fetch-depth: 0
           token: ${{ secrets.ROC_PUSH_TOKEN || github.token }}
+      - *start_mongo
       - name: Merge roc-lang/roc main into eelcoh/roc punkroc
         id: merge
         working-directory: roc

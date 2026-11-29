@@ -2,7 +2,7 @@
 //!
 //! The database comes from `MONGO_URL` (`mongodb://app:password@localhost:27017`) and
 //! `MONGO_DATABASE` (default `shortener`); the app never sees them, and may only read and write
-//! the collection `links`. On Linux the server is locked to its port and the database's port:
+//! the collections `links` and `removed`. On Linux the server is locked to its port and the database's port:
 //! no files, no other connections, no other programs.
 
 use std::time::Duration;
@@ -21,7 +21,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         threads: 8,
         queue: 256,
     };
-    let mongo = Mongo::connect(&url, &name)?.allow(shortener::COLLECTION, Access::ReadWrite);
+    let mongo = Mongo::connect(&url, &name)?
+        .allow(shortener::COLLECTION, Access::ReadWrite)
+        .allow(shortener::REMOVED, Access::ReadWrite);
 
     Lockdown::new()
         .allow(&mongo)

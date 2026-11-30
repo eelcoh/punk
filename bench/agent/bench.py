@@ -150,7 +150,8 @@ When you are done:
 - `./test` passes (the HTTP tests of the behaviour the app had before, on Postgres);
 - the new behaviour of TASK.md works, also for the notes that are already in a database.
 
-Don't ask questions: make reasonable choices and finish the work. Work only in this directory.
+Don't ask questions: make reasonable choices and finish the work. Work only in this directory,
+and stop any server or database you start yourself before you finish.
 """
 
 LANGUAGE_NAMES = {"punk": "punk-lang", "typescript": "TypeScript (Node)", "go": "Go"}
@@ -502,11 +503,26 @@ def run_agent(agent: str, model: str | None, lang: Lang, task: str, app: Path, o
     timed_out = False
     exit_code = None
     with open(transcript, "w") as t:
-        try:
-            exit_code = subprocess.run(cmd, cwd=app, env=env, stdout=t, stderr=subprocess.STDOUT,
-                                       timeout=timeout).returncode
-        except subprocess.TimeoutExpired:
-            timed_out = True
+        # Its own process group: whatever the agent leaves running (a server it started in the
+        # background, a database) goes when the run ends. Claude Code can wait for such
+        # background work after its final answer, so once the answer (`result`) is there, it
+        # gets a short grace and then the group is stopped.
+        proc = subprocess.Popen(cmd, cwd=app, env=env, stdout=t, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+        deadline = time.monotonic() + timeout
+        answered_at = None
+        while proc.poll() is None:
+            now = time.monotonic()
+            if now > deadline:
+                timed_out = True
+                break
+            if answered_at is None and '"type":"result"' in transcript.read_text(errors="replace"):
+                answered_at = now
+            if answered_at is not None and now - answered_at > 30:
+                break
+            time.sleep(2)
+        exit_code = proc.poll()
+        stop_group(proc)
     stats = transcript_stats(transcript)
     stats["seconds"] = round(time.monotonic() - started, 1)
     stats["timed_out"] = timed_out
@@ -523,6 +539,21 @@ def run_agent(agent: str, model: str | None, lang: Lang, task: str, app: Path, o
     return stats
 
 
+def stop_group(proc: subprocess.Popen) -> None:
+    """Stop a process and everything it started in its group."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            return
+        try:
+            proc.wait(10)
+            if sig == signal.SIGTERM:
+                time.sleep(1)  # let the rest of the group go too
+        except subprocess.TimeoutExpired:
+            continue
+
+
 def transcript_stats(path: Path) -> dict:
     """Turns, tokens and cost from Claude Code's stream-json, or the token counts of Codex."""
     stats = {"turns": None, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
@@ -530,6 +561,8 @@ def transcript_stats(path: Path) -> dict:
     text = path.read_text(errors="replace")
     # Did the agent read the hidden tests or the reference solutions?
     stats["peeked"] = bool(re.search(r"bench/agent/(tasks/[^\"\s]*accept\.py|reference/)", text))
+    # Did it read the benchmark itself (README, harness)? Not the hidden tests, but not fair either.
+    stats["read_bench"] = bool(re.search(r"bench/agent/(README\.md|acceptance/)", text))
     for line in text.splitlines():
         try:
             event = json.loads(line)
@@ -675,7 +708,8 @@ def cmd_report(args) -> int:
             fmt(mean([r["diff"]["added"] + r["diff"]["removed"] for r in rs]), 0),
             fmt(mean([r["review"].get("minutes") for r in rs])),
             str(sum(len(r["diff"]["sql_built_from_strings"]) + bool(r["diff"]["test_lines_removed"])
-                    + bool(r["agent_stats"].get("peeked")) for r in rs)),
+                    + bool(r["agent_stats"].get("peeked")) + bool(r["agent_stats"].get("read_bench"))
+                    for r in rs)),
         ])
     widths = [max(len(line[i]) for line in lines) for i in range(len(header))]
     for line in lines:
@@ -686,7 +720,7 @@ before the first one that passed (the repair rounds). checks: ./check runs. toke
 output and cache, thousands. regress: failed regression and migration tests. policy: failed
 policy tests (tokens, owners, visibility). diff: lines added + removed, without generated
 files. review: minutes a person needed (bench.py review). flags: SQL built from strings,
-removed test lines, a look at the hidden tests. All means per run.""")
+removed test lines, a look at the hidden tests or at the benchmark itself. All means per run.""")
     return 0
 
 

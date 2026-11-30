@@ -203,8 +203,13 @@ exit $status
 # --- Postgres --------------------------------------------------------------------------------
 
 def psql(sql: str, url: str = ADMIN_URL) -> None:
-    subprocess.run(["psql", url, "-q", "-v", "ON_ERROR_STOP=1", "-c", sql], check=True,
-                   capture_output=True, text=True)
+    done = subprocess.run(["psql", url, "-q", "-v", "ON_ERROR_STOP=1", "-c", sql],
+                          capture_output=True, text=True)
+    if done.returncode != 0:
+        safe = re.sub(r"//([^:/@]+):[^@]*@", r"//\1:***@", url)
+        raise SystemExit(f"psql on {safe} failed ({sql}):\n{done.stderr.strip()}\n"
+                         "Is Postgres running there? Set BENCH_POSTGRES to the URL of a role that may "
+                         "create databases and roles (on macOS, 127.0.0.1 can work where localhost doesn't).")
 
 
 class Database:

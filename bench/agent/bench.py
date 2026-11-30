@@ -317,12 +317,16 @@ def baseline(lang: Lang, log_dir: Path) -> tuple:
 
 # --- Running the acceptance tests ------------------------------------------------------------
 
-def load_suite(task: str):
-    path = TASKS / task / "accept.py"
-    spec = importlib.util.spec_from_file_location(f"task_{task.replace('-', '_')}", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.__name__
+def load_suite(task: str) -> str:
+    """The name under which the task's tests are registered; each suite is loaded once, as a
+    second load would register its tests twice."""
+    name = f"task_{task.replace('-', '_')}"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, TASKS / task / "accept.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return name
 
 
 def summarize(results: list) -> dict:

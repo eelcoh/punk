@@ -9,13 +9,13 @@ type alias Grid = List (List U8)
 type alias Point = { row : I64, col : I64 }
 
 parse : Str -> Grid
-parse = fn input ->
+parse input =
     input
         |> Str.splitOn "\n"
         |> List.map Str.toUtf8
 
 at : Grid -> Point -> U8
-at = fn grid, { row, col } ->
+at grid { row, col } =
     if row < 0 || col < 0 then
         ' '
     else
@@ -26,12 +26,12 @@ at = fn grid, { row, col } ->
 
 -- Every point of the grid, row by row
 points : Grid -> List Point
-points = fn grid ->
+points grid =
     grid
         |> List.mapWithIndex
-            (fn line, row ->
+            (fn line row =
                 List.mapWithIndex
-                    (fn _, col ->
+                    (fn _ col =
                         { row = U64.toI64Wrap row, col = U64.toI64Wrap col }
                     )
                     line
@@ -40,15 +40,15 @@ points = fn grid ->
 
 -- The first point that holds `char`
 find : U8 -> Grid -> Result Point _
-find = fn char, grid ->
+find char grid =
     grid
         |> points
-        |> List.findFirst (fn p -> at grid p == char)
+        |> List.findFirst (fn p = at grid p == char)
 
 add : Point -> Point -> Point
-add = fn a, b ->
+add a b =
     { row = a.row + b.row, col = a.col + b.col }
 
 scale : I64 -> Point -> Point
-scale = fn n, p ->
+scale n p =
     { row = n * p.row, col = n * p.col }

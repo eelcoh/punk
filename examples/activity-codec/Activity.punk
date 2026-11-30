@@ -11,12 +11,12 @@ type alias Activity =
 
 decode : D.Decoder Activity
 decode =
-    D.map2 (fn title, active -> { title, active })
+    D.map2 (fn title active = { title, active })
         (D.field "title" D.string)
         (D.field "active" D.bool)
 
 encode : Activity -> Value
-encode = fn activity ->
+encode activity =
     E.object
         [ ("title", E.string activity.title)
         , ("active", E.bool activity.active)

@@ -45,7 +45,7 @@ type alias Settings =
 settings : Config.Decoder Settings
 settings =
     Config.map3
-        (fn jwtKey, issuer, audience ->
+        (fn jwtKey issuer audience =
             { jwtKey = jwtKey
             , policy =
                 { issuer = issuer, audience = audience, tokenType = "JWT" }
@@ -72,12 +72,12 @@ type alias Note =
 table notes : Note
     key id
     read everyone
-    insert fn user, note -> note.owner == user.id
-    update fn user, note -> note.owner == user.id
-    delete fn user, note -> note.owner == user.id
+    insert fn user note = note.owner == user.id
+    update fn user note = note.owner == user.id
+    delete fn user note = note.owner == user.id
 
 -- In version 3 of schema.sql notes got an owner. Its migration was
--- `fn old -> { old | owner = "" }`: the notes from before belong to nobody.
+-- `fn old = { old | owner = "" }`: the notes from before belong to nobody.
 
 -- ANCHOR_END: table
 
@@ -85,19 +85,19 @@ table notes : Note
 allNotes : Db.Query (List Note)
 allNotes =
     notes
-        |> Db.sortByDescending (fn note -> note.created)
+        |> Db.sortByDescending (fn note = note.created)
         |> Db.all
 
 findNote : Uuid -> Db.Query (Maybe Note)
-findNote = fn id ->
+findNote id =
     notes
-        |> Db.filter (fn note -> note.id == id)
+        |> Db.filter (fn note = note.id == id)
         |> Db.first
 
 removeNote : Uuid -> Db.Query Int
-removeNote = fn id ->
+removeNote id =
     notes
-        |> Db.filter (fn note -> note.id == id)
+        |> Db.filter (fn note = note.id == id)
         |> Db.delete
 
 -- ANCHOR_END: queries
@@ -111,13 +111,13 @@ type alias NewNote =
 
 newNote : D.Decoder NewNote
 newNote =
-    D.map2 (fn title, body -> { title, body })
+    D.map2 (fn title body = { title, body })
         (D.field "title" D.string)
         (D.field "body" D.string)
 
 -- JSON out: what a client gets.
 encodeNote : Note -> Value
-encodeNote = fn note ->
+encodeNote note =
     E.object
         [ ("id", E.string (Uuid.toString note.id))
         , ("title", E.string note.title)
@@ -140,7 +140,7 @@ type Route
 -- The route of a request, from its method and the parts of its path;
 -- `Nothing` when the API has no such route.
 toRoute : Request -> Maybe Route
-toRoute = fn req ->
+toRoute req =
     case (Http.method req, Http.segments req) of
         (Get, ["notes"]) -> Just AllNotes
         (Post, ["notes"]) -> Just CreateNote
@@ -170,7 +170,7 @@ expect toRoute (Http.request Get "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a/co
 
 -- ANCHOR: routes
 handle! : Settings -> Request => Response
-handle! = fn config, req ->
+handle! config req =
     case route! config req of
         Ok response -> response
         Err (PgErr problem) ->
@@ -181,7 +181,7 @@ handle! = fn config, req ->
             problemJson 500 "internal error"
 
 route! : Settings -> Request => Result Response _
-route! = fn config, req ->
+route! config req =
     case toRoute req of
         Just AllNotes -> list! ()
         Just CreateNote ->
@@ -208,7 +208,7 @@ type alias User =
 -- and time check out. The platform checks the signature with the key, so
 -- the key never reaches this code.
 user! : Settings -> Request => Result User Jwt.Error
-user! = fn config, req ->
+user! config req =
     token = bearer req |> Maybe.withDefault ""
     unchecked = try Jwt.prepare token
     { signingInput, mac } = Jwt.macInput unchecked
@@ -219,7 +219,7 @@ user! = fn config, req ->
 
 -- The token of `Authorization: Bearer <token>`.
 bearer : Request -> Maybe Str
-bearer = fn req ->
+bearer req =
     case Http.header "authorization" req of
         Just value ->
             if String.startsWith "Bearer " value then
@@ -253,12 +253,12 @@ expect bearer (Http.request Post "/notes") == Nothing
 -- A 401 that doesn't say what was wrong with the token: that is for the
 -- log, not for whoever sent it.
 unauthorized! : Jwt.Error => Response
-unauthorized! = fn problem ->
+unauthorized! problem =
     Log.info! "refused a token: ${tokenProblem problem}"
     problemJson 401 "this needs a valid token"
 
 tokenProblem : Jwt.Error -> Str
-tokenProblem = fn problem ->
+tokenProblem problem =
     case problem of
         MalformedToken -> "malformed"
         InvalidMac -> "wrong signature"
@@ -281,12 +281,12 @@ expect
 
 -- ANCHOR: handlers
 list! : () => Result Response _
-list! = fn () ->
+list! () =
     found = try Db.run! allNotes
     Ok (json 200 (E.list encodeNote found))
 
 create! : User -> List U8 => Result Response _
-create! = fn user, body ->
+create! user body =
     case decodeBody newNote body of
         Err problem -> Ok (problemJson 400 problem)
         Ok new ->
@@ -301,13 +301,13 @@ create! = fn user, body ->
             Ok (json 201 (encodeNote note))
 
 show! : Uuid => Result Response _
-show! = fn id ->
+show! id =
     case try Db.run! (findNote id) of
         Nothing -> Ok (problemJson 404 "no note ${Uuid.toString id}")
         Just note -> Ok (json 200 (encodeNote note))
 
 remove! : User -> Uuid => Result Response _
-remove! = fn user, id ->
+remove! user id =
     count = try Db.runAs! user (removeNote id)
     if count == 0 then
         Ok (problemJson 404 "no note ${Uuid.toString id}")
@@ -319,7 +319,7 @@ remove! = fn user, id ->
 -- ANCHOR: helpers
 -- The body as JSON, decoded; the error says what was wrong.
 decodeBody : D.Decoder a -> List U8 -> Result a Str
-decodeBody = fn decoder, body ->
+decodeBody decoder body =
     case Str.fromUtf8 body of
         Err _ -> Err "the body is not UTF-8"
         Ok text ->
@@ -327,14 +327,14 @@ decodeBody = fn decoder, body ->
                 |> Result.mapError D.errorToString
 
 json : U16 -> Value -> Response
-json = fn status, value ->
+json status value =
     { status
     , headers = [("content-type", "application/json")]
     , body = Str.toUtf8 (E.encode 0 value)
     }
 
 problemJson : U16 -> Str -> Response
-problemJson = fn status, message ->
+problemJson status message =
     json status (E.object [("error", E.string message)])
 
 -- ANCHOR_END: helpers
@@ -355,7 +355,7 @@ milk : Maybe Note
 milk =
     Uuid.fromString "0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a"
         |> Maybe.map
-            (fn id ->
+            (fn id =
                 { id
                 , title = "Milk"
                 , body = "2 litres"
@@ -365,6 +365,6 @@ milk =
             )
 
 expect
-    Maybe.map (fn note -> E.encode 0 (encodeNote note)) milk
+    Maybe.map (fn note = E.encode 0 (encodeNote note)) milk
         == Just "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Milk\",\"body\":\"2 litres\",\"created\":\"2026-11-24T12:00:00.000Z\",\"owner\":\"ada\"}"
 -- ANCHOR_END: tests

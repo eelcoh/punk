@@ -17,5 +17,5 @@ table entries : Entry
     delete nobody
 
 handle! : Settings -> Request => Response
-handle! = fn _, _ ->
+handle! _ _ =
     { status = 200, headers = [], body = Str.toUtf8 "ready" }

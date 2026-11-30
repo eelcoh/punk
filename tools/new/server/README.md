@@ -40,7 +40,7 @@ type alias Settings =
 
 settings : Config.Decoder Settings
 settings =
-    Config.map (fn apiKey -> { apiKey = apiKey }) (Config.secret "API_KEY")
+    Config.map (fn apiKey = { apiKey = apiKey }) (Config.secret "API_KEY")
 ```
 
 and `server/src/lib.rs` lists their names in `SETTINGS`: the server lets the app read those

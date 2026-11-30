@@ -45,7 +45,7 @@ which is what clients of a JSON API expect:
 
 ```elm
 encodeNote : Note -> Value
-encodeNote = fn note ->
+encodeNote note =
     E.object
         [ ("id", E.string (Uuid.toString note.id))
         , ("title", E.string note.title)
@@ -60,7 +60,7 @@ and sort on it, newest first:
 allNotes : Db.Query (List Note)
 allNotes =
     notes
-        |> Db.sortByDescending (fn note -> note.created)
+        |> Db.sortByDescending (fn note = note.created)
         |> Db.all
 ```
 
@@ -81,7 +81,7 @@ table notes : Note
     delete everyone
 
 migrate notes
-    fn old -> { old | created = Time.millisToPosix 0 }
+    fn old = { old | created = Time.millisToPosix 0 }
 ```
 
 The old notes get `Time.millisToPosix 0`: 1970, older than any note. A migration runs in

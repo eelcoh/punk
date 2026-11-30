@@ -214,7 +214,7 @@ test "paths, URLs and modules stay as they are" {
     const sources = [_][]const u8{
         "app [main!] { Platform: platform \"../platforms/cli/main.roc\" }\n",
         "app [main!] { Platform: platform \"https://example.com/cli.tar.zst\" }\n",
-        "module [area]\n\narea = fn x -> x\n",
+        "module [area]\n\narea x = x\n",
         "x = 1\n",
     };
     for (sources) |src| {

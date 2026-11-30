@@ -22,7 +22,7 @@ settings =
     Config.succeed {}
 
 handle! : Settings -> Request => Response
-handle! = fn _, req ->
+handle! _ req =
     case toRoute req of
         Just Hello -> { status = 200, headers = [], body = Str.toUtf8 "hello\n" }
         Nothing -> { status = 404, headers = [], body = [] }
@@ -31,7 +31,7 @@ type Route
     = Hello
 
 toRoute : Request -> Maybe Route
-toRoute = fn req ->
+toRoute req =
     case (Http.method req, Http.segments req) of
         (Get, ["hello"]) -> Just Hello
         _ -> Nothing
@@ -54,7 +54,7 @@ expect toRoute (Http.request Get "/hello") == Just Hello
 | `Sql` | `query : Str -> List Sql.Param -> Sql.Query` (the SQL is a literal, rule P301), parameters `text`, `int`, `float`, `bool`, `posix`, `uuid`, `dec`, `json` (JSON text), `null`, `nullable` |
 | `Db` | the query language: `table` declarations and pipelines (`links \|> Db.filter f \|> Db.first`), `run! : Db.Query a => Result a _`, `toSql` |
 | `Row` | decoders as Elm's `Json.Decode`: `field "url" Row.text`, columns `int`, `float`, `text`, `bool`, `posix`, `uuid`, `dec`, `json` (its text), `nullable`, `mapColumn`, `tryColumn` (`Row.tryColumn Value.parse Row.json`); `map` to `map5`, `succeed`, `fail`, `andThen` |
-| `Mongo` | `collection "links"`, searches `find filter`, `sortBy`, `sortByDescending`, `drop`, `take`, run with `all! decoder`, `first! decoder`, `count!`; `insert! document`, `insertIfNew!`, `update! filter changes`, `delete! filter`; `transaction! (fn _ -> ...)`; aggregations with `lookup "person" { from, localField, foreignField }` and `group "owner" [("links", count), ("visits", sum "visits")]`; indexes with `index ["field"]`, `unique ["field"]`, a validator with `validate decoder` |
+| `Mongo` | `collection "links"`, searches `find filter`, `sortBy`, `sortByDescending`, `drop`, `take`, run with `all! decoder`, `first! decoder`, `count!`; `insert! document`, `insertIfNew!`, `update! filter changes`, `delete! filter`; `transaction! (fn _ = ...)`; aggregations with `lookup "person" { from, localField, foreignField }` and `group "owner" [("links", count), ("visits", sum "visits")]`; indexes with `index ["field"]`, `unique ["field"]`, a validator with `validate decoder` |
 | `Bson` | values for documents, as Elm's `Json.Encode`: `text`, `int`, `float`, `bool`, `null`, `nullable`, `list`, `object [("url", Bson.text url)]`, `objectId`, `time` (a `Posix`) |
 | `Doc` | decoders for documents, as Elm's `Json.Decode`: `field "url" Doc.text`, `optionalField`, `int`, `float`, `text`, `bool`, `objectId`, `time` (a `Posix`), `list`, `nullable`, `map` to `map5`, `andThen`, `oneOf`, `succeed`, `fail`, `decode` |
 | `Filter` | `equals`, `notEquals`, `lessThan`, `atMost`, `greaterThan`, `atLeast`, `oneOf`, `exists`, `missing` (each `"field" value`), `all [..]`, `any [..]`, `everything` |
@@ -88,39 +88,39 @@ table links : Link
     delete nobody
 
 findLink : Str -> Db.Query (Maybe Link)
-findLink = fn id ->
+findLink id =
     links
-        |> Db.filter (fn link -> link.id == id)
+        |> Db.filter (fn link = link.id == id)
         |> Db.first
 
 -- SELECT id, url, created FROM links WHERE id = $1 LIMIT 1
 ```
 
-- **Steps.** In this order: `Db.join users (fn l, u -> l.owner == u.id)`
+- **Steps.** In this order: `Db.join users (fn l u = l.owner == u.id)`
   or `Db.leftJoin`, `Db.filter` (several are joined with AND), `Db.groupBy`,
   `Db.sortBy` and
   `Db.sortByDescending` (the last one decides first, as with `List.sortBy`),
   `Db.drop n` (`OFFSET`), `Db.take n` (`LIMIT`) and at most one `Db.map`
   (`.url`, or a record `{ url = l.url, later = l.created + 10 }`), then one
-  of `Db.all`, `Db.first`, `Db.update (fn l -> { l | url = new })` or
+  of `Db.all`, `Db.first`, `Db.update (fn l = { l | url = new })` or
   `Db.delete` (these two take only filters). After a join each function
-  takes a row of each table (`fn link, user -> ...`), the query is still one
+  takes a row of each table (`fn link user = ...`), the query is still one
   statement (`FROM links t0 JOIN users t1 ON ...`), and it ends in a `map`
   that names what it gives. `Db.insert row links` and `Db.insertIfNew row links` (`ON
   CONFLICT DO NOTHING`) add a row. `Db.run!` runs a `Db.Query a`; the
   changing ones give the number of rows changed. `Db.runAs! user query`
   runs it as the user, for the tables whose policies look at the user.
-- **Left joins and groups.** After `Db.leftJoin people (fn n, p -> ...)`
+- **Left joins and groups.** After `Db.leftJoin people (fn n p = ...)`
   the person is a `Maybe` (`LEFT JOIN`): take a column with
   `Maybe.map .name p`, or test `p == Nothing` (`IS NULL`). After
   `Db.groupBy .owner` the functions take the key and the rows of a group
   (`GROUP BY`), and the `map` names what each group gives:
-  `Db.map (fn owner, rows -> { owner, n = Db.count rows, total = Db.sum .amount rows })`,
+  `Db.map (fn owner rows = { owner, n = Db.count rows, total = Db.sum .amount rows })`,
   with `Db.count`, `Db.sum`, `Db.min`, `Db.max` and `Db.avg`. A `Db.filter`
   after the `groupBy` keeps groups (`HAVING`):
-  `Db.filter (fn _, rows -> Db.count rows >= 2)`. A join groups too: the key
-  takes a row of each table (`Db.groupBy (fn _, person -> person.name)`), and
-  so do the functions of the aggregates (`Db.max (fn note, _ -> note.body) rows`).
+  `Db.filter (fn _ rows = Db.count rows >= 2)`. A join groups too: the key
+  takes a row of each table (`Db.groupBy (fn _ person = person.name)`), and
+  so do the functions of the aggregates (`Db.max (fn note _ = note.body) rows`).
   `examples/notes` has both in `busyWriters`.
 - **Column types.** A column is a `Str`, `Int`, `Float`, `Bool`, `Posix`
   (`Time`), `Uuid`, `Dec` or `Value` (JSON, from the `json` package), or a
@@ -166,9 +166,9 @@ findLink = fn id ->
   ```
   table notes : Note
       key id
-      read fn user, note -> note.public || note.owner == user.id
-      insert fn user, note -> note.owner == user.id
-      update fn user, note -> note.owner == user.id
+      read fn user note = note.public || note.owner == user.id
+      insert fn user note = note.owner == user.id
+      update fn user note = note.owner == user.id
       delete nobody
   ```
 
@@ -220,7 +220,7 @@ findLink = fn id ->
 
   ```
   migrate notes
-      fn old -> { old | body = old.text, pinned = False }
+      fn old = { old | body = old.text, pinned = False }
   ```
 
   `body = old.text` is a rename; another value (`False`, `old.created +
@@ -245,9 +245,9 @@ findLink = fn id ->
   policies get the new name). A table that is gone from the program without
   either line doesn't compile, so a rename never drops the rows by accident.
   Both lines go once the version is in `schema.sql`.
-- **Transactions.** `Db.transaction! (fn _ -> ...)` runs a function of
+- **Transactions.** `Db.transaction! (fn _ = ...)` runs a function of
   queries in one transaction, on one connection: `Ok` commits it, `Err`
-  rolls it back. `Db.transactionAs! user (fn _ -> ...)` gives it the fields
+  rolls it back. `Db.transactionAs! user (fn _ = ...)` gives it the fields
   of the user, and its queries run as that user (`Db.runAs! user`; a query
   as someone else is error `25000`). Transactions don't nest (`25001`), and
   one the app leaves open rolls back at the end of the request. In the host
@@ -281,16 +281,16 @@ type alias Visits = { url : Str, hits : Int }
 
 visitsRow : Row.Decoder Visits
 visitsRow =
-    Row.map2 (fn url, hits -> { url, hits })
+    Row.map2 (fn url hits = { url, hits })
         (Row.field "url" Row.text)
         (Row.field "hits" Row.int)
 
 busiest : Int -> Sql.Query
-busiest = fn n ->
+busiest n =
     Sql.query "SELECT url, hits FROM links WHERE hits > 0 ORDER BY hits DESC LIMIT $1" [Sql.int n]
 
 top! : Int => Result (List Visits) _
-top! = fn n ->
+top! n =
     Postgres.rows! visitsRow (busiest n)
 ```
 
@@ -384,13 +384,13 @@ links =
 
 linkDecoder : Doc.Decoder Link
 linkDecoder =
-    Doc.map3 (fn id, url, created -> { id, url, created })
+    Doc.map3 (fn id url created = { id, url, created })
         (Doc.field "_id" Doc.text)
         (Doc.field "url" Doc.text)
         (Doc.field "created" Doc.int)
 
 linkDocument : Link -> Bson.Value
-linkDocument = fn link ->
+linkDocument link =
     Bson.object
         [ ("_id", Bson.text link.id)
         , ("url", Bson.text link.url)
@@ -398,7 +398,7 @@ linkDocument = fn link ->
         ]
 
 recent! : Int => Result (List Link) _
-recent! = fn since ->
+recent! since =
     links
         |> Mongo.find (Filter.atLeast "created" (Bson.int since))
         |> Mongo.sortByDescending "created"
@@ -406,7 +406,7 @@ recent! = fn since ->
         |> Mongo.all! linkDecoder
 
 visit! : Str => Result Int _
-visit! = fn id ->
+visit! id =
     Mongo.update! (Filter.equals "_id" (Bson.text id)) [Update.increment "visits" 1] links
 ```
 
@@ -490,7 +490,7 @@ visit! = fn id ->
   Documents from before a validator stay as they are. The shortener
   validates `links` and `removed` with `linkDecoder` and has an index on
   `visits`.
-- **Transactions.** `Mongo.transaction! (fn _ -> ...)` runs a function of
+- **Transactions.** `Mongo.transaction! (fn _ = ...)` runs a function of
   operations in one transaction: they see each other's changes, and the
   rest of the world sees them all when it gives `Ok`, none of them when it
   gives `Err`. A failed write ends Mongo's transaction (also the "11000" of
@@ -555,13 +555,13 @@ type alias Settings =
 
 settings : Config.Decoder Settings
 settings =
-    Config.map3 (fn baseUrl, ttlSeconds, apiKey -> { baseUrl, ttlSeconds, apiKey })
+    Config.map3 (fn baseUrl ttlSeconds apiKey = { baseUrl, ttlSeconds, apiKey })
         (Config.text "BASE_URL")
         (Config.int "TTL_SECONDS" |> Config.withDefault 3600)
         (Config.secret "API_KEY")
 
 handle! : Settings -> Request => Response
-handle! = fn config, req -> ...
+handle! config req = ...
 ```
 
 The wiring gives the settings as names with text, `punk_server::Settings`,
@@ -606,7 +606,7 @@ MAC, `Jwt.finish` reads the claims only when the MAC fits):
 
 ```
 verifyToken! : Settings -> Int -> Str => Result Jwt.Identity Jwt.Error
-verifyToken! = fn settings, now, token ->
+verifyToken! settings now token =
     unchecked = try Jwt.prepare token
     { signingInput, mac } = Jwt.macInput unchecked
     verified = Secret.verifyHmacSha256! signingInput mac settings.jwtKey

@@ -6,11 +6,11 @@ import Platform.Stdout
 -}
 
 main! : () => {}
-main! = fn () ->
+main! () =
     Stdout.line! (greeting "world")
 
 greeting : Str -> Str
-greeting = fn name ->
+greeting name =
     "Hello, ${name}!"
 
 expect greeting "punk" == "Hello, punk!"

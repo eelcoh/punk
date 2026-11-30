@@ -6,13 +6,13 @@ type Shape
     | Rect F64 F64
 
 area : Shape -> F64
-area = fn shape ->
+area shape =
     case shape of
         Circle r -> 3.0 * r * r
         Rect w h -> w * h
 
 describe : Shape -> Str
-describe = fn shape ->
+describe shape =
     case shape of
         Circle _ -> "circle with area ${F64.toStr (area shape)}"
         Rect _ _ -> "rectangle with area ${F64.toStr (area shape)}"

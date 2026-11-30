@@ -32,7 +32,7 @@ import Library.Greeting
 import Platform.Stdout
 
 main! : () => {}
-main! = fn () ->
+main! () =
     Stdout.line! (Greeting.forName "world")
 EOF
 out=$("$punk" Consumer.punk)

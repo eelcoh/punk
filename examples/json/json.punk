@@ -16,14 +16,14 @@ type alias User =
 
 user : D.Decoder User
 user =
-    D.map4 (fn name, age, email, tags -> { name, age, email, tags })
+    D.map4 (fn name age email tags = { name, age, email, tags })
         (D.field "name" D.string)
         (D.field "age" D.int)
         (D.maybe (D.field "email" D.string))
         (D.oneOf [D.field "tags" (D.list D.string), D.succeed []])
 
 encodeUser : User -> Value
-encodeUser = fn u ->
+encodeUser u =
     E.object
         [ ("name", E.string u.name)
         , ("age", E.int u.age)
@@ -40,31 +40,31 @@ shape : D.Decoder Shape
 shape =
     D.field "kind" D.string
         |> D.andThen
-            (fn kind ->
+            (fn kind =
                 case kind of
-                    "circle" -> D.map (fn r -> Circle r) (D.field "r" D.float)
+                    "circle" -> D.map (fn r = Circle r) (D.field "r" D.float)
                     "rect" ->
                         D.map2
-                            (fn w, h -> Rect w h)
+                            (fn w h = Rect w h)
                             (D.field "w" D.float)
                             (D.field "h" D.float)
                     _ -> D.fail "unknown kind ${kind}"
             )
 
 area : Shape -> Float
-area = fn s ->
+area s =
     case s of
         Circle r -> 3.0 * r * r
         Rect w h -> w * h
 
 roundTrip : Int -> Str -> Str
-roundTrip = fn indent, text ->
+roundTrip indent text =
     case Value.parse text of
         Ok v -> Value.encode indent v
         Err problem -> "error: ${problem}"
 
 show : Result a D.Error -> (a -> Str) -> Str
-show = fn result, f ->
+show result f =
     case result of
         Ok x -> f x
         Err e -> "error: ${D.errorToString e}"
@@ -79,14 +79,14 @@ inputs =
     , "{\"name\": \"Ed\", \"age\": 3, \"tags\": [\"x\", 4]}"
     ]
 
-main! = fn () ->
+main! () =
     Stdout.line! "-- users"
     inputs
         |> List.map
-            (fn text ->
+            (fn text =
                 show
                     (D.decodeString user text)
-                    (fn u -> E.encode 0 (encodeUser u))
+                    (fn u = E.encode 0 (encodeUser u))
             )
         |> List.forEach! Stdout.line!
 
@@ -96,8 +96,8 @@ main! = fn () ->
     , "{\"kind\": \"star\"}"
     ]
         |> List.map
-            (fn text ->
-                show (D.decodeString shape text) (fn s -> F64.toStr (area s))
+            (fn text =
+                show (D.decodeString shape text) (fn s = F64.toStr (area s))
             )
         |> List.forEach! Stdout.line!
 
@@ -109,7 +109,7 @@ main! = fn () ->
 
     -- Bad JSON says what is wrong, and where.
     ["", "nul", "01", "1.", "\"no end", "{\"a\" 1}", "[1,]", "\"\\x\"", "1 2"]
-        |> List.map (fn text -> "${E.encode 0 (E.string text)} -> ${roundTrip 0 text}")
+        |> List.map (fn text = "${E.encode 0 (E.string text)} -> ${roundTrip 0 text}")
         |> List.forEach! Stdout.line!
 
     Stdout.line! "-- at, index, keyValuePairs, nullable"
@@ -120,17 +120,17 @@ main! = fn () ->
                 (D.at ["user", "names"] (D.index 1 D.string))
                 nested
             )
-            (fn s -> s)
+            (fn s = s)
         )
     Stdout.line!
         (show
             (D.decodeString (D.field "counts" (D.keyValuePairs D.int)) nested)
-            (fn kvs -> kvs |> List.map (fn (k, v) -> "${k}=${String.fromInt v}") |> Str.joinWith ",")
+            (fn kvs = kvs |> List.map (fn (k, v) = "${k}=${String.fromInt v}") |> Str.joinWith ",")
         )
     Stdout.line!
         (show
             (D.decodeString (D.field "x" (D.nullable D.int)) nested)
-            (fn m -> Maybe.withDefault "null" (Maybe.map String.fromInt m))
+            (fn m = Maybe.withDefault "null" (Maybe.map String.fromInt m))
         )
     Stdout.line!
         (show
@@ -138,7 +138,7 @@ main! = fn () ->
                 (D.at ["user", "names"] (D.index 5 D.string))
                 nested
             )
-            (fn s -> s)
+            (fn s = s)
         )
     Stdout.line!
         (show
@@ -167,7 +167,7 @@ expect E.encode 0 (E.dec 0.1) == "0.1"
 -- Arrays and objects nest at most 128 deep, so a short body of `[[[[...` can't
 -- overflow the stack of a server.
 nested : Int -> Str
-nested = fn depth ->
+nested depth =
     String.repeat depth "[" ++ String.repeat depth "]"
 
 expect Result.isOk (Value.parse (nested 128))

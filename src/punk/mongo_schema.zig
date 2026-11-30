@@ -120,7 +120,7 @@ pub fn collect(e: *Emitter, items: []const tr.Item) Error![]const Collection {
                 var r: Reader = .{ .e = e, .items = items, .at = s.func.ident };
                 const schema = try r.read(s.arg, 0);
                 if (schema.* != .object) {
-                    return e.errAtRule(s.func.ident, .mongo_schema, "a document is an object, so the decoder of a collection reads fields: Doc.map2 (fn id, url -> { id, url }) (Doc.field \"_id\" Doc.text) (Doc.field \"url\" Doc.text)");
+                    return e.errAtRule(s.func.ident, .mongo_schema, "a document is an object, so the decoder of a collection reads fields: Doc.map2 (fn id url = { id, url }) (Doc.field \"_id\" Doc.text) (Doc.field \"url\" Doc.text)");
                 }
                 validator = schema;
                 continue;

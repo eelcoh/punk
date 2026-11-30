@@ -20,7 +20,7 @@ example =
     3   3
     """
 
-main! = fn () ->
+main! () =
     case Arg.list! () of
         [path] ->
             case File.read! path of
@@ -29,7 +29,7 @@ main! = fn () ->
         _ ->
             solve! example
 
-solve! = fn input ->
+solve! input =
     case parse input of
         Ok (left, right) ->
             Stdout.line! "Part 1: ${U64.toStr (part1 left right)}"
@@ -38,7 +38,7 @@ solve! = fn input ->
             Stdout.line! "could not parse the input"
 
 parse : Str -> Result (List U64, List U64) _
-parse = fn input ->
+parse input =
     pairs =
         input
             |> Str.splitOn "\n"
@@ -46,22 +46,22 @@ parse = fn input ->
     Ok (List.map .0 pairs, List.map .1 pairs)
 
 parseLine : Str -> Result (U64, U64) _
-parseLine = fn line ->
+parseLine line =
     case line |> Str.splitOn " " |> List.dropIf Str.isEmpty of
         [a, b] -> Ok (try U64.fromStr a, try U64.fromStr b)
         _ -> Err (BadLine line)
 
 part1 : List U64 -> List U64 -> U64
-part1 = fn left, right ->
+part1 left right =
     List.map2 distance (List.sort left) (List.sort right)
         |> List.sum
 
 distance : U64 -> U64 -> U64
-distance = fn a, b ->
+distance a b =
     U64.absDiff a b
 
 part2 : List U64 -> List U64 -> U64
-part2 = fn left, right ->
+part2 left right =
     left
-        |> List.map (fn n -> n * List.countIf (fn m -> m == n) right)
+        |> List.map (fn n = n * List.countIf (fn m = m == n) right)
         |> List.sum

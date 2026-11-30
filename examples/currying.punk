@@ -5,7 +5,7 @@ import Platform.Stdout
 {-| Currying and data-last pipes in punk. -}
 
 add : I64 -> I64 -> I64
-add = fn a, b ->
+add a b =
     a + b
 
 -- Partial application: `add 10` is a function that still wants one number.
@@ -17,24 +17,24 @@ addTenToAll : List I64 -> List I64
 addTenToAll = List.map addTen
 
 -- A function that returns a function, written as nested lambdas.
-scale = fn factor -> fn x -> factor * x
+scale factor = fn x = factor * x
 
 -- Picking a function and calling it right away: `pick True 3 4`.
 pick : Bool -> I64 -> I64 -> I64
-pick = fn useAdd ->
-    if useAdd then add else fn a, b -> a * b
+pick useAdd =
+    if useAdd then add else fn a b = a * b
 
 greeting : Str -> Str -> Str
-greeting = fn greet, name ->
+greeting greet name =
     "${greet}, ${name}!"
 
-main! = fn () ->
+main! () =
     numbers = [1, 2, 3, 4, 5]
 
     numbers
         |> addTenToAll
         |> List.map (scale 2)
-        |> List.keepIf (fn n -> n > 24)
+        |> List.keepIf (fn n = n > 24)
         |> List.map I64.toStr
         |> Str.joinWith ", "
         |> Stdout.line!

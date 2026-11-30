@@ -56,7 +56,7 @@ type alias Settings =
     {}
 
 handle! : Settings -> Request => Response
-handle! = fn _, req ->
+handle! _ req =
     Log.info! "${req.method} ${req.path}"
     case toRoute req of
         Just Hello -> json 200 (E.object [("hello", E.string "world")])
@@ -68,7 +68,7 @@ type Route
 
 -- The route of a request, `Nothing` when there is no such route.
 toRoute : Request -> Maybe Route
-toRoute = fn req ->
+toRoute req =
     case (Http.method req, Http.segments req) of
         (Get, ["hello"]) -> Just Hello
         _ -> Nothing

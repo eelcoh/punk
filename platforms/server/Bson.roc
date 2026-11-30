@@ -3,7 +3,7 @@ import Time
 ## Documents for Mongo, written as Elm's `Json.Encode` writes JSON:
 ##
 ##     linkDocument : Link -> Bson.Value
-##     linkDocument = fn link ->
+##     linkDocument link =
 ##         Bson.object
 ##             [ ("_id", Bson.text link.id)
 ##             , ("url", Bson.text link.url)

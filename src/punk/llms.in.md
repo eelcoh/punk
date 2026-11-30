@@ -32,7 +32,7 @@ app [main!] { Platform: platform "cli" }
 
 import Platform.Stdout
 
-main! = fn () ->
+main! () =
     Stdout.line! "Hello"
 ```
 
@@ -53,18 +53,19 @@ answer : Int                      -- type annotation, then the definition
 answer = 42
 
 add : Int -> Int -> Int           -- functions are curried, as in Elm
-add = fn a, b ->                  -- a lambda: `fn` params `->` body
+add a b =                         -- a function: its name, its parameters, `=`
     a + b
 
 inc = add 1                       -- partial application
-twice = fn f, x -> f (f x)        -- application by spaces: `f a b`, never `f(a, b)`
+twice f x = f (f x)               -- application by spaces: `f a b`, never `f(a, b)`
+double = fn n = n * 2             -- a lambda: `fn`, parameters, `=`, body
 
-area = fn shape ->
+area shape =
     case shape of                 -- `case ... of`, as in Elm
         Circle r -> 3.14 * r * r
         Rect w h -> w * h
 
-sign = fn n ->
+sign n =
     if n < 0 then -1 else if n == 0 then 0 else 1
 ```
 
@@ -73,7 +74,7 @@ on the next line is a block: any number of `name = value` lines and then the
 result. There is no `let ... in`:
 
 ```
-distance = fn a, b ->
+distance a b =
     dx = a.x - b.x
     dy = a.y - b.y
     F64.sqrt (dx * dx + dy * dy)
@@ -86,7 +87,7 @@ total =
     input
         |> String.lines
         |> List.map String.trim
-        |> List.filter (fn line -> not (String.isEmpty line))
+        |> List.filter (fn line = not (String.isEmpty line))
         |> List.length
 ```
 
@@ -174,8 +175,9 @@ case xs of
     [first, second, ..] -> "two or more"
     [first, ..rest] -> "first and the rest"
 
-fn (a, b) -> a + b                      -- tuple
-fn { x, y } -> x + y                    -- record
+fn (a, b) = a + b                       -- tuple
+fn { x, y } = x + y                     -- record
+fn (Ok x) = x                           -- a tag with arguments in parentheses
 case r of
     Ok n if n > 0 -> "positive"         -- guard
     Ok _ -> "not positive"
@@ -190,13 +192,13 @@ case r of
 
 ```
 parseLine : Str -> Result (I64, I64) _
-parseLine = fn line ->
+parseLine line =
     case String.split "," line of
         [a, b] -> Ok (try I64.fromStr a, try I64.fromStr b)
         _ -> Err (BadLine line)
 
 parseAll : Str -> Result (List (I64, I64)) _
-parseAll = fn text ->
+parseAll text =
     pairs =
         text
             |> String.lines
@@ -213,7 +215,7 @@ There is no `var`, `for`, `while` or `return`. Use `List.map`, `List.filter`,
 recursion, or `fold`:
 
 ```
-fold xs into 0 with fn x, total -> total + x       -- inline form
+fold xs into 0 with fn x total = total + x       -- inline form
 
 xs |> fold into 0 with add                          -- the list from a pipe
 
@@ -233,7 +235,7 @@ from other `!` functions; `main!` is the start. Each effect is one line in a
 block:
 
 ```
-main! = fn () ->
+main! () =
     text = Stdin.readAll! ()
     Stdout.line! "read ${String.fromInt (String.length text)} bytes"
 ```
@@ -278,7 +280,7 @@ import Library.Greeting
 
 | Elm | punk |
 |-----|------|
-| `\x -> x + 1` | `fn x -> x + 1`, several parameters `fn a, b -> ...` |
+| `\x -> x + 1` | `fn x = x + 1`, several parameters `fn a b = ...` |
 | `let a = 1 in a + 2` | a block: `a = 1` on one line, `a + 2` on the next |
 | `String` type | `Str` (the module is still `String`: `String.split`) |
 | `Int` is JS-sized | `Int` is 64-bit; `List.len`, `List.get`, `List.countIf`, `Dict.len` use `U64` (convert with `toInt` / `fromInt`) |
@@ -287,7 +289,7 @@ import Library.Greeting
 | `Maybe` everywhere | Roc's functions return `Result` (`List.first`, `List.get`, `Dict.get`); the Elm-only ones return `Maybe` (`List.head`, `String.toInt`) |
 | `List.filterMap` with `Maybe` | `List.filterMap` keeps the `Ok`s of a function that returns a `Result` |
 | `case` on `x :: xs` | list patterns `[x, ..xs]`; `::` does not exist |
-| `(+)`, `(::)` | write a lambda: `fn a, b -> a + b` |
+| `(+)`, `(::)` | write a lambda: `fn a b = a + b` |
 | `Html`, `Browser` | not yet; programs are command-line apps, servers or terminal apps on a platform |
 | `Cmd`, `Sub`, `Browser.element` | the tui platform: `init`, `update`, `view`, `subscriptions`, `Cmd` and `Sub` (see "The tui platform") |
 | `port`, `Task` | effects are `!` functions |
@@ -301,14 +303,14 @@ You may know Roc. punk is Roc with Elm's surface; do not write Roc syntax:
 
 | Roc | punk |
 |-----|------|
-| `\|a, b\| a + b` | `fn a, b -> a + b` |
+| `\|a, b\| a + b` | `fn a b = a + b` |
 | `f(a, b)` | `f a b` |
 | `List.map(xs, f)`, `xs.map(f)` | `List.map f xs`, `xs \|> List.map f` |
 | `match x { A => 1, B => 2 }` | `case x of` with `A -> 1` lines |
 | `if c { a } else { b }` | `if c then a else b` |
 | `x?` | `try x` |
 | `List.keep_if`, snake_case | `List.filter` (Elm name) or `List.keepIf`; camelCase everywhere |
-| `List.walk(xs, 0, \|s, x\| ...)` | `List.foldl (fn x, s -> ...) 0 xs`: the state comes last in the lambda |
+| `List.walk(xs, 0, \|s, x\| ...)` | `List.foldl (fn x s = ...) 0 xs`: the state comes last in the lambda |
 | `Shape := [Circle(F64)]` | `type Shape = Circle F64` |
 | `# comment` | `-- comment` |
 | `var`, `for`, `while`, `return` | `fold`, recursion, `List.*` |
@@ -418,11 +420,11 @@ type alias Settings =
 
 settings : Config.Decoder Settings
 settings =
-    Config.map (fn greeting -> { greeting = greeting })
+    Config.map (fn greeting = { greeting = greeting })
         (Config.text "GREETING" |> Config.withDefault "hello")
 
 handle! : Settings -> Request => Response
-handle! = fn config, req ->
+handle! config req =
     case toRoute req of
         Just Hello -> { status = 200, headers = [], body = Str.toUtf8 "${config.greeting}\n" }
         Just (Greet name) ->
@@ -435,7 +437,7 @@ type Route
     | Greet Str
 
 toRoute : Request -> Maybe Route
-toRoute = fn req ->
+toRoute req =
     case (Http.method req, Http.segments req) of
         (Get, ["hello"]) -> Just Hello
         (Get, ["hello", name]) -> Just (Greet name)
@@ -531,9 +533,9 @@ table links : Link
     delete nobody
 
 findLink : LinkId -> Db.Query (Maybe Link)
-findLink = fn id ->
+findLink id =
     links
-        |> Db.filter (fn link -> link.id == id)
+        |> Db.filter (fn link = link.id == id)
         |> Db.first
 
 -- in an effect: case try Db.run! (findLink id) of ...
@@ -561,9 +563,9 @@ user is nobody, and a policy that looks at the user is false.
 ```
 table notes : Note
     key id
-    read fn user, note -> note.public || note.owner == user.id
-    insert fn user, note -> note.owner == user.id
-    update fn user, note -> note.owner == user.id
+    read fn user note = note.public || note.owner == user.id
+    insert fn user note = note.owner == user.id
+    update fn user note = note.owner == user.id
     delete nobody
 
 -- in an effect: notes = try Db.runAs! { id = "ann" } (notes |> Db.all)
@@ -591,7 +593,7 @@ version is in `schema.sql`:
 
 ```
 migrate links
-    fn old -> { old | createdAt = old.created, owner = "anonymous" }
+    fn old = { old | createdAt = old.created, owner = "anonymous" }
 ```
 
 `createdAt = old.created` renames a column, another value is computed in the
@@ -621,7 +623,7 @@ Db.all : query -> Db.Query (List row)             -- ends a query
 Db.first : query -> Db.Query (Maybe row)          -- LIMIT 1
 Db.insert : row -> table -> Db.Query Int          -- the number of rows changed
 Db.insertIfNew : row -> table -> Db.Query Int     -- ON CONFLICT DO NOTHING: 0 when the key is taken
-Db.update : (row -> row) -> query -> Db.Query Int -- (fn l -> { l | url = new }), after filters
+Db.update : (row -> row) -> query -> Db.Query Int -- (fn l = { l | url = new }), after filters
 Db.delete : query -> Db.Query Int
 Db.run! : Db.Query a => Result a _                -- errors: PgErr { code, message }, RowErr Str
 Db.runAs! : user -> Db.Query a => Result a _      -- as the user, for the policies; 42501 when one refuses
@@ -640,12 +642,12 @@ names what it gives:
 publicNotes : Db.Query (List { name : Str, body : Str })
 publicNotes =
     notes
-        |> Db.join people (fn note, person -> note.owner == person.id)
-        |> Db.filter (fn note, _ -> note.public)
-        |> Db.sortBy (fn note, _ -> note.body)
-        |> Db.sortBy (fn _, person -> person.name)   -- by name, then by body
+        |> Db.join people (fn note person = note.owner == person.id)
+        |> Db.filter (fn note _ = note.public)
+        |> Db.sortBy (fn note _ = note.body)
+        |> Db.sortBy (fn _ person = person.name)   -- by name, then by body
         |> Db.take 20
-        |> Db.map (fn note, person -> { name = person.name, body = note.body })
+        |> Db.map (fn note person = { name = person.name, body = note.body })
         |> Db.all
 ```
 
@@ -661,26 +663,26 @@ table.
 allPublicNotes : Db.Query (List { name : Maybe Str, body : Str })
 allPublicNotes =
     notes
-        |> Db.leftJoin people (fn note, person -> note.owner == person.id)
-        |> Db.filter (fn note, _ -> note.public)
-        |> Db.map (fn note, person -> { name = Maybe.map .name person, body = note.body })
+        |> Db.leftJoin people (fn note person = note.owner == person.id)
+        |> Db.filter (fn note _ = note.public)
+        |> Db.map (fn note person = { name = Maybe.map .name person, body = note.body })
         |> Db.all
 
 writers : Db.Query (List { owner : Str, count : Int, first : Str })
 writers =
     notes
         |> Db.groupBy .owner
-        |> Db.sortBy (fn owner, _ -> owner)
-        |> Db.map (fn owner, rows -> { owner, count = Db.count rows, first = Db.min .body rows })
+        |> Db.sortBy (fn owner _ = owner)
+        |> Db.map (fn owner rows = { owner, count = Db.count rows, first = Db.min .body rows })
         |> Db.all
 
 busyWriters : Db.Query (List { name : Str, count : Int, last : Str })
 busyWriters =
     notes
-        |> Db.join people (fn note, person -> note.owner == person.id)
-        |> Db.groupBy (fn _, person -> person.name)
-        |> Db.filter (fn _, rows -> Db.count rows >= 2)
-        |> Db.map (fn name, rows -> { name, count = Db.count rows, last = Db.max (fn note, _ -> note.body) rows })
+        |> Db.join people (fn note person = note.owner == person.id)
+        |> Db.groupBy (fn _ person = person.name)
+        |> Db.filter (fn _ rows = Db.count rows >= 2)
+        |> Db.map (fn name rows = { name, count = Db.count rows, last = Db.max (fn note _ = note.body) rows })
         |> Db.all
 ```
 
@@ -690,17 +692,17 @@ changes hold when it gives `Ok`, none when it gives `Err`. The queries in
 don't nest.
 
 ```
-pinOnly! = fn user, id ->
+pinOnly! user id =
     _ = try Db.runAs! user (unpinAll user.id)
     count = try Db.runAs! user (pin id)
     if count == 0 then Err NotFound else Ok count
 
--- Db.transactionAs! user (fn _ -> pinOnly! user id)
+-- Db.transactionAs! user (fn _ = pinOnly! user id)
 ```
 
 Column types: `Str`, `Int`, `Float`, `Bool`, and `Maybe` of one of these
 (a column that can be NULL; compare it with `== Nothing`). The functions of
-`filter`, `map` and `update` are written in the query (`fn link -> ...`) and
+`filter`, `map` and `update` are written in the query (`fn link = ...`) and
 use only the row's fields, values from outside the query (they become
 parameters), `==`, `/=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `not`, `+`, `-`,
 `*` and `++`; anything else is P402: compute it before the query. A query
@@ -728,12 +730,12 @@ import Platform.Row
 -- with `table links : Link` in the module; Link has url : Str and hits : Int
 visitsRow : Row.Decoder Visits
 visitsRow =
-    Row.map2 (fn url, hits -> { url, hits })
+    Row.map2 (fn url hits = { url, hits })
         (Row.field "url" Row.text)
         (Row.field "hits" Row.int)
 
 busiest : Int -> Sql.Query
-busiest = fn n ->
+busiest n =
     Sql.query "SELECT url, hits FROM links WHERE hits > 0 ORDER BY hits DESC LIMIT $1" [Sql.int n]
 
 -- in an effect: visits = try Postgres.rows! visitsRow (busiest 10)
@@ -780,12 +782,12 @@ links =
 
 linkDecoder : Doc.Decoder Link
 linkDecoder =
-    Doc.map2 (fn url, created -> { url, created })
+    Doc.map2 (fn url created = { url, created })
         (Doc.field "url" Doc.text)
         (Doc.field "created" Doc.int)
 
 findLink! : Str => Result (Maybe Link) _
-findLink! = fn id ->
+findLink! id =
     links
         |> Mongo.find (Filter.equals "_id" (Bson.text id))
         |> Mongo.first! linkDecoder
@@ -836,7 +838,7 @@ type alias Link = { url : Str, created : Int }
 
 link : D.Decoder Link
 link =
-    D.map2 (fn url, created -> { url, created })
+    D.map2 (fn url created = { url, created })
         (D.field "url" D.string)
         (D.field "created" D.int)
 
@@ -876,7 +878,7 @@ init : (Model, Cmd Msg)                            -- a value, not a function
 init = ({ books = [] }, File.read "library.json" Loaded)
 
 update : Msg -> Model -> (Model, Cmd Msg)
-update = fn msg, model ->
+update msg model =
     case msg of
         Pressed (Char "q") -> (model, Cmd.quit)
         Pressed Down -> ...
@@ -884,7 +886,7 @@ update = fn msg, model ->
         _ -> (model, Cmd.none)
 
 subscriptions : Model -> Sub Msg                   -- asked again after every update
-subscriptions = fn _ -> Sub.onKey Pressed
+subscriptions _ = Sub.onKey Pressed
 
 view : Model -> View
 ```
@@ -1040,7 +1042,7 @@ in one `case`.
 
 ```
 normalize : Str -> Result Str Str
-normalize = fn payload ->
+normalize payload =
     case D.decodeString Activity.decode payload of
         Ok activity -> Ok (E.encode 0 (Activity.encode activity))
         Err problem -> Err (D.errorToString problem)

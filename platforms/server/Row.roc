@@ -7,7 +7,7 @@ import Uuid
 ##
 ##     link : Row.Decoder Link
 ##     link =
-##         Row.map2 (fn created, url -> { created, url })
+##         Row.map2 (fn created url = { created, url })
 ##             (Row.field "created" Row.int)
 ##             (Row.field "url" Row.text)
 ##

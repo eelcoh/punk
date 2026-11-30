@@ -9,9 +9,9 @@
 //!         delete nobody
 //!
 //!     findLink : Str -> Db.Query (Maybe Link)
-//!     findLink = fn id ->
+//!     findLink = fn id =
 //!         links
-//!             |> Db.filter (fn link -> link.id == id)
+//!             |> Db.filter (fn link = link.id == id)
 //!             |> Db.first
 //!
 //! The translator sees the whole pipeline, so it writes the SQL
@@ -38,7 +38,7 @@ pub const TableDecl = struct {
     row_type: []const u8,
     lines: []const Line,
 
-    /// `key id`, `read everyone`, `read fn user, link -> ...` (then
+    /// `key id`, `read everyone`, `read fn user link = ...` (then
     /// `policy` is the function and `arg` is "fn").
     pub const Line = struct { word: []const u8, arg: []const u8, policy: ?*Expr = null };
 };
@@ -112,7 +112,7 @@ pub const Column = struct {
 pub const Access = union(enum) {
     everyone,
     nobody,
-    /// `fn user, link -> link.owner == user.id`, as the SQL of the policy.
+    /// `fn user link = link.owner == user.id`, as the SQL of the policy.
     rule: []const u8,
 };
 
@@ -292,7 +292,7 @@ fn resolveTable(e: *Emitter, items: []const tr.Item, decl: TableDecl) Error!*Tab
         else if (std.mem.eql(u8, line.arg, "nobody"))
             .nobody
         else {
-            return e.errAtRule(line.arg, .table_decl, try std.fmt.allocPrint(a, "who may {s}: 'everyone', 'nobody' or a function of the user and the row (fn user, {s} -> ...), not '{s}'", .{ op.verb(), rowName(table), line.arg }));
+            return e.errAtRule(line.arg, .table_decl, try std.fmt.allocPrint(a, "who may {s}: 'everyone', 'nobody' or a function of the user and the row (fn user {s} = ...), not '{s}'", .{ op.verb(), rowName(table), line.arg }));
         };
         seen[@backingInt(op)] = true;
         table.access[@backingInt(op)] = access;
@@ -310,7 +310,7 @@ fn rowName(t: *const Table) []const u8 {
     return if (n.len > 1 and n[n.len - 1] == 's') n[0 .. n.len - 1] else "row";
 }
 
-/// The SQL of a policy `fn user, link -> ...`: an expression over the
+/// The SQL of a policy `fn user link = ...`: an expression over the
 /// columns of the row and the fields of the user, which it reads from the
 /// settings `Db.runAs!` gives the transaction. Without a user (`Db.run!`) a
 /// setting is NULL, and a policy that compares with it is not true.
@@ -318,7 +318,7 @@ fn policySql(e: *Emitter, table: *const Table, op: Op, at: []const u8, policy: *
     const a = e.a;
     var x = policy;
     while (x.* == .paren) x = x.paren;
-    const example = try std.fmt.allocPrint(a, "{s} fn user, {s} -> {s}.owner == user.id", .{ op.verb(), rowName(table), rowName(table) });
+    const example = try std.fmt.allocPrint(a, "{s} fn user {s} = {s}.owner == user.id", .{ op.verb(), rowName(table), rowName(table) });
     if (x.* != .lambda or x.lambda.params.len != 2) {
         return e.errAtRule(at, .table_decl, try std.fmt.allocPrint(a, "a policy is 'everyone', 'nobody' or a function of the user and the row: {s}", .{example}));
     }
@@ -527,7 +527,7 @@ pub fn member(e: *const Emitter, name: []const u8) ?Member {
 /// a pipeline (`List.map Db.filter xs`).
 pub fn notInPipeline(e: *Emitter, name: []const u8) Error {
     const alias = e.db_alias orelse "Db";
-    return e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(e.a, "'{s}' only works in a query, a pipeline that starts at a table and ends in {s}.all, {s}.first or {s}.delete: links |> {s}.filter (fn link -> link.id == id) |> {s}.first", .{ name, alias, alias, alias, alias, alias }));
+    return e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(e.a, "'{s}' only works in a query, a pipeline that starts at a table and ends in {s}.all, {s}.first or {s}.delete: links |> {s}.filter (fn link = link.id == id) |> {s}.first", .{ name, alias, alias, alias, alias, alias }));
 }
 
 /// The error for the name of a table used as a value.
@@ -544,7 +544,7 @@ const Shape = union(enum) {
     row,
     /// One value: `Db.map .url`.
     single: Out,
-    /// A record of values: `Db.map (fn l -> { url = l.url, ... })`.
+    /// A record of values: `Db.map (fn l = { url = l.url, ... })`.
     record: []const Out,
 
     const Out = struct { field: []const u8, sql: []const u8, plain: []const u8, ty: ColType };
@@ -590,10 +590,10 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     const a = e.a;
     const alias = e.db_alias.?;
     if (m == .runAs) return emitAs(e, name, args, "run_as!", "the query", "(findLinks user)");
-    if (m == .transactionAs) return emitAs(e, name, args, "transaction_as!", "a function that runs queries", "(fn _ -> ...)");
+    if (m == .transactionAs) return emitAs(e, name, args, "transaction_as!", "a function that runs queries", "(fn _ = ...)");
     const want: usize = switch (m) {
-        .count, .sum, .min, .max, .avg => return e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(a, "'{s}' works on the rows of a group, in the {s}.map after a {s}.groupBy: orders |> {s}.groupBy .owner |> {s}.map (fn owner, rows -> {{ owner, n = {s}.count rows }}) |> {s}.all", .{ name, alias, alias, alias, alias, alias, alias })),
-        .filter, .map, .join, .leftJoin, .groupBy, .sortBy, .sortByDescending, .take, .drop => return e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(a, "a query ends in {s}.all, {s}.first, {s}.update or {s}.delete, which say what it gives: links |> {s}.filter (fn link -> ...) |> {s}.all", .{ alias, alias, alias, alias, alias, alias })),
+        .count, .sum, .min, .max, .avg => return e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(a, "'{s}' works on the rows of a group, in the {s}.map after a {s}.groupBy: orders |> {s}.groupBy .owner |> {s}.map (fn owner rows = {{ owner, n = {s}.count rows }}) |> {s}.all", .{ name, alias, alias, alias, alias, alias, alias })),
+        .filter, .map, .join, .leftJoin, .groupBy, .sortBy, .sortByDescending, .take, .drop => return e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(a, "a query ends in {s}.all, {s}.first, {s}.update or {s}.delete, which say what it gives: links |> {s}.filter (fn link = ...) |> {s}.all", .{ alias, alias, alias, alias, alias, alias })),
         .all, .first, .delete => 1,
         .update, .insert, .insertIfNew => 2,
         .runAs, .transactionAs => unreachable,
@@ -635,10 +635,10 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
                 const wants: usize = if (is_join) 3 else 2;
                 if (app.args.len != wants) {
                     const example = switch (kind) {
-                        .filter => "|> Db.filter (fn link -> link.id == id)",
+                        .filter => "|> Db.filter (fn link = link.id == id)",
                         .map => "|> Db.map .url",
-                        .join => "|> Db.join users (fn link, user -> link.owner == user.id)",
-                        .leftJoin => "|> Db.leftJoin users (fn link, user -> link.owner == user.id)",
+                        .join => "|> Db.join users (fn link user = link.owner == user.id)",
+                        .leftJoin => "|> Db.leftJoin users (fn link user = link.owner == user.id)",
                         .groupBy => "|> Db.groupBy .owner",
                         .sortBy => "|> Db.sortBy .created",
                         .sortByDescending => "|> Db.sortByDescending .created",
@@ -723,11 +723,11 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     }
     if (group_by != null) {
         if (map == null) {
-            return e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(a, "a query with {s}.groupBy says what it gives for each group: {s}.map (fn owner, rows -> {{ owner, n = {s}.count rows }})", .{ alias, alias, alias }));
+            return e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(a, "a query with {s}.groupBy says what it gives for each group: {s}.map (fn owner rows = {{ owner, n = {s}.count rows }})", .{ alias, alias, alias }));
         }
     }
     if (joins.items.len > 0 and map == null) {
-        return e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(a, "a query with a join says what it gives for each pair of rows: {s}.map (fn link, user -> {{ url = link.url, name = user.name }})", .{alias}));
+        return e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(a, "a query with a join says what it gives for each pair of rows: {s}.map (fn link user = {{ url = link.url, name = user.name }})", .{alias}));
     }
 
     var params_early: std.ArrayList(Param) = .empty;
@@ -893,7 +893,7 @@ const Group = struct {
     key_ty: ColType,
 };
 
-/// What a function after a `Db.groupBy` sees: `fn owner, rows -> ...`.
+/// What a function after a `Db.groupBy` sees: `fn owner rows = ...`.
 pub const GroupScope = struct {
     key: ?[]const u8,
     rows: ?[]const u8,
@@ -910,7 +910,7 @@ fn groupFor(a: Allocator, group: ?Group, sources: []const Source, names: []const
     return scope;
 }
 
-/// `Db.runAs! user query` and `Db.transactionAs! user (fn _ -> ...)`: run
+/// `Db.runAs! user query` and `Db.transactionAs! user (fn _ = ...)`: run
 /// the query, or the queries of the function, as this user, so that the
 /// policies of the tables see the fields of the user they look at. They go
 /// to the database as settings of the transaction:
@@ -922,7 +922,7 @@ fn emitAs(e: *Emitter, name: []const u8, args: []*Expr, roc_fn: []const u8, what
         return e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(a, "'{s}' takes the user and {s}: {s} user {s}", .{ name, what, name, example }));
     }
     if (e.db_user.items.len == 0) {
-        return e.errAtRule(name, .not_allowed, try std.fmt.allocPrint(a, "no policy of a table in this module looks at the user, so '{s}' has nothing to give it: use {s}.run!, or a policy such as 'read fn user, link -> link.owner == user.id'", .{ name, alias }));
+        return e.errAtRule(name, .not_allowed, try std.fmt.allocPrint(a, "no policy of a table in this module looks at the user, so '{s}' has nothing to give it: use {s}.run!, or a policy such as 'read fn user link = link.owner == user.id'", .{ name, alias }));
     }
     e.fresh += 1;
     const tmp = try std.fmt.allocPrint(a, "punk_user{d}", .{e.fresh});
@@ -963,12 +963,12 @@ fn emitAs(e: *Emitter, name: []const u8, args: []*Expr, roc_fn: []const u8, what
 
 fn notATable(e: *Emitter, n: []const u8) Error {
     const alias = e.db_alias orelse "Db";
-    return e.errAtRule(n, .not_in_database, try std.fmt.allocPrint(e.a, "a query starts at a table that this module declares ('table links : Link'), but '{s}' is not one: links |> {s}.filter (fn link -> ...) |> {s}.all", .{ n, alias, alias }));
+    return e.errAtRule(n, .not_in_database, try std.fmt.allocPrint(e.a, "a query starts at a table that this module declares ('table links : Link'), but '{s}' is not one: links |> {s}.filter (fn link = ...) |> {s}.all", .{ n, alias, alias }));
 }
 
 fn notATableExpr(e: *Emitter, at: []const u8) Error {
     const alias = e.db_alias orelse "Db";
-    return e.errAtRule(at, .not_in_database, try std.fmt.allocPrint(e.a, "a query starts at a table that this module declares, written right here: links |> {s}.filter (fn link -> ...) |> {s}.all", .{ alias, alias }));
+    return e.errAtRule(at, .not_in_database, try std.fmt.allocPrint(e.a, "a query starts at a table that this module declares, written right here: links |> {s}.filter (fn link = ...) |> {s}.all", .{ alias, alias }));
 }
 
 fn checkAccess(e: *Emitter, table: *const Table, op: Op, at: []const u8) Error!void {
@@ -995,8 +995,8 @@ fn rowLambda(e: *Emitter, x_in: *Expr, step: []const u8, n: usize) Error!RowLamb
     while (x.* == .paren) x = x.paren;
     const is_map = std.mem.endsWith(u8, step, ".map");
     const example = if (is_map)
-        (if (n == 1) "(fn link -> link.url)" else "(fn link, user -> { url = link.url, name = user.name })")
-    else if (n == 1) "(fn link -> link.id == id)" else "(fn link, user -> link.owner == user.id)";
+        (if (n == 1) "(fn link = link.url)" else "(fn link user = { url = link.url, name = user.name })")
+    else if (n == 1) "(fn link = link.id == id)" else "(fn link user = link.owner == user.id)";
     if (x.* != .lambda or x.lambda.params.len != n) {
         const at = if (x.* == .lambda and x.lambda.params.len > 0) switch (x.lambda.params[0].*) {
             .ident, .underscore => |t| t,
@@ -1033,7 +1033,7 @@ fn mapShape(e: *Emitter, sources: []const Source, f: *Expr, params: *std.ArrayLi
     while (body.* == .paren) body = body.paren;
     if (body.* == .ident and scope == null) for (lam.rows) |r| if (r != null and std.mem.eql(u8, body.ident, r.?)) {
         if (sources.len == 1) return .row;
-        return e.errAtRule(body.ident, .not_in_database, try std.fmt.allocPrint(a, "a query with a join gives the values it names: {s}.map (fn link, user -> {{ url = link.url, name = user.name }})", .{alias}));
+        return e.errAtRule(body.ident, .not_in_database, try std.fmt.allocPrint(a, "a query with a join gives the values it names: {s}.map (fn link user = {{ url = link.url, name = user.name }})", .{alias}));
     };
     if (body.* == .record and body.record.base == null) {
         var outs: std.ArrayList(Shape.Out) = .empty;
@@ -1079,7 +1079,7 @@ fn updateSet(e: *Emitter, table: *const Table, f: *Expr, sql: *std.ArrayList(u8)
         break :blk base.* == .ident and std.mem.eql(u8, base.ident, lam.row.?);
     };
     if (!ok or body.record.fields.len == 0) {
-        return e.errAtRule(lam.at, .not_in_database, try std.fmt.allocPrint(a, "{s}.update takes a function that says which columns change: {s}.update (fn link -> {{ link | url = newUrl }})", .{ alias, alias }));
+        return e.errAtRule(lam.at, .not_in_database, try std.fmt.allocPrint(a, "{s}.update takes a function that says which columns change: {s}.update (fn link = {{ link | url = newUrl }})", .{ alias, alias }));
     }
     for (body.record.fields, 0..) |fld, i| {
         const col = table.column(fld.name) orelse return unknownColumn(e, table, fld.name);
@@ -1357,7 +1357,7 @@ pub const Sql = struct {
     row: ?[]const u8,
     out: *std.ArrayList(u8),
     params: *std.ArrayList(Param),
-    /// In a policy: the name of the user (`fn user, link -> ...`). A policy
+    /// In a policy: the name of the user (`fn user link = ...`). A policy
     /// has no parameters: its values are the row, the user and constants.
     user: ?[]const u8 = null,
     policy: bool = false,
@@ -1612,7 +1612,7 @@ pub const Sql = struct {
         if (g.sources.len > 1) {
             const f = unparen(args[0]);
             if (f.* != .lambda or f.lambda.params.len != g.sources.len) {
-                return q.e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(a, "the rows of a group of a join are pairs, so '{s}' takes a function of a row of each table: {s} (fn link, user -> link.clicks) {s}", .{ name, name, g.rows orelse "rows" }));
+                return q.e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(a, "the rows of a group of a join are pairs, so '{s}' takes a function of a row of each table: {s} (fn link user = link.clicks) {s}", .{ name, name, g.rows orelse "rows" }));
             }
         }
         const lam = try rowLambda(q.e, args[0], name, g.sources.len);

@@ -10,7 +10,7 @@ named on the command line: `lines.punk numbered.txt < input.txt`. The
 platform only lets a program write a file the user named.
 -}
 
-main! = fn () ->
+main! () =
     case Arg.list! () of
         [path] ->
             numbered = readLines! 1 []
@@ -20,7 +20,7 @@ main! = fn () ->
         _ ->
             Stdout.line! "give me the file to write"
 
-readLines! = fn n, acc ->
+readLines! n acc =
     line = Stdin.line! ()
     if line == "" then
         acc

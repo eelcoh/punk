@@ -133,15 +133,15 @@ test "equality takes records and tuples apart" {
 test "fn _ for the () of an annotation takes no parameters" {
     try check(
         \\greet! : () => {}
-        \\greet! = fn _ -> Stdout.line! "hi"
+        \\greet! _ = Stdout.line! "hi"
         \\
         \\answer : () -> I64
-        \\answer = fn _ -> 42
+        \\answer _ = 42
         \\
         \\ignore : I64 -> I64
-        \\ignore = fn _ -> 0
+        \\ignore _ = 0
         \\
-        \\main! = fn () ->
+        \\main! () =
         \\    greet! ()
         \\    answer ()
     ,
@@ -165,12 +165,12 @@ test "fn _ for the () of an annotation takes no parameters" {
 test "functions, application, lambdas" {
     try check(
         \\add : I64, I64 -> I64
-        \\add = fn a, b ->
+        \\add a b =
         \\    a + b
         \\
         \\total = add 1 (add 2 3)
-        \\names = List.map (fn u -> u.firstName) users
-        \\now! = fn () -> Time.now! ()
+        \\names = List.map (fn u = u.firstName) users
+        \\now! () = Time.now! ()
     ,
         \\add : I64, I64 -> I64
         \\add = |a, b| a + b
@@ -184,7 +184,7 @@ test "functions, application, lambdas" {
 
 test "block bodies" {
     try check(
-        \\area = fn w, h ->
+        \\area w h =
         \\    total = w * h
         \\    total / 2
     ,
@@ -227,15 +227,15 @@ test "pipes pass the value last" {
 
 test "case and if" {
     try check(
-        \\describe = fn result ->
+        \\describe result =
         \\    case result of
         \\        Ok value -> "ok: ${value}"
         \\        Err _ -> "fout"
         \\
-        \\abs = fn n ->
+        \\abs n =
         \\    if n < 0 then -n else n
         \\
-        \\sign = fn n ->
+        \\sign n =
         \\    if n < 0 then
         \\        Negative
         \\    else if n == 0 then
@@ -267,7 +267,7 @@ test "case and if" {
 
 test "case with multi-line arms, alternatives and guards" {
     try check(
-        \\classify = fn color ->
+        \\classify color =
         \\    case color of
         \\        Red | Orange -> Warm
         \\        Rgb r g b if r > b ->
@@ -350,8 +350,8 @@ test "records" {
     try check(
         \\person = { name = "Sam", age = 32, isAdmin = False }
         \\older = { person | age = person.age + 1 }
-        \\make = fn name, age -> { name, age }
-        \\getName = fn { name } -> name
+        \\make name age = { name, age }
+        \\getName { name } = name
     ,
         \\person = { name: "Sam", age: 32, is_admin: False }
         \\older = { ..person, age: person.age + 1 }
@@ -362,18 +362,18 @@ test "records" {
 }
 
 test "no var, for, while or return" {
-    try checkError("sum = fn xs ->\n    var total = 0\n    total\n", 2, "punk has no 'var'");
-    try checkError("f = fn xs ->\n    for x in xs\n        x\n", 2, "use 'fold x in xs");
-    try checkError("f = fn n ->\n    while n > 0\n        n\n", 2, "punk has no 'while'");
-    try checkError("f = fn n ->\n    return n\n", 2, "punk has no 'return'");
+    try checkError("sum xs =\n    var total = 0\n    total\n", 2, "punk has no 'var'");
+    try checkError("f xs =\n    for x in xs\n        x\n", 2, "use 'fold x in xs");
+    try checkError("f n =\n    while n > 0\n        n\n", 2, "punk has no 'while'");
+    try checkError("f n =\n    return n\n", 2, "punk has no 'return'");
 }
 
 test "fold: inline, and without the list in a pipe" {
     try check(
-        \\som = fn xs ->
-        \\    fold xs into 0 with fn x, total -> total + x
+        \\som xs =
+        \\    fold xs into 0 with fn x total = total + x
         \\
-        \\run = fn instrs ->
+        \\run instrs =
         \\    instrs
         \\        |> fold into { on = True, total = 0 } with step
         \\        |> .total
@@ -392,15 +392,15 @@ test "fold: inline, and without the list in a pipe" {
 
 test "fold: block form with one and with more accumulators" {
     try check(
-        \\som = fn xs ->
+        \\som xs =
         \\    fold x in xs into total = 0
         \\        total + x
         \\
-        \\maxIndex = fn xs ->
+        \\maxIndex xs =
         \\    fold (i, x) in List.indexed xs into bestI = 0, bestX = 0
         \\        if x > bestX then { bestI = i, bestX = x } else {}
         \\
-        \\run = fn instrs ->
+        \\run instrs =
         \\    result =
         \\        fold instr in instrs into on = True, total = 0
         \\            case instr of
@@ -455,7 +455,7 @@ test "comments, headers, effects, try" {
         \\
         \\{-| Says hello.
         \\-}
-        \\main! = fn args ->
+        \\main! args =
         \\    -- greet everyone
         \\    name = try List.first args
         \\    Stdout.line! "Hello, ${name}!"
@@ -478,7 +478,7 @@ test "comments, headers, effects, try" {
 
 test "try binds to the whole call" {
     try check(
-        \\f = fn a ->
+        \\f a =
         \\    x = try U64.fromStr a
         \\    Ok x
     ,
@@ -492,11 +492,11 @@ test "try binds to the whole call" {
 
 test "try inside tuples, operators and pipelines" {
     try check(
-        \\pair = fn a, b -> Ok (try parse a, try parse b)
+        \\pair a b = Ok (try parse a, try parse b)
         \\
-        \\product = fn x, y -> Ok (try number x * try number y)
+        \\product x y = Ok (try number x * try number y)
         \\
-        \\ranges = fn input ->
+        \\ranges input =
         \\    input
         \\        |> Str.trim
         \\        |> Str.splitOn ","
@@ -504,7 +504,7 @@ test "try inside tuples, operators and pipelines" {
         \\        |> List.len
         \\        |> Ok
         \\
-        \\whole = fn s -> try (s |> Str.trim |> parse)
+        \\whole s = try (s |> Str.trim |> parse)
     ,
         \\pair = |a, b| Ok((parse(a)?, parse(b)?))
         \\
@@ -518,8 +518,8 @@ test "try inside tuples, operators and pipelines" {
 }
 
 test "a postfix ? points to try" {
-    try checkError("f = fn a ->\n    x = U64.fromStr a?\n    Ok x\n", 2, "'try f x' instead of 'f x?'");
-    try checkError("f = fn a -> g try a\n", 1, "unexpected");
+    try checkError("f a =\n    x = U64.fromStr a?\n    Ok x\n", 2, "'try f x' instead of 'f x?'");
+    try checkError("f a = g try a\n", 1, "unexpected");
 }
 
 test "operators" {
@@ -530,7 +530,7 @@ test "operators" {
         \\d = first ++ second
         \\e = f -1
         \\g = x - 1
-        \\h = 1..=(n // 2) |> Iter.keepIf (fn d -> n % d == 0) |> List.fromIter
+        \\h = 1..=(n // 2) |> Iter.keepIf (fn d = n % d == 0) |> List.fromIter
     ,
         \\a = (x + y) * z
         \\b = x + y * z
@@ -549,7 +549,7 @@ test "operators" {
 
 test "lambda body block inside an argument" {
     try check(
-        \\out = xs |> List.map (fn x ->
+        \\out = xs |> List.map (fn x =
         \\        y = x * 2
         \\        y + 1)
     ,
@@ -563,7 +563,7 @@ test "lambda body block inside an argument" {
 
 test "errors" {
     try checkError("x = 1\n  y = 2\n", 2, "unexpected");
-    try checkError("f = fn x ->\n    case x of A -> 1\n", 2, "own lines");
+    try checkError("f x =\n    case x of A -> 1\n", 2, "own lines");
     try checkError("r = { a: 1 }\n", 1, "use '='");
     try checkError("x =\n\tfoo\n", 2, "tabs");
 }
@@ -576,10 +576,10 @@ test "module header becomes a type module" {
         \\
         \\{-| Twice the number. -}
         \\double : I64 -> I64
-        \\double = fn x ->
+        \\double x =
         \\    x * 2
         \\
-        \\sumAll = fn xs -> List.sum xs
+        \\sumAll xs = List.sum xs
     ,
         \\import Helper
         \\
@@ -603,7 +603,7 @@ test "module whose type has the module's name" {
         \\    | Rect F64 F64
         \\
         \\area : Shape -> F64
-        \\area = fn shape ->
+        \\area shape =
         \\    case shape of
         \\        Circle r -> 3.0 * r * r
         \\        Rect w h -> w * h
@@ -635,8 +635,8 @@ test "builtins take the value they work on last" {
         \\a = List.map double xs
         \\b = Str.splitOn "," text
         \\c = Str.joinWith ", " names
-        \\d = List.fold (fn x, acc -> acc + x) 0 xs
-        \\e = List.map2 (fn x, y -> x + y) xs ys
+        \\d = List.fold (fn x acc = acc + x) 0 xs
+        \\e = List.map2 (fn x y = x + y) xs ys
         \\f = Result.withDefault 0 (U64.fromStr s)
         \\g = Result.map double r
         \\h = Dict.insert key value dict
@@ -658,7 +658,7 @@ test "builtins take the value they work on last" {
 test "currying: partial application of known functions" {
     try check(
         \\add : I64 -> I64 -> I64
-        \\add = fn a, b ->
+        \\add a b =
         \\    a + b
         \\
         \\inc = add 1
@@ -686,18 +686,18 @@ test "currying: partial application of known functions" {
 
 test "currying: nested lambdas, extra arguments, shadowing" {
     try check(
-        \\add = fn a -> fn b -> a + b
+        \\add a = fn b = a + b
         \\
-        \\pick = fn flag ->
-        \\    if flag then add else fn a, b -> a - b
+        \\pick flag =
+        \\    if flag then add else fn a b = a - b
         \\
         \\x = pick True 1 2
         \\
-        \\apply = fn add, y ->
+        \\apply add y =
         \\    add y
         \\
-        \\local = fn n ->
-        \\    times = fn a, b -> a * b
+        \\local n =
+        \\    times a b = a * b
         \\    double = times 2
         \\    double n
     ,
@@ -742,7 +742,7 @@ test "curried function types" {
 test "currying: a definition gets the arity of its annotation" {
     try check(
         \\pick : Bool -> I64 -> I64 -> I64
-        \\pick = fn useAdd ->
+        \\pick useAdd =
         \\    if useAdd then add else mul
         \\
         \\x = pick True 3 4
@@ -795,18 +795,18 @@ const files = Files{ .entries = &.{
         \\type alias Grid = List (List U8)
         \\
         \\size : Grid -> U64
-        \\size = fn g -> List.len g
+        \\size g = List.len g
     },
     .{
         "app/Math.punk",
         \\module Math exposing (add, double, Shape(..), Color)
         \\
         \\add : I64 -> I64 -> I64
-        \\add = fn a, b -> a + b
+        \\add a b = a + b
         \\
-        \\double = fn x -> x * 2
+        \\double x = x * 2
         \\
-        \\secret = fn x -> x
+        \\secret x = x
         \\
         \\type Shape = Circle F64 | Square F64
         \\
@@ -858,7 +858,7 @@ const files = Files{ .entries = &.{
         \\
         \\table links : Link
         \\    key id
-        \\    read fn user, link -> link.owner == user.name
+        \\    read fn user link = link.owner == user.name
         \\    insert everyone
         \\    update everyone
         \\    delete nobody
@@ -970,7 +970,7 @@ test "modules: Roc modules take their arguments in Roc's order" {
         \\threeTimes = Text.repeat 3
         \\padded = "x" |> Text.padLeft 5 " "
         \\loud = Text.shout "hey"
-        \\main! = fn () ->
+        \\main! () =
         \\    Stdout.writeBoth! "a" "b"
         \\    "hi" |> Stdout.line!
     ,
@@ -1091,10 +1091,10 @@ test "modules: tables shared between modules" {
         \\import Tables exposing (Link, LinkId(..), links)
         \\import Clicks
         \\
-        \\find = fn id -> links |> Db.filter (fn l -> l.id == id) |> Db.first
+        \\find id = links |> Db.filter (fn l = l.id == id) |> Db.first
         \\all = Tables.links |> Db.all
         \\byClicks = Clicks.clicks |> Db.all
-        \\mine = fn u -> Db.runAs! u (links |> Db.all)
+        \\mine u = Db.runAs! u (links |> Db.all)
         \\raw = Sql.query "SELECT url FROM links JOIN clicks ON clicks.link = links.url" []
         \\
     ;
@@ -1144,7 +1144,7 @@ test "modules: nested modules (Domain.Activity) and imported table row aliases" 
             \\module Domain.Other exposing (tag)
             \\
             \\tag : Str -> Str -> Str
-            \\tag = fn prefix, s -> "${prefix}:${s}"
+            \\tag prefix s = "${prefix}:${s}"
             \\
         },
         .{
@@ -1175,7 +1175,7 @@ test "modules: nested modules (Domain.Activity) and imported table row aliases" 
             \\    }
             \\
             \\label : Str -> Str -> Str
-            \\label = fn p, s -> Other.tag p s
+            \\label p s = Other.tag p s
             \\
         },
     } };
@@ -1214,9 +1214,9 @@ test "modules: nested modules (Domain.Activity) and imported table row aliases" 
         \\prefixed = Activity.label "note"
         \\
         \\find : ActivityId -> Db.Query (Maybe Activity)
-        \\find = fn id ->
+        \\find id =
         \\    activities
-        \\        |> Db.filter (fn a -> a.id == id)
+        \\        |> Db.filter (fn a = a.id == id)
         \\        |> Db.first
         \\
         \\allSummaries : Db.Query (List DA.ActivityRow)
@@ -1325,12 +1325,12 @@ test "multi-line strings" {
 }
 
 test "folds take the state last, as Elm's foldl" {
-    try check("d = List.fold (fn x, acc -> acc - x) 0 xs\n", "d = List.fold(xs, 0, |acc, x| acc - x)\n");
-    try check("d = Dict.fold (fn k, v, acc -> acc + k * v) 0 dict\n", "d = Dict.fold(dict, 0, |acc, k, v| acc + k * v)\n");
+    try check("d = List.fold (fn x acc = acc - x) 0 xs\n", "d = List.fold(xs, 0, |acc, x| acc - x)\n");
+    try check("d = Dict.fold (fn k v acc = acc + k * v) 0 dict\n", "d = Dict.fold(dict, 0, |acc, k, v| acc + k * v)\n");
     // A named function is wrapped; a builtin inside keeps punkroc's order.
     try check("s = List.fold Set.insert Set.empty xs\n", "s = List.fold(xs, Set.empty(), |punk_s1, punk_s2| Set.insert(punk_s1, punk_s2))\n");
     // fold_rev already takes the item first.
-    try check("d = List.foldRev (fn x, acc -> acc - x) 0 xs\n", "d = List.fold_rev(xs, 0, |x, acc| acc - x)\n");
+    try check("d = List.foldRev (fn x acc = acc - x) 0 xs\n", "d = List.fold_rev(xs, 0, |x, acc| acc - x)\n");
 }
 
 test "a type alias with the name of its module" {
@@ -1341,7 +1341,7 @@ test "a type alias with the name of its module" {
         \\type alias Grid = List (List U8)
         \\
         \\size : Grid -> U64
-        \\size = fn g -> List.len g
+        \\size g = List.len g
         \\
     ,
         \\Grid := [].{
@@ -1353,13 +1353,13 @@ test "a type alias with the name of its module" {
         \\
     );
     // From another module, exposed or qualified.
-    try checkWith("import Grid exposing (Grid, size)\n\nf : Grid -> Grid.Grid -> U64\nf = fn a, b -> size a\n", "import Grid exposing [size]\n\nf : Grid.GridAlias, Grid.GridAlias -> U64\nf = |a, b| size(a)\n");
-    try checkWith("import Grid exposing (Grid)\n\nf : Grid -> U64\nf = fn a -> Grid.size a\n", "import Grid\n\nf : Grid.GridAlias -> U64\nf = |a| Grid.size(a)\n");
+    try checkWith("import Grid exposing (Grid, size)\n\nf : Grid -> Grid.Grid -> U64\nf a b = size a\n", "import Grid exposing [size]\n\nf : Grid.GridAlias, Grid.GridAlias -> U64\nf = |a, b| size(a)\n");
+    try checkWith("import Grid exposing (Grid)\n\nf : Grid -> U64\nf a = Grid.size a\n", "import Grid\n\nf : Grid.GridAlias -> U64\nf = |a| Grid.size(a)\n");
 }
 
 test "error positions map back to the .punk source" {
     const src =
-        \\main = fn x ->
+        \\main x =
         \\    x
         \\        |> List.keepIf isGood
         \\        |> List.map toWord
@@ -1396,15 +1396,15 @@ test "error messages use punkroc's names" {
 test "Elm names: renames, helpers and types" {
     try check(
         \\big : List Int -> Maybe Int
-        \\big = fn xs ->
+        \\big xs =
         \\    xs
-        \\        |> List.filter (fn n -> n > 2)
+        \\        |> List.filter (fn n = n > 2)
         \\        |> List.head
         \\
-        \\firsts = fn ps ->
+        \\firsts ps =
         \\    List.map Tuple.first ps
         \\
-        \\second = fn p ->
+        \\second p =
         \\    Tuple.second p
     ,
         \\big : List(I64) -> [Just(I64), Nothing]
@@ -1423,7 +1423,7 @@ test "Elm names: the file's own definitions win" {
     try check(
         \\type Order = Up | Down
         \\
-        \\compare = fn a, b ->
+        \\compare a b =
         \\    Up
         \\
         \\x : Order
@@ -1468,14 +1468,14 @@ fn checkRule(src: []const u8, line: u32, col: u32, rule: punk.Rule) error{ TestE
 }
 
 test "rules: crash and dbg only inside tests" {
-    try checkRule("f = fn x ->\n    crash \"no\"\n", 2, 5, .crash_outside_test);
-    try checkRule("f = fn x ->\n    y = dbg x\n    y\n", 2, 9, .dbg_outside_test);
-    try checkRule("f = fn x ->\n    case x of\n        Ok v -> v\n        Err _ -> crash \"no\"\n", 4, 18, .crash_outside_test);
-    try checkError("f = fn x -> dbg x\n", 1, "'dbg' is only allowed inside an 'expect' test");
+    try checkRule("f x =\n    crash \"no\"\n", 2, 5, .crash_outside_test);
+    try checkRule("f x =\n    y = dbg x\n    y\n", 2, 9, .dbg_outside_test);
+    try checkRule("f x =\n    case x of\n        Ok v -> v\n        Err _ -> crash \"no\"\n", 4, 18, .crash_outside_test);
+    try checkError("f x = dbg x\n", 1, "'dbg' is only allowed inside an 'expect' test");
     // Inside an `expect`, at the top level or in a body, they are fine.
     try check("expect\n    dbg (1 + 1) == 2\n", "expect dbg (1 + 1) == 2\n");
     try check(
-        \\f = fn x ->
+        \\f x =
         \\    expect x == dbg x
         \\    x
     ,
@@ -1490,18 +1490,18 @@ test "rules: crash and dbg only inside tests" {
 test "rules: the SQL of Sql.query is text in the program" {
     const head = "app [main!] { pf: platform \"p.roc\" }\n\nimport pf.Sql\n\n";
     // Text in the program, also through a pipe, `as`, or `exposing`: fine.
-    try translateOk(head ++ "q = fn id -> Sql.query \"SELECT $1::text\" [ Sql.text id ]\n");
-    try translateOk(head ++ "q = fn id -> [ Sql.text id ] |> Sql.query \"SELECT $1::text\"\n");
+    try translateOk(head ++ "q id = Sql.query \"SELECT $1::text\" [ Sql.text id ]\n");
+    try translateOk(head ++ "q id = [ Sql.text id ] |> Sql.query \"SELECT $1::text\"\n");
     try translateOk("app [main!] { pf: platform \"p.roc\" }\n\nimport pf.Sql as Db\n\nq = Db.query (\"SELECT 1\") []\n");
     // Text made while the program runs: P301.
-    try checkRule(head ++ "q = fn t -> Sql.query \"SELECT * FROM ${t}\" []\n", 5, 23, .sql_not_literal);
-    try checkRule(head ++ "q = fn sql -> Sql.query sql []\n", 5, 15, .sql_not_literal);
-    try checkRule(head ++ "q = fn t -> Sql.query (\"SELECT \" ++ t) []\n", 5, 13, .sql_not_literal);
-    try checkRule(head ++ "qs = List.map (fn s -> s) [] |> List.map Sql.query\n", 5, 42, .sql_not_literal);
-    try checkRule("app [main!] { pf: platform \"p.roc\" }\n\nimport pf.Sql as Db\n\nq = fn s -> Db.query s []\n", 5, 13, .sql_not_literal);
-    try checkRule("app [main!] { pf: platform \"p.roc\" }\n\nimport pf.Sql exposing [query]\n\nq = fn s -> query s []\n", 5, 13, .sql_not_literal);
+    try checkRule(head ++ "q t = Sql.query \"SELECT * FROM ${t}\" []\n", 5, 17, .sql_not_literal);
+    try checkRule(head ++ "q sql = Sql.query sql []\n", 5, 9, .sql_not_literal);
+    try checkRule(head ++ "q t = Sql.query (\"SELECT \" ++ t) []\n", 5, 7, .sql_not_literal);
+    try checkRule(head ++ "qs = List.map (fn s = s) [] |> List.map Sql.query\n", 5, 41, .sql_not_literal);
+    try checkRule("app [main!] { pf: platform \"p.roc\" }\n\nimport pf.Sql as Db\n\nq s = Db.query s []\n", 5, 7, .sql_not_literal);
+    try checkRule("app [main!] { pf: platform \"p.roc\" }\n\nimport pf.Sql exposing [query]\n\nq s = query s []\n", 5, 7, .sql_not_literal);
     // A module of the app's own called Sql is not the platform's.
-    try translateOk("app [main!] { pf: platform \"p.roc\" }\n\nimport Sql\n\nq = fn s -> Sql.query s []\n");
+    try translateOk("app [main!] { pf: platform \"p.roc\" }\n\nimport Sql\n\nq s = Sql.query s []\n");
 }
 
 test "rules: the SQL of Sql.query fits the tables (P303)" {
@@ -1544,16 +1544,16 @@ test "rules: the SQL of Sql.query fits the tables (P303)" {
     ;
     // 35 is the line after the head.
     // What fits: columns, aliases, joins, functions, casts, output names.
-    try translateOk(head ++ "q = fn id -> Sql.query \"SELECT url, hits FROM links WHERE id = $1\" [ Sql.text id ]\n");
-    try translateOk(head ++ "q = fn o, n -> Sql.query \"SELECT l.url, u.name FROM links AS l JOIN users u ON u.id = l.owner WHERE l.hits > $2 AND u.id = $1 ORDER BY l.created DESC LIMIT $3\" [ Sql.text o, Sql.int n, Sql.int 10 ]\n");
-    try translateOk(head ++ "q = fn t -> Sql.query \"SELECT owner, count(*) AS n, sum(hits) AS total FROM links WHERE created > $1 GROUP BY owner HAVING sum(hits) > 10 ORDER BY total DESC\" [ Sql.posix t ]\n");
-    try translateOk(head ++ "q = fn id, url -> Sql.query \"INSERT INTO links (id, url, owner, hits, created, note) VALUES ($1, $2, 'ann', 0, now(), $3) ON CONFLICT (id) DO UPDATE SET url = excluded.url\" [ Sql.text id, Sql.text url, Sql.nullable Sql.text Nothing ]\n");
-    try translateOk(head ++ "q = fn id -> Sql.query \"UPDATE links SET hits = hits + 1, note = $2 WHERE id = $1\" [ Sql.text id, Sql.null ]\n");
+    try translateOk(head ++ "q id = Sql.query \"SELECT url, hits FROM links WHERE id = $1\" [ Sql.text id ]\n");
+    try translateOk(head ++ "q o n = Sql.query \"SELECT l.url, u.name FROM links AS l JOIN users u ON u.id = l.owner WHERE l.hits > $2 AND u.id = $1 ORDER BY l.created DESC LIMIT $3\" [ Sql.text o, Sql.int n, Sql.int 10 ]\n");
+    try translateOk(head ++ "q t = Sql.query \"SELECT owner, count(*) AS n, sum(hits) AS total FROM links WHERE created > $1 GROUP BY owner HAVING sum(hits) > 10 ORDER BY total DESC\" [ Sql.posix t ]\n");
+    try translateOk(head ++ "q id url = Sql.query \"INSERT INTO links (id, url, owner, hits, created, note) VALUES ($1, $2, 'ann', 0, now(), $3) ON CONFLICT (id) DO UPDATE SET url = excluded.url\" [ Sql.text id, Sql.text url, Sql.nullable Sql.text Nothing ]\n");
+    try translateOk(head ++ "q id = Sql.query \"UPDATE links SET hits = hits + 1, note = $2 WHERE id = $1\" [ Sql.text id, Sql.null ]\n");
     try translateOk(head ++ "q = Sql.query \"SELECT extract(epoch FROM created)::bigint AS secs, url::text FROM links WHERE note IS NULL\" []\n");
     try translateOk(head ++ "q = Sql.query \"WITH top AS (SELECT owner, max(hits) AS best FROM links GROUP BY owner) SELECT top.owner, best FROM top JOIN users ON users.id = top.owner\" []\n");
     try translateOk(head ++ "q = Sql.query \"SELECT x.n FROM (SELECT count(*) AS n FROM links) AS x\" []\n");
-    try translateOk(head ++ "q = fn ps -> Sql.query \"SELECT url FROM links WHERE id = $1\" ps\n");
-    try translateOk(head ++ "q = fn id -> Sql.query \"SELECT url FROM links WHERE id = $1::text\" [ Sql.text id ]\n");
+    try translateOk(head ++ "q ps = Sql.query \"SELECT url FROM links WHERE id = $1\" ps\n");
+    try translateOk(head ++ "q id = Sql.query \"SELECT url FROM links WHERE id = $1::text\" [ Sql.text id ]\n");
     // Tables and columns the program doesn't have.
     try checkRule(head ++ "q = Sql.query \"SELECT url FROM link\" []\n", 35, 32, .sql_tables);
     try checkRule(head ++ "q = Sql.query \"SELECT adres FROM links\" []\n", 35, 23, .sql_tables);
@@ -1562,14 +1562,14 @@ test "rules: the SQL of Sql.query fits the tables (P303)" {
     try checkRule(head ++ "q = Sql.query \"SELECT id FROM links JOIN users ON owner = name\" []\n", 35, 23, .sql_tables);
     try checkRule(head ++ "q = Sql.query \"INSERT INTO links (id, adres) VALUES ('a', 'b')\" []\n", 35, 39, .sql_tables);
     // Parameters of the wrong type, or too few or too many.
-    try checkRule(head ++ "q = fn n -> Sql.query \"SELECT url FROM links WHERE hits > $1\" [ Sql.text n ]\n", 35, 65, .sql_tables);
-    try checkRule(head ++ "q = fn n -> Sql.query \"SELECT url FROM links WHERE $1 < created\" [ Sql.int n ]\n", 35, 68, .sql_tables);
-    try checkRule(head ++ "q = fn a, b -> Sql.query \"INSERT INTO links (id, hits) VALUES ($1, $2)\" [ Sql.text a, Sql.float b ]\n", 35, 87, .sql_tables);
-    try checkRule(head ++ "q = fn n -> Sql.query \"SELECT url FROM links LIMIT $1\" [ Sql.text n ]\n", 35, 58, .sql_tables);
+    try checkRule(head ++ "q n = Sql.query \"SELECT url FROM links WHERE hits > $1\" [ Sql.text n ]\n", 35, 59, .sql_tables);
+    try checkRule(head ++ "q n = Sql.query \"SELECT url FROM links WHERE $1 < created\" [ Sql.int n ]\n", 35, 62, .sql_tables);
+    try checkRule(head ++ "q a b = Sql.query \"INSERT INTO links (id, hits) VALUES ($1, $2)\" [ Sql.text a, Sql.float b ]\n", 35, 80, .sql_tables);
+    try checkRule(head ++ "q n = Sql.query \"SELECT url FROM links LIMIT $1\" [ Sql.text n ]\n", 35, 52, .sql_tables);
     try checkRule(head ++ "q = Sql.query \"UPDATE links SET url = $1\" [ Sql.null ]\n", 35, 45, .sql_tables);
     try checkRule(head ++ "q = Sql.query \"SELECT url FROM links WHERE id = $1\" []\n", 35, 15, .sql_tables);
-    try checkRule(head ++ "q = fn a, b -> Sql.query \"SELECT url FROM links WHERE id = $1\" [ Sql.text a, Sql.text b ]\n", 35, 78, .sql_tables);
-    try checkRule(head ++ "q = fn a -> Sql.query \"SELECT url FROM links WHERE id = $2\" [ Sql.text a ]\n", 35, 57, .sql_tables);
+    try checkRule(head ++ "q a b = Sql.query \"SELECT url FROM links WHERE id = $1\" [ Sql.text a, Sql.text b ]\n", 35, 71, .sql_tables);
+    try checkRule(head ++ "q a = Sql.query \"SELECT url FROM links WHERE id = $2\" [ Sql.text a ]\n", 35, 51, .sql_tables);
     // Without tables, SQL that names one doesn't compile.
     try checkRule("app [main!] { pf: platform \"p.roc\" }\n\nimport pf.Sql\n\nq = Sql.query \"SELECT url FROM links\" []\n", 5, 32, .sql_tables);
     // SQL that changes who the policies think the user is, or the role.
@@ -1581,35 +1581,35 @@ test "rules: the SQL of Sql.query fits the tables (P303)" {
     try checkRule(head ++ "q = Sql.query \"DO $$ BEGIN PERFORM 1; END $$\" []\n", 35, 16, .sql_tables);
     try checkRule(head ++ "q = Sql.query \"SELECT url FROM links WHERE owner = current_setting('punk.user_id')\" []\n", 35, 68, .sql_tables);
     // `SET` in an UPDATE is not a session change.
-    try translateOk(head ++ "q = fn id -> Sql.query \"UPDATE links SET hits = 0 WHERE id = $1\" [ Sql.text id ]\n");
+    try translateOk(head ++ "q id = Sql.query \"UPDATE links SET hits = 0 WHERE id = $1\" [ Sql.text id ]\n");
 }
 
 test "rules: Mongo collection and field names are text in the program" {
     const head = "app [main!] { Platform: platform \"p.roc\" }\n\nimport Platform.Mongo\nimport Platform.Filter\nimport Platform.Update\nimport Platform.Bson\n\n";
     // Names written in the program, also in a pipe or dotted: fine.
     try translateOk(head ++ "links = Mongo.collection \"links\"\n");
-    try translateOk(head ++ "f = fn id -> Filter.equals \"_id\" (Bson.text id)\n");
-    try translateOk(head ++ "f = fn q -> q |> Mongo.sortBy \"address.city\"\n");
-    try translateOk(head ++ "u = fn v -> [ Update.set \"url\" (Bson.text v), Update.unset \"old\" ]\n");
+    try translateOk(head ++ "f id = Filter.equals \"_id\" (Bson.text id)\n");
+    try translateOk(head ++ "f q = q |> Mongo.sortBy \"address.city\"\n");
+    try translateOk(head ++ "u v = [ Update.set \"url\" (Bson.text v), Update.unset \"old\" ]\n");
     // A name made while the program runs, or one Mongo would read as an operator: P302.
-    try checkRule(head ++ "links = fn name -> Mongo.collection name\n", 8, 20, .mongo_name_not_literal);
-    try checkRule(head ++ "f = fn field, v -> Filter.equals field v\n", 8, 20, .mongo_name_not_literal);
-    try checkRule(head ++ "f = fn v -> Filter.equals \"$where\" v\n", 8, 27, .mongo_name_not_literal);
-    try checkRule(head ++ "f = fn v -> Filter.equals \"a.$gt\" v\n", 8, 27, .mongo_name_not_literal);
-    try checkRule(head ++ "f = fn t, v -> Update.set \"${t}\" v\n", 8, 27, .mongo_name_not_literal);
+    try checkRule(head ++ "links name = Mongo.collection name\n", 8, 14, .mongo_name_not_literal);
+    try checkRule(head ++ "f field v = Filter.equals field v\n", 8, 13, .mongo_name_not_literal);
+    try checkRule(head ++ "f v = Filter.equals \"$where\" v\n", 8, 21, .mongo_name_not_literal);
+    try checkRule(head ++ "f v = Filter.equals \"a.$gt\" v\n", 8, 21, .mongo_name_not_literal);
+    try checkRule(head ++ "f t v = Update.set \"${t}\" v\n", 8, 20, .mongo_name_not_literal);
     try checkRule(head ++ "c = Mongo.collection \"system.users\"\n", 8, 22, .mongo_name_not_literal);
     try checkRule(head ++ "fs = List.map Filter.missing [ \"a\" ]\n", 8, 15, .mongo_name_not_literal);
-    try checkRule("app [main!] { Platform: platform \"p.roc\" }\n\nimport Platform.Filter exposing [equals]\n\nf = fn n, v -> equals n v\n", 5, 16, .mongo_name_not_literal);
+    try checkRule("app [main!] { Platform: platform \"p.roc\" }\n\nimport Platform.Filter exposing [equals]\n\nf n v = equals n v\n", 5, 9, .mongo_name_not_literal);
     // Lookups and groups: every name written in the program.
-    try translateOk(head ++ "f = fn q, people -> q |> Mongo.lookup \"person\" { from = people, localField = \"owner\", foreignField = \"_id\" }\n");
-    try translateOk(head ++ "f = fn q -> q |> Mongo.group \"owner\" [ (\"links\", Mongo.count), (\"visits\", Mongo.sum \"visits\") ]\n");
-    try checkRule(head ++ "f = fn q, n -> q |> Mongo.lookup n { from = q, localField = \"a\", foreignField = \"b\" }\n", 8, 21, .mongo_name_not_literal);
-    try checkRule(head ++ "f = fn q, p, l -> q |> Mongo.lookup \"x\" { from = p, localField = l, foreignField = \"b\" }\n", 8, 53, .mongo_name_not_literal);
-    try checkRule(head ++ "f = fn q, r -> q |> Mongo.lookup \"x\" r\n", 8, 21, .mongo_name_not_literal);
-    try checkRule(head ++ "f = fn q, k -> q |> Mongo.group k []\n", 8, 21, .mongo_name_not_literal);
-    try checkRule(head ++ "f = fn q, n -> q |> Mongo.group \"o\" [ (n, Mongo.count) ]\n", 8, 21, .mongo_name_not_literal);
-    try checkRule(head ++ "f = fn q -> q |> Mongo.group \"o\" [ (\"_id\", Mongo.count) ]\n", 8, 37, .mongo_name_not_literal);
-    try checkRule(head ++ "f = fn q, a -> q |> Mongo.group \"o\" [ (\"s\", Mongo.sum a) ]\n", 8, 45, .mongo_name_not_literal);
+    try translateOk(head ++ "f q people = q |> Mongo.lookup \"person\" { from = people, localField = \"owner\", foreignField = \"_id\" }\n");
+    try translateOk(head ++ "f q = q |> Mongo.group \"owner\" [ (\"links\", Mongo.count), (\"visits\", Mongo.sum \"visits\") ]\n");
+    try checkRule(head ++ "f q n = q |> Mongo.lookup n { from = q, localField = \"a\", foreignField = \"b\" }\n", 8, 14, .mongo_name_not_literal);
+    try checkRule(head ++ "f q p l = q |> Mongo.lookup \"x\" { from = p, localField = l, foreignField = \"b\" }\n", 8, 45, .mongo_name_not_literal);
+    try checkRule(head ++ "f q r = q |> Mongo.lookup \"x\" r\n", 8, 14, .mongo_name_not_literal);
+    try checkRule(head ++ "f q k = q |> Mongo.group k []\n", 8, 14, .mongo_name_not_literal);
+    try checkRule(head ++ "f q n = q |> Mongo.group \"o\" [ (n, Mongo.count) ]\n", 8, 14, .mongo_name_not_literal);
+    try checkRule(head ++ "f q = q |> Mongo.group \"o\" [ (\"_id\", Mongo.count) ]\n", 8, 31, .mongo_name_not_literal);
+    try checkRule(head ++ "f q a = q |> Mongo.group \"o\" [ (\"s\", Mongo.sum a) ]\n", 8, 38, .mongo_name_not_literal);
 }
 
 test "Mongo indexes: declared with the collection, written to mongo.json (P304)" {
@@ -1666,8 +1666,8 @@ test "Mongo indexes: declared with the collection, written to mongo.json (P304)"
     try std.testing.expectEqualStrings("{\n  \"collections\": []\n}\n", (try mod.mongoSchemaAt(a, "app/main.punk", head ++ "plain = Mongo.collection \"plain\"\n", json, &diag, reader)).?);
 
     // An index outside the declaration of its collection.
-    try checkRule(head ++ "f = fn c -> c |> Mongo.index [\"at\"]\n", 5, 18, .mongo_schema);
-    try checkRule(head ++ "f = fn _ -> Mongo.collection \"x\" |> Mongo.index [\"at\"]\n", 5, 37, .mongo_schema);
+    try checkRule(head ++ "f c = c |> Mongo.index [\"at\"]\n", 5, 12, .mongo_schema);
+    try checkRule(head ++ "f _ = Mongo.collection \"x\" |> Mongo.index [\"at\"]\n", 5, 31, .mongo_schema);
     // Field names as P302 says, in a list.
     try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.index \"at\"\n", 5, 29, .mongo_schema);
     try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.index [\"$at\"]\n", 5, 42, .mongo_name_not_literal);
@@ -1688,7 +1688,7 @@ test "Mongo validators: the JSON schema of a decoder (P304)" {
         \\
         \\linkDecoder : Doc.Decoder Link
         \\linkDecoder =
-        \\    Doc.map4 (fn id, url, tags, owner -> { id, url, tags, owner })
+        \\    Doc.map4 (fn id url tags owner = { id, url, tags, owner })
         \\        (Doc.field "_id" Doc.text)
         \\        (Doc.field "url" Doc.text)
         \\        (Doc.field "tags" (Doc.list Doc.text))
@@ -1696,11 +1696,11 @@ test "Mongo validators: the JSON schema of a decoder (P304)" {
         \\        |> Doc.andThen check
         \\
         \\ownerDecoder =
-        \\    Doc.map2 (fn name, at -> { name, at })
+        \\    Doc.map2 (fn name at = { name, at })
         \\        (Doc.field "name" (Doc.nullable Doc.text))
         \\        (Doc.field "at" (Doc.oneOf [ Doc.time, Doc.map Time.millisToPosix Doc.int ]))
         \\
-        \\check = fn link -> Doc.succeed link
+        \\check link = Doc.succeed link
         \\
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1746,18 +1746,18 @@ test "Mongo validators: the JSON schema of a decoder (P304)" {
 
     // A decoder punk can't read, a field name made at run time, a decoder of no object.
     try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.validate (Doc.field \"a\" (if True then Doc.text else Doc.text))\n", 6, 45, .mongo_schema);
-    try checkRule(head ++ "c = fn n -> Mongo.collection \"x\" |> Mongo.validate (Doc.field n Doc.text)\n", 6, 37, .mongo_schema);
+    try checkRule(head ++ "c n = Mongo.collection \"x\" |> Mongo.validate (Doc.field n Doc.text)\n", 6, 31, .mongo_schema);
     try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.validate (Doc.field \"a\" Doc.text)\nd = Mongo.validate Doc.text c\n", 7, 5, .mongo_schema);
     try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.validate Doc.text\n", 6, 29, .mongo_schema);
     try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.validate d\n\nd = Doc.field \"a\" d\n", 8, 5, .mongo_schema);
-    try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.validate (Doc.map2 (fn a, b -> a) (Doc.field \"a\" Doc.text) (Doc.field \"a\" Doc.int))\n", 6, 45, .mongo_schema);
+    try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.validate (Doc.map2 (fn a b = a) (Doc.field \"a\" Doc.text) (Doc.field \"a\" Doc.int))\n", 6, 45, .mongo_schema);
 }
 
 test "rules: what a module exposes has a type annotation" {
-    try checkRule("module M exposing (double)\n\ndouble = fn x -> x * 2\n", 3, 1, .exposed_without_annotation);
-    try checkError("module M exposing (..)\n\nf : I64 -> I64\nf = fn x -> x\n\ng = fn x -> x\n", 6, "'g' is exposed, so it needs a type annotation");
+    try checkRule("module M exposing (double)\n\ndouble x = x * 2\n", 3, 1, .exposed_without_annotation);
+    try checkError("module M exposing (..)\n\nf : I64 -> I64\nf x = x\n\ng x = x\n", 6, "'g' is exposed, so it needs a type annotation");
     // Not exposed, or in an app: no annotation needed.
-    try check("module M exposing (f)\n\nf : I64 -> I64\nf = fn x -> helper x\n\nhelper = fn x -> x\n",
+    try check("module M exposing (f)\n\nf : I64 -> I64\nf x = helper x\n\nhelper x = x\n",
         \\M := [].{
         \\    f : I64 -> I64
         \\    f = |x| helper(x)
@@ -1766,7 +1766,7 @@ test "rules: what a module exposes has a type annotation" {
         \\}
         \\
     );
-    try check("double = fn x -> x * 2\n", "double = |x| x * 2\n");
+    try check("double x = x * 2\n", "double = |x| x * 2\n");
 }
 
 test "numbers: dividing by zero gives 0, as in Elm" {
@@ -1794,7 +1794,7 @@ test "numbers: dividing by zero gives 0, as in Elm" {
 }
 
 test "numbers: checked integer helpers accept pipelines and partial application" {
-    try check("subtractFee = Int.checkedSub fee\nperPerson = fn total -> total |> Int.checkedDiv people\n",
+    try check("subtractFee = Int.checkedSub fee\nperPerson total = total |> Int.checkedDiv people\n",
         \\subtract_fee = |punk_a1| punk_int_checked_sub(fee, punk_a1)
         \\per_person = |total| punk_int_checked_div(people, total)
         \\
@@ -1834,13 +1834,13 @@ test "fmt: indentation, spaces and blank lines" {
         \\-- Sum of things
         \\total : List I64 -> I64
         \\
-        \\total = fn xs ->
+        \\total xs =
         \\  fold x in xs into acc = 0
         \\      acc+x    -- add it
-        \\main! = fn () ->
+        \\main! () =
         \\      xs = [1,2 , 3]
         \\      r = {a=1,b= -2}
-        \\      ys = xs |> List.map (fn x->x*2)   |>   List.keepIf (fn x -> x>2)
+        \\      ys = xs |> List.map (fn x->x*2)   |>   List.keepIf (fn x = x>2)
         \\      names = List.map .a [r]
         \\      case List.first ys of
         \\          Ok v ->   Stdout.line! "${I64.toStr (v + total xs + r.b)}"
@@ -1853,14 +1853,14 @@ test "fmt: indentation, spaces and blank lines" {
         \\
         \\-- Sum of things
         \\total : List I64 -> I64
-        \\total = fn xs ->
+        \\total xs =
         \\    fold x in xs into acc = 0
         \\        acc + x -- add it
         \\
-        \\main! = fn () ->
+        \\main! () =
         \\    xs = [1, 2, 3]
         \\    r = { a = 1, b = -2 }
-        \\    ys = xs |> List.map (fn x -> x * 2) |> List.keepIf (fn x -> x > 2)
+        \\    ys = xs |> List.map (fn x = x * 2) |> List.keepIf (fn x = x > 2)
         \\    names = List.map .a [r]
         \\    case List.first ys of
         \\        Ok v -> Stdout.line! "${I64.toStr (v + total xs + r.b)}"
@@ -1877,7 +1877,7 @@ test "fmt: types, tuples, leading commas, multi-line strings" {
         \\
         \\{-| The area. -}
         \\area : Shape -> F64
-        \\area = fn shape ->
+        \\area shape =
         \\   case shape of
         \\      Circle r ->
         \\         3.14 * r * r
@@ -1906,7 +1906,7 @@ test "fmt: types, tuples, leading commas, multi-line strings" {
         \\
         \\{-| The area. -}
         \\area : Shape -> F64
-        \\area = fn shape ->
+        \\area shape =
         \\    case shape of
         \\        Circle r ->
         \\            3.14 * r * r
@@ -1920,7 +1920,7 @@ test "fmt: types, tuples, leading commas, multi-line strings" {
         \\    ]
         \\
         \\neg : (I64, I64) -> I64
-        \\neg = fn (x, y) -> -x
+        \\neg (x, y) = -x
         \\
         \\example : Str
         \\example =
@@ -1934,26 +1934,26 @@ test "fmt: types, tuples, leading commas, multi-line strings" {
 
 test "fmt: long lines are split, elm-format style" {
     try checkFormat(
-        \\main! = fn () ->
-        \\    names = users |> List.filter (fn u -> u.age > 18) |> List.map (fn u -> u.name) |> List.sortBy identity
+        \\main! () =
+        \\    names = users |> List.filter (fn u = u.age > 18) |> List.map (fn u = u.name) |> List.sortBy identity
         \\    point = { x = someLongFunctionName 1 2 3, y = anotherLongFunctionName 4 5 6, z = 0 }
         \\    label = if List.isEmpty names then "nobody" else String.join ", " (List.map String.toUpper names)
-        \\    Stdout.line! (show (Decode.decodeString (Decode.field "counts" Decode.int) input) (fn n -> n))
+        \\    Stdout.line! (show (Decode.decodeString (Decode.field "counts" Decode.int) input) (fn n = n))
         \\    pair = (someLongFunctionName 1 2 3, anotherLongFunctionName 4 5 6, yetAnother 7 8)
         \\    message = "a long string that does not fit on the line however it is laid out, so it stays"
         \\
         \\update : Msg -> Model -> Model
-        \\update = fn msg, model ->
+        \\update msg model =
         \\    case msg of
         \\        Rename name -> { model | name = name, renamed = True, history = List.append model.history model.name }
         \\        Noop -> model
         \\
     ,
-        \\main! = fn () ->
+        \\main! () =
         \\    names =
         \\        users
-        \\            |> List.filter (fn u -> u.age > 18)
-        \\            |> List.map (fn u -> u.name)
+        \\            |> List.filter (fn u = u.age > 18)
+        \\            |> List.map (fn u = u.name)
         \\            |> List.sortBy identity
         \\    point =
         \\        { x = someLongFunctionName 1 2 3
@@ -1968,7 +1968,7 @@ test "fmt: long lines are split, elm-format style" {
         \\    Stdout.line!
         \\        (show
         \\            (Decode.decodeString (Decode.field "counts" Decode.int) input)
-        \\            (fn n -> n)
+        \\            (fn n = n)
         \\        )
         \\    pair =
         \\        ( someLongFunctionName 1 2 3
@@ -1978,7 +1978,7 @@ test "fmt: long lines are split, elm-format style" {
         \\    message = "a long string that does not fit on the line however it is laid out, so it stays"
         \\
         \\update : Msg -> Model -> Model
-        \\update = fn msg, model ->
+        \\update msg model =
         \\    case msg of
         \\        Rename name ->
         \\            { model
@@ -1991,7 +1991,7 @@ test "fmt: long lines are split, elm-format style" {
     );
     try checkFormat(
         \\json : U16 -> Value -> Response
-        \\json = fn status, value ->
+        \\json status value =
         \\    { status,
         \\      headers = [("content-type", "application/json")]
         \\    , body = Str.toUtf8 (E.encode 0 value)
@@ -2011,7 +2011,7 @@ test "fmt: long lines are split, elm-format style" {
         \\    }
     ,
         \\json : U16 -> Value -> Response
-        \\json = fn status, value ->
+        \\json status value =
         \\    { status
         \\    , headers = [("content-type", "application/json")]
         \\    , body = Str.toUtf8 (E.encode 0 value)
@@ -2029,6 +2029,72 @@ test "fmt: long lines are split, elm-format style" {
         \\        | a = 1
         \\        , b = 2
         \\    }
+        \\
+    );
+}
+
+/// `new` (Elm-style functions, punk#79) means the same as `old`.
+fn checkSame(old: []const u8, new: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var diag: punk.Diagnostic = .{};
+    const a = try punk.translate(arena.allocator(), old, &diag);
+    const b = punk.translate(arena.allocator(), new, &diag) catch |err| {
+        std.debug.print("error at {d}:{d}: {s}\n", .{ diag.line, diag.col, diag.message });
+        return err;
+    };
+    try std.testing.expectEqualStrings(a, b);
+}
+
+test "functions, Elm style: square n = ..., fn n = ... (punk#79)" {
+    try checkSame("square = fn n -> n * n\n", "square n = n * n\n");
+    try checkSame("hypotenuse = fn a, b ->\n    Num.sqrt (square a + square b)\n", "hypotenuse a b =\n    Num.sqrt (square a + square b)\n");
+    try checkSame("squares = List.map (fn n -> n * n) (List.range 1 100)\n", "squares = List.map (fn n = n * n) (List.range 1 100)\n");
+    try checkSame("square = fn n -> n * n\n", "square =\n    fn n = n * n\n");
+    try checkSame("main! = fn () -> Stdout.line! \"hi\"\n", "main! () = Stdout.line! \"hi\"\n");
+    try checkSame("f = fn () -> 1\n", "f = fn () = 1\n");
+    try checkSame("get = fn Ok x, d -> x\n", "get (Ok x) d = x\n");
+    try checkSame("get = fn Ok x, d -> x\n", "get = fn (Ok x) d = x\n");
+    try checkSame("name = fn { first }, _ -> first\n", "name { first } _ = first\n");
+    try checkSame("swap = fn (a, b) -> (b, a)\n", "swap (a, b) = (b, a)\n");
+    // A local function.
+    try checkSame("f = fn x ->\n    g = fn y -> y + 1\n    g x\n", "f x =\n    g y = y + 1\n    g x\n");
+    // The body of a lambda may use `->` (a case) and `==`.
+    try checkSame("f = List.keepIf (fn n -> n == 2)\n", "f = List.keepIf (fn n = n == 2)\n");
+    try checkSame("f = fn m ->\n    case m of\n        Just x -> x\n        Nothing -> 0\n", "f m =\n    case m of\n        Just x -> x\n        Nothing -> 0\n");
+    try checkError("f = fn a, b = a\n", 1, "no commas");
+    try checkError("f = fn Ok x = x\n", 1, "parentheses around a tag");
+    try checkError("f = fn = 1\n", 1, "needs an argument");
+    try checkError("List.map x = x\n", 1, "qualified name");
+}
+
+test "fmt: rewrites functions to the Elm style (punk#79)" {
+    try checkFormat(
+        \\square = fn n -> n * n
+        \\
+        \\add = fn a, b ->
+        \\    a + b
+        \\
+        \\main! = fn () ->
+        \\    List.map (fn x, i -> x + i) xs
+        \\
+        \\get = fn Ok x, d -> x
+        \\
+        \\later =
+        \\    fn x -> x
+        \\
+    ,
+        \\square n = n * n
+        \\
+        \\add a b =
+        \\    a + b
+        \\
+        \\main! () =
+        \\    List.map (fn x i = x + i) xs
+        \\
+        \\get (Ok x) d = x
+        \\
+        \\later x = x
         \\
     );
 }
@@ -2084,17 +2150,17 @@ fn checkQuery(comptime src: []const u8, expected: []const u8) !void {
 
 test "queries: a pipeline from a table is one SQL statement" {
     // The whole row, the first one: a decoder for every column.
-    try checkQuery("q = fn id -> links |> Db.filter (fn link -> link.id == id) |> Db.first\n",
+    try checkQuery("q id = links |> Db.filter (fn link = link.id == id) |> Db.first\n",
         \\q = |id| Db.first_row([Db.param_text(id)], "SELECT id, url, created, note FROM links WHERE id = $1 LIMIT 1", Db.field(Db.read_text, "id", |punk_c1| Db.field(Db.read_text, "url", |punk_c2| Db.field(Db.read_int, "created", |punk_c3| Db.field(Db.read_nullable(Db.read_text), "note", |punk_c4| Db.done({ id: punk_c1, url: punk_c2, created: punk_c3, note: punk_c4 }))))))
         \\
     );
     // One column; values from outside the query are parameters, typed by
     // the column they meet; Nothing is NULL; filters are joined with AND.
     try checkQuery(
-        \\q = fn cutoff ->
+        \\q cutoff =
         \\    links
-        \\        |> Db.filter (fn link -> link.created < cutoff + 5 && (link.note == Nothing || link.url /= "x"))
-        \\        |> Db.filter (fn link -> not (link.note /= Nothing))
+        \\        |> Db.filter (fn link = link.created < cutoff + 5 && (link.note == Nothing || link.url /= "x"))
+        \\        |> Db.filter (fn link = not (link.note /= Nothing))
         \\        |> Db.map .url
         \\        |> Db.all
         \\
@@ -2103,12 +2169,12 @@ test "queries: a pipeline from a table is one SQL statement" {
         \\
     );
     // A record of values, with SQL expressions.
-    try checkQuery("q = links |> Db.map (fn l -> { url = l.url, later = l.created * 2 }) |> Db.all\n",
+    try checkQuery("q = links |> Db.map (fn l = { url = l.url, later = l.created * 2 }) |> Db.all\n",
         \\q = Db.all_rows([Db.param_int(2)], "SELECT url, created * $1 AS later FROM links", Db.field(Db.read_text, "url", |punk_c1| Db.field(Db.read_int, "later", |punk_c2| Db.done({ url: punk_c1, later: punk_c2 }))))
         \\
     );
     // A Maybe column compared with a value.
-    try checkQuery("q = fn n -> links |> Db.filter (fn l -> l.note == n) |> Db.all\n",
+    try checkQuery("q n = links |> Db.filter (fn l = l.note == n) |> Db.all\n",
         \\q = |n| Db.all_rows([Db.param_nullable(n, Db.param_text)], "SELECT id, url, created, note FROM links WHERE note IS NOT DISTINCT FROM $1", Db.field(Db.read_text, "id", |punk_c1| Db.field(Db.read_text, "url", |punk_c2| Db.field(Db.read_int, "created", |punk_c3| Db.field(Db.read_nullable(Db.read_text), "note", |punk_c4| Db.done({ id: punk_c1, url: punk_c2, created: punk_c3, note: punk_c4 }))))))
         \\
     );
@@ -2116,19 +2182,19 @@ test "queries: a pipeline from a table is one SQL statement" {
 
 test "queries: insert and update" {
     // A record written in the query: a parameter per column.
-    try checkQuery("q = fn id, url -> Db.insert { id, url, created = 5, note = Nothing } links\n",
+    try checkQuery("q id url = Db.insert { id, url, created = 5, note = Nothing } links\n",
         \\q = |id, url| Db.changes([Db.param_text(id), Db.param_text(url), Db.param_int(5), Db.param_nullable(Nothing, Db.param_text)], "INSERT INTO links (id, url, created, note) VALUES ($1, $2, $3, $4)")
         \\
     );
     // Any other row is computed once.
-    try checkQuery("q = fn link -> Db.insertIfNew link links\n",
+    try checkQuery("q link = Db.insertIfNew link links\n",
         \\q = |link| {
         \\    punk_row1 = link
         \\    Db.changes([Db.param_text(punk_row1.id), Db.param_text(punk_row1.url), Db.param_int(punk_row1.created), Db.param_nullable(punk_row1.note, Db.param_text)], "INSERT INTO links (id, url, created, note) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING")
         \\}
         \\
     );
-    try checkQuery("q = fn id, url -> links |> Db.filter (fn l -> l.id == id) |> Db.update (fn l -> { l | url = url, created = l.created + 1 })\n",
+    try checkQuery("q id url = links |> Db.filter (fn l = l.id == id) |> Db.update (fn l = { l | url = url, created = l.created + 1 })\n",
         \\q = |id, url| Db.changes([Db.param_text(url), Db.param_int(1), Db.param_text(id)], "UPDATE links SET url = $1, created = created + $2 WHERE id = $3")
         \\
     );
@@ -2155,7 +2221,7 @@ test "queries: keywords as names, and the schema" {
         \\    update nobody
         \\    delete everyone
         \\
-        \\q = fn u -> order |> Q.filter (fn o -> o.user == u && o.paid) |> Q.delete
+        \\q u = order |> Q.filter (fn o = o.user == u && o.paid) |> Q.delete
         \\
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -2212,18 +2278,18 @@ test "queries: own types, Posix and Uuid as columns" {
         \\
         \\table notes : Note
         \\    key id
-        \\    read fn user, note -> note.owner == user.name || note.owner == "admin"
+        \\    read fn user note = note.owner == user.name || note.owner == "admin"
         \\    insert everyone
         \\    update nobody
         \\    delete nobody
         \\
-        \\find = fn id -> notes |> Db.filter (fn n -> n.id == id) |> Db.first
+        \\find id = notes |> Db.filter (fn n = n.id == id) |> Db.first
         \\
-        \\since = fn t, e -> notes |> Db.filter (fn n -> n.created > t && n.editor == e) |> Db.sortByDescending .created |> Db.map .owner |> Db.all
+        \\since t e = notes |> Db.filter (fn n = n.created > t && n.editor == e) |> Db.sortByDescending .created |> Db.map .owner |> Db.all
         \\
-        \\add = fn id -> Db.insert { id = NoteId id, owner = Owner "a", created = Time.millisToPosix 0, ref = Nothing, editor = Nothing } notes
+        \\add id = Db.insert { id = NoteId id, owner = Owner "a", created = Time.millisToPosix 0, ref = Nothing, editor = Nothing } notes
         \\
-        \\mine = fn u -> Db.runAs! u (notes |> Db.all)
+        \\mine u = Db.runAs! u (notes |> Db.all)
         \\
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -2280,18 +2346,18 @@ test "queries: Dec and JSON columns" {
         \\
         \\table orders : Order
         \\    key id
-        \\    read fn user, order -> order.total < 1000 || order.owner == user.id
+        \\    read fn user order = order.total < 1000 || order.owner == user.id
         \\    insert everyone
         \\    update everyone
         \\    delete nobody
         \\
-        \\big = fn limit -> orders |> Db.filter (fn o -> o.total > limit && o.extra /= Nothing) |> Db.sortBy .total |> Db.map .meta |> Db.all
+        \\big limit = orders |> Db.filter (fn o = o.total > limit && o.extra /= Nothing) |> Db.sortBy .total |> Db.map .meta |> Db.all
         \\
-        \\add = fn o -> Db.insert o orders
+        \\add o = Db.insert o orders
         \\
-        \\raise = orders |> Db.update (fn o -> { o | total = o.total * 1.1 })
+        \\raise = orders |> Db.update (fn o = { o | total = o.total * 1.1 })
         \\
-        \\totals = orders |> Db.groupBy .owner |> Db.map (fn owner, rows -> { owner, sum = Db.sum .total rows, avg = Db.avg .total rows }) |> Db.all
+        \\totals = orders |> Db.groupBy .owner |> Db.map (fn owner rows = { owner, sum = Db.sum .total rows, avg = Db.avg .total rows }) |> Db.all
         \\
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -2326,7 +2392,7 @@ test "queries: Dec and JSON columns" {
     try has(schema, "USING (total < 1000 OR owner = NULLIF(current_setting('punk.user_id', true), ''))");
 
     // JSON is not compared or sorted on in a query, and needs the json package.
-    try checkRule(src ++ "q = orders |> Db.filter (fn o -> o.meta == o.meta) |> Db.all\n", 28, 41, .query_type);
+    try checkRule(src ++ "q = orders |> Db.filter (fn o = o.meta == o.meta) |> Db.all\n", 28, 40, .query_type);
     try checkRule(src ++ "q = orders |> Db.sortBy .meta |> Db.all\n", 28, 26, .query_type);
     try checkError("app [main!] { pf: platform \"p.roc\" }\n\nimport pf.Db\n\ntype alias T =\n    { id : Int\n    , v : Value\n    }\n\ntable ts : T\n    key id\n    read everyone\n    insert everyone\n    update everyone\n    delete everyone\n", 7, "import Json.Value");
 }
@@ -2354,10 +2420,10 @@ test "rules: own types as columns (P403)" {
         \\
     ;
     // A text is not a LinkId: wrap it.
-    try checkError(head ++ "q = links |> Db.filter (fn l -> l.id == \"x\") |> Db.all\n", 19, "give a LinkId (LinkId \"x\")");
-    try checkRule(head ++ "q = links |> Db.filter (fn l -> l.id == \"x\") |> Db.all\n", 19, 41, .query_type);
+    try checkError(head ++ "q = links |> Db.filter (fn l = l.id == \"x\") |> Db.all\n", 19, "give a LinkId (LinkId \"x\")");
+    try checkRule(head ++ "q = links |> Db.filter (fn l = l.id == \"x\") |> Db.all\n", 19, 40, .query_type);
     // Own types have no arithmetic and don't meet other types.
-    try checkRule(head ++ "q = links |> Db.filter (fn l -> l.id == l.hits) |> Db.all\n", 19, 38, .query_type);
+    try checkRule(head ++ "q = links |> Db.filter (fn l = l.id == l.hits) |> Db.all\n", 19, 37, .query_type);
 }
 
 const policy_head =
@@ -2375,11 +2441,11 @@ const policy_head =
     \\
     \\table notes : Note
     \\    key id
-    \\    read fn user, note -> note.public || note.owner == user.id || user.isAdmin
-    \\    insert fn user, note ->
+    \\    read fn user note = note.public || note.owner == user.id || user.isAdmin
+    \\    insert fn user note =
     \\        note.owner == user.id && note.level <= user.level
-    \\    update fn user, _ -> user.isAdmin
-    \\    delete fn _, note -> note.owner == "it's me" && note.level > 2
+    \\    update fn user _ = user.isAdmin
+    \\    delete fn _ note = note.owner == "it's me" && note.level > 2
     \\
     \\
 ;
@@ -2404,7 +2470,7 @@ test "policies: functions of the user and the row are row-level security" {
     , policies);
 
     // `Db.runAs!` gives the fields of the user that the policies look at.
-    const out = try punk.translate(arena.allocator(), policy_head ++ "main! = fn u -> Db.runAs! u (notes |> Db.all)\n", &diag);
+    const out = try punk.translate(arena.allocator(), policy_head ++ "main! u = Db.runAs! u (notes |> Db.all)\n", &diag);
     const start = std.mem.find(u8, out, "main! = ").?;
     try std.testing.expectEqualStrings(
         \\main! = |u| {
@@ -2415,7 +2481,7 @@ test "policies: functions of the user and the row are row-level security" {
     , out[start..]);
 
     // `Db.transactionAs!` gives them to the transaction of a function.
-    const tx = try punk.translate(arena.allocator(), policy_head ++ "main! = fn u -> Db.transactionAs! u (fn _ -> Db.runAs! u (notes |> Db.delete))\n", &diag);
+    const tx = try punk.translate(arena.allocator(), policy_head ++ "main! u = Db.transactionAs! u (fn _ = Db.runAs! u (notes |> Db.delete))\n", &diag);
     const tx_start = std.mem.find(u8, tx, "main! = ").?;
     try std.testing.expectEqualStrings(
         \\main! = |u| {
@@ -2449,17 +2515,17 @@ test "rules: policies (P401..P404)" {
         \\
     ;
     // A policy is a function of the user and the row.
-    try checkRule(head ++ "    read fn l -> l.owner == \"x\"\n", 16, 5, .table_decl);
+    try checkRule(head ++ "    read fn l = l.owner == \"x\"\n", 16, 5, .table_decl);
     // ... of the row, the user and constants only.
-    try checkRule(head ++ "    read fn u, l -> l.owner == someone\n", 16, 32, .not_in_database);
-    try checkRule(head ++ "    read fn u, l -> l.owner == String.toLower u.id\n", 16, 32, .not_in_database);
+    try checkRule(head ++ "    read fn u l = l.owner == someone\n", 16, 30, .not_in_database);
+    try checkRule(head ++ "    read fn u l = l.owner == String.toLower u.id\n", 16, 30, .not_in_database);
     // A field of the user gets its type from the column it meets.
-    try checkRule(head ++ "    read fn u, l -> u.id == u.other\n", 16, 23, .query_type);
-    try checkRule(head ++ "    read fn u, l -> l.note == u.note\n", 16, 33, .query_type);
-    try checkRule(head ++ "    read fn u, l -> l.owner == u.id && u.id\n", 16, 42, .query_type);
-    try checkRule(head ++ "    read fn u, l -> l.owner\n", 16, 23, .query_type);
+    try checkRule(head ++ "    read fn u l = u.id == u.other\n", 16, 21, .query_type);
+    try checkRule(head ++ "    read fn u l = l.note == u.note\n", 16, 31, .query_type);
+    try checkRule(head ++ "    read fn u l = l.owner == u.id && u.id\n", 16, 40, .query_type);
+    try checkRule(head ++ "    read fn u l = l.owner\n", 16, 21, .query_type);
     // Db.runAs! needs a policy that looks at the user.
-    try checkRule(head ++ "    read everyone\n\nmain! = fn u -> Db.runAs! u (ls |> Db.all)\n", 18, 17, .not_allowed);
+    try checkRule(head ++ "    read everyone\n\nmain! u = Db.runAs! u (ls |> Db.all)\n", 18, 11, .not_allowed);
 }
 
 test "rules: tables and queries (P401..P404)" {
@@ -2470,19 +2536,19 @@ test "rules: tables and queries (P401..P404)" {
     try checkRule("app [main!] { pf: platform \"p.roc\" }\n\ntype alias L =\n    { id : Str }\n\ntable ls : L\n    key name\n", 7, 9, .table_decl);
     try checkRule("app [main!] { pf: platform \"p.roc\" }\n\ntype alias L =\n    { id : Str }\n\ntable ls : L\n    read somebody\n", 7, 10, .table_decl);
     // P402: what can't run in the database.
-    try checkRule(query_head ++ "q = links |> Db.filter (fn l -> String.startsWith \"x\" l.url) |> Db.all\n", 19, 33, .not_in_database);
-    try checkRule(query_head ++ "q = fn f -> links |> Db.filter f |> Db.all\n", 19, 32, .not_in_database);
-    try checkRule(query_head ++ "q = links |> Db.filter (fn l -> l.id == \"x\")\n", 19, 14, .not_in_database);
+    try checkRule(query_head ++ "q = links |> Db.filter (fn l = String.startsWith \"x\" l.url) |> Db.all\n", 19, 32, .not_in_database);
+    try checkRule(query_head ++ "q f = links |> Db.filter f |> Db.all\n", 19, 26, .not_in_database);
+    try checkRule(query_head ++ "q = links |> Db.filter (fn l = l.id == \"x\")\n", 19, 14, .not_in_database);
     try checkRule(query_head ++ "q = links\n", 19, 5, .not_in_database);
-    try checkRule(query_head ++ "q = links |> Db.map .url |> Db.filter (fn u -> u == \"x\") |> Db.all\n", 19, 29, .not_in_database);
+    try checkRule(query_head ++ "q = links |> Db.map .url |> Db.filter (fn u = u == \"x\") |> Db.all\n", 19, 29, .not_in_database);
     try checkRule(query_head ++ "q = Db.all\n", 19, 5, .not_in_database);
     // P403: columns the table has, values of their type.
-    try checkRule(query_head ++ "q = links |> Db.filter (fn l -> l.name == \"x\") |> Db.all\n", 19, 35, .query_type);
-    try checkRule(query_head ++ "q = links |> Db.filter (fn l -> l.created == \"x\") |> Db.all\n", 19, 46, .query_type);
-    try checkRule(query_head ++ "q = links |> Db.filter (fn l -> l.url) |> Db.all\n", 19, 28, .query_type);
-    try checkRule(query_head ++ "q = links |> Db.filter (fn l -> l.url == Nothing) |> Db.all\n", 19, 42, .query_type);
-    try checkRule(query_head ++ "q = links |> Db.filter (fn l -> l.note < \"x\") |> Db.all\n", 19, 40, .query_type);
-    try checkRule(query_head ++ "q = fn id -> Db.insert { id } links\n", 19, 14, .query_type);
+    try checkRule(query_head ++ "q = links |> Db.filter (fn l = l.name == \"x\") |> Db.all\n", 19, 34, .query_type);
+    try checkRule(query_head ++ "q = links |> Db.filter (fn l = l.created == \"x\") |> Db.all\n", 19, 45, .query_type);
+    try checkRule(query_head ++ "q = links |> Db.filter (fn l = l.url) |> Db.all\n", 19, 28, .query_type);
+    try checkRule(query_head ++ "q = links |> Db.filter (fn l = l.url == Nothing) |> Db.all\n", 19, 41, .query_type);
+    try checkRule(query_head ++ "q = links |> Db.filter (fn l = l.note < \"x\") |> Db.all\n", 19, 39, .query_type);
+    try checkRule(query_head ++ "q id = Db.insert { id } links\n", 19, 8, .query_type);
     // P404: what the policy forbids.
     try checkRule(query_head ++ "q = links |> Db.delete\n", 19, 14, .not_allowed);
 }
@@ -2559,7 +2625,7 @@ test "migrations: a time column, and an own type that holds what was there" {
         \\    delete nobody
         \\
         \\migrate links
-        \\    fn old -> { old | seen = Time.millisToPosix 0 }
+        \\    fn old = { old | seen = Time.millisToPosix 0 }
         \\
     , v1);
     try std.testing.expect(std.mem.find(u8, v2[v1.len..], "-- table links : id Str key, url Str, created Int, note Str, seen Posix\n") != null);
@@ -2579,7 +2645,7 @@ test "migrations: a version for each change of the tables" {
     const v2 = try schemaOf(arena, links_v2 ++
         \\
         \\migrate links
-        \\    fn old -> { old | createdAt = old.created, owner = "anonymous", later = old.created + 10 }
+        \\    fn old = { old | createdAt = old.created, owner = "anonymous", later = old.created + 10 }
         \\
     , v1);
     try std.testing.expect(std.mem.startsWith(u8, v2, v1));
@@ -2623,13 +2689,13 @@ test "migrations: a version for each change of the tables" {
         \\
         \\table links : Link
         \\    key id
-        \\    read fn user, link -> link.owner == user.id
+        \\    read fn user link = link.owner == user.id
         \\    insert everyone
         \\    update nobody
         \\    delete nobody
         \\
     ;
-    const v3 = try schemaOf(arena, v3_src ++ "\nmigrate links\n    fn old -> { old | tag = Nothing }\n", v2);
+    const v3 = try schemaOf(arena, v3_src ++ "\nmigrate links\n    fn old = { old | tag = Nothing }\n", v2);
     try std.testing.expectEqualStrings(
         \\
         \\-- punk version 3
@@ -2651,7 +2717,7 @@ test "migrations: a version for each change of the tables" {
         \\
     , v3[v2.len..]);
     // Only the policy: no migration needed.
-    const v2b = try schemaOf(arena, std.mem.concat(arena, u8, &.{ links_v2[0..std.mem.find(u8, links_v2, "    read everyone").?], "    read fn user, link -> link.owner == user.id\n    insert everyone\n    update nobody\n    delete nobody\n" }) catch unreachable, v2);
+    const v2b = try schemaOf(arena, std.mem.concat(arena, u8, &.{ links_v2[0..std.mem.find(u8, links_v2, "    read everyone").?], "    read fn user link = link.owner == user.id\n    insert everyone\n    update nobody\n    delete nobody\n" }) catch unreachable, v2);
     try std.testing.expect(std.mem.find(u8, v2b[v2.len..], "ALTER TABLE") == null);
     try std.testing.expect(std.mem.find(u8, v2b[v2.len..], "CREATE POLICY links_read ON links FOR SELECT USING (owner = ") != null);
 }
@@ -2684,7 +2750,7 @@ test "migrations: renaming and removing a table" {
 
     // A new name and new columns at once.
     const renamed_column = try std.mem.replaceOwned(u8, arena, urls, "created : Int", "createdAt : Int");
-    const v2c = try schemaOf(arena, try std.mem.concat(arena, u8, &.{ renamed_column, "\nmigrate urls from links\n    fn old -> { old | createdAt = old.created }\n" }), v1);
+    const v2c = try schemaOf(arena, try std.mem.concat(arena, u8, &.{ renamed_column, "\nmigrate urls from links\n    fn old = { old | createdAt = old.created }\n" }), v1);
     try has(v2c[v1.len..], "ALTER TABLE links RENAME TO urls;\n");
     try has(v2c[v1.len..], "created_at");
 
@@ -2738,17 +2804,17 @@ test "rules: migrations (P405)" {
         // A changed table without a migration.
         .{ .src = links_v2, .line = 10, .col = 7, .rule = .migration },
         // A migration that doesn't say what a new column is.
-        .{ .src = links_v2 ++ "\nmigrate links\n    fn old -> { old | createdAt = old.created }\n", .line = 17, .col = 9, .rule = .migration },
+        .{ .src = links_v2 ++ "\nmigrate links\n    fn old = { old | createdAt = old.created }\n", .line = 17, .col = 9, .rule = .migration },
         // A column the table doesn't have now.
-        .{ .src = links_v2 ++ "\nmigrate links\n    fn old -> { old | created = old.created }\n", .line = 18, .col = 23, .rule = .migration },
+        .{ .src = links_v2 ++ "\nmigrate links\n    fn old = { old | created = old.created }\n", .line = 18, .col = 22, .rule = .migration },
         // A value of the wrong type.
-        .{ .src = links_v2 ++ "\nmigrate links\n    fn old -> { old | createdAt = old.created, owner = 5, later = 1 }\n", .line = 18, .col = 56, .rule = .query_type },
+        .{ .src = links_v2 ++ "\nmigrate links\n    fn old = { old | createdAt = old.created, owner = 5, later = 1 }\n", .line = 18, .col = 55, .rule = .query_type },
         // Something the database can't compute.
-        .{ .src = links_v2 ++ "\nmigrate links\n    fn old -> { old | createdAt = old.created, owner = String.toLower old.url, later = 1 }\n", .line = 18, .col = 56, .rule = .not_in_database },
+        .{ .src = links_v2 ++ "\nmigrate links\n    fn old = { old | createdAt = old.created, owner = String.toLower old.url, later = 1 }\n", .line = 18, .col = 55, .rule = .not_in_database },
         // A migration of a table that didn't change.
-        .{ .src = links_v1 ++ "\nmigrate links\n    fn old -> old\n", .line = 15, .col = 9, .rule = .migration },
+        .{ .src = links_v1 ++ "\nmigrate links\n    fn old = old\n", .line = 15, .col = 9, .rule = .migration },
         // ... or isn't one.
-        .{ .src = links_v1 ++ "\nmigrate users\n    fn old -> old\n", .line = 15, .col = 9, .rule = .migration },
+        .{ .src = links_v1 ++ "\nmigrate users\n    fn old = old\n", .line = 15, .col = 9, .rule = .migration },
     };
     for (cases) |c| {
         var diag: punk.Diagnostic = .{};
@@ -2772,11 +2838,11 @@ test "queries: sorting, take and drop" {
     // The last sort decides first, as with List.sortBy; take and drop are
     // parameters.
     try checkQuery(
-        \\q = fn n ->
+        \\q n =
         \\    links
-        \\        |> Db.filter (fn l -> l.created > 5)
+        \\        |> Db.filter (fn l = l.created > 5)
         \\        |> Db.sortBy .url
-        \\        |> Db.sortByDescending (fn l -> l.created * 2)
+        \\        |> Db.sortByDescending (fn l = l.created * 2)
         \\        |> Db.drop (n * 10)
         \\        |> Db.take 10
         \\        |> Db.map .url
@@ -2831,12 +2897,12 @@ test "queries: a join is one SQL statement" {
     defer arena.deinit();
     var diag: punk.Diagnostic = .{};
     const src = join_head ++
-        \\q = fn min ->
+        \\q min =
         \\    links
-        \\        |> Db.join users (fn link, user -> link.owner == user.id)
-        \\        |> Db.filter (fn _, user -> user.active && user.name > min)
-        \\        |> Db.sortBy (fn link, _ -> link.url)
-        \\        |> Db.map (fn link, user -> { url = link.url, name = user.name })
+        \\        |> Db.join users (fn link user = link.owner == user.id)
+        \\        |> Db.filter (fn _ user = user.active && user.name > min)
+        \\        |> Db.sortBy (fn link _ = link.url)
+        \\        |> Db.map (fn link user = { url = link.url, name = user.name })
         \\        |> Db.all
         \\
     ;
@@ -2867,9 +2933,9 @@ fn queryOut(src: []const u8) ![]const u8 {
 test "queries: a left join gives the other row as a Maybe" {
     const out = try queryOut(join_head ++
         \\q = links
-        \\    |> Db.leftJoin users (fn link, user -> link.owner == user.id)
-        \\    |> Db.filter (fn _, user -> user == Nothing)
-        \\    |> Db.map (fn link, user -> { url = link.url, name = Maybe.map .name user })
+        \\    |> Db.leftJoin users (fn link user = link.owner == user.id)
+        \\    |> Db.filter (fn _ user = user == Nothing)
+        \\    |> Db.map (fn link user = { url = link.url, name = Maybe.map .name user })
         \\    |> Db.all
         \\
     );
@@ -2882,12 +2948,12 @@ test "queries: a left join gives the other row as a Maybe" {
 
 test "queries: groupBy with count, sum, min, max and avg" {
     const out = try queryOut(join_head ++
-        \\q = fn host ->
+        \\q host =
         \\    links
-        \\        |> Db.filter (fn link -> link.url /= host)
+        \\        |> Db.filter (fn link = link.url /= host)
         \\        |> Db.groupBy .owner
-        \\        |> Db.sortByDescending (fn _, rows -> Db.count rows)
-        \\        |> Db.map (fn owner, rows -> { owner, n = Db.count rows, first = Db.min .url rows })
+        \\        |> Db.sortByDescending (fn _ rows = Db.count rows)
+        \\        |> Db.map (fn owner rows = { owner, n = Db.count rows, first = Db.min .url rows })
         \\        |> Db.all
         \\
     );
@@ -2900,15 +2966,15 @@ test "queries: groupBy with count, sum, min, max and avg" {
 
 test "queries: groupBy on a join, and filters of groups (HAVING)" {
     const out = try queryOut(join_head ++
-        \\q = fn least ->
+        \\q least =
         \\    links
-        \\        |> Db.join users (fn link, user -> link.owner == user.id)
-        \\        |> Db.filter (fn _, user -> user.active)
-        \\        |> Db.groupBy (fn _, user -> user.name)
-        \\        |> Db.filter (fn _, rows -> Db.count rows >= least)
-        \\        |> Db.filter (fn name, rows -> name /= "root" || Db.max (fn link, _ -> link.url) rows == "x")
-        \\        |> Db.sortBy (fn name, _ -> name)
-        \\        |> Db.map (fn name, rows -> { name, n = Db.count rows, last = Db.max (fn link, _ -> link.url) rows })
+        \\        |> Db.join users (fn link user = link.owner == user.id)
+        \\        |> Db.filter (fn _ user = user.active)
+        \\        |> Db.groupBy (fn _ user = user.name)
+        \\        |> Db.filter (fn _ rows = Db.count rows >= least)
+        \\        |> Db.filter (fn name rows = name /= "root" || Db.max (fn link _ = link.url) rows == "x")
+        \\        |> Db.sortBy (fn name _ = name)
+        \\        |> Db.map (fn name rows = { name, n = Db.count rows, last = Db.max (fn link _ = link.url) rows })
         \\        |> Db.all
         \\
     );
@@ -2922,38 +2988,38 @@ test "queries: groupBy on a join, and filters of groups (HAVING)" {
 test "rules: leftJoin and groupBy (P402, P403)" {
     const head = join_head;
     // The row of a leftJoin is a Maybe.
-    try checkRule(head ++ "q = links |> Db.leftJoin users (fn l, u -> l.owner == u.id) |> Db.map (fn l, u -> { url = l.url, name = u.name }) |> Db.all\n", 31, 107, .query_type);
+    try checkRule(head ++ "q = links |> Db.leftJoin users (fn l u = l.owner == u.id) |> Db.map (fn l u = { url = l.url, name = u.name }) |> Db.all\n", 31, 103, .query_type);
     // A Maybe column takes Maybe.andThen.
-    try checkRule(head ++ "q = links |> Db.leftJoin links (fn l, m -> l.owner == m.id) |> Db.map (fn l, m -> Maybe.andThen .url m) |> Db.all\n", 31, 98, .query_type);
+    try checkRule(head ++ "q = links |> Db.leftJoin links (fn l m = l.owner == m.id) |> Db.map (fn l m = Maybe.andThen .url m) |> Db.all\n", 31, 94, .query_type);
     // An aggregate outside a groupBy.
-    try checkRule(head ++ "q = links |> Db.map (fn l -> Db.count l) |> Db.all\n", 31, 30, .not_in_database);
+    try checkRule(head ++ "q = links |> Db.map (fn l = Db.count l) |> Db.all\n", 31, 29, .not_in_database);
     // groupBy needs a map.
     try checkRule(head ++ "q = links |> Db.groupBy .owner |> Db.all\n", 31, 35, .not_in_database);
     // A filter of groups gives a Bool, of the key and the rows.
-    try checkRule(head ++ "q = links |> Db.groupBy .owner |> Db.filter (fn o, rows -> Db.count rows) |> Db.map (fn o, rows -> o) |> Db.all\n", 31, 49, .query_type);
-    try checkRule(head ++ "q = links |> Db.groupBy .owner |> Db.filter (fn l -> l.url == \"x\") |> Db.map (fn o, rows -> o) |> Db.all\n", 31, 49, .not_in_database);
+    try checkRule(head ++ "q = links |> Db.groupBy .owner |> Db.filter (fn o rows = Db.count rows) |> Db.map (fn o rows = o) |> Db.all\n", 31, 49, .query_type);
+    try checkRule(head ++ "q = links |> Db.groupBy .owner |> Db.filter (fn l = l.url == \"x\") |> Db.map (fn o rows = o) |> Db.all\n", 31, 49, .not_in_database);
     // On a join, the functions of the aggregates take a row of each table.
-    try checkRule(head ++ "q = links |> Db.join users (fn l, u -> l.owner == u.id) |> Db.groupBy (fn _, u -> u.name) |> Db.map (fn n, rows -> { n, s = Db.max .url rows }) |> Db.all\n", 31, 125, .not_in_database);
+    try checkRule(head ++ "q = links |> Db.join users (fn l u = l.owner == u.id) |> Db.groupBy (fn _ u = u.name) |> Db.map (fn n rows = { n, s = Db.max .url rows }) |> Db.all\n", 31, 119, .not_in_database);
     // Sum adds numbers; the rows go in an aggregate.
-    try checkRule(head ++ "q = links |> Db.groupBy .owner |> Db.map (fn o, rows -> { o, s = Db.sum .url rows }) |> Db.all\n", 31, 74, .query_type);
-    try checkRule(head ++ "q = links |> Db.groupBy .owner |> Db.map (fn o, rows -> rows) |> Db.all\n", 31, 57, .not_in_database);
+    try checkRule(head ++ "q = links |> Db.groupBy .owner |> Db.map (fn o rows = { o, s = Db.sum .url rows }) |> Db.all\n", 31, 72, .query_type);
+    try checkRule(head ++ "q = links |> Db.groupBy .owner |> Db.map (fn o rows = rows) |> Db.all\n", 31, 55, .not_in_database);
 }
 
 test "rules: sorting and joins (P402, P403)" {
     // Steps in their order: no filter after a sort.
-    try checkRule(query_head ++ "q = links |> Db.sortBy .url |> Db.filter (fn l -> l.created > 1) |> Db.all\n", 19, 32, .not_in_database);
+    try checkRule(query_head ++ "q = links |> Db.sortBy .url |> Db.filter (fn l = l.created > 1) |> Db.all\n", 19, 32, .not_in_database);
     // take and first.
     try checkRule(query_head ++ "q = links |> Db.take 3 |> Db.first\n", 19, 14, .not_in_database);
     // No sort before an update.
-    try checkRule(query_head ++ "q = links |> Db.sortBy .url |> Db.update (fn l -> { l | url = \"x\" })\n", 19, 14, .not_in_database);
+    try checkRule(query_head ++ "q = links |> Db.sortBy .url |> Db.update (fn l = { l | url = \"x\" })\n", 19, 14, .not_in_database);
     // A number for take.
     try checkRule(query_head ++ "q = links |> Db.take \"ten\" |> Db.all\n", 19, 22, .query_type);
     // A join needs a map and a function of both rows.
     const head = join_head;
-    try checkRule(head ++ "q = links |> Db.join users (fn l, u -> l.owner == u.id) |> Db.all\n", 31, 60, .not_in_database);
-    try checkRule(head ++ "q = links |> Db.join users (fn l -> l.owner == \"x\") |> Db.map .url |> Db.all\n", 31, 32, .not_in_database);
-    try checkRule(head ++ "q = links |> Db.join users (fn l, u -> l.owner == u.name) |> Db.map (fn l, u -> l) |> Db.all\n", 31, 81, .not_in_database);
-    try checkRule(head ++ "q = links |> Db.join users (fn l, u -> l.owner == u.age) |> Db.map (fn l, _ -> l.url) |> Db.all\n", 31, 53, .query_type);
+    try checkRule(head ++ "q = links |> Db.join users (fn l u = l.owner == u.id) |> Db.all\n", 31, 58, .not_in_database);
+    try checkRule(head ++ "q = links |> Db.join users (fn l = l.owner == \"x\") |> Db.map .url |> Db.all\n", 31, 32, .not_in_database);
+    try checkRule(head ++ "q = links |> Db.join users (fn l u = l.owner == u.name) |> Db.map (fn l u = l) |> Db.all\n", 31, 77, .not_in_database);
+    try checkRule(head ++ "q = links |> Db.join users (fn l u = l.owner == u.age) |> Db.map (fn l _ = l.url) |> Db.all\n", 31, 51, .query_type);
 }
 
 test "packages: capitalized names in the app header and the imports" {
@@ -2963,7 +3029,7 @@ test "packages: capitalized names in the app header and the imports" {
         \\import Platform.Stdout
         \\import Json.Decode as D
         \\
-        \\main! = fn () ->
+        \\main! () =
         \\    Stdout.line! "hi"
     ,
         \\app [main!] { pf: platform "../pf/main.roc", json: "../json/main.roc" }
@@ -2995,7 +3061,7 @@ test "packages: capitalized names in the app header and the imports" {
     // A module importing a built-in package gets its interface through `reader.platform`,
     // so partial application of its functions works too.
     const pkg_files = Files{ .entries = &.{
-        .{ "app/../pkg/json/Decode.punk", "module Decode exposing (field, string)\n\nfield : Str -> Decoder a -> Decoder a\nfield = fn name, dec -> dec\n\nstring : Decoder Str\nstring = 0\n" },
+        .{ "app/../pkg/json/Decode.punk", "module Decode exposing (field, string)\n\nfield : Str -> Decoder a -> Decoder a\nfield name dec = dec\n\nstring : Decoder Str\nstring = 0\n" },
     } };
     const findJson = struct {
         fn find(_: ?*anyopaque, _: std.mem.Allocator, _: []const u8, kind: mod.NameKind, name: []const u8) ?[]const u8 {

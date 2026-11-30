@@ -70,7 +70,7 @@ Add `owner` to the note, and make the policies functions of the user:
 {{#include ../../../examples/tutorial/notes-users/Notes.punk:table}}
 ```
 
-`insert fn user, note -> note.owner == user.id` means a user can only
+`insert fn user note = note.owner == user.id` means a user can only
 write notes of their own; `delete` the same for removing them. Postgres
 keeps to this, not the app: each policy becomes a row-level security
 policy in `schema.sql`.
@@ -80,7 +80,7 @@ again. Put it after the table, as on the migration page:
 
 ```elm
 migrate notes
-    fn old -> { old | owner = "" }
+    fn old = { old | owner = "" }
 ```
 
 The old notes belong to nobody: the empty owner never matches a user, so

@@ -11,7 +11,7 @@ import Update
 ##         Mongo.collection "links"
 ##
 ##     findLink! : Str => Result (Maybe Link) _
-##     findLink! = fn id ->
+##     findLink! id =
 ##         links
 ##             |> Mongo.find (Filter.equals "_id" (Bson.text id))
 ##             |> Mongo.first! linkDecoder
@@ -220,7 +220,7 @@ Mongo := [].{
     ## Runs the function in one transaction: its operations see each other's
     ## changes, and the rest of the world sees them all once it gives `Ok`, or
     ## none of them when it gives `Err`. In punk
-    ## `Mongo.transaction! (fn _ -> ...)`. Mongo has transactions on a replica
+    ## `Mongo.transaction! (fn _ = ...)`. Mongo has transactions on a replica
     ## set (one server started with `--replSet` is enough); elsewhere it is
     ## error "20". Transactions don't nest ("20" too).
     transaction! : ({} => Try(a, [MongoErr({ code : Str, message : Str }), ..e])) => Try(a, [MongoErr({ code : Str, message : Str }), ..e])

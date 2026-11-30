@@ -30,7 +30,7 @@ type alias Settings =
 
 settings : Config.Decoder Settings
 settings =
-    Config.map2 (fn baseUrl, ttlSeconds -> { baseUrl, ttlSeconds })
+    Config.map2 (fn baseUrl ttlSeconds = { baseUrl, ttlSeconds })
         (Config.text "BASE_URL")
         (Config.int "TTL_SECONDS" |> Config.withDefault 3600)
 
@@ -50,12 +50,12 @@ type alias Link =
 
 linkDecoder : D.Decoder Link
 linkDecoder =
-    D.map2 (fn created, url -> { created, url })
+    D.map2 (fn created url = { created, url })
         (D.field "created" D.int)
         (D.field "url" D.string)
 
 encodeLink : Link -> Str
-encodeLink = fn link ->
+encodeLink link =
     E.object
         [ ("created", E.int link.created)
         , ("url", E.string link.url)
@@ -72,7 +72,7 @@ idAttempts : Int
 idAttempts = 5
 
 handle! : Settings -> Request => Response
-handle! = fn config, req ->
+handle! config req =
     id = Str.dropPrefix "/" req.path
     result =
         case req.method of
@@ -86,7 +86,7 @@ handle! = fn config, req ->
             text 503 "storage unavailable\n"
 
 create! : Settings -> List U8 => Result Response _
-create! = fn config, body ->
+create! config body =
     case validUrl body of
         Nothing -> Ok (text 400 "body must be an http(s) URL\n")
         Just url ->
@@ -98,12 +98,12 @@ create! = fn config, body ->
                     Ok (withHeader "location" short (text 201 "${short}\n"))
 
 resolve! : Settings -> Str => Result Response _
-resolve! = fn config, id ->
+resolve! config id =
     stored = try Kv.get! (key id)
     link =
         stored
             |> Maybe.andThen
-                (fn json -> Result.toMaybe (D.decodeString linkDecoder json))
+                (fn json = Result.toMaybe (D.decodeString linkDecoder json))
     case link of
         Nothing -> Ok (text 404 "not found\n")
         Just { created, url } ->
@@ -115,7 +115,7 @@ resolve! = fn config, id ->
 
 -- Stores the URL under a fresh id; `Nothing` when no free id was found.
 store! : Str -> Int => Result (Maybe Str) _
-store! = fn url, attemptsLeft ->
+store! url attemptsLeft =
     if attemptsLeft <= 0 then
         Ok Nothing
     else
@@ -133,13 +133,13 @@ alphabet =
 
 -- Seven characters from the alphabet, the lowest digits of `n` in base 62 first.
 newId : U64 -> Str
-newId = fn n ->
+newId n =
     idChars n idLength []
         |> Str.fromUtf8
         |> Result.withDefault ""
 
 idChars : U64 -> Int -> List U8 -> List U8
-idChars = fn n, left, chars ->
+idChars n left chars =
     if left <= 0 then
         chars
     else
@@ -150,21 +150,21 @@ idChars = fn n, left, chars ->
         idChars (n // 62) (left - 1) (List.append char chars)
 
 isId : Str -> Bool
-isId = fn s ->
+isId s =
     bytes = Str.toUtf8 s
     List.length bytes == idLength && List.all isAlphanumeric bytes
 
 isAlphanumeric : U8 -> Bool
-isAlphanumeric = fn b ->
+isAlphanumeric b =
     (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
 
 key : Str -> Str
-key = fn id ->
+key id =
     "link/${id}"
 
 -- An http(s) URL that fits in a header: no line breaks, nothing outside printable ASCII.
 validUrl : List U8 -> Maybe Str
-validUrl = fn body ->
+validUrl body =
     case Str.fromUtf8 body of
         Err _ -> Nothing
         Ok raw ->
@@ -177,20 +177,20 @@ validUrl = fn body ->
             if fits && web then Just url else Nothing
 
 isHeaderByte : U8 -> Bool
-isHeaderByte = fn b ->
+isHeaderByte b =
     (b >= 32 && b < 127) || b == '\t'
 
 unixSeconds : I64 -> Int
-unixSeconds = fn millis ->
+unixSeconds millis =
     millis // 1000
 
 text : U16 -> Str -> Response
-text = fn status, body ->
+text status body =
     { status
     , headers = [("content-type", "text/plain; charset=utf-8")]
     , body = Str.toUtf8 body
     }
 
 withHeader : Str -> Str -> Response -> Response
-withHeader = fn name, value, response ->
+withHeader name value response =
     { response | headers = List.append (name, value) response.headers }

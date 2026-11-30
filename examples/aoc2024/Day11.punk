@@ -10,34 +10,34 @@ example = "125 17"
 
 type alias Counts = Dict U64 U64
 
-main! = fn () ->
+main! () =
     stones =
         example
             |> Str.splitOn " "
             |> List.keepOks U64.fromStr
-            |> List.map (fn n -> (n, 1))
+            |> List.map (fn n = (n, 1))
             |> Dict.fromList
     Stdout.line! "Part 1: ${U64.toStr (total (blinkTimes 25 stones))}"
     Stdout.line! "Part 2: ${U64.toStr (total (blinkTimes 75 stones))}"
 
 blinkTimes : U64 -> Counts -> Counts
-blinkTimes = fn times, stones ->
+blinkTimes times stones =
     if times == 0 then stones else blinkTimes (times - 1) (blink stones)
 
 blink : Counts -> Counts
-blink = fn stones ->
+blink stones =
     stones
         |> Dict.toList
         |> List.joinMap
-            (fn (stone, count) -> List.map (fn s -> (s, count)) (change stone))
+            (fn (stone, count) = List.map (fn s = (s, count)) (change stone))
         |> fold into Dict.empty with addCount
 
 addCount : (U64, U64) -> Counts -> Counts
-addCount = fn (stone, count), counts ->
-    Dict.update stone (fn old -> Ok (Result.withDefault 0 old + count)) counts
+addCount (stone, count) counts =
+    Dict.update stone (fn old = Ok (Result.withDefault 0 old + count)) counts
 
 change : U64 -> List U64
-change = fn stone ->
+change stone =
     digits = U64.toStr stone
     len = Str.countUtf8Bytes digits
     if stone == 0 then
@@ -51,5 +51,5 @@ change = fn stone ->
         [stone * 2024]
 
 total : Counts -> U64
-total = fn stones ->
+total stones =
     stones |> Dict.values |> List.sum

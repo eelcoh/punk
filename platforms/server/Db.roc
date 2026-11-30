@@ -8,9 +8,9 @@ import Uuid
 ## declares, written as pipelines,
 ##
 ##     findLink : Str -> Db.Query (Maybe Link)
-##     findLink = fn id ->
+##     findLink id =
 ##         links
-##             |> Db.filter (fn link -> link.id == id)
+##             |> Db.filter (fn link = link.id == id)
 ##             |> Db.first
 ##
 ## punk compiles each pipeline to one SQL statement with parameters, and the
@@ -48,11 +48,11 @@ Db := [].{
     ## Runs the function in one transaction, as nobody: its queries see each
     ## other's changes, and the rest of the world sees them all once it gives
     ## `Ok`, or none of them when it gives `Err`. In punk
-    ## `Db.transaction! (fn _ -> ...)`.
+    ## `Db.transaction! (fn _ = ...)`.
     transaction! : ({} => Try(a, [PgErr({ code : Str, message : Str }), ..e])) => Try(a, [PgErr({ code : Str, message : Str }), ..e])
     transaction! = |f| transaction_as!([], f)
 
-    ## What punk writes for `Db.transactionAs! user (fn _ -> ...)`: the same,
+    ## What punk writes for `Db.transactionAs! user (fn _ = ...)`: the same,
     ## with the fields of the user as settings of the transaction. The
     ## queries in it run as that user (`Db.runAs! user`).
     transaction_as! : List((Str, Str)), ({} => Try(a, [PgErr({ code : Str, message : Str }), ..e])) => Try(a, [PgErr({ code : Str, message : Str }), ..e])

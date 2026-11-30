@@ -53,8 +53,9 @@ pub fn format(a: Allocator, src: []const u8, diag: *Diagnostic) Error![]const u8
 /// `resolver`, so that the translations it compares see their tables.
 pub fn formatWith(a: Allocator, src: []const u8, diag: *Diagnostic, resolver: ?translate.Resolver) Error![]const u8 {
     const before = try translate.translateWith(a, src, diag, resolver);
-    const toks = try translate.lex(a, src, diag);
-    const laid_out = try render(a, src, toks);
+    const modern = try modernize(a, src, try translate.lex(a, src, diag));
+    const toks = try translate.lex(a, modern, diag);
+    const laid_out = try render(a, modern, toks);
     const out = try breakLongLines(a, laid_out, before, resolver);
     var d2: Diagnostic = .{};
     const after = translate.translateWith(a, out, &d2, resolver) catch |err| switch (err) {
@@ -63,6 +64,63 @@ pub fn formatWith(a: Allocator, src: []const u8, diag: *Diagnostic, resolver: ?t
     };
     if (!sameIgnoringSpace(before, after)) return unsafe(diag, 1, 1);
     return out;
+}
+
+/// Rewrites functions to the Elm-style syntax (punk#79): `fn a, b -> body`
+/// becomes `fn a b = body` (a parameter that is more than one word gets
+/// parentheses: `fn (Ok x) = ...`), and a definition whose body is a lambda,
+/// `square = fn n -> n * n`, becomes `square n = n * n`.
+fn modernize(a: Allocator, src: []const u8, toks: []const Token) Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var copied: usize = 0;
+    var depth: u32 = 0;
+    for (toks, 0..) |t, i| {
+        switch (t.tag) {
+            .lparen, .lbrack, .lbrace => depth += 1,
+            .rparen, .rbrack, .rbrace => depth -|= 1,
+            else => {},
+        }
+        if (t.tag != .kw_fn) continue;
+        // `name = fn ...` -> `name ...`
+        if (depth == 0 and i >= 2 and toks[i - 1].tag == .equals and toks[i - 2].tag == .lower and toks[i - 2].first_on_line and
+            std.mem.eql(u8, std.mem.trim(u8, src[toks[i - 2].end..t.start], " \r\n"), "="))
+        {
+            try out.appendSlice(a, src[copied..toks[i - 2].end]);
+            copied = t.end;
+        }
+        if (!translate.isOldLambda(toks, i)) continue;
+        // The parameters, split at the commas outside brackets, up to `->`.
+        var k = i + 1;
+        var d: u32 = 0;
+        var start = k;
+        var params: std.ArrayList([2]usize) = .empty;
+        while (true) : (k += 1) {
+            const p = toks[k];
+            switch (p.tag) {
+                .lparen, .lbrack, .lbrace => d += 1,
+                .rparen, .rbrack, .rbrace => d -= 1,
+                else => {},
+            }
+            if (d == 0 and (p.tag == .comma or p.tag == .arrow)) {
+                if (k > start) try params.append(a, .{ start, k - 1 });
+                start = k + 1;
+                if (p.tag == .arrow) break;
+            }
+        }
+        try out.appendSlice(a, src[copied..toks[i + 1].start]);
+        for (params.items, 0..) |pr, n| {
+            if (n > 0) try out.append(a, ' ');
+            const text = src[toks[pr[0]].start..toks[pr[1]].end];
+            const atom = pr[0] == pr[1] or (isOpen(toks[pr[0]].tag) and closing(toks, pr[0]) == pr[1]);
+            if (!atom) try out.append(a, '(');
+            try out.appendSlice(a, text);
+            if (!atom) try out.append(a, ')');
+        }
+        try out.appendSlice(a, " =");
+        copied = toks[k].end;
+    }
+    try out.appendSlice(a, src[copied..]);
+    return out.items;
 }
 
 fn unsafe(diag: *Diagnostic, line: u32, col: u32) error{Unsafe} {
@@ -710,7 +768,7 @@ fn splitLine(a: Allocator, text: []const u8, toks: []const Token, end: usize) Er
     const opens = (try depthZero(a, toks, s, isOpenTok)).?;
     for (opens) |o| {
         const c = closing(toks, o) orelse continue;
-        // `(fn a, b -> ...)`: those are a lambda's parameters (see 5).
+        // `(fn a, b -> ...)` (old syntax): a lambda's parameters (see 5).
         if (o + 1 < c and toks[o + 1].tag == .kw_fn) continue;
         const commas = (try depthZero(a, toks[0..c], o + 1, isComma)) orelse continue;
         if (commas.len == 0) continue;
@@ -758,10 +816,10 @@ fn splitLine(a: Allocator, text: []const u8, toks: []const Token, end: usize) Er
         return l.out.items;
     }
 
-    // 5. `(fn x -> body)`: the body on a line of its own.
+    // 5. `(fn x = body)`: the body on a line of its own.
     if (toks[s].tag == .lparen and s + 1 <= last and toks[s + 1].tag == .kw_fn and closing(toks, s) == last) {
         const arrow = for (toks[s + 1 .. last], s + 1..) |t, k| {
-            if (t.tag == .arrow) break k;
+            if (t.tag == .arrow or t.tag == .equals) break k;
         } else return null;
         if (arrow + 1 >= last) return null;
         try l.line(col0);

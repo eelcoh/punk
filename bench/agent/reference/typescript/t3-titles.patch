@@ -1,0 +1,89 @@
+diff --git a/src/app.test.ts b/src/app.test.ts
+index c1af853..9cae07b 100644
+--- a/src/app.test.ts
++++ b/src/app.test.ts
+@@ -37,6 +37,11 @@ test("the body of a new note", () => {
+     body: "2 litres",
+   });
+   assert.ok("error" in decodeNewNote(Buffer.from('{"title": "Milk"}')));
++  assert.deepEqual(decodeNewNote(Buffer.from('{"title": " Milk\\t", "body": "x"}')), {
++    title: "Milk",
++    body: "x",
++  });
++  assert.ok("error" in decodeNewNote(Buffer.from('{"title": "  ", "body": "x"}')));
+ });
+ 
+ test("a note as JSON", () => {
+diff --git a/src/app.ts b/src/app.ts
+index 11718c7..d77711d 100644
+--- a/src/app.ts
++++ b/src/app.ts
+@@ -2,7 +2,9 @@
+ // it. A user is who a JSON Web Token says (its `sub`), signed with the server's key.
+ //
+ // - `GET /notes`: all notes, as a JSON array, newest first.
+-// - `POST /notes` with `{"title": "...", "body": "..."}`: a new note, 201 with the note.
++// - `POST /notes` with `{"title": "...", "body": "..."}`: a new note, 201 with the note. The
++//   title is trimmed and has 1 to 100 characters (else 400), and a user has each title once
++//   (else 409).
+ // - `GET /notes/<id>`: one note, 404 if there is none.
+ // - `DELETE /notes/<id>`: removes it, 204.
+ //
+@@ -150,6 +152,9 @@ export interface NewNote {
+   body: string;
+ }
+ 
++/** The most characters a title has. */
++const MAX_TITLE = 100;
++
+ /** The body as a new note; the error says what was wrong. */
+ export function decodeNewNote(body: Buffer): NewNote | { error: string } {
+   let value: unknown;
+@@ -164,7 +169,12 @@ export function decodeNewNote(body: Buffer): NewNote | { error: string } {
+   const { title, body: text } = value as Record<string, unknown>;
+   if (typeof title !== "string") return { error: "the field `title` should be a string" };
+   if (typeof text !== "string") return { error: "the field `body` should be a string" };
+-  return { title, body: text };
++  const trimmed = title.trim();
++  const length = [...trimmed].length;
++  if (length < 1 || length > MAX_TITLE) {
++    return { error: `a title has 1 to ${MAX_TITLE} characters` };
++  }
++  return { title: trimmed, body: text };
+ }
+ 
+ async function create(deps: Deps, user: User, body: Buffer): Promise<Response> {
+@@ -177,7 +187,9 @@ async function create(deps: Deps, user: User, body: Buffer): Promise<Response> {
+     created: deps.now(),
+     owner: user.id,
+   };
+-  await db.insertNote(deps.pool, note);
++  if (!(await db.insertNote(deps.pool, note))) {
++    return problemJson(409, "you have a note with this title already");
++  }
+   return json(201, encodeNote(note));
+ }
+ 
+diff --git a/src/db.ts b/src/db.ts
+index cc5bb8b..f2b2bbf 100644
+--- a/src/db.ts
++++ b/src/db.ts
+@@ -64,11 +64,15 @@ export async function findNote(pool: Pool, id: string): Promise<Note | undefined
+   return result.rows[0];
+ }
+ 
+-export async function insertNote(pool: Pool, note: Note): Promise<void> {
+-  await pool.query(
+-    "INSERT INTO notes (id, title, body, created, owner) VALUES ($1, $2, $3, $4, $5)",
++/** Store a new note, unless its owner has a note with its title already; whether it did. */
++export async function insertNote(pool: Pool, note: Note): Promise<boolean> {
++  const result = await pool.query(
++    `INSERT INTO notes (id, title, body, created, owner)
++     SELECT $1, $2, $3, $4, $5
++     WHERE NOT EXISTS (SELECT 1 FROM notes WHERE owner = $5 AND title = $2)`,
+     [note.id, note.title, note.body, note.created, note.owner],
+   );
++  return result.rowCount === 1;
+ }
+ 
+ /** Remove the note `id` of `owner`; the number of notes removed (0 or 1). */

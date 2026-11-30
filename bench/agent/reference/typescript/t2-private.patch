@@ -1,0 +1,203 @@
+diff --git a/migrations/002_private.sql b/migrations/002_private.sql
+new file mode 100644
+index 0000000..6f31852
+--- /dev/null
++++ b/migrations/002_private.sql
+@@ -0,0 +1,2 @@
++-- A note can be private: only its owner sees it. The notes from before are not.
++ALTER TABLE notes ADD COLUMN private boolean NOT NULL DEFAULT false;
+diff --git a/src/app.test.ts b/src/app.test.ts
+index c1af853..8162402 100644
+--- a/src/app.test.ts
++++ b/src/app.test.ts
+@@ -35,6 +35,7 @@ test("the body of a new note", () => {
+   assert.deepEqual(decodeNewNote(Buffer.from('{"title": "Milk", "body": "2 litres"}')), {
+     title: "Milk",
+     body: "2 litres",
++    private: false,
+   });
+   assert.ok("error" in decodeNewNote(Buffer.from('{"title": "Milk"}')));
+ });
+@@ -46,10 +47,11 @@ test("a note as JSON", () => {
+     body: "2 litres",
+     created: new Date(1795521600000),
+     owner: "ada",
++    private: false,
+   };
+   assert.equal(
+     JSON.stringify(encodeNote(note)),
+-    `{"id":"${ID}","title":"Milk","body":"2 litres","created":"2026-11-24T12:00:00.000Z","owner":"ada"}`,
++    `{"id":"${ID}","title":"Milk","body":"2 litres","created":"2026-11-24T12:00:00.000Z","owner":"ada","private":false}`,
+   );
+ });
+ 
+diff --git a/src/app.ts b/src/app.ts
+index 11718c7..f59d09d 100644
+--- a/src/app.ts
++++ b/src/app.ts
+@@ -6,7 +6,8 @@
+ // - `GET /notes/<id>`: one note, 404 if there is none.
+ // - `DELETE /notes/<id>`: removes it, 204.
+ //
+-// `POST` and `DELETE` need the header `Authorization: Bearer <token>`, a valid token; without
++// A private note is only for its owner: for anyone else it isn't there. Reading may have a
++// token; `POST` and `DELETE` need the header `Authorization: Bearer <token>`, a valid token; without
+ // one they are a 401. A user removes only their own notes: someone else's is a 404, as if it
+ // weren't there.
+ 
+@@ -102,14 +103,18 @@ async function route(deps: Deps, req: Request): Promise<Response> {
+   const route = toRoute(req.method, req.path);
+   if (route === undefined) return problemJson(404, "not found");
+   switch (route.kind) {
+-    case "allNotes":
+-      return list(deps);
++    case "allNotes": {
++      const viewer = viewerOf(deps, req);
++      return viewer !== null && typeof viewer === "object" ? unauthorized(deps, viewer.error) : list(deps, viewer);
++    }
+     case "createNote": {
+       const user = userOf(deps, req);
+       return "id" in user ? create(deps, user, req.body) : unauthorized(deps, user.error);
+     }
+-    case "showNote":
+-      return show(deps, route.id);
++    case "showNote": {
++      const viewer = viewerOf(deps, req);
++      return viewer !== null && typeof viewer === "object" ? unauthorized(deps, viewer.error) : show(deps, viewer, route.id);
++    }
+     case "removeNote": {
+       const user = userOf(deps, req);
+       return "id" in user ? remove(deps, user, route.id) : unauthorized(deps, user.error);
+@@ -128,6 +133,16 @@ function userOf(deps: Deps, req: Request): User | { error: TokenError } {
+   return verified.ok ? { id: verified.identity.subject } : { error: verified.error };
+ }
+ 
++/**
++ * Who reads: the user of the token, or `null` for a request without an `Authorization` header.
++ * A header without a valid token is an error.
++ */
++function viewerOf(deps: Deps, req: Request): string | null | { error: TokenError } {
++  if (req.headers["authorization"] === undefined) return null;
++  const user = userOf(deps, req);
++  return "id" in user ? user.id : user;
++}
++
+ /** The token of `Authorization: Bearer <token>`. */
+ export function bearer(header: string | undefined): string | undefined {
+   return header?.startsWith("Bearer ") ? header.slice("Bearer ".length) : undefined;
+@@ -139,8 +154,8 @@ function unauthorized(deps: Deps, problem: TokenError): Response {
+   return problemJson(401, "this needs a valid token");
+ }
+ 
+-async function list(deps: Deps): Promise<Response> {
+-  const notes = await db.allNotes(deps.pool);
++async function list(deps: Deps, viewer: string | null): Promise<Response> {
++  const notes = await db.allNotes(deps.pool, viewer);
+   return json(200, notes.map(encodeNote));
+ }
+ 
+@@ -148,6 +163,7 @@ async function list(deps: Deps): Promise<Response> {
+ export interface NewNote {
+   title: string;
+   body: string;
++  private: boolean;
+ }
+ 
+ /** The body as a new note; the error says what was wrong. */
+@@ -161,10 +177,13 @@ export function decodeNewNote(body: Buffer): NewNote | { error: string } {
+   if (typeof value !== "object" || value === null || Array.isArray(value)) {
+     return { error: "the body should be a JSON object" };
+   }
+-  const { title, body: text } = value as Record<string, unknown>;
++  const { title, body: text, private: isPrivate } = value as Record<string, unknown>;
+   if (typeof title !== "string") return { error: "the field `title` should be a string" };
+   if (typeof text !== "string") return { error: "the field `body` should be a string" };
+-  return { title, body: text };
++  if (isPrivate !== undefined && typeof isPrivate !== "boolean") {
++    return { error: "the field `private` should be true or false" };
++  }
++  return { title, body: text, private: isPrivate ?? false };
+ }
+ 
+ async function create(deps: Deps, user: User, body: Buffer): Promise<Response> {
+@@ -176,13 +195,14 @@ async function create(deps: Deps, user: User, body: Buffer): Promise<Response> {
+     body: input.body,
+     created: deps.now(),
+     owner: user.id,
++    private: input.private,
+   };
+   await db.insertNote(deps.pool, note);
+   return json(201, encodeNote(note));
+ }
+ 
+-async function show(deps: Deps, id: string): Promise<Response> {
+-  const note = await db.findNote(deps.pool, id);
++async function show(deps: Deps, viewer: string | null, id: string): Promise<Response> {
++  const note = await db.findNote(deps.pool, viewer, id);
+   return note === undefined ? problemJson(404, `no note ${id}`) : json(200, encodeNote(note));
+ }
+ 
+@@ -199,6 +219,7 @@ export function encodeNote(note: Note): Record<string, unknown> {
+     body: note.body,
+     created: note.created.toISOString(),
+     owner: note.owner,
++    private: note.private,
+   };
+ }
+ 
+diff --git a/src/db.ts b/src/db.ts
+index cc5bb8b..491ff26 100644
+--- a/src/db.ts
++++ b/src/db.ts
+@@ -10,6 +10,7 @@ export interface Note {
+   body: string;
+   created: Date;
+   owner: string;
++  private: boolean;
+ }
+ 
+ /**
+@@ -49,25 +50,36 @@ export async function migrate(pool: Pool, dir: string): Promise<string[]> {
+   }
+ }
+ 
+-export async function allNotes(pool: Pool): Promise<Note[]> {
++// The notes a viewer sees: the public ones, and their own. The viewer is `$1`, NULL for no one.
++const COLUMNS = "id, title, body, created, owner, private";
++const VISIBLE = "(NOT private OR owner = $1)";
++
++/** The notes the viewer sees (`null`: no one), newest first. */
++export async function allNotes(pool: Pool, viewer: string | null): Promise<Note[]> {
+   const result = await pool.query<Note>(
+-    "SELECT id, title, body, created, owner FROM notes ORDER BY created DESC",
++    `SELECT ${COLUMNS} FROM notes WHERE ${VISIBLE} ORDER BY created DESC`,
++    [viewer],
+   );
+   return result.rows;
+ }
+ 
+-export async function findNote(pool: Pool, id: string): Promise<Note | undefined> {
++/** The note `id`, if the viewer sees it. */
++export async function findNote(
++  pool: Pool,
++  viewer: string | null,
++  id: string,
++): Promise<Note | undefined> {
+   const result = await pool.query<Note>(
+-    "SELECT id, title, body, created, owner FROM notes WHERE id = $1",
+-    [id],
++    `SELECT ${COLUMNS} FROM notes WHERE ${VISIBLE} AND id = $2`,
++    [viewer, id],
+   );
+   return result.rows[0];
+ }
+ 
+ export async function insertNote(pool: Pool, note: Note): Promise<void> {
+   await pool.query(
+-    "INSERT INTO notes (id, title, body, created, owner) VALUES ($1, $2, $3, $4, $5)",
+-    [note.id, note.title, note.body, note.created, note.owner],
++    "INSERT INTO notes (id, title, body, created, owner, private) VALUES ($1, $2, $3, $4, $5, $6)",
++    [note.id, note.title, note.body, note.created, note.owner, note.private],
+   );
+ }
+ 

@@ -1,0 +1,217 @@
+diff --git a/app.go b/app.go
+index 1fd9e53..01f03a5 100644
+--- a/app.go
++++ b/app.go
+@@ -7,9 +7,10 @@ package main
+ //   - POST /notes with {"title": "...", "body": "..."}: a new note, 201 with the note.
+ //   - GET /notes/<id>: one note, 404 if there is none.
+ //   - DELETE /notes/<id>: removes it, 204.
++//   - PUT /notes/<id>/pin and DELETE /notes/<id>/pin: pin or unpin it, 200 with the note.
+ //
+-// POST and DELETE need the header `Authorization: Bearer <token>`, a valid token; without one
+-// they are a 401. A user removes only their own notes: someone else's is a 404, as if it
++// The list has the pinned notes first. POST, PUT and DELETE need the header `Authorization: Bearer <token>`, a valid token; without one
++// they are a 401. A user removes, pins and unpins only their own notes: someone else's is a 404, as if it
+ // weren't there.
+ 
+ import (
+@@ -79,6 +80,8 @@ func (a *App) Routes() http.Handler {
+ 	mux.HandleFunc("POST /notes/", a.withUser(a.create))
+ 	mux.HandleFunc("GET /notes/{id}", a.show)
+ 	mux.HandleFunc("DELETE /notes/{id}", a.withUser(a.remove))
++	mux.HandleFunc("PUT /notes/{id}/pin", a.withUser(a.pin(true)))
++	mux.HandleFunc("DELETE /notes/{id}/pin", a.withUser(a.pin(false)))
+ 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+ 		problemJSON(w, http.StatusNotFound, "not found")
+ 	})
+@@ -138,26 +141,34 @@ func (a *App) list(w http.ResponseWriter, r *http.Request) {
+ 
+ // NewNote is JSON in: what a client sends for a new note.
+ type NewNote struct {
+-	Title string `json:"title"`
+-	Body  string `json:"body"`
++	Title  string `json:"title"`
++	Body   string `json:"body"`
++	Pinned bool   `json:"pinned"`
+ }
+ 
+ // DecodeNewNote reads a new note from a request body; the error says what was wrong.
+ func DecodeNewNote(body []byte) (NewNote, error) {
+ 	var fields struct {
+-		Title *string `json:"title"`
+-		Body  *string `json:"body"`
++		Title  *string          `json:"title"`
++		Body   *string          `json:"body"`
++		Pinned *json.RawMessage `json:"pinned"`
+ 	}
+ 	if err := json.Unmarshal(body, &fields); err != nil {
+ 		return NewNote{}, fmt.Errorf("the body is not a JSON object with strings `title` and `body`: %w", err)
+ 	}
++	pinned := false
++	if fields.Pinned != nil {
++		if err := json.Unmarshal(*fields.Pinned, &pinned); err != nil || string(*fields.Pinned) == "null" {
++			return NewNote{}, errors.New("the field `pinned` should be true or false")
++		}
++	}
+ 	if fields.Title == nil {
+ 		return NewNote{}, errors.New("the field `title` is missing")
+ 	}
+ 	if fields.Body == nil {
+ 		return NewNote{}, errors.New("the field `body` is missing")
+ 	}
+-	return NewNote{Title: *fields.Title, Body: *fields.Body}, nil
++	return NewNote{Title: *fields.Title, Body: *fields.Body, Pinned: pinned}, nil
+ }
+ 
+ func (a *App) create(w http.ResponseWriter, r *http.Request, user User) {
+@@ -177,6 +188,7 @@ func (a *App) create(w http.ResponseWriter, r *http.Request, user User) {
+ 		Body:    input.Body,
+ 		Created: a.Now().UTC().Truncate(time.Microsecond),
+ 		Owner:   user.ID,
++		Pinned:  input.Pinned,
+ 	}
+ 	if err := InsertNote(r.Context(), a.Pool, note); err != nil {
+ 		storageFailed(w, err)
+@@ -221,6 +233,27 @@ func (a *App) remove(w http.ResponseWriter, r *http.Request, user User) {
+ 	w.WriteHeader(http.StatusNoContent)
+ }
+ 
++// pin pins (or unpins) a note of the user.
++func (a *App) pin(pinned bool) func(http.ResponseWriter, *http.Request, User) {
++	return func(w http.ResponseWriter, r *http.Request, user User) {
++		id := noteID(r)
++		if id == "" {
++			problemJSON(w, http.StatusNotFound, "not found")
++			return
++		}
++		note, err := SetPinned(r.Context(), a.Pool, user.ID, id, pinned)
++		if err != nil {
++			storageFailed(w, err)
++			return
++		}
++		if note == nil {
++			problemJSON(w, http.StatusNotFound, "no note "+id)
++			return
++		}
++		writeJSON(w, http.StatusOK, EncodeNote(*note))
++	}
++}
++
+ // NoteJSON is JSON out: what a client gets.
+ type NoteJSON struct {
+ 	ID      string `json:"id"`
+@@ -228,6 +261,7 @@ type NoteJSON struct {
+ 	Body    string `json:"body"`
+ 	Created string `json:"created"`
+ 	Owner   string `json:"owner"`
++	Pinned  bool   `json:"pinned"`
+ }
+ 
+ // EncodeNote is a note as a client gets it.
+@@ -238,6 +272,7 @@ func EncodeNote(n Note) NoteJSON {
+ 		Body:    n.Body,
+ 		Created: n.Created.UTC().Format("2006-01-02T15:04:05.000Z"),
+ 		Owner:   n.Owner,
++		Pinned:  n.Pinned,
+ 	}
+ }
+ 
+diff --git a/app_test.go b/app_test.go
+index e35fdea..14d87ed 100644
+--- a/app_test.go
++++ b/app_test.go
+@@ -38,6 +38,13 @@ func TestNewNote(t *testing.T) {
+ 	if _, err := DecodeNewNote([]byte(`{"title": "Milk"}`)); err == nil {
+ 		t.Error("a note without a body is fine")
+ 	}
++	pinned, err := DecodeNewNote([]byte(`{"title": "Milk", "body": "2 litres", "pinned": true}`))
++	if err != nil || !pinned.Pinned {
++		t.Errorf("got %v, %v", pinned, err)
++	}
++	if _, err := DecodeNewNote([]byte(`{"title": "Milk", "body": "x", "pinned": "yes"}`)); err == nil {
++		t.Error("pinned can be a string")
++	}
+ }
+ 
+ func TestNoteJSON(t *testing.T) {
+@@ -49,7 +56,7 @@ func TestNoteJSON(t *testing.T) {
+ 		Owner:   "ada",
+ 	}
+ 	out, _ := json.Marshal(EncodeNote(note))
+-	want := `{"id":"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a","title":"Milk","body":"2 litres","created":"2026-11-24T12:00:00.000Z","owner":"ada"}`
++	want := `{"id":"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a","title":"Milk","body":"2 litres","created":"2026-11-24T12:00:00.000Z","owner":"ada","pinned":false}`
+ 	if string(out) != want {
+ 		t.Errorf("got %s", out)
+ 	}
+diff --git a/db.go b/db.go
+index 115a844..6a3b704 100644
+--- a/db.go
++++ b/db.go
+@@ -21,6 +21,7 @@ type Note struct {
+ 	Body    string
+ 	Created time.Time
+ 	Owner   string
++	Pinned  bool
+ }
+ 
+ //go:embed migrations/*.sql
+@@ -69,17 +70,17 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
+ 	return applied, nil
+ }
+ 
+-const noteColumns = "id::text, title, body, created, owner"
++const noteColumns = "id::text, title, body, created, owner, pinned"
+ 
+ func scanNote(row pgx.Row) (Note, error) {
+ 	var n Note
+-	err := row.Scan(&n.ID, &n.Title, &n.Body, &n.Created, &n.Owner)
++	err := row.Scan(&n.ID, &n.Title, &n.Body, &n.Created, &n.Owner, &n.Pinned)
+ 	return n, err
+ }
+ 
+-// AllNotes is every note, newest first.
++// AllNotes is every note: the pinned ones first, and newest first.
+ func AllNotes(ctx context.Context, pool *pgxpool.Pool) ([]Note, error) {
+-	rows, err := pool.Query(ctx, "SELECT "+noteColumns+" FROM notes ORDER BY created DESC")
++	rows, err := pool.Query(ctx, "SELECT "+noteColumns+" FROM notes ORDER BY pinned DESC, created DESC")
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -110,8 +111,8 @@ func FindNote(ctx context.Context, pool *pgxpool.Pool, id string) (*Note, error)
+ // InsertNote stores a new note.
+ func InsertNote(ctx context.Context, pool *pgxpool.Pool, n Note) error {
+ 	_, err := pool.Exec(ctx,
+-		"INSERT INTO notes (id, title, body, created, owner) VALUES ($1, $2, $3, $4, $5)",
+-		n.ID, n.Title, n.Body, n.Created, n.Owner)
++		"INSERT INTO notes (id, title, body, created, owner, pinned) VALUES ($1, $2, $3, $4, $5, $6)",
++		n.ID, n.Title, n.Body, n.Created, n.Owner, n.Pinned)
+ 	return err
+ }
+ 
+@@ -123,3 +124,18 @@ func RemoveNote(ctx context.Context, pool *pgxpool.Pool, owner, id string) (int6
+ 	}
+ 	return tag.RowsAffected(), nil
+ }
++
++// SetPinned pins or unpins the note id of owner, and is the note as it is now, or nil when
++// owner has no such note.
++func SetPinned(ctx context.Context, pool *pgxpool.Pool, owner, id string, pinned bool) (*Note, error) {
++	n, err := scanNote(pool.QueryRow(ctx,
++		"UPDATE notes SET pinned = $3 WHERE id = $1 AND owner = $2 RETURNING "+noteColumns,
++		id, owner, pinned))
++	if errors.Is(err, pgx.ErrNoRows) {
++		return nil, nil
++	}
++	if err != nil {
++		return nil, err
++	}
++	return &n, nil
++}
+diff --git a/migrations/002_pinned.sql b/migrations/002_pinned.sql
+new file mode 100644
+index 0000000..d085426
+--- /dev/null
++++ b/migrations/002_pinned.sql
+@@ -0,0 +1,2 @@
++-- Notes can be pinned; the notes from before are not.
++ALTER TABLE notes ADD COLUMN pinned boolean NOT NULL DEFAULT false;

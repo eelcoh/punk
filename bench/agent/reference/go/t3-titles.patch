@@ -1,0 +1,104 @@
+diff --git a/app.go b/app.go
+index 1fd9e53..c03d165 100644
+--- a/app.go
++++ b/app.go
+@@ -4,7 +4,9 @@ package main
+ // it. A user is who a JSON Web Token says (its `sub`), signed with the server's key.
+ //
+ //   - GET /notes: all notes, as a JSON array, newest first.
+-//   - POST /notes with {"title": "...", "body": "..."}: a new note, 201 with the note.
++//   - POST /notes with {"title": "...", "body": "..."}: a new note, 201 with the note. The
++//     title is trimmed and has 1 to 100 characters (else 400), and a user has each title
++//     once (else 409).
+ //   - GET /notes/<id>: one note, 404 if there is none.
+ //   - DELETE /notes/<id>: removes it, 204.
+ //
+@@ -23,6 +25,7 @@ import (
+ 	"regexp"
+ 	"strings"
+ 	"time"
++	"unicode/utf8"
+ 
+ 	"github.com/jackc/pgx/v5/pgxpool"
+ )
+@@ -157,9 +160,16 @@ func DecodeNewNote(body []byte) (NewNote, error) {
+ 	if fields.Body == nil {
+ 		return NewNote{}, errors.New("the field `body` is missing")
+ 	}
+-	return NewNote{Title: *fields.Title, Body: *fields.Body}, nil
++	title := strings.TrimSpace(*fields.Title)
++	if n := utf8.RuneCountInString(title); n < 1 || n > maxTitle {
++		return NewNote{}, fmt.Errorf("a title has 1 to %d characters", maxTitle)
++	}
++	return NewNote{Title: title, Body: *fields.Body}, nil
+ }
+ 
++// maxTitle is the most characters a title has.
++const maxTitle = 100
++
+ func (a *App) create(w http.ResponseWriter, r *http.Request, user User) {
+ 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+ 	if err != nil {
+@@ -178,10 +188,15 @@ func (a *App) create(w http.ResponseWriter, r *http.Request, user User) {
+ 		Created: a.Now().UTC().Truncate(time.Microsecond),
+ 		Owner:   user.ID,
+ 	}
+-	if err := InsertNote(r.Context(), a.Pool, note); err != nil {
++	stored, err := InsertNote(r.Context(), a.Pool, note)
++	if err != nil {
+ 		storageFailed(w, err)
+ 		return
+ 	}
++	if !stored {
++		problemJSON(w, http.StatusConflict, "you have a note with this title already")
++		return
++	}
+ 	writeJSON(w, http.StatusCreated, EncodeNote(note))
+ }
+ 
+diff --git a/app_test.go b/app_test.go
+index e35fdea..5f2b517 100644
+--- a/app_test.go
++++ b/app_test.go
+@@ -38,6 +38,13 @@ func TestNewNote(t *testing.T) {
+ 	if _, err := DecodeNewNote([]byte(`{"title": "Milk"}`)); err == nil {
+ 		t.Error("a note without a body is fine")
+ 	}
++	trimmed, err := DecodeNewNote([]byte(`{"title": " Milk\t", "body": "x"}`))
++	if err != nil || trimmed.Title != "Milk" {
++		t.Errorf("got %v, %v", trimmed, err)
++	}
++	if _, err := DecodeNewNote([]byte(`{"title": "  ", "body": "x"}`)); err == nil {
++		t.Error("an empty title is fine")
++	}
+ }
+ 
+ func TestNoteJSON(t *testing.T) {
+diff --git a/db.go b/db.go
+index 115a844..27b1e3b 100644
+--- a/db.go
++++ b/db.go
+@@ -107,12 +107,18 @@ func FindNote(ctx context.Context, pool *pgxpool.Pool, id string) (*Note, error)
+ 	return &n, nil
+ }
+ 
+-// InsertNote stores a new note.
+-func InsertNote(ctx context.Context, pool *pgxpool.Pool, n Note) error {
+-	_, err := pool.Exec(ctx,
+-		"INSERT INTO notes (id, title, body, created, owner) VALUES ($1, $2, $3, $4, $5)",
++// InsertNote stores a new note, unless its owner has a note with its title already; it says
++// whether it stored the note.
++func InsertNote(ctx context.Context, pool *pgxpool.Pool, n Note) (bool, error) {
++	tag, err := pool.Exec(ctx,
++		`INSERT INTO notes (id, title, body, created, owner)
++		SELECT $1, $2, $3, $4, $5
++		WHERE NOT EXISTS (SELECT 1 FROM notes WHERE owner = $5 AND title = $2)`,
+ 		n.ID, n.Title, n.Body, n.Created, n.Owner)
+-	return err
++	if err != nil {
++		return false, err
++	}
++	return tag.RowsAffected() == 1, nil
+ }
+ 
+ // RemoveNote removes the note id of owner, and says how many notes it removed (0 or 1).

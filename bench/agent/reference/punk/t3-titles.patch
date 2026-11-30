@@ -1,0 +1,81 @@
+diff --git a/Notes.punk b/Notes.punk
+index 94ba482..bb682b9 100644
+--- a/Notes.punk
++++ b/Notes.punk
+@@ -23,6 +23,8 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
+ 
+ - `GET /notes`: all notes, as a JSON array, newest first.
+ - `POST /notes` with `{"title": "...", "body": "..."}`: a new note, 201 with the note.
++  The title is trimmed and has 1 to 100 characters (else 400), and a user
++  has each title once (else 409).
+ - `GET /notes/<id>`: one note, 404 if there is none.
+ - `DELETE /notes/<id>`: removes it, 204.
+ 
+@@ -94,6 +96,13 @@ findNote = fn id ->
+         |> Db.filter (fn note -> note.id == id)
+         |> Db.first
+ 
++-- The note of the owner with this title, if they have one.
++withTitle : Str -> Str -> Db.Query (Maybe Note)
++withTitle = fn owner, title ->
++    notes
++        |> Db.filter (fn note -> note.owner == owner && note.title == title)
++        |> Db.first
++
+ removeNote : Uuid -> Db.Query Int
+ removeNote = fn id ->
+     notes
+@@ -112,9 +121,22 @@ type alias NewNote =
+ newNote : D.Decoder NewNote
+ newNote =
+     D.map2 (fn title, body -> { title, body })
+-        (D.field "title" D.string)
++        (D.field "title" (D.string |> D.andThen title))
+         (D.field "body" D.string)
+ 
++-- A title: without the whitespace around it, 1 to 100 characters.
++title : Str -> D.Decoder Str
++title = fn text ->
++    trimmed = String.trim text
++    length = String.length trimmed
++    if length < 1 || length > maxTitle then
++        D.fail "a title has 1 to ${String.fromInt maxTitle} characters"
++    else
++        D.succeed trimmed
++
++maxTitle : Int
++maxTitle = 100
++
+ -- JSON out: what a client gets.
+ encodeNote : Note -> Value
+ encodeNote = fn note ->
+@@ -297,6 +319,14 @@ create! = fn user, body ->
+                 , created = Time.now! ()
+                 , owner = user.id
+                 }
++            Db.transactionAs! user (fn _ -> insertNew! user note)
++
++-- Stores the note, unless the user has a note with its title already.
++insertNew! : User -> Note => Result Response _
++insertNew! = fn user, note ->
++    case try Db.runAs! user (withTitle user.id note.title) of
++        Just _ -> Ok (problemJson 409 "you have a note with this title already")
++        Nothing ->
+             _ = try Db.runAs! user (Db.insert note notes)
+             Ok (json 201 (encodeNote note))
+ 
+@@ -345,6 +375,14 @@ expect
+     decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\", \"body\": \"2 litres\"}")
+         == Ok { title = "Milk", body = "2 litres" }
+ 
++expect
++    decodeBody newNote (Str.toUtf8 "{\"title\": \" Milk\\t\", \"body\": \"x\"}")
++        == Ok { title = "Milk", body = "x" }
++
++expect
++    decodeBody newNote (Str.toUtf8 "{\"title\": \"  \", \"body\": \"x\"}")
++        |> Result.isErr
++
+ expect
+     decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\"}")
+         == Err "the value: Expecting an OBJECT with a field named `body`, but got {\"title\":\"Milk\"}"

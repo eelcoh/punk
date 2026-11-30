@@ -1,0 +1,208 @@
+diff --git a/migrations/002_pinned.sql b/migrations/002_pinned.sql
+new file mode 100644
+index 0000000..d085426
+--- /dev/null
++++ b/migrations/002_pinned.sql
+@@ -0,0 +1,2 @@
++-- Notes can be pinned; the notes from before are not.
++ALTER TABLE notes ADD COLUMN pinned boolean NOT NULL DEFAULT false;
+diff --git a/src/app.test.ts b/src/app.test.ts
+index c1af853..f9e022b 100644
+--- a/src/app.test.ts
++++ b/src/app.test.ts
+@@ -16,6 +16,7 @@ test("routes", () => {
+   assert.equal(toRoute("GET", "/notes/n12"), undefined);
+   assert.equal(toRoute("PUT", `/notes/${ID}`), undefined);
+   assert.equal(toRoute("GET", `/notes/${ID}/comments`), undefined);
++  assert.deepEqual(toRoute("PUT", `/notes/${ID}/pin`), { kind: "pinNote", id: ID, pinned: true });
+ });
+ 
+ test("bearer", () => {
+@@ -35,7 +36,9 @@ test("the body of a new note", () => {
+   assert.deepEqual(decodeNewNote(Buffer.from('{"title": "Milk", "body": "2 litres"}')), {
+     title: "Milk",
+     body: "2 litres",
++    pinned: false,
+   });
++  assert.ok("error" in decodeNewNote(Buffer.from('{"title": "Milk", "body": "x", "pinned": "yes"}')));
+   assert.ok("error" in decodeNewNote(Buffer.from('{"title": "Milk"}')));
+ });
+ 
+@@ -46,10 +49,11 @@ test("a note as JSON", () => {
+     body: "2 litres",
+     created: new Date(1795521600000),
+     owner: "ada",
++    pinned: false,
+   };
+   assert.equal(
+     JSON.stringify(encodeNote(note)),
+-    `{"id":"${ID}","title":"Milk","body":"2 litres","created":"2026-11-24T12:00:00.000Z","owner":"ada"}`,
++    `{"id":"${ID}","title":"Milk","body":"2 litres","created":"2026-11-24T12:00:00.000Z","owner":"ada","pinned":false}`,
+   );
+ });
+ 
+diff --git a/src/app.ts b/src/app.ts
+index 11718c7..681a948 100644
+--- a/src/app.ts
++++ b/src/app.ts
+@@ -5,9 +5,12 @@
+ // - `POST /notes` with `{"title": "...", "body": "..."}`: a new note, 201 with the note.
+ // - `GET /notes/<id>`: one note, 404 if there is none.
+ // - `DELETE /notes/<id>`: removes it, 204.
++// - `PUT /notes/<id>/pin` and `DELETE /notes/<id>/pin`: pin or unpin it, 200 with the note.
+ //
+-// `POST` and `DELETE` need the header `Authorization: Bearer <token>`, a valid token; without
+-// one they are a 401. A user removes only their own notes: someone else's is a 404, as if it
++// The list has the pinned notes first.
++//
++// `POST`, `PUT` and `DELETE` need the header `Authorization: Bearer <token>`, a valid token; without
++// one they are a 401. A user removes, pins and unpins only their own notes: someone else's is a 404, as if it
+ // weren't there.
+ 
+ import { randomUUID } from "node:crypto";
+@@ -69,15 +72,22 @@ export type Route =
+   | { kind: "allNotes" }
+   | { kind: "createNote" }
+   | { kind: "showNote"; id: string }
+-  | { kind: "removeNote"; id: string };
++  | { kind: "removeNote"; id: string }
++  | { kind: "pinNote"; id: string; pinned: boolean };
+ 
+ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+ 
+ /** The route of a request; `undefined` when the API has no such route. */
+ export function toRoute(method: string, path: string): Route | undefined {
+   const segments = path.split("?")[0]!.split("/").filter((s) => s !== "");
+-  const [first, id, ...rest] = segments;
++  const [first, id, action, ...rest] = segments;
+   if (first !== "notes" || rest.length > 0) return undefined;
++  if (action !== undefined) {
++    if (action !== "pin" || id === undefined || !UUID.test(id)) return undefined;
++    if (method === "PUT") return { kind: "pinNote", id: id.toLowerCase(), pinned: true };
++    if (method === "DELETE") return { kind: "pinNote", id: id.toLowerCase(), pinned: false };
++    return undefined;
++  }
+   if (id === undefined) {
+     if (method === "GET") return { kind: "allNotes" };
+     if (method === "POST") return { kind: "createNote" };
+@@ -114,6 +124,10 @@ async function route(deps: Deps, req: Request): Promise<Response> {
+       const user = userOf(deps, req);
+       return "id" in user ? remove(deps, user, route.id) : unauthorized(deps, user.error);
+     }
++    case "pinNote": {
++      const user = userOf(deps, req);
++      return "id" in user ? pin(deps, user, route.id, route.pinned) : unauthorized(deps, user.error);
++    }
+   }
+ }
+ 
+@@ -148,6 +162,7 @@ async function list(deps: Deps): Promise<Response> {
+ export interface NewNote {
+   title: string;
+   body: string;
++  pinned: boolean;
+ }
+ 
+ /** The body as a new note; the error says what was wrong. */
+@@ -161,10 +176,13 @@ export function decodeNewNote(body: Buffer): NewNote | { error: string } {
+   if (typeof value !== "object" || value === null || Array.isArray(value)) {
+     return { error: "the body should be a JSON object" };
+   }
+-  const { title, body: text } = value as Record<string, unknown>;
++  const { title, body: text, pinned } = value as Record<string, unknown>;
+   if (typeof title !== "string") return { error: "the field `title` should be a string" };
+   if (typeof text !== "string") return { error: "the field `body` should be a string" };
+-  return { title, body: text };
++  if (pinned !== undefined && typeof pinned !== "boolean") {
++    return { error: "the field `pinned` should be true or false" };
++  }
++  return { title, body: text, pinned: pinned ?? false };
+ }
+ 
+ async function create(deps: Deps, user: User, body: Buffer): Promise<Response> {
+@@ -176,6 +194,7 @@ async function create(deps: Deps, user: User, body: Buffer): Promise<Response> {
+     body: input.body,
+     created: deps.now(),
+     owner: user.id,
++    pinned: input.pinned,
+   };
+   await db.insertNote(deps.pool, note);
+   return json(201, encodeNote(note));
+@@ -191,6 +210,11 @@ async function remove(deps: Deps, user: User, id: string): Promise<Response> {
+   return count === 0 ? problemJson(404, `no note ${id}`) : { status: 204, headers: {}, body: "" };
+ }
+ 
++async function pin(deps: Deps, user: User, id: string, pinned: boolean): Promise<Response> {
++  const note = await db.setPinned(deps.pool, user.id, id, pinned);
++  return note === undefined ? problemJson(404, `no note ${id}`) : json(200, encodeNote(note));
++}
++
+ /** JSON out: what a client gets. */
+ export function encodeNote(note: Note): Record<string, unknown> {
+   return {
+@@ -199,6 +223,7 @@ export function encodeNote(note: Note): Record<string, unknown> {
+     body: note.body,
+     created: note.created.toISOString(),
+     owner: note.owner,
++    pinned: note.pinned,
+   };
+ }
+ 
+diff --git a/src/db.ts b/src/db.ts
+index cc5bb8b..fa396e8 100644
+--- a/src/db.ts
++++ b/src/db.ts
+@@ -10,6 +10,7 @@ export interface Note {
+   body: string;
+   created: Date;
+   owner: string;
++  pinned: boolean;
+ }
+ 
+ /**
+@@ -51,14 +52,14 @@ export async function migrate(pool: Pool, dir: string): Promise<string[]> {
+ 
+ export async function allNotes(pool: Pool): Promise<Note[]> {
+   const result = await pool.query<Note>(
+-    "SELECT id, title, body, created, owner FROM notes ORDER BY created DESC",
++    "SELECT id, title, body, created, owner, pinned FROM notes ORDER BY pinned DESC, created DESC",
+   );
+   return result.rows;
+ }
+ 
+ export async function findNote(pool: Pool, id: string): Promise<Note | undefined> {
+   const result = await pool.query<Note>(
+-    "SELECT id, title, body, created, owner FROM notes WHERE id = $1",
++    "SELECT id, title, body, created, owner, pinned FROM notes WHERE id = $1",
+     [id],
+   );
+   return result.rows[0];
+@@ -66,8 +67,8 @@ export async function findNote(pool: Pool, id: string): Promise<Note | undefined
+ 
+ export async function insertNote(pool: Pool, note: Note): Promise<void> {
+   await pool.query(
+-    "INSERT INTO notes (id, title, body, created, owner) VALUES ($1, $2, $3, $4, $5)",
+-    [note.id, note.title, note.body, note.created, note.owner],
++    "INSERT INTO notes (id, title, body, created, owner, pinned) VALUES ($1, $2, $3, $4, $5, $6)",
++    [note.id, note.title, note.body, note.created, note.owner, note.pinned],
+   );
+ }
+ 
+@@ -76,3 +77,17 @@ export async function removeNote(pool: Pool, owner: string, id: string): Promise
+   const result = await pool.query("DELETE FROM notes WHERE id = $1 AND owner = $2", [id, owner]);
+   return result.rowCount ?? 0;
+ }
++
++/** Pin or unpin the note `id` of `owner`: the note as it is now, or `undefined` if there is none. */
++export async function setPinned(
++  pool: Pool,
++  owner: string,
++  id: string,
++  pinned: boolean,
++): Promise<Note | undefined> {
++  const result = await pool.query<Note>(
++    "UPDATE notes SET pinned = $3 WHERE id = $1 AND owner = $2 RETURNING id, title, body, created, owner, pinned",
++    [id, owner, pinned],
++  );
++  return result.rows[0];
++}

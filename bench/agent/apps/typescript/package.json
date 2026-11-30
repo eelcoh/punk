@@ -1,0 +1,19 @@
+{
+  "name": "notes",
+  "description": "The notes API of the punk-lang tutorial (chapter on users), in TypeScript: the baseline of the agent benchmark.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test dist/*.test.js",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "pg": "8.13.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "@types/pg": "8.11.10",
+    "typescript": "5.7.2"
+  }
+}

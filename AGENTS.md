@@ -38,3 +38,6 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
   run `python3 src/punk/gen_llms.py` (it reads Roc's builtins from
   `zig-out/share/roc/Builtin.roc`, so `zig build` first).
 - To try a local Roc checkout: `zig build --fork=../roc`.
+- The agent benchmark (roadmap K3) is in `bench/agent/`: after changing a
+  task, its tests or a baseline app, run `python3 bench/agent/bench.py
+  selftest` (see `bench/agent/README.md`).

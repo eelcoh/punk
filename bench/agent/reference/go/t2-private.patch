@@ -1,0 +1,216 @@
+diff --git a/app.go b/app.go
+index 1fd9e53..146b82c 100644
+--- a/app.go
++++ b/app.go
+@@ -8,7 +8,8 @@ package main
+ //   - GET /notes/<id>: one note, 404 if there is none.
+ //   - DELETE /notes/<id>: removes it, 204.
+ //
+-// POST and DELETE need the header `Authorization: Bearer <token>`, a valid token; without one
++// A private note is only for its owner: for anyone else it isn't there. Reading may have a
++// token; POST and DELETE need the header `Authorization: Bearer <token>`, a valid token; without one
+ // they are a 401. A user removes only their own notes: someone else's is a 404, as if it
+ // weren't there.
+ 
+@@ -74,10 +75,10 @@ type User struct {
+ // Routes is the API's routes.
+ func (a *App) Routes() http.Handler {
+ 	mux := http.NewServeMux()
+-	mux.HandleFunc("GET /notes", a.list)
++	mux.HandleFunc("GET /notes", a.withViewer(a.list))
+ 	mux.HandleFunc("POST /notes", a.withUser(a.create))
+ 	mux.HandleFunc("POST /notes/", a.withUser(a.create))
+-	mux.HandleFunc("GET /notes/{id}", a.show)
++	mux.HandleFunc("GET /notes/{id}", a.withViewer(a.show))
+ 	mux.HandleFunc("DELETE /notes/{id}", a.withUser(a.remove))
+ 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+ 		problemJSON(w, http.StatusNotFound, "not found")
+@@ -96,6 +97,20 @@ func noteID(r *http.Request) string {
+ 	return strings.ToLower(id)
+ }
+ 
++// withViewer lets a request through with the user of its token, or nil when it has no
++// Authorization header; a header without a valid token is a 401.
++func (a *App) withViewer(next func(http.ResponseWriter, *http.Request, *string)) http.HandlerFunc {
++	return func(w http.ResponseWriter, r *http.Request) {
++		if r.Header.Get("Authorization") == "" {
++			next(w, r, nil)
++			return
++		}
++		a.withUser(func(w http.ResponseWriter, r *http.Request, user User) {
++			next(w, r, &user.ID)
++		})(w, r)
++	}
++}
++
+ // withUser lets a request through with the user of its token, and is a 401 without a valid one.
+ func (a *App) withUser(next func(http.ResponseWriter, *http.Request, User)) http.HandlerFunc {
+ 	return func(w http.ResponseWriter, r *http.Request) {
+@@ -123,8 +138,8 @@ func Bearer(header string) (string, bool) {
+ 	return token, true
+ }
+ 
+-func (a *App) list(w http.ResponseWriter, r *http.Request) {
+-	notes, err := AllNotes(r.Context(), a.Pool)
++func (a *App) list(w http.ResponseWriter, r *http.Request, viewer *string) {
++	notes, err := AllNotes(r.Context(), a.Pool, viewer)
+ 	if err != nil {
+ 		storageFailed(w, err)
+ 		return
+@@ -138,15 +153,17 @@ func (a *App) list(w http.ResponseWriter, r *http.Request) {
+ 
+ // NewNote is JSON in: what a client sends for a new note.
+ type NewNote struct {
+-	Title string `json:"title"`
+-	Body  string `json:"body"`
++	Title   string `json:"title"`
++	Body    string `json:"body"`
++	Private bool   `json:"private"`
+ }
+ 
+ // DecodeNewNote reads a new note from a request body; the error says what was wrong.
+ func DecodeNewNote(body []byte) (NewNote, error) {
+ 	var fields struct {
+-		Title *string `json:"title"`
+-		Body  *string `json:"body"`
++		Title   *string `json:"title"`
++		Body    *string `json:"body"`
++		Private *bool   `json:"private"`
+ 	}
+ 	if err := json.Unmarshal(body, &fields); err != nil {
+ 		return NewNote{}, fmt.Errorf("the body is not a JSON object with strings `title` and `body`: %w", err)
+@@ -157,7 +174,7 @@ func DecodeNewNote(body []byte) (NewNote, error) {
+ 	if fields.Body == nil {
+ 		return NewNote{}, errors.New("the field `body` is missing")
+ 	}
+-	return NewNote{Title: *fields.Title, Body: *fields.Body}, nil
++	return NewNote{Title: *fields.Title, Body: *fields.Body, Private: fields.Private != nil && *fields.Private}, nil
+ }
+ 
+ func (a *App) create(w http.ResponseWriter, r *http.Request, user User) {
+@@ -177,6 +194,7 @@ func (a *App) create(w http.ResponseWriter, r *http.Request, user User) {
+ 		Body:    input.Body,
+ 		Created: a.Now().UTC().Truncate(time.Microsecond),
+ 		Owner:   user.ID,
++		Private: input.Private,
+ 	}
+ 	if err := InsertNote(r.Context(), a.Pool, note); err != nil {
+ 		storageFailed(w, err)
+@@ -185,13 +203,13 @@ func (a *App) create(w http.ResponseWriter, r *http.Request, user User) {
+ 	writeJSON(w, http.StatusCreated, EncodeNote(note))
+ }
+ 
+-func (a *App) show(w http.ResponseWriter, r *http.Request) {
++func (a *App) show(w http.ResponseWriter, r *http.Request, viewer *string) {
+ 	id := noteID(r)
+ 	if id == "" {
+ 		problemJSON(w, http.StatusNotFound, "not found")
+ 		return
+ 	}
+-	note, err := FindNote(r.Context(), a.Pool, id)
++	note, err := FindNote(r.Context(), a.Pool, viewer, id)
+ 	if err != nil {
+ 		storageFailed(w, err)
+ 		return
+@@ -228,6 +246,7 @@ type NoteJSON struct {
+ 	Body    string `json:"body"`
+ 	Created string `json:"created"`
+ 	Owner   string `json:"owner"`
++	Private bool   `json:"private"`
+ }
+ 
+ // EncodeNote is a note as a client gets it.
+@@ -238,6 +257,7 @@ func EncodeNote(n Note) NoteJSON {
+ 		Body:    n.Body,
+ 		Created: n.Created.UTC().Format("2006-01-02T15:04:05.000Z"),
+ 		Owner:   n.Owner,
++		Private: n.Private,
+ 	}
+ }
+ 
+diff --git a/app_test.go b/app_test.go
+index e35fdea..6a83c8b 100644
+--- a/app_test.go
++++ b/app_test.go
+@@ -49,7 +49,7 @@ func TestNoteJSON(t *testing.T) {
+ 		Owner:   "ada",
+ 	}
+ 	out, _ := json.Marshal(EncodeNote(note))
+-	want := `{"id":"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a","title":"Milk","body":"2 litres","created":"2026-11-24T12:00:00.000Z","owner":"ada"}`
++	want := `{"id":"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a","title":"Milk","body":"2 litres","created":"2026-11-24T12:00:00.000Z","owner":"ada","private":false}`
+ 	if string(out) != want {
+ 		t.Errorf("got %s", out)
+ 	}
+diff --git a/db.go b/db.go
+index 115a844..28b3a49 100644
+--- a/db.go
++++ b/db.go
+@@ -21,6 +21,7 @@ type Note struct {
+ 	Body    string
+ 	Created time.Time
+ 	Owner   string
++	Private bool
+ }
+ 
+ //go:embed migrations/*.sql
+@@ -69,17 +70,22 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
+ 	return applied, nil
+ }
+ 
+-const noteColumns = "id::text, title, body, created, owner"
++const noteColumns = "id::text, title, body, created, owner, private"
+ 
+ func scanNote(row pgx.Row) (Note, error) {
+ 	var n Note
+-	err := row.Scan(&n.ID, &n.Title, &n.Body, &n.Created, &n.Owner)
++	err := row.Scan(&n.ID, &n.Title, &n.Body, &n.Created, &n.Owner, &n.Private)
+ 	return n, err
+ }
+ 
+-// AllNotes is every note, newest first.
+-func AllNotes(ctx context.Context, pool *pgxpool.Pool) ([]Note, error) {
+-	rows, err := pool.Query(ctx, "SELECT "+noteColumns+" FROM notes ORDER BY created DESC")
++// visibleTo is the condition on the notes a viewer sees: the public ones, and their own. The
++// viewer is $1, NULL for nobody.
++const visibleTo = "(NOT private OR owner = $1)"
++
++// AllNotes is every note the viewer sees (nil: no one), newest first.
++func AllNotes(ctx context.Context, pool *pgxpool.Pool, viewer *string) ([]Note, error) {
++	rows, err := pool.Query(ctx,
++		"SELECT "+noteColumns+" FROM notes WHERE "+visibleTo+" ORDER BY created DESC", viewer)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -95,9 +101,10 @@ func AllNotes(ctx context.Context, pool *pgxpool.Pool) ([]Note, error) {
+ 	return notes, rows.Err()
+ }
+ 
+-// FindNote is the note id, or nil when there is none.
+-func FindNote(ctx context.Context, pool *pgxpool.Pool, id string) (*Note, error) {
+-	n, err := scanNote(pool.QueryRow(ctx, "SELECT "+noteColumns+" FROM notes WHERE id = $1", id))
++// FindNote is the note id, or nil when there is none that the viewer sees.
++func FindNote(ctx context.Context, pool *pgxpool.Pool, viewer *string, id string) (*Note, error) {
++	n, err := scanNote(pool.QueryRow(ctx,
++		"SELECT "+noteColumns+" FROM notes WHERE "+visibleTo+" AND id = $2", viewer, id))
+ 	if errors.Is(err, pgx.ErrNoRows) {
+ 		return nil, nil
+ 	}
+@@ -110,8 +117,8 @@ func FindNote(ctx context.Context, pool *pgxpool.Pool, id string) (*Note, error)
+ // InsertNote stores a new note.
+ func InsertNote(ctx context.Context, pool *pgxpool.Pool, n Note) error {
+ 	_, err := pool.Exec(ctx,
+-		"INSERT INTO notes (id, title, body, created, owner) VALUES ($1, $2, $3, $4, $5)",
+-		n.ID, n.Title, n.Body, n.Created, n.Owner)
++		"INSERT INTO notes (id, title, body, created, owner, private) VALUES ($1, $2, $3, $4, $5, $6)",
++		n.ID, n.Title, n.Body, n.Created, n.Owner, n.Private)
+ 	return err
+ }
+ 
+diff --git a/migrations/002_private.sql b/migrations/002_private.sql
+new file mode 100644
+index 0000000..6f31852
+--- /dev/null
++++ b/migrations/002_private.sql
+@@ -0,0 +1,2 @@
++-- A note can be private: only its owner sees it. The notes from before are not.
++ALTER TABLE notes ADD COLUMN private boolean NOT NULL DEFAULT false;

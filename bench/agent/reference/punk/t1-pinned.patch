@@ -1,0 +1,236 @@
+diff --git a/Notes.punk b/Notes.punk
+index 94ba482..55e3bca 100644
+--- a/Notes.punk
++++ b/Notes.punk
+@@ -25,10 +25,14 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
+ - `POST /notes` with `{"title": "...", "body": "..."}`: a new note, 201 with the note.
+ - `GET /notes/<id>`: one note, 404 if there is none.
+ - `DELETE /notes/<id>`: removes it, 204.
++- `PUT /notes/<id>/pin` and `DELETE /notes/<id>/pin`: pins or unpins it, 200
++  with the note.
+ 
+-`POST` and `DELETE` need the header `Authorization: Bearer <token>`, a
+-valid token; without one they are a 401. A user removes only their own
+-notes: someone else's is a 404, as if it weren't there.
++The list has the pinned notes first.
++
++`POST`, `PUT` and `DELETE` need the header `Authorization: Bearer <token>`, a
++valid token; without one they are a 401. A user removes, pins and unpins
++only their own notes: someone else's is a 404, as if it weren't there.
+ -}
+ 
+ -- ANCHOR: settings
+@@ -64,6 +68,7 @@ type alias Note =
+     , body : Str
+     , created : Posix
+     , owner : Str
++    , pinned : Bool
+     }
+ 
+ -- The notes, one row each. Everyone reads them; a user writes, changes
+@@ -78,13 +83,17 @@ table notes : Note
+ 
+ -- In version 3 of schema.sql notes got an owner. Its migration was
+ -- `fn old -> { old | owner = "" }`: the notes from before belong to nobody.
++-- In version 4 notes got `pinned`, with `fn old -> { old | pinned = False }`.
+ 
+ -- ANCHOR_END: table
+ 
+ -- ANCHOR: queries
+-allNotes : Db.Query (List Note)
+-allNotes =
++-- The pinned notes, or the others, newest first. A `Bool` has no order, so
++-- the list is the pinned notes followed by the others.
++notesPinned : Bool -> Db.Query (List Note)
++notesPinned = fn pinned ->
+     notes
++        |> Db.filter (fn note -> note.pinned == pinned)
+         |> Db.sortByDescending (fn note -> note.created)
+         |> Db.all
+ 
+@@ -94,6 +103,12 @@ findNote = fn id ->
+         |> Db.filter (fn note -> note.id == id)
+         |> Db.first
+ 
++setPinned : Uuid -> Bool -> Db.Query Int
++setPinned = fn id, pinned ->
++    notes
++        |> Db.filter (fn note -> note.id == id)
++        |> Db.update (fn note -> { note | pinned = pinned })
++
+ removeNote : Uuid -> Db.Query Int
+ removeNote = fn id ->
+     notes
+@@ -107,13 +122,27 @@ removeNote = fn id ->
+ type alias NewNote =
+     { title : Str
+     , body : Str
++    , pinned : Bool
+     }
+ 
+ newNote : D.Decoder NewNote
+ newNote =
+-    D.map2 (fn title, body -> { title, body })
++    D.map3 (fn title, body, pinned -> { title, body, pinned })
+         (D.field "title" D.string)
+         (D.field "body" D.string)
++        (optionalBool "pinned")
++
++-- A field that may be left out (then it is `False`), but when it is there,
++-- it is a boolean.
++optionalBool : Str -> D.Decoder Bool
++optionalBool = fn name ->
++    D.maybe (D.field name D.value)
++        |> D.andThen
++            (fn found ->
++                case found of
++                    Nothing -> D.succeed False
++                    Just _ -> D.field name D.bool
++            )
+ 
+ -- JSON out: what a client gets.
+ encodeNote : Note -> Value
+@@ -124,6 +153,7 @@ encodeNote = fn note ->
+         , ("body", E.string note.body)
+         , ("created", E.string (Time.toIso8601 note.created))
+         , ("owner", E.string note.owner)
++        , ("pinned", E.bool note.pinned)
+         ]
+ 
+ -- ANCHOR_END: json
+@@ -136,6 +166,7 @@ type Route
+     | CreateNote
+     | ShowNote Uuid
+     | RemoveNote Uuid
++    | PinNote Uuid Bool
+ 
+ -- The route of a request, from its method and the parts of its path;
+ -- `Nothing` when the API has no such route.
+@@ -146,6 +177,10 @@ toRoute = fn req ->
+         (Post, ["notes"]) -> Just CreateNote
+         (Get, ["notes", id]) -> Maybe.map ShowNote (Uuid.fromString id)
+         (Delete, ["notes", id]) -> Maybe.map RemoveNote (Uuid.fromString id)
++        (Put, ["notes", id, "pin"]) ->
++            Maybe.map (fn uuid -> PinNote uuid True) (Uuid.fromString id)
++        (Delete, ["notes", id, "pin"]) ->
++            Maybe.map (fn uuid -> PinNote uuid False) (Uuid.fromString id)
+         _ -> Nothing
+ 
+ expect toRoute (Http.request Get "/notes") == Just AllNotes
+@@ -166,6 +201,10 @@ expect toRoute (Http.request Put "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a")
+ 
+ expect toRoute (Http.request Get "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a/comments") == Nothing
+ 
++expect
++    toRoute (Http.request Put "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a/pin")
++        == Maybe.map (fn id -> PinNote id True) (Uuid.fromString "0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a")
++
+ -- ANCHOR_END: route-type
+ 
+ -- ANCHOR: routes
+@@ -193,6 +232,10 @@ route! = fn config, req ->
+             case user! config req of
+                 Ok user -> remove! user id
+                 Err problem -> Ok (unauthorized! problem)
++        Just (PinNote id pinned) ->
++            case user! config req of
++                Ok user -> pin! user id pinned
++                Err problem -> Ok (unauthorized! problem)
+         Nothing -> Ok (problemJson 404 "not found")
+ 
+ -- ANCHOR_END: routes
+@@ -282,8 +325,9 @@ expect
+ -- ANCHOR: handlers
+ list! : () => Result Response _
+ list! = fn () ->
+-    found = try Db.run! allNotes
+-    Ok (json 200 (E.list encodeNote found))
++    pinned = try Db.run! (notesPinned True)
++    others = try Db.run! (notesPinned False)
++    Ok (json 200 (E.list encodeNote (pinned ++ others)))
+ 
+ create! : User -> List U8 => Result Response _
+ create! = fn user, body ->
+@@ -296,6 +340,7 @@ create! = fn user, body ->
+                 , body = new.body
+                 , created = Time.now! ()
+                 , owner = user.id
++                , pinned = new.pinned
+                 }
+             _ = try Db.runAs! user (Db.insert note notes)
+             Ok (json 201 (encodeNote note))
+@@ -314,6 +359,16 @@ remove! = fn user, id ->
+     else
+         Ok { status = 204, headers = [], body = [] }
+ 
++-- Pins or unpins a note of the user; the policy leaves out the notes of
++-- others, so for them it is a 404.
++pin! : User -> Uuid -> Bool => Result Response _
++pin! = fn user, id, pinned ->
++    count = try Db.runAs! user (setPinned id pinned)
++    if count == 0 then
++        Ok (problemJson 404 "no note ${Uuid.toString id}")
++    else
++        show! id
++
+ -- ANCHOR_END: handlers
+ 
+ -- ANCHOR: helpers
+@@ -343,7 +398,15 @@ problemJson = fn status, message ->
+ -- Tests next to the code: `punk test Notes.punk` runs them.
+ expect
+     decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\", \"body\": \"2 litres\"}")
+-        == Ok { title = "Milk", body = "2 litres" }
++        == Ok { title = "Milk", body = "2 litres", pinned = False }
++
++expect
++    decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\", \"body\": \"2 litres\", \"pinned\": true}")
++        == Ok { title = "Milk", body = "2 litres", pinned = True }
++
++expect
++    decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\", \"body\": \"2 litres\", \"pinned\": \"yes\"}")
++        |> Result.isErr
+ 
+ expect
+     decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\"}")
+@@ -361,10 +424,11 @@ milk =
+                 , body = "2 litres"
+                 , created = Time.millisToPosix 1795521600000
+                 , owner = "ada"
++                , pinned = False
+                 }
+             )
+ 
+ expect
+     Maybe.map (fn note -> E.encode 0 (encodeNote note)) milk
+-        == Just "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Milk\",\"body\":\"2 litres\",\"created\":\"2026-11-24T12:00:00.000Z\",\"owner\":\"ada\"}"
++        == Just "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Milk\",\"body\":\"2 litres\",\"created\":\"2026-11-24T12:00:00.000Z\",\"owner\":\"ada\",\"pinned\":false}"
+ -- ANCHOR_END: tests
+diff --git a/schema.sql b/schema.sql
+index ba7f752..e8f81e7 100644
+--- a/schema.sql
++++ b/schema.sql
+@@ -60,3 +60,23 @@ CREATE POLICY notes_read ON notes FOR SELECT USING (true);
+ CREATE POLICY notes_insert ON notes FOR INSERT WITH CHECK (owner = NULLIF(current_setting('punk.user_id', true), ''));
+ CREATE POLICY notes_update ON notes FOR UPDATE USING (owner = NULLIF(current_setting('punk.user_id', true), '')) WITH CHECK (owner = NULLIF(current_setting('punk.user_id', true), ''));
+ CREATE POLICY notes_delete ON notes FOR DELETE USING (owner = NULLIF(current_setting('punk.user_id', true), ''));
++
++-- punk version 4
++-- table notes : id Uuid key, title Str, body Str, created Posix, owner Str, pinned Bool
++-- policy notes read true
++-- policy notes insert owner = NULLIF(current_setting('punk.user_id', true), '')
++-- policy notes update owner = NULLIF(current_setting('punk.user_id', true), '')
++-- policy notes delete owner = NULLIF(current_setting('punk.user_id', true), '')
++DROP POLICY IF EXISTS notes_read ON notes;
++DROP POLICY IF EXISTS notes_insert ON notes;
++DROP POLICY IF EXISTS notes_update ON notes;
++DROP POLICY IF EXISTS notes_delete ON notes;
++ALTER TABLE notes NO FORCE ROW LEVEL SECURITY;
++ALTER TABLE notes ADD COLUMN pinned boolean;
++UPDATE notes SET pinned = FALSE;
++ALTER TABLE notes ALTER COLUMN pinned SET NOT NULL;
++ALTER TABLE notes FORCE ROW LEVEL SECURITY;
++CREATE POLICY notes_read ON notes FOR SELECT USING (true);
++CREATE POLICY notes_insert ON notes FOR INSERT WITH CHECK (owner = NULLIF(current_setting('punk.user_id', true), ''));
++CREATE POLICY notes_update ON notes FOR UPDATE USING (owner = NULLIF(current_setting('punk.user_id', true), '')) WITH CHECK (owner = NULLIF(current_setting('punk.user_id', true), ''));
++CREATE POLICY notes_delete ON notes FOR DELETE USING (owner = NULLIF(current_setting('punk.user_id', true), ''));

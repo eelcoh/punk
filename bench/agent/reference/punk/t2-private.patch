@@ -1,0 +1,206 @@
+diff --git a/Notes.punk b/Notes.punk
+index 94ba482..5517b99 100644
+--- a/Notes.punk
++++ b/Notes.punk
+@@ -27,7 +27,9 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
+ - `DELETE /notes/<id>`: removes it, 204.
+ 
+ `POST` and `DELETE` need the header `Authorization: Bearer <token>`, a
+-valid token; without one they are a 401. A user removes only their own
++valid token; without one they are a 401. Reading may have a token too, and
++then it has to be valid. A private note is only for its owner: for anyone
++else it isn't there. A user removes only their own
+ notes: someone else's is a 404, as if it weren't there.
+ -}
+ 
+@@ -64,20 +66,23 @@ type alias Note =
+     , body : Str
+     , created : Posix
+     , owner : Str
++    , private : Bool
+     }
+ 
+--- The notes, one row each. Everyone reads them; a user writes, changes
++-- The notes, one row each. Everyone reads the notes that aren't private,
++-- and a user their own; a user writes, changes
+ -- and removes only their own. The database keeps to this: each query runs
+ -- as the user of the request (`Db.runAs!`).
+ table notes : Note
+     key id
+-    read everyone
++    read fn user, note -> note.private == False || note.owner == user.id
+     insert fn user, note -> note.owner == user.id
+     update fn user, note -> note.owner == user.id
+     delete fn user, note -> note.owner == user.id
+ 
+ -- In version 3 of schema.sql notes got an owner. Its migration was
+ -- `fn old -> { old | owner = "" }`: the notes from before belong to nobody.
++-- In version 4 notes got `private`, with `fn old -> { old | private = False }`.
+ 
+ -- ANCHOR_END: table
+ 
+@@ -107,13 +112,27 @@ removeNote = fn id ->
+ type alias NewNote =
+     { title : Str
+     , body : Str
++    , private : Bool
+     }
+ 
+ newNote : D.Decoder NewNote
+ newNote =
+-    D.map2 (fn title, body -> { title, body })
++    D.map3 (fn title, body, private -> { title, body, private })
+         (D.field "title" D.string)
+         (D.field "body" D.string)
++        (optionalBool "private")
++
++-- A field that may be left out (then it is `False`), but when it is there,
++-- it is a boolean.
++optionalBool : Str -> D.Decoder Bool
++optionalBool = fn name ->
++    D.maybe (D.field name D.value)
++        |> D.andThen
++            (fn found ->
++                case found of
++                    Nothing -> D.succeed False
++                    Just _ -> D.field name D.bool
++            )
+ 
+ -- JSON out: what a client gets.
+ encodeNote : Note -> Value
+@@ -124,6 +143,7 @@ encodeNote = fn note ->
+         , ("body", E.string note.body)
+         , ("created", E.string (Time.toIso8601 note.created))
+         , ("owner", E.string note.owner)
++        , ("private", E.bool note.private)
+         ]
+ 
+ -- ANCHOR_END: json
+@@ -183,12 +203,18 @@ handle! = fn config, req ->
+ route! : Settings -> Request => Result Response _
+ route! = fn config, req ->
+     case toRoute req of
+-        Just AllNotes -> list! ()
++        Just AllNotes ->
++            case viewer! config req of
++                Ok viewer -> list! viewer
++                Err problem -> Ok (unauthorized! problem)
+         Just CreateNote ->
+             case user! config req of
+                 Ok user -> create! user req.body
+                 Err problem -> Ok (unauthorized! problem)
+-        Just (ShowNote id) -> show! id
++        Just (ShowNote id) ->
++            case viewer! config req of
++                Ok viewer -> show! viewer id
++                Err problem -> Ok (unauthorized! problem)
+         Just (RemoveNote id) ->
+             case user! config req of
+                 Ok user -> remove! user id
+@@ -217,6 +243,21 @@ user! = fn config, req ->
+     identity = try Jwt.finish config.policy now verified unchecked
+     Ok { id = identity.subject }
+ 
++-- Who reads: the user of the token, or `Nothing` for a request without an
++-- `Authorization` header. A header without a valid token is an error.
++viewer! : Settings -> Request => Result (Maybe User) Jwt.Error
++viewer! = fn config, req ->
++    case Http.header "authorization" req of
++        Nothing -> Ok Nothing
++        Just _ -> user! config req |> Result.map (fn user -> Just user)
++
++-- A query as the viewer: their private notes are in it, those of others not.
++read! : Maybe User -> Db.Query a => Result a _
++read! = fn viewer, query ->
++    case viewer of
++        Just user -> Db.runAs! user query
++        Nothing -> Db.run! query
++
+ -- The token of `Authorization: Bearer <token>`.
+ bearer : Request -> Maybe Str
+ bearer = fn req ->
+@@ -280,9 +321,9 @@ expect
+ -- ANCHOR_END: user
+ 
+ -- ANCHOR: handlers
+-list! : () => Result Response _
+-list! = fn () ->
+-    found = try Db.run! allNotes
++list! : Maybe User => Result Response _
++list! = fn viewer ->
++    found = try read! viewer allNotes
+     Ok (json 200 (E.list encodeNote found))
+ 
+ create! : User -> List U8 => Result Response _
+@@ -296,13 +337,14 @@ create! = fn user, body ->
+                 , body = new.body
+                 , created = Time.now! ()
+                 , owner = user.id
++                , private = new.private
+                 }
+             _ = try Db.runAs! user (Db.insert note notes)
+             Ok (json 201 (encodeNote note))
+ 
+-show! : Uuid => Result Response _
+-show! = fn id ->
+-    case try Db.run! (findNote id) of
++show! : Maybe User -> Uuid => Result Response _
++show! = fn viewer, id ->
++    case try read! viewer (findNote id) of
+         Nothing -> Ok (problemJson 404 "no note ${Uuid.toString id}")
+         Just note -> Ok (json 200 (encodeNote note))
+ 
+@@ -343,7 +385,11 @@ problemJson = fn status, message ->
+ -- Tests next to the code: `punk test Notes.punk` runs them.
+ expect
+     decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\", \"body\": \"2 litres\"}")
+-        == Ok { title = "Milk", body = "2 litres" }
++        == Ok { title = "Milk", body = "2 litres", private = False }
++
++expect
++    decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\", \"body\": \"2 litres\", \"private\": 1}")
++        |> Result.isErr
+ 
+ expect
+     decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\"}")
+@@ -361,10 +407,11 @@ milk =
+                 , body = "2 litres"
+                 , created = Time.millisToPosix 1795521600000
+                 , owner = "ada"
++                , private = False
+                 }
+             )
+ 
+ expect
+     Maybe.map (fn note -> E.encode 0 (encodeNote note)) milk
+-        == Just "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Milk\",\"body\":\"2 litres\",\"created\":\"2026-11-24T12:00:00.000Z\",\"owner\":\"ada\"}"
++        == Just "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Milk\",\"body\":\"2 litres\",\"created\":\"2026-11-24T12:00:00.000Z\",\"owner\":\"ada\",\"private\":false}"
+ -- ANCHOR_END: tests
+diff --git a/schema.sql b/schema.sql
+index ba7f752..5e18a3a 100644
+--- a/schema.sql
++++ b/schema.sql
+@@ -60,3 +60,23 @@ CREATE POLICY notes_read ON notes FOR SELECT USING (true);
+ CREATE POLICY notes_insert ON notes FOR INSERT WITH CHECK (owner = NULLIF(current_setting('punk.user_id', true), ''));
+ CREATE POLICY notes_update ON notes FOR UPDATE USING (owner = NULLIF(current_setting('punk.user_id', true), '')) WITH CHECK (owner = NULLIF(current_setting('punk.user_id', true), ''));
+ CREATE POLICY notes_delete ON notes FOR DELETE USING (owner = NULLIF(current_setting('punk.user_id', true), ''));
++
++-- punk version 4
++-- table notes : id Uuid key, title Str, body Str, created Posix, owner Str, private Bool
++-- policy notes read private = FALSE OR owner = NULLIF(current_setting('punk.user_id', true), '')
++-- policy notes insert owner = NULLIF(current_setting('punk.user_id', true), '')
++-- policy notes update owner = NULLIF(current_setting('punk.user_id', true), '')
++-- policy notes delete owner = NULLIF(current_setting('punk.user_id', true), '')
++DROP POLICY IF EXISTS notes_read ON notes;
++DROP POLICY IF EXISTS notes_insert ON notes;
++DROP POLICY IF EXISTS notes_update ON notes;
++DROP POLICY IF EXISTS notes_delete ON notes;
++ALTER TABLE notes NO FORCE ROW LEVEL SECURITY;
++ALTER TABLE notes ADD COLUMN private boolean;
++UPDATE notes SET private = FALSE;
++ALTER TABLE notes ALTER COLUMN private SET NOT NULL;
++ALTER TABLE notes FORCE ROW LEVEL SECURITY;
++CREATE POLICY notes_read ON notes FOR SELECT USING (private = FALSE OR owner = NULLIF(current_setting('punk.user_id', true), ''));
++CREATE POLICY notes_insert ON notes FOR INSERT WITH CHECK (owner = NULLIF(current_setting('punk.user_id', true), ''));
++CREATE POLICY notes_update ON notes FOR UPDATE USING (owner = NULLIF(current_setting('punk.user_id', true), '')) WITH CHECK (owner = NULLIF(current_setting('punk.user_id', true), ''));
++CREATE POLICY notes_delete ON notes FOR DELETE USING (owner = NULLIF(current_setting('punk.user_id', true), ''));

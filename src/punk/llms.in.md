@@ -350,7 +350,7 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P102` | `dbg` outside an `expect` |
 | `P201` | an exposed value of a module has no type annotation |
 | `P301` | the SQL of `Sql.query` is not a string literal: pass values as parameters (`$1`) |
-| `P303` | the SQL of `Sql.query` names a table the module doesn't declare or a column it doesn't have, gives a parameter of another type than its column (`hits > $1` wants `Sql.int`), or the list doesn't have `$1` up to the last parameter |
+| `P303` | the SQL of `Sql.query` names a table the module doesn't declare or a column it doesn't have, gives a parameter of another type than its column (`hits > $1` wants `Sql.int`), or the list doesn't have `$1` up to the last parameter; or the SQL changes settings or the role (`SET`, `RESET`, `set_config`, `DO`, `'punk.user_id'`) |
 | `P302` | a Mongo collection or field name (`Mongo.collection`, `Filter.*`, `Update.*`, `Mongo.sortBy`, `Mongo.lookup`, `Mongo.group`, `Mongo.sum`, ...) is not a string literal, or is empty or starts with `$` |
 | `P304` | `Mongo.index`/`Mongo.unique`/`Mongo.validate` outside the declaration of a collection at the top of the app, a field list that isn't literal names, a decoder punk can't read for a validator, or indexes and validators that differ from the app's `mongo.json`: run `punk check --schema` |
 | `P401` | a `table` declaration: its row type is not a record of storable columns, its key is not a column, or a policy line is missing |

@@ -1553,6 +1553,16 @@ test "rules: the SQL of Sql.query fits the tables (P303)" {
     try checkRule(head ++ "q = fn a -> Sql.query \"SELECT url FROM links WHERE id = $2\" [ Sql.text a ]\n", 35, 57, .sql_tables);
     // Without tables, SQL that names one doesn't compile.
     try checkRule("app [main!] { pf: platform \"p.roc\" }\n\nimport pf.Sql\n\nq = Sql.query \"SELECT url FROM links\" []\n", 5, 32, .sql_tables);
+    // SQL that changes who the policies think the user is, or the role.
+    try checkRule(head ++ "q = Sql.query \"SELECT set_config('punk.user_id', 'ann', false)\" []\n", 35, 23, .sql_tables);
+    try checkRule(head ++ "q = Sql.query \"SELECT pg_catalog.set_config('x', 'y', false)\" []\n", 35, 34, .sql_tables);
+    try checkRule(head ++ "q = Sql.query \"SET punk.user_id = 'ann'\" []\n", 35, 16, .sql_tables);
+    try checkRule(head ++ "q = Sql.query \"set role postgres\" []\n", 35, 16, .sql_tables);
+    try checkRule(head ++ "q = Sql.query \"RESET ALL\" []\n", 35, 16, .sql_tables);
+    try checkRule(head ++ "q = Sql.query \"DO $$ BEGIN PERFORM 1; END $$\" []\n", 35, 16, .sql_tables);
+    try checkRule(head ++ "q = Sql.query \"SELECT url FROM links WHERE owner = current_setting('punk.user_id')\" []\n", 35, 68, .sql_tables);
+    // `SET` in an UPDATE is not a session change.
+    try translateOk(head ++ "q = fn id -> Sql.query \"UPDATE links SET hits = 0 WHERE id = $1\" [ Sql.text id ]\n");
 }
 
 test "rules: Mongo collection and field names are text in the program" {

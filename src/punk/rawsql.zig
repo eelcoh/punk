@@ -13,6 +13,11 @@
 //!   ($1, $2)` wants the types of `id` and `url`, `LIMIT $1` an `Sql.int`),
 //!   and the list gives exactly the parameters the SQL uses.
 //!
+//! - it doesn't change settings or the role (`SET`, `RESET`, `set_config`,
+//!   `punk.user_id`): the tables' policies read the user from punk's
+//!   settings, and a setting made on a connection of the pool would outlive
+//!   the request.
+//!
 //! It is a reader of the SQL people write by hand, not a full SQL parser:
 //! what it does not understand it leaves to Postgres, which checks the rest
 //! when the query is prepared (a column of a subquery or a `WITH` is not
@@ -227,6 +232,14 @@ pub fn check(e: *Emitter, sql_module: []const u8, literal: []const u8, params: ?
     const a = e.a;
     const toks = try tokenize(a, literal);
     if (toks.len == 0) return;
+    // The row-level security policies read who the user is from punk's
+    // settings (`punk.user_id`), which `Db.runAs!` sets for one transaction.
+    // SQL that sets them itself, or changes the role, would outlive the
+    // request on a connection of the pool and make later queries run as
+    // someone else.
+    if (sessionChange(toks)) |t| {
+        return e.errAtRule(t.text, .sql_tables, try std.fmt.allocPrint(a, "SQL by hand may not change settings or the role, or name punk's settings ({s}): the policies of the tables read who the user is from punk's settings, and only Db.runAs! sets them, for one transaction", .{t.text}));
+    }
     var rels: std.ArrayList(Rel) = .empty;
     // Token positions that name something rather than use a column: tables,
     // their aliases, names of `WITH`s, aliases of output columns.
@@ -518,6 +531,21 @@ const Meet = union(enum) {
     limit,
     column: struct { c: *const Column, compare: bool },
 };
+
+/// The token that makes a statement change the session: `SET` (also `SET
+/// ROLE`, `SET SESSION AUTHORIZATION`), `RESET`, `DISCARD` or a `DO` block
+/// at the start, a call of `set_config`, or text naming one of punk's
+/// settings (`'punk.user_id'`). A prepared statement is one statement, so
+/// only the first token can start one.
+fn sessionChange(toks: []const Tok) ?Tok {
+    const first = toks[0];
+    if (first.is("set") or first.is("reset") or first.is("discard") or first.is("do")) return first;
+    for (toks) |t| {
+        if (t.is("set_config") or (t.kind == .quoted and std.ascii.eqlIgnoreCase(t.text, "set_config"))) return t;
+        if ((t.kind == .string or t.kind == .quoted) and std.ascii.findIgnoreCase(t.text, "punk.") != null) return t;
+    }
+    return null;
+}
 
 fn isComparison(t: Tok) bool {
     if (t.kind == .op) for ([_][]const u8{ "=", "<>", "!=", "<", ">", "<=", ">=" }) |op| if (std.mem.eql(u8, t.text, op)) return true;

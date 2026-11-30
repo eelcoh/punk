@@ -274,6 +274,45 @@ fn policies_see_the_user_of_the_query() {
 }
 
 #[test]
+fn sql_that_changes_the_session_is_refused() {
+    for sql in [
+        "SET punk.user_id = 'ann'",
+        "  set role postgres",
+        "RESET ALL",
+        "DISCARD ALL",
+        "DO $$ BEGIN PERFORM 1; END $$",
+        "SELECT set_config('punk.user_id', 'ann', false)",
+        "SELECT pg_catalog.SET_CONFIG('x', 'y', false)",
+    ] {
+        assert!(changes_session(sql).is_some(), "{sql}");
+    }
+    for sql in [
+        "UPDATE notes SET public = true",
+        "SELECT id FROM notes WHERE owner = current_setting('punk.user_id', true)",
+        "SELECT settings FROM preferences",
+    ] {
+        assert_eq!(changes_session(sql), None, "{sql}");
+    }
+}
+
+#[test]
+fn raw_sql_cant_make_later_queries_run_as_a_user() {
+    let Some(db) = pool("session", NOTES) else {
+        return;
+    };
+    let e = db
+        .run("SELECT set_config('punk.user_id', 'ann', false)", &[])
+        .unwrap_err();
+    assert_eq!(e.code, "42501");
+    assert_eq!(ids(&db, &[]), [text("a2")]);
+    let e = db
+        .run_as(&as_user("bob"), "SET punk.user_id = 'ann'", &[])
+        .unwrap_err();
+    assert_eq!(e.code, "42501");
+    assert_eq!(ids(&db, &[]), [text("a2")]);
+}
+
+#[test]
 fn a_failed_query_as_a_user_leaves_the_connection_good() {
     let Some(db) = pool("rollback", NOTES) else {
         return;

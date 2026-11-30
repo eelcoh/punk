@@ -47,5 +47,9 @@ Differences from Elm:
 
 The parser is strict JSON (RFC 8259): no comments, no trailing commas, no
 leading zeros, `\u` escapes with surrogate pairs, and text that must be UTF-8.
+Arrays and objects nest at most 128 levels deep; deeper is an error
+(RFC 8259 lets a parser set such a limit). The parser recurses once per level,
+and a server handles a request on a 256 KiB stack: without the limit an
+800-byte body of `[[[[...` would overflow it and stop the server.
 
 `examples/json/json.punk` shows all of it and is a golden test.

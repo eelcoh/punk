@@ -16,11 +16,17 @@ type Value
 
 -- Parsing -------------------------------------------------------------------
 
-{-| Reads JSON text. The error says what was wrong and at which byte. -}
+{-| Reads JSON text. The error says what was wrong and at which byte.
+
+Arrays and objects may be nested `maxDepth` (128) levels deep; deeper is an
+error. The parser recurses once per level, and a server's request runs on a
+small stack, so without a limit a short body of `[[[[...` would overflow it
+and stop the server.
+-}
 parse : Str -> Result Value Str
 parse = fn text ->
     bytes = Str.toUtf8 text
-    (value, end) = try parseValue bytes (skipSpace bytes 0)
+    (value, end) = try parseValue bytes 0 (skipSpace bytes 0)
     rest = skipSpace bytes end
     if rest == List.len bytes then
         Ok value
@@ -50,13 +56,22 @@ skipSpace = fn bytes, i ->
     else
         i
 
-parseValue : List U8 -> U64 -> Result (Value, U64) Str
-parseValue = fn bytes, i ->
+-- How deep arrays and objects may be nested. Each level costs a few hundred
+-- bytes of stack; a server's worker thread has 256 KiB, which runs out at
+-- about 400 levels.
+maxDepth : U64
+maxDepth = 128
+
+-- `depth` is how many arrays and objects the value is inside.
+parseValue : List U8 -> U64 -> U64 -> Result (Value, U64) Str
+parseValue = fn bytes, depth, i ->
     b = at bytes i
-    if b == '{' then
-        parseObject bytes (skipSpace bytes (i + 1)) []
+    if (b == '{' || b == '[') && depth >= maxDepth then
+        Err "JSON nested deeper than ${U64.toStr maxDepth} levels at byte ${U64.toStr i}"
+    else if b == '{' then
+        parseObject bytes (depth + 1) (skipSpace bytes (i + 1)) []
     else if b == '[' then
-        parseArray bytes (skipSpace bytes (i + 1)) []
+        parseArray bytes (depth + 1) (skipSpace bytes (i + 1)) []
     else if b == '"' then
         (text, end) = try parseString bytes (i + 1) []
         Ok (JString text, end)
@@ -77,25 +92,25 @@ startsWith = fn bytes, i, word ->
     List.sublist { start = i, len = List.len want } bytes == want
 
 -- `i` is just after the `[` (and any space), or after a `,`.
-parseArray : List U8 -> U64 -> List Value -> Result (Value, U64) Str
-parseArray = fn bytes, i, items ->
+parseArray : List U8 -> U64 -> U64 -> List Value -> Result (Value, U64) Str
+parseArray = fn bytes, depth, i, items ->
     if List.isEmpty items && at bytes i == ']' then
         Ok (JArray [], i + 1)
     else
-        (item, end) = try parseValue bytes (skipSpace bytes i)
+        (item, end) = try parseValue bytes depth (skipSpace bytes i)
         next = skipSpace bytes end
         more = List.append item items
         b = at bytes next
         if b == ',' then
-            parseArray bytes (skipSpace bytes (next + 1)) more
+            parseArray bytes depth (skipSpace bytes (next + 1)) more
         else if b == ']' then
             Ok (JArray more, next + 1)
         else
             Err (unexpected bytes next)
 
 -- `i` is just after the `{` (and any space), or after a `,`.
-parseObject : List U8 -> U64 -> List (Str, Value) -> Result (Value, U64) Str
-parseObject = fn bytes, i, fields ->
+parseObject : List U8 -> U64 -> U64 -> List (Str, Value) -> Result (Value, U64) Str
+parseObject = fn bytes, depth, i, fields ->
     if List.isEmpty fields && at bytes i == '}' then
         Ok (JObject [], i + 1)
     else if at bytes i /= '"' then
@@ -106,12 +121,13 @@ parseObject = fn bytes, i, fields ->
         if at bytes colon /= ':' then
             Err (unexpected bytes colon)
         else
-            (value, end) = try parseValue bytes (skipSpace bytes (colon + 1))
+            (value, end) =
+                try parseValue bytes depth (skipSpace bytes (colon + 1))
             next = skipSpace bytes end
             more = List.append (key, value) fields
             b = at bytes next
             if b == ',' then
-                parseObject bytes (skipSpace bytes (next + 1)) more
+                parseObject bytes depth (skipSpace bytes (next + 1)) more
             else if b == '}' then
                 Ok (JObject more, next + 1)
             else

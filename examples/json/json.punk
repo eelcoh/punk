@@ -163,3 +163,15 @@ expect Result.toMaybe (D.decodeString D.dec "12.50") == Just 12.5
 expect Result.isErr (D.decodeString D.dec "\"12.50\"")
 
 expect E.encode 0 (E.dec 0.1) == "0.1"
+
+-- Arrays and objects nest at most 128 deep, so a short body of `[[[[...` can't
+-- overflow the stack of a server.
+nested : Int -> Str
+nested = fn depth ->
+    String.repeat depth "[" ++ String.repeat depth "]"
+
+expect Result.isOk (Value.parse (nested 128))
+
+expect Value.parse (nested 129) == Err "JSON nested deeper than 128 levels at byte 128"
+
+expect Result.isErr (D.decodeString D.value (String.repeat 100000 "{\"a\":"))

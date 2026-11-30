@@ -27,6 +27,8 @@ zig-out/bin/punk test examples/activity-codec/Demo.punk
 # The notes API of the tutorial (docs/tutorial), before and after its migration.
 zig-out/bin/punk check examples/tutorial/notes-v1/Notes.punk
 (cd examples/tutorial/notes/server && PUNK="$PWD/../../../../zig-out/bin/punk" cargo test --locked)
+# The same API with users, signed in with JSON Web Tokens (punk-jwt, by URL).
+(cd examples/tutorial/notes-users/server && PUNK="$PWD/../../../../zig-out/bin/punk" cargo test --locked)
 # The terminal apps, on ambit's sim terminal: the counter and crossload's
 # library view.
 (cd examples/counter/tui && cargo test --locked)

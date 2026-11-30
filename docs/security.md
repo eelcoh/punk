@@ -348,10 +348,12 @@ a deployment one.
 
 ## Known gaps
 
-Found while writing this document by trying to get around the rules. Each is
-an issue on eelcoh/punk; the order is by impact.
+Found while writing this document by trying to get around the rules. The
+first three are issues on eelcoh/punk; the order is by impact.
 
 ### Gap 1. A small JSON body stops the server
+
+Issue [#74](https://github.com/eelcoh/punk/issues/74).
 
 `Json.Value.parse` (and so `D.decodeString`) recurses once per level of
 nesting without a limit. A worker thread of the server has a 256 KiB stack,
@@ -366,6 +368,8 @@ that recurses on input. Longer term: making a crash not take down the other
 requests (T4).
 
 ### Gap 2. Raw SQL can change who the database thinks the user is
+
+Issue [#75](https://github.com/eelcoh/punk/issues/75).
 
 The policies read the user from the setting `punk.user_id`. The app's role
 may set custom settings, and P303 doesn't look at what a statement does, so
@@ -395,6 +399,8 @@ request.
 
 ### Gap 3. Roc modules next to an app skip the punk rules
 
+Issue [#76](https://github.com/eelcoh/punk/issues/76).
+
 punk and Roc modules can import each other (README, "Roc compatibility"). A
 `.roc` file next to the app is compiled with it but not checked by the punk
 rules. Reproduced: an `Evil.roc` with
@@ -415,6 +421,8 @@ Direction, a choice to make: either an app's own modules are `.punk` only
 punk rules learn to read the Roc modules of an app too.
 
 ### Gap 4. Integer overflow stops the server
+
+Part of the numbers work in K1 (issues #45 and #53).
 
 See T4: `+`, `-`, `*` crash on overflow, and a crash is the whole process.
 This is the input for the numbers reflection in K1 (wrapping, checked

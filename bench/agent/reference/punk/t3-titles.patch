@@ -1,5 +1,5 @@
 diff --git a/Notes.punk b/Notes.punk
-index 94ba482..bb682b9 100644
+index 4adedec..4b86f56 100644
 --- a/Notes.punk
 +++ b/Notes.punk
 @@ -23,6 +23,8 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
@@ -11,31 +11,31 @@ index 94ba482..bb682b9 100644
  - `GET /notes/<id>`: one note, 404 if there is none.
  - `DELETE /notes/<id>`: removes it, 204.
  
-@@ -94,6 +96,13 @@ findNote = fn id ->
-         |> Db.filter (fn note -> note.id == id)
+@@ -94,6 +96,13 @@ findNote id =
+         |> Db.filter (fn note = note.id == id)
          |> Db.first
  
 +-- The note of the owner with this title, if they have one.
 +withTitle : Str -> Str -> Db.Query (Maybe Note)
-+withTitle = fn owner, title ->
++withTitle owner title =
 +    notes
-+        |> Db.filter (fn note -> note.owner == owner && note.title == title)
++        |> Db.filter (fn note = note.owner == owner && note.title == title)
 +        |> Db.first
 +
  removeNote : Uuid -> Db.Query Int
- removeNote = fn id ->
+ removeNote id =
      notes
 @@ -112,9 +121,22 @@ type alias NewNote =
  newNote : D.Decoder NewNote
  newNote =
-     D.map2 (fn title, body -> { title, body })
+     D.map2 (fn title body = { title, body })
 -        (D.field "title" D.string)
 +        (D.field "title" (D.string |> D.andThen title))
          (D.field "body" D.string)
  
 +-- A title: without the whitespace around it, 1 to 100 characters.
 +title : Str -> D.Decoder Str
-+title = fn text ->
++title text =
 +    trimmed = String.trim text
 +    length = String.length trimmed
 +    if length < 1 || length > maxTitle then
@@ -48,16 +48,16 @@ index 94ba482..bb682b9 100644
 +
  -- JSON out: what a client gets.
  encodeNote : Note -> Value
- encodeNote = fn note ->
-@@ -297,6 +319,14 @@ create! = fn user, body ->
+ encodeNote note =
+@@ -297,6 +319,14 @@ create! user body =
                  , created = Time.now! ()
                  , owner = user.id
                  }
-+            Db.transactionAs! user (fn _ -> insertNew! user note)
++            Db.transactionAs! user (fn _ = insertNew! user note)
 +
 +-- Stores the note, unless the user has a note with its title already.
 +insertNew! : User -> Note => Result Response _
-+insertNew! = fn user, note ->
++insertNew! user note =
 +    case try Db.runAs! user (withTitle user.id note.title) of
 +        Just _ -> Ok (problemJson 409 "you have a note with this title already")
 +        Nothing ->

@@ -29,6 +29,11 @@ zig-out/bin/punk check examples/tutorial/notes-v1/Notes.punk
 (cd examples/tutorial/notes/server && PUNK="$PWD/../../../../zig-out/bin/punk" cargo test --locked)
 # The same API with users, signed in with JSON Web Tokens (punk-jwt, by URL).
 (cd examples/tutorial/notes-users/server && PUNK="$PWD/../../../../zig-out/bin/punk" cargo test --locked)
+# The agent benchmark (bench/agent) starts from that app: its reference
+# solutions must still apply to it (the full check is bench.py selftest).
+for patch in bench/agent/reference/punk/*.patch; do
+    git apply --check --directory=examples/tutorial/notes-users "$patch"
+done
 # The terminal apps, on ambit's sim terminal: the counter and crossload's
 # library view.
 (cd examples/counter/tui && cargo test --locked)

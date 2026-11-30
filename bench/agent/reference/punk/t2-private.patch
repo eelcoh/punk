@@ -1,5 +1,5 @@
 diff --git a/Notes.punk b/Notes.punk
-index 94ba482..5517b99 100644
+index 4adedec..c4cb410 100644
 --- a/Notes.punk
 +++ b/Notes.punk
 @@ -27,7 +27,9 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
@@ -28,18 +28,18 @@ index 94ba482..5517b99 100644
  table notes : Note
      key id
 -    read everyone
-+    read fn user, note -> note.private == False || note.owner == user.id
-     insert fn user, note -> note.owner == user.id
-     update fn user, note -> note.owner == user.id
-     delete fn user, note -> note.owner == user.id
++    read fn user note = note.private == False || note.owner == user.id
+     insert fn user note = note.owner == user.id
+     update fn user note = note.owner == user.id
+     delete fn user note = note.owner == user.id
  
  -- In version 3 of schema.sql notes got an owner. Its migration was
- -- `fn old -> { old | owner = "" }`: the notes from before belong to nobody.
-+-- In version 4 notes got `private`, with `fn old -> { old | private = False }`.
+ -- `fn old = { old | owner = "" }`: the notes from before belong to nobody.
++-- In version 4 notes got `private`, with `fn old = { old | private = False }`.
  
  -- ANCHOR_END: table
  
-@@ -107,13 +112,27 @@ removeNote = fn id ->
+@@ -107,13 +112,27 @@ removeNote id =
  type alias NewNote =
      { title : Str
      , body : Str
@@ -48,8 +48,8 @@ index 94ba482..5517b99 100644
  
  newNote : D.Decoder NewNote
  newNote =
--    D.map2 (fn title, body -> { title, body })
-+    D.map3 (fn title, body, private -> { title, body, private })
+-    D.map2 (fn title body = { title, body })
++    D.map3 (fn title body private = { title, body, private })
          (D.field "title" D.string)
          (D.field "body" D.string)
 +        (optionalBool "private")
@@ -57,10 +57,10 @@ index 94ba482..5517b99 100644
 +-- A field that may be left out (then it is `False`), but when it is there,
 +-- it is a boolean.
 +optionalBool : Str -> D.Decoder Bool
-+optionalBool = fn name ->
++optionalBool name =
 +    D.maybe (D.field name D.value)
 +        |> D.andThen
-+            (fn found ->
++            (fn found =
 +                case found of
 +                    Nothing -> D.succeed False
 +                    Just _ -> D.field name D.bool
@@ -68,7 +68,7 @@ index 94ba482..5517b99 100644
  
  -- JSON out: what a client gets.
  encodeNote : Note -> Value
-@@ -124,6 +143,7 @@ encodeNote = fn note ->
+@@ -124,6 +143,7 @@ encodeNote note =
          , ("body", E.string note.body)
          , ("created", E.string (Time.toIso8601 note.created))
          , ("owner", E.string note.owner)
@@ -76,9 +76,9 @@ index 94ba482..5517b99 100644
          ]
  
  -- ANCHOR_END: json
-@@ -183,12 +203,18 @@ handle! = fn config, req ->
+@@ -183,12 +203,18 @@ handle! config req =
  route! : Settings -> Request => Result Response _
- route! = fn config, req ->
+ route! config req =
      case toRoute req of
 -        Just AllNotes -> list! ()
 +        Just AllNotes ->
@@ -97,42 +97,42 @@ index 94ba482..5517b99 100644
          Just (RemoveNote id) ->
              case user! config req of
                  Ok user -> remove! user id
-@@ -217,6 +243,21 @@ user! = fn config, req ->
+@@ -217,6 +243,21 @@ user! config req =
      identity = try Jwt.finish config.policy now verified unchecked
      Ok { id = identity.subject }
  
 +-- Who reads: the user of the token, or `Nothing` for a request without an
 +-- `Authorization` header. A header without a valid token is an error.
 +viewer! : Settings -> Request => Result (Maybe User) Jwt.Error
-+viewer! = fn config, req ->
++viewer! config req =
 +    case Http.header "authorization" req of
 +        Nothing -> Ok Nothing
-+        Just _ -> user! config req |> Result.map (fn user -> Just user)
++        Just _ -> user! config req |> Result.map (fn user = Just user)
 +
 +-- A query as the viewer: their private notes are in it, those of others not.
 +read! : Maybe User -> Db.Query a => Result a _
-+read! = fn viewer, query ->
++read! viewer query =
 +    case viewer of
 +        Just user -> Db.runAs! user query
 +        Nothing -> Db.run! query
 +
  -- The token of `Authorization: Bearer <token>`.
  bearer : Request -> Maybe Str
- bearer = fn req ->
+ bearer req =
 @@ -280,9 +321,9 @@ expect
  -- ANCHOR_END: user
  
  -- ANCHOR: handlers
 -list! : () => Result Response _
--list! = fn () ->
+-list! () =
 -    found = try Db.run! allNotes
 +list! : Maybe User => Result Response _
-+list! = fn viewer ->
++list! viewer =
 +    found = try read! viewer allNotes
      Ok (json 200 (E.list encodeNote found))
  
  create! : User -> List U8 => Result Response _
-@@ -296,13 +337,14 @@ create! = fn user, body ->
+@@ -296,13 +337,14 @@ create! user body =
                  , body = new.body
                  , created = Time.now! ()
                  , owner = user.id
@@ -142,15 +142,15 @@ index 94ba482..5517b99 100644
              Ok (json 201 (encodeNote note))
  
 -show! : Uuid => Result Response _
--show! = fn id ->
+-show! id =
 -    case try Db.run! (findNote id) of
 +show! : Maybe User -> Uuid => Result Response _
-+show! = fn viewer, id ->
++show! viewer id =
 +    case try read! viewer (findNote id) of
          Nothing -> Ok (problemJson 404 "no note ${Uuid.toString id}")
          Just note -> Ok (json 200 (encodeNote note))
  
-@@ -343,7 +385,11 @@ problemJson = fn status, message ->
+@@ -343,7 +385,11 @@ problemJson status message =
  -- Tests next to the code: `punk test Notes.punk` runs them.
  expect
      decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\", \"body\": \"2 litres\"}")
@@ -172,7 +172,7 @@ index 94ba482..5517b99 100644
              )
  
  expect
-     Maybe.map (fn note -> E.encode 0 (encodeNote note)) milk
+     Maybe.map (fn note = E.encode 0 (encodeNote note)) milk
 -        == Just "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Milk\",\"body\":\"2 litres\",\"created\":\"2026-11-24T12:00:00.000Z\",\"owner\":\"ada\"}"
 +        == Just "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Milk\",\"body\":\"2 litres\",\"created\":\"2026-11-24T12:00:00.000Z\",\"owner\":\"ada\",\"private\":false}"
  -- ANCHOR_END: tests

@@ -22,6 +22,8 @@ sh "$root/tools/new/new.sh" package my-library checkout/my-library
     "$punk" fmt --check Greeting.punk test/PackageTest.punk
     "$punk" check --json test/PackageTest.punk
     "$punk" test test/PackageTest.punk
+    grep -q "PUNK_VERSION: 'v" .github/workflows/release.yml
+    grep -qF 'punk bundle --output-dir dist main.roc' .github/workflows/release.yml
 )
 cat > Consumer.punk <<'EOF'
 app [main!] { Platform: platform "cli", Library: "checkout/my-library/main.roc" }
@@ -35,6 +37,25 @@ main! = fn () ->
 EOF
 out=$("$punk" Consumer.punk)
 [ "$out" = "Hello, world!" ] || { echo "new.sh: the package consumer says \"$out\""; exit 1; }
+
+# The same package as a bundle (`punk bundle`): its modules are in it as
+# .punk files, and an app gets it by URL. The bundle is put in a cache of
+# its own, as the compiler would after downloading it, so no network is
+# needed; the name of the bundle is its hash.
+mkdir bundles
+(cd checkout/my-library && "$punk" bundle --output-dir "$work/bundles" main.roc > /dev/null)
+bundle=$(cd bundles && ls -- *.tar.zst)
+hash=${bundle%.tar.zst}
+mkdir -p xdg/roc/packages
+(cd xdg/roc/packages && cp "$work/bundles/$bundle" . && "$punk" unbundle "$bundle" > /dev/null && rm "$bundle")
+test -f xdg/roc/packages/"$hash"/Greeting.punk
+if find xdg/roc/packages/"$hash" -name '*.roc' ! -name main.roc | grep -q .; then
+    echo "new.sh: the bundle has .roc modules"
+    exit 1
+fi
+sed "s|\"checkout/my-library/main.roc\"|\"https://example.com/$bundle\"|" Consumer.punk > ByUrl.punk
+out=$(XDG_CACHE_HOME="$work/xdg" "$punk" ByUrl.punk)
+[ "$out" = "Hello, world!" ] || { echo "new.sh: the consumer of the bundle says \"$out\""; exit 1; }
 
 sh "$root/tools/new/new.sh" server my-notes
 "$punk" check my-notes/MyNotes.punk

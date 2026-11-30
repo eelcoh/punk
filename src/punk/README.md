@@ -282,7 +282,7 @@ argument order they have in punk, and curried types are Roc's multi-
 argument functions (`add : I64 -> I64 -> I64` is `Math.add(1, 2)`). Roc does
 not check punk's `exposing` list: from Roc, everything is visible.
 
-**Packages given by URL.** Their modules are Roc modules too, and get the
+**Packages given by URL.** Their Roc modules get the
 same treatment: `w: "https://.../Hs2w....tar.zst"` in the app header and
 `import w.Wrap` make `"hi" |> Wrap.surround "<" ">"` and
 `List.map (Wrap.surround "(" ")")` work. The translator reads the package
@@ -291,6 +291,18 @@ there yet, the compiler downloads it first, as it would right after anyway.
 This works for the app file the compiler builds or checks; with
 `--replace-dep`, or in `punk2roc`, which only translates a file, URL packages
 keep Roc's order and take all their arguments at once.
+
+**Publishing a punk package.** `punk bundle main.roc` (Roc's `bundle`)
+packs a package into `<hash>.tar.zst`, where the name is the base58 BLAKE3
+hash of the archive. Modules written in punk are stored as their `.punk`
+files (Roc finds them as `Foo.roc` through punk's file layer; the seam in
+`discoverAndAddBundleInputs` (eelcoh/roc, `src/cli/main.zig`) stores the `.punk` file instead), and
+local path dependencies inside the package folder go along, such as a
+vendored copy of another package. Anywhere the bundle is served over HTTPS,
+an app uses it by URL like any other package: the compiler downloads it,
+checks the hash, unpacks it into its package cache and reads the `.punk`
+modules through the same layer. `punk new package` writes a GitHub workflow
+that does this on a tag and attaches the bundle to a release.
 
 The switch `rotate_roc_modules` in `translate.zig` turns the reordering for
 Roc modules off.

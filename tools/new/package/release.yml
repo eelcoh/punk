@@ -1,0 +1,48 @@
+# Publishes this package: on a tag `v*` (`git tag v0.1.0 && git push origin
+# v0.1.0`), test it with punk @version@, bundle it with `punk bundle`, and
+# attach the bundle to a GitHub release. The bundle's name is the BLAKE3 hash
+# of its contents, so the URL pins exactly these files: an app that uses
+# it gets these files or an error, never other code.
+
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # ratchet:actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install punk
+        env:
+          PUNK_VERSION: '@version@'
+        run: |
+          curl --proto '=https' -fsSL "https://raw.githubusercontent.com/eelcoh/punk/$PUNK_VERSION/install.sh" | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Test
+        run: |
+          punk fmt --check *.punk test/*.punk
+          punk test test/PackageTest.punk
+      - name: Bundle
+        run: |
+          mkdir dist
+          punk bundle --output-dir dist main.roc
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          bundle=$(cd dist && ls -- *.tar.zst)
+          url="https://github.com/$REPO/releases/download/$TAG/$bundle"
+          printf 'In the app header:\n\n```\nLibrary: "%s"\n```\n' "$url" > notes.md
+          gh release create "$TAG" "dist/$bundle" --repo "$REPO" --title "$TAG" --notes-file notes.md

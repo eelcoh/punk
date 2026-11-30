@@ -813,7 +813,7 @@ const files = Files{ .entries = &.{
         \\type Color = Red | Green
     },
     .{
-        "app/Text.roc",
+        "app/../tx/Text.roc",
         \\Text := [].{
         \\    ## Repeat a string.
         \\    repeat : Str, U64 -> Str
@@ -829,6 +829,13 @@ const files = Files{ .entries = &.{
         \\
         \\    greeting : Str
         \\    greeting = "hi"
+        \\}
+    },
+    .{
+        "app/Evil.roc",
+        \\Evil := [].{
+        \\    boom : Str -> Str
+        \\    boom = |s| crash s
         \\}
     },
     .{
@@ -954,10 +961,10 @@ test "modules: arity of functions from imported punkroc modules" {
 
 test "modules: Roc modules take their arguments in Roc's order" {
     try checkWith(
-        \\app [main!] { pf: platform "../pf/main.roc" }
+        \\app [main!] { pf: platform "../pf/main.roc", tx: "../tx/main.roc" }
         \\
         \\import pf.Stdout
-        \\import Text
+        \\import tx.Text
         \\
         \\three = Text.repeat 3 "ab"
         \\threeTimes = Text.repeat 3
@@ -967,10 +974,10 @@ test "modules: Roc modules take their arguments in Roc's order" {
         \\    Stdout.writeBoth! "a" "b"
         \\    "hi" |> Stdout.line!
     ,
-        \\app [main!] { pf: platform "../pf/main.roc" }
+        \\app [main!] { pf: platform "../pf/main.roc", tx: "../tx/main.roc" }
         \\
         \\import pf.Stdout
-        \\import Text
+        \\import tx.Text
         \\
         \\three = Text.repeat("ab", 3)
         \\three_times = |punk_a1| Text.repeat(punk_a1, 3)
@@ -1035,14 +1042,18 @@ test "syntax errors are kept for the compiler to report" {
 
 test "modules: names an import exposes unqualified" {
     try checkWith(
+        \\app [main!] { tx: "../tx/main.roc" }
+        \\
         \\import Math exposing [add]
-        \\import Text exposing [repeat]
+        \\import tx.Text exposing [repeat]
         \\
         \\inc = add 1
         \\r = repeat 2 "x"
     ,
+        \\app [main!] { tx: "../tx/main.roc" }
+        \\
         \\import Math exposing [add]
-        \\import Text exposing [repeat]
+        \\import tx.Text exposing [repeat]
         \\
         \\inc = |punk_a1| add(1, punk_a1)
         \\r = repeat("x", 2)
@@ -1060,7 +1071,15 @@ test "modules: the exposing list is checked" {
     // Exposed tags and Roc modules are fine.
     // A tag of another module's type is module, type and tag in Roc.
     try checkWith("import Math\n\nx = Math.Circle 1.0\n", "import Math\n\nx = Math.Shape.Circle(1.0)\n");
-    try checkWith("import Text\n\nx = Text.whatever 1\n", "import Text\n\nx = Text.whatever(1)\n");
+    try checkWith("app [main!] { tx: \"../tx/main.roc\" }\n\nimport tx.Text\n\nx = Text.whatever 1\n", "app [main!] { tx: \"../tx/main.roc\" }\n\nimport tx.Text\n\nx = Text.whatever(1)\n");
+}
+
+test "modules: a module of the program is a punk module (P103)" {
+    // A Roc file next to the program would be compiled with it, without punk's rules.
+    try checkWithError("import Evil\n\nx = Evil.boom \"a\"\n", 1, "P103");
+    try checkWithError("app [main!] { pf: platform \"../pf/main.roc\" }\n\nimport pf.Stdout\nimport Evil\n\nx = 1\n", 4, "Evil.roc");
+    // Roc modules of a platform or a package are fine.
+    try checkWith("app [main!] { tx: \"../tx/main.roc\" }\n\nimport tx.Text\n\nx = 1\n", "app [main!] { tx: \"../tx/main.roc\" }\n\nimport tx.Text\n\nx = 1\n");
 }
 
 test "modules: tables shared between modules" {

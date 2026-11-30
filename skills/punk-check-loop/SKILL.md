@@ -43,6 +43,7 @@ Before handing off a change, read the changed code using **Style** in
 |---|---|---|
 | `P001` | Syntax: Roc or Elm habits such as `f(a, b)`, `\x ->`, `let ... in`, tabs, `{ }` bodies | punk syntax: `f a b`, `fn x ->`, a block of `name = value` lines, 4 spaces |
 | `P101` / `P102` | `crash` / `dbg` outside an `expect` | return a `Result` or `Maybe` with your own error tag |
+| `P103` | imports a `.roc` file next to the program | write the module in punk (`.punk`), or use it as a package from the app header |
 | `P201` | an exposed function of a module has no annotation | add `name : Type` above it |
 | `P301` | SQL built with `${}` or `++` | a literal with `$1`, values as `Sql.text x` parameters |
 | `P302` | Mongo collection or field name is not a literal, or starts with `$` | pass a plain string literal (no `$` operators) |

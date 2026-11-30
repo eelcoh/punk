@@ -1,5 +1,5 @@
-## A plain Roc module, used from punk (app.punk). Its functions take the
-## value they work on first, as Roc functions do.
+## A plain Roc module of the package `strings`, used from punk (app.punk).
+## Its functions take the value they work on first, as Roc functions do.
 Text := [].{
     ## The string `n` times.
     repeat : Str, U64 -> Str

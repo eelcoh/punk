@@ -349,6 +349,7 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P001` | punk syntax error (the message says what was expected) |
 | `P101` | `crash` outside an `expect`: return a `Result` or `Maybe` instead |
 | `P102` | `dbg` outside an `expect` |
+| `P103` | an import of a `.roc` file next to the program: the program's modules are `.punk` files; Roc code comes in as a package |
 | `P201` | an exposed value of a module has no type annotation |
 | `P301` | the SQL of `Sql.query` is not a string literal: pass values as parameters (`$1`) |
 | `P303` | the SQL of `Sql.query` names a table the module doesn't declare or a column it doesn't have, gives a parameter of another type than its column (`hits > $1` wants `Sql.int`), or the list doesn't have `$1` up to the last parameter; or the SQL changes settings or the role (`SET`, `RESET`, `set_config`, `DO`, `'punk.user_id'`) |

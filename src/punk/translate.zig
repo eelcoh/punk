@@ -2883,6 +2883,14 @@ pub const Emitter = struct {
                 if (std.mem.eql(u8, known.alias, pkg)) package_path = known.path;
             };
             const iface = try resolver.load(resolver.ctx, e.a, .{ .package = imp.package, .package_path = package_path, .module = imp.module }) orelse continue;
+            // A Roc file next to the program is compiled with it, but punk's
+            // rules don't read it: `crash`, SQL made from text. Roc code
+            // comes in as a package, which can't reach the platform's effects.
+            if (imp.package == null and iface.kind == .roc) {
+                const file = try std.mem.concat(e.a, u8, &.{ imp.module, ".roc" });
+                std.mem.replaceScalar(u8, file[0..imp.module.len], '.', '/');
+                return e.errAtRule(imp.module, .roc_module, try std.fmt.allocPrint(e.a, "{s} is a Roc module ({s}), and the modules of a program are punk modules, so that punk's rules hold for all of its code. Write it in punk ({s}.punk), or make it a package and import it from the app header", .{ imp.module, file, imp.module }));
+            }
             try e.modules.put(e.a, imp.alias, iface);
             try e.importTables(iface, imp, item.kind.raw);
             const list = imp.exposing orelse continue;

@@ -129,8 +129,11 @@ an id of one kind with another, `crash` to get past a type error.
 - **How.** The punk check layer (`src/punk/rules.zig`) on the source, then
   Roc's type checker on the translation.
 - **Not covered.**
-  - Roc modules (`.roc`) next to an app are not checked by the punk rules at
-    all ([gap 3](#gap-3-roc-modules-next-to-an-app-skip-the-punk-rules)).
+  - Roc modules (`.roc`) next to an app were not checked by the punk rules
+    at all ([gap 3](#gap-3-roc-modules-next-to-an-app-skip-the-punk-rules)).
+    Now importing one is an error (P103); Roc code comes in as a package,
+    which can't import the platform. The Roc modules of a package are still
+    not read by the punk rules: they can `crash`, but not reach effects.
   - P303 reads SQL by hand-written rules, not a full parser: a column inside
     a subquery or `WITH` is left to Postgres when the statement is prepared.
     It does not look at *what* the SQL does, only at the names and
@@ -401,7 +404,9 @@ request.
 
 ### Gap 3. Roc modules next to an app skip the punk rules
 
-Issue [#76](https://github.com/eelcoh/punk/issues/76).
+Issue [#76](https://github.com/eelcoh/punk/issues/76). **Fixed**, by the
+first direction below: importing a `.roc` file next to the program is now an
+error (P103); Roc code comes in as a package.
 
 punk and Roc modules can import each other (README, "Roc compatibility"). A
 `.roc` file next to the app is compiled with it but not checked by the punk

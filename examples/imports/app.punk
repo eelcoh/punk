@@ -1,10 +1,10 @@
-app [main!] { Platform: platform "cli" }
+app [main!] { Platform: platform "cli", Strings: "strings/main.roc" }
 
 import Platform.Stdout
 import Math
 import Shape
-import Text
-import Report
+import Strings.Text
+import Strings.Report
 
 main! = fn () ->
     Stdout.line! "double 21 = ${I64.toStr (Math.double 21)}"
@@ -20,11 +20,12 @@ main! = fn () ->
         |> Str.joinWith ", "
         |> Stdout.line!
 
-    -- A Roc module: its first argument comes last, so |> works.
+    -- A Roc module of a package: its first argument comes last, so |> works.
+    -- The modules of the app itself are punk modules (rule P103).
     "ab"
         |> Text.repeat 3
         |> Text.withPrefix "> "
         |> Stdout.line!
 
-    -- A Roc module that uses a punk module.
+    -- A Roc module of the package that uses a punk module of it.
     Stdout.line! (Report.summary [1, 2, 3])

@@ -1022,6 +1022,11 @@ functions. Keep a test app that imports the library through `main.roc`.
 Call the public functions in `expect`s so the tests cover the same exports
 and import paths a consumer uses.
 
+Publish a package as a bundle: `punk bundle --output-dir dist main.roc`
+makes `<hash>.tar.zst` (the `release.yml` of `punk new package` does it on
+a tag). An app names it by its HTTPS URL in the header, and the hash in the
+name pins its exact contents. Use only packages the project owner approved.
+
 ### Make each step visible
 
 Show the main steps of a successful operation at one indentation level.

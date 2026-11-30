@@ -27,3 +27,23 @@ main! = fn () ->
 The path is relative to the app file. The library receives data from the
 app, which holds the platform capabilities. `AGENTS.md` links to the
 package style guidance.
+
+## Publish
+
+Push a tag, and `.github/workflows/release.yml` tests the package, bundles
+it with `punk bundle` and attaches the bundle to a GitHub release:
+
+```
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+The release notes give the URL for the app header. The file name is the
+BLAKE3 hash of the bundle, and the compiler checks it after downloading, so
+the URL pins exactly these files:
+
+```
+app [main!] { Platform: platform "cli", Library: "https://github.com/<you>/@app@/releases/download/v0.1.0/<hash>.tar.zst" }
+```
+
+A new version is a new tag and a new URL; an app moves to it by changing
+its header. To bundle by hand: `punk bundle --output-dir dist main.roc`.

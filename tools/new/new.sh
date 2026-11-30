@@ -9,6 +9,7 @@
 #   main.roc              (package) the manifest listing public modules
 #   Greeting.punk         (package) a starter module
 #   test/PackageTest.punk  (package) an app testing the public API
+#   .github/workflows/release.yml  (package) publishes a bundle on a tag
 #   schema.sql            (server) the tables, made by `punk check --schema`
 #   server/ or tui/       (server, tui) the Rust crate that runs the app:
 #                         `cargo run` builds the app with `punk build`
@@ -116,6 +117,8 @@ if [ "$kind" = package ]; then
     mkdir -p "$folder/test"
     cp "$here/package/main.roc" "$here/package/Greeting.punk" "$folder/"
     cp "$here/package/test/PackageTest.punk" "$folder/test/"
+    mkdir -p "$folder/.github/workflows"
+    fill "$here/package/release.yml" "$folder/.github/workflows/release.yml"
 else
     fill "$here/$kind/App.punk" "$folder/$Name.punk"
 fi

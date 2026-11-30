@@ -497,16 +497,29 @@ def run_agent(agent: str, model: str | None, lang: Lang, task: str, app: Path, o
         return {"seconds": 0}
     else:
         raise SystemExit(f"unknown agent {agent}")
+    # A run started from inside a Claude Code session would otherwise be refused as nested.
+    env.pop("CLAUDECODE", None)
     timed_out = False
+    exit_code = None
     with open(transcript, "w") as t:
         try:
-            subprocess.run(cmd, cwd=app, env=env, stdout=t, stderr=subprocess.STDOUT,
-                           timeout=timeout)
+            exit_code = subprocess.run(cmd, cwd=app, env=env, stdout=t, stderr=subprocess.STDOUT,
+                                       timeout=timeout).returncode
         except subprocess.TimeoutExpired:
             timed_out = True
     stats = transcript_stats(transcript)
     stats["seconds"] = round(time.monotonic() - started, 1)
     stats["timed_out"] = timed_out
+    stats["exit_code"] = exit_code
+    # The agent didn't run at all (not signed in, a refused flag, a missing command): no tool
+    # call, and an exit that isn't a timeout. Such a run says nothing about the language.
+    stats["failed_to_run"] = not timed_out and stats["tool_calls"] == 0 and (
+        exit_code != 0 or stats["turns"] is None)
+    if stats["failed_to_run"]:
+        tail = transcript.read_text(errors="replace").strip().splitlines()[-15:]
+        print(f"  the agent didn't run (exit {exit_code}); the end of {transcript}:")
+        for line in tail:
+            print(f"    {line[:300]}")
     return stats
 
 
@@ -570,6 +583,12 @@ def cmd_run(args) -> int:
         prepare(lang, args.task, app, out)
         base_commit = git(app, "rev-parse", "HEAD").strip()
         agent = run_agent(args.agent, args.model, lang, args.task, app, out, args.timeout)
+        if agent.get("failed_to_run"):
+            (out / "result.json").write_text(json.dumps(
+                {"id": run_id, "lang": args.lang, "task": args.task, "agent": args.agent,
+                 "model": args.model, "agent_stats": agent}, indent=2))
+            print("  no measurement: fix the agent first (see above); not counted in the report")
+            return 1
         result = {
             "id": run_id,
             "lang": args.lang,
@@ -612,6 +631,8 @@ def cmd_report(args) -> int:
     for path in sorted(RUNS.glob("*/result.json")):
         r = json.loads(path.read_text())
         if r["agent"] in ("none", "reference") and not args.all:
+            continue
+        if r["agent_stats"].get("failed_to_run"):
             continue
         rows.append(r)
     if not rows:

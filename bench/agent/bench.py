@@ -126,12 +126,14 @@ def sh(cmd: str, cwd: Path, env: dict | None = None, log: Path | None = None,
     """Run a shell command; its output goes to `log` (appended) or is shown."""
     full_env = {**os.environ, **(env or {})}
     if log is None:
-        return subprocess.run(cmd, shell=True, cwd=cwd, env=full_env, timeout=timeout).returncode
+        return subprocess.run(cmd, shell=True, cwd=cwd, env=full_env, timeout=timeout,
+                              stdin=subprocess.DEVNULL).returncode
     with open(log, "a") as out:
         out.write(f"\n$ {cmd}\n")
         out.flush()
         return subprocess.run(cmd, shell=True, cwd=cwd, env=full_env, stdout=out,
-                              stderr=subprocess.STDOUT, timeout=timeout).returncode
+                              stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                              timeout=timeout).returncode
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -508,7 +510,7 @@ def run_agent(agent: str, model: str | None, lang: Lang, task: str, app: Path, o
         # background work after its final answer, so once the answer (`result`) is there, it
         # gets a short grace and then the group is stopped.
         proc = subprocess.Popen(cmd, cwd=app, env=env, stdout=t, stderr=subprocess.STDOUT,
-                                start_new_session=True)
+                                stdin=subprocess.DEVNULL, start_new_session=True)
         deadline = time.monotonic() + timeout
         answered_at = None
         while proc.poll() is None:
@@ -595,13 +597,16 @@ def transcript_stats(path: Path) -> dict:
 
 # --- Commands --------------------------------------------------------------------------------
 
-def tool_versions(lang: Lang) -> dict:
-    cmds = {"punk": "punk --version", "typescript": "node --version && npx tsc --version",
+def tool_versions(lang: Lang, app: Path) -> dict:
+    """The versions of the toolchain, from the app's directory (where `tsc` is installed), and
+    never waiting for input: outside it `npx` would ask whether to install TypeScript."""
+    cmds = {"punk": "punk --version", "typescript": "node --version && npx --no-install tsc --version",
             "go": "go version"}
     try:
-        return {"toolchain": subprocess.run(cmds[lang.name], shell=True, capture_output=True,
-                                            text=True).stdout.strip()}
-    except OSError:
+        done = subprocess.run(cmds[lang.name], shell=True, cwd=app, capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=60)
+        return {"toolchain": done.stdout.strip()}
+    except (OSError, subprocess.TimeoutExpired):
         return {}
 
 
@@ -630,7 +635,7 @@ def cmd_run(args) -> int:
             "model": args.model,
             "punk_commit": git(REPO, "rev-parse", "--short", "HEAD").strip(),
             "baseline_commit": base_commit,
-            **tool_versions(lang),
+            **tool_versions(lang, app),
             "agent_stats": agent,
             "check": check_log(out / "check.jsonl"),
             "test": check_log(out / "test.jsonl"),

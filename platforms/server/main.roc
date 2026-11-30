@@ -29,6 +29,7 @@ platform ""
         "roc_pg_rollback": Postgres.rollback_host!,
         "roc_pg_run": Postgres.run_host!,
         "roc_random_u64": Random.u64!,
+        "roc_secret_verify_hmac_sha256": Secret.verify_hmac_sha256_host!,
     }
     targets: {
         inputs_dir: "targets/",

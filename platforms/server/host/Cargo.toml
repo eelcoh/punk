@@ -16,4 +16,8 @@ path = "src/lib.rs"
 ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "d039ab5afb81fe81faa5ce00c41e937e4879ea85" }
 ambit-server = { git = "https://github.com/eelcoh/ambit", rev = "d039ab5afb81fe81faa5ce00c41e937e4879ea85" }
 punk-roc-abi = { path = "../../roc-abi" }
+# HMAC-SHA256 for `Secret.verifyHmacSha256!` (HS256 JSON Web Tokens): pure Rust, the versions
+# the Postgres and Mongo drivers already use for SCRAM, so apps on them get no new crates.
+hmac = "0.13.0"
+sha2 = "0.11.1"
 tracing = "0.1"

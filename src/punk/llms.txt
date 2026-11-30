@@ -484,12 +484,14 @@ Config.text : Str -> Config.Decoder Str             -- the setting with this nam
 Config.int : Str -> Config.Decoder Int              -- "3600"
 Config.bool : Str -> Config.Decoder Bool            -- "true" or "false"
 Config.secret : Str -> Config.Decoder Secret        -- not empty; a message about it never shows it
+Config.signingKey : Str -> Config.Decoder Secret    -- an HMAC key: at least 32 bytes, checked at start
 Config.withDefault : a -> Config.Decoder a -> Config.Decoder a    -- when missing: Config.int "PORT" |> Config.withDefault 8080
 Config.maybe : Config.Decoder a -> Config.Decoder (Maybe a)
 Config.map : (a -> b) -> Config.Decoder a -> Config.Decoder b     -- also map2 .. map6, as Json.Decode
 Config.succeed : a -> Config.Decoder a              -- also Config.fail : Str -> .., Config.andThen
 Config.decode : Config.Decoder a -> List (Str, Str) -> Result a Str   -- for tests: Config.decode settings [("BASE_URL", "x")]
 Secret.matches : Str -> Secret -> Bool              -- constant time: Secret.matches token config.apiKey
+Secret.verifyHmacSha256! : List U8 -> List U8 -> Secret => Bool  -- input, MAC, key; HS256 JWTs via the jwt package
 Secret.fromText : Str -> Secret                     -- for tests only; import Platform.Secret
 ```
 

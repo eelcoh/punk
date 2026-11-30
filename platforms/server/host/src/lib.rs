@@ -466,6 +466,38 @@ pub extern "C" fn roc_random_u64() -> u64 {
     app(|app| app.random.u64())
 }
 
+/// `Secret.verify_hmac_sha256_host!`: 1 when `mac` is the HMAC-SHA256 of `input` with `key`,
+/// 0 otherwise. The comparison takes the same time wherever the bytes differ. A key shorter than
+/// 32 bytes never verifies (RFC 7518, section 3.2); `Config.signingKey` refuses one at start.
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_secret_verify_hmac_sha256(
+    key: RocStr,
+    input: RocList<u8>,
+    mac: RocList<u8>,
+) -> u8 {
+    u8::from(verify_hmac_sha256(
+        key.as_bytes(),
+        input.as_slice(),
+        mac.as_slice(),
+    ))
+}
+
+/// The smallest key `Secret.verifyHmacSha256!` takes: the size of SHA-256's output.
+const MIN_KEY_BYTES: usize = 32;
+
+fn verify_hmac_sha256(key: &[u8], input: &[u8], mac: &[u8]) -> bool {
+    use hmac::{Hmac, KeyInit, Mac};
+    if key.len() < MIN_KEY_BYTES {
+        return false;
+    }
+    let Ok(mut check) = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(key) else {
+        return false;
+    };
+    check.update(input);
+    // `verify_slice` compares in constant time and refuses a MAC of another length.
+    check.verify_slice(mac).is_ok()
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_config_settings() -> RocList<RocPair> {
     app(|app| {
@@ -843,5 +875,53 @@ pub extern "C" fn roc_mongo_run(
                 ok: false,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::verify_hmac_sha256;
+
+    fn hex(text: &str) -> Vec<u8> {
+        (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    // RFC 4231, test cases 6 and 7: the ones with a key of at least 32 bytes.
+    const KEY: [u8; 131] = [0xaa; 131];
+    const INPUT_6: &[u8] = b"Test Using Larger Than Block-Size Key - Hash Key First";
+    const MAC_6: &str = "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54";
+    const INPUT_7: &[u8] = b"This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.";
+    const MAC_7: &str = "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2";
+
+    #[test]
+    fn rfc_4231_vectors_verify() {
+        assert!(verify_hmac_sha256(&KEY, INPUT_6, &hex(MAC_6)));
+        assert!(verify_hmac_sha256(&KEY, INPUT_7, &hex(MAC_7)));
+    }
+
+    #[test]
+    fn a_changed_mac_input_or_key_does_not_verify() {
+        let mut mac = hex(MAC_6);
+        mac[31] ^= 1;
+        assert!(!verify_hmac_sha256(&KEY, INPUT_6, &mac));
+        assert!(!verify_hmac_sha256(&KEY, INPUT_7, &hex(MAC_6)));
+        assert!(!verify_hmac_sha256(&KEY[1..], INPUT_6, &hex(MAC_6)));
+    }
+
+    #[test]
+    fn a_short_mac_does_not_verify() {
+        let mac = hex(MAC_6);
+        assert!(!verify_hmac_sha256(&KEY, INPUT_6, &mac[..16]));
+        assert!(!verify_hmac_sha256(&KEY, INPUT_6, &[]));
+    }
+
+    #[test]
+    fn a_key_shorter_than_32_bytes_never_verifies() {
+        // RFC 4231, test case 2: a valid MAC, but with a 4-byte key.
+        let mac = hex("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+        assert!(!verify_hmac_sha256(b"Jefe", b"what do ya want for nothing?", &mac));
     }
 }

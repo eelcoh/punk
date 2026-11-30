@@ -253,9 +253,16 @@ are: one line per `!` call.
 ## Roc compatibility (step 4)
 
 punk and Roc modules can use each other. When a `.punk` file imports a
-module, the translator reads that module first (`Foo.roc`, or else
-`Foo.punk`, next to the file; `Platform.Stdout` in the directory of the platform
-the app header names) and learns its functions and their arity.
+module, the translator reads that module first (`Foo.punk` next to the file;
+`Platform.Stdout` in the directory of the platform the app header names, and
+a module of a package in the package's) and learns its functions and their
+arity.
+
+The modules of a program itself are punk modules: importing a `Foo.roc`
+next to the file is an error (P103). Roc would compile it with the program,
+but punk's rules don't read Roc, so it could do what they forbid (`crash`,
+SQL made from text). Roc code comes in as a package, from the app header;
+a package can't reach a platform's effects.
 
 **punk modules from punk.** Their functions can be partially applied
 (`List.map (Math.add 10) xs`), and the `exposing` list counts, as in Elm:
@@ -268,9 +275,10 @@ module Math exposing (add, Shape(..), Color)
 expose square"), and so is `Math.Red` (`Color` is exposed without its tags).
 The module itself must define everything it exposes.
 
-**Roc modules from punk.** Their functions get the same treatment as List
+**Roc modules from punk** (of a platform or a package). Their functions get the same treatment as List
 and Str: Roc's first argument, the value the function works on, comes last.
-`Text.repeat 3 "ab"` is `Text.repeat("ab", 3)`, so `"ab" |> Text.repeat 3`
+With `Strings: "strings/main.roc"` in the app header and `import
+Strings.Text`, `Text.repeat 3 "ab"` is `Text.repeat("ab", 3)`, so `"ab" |> Text.repeat 3`
 works, and so does partial application. Names are written in camelCase
 (`Text.withPrefix` is `with_prefix`). `import Text exposing [repeat]` works
 the same for the unqualified name. punk finds the arity in the module's
@@ -308,8 +316,9 @@ The switch `rotate_roc_modules` in `translate.zig` turns the reordering for
 Roc modules off.
 
 `examples/imports/` has all three directions: `app.punk` uses the
-punk modules `Math` and `Shape`, the Roc module `Text.roc`, and
-`Report.roc`, a Roc module that uses `Math.punk`.
+punk modules `Math` and `Shape`, and the package `strings/` with the Roc
+module `Text.roc` and `Report.roc`, a Roc module that uses the package's
+punk module `Sums.punk`.
 
 ## `try` instead of `?`
 
@@ -369,9 +378,10 @@ tool or an agent can recognise it without reading the text
 |------|------|
 | `P101` | `crash` is only allowed inside an `expect` test. A program returns a `Result` or `Maybe` instead of stopping halfway. |
 | `P102` | `dbg` is only allowed inside an `expect` test, so no debug output stays behind. |
+| `P103` | The modules of a program are `.punk` files. A Roc file next to it would be compiled with it without punk's rules (`crash`, SQL made from text), so importing one is an error; Roc code comes in as a package, which can't reach the platform's effects. |
 | `P201` | Everything a module exposes has a type annotation (with `exposing (..)`: every top-level value). Apps are exempt: the platform fixes the type of `main!`. |
 | `P301` | The SQL of `Sql.query` (server platform) is a string literal without `${...}`, and `Sql.query` is only used by calling it. Values go in as parameters (`$1`), so no request can change what a query does. |
-| `P303` | The SQL of `Sql.query` names only tables the module declares (`table links : Link`) and their columns; a bare column is in one table only; each parameter `$n` has the `Sql` type of the column it is compared with or goes into, `LIMIT`/`OFFSET` take `Sql.int`, `Sql.null` only goes into a `Maybe` column, and the list gives exactly `$1` up to the last one. What the check doesn't read (columns of a `WITH` or subquery, `$1::text`) Postgres checks when it prepares the query. |
+| `P303` | The SQL of `Sql.query` names only tables the module declares (`table links : Link`) and their columns; a bare column is in one table only; each parameter `$n` has the `Sql` type of the column it is compared with or goes into, `LIMIT`/`OFFSET` take `Sql.int`, `Sql.null` only goes into a `Maybe` column, and the list gives exactly `$1` up to the last one. It doesn't change settings or the role (`SET`, `RESET`, `DISCARD`, `DO`, `set_config`, or text naming `punk.user_id`): the policies read the user from those settings, and on a connection of the pool such a change would outlive the request. What the check doesn't read (columns of a `WITH` or subquery, `$1::text`) Postgres checks when it prepares the query. |
 | `P302` | The name of a Mongo collection (`Mongo.collection`) or field (`Filter.*`, `Update.*`, `Mongo.sortBy`, `Mongo.lookup` and the fields of its record, `Mongo.group` and the names of its fields, `Mongo.sum`/`min`/`max`/`avg`) is a string literal, not empty, and no part of it starts with `$`; these functions are only used by calling them. A request can't choose which collection or field a query uses, and a name can't be an operator. |
 | `P304` | The indexes of a Mongo collection are declared with it, at the top of the app: `links = Mongo.collection "links" \|> Mongo.index ["created"] \|> Mongo.unique ["owner", "url"]`, each a list of field names written in the program (as P302 says), no index twice, and `\|> Mongo.validate linkDecoder` with a decoder punk can read (`Doc.field` with a name written in the program, `Doc.optionalField`, `Doc.map` .. `Doc.map5`, `Doc.andThen`, `Doc.oneOf`, `Doc.list`, `Doc.nullable`, `Doc.succeed`, the leaf decoders, and decoders defined at the top of the app) that reads an object. `Mongo.index`, `Mongo.unique` and `Mongo.validate` anywhere else, or in a module, are an error. The app's `mongo.json` (`punk check --schema` writes it) says the same, or the app doesn't compile. |
 | `P401` | A `table` has a record of storable columns as its rows (`Str`, `Int`, `Float`, `Bool`, `Maybe` of these), a key that is one of them, and says who may read, insert, update and delete. No rows are open by accident. |

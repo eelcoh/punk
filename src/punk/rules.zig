@@ -9,9 +9,10 @@
 //! | P001 | any other punk syntax error (given by `punk check --json`, src/punk/roc/json.zig) |
 //! | P101 | `crash` only inside an `expect` test |
 //! | P102 | `dbg` only inside an `expect` test |
+//! | P103 | a module of the program is a `.punk` file: Roc code comes in as a package |
 //! | P201 | what a module exposes has a type annotation |
 //! | P301 | the SQL of `Sql.query` is text written in the program |
-//! | P303 | the SQL of `Sql.query` names tables and columns of the program, and its parameters have the types of the columns they meet |
+//! | P303 | the SQL of `Sql.query` names tables and columns of the program, its parameters have the types of the columns they meet, and it doesn't change settings or the role |
 //! | P304 | the indexes and validator of a Mongo collection are declared with it in the app (`Mongo.index`, `Mongo.unique`, `Mongo.validate` with a decoder punk can read), and are what `mongo.json` says |
 //! | P302 | the names of Mongo collections and fields (`Mongo.collection`, `Filter.*`, `Update.*`, `Mongo.sortBy`, `Mongo.lookup`, `Mongo.group`, ...) are text written in the program |
 //! | P401 | a `table` has a row type that can be stored, a key it has, and says who may read, insert, update and delete |
@@ -24,6 +25,7 @@
 pub const Rule = enum {
     crash_outside_test,
     dbg_outside_test,
+    roc_module,
     exposed_without_annotation,
     sql_not_literal,
     mongo_name_not_literal,
@@ -40,6 +42,7 @@ pub const Rule = enum {
         return switch (r) {
             .crash_outside_test => "P101",
             .dbg_outside_test => "P102",
+            .roc_module => "P103",
             .exposed_without_annotation => "P201",
             .sql_not_literal => "P301",
             .mongo_name_not_literal => "P302",

@@ -597,10 +597,42 @@ impl Grants for Postgres {
     }
 }
 
+/// Whether a statement changes the session, and the word that does: `SET` (also `SET ROLE`),
+/// `RESET`, `DISCARD` or a `DO` block at the start, or a call of `set_config` anywhere. The
+/// policies read who the user is from punk's settings, which `Db.runAs!` sets for one
+/// transaction; a setting made for the session would outlive the request on a connection of
+/// the pool. punk rejects such SQL when it compiles (P303); this also covers SQL that didn't go
+/// through that check (a Roc module of the app). A prepared statement is one statement, so only
+/// its first word can start one.
+fn changes_session(sql: &str) -> Option<&'static str> {
+    let mut words = sql
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty());
+    let first = words.next().unwrap_or("");
+    let start = ["SET", "RESET", "DISCARD", "DO"]
+        .into_iter()
+        .find(|s| first.eq_ignore_ascii_case(s));
+    let call = || {
+        std::iter::once(first)
+            .chain(words)
+            .any(|w| w.eq_ignore_ascii_case("set_config"))
+            .then_some("set_config")
+    };
+    start.or_else(call)
+}
+
 fn run(conn: &mut Connection, sql: &str, params: &[Value]) -> Result<Rows, DbError> {
     let statement = match conn.statements.get(sql) {
         Some(statement) => statement.clone(),
         None => {
+            if let Some(word) = changes_session(sql) {
+                return Err(DbError::new(
+                    "42501",
+                    format!(
+                        "the app's SQL may not change settings or the role ({word}): the policies read who the user is from punk's settings, and only `Db.runAs!` sets them, for one transaction"
+                    ),
+                ));
+            }
             let statement = conn.client.prepare(sql).map_err(db_error)?;
             if conn.statements.len() >= STATEMENTS {
                 conn.statements.clear();

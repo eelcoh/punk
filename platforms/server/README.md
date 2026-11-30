@@ -310,6 +310,13 @@ top! = fn n ->
   `$1` up to the last parameter. Columns of a `WITH` or a subquery, and a
   parameter with a cast (`$1::text`), are left to Postgres, which checks
   them when it prepares the query.
+- **No changes to the session.** The policies read who the user is from
+  punk's settings (`punk.user_id`), which only `Db.runAs!` sets, for one
+  transaction. SQL that sets them itself or changes the role (`SET`,
+  `RESET`, `DISCARD`, `DO`, `set_config`) doesn't compile (P303), and the
+  host refuses it too (error `42501`): on a connection of the pool such a
+  setting would outlive the request and make later queries run as that
+  user.
 - **Typed both ways.** The host prepares the SQL and checks each parameter
   against the type the statement wants (`Sql.int` for an `integer`, an `Int`
   that doesn't fit an `int4` is an error, not a wrapped number). A column is

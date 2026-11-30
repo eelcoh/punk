@@ -129,8 +129,11 @@ an id of one kind with another, `crash` to get past a type error.
 - **How.** The punk check layer (`src/punk/rules.zig`) on the source, then
   Roc's type checker on the translation.
 - **Not covered.**
-  - Roc modules (`.roc`) next to an app are not checked by the punk rules at
-    all ([gap 3](#gap-3-roc-modules-next-to-an-app-skip-the-punk-rules)).
+  - Roc modules (`.roc`) next to an app were not checked by the punk rules
+    at all ([gap 3](#gap-3-roc-modules-next-to-an-app-skip-the-punk-rules)).
+    Now importing one is an error (P103); Roc code comes in as a package,
+    which can't import the platform. The Roc modules of a package are still
+    not read by the punk rules: they can `crash`, but not reach effects.
   - P303 reads SQL by hand-written rules, not a full parser: a column inside
     a subquery or `WITH` is left to Postgres when the statement is prepared.
     It does not look at *what* the SQL does, only at the names and
@@ -165,8 +168,9 @@ it should only read.
     policy of `everyone` is open to all. The compiler checks that `runAs!` is
     used only where a policy looks at the user (P404), not that it is used
     everywhere it should be.
-  - The identity setting can be changed from raw SQL, and then it outlives the
-    request ([gap 2](#gap-2-raw-sql-can-change-who-the-database-thinks-the-user-is)).
+  - Until the fix of [gap 2](#gap-2-raw-sql-can-change-who-the-database-thinks-the-user-is),
+    raw SQL could change the identity setting, and it outlived the request.
+    Now P303 and the host both refuse SQL that changes settings or the role.
   - Mongo has no per-row policy: authorization inside an allowed collection is
     the app's code. This is the main difference between the two databases and
     the reason Postgres is the default.
@@ -209,9 +213,10 @@ A client makes the server slow, or stops it.
     overflow or running out of memory. Every request in flight on the other
     workers is lost; whatever runs the server has to start it again.
   - Things that crash and that a client can reach:
-    - **Deep nesting in JSON.** The json package's parser recurses once per
-      level, and a worker thread has a 256 KiB stack. About 400 levels of
-      `[` (an 800-byte body) overflow it ([gap 1](#gap-1-a-small-json-body-stops-the-server)).
+    - **Deep nesting in JSON**, until [gap 1](#gap-1-a-small-json-body-stops-the-server)
+      was fixed: the parser recursed once per level, and a worker thread has a
+      256 KiB stack. About 400 levels of `[` (an 800-byte body) overflowed it.
+      Now 128 levels is the limit.
     - **Integer overflow.** `+`, `-` and `*` on integers crash on overflow
       (Roc's meaning; only `//` and `%` by zero were changed to give 0). A
       number from a request plus a constant, or `b - '0'` on a byte below
@@ -353,7 +358,7 @@ first three are issues on eelcoh/punk; the order is by impact.
 
 ### Gap 1. A small JSON body stops the server
 
-Issue [#74](https://github.com/eelcoh/punk/issues/74).
+Issue [#74](https://github.com/eelcoh/punk/issues/74). **Fixed**: nesting deeper than 128 levels is a parse error.
 
 `Json.Value.parse` (and so `D.decodeString`) recurses once per level of
 nesting without a limit. A worker thread of the server has a 256 KiB stack,
@@ -369,7 +374,7 @@ requests (T4).
 
 ### Gap 2. Raw SQL can change who the database thinks the user is
 
-Issue [#75](https://github.com/eelcoh/punk/issues/75).
+Issue [#75](https://github.com/eelcoh/punk/issues/75). **Fixed**: P303 rejects such SQL, and the Postgres host refuses it too (also when it comes from a Roc module, gap 3), with a test against a real database.
 
 The policies read the user from the setting `punk.user_id`. The app's role
 may set custom settings, and P303 doesn't look at what a statement does, so
@@ -399,7 +404,9 @@ request.
 
 ### Gap 3. Roc modules next to an app skip the punk rules
 
-Issue [#76](https://github.com/eelcoh/punk/issues/76).
+Issue [#76](https://github.com/eelcoh/punk/issues/76). **Fixed**, by the
+first direction below: importing a `.roc` file next to the program is now an
+error (P103); Roc code comes in as a package.
 
 punk and Roc modules can import each other (README, "Roc compatibility"). A
 `.roc` file next to the app is compiled with it but not checked by the punk

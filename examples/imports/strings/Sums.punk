@@ -1,0 +1,12 @@
+module Sums exposing (add, sumOfSquares)
+
+{-| A punk module of the package, used by the Roc module Report.roc. -}
+add : I64 -> I64 -> I64
+add = fn a, b ->
+    a + b
+
+sumOfSquares : List I64 -> I64
+sumOfSquares = fn xs ->
+    xs
+        |> List.map (fn x -> x * x)
+        |> List.sum

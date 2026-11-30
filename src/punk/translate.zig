@@ -726,6 +726,25 @@ pub fn lex(a: Allocator, src: []const u8, diag: *Diagnostic) Error![]Token {
     return toks.items;
 }
 
+/// Whether the `fn` at `toks[fn_pos]` is written the old way, `fn a, b ->
+/// body`, rather than `fn a b = body`: its `->` comes before any `=`
+/// outside brackets.
+pub fn isOldLambda(toks: []const Token, fn_pos: usize) bool {
+    var depth: u32 = 0;
+    for (toks[fn_pos + 1 ..]) |t| switch (t.tag) {
+        .lparen, .lbrack, .lbrace => depth += 1,
+        .rparen, .rbrack, .rbrace => {
+            if (depth == 0) return false;
+            depth -= 1;
+        },
+        .arrow => if (depth == 0) return true,
+        .equals => if (depth == 0) return false,
+        .eof => return false,
+        else => {},
+    };
+    return false;
+}
+
 // AST
 
 /// A punkroc expression.
@@ -989,8 +1008,30 @@ pub const Parser = struct {
         }
         const lhs = try p.parseExpr();
         _ = try p.expect(.equals, "'=' in a definition");
+        const d = try p.parseDef(lhs, t);
+        return .{ .def = .{ .pat = d.pat, .body = d.body } };
+    }
+
+    /// After the `=` of a definition. `square n = n * n` defines a function,
+    /// Elm style: it means `square = fn n = n * n`. Any other left side is a
+    /// pattern (`x`, `Ok v`, `(a, b)`).
+    const Def = struct { pat: *Pattern, body: *Block };
+
+    fn parseDef(p: *Parser, lhs: *Expr, t: Token) Error!Def {
+        if (lhs.* == .app and lhs.app.func.* == .ident) {
+            const name = lhs.app.func.ident;
+            if (std.mem.findScalar(u8, name, '.') != null) return p.errAt(t, "cannot define a qualified name", .{});
+            var params: std.ArrayList(*Pattern) = .empty;
+            for (lhs.app.args) |arg| try params.append(p.a, try p.exprToPattern(arg, t));
+            const body = try p.parseBody();
+            const lambda = try p.new(Expr, .{ .lambda = .{ .params = unitMeansNone(params.items), .body = body } });
+            return .{
+                .pat = try p.new(Pattern, .{ .ident = name }),
+                .body = try p.new(Block, .{ .stmts = &.{}, .result = lambda }),
+            };
+        }
         const pat = try p.exprToPattern(lhs, t);
-        return .{ .def = .{ .pat = pat, .body = try p.parseBody() } };
+        return .{ .pat = pat, .body = try p.parseBody() };
     }
 
     /// `table links : Link` and, indented below it, one line each for its
@@ -1008,7 +1049,7 @@ pub const Parser = struct {
             const word = p.advance();
             const arg = p.tok();
             if (arg.tag == .kw_fn and !arg.first_on_line) {
-                // `read fn user, link -> link.owner == user.id`: the policy is
+                // `read fn user link = link.owner == user.id`: the policy is
                 // a function, which ends where the next line of the table starts.
                 const saved_stop = p.stop_col;
                 const saved_start = p.stmt_start;
@@ -1131,8 +1172,8 @@ pub const Parser = struct {
         const e = try p.parseExpr();
         if (p.at(.equals)) {
             _ = p.advance();
-            const pat = try p.exprToPattern(e, t);
-            return .{ .def = .{ .pat = pat, .body = try p.parseBody() } };
+            const d = try p.parseDef(e, t);
+            return .{ .def = .{ .pat = d.pat, .body = d.body } };
         }
         return .{ .expr = e };
     }
@@ -1323,7 +1364,7 @@ pub const Parser = struct {
             .lparen => try p.parseParenExpr(),
             .lbrack => try p.parseListExpr(),
             .lbrace => try p.parseRecordExpr(),
-            // `.name` on its own is Elm's accessor function: `fn r -> r.name`
+            // `.name` on its own is Elm's accessor function: `fn r = r.name`
             .dot_field => blk: {
                 _ = p.advance();
                 const param = try p.new(Pattern, .{ .ident = "punkRecord" });
@@ -1598,21 +1639,47 @@ pub const Parser = struct {
         return e;
     }
 
+    /// `fn a b = body`, Elm style without the `\\`: the parameters are
+    /// patterns that need no parentheses (`fn (Ok x) y = ...`), and `fn () =`
+    /// takes none. The old form `fn a, b -> body` is still read, so that
+    /// `punk fmt` can rewrite it (see `isOldLambda`).
     fn parseLambda(p: *Parser) Error!*Expr {
+        const fn_pos = p.pos;
         _ = p.advance(); // fn
         var params: std.ArrayList(*Pattern) = .empty;
-        if (p.at(.lparen) and p.peekAt(1).tag == .rparen) {
-            _ = p.advance();
-            _ = p.advance();
-        } else {
+        if (isOldLambda(p.toks, fn_pos)) {
             while (true) {
                 try params.append(p.a, try p.parsePattern());
                 if (!p.at(.comma)) break;
                 _ = p.advance();
             }
+            _ = try p.expect(.arrow, "'->' after the lambda arguments");
+        } else {
+            while (!p.at(.equals)) {
+                if (p.atStop() or p.tok().tag == .eof) return p.errAt(p.tok(), "expected '=' after the arguments of 'fn', as in 'fn a b = a + b', but found '{s}'", .{describe(p.tok())});
+                if (p.tok().tag == .comma) return p.errAt(p.tok(), "the arguments of 'fn' have no commas between them: 'fn a b = a + b'", .{});
+                if (p.tok().tag == .upper and p.peekAt(1).tag != .equals and isPatternAtomTag(p.peekAt(1).tag)) {
+                    return p.errAt(p.tok(), "put parentheses around a tag with arguments: 'fn (Ok x) = ...'", .{});
+                }
+                try params.append(p.a, try p.parsePatternAtom());
+            }
+            if (params.items.len == 0) return p.errAt(p.tok(), "a function needs an argument; write 'fn () = ...' for one without", .{});
+            _ = p.advance(); // =
         }
-        _ = try p.expect(.arrow, "'->' after the lambda arguments");
-        return p.new(Expr, .{ .lambda = .{ .params = params.items, .body = try p.parseBody() } });
+        return p.new(Expr, .{ .lambda = .{ .params = unitMeansNone(params.items), .body = try p.parseBody() } });
+    }
+
+    fn isPatternAtomTag(tag: Tag) bool {
+        return switch (tag) {
+            .lower, .upper, .int, .float, .string, .char, .lparen, .lbrack, .lbrace, .underscore => true,
+            else => false,
+        };
+    }
+
+    /// `fn ()` and `f () =` take no arguments.
+    fn unitMeansNone(params: []*Pattern) []*Pattern {
+        if (params.len == 1 and params[0].* == .unit) return params[0..0];
+        return params;
     }
 
     fn parseIf(p: *Parser) Error!*Expr {
@@ -2799,9 +2866,9 @@ pub const Emitter = struct {
         try e.scope.append(e.a, .{ .name = name, .arity = arity });
     }
 
-    /// `f : () -> a` with `f = fn _ -> ...`, as Elm allows: the `_` stands
+    /// `f : () -> a` with `f = fn _ = ...`, as Elm allows: the `_` stands
     /// for the `()` the annotation takes, so the lambda gets no parameters
-    /// (Roc's `|| ...`), the same as `fn () -> ...`.
+    /// (Roc's `|| ...`), the same as `fn () = ...`.
     fn dropUnitParam(e: *Emitter, name: []const u8, body: *Block) void {
         if (body.stmts.len != 0) return;
         const r = body.result orelse return;
@@ -2824,7 +2891,7 @@ pub const Emitter = struct {
 
     /// How many parameters a function definition lacks compared to its
     /// annotation: `pick : Bool -> I64 -> I64 -> I64` with
-    /// `pick = fn useAdd -> ...` lacks two.
+    /// `pick = fn useAdd = ...` lacks two.
     fn etaExtra(e: *Emitter, pat: *Pattern, body: *Block) Error!usize {
         if (pat.* != .ident or body.stmts.len != 0) return 0;
         const r = body.result orelse return 0;
@@ -3421,7 +3488,7 @@ pub const Emitter = struct {
 
     const FlatLambda = struct { params: []*Pattern, body: *Block };
 
-    /// `fn a -> fn b -> body` as one lambda with parameters `a, b`.
+    /// `fn a = fn b = body` as one lambda with parameters `a, b`.
     fn flatLambda(e: *Emitter, x: *Expr) Error!FlatLambda {
         var params: std.ArrayList(*Pattern) = .empty;
         var cur = x;
@@ -3585,7 +3652,7 @@ pub const Emitter = struct {
     }
 
     /// The callback of a fold, which punkroc writes with the state last
-    /// (`fn item, state -> ...`, Elm's order) and Roc calls with the state
+    /// (`fn item state = ...`, Elm's order) and Roc calls with the state
     /// first. A lambda gets its parameters turned around; any other function
     /// is wrapped: `|state, item| f(item, state)`.
     fn emitStateLast(e: *Emitter, f: *Expr, n: u8) Error!void {
@@ -3775,7 +3842,7 @@ pub const Emitter = struct {
                 try e.w("?");
             },
             .lambda => {
-                // `fn a -> fn b -> body` is one function of two arguments.
+                // `fn a = fn b = body` is one function of two arguments.
                 const flat = try e.flatLambda(x);
                 const scope_mark = e.scope.items.len;
                 defer e.scope.items.len = scope_mark;

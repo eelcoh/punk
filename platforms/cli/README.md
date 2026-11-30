@@ -21,7 +21,7 @@ import Platform.Stdout
 import Platform.File
 import Platform.Arg
 
-main! = fn () ->
+main! () =
     case Arg.list! () of
         [path] ->
             case File.read! path of

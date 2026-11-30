@@ -34,7 +34,7 @@ init =
     ({ count = 0, paused = False }, Cmd.none)
 
 update : Msg -> Model -> (Model, Cmd Msg)
-update = fn msg, model ->
+update msg model =
     case msg of
         Pressed (Char "q") -> (model, Cmd.quit)
         Pressed (Char "p") -> ({ model | paused = not model.paused }, Cmd.none)
@@ -42,14 +42,14 @@ update = fn msg, model ->
         Tick _ -> ({ model | count = model.count + 10 }, Cmd.none)
 
 subscriptions : Model -> Sub Msg
-subscriptions = fn model ->
+subscriptions model =
     if model.paused then
         Sub.onKey Pressed
     else
         Sub.batch [Sub.onKey Pressed, Clock.every 1000 Tick]
 
 view : Model -> View
-view = fn model ->
+view model =
     View.column
         [ View.height 1 (View.text "Counter")
         , View.block "Count" (View.text (String.fromInt model.count))

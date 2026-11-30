@@ -8,7 +8,7 @@ See **Style** in that reference for module boundaries and readable functions.
 
 ## Rules
 
-- punk is Elm-like: `f a b`, `fn x ->`, `case ... of`, `|>`, `Maybe`,
+- punk is Elm-like: `f a b`, `fn x =`, `case ... of`, `|>`, `Maybe`,
   `Result`. When in doubt, do what Elm does. There are no loops: use
   `List.*`, `fold`, or recursion.
 - Every top-level function has a type annotation.

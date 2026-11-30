@@ -19,7 +19,7 @@ type alias Settings =
     {}
 
 handle! : Settings -> Request => Response
-handle! = fn _, req ->
+handle! _ req =
     Log.info! "${req.method} ${req.path}"
     case toRoute req of
         Just Hello -> json 200 (E.object [("hello", E.string "world")])
@@ -31,7 +31,7 @@ type Route
 
 -- The route of a request, `Nothing` when there is no such route.
 toRoute : Request -> Maybe Route
-toRoute = fn req ->
+toRoute req =
     case (Http.method req, Http.segments req) of
         (Get, ["hello"]) -> Just Hello
         _ -> Nothing
@@ -42,12 +42,12 @@ expect toRoute (Http.request Post "/hello") == Nothing
 
 -- The value as a JSON response.
 json : U16 -> Value -> Response
-json = fn status, value ->
+json status value =
     { status
     , headers = [("content-type", "application/json")]
     , body = Str.toUtf8 (E.encode 0 value)
     }
 
 problemJson : U16 -> Str -> Response
-problemJson = fn status, message ->
+problemJson status message =
     json status (E.object [("error", E.string message)])

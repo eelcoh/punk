@@ -23,13 +23,13 @@ type alias Note =
 -- note, and removes it when it isn't pinned.
 table notes : Note
     key id
-    read fn user, note -> note.public || note.owner == user.id
-    insert fn user, note -> note.owner == user.id
-    update fn user, note -> note.owner == user.id
-    delete fn user, note -> note.owner == user.id && not note.pinned
+    read fn user note = note.public || note.owner == user.id
+    insert fn user note = note.owner == user.id
+    update fn user note = note.owner == user.id
+    delete fn user note = note.owner == user.id && not note.pinned
 
 -- In version 2 of schema.sql `text` became `body`, and notes can be pinned.
--- Its migration was `fn old -> { old | body = old.text, pinned = False }`;
+-- Its migration was `fn old = { old | body = old.text, pinned = False }`;
 -- once schema.sql has a version, the migrate that made it goes.
 
 type alias Person =
@@ -41,6 +41,6 @@ type alias Person =
 table people : Person
     key id
     read everyone
-    insert fn user, person -> person.id == user.id
-    update fn user, person -> person.id == user.id
+    insert fn user person = person.id == user.id
+    update fn user person = person.id == user.id
     delete nobody

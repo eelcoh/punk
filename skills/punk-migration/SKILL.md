@@ -25,7 +25,7 @@ wiring applies each new version once, in order, at startup.
 
    ```elm
    migrate links
-       fn old -> { old | createdAt = old.created, owner = "anonymous" }
+       fn old = { old | createdAt = old.created, owner = "anonymous" }
    ```
 
    `createdAt = old.created` renames a column. A constant or an expression

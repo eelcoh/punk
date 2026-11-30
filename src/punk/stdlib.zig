@@ -35,7 +35,7 @@ pub const Fn = struct {
     order: Order,
     /// For folds whose callback takes the state first in Roc
     /// (`|state, item| ...`): the callback's number of parameters. punkroc
-    /// passes the state last, as Elm's `foldl` (`fn item, state -> ...`).
+    /// passes the state last, as Elm's `foldl` (`fn item state = ...`).
     /// 0 for every other function.
     state_last: u8 = 0,
 

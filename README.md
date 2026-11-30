@@ -29,10 +29,10 @@ app [main!] { Platform: platform "cli" }
 import Platform.Stdout
 
 double : I64 -> I64
-double = fn x ->
+double x =
     x * 2
 
-main! = fn () ->
+main! () =
     [1, 2, 3]
         |> List.map double
         |> List.map I64.toStr

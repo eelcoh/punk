@@ -23,7 +23,7 @@ type alias Guard = { pos : Point, dir : Point }
 
 type Outcome = Leaves (Set Point) | Loops
 
-main! = fn () ->
+main! () =
     grid = Grid.parse example
     case Grid.find '^' grid of
         Ok start ->
@@ -35,14 +35,14 @@ main! = fn () ->
             Stdout.line! "no guard on the map"
 
 visitedBy : Grid -> Guard -> Set Point
-visitedBy = fn grid, guard ->
-    case patrol (fn p -> Grid.at grid p) guard Set.empty of
+visitedBy grid guard =
+    case patrol (fn p = Grid.at grid p) guard Set.empty of
         Leaves visited -> visited
         Loops -> Set.empty
 
 -- Walk until the guard leaves the map, or comes back to a state it has seen
 patrol : (Point -> U8) -> Guard -> Set Guard -> Outcome
-patrol = fn cell, guard, seen ->
+patrol cell guard seen =
     if Set.contains guard seen then
         Loops
     else
@@ -54,20 +54,20 @@ patrol = fn cell, guard, seen ->
             _ -> patrol cell { guard | pos = ahead } seenNow
 
 turnRight : Point -> Point
-turnRight = fn { row, col } ->
+turnRight { row, col } =
     { row = col, col = -row }
 
 -- An obstacle only matters on the guard's path; try each of those cells
 part2 : Grid -> Guard -> Set Point -> U64
-part2 = fn grid, guard, visited ->
+part2 grid guard visited =
     visited
         |> Set.toList
-        |> List.dropIf (fn p -> p == guard.pos)
+        |> List.dropIf (fn p = p == guard.pos)
         |> List.countIf
-            (fn obstacle ->
+            (fn obstacle =
                 patrol (withObstacle grid obstacle) guard Set.empty == Loops
             )
 
 withObstacle : Grid -> Point -> Point -> U8
-withObstacle = fn grid, obstacle, p ->
+withObstacle grid obstacle p =
     if p == obstacle then '#' else Grid.at grid p

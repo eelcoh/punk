@@ -17,25 +17,25 @@ type alias Settings = { jwtKey : Secret }
 main =
     { settings =
         Config.map
-            (fn jwtKey -> { jwtKey = jwtKey })
+            (fn jwtKey = { jwtKey = jwtKey })
             (Config.signingKey "JWT_KEY")
     , handle! = handle!
     }
 
 handle! : Settings -> Request => Response
-handle! = fn settings, req ->
+handle! settings req =
     case req.path of
         "/hmac" -> hmac! settings.jwtKey req.query
         "/sql/rows" -> sqlResponse (sqlRows! req.query)
         "/sql/affected" -> sqlResponse (sqlAffected! req.query)
         "/sql/transaction" ->
-            sqlResponse (Db.transaction! (fn _ -> Ok "committed"))
+            sqlResponse (Db.transaction! (fn _ = Ok "committed"))
         "/mongo/documents" -> mongoResponse (mongoDocuments! req.query)
         "/mongo/count" -> mongoResponse (mongoCount! req.query)
         _ -> text 404 "unknown path"
 
 sql : Str -> Sql.Query
-sql = fn label ->
+sql label =
     Sql.query
         "SELECT $1::text AS label, $2::bigint AS amount"
         [Sql.text label, Sql.int -4294967297]
@@ -43,29 +43,29 @@ sql = fn label ->
 row : Row.Decoder Str
 row =
     Row.map2
-        (fn label, amount -> "${label}:${String.fromInt amount}")
+        (fn label amount = "${label}:${String.fromInt amount}")
         (Row.field "label" Row.text)
         (Row.field "amount" Row.int)
 
 sqlRows! : Str => Result Str _
-sqlRows! = fn label ->
+sqlRows! label =
     rows = try Postgres.rows! row (sql label)
     Ok (String.join "|" rows)
 
 sqlAffected! : Str => Result Str _
-sqlAffected! = fn label ->
+sqlAffected! label =
     affected = try Postgres.execute! (sql label)
     Ok (U64.toStr affected)
 
 sqlResponse : Result Str _ -> Response
-sqlResponse = fn result ->
+sqlResponse result =
     case result of
         Ok body -> text 200 body
         Err (PgErr problem) -> text 503 "${problem.code}:${problem.message}"
         Err (RowErr problem) -> text 500 problem
 
 search : Str -> Mongo.Find
-search = fn label ->
+search label =
     Mongo.collection "abi_roundtrip"
         |> Mongo.find (Filter.equals "label" (Bson.text label))
         |> Mongo.sortByDescending "amount"
@@ -75,22 +75,22 @@ search = fn label ->
 document : Doc.Decoder Str
 document =
     Doc.map2
-        (fn label, amount -> "${label}:${String.fromInt amount}")
+        (fn label amount = "${label}:${String.fromInt amount}")
         (Doc.field "details" (Doc.field "label" Doc.text))
         (Doc.field "amount" Doc.int)
 
 mongoDocuments! : Str => Result Str _
-mongoDocuments! = fn label ->
+mongoDocuments! label =
     documents = try (search label |> Mongo.all! document)
     Ok (String.join "|" documents)
 
 mongoCount! : Str => Result Str _
-mongoCount! = fn label ->
+mongoCount! label =
     count = try (search label |> Mongo.count!)
     Ok (String.fromInt count)
 
 mongoResponse : Result Str _ -> Response
-mongoResponse = fn result ->
+mongoResponse result =
     case result of
         Ok body -> text 200 body
         Err (MongoErr problem) -> text 503 "${problem.code}:${problem.message}"
@@ -100,21 +100,21 @@ mongoResponse = fn result ->
 roundtrip.rs, computed with Python's `hmac`; "changed" flips its last bit.
 -}
 hmac! : Secret -> Str => Response
-hmac! = fn key, which ->
+hmac! key which =
     good =
         [ 187, 137, 87, 0, 69, 35, 176, 61, 18, 242, 230, 152, 74, 141, 57, 241
         , 127, 28, 87, 253, 76, 56, 179, 174, 119, 225, 184, 67, 156, 138, 211, 17
         ]
     mac =
         case which of
-            "changed" -> List.map (fn b -> if b == 17 then 16 else b) good
+            "changed" -> List.map (fn b = if b == 17 then 16 else b) good
             "short" -> List.take 16 good
             _ -> good
     verified = Secret.verifyHmacSha256! (Str.toUtf8 "header.payload") mac key
     text 200 (if verified then "verified" else "refused")
 
 text : U16 -> Str -> Response
-text = fn status, body ->
+text status body =
     { status = status
     , headers = [("x-abi", "a heap-allocated response header value"), ("content-type", "text/plain")]
     , body = Str.toUtf8 body

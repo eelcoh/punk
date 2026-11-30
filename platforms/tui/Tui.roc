@@ -1,8 +1,8 @@
 ## The keys of a terminal: what `Sub.onKey` gives the app.
 ##
-##     subscriptions = fn _ -> Sub.onKey Pressed
+##     subscriptions _ = Sub.onKey Pressed
 ##
-##     update = fn msg, model ->
+##     update msg model =
 ##         case msg of
 ##             Pressed (Char "j") -> ...
 ##             Pressed (Ctrl "c") -> (model, Cmd.quit)

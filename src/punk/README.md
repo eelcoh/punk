@@ -5,7 +5,7 @@ This directory holds the translator from `.punk` to ordinary Roc source.
 
 ```
 -- punk                                 # Roc
-add = fn a, b ->                        add = |a, b| a + b
+add a b =                               add = |a, b| a + b
     a + b
 total = add 1 (add 2 3)                 total = add(1, add(2, 3))
 xs |> List.keepIf isGood                List.keep_if(xs, is_good)
@@ -72,7 +72,7 @@ file starts with an Elm-style header; it becomes a Roc type module:
 ```
 module Math exposing (double)          Math := [].{
                                            double = |x| x * 2
-double = fn x ->                       }
+double x =                             }
     x * 2
 ```
 
@@ -179,7 +179,7 @@ spelled `Result`), Iter, Set and Dict, Roc's first argument moves to the
 end: `List.map f xs`, `Str.splitOn "," text`, `Dict.insert k v dict`.
 Folds take the function first, as Elm's `foldl` (`List.fold f 0 xs`), and so
 does `map2` (`List.map2 f xs ys`). The fold's function gets the state last,
-as in Elm: `List.fold (fn x, total -> total + x) 0 xs` (Roc calls it with
+as in Elm: `List.fold (fn x total = total + x) 0 xs` (Roc calls it with
 the state first; punk turns the lambda's parameters around, or wraps a
 named function). `Dict.fold` passes key, value, state. Both orders then fit
 `|>`:
@@ -204,16 +204,17 @@ function that wants the rest:
 
 ```
 add : I64 -> I64 -> I64                 add : I64, I64 -> I64
-add = fn a, b ->                        add = |a, b| a + b
+add a b =                               add = |a, b| a + b
     a + b
 inc = add 1                             inc = |punk_a1| add(1, punk_a1)
 all = List.map (add 1)                  all = |punk_a2| List.map(punk_a2, |punk_a3| add(1, punk_a3))
 ```
 
 Types are curried too: `A -> B -> C`, `A -> (B -> C)` and `A, B -> C` are all
-Roc's `A, B -> C`. So are lambdas: `fn a -> fn b -> a + b` is `|a, b| a + b`.
+Roc's `A, B -> C`. So are lambdas: `fn a = fn b = a + b` is `fn a b = a + b`,
+Roc's `|a, b| a + b`.
 A definition with fewer parameters than its annotation gets the rest passed
-on (`pick : Bool -> I64 -> I64 -> I64` with `pick = fn b -> ...`).
+on (`pick : Bool -> I64 -> I64 -> I64` with `pick b = ...`).
 
 How it works: Roc functions are not curried, so the translator writes partial
 applications as lambdas. It knows the arity of the builtins above and of every
@@ -230,7 +231,7 @@ punk has no `var`, `for`, `while` or `return`. A loop is a `fold`, a
 keyword whose parts have names, so there is no argument order to remember:
 
 ```
-fold xs into 0 with fn x, total -> total + x     List.fold(xs, 0, |total, x| total + x)
+fold xs into 0 with fn x total = total + x       List.fold(xs, 0, |total, x| total + x)
 xs |> fold into 0 with add                       (the list comes from the pipe)
 ```
 
@@ -240,7 +241,7 @@ The block form names the accumulators in its header and has the body below:
 fold x in xs into total = 0
     total + x
 
-fold (i, x) in List.mapWithIndex (fn x, i -> (i, x)) xs into bestI = 0, bestX = 0
+fold (i, x) in List.mapWithIndex (fn x i = (i, x)) xs into bestI = 0, bestX = 0
     if x > bestX then { bestI = i, bestX = x } else {}
 ```
 
@@ -433,7 +434,7 @@ The translator gives Roc its lowercase names (`pf`, `json`).
 
 ## Smaller Elm habits
 
-- **Accessor functions.** `.name` on its own is `fn r -> r.name`:
+- **Accessor functions.** `.name` on its own is `fn r = r.name`:
   `List.map .name people`, `List.map .0 pairs`.
 - **`Result.andThen`** chains steps that may fail (a helper the translator writes, like `Maybe.andThen`):
   `grid |> List.get row |> Result.andThen (List.get col)`.

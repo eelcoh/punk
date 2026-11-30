@@ -38,7 +38,7 @@ example =
 
 type alias Rules = Set (U64, U64)
 
-main! = fn () ->
+main! () =
     case parse example of
         Ok { rules, updates } ->
             Stdout.line! "Part 1: ${U64.toStr (part1 rules updates)}"
@@ -47,7 +47,7 @@ main! = fn () ->
             Stdout.line! "could not parse the input"
 
 parse : Str -> Result { rules : Rules, updates : List (List U64) } _
-parse = fn input ->
+parse input =
     case Str.splitOn "\n\n" input of
         [rulesPart, updatesPart] ->
             rules =
@@ -59,7 +59,7 @@ parse = fn input ->
                 updatesPart
                     |> Str.splitOn "\n"
                     |> try List.mapTry
-                        (fn line ->
+                        (fn line =
                             line |> Str.splitOn "," |> List.mapTry U64.fromStr
                         )
             Ok { rules = rules, updates = updates }
@@ -67,13 +67,13 @@ parse = fn input ->
             Err MissingBlankLine
 
 parseRule : Str -> Result (U64, U64) _
-parseRule = fn line ->
+parseRule line =
     case Str.splitOn "|" line of
         [before, after] -> Ok (try U64.fromStr before, try U64.fromStr after)
         _ -> Err (BadRule line)
 
 order : Rules -> U64 -> U64 -> Order
-order = fn rules, a, b ->
+order rules a b =
     if Set.contains (a, b) rules then
         LT
     else if Set.contains (b, a) rules then
@@ -82,26 +82,26 @@ order = fn rules, a, b ->
         EQ
 
 sortPages : Rules -> List U64 -> List U64
-sortPages = fn rules, pages ->
+sortPages rules pages =
     List.sortWith (order rules) pages
 
 middle : List U64 -> U64
-middle = fn pages ->
+middle pages =
     pages
         |> List.get (List.len pages // 2)
         |> Result.withDefault 0
 
 part1 : Rules -> List (List U64) -> U64
-part1 = fn rules, updates ->
+part1 rules updates =
     updates
-        |> List.keepIf (fn pages -> sortPages rules pages == pages)
+        |> List.keepIf (fn pages = sortPages rules pages == pages)
         |> List.map middle
         |> List.sum
 
 part2 : Rules -> List (List U64) -> U64
-part2 = fn rules, updates ->
+part2 rules updates =
     updates
-        |> List.map (fn pages -> (pages, sortPages rules pages))
-        |> List.keepIf (fn (pages, sorted) -> pages != sorted)
-        |> List.map (fn (_, sorted) -> middle sorted)
+        |> List.map (fn pages = (pages, sortPages rules pages))
+        |> List.keepIf (fn (pages, sorted) = pages != sorted)
+        |> List.map (fn (_, sorted) = middle sorted)
         |> List.sum

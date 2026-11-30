@@ -7,7 +7,7 @@ import Platform.Arg
 
 {-| punk's platform: the command line, files and standard input. -}
 
-main! = fn () ->
+main! () =
     case Arg.list! () of
         [path] ->
             case File.read! path of
@@ -16,7 +16,7 @@ main! = fn () ->
         _ ->
             report! "stdin" (Stdin.readAll! ())
 
-report! = fn name, text ->
+report! name text =
     lines = String.lines (String.trim text)
     Stdout.line! "${name}: ${String.fromInt (List.length lines)} lines"
     Stdout.line! "first: ${Maybe.withDefault "" (List.head lines)}"

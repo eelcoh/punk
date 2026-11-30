@@ -13,7 +13,7 @@ import Secret
 ##
 ##     settings : Config.Decoder Settings
 ##     settings =
-##         Config.map3 (fn baseUrl, ttlSeconds, apiKey -> { baseUrl, ttlSeconds, apiKey })
+##         Config.map3 (fn baseUrl ttlSeconds apiKey = { baseUrl, ttlSeconds, apiKey })
 ##             (Config.text "BASE_URL")
 ##             (Config.int "TTL_SECONDS" |> Config.withDefault 3600)
 ##             (Config.secret "API_KEY")

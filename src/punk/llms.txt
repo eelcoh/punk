@@ -33,7 +33,7 @@ app [main!] { Platform: platform "cli" }
 
 import Platform.Stdout
 
-main! = fn () ->
+main! () =
     Stdout.line! "Hello"
 ```
 
@@ -54,18 +54,19 @@ answer : Int                      -- type annotation, then the definition
 answer = 42
 
 add : Int -> Int -> Int           -- functions are curried, as in Elm
-add = fn a, b ->                  -- a lambda: `fn` params `->` body
+add a b =                         -- a function: its name, its parameters, `=`
     a + b
 
 inc = add 1                       -- partial application
-twice = fn f, x -> f (f x)        -- application by spaces: `f a b`, never `f(a, b)`
+twice f x = f (f x)               -- application by spaces: `f a b`, never `f(a, b)`
+double = fn n = n * 2             -- a lambda: `fn`, parameters, `=`, body
 
-area = fn shape ->
+area shape =
     case shape of                 -- `case ... of`, as in Elm
         Circle r -> 3.14 * r * r
         Rect w h -> w * h
 
-sign = fn n ->
+sign n =
     if n < 0 then -1 else if n == 0 then 0 else 1
 ```
 
@@ -74,7 +75,7 @@ on the next line is a block: any number of `name = value` lines and then the
 result. There is no `let ... in`:
 
 ```
-distance = fn a, b ->
+distance a b =
     dx = a.x - b.x
     dy = a.y - b.y
     F64.sqrt (dx * dx + dy * dy)
@@ -87,7 +88,7 @@ total =
     input
         |> String.lines
         |> List.map String.trim
-        |> List.filter (fn line -> not (String.isEmpty line))
+        |> List.filter (fn line = not (String.isEmpty line))
         |> List.length
 ```
 
@@ -175,8 +176,9 @@ case xs of
     [first, second, ..] -> "two or more"
     [first, ..rest] -> "first and the rest"
 
-fn (a, b) -> a + b                      -- tuple
-fn { x, y } -> x + y                    -- record
+fn (a, b) = a + b                       -- tuple
+fn { x, y } = x + y                     -- record
+fn (Ok x) = x                           -- a tag with arguments in parentheses
 case r of
     Ok n if n > 0 -> "positive"         -- guard
     Ok _ -> "not positive"
@@ -191,13 +193,13 @@ case r of
 
 ```
 parseLine : Str -> Result (I64, I64) _
-parseLine = fn line ->
+parseLine line =
     case String.split "," line of
         [a, b] -> Ok (try I64.fromStr a, try I64.fromStr b)
         _ -> Err (BadLine line)
 
 parseAll : Str -> Result (List (I64, I64)) _
-parseAll = fn text ->
+parseAll text =
     pairs =
         text
             |> String.lines
@@ -214,7 +216,7 @@ There is no `var`, `for`, `while` or `return`. Use `List.map`, `List.filter`,
 recursion, or `fold`:
 
 ```
-fold xs into 0 with fn x, total -> total + x       -- inline form
+fold xs into 0 with fn x total = total + x       -- inline form
 
 xs |> fold into 0 with add                          -- the list from a pipe
 
@@ -234,7 +236,7 @@ from other `!` functions; `main!` is the start. Each effect is one line in a
 block:
 
 ```
-main! = fn () ->
+main! () =
     text = Stdin.readAll! ()
     Stdout.line! "read ${String.fromInt (String.length text)} bytes"
 ```
@@ -279,7 +281,7 @@ import Library.Greeting
 
 | Elm | punk |
 |-----|------|
-| `\x -> x + 1` | `fn x -> x + 1`, several parameters `fn a, b -> ...` |
+| `\x -> x + 1` | `fn x = x + 1`, several parameters `fn a b = ...` |
 | `let a = 1 in a + 2` | a block: `a = 1` on one line, `a + 2` on the next |
 | `String` type | `Str` (the module is still `String`: `String.split`) |
 | `Int` is JS-sized | `Int` is 64-bit; `List.len`, `List.get`, `List.countIf`, `Dict.len` use `U64` (convert with `toInt` / `fromInt`) |
@@ -288,7 +290,7 @@ import Library.Greeting
 | `Maybe` everywhere | Roc's functions return `Result` (`List.first`, `List.get`, `Dict.get`); the Elm-only ones return `Maybe` (`List.head`, `String.toInt`) |
 | `List.filterMap` with `Maybe` | `List.filterMap` keeps the `Ok`s of a function that returns a `Result` |
 | `case` on `x :: xs` | list patterns `[x, ..xs]`; `::` does not exist |
-| `(+)`, `(::)` | write a lambda: `fn a, b -> a + b` |
+| `(+)`, `(::)` | write a lambda: `fn a b = a + b` |
 | `Html`, `Browser` | not yet; programs are command-line apps, servers or terminal apps on a platform |
 | `Cmd`, `Sub`, `Browser.element` | the tui platform: `init`, `update`, `view`, `subscriptions`, `Cmd` and `Sub` (see "The tui platform") |
 | `port`, `Task` | effects are `!` functions |
@@ -302,14 +304,14 @@ You may know Roc. punk is Roc with Elm's surface; do not write Roc syntax:
 
 | Roc | punk |
 |-----|------|
-| `\|a, b\| a + b` | `fn a, b -> a + b` |
+| `\|a, b\| a + b` | `fn a b = a + b` |
 | `f(a, b)` | `f a b` |
 | `List.map(xs, f)`, `xs.map(f)` | `List.map f xs`, `xs \|> List.map f` |
 | `match x { A => 1, B => 2 }` | `case x of` with `A -> 1` lines |
 | `if c { a } else { b }` | `if c then a else b` |
 | `x?` | `try x` |
 | `List.keep_if`, snake_case | `List.filter` (Elm name) or `List.keepIf`; camelCase everywhere |
-| `List.walk(xs, 0, \|s, x\| ...)` | `List.foldl (fn x, s -> ...) 0 xs`: the state comes last in the lambda |
+| `List.walk(xs, 0, \|s, x\| ...)` | `List.foldl (fn x s = ...) 0 xs`: the state comes last in the lambda |
 | `Shape := [Circle(F64)]` | `type Shape = Circle F64` |
 | `# comment` | `-- comment` |
 | `var`, `for`, `while`, `return` | `fold`, recursion, `List.*` |
@@ -419,11 +421,11 @@ type alias Settings =
 
 settings : Config.Decoder Settings
 settings =
-    Config.map (fn greeting -> { greeting = greeting })
+    Config.map (fn greeting = { greeting = greeting })
         (Config.text "GREETING" |> Config.withDefault "hello")
 
 handle! : Settings -> Request => Response
-handle! = fn config, req ->
+handle! config req =
     case toRoute req of
         Just Hello -> { status = 200, headers = [], body = Str.toUtf8 "${config.greeting}\n" }
         Just (Greet name) ->
@@ -436,7 +438,7 @@ type Route
     | Greet Str
 
 toRoute : Request -> Maybe Route
-toRoute = fn req ->
+toRoute req =
     case (Http.method req, Http.segments req) of
         (Get, ["hello"]) -> Just Hello
         (Get, ["hello", name]) -> Just (Greet name)
@@ -532,9 +534,9 @@ table links : Link
     delete nobody
 
 findLink : LinkId -> Db.Query (Maybe Link)
-findLink = fn id ->
+findLink id =
     links
-        |> Db.filter (fn link -> link.id == id)
+        |> Db.filter (fn link = link.id == id)
         |> Db.first
 
 -- in an effect: case try Db.run! (findLink id) of ...
@@ -562,9 +564,9 @@ user is nobody, and a policy that looks at the user is false.
 ```
 table notes : Note
     key id
-    read fn user, note -> note.public || note.owner == user.id
-    insert fn user, note -> note.owner == user.id
-    update fn user, note -> note.owner == user.id
+    read fn user note = note.public || note.owner == user.id
+    insert fn user note = note.owner == user.id
+    update fn user note = note.owner == user.id
     delete nobody
 
 -- in an effect: notes = try Db.runAs! { id = "ann" } (notes |> Db.all)
@@ -592,7 +594,7 @@ version is in `schema.sql`:
 
 ```
 migrate links
-    fn old -> { old | createdAt = old.created, owner = "anonymous" }
+    fn old = { old | createdAt = old.created, owner = "anonymous" }
 ```
 
 `createdAt = old.created` renames a column, another value is computed in the
@@ -622,7 +624,7 @@ Db.all : query -> Db.Query (List row)             -- ends a query
 Db.first : query -> Db.Query (Maybe row)          -- LIMIT 1
 Db.insert : row -> table -> Db.Query Int          -- the number of rows changed
 Db.insertIfNew : row -> table -> Db.Query Int     -- ON CONFLICT DO NOTHING: 0 when the key is taken
-Db.update : (row -> row) -> query -> Db.Query Int -- (fn l -> { l | url = new }), after filters
+Db.update : (row -> row) -> query -> Db.Query Int -- (fn l = { l | url = new }), after filters
 Db.delete : query -> Db.Query Int
 Db.run! : Db.Query a => Result a _                -- errors: PgErr { code, message }, RowErr Str
 Db.runAs! : user -> Db.Query a => Result a _      -- as the user, for the policies; 42501 when one refuses
@@ -641,12 +643,12 @@ names what it gives:
 publicNotes : Db.Query (List { name : Str, body : Str })
 publicNotes =
     notes
-        |> Db.join people (fn note, person -> note.owner == person.id)
-        |> Db.filter (fn note, _ -> note.public)
-        |> Db.sortBy (fn note, _ -> note.body)
-        |> Db.sortBy (fn _, person -> person.name)   -- by name, then by body
+        |> Db.join people (fn note person = note.owner == person.id)
+        |> Db.filter (fn note _ = note.public)
+        |> Db.sortBy (fn note _ = note.body)
+        |> Db.sortBy (fn _ person = person.name)   -- by name, then by body
         |> Db.take 20
-        |> Db.map (fn note, person -> { name = person.name, body = note.body })
+        |> Db.map (fn note person = { name = person.name, body = note.body })
         |> Db.all
 ```
 
@@ -662,26 +664,26 @@ table.
 allPublicNotes : Db.Query (List { name : Maybe Str, body : Str })
 allPublicNotes =
     notes
-        |> Db.leftJoin people (fn note, person -> note.owner == person.id)
-        |> Db.filter (fn note, _ -> note.public)
-        |> Db.map (fn note, person -> { name = Maybe.map .name person, body = note.body })
+        |> Db.leftJoin people (fn note person = note.owner == person.id)
+        |> Db.filter (fn note _ = note.public)
+        |> Db.map (fn note person = { name = Maybe.map .name person, body = note.body })
         |> Db.all
 
 writers : Db.Query (List { owner : Str, count : Int, first : Str })
 writers =
     notes
         |> Db.groupBy .owner
-        |> Db.sortBy (fn owner, _ -> owner)
-        |> Db.map (fn owner, rows -> { owner, count = Db.count rows, first = Db.min .body rows })
+        |> Db.sortBy (fn owner _ = owner)
+        |> Db.map (fn owner rows = { owner, count = Db.count rows, first = Db.min .body rows })
         |> Db.all
 
 busyWriters : Db.Query (List { name : Str, count : Int, last : Str })
 busyWriters =
     notes
-        |> Db.join people (fn note, person -> note.owner == person.id)
-        |> Db.groupBy (fn _, person -> person.name)
-        |> Db.filter (fn _, rows -> Db.count rows >= 2)
-        |> Db.map (fn name, rows -> { name, count = Db.count rows, last = Db.max (fn note, _ -> note.body) rows })
+        |> Db.join people (fn note person = note.owner == person.id)
+        |> Db.groupBy (fn _ person = person.name)
+        |> Db.filter (fn _ rows = Db.count rows >= 2)
+        |> Db.map (fn name rows = { name, count = Db.count rows, last = Db.max (fn note _ = note.body) rows })
         |> Db.all
 ```
 
@@ -691,17 +693,17 @@ changes hold when it gives `Ok`, none when it gives `Err`. The queries in
 don't nest.
 
 ```
-pinOnly! = fn user, id ->
+pinOnly! user id =
     _ = try Db.runAs! user (unpinAll user.id)
     count = try Db.runAs! user (pin id)
     if count == 0 then Err NotFound else Ok count
 
--- Db.transactionAs! user (fn _ -> pinOnly! user id)
+-- Db.transactionAs! user (fn _ = pinOnly! user id)
 ```
 
 Column types: `Str`, `Int`, `Float`, `Bool`, and `Maybe` of one of these
 (a column that can be NULL; compare it with `== Nothing`). The functions of
-`filter`, `map` and `update` are written in the query (`fn link -> ...`) and
+`filter`, `map` and `update` are written in the query (`fn link = ...`) and
 use only the row's fields, values from outside the query (they become
 parameters), `==`, `/=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `not`, `+`, `-`,
 `*` and `++`; anything else is P402: compute it before the query. A query
@@ -729,12 +731,12 @@ import Platform.Row
 -- with `table links : Link` in the module; Link has url : Str and hits : Int
 visitsRow : Row.Decoder Visits
 visitsRow =
-    Row.map2 (fn url, hits -> { url, hits })
+    Row.map2 (fn url hits = { url, hits })
         (Row.field "url" Row.text)
         (Row.field "hits" Row.int)
 
 busiest : Int -> Sql.Query
-busiest = fn n ->
+busiest n =
     Sql.query "SELECT url, hits FROM links WHERE hits > 0 ORDER BY hits DESC LIMIT $1" [Sql.int n]
 
 -- in an effect: visits = try Postgres.rows! visitsRow (busiest 10)
@@ -781,12 +783,12 @@ links =
 
 linkDecoder : Doc.Decoder Link
 linkDecoder =
-    Doc.map2 (fn url, created -> { url, created })
+    Doc.map2 (fn url created = { url, created })
         (Doc.field "url" Doc.text)
         (Doc.field "created" Doc.int)
 
 findLink! : Str => Result (Maybe Link) _
-findLink! = fn id ->
+findLink! id =
     links
         |> Mongo.find (Filter.equals "_id" (Bson.text id))
         |> Mongo.first! linkDecoder
@@ -837,7 +839,7 @@ type alias Link = { url : Str, created : Int }
 
 link : D.Decoder Link
 link =
-    D.map2 (fn url, created -> { url, created })
+    D.map2 (fn url created = { url, created })
         (D.field "url" D.string)
         (D.field "created" D.int)
 
@@ -877,7 +879,7 @@ init : (Model, Cmd Msg)                            -- a value, not a function
 init = ({ books = [] }, File.read "library.json" Loaded)
 
 update : Msg -> Model -> (Model, Cmd Msg)
-update = fn msg, model ->
+update msg model =
     case msg of
         Pressed (Char "q") -> (model, Cmd.quit)
         Pressed Down -> ...
@@ -885,7 +887,7 @@ update = fn msg, model ->
         _ -> (model, Cmd.none)
 
 subscriptions : Model -> Sub Msg                   -- asked again after every update
-subscriptions = fn _ -> Sub.onKey Pressed
+subscriptions _ = Sub.onKey Pressed
 
 view : Model -> View
 ```
@@ -1141,7 +1143,7 @@ example =
     3   3
     """
 
-main! = fn () ->
+main! () =
     case Arg.list! () of
         [path] ->
             case File.read! path of
@@ -1150,7 +1152,7 @@ main! = fn () ->
         _ ->
             solve! example
 
-solve! = fn input ->
+solve! input =
     case parse input of
         Ok (left, right) ->
             Stdout.line! "Part 1: ${U64.toStr (part1 left right)}"
@@ -1159,7 +1161,7 @@ solve! = fn input ->
             Stdout.line! "could not parse the input"
 
 parse : Str -> Result (List U64, List U64) _
-parse = fn input ->
+parse input =
     pairs =
         input
             |> Str.splitOn "\n"
@@ -1167,24 +1169,24 @@ parse = fn input ->
     Ok (List.map .0 pairs, List.map .1 pairs)
 
 parseLine : Str -> Result (U64, U64) _
-parseLine = fn line ->
+parseLine line =
     case line |> Str.splitOn " " |> List.dropIf Str.isEmpty of
         [a, b] -> Ok (try U64.fromStr a, try U64.fromStr b)
         _ -> Err (BadLine line)
 
 part1 : List U64 -> List U64 -> U64
-part1 = fn left, right ->
+part1 left right =
     List.map2 distance (List.sort left) (List.sort right)
         |> List.sum
 
 distance : U64 -> U64 -> U64
-distance = fn a, b ->
+distance a b =
     U64.absDiff a b
 
 part2 : List U64 -> List U64 -> U64
-part2 = fn left, right ->
+part2 left right =
     left
-        |> List.map (fn n -> n * List.countIf (fn m -> m == n) right)
+        |> List.map (fn n = n * List.countIf (fn m = m == n) right)
         |> List.sum
 ```
 
@@ -1217,7 +1219,7 @@ example =
     10456732
     """
 
-main! = fn () ->
+main! () =
     case Arg.list! () of
         [path] ->
             case File.read! path of
@@ -1226,58 +1228,58 @@ main! = fn () ->
         _ ->
             solve! example
 
-solve! = fn input ->
+solve! input =
     grid = parse input
     heads = trailheads grid
     Stdout.line! "Part 1: ${String.fromInt (part1 grid heads)}"
     Stdout.line! "Part 2: ${String.fromInt (part2 grid heads)}"
 
 parse : Str -> Dict (Int, Int) Int
-parse = fn input ->
+parse input =
     input
         |> String.lines
-        |> List.indexedMap (fn r, line -> parseRow r (String.trim line))
+        |> List.indexedMap (fn r line = parseRow r (String.trim line))
         |> List.join
         |> Dict.fromList
 
 parseRow : Int -> Str -> List ((Int, Int), Int)
-parseRow = fn r, line ->
+parseRow r line =
     line
         |> Str.toUtf8
-        |> List.indexedMap (fn c, b -> ((r, c), U8.toI64 b - 48))
+        |> List.indexedMap (fn c b = ((r, c), U8.toI64 b - 48))
 
 trailheads : Dict (Int, Int) Int -> List (Int, Int)
-trailheads = fn grid ->
+trailheads grid =
     grid
         |> Dict.toList
-        |> List.filter (fn (_, h) -> h == 0)
+        |> List.filter (fn (_, h) = h == 0)
         |> List.map .0
 
 heightAt : (Int, Int) -> Dict (Int, Int) Int -> Int
-heightAt = fn pos, grid ->
+heightAt pos grid =
     case Dict.get pos grid of
         Ok h -> h
         Err _ -> -1
 
 ends : Dict (Int, Int) Int -> Int -> (Int, Int) -> List (Int, Int)
-ends = fn grid, h, (r, c) ->
+ends grid h (r, c) =
     if h == 9 then
         [(r, c)]
     else
         [(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)]
-            |> List.filter (fn p -> heightAt p grid == h + 1)
+            |> List.filter (fn p = heightAt p grid == h + 1)
             |> List.concatMap (ends grid (h + 1))
 
 part1 : Dict (Int, Int) Int -> List (Int, Int) -> Int
-part1 = fn grid, heads ->
+part1 grid heads =
     heads
-        |> List.map (fn p -> toInt (Set.len (Set.fromList (ends grid 0 p))))
+        |> List.map (fn p = toInt (Set.len (Set.fromList (ends grid 0 p))))
         |> List.sum
 
 part2 : Dict (Int, Int) Int -> List (Int, Int) -> Int
-part2 = fn grid, heads ->
+part2 grid heads =
     heads
-        |> List.map (fn p -> List.length (ends grid 0 p))
+        |> List.map (fn p = List.length (ends grid 0 p))
         |> List.sum
 ```
 
@@ -1297,7 +1299,7 @@ type Instr
     | Do
     | Dont
 
-main! = fn () ->
+main! () =
     numbers = [3, 9, 4, 9, 1]
     Stdout.line! "som: ${U64.toStr (som numbers)}"
     Stdout.line! "som (blok): ${U64.toStr (somBlok numbers)}"
@@ -1309,22 +1311,22 @@ main! = fn () ->
     Stdout.line! "gemiddelde: ${U64.toStr (gemiddelde numbers)}"
 
 som : List U64 -> U64
-som = fn xs ->
-    fold xs into 0 with fn x, total -> total + x
+som xs =
+    fold xs into 0 with fn x total = total + x
 
 somBlok : List U64 -> U64
-somBlok = fn xs ->
+somBlok xs =
     fold x in xs into total = 0
         total + x
 
 -- The first one wins when two are equal
-maxIndex = fn xs ->
-    fold (i, x) in List.mapWithIndex (fn x, i -> (i, x)) xs into bestI = 0, bestX = 0
+maxIndex xs =
+    fold (i, x) in List.mapWithIndex (fn x i = (i, x)) xs into bestI = 0, bestX = 0
         if x > bestX then { bestI = i, bestX = x } else {}
 
 -- AoC 2024 day 3, part 2: only a Mul after a Do counts
 run : List Instr -> U64
-run = fn instrs ->
+run instrs =
     result =
         fold instr in instrs into on = True, total = 0
             case instr of
@@ -1335,19 +1337,19 @@ run = fn instrs ->
 
 -- The same with a named step, as in Elm's `update msg model`
 runStep : List Instr -> U64
-runStep = fn instrs ->
+runStep instrs =
     instrs
         |> fold into { on = True, total = 0 } with step
         |> .total
 
-step = fn instr, s ->
+step instr s =
     case instr of
         Do -> { s | on = True }
         Dont -> { s | on = False }
         Mul a b -> if s.on then { s | total = s.total + a * b } else s
 
 gemiddelde : List U64 -> U64
-gemiddelde = fn xs ->
+gemiddelde xs =
     s =
         fold x in xs into total = 0, count = 0
             { total = total + x, count = count + 1 }
@@ -1363,15 +1365,15 @@ import Platform.Stdout
 
 {-| Elm's names in punk: List, Tuple, Maybe, String, compare and Int. -}
 
-main! = fn () ->
+main! () =
     Stdout.line! "range: ${Str.inspect (List.range 1 5)}"
     Stdout.line! "head: ${showMaybe (List.head [3, 4])}, of []: ${showMaybe (List.head [])}"
-    Stdout.line! "filter: ${Str.inspect (List.filter (fn n -> n > 2) [1, 2, 3, 4])}"
-    Stdout.line! "indexedMap: ${Str.inspect (List.indexedMap (fn i, w -> "${String.fromInt i}=${w}") ["a", "b"])}"
-    Stdout.line! "foldl: ${String.fromInt (List.foldl (fn x, acc -> acc * 10 + x) 0 [1, 2, 3])}"
-    Stdout.line! "foldr: ${String.fromInt (List.foldr (fn x, acc -> acc * 10 + x) 0 [1, 2, 3])}"
+    Stdout.line! "filter: ${Str.inspect (List.filter (fn n = n > 2) [1, 2, 3, 4])}"
+    Stdout.line! "indexedMap: ${Str.inspect (List.indexedMap (fn i w = "${String.fromInt i}=${w}") ["a", "b"])}"
+    Stdout.line! "foldl: ${String.fromInt (List.foldl (fn x acc = acc * 10 + x) 0 [1, 2, 3])}"
+    Stdout.line! "foldr: ${String.fromInt (List.foldr (fn x acc = acc * 10 + x) 0 [1, 2, 3])}"
     Stdout.line! "tuple: ${Tuple.first ("x", 1)} ${String.fromInt (Tuple.second ("x", 1))}"
-    Stdout.line! "sortWith: ${Str.inspect (List.sortWith (fn a, b -> compare b a) [2, 3, 1])}"
+    Stdout.line! "sortWith: ${Str.inspect (List.sortWith (fn a b = compare b a) [2, 3, 1])}"
     Stdout.line! "length: ${String.fromInt (List.length [1, 2, 3] - 5)}"
     Stdout.line! "toInt: ${String.fromInt (toInt (List.len [1, 2]) - 3)}"
     Stdout.line! "words: ${String.join "|" (String.words "  een twee  drie ")}"
@@ -1379,7 +1381,7 @@ main! = fn () ->
     Stdout.line! "default: ${String.fromInt (Maybe.withDefault 0 (List.maximum [4, 9, 2]))}"
 
 showMaybe : Maybe Int -> Str
-showMaybe = fn m ->
+showMaybe m =
     case m of
         Just n -> "Just ${String.fromInt n}"
         Nothing -> "Nothing"
@@ -1397,7 +1399,7 @@ import Platform.Arg
 
 {-| punk's platform: the command line, files and standard input. -}
 
-main! = fn () ->
+main! () =
     case Arg.list! () of
         [path] ->
             case File.read! path of
@@ -1406,7 +1408,7 @@ main! = fn () ->
         _ ->
             report! "stdin" (Stdin.readAll! ())
 
-report! = fn name, text ->
+report! name text =
     lines = String.lines (String.trim text)
     Stdout.line! "${name}: ${String.fromInt (List.length lines)} lines"
     Stdout.line! "first: ${Maybe.withDefault "" (List.head lines)}"
@@ -1433,14 +1435,14 @@ type alias User =
 
 user : D.Decoder User
 user =
-    D.map4 (fn name, age, email, tags -> { name, age, email, tags })
+    D.map4 (fn name age email tags = { name, age, email, tags })
         (D.field "name" D.string)
         (D.field "age" D.int)
         (D.maybe (D.field "email" D.string))
         (D.oneOf [D.field "tags" (D.list D.string), D.succeed []])
 
 encodeUser : User -> Value
-encodeUser = fn u ->
+encodeUser u =
     E.object
         [ ("name", E.string u.name)
         , ("age", E.int u.age)
@@ -1457,31 +1459,31 @@ shape : D.Decoder Shape
 shape =
     D.field "kind" D.string
         |> D.andThen
-            (fn kind ->
+            (fn kind =
                 case kind of
-                    "circle" -> D.map (fn r -> Circle r) (D.field "r" D.float)
+                    "circle" -> D.map (fn r = Circle r) (D.field "r" D.float)
                     "rect" ->
                         D.map2
-                            (fn w, h -> Rect w h)
+                            (fn w h = Rect w h)
                             (D.field "w" D.float)
                             (D.field "h" D.float)
                     _ -> D.fail "unknown kind ${kind}"
             )
 
 area : Shape -> Float
-area = fn s ->
+area s =
     case s of
         Circle r -> 3.0 * r * r
         Rect w h -> w * h
 
 roundTrip : Int -> Str -> Str
-roundTrip = fn indent, text ->
+roundTrip indent text =
     case Value.parse text of
         Ok v -> Value.encode indent v
         Err problem -> "error: ${problem}"
 
 show : Result a D.Error -> (a -> Str) -> Str
-show = fn result, f ->
+show result f =
     case result of
         Ok x -> f x
         Err e -> "error: ${D.errorToString e}"
@@ -1496,14 +1498,14 @@ inputs =
     , "{\"name\": \"Ed\", \"age\": 3, \"tags\": [\"x\", 4]}"
     ]
 
-main! = fn () ->
+main! () =
     Stdout.line! "-- users"
     inputs
         |> List.map
-            (fn text ->
+            (fn text =
                 show
                     (D.decodeString user text)
-                    (fn u -> E.encode 0 (encodeUser u))
+                    (fn u = E.encode 0 (encodeUser u))
             )
         |> List.forEach! Stdout.line!
 
@@ -1513,8 +1515,8 @@ main! = fn () ->
     , "{\"kind\": \"star\"}"
     ]
         |> List.map
-            (fn text ->
-                show (D.decodeString shape text) (fn s -> F64.toStr (area s))
+            (fn text =
+                show (D.decodeString shape text) (fn s = F64.toStr (area s))
             )
         |> List.forEach! Stdout.line!
 
@@ -1526,7 +1528,7 @@ main! = fn () ->
 
     -- Bad JSON says what is wrong, and where.
     ["", "nul", "01", "1.", "\"no end", "{\"a\" 1}", "[1,]", "\"\\x\"", "1 2"]
-        |> List.map (fn text -> "${E.encode 0 (E.string text)} -> ${roundTrip 0 text}")
+        |> List.map (fn text = "${E.encode 0 (E.string text)} -> ${roundTrip 0 text}")
         |> List.forEach! Stdout.line!
 
     Stdout.line! "-- at, index, keyValuePairs, nullable"
@@ -1537,17 +1539,17 @@ main! = fn () ->
                 (D.at ["user", "names"] (D.index 1 D.string))
                 nested
             )
-            (fn s -> s)
+            (fn s = s)
         )
     Stdout.line!
         (show
             (D.decodeString (D.field "counts" (D.keyValuePairs D.int)) nested)
-            (fn kvs -> kvs |> List.map (fn (k, v) -> "${k}=${String.fromInt v}") |> Str.joinWith ",")
+            (fn kvs = kvs |> List.map (fn (k, v) = "${k}=${String.fromInt v}") |> Str.joinWith ",")
         )
     Stdout.line!
         (show
             (D.decodeString (D.field "x" (D.nullable D.int)) nested)
-            (fn m -> Maybe.withDefault "null" (Maybe.map String.fromInt m))
+            (fn m = Maybe.withDefault "null" (Maybe.map String.fromInt m))
         )
     Stdout.line!
         (show
@@ -1555,7 +1557,7 @@ main! = fn () ->
                 (D.at ["user", "names"] (D.index 5 D.string))
                 nested
             )
-            (fn s -> s)
+            (fn s = s)
         )
     Stdout.line!
         (show
@@ -1584,7 +1586,7 @@ expect E.encode 0 (E.dec 0.1) == "0.1"
 -- Arrays and objects nest at most 128 deep, so a short body of `[[[[...` can't
 -- overflow the stack of a server.
 nested : Int -> Str
-nested = fn depth ->
+nested depth =
     String.repeat depth "[" ++ String.repeat depth "]"
 
 expect Result.isOk (Value.parse (nested 128))
@@ -1629,7 +1631,7 @@ type alias Settings =
 
 settings : Config.Decoder Settings
 settings =
-    Config.map2 (fn baseUrl, ttlSeconds -> { baseUrl, ttlSeconds })
+    Config.map2 (fn baseUrl ttlSeconds = { baseUrl, ttlSeconds })
         (Config.text "BASE_URL")
         (Config.int "TTL_SECONDS" |> Config.withDefault 3600)
 
@@ -1649,12 +1651,12 @@ type alias Link =
 
 linkDecoder : D.Decoder Link
 linkDecoder =
-    D.map2 (fn created, url -> { created, url })
+    D.map2 (fn created url = { created, url })
         (D.field "created" D.int)
         (D.field "url" D.string)
 
 encodeLink : Link -> Str
-encodeLink = fn link ->
+encodeLink link =
     E.object
         [ ("created", E.int link.created)
         , ("url", E.string link.url)
@@ -1671,7 +1673,7 @@ idAttempts : Int
 idAttempts = 5
 
 handle! : Settings -> Request => Response
-handle! = fn config, req ->
+handle! config req =
     id = Str.dropPrefix "/" req.path
     result =
         case req.method of
@@ -1685,7 +1687,7 @@ handle! = fn config, req ->
             text 503 "storage unavailable\n"
 
 create! : Settings -> List U8 => Result Response _
-create! = fn config, body ->
+create! config body =
     case validUrl body of
         Nothing -> Ok (text 400 "body must be an http(s) URL\n")
         Just url ->
@@ -1697,12 +1699,12 @@ create! = fn config, body ->
                     Ok (withHeader "location" short (text 201 "${short}\n"))
 
 resolve! : Settings -> Str => Result Response _
-resolve! = fn config, id ->
+resolve! config id =
     stored = try Kv.get! (key id)
     link =
         stored
             |> Maybe.andThen
-                (fn json -> Result.toMaybe (D.decodeString linkDecoder json))
+                (fn json = Result.toMaybe (D.decodeString linkDecoder json))
     case link of
         Nothing -> Ok (text 404 "not found\n")
         Just { created, url } ->
@@ -1714,7 +1716,7 @@ resolve! = fn config, id ->
 
 -- Stores the URL under a fresh id; `Nothing` when no free id was found.
 store! : Str -> Int => Result (Maybe Str) _
-store! = fn url, attemptsLeft ->
+store! url attemptsLeft =
     if attemptsLeft <= 0 then
         Ok Nothing
     else
@@ -1732,13 +1734,13 @@ alphabet =
 
 -- Seven characters from the alphabet, the lowest digits of `n` in base 62 first.
 newId : U64 -> Str
-newId = fn n ->
+newId n =
     idChars n idLength []
         |> Str.fromUtf8
         |> Result.withDefault ""
 
 idChars : U64 -> Int -> List U8 -> List U8
-idChars = fn n, left, chars ->
+idChars n left chars =
     if left <= 0 then
         chars
     else
@@ -1749,21 +1751,21 @@ idChars = fn n, left, chars ->
         idChars (n // 62) (left - 1) (List.append char chars)
 
 isId : Str -> Bool
-isId = fn s ->
+isId s =
     bytes = Str.toUtf8 s
     List.length bytes == idLength && List.all isAlphanumeric bytes
 
 isAlphanumeric : U8 -> Bool
-isAlphanumeric = fn b ->
+isAlphanumeric b =
     (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
 
 key : Str -> Str
-key = fn id ->
+key id =
     "link/${id}"
 
 -- An http(s) URL that fits in a header: no line breaks, nothing outside printable ASCII.
 validUrl : List U8 -> Maybe Str
-validUrl = fn body ->
+validUrl body =
     case Str.fromUtf8 body of
         Err _ -> Nothing
         Ok raw ->
@@ -1776,22 +1778,22 @@ validUrl = fn body ->
             if fits && web then Just url else Nothing
 
 isHeaderByte : U8 -> Bool
-isHeaderByte = fn b ->
+isHeaderByte b =
     (b >= 32 && b < 127) || b == '\t'
 
 unixSeconds : I64 -> Int
-unixSeconds = fn millis ->
+unixSeconds millis =
     millis // 1000
 
 text : U16 -> Str -> Response
-text = fn status, body ->
+text status body =
     { status
     , headers = [("content-type", "text/plain; charset=utf-8")]
     , body = Str.toUtf8 body
     }
 
 withHeader : Str -> Str -> Response -> Response
-withHeader = fn name, value, response ->
+withHeader name value response =
     { response | headers = List.append (name, value) response.headers }
 ```
 
@@ -1831,7 +1833,7 @@ type alias Settings =
 
 settings : Config.Decoder Settings
 settings =
-    Config.map2 (fn baseUrl, ttlSeconds -> { baseUrl, ttlSeconds })
+    Config.map2 (fn baseUrl ttlSeconds = { baseUrl, ttlSeconds })
         (Config.text "BASE_URL")
         (Config.int "TTL_SECONDS" |> Config.withDefault 3600)
 
@@ -1860,14 +1862,14 @@ table links : Link
     delete nobody
 
 findLink : Str -> Db.Query (Maybe Link)
-findLink = fn id ->
+findLink id =
     links
-        |> Db.filter (fn link -> link.id == id)
+        |> Db.filter (fn link = link.id == id)
         |> Db.first
 
 -- Inserts the link, unless its id is taken: then it changes no row.
 insertLink : Link -> Db.Query Int
-insertLink = fn link ->
+insertLink link =
     Db.insertIfNew link links
 
 maxUrl : U64
@@ -1880,7 +1882,7 @@ idAttempts : Int
 idAttempts = 5
 
 handle! : Settings -> Request => Response
-handle! = fn config, req ->
+handle! config req =
     id = Str.dropPrefix "/" req.path
     result =
         case req.method of
@@ -1897,7 +1899,7 @@ handle! = fn config, req ->
             text 500 "internal error\n"
 
 create! : Settings -> List U8 => Result Response _
-create! = fn config, body ->
+create! config body =
     case validUrl body of
         Nothing -> Ok (text 400 "body must be an http(s) URL\n")
         Just url ->
@@ -1909,7 +1911,7 @@ create! = fn config, body ->
                     Ok (withHeader "location" short (text 201 "${short}\n"))
 
 resolve! : Settings -> Str => Result Response _
-resolve! = fn config, id ->
+resolve! config id =
     case try Db.run! (findLink id) of
         Nothing -> Ok (text 404 "not found\n")
         Just link ->
@@ -1921,7 +1923,7 @@ resolve! = fn config, id ->
 
 -- Stores the URL under a fresh id; `Nothing` when no free id was found.
 store! : Str -> Int => Result (Maybe Str) _
-store! = fn url, attemptsLeft ->
+store! url attemptsLeft =
     if attemptsLeft <= 0 then
         Ok Nothing
     else
@@ -1939,13 +1941,13 @@ alphabet =
 
 -- Seven characters from the alphabet, the lowest digits of `n` in base 62 first.
 newId : U64 -> Str
-newId = fn n ->
+newId n =
     idChars n idLength []
         |> Str.fromUtf8
         |> Result.withDefault ""
 
 idChars : U64 -> Int -> List U8 -> List U8
-idChars = fn n, left, chars ->
+idChars n left chars =
     if left <= 0 then
         chars
     else
@@ -1956,17 +1958,17 @@ idChars = fn n, left, chars ->
         idChars (n // 62) (left - 1) (List.append char chars)
 
 isId : Str -> Bool
-isId = fn s ->
+isId s =
     bytes = Str.toUtf8 s
     List.length bytes == idLength && List.all isAlphanumeric bytes
 
 isAlphanumeric : U8 -> Bool
-isAlphanumeric = fn b ->
+isAlphanumeric b =
     (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
 
 -- An http(s) URL that fits in a header: no line breaks, nothing outside printable ASCII.
 validUrl : List U8 -> Maybe Str
-validUrl = fn body ->
+validUrl body =
     case Str.fromUtf8 body of
         Err _ -> Nothing
         Ok raw ->
@@ -1979,22 +1981,22 @@ validUrl = fn body ->
             if fits && web then Just url else Nothing
 
 isHeaderByte : U8 -> Bool
-isHeaderByte = fn b ->
+isHeaderByte b =
     (b >= 32 && b < 127) || b == '\t'
 
 unixSeconds : I64 -> Int
-unixSeconds = fn millis ->
+unixSeconds millis =
     millis // 1000
 
 text : U16 -> Str -> Response
-text = fn status, body ->
+text status body =
     { status
     , headers = [("content-type", "text/plain; charset=utf-8")]
     , body = Str.toUtf8 body
     }
 
 withHeader : Str -> Str -> Response -> Response
-withHeader = fn name, value, response ->
+withHeader name value response =
     { response | headers = List.append (name, value) response.headers }
 ```
 
@@ -2033,7 +2035,7 @@ init =
     ({ count = 0, paused = False }, Cmd.none)
 
 update : Msg -> Model -> (Model, Cmd Msg)
-update = fn msg, model ->
+update msg model =
     case msg of
         Pressed (Char "q") -> (model, Cmd.quit)
         Pressed (Char "p") -> ({ model | paused = not model.paused }, Cmd.none)
@@ -2041,14 +2043,14 @@ update = fn msg, model ->
         Tick _ -> ({ model | count = model.count + 10 }, Cmd.none)
 
 subscriptions : Model -> Sub Msg
-subscriptions = fn model ->
+subscriptions model =
     if model.paused then
         Sub.onKey Pressed
     else
         Sub.batch [Sub.onKey Pressed, Clock.every 1000 Tick]
 
 view : Model -> View
-view = fn model ->
+view model =
     View.column
         [ View.height 1 (View.text "Counter")
         , View.block "Count" (View.text (String.fromInt model.count))
@@ -2087,12 +2089,12 @@ type alias Activity =
 
 decode : D.Decoder Activity
 decode =
-    D.map2 (fn title, active -> { title, active })
+    D.map2 (fn title active = { title, active })
         (D.field "title" D.string)
         (D.field "active" D.bool)
 
 encode : Activity -> Value
-encode = fn activity ->
+encode activity =
     E.object
         [ ("title", E.string activity.title)
         , ("active", E.bool activity.active)
@@ -2138,7 +2140,7 @@ in one `case`.
 
 ```
 normalize : Str -> Result Str Str
-normalize = fn payload ->
+normalize payload =
     case D.decodeString Activity.decode payload of
         Ok activity -> Ok (E.encode 0 (Activity.encode activity))
         Err problem -> Err (D.errorToString problem)
@@ -2157,7 +2159,7 @@ import Platform.Stdin
 import Platform.Stdout
 
 normalize : Str -> Result Str Str
-normalize = fn payload ->
+normalize payload =
     D.decodeString Activity.decode payload
         |> Result.map Activity.encode
         |> Result.map (E.encode 0)
@@ -2171,7 +2173,7 @@ expect normalize sample == Ok "{\"title\":\"Read the code\",\"active\":true}"
 expect Result.isErr (normalize "{\"active\":true}")
 
 main! : () => {}
-main! = fn () ->
+main! () =
     payload = Stdin.readAll! ()
     case normalize payload of
         Ok json -> Stdout.line! json

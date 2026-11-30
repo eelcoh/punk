@@ -3,7 +3,7 @@
 ## frame with a title around a view, or views above or beside each other:
 ##
 ##     view : Model -> View
-##     view = fn model ->
+##     view model =
 ##         View.column
 ##             [ View.height 1 (View.text "Library")
 ##             , View.block "Books" (View.list model.selected (List.map bookLine model.books))

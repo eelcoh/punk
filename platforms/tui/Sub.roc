@@ -4,7 +4,7 @@ import Tui
 ## `subscriptions` after every update and passes on what it listens to now.
 ##
 ##     subscriptions : Model -> Sub Msg
-##     subscriptions = fn model ->
+##     subscriptions model =
 ##         Sub.batch
 ##             [ Sub.onKey Pressed
 ##             , Sub.onResize Resized

@@ -14,7 +14,7 @@
 //!   from a row as it was to a row as it is now:
 //!
 //!       migrate links
-//!           fn old -> { old | owner = "anonymous", createdAt = old.created }
+//!           fn old = { old | owner = "anonymous", createdAt = old.created }
 //!
 //!   A field that is `old.x` is the column `x`, renamed; another value is
 //!   computed in the database for the rows there are (the same expressions
@@ -47,7 +47,7 @@ const Op = query.Op;
 /// `migrate links` and its function, as the parser reads it.
 pub const MigrateDecl = struct {
     table: []const u8,
-    /// `fn old -> { old | ... }`; null for a rename without other changes
+    /// `fn old = { old | ... }`; null for a rename without other changes
     /// and for a removal.
     func: ?*Expr,
     /// `migrate links from urls`: the table's name in schema.sql.
@@ -408,7 +408,7 @@ fn tableChange(e: *Emitter, t: *const Table, snap: *const Snap, mig: ?MigrateDec
         for (t.columns) |*c| if (snap.column(c.name) == null) try plan.steps.append(a, .{ .column = c, .how = .empty });
         for (snap.columns) |old| try plan.steps.append(a, .{ .column = t.column(old.name).?, .how = .{ .keep = old.name } });
     } else {
-        const m = mig orelse return e.errAtRule(t.decl.name, .migration, try std.fmt.allocPrint(a, "the table '{s}' changed since the last version in schema.sql ({s}), so its rows need a migration: a function from a row as it was to a row as it is now, as in\n\n    migrate {s}\n        fn old -> {{ old | ... }}\n", .{ t.decl.name, try describeChange(a, t, snap), t.decl.name }));
+        const m = mig orelse return e.errAtRule(t.decl.name, .migration, try std.fmt.allocPrint(a, "the table '{s}' changed since the last version in schema.sql ({s}), so its rows need a migration: a function from a row as it was to a row as it is now, as in\n\n    migrate {s}\n        fn old = {{ old | ... }}\n", .{ t.decl.name, try describeChange(a, t, snap), t.decl.name }));
         try plan.fromMigration(m);
     }
     try plan.write(body, report);
@@ -473,15 +473,15 @@ const Plan = struct {
             const x = query.unparen(m.func orelse break :blk null);
             if (x.* != .lambda or x.lambda.params.len != 1 or x.lambda.body.stmts.len > 0 or x.lambda.body.result == null) break :blk null;
             break :blk x.lambda;
-        } orelse return e.errAtRule(m.table, .migration, try std.fmt.allocPrint(a, "a migration is a function of the old row that gives the new one: migrate {s}\n    fn old -> {{ old | ... }}", .{m.table}));
+        } orelse return e.errAtRule(m.table, .migration, try std.fmt.allocPrint(a, "a migration is a function of the old row that gives the new one: migrate {s}\n    fn old = {{ old | ... }}", .{m.table}));
         const row: ?[]const u8 = switch (lam.params[0].*) {
             .ident => |n| n,
             .underscore => null,
-            else => return e.errAtRule(m.table, .migration, "the function of a migration takes the old row as a name, as in (fn old -> ...)"),
+            else => return e.errAtRule(m.table, .migration, "the function of a migration takes the old row as a name, as in (fn old = ...)"),
         };
         const body = query.unparen(lam.body.result.?);
         if (body.* != .record) {
-            return e.errAtRule(query.exprText(body) orelse m.table, .migration, try std.fmt.allocPrint(a, "a migration gives the new row as a record: fn old -> {{ old | ... }} or {{ {s} }}", .{try columnList(a, t)}));
+            return e.errAtRule(query.exprText(body) orelse m.table, .migration, try std.fmt.allocPrint(a, "a migration gives the new row as a record: fn old = {{ old | ... }} or {{ {s} }}", .{try columnList(a, t)}));
         }
         const rec = body.record;
         const keeps_rest = if (rec.base) |b| blk: {
@@ -532,7 +532,7 @@ const Plan = struct {
                 try plan.steps.append(a, .{ .column = c, .how = .{ .keep = old.name } });
                 continue;
             };
-            return e.errAtRule(m.table, .migration, try std.fmt.allocPrint(a, "the migration of '{s}' doesn't say what '{s}' is for the rows there are: fn old -> {{ old | {s} = ... }}", .{ t.decl.name, c.name, c.name }));
+            return e.errAtRule(m.table, .migration, try std.fmt.allocPrint(a, "the migration of '{s}' doesn't say what '{s}' is for the rows there are: fn old = {{ old | {s} = ... }}", .{ t.decl.name, c.name, c.name }));
         }
     }
 

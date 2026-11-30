@@ -14,12 +14,12 @@ type alias Link = { url : Str, created : Int }
 
 link : D.Decoder Link
 link =
-    D.map2 (fn url, created -> { url, created })
+    D.map2 (fn url created = { url, created })
         (D.field "url" D.string)
         (D.field "created" D.int)
 
 encodeLink : Link -> Str
-encodeLink = fn l ->
+encodeLink l =
     E.object [("url", E.string l.url), ("created", E.int l.created)]
         |> E.encode 0
 

@@ -7,7 +7,7 @@ import Time
 ##
 ##     linkDecoder : Doc.Decoder Link
 ##     linkDecoder =
-##         Doc.map3 (fn id, url, created -> { id, url, created })
+##         Doc.map3 (fn id url created = { id, url, created })
 ##             (Doc.field "_id" Doc.text)
 ##             (Doc.field "url" Doc.text)
 ##             (Doc.field "created" Doc.int)

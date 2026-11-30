@@ -9,7 +9,7 @@ import Platform.Random
 only the files named on the command line. Run with `out.txt` as argument.
 -}
 
-main! = fn () ->
+main! () =
     Stdout.line! "clock after 2026: ${yesNo (Clock.now! () > 1767225600000)}"
     Stdout.line! "elapsed is small: ${yesNo (Clock.elapsed! () < 60000)}"
     Stdout.line! "two random numbers differ: ${yesNo (Random.u64! () != Random.u64! ())}"
@@ -20,10 +20,10 @@ main! = fn () ->
         Err (FileErr msg) -> Stdout.line! msg
 
 yesNo : Bool -> Str
-yesNo = fn answer ->
+yesNo answer =
     if answer then "yes" else "no"
 
-report! = fn what, result ->
+report! what result =
     case result of
         Ok _ -> Stdout.line! "${what}: ok"
         Err (FileErr msg) -> Stdout.line! "${what}: ${msg}"

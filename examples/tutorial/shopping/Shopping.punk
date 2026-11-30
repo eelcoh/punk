@@ -42,14 +42,14 @@ empty =
     { items = [], selected = 0, mode = Browsing }
 
 subscriptions : Model -> Sub Msg
-subscriptions = fn _ ->
+subscriptions _ =
     Sub.onKey Pressed
 
 -- ANCHOR_END: model
 
 -- ANCHOR: update
 update : Msg -> Model -> (Model, Cmd Msg)
-update = fn msg, model ->
+update msg model =
     case msg of
         Pressed key ->
             case model.mode of
@@ -57,7 +57,7 @@ update = fn msg, model ->
                 Adding name -> edit key name model
 
 browse : Tui.Key -> Model -> (Model, Cmd Msg)
-browse = fn key, model ->
+browse key model =
     case key of
         Char "q" -> (model, Cmd.quit)
         Char "a" -> ({ model | mode = Adding "" }, Cmd.none)
@@ -68,7 +68,7 @@ browse = fn key, model ->
         _ -> (model, Cmd.none)
 
 edit : Tui.Key -> Str -> Model -> (Model, Cmd Msg)
-edit = fn key, name, model ->
+edit key name model =
     case key of
         Enter -> (add name model, Cmd.none)
         Esc -> ({ model | mode = Browsing }, Cmd.none)
@@ -81,7 +81,7 @@ edit = fn key, name, model ->
 -- ANCHOR: changes
 -- A new item at the end of the list, selected; an empty name adds nothing.
 add : Str -> Model -> Model
-add = fn name, model ->
+add name model =
     if String.isEmpty (String.trim name) then
         { model | mode = Browsing }
     else
@@ -93,10 +93,10 @@ add = fn name, model ->
         }
 
 toggle : Model -> Model
-toggle = fn model ->
+toggle model =
     items =
         List.indexedMap
-            (fn i, item ->
+            (fn i item =
                 if i == model.selected then
                     { item | done = not item.done }
                 else
@@ -106,7 +106,7 @@ toggle = fn model ->
     { model | items = items }
 
 remove : Model -> Model
-remove = fn model ->
+remove model =
     items =
         List.take model.selected model.items
             ++ List.drop (model.selected + 1) model.items
@@ -114,16 +114,16 @@ remove = fn model ->
 
 -- Selects the item at `i`, kept within the list.
 select : Int -> Model -> Model
-select = fn i, model ->
+select i model =
     { model | selected = max 0 (min (List.length model.items - 1) i) }
 
 -- The text without its last character (which can be more than one byte).
 dropLast : Str -> Str
-dropLast = fn text ->
+dropLast text =
     bytes = Str.toUtf8 text
     List.range 1 4
         |> List.filterMap
-            (fn n -> Str.fromUtf8 (List.take (List.length bytes - n) bytes))
+            (fn n = Str.fromUtf8 (List.take (List.length bytes - n) bytes))
         |> List.head
         |> Maybe.withDefault ""
 
@@ -131,7 +131,7 @@ dropLast = fn text ->
 
 -- ANCHOR: view
 view : Model -> View
-view = fn model ->
+view model =
     View.column
         [ View.height 1 (View.paragraph [[View.span [View.bold] "Shopping"]])
         , View.block
@@ -141,19 +141,19 @@ view = fn model ->
         ]
 
 title : Model -> Str
-title = fn model ->
-    left = List.length (List.filter (fn item -> not item.done) model.items)
+title model =
+    left = List.length (List.filter (fn item = not item.done) model.items)
     "${String.fromInt left} to get"
 
 itemLine : Item -> View.Line
-itemLine = fn item ->
+itemLine item =
     if item.done then
         [View.span [View.fg Green] "✓ ", View.span [View.dim] item.name]
     else
         [View.plain "  ", View.plain item.name]
 
 bottomLine : Model -> View
-bottomLine = fn model ->
+bottomLine model =
     case model.mode of
         Browsing ->
             View.paragraph

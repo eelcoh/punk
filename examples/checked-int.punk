@@ -4,7 +4,7 @@ import Platform.Stdout
 
 -- In cents. Each failed operation returns before the next one runs.
 shareCost : Int -> Int -> Int -> Int -> Int -> Result Int (DivByZero | Overflow)
-shareCost = fn quantity, unitPrice, fee, discount, people ->
+shareCost quantity unitPrice fee discount people =
     subtotal = try Int.checkedMul quantity unitPrice
     total =
         subtotal
@@ -13,13 +13,13 @@ shareCost = fn quantity, unitPrice, fee, discount, people ->
     total |> Int.checkedDiv people
 
 describe : Result Int (DivByZero | Overflow) -> Str
-describe = fn result ->
+describe result =
     case result of
         Ok cents -> String.fromInt cents
         Err DivByZero -> "division by zero"
         Err Overflow -> "overflow"
 
-main! = fn () ->
+main! () =
     Stdout.line! "share: ${describe (shareCost 2 350 100 50 3)}"
     Stdout.line! "multiplication: ${describe (shareCost 2 I64.highest 0 0 2)}"
     Stdout.line! "addition: ${describe (shareCost 1 I64.highest 1 0 2)}"

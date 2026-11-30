@@ -7,7 +7,7 @@ import Platform.Stdin
 import Platform.Stdout
 
 normalize : Str -> Result Str Str
-normalize = fn payload ->
+normalize payload =
     D.decodeString Activity.decode payload
         |> Result.map Activity.encode
         |> Result.map (E.encode 0)
@@ -21,7 +21,7 @@ expect normalize sample == Ok "{\"title\":\"Read the code\",\"active\":true}"
 expect Result.isErr (normalize "{\"active\":true}")
 
 main! : () => {}
-main! = fn () ->
+main! () =
     payload = Stdin.readAll! ()
     case normalize payload of
         Ok json -> Stdout.line! json

@@ -58,25 +58,25 @@ table todos : Todo
 allTodos : Db.Query (List Todo)
 allTodos =
     todos
-        |> Db.sortBy (fn todo -> todo.title)
+        |> Db.sortBy (fn todo = todo.title)
         |> Db.all
 
 findTodo : Str -> Db.Query (Maybe Todo)
-findTodo = fn id ->
+findTodo id =
     todos
-        |> Db.filter (fn todo -> todo.id == id)
+        |> Db.filter (fn todo = todo.id == id)
         |> Db.first
 
 changeTodo : Str -> Change -> Db.Query Int
-changeTodo = fn id, c ->
+changeTodo id c =
     todos
-        |> Db.filter (fn todo -> todo.id == id)
-        |> Db.update (fn todo -> { todo | title = c.title, done = c.done })
+        |> Db.filter (fn todo = todo.id == id)
+        |> Db.update (fn todo = { todo | title = c.title, done = c.done })
 
 removeTodo : Str -> Db.Query Int
-removeTodo = fn id ->
+removeTodo id =
     todos
-        |> Db.filter (fn todo -> todo.id == id)
+        |> Db.filter (fn todo = todo.id == id)
         |> Db.delete
 
 -- ANCHOR_END: queries
@@ -96,20 +96,20 @@ type alias NewTodo =
 
 newTodo : D.Decoder NewTodo
 newTodo =
-    D.map3 (fn title, estimate, details -> { title, estimate, details })
+    D.map3 (fn title estimate details = { title, estimate, details })
         (D.field "title" D.string)
         (D.maybe (D.field "estimate" D.dec))
         (D.maybe (D.field "details" D.value))
 
 change : D.Decoder Change
 change =
-    D.map2 (fn title, done -> { title, done })
+    D.map2 (fn title done = { title, done })
         (D.field "title" D.string)
         (D.field "done" D.bool)
 
 -- JSON out: what a client gets.
 encodeTodo : Todo -> Value
-encodeTodo = fn todo ->
+encodeTodo todo =
     E.object
         [ ("id", E.string todo.id)
         , ("title", E.string todo.title)
@@ -122,7 +122,7 @@ encodeTodo = fn todo ->
 
 -- ANCHOR: routes
 handle! : Settings -> Request => Response
-handle! = fn _, req ->
+handle! _ req =
     case route! req of
         Ok response -> response
         Err (PgErr problem) ->
@@ -133,7 +133,7 @@ handle! = fn _, req ->
             problemJson 500 "internal error"
 
 route! : Request => Result Response _
-route! = fn req ->
+route! req =
     case toRoute req of
         Just AllTodos -> list! ()
         Just CreateTodo -> create! req.body
@@ -152,7 +152,7 @@ type Route
 
 -- The route of a request, `Nothing` when there is no such route.
 toRoute : Request -> Maybe Route
-toRoute = fn req ->
+toRoute req =
     case (Http.method req, Http.segments req) of
         (Get, ["todos"]) -> Just AllTodos
         (Post, ["todos"]) -> Just CreateTodo
@@ -171,12 +171,12 @@ expect toRoute (Http.request Patch "/todos/t7") == Nothing
 
 -- ANCHOR: handlers
 list! : () => Result Response _
-list! = fn () ->
+list! () =
     found = try Db.run! allTodos
     Ok (json 200 (E.list encodeTodo found))
 
 create! : List U8 => Result Response _
-create! = fn body ->
+create! body =
     case decodeBody newTodo body of
         Err problem -> Ok (problemJson 400 problem)
         Ok new ->
@@ -191,13 +191,13 @@ create! = fn body ->
             Ok (json 201 (encodeTodo todo))
 
 show! : Str => Result Response _
-show! = fn id ->
+show! id =
     case try Db.run! (findTodo id) of
         Nothing -> Ok (problemJson 404 "no todo ${id}")
         Just todo -> Ok (json 200 (encodeTodo todo))
 
 update! : Str -> List U8 => Result Response _
-update! = fn id, body ->
+update! id body =
     case decodeBody change body of
         Err problem -> Ok (problemJson 400 problem)
         Ok c ->
@@ -205,7 +205,7 @@ update! = fn id, body ->
             show! id
 
 remove! : Str => Result Response _
-remove! = fn id ->
+remove! id =
     count = try Db.run! (removeTodo id)
     if count == 0 then
         Ok (problemJson 404 "no todo ${id}")
@@ -217,7 +217,7 @@ remove! = fn id ->
 -- ANCHOR: helpers
 -- The body as JSON, decoded; the error says what was wrong.
 decodeBody : D.Decoder a -> List U8 -> Result a Str
-decodeBody = fn decoder, body ->
+decodeBody decoder body =
     case Str.fromUtf8 body of
         Err _ -> Err "the body is not UTF-8"
         Ok text ->
@@ -225,13 +225,13 @@ decodeBody = fn decoder, body ->
                 |> Result.mapError D.errorToString
 
 json : U16 -> Value -> Response
-json = fn status, value ->
+json status value =
     { status
     , headers = [("content-type", "application/json")]
     , body = Str.toUtf8 (E.encode 0 value)
     }
 
 problemJson : U16 -> Str -> Response
-problemJson = fn status, message ->
+problemJson status message =
     json status (E.object [("error", E.string message)])
 -- ANCHOR_END: helpers

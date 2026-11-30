@@ -59,7 +59,7 @@ next page) or a `Maybe` of one.
 The four lines after it are the table's security policy, and all four are
 required: who may read, insert, update and delete rows. This API has no
 users yet, so `everyone` may do everything. With users, a policy is a
-function of the user and the row, such as `read fn user, note -> note.owner
+function of the user and the row, such as `read fn user note = note.owner
 == user.id`, and Postgres itself enforces it as row-level security.
 
 Run `punk check` now:

@@ -355,7 +355,7 @@ first three are issues on eelcoh/punk; the order is by impact.
 
 ### Gap 1. A small JSON body stops the server
 
-Issue [#74](https://github.com/eelcoh/punk/issues/74). **Fixed** in the same pull request: nesting deeper than 128 levels is a parse error.
+Issue [#74](https://github.com/eelcoh/punk/issues/74). **Fixed**: nesting deeper than 128 levels is a parse error.
 
 `Json.Value.parse` (and so `D.decodeString`) recurses once per level of
 nesting without a limit. A worker thread of the server has a 256 KiB stack,
@@ -371,7 +371,7 @@ requests (T4).
 
 ### Gap 2. Raw SQL can change who the database thinks the user is
 
-Issue [#75](https://github.com/eelcoh/punk/issues/75). **Fixed** in the same pull request as this document: P303 rejects such SQL, and the Postgres host refuses it too (also when it comes from a Roc module, gap 3), with a test against a real database.
+Issue [#75](https://github.com/eelcoh/punk/issues/75). **Fixed**: P303 rejects such SQL, and the Postgres host refuses it too (also when it comes from a Roc module, gap 3), with a test against a real database.
 
 The policies read the user from the setting `punk.user_id`. The app's role
 may set custom settings, and P303 doesn't look at what a statement does, so

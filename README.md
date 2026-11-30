@@ -9,7 +9,8 @@ punk limits what an agent can do instead of asking it to behave: design rules
 the compiler enforces (no `crash`, only literal SQL, a policy on every table
 that becomes row-level security in Postgres), effects only through the
 capabilities a platform hands out, and errors that `punk check --json` gives
-to an agent with a code and a place.
+to an agent with a code and a place. What that does and doesn't protect
+against, threat by threat, is in [docs/security.md](docs/security.md).
 
 Underneath is a small language for real applications: Elm's syntax and
 habits (whitespace, `f a b`, `|>`, `case ... of`, `Maybe`, hand-written JSON
@@ -89,6 +90,7 @@ zig-out/bin/punk fmt examples/elm.punk
 | `packages/json` | Elm-style `Json.Decode` / `Json.Encode` |
 | `examples/` | example apps, and the golden tests' programs |
 | `skills/`, `templates/` | agent skills per task (`SKILL.md`), and an `AGENTS.md` per platform for new apps |
+| `docs/security.md` | the security model: trust boundaries, what punk promises per threat and per deployment target, known gaps |
 | `docs/tutorial/` | the tutorial (mdBook; its code is included from `examples/`) |
 | `editors/vscode/` | the VS Code extension ([README](editors/vscode/README.md)) |
 | `install.sh`, `tools/release/` | installing a release, and packing one |

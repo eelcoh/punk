@@ -11,6 +11,7 @@
 - [Settings and a secret](settings.md)
 - [In a container](container.md)
 - [As a unikernel](unikernel.md)
+- [Users with tokens](users.md)
 - [Next steps](next.md)
 
 # About punk-lang

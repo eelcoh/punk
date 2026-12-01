@@ -580,10 +580,7 @@ pub extern "C" fn roc_kv_delete(key: RocStr) -> RocTry {
 /// Escapes ASCII control characters (including CR and LF) so untrusted request data logged by
 /// the app cannot forge new log lines.
 fn sanitize_log(message: &str) -> std::borrow::Cow<'_, str> {
-    if !message
-        .bytes()
-        .any(|b| b < 0x20 || b == 0x7f)
-    {
+    if !message.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return std::borrow::Cow::Borrowed(message);
     }
     let mut out = String::with_capacity(message.len());
@@ -981,9 +978,15 @@ mod tests {
         use super::sanitize_log;
         use std::borrow::Cow;
 
-        assert!(matches!(sanitize_log("hello world"), Cow::Borrowed("hello world")));
+        assert!(matches!(
+            sanitize_log("hello world"),
+            Cow::Borrowed("hello world")
+        ));
         assert_eq!(sanitize_log("line1\nline2"), "line1\\nline2");
-        assert_eq!(sanitize_log("a\r\nb\tc\x00d\x7fe"), "a\\r\\nb\\tc\\x00d\\x7fe");
+        assert_eq!(
+            sanitize_log("a\r\nb\tc\x00d\x7fe"),
+            "a\\r\\nb\\tc\\x00d\\x7fe"
+        );
     }
 
     #[test]
@@ -1010,7 +1013,11 @@ mod tests {
                 status: bad_status,
             };
             let resp = to_http(&bad);
-            assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR, "status {bad_status}");
+            assert_eq!(
+                resp.status(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "status {bad_status}"
+            );
             assert_eq!(resp.body(), b"internal error\n");
         }
 
@@ -1022,7 +1029,10 @@ mod tests {
             }]),
             status: 200,
         };
-        assert_eq!(to_http(&bad_header_value).status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            to_http(&bad_header_value).status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
 
         let bad_header_name = RocResponse {
             body: RocList::empty(),
@@ -1032,6 +1042,9 @@ mod tests {
             }]),
             status: 200,
         };
-        assert_eq!(to_http(&bad_header_name).status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            to_http(&bad_header_name).status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
     }
 }

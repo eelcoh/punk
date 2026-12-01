@@ -131,6 +131,14 @@ fn tokenize(a: Allocator, literal: []const u8) Allocator.Error![]Tok {
         } else if (std.ascii.isAlphabetic(c) or c == '_') {
             var j = i;
             while (j < s.len and (std.ascii.isAlphanumeric(s[j]) or s[j] == '_' or s[j] == '$')) j += 1;
+            if (j == i + 1 and (c == 'E' or c == 'e') and j < s.len and s[j] == '\'') {
+                // An escape string: `E'...'`, where a backslash (`\\` in the punk
+                // literal) escapes the next character, so `E'it\\'s'` is one string.
+                const end = escapeStringEnd(s, j);
+                try toks.append(a, .{ .kind = .string, .text = s[j..end] });
+                i = end;
+                continue;
+            }
             try toks.append(a, .{ .kind = .ident, .text = s[i..j] });
             i = j;
         } else if (c == ':' and i + 1 < s.len and s[i + 1] == ':') {
@@ -555,6 +563,32 @@ const Meet = union(enum) {
     column: struct { c: *const Column, compare: bool },
 };
 
+/// End offset (exclusive) of the escape string whose opening `'` is at `start`,
+/// in the text of a punk string literal: a SQL backslash is `\\` there, and
+/// it escapes the SQL character after it (itself maybe a punk escape like `\\`).
+fn escapeStringEnd(s: []const u8, start: usize) usize {
+    var k = start + 1;
+    while (k < s.len) {
+        if (s[k] == '\\') {
+            if (k + 1 < s.len and s[k + 1] == '\\') {
+                k += 2;
+                if (k < s.len and s[k] == '\\') k += 2 else k += 1;
+            } else {
+                k += 2; // a punk escape such as `\n`
+            }
+        } else if (s[k] == '\'') {
+            if (k + 1 < s.len and s[k + 1] == '\'') {
+                k += 2;
+            } else {
+                return k + 1;
+            }
+        } else {
+            k += 1;
+        }
+    }
+    return s.len;
+}
+
 /// End offset (exclusive) of a dollar-quote opener (`$$` or `$tag$`) at `start`.
 fn dollarQuoteEnd(s: []const u8, start: usize) ?usize {
     var j = start + 1;
@@ -609,14 +643,17 @@ fn quotedIsSetConfig(text: []const u8) bool {
 
 /// The token that makes a statement change the session: `SET` (also `SET
 /// ROLE`, `SET SESSION AUTHORIZATION`), `RESET`, `DISCARD`, `DO`, `CALL` or
-/// `EXECUTE` at the start, a call of `set_config`, or text naming one of
-/// punk's settings (`'punk.user_id'`). A prepared statement is one statement,
+/// `EXECUTE` at the start, a call of `set_config`, `UESCAPE`, or text naming
+/// one of punk's settings (`'punk.user_id'`). A prepared statement is one statement,
 /// so only the first token can start one.
 fn sessionChange(toks: []const Tok) ?Tok {
     const first = toks[0];
     if (first.is("set") or first.is("reset") or first.is("discard") or first.is("do") or first.is("call") or first.is("execute")) return first;
     for (toks) |t| {
         if (t.is("set_config") or (t.kind == .quoted and quotedIsSetConfig(t.text))) return t;
+        // `UESCAPE` picks another escape character for a `U&` name, which could spell
+        // `set_config` in a way `quotedIsSetConfig` doesn't decode.
+        if (t.is("uescape")) return t;
         if ((t.kind == .string or t.kind == .quoted) and std.ascii.findIgnoreCase(t.text, "punk.") != null) return t;
     }
     return null;

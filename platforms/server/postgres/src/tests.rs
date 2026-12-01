@@ -290,6 +290,9 @@ fn sql_that_changes_the_session_is_refused() {
         "SELECT pg_catalog.SET_CONFIG('x', 'y', false)",
         "SELECT \"set_config\"('punk.user_id', 'ann', false)",
         "SELECT U&\"set\\005fconfig\"('punk.user_id', 'ann', false)",
+        "SELECT U&\"set!005fconfig\" UESCAPE '!' ('punk.user_id', 'ann', false)",
+        "SELECT E'a\\'' , set_config('punk.user_id', 'ann', false) --'",
+        "SELECT e'\\\\', set_config('punk.user_id', 'ann', false)",
     ] {
         assert!(changes_session(sql).is_some(), "{sql}");
     }
@@ -301,6 +304,8 @@ fn sql_that_changes_the_session_is_refused() {
         "SELECT settings FROM preferences",
         "SELECT 'set_config' FROM notes",
         "SELECT $tag$set_config$tag$ FROM notes",
+        "SELECT E'it\\'s set_config' FROM notes",
+        "SELECT name FROM notes WHERE name = 'e' OR note = E'\\\\'",
     ] {
         assert_eq!(changes_session(sql), None, "{sql}");
     }

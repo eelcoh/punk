@@ -598,12 +598,14 @@ impl Grants for Postgres {
 }
 
 /// Whether a statement changes the session, and the word that does: `SET` (also `SET ROLE`),
-/// `RESET`, `DISCARD`, `DO`, `CALL` or `EXECUTE` at the start, or a call of `set_config`
-/// anywhere. The policies read who the user is from punk's settings, which `Db.runAs!` sets for
-/// one transaction; a setting made for the session would outlive the request on a connection of
-/// the pool. punk rejects such SQL when it compiles (P303); this also covers SQL that didn't go
+/// `RESET`, `DISCARD`, `DO`, `CALL` or `EXECUTE` at the start, a call of `set_config` anywhere,
+/// or `UESCAPE` anywhere (it could spell `set_config` in a way this scan doesn't decode). The
+/// policies read who the user is from punk's settings, which `Db.runAs!` sets for one
+/// transaction; a setting made for the session would outlive the request on a connection of the
+/// pool. punk rejects such SQL when it compiles (P303); this also covers SQL that didn't go
 /// through that check. A prepared statement is one statement, so only its first SQL word can
-/// start one (after skipping whitespace and `--` / nested `/* ... */` comments).
+/// start one (after skipping whitespace and `--` / nested `/* ... */` comments). Strings
+/// (`'...'`, `E'...'`, `$tag$...$tag$`) and comments are skipped, so words in them don't count.
 fn changes_session(sql: &str) -> Option<&'static str> {
     let bytes = sql.as_bytes();
     let mut i = 0;
@@ -642,18 +644,7 @@ fn changes_session(sql: &str) -> Option<&'static str> {
         }
         // Single-quoted string literal: `'...'` with `''` escapes.
         if b == b'\'' {
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\'' {
-                    if bytes.get(i + 1) == Some(&b'\'') {
-                        i += 2;
-                        continue;
-                    }
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
+            i = skip_string(bytes, i, false);
             first_word = false;
             continue;
         }
@@ -676,7 +667,10 @@ fn changes_session(sql: &str) -> Option<&'static str> {
             continue;
         }
         // Unicode-escaped quoted identifier: `U&"..."`
-        if (b == b'U' || b == b'u') && bytes.get(i + 1) == Some(&b'&') && bytes.get(i + 2) == Some(&b'"') {
+        if (b == b'U' || b == b'u')
+            && bytes.get(i + 1) == Some(&b'&')
+            && bytes.get(i + 2) == Some(&b'"')
+        {
             let (ident, next) = read_unicode_ident(bytes, i + 3);
             i = next;
             if ident.eq_ignore_ascii_case("set_config") {
@@ -699,10 +693,24 @@ fn changes_session(sql: &str) -> Option<&'static str> {
         if b.is_ascii_alphabetic() || b == b'_' {
             let start = i;
             i += 1;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$') {
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$')
+            {
                 i += 1;
             }
             let word = &sql[start..i];
+            // Escape string literal: `E'...'`, where a backslash escapes the next character
+            // (`E'it\'s'`), so `\'` does not end it.
+            if word.eq_ignore_ascii_case("E") && bytes.get(i) == Some(&b'\'') {
+                i = skip_string(bytes, i, true);
+                first_word = false;
+                continue;
+            }
+            // `UESCAPE` picks another escape character for a `U&` identifier or string, which
+            // could spell `set_config` in a way this scan doesn't decode; refuse it outright.
+            if word.eq_ignore_ascii_case("UESCAPE") {
+                return Some("UESCAPE");
+            }
             if first_word {
                 first_word = false;
                 if let Some(hit) = ["SET", "RESET", "DISCARD", "DO", "CALL", "EXECUTE"]
@@ -722,6 +730,22 @@ fn changes_session(sql: &str) -> Option<&'static str> {
         i += 1;
     }
     None
+}
+
+/// End offset (exclusive) of the single-quoted string literal whose opening `'` is at `start`.
+/// `''` is a quote inside it; with `backslash` (an `E'...'` string) a backslash also escapes the
+/// next character.
+fn skip_string(bytes: &[u8], start: usize, backslash: bool) -> usize {
+    let mut i = start + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if backslash => i += 2,
+            b'\'' if bytes.get(i + 1) == Some(&b'\'') => i += 2,
+            b'\'' => return i + 1,
+            _ => i += 1,
+        }
+    }
+    bytes.len()
 }
 
 /// End offset (exclusive) of a dollar-quote opener (`$$` or `$tag$`) starting at `start`, if any.

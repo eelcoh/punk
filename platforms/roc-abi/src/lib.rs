@@ -396,7 +396,12 @@ impl<T: Element> Drop for RocList<T> {
 
 /// `Try(Str, [SomeErr(Str)])` and `Try({}, [SomeErr(Str)])`: the payload, then the tag. Tags are
 /// numbered in alphabetical order: `Err` is 0, `Ok` is 1. For `Ok({})` the payload is unused.
+///
+/// This type intentionally has no `Drop` implementation: it is only for returning a value across
+/// the C ABI to Roc, which takes ownership of the payload and frees it. Dropping a `RocTry` on
+/// the Rust side without returning it to Roc would leak a heap-allocated `RocStr`.
 #[repr(C)]
+#[must_use = "RocTry has no Drop and must be returned across FFI to Roc"]
 pub struct RocTry {
     payload: ManuallyDrop<RocStr>,
     tag: u8,

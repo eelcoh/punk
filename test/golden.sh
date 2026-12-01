@@ -181,10 +181,10 @@ check_capabilities() {
     fi
 }
 
-find examples -name capabilities.json | sort > "$work/capabilities"
+find examples -name capabilities.json | sort > "$work/capabilities.list"
 while IFS= read -r derived; do
     check_capabilities "$derived"
-done < "$work/capabilities"
+done < "$work/capabilities.list"
 
 # A buffer can differ from the app on disk. Both modes need the nested
 # module: the table row alias is defined there.

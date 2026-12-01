@@ -577,19 +577,44 @@ pub extern "C" fn roc_kv_delete(key: RocStr) -> RocTry {
     })
 }
 
+/// Escapes ASCII control characters (including CR and LF) so untrusted request data logged by
+/// the app cannot forge new log lines.
+fn sanitize_log(message: &str) -> std::borrow::Cow<'_, str> {
+    if !message
+        .bytes()
+        .any(|b| b < 0x20 || b == 0x7f)
+    {
+        return std::borrow::Cow::Borrowed(message);
+    }
+    let mut out = String::with_capacity(message.len());
+    for ch in message.chars() {
+        match ch {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                use std::fmt::Write;
+                let _ = write!(out, "\\x{:02x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_log_info(message: RocStr) {
-    tracing::info!("{}", message.as_str());
+    tracing::info!("{}", sanitize_log(message.as_str()));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_log_warn(message: RocStr) {
-    tracing::warn!("{}", message.as_str());
+    tracing::warn!("{}", sanitize_log(message.as_str()));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_log_error(message: RocStr) {
-    tracing::error!("{}", message.as_str());
+    tracing::error!("{}", sanitize_log(message.as_str()));
 }
 
 /// `Postgres.run_host!`: runs one query on the app's database, with the settings of its
@@ -949,5 +974,64 @@ mod tests {
             b"what do ya want for nothing?",
             &mac
         ));
+    }
+
+    #[test]
+    fn sanitize_log_escapes_newlines_and_control_chars() {
+        use super::sanitize_log;
+        use std::borrow::Cow;
+
+        assert!(matches!(sanitize_log("hello world"), Cow::Borrowed("hello world")));
+        assert_eq!(sanitize_log("line1\nline2"), "line1\\nline2");
+        assert_eq!(sanitize_log("a\r\nb\tc\x00d\x7fe"), "a\\r\\nb\\tc\\x00d\\x7fe");
+    }
+
+    #[test]
+    fn to_http_passes_valid_response_and_rejects_bad_status_or_headers() {
+        use super::{RocList, RocPair, RocResponse, RocStr, StatusCode, to_http};
+
+        let ok = RocResponse {
+            body: RocList::from_bytes(b"hello"),
+            headers: RocList::from_vec(vec![RocPair {
+                first: RocStr::new("x-test"),
+                second: RocStr::new("value"),
+            }]),
+            status: 201,
+        };
+        let resp = to_http(&ok);
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        assert_eq!(resp.headers().get("x-test").unwrap(), "value");
+        assert_eq!(resp.body(), b"hello");
+
+        for bad_status in [0u16, 99, 1000] {
+            let bad = RocResponse {
+                body: RocList::from_bytes(b"ok"),
+                headers: RocList::empty(),
+                status: bad_status,
+            };
+            let resp = to_http(&bad);
+            assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR, "status {bad_status}");
+            assert_eq!(resp.body(), b"internal error\n");
+        }
+
+        let bad_header_value = RocResponse {
+            body: RocList::empty(),
+            headers: RocList::from_vec(vec![RocPair {
+                first: RocStr::new("x-ok"),
+                second: RocStr::new("good\r\nSet-Cookie: evil=1"),
+            }]),
+            status: 200,
+        };
+        assert_eq!(to_http(&bad_header_value).status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        let bad_header_name = RocResponse {
+            body: RocList::empty(),
+            headers: RocList::from_vec(vec![RocPair {
+                first: RocStr::new("bad header"),
+                second: RocStr::new("value"),
+            }]),
+            status: 200,
+        };
+        assert_eq!(to_http(&bad_header_name).status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 }

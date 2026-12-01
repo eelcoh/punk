@@ -3,6 +3,7 @@ app [Settings, main] { Platform: platform "server", Json: "json" }
 import Platform.Http exposing [Request, Response]
 import Platform.Config
 import Platform.Log
+import Platform.Sim exposing [Simulation]
 import Json.Encode as E
 import Json.Value
 
@@ -51,3 +52,16 @@ json status value =
 problemJson : U16 -> Str -> Response
 problemJson status message =
     json status (E.object [("error", E.string message)])
+
+-- Simulations: requests to the app in a world the test controls (its clock,
+-- randomness, outages, requests at the same time). `cargo test` in
+-- `server/` runs them.
+simulations : List Simulation
+simulations =
+    [ { name = "hello, also twice at the same time", settings = [], run! = hello! } ]
+
+hello! : () => {}
+hello! () =
+    Sim.equal! 200 (Sim.request! (Http.request Get "/hello")).status
+    answers = Sim.together! [Http.request Get "/hello", Http.request Get "/nothing"]
+    Sim.equal! [200, 404] (List.map .status answers)

@@ -7,6 +7,7 @@ import Platform.Uuid
 import Platform.Time exposing [Posix]
 import Platform.Log
 import Platform.Secret
+import Platform.Sim exposing [Simulation]
 import Json.Decode as D
 import Json.Encode as E
 import Json.Value
@@ -313,4 +314,78 @@ milk =
 expect
     Maybe.map (fn note = E.encode 0 (encodeNote note)) milk
         == Just "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Milk\",\"body\":\"2 litres\",\"created\":\"2026-11-24T12:00:00.000Z\"}"
+
 -- ANCHOR_END: tests
+
+-- ANCHOR: simulations
+-- Simulations: requests to the app in a world the test controls. `cargo test`
+-- in `server/` runs each with 20 seeds, on a schema of its own.
+simulations : List Simulation
+simulations =
+    [ { name = "a note is made, shown and removed", settings = testSettings, run! = lifecycle! }
+    , { name = "without the key nothing is stored", settings = testSettings, run! = withoutKey! }
+    , { name = "the database goes down and comes back", settings = testSettings, run! = outage! }
+    , { name = "notes made at the same time are all kept", settings = testSettings, run! = sameTime! }
+    ]
+
+testSettings : List (Str, Str)
+testSettings =
+    [("API_KEY", "a key for the simulations")]
+
+-- A request with a body, with the API key.
+withKey : Str -> Str -> Str -> Request
+withKey method path body =
+    { method
+    , path
+    , query = ""
+    , headers = [("authorization", "Bearer a key for the simulations")]
+    , body = Str.toUtf8 body
+    }
+
+-- The id of the note in a response.
+idOf : Response -> Str
+idOf response =
+    decodeBody (D.field "id" D.string) response.body
+        |> Result.withDefault "no id"
+
+-- How many notes `GET /notes` gives.
+countNotes! : () => Int
+countNotes! () =
+    (Sim.request! (Http.request Get "/notes")).body
+        |> decodeBody (D.list (D.succeed {}))
+        |> Result.map List.length
+        |> Result.withDefault -1
+
+lifecycle! : () => {}
+lifecycle! () =
+    created = Sim.request! (withKey "POST" "/notes" "{\"title\": \"Milk\", \"body\": \"2 litres\"}")
+    Sim.equal! 201 created.status
+    path = "/notes/${idOf created}"
+    Sim.equal! 200 (Sim.request! (Http.request Get path)).status
+    Sim.equal! 204 (Sim.request! (withKey "DELETE" path "")).status
+    Sim.equal! 404 (Sim.request! (Http.request Get path)).status
+    Sim.equal! 404 (Sim.request! (withKey "DELETE" path "")).status
+
+withoutKey! : () => {}
+withoutKey! () =
+    post = Http.request Post "/notes"
+    answer = Sim.request! { post | body = Str.toUtf8 "{\"title\": \"a\", \"body\": \"b\"}" }
+    Sim.equal! 401 answer.status
+    Sim.equal! 0 (countNotes! ())
+
+outage! : () => {}
+outage! () =
+    _ = Sim.request! (withKey "POST" "/notes" "{\"title\": \"Milk\", \"body\": \"2 litres\"}")
+    Sim.down! Database
+    Sim.equal! 503 (Sim.request! (Http.request Get "/notes")).status
+    Sim.equal! 503 (Sim.request! (withKey "POST" "/notes" "{\"title\": \"Eggs\", \"body\": \"6\"}")).status
+    Sim.up! Database
+    Sim.equal! 1 (countNotes! ())
+
+sameTime! : () => {}
+sameTime! () =
+    note title = withKey "POST" "/notes" "{\"title\": \"${title}\", \"body\": \"\"}"
+    answers = Sim.together! [note "a", note "b", note "c", note "d"]
+    Sim.equal! [201, 201, 201, 201] (List.map .status answers)
+    Sim.equal! 4 (countNotes! ())
+-- ANCHOR_END: simulations

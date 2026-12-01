@@ -3,13 +3,16 @@ platform ""
         [Settings : settings] for main : {
             settings : Config.Decoder(settings),
             handle! : settings, Http.Request => Http.Response,
-        }
+        },
+        simulations : List(Sim.Simulation),
     }
-    exposes [Http, Clock, Random, Kv, Config, Secret, Time, Uuid, Log, Postgres, Sql, Row, Db, Mongo, Bson, Doc, Filter, Update]
+    exposes [Http, Clock, Random, Kv, Config, Secret, Time, Uuid, Log, Postgres, Sql, Row, Db, Mongo, Bson, Doc, Filter, Update, Sim]
     packages {}
     provides {
         "roc_check_settings": check_settings_for_host!,
         "roc_handle": handle_for_host!,
+        "roc_simulations": simulations_for_host!,
+        "roc_simulate": simulate_for_host!,
     }
     hosted {
         "roc_clock_now": Clock.now!,
@@ -30,6 +33,13 @@ platform ""
         "roc_pg_run": Postgres.run_host!,
         "roc_random_u64": Random.u64!,
         "roc_secret_verify_hmac_sha256": Secret.verify_hmac_sha256_host!,
+        "roc_sim_advance": Sim.advance!,
+        "roc_sim_down": Sim.down_host!,
+        "roc_sim_failed": Sim.failed_host!,
+        "roc_sim_request": Sim.request_host!,
+        "roc_sim_seed": Sim.seed!,
+        "roc_sim_together": Sim.together_host!,
+        "roc_sim_up": Sim.up_host!,
     }
     targets: {
         inputs_dir: "targets/",
@@ -57,6 +67,7 @@ import Postgres
 import Random
 import Row
 import Secret
+import Sim
 import Sql
 import Time
 import Uuid
@@ -81,4 +92,20 @@ handle_for_host! = |method, path, query, headers, body|
     match Config.decode(Config.settings_host!(), main.settings) {
         Ok(settings) => (main.handle!)(settings, { method, path, query, headers, body })
         Err(_) => { status: 500, headers: [], body: Str.to_utf8("bad settings\n") }
+    }
+
+## Called by the host's simulation runner (`punk_server::sim`): the name and
+## settings of each of the app's simulations, in order. An app without
+## `simulations` has none (punk adds an empty list).
+simulations_for_host! : {} => List({ name : Str, settings : List((Str, Str)) })
+simulations_for_host! = |{}|
+    List.map(simulations, |s| { name: s.name, settings: s.settings })
+
+## Called by the runner to run simulation number `index` once, on a new app
+## with the simulated world set up by the host.
+simulate_for_host! : U64 => {}
+simulate_for_host! = |index|
+    match List.get(simulations, index) {
+        Ok(s) => (s.run!)()
+        Err(_) => {}
     }

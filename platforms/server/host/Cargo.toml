@@ -16,8 +16,15 @@ path = "src/lib.rs"
 ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "d039ab5afb81fe81faa5ce00c41e937e4879ea85" }
 ambit-server = { git = "https://github.com/eelcoh/ambit", rev = "d039ab5afb81fe81faa5ce00c41e937e4879ea85" }
 punk-roc-abi = { path = "../../roc-abi" }
+# The simulated world of `punk_server::sim` (feature `sim`): only tests turn it on.
+ambit-caps-sim = { git = "https://github.com/eelcoh/ambit", rev = "d039ab5afb81fe81faa5ce00c41e937e4879ea85", optional = true }
 # HMAC-SHA256 for `Secret.verifyHmacSha256!` (HS256 JSON Web Tokens): pure Rust, the versions
 # the Postgres and Mongo drivers already use for SCRAM, so apps on them get no new crates.
 hmac = "0.13.0"
 sha2 = "0.11.1"
 tracing = "0.1"
+
+[features]
+# Runs the app's `simulations` (platforms/server/Sim.roc): `punk_server::sim::Simulations`. An
+# app's crate turns it on for its tests only, so a server doesn't carry the simulated world.
+sim = ["dep:ambit-caps-sim"]

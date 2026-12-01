@@ -18,6 +18,7 @@ pub use database::{
     Database, DbError, Rows, Transaction, Value, is_decimal, parse_uuid, uuid_text,
 };
 pub mod documents;
+pub mod sim;
 pub use documents::{
     Accumulator, Change, Comparison, Doc, Documents, DocumentsTransaction, Filter, Order, Search,
     Stage,
@@ -32,7 +33,7 @@ pub use punk_roc_abi::{live_bytes, thread_live_bytes};
 /// The app's result: `Http.Response` of `platforms/server/Http.roc`. Fields of the same alignment
 /// are in alphabetical order, the `U16` comes last.
 #[repr(C)]
-struct RocResponse {
+pub struct RocResponse {
     body: RocList<u8>,
     headers: RocList<RocPair>,
     status: u16,
@@ -255,6 +256,25 @@ fn to_http(response: &RocResponse) -> Response {
     http
 }
 
+/// An HTTP response as the app's `Http.Response`, for a simulation that sent the request.
+#[cfg(feature = "sim")]
+fn to_roc_response(response: Response) -> RocResponse {
+    let status = response.status().as_u16();
+    let headers = response
+        .headers()
+        .iter()
+        .map(|(name, value)| RocPair {
+            first: RocStr::new(name.as_str()),
+            second: RocStr::new(&String::from_utf8_lossy(value.as_bytes())),
+        })
+        .collect();
+    RocResponse {
+        body: RocList::from_vec(response.into_body()),
+        headers: RocList::from_vec(headers),
+        status,
+    }
+}
+
 fn internal_error() -> Response {
     let mut response = Response::new(b"internal error\n".to_vec());
     *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
@@ -375,8 +395,10 @@ fn with_app<R>(app: &App, f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// Gives a hosted function the app whose request is running.
+/// Gives a hosted function the app whose request is running. Each effect of the app passes
+/// here, so this is where a simulation's `Sim.together!` may let another request go first.
 fn app<R>(f: impl FnOnce(&App) -> R) -> R {
+    sim::before_effect();
     let ptr = CURRENT.with(Cell::get);
     if ptr.is_null() {
         eprintln!("Host error: the app used an effect outside a request");
@@ -922,6 +944,10 @@ mod tests {
     fn a_key_shorter_than_32_bytes_never_verifies() {
         // RFC 4231, test case 2: a valid MAC, but with a 4-byte key.
         let mac = hex("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
-        assert!(!verify_hmac_sha256(b"Jefe", b"what do ya want for nothing?", &mac));
+        assert!(!verify_hmac_sha256(
+            b"Jefe",
+            b"what do ya want for nothing?",
+            &mac
+        ));
     }
 }

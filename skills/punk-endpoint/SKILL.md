@@ -1,6 +1,6 @@
 ---
 name: punk-endpoint
-description: Use when adding or changing an HTTP endpoint in a punk server app (platform "server"). Covers the route, decoding the JSON body, the query, the response, and the Rust spec test.
+description: Use when adding or changing an HTTP endpoint in a punk server app (platform "server"). Covers the route, decoding the JSON body, the query, the response, and its simulation.
 ---
 
 # Add an endpoint to a punk server app
@@ -39,10 +39,14 @@ from `(Http.method req, Http.segments req)`. Models to copy from are
 5. **Errors.** Database errors go up as the `Err` of `route!`, and `handle!`
    turns them into a 5xx. Don't catch them in the handler.
 6. **Check.** Run the skill `punk-check-loop` until it is clean.
-7. **Test.** Add a test to the app's Rust crate (`server/tests/spec.rs`)
-   that sends the request and checks the status and the exact body. Run
-   `cargo test --locked` in `server/`. Database tests need
-   `PUNK_TEST_POSTGRES` (or `PUNK_TEST_MONGO`).
+7. **Test.** Add a simulation to the app's `simulations` (in punk:
+   `Sim.request!`, `Sim.equal!`; `Sim.together!` when two requests may meet,
+   `Sim.down! Database` for an outage) that sends the request and checks the
+   status and the body. Run `cargo test --locked` in `server/`: it runs the
+   simulations with 20 seeds and the Rust tests in `server/tests/`. A
+   failure names its seed; `PUNK_SIM_SEED=<seed> cargo test --test
+   simulations` runs it again. Database tests need `PUNK_TEST_POSTGRES` (or
+   `PUNK_TEST_MONGO`).
 8. Update the list of endpoints in the app's doc comment and in
    `server/src/lib.rs`.
 

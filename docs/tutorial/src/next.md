@@ -1,6 +1,7 @@
 # Next steps
 
 You have a JSON API with a database, migrations, users with tokens, tests,
+simulations,
 a container and a unikernel.
 Some things to try next:
 

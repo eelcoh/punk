@@ -72,7 +72,7 @@ pub fn specRange(src: []const u8) ?[2]usize {
 /// their `main.roc`; a test in src/punk/test.zig keeps this list honest).
 pub const modules = [_]struct { platform: []const u8, modules: []const []const u8 }{
     .{ .platform = "cli", .modules = &.{ "Stdout", "Stderr", "Stdin", "File", "Arg", "Clock", "Random" } },
-    .{ .platform = "server", .modules = &.{ "Http", "Clock", "Random", "Kv", "Config", "Secret", "Time", "Uuid", "Log", "Postgres", "Sql", "Row", "Db", "Mongo", "Bson", "Doc", "Filter", "Update" } },
+    .{ .platform = "server", .modules = &.{ "Http", "Clock", "Random", "Kv", "Config", "Secret", "Time", "Uuid", "Log", "Postgres", "Sql", "Row", "Db", "Mongo", "Bson", "Doc", "Filter", "Update", "Sim" } },
     .{ .platform = "tui", .modules = &.{ "Tui", "Cmd", "Sub", "View", "File", "Clock" } },
 };
 

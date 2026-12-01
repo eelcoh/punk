@@ -35,6 +35,8 @@ hermit = { git = "https://github.com/hermit-os/hermit-rs.git", tag = "hermit-0.1
 
 [dev-dependencies]
 ambit-server-sim = { @ambit@ }
+# The app's simulations (`simulations` in ../@App@.punk): tests/simulations.rs.
+punk-server = { @punk:platforms/server/host@, features = ["sim"] }
 
 [profile.release]
 panic = "abort"

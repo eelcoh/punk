@@ -521,6 +521,45 @@ Secret.verifyHmacSha256! : List U8 -> List U8 -> Secret => Bool  -- input, MAC, 
 Secret.fromText : Str -> Secret                     -- for tests only; import Platform.Secret
 ```
 
+#### Simulations: tests with effects
+
+A server app can define `simulations`: tests in punk that send requests to
+the app in a world the test controls (the clock, randomness from a seed,
+outages, requests at the same time). `cargo test` in `server/` runs each one
+with 20 seeds (`tests/simulations.rs`); a failure names its seed, and
+`PUNK_SIM_SEED=<seed> cargo test --test simulations` runs it again, exactly.
+Prefer them over Rust tests for the behaviour of the API.
+
+```
+import Platform.Sim exposing [Simulation]
+
+simulations : List Simulation
+simulations =
+    [ { name = "a link expires", settings = [("BASE_URL", "https://s.test")], run! = expires! } ]
+
+expires! : () => {}
+expires! () =
+    created = Sim.request! { method = "POST", path = "/links", query = "", headers = [], body = Str.toUtf8 "https://a.example" }
+    Sim.equal! 201 created.status
+    Sim.advance! 3600000
+    Sim.equal! 410 (Sim.request! (Http.request Get "/abc")).status
+```
+
+```
+Sim.request! : Request => Response               -- the app answers it, as one from the network
+Sim.together! : List Request => List Response    -- at the same time: the seed picks who goes on at each effect (never inside a transaction)
+Sim.advance! : I64 => {}                         -- the clock, in milliseconds (it starts at 2023-11-14 22:13:20 UTC)
+Sim.down! : [KvStore, KvWrites, Database, Documents] => {}   -- from now on it fails (Postgres: SQLSTATE 08006, Mongo: code 6)
+Sim.up! : [KvStore, KvWrites, Database, Documents] => {}
+Sim.equal! : a -> a => {}                        -- expected, actual; a failure is reported and the run goes on
+Sim.check! : Str -> Bool => {}                   -- Sim.check! "three ids" (List.length ids == 3)
+Sim.seed! : () => U64
+```
+
+Each run gets a new app (with the simulation's `settings`), an empty
+key-value store and, for Postgres, a schema of its own. Outside a simulation
+`Sim` does nothing and its requests answer 500.
+
 The app has no other way to reach
 the world: no files, no network, no environment. It is not run with
 `punk app.punk`: `punk build` makes an archive that a small Rust crate links

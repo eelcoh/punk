@@ -522,6 +522,45 @@ Secret.verifyHmacSha256! : List U8 -> List U8 -> Secret => Bool  -- input, MAC, 
 Secret.fromText : Str -> Secret                     -- for tests only; import Platform.Secret
 ```
 
+#### Simulations: tests with effects
+
+A server app can define `simulations`: tests in punk that send requests to
+the app in a world the test controls (the clock, randomness from a seed,
+outages, requests at the same time). `cargo test` in `server/` runs each one
+with 20 seeds (`tests/simulations.rs`); a failure names its seed, and
+`PUNK_SIM_SEED=<seed> cargo test --test simulations` runs it again, exactly.
+Prefer them over Rust tests for the behaviour of the API.
+
+```
+import Platform.Sim exposing [Simulation]
+
+simulations : List Simulation
+simulations =
+    [ { name = "a link expires", settings = [("BASE_URL", "https://s.test")], run! = expires! } ]
+
+expires! : () => {}
+expires! () =
+    created = Sim.request! { method = "POST", path = "/links", query = "", headers = [], body = Str.toUtf8 "https://a.example" }
+    Sim.equal! 201 created.status
+    Sim.advance! 3600000
+    Sim.equal! 410 (Sim.request! (Http.request Get "/abc")).status
+```
+
+```
+Sim.request! : Request => Response               -- the app answers it, as one from the network
+Sim.together! : List Request => List Response    -- at the same time: the seed picks who goes on at each effect (never inside a transaction)
+Sim.advance! : I64 => {}                         -- the clock, in milliseconds (it starts at 2023-11-14 22:13:20 UTC)
+Sim.down! : [KvStore, KvWrites, Database, Documents] => {}   -- from now on it fails (Postgres: SQLSTATE 08006, Mongo: code 6)
+Sim.up! : [KvStore, KvWrites, Database, Documents] => {}
+Sim.equal! : a -> a => {}                        -- expected, actual; a failure is reported and the run goes on
+Sim.check! : Str -> Bool => {}                   -- Sim.check! "three ids" (List.length ids == 3)
+Sim.seed! : () => U64
+```
+
+Each run gets a new app (with the simulation's `settings`), an empty
+key-value store and, for Postgres, a schema of its own. Outside a simulation
+`Sim` does nothing and its requests answer 500.
+
 The app has no other way to reach
 the world: no files, no network, no environment. It is not run with
 `punk app.punk`: `punk build` makes an archive that a small Rust crate links
@@ -1631,6 +1670,7 @@ import Platform.Random
 import Platform.Kv
 import Platform.Config
 import Platform.Log
+import Platform.Sim exposing [Simulation]
 import Json.Decode as D
 import Json.Encode as E
 
@@ -1819,6 +1859,105 @@ text status body =
 withHeader : Str -> Str -> Response -> Response
 withHeader name value response =
     { response | headers = List.append (name, value) response.headers }
+
+-- Simulations: the app in a world the test controls (`cargo test` in
+-- `server/` runs them, each with 20 seeds).
+simulations : List Simulation
+simulations =
+    [ { name = "a link redirects until it expires", settings = testSettings, run! = expires! }
+    , { name = "storage down is a 503, and the link is kept", settings = testSettings, run! = storageDown! }
+    , { name = "links made at the same time get their own ids", settings = testSettings, run! = sameTime! }
+    ]
+
+testSettings : List (Str, Str)
+testSettings =
+    [("BASE_URL", "https://s.test"), ("TTL_SECONDS", "60")]
+
+post : Str -> Request
+post url =
+    { method = "POST"
+    , path = "/links"
+    , query = ""
+    , headers = []
+    , body = Str.toUtf8 url
+    }
+
+get : Str -> Request
+get path =
+    { method = "GET", path, query = "", headers = [], body = [] }
+
+-- The path of the short URL in a 201.
+shortPath : Response -> Str
+shortPath response =
+    Str.fromUtf8 response.body
+        |> Result.withDefault ""
+        |> String.trim
+        |> Str.dropPrefix "https://s.test"
+
+expires! : () => {}
+expires! () =
+    created = Sim.request! (post "https://example.com/page")
+    Sim.equal! 201 created.status
+    path = shortPath created
+    Sim.equal! 302 (Sim.request! (get path)).status
+    Sim.advance! 59999
+    Sim.equal! 302 (Sim.request! (get path)).status
+    Sim.advance! 1
+    Sim.equal! 410 (Sim.request! (get path)).status
+
+storageDown! : () => {}
+storageDown! () =
+    created = Sim.request! (post "https://example.com")
+    path = shortPath created
+    Sim.down! KvWrites
+    Sim.equal! 503 (Sim.request! (post "https://example.com/other")).status
+    Sim.equal! 302 (Sim.request! (get path)).status
+    Sim.down! KvStore
+    Sim.equal! 503 (Sim.request! (get path)).status
+    Sim.up! KvStore
+    Sim.equal! 302 (Sim.request! (get path)).status
+
+sameTime! : () => {}
+sameTime! () =
+    answers =
+        Sim.together!
+            [ post "https://a.example"
+            , post "https://b.example"
+            , post "https://c.example"
+            ]
+    Sim.equal! [201, 201, 201] (List.map .status answers)
+    paths = List.map shortPath answers
+    Sim.check! "three different ids" (List.length (unique paths) == 3)
+    case paths of
+        [a, b, c] ->
+            Sim.equal!
+                (Just "https://a.example")
+                (location (Sim.request! (get a)))
+            Sim.equal!
+                (Just "https://b.example")
+                (location (Sim.request! (get b)))
+            Sim.equal!
+                (Just "https://c.example")
+                (location (Sim.request! (get c)))
+        _ -> Sim.check! "three short URLs" False
+
+location : Response -> Maybe Str
+location response =
+    List.foldl
+        (fn (name, value) found =
+            if name == "location" then Just value else found
+        )
+        Nothing
+        response.headers
+
+unique : List Str -> List Str
+unique items =
+    List.foldl
+        (fn item seen =
+            if List.member item seen then seen else List.append item seen
+        )
+        []
+        items
 ```
 
 ### The same shortener with its links in Postgres

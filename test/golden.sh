@@ -165,6 +165,26 @@ else
     failed=$((failed + 1))
 fi
 
+# The fixes of `punk check --json`, applied one at a time as an agent
+# would (test/golden/fix/apply.py): each file ends up as its .fixed.punk,
+# which checks without errors.
+for broken in "$golden"/fix/*.punk; do
+    case "$broken" in *.fixed.punk) continue ;; esac
+    name=$(basename "$broken" .punk)
+    cp "$broken" "$work/$name.punk"
+    if python3 -I "$golden/fix/apply.py" "$roc" "$work/$name.punk" > "$work/$name.out" 2> "$work/$name.err" &&
+        cmp -s "$golden/fix/$name.fixed.punk" "$work/$name.out" &&
+        "$roc" check "$work/$name.punk" > /dev/null 2>&1; then
+        echo "ok   punk check --json fixes $name"
+        passed=$((passed + 1))
+    else
+        echo "FAIL punk check --json fixes $name"
+        diff -u "$golden/fix/$name.fixed.punk" "$work/$name.out"
+        cat "$work/$name.err"
+        failed=$((failed + 1))
+    fi
+done
+
 if printf 'broken = (\n' | "$roc" fmt --stdin --path "$fmt_app" > "$work/fmt.out" 2> "$work/fmt.err"; then
     echo "FAIL punk fmt --stdin: accepted invalid input"
     failed=$((failed + 1))

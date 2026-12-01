@@ -76,7 +76,41 @@ pub const Diagnostic = struct {
     /// The code of the design rule that was broken (`P101`, see rules.zig),
     /// or empty for a syntax error.
     code: []const u8 = "",
+    /// A change to the source that fixes the error, when there is exactly
+    /// one obvious fix. `punk check --json` gives it as the problem's `fix`,
+    /// for an agent or an editor to apply.
+    fix: ?Fix = null,
 };
+
+/// A change to the source: `text` takes the place of the bytes
+/// `start..end` (an insertion when they are equal).
+pub const Edit = struct { start: u32, end: u32, text: []const u8 };
+
+/// A fix of an error: what it does, in a few words, and its edits, which
+/// don't overlap and are in the order of their place in the source.
+pub const Fix = struct { title: []const u8, edits: []const Edit };
+
+/// The source with `fix` applied. `error.Overlap` when its edits are out of
+/// order or outside the source.
+pub fn applyFix(a: Allocator, src: []const u8, fix: Fix) (Allocator.Error || error{Overlap})![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var at: usize = 0;
+    for (fix.edits) |ed| {
+        if (ed.start < at or ed.end < ed.start or ed.end > src.len) return error.Overlap;
+        try out.appendSlice(a, src[at..ed.start]);
+        try out.appendSlice(a, ed.text);
+        at = ed.end;
+    }
+    try out.appendSlice(a, src[at..]);
+    return out.items;
+}
+
+/// An error with a fix: `err` is what the function that found the error
+/// returns, `diag` already describes it.
+fn withFix(diag: *Diagnostic, err: Error, title: []const u8, edits: []const Edit) Error {
+    if (err == error.ParseError) diag.fix = .{ .title = title, .edits = edits };
+    return err;
+}
 
 pub const Rule = rules.Rule;
 
@@ -903,6 +937,13 @@ pub const Parser = struct {
         return fail(p.diag, t.line, t.col, msg);
     }
 
+    /// Like `errAt`, with a fix that puts `text` in the place of the token.
+    fn errAtFix(p: *Parser, t: Token, comptime fmt: []const u8, args: anytype, title: []const u8, text: []const u8) Error {
+        const edits = try p.a.alloc(Edit, 1);
+        edits[0] = .{ .start = t.start, .end = t.end, .text = text };
+        return withFix(p.diag, p.errAt(t, fmt, args), title, edits);
+    }
+
     fn describe(t: Token) []const u8 {
         return if (t.tag == .eof) "end of file" else t.text;
     }
@@ -963,8 +1004,9 @@ pub const Parser = struct {
                 _ = p.advance();
                 var last = t;
                 while (!p.atStop()) last = p.advance();
-                const end = @intFromPtr(last.text.ptr) - @intFromPtr(p.src.ptr) + last.text.len;
-                const raw = std.mem.trimEnd(u8, p.src[t.start..end], " \r\n");
+                // `end`, not the end of `text`: the text of a multi-line
+                // string is not a slice of the source.
+                const raw = std.mem.trimEnd(u8, p.src[t.start..last.end], " \r\n");
                 // Comments inside a header end up in the raw text only if they
                 // are Roc comments; drop the ones attached to tokens we skipped.
                 return .{ .raw = raw };
@@ -1269,7 +1311,14 @@ pub const Parser = struct {
             .kw_if => return p.parseIf(),
             .kw_case => return p.parseCase(),
             .kw_fold => return p.parseFold(),
-            .kw_return => return p.errAt(t, "punk has no 'return': the last line of a body is its value", .{}),
+            .kw_return => {
+                // `return x` becomes `x`: the word and the space after it go.
+                const next = p.peekAt(1);
+                const end = if (next.tag != .eof and !next.first_on_line) next.start else t.end;
+                const edits = try p.a.alloc(Edit, 1);
+                edits[0] = .{ .start = t.start, .end = end, .text = "" };
+                return withFix(p.diag, p.errAt(t, "punk has no 'return': the last line of a body is its value", .{}), "Remove 'return'", edits);
+            },
             .kw_crash, .kw_dbg => {
                 if (p.test_depth == 0) {
                     if (t.tag == .kw_crash) return failRule(p.a, p.diag, t.line, t.col, .crash_outside_test, "'crash' is only allowed inside an 'expect' test. " ++
@@ -1315,6 +1364,7 @@ pub const Parser = struct {
     }
 
     fn parseApplication(p: *Parser) Error!*Expr {
+        const head_start = p.tok().start;
         const head = try p.parseAtom();
         var args: std.ArrayList(*Expr) = .empty;
         while (p.isAtomStart()) try args.append(p.a, try p.parseAtom());
@@ -1327,7 +1377,11 @@ pub const Parser = struct {
             }
         }
         if (p.at(.question)) {
-            return p.errAt(p.tok(), "punk uses 'try f x' instead of 'f x?': put 'try' in front of the call that can fail", .{});
+            const q = p.tok();
+            const edits = try p.a.alloc(Edit, 2);
+            edits[0] = .{ .start = head_start, .end = head_start, .text = "try " };
+            edits[1] = .{ .start = q.start, .end = q.end, .text = "" };
+            return withFix(p.diag, p.errAt(q, "punk uses 'try f x' instead of 'f x?': put 'try' in front of the call that can fail", .{}), "Write 'try' in front of the call instead of '?' after it", edits);
         }
         return e;
     }
@@ -1452,7 +1506,7 @@ pub const Parser = struct {
                 _ = p.advance();
                 value = try p.parseExpr();
             } else if (p.at(.colon)) {
-                return p.errAt(p.tok(), "record fields use '=' in punk, like {{ {s} = ... }}", .{name});
+                return p.errAtFix(p.tok(), "record fields use '=' in punk, like {{ {s} = ... }}", .{name}, "Write '=' instead of ':'", "=");
             }
             try fields.append(p.a, .{ .name = name, .value = value });
             if (!p.at(.comma)) break;
@@ -1653,11 +1707,27 @@ pub const Parser = struct {
                 if (!p.at(.comma)) break;
                 _ = p.advance();
             }
+            if (!p.at(.arrow) and params.items.len == 1) {
+                // `fn a b -> a + b`: arguments without commas are the
+                // Elm-style lambda, which has `=`.
+                var depth: u32 = 0;
+                for (p.toks[p.pos..]) |t| switch (t.tag) {
+                    .lparen, .lbrack, .lbrace => depth += 1,
+                    .rparen, .rbrack, .rbrace => depth -|= 1,
+                    .arrow => if (depth == 0) {
+                        const edits = try p.a.alloc(Edit, 1);
+                        edits[0] = .{ .start = t.start, .end = t.end, .text = "=" };
+                        return withFix(p.diag, p.errAt(p.tok(), "expected '->' after the lambda arguments but found '{s}'; an Elm-style lambda is 'fn a b = a + b'", .{describe(p.tok())}), "Write 'fn a b = ...'", edits);
+                    },
+                    else => {},
+                };
+            }
             _ = try p.expect(.arrow, "'->' after the lambda arguments");
         } else {
             while (!p.at(.equals)) {
+                if (p.tok().tag == .arrow or p.tok().tag == .fat_arrow) return p.errAtFix(p.tok(), "expected '=' after the arguments of 'fn', as in 'fn a b = a + b', but found '{s}'", .{describe(p.tok())}, "Write '=' after the arguments", "=");
                 if (p.atStop() or p.tok().tag == .eof) return p.errAt(p.tok(), "expected '=' after the arguments of 'fn', as in 'fn a b = a + b', but found '{s}'", .{describe(p.tok())});
-                if (p.tok().tag == .comma) return p.errAt(p.tok(), "the arguments of 'fn' have no commas between them: 'fn a b = a + b'", .{});
+                if (p.tok().tag == .comma) return p.errAtFix(p.tok(), "the arguments of 'fn' have no commas between them: 'fn a b = a + b'", .{}, "Remove the comma", "");
                 if (p.tok().tag == .upper and p.peekAt(1).tag != .equals and isPatternAtomTag(p.peekAt(1).tag)) {
                     return p.errAt(p.tok(), "put parentheses around a tag with arguments: 'fn (Ok x) = ...'", .{});
                 }
@@ -3375,6 +3445,18 @@ pub const Emitter = struct {
         }
     }
 
+    /// Gives the error `err` (at `at`, already in `diag`) the fix that puts
+    /// `text` in the place of `at`, when `at` is a slice of the source.
+    pub fn withFixAt(e: *Emitter, err: Error, at: []const u8, title: []const u8, text: []const u8) Error {
+        const base = @intFromPtr(e.src.ptr);
+        const ptr = @intFromPtr(at.ptr);
+        if (ptr < base or ptr + at.len > base + e.src.len) return err;
+        const start: u32 = @intCast(ptr - base);
+        const edits = e.a.alloc(Edit, 1) catch return error.OutOfMemory;
+        edits[0] = .{ .start = start, .end = start + @as(u32, @intCast(at.len)), .text = text };
+        return withFix(e.diag, err, title, edits);
+    }
+
     /// An error at `text` when it is a slice of the source.
     fn errAtText(e: *Emitter, text: []const u8, message: []const u8) Error {
         const base = @intFromPtr(e.src.ptr);
@@ -3964,8 +4046,19 @@ pub const Emitter = struct {
                 }
                 const inner = raw[i + 2 .. j - 1];
                 const toks = try lex(e.a, inner, e.diag);
-                var p = Parser{ .a = e.a, .src = inner, .toks = toks, .diag = e.diag, .stop_col = 0 };
-                const parsed = try p.parseExpr();
+                // When the string is a piece of the source, the tokens get
+                // their places in the source, so an error in the part
+                // points at it and its fix applies. (The text of a
+                // multi-line string is not; its errors point at the start.)
+                const base = @intFromPtr(e.src.ptr);
+                const at = @intFromPtr(inner.ptr);
+                const in_src = at >= base and at + inner.len <= base + e.src.len;
+                if (in_src) placeTokens(toks, e.src, @intCast(at - base));
+                var p = Parser{ .a = e.a, .src = if (in_src) e.src else inner, .toks = toks, .diag = e.diag, .stop_col = 0 };
+                const parsed = p.parseExpr() catch |err| {
+                    if (!in_src) e.diag.fix = null;
+                    return err;
+                };
                 if (p.tok().tag != .eof) return p.errAt(p.tok(), "unexpected '{s}' in string interpolation", .{describe(p.tok())});
                 try e.w("${");
                 try e.emitExpr(parsed);
@@ -4128,3 +4221,68 @@ pub const Emitter = struct {
         }
     }
 };
+
+/// Moves tokens lexed from the piece of `src` at byte `off` to their places
+/// in `src`.
+fn placeTokens(toks: []Token, src: []const u8, off: u32) void {
+    var line: u32 = 1;
+    var col: u32 = 1;
+    for (src[0..off]) |c| {
+        if (c == '\n') {
+            line += 1;
+            col = 1;
+        } else col += 1;
+    }
+    for (toks) |*t| {
+        if (t.line == 1) t.col += col - 1;
+        t.line += line - 1;
+        t.start += off;
+        t.end += off;
+    }
+}
+
+/// The one name of `candidates` that `name` is most likely a misspelling
+/// of: the only one at the smallest distance (letters added, removed,
+/// changed or swapped, case ignored), when that is at most 2 and less than
+/// half the name. Null when there is no such name, or more than one.
+pub fn closestName(name: []const u8, candidates: []const []const u8) ?[]const u8 {
+    var best: ?[]const u8 = null;
+    var best_d: usize = std.math.maxInt(usize);
+    var ties: usize = 0;
+    for (candidates) |c| {
+        if (std.mem.eql(u8, c, name)) continue;
+        const d = editDistance(name, c);
+        if (d < best_d) {
+            best = c;
+            best_d = d;
+            ties = 0;
+        } else if (d == best_d and best != null and !std.mem.eql(u8, c, best.?)) ties += 1;
+    }
+    if (best == null or ties > 0 or best_d > 2 or best_d * 2 >= @max(name.len, 1)) return null;
+    return best;
+}
+
+/// Damerau-Levenshtein distance (with swaps of neighbours), case ignored,
+/// for names of up to 64 bytes; longer names are never close.
+fn editDistance(x: []const u8, y: []const u8) usize {
+    if (x.len > 64 or y.len > 64) return std.math.maxInt(usize);
+    var d: [65][65]usize = undefined;
+    for (0..x.len + 1) |i| d[i][0] = i;
+    for (0..y.len + 1) |j| d[0][j] = j;
+    for (1..x.len + 1) |i| for (1..y.len + 1) |j| {
+        const cost: usize = if (std.ascii.toLower(x[i - 1]) == std.ascii.toLower(y[j - 1])) 0 else 1;
+        var v = @min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+        if (i > 1 and j > 1 and std.ascii.toLower(x[i - 1]) == std.ascii.toLower(y[j - 2]) and std.ascii.toLower(x[i - 2]) == std.ascii.toLower(y[j - 1])) v = @min(v, d[i - 2][j - 2] + 1);
+        d[i][j] = v;
+    };
+    return d[x.len][y.len];
+}
+
+test "closestName" {
+    try std.testing.expectEqualStrings("title", closestName("titel", &.{ "id", "title", "body" }).?);
+    try std.testing.expectEqualStrings("createdAt", closestName("createdat", &.{ "id", "createdAt" }).?);
+    try std.testing.expect(closestName("x", &.{ "y", "id" }) == null);
+    try std.testing.expect(closestName("ab", &.{ "ac", "ad" }) == null);
+    try std.testing.expect(closestName("owner", &.{ "id", "title" }) == null);
+    try std.testing.expectEqualStrings("total", closestName("totl", &.{ "total", "n", "total" }).?);
+}

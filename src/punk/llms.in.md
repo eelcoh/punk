@@ -363,6 +363,30 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P405` | the tables differ from `schema.sql`: run `punk check --schema`, with a `migrate` when rows change; or a `migrate` that is done |
 | `roc/<title>` | a problem the type checker found, such as `roc/type-mismatch`, `roc/name-not-in-scope`, `roc/missing-method` |
 
+`fix` is null, or a change that fixes the problem when there is exactly one
+obvious one. Apply it as it is, then check again:
+
+```
+"fix": {
+  "title": "Write '=' instead of ':'",
+  "edits": [
+    { "file": "app.punk", "line": 9, "column": 9, "endLine": 9, "endColumn": 10,
+      "oldText": ":", "newText": "=" }
+  ]
+}
+```
+
+Each edit replaces `oldText` (from `line`:`column` up to just before
+`endLine`:`endColumn`, columns in bytes) with `newText`; an empty `oldText`
+is an insertion. Apply the edits of one fix from the last to the first. A
+fix can move the lines below it, so after one fix check again before using
+the places of the other problems. Fixes there are now: `:` instead of `=` in a
+record, `return`, a `?` after a call (`try` goes in front), `->` or commas in
+an Elm-style `fn`, a misspelt column of a table (P403), `Maybe.map` and
+`Maybe.andThen` on a column of a `leftJoin`, a misspelt name
+(`roc/name-not-in-scope`, when exactly one name in the file is close), and a
+missing `import Platform.X` (`roc/does-not-exist`).
+
 Warnings (`severity: "warning"`) do not stop the program. A warning
 `roc/unconditional-condition` on `main!` for a value known at compile time
 (such as an example input in the file) is harmless.

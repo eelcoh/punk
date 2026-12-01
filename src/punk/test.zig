@@ -3138,3 +3138,91 @@ test "a tag with arguments, used as a value, is a function" {
 test {
     _ = @import("platforms.zig");
 }
+
+// Fixes (`Diagnostic.fix`, given by `punk check --json`): the error has the
+// fix, and the source with the fix applied translates.
+
+fn checkFix(src: []const u8, title: []const u8, fixed: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: punk.Diagnostic = .{};
+    if (punk.translate(a, src, &diag)) |_| return error.TestUnexpectedResult else |_| {}
+    const fix = diag.fix orelse {
+        std.debug.print("no fix for: {s}\n", .{diag.message});
+        return error.TestUnexpectedResult;
+    };
+    try std.testing.expectEqualStrings(title, fix.title);
+    const out = try punk.applyFix(a, src, fix);
+    try std.testing.expectEqualStrings(fixed, out);
+    var d2: punk.Diagnostic = .{};
+    _ = punk.translate(a, out, &d2) catch |err| {
+        std.debug.print("the fixed source has an error at {d}:{d}: {s}\n", .{ d2.line, d2.col, d2.message });
+        return err;
+    };
+}
+
+test "fixes: ':' in a record, 'return', '?', '->' and commas in 'fn'" {
+    try checkFix("p = { x : 1, y = 2 }\n", "Write '=' instead of ':'", "p = { x = 1, y = 2 }\n");
+    try checkFix("f x =\n    return x + 1\n", "Remove 'return'", "f x =\n    x + 1\n");
+    try checkFix("f x =\n    y = g x?\n    y\n", "Write 'try' in front of the call instead of '?' after it", "f x =\n    y = try g x\n    y\n");
+    try checkFix("f = List.map2 (fn a b -> a + b) xs ys\n", "Write 'fn a b = ...'", "f = List.map2 (fn a b = a + b) xs ys\n");
+    try checkFix("f = List.map2 (fn a b => a + b) xs ys\n", "Write '=' after the arguments", "f = List.map2 (fn a b = a + b) xs ys\n");
+    try checkFix("f = List.map2 (fn a, b = a + b) xs ys\n", "Remove the comma", "f = List.map2 (fn a b = a + b) xs ys\n");
+}
+
+test "fixes: in a string interpolation the fix is at its place in the source" {
+    try checkFix("s = \"total: ${String.fromInt (sum { a : 1 })}\"\n", "Write '=' instead of ':'", "s = \"total: ${String.fromInt (sum { a = 1 })}\"\n");
+}
+
+test "fixes: an error that needs a choice has none" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var diag: punk.Diagnostic = .{};
+    if (punk.translate(arena.allocator(), "f x =\n    var y = 1\n    y\n", &diag)) |_| return error.TestUnexpectedResult else |_| {}
+    try std.testing.expect(diag.fix == null);
+}
+
+test "fixes: a misspelt column of a table" {
+    const src = query_head ++ "q = links |> Db.filter (fn l = l.ulr == \"x\") |> Db.all\n";
+    const fixed = query_head ++ "q = links |> Db.filter (fn l = l.url == \"x\") |> Db.all\n";
+    try checkFix(src, "Write 'url'", fixed);
+}
+
+test "fixes: the platform modules list is what the platforms expose" {
+    const platforms = @import("platforms.zig");
+    for (platforms.modules) |m| {
+        const path = try std.fmt.allocPrint(std.testing.allocator, "platforms/{s}/main.roc", .{m.platform});
+        defer std.testing.allocator.free(path);
+        const src = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, std.testing.allocator, .limited(1 << 20));
+        defer std.testing.allocator.free(src);
+        const at = std.mem.find(u8, src, "exposes [") orelse return error.TestUnexpectedResult;
+        const close = std.mem.findScalarPos(u8, src, at, ']') orelse return error.TestUnexpectedResult;
+        var it = std.mem.tokenizeAny(u8, src[at + "exposes [".len .. close], ", \n");
+        var n: usize = 0;
+        while (it.next()) |name| : (n += 1) {
+            if (!platforms.hasModule(m.platform, name)) {
+                std.debug.print("{s} exposes {s}, which platforms.modules doesn't list\n", .{ m.platform, name });
+                return error.TestUnexpectedResult;
+            }
+        }
+        try std.testing.expectEqual(n, m.modules.len);
+    }
+}
+
+test "fixes: the cases fuzzing found are translated or refused, and formatted" {
+    const fuzz = @import("fuzz.zig");
+    const names = [_][]const u8{ "header-multiline-string", "interpolation-fix", "fmt-string-width", "fmt-empty-span" };
+    for (names) |name| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const path = try std.fmt.allocPrint(a, "test/fuzz/found/{s}.punk", .{name});
+        const src = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, a, .limited(1 << 20));
+        var stats: fuzz.Stats = .{};
+        if (try fuzz.checkCase(a, src, &stats)) |problem| {
+            std.debug.print("{s}: {s}\n", .{ path, problem });
+            return error.TestUnexpectedResult;
+        }
+    }
+}

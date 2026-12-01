@@ -1,0 +1,12 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout
+
+type alias Point = { x : Int, y : Int }
+
+origin : Point
+origin =
+    { x : 0, y = 0 }
+
+main! () =
+    Stdout.line! (String.fromInt origin.x)

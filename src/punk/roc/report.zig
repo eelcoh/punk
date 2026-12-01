@@ -72,6 +72,8 @@ pub fn syntaxReport(gpa: Allocator, path: []const u8) Allocator.Error!?Report {
     const col = position.next() orelse "?";
     var report = try Report.initWithPath(gpa, "Syntax Error", "There is a syntax error in ", path, ".", .fatal);
     errdefer report.deinit();
+    // `punk check --json` finds the error's fix by the file (`punk.syntaxFix`).
+    report.file = try report.addOwnedString(path);
     try report.document.addReflowingText(message);
     try addSyntaxErrorSource(&report, path, line, col);
     return report;

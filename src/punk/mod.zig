@@ -20,7 +20,8 @@ pub const schema = translate_mod.schema;
 
 /// Like `schema`, with the tables of the modules the app at `path` imports,
 /// which `reader` reads: the app's `schema.sql` holds the whole program's.
-pub fn schemaAt(arena: std.mem.Allocator, path: []const u8, src: []const u8, existing: ?[]const u8, diag: *Diagnostic, reader: Reader) Error!translate_mod.SchemaResult {
+pub fn schemaAt(arena: std.mem.Allocator, path: []const u8, src_in: []const u8, existing: ?[]const u8, diag: *Diagnostic, reader: Reader) Error!translate_mod.SchemaResult {
+    const src = try appSourceOrFail(arena, path, src_in, diag, reader);
     const ctx = try arena.create(LoadCtx);
     ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse "." };
     return translate_mod.schemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load });
@@ -30,18 +31,35 @@ pub const SchemaResult = translate_mod.SchemaResult;
 /// What `punk check --schema` writes to the `mongo.json` next to the app at
 /// `path`: the indexes of its Mongo collections. Null when it declares none
 /// and there is no `mongo.json` (`existing`).
-pub fn mongoSchemaAt(arena: std.mem.Allocator, path: []const u8, src: []const u8, existing: ?[]const u8, diag: *Diagnostic, reader: Reader) Error!?[]const u8 {
+pub fn mongoSchemaAt(arena: std.mem.Allocator, path: []const u8, src_in: []const u8, existing: ?[]const u8, diag: *Diagnostic, reader: Reader) Error!?[]const u8 {
+    const src = try appSourceOrFail(arena, path, src_in, diag, reader);
     const ctx = try arena.create(LoadCtx);
     ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse "." };
     return translate_mod.mongoSchemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load });
+}
+
+/// `appSource`, with a problem as a syntax error in `diag`.
+fn appSourceOrFail(arena: std.mem.Allocator, path: []const u8, src: []const u8, diag: *Diagnostic, reader: Reader) Error![]const u8 {
+    return switch (try appSource(arena, path, src, reader)) {
+        .src => |s| s,
+        .problem => |p| {
+            diag.* = .{ .line = p.line, .col = p.col, .message = p.message, .code = "P502" };
+            return error.ParseError;
+        },
+    };
 }
 
 /// A resolver for the file at `path` that reads the modules it imports with
 /// `reader`, without its `schema.sql` (for `punk fmt`).
 pub fn resolverFor(arena: std.mem.Allocator, path: []const u8, reader: Reader) std.mem.Allocator.Error!translate_mod.Resolver {
     const ctx = try arena.create(LoadCtx);
-    ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse "." };
-    return .{ .ctx = ctx, .load = load };
+    ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse ".", .path = path };
+    return .{ .ctx = ctx, .load = load, .app_source = loadAppSource };
+}
+
+fn loadAppSource(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, src: []const u8, diag: *Diagnostic) Error![]const u8 {
+    const ctx: *LoadCtx = @ptrCast(@alignCast(ctx_ptr.?));
+    return appSourceOrFail(arena, ctx.path, src, diag, ctx.reader);
 }
 
 /// A type as Roc's compiler shows it, written as in punk (`Try(I64, Str)` is
@@ -341,6 +359,17 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
     // that came with punk.
     var src = src_in;
     if (reader) |r| {
+        switch (try appSource(arena.allocator(), path, src, r)) {
+            .src => |s| src = s,
+            .problem => |p| {
+                syntax_errors.set(path, try std.fmt.allocPrint(arena.allocator(), "{s}:{d}:{d}: {s}", .{ path, p.line, p.col, p.message }));
+                syntax_fixes.set(path, null);
+                source_maps.set(path, src, "", &.{});
+                return error.ParseError;
+            },
+        }
+    }
+    if (reader) |r| {
         if (r.platform) |find| {
             const found = try platforms.resolve(arena.allocator(), src, path, .{ .ctx = r.ctx, .find = find });
             if (found.unknown) |u| {
@@ -541,7 +570,13 @@ fn positionOf(lines: []const u32, offset: u32) Position {
     return .{ .line = @intCast(lo + 1), .column = offset - lines[lo] + 1 };
 }
 
-const LoadCtx = struct { reader: Reader, dir: []const u8, depth: u8 = 0 };
+const LoadCtx = struct {
+    reader: Reader,
+    dir: []const u8,
+    depth: u8 = 0,
+    /// The file being translated, for `loadAppSource`.
+    path: []const u8 = "",
+};
 
 /// The `schema.sql` next to the file being translated.
 fn loadSchema(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator) ?[]const u8 {
@@ -591,8 +626,10 @@ pub const CapabilitiesResult = struct {
 /// Reads the app at `path` and the modules of the program it imports, and
 /// puts their uses together. A module that can't be translated is an error
 /// in `diag`, with `diag.file` set to it.
-pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_in: []const u8, manifest: ?[]const u8, diag: *Diagnostic, file: *[]const u8, reader: Reader) Error!CapabilitiesResult {
+pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []const u8, manifest: ?[]const u8, diag: *Diagnostic, file: *[]const u8, reader: Reader) Error!CapabilitiesResult {
     const dir = std.fs.path.dirname(path) orelse ".";
+    file.* = std.fs.path.basename(path);
+    const src_in = try appSourceOrFail(arena, path, src_raw, diag, reader);
     const platform_name = platformName(src_in);
     var summary: capabilities.Summary = .{};
     var located: std.ArrayList(capabilities.Located) = .empty;
@@ -656,7 +693,120 @@ fn lineOf(src: []const u8, at: []const u8) u32 {
     return @intCast(std.mem.count(u8, src[0 .. ptr - base], "\n") + 1);
 }
 
-/// Whether `src` is an app: it starts with an `app` header (after comments).
+/// Whether `src`, read from `path`, is an app: it starts with an `app`
+/// header (after comments), or it is the app the `punk.toml` next to it
+/// names (`main`).
+pub fn isAppAt(arena: std.mem.Allocator, path: []const u8, src: []const u8, reader: Reader) std.mem.Allocator.Error!bool {
+    if (isApp(src)) return true;
+    return switch (try appSource(arena, path, src, reader)) {
+        .src => |s| s.ptr != src.ptr,
+        .problem => true,
+    };
+}
+
+/// The source of a file as the translator reads it. The app that the
+/// `punk.toml` next to it names (`[app] main = "Notes.punk"`) is a module,
+/// `module Notes exposing (Settings, main)`: in its place it gets the `app`
+/// header that Roc wants, made from `punk.toml`'s platform and packages,
+/// on as many lines, so the lines after it keep their numbers. Any other
+/// file is as it is.
+pub const AppSource = union(enum) {
+    src: []const u8,
+    /// What is wrong (rule P502), and where in the source.
+    problem: struct { line: u32, col: u32, message: []const u8 },
+};
+
+pub fn appSource(arena: std.mem.Allocator, path: []const u8, src: []const u8, reader: Reader) std.mem.Allocator.Error!AppSource {
+    const dir = std.fs.path.dirname(path) orelse ".";
+    const file = std.fs.path.basename(path);
+    const toml_path = try std.fs.path.join(arena, &.{ dir, capabilities.file_name });
+    const text = reader.read(reader.ctx, arena, toml_path) orelse return .{ .src = src };
+    const header = firstHeader(src);
+    var problem: toml.Problem = .{ .line = 0, .message = "" };
+    const m = capabilities.parseManifest(arena, text, &problem) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Invalid => {
+            // An app whose header is in punk.toml can't be read without it;
+            // any other file gets the error from the check of its uses.
+            if (header.kind == .module and (std.mem.find(u8, text, file) != null or std.mem.find(u8, text, "platform") != null)) {
+                return .{ .problem = .{ .line = 1, .col = 1, .message = try std.fmt.allocPrint(arena, "P502: punk.toml, line {d}: {s}", .{ problem.line, problem.message }) } };
+            }
+            return .{ .src = src };
+        },
+    };
+    const platform = m.platform orelse return .{ .src = src };
+    if (header.kind == .app) {
+        return .{ .problem = .{ .line = header.line, .col = 1, .message = "P502: punk.toml says the platform and packages of this app, so the app starts as a module, as in 'module Notes exposing (Settings, main)': remove its app header" } };
+    }
+    if (!std.mem.eql(u8, file, m.main.?)) return .{ .src = src };
+    if (header.kind != .module) {
+        return .{ .problem = .{ .line = header.line, .col = 1, .message = try std.fmt.allocPrint(arena, "P502: punk.toml says {s} is the app, so it starts with a module header that exposes what the platform wants, as in 'module Notes exposing (Settings, main)'", .{file}) } };
+    }
+    const h = src[header.start..header.end];
+    const open = std.mem.findScalar(u8, h, '(') orelse return badExposing(header);
+    const close = std.mem.findScalarLast(u8, h, ')') orelse return badExposing(header);
+    if (close < open or std.mem.find(u8, h[0..open], "exposing") == null) return badExposing(header);
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(arena, src[0..header.start]);
+    try out.appendSlice(arena, "app [");
+    var names = std.mem.tokenizeAny(u8, h[open + 1 .. close], ", \t\r\n");
+    var n: usize = 0;
+    while (names.next()) |name| : (n += 1) {
+        if (std.mem.findAny(u8, name, "().") != null) return badExposing(header);
+        if (n > 0) try out.appendSlice(arena, ", ");
+        try out.appendSlice(arena, name);
+    }
+    if (n == 0) return badExposing(header);
+    try out.print(arena, "] {{ Platform: platform \"{s}\"", .{platform});
+    for (m.packages) |pkg| try out.print(arena, ", {s}: \"{s}\"", .{ pkg.name, pkg.source });
+    try out.appendSlice(arena, " }");
+    // The same number of lines as the module header.
+    for (0..std.mem.count(u8, h, "\n")) |_| try out.append(arena, '\n');
+    try out.appendSlice(arena, src[header.end..]);
+    return .{ .src = out.items };
+}
+
+fn badExposing(header: Header) AppSource {
+    return .{ .problem = .{ .line = header.line, .col = 1, .message = "P502: the app's module header exposes what the platform wants, by name, as in 'module Notes exposing (Settings, main)'" } };
+}
+
+/// The header of a source: the first thing that is not a comment or a
+/// blank line, with the indented lines after it.
+const Header = struct { kind: enum { app, module, none }, start: usize, end: usize, line: u32 };
+
+fn firstHeader(src: []const u8) Header {
+    var i: usize = 0;
+    var line: u32 = 1;
+    var in_block = false;
+    while (i < src.len) {
+        const line_end = std.mem.findScalarPos(u8, src, i, '\n') orelse src.len;
+        const t = std.mem.trim(u8, src[i..line_end], " \t\r");
+        if (in_block) {
+            if (std.mem.find(u8, t, "-}") != null) in_block = false;
+        } else if (std.mem.startsWith(u8, t, "{-")) {
+            if (std.mem.find(u8, t, "-}") == null) in_block = true;
+        } else if (t.len != 0 and !std.mem.startsWith(u8, t, "--")) break;
+        i = line_end + 1;
+        line += 1;
+    }
+    if (i >= src.len) return .{ .kind = .none, .start = src.len, .end = src.len, .line = line };
+    const kind: @FieldType(Header, "kind") = if (startsWord(src[i..], "app")) .app else if (startsWord(src[i..], "module")) .module else .none;
+    var end = i;
+    while (end < src.len) {
+        const nl = std.mem.findScalarPos(u8, src, end, '\n') orelse src.len;
+        end = nl;
+        if (nl + 1 >= src.len or !(src[nl + 1] == ' ' or src[nl + 1] == '\t')) break;
+        end = nl + 1;
+    }
+    return .{ .kind = kind, .start = i, .end = end, .line = line };
+}
+
+fn startsWord(s: []const u8, word: []const u8) bool {
+    if (!std.mem.startsWith(u8, s, word)) return false;
+    return s.len == word.len or s[word.len] == ' ' or s[word.len] == '[' or s[word.len] == '\t';
+}
+
+/// Whether `src` starts with an `app` header (after comments).
 pub fn isApp(src: []const u8) bool {
     var lines = std.mem.splitScalar(u8, src, '\n');
     while (lines.next()) |line| {

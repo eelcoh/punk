@@ -1,7 +1,4 @@
--- ANCHOR: header
-app [Settings, main] { Platform: platform "server", Json: "json", Tokens: "https://github.com/eelcoh/punk-jwt/releases/download/v0.1.0/Dpt5H63guS1JC2Ked1dFXsVSk6fJCfN5FEUYSvZGkKFT.tar.zst" }
-
--- ANCHOR_END: header
+module Notes exposing (Settings, main)
 
 import Platform.Http exposing [Request, Response]
 import Platform.Config

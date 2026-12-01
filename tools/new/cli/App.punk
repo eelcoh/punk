@@ -1,4 +1,4 @@
-app [main!] { Platform: platform "cli" }
+module @App@ exposing (main!)
 
 import Platform.Stdout
 

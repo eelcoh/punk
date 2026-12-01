@@ -21,7 +21,7 @@ if you'd rather copy it at once.
 ## The header
 
 ```elm
-app [Settings, main] { Platform: platform "server", Json: "json" }
+module Notes exposing (Settings, main)
 
 import Platform.Http exposing [Request, Response]
 import Platform.Config
@@ -31,6 +31,19 @@ import Platform.Log
 import Json.Decode as D
 import Json.Encode as E
 import Json.Value
+```
+
+The app is a module like any other. Which platform it runs on, and which
+packages it uses, is in `punk.toml` next to it:
+
+```toml
+[app]
+name = "notes"
+platform = "server"
+main = "Notes.punk"
+
+[packages]
+Json = "json"
 ```
 
 Each `import` of `Platform` is a capability: the database, UUIDs (new ids

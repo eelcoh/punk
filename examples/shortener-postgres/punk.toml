@@ -5,6 +5,8 @@
 
 [app]
 name = "shortener-postgres"
+platform = "server"
+main = "Shortener.punk"
 
 [capabilities]
 clock = true

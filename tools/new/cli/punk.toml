@@ -5,6 +5,8 @@
 
 [app]
 name = "@app@"
+platform = "cli"
+main = "App.punk"
 
 [capabilities]
 clock = false

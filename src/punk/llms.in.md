@@ -42,6 +42,31 @@ with punk (now only `json`). (A path to a platform's or package's `main.roc`,
 relative to the `.punk` file, works too.) A file is an `app`
 (it has `main!`) or a `module` (see "Modules").
 
+An app in a folder of its own (what `punk new` makes) has no `app` header:
+its `punk.toml` says the platform, the packages and which file is the app,
+and that file is a module that exposes what the platform wants:
+
+```
+module Notes exposing (Settings, main)
+
+import Platform.Http exposing [Request, Response]
+import Json.Encode as E
+```
+
+```toml
+[app]
+name = "notes"
+platform = "server"
+main = "Notes.punk"
+
+[packages]
+Json = "json"
+```
+
+The `app [...] { ... }` header is for a program in one file, such as a
+script next to others. An app whose `punk.toml` has a platform must not
+have one (P502).
+
 ## Syntax
 
 ```
@@ -276,6 +301,9 @@ app [main!] { Platform: platform "cli", Library: "my-library/main.roc" }
 import Library.Greeting
 ```
 
+In an app with a `punk.toml`, the package goes under `[packages]`:
+`Library = "my-library/main.roc"`, or its URL.
+
 ## Differences from Elm
 
 | Elm | punk |
@@ -362,7 +390,7 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P404` | a query does what the table's policy forbids (`delete nobody`), or `Db.runAs!` where no policy looks at the user |
 | `P405` | the tables differ from `schema.sql`: run `punk check --schema`, with a `migrate` when rows change; or a `migrate` that is done |
 | `P501` | the code does what the app's `punk.toml` doesn't allow (the clock, randomness, the log, the key-value store, files, a Postgres table or operation, a Mongo collection). Don't widen `punk.toml` on your own: say which line the feature needs, a person reviews it |
-| `P502` | `punk.toml` has a table, key or value punk doesn't know |
+| `P502` | `punk.toml` has a table, key or value punk doesn't know; or the app it names has an `app` header, or a module header that doesn't list what it exposes |
 | `roc/<title>` | a problem the type checker found, such as `roc/type-mismatch`, `roc/name-not-in-scope`, `roc/missing-method` |
 
 `fix` is null, or a change that fixes the problem when there is exactly one
@@ -405,6 +433,11 @@ module against it (P501): a call of `Clock.now!` needs `clock = true`, a
 ```toml
 [app]
 name = "notes"
+platform = "server"   # the platform, as in an app header
+main = "Notes.punk"   # the app: a module that exposes what the platform wants
+
+[packages]                       # by the name the app imports them with
+Json = "json"
 
 [capabilities]
 clock = true          # Clock, Uuid.generate!
@@ -466,7 +499,7 @@ is a decoder for its settings and one function, called for every request
 with the settings and the request:
 
 ```
-app [Settings, main] { Platform: platform "server" }
+module Notes exposing (Settings, main)     -- punk.toml: platform = "server", main = "Notes.punk"
 
 import Platform.Http exposing [Request, Response]
 import Platform.Config
@@ -960,7 +993,7 @@ the encoded text instead.
 architecture. The app exposes its `Model` and `Msg` types and `main`:
 
 ```
-app [Model, Msg, main] { Platform: platform "tui" }
+module Counter exposing (Model, Msg, main)     -- punk.toml: platform = "tui", main = "Counter.punk"
 
 import Platform.Tui
 import Platform.Cmd

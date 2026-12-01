@@ -69,6 +69,10 @@ pub const Resolver = struct {
     /// capabilities.zig). Next to the module, and for a module that is not
     /// the app (`app_only` false) also in the folders above it.
     manifest: *const fn (ctx: ?*anyopaque, arena: Allocator, app_only: bool) ?[]const u8 = noManifest,
+    /// The source as the translator reads it: for the app that `punk.toml`
+    /// names, its module header becomes an app header (`mod.appSource`).
+    /// For `punk fmt`, which keeps the source as it is written.
+    app_source: ?*const fn (ctx: ?*anyopaque, arena: Allocator, src: []const u8, diag: *Diagnostic) Error![]const u8 = null,
 
     pub fn noManifest(_: ?*anyopaque, _: Allocator, _: bool) ?[]const u8 {
         return null;
@@ -152,7 +156,8 @@ pub const Mapped = struct { roc: []const u8, marks: []const Mark };
 /// Like `translateWith`, but also says which part of the source each name,
 /// literal and operator in the translation came from, so the compiler can
 /// point at the `.punk` file in its error messages.
-pub fn translateMapped(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: ?Resolver) Error!Mapped {
+pub fn translateMapped(arena: Allocator, src_in: []const u8, diag: *Diagnostic, resolver: ?Resolver) Error!Mapped {
+    const src = if (resolver) |r| if (r.app_source) |f| try f(r.ctx, arena, src_in, diag) else src_in else src_in;
     const toks = try lex(arena, src, diag);
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     const items = try p.parseModule();

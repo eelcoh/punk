@@ -87,7 +87,12 @@ done < "$work/cases"
 # run here: it is an archive that its Rust crate links and tests (cargo test
 # in its server/ or tui/ folder, on ambit's spec or sim). Here it only has to
 # type-check.
-server_apps=$(cd examples && grep -lE '^app.*platform "(server|tui)"' $(find . -name '*.punk') | sed 's|^\./||' | sort)
+server_apps=$( (cd examples && grep -lE '^app.*platform "(server|tui)"' $(find . -name '*.punk')
+    # An app whose punk.toml says its platform: the file it names.
+    for t in $(find . -name punk.toml); do
+        grep -qE '^platform = "(server|tui)"' "$t" &&
+            echo "$(dirname "$t")/$(sed -n 's/^main = "\(.*\)"/\1/p' "$t")"
+    done) | sed 's|^\./||' | sort)
 for f in $server_apps; do
     if "$roc" check "examples/$f" > "$work/check" 2>&1; then
         echo "ok   check $f"
@@ -110,12 +115,23 @@ for f in $server_apps; do
     fi
 done
 
+# The app in a folder: the file its punk.toml names, or the one with an app header.
+app_in() {
+    main=$(sed -n 's/^main = "\(.*\)"/\1/p' "$1/punk.toml" 2>/dev/null)
+    if [ -n "$main" ]; then
+        echo "$1/$main"
+    else
+        grep -l '^app ' "$1"/*.punk 2>/dev/null | head -n 1
+    fi
+}
+
 # Copy the source tree for the schema check, which can write schema.sql.
-# Keep import paths intact, including nested modules.
+# Keep import paths intact, including nested modules, and the punk.toml
+# that can say which file is the app.
 check_schema() {
     schema=$1
     dir=$(dirname "$schema")
-    app=$(grep -l '^app ' "$dir"/*.punk 2>/dev/null | head -n 1)
+    app=$(app_in "$dir")
     [ -z "$app" ] && app=$(grep -l '^table ' "$dir"/*.punk 2>/dev/null | head -n 1)
     copy="$work/schema/$dir"
     if [ -z "$app" ]; then
@@ -123,7 +139,7 @@ check_schema() {
         failed=$((failed + 1))
     elif ! mkdir -p "$copy" || ! cp "$schema" "$copy/" ||
         ! find "$dir" \( -name target -o -name .git \) -prune -o \
-            -type f \( -name '*.punk' -o -name '*.roc' \) -exec sh -c '
+            -type f \( -name '*.punk' -o -name '*.roc' -o -name punk.toml \) -exec sh -c '
                 source_dir=$1 dest=$2
                 shift 2
                 for file do
@@ -153,7 +169,7 @@ done < "$work/schemas"
 check_capabilities() {
     derived=$1
     dir=$(dirname "$derived")
-    app=$(grep -l '^app ' "$dir"/*.punk 2>/dev/null | head -n 1)
+    app=$(app_in "$dir")
     copy="$work/capabilities/$dir"
     if [ -z "$app" ] || [ ! -f "$dir/punk.toml" ]; then
         echo "FAIL $derived: no app with a punk.toml next to it"

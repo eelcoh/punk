@@ -5,6 +5,8 @@
 
 [app]
 name = "shopping"
+platform = "tui"
+main = "Shopping.punk"
 
 [capabilities]
 clock = false

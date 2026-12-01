@@ -95,7 +95,8 @@ fn writeCapabilities(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Write
         try stderr.print("{s}: cannot read: {s}\n", .{ path, @errorName(err) });
         return error.Failed;
     };
-    if (!punk.isApp(src)) return;
+    var disk: Disk = .{ .io = io };
+    if (!try punk.isAppAt(arena, path, src, .{ .ctx = &disk, .read = Disk.read })) return;
     const dir = std.fs.path.dirname(path) orelse ".";
     const manifest_path = try std.fs.path.join(arena, &.{ dir, punk.manifest_name });
     const manifest: ?[]const u8 = cwd.readFileAlloc(io, manifest_path, arena, .limited(1024 * 1024)) catch |err| switch (err) {
@@ -106,7 +107,6 @@ fn writeCapabilities(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Write
         },
     };
     var diag: punk.Diagnostic = .{};
-    var disk: Disk = .{ .io = io };
     var file: []const u8 = "";
     const result = punk.capabilitiesAt(arena, path, src, manifest, &diag, &file, .{ .ctx = &disk, .read = Disk.read }) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,

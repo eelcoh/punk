@@ -5,6 +5,11 @@
 
 [app]
 name = "todos"
+platform = "server"
+main = "Todos.punk"
+
+[packages]
+Json = "json"
 
 [capabilities]
 clock = false

@@ -3504,3 +3504,86 @@ test "capabilities: the TOML of punk.toml" {
         }
     }
 }
+
+test "capabilities: the app's platform and packages in punk.toml" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const app =
+        \\-- The app.
+        \\module Notes exposing
+        \\    ( Settings
+        \\    , main
+        \\    )
+        \\
+        \\import Platform.Clock
+        \\import Json.Encode as E
+        \\
+        \\now! () =
+        \\    Clock.now! ()
+        \\
+    ;
+    const manifest =
+        \\[app]
+        \\name = "notes"
+        \\platform = "server"
+        \\main = "Notes.punk"
+        \\
+        \\[packages]
+        \\Json = "json"
+        \\Tokens = "https://example.com/jwt.tar.zst"
+        \\
+        \\[capabilities]
+        \\clock = true
+        \\
+    ;
+    const fs = Files{ .entries = &.{.{ "app/punk.toml", manifest }} };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+    // The module header becomes the app header, on as many lines.
+    const as_app = (try mod.appSource(a, "app/Notes.punk", app, reader)).src;
+    try std.testing.expectEqualStrings(
+        \\-- The app.
+        \\app [Settings, main] { Platform: platform "server", Json: "json", Tokens: "https://example.com/jwt.tar.zst" }
+        \\
+        \\
+        \\
+        \\
+        \\import Platform.Clock
+    , as_app[0 .. std.mem.find(u8, as_app, "import Platform.Clock").? + "import Platform.Clock".len]);
+    try std.testing.expect(try mod.isAppAt(a, "app/Notes.punk", app, reader));
+    // Another module next to it stays a module.
+    const other = "module Other exposing (x)\n\nx : Int\nx = 1\n";
+    try std.testing.expectEqualStrings(other, (try mod.appSource(a, "app/Other.punk", other, reader)).src);
+    try std.testing.expect(!try mod.isAppAt(a, "app/Other.punk", other, reader));
+    // It translates as an app, and the check of punk.toml still holds.
+    const out = try mod.toRocWith(a, "app/Notes.punk", app, reader);
+    try std.testing.expect(std.mem.find(u8, out, "\napp [Settings, main, simulations] { pf: platform \"server\", json: \"json\", tokens: ") != null);
+    const no_clock = Files{ .entries = &.{.{ "app/punk.toml", "[app]\nplatform = \"server\"\nmain = \"Notes.punk\"\n" }} };
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/Notes.punk", app, .{ .ctx = @ptrCast(@constCast(&no_clock)), .read = Files.read }));
+    try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "app/Notes.punk")).?, "app/Notes.punk:11:5: P501: Clock.now!") != null);
+    // What the program uses names the platform.
+    var diag: punk.Diagnostic = .{};
+    var file: []const u8 = "";
+    const found = try mod.capabilitiesAt(a, "app/Notes.punk", app, manifest, &diag, &file, reader);
+    try std.testing.expect(std.mem.startsWith(u8, found.json, "{\n  \"platform\": \"server\","));
+
+    // Mistakes.
+    const Case = struct { toml: []const u8, src: []const u8, message: []const u8 };
+    const cases = [_]Case{
+        .{ .toml = manifest, .src = "app [main] { Platform: platform \"server\" }\n\nx = 1\n", .message = "app/Notes.punk:1:1: P502: punk.toml says the platform and packages of this app" },
+        .{ .toml = manifest, .src = "x = 1\n", .message = "app/Notes.punk:1:1: P502: punk.toml says Notes.punk is the app" },
+        .{ .toml = manifest, .src = "module Notes exposing (..)\n\nx = 1\n", .message = "P502: the app's module header exposes what the platform wants, by name" },
+        .{ .toml = "[app]\nplatform = \"server\"\n", .src = app, .message = "P502: punk.toml, line 1: [app] has a platform, so it says which file is the app too" },
+        .{ .toml = "[app]\nplatform = \"server\"\nmain = \"src/Notes.punk\"\n", .src = app, .message = "main is the app's file next to punk.toml" },
+        .{ .toml = "[app]\nplatform = \"server\"\nmain = \"Notes.punk\"\n[packages]\njson = \"json\"\n", .src = app, .message = "a package's name is the name the app imports it with, capitalized" },
+    };
+    for (cases) |c| {
+        const cfs = Files{ .entries = &.{.{ "app/punk.toml", c.toml }} };
+        try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/Notes.punk", c.src, .{ .ctx = @ptrCast(@constCast(&cfs)), .read = Files.read }));
+        const msg = (try mod.syntaxError(a, "app/Notes.punk")).?;
+        if (std.mem.find(u8, msg, c.message) == null) {
+            std.debug.print("toml: {s}\nwant: {s}\ngot:  {s}\n", .{ c.toml, c.message, msg });
+            return error.TestUnexpectedResult;
+        }
+    }
+}

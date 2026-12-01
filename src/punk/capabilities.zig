@@ -301,9 +301,18 @@ pub const Grant = struct { table: []const u8, ops: [4]bool };
 
 pub const Limit = struct { key: []const u8, value: []const u8 };
 
+pub const Package = struct { name: []const u8, source: []const u8 };
+
 /// A `punk.toml`, read.
 pub const Manifest = struct {
     name: ?[]const u8 = null,
+    /// The platform (`"server"`, or a path or URL to one), and the file of
+    /// the app: with these, the app is a module (`module Notes exposing
+    /// (Settings, main)`) and has no `app` header.
+    platform: ?[]const u8 = null,
+    main: ?[]const u8 = null,
+    /// The packages, by the name the app imports them with (`Json = "json"`).
+    packages: []const Package = &.{},
     clock: bool = false,
     random: bool = false,
     log: bool = false,
@@ -342,12 +351,13 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     var m: Manifest = .{};
     var grants: std.ArrayList(Grant) = .empty;
     var limit_list: std.ArrayList(Limit) = .empty;
-    const known_tables = [_][]const u8{ "app", "capabilities", "capabilities.postgres", "capabilities.mongo", "limits" };
+    var packages: std.ArrayList(Package) = .empty;
+    const known_tables = [_][]const u8{ "app", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "limits" };
     for (doc.tables) |t| {
         const known = for (known_tables) |k| {
             if (std.mem.eql(u8, k, t.name)) break true;
         } else false;
-        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [app], [capabilities], [capabilities.postgres], [capabilities.mongo] and [limits]", .{t.name}));
+        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [app], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo] and [limits]", .{t.name}));
         if (std.mem.eql(u8, t.name, "capabilities.postgres")) m.postgres = &.{};
         if (std.mem.eql(u8, t.name, "capabilities.mongo")) m.mongo = &.{};
     }
@@ -356,9 +366,20 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         if (std.mem.eql(u8, en.table, "")) {
             return invalid(problem, en.line, try std.fmt.allocPrint(a, "'{s}' is outside a table: put it under [app], [capabilities] or [limits]", .{en.key}));
         } else if (std.mem.eql(u8, en.table, "app")) {
-            if (!std.mem.eql(u8, en.key, "name")) return invalid(problem, en.line, try std.fmt.allocPrint(a, "[app] has no '{s}'; it has name", .{en.key}));
-            if (v != .text) return wrongKind(a, problem, en, "a text");
-            m.name = v.text;
+            const field: ?*?[]const u8 = if (std.mem.eql(u8, en.key, "name")) &m.name else if (std.mem.eql(u8, en.key, "platform")) &m.platform else if (std.mem.eql(u8, en.key, "main")) &m.main else null;
+            const f = field orelse return invalid(problem, en.line, try std.fmt.allocPrint(a, "[app] has no '{s}'; it has name, platform and main", .{en.key}));
+            if (v != .text or v.text.len == 0) return wrongKind(a, problem, en, "a text");
+            if (f == &m.main and (std.mem.findAny(u8, v.text, "/\\") != null or !std.mem.endsWith(u8, v.text, ".punk"))) {
+                return invalid(problem, en.line, try std.fmt.allocPrint(a, "main is the app's file next to punk.toml, as in main = \"Notes.punk\", not \"{s}\"", .{v.text}));
+            }
+            f.* = v.text;
+        } else if (std.mem.eql(u8, en.table, "packages")) {
+            if (!std.ascii.isUpper(en.key[0]) or std.mem.findScalar(u8, en.key, '-') != null) {
+                return invalid(problem, en.line, try std.fmt.allocPrint(a, "a package's name is the name the app imports it with, capitalized, as in Json = \"json\", not '{s}'", .{en.key}));
+            }
+            if (v != .text or v.text.len == 0) return wrongKind(a, problem, en, "a text: a package's name (\"json\"), path or URL");
+            if (std.mem.eql(u8, en.key, "Platform")) return invalid(problem, en.line, "Platform is the platform: write platform = \"...\" under [app]");
+            try packages.append(a, .{ .name = en.key, .source = v.text });
         } else if (std.mem.eql(u8, en.table, "capabilities")) {
             const flag: ?*bool = if (std.mem.eql(u8, en.key, "clock")) &m.clock else if (std.mem.eql(u8, en.key, "random")) &m.random else if (std.mem.eql(u8, en.key, "log")) &m.log else if (std.mem.eql(u8, en.key, "kv")) &m.kv else null;
             if (flag) |f| {
@@ -396,7 +417,16 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     }
     if (m.postgres != null) m.postgres = grants.items;
     m.limits = limit_list.items;
+    m.packages = packages.items;
+    if (m.platform != null and m.main == null) return invalid(problem, appLine(doc), "[app] has a platform, so it says which file is the app too, as in main = \"Notes.punk\"");
+    if (m.main != null and m.platform == null) return invalid(problem, appLine(doc), "[app] has a main, so it says the platform too, as in platform = \"server\"");
+    if (m.packages.len > 0 and m.platform == null) return invalid(problem, appLine(doc), "[packages] belongs to an app whose platform is in punk.toml: add platform and main under [app]");
     return m;
+}
+
+fn appLine(doc: toml.Doc) u32 {
+    for (doc.tables) |t| if (std.mem.eql(u8, t.name, "app")) return t.line;
+    return 1;
 }
 
 fn invalid(problem: *toml.Problem, line: u32, message: []const u8) toml.Error {

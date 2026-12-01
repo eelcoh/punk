@@ -353,6 +353,102 @@ impl std::fmt::Display for BadSettings {
 
 impl std::error::Error for BadSettings {}
 
+/// Resource limits from `capabilities.json` (declared under `[limits]` in `punk.toml`), for
+/// the wiring of an app to apply to its server and deployment.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Limits {
+    pub memory: Option<u64>,
+    pub request_timeout: Option<std::time::Duration>,
+    pub request_body: Option<usize>,
+}
+
+impl Limits {
+    /// Reads the optional `"limits"` object from `capabilities.json`.
+    pub fn from_capabilities_json(json: &str) -> Result<Self, String> {
+        let mut limits = Self::default();
+        let Some(pos) = json.find("\"limits\"") else {
+            return Ok(limits);
+        };
+        let rest = &json[pos + "\"limits\"".len()..];
+        let colon = rest
+            .find(':')
+            .ok_or_else(|| "capabilities.json: expected ':' after \"limits\"".to_owned())?;
+        let rest = rest[colon + 1..].trim_start();
+        let rest = rest
+            .strip_prefix('{')
+            .ok_or_else(|| "capabilities.json: \"limits\" must be an object".to_owned())?;
+        let close = rest
+            .find('}')
+            .ok_or_else(|| "capabilities.json: unterminated \"limits\" object".to_owned())?;
+        let body = rest[..close].trim();
+        if body.is_empty() {
+            return Ok(limits);
+        }
+        for entry in body.split(',') {
+            let entry = entry.trim();
+            if entry.is_empty() {
+                continue;
+            }
+            let (k, v) = entry
+                .split_once(':')
+                .ok_or_else(|| format!("capabilities.json: bad limit entry {entry:?}"))?;
+            let key = unquote_json(k.trim())?;
+            let val = unquote_json(v.trim())?;
+            match key {
+                "memory" => limits.memory = Some(parse_bytes(val)?),
+                "request-timeout" => limits.request_timeout = Some(parse_duration(val)?),
+                "request-body" => {
+                    let bytes = parse_bytes(val)?;
+                    limits.request_body = Some(
+                        usize::try_from(bytes)
+                            .map_err(|_| format!("request-body limit too large: {val:?}"))?,
+                    );
+                }
+                other => return Err(format!("capabilities.json: unknown limit {other:?}")),
+            }
+        }
+        Ok(limits)
+    }
+}
+
+fn unquote_json(s: &str) -> Result<&str, String> {
+    s.strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .ok_or_else(|| format!("capabilities.json: expected JSON string, got {s:?}"))
+}
+
+fn parse_bytes(s: &str) -> Result<u64, String> {
+    let split = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    let n: u64 = s[..split]
+        .parse()
+        .map_err(|_| format!("invalid byte size {s:?}"))?;
+    let mult: u64 = match &s[split..] {
+        "" => 1,
+        "Ki" => 1024,
+        "Mi" => 1024 * 1024,
+        "Gi" => 1024 * 1024 * 1024,
+        suffix => return Err(format!("unknown byte unit {suffix:?} in {s:?}")),
+    };
+    n.checked_mul(mult)
+        .ok_or_else(|| format!("byte size overflow in {s:?}"))
+}
+
+fn parse_duration(s: &str) -> Result<std::time::Duration, String> {
+    let split = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    let n: u64 = s[..split]
+        .parse()
+        .map_err(|_| format!("invalid duration {s:?}"))?;
+    match &s[split..] {
+        "ms" => Ok(std::time::Duration::from_millis(n)),
+        "s" => Ok(std::time::Duration::from_secs(n)),
+        "m" => n
+            .checked_mul(60)
+            .map(std::time::Duration::from_secs)
+            .ok_or_else(|| format!("duration overflow in {s:?}")),
+        suffix => Err(format!("unknown duration unit {suffix:?} in {s:?}")),
+    }
+}
+
 // --- The app that's running on this thread ------------------------------------------------------
 
 thread_local! {
@@ -949,5 +1045,35 @@ mod tests {
             b"what do ya want for nothing?",
             &mac
         ));
+    }
+
+    #[test]
+    fn limits_parse_from_capabilities_json() {
+        use super::Limits;
+        use std::time::Duration;
+
+        let none = Limits::from_capabilities_json(r#"{"platform":"server","capabilities":{},"uses":[]}"#).unwrap();
+        assert_eq!(none, Limits::default());
+
+        let parsed = Limits::from_capabilities_json(
+            r#"{
+              "platform": "server",
+              "capabilities": {},
+              "limits": {
+                "memory": "128Mi",
+                "request-timeout": "5s",
+                "request-body": "1Mi"
+              },
+              "uses": []
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.memory, Some(128 * 1024 * 1024));
+        assert_eq!(parsed.request_timeout, Some(Duration::from_secs(5)));
+        assert_eq!(parsed.request_body, Some(1024 * 1024));
+
+        assert!(Limits::from_capabilities_json(r#"{"limits":{"unknown":"1s"}}"#).is_err());
+        assert!(Limits::from_capabilities_json(r#"{"limits":{"memory":"128MB"}}"#).is_err());
+        assert!(Limits::from_capabilities_json(r#"{"limits":{"request-timeout":"5h"}}"#).is_err());
     }
 }

@@ -595,3 +595,46 @@ fn slow_query_hits_statement_timeout_and_keeps_connection_usable() {
     let rows = db.run("SELECT 1", &[]).unwrap();
     assert_eq!(rows.rows, vec![vec![Value::Int(1)]]);
 }
+
+#[test]
+fn grant_sql_from_capabilities_grants_only_declared_operations() {
+    let caps = include_str!("../../../../examples/notes/capabilities.json");
+    let sql = grant_sql_from_capabilities("\"public\"", "notes_app", caps).unwrap();
+    assert!(sql.contains("REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA \"public\" FROM \"notes_app\";"));
+    assert!(sql.contains("GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE \"public\".\"notes\" TO \"notes_app\";"));
+    assert!(sql.contains("GRANT SELECT, INSERT, UPDATE ON TABLE \"public\".\"people\" TO \"notes_app\";"));
+    assert!(!sql.contains("DELETE ON TABLE \"public\".\"people\""));
+
+    let bad = r#"{"platform":"server","capabilities":{"postgres":{"notes":["truncate"]}},"uses":[]}"#;
+    assert_eq!(
+        grant_sql_from_capabilities("\"public\"", "notes_app", bad)
+            .unwrap_err()
+            .code,
+        "P0502"
+    );
+}
+
+#[test]
+fn grant_from_capabilities_enforces_table_privileges_in_postgres() {
+    let Some((owner, db)) = testing::database("cap_grants", NOTES) else {
+        return;
+    };
+    let caps = r#"{
+        "platform": "server",
+        "capabilities": {
+            "postgres": {
+                "notes": ["read", "insert"]
+            }
+        },
+        "uses": []
+    }"#;
+    owner
+        .grant_from_capabilities(testing::APP_ROLE, caps)
+        .unwrap();
+    // SELECT is allowed; DELETE is refused by Postgres (42501 insufficient_privilege).
+    assert!(db.run("SELECT id FROM notes", &[]).is_ok());
+    let err = db
+        .run_as(&as_user("ann"), "DELETE FROM notes", &[])
+        .unwrap_err();
+    assert_eq!(err.code, "42501");
+}

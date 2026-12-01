@@ -458,12 +458,271 @@ impl Owner {
         ))
     }
 
+    /// Lets `role` perform only the per-table operations listed under `"capabilities"."postgres"`
+    /// in `capabilities.json` (written by `punk check --schema`), revoking any broader table
+    /// privileges on the current schema first.
+    pub fn grant_from_capabilities(
+        &self,
+        role: &str,
+        capabilities_json: &str,
+    ) -> Result<(), DbError> {
+        let schema = self.schema()?;
+        let sql = grant_sql_from_capabilities(&schema, role, capabilities_json)?;
+        self.batch(&sql)
+    }
+
     fn schema(&self) -> Result<String, DbError> {
         let mut client = self.client.lock().unwrap_or_else(|e| e.into_inner());
         let row = client
             .query_one("SELECT current_schema()::text", &[])
             .map_err(db_error)?;
         Ok(quote_ident(&row.get::<_, String>(0)))
+    }
+}
+
+/// Builds the `GRANT`/`REVOKE` SQL for `role` on `schema` (already quoted) from the
+/// `"capabilities"."postgres"` map in `capabilities.json`.
+fn grant_sql_from_capabilities(
+    schema: &str,
+    role: &str,
+    capabilities_json: &str,
+) -> Result<String, DbError> {
+    let tables = parse_postgres_capabilities(capabilities_json)?;
+    let role = quote_ident(role);
+    let mut sql = format!(
+        "GRANT USAGE ON SCHEMA {schema} TO {role};\n\
+         REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {schema} FROM {role};\n"
+    );
+    for (table, ops) in tables {
+        if ops.is_empty() {
+            continue;
+        }
+        let mut privs = Vec::with_capacity(ops.len());
+        for op in ops {
+            let p = match op.as_str() {
+                "read" => "SELECT",
+                "insert" => "INSERT",
+                "update" => "UPDATE",
+                "delete" => "DELETE",
+                other => {
+                    return Err(DbError::new(
+                        "P0502",
+                        format!("capabilities.json has unknown postgres operation {other:?} on table {table:?}"),
+                    ));
+                }
+            };
+            if !privs.contains(&p) {
+                privs.push(p);
+            }
+        }
+        sql.push_str(&format!(
+            "GRANT {} ON TABLE {schema}.{} TO {role};\n",
+            privs.join(", "),
+            quote_ident(&table)
+        ));
+    }
+    Ok(sql)
+}
+
+/// Reads `"capabilities"."postgres"` (`{ "table": ["read", ...] }`) from `capabilities.json`.
+/// Returns an empty list if `"postgres"` is absent.
+fn parse_postgres_capabilities(json: &str) -> Result<Vec<(String, Vec<String>)>, DbError> {
+    let mut p = JsonReader::new(json);
+    p.expect_char('{')?;
+    let mut out = Vec::new();
+    p.skip_ws();
+    if p.eat('}') {
+        return Ok(out);
+    }
+    loop {
+        let key = p.string()?;
+        p.expect_char(':')?;
+        if key == "capabilities" {
+            p.expect_char('{')?;
+            p.skip_ws();
+            if !p.eat('}') {
+                loop {
+                    let cap = p.string()?;
+                    p.expect_char(':')?;
+                    if cap == "postgres" {
+                        p.expect_char('{')?;
+                        p.skip_ws();
+                        if !p.eat('}') {
+                            loop {
+                                let table = p.string()?;
+                                p.expect_char(':')?;
+                                p.expect_char('[')?;
+                                let mut ops = Vec::new();
+                                p.skip_ws();
+                                if !p.eat(']') {
+                                    loop {
+                                        ops.push(p.string()?);
+                                        p.skip_ws();
+                                        if p.eat(',') {
+                                            continue;
+                                        }
+                                        p.expect_char(']')?;
+                                        break;
+                                    }
+                                }
+                                out.push((table, ops));
+                                p.skip_ws();
+                                if p.eat(',') {
+                                    continue;
+                                }
+                                p.expect_char('}')?;
+                                break;
+                            }
+                        }
+                    } else {
+                        p.skip_value()?;
+                    }
+                    p.skip_ws();
+                    if p.eat(',') {
+                        continue;
+                    }
+                    p.expect_char('}')?;
+                    break;
+                }
+            }
+        } else {
+            p.skip_value()?;
+        }
+        p.skip_ws();
+        if p.eat(',') {
+            continue;
+        }
+        p.expect_char('}')?;
+        break;
+    }
+    Ok(out)
+}
+
+struct JsonReader<'a> {
+    s: &'a [u8],
+    i: usize,
+}
+
+impl<'a> JsonReader<'a> {
+    fn new(s: &'a str) -> Self {
+        Self { s: s.as_bytes(), i: 0 }
+    }
+
+    fn err(&self, msg: &str) -> DbError {
+        DbError::new("P0502", format!("capabilities.json: {msg}"))
+    }
+
+    fn skip_ws(&mut self) {
+        while self.i < self.s.len() && self.s[self.i].is_ascii_whitespace() {
+            self.i += 1;
+        }
+    }
+
+    fn eat(&mut self, ch: char) -> bool {
+        self.skip_ws();
+        if self.s.get(self.i) == Some(&(ch as u8)) {
+            self.i += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect_char(&mut self, ch: char) -> Result<(), DbError> {
+        if self.eat(ch) {
+            Ok(())
+        } else {
+            Err(self.err(&format!("expected '{ch}'")))
+        }
+    }
+
+    fn string(&mut self) -> Result<String, DbError> {
+        self.expect_char('"')?;
+        let mut out = String::new();
+        while self.i < self.s.len() {
+            let b = self.s[self.i];
+            self.i += 1;
+            match b {
+                b'"' => return Ok(out),
+                b'\\' => {
+                    let esc = *self.s.get(self.i).ok_or_else(|| self.err("unterminated escape"))?;
+                    self.i += 1;
+                    match esc {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'u' => {
+                            let hex = self
+                                .s
+                                .get(self.i..self.i + 4)
+                                .and_then(|b| std::str::from_utf8(b).ok())
+                                .ok_or_else(|| self.err("bad unicode escape"))?;
+                            let code = u32::from_str_radix(hex, 16)
+                                .map_err(|_| self.err("bad unicode escape"))?;
+                            if let Some(ch) = char::from_u32(code) {
+                                out.push(ch);
+                            }
+                            self.i += 4;
+                        }
+                        _ => return Err(self.err("unknown escape")),
+                    }
+                }
+                _ => out.push(b as char),
+            }
+        }
+        Err(self.err("unterminated string"))
+    }
+
+    fn skip_value(&mut self) -> Result<(), DbError> {
+        self.skip_ws();
+        match self.s.get(self.i).copied() {
+            Some(b'"') => {
+                let _ = self.string()?;
+                Ok(())
+            }
+            Some(b'{') => {
+                self.i += 1;
+                if self.eat('}') {
+                    return Ok(());
+                }
+                loop {
+                    let _ = self.string()?;
+                    self.expect_char(':')?;
+                    self.skip_value()?;
+                    if self.eat(',') {
+                        continue;
+                    }
+                    self.expect_char('}')?;
+                    return Ok(());
+                }
+            }
+            Some(b'[') => {
+                self.i += 1;
+                if self.eat(']') {
+                    return Ok(());
+                }
+                loop {
+                    self.skip_value()?;
+                    if self.eat(',') {
+                        continue;
+                    }
+                    self.expect_char(']')?;
+                    return Ok(());
+                }
+            }
+            Some(_) => {
+                while self.i < self.s.len()
+                    && !matches!(self.s[self.i], b',' | b'}' | b']' | b' ' | b'\n' | b'\r' | b'\t')
+                {
+                    self.i += 1;
+                }
+                Ok(())
+            }
+            None => Err(self.err("unexpected end of JSON")),
+        }
     }
 }
 

@@ -3458,6 +3458,41 @@ test "capabilities: files, the key-value store and Mongo" {
     try std.testing.expect(std.mem.find(u8, mongo_msg, "6:26: P501: punk.toml doesn't name the collection \"links\"") != null);
     const right = Files{ .entries = &.{.{ "app/punk.toml", "[capabilities]\nkv = true\n[capabilities.mongo]\ncollections = [\"links\"]\n" }} };
     _ = try mod.toRocWith(a, "app/main.punk", mongo_app, .{ .ctx = @ptrCast(@constCast(&right)), .read = Files.read });
+
+    // [limits] in punk.toml are emitted into capabilities.json; absent when none are declared.
+    try std.testing.expect(std.mem.find(u8, found.json, "\"limits\"") == null);
+    const with_limits = try mod.capabilitiesAt(
+        a,
+        "app/main.punk",
+        app,
+        "[capabilities]\nfiles = \"write\"\n\n[limits]\nmemory = \"128Mi\"\nrequest-timeout = \"5s\"\nrequest-body = \"1Mi\"\n",
+        &diag,
+        &file,
+        reader,
+    );
+    try std.testing.expect(std.mem.find(u8, with_limits.json, "\"limits\": {\n    \"memory\": \"128Mi\",\n    \"request-timeout\": \"5s\",\n    \"request-body\": \"1Mi\"\n  }") != null);
+}
+
+test "rules: Secret.fromText only inside expect tests (P104)" {
+    const head = "app [main] { Platform: platform \"server\" }\n\nimport Platform.Secret\n\n";
+    // Outside expect: forbidden (qualified, aliased, exposed, higher-order).
+    try checkRule(head ++ "k = Secret.fromText \"hardcoded\"\n", 5, 5, .secret_from_text_outside_test);
+    try checkRule(head ++ "mk = Secret.fromText\n", 5, 6, .secret_from_text_outside_test);
+    try checkRule(
+        "app [main] { Platform: platform \"server\" }\n\nimport Platform.Secret as S\n\nk = S.fromText \"hardcoded\"\n",
+        5,
+        5,
+        .secret_from_text_outside_test,
+    );
+    try checkRule(
+        "app [main] { Platform: platform \"server\" }\n\nimport Platform.Secret exposing (fromText)\n\nk = fromText \"hardcoded\"\n",
+        5,
+        5,
+        .secret_from_text_outside_test,
+    );
+    // Inside expect: allowed.
+    try translateOk(head ++ "expect Secret.matches \"k3y\" (Secret.fromText \"k3y\")\n");
+    try translateOk(head ++ "expect\n    s = Secret.fromText \"k3y\"\n    Secret.matches \"k3y\" s\n");
 }
 
 test "capabilities: the TOML of punk.toml" {

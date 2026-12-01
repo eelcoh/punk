@@ -541,7 +541,7 @@ fn breakLongLines(a: Allocator, text: []const u8, roc: []const u8, resolver: ?tr
             const end = lineEnd(cur, toks[i].start);
             if (width(cur[start..end]) <= max_width) continue;
             // Long only because of its strings: splitting would not help.
-            if (width(cur[start..end]) - stringWidth(cur, toks[i..j]) <= max_width) continue;
+            if (width(cur[start..end]) -| stringWidth(cur, toks[i..j]) <= max_width) continue;
             // A token that goes on past this line (a multi-line string).
             if (toks[j - 1].end > end) continue;
             if (toks[i].tag == .kw_header) continue;
@@ -678,6 +678,10 @@ const Lines = struct {
     /// Writes the source of the tokens `toks[from..to]` (inclusive), as one
     /// piece of text with whatever comments are between them.
     fn span(l: *Lines, toks: []const Token, from: usize, to: usize) Error!void {
+        // An empty span (a split right at the start or the end of the
+        // line); whatever the split makes is checked against the
+        // translation anyway.
+        if (from > to) return;
         try l.out.appendSlice(l.a, l.text[toks[from].start..toks[to].end]);
     }
 

@@ -1,0 +1,11 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout
+
+total : List Int -> Int
+total numbers =
+    List.sum numbers
+
+main! () =
+    Stdout.line! (String.fromInt (totl [1, 2, 3]))
+    Stderr.line! "done"

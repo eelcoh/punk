@@ -68,6 +68,36 @@ pub fn specRange(src: []const u8) ?[2]usize {
     return null;
 }
 
+/// The modules the platforms that come with punk expose (the `exposes` of
+/// their `main.roc`; a test in src/punk/test.zig keeps this list honest).
+pub const modules = [_]struct { platform: []const u8, modules: []const []const u8 }{
+    .{ .platform = "cli", .modules = &.{ "Stdout", "Stderr", "Stdin", "File", "Arg", "Clock", "Random" } },
+    .{ .platform = "server", .modules = &.{ "Http", "Clock", "Random", "Kv", "Config", "Secret", "Time", "Uuid", "Log", "Postgres", "Sql", "Row", "Db", "Mongo", "Bson", "Doc", "Filter", "Update" } },
+    .{ .platform = "tui", .modules = &.{ "Tui", "Cmd", "Sub", "View", "File", "Clock" } },
+};
+
+/// Which of punk's platforms the app `src` is for: the name in its header
+/// (`platform "cli"`), or the folder of the `main.roc` it gives a path to
+/// (`platform "../platforms/cli/main.roc"`). Null for another platform.
+pub fn platformOf(src: []const u8) ?[]const u8 {
+    const range = specRange(src) orelse return null;
+    var spec = src[range[0]..range[1]];
+    if (std.mem.endsWith(u8, spec, "/main.roc")) {
+        spec = spec[0 .. spec.len - "/main.roc".len];
+        if (std.mem.lastIndexOfScalar(u8, spec, '/')) |slash| spec = spec[slash + 1 ..];
+    }
+    for (modules) |m| if (std.mem.eql(u8, m.platform, spec)) return m.platform;
+    return null;
+}
+
+/// Whether the platform `platform` (one of punk's) has a module `name`.
+pub fn hasModule(platform: []const u8, name: []const u8) bool {
+    for (modules) |m| if (std.mem.eql(u8, m.platform, platform)) {
+        for (m.modules) |n| if (std.mem.eql(u8, n, name)) return true;
+    };
+    return false;
+}
+
 fn isIdent(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '_';
 }

@@ -1169,7 +1169,11 @@ fn emitInsert(e: *Emitter, name: []const u8, m: Member, row_expr: *Expr, table_e
 }
 
 fn unknownColumn(e: *Emitter, table: *const Table, name: []const u8) Error {
-    return e.errAtRule(name, .query_type, try std.fmt.allocPrint(e.a, "the table '{s}' has no column '{s}' (it has {s})", .{ table.decl.name, name, try table.columnNames(e.a) }));
+    const err = e.errAtRule(name, .query_type, try std.fmt.allocPrint(e.a, "the table '{s}' has no column '{s}' (it has {s})", .{ table.decl.name, name, try table.columnNames(e.a) }));
+    const names = try e.a.alloc([]const u8, table.columns.len);
+    for (table.columns, names) |c, *n| n.* = c.name;
+    const close = tr.closestName(name, names) orelse return err;
+    return e.withFixAt(err, name, try std.fmt.allocPrint(e.a, "Write '{s}'", .{close}), close);
 }
 
 /// The name of a base type in the functions of `Db` (`param_text`).
@@ -1679,10 +1683,12 @@ pub const Sql = struct {
         };
         const col = b.table.column(name) orelse return unknownColumn(q.e, b.table, name);
         if (is_map and col.ty.nullable) {
-            return q.e.errAtRule(name, .query_type, try std.fmt.allocPrint(a, "'{s}' is {s}, so Maybe.map would give a Maybe in a Maybe: use Maybe.andThen .{s} {s}", .{ name, try col.ty.an(a), name, row }));
+            const err = q.e.errAtRule(name, .query_type, try std.fmt.allocPrint(a, "'{s}' is {s}, so Maybe.map would give a Maybe in a Maybe: use Maybe.andThen .{s} {s}", .{ name, try col.ty.an(a), name, row }));
+            return q.e.withFixAt(err, func.ident, "Use Maybe.andThen", "Maybe.andThen");
         }
         if (is_then and !col.ty.nullable) {
-            return q.e.errAtRule(name, .query_type, try std.fmt.allocPrint(a, "'{s}' is {s}, not a Maybe: use Maybe.map .{s} {s}", .{ name, try col.ty.an(a), name, row }));
+            const err = q.e.errAtRule(name, .query_type, try std.fmt.allocPrint(a, "'{s}' is {s}, not a Maybe: use Maybe.map .{s} {s}", .{ name, try col.ty.an(a), name, row }));
+            return q.e.withFixAt(err, func.ident, "Use Maybe.map", "Maybe.map");
         }
         if (b.alias) |t| {
             try q.w(t);

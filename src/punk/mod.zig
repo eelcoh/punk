@@ -133,6 +133,195 @@ pub fn syntaxError(allocator: std.mem.Allocator, path: []const u8) std.mem.Alloc
     return try allocator.dupe(u8, msg);
 }
 
+/// A fix of an error in a `.punk` file, with its edits as places in the
+/// file (lines and columns from 1, in bytes; the end is just after the
+/// last byte replaced) and the text each replaces, as `punk check --json`
+/// gives it.
+pub const FixText = struct {
+    title: []const u8,
+    edits: []const EditText,
+
+    pub const EditText = struct {
+        line: u32,
+        column: u32,
+        end_line: u32,
+        end_column: u32,
+        old_text: []const u8,
+        new_text: []const u8,
+    };
+
+    fn deinit(f: FixText, a: std.mem.Allocator) void {
+        for (f.edits) |e| {
+            a.free(e.old_text);
+            a.free(e.new_text);
+        }
+        a.free(f.edits);
+        a.free(f.title);
+    }
+
+    fn dupe(f: FixText, a: std.mem.Allocator) std.mem.Allocator.Error!FixText {
+        const edits = try a.alloc(EditText, f.edits.len);
+        for (f.edits, edits) |e, *d| d.* = .{
+            .line = e.line,
+            .column = e.column,
+            .end_line = e.end_line,
+            .end_column = e.end_column,
+            .old_text = try a.dupe(u8, e.old_text),
+            .new_text = try a.dupe(u8, e.new_text),
+        };
+        return .{ .title = try a.dupe(u8, f.title), .edits = edits };
+    }
+};
+
+/// Line and column (from 1) of byte `off` of `src`.
+fn lineCol(src: []const u8, off: usize) struct { u32, u32 } {
+    var line: u32 = 1;
+    var col: u32 = 1;
+    for (src[0..@min(off, src.len)]) |c| {
+        if (c == '\n') {
+            line += 1;
+            col = 1;
+        } else col += 1;
+    }
+    return .{ line, col };
+}
+
+/// Byte offset of `line`:`col` in `src`, null when there is no such place.
+fn byteAt(src: []const u8, line: u32, col: u32) ?usize {
+    var l: u32 = 1;
+    var start: usize = 0;
+    while (l < line) : (l += 1) start = (std.mem.findScalarPos(u8, src, start, '\n') orelse return null) + 1;
+    const end = std.mem.findScalarPos(u8, src, start, '\n') orelse src.len;
+    if (col == 0 or start + col - 1 > end) return null;
+    return start + col - 1;
+}
+
+/// `fix`, found in the translated `src`, as places in the file as written
+/// (`file`; the two differ only in the app header). Null when an edit is
+/// not at the same place with the same text in the file.
+fn fixText(a: std.mem.Allocator, file: []const u8, src: []const u8, fix: translate_mod.Fix) std.mem.Allocator.Error!?FixText {
+    const edits = try a.alloc(FixText.EditText, fix.edits.len);
+    for (fix.edits, edits) |e, *out| {
+        if (e.end > src.len or e.start > e.end) return null;
+        const start = lineCol(src, e.start);
+        const end = lineCol(src, e.end);
+        const old = src[e.start..e.end];
+        const at = byteAt(file, start[0], start[1]) orelse return null;
+        if (at + old.len > file.len or !std.mem.eql(u8, file[at .. at + old.len], old)) return null;
+        out.* = .{ .line = start[0], .column = start[1], .end_line = end[0], .end_column = end[1], .old_text = old, .new_text = e.text };
+    }
+    return .{ .title = fix.title, .edits = edits };
+}
+
+/// The fixes of the syntax errors in `syntax_errors`, by path.
+const syntax_fixes = struct {
+    var mutex: std.atomic.Mutex = .unlocked;
+    var map: std.StringHashMapUnmanaged(FixText) = .empty;
+    const gpa = std.heap.page_allocator;
+
+    fn lock() void {
+        while (!mutex.tryLock()) std.atomic.spinLoopHint();
+    }
+
+    fn set(path: []const u8, fix: ?FixText) void {
+        lock();
+        defer mutex.unlock();
+        if (map.fetchRemove(path)) |old| {
+            gpa.free(old.key);
+            old.value.deinit(gpa);
+        }
+        const f = fix orelse return;
+        const key = gpa.dupe(u8, path) catch return;
+        const value = f.dupe(gpa) catch {
+            gpa.free(key);
+            return;
+        };
+        map.put(gpa, key, value) catch {
+            gpa.free(key);
+            value.deinit(gpa);
+        };
+    }
+};
+
+/// The fix of the syntax error that stopped the last translation of
+/// `path`, owned by `allocator`. Null when there was no error or it has no
+/// fix.
+pub fn syntaxFix(allocator: std.mem.Allocator, path: []const u8) std.mem.Allocator.Error!?FixText {
+    syntax_fixes.lock();
+    defer syntax_fixes.mutex.unlock();
+    const fix = syntax_fixes.map.get(path) orelse return null;
+    return try fix.dupe(allocator);
+}
+
+/// A fix for a problem the Roc compiler found in the `.punk` file `path`
+/// (translated before, see `source_maps`), owned by `allocator`: `code` is
+/// the problem's code in `punk check --json`, `line`:`col` to
+/// `end_line`:`end_col` where it is, `message` its text. Null when there is
+/// no one obvious fix:
+///
+/// - `roc/name-not-in-scope`: a name that is one or two letters off from
+///   exactly one name in the file is a misspelling of it.
+/// - `roc/does-not-exist` for `Stdout.line!` in an app on a platform of
+///   punk's that has a module `Stdout`, which the app doesn't import: the
+///   import is missing.
+pub fn reportFix(allocator: std.mem.Allocator, path: []const u8, code: []const u8, line: u32, col: u32, end_line: u32, end_col: u32, message: []const u8) std.mem.Allocator.Error!?FixText {
+    var arena_state = std.heap.ArenaAllocator.init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const src = blk: {
+        source_maps.lock();
+        defer source_maps.mutex.unlock();
+        const e = source_maps.map.get(path) orelse return null;
+        break :blk try arena.dupe(u8, e.punk);
+    };
+    if (line != end_line) return null;
+    const start = byteAt(src, line, col) orelse return null;
+    const end = byteAt(src, end_line, end_col) orelse return null;
+    if (end <= start) return null;
+    const name = src[start..end];
+    var diag: Diagnostic = .{};
+    const toks = translate_mod.lex(arena, src, &diag) catch return null;
+
+    if (std.mem.eql(u8, code, "roc/name-not-in-scope")) {
+        var names: std.ArrayList([]const u8) = .empty;
+        for (toks) |t| if (t.tag == .lower and t.start != start) try names.append(arena, t.text);
+        const close = translate_mod.closestName(name, names.items) orelse return null;
+        const fix: FixText = .{
+            .title = try std.fmt.allocPrint(arena, "Change '{s}' to '{s}'", .{ name, close }),
+            .edits = &.{.{ .line = line, .column = col, .end_line = end_line, .end_column = end_col, .old_text = name, .new_text = close }},
+        };
+        return try fix.dupe(allocator);
+    }
+
+    if (std.mem.eql(u8, code, "roc/does-not-exist")) {
+        // "Stdout.line! does not exist." without "... is in scope": the
+        // module is not imported.
+        if (std.mem.find(u8, message, " is in scope") != null) return null;
+        const dot = std.mem.findScalar(u8, name, '.') orelse return null;
+        const module = name[0..dot];
+        const platform = platforms.platformOf(src) orelse return null;
+        if (!platforms.hasModule(platform, module)) return null;
+        // After the last import, or after the header when there is none.
+        var after: ?u32 = null;
+        for (toks, 0..) |t, i| if (t.tag == .kw_header and t.col == 1) {
+            var last = t.line;
+            for (toks[i + 1 ..]) |u| {
+                if (u.tag == .eof or (u.first_on_line and u.col == 1)) break;
+                last = u.line;
+            }
+            after = last;
+        };
+        const at_line = (after orelse return null) + 1;
+        if (byteAt(src, at_line, 1) == null) return null;
+        const fix: FixText = .{
+            .title = try std.fmt.allocPrint(arena, "Import Platform.{s}", .{module}),
+            .edits = &.{.{ .line = at_line, .column = 1, .end_line = at_line, .end_column = 1, .old_text = "", .new_text = try std.fmt.allocPrint(arena, "import Platform.{s}\n", .{module}) }},
+        };
+        return try fix.dupe(allocator);
+    }
+    return null;
+}
+
 /// Like `toRoc`, but reads the modules `path` imports with `reader`, so
 /// their functions can be partially applied and called in the right order
 /// (see `translate.Resolver`).
@@ -158,6 +347,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
                     .package => try std.fmt.allocPrint(arena.allocator(), "{s}:{d}:{d}: there is no package named \"{s}\" next to this punk (it has json); give that name, or a path to a package's main.roc", .{ path, u.line, u.col, u.name }),
                 };
                 syntax_errors.set(path, msg);
+                syntax_fixes.set(path, null);
                 source_maps.set(path, src, "", &.{});
                 return error.ParseError;
             }
@@ -168,6 +358,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
         error.ParseError => {
             const msg = try std.fmt.allocPrint(arena.allocator(), "{s}:{d}:{d}: {s}", .{ path, diag.line, diag.col, diag.message });
             syntax_errors.set(path, msg);
+            syntax_fixes.set(path, if (diag.fix) |fix| try fixText(arena.allocator(), src_in, src, fix) else null);
             // Kept so the report can show the line.
             source_maps.set(path, src, "", &.{});
             return error.ParseError;
@@ -175,6 +366,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
         error.OutOfMemory => return error.OutOfMemory,
     };
     syntax_errors.set(path, null);
+    syntax_fixes.set(path, null);
     source_maps.set(path, src, mapped.roc, mapped.marks);
     return allocator.dupe(u8, mapped.roc);
 }

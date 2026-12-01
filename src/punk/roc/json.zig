@@ -23,10 +23,34 @@
 //! problems the Roc compiler reports (`roc/type-mismatch`). Positions are
 //! 1-based and point into the `.punk` file (the reports are already mapped
 //! back from the Roc translation). `line` is null for a problem without a
-//! place in a file. `fix` is reserved for a concrete replacement text; no
-//! problem has one yet.
+//! place in a file.
+//!
+//! `fix` is null, or the one obvious change that fixes the problem, for an
+//! agent or an editor to apply as it is:
+//!
+//!     "fix": {
+//!       "title": "Write '=' instead of ':'",
+//!       "edits": [
+//!         { "file": "Main.punk", "line": 4, "column": 14, "endLine": 4, "endColumn": 15,
+//!           "oldText": ":", "newText": "=" }
+//!       ]
+//!     }
+//!
+//! Each edit replaces `oldText`, from `line`:`column` up to just before
+//! `endLine`:`endColumn` (lines and columns from 1, columns in bytes), with
+//! `newText`; an insertion has an empty `oldText`. The edits of a fix don't
+//! overlap and are in the order of their place in the file, so applying
+//! them from the last to the first keeps the places of the others right.
+//! `oldText` lets a tool check that the file is still the one checked, or
+//! apply the edit as a plain search and replace. A problem gets a fix only
+//! when there is exactly one sensible change; when the author has to
+//! choose, the message says what the options are. The fixes of punk's own
+//! errors come from the translator (`Diagnostic.fix`, through
+//! `punk.syntaxFix`), those of the Roc compiler's from `punk.reportFix`.
+//! The list for agents is in src/punk/llms.in.md ("Errors").
 
 const std = @import("std");
+const punk = @import("punk");
 const reporting = @import("reporting");
 
 const Allocator = std.mem.Allocator;
@@ -152,9 +176,31 @@ pub fn write(
         }
         try w.writeAll(",\n      \"message\": ");
         try writeString(w, message);
-        try w.writeAll(",\n      \"fix\": null\n    }");
+        try w.writeAll(",\n      \"fix\": ");
+        const fix = if (code.len == 4 and code[0] == 'P')
+            (if (report.file) |f| try punk.syntaxFix(a, f) else null)
+        else if (loc) |l| (if (l.file) |f| try punk.reportFix(a, f, code, l.line, l.column, l.end_line, l.end_column, message) else null) else null;
+        if (fix) |f| try writeFix(a, w, f, if (file) |p| try reporting.displayPath(a, p, config.source_path_base) else null) else try w.writeAll("null");
+        try w.writeAll("\n    }");
     };
     try w.writeAll(if (first) "]\n}\n" else "\n  ]\n}\n");
+}
+
+fn writeFix(a: Allocator, w: *std.Io.Writer, fix: punk.FixText, file: ?[]const u8) (Allocator.Error || error{WriteFailed})!void {
+    _ = a;
+    try w.writeAll("{\n        \"title\": ");
+    try writeString(w, fix.title);
+    try w.writeAll(",\n        \"edits\": [");
+    for (fix.edits, 0..) |e, i| {
+        try w.writeAll(if (i == 0) "\n          { \"file\": " else ",\n          { \"file\": ");
+        if (file) |f| try writeString(w, f) else try w.writeAll("null");
+        try w.print(", \"line\": {d}, \"column\": {d}, \"endLine\": {d}, \"endColumn\": {d}, \"oldText\": ", .{ e.line, e.column, e.end_line, e.end_column });
+        try writeString(w, e.old_text);
+        try w.writeAll(", \"newText\": ");
+        try writeString(w, e.new_text);
+        try w.writeAll(" }");
+    }
+    try w.writeAll("\n        ]\n      }");
 }
 
 test "codes" {

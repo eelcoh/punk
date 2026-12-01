@@ -13,3 +13,4 @@ docs/tutorial/book
 dist
 # ring, as on crates.io (platforms/server/hermit/vendor), has objects for Windows.
 !platforms/server/hermit/vendor/ring/pregenerated/*.o
+__pycache__/

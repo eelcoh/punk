@@ -88,6 +88,10 @@ jobs:
             zig-deps-${{ runner.os }}-${{ runner.arch }}-
       - name: Build and test
         run: sh test/ci.sh
+        env:
+          # The scheduled run fuzzes longer, with new cases each time.
+          FUZZ_ITERATIONS: ${{ github.event_name == 'schedule' && '50000' || '3000' }}
+          FUZZ_SEED: ${{ github.event_name == 'schedule' && github.run_number || '1' }}
 
   hermit:
     if: github.event_name == 'push' || github.event_name == 'pull_request'

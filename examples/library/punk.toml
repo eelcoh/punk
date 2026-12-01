@@ -5,6 +5,11 @@
 
 [app]
 name = "library"
+platform = "tui"
+main = "Library.punk"
+
+[packages]
+Json = "json"
 
 [capabilities]
 clock = false

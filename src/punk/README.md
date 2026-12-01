@@ -305,6 +305,15 @@ This works for the app file the compiler builds or checks; with
 `--replace-dep`, or in `punk2roc`, which only translates a file, URL packages
 keep Roc's order and take all their arguments at once.
 
+**A package's punk.toml.** A library has `[package]` with `exposes =
+["Greeting"]` in its `punk.toml`, and `[packages]` with what it uses, by
+path or URL. `punk check --schema punk.toml` writes `main.roc` from it
+(`package [Greeting] { json: "..." }`, the header Roc reads), and the
+translation of a module of the package fails with P502 while `main.roc`
+differs (`packageProblem` in mod.zig). In a module, the names under
+`[packages]` become Roc's in its imports (`import Base64.Url` is
+`import base64.Url`), as `Platform` and `Json` always do.
+
 **Publishing a punk package.** `punk bundle main.roc` (Roc's `bundle`)
 packs a package into `<hash>.tar.zst`, where the name is the base58 BLAKE3
 hash of the archive. Modules written in punk are stored as their `.punk`

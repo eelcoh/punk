@@ -1,4 +1,4 @@
-app [Settings, main] { Platform: platform "server", Json: "json" }
+module Notes exposing (Settings, main)
 
 import Platform.Http exposing [Request, Response]
 import Platform.Config

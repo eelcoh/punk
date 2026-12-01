@@ -5,6 +5,8 @@
 
 [app]
 name = "notes"
+platform = "server"
+main = "Notes.punk"
 
 [capabilities]
 clock = false

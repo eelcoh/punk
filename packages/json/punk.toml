@@ -1,0 +1,3 @@
+[package]
+name = "json"
+exposes = ["Value", "Decode", "Encode"]

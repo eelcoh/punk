@@ -6,12 +6,14 @@
 # Makes <folder> (default: <name>) with:
 #
 #   <Name>.punk           the app: a hello world for its platform
-#   main.roc              (package) the manifest listing public modules
+#   main.roc              (package) Roc's header of the package, which
+#                         `punk check --schema punk.toml` writes from punk.toml
 #   Greeting.punk         (package) a starter module
 #   test/PackageTest.punk  (package) an app testing the public API
 #   .github/workflows/release.yml  (package) publishes a bundle on a tag
-#   punk.toml             (cli, server, tui) what the app may do: the compiler
-#                         checks the code against it (rule P501)
+#   punk.toml             (cli, server, tui) the app's platform and what it
+#                         may do: the compiler checks the code against it
+#                         (rule P501); (package) the modules it exposes
 #   schema.sql            (server) the tables, made by `punk check --schema`
 #   server/ or tui/       (server, tui) the Rust crate that runs the app:
 #                         `cargo run` builds the app with `punk build`
@@ -118,6 +120,7 @@ mkdir -p "$folder"
 if [ "$kind" = package ]; then
     mkdir -p "$folder/test"
     cp "$here/package/main.roc" "$here/package/Greeting.punk" "$folder/"
+    fill "$here/package/punk.toml" "$folder/punk.toml"
     cp "$here/package/test/PackageTest.punk" "$folder/test/"
     mkdir -p "$folder/.github/workflows"
     fill "$here/package/release.yml" "$folder/.github/workflows/release.yml"

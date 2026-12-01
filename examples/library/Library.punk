@@ -1,4 +1,4 @@
-app [Model, Msg, main] { Platform: platform "tui", Json: "json" }
+module Library exposing (Model, Msg, main)
 
 import Platform.Tui
 import Platform.Cmd

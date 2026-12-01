@@ -5,6 +5,11 @@
 
 [app]
 name = "shortener"
+platform = "server"
+main = "Shortener.punk"
+
+[packages]
+Json = "json"
 
 [capabilities]
 clock = true

@@ -81,9 +81,53 @@ const Disk = struct {
 /// changed (src/punk/migrate.zig), and says what the new version does.
 /// For an app it also writes `capabilities.json`: what the program uses
 /// (src/punk/capabilities.zig), and starts its `punk.toml` when it has none.
+/// For a library, `punk check --schema punk.toml` (or `main.roc`, or one
+/// of its modules) writes its `main.roc` from the `[package]` of its
+/// `punk.toml`.
 pub fn checkSchema(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, path: []const u8) Failed!void {
+    const base = std.fs.path.basename(path);
+    if (std.mem.eql(u8, base, punk.manifest_name) or std.mem.eql(u8, base, punk.package_main_name)) {
+        if (!try writePackage(gpa, io, stdout, stderr, std.fs.path.dirname(path) orelse ".", true)) {
+            try stderr.print("{s}: there is no [package] in this punk.toml; for an app, run 'punk check --schema' on its file\n", .{path});
+            return error.Failed;
+        }
+        return;
+    }
     try writeSchema(gpa, io, stdout, stderr, path);
     try writeCapabilities(gpa, io, stdout, stderr, path);
+    _ = try writePackage(gpa, io, stdout, stderr, std.fs.path.dirname(path) orelse ".", false);
+}
+
+/// Writes the `main.roc` of the library in `dir`. False when `dir` has no
+/// `punk.toml` with a `[package]`. A `punk.toml` that can't be read is an
+/// error only when it was asked for (`explicit`): an app's is the build's.
+fn writePackage(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, dir: []const u8, explicit: bool) Failed!bool {
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const cwd = std.Io.Dir.cwd();
+    const manifest_path = try std.fs.path.join(arena, &.{ dir, punk.manifest_name });
+    const manifest = cwd.readFileAlloc(io, manifest_path, arena, .limited(1024 * 1024)) catch return false;
+    const text = switch (try punk.packageMain(arena, manifest) orelse return false) {
+        .text => |t| t,
+        .problem => |p| {
+            if (!explicit) return false;
+            try stderr.print("{s}:{d}:1: P502: {s}\n", .{ manifest_path, p.line, p.message });
+            return error.Failed;
+        },
+    };
+    const main_path = try std.fs.path.join(arena, &.{ dir, punk.package_main_name });
+    const existing: ?[]const u8 = cwd.readFileAlloc(io, main_path, arena, .limited(1024 * 1024)) catch null;
+    if (existing != null and std.mem.eql(u8, existing.?, text)) {
+        try stdout.print("{s} is up to date\n", .{main_path});
+        return true;
+    }
+    cwd.writeFile(io, .{ .sub_path = main_path, .data = text }) catch |err| {
+        try stderr.print("{s}: cannot write: {s}\n", .{ main_path, @errorName(err) });
+        return error.Failed;
+    };
+    try stdout.print("{s}: the package's header, as its punk.toml says: the modules it exposes and the packages it uses\n", .{main_path});
+    return true;
 }
 
 fn writeCapabilities(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, path: []const u8) Failed!void {
@@ -95,7 +139,8 @@ fn writeCapabilities(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Write
         try stderr.print("{s}: cannot read: {s}\n", .{ path, @errorName(err) });
         return error.Failed;
     };
-    if (!punk.isApp(src)) return;
+    var disk: Disk = .{ .io = io };
+    if (!try punk.isAppAt(arena, path, src, .{ .ctx = &disk, .read = Disk.read })) return;
     const dir = std.fs.path.dirname(path) orelse ".";
     const manifest_path = try std.fs.path.join(arena, &.{ dir, punk.manifest_name });
     const manifest: ?[]const u8 = cwd.readFileAlloc(io, manifest_path, arena, .limited(1024 * 1024)) catch |err| switch (err) {
@@ -106,7 +151,6 @@ fn writeCapabilities(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Write
         },
     };
     var diag: punk.Diagnostic = .{};
-    var disk: Disk = .{ .io = io };
     var file: []const u8 = "";
     const result = punk.capabilitiesAt(arena, path, src, manifest, &diag, &file, .{ .ctx = &disk, .read = Disk.read }) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,

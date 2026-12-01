@@ -24,10 +24,12 @@ The app after this page is
 
 Reading a token is pure work, and it doesn't belong to the platform:
 [punk-jwt](https://github.com/eelcoh/punk-jwt) is a punk package that does
-it. Packages come by URL, in the app header:
+it. Packages come by URL, under `[packages]` in `punk.toml`:
 
-```elm
-{{#include ../../../examples/tutorial/notes-users/Notes.punk:header}}
+```toml
+[packages]
+Json = "json"
+Tokens = "https://github.com/eelcoh/punk-jwt/releases/download/v0.1.0/Dpt5H63guS1JC2Ked1dFXsVSk6fJCfN5FEUYSvZGkKFT.tar.zst"
 ```
 
 The file name in the URL is the BLAKE3 hash of the package. The compiler

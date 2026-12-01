@@ -1,4 +1,4 @@
-app [Settings, main] { Platform: platform "server" }
+module Shortener exposing (Settings, main)
 
 import Platform.Http exposing [Request, Response]
 import Platform.Clock

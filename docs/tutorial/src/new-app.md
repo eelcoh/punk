@@ -15,7 +15,7 @@ a git repository:
 notes/
 ├── Notes.punk          the app: this is where you write punk
 ├── schema.sql          the database tables, written by punk (empty for now)
-├── punk.toml           what the app may do: the compiler holds the code to it
+├── punk.toml           the app's platform and packages, and what it may do
 ├── server/             the Rust program that runs the app
 │   ├── Cargo.toml
 │   ├── build.rs        compiles Notes.punk with `punk build`
@@ -41,7 +41,7 @@ code .
 `Notes.punk` starts as a hello world:
 
 ```elm
-app [Settings, main] { Platform: platform "server", Json: "json" }
+module Notes exposing (Settings, main)
 
 import Platform.Http exposing [Request, Response]
 import Platform.Config
@@ -164,7 +164,21 @@ git commit -m "A new punk server app"
 
 ## What the app may do
 
-`punk.toml` says what the app may do. The new app writes to the log and may
+`Notes.punk` is a module, `module Notes exposing (Settings, main)`. What
+makes it the app is `punk.toml`: it says the platform, the packages, and
+which file is the app.
+
+```toml
+[app]
+name = "notes"
+platform = "server"
+main = "Notes.punk"
+
+[packages]
+Json = "json"
+```
+
+It also says what the app may do. The new app writes to the log and may
 use Postgres, but no table yet:
 
 ```toml

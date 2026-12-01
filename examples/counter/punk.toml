@@ -5,6 +5,8 @@
 
 [app]
 name = "counter"
+platform = "tui"
+main = "Counter.punk"
 
 [capabilities]
 clock = true

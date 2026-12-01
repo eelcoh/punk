@@ -91,15 +91,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ambit-server-sim"
-version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=d039ab5afb81fe81faa5ce00c41e937e4879ea85#d039ab5afb81fe81faa5ce00c41e937e4879ea85"
-dependencies = [
- "ambit-caps-sim",
- "ambit-server",
-]
-
-[[package]]
 name = "ambit-server-std"
 version = "0.1.0"
 source = "git+https://github.com/eelcoh/ambit?rev=d039ab5afb81fe81faa5ce00c41e937e4879ea85#d039ab5afb81fe81faa5ce00c41e937e4879ea85"
@@ -539,7 +530,6 @@ dependencies = [
  "ambit-server",
  "ambit-server-hermit",
  "ambit-server-native",
- "ambit-server-sim",
  "hermit",
  "punk-server",
  "punk-server-postgres",

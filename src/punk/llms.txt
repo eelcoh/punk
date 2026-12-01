@@ -18,7 +18,7 @@ Everything not listed there works as in Elm.
 | `punk fmt app.punk ...` | Lay files out in the one canonical form. `--check` only lists files that are not formatted. |
 | `punk fmt --stdin --path app.punk` | Format stdin to stdout, resolving imports relative to `app.punk` and leaving it untouched. |
 | `punk app.punk [args]` | Build and run the app. |
-| `punk test app.punk` | Run the `expect` tests in the file. |
+| `punk test app.punk` | Run the `expect` tests in the file (a server app's `expect!` tests run with `cargo test` in `server/`). |
 | `punk new server notes` | A new app (`cli`, `server` or `tui`) in the folder `notes`, with its `AGENTS.md` and the skills. Only an installed punk has it. |
 | `punk new package my-library` | A new library with a package manifest, a starter module, an API test and agent instructions. |
 
@@ -394,6 +394,7 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P101` | `crash` outside an `expect`: return a `Result` or `Maybe` instead |
 | `P102` | `dbg` outside an `expect` |
 | `P103` | an import of a `.roc` file next to the program: the program's modules are `.punk` files; Roc code comes in as a package |
+| `P104` | `expect!` outside the app module of a server app: test pure functions with `expect` |
 | `P201` | an exposed value of a module has no type annotation |
 | `P301` | the SQL of `Sql.query` is not a string literal: pass values as parameters (`$1`) |
 | `P303` | the SQL of `Sql.query` names a table the module doesn't declare or a column it doesn't have, gives a parameter of another type than its column (`hits > $1` wants `Sql.int`), or the list doesn't have `$1` up to the last parameter; or the SQL changes settings or the role (`SET`, `RESET`, `set_config`, `DO`, `'punk.user_id'`) |
@@ -606,21 +607,50 @@ Secret.verifyHmacSha256! : List U8 -> List U8 -> Secret => Bool  -- input, MAC, 
 Secret.fromText : Str -> Secret                     -- for tests only; import Platform.Secret
 ```
 
-#### Simulations: tests with effects
+#### Tests with effects: `expect!` and simulations
 
-A server app can define `simulations`: tests in punk that send requests to
-the app in a world the test controls (the clock, randomness from a seed,
-outages, requests at the same time). `cargo test` in `server/` runs each one
-with 20 seeds (`tests/simulations.rs`); a failure names its seed, and
-`PUNK_SIM_SEED=<seed> cargo test --test simulations` runs it again, exactly.
-Prefer them over Rust tests for the behaviour of the API.
+A server app tests its API in punk itself, next to the code, never in Rust.
+`expect! "name"` and an indented block is a test with effects: it sends
+requests to the app with `Sim.request!` and checks the answers. Each one
+runs once, on a database of its own (an empty schema, with the tables of
+`schema.sql`), with the settings in the app's `testSettings`. `cargo test`
+in `server/` runs them (`tests/punk.rs`, which is only wiring), with
+`PUNK_TEST_POSTGRES` for Postgres; `PUNK_ONLY=<part of a name>` runs only
+those. A failure lists every check that failed, and the test goes on after
+one. `expect!` is only for the app module of a server app (P104).
+
+```
+import Platform.Sim
+
+testSettings : List (Str, Str)
+testSettings =
+    [("BASE_URL", "https://s.test")]
+
+expect! "a link can be read back"
+    created = Sim.request! { method = "POST", path = "/links", query = "", headers = [], body = Str.toUtf8 "https://a.example" }
+    Sim.equal! 201 created.status
+    shown = Sim.request! (Http.request Get "/abc")
+    Sim.equal! (302, [("location", "https://a.example")]) (shown.status, shown.headers)
+
+-- Rows from before a migration: start the database at that version.
+expect! "old links get no owner"
+    Sim.migrate! 2
+    Sim.sql! "INSERT INTO links (id, url) VALUES ('abc', 'https://a.example')"
+    Sim.equal! 302 (Sim.request! (Http.request Get "/abc")).status
+```
+
+`simulations` go further: a world the test controls (the clock, randomness
+from a seed, outages, requests at the same time), each one run with 20
+seeds. A failure names its seed, and `PUNK_SIM_SEED=<seed> cargo test` runs
+it again, exactly. Use them for time, outages and races; use `expect!` for
+the rest.
 
 ```
 import Platform.Sim exposing [Simulation]
 
 simulations : List Simulation
 simulations =
-    [ { name = "a link expires", settings = [("BASE_URL", "https://s.test")], run! = expires! } ]
+    [ { name = "a link expires", settings = testSettings, run! = expires! } ]
 
 expires! : () => {}
 expires! () =
@@ -638,10 +668,16 @@ Sim.down! : [KvStore, KvWrites, Database, Documents] => {}   -- from now on it f
 Sim.up! : [KvStore, KvWrites, Database, Documents] => {}
 Sim.equal! : a -> a => {}                        -- expected, actual; a failure is reported and the run goes on
 Sim.check! : Str -> Bool => {}                   -- Sim.check! "three ids" (List.length ids == 3)
+Sim.migrate! : I64 => {}                         -- the database at this version of schema.sql; the next request brings it to the last
+Sim.sql! : Str => {}                             -- SQL as the owner of the tables, past their policies: rows from before, or of other users
+Sim.signedToken! : Str -> Str => Str             -- key, claims JSON: an HS256 JSON Web Token, for an app that checks tokens
 Sim.seed! : () => U64
 ```
 
-Each run gets a new app (with the simulation's `settings`), an empty
+The body of a response is bytes: `Str.fromUtf8 response.body |> Result.withDefault ""`
+gives the text to compare.
+
+Each run gets a new app (with the test's settings), an empty
 key-value store and, for Postgres, a schema of its own. Outside a simulation
 `Sim` does nothing and its requests answer 500.
 

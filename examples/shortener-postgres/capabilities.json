@@ -1,0 +1,23 @@
+{
+  "platform": "server",
+  "capabilities": {
+    "clock": true,
+    "random": true,
+    "log": true,
+    "postgres": {
+      "links": ["read", "insert"]
+    }
+  },
+  "uses": [
+    { "capability": "postgres links read", "code": "Db.first", "file": "Shortener.punk", "line": 66 },
+    { "capability": "postgres links insert", "code": "Db.insertIfNew", "file": "Shortener.punk", "line": 71 },
+    { "capability": "log", "code": "Log.error!", "file": "Shortener.punk", "line": 93 },
+    { "capability": "log", "code": "Log.error!", "file": "Shortener.punk", "line": 96 },
+    { "capability": "log", "code": "Log.info!", "file": "Shortener.punk", "line": 107 },
+    { "capability": "postgres", "code": "Db.run!", "file": "Shortener.punk", "line": 113 },
+    { "capability": "clock", "code": "Clock.now!", "file": "Shortener.punk", "line": 116 },
+    { "capability": "random", "code": "Random.u64!", "file": "Shortener.punk", "line": 128 },
+    { "capability": "clock", "code": "Clock.now!", "file": "Shortener.punk", "line": 129 },
+    { "capability": "postgres", "code": "Db.run!", "file": "Shortener.punk", "line": 130 }
+  ]
+}

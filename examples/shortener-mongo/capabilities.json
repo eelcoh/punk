@@ -1,0 +1,32 @@
+{
+  "platform": "server",
+  "capabilities": {
+    "clock": true,
+    "random": true,
+    "log": true,
+    "mongo": { "collections": ["links", "removed"] }
+  },
+  "uses": [
+    { "capability": "mongo links", "code": "Mongo.collection", "file": "Shortener.punk", "line": 71 },
+    { "capability": "mongo", "code": "Mongo.first!", "file": "Shortener.punk", "line": 94 },
+    { "capability": "mongo", "code": "Mongo.update!", "file": "Shortener.punk", "line": 104 },
+    { "capability": "log", "code": "Log.warn!", "file": "Shortener.punk", "line": 106 },
+    { "capability": "log", "code": "Log.warn!", "file": "Shortener.punk", "line": 107 },
+    { "capability": "mongo", "code": "Mongo.count!", "file": "Shortener.punk", "line": 124 },
+    { "capability": "mongo", "code": "Mongo.all!", "file": "Shortener.punk", "line": 132 },
+    { "capability": "mongo", "code": "Mongo.all!", "file": "Shortener.punk", "line": 165 },
+    { "capability": "mongo", "code": "Mongo.first!", "file": "Shortener.punk", "line": 197 },
+    { "capability": "mongo removed", "code": "Mongo.collection", "file": "Shortener.punk", "line": 208 },
+    { "capability": "mongo", "code": "Mongo.transaction!", "file": "Shortener.punk", "line": 215 },
+    { "capability": "mongo", "code": "Mongo.delete!", "file": "Shortener.punk", "line": 220 },
+    { "capability": "mongo", "code": "Mongo.insert!", "file": "Shortener.punk", "line": 221 },
+    { "capability": "log", "code": "Log.info!", "file": "Shortener.punk", "line": 222 },
+    { "capability": "mongo", "code": "Mongo.insertIfNew!", "file": "Shortener.punk", "line": 229 },
+    { "capability": "log", "code": "Log.error!", "file": "Shortener.punk", "line": 255 },
+    { "capability": "log", "code": "Log.error!", "file": "Shortener.punk", "line": 258 },
+    { "capability": "log", "code": "Log.info!", "file": "Shortener.punk", "line": 269 },
+    { "capability": "clock", "code": "Clock.now!", "file": "Shortener.punk", "line": 278 },
+    { "capability": "random", "code": "Random.u64!", "file": "Shortener.punk", "line": 291 },
+    { "capability": "clock", "code": "Clock.now!", "file": "Shortener.punk", "line": 292 }
+  ]
+}

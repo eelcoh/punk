@@ -15,6 +15,7 @@ a git repository:
 notes/
 ├── Notes.punk          the app: this is where you write punk
 ├── schema.sql          the database tables, written by punk (empty for now)
+├── punk.toml           what the app may do: the compiler holds the code to it
 ├── server/             the Rust program that runs the app
 │   ├── Cargo.toml
 │   ├── build.rs        compiles Notes.punk with `punk build`
@@ -160,6 +161,39 @@ commit:
 ```sh
 git commit -m "A new punk server app"
 ```
+
+## What the app may do
+
+`punk.toml` says what the app may do. The new app writes to the log and may
+use Postgres, but no table yet:
+
+```toml
+[capabilities]
+clock = false
+random = false
+log = true
+kv = false
+files = "none"
+
+[capabilities.postgres]
+```
+
+The compiler checks every module against it. Add a `Clock.now!` and
+`punk check` says, on that line:
+
+```text
+P501: Clock.now! uses the clock, and punk.toml doesn't allow that: add
+'clock = true' under [capabilities].
+```
+
+So a change that lets the app do more is always a change to `punk.toml`:
+a few lines to read in every review, also when an agent wrote the rest. A
+table gets its operations, as in `notes = ["read", "insert", "delete"]`
+under `[capabilities.postgres]`: an app that never deletes a note can't.
+
+`punk check --schema Notes.punk` writes `capabilities.json` next to the
+app: what the code uses now, and on which line. It warns when `punk.toml`
+allows more than that.
 
 ## For agents
 

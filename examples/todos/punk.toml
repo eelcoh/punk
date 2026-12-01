@@ -1,0 +1,23 @@
+# What this app may do. The compiler checks that the code stays inside
+# it (rule P501): a feature that needs more is a change to this file,
+# which a person reviews. `punk check --schema` writes what the code
+# uses now to capabilities.json.
+
+[app]
+name = "todos"
+
+[capabilities]
+clock = false
+random = false
+log = true
+kv = false
+files = "none"
+
+[capabilities.postgres]
+todos = ["read", "insert", "update", "delete"]
+
+# Limits for the host and the deploy (not applied yet):
+# [limits]
+# memory = "128Mi"
+# request-timeout = "5s"
+# request-body = "1Mi"

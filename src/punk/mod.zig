@@ -6,6 +6,8 @@ const std = @import("std");
 const translate_mod = @import("translate.zig");
 const interface = @import("interface.zig");
 const platforms = @import("platforms.zig");
+const capabilities = @import("capabilities.zig");
+const toml = @import("toml.zig");
 
 pub const Interface = interface.Interface;
 
@@ -333,7 +335,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
     var resolver: ?translate_mod.Resolver = null;
     if (reader) |r| {
         load_ctx = .{ .reader = r, .dir = std.fs.path.dirname(path) orelse "." };
-        resolver = .{ .ctx = &load_ctx, .load = load, .schema = loadSchema, .mongo_schema = loadMongoSchema };
+        resolver = .{ .ctx = &load_ctx, .load = load, .schema = loadSchema, .mongo_schema = loadMongoSchema, .manifest = loadManifest };
     }
     // `platform "cli"`, `Json: "json"`: the platform or package of that name
     // that came with punk.
@@ -553,6 +555,122 @@ fn loadMongoSchema(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator) ?[]const u8 {
     const path = std.fs.path.join(arena, &.{ ctx.dir, "mongo.json" }) catch return null;
     return ctx.reader.read(ctx.reader.ctx, arena, path);
 }
+
+/// The `punk.toml` of the program: next to the file being translated, or
+/// for a module in a folder of the app (`Domain/Activity.punk`) in a folder
+/// above it. An app's is next to it.
+fn loadManifest(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, app_only: bool) ?[]const u8 {
+    const ctx: *LoadCtx = @ptrCast(@alignCast(ctx_ptr.?));
+    return findManifest(ctx.reader, arena, ctx.dir, if (app_only) 0 else manifest_depth);
+}
+
+/// How many folders above a module `punk.toml` is looked for.
+const manifest_depth = 3;
+
+fn findManifest(reader: Reader, arena: std.mem.Allocator, start: []const u8, depth: u8) ?[]const u8 {
+    var dir: []const u8 = start;
+    var up: u8 = 0;
+    while (true) : (up += 1) {
+        const path = std.fs.path.join(arena, &.{ dir, capabilities.file_name }) catch return null;
+        if (reader.read(reader.ctx, arena, path)) |text| return text;
+        if (up == depth) return null;
+        dir = std.fs.path.dirname(dir) orelse return null;
+    }
+}
+
+/// What `punk check --schema` makes of the capabilities of the app at
+/// `path` (capabilities.zig): the text of `capabilities.json`, a first
+/// `punk.toml` when it has none (`manifest` is null), and what the
+/// `punk.toml` allows that the program doesn't use.
+pub const CapabilitiesResult = struct {
+    json: []const u8,
+    starter: ?[]const u8,
+    unused: []const []const u8,
+};
+
+/// Reads the app at `path` and the modules of the program it imports, and
+/// puts their uses together. A module that can't be translated is an error
+/// in `diag`, with `diag.file` set to it.
+pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_in: []const u8, manifest: ?[]const u8, diag: *Diagnostic, file: *[]const u8, reader: Reader) Error!CapabilitiesResult {
+    const dir = std.fs.path.dirname(path) orelse ".";
+    const platform_name = platformName(src_in);
+    var summary: capabilities.Summary = .{};
+    var located: std.ArrayList(capabilities.Located) = .empty;
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    var queue: std.ArrayList(struct { file: []const u8, path: []const u8, src: []const u8 }) = .empty;
+    try queue.append(arena, .{ .file = std.fs.path.basename(path), .path = path, .src = src_in });
+    try seen.put(arena, std.fs.path.basename(path), {});
+    var i: usize = 0;
+    while (i < queue.items.len) : (i += 1) {
+        const m = queue.items[i];
+        var src = m.src;
+        if (reader.platform) |find| src = (try platforms.resolve(arena, src, m.path, .{ .ctx = reader.ctx, .find = find })).src;
+        const ctx = try arena.create(LoadCtx);
+        ctx.* = .{ .reader = reader, .dir = dir };
+        file.* = m.file;
+        const result = try translate_mod.usesWith(arena, src, diag, .{ .ctx = ctx, .load = load });
+        for (result.uses) |u| {
+            try summary.add(arena, u);
+            try located.append(arena, .{ .use = u, .file = m.file, .line = lineOf(src, u.at) });
+        }
+        // The modules of the program it imports, next to the app.
+        for (result.imports) |module| {
+            const rel = try arena.dupe(u8, module);
+            std.mem.replaceScalar(u8, rel, '.', '/');
+            const rel_file = try std.mem.concat(arena, u8, &.{ rel, extension });
+            if (seen.contains(rel_file)) continue;
+            try seen.put(arena, rel_file, {});
+            const module_path = try std.fs.path.join(arena, &.{ dir, rel_file });
+            const module_src = reader.read(reader.ctx, arena, module_path) orelse continue;
+            try queue.append(arena, .{ .file = rel_file, .path = module_path, .src = module_src });
+        }
+    }
+    file.* = "";
+    const json = try capabilities.json(arena, platform_name, summary, located.items);
+    if (manifest) |text| {
+        var problem: toml.Problem = .{ .line = 0, .message = "" };
+        const parsed = capabilities.parseManifest(arena, text, &problem) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            // The build reports it (P502).
+            error.Invalid => return .{ .json = json, .starter = null, .unused = &.{} },
+        };
+        return .{ .json = json, .starter = null, .unused = try capabilities.unused(arena, parsed, summary) };
+    }
+    const stem = std.fs.path.stem(std.fs.path.basename(dir));
+    return .{ .json = json, .starter = try capabilities.starter(arena, if (stem.len > 0 and !std.mem.eql(u8, stem, ".")) stem else "app", summary), .unused = &.{} };
+}
+
+/// The name of the platform in the app header (`platform "server"`), or
+/// its path when it is given by path.
+fn platformName(src: []const u8) []const u8 {
+    const at = std.mem.find(u8, src, "platform \"") orelse return "";
+    const start = at + "platform \"".len;
+    const end = std.mem.findScalarPos(u8, src, start, '"') orelse return "";
+    return src[start..end];
+}
+
+fn lineOf(src: []const u8, at: []const u8) u32 {
+    const base = @intFromPtr(src.ptr);
+    const ptr = @intFromPtr(at.ptr);
+    if (ptr < base or ptr > base + src.len) return 0;
+    return @intCast(std.mem.count(u8, src[0 .. ptr - base], "\n") + 1);
+}
+
+/// Whether `src` is an app: it starts with an `app` header (after comments).
+pub fn isApp(src: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, src, '\n');
+    while (lines.next()) |line| {
+        const t = std.mem.trim(u8, line, " \t\r");
+        if (t.len == 0 or std.mem.startsWith(u8, t, "--")) continue;
+        return std.mem.startsWith(u8, t, "app ") or std.mem.startsWith(u8, t, "app[");
+    }
+    return false;
+}
+
+/// The name of the manifest file, and of the file `punk check --schema`
+/// writes the uses to.
+pub const manifest_name = capabilities.file_name;
+pub const capabilities_name = capabilities.derived_name;
 
 fn load(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, imp: translate_mod.Import) Error!?*const Interface {
     const ctx: *LoadCtx = @ptrCast(@alignCast(ctx_ptr.?));

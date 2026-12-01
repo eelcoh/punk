@@ -1,0 +1,674 @@
+//! K6: what an app may do, and what it does.
+//!
+//! An app's `punk.toml` says what it **may** do: use the clock, randomness,
+//! the log, the key-value store, files, which Postgres tables with which
+//! operations, which Mongo collections, and its limits:
+//!
+//! ```toml
+//! [capabilities]
+//! clock = true
+//! random = true
+//!
+//! [capabilities.postgres]
+//! notes = ["read", "insert", "delete"]
+//!
+//! [limits]
+//! request-timeout = "5s"
+//! ```
+//!
+//! The translator knows what each module **does**: the platform functions it
+//! calls (`Clock.now!`, `Log.info!`, `File.write!`) and, through the query
+//! language and the SQL of `Sql.query`, which tables it reads and changes.
+//! Those are the module's uses. When a `punk.toml` is there, every use has
+//! to be in it (rule P501), so code can't do more than the manifest says:
+//! a feature that needs more is a change to `punk.toml`, a small diff that a
+//! person reviews. `punk check --schema` writes the uses of the whole program
+//! to `capabilities.json` next to the app, for the deploy (the sandbox, the
+//! database role, the egress policy), and starts a `punk.toml` when there is
+//! none.
+//!
+//! An app without a `punk.toml` is not checked (yet). Packages can't reach
+//! the platform, so they have no uses of their own.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const tr = @import("translate.zig");
+const query = @import("query.zig");
+const toml = @import("toml.zig");
+
+const Emitter = tr.Emitter;
+const Expr = tr.Expr;
+const Block = tr.Block;
+const Item = tr.Item;
+const Error = tr.Error;
+const Op = query.Op;
+
+/// The name of the manifest file.
+pub const file_name = "punk.toml";
+/// The name of the file `punk check --schema` writes the uses to.
+pub const derived_name = "capabilities.json";
+
+pub const Kind = enum {
+    clock,
+    random,
+    log,
+    kv,
+    files_read,
+    files_write,
+    /// Postgres itself (`Db.run!`, `Sql.query`, `Postgres.*`).
+    postgres,
+    /// An operation on one table.
+    table,
+    /// Mongo itself (`Mongo.all!`, `Mongo.insert!`, ...).
+    mongo,
+    /// One collection (`Mongo.collection "links"`).
+    collection,
+};
+
+/// Something a module does that a manifest has to allow.
+pub const Use = struct {
+    kind: Kind,
+    /// The table or collection, for `.table` and `.collection`.
+    name: []const u8 = "",
+    op: Op = .read,
+    /// What the code says (`Clock.now!`, `Db.delete`), for messages.
+    what: []const u8,
+    /// Where: a slice of the module's source.
+    at: []const u8,
+};
+
+/// The platform functions that are capabilities, by module and member
+/// (null: every function of the module). Members are as punk writes them.
+const platform_functions = [_]struct { module: []const u8, member: ?[]const u8, kind: Kind }{
+    .{ .module = "Clock", .member = null, .kind = .clock },
+    .{ .module = "Random", .member = null, .kind = .random },
+    // A new id is made from the time and two random numbers.
+    .{ .module = "Uuid", .member = "generate!", .kind = .clock },
+    .{ .module = "Uuid", .member = "generate!", .kind = .random },
+    .{ .module = "Log", .member = null, .kind = .log },
+    .{ .module = "Kv", .member = null, .kind = .kv },
+    // The cli platform's files, and the tui platform's (as commands).
+    .{ .module = "File", .member = "read!", .kind = .files_read },
+    .{ .module = "File", .member = "write!", .kind = .files_write },
+    .{ .module = "File", .member = "read", .kind = .files_read },
+    .{ .module = "File", .member = "list", .kind = .files_read },
+    .{ .module = "Db", .member = "run!", .kind = .postgres },
+    .{ .module = "Db", .member = "runAs!", .kind = .postgres },
+    .{ .module = "Db", .member = "transaction!", .kind = .postgres },
+    .{ .module = "Db", .member = "transactionAs!", .kind = .postgres },
+    .{ .module = "Postgres", .member = null, .kind = .postgres },
+    .{ .module = "Sql", .member = "query", .kind = .postgres },
+    .{ .module = "Mongo", .member = "all!", .kind = .mongo },
+    .{ .module = "Mongo", .member = "first!", .kind = .mongo },
+    .{ .module = "Mongo", .member = "count!", .kind = .mongo },
+    .{ .module = "Mongo", .member = "insert!", .kind = .mongo },
+    .{ .module = "Mongo", .member = "insertIfNew!", .kind = .mongo },
+    .{ .module = "Mongo", .member = "update!", .kind = .mongo },
+    .{ .module = "Mongo", .member = "delete!", .kind = .mongo },
+    .{ .module = "Mongo", .member = "transaction!", .kind = .mongo },
+};
+
+// What the code does
+
+/// A name the module uses for a platform module or one of its functions.
+const PlatformName = struct {
+    /// `Clock` (qualified use, `Clock.now!`) or `now!` (exposed).
+    name: []const u8,
+    module: []const u8,
+    /// Set for an exposed function.
+    member: ?[]const u8,
+};
+
+/// Finds the module's uses of platform functions, and adds them to
+/// `e.uses`. The tables and collections are added while the module is
+/// translated (`useTable`, `useCollection`).
+pub fn collect(e: *Emitter, items: []const Item) Error!void {
+    const names = try platformNames(e.a, items);
+    if (names.len == 0) return;
+    var w: Walker = .{ .e = e, .names = names };
+    for (items) |item| switch (item.kind) {
+        .def => |d| try w.block(d.body),
+        .expect => |b| try w.block(b),
+        .raw, .anno, .type_alias, .type_nominal, .table, .migrate => {},
+    };
+}
+
+/// The names of the platform: the package the app header calls a
+/// `platform` (`pf` after `renamePackages`), and in a module `pf`.
+fn platformPackages(a: Allocator, items: []const Item) Allocator.Error![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    for (items) |item| {
+        if (item.kind != .raw or !std.mem.startsWith(u8, item.kind.raw, "app")) continue;
+        const raw = item.kind.raw;
+        var i: usize = 0;
+        while (std.mem.findPos(u8, raw, i, "platform")) |at| : (i = at + 1) {
+            // `name: platform "..."`: the name before the colon.
+            var k = at;
+            while (k > 0 and (raw[k - 1] == ' ' or raw[k - 1] == '\t')) k -= 1;
+            if (k == 0 or raw[k - 1] != ':') continue;
+            k -= 1;
+            while (k > 0 and (raw[k - 1] == ' ' or raw[k - 1] == '\t')) k -= 1;
+            const end = k;
+            while (k > 0 and (std.ascii.isAlphanumeric(raw[k - 1]) or raw[k - 1] == '_')) k -= 1;
+            if (k < end) try out.append(a, raw[k..end]);
+        }
+        return out.items;
+    }
+    try out.append(a, "pf");
+    return out.items;
+}
+
+fn platformNames(a: Allocator, items: []const Item) Allocator.Error![]const PlatformName {
+    const packages = try platformPackages(a, items);
+    var out: std.ArrayList(PlatformName) = .empty;
+    for (items) |item| {
+        if (item.kind != .raw) continue;
+        const imp = Emitter.parseImport(item.kind.raw) orelse continue;
+        const pkg = imp.package orelse continue;
+        const is_platform = for (packages) |p| {
+            if (std.mem.eql(u8, p, pkg)) break true;
+        } else false;
+        if (!is_platform) continue;
+        const known = for (platform_functions) |f| {
+            if (std.mem.eql(u8, f.module, imp.module)) break true;
+        } else false;
+        if (!known) continue;
+        try out.append(a, .{ .name = imp.alias, .module = imp.module, .member = null });
+        const list = imp.exposing orelse continue;
+        var exposed = std.mem.tokenizeAny(u8, list, ", \t\r\n");
+        while (exposed.next()) |n| {
+            if (n.len == 0 or !std.ascii.isLower(n[0])) continue;
+            try out.append(a, .{ .name = n, .module = imp.module, .member = n });
+        }
+    }
+    return out.items;
+}
+
+const Walker = struct {
+    e: *Emitter,
+    names: []const PlatformName,
+
+    fn ident(w: *Walker, name: []const u8) Error!void {
+        var module: []const u8 = undefined;
+        var member: []const u8 = undefined;
+        if (std.mem.findScalarLast(u8, name, '.')) |dot| {
+            const prefix = name[0..dot];
+            const found = for (w.names) |n| {
+                if (n.member == null and std.mem.eql(u8, n.name, prefix)) break n;
+            } else return;
+            module = found.module;
+            member = name[dot + 1 ..];
+        } else {
+            const found = for (w.names) |n| {
+                if (n.member != null and std.mem.eql(u8, n.name, name)) break n;
+            } else return;
+            module = found.module;
+            member = found.member.?;
+        }
+        for (platform_functions) |f| {
+            if (!std.mem.eql(u8, f.module, module)) continue;
+            if (f.member) |m| if (!std.mem.eql(u8, m, member)) continue;
+            try w.e.uses.append(w.e.a, .{ .kind = f.kind, .what = name, .at = name });
+        }
+    }
+
+    fn expr(w: *Walker, x: *const Expr) Error!void {
+        switch (x.*) {
+            .ident => |n| try w.ident(n),
+            .ident_raw, .upper, .literal, .string, .unit, .underscore => {},
+            .field => |f| try w.expr(f.target),
+            .app => |app| {
+                try w.expr(app.func);
+                for (app.args) |arg| try w.expr(arg);
+            },
+            .binop => |b| {
+                try w.expr(b.lhs);
+                try w.expr(b.rhs);
+            },
+            .neg, .not, .try_, .paren => |inner| try w.expr(inner),
+            .lambda => |l| try w.block(l.body),
+            .if_ => |f| {
+                try w.expr(f.cond);
+                try w.block(f.then);
+                if (f.else_) |b| try w.block(b);
+            },
+            .case => |c| {
+                try w.expr(c.subject);
+                for (c.arms) |arm| {
+                    if (arm.guard) |g| try w.expr(g);
+                    try w.block(arm.body);
+                }
+            },
+            .list, .tuple => |xs| for (xs) |item| try w.expr(item),
+            .record => |r| {
+                if (r.base) |b| try w.expr(b);
+                for (r.fields) |f| if (f.value) |v| try w.expr(v);
+            },
+            .kw => |k| try w.expr(k.arg),
+        }
+    }
+
+    fn block(w: *Walker, b: *const Block) Error!void {
+        for (b.stmts) |s| switch (s.kind) {
+            .def => |d| try w.block(d.body),
+            .expect => |body| try w.block(body),
+            .expr => |x| try w.expr(x),
+            .anno => {},
+        };
+        if (b.result) |r| try w.expr(r);
+    }
+};
+
+/// The uses in the order of their place in the source (the order they
+/// were found in is the order of the translation).
+pub fn inSourceOrder(uses: []Use) []Use {
+    std.sort.insertion(Use, uses, {}, struct {
+        fn lt(_: void, x: Use, y: Use) bool {
+            return @intFromPtr(x.at.ptr) < @intFromPtr(y.at.ptr);
+        }
+    }.lt);
+    return uses;
+}
+
+/// An operation on a table, by the query language (`Db.delete`) or the SQL
+/// of `Sql.query`.
+pub fn useTable(e: *Emitter, table: *const query.Table, op: Op, what: []const u8, at: []const u8) Error!void {
+    try e.uses.append(e.a, .{ .kind = .table, .name = table.decl.name, .op = op, .what = what, .at = at });
+}
+
+/// A Mongo collection, by its name in `Mongo.collection "links"`.
+pub fn useCollection(e: *Emitter, name: []const u8, at: []const u8) Error!void {
+    try e.uses.append(e.a, .{ .kind = .collection, .name = name, .what = "Mongo.collection", .at = at });
+}
+
+// What the app may do
+
+pub const Files = enum {
+    none,
+    read,
+    write,
+
+    fn allows(f: Files, kind: Kind) bool {
+        return switch (kind) {
+            .files_read => f != .none,
+            .files_write => f == .write,
+            else => true,
+        };
+    }
+};
+
+pub const Grant = struct { table: []const u8, ops: [4]bool };
+
+pub const Limit = struct { key: []const u8, value: []const u8 };
+
+/// A `punk.toml`, read.
+pub const Manifest = struct {
+    name: ?[]const u8 = null,
+    clock: bool = false,
+    random: bool = false,
+    log: bool = false,
+    kv: bool = false,
+    files: Files = .none,
+    /// Null: no `[capabilities.postgres]`, the app may not use Postgres.
+    postgres: ?[]const Grant = null,
+    /// Null: no `[capabilities.mongo]`.
+    mongo: ?[]const []const u8 = null,
+    limits: []const Limit = &.{},
+
+    fn grant(m: Manifest, table: []const u8) ?Grant {
+        for (m.postgres orelse return null) |g| if (std.mem.eql(u8, g.table, table)) return g;
+        return null;
+    }
+
+    fn hasCollection(m: Manifest, name: []const u8) bool {
+        for (m.mongo orelse return false) |c| if (std.mem.eql(u8, c, name)) return true;
+        return false;
+    }
+};
+
+const ops = [_][]const u8{ "read", "insert", "update", "delete" };
+
+/// The limits `punk.toml` knows, with an example of each. The host and the
+/// deploy apply them; the compiler only checks how they are written.
+const limits = [_]struct { key: []const u8, unit: enum { bytes, duration }, example: []const u8 }{
+    .{ .key = "memory", .unit = .bytes, .example = "128Mi" },
+    .{ .key = "request-timeout", .unit = .duration, .example = "5s" },
+    .{ .key = "request-body", .unit = .bytes, .example = "1Mi" },
+};
+
+/// Reads a `punk.toml`. On `error.Invalid`, `problem` says where and why.
+pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml.Error!Manifest {
+    const doc = try toml.parse(a, src, problem);
+    var m: Manifest = .{};
+    var grants: std.ArrayList(Grant) = .empty;
+    var limit_list: std.ArrayList(Limit) = .empty;
+    const known_tables = [_][]const u8{ "app", "capabilities", "capabilities.postgres", "capabilities.mongo", "limits" };
+    for (doc.tables) |t| {
+        const known = for (known_tables) |k| {
+            if (std.mem.eql(u8, k, t.name)) break true;
+        } else false;
+        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [app], [capabilities], [capabilities.postgres], [capabilities.mongo] and [limits]", .{t.name}));
+        if (std.mem.eql(u8, t.name, "capabilities.postgres")) m.postgres = &.{};
+        if (std.mem.eql(u8, t.name, "capabilities.mongo")) m.mongo = &.{};
+    }
+    for (doc.entries) |en| {
+        const v = en.value;
+        if (std.mem.eql(u8, en.table, "")) {
+            return invalid(problem, en.line, try std.fmt.allocPrint(a, "'{s}' is outside a table: put it under [app], [capabilities] or [limits]", .{en.key}));
+        } else if (std.mem.eql(u8, en.table, "app")) {
+            if (!std.mem.eql(u8, en.key, "name")) return invalid(problem, en.line, try std.fmt.allocPrint(a, "[app] has no '{s}'; it has name", .{en.key}));
+            if (v != .text) return wrongKind(a, problem, en, "a text");
+            m.name = v.text;
+        } else if (std.mem.eql(u8, en.table, "capabilities")) {
+            const flag: ?*bool = if (std.mem.eql(u8, en.key, "clock")) &m.clock else if (std.mem.eql(u8, en.key, "random")) &m.random else if (std.mem.eql(u8, en.key, "log")) &m.log else if (std.mem.eql(u8, en.key, "kv")) &m.kv else null;
+            if (flag) |f| {
+                if (v != .boolean) return wrongKind(a, problem, en, "true or false");
+                f.* = v.boolean;
+            } else if (std.mem.eql(u8, en.key, "files")) {
+                if (v != .text) return wrongKind(a, problem, en, "\"none\", \"read\" or \"write\"");
+                m.files = std.meta.stringToEnum(Files, v.text) orelse return invalid(problem, en.line, try std.fmt.allocPrint(a, "files is \"none\", \"read\" or \"write\", not \"{s}\"", .{v.text}));
+            } else {
+                return invalid(problem, en.line, try std.fmt.allocPrint(a, "[capabilities] has no '{s}'; it has clock, random, log, kv and files, and the tables [capabilities.postgres] and [capabilities.mongo]", .{en.key}));
+            }
+        } else if (std.mem.eql(u8, en.table, "capabilities.postgres")) {
+            if (v != .list) return wrongKind(a, problem, en, "a list of operations, as in [\"read\", \"insert\"]");
+            var g: Grant = .{ .table = en.key, .ops = .{ false, false, false, false } };
+            for (v.list) |op| {
+                const i = for (ops, 0..) |o, i| {
+                    if (std.mem.eql(u8, o, op)) break i;
+                } else return invalid(problem, en.line, try std.fmt.allocPrint(a, "\"{s}\" is not an operation on a table; they are \"read\", \"insert\", \"update\" and \"delete\"", .{op}));
+                g.ops[i] = true;
+            }
+            try grants.append(a, g);
+        } else if (std.mem.eql(u8, en.table, "capabilities.mongo")) {
+            if (!std.mem.eql(u8, en.key, "collections")) return invalid(problem, en.line, try std.fmt.allocPrint(a, "[capabilities.mongo] has no '{s}'; it has collections", .{en.key}));
+            if (v != .list) return wrongKind(a, problem, en, "a list of collection names");
+            m.mongo = v.list;
+        } else if (std.mem.eql(u8, en.table, "limits")) {
+            const limit = for (limits) |l| {
+                if (std.mem.eql(u8, l.key, en.key)) break l;
+            } else return invalid(problem, en.line, try std.fmt.allocPrint(a, "[limits] has no '{s}'; it has memory, request-timeout and request-body", .{en.key}));
+            if (v != .text or !validLimit(v.text, limit.unit)) {
+                return invalid(problem, en.line, try std.fmt.allocPrint(a, "{s} is {s}, as in {s} = \"{s}\"", .{ en.key, if (limit.unit == .bytes) "a size (a number with Ki, Mi or Gi)" else "a duration (a number with ms, s or m)", en.key, limit.example }));
+            }
+            try limit_list.append(a, .{ .key = en.key, .value = v.text });
+        }
+    }
+    if (m.postgres != null) m.postgres = grants.items;
+    m.limits = limit_list.items;
+    return m;
+}
+
+fn invalid(problem: *toml.Problem, line: u32, message: []const u8) toml.Error {
+    problem.* = .{ .line = line, .message = message };
+    return error.Invalid;
+}
+
+fn wrongKind(a: Allocator, problem: *toml.Problem, en: toml.Entry, want: []const u8) toml.Error {
+    return invalid(problem, en.line, try std.fmt.allocPrint(a, "{s} is {s}, not {s}", .{ en.key, want, en.value.kindName() }));
+}
+
+fn validLimit(text: []const u8, unit: @FieldType(@TypeOf(limits[0]), "unit")) bool {
+    var i: usize = 0;
+    while (i < text.len and std.ascii.isDigit(text[i])) i += 1;
+    if (i == 0) return false;
+    const suffix = text[i..];
+    const allowed: []const []const u8 = switch (unit) {
+        .bytes => &.{ "", "Ki", "Mi", "Gi" },
+        .duration => &.{ "ms", "s", "m" },
+    };
+    for (allowed) |s| if (std.mem.eql(u8, s, suffix)) return true;
+    return false;
+}
+
+/// Rule P501: every use of the module is in the manifest. The first one
+/// that isn't, in the order of the source, is the error.
+pub fn check(e: *Emitter, m: Manifest) Error!void {
+    for (inSourceOrder(e.uses.items)) |u| {
+        const why: ?[]const u8 = switch (u.kind) {
+            .clock => if (m.clock) null else try std.fmt.allocPrint(e.a, "{s} uses the clock, and punk.toml doesn't allow that: add 'clock = true' under [capabilities]", .{u.what}),
+            .random => if (m.random) null else try std.fmt.allocPrint(e.a, "{s} uses randomness, and punk.toml doesn't allow that: add 'random = true' under [capabilities]", .{u.what}),
+            .log => if (m.log) null else try std.fmt.allocPrint(e.a, "{s} writes to the log, and punk.toml doesn't allow that: add 'log = true' under [capabilities]", .{u.what}),
+            .kv => if (m.kv) null else try std.fmt.allocPrint(e.a, "{s} uses the key-value store, and punk.toml doesn't allow that: add 'kv = true' under [capabilities]", .{u.what}),
+            .files_read, .files_write => if (m.files.allows(u.kind)) null else try std.fmt.allocPrint(e.a, "{s} {s} files, and punk.toml allows files = \"{s}\": set 'files = \"{s}\"' under [capabilities]", .{ u.what, if (u.kind == .files_read) "reads" else "writes", @tagName(m.files), if (u.kind == .files_read) "read" else "write" }),
+            .postgres => if (m.postgres != null) null else try std.fmt.allocPrint(e.a, "{s} uses Postgres, and punk.toml has no [capabilities.postgres]: add it, with the tables the app may use", .{u.what}),
+            .table => blk: {
+                const verb = u.op.verb();
+                if (m.postgres == null) break :blk try std.fmt.allocPrint(e.a, "{s} {s}s rows of the table '{s}', and punk.toml has no [capabilities.postgres]: add it, with {s} = [\"{s}\"]", .{ u.what, verb, u.name, u.name, verb });
+                const g = m.grant(u.name) orelse break :blk try std.fmt.allocPrint(e.a, "{s} {s}s rows of the table '{s}', and punk.toml doesn't name that table: add {s} = [\"{s}\"] under [capabilities.postgres]", .{ u.what, verb, u.name, u.name, verb });
+                if (g.ops[@backingInt(u.op)]) break :blk null;
+                break :blk try std.fmt.allocPrint(e.a, "{s} {s}s rows of the table '{s}', and punk.toml allows only {s} on it: add \"{s}\" to {s} under [capabilities.postgres]", .{ u.what, verb, u.name, try opList(e.a, g.ops), verb, u.name });
+            },
+            .mongo => if (m.mongo != null) null else try std.fmt.allocPrint(e.a, "{s} uses Mongo, and punk.toml has no [capabilities.mongo]: add it, with the collections the app may use", .{u.what}),
+            .collection => if (m.hasCollection(u.name)) null else if (m.mongo == null)
+                try std.fmt.allocPrint(e.a, "the collection \"{s}\" is in Mongo, and punk.toml has no [capabilities.mongo]: add it, with collections = [\"{s}\"]", .{ u.name, u.name })
+            else
+                try std.fmt.allocPrint(e.a, "punk.toml doesn't name the collection \"{s}\": add it to collections under [capabilities.mongo]", .{u.name}),
+        };
+        if (why) |w| return e.errAtRule(u.at, .capability, try std.fmt.allocPrint(e.a, "{s}. punk.toml says what the app may do; a person reviews a change to it.", .{w}));
+    }
+}
+
+fn opList(a: Allocator, g: [4]bool) Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (g, ops) |on, name| if (on) {
+        if (out.items.len > 0) try out.appendSlice(a, ", ");
+        try out.appendSlice(a, name);
+    };
+    if (out.items.len == 0) return "nothing";
+    return out.items;
+}
+
+// The whole program
+
+/// What a program uses, put together from the uses of its modules.
+pub const Summary = struct {
+    clock: bool = false,
+    random: bool = false,
+    log: bool = false,
+    kv: bool = false,
+    files: Files = .none,
+    postgres: ?std.ArrayList(Grant) = null,
+    mongo: ?std.ArrayList([]const u8) = null,
+
+    pub fn add(s: *Summary, a: Allocator, u: Use) Allocator.Error!void {
+        switch (u.kind) {
+            .clock => s.clock = true,
+            .random => s.random = true,
+            .log => s.log = true,
+            .kv => s.kv = true,
+            .files_read => if (s.files == .none) {
+                s.files = .read;
+            },
+            .files_write => s.files = .write,
+            .postgres => if (s.postgres == null) {
+                s.postgres = .empty;
+            },
+            .table => {
+                if (s.postgres == null) s.postgres = .empty;
+                const list = &s.postgres.?;
+                for (list.items) |*g| if (std.mem.eql(u8, g.table, u.name)) {
+                    g.ops[@backingInt(u.op)] = true;
+                    return;
+                };
+                var g: Grant = .{ .table = u.name, .ops = .{ false, false, false, false } };
+                g.ops[@backingInt(u.op)] = true;
+                try list.append(a, g);
+            },
+            .mongo => if (s.mongo == null) {
+                s.mongo = .empty;
+            },
+            .collection => {
+                if (s.mongo == null) s.mongo = .empty;
+                for (s.mongo.?.items) |c| if (std.mem.eql(u8, c, u.name)) return;
+                try s.mongo.?.append(a, u.name);
+            },
+        }
+    }
+};
+
+/// A use in a file of the program, for `capabilities.json`.
+pub const Located = struct { use: Use, file: []const u8, line: u32 };
+
+/// The text of `capabilities.json`: what the program uses (in the shape of
+/// `punk.toml`'s capabilities), and where.
+pub fn json(a: Allocator, platform: []const u8, summary: Summary, located: []const Located) Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(a, "{\n  \"platform\": ");
+    try jsonString(a, &out, platform);
+    try out.appendSlice(a, ",\n  \"capabilities\": {");
+    var first = true;
+    const flags = [_]struct { []const u8, bool }{ .{ "clock", summary.clock }, .{ "random", summary.random }, .{ "log", summary.log }, .{ "kv", summary.kv } };
+    for (flags) |f| if (f[1]) {
+        try sep(a, &out, &first);
+        try out.print(a, "    \"{s}\": true", .{f[0]});
+    };
+    if (summary.files != .none) {
+        try sep(a, &out, &first);
+        try out.print(a, "    \"files\": \"{s}\"", .{@tagName(summary.files)});
+    }
+    if (summary.postgres) |list| {
+        try sep(a, &out, &first);
+        try out.appendSlice(a, "    \"postgres\": {");
+        for (list.items, 0..) |g, i| {
+            try out.appendSlice(a, if (i == 0) "\n      " else ",\n      ");
+            try jsonString(a, &out, g.table);
+            try out.appendSlice(a, ": [");
+            var n: usize = 0;
+            for (g.ops, ops) |on, name| if (on) {
+                if (n > 0) try out.appendSlice(a, ", ");
+                try out.print(a, "\"{s}\"", .{name});
+                n += 1;
+            };
+            try out.appendSlice(a, "]");
+        }
+        try out.appendSlice(a, if (list.items.len > 0) "\n    }" else "}");
+    }
+    if (summary.mongo) |list| {
+        try sep(a, &out, &first);
+        try out.appendSlice(a, "    \"mongo\": { \"collections\": [");
+        for (list.items, 0..) |c, i| {
+            if (i > 0) try out.appendSlice(a, ", ");
+            try jsonString(a, &out, c);
+        }
+        try out.appendSlice(a, "] }");
+    }
+    try out.appendSlice(a, if (first) "},\n" else "\n  },\n");
+    try out.appendSlice(a, "  \"uses\": [");
+    for (located, 0..) |l, i| {
+        try out.appendSlice(a, if (i == 0) "\n    " else ",\n    ");
+        try out.appendSlice(a, "{ \"capability\": ");
+        try jsonString(a, &out, try capabilityText(a, l.use));
+        try out.appendSlice(a, ", \"code\": ");
+        try jsonString(a, &out, l.use.what);
+        try out.appendSlice(a, ", \"file\": ");
+        try jsonString(a, &out, l.file);
+        try out.print(a, ", \"line\": {d} }}", .{l.line});
+    }
+    try out.appendSlice(a, if (located.len > 0) "\n  ]\n}\n" else "]\n}\n");
+    return out.items;
+}
+
+fn sep(a: Allocator, out: *std.ArrayList(u8), first: *bool) Allocator.Error!void {
+    try out.appendSlice(a, if (first.*) "\n" else ",\n");
+    first.* = false;
+}
+
+/// How `capabilities.json` names a use: `clock`, `files write`,
+/// `postgres notes delete`, `mongo links`.
+fn capabilityText(a: Allocator, u: Use) Allocator.Error![]const u8 {
+    return switch (u.kind) {
+        .clock, .random, .log, .kv, .postgres, .mongo => @tagName(u.kind),
+        .files_read => "files read",
+        .files_write => "files write",
+        .table => try std.fmt.allocPrint(a, "postgres {s} {s}", .{ u.name, u.op.verb() }),
+        .collection => try std.fmt.allocPrint(a, "mongo {s}", .{u.name}),
+    };
+}
+
+fn jsonString(a: Allocator, out: *std.ArrayList(u8), s: []const u8) Allocator.Error!void {
+    try out.append(a, '"');
+    for (s) |c| switch (c) {
+        '"' => try out.appendSlice(a, "\\\""),
+        '\\' => try out.appendSlice(a, "\\\\"),
+        '\n' => try out.appendSlice(a, "\\n"),
+        else => if (c < 0x20) try out.print(a, "\\u{x:0>4}", .{c}) else try out.append(a, c),
+    };
+    try out.append(a, '"');
+}
+
+/// A first `punk.toml` for a program that has none: exactly what it uses
+/// now, so that from here on every new use is a reviewed change.
+pub fn starter(a: Allocator, name: []const u8, summary: Summary) Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(a,
+        \\# What this app may do. The compiler checks that the code stays inside
+        \\# it (rule P501): a feature that needs more is a change to this file,
+        \\# which a person reviews. `punk check --schema` writes what the code
+        \\# uses now to capabilities.json.
+        \\
+        \\[app]
+        \\
+    );
+    try out.print(a, "name = \"{s}\"\n\n[capabilities]\n", .{name});
+    try out.print(a, "clock = {}\nrandom = {}\nlog = {}\nkv = {}\nfiles = \"{s}\"\n", .{ summary.clock, summary.random, summary.log, summary.kv, @tagName(summary.files) });
+    if (summary.postgres) |list| {
+        try out.appendSlice(a, "\n[capabilities.postgres]\n");
+        for (list.items) |g| {
+            try out.print(a, "{s} = [", .{g.table});
+            var n: usize = 0;
+            for (g.ops, ops) |on, op| if (on) {
+                if (n > 0) try out.appendSlice(a, ", ");
+                try out.print(a, "\"{s}\"", .{op});
+                n += 1;
+            };
+            try out.appendSlice(a, "]\n");
+        }
+    }
+    if (summary.mongo) |list| {
+        try out.appendSlice(a, "\n[capabilities.mongo]\ncollections = [");
+        for (list.items, 0..) |c, i| try out.print(a, "{s}\"{s}\"", .{ if (i > 0) ", " else "", c });
+        try out.appendSlice(a, "]\n");
+    }
+    try out.appendSlice(a,
+        \\
+        \\# Limits for the host and the deploy (not applied yet):
+        \\# [limits]
+        \\# memory = "128Mi"
+        \\# request-timeout = "5s"
+        \\# request-body = "1Mi"
+        \\
+    );
+    return out.items;
+}
+
+/// What `punk.toml` allows and the program doesn't use, one line each: a
+/// manifest that is wider than the code is a warning, not an error.
+pub fn unused(a: Allocator, m: Manifest, s: Summary) Allocator.Error![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    const flags = [_]struct { []const u8, bool, bool }{ .{ "clock", m.clock, s.clock }, .{ "random", m.random, s.random }, .{ "log", m.log, s.log }, .{ "kv", m.kv, s.kv } };
+    for (flags) |f| if (f[1] and !f[2]) try out.append(a, try std.fmt.allocPrint(a, "{s} = true, and the app doesn't use it", .{f[0]}));
+    if (@backingInt(m.files) > @backingInt(s.files)) try out.append(a, try std.fmt.allocPrint(a, "files = \"{s}\", and the app only needs \"{s}\"", .{ @tagName(m.files), @tagName(s.files) }));
+    if (m.postgres) |grants| {
+        if (s.postgres == null) try out.append(a, "[capabilities.postgres], and the app doesn't use Postgres");
+        for (grants) |g| {
+            const used: [4]bool = blk: {
+                if (s.postgres) |list| for (list.items) |sg| if (std.mem.eql(u8, sg.table, g.table)) break :blk sg.ops;
+                break :blk .{ false, false, false, false };
+            };
+            for (g.ops, used, ops) |allowed, u, op| if (allowed and !u) {
+                try out.append(a, try std.fmt.allocPrint(a, "\"{s}\" on {s}, and the app doesn't {s} its rows", .{ op, g.table, op }));
+            };
+        }
+    }
+    if (m.mongo) |cols| {
+        if (s.mongo == null) try out.append(a, "[capabilities.mongo], and the app doesn't use Mongo");
+        for (cols) |c| {
+            const used = if (s.mongo) |list| for (list.items) |sc| {
+                if (std.mem.eql(u8, sc, c)) break true;
+            } else false else false;
+            if (!used) try out.append(a, try std.fmt.allocPrint(a, "the collection \"{s}\", and the app doesn't use it", .{c}));
+        }
+    }
+    return out.items;
+}

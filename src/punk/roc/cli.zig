@@ -79,7 +79,65 @@ const Disk = struct {
 /// `punk check --schema app.punk`: brings the `schema.sql` next to the app
 /// up to date with the tables it declares, adding a version when they
 /// changed (src/punk/migrate.zig), and says what the new version does.
+/// For an app it also writes `capabilities.json`: what the program uses
+/// (src/punk/capabilities.zig), and starts its `punk.toml` when it has none.
 pub fn checkSchema(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, path: []const u8) Failed!void {
+    try writeSchema(gpa, io, stdout, stderr, path);
+    try writeCapabilities(gpa, io, stdout, stderr, path);
+}
+
+fn writeCapabilities(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, path: []const u8) Failed!void {
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const cwd = std.Io.Dir.cwd();
+    const src = cwd.readFileAlloc(io, path, arena, .limited(256 * 1024 * 1024)) catch |err| {
+        try stderr.print("{s}: cannot read: {s}\n", .{ path, @errorName(err) });
+        return error.Failed;
+    };
+    if (!punk.isApp(src)) return;
+    const dir = std.fs.path.dirname(path) orelse ".";
+    const manifest_path = try std.fs.path.join(arena, &.{ dir, punk.manifest_name });
+    const manifest: ?[]const u8 = cwd.readFileAlloc(io, manifest_path, arena, .limited(1024 * 1024)) catch |err| switch (err) {
+        error.FileNotFound => null,
+        else => {
+            try stderr.print("{s}: cannot read: {s}\n", .{ manifest_path, @errorName(err) });
+            return error.Failed;
+        },
+    };
+    var diag: punk.Diagnostic = .{};
+    var disk: Disk = .{ .io = io };
+    var file: []const u8 = "";
+    const result = punk.capabilitiesAt(arena, path, src, manifest, &diag, &file, .{ .ctx = &disk, .read = Disk.read }) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.ParseError => {
+            const at = try std.fs.path.join(arena, &.{ dir, file });
+            try stderr.print("{s}:{d}:{d}: {s}\n", .{ at, diag.line, diag.col, diag.message });
+            return error.Failed;
+        },
+    };
+    const json_path = try std.fs.path.join(arena, &.{ dir, punk.capabilities_name });
+    const existing: ?[]const u8 = cwd.readFileAlloc(io, json_path, arena, .limited(16 * 1024 * 1024)) catch null;
+    if (existing != null and std.mem.eql(u8, existing.?, result.json)) {
+        try stdout.print("{s} is up to date\n", .{json_path});
+    } else {
+        cwd.writeFile(io, .{ .sub_path = json_path, .data = result.json }) catch |err| {
+            try stderr.print("{s}: cannot write: {s}\n", .{ json_path, @errorName(err) });
+            return error.Failed;
+        };
+        try stdout.print("{s}: what the program uses: the platform's capabilities, and the tables and collections it reads and changes\n", .{json_path});
+    }
+    if (result.starter) |text| {
+        cwd.writeFile(io, .{ .sub_path = manifest_path, .data = text }) catch |err| {
+            try stderr.print("{s}: cannot write: {s}\n", .{ manifest_path, @errorName(err) });
+            return error.Failed;
+        };
+        try stdout.print("{s}: what the app may do, as much as it uses now; from here on the compiler checks the code against it (P501)\n", .{manifest_path});
+    }
+    for (result.unused) |line| try stdout.print("{s}: warning: it allows {s}\n", .{ manifest_path, line });
+}
+
+fn writeSchema(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, path: []const u8) Failed!void {
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();

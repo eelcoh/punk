@@ -3226,3 +3226,245 @@ test "fixes: the cases fuzzing found are translated or refused, and formatted" {
         }
     }
 }
+
+// K6: punk.toml (capabilities.zig)
+
+test "capabilities: punk.toml is what the program may do (P501, P502)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const notes =
+        \\module Notes exposing (notes, Note, remove)
+        \\
+        \\import Platform.Db
+        \\import Platform.Log
+        \\
+        \\type alias Note =
+        \\    { id : Str
+        \\    , title : Str
+        \\    }
+        \\
+        \\table notes : Note
+        \\    key id
+        \\    read everyone
+        \\    insert everyone
+        \\    update nobody
+        \\    delete everyone
+        \\
+        \\remove : Str -> Db.Query Int
+        \\remove id =
+        \\    notes
+        \\        |> Db.filter (fn note = note.id == id)
+        \\        |> Db.delete
+        \\
+    ;
+    const app =
+        \\app [main] { Platform: platform "p.roc" }
+        \\
+        \\import Platform.Clock
+        \\import Platform.Uuid
+        \\import Platform.Db
+        \\import Platform.Sql
+        \\import Platform.Log exposing [info!]
+        \\import Notes exposing (notes)
+        \\
+        \\now! () =
+        \\    Clock.now! ()
+        \\
+        \\all = notes |> Db.all
+        \\
+        \\fresh! () =
+        \\    Uuid.generate! ()
+        \\
+        \\say! t =
+        \\    info! t
+        \\
+        \\raw = Sql.query "INSERT INTO notes (id, title) VALUES ($1, $2)" [ Sql.text "a", Sql.text "b" ]
+        \\
+    ;
+    const base = [_][2][]const u8{ .{ "app/Notes.punk", notes }, .{ "app/main.punk", app } };
+    const files_ = Files{ .entries = &base };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&files_)), .read = Files.read };
+    var diag: punk.Diagnostic = .{};
+    const schema = (try mod.schemaAt(a, "app/main.punk", app, null, &diag, reader)).sql;
+
+    // What the program uses, put together from its modules.
+    var file: []const u8 = "";
+    const found = try mod.capabilitiesAt(a, "app/main.punk", app, null, &diag, &file, reader);
+    try std.testing.expectEqualStrings(
+        \\{
+        \\  "platform": "p.roc",
+        \\  "capabilities": {
+        \\    "clock": true,
+        \\    "random": true,
+        \\    "log": true,
+        \\    "postgres": {
+        \\      "notes": ["read", "insert", "delete"]
+        \\    }
+        \\  },
+        \\  "uses": [
+        \\    { "capability": "clock", "code": "Clock.now!", "file": "main.punk", "line": 11 },
+        \\    { "capability": "postgres notes read", "code": "Db.all", "file": "main.punk", "line": 13 },
+        \\    { "capability": "clock", "code": "Uuid.generate!", "file": "main.punk", "line": 16 },
+        \\    { "capability": "random", "code": "Uuid.generate!", "file": "main.punk", "line": 16 },
+        \\    { "capability": "log", "code": "info!", "file": "main.punk", "line": 19 },
+        \\    { "capability": "postgres", "code": "Sql.query", "file": "main.punk", "line": 21 },
+        \\    { "capability": "postgres notes insert", "code": "Sql.query", "file": "main.punk", "line": 21 },
+        \\    { "capability": "postgres notes delete", "code": "Db.delete", "file": "Notes.punk", "line": 22 }
+        \\  ]
+        \\}
+        \\
+    , found.json);
+    // Without a punk.toml, it starts one: exactly what the program uses.
+    const starter = found.starter.?;
+    try std.testing.expect(std.mem.find(u8, starter, "clock = true\nrandom = true\nlog = true\nkv = false\nfiles = \"none\"\n") != null);
+    try std.testing.expect(std.mem.find(u8, starter, "[capabilities.postgres]\nnotes = [\"read\", \"insert\", \"delete\"]\n") != null);
+
+    const With = struct {
+        fn files(al: std.mem.Allocator, entries: []const [2][]const u8, extra: []const [2][]const u8) !Files {
+            return .{ .entries = try std.mem.concat(al, [2][]const u8, &.{ entries, extra }) };
+        }
+    };
+    // With that punk.toml, the program compiles.
+    const ok = try With.files(a, &base, &.{ .{ "app/schema.sql", schema }, .{ "app/punk.toml", starter } });
+    const ok_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&ok)), .read = Files.read };
+    _ = try mod.toRocWith(a, "app/main.punk", app, ok_reader);
+    _ = try mod.toRocWith(a, "app/Notes.punk", notes, ok_reader);
+    // It warns about nothing; a wider one warns.
+    const wide = try mod.capabilitiesAt(a, "app/main.punk", app, "[capabilities]\nclock = true\nkv = true\nfiles = \"read\"\n[capabilities.postgres]\nnotes = [\"read\", \"update\"]\nother = [\"read\"]\n", &diag, &file, reader);
+    try std.testing.expectEqual(@as(usize, 4), wide.unused.len);
+    try std.testing.expectEqualStrings("kv = true, and the app doesn't use it", wide.unused[0]);
+    try std.testing.expectEqualStrings("files = \"read\", and the app only needs \"none\"", wide.unused[1]);
+    try std.testing.expectEqualStrings("\"update\" on notes, and the app doesn't update its rows", wide.unused[2]);
+    try std.testing.expectEqualStrings("\"read\" on other, and the app doesn't read its rows", wide.unused[3]);
+
+    // A use that punk.toml doesn't allow is an error where the code is.
+    const Case = struct { toml: []const u8, path: []const u8, line: u32, col: u32, message: []const u8 };
+    const cases = [_]Case{
+        .{ .toml = "[capabilities]\nrandom = true\nlog = true\n[capabilities.postgres]\nnotes = [\"read\", \"insert\"]\n", .path = "app/main.punk", .line = 11, .col = 5, .message = "P501: Clock.now! uses the clock, and punk.toml doesn't allow that: add 'clock = true' under [capabilities]" },
+        .{ .toml = "[capabilities]\nclock = true\nrandom = true\nlog = true\n[capabilities.postgres]\nnotes = [\"read\"]\n", .path = "app/main.punk", .line = 21, .col = 30, .message = "P501: Sql.query inserts rows of the table 'notes', and punk.toml allows only read on it: add \"insert\" to notes under [capabilities.postgres]" },
+        .{ .toml = "[capabilities]\nclock = true\nrandom = true\nlog = true\n[capabilities.postgres]\nnotes = [\"read\", \"insert\"]\n", .path = "app/Notes.punk", .line = 22, .col = 12, .message = "P501: Db.delete deletes rows of the table 'notes'" },
+        .{ .toml = "[capabilities]\nclock = true\n", .path = "app/Notes.punk", .line = 22, .col = 12, .message = "P501: Db.delete deletes rows of the table 'notes', and punk.toml has no [capabilities.postgres]: add it, with notes = [\"delete\"]" },
+        .{ .toml = "[capabilities]\nclock = true\nrandom = true\n", .path = "app/main.punk", .line = 13, .col = 16, .message = "P501: Db.all reads rows of the table 'notes', and punk.toml has no [capabilities.postgres]" },
+        .{ .toml = "[capabilities]\nclock = yes\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: 'yes' is not a value punk.toml knows" },
+        .{ .toml = "[capabilities]\nnetwork = true\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: [capabilities] has no 'network'" },
+        .{ .toml = "[capabilities.postgres]\nnotes = [\"read\", \"drop\"]\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: \"drop\" is not an operation on a table" },
+        .{ .toml = "[limits]\nmemory = \"lots\"\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: memory is a size (a number with Ki, Mi or Gi), as in memory = \"128Mi\"" },
+        .{ .toml = "[network]\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 1: punk.toml has no table [network]" },
+    };
+    for (cases) |c| {
+        const fs = try With.files(a, &base, &.{ .{ "app/schema.sql", schema }, .{ "app/punk.toml", c.toml } });
+        const r = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+        const src = if (std.mem.eql(u8, c.path, "app/main.punk")) app else notes;
+        try std.testing.expectError(error.ParseError, mod.toRocWith(a, c.path, src, r));
+        const msg = (try mod.syntaxError(a, c.path)).?;
+        const want = try std.fmt.allocPrint(a, "{s}:{d}:{d}: {s}", .{ c.path, c.line, c.col, c.message });
+        if (!std.mem.startsWith(u8, msg, want)) {
+            std.debug.print("want: {s}\ngot:  {s}\n", .{ want, msg });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // A module in a folder of the app finds the punk.toml above it.
+    const nested = try With.files(a, &.{.{ "app/Domain/Clock.punk", "module Domain.Clock exposing (now!)\n\nimport Platform.Clock\n\nnow! : () => Int\nnow! () =\n    Clock.now! ()\n" }}, &.{.{ "app/punk.toml", "[capabilities]\nrandom = true\n" }});
+    const nr = mod.Reader{ .ctx = @ptrCast(@constCast(&nested)), .read = Files.read };
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/Domain/Clock.punk", nested.entries[0][1], nr));
+}
+
+test "capabilities: files, the key-value store and Mongo" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const app =
+        \\app [main!] { Platform: platform "cli" }
+        \\
+        \\import Platform.File
+        \\import Platform.Stdout
+        \\
+        \\main! () =
+        \\    text = File.read! "in.txt"
+        \\    File.write! "out.txt" text
+        \\    Stdout.line! text
+        \\
+    ;
+    var diag: punk.Diagnostic = .{};
+    var file: []const u8 = "";
+    const none = Files{ .entries = &.{} };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&none)), .read = Files.read };
+    const found = try mod.capabilitiesAt(a, "app/main.punk", app, null, &diag, &file, reader);
+    try std.testing.expect(std.mem.find(u8, found.json, "\"files\": \"write\"") != null);
+    const read_only = Files{ .entries = &.{.{ "app/punk.toml", "[capabilities]\nfiles = \"read\"\n" }} };
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/main.punk", app, .{ .ctx = @ptrCast(@constCast(&read_only)), .read = Files.read }));
+    const msg = (try mod.syntaxError(a, "app/main.punk")).?;
+    try std.testing.expect(std.mem.find(u8, msg, "8:5: P501: File.write! writes files, and punk.toml allows files = \"read\"") != null);
+    const write = Files{ .entries = &.{.{ "app/punk.toml", "[capabilities]\nfiles = \"write\"\n" }} };
+    _ = try mod.toRocWith(a, "app/main.punk", app, .{ .ctx = @ptrCast(@constCast(&write)), .read = Files.read });
+
+    const mongo_app =
+        \\app [main] { Platform: platform "server" }
+        \\
+        \\import Platform.Mongo
+        \\import Platform.Kv
+        \\
+        \\links = Mongo.collection "links"
+        \\
+        \\all! () =
+        \\    Mongo.all! (Mongo.find links)
+        \\
+        \\put! k v =
+        \\    Kv.put! k v
+        \\
+    ;
+    const m = try mod.capabilitiesAt(a, "app/main.punk", mongo_app, null, &diag, &file, reader);
+    try std.testing.expect(std.mem.find(u8, m.json, "\"kv\": true,\n    \"mongo\": { \"collections\": [\"links\"] }") != null);
+    const wrong = Files{ .entries = &.{.{ "app/punk.toml", "[capabilities]\nkv = true\n[capabilities.mongo]\ncollections = [\"clicks\"]\n" }} };
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/main.punk", mongo_app, .{ .ctx = @ptrCast(@constCast(&wrong)), .read = Files.read }));
+    const mongo_msg = (try mod.syntaxError(a, "app/main.punk")).?;
+    try std.testing.expect(std.mem.find(u8, mongo_msg, "6:26: P501: punk.toml doesn't name the collection \"links\"") != null);
+    const right = Files{ .entries = &.{.{ "app/punk.toml", "[capabilities]\nkv = true\n[capabilities.mongo]\ncollections = [\"links\"]\n" }} };
+    _ = try mod.toRocWith(a, "app/main.punk", mongo_app, .{ .ctx = @ptrCast(@constCast(&right)), .read = Files.read });
+}
+
+test "capabilities: the TOML of punk.toml" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const toml = @import("toml.zig");
+    var problem: toml.Problem = .{ .line = 0, .message = "" };
+    const doc = try toml.parse(a,
+        \\# comment
+        \\[app]
+        \\name = "notes # not a comment"  # a comment
+        \\
+        \\[capabilities.postgres]
+        \\notes = [
+        \\    "read",   # reading
+        \\    "insert",
+        \\]
+        \\empty = []
+        \\n = 42
+    , &problem);
+    try std.testing.expectEqual(@as(usize, 4), doc.entries.len);
+    try std.testing.expectEqualStrings("notes # not a comment", doc.entries[0].value.text);
+    try std.testing.expectEqual(@as(usize, 2), doc.entries[1].value.list.len);
+    try std.testing.expectEqual(@as(u32, 6), doc.entries[1].line);
+    try std.testing.expectEqual(@as(usize, 0), doc.entries[2].value.list.len);
+    try std.testing.expectEqual(@as(i64, 42), doc.entries[3].value.int);
+    const bad = [_]struct { []const u8, u32, []const u8 }{
+        .{ "[a]\nx = 1\nx = 2\n", 3, "'x' is already on line 2" },
+        .{ "[a]\n[a]\n", 2, "already on line 1" },
+        .{ "x = [\"a\"\n", 1, "no closing ]" },
+        .{ "x = \"a\n", 1, "no closing quote" },
+        .{ "x = { a = 1 }\n", 1, "is not a value" },
+        .{ "[[a]]\n", 1, "a table is written as" },
+        .{ "a.b = 1\n", 1, "is not a key" },
+        .{ "just words\n", 1, "a line is a table" },
+    };
+    for (bad) |b| {
+        try std.testing.expectError(error.Invalid, toml.parse(a, b[0], &problem));
+        try std.testing.expectEqual(b[1], problem.line);
+        if (std.mem.find(u8, problem.message, b[2]) == null) {
+            std.debug.print("want {s} in: {s}\n", .{ b[2], problem.message });
+            return error.TestUnexpectedResult;
+        }
+    }
+}

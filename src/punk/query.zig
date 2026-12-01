@@ -972,6 +972,7 @@ fn notATableExpr(e: *Emitter, at: []const u8) Error {
 }
 
 fn checkAccess(e: *Emitter, table: *const Table, op: Op, at: []const u8) Error!void {
+    try @import("capabilities.zig").useTable(e, table, op, at, at);
     if (table.access[@backingInt(op)] != .nobody) return;
     return e.errAtRule(at, .not_allowed, try std.fmt.allocPrint(e.a, "the table '{s}' doesn't allow anyone to {s} its rows ('{s} nobody' in its declaration)", .{ table.decl.name, op.verb(), op.verb() }));
 }

@@ -8,7 +8,8 @@
 #     sh test/golden.sh --update   write the expected output anew
 #
 # Server and terminal apps are only type-checked here (their crate's cargo test runs them).
-# A schema.sql next to an app has to be up to date (`punk check --schema`).
+# A schema.sql next to an app has to be up to date (`punk check --schema`),
+# and so does a capabilities.json, whose punk.toml allows no more than the app uses.
 # It fails as well when a program in examples/ has no case, so that a
 # new example cannot be forgotten, when a .punk file there is not laid out
 # as `punk fmt` would, and when src/punk/llms.txt is out of date.
@@ -146,6 +147,44 @@ find examples -name schema.sql | sort > "$work/schemas"
 while IFS= read -r schema; do
     check_schema "$schema"
 done < "$work/schemas"
+
+# A capabilities.json next to an app has to be up to date too, and its
+# punk.toml allows no more than the app uses (`punk check --schema` warns).
+check_capabilities() {
+    derived=$1
+    dir=$(dirname "$derived")
+    app=$(grep -l '^app ' "$dir"/*.punk 2>/dev/null | head -n 1)
+    copy="$work/capabilities/$dir"
+    if [ -z "$app" ] || [ ! -f "$dir/punk.toml" ]; then
+        echo "FAIL $derived: no app with a punk.toml next to it"
+        failed=$((failed + 1))
+    elif ! mkdir -p "$copy" || ! find "$dir" \( -name target -o -name .git \) -prune -o \
+            -type f \( -name '*.punk' -o -name '*.roc' -o -name '*.sql' -o -name punk.toml -o -name capabilities.json -o -name mongo.json \) -exec sh -c '
+                source_dir=$1 dest=$2
+                shift 2
+                for file do
+                    target="$dest/${file#"$source_dir"/}"
+                    mkdir -p "$(dirname "$target")" && cp "$file" "$target" || exit 1
+                done
+            ' sh "$dir" "$copy" {} +; then
+        echo "FAIL $derived: could not copy its source tree"
+        failed=$((failed + 1))
+    elif "$roc" check --schema "$copy/$(basename "$app")" > "$work/capabilities.out" 2>&1 &&
+        grep -q 'capabilities.json is up to date' "$work/capabilities.out" &&
+        ! grep -q 'warning' "$work/capabilities.out"; then
+        echo "ok   capabilities $derived"
+        passed=$((passed + 1))
+    else
+        echo "FAIL capabilities $derived: run '$roc check --schema $app'"
+        sed 's/^/     /' "$work/capabilities.out" | tail -n 30
+        failed=$((failed + 1))
+    fi
+}
+
+find examples -name capabilities.json | sort > "$work/capabilities.list"
+while IFS= read -r derived; do
+    check_capabilities "$derived"
+done < "$work/capabilities.list"
 
 # A buffer can differ from the app on disk. Both modes need the nested
 # module: the table row alias is defined there.

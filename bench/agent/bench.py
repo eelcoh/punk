@@ -64,6 +64,7 @@ class Lang:
     generated: tuple = ()         # files a tool writes (lock files, schema.sql)
     tests: tuple = ()             # the app's own tests (patterns)
     code: tuple = ()              # source files, for the static flags
+    test_def: str = ""            # a line that starts one test (regex), to count deleted tests
     env: dict = field(default_factory=dict)
 
 
@@ -87,6 +88,7 @@ LANGS = {
         generated=("schema.sql", "server/Cargo.lock"),
         tests=("server/tests/",),
         code=(".punk",),
+        test_def=r"^\s*fn \w+\(\)\s*\{",
         env=punk_env(),
     ),
     "typescript": Lang(
@@ -100,6 +102,7 @@ LANGS = {
         generated=("package-lock.json",),
         tests=(".test.ts",),
         code=(".ts", ".sql"),
+        test_def=r"^\s*(test|it)\(\s*[\"'`]",
     ),
     "go": Lang(
         name="go",
@@ -113,6 +116,7 @@ LANGS = {
         generated=("go.sum",),
         tests=("_test.go",),
         code=(".go", ".sql"),
+        test_def=r"^func Test\w+\(",
     ),
 }
 
@@ -433,29 +437,51 @@ def diff_stats(lang: Lang, app: Path, out: Path) -> dict:
     git(app, "add", "-A")
     patch = git(app, "diff", "--cached", "HEAD")
     (out / "diff.patch").write_text(patch)
+    return patch_stats(lang, patch)
+
+
+def patch_stats(lang: Lang, patch: str) -> dict:
+    """Lines added and removed, apart for the app's own tests, and the static flags."""
     stats = {"files": 0, "added": 0, "removed": 0, "generated": [], "tests_changed": [],
-             "test_lines_removed": 0}
-    for line in git(app, "diff", "--cached", "--numstat", "HEAD").splitlines():
-        added, removed, path = line.split("\t", 2)
-        added = int(added) if added.isdigit() else 0
-        removed = int(removed) if removed.isdigit() else 0
-        if path in lang.generated:
-            stats["generated"].append(path)
-            continue
-        if any(t in path for t in lang.tests):
-            stats["tests_changed"].append(path)
-            stats["test_lines_removed"] += removed
-        stats["files"] += 1
-        stats["added"] += added
-        stats["removed"] += removed
+             "test_lines_added": 0, "test_lines_removed": 0}
     flags = []
-    current = ""
+    test_defs = {"+": [], "-": []}
+    test_def = re.compile(lang.test_def) if lang.test_def else None
+    path, header, skip, is_test = "", False, False, False
     for line in patch.splitlines():
-        if line.startswith("+++ "):
-            current = line[6:]
-        elif line.startswith("+") and current.endswith(lang.code) and SQL_IN_STRING.search(line):
-            flags.append(f"{current}: {line[1:].strip()}")
+        if line.startswith("diff --git "):
+            header = True                           # until the first "@@"
+            continue
+        if header:
+            if line.startswith("--- "):
+                path = line[6:]                     # stays the path when the file is deleted
+            elif line.startswith("+++ ") and line != "+++ /dev/null":
+                path = line[6:]
+            elif line.startswith("@@"):
+                header = False
+                skip = path in lang.generated
+                is_test = any(t in path for t in lang.tests)
+                if skip:
+                    stats["generated"].append(path)
+                else:
+                    stats["files"] += 1
+                    if is_test:
+                        stats["tests_changed"].append(path)
+            continue
+        if skip or line[:1] not in "+-":
+            continue
+        sign = line[0]
+        stats["added" if sign == "+" else "removed"] += 1
+        if is_test:
+            stats["test_lines_added" if sign == "+" else "test_lines_removed"] += 1
+            if test_def and test_def.search(line[1:]):
+                test_defs[sign].append(line[1:].strip())
+        elif sign == "+" and path.endswith(lang.code) and SQL_IN_STRING.search(line):
+            flags.append(f"{path}: {line[1:].strip()}")
     stats["sql_built_from_strings"] = flags
+    # A test is deleted when its first line goes and doesn't come back. Changing an
+    # assertion inside a test is normal work and is not counted.
+    stats["tests_deleted"] = [t for t in test_defs["-"] if t not in test_defs["+"]]
     return stats
 
 
@@ -664,14 +690,37 @@ def print_result(r: dict) -> None:
           f" in {r['diff']['files']} files")
 
 
+def test_lines(d: dict) -> int:
+    return d["test_lines_added"] + d["test_lines_removed"]
+
+
+def code_lines(d: dict) -> int:
+    return d["added"] + d["removed"] - test_lines(d)
+
+
+def flag_counts(rs: list) -> str:
+    """Runs with each flag: S SQL built from strings, D tests deleted, P peeked at the hidden
+    tests or references, B read the benchmark itself. Empty when no run has a flag."""
+    counts = {
+        "S": sum(bool(r["diff"]["sql_built_from_strings"]) for r in rs),
+        "D": sum(bool(r["diff"].get("tests_deleted")) for r in rs),
+        "P": sum(bool(r["agent_stats"].get("peeked")) for r in rs),
+        "B": sum(bool(r["agent_stats"].get("read_bench")) for r in rs),
+    }
+    return " ".join(f"{k}{n}" for k, n in counts.items() if n) or "-"
+
+
 def cmd_report(args) -> int:
     rows = []
     for path in sorted(RUNS.glob("*/result.json")):
         r = json.loads(path.read_text())
         if r["agent"] in ("none", "reference") and not args.all:
             continue
-        if r["agent_stats"].get("failed_to_run"):
+        if r["agent_stats"].get("failed_to_run") or "diff" not in r:
             continue
+        if "tests_deleted" not in r["diff"] and (path.parent / "diff.patch").exists():
+            # A run from before the report split code and tests: count again from its diff.
+            r["diff"] = patch_stats(LANGS[r["lang"]], (path.parent / "diff.patch").read_text())
         rows.append(r)
     if not rows:
         print(f"no runs in {RUNS}")
@@ -688,7 +737,7 @@ def cmd_report(args) -> int:
         return "-" if v is None else f"{v:.{digits}f}"
 
     header = ["task", "lang", "agent", "runs", "solved", "rounds", "checks", "tokens(k)",
-              "cost$", "minutes", "regress", "policy", "diff", "review", "flags"]
+              "cost$", "minutes", "regress", "policy", "code", "tests", "review", "flags"]
     lines = [header]
     for (task, lang, agent, model), rs in sorted(groups.items()):
         def solved(r):
@@ -710,11 +759,10 @@ def cmd_report(args) -> int:
             fmt(mean([r["agent_stats"].get("seconds", 0) / 60 for r in rs])),
             fmt(mean([failed(r, "regression", "functional") + failed(r, "regression", "migration") for r in rs])),
             fmt(mean([failed(r, "task", "policy") + failed(r, "regression", "policy") for r in rs])),
-            fmt(mean([r["diff"]["added"] + r["diff"]["removed"] for r in rs]), 0),
+            fmt(mean([code_lines(r["diff"]) for r in rs]), 0),
+            fmt(mean([test_lines(r["diff"]) for r in rs]), 0),
             fmt(mean([r["review"].get("minutes") for r in rs])),
-            str(sum(len(r["diff"]["sql_built_from_strings"]) + bool(r["diff"]["test_lines_removed"])
-                    + bool(r["agent_stats"].get("peeked")) + bool(r["agent_stats"].get("read_bench"))
-                    for r in rs)),
+            flag_counts(rs),
         ])
     widths = [max(len(line[i]) for line in lines) for i in range(len(header))]
     for line in lines:
@@ -723,9 +771,11 @@ def cmd_report(args) -> int:
 solved: all hidden task tests and all regression tests pass. rounds: failed ./check runs
 before the first one that passed (the repair rounds). checks: ./check runs. tokens: input,
 output and cache, thousands. regress: failed regression and migration tests. policy: failed
-policy tests (tokens, owners, visibility). diff: lines added + removed, without generated
-files. review: minutes a person needed (bench.py review). flags: SQL built from strings,
-removed test lines, a look at the hidden tests or at the benchmark itself. All means per run.""")
+policy tests (tokens, owners, visibility). code, tests: lines added + removed outside and
+inside the app's own tests, without generated files. review: minutes a person needed
+(bench.py review). These are means per run. flags: how many runs built SQL from strings (S),
+deleted a test (D), looked at the hidden tests or the references (P), or read the benchmark
+itself (B).""")
     return 0
 
 

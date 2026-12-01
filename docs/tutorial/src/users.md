@@ -177,16 +177,27 @@ curl -s localhost:8080/notes -H "Authorization: Bearer $TOKEN" \
 
 ## Test it
 
-The
-[spec](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes-users/server/tests/spec.rs)
-signs its own tokens with the test key, with the `hmac` and `sha2` crates.
-It checks these cases:
+The tests sign their own tokens, with the test key: `Sim.signedToken! key
+claims` makes an HS256 token of the claims. A request as a user is then one
+line in a test:
+
+```elm
+{{#include ../../../examples/tutorial/notes-users/Notes.punk:as-user}}
+```
+
+[`Notes.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes-users/Notes.punk)
+checks these cases:
 
 - a missing, malformed, unsigned, expired, wrongly signed token, or one for
   another issuer or audience, is a `401` and writes nothing;
 - Bob can read Ada's note but not remove it, and Ada can;
-- the server doesn't start without the three settings or with a short key;
+- the server doesn't start without the three settings or with a short key
+  (an `expect` with `Config.decode`);
 - the migration gives the old notes no owner.
+
+```elm
+{{#include ../../../examples/tutorial/notes-users/Notes.punk:expect-token}}
+```
 
 ```sh
 cargo test
@@ -194,4 +205,4 @@ git add -A
 git commit -m "Notes: users with JSON Web Tokens"
 ```
 
-Next: [simulations](simulations.md), tests with effects in punk itself.
+Next: [simulations](simulations.md): time, outages and requests at the same time.

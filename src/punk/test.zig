@@ -130,17 +130,71 @@ test "equality takes records and tuples apart" {
     );
 }
 
+test "an expect! test becomes a function, and the app gives the platform the list of them" {
+    try check(
+        \\app [Settings, main] { Platform: platform "server" }
+        \\
+        \\testSettings = [("KEY", "k")]
+        \\
+        \\expect! "the answer is 200"
+        \\    answer = Sim.request! (Http.request Get "/")
+        \\    Sim.equal! 200 answer.status
+        \\
+        \\expect! "nothing else"
+        \\    Sim.check! "ok" True
+    ,
+        \\app [Settings, main, simulations, punk_expects] { pf: platform "server" }
+        \\
+        \\test_settings = [("KEY", "k")]
+        \\
+        \\punk_expect_1! = || {
+        \\    answer = Sim.request!(Http.request(Get, "/"))
+        \\    Sim.equal!(200, answer.status)
+        \\}
+        \\
+        \\punk_expect_2! = || Sim.check!("ok", True)
+        \\
+        \\simulations = []
+        \\
+        \\punk_expects = [{ name: "the answer is 200", settings: test_settings, run!: punk_expect_1! }, { name: "nothing else", settings: test_settings, run!: punk_expect_2! }]
+        \\
+    );
+}
+
+test "an expect! test is only for a server app, and needs a name and a body" {
+    try checkError(
+        \\app [main!] { Platform: platform "cli" }
+        \\
+        \\expect! "it runs"
+        \\    Sim.check! "ok" True
+    , 3, "an 'expect!' test runs the app's requests in a simulated world");
+    try checkError(
+        \\app [Settings, main] { Platform: platform "server" }
+        \\
+        \\expect!
+        \\    Sim.check! "ok" True
+    , 4, "expected the name of the test after 'expect!'");
+    try checkError(
+        \\app [Settings, main] { Platform: platform "server" }
+        \\
+        \\expect! "it runs"
+        \\x = 1
+    , 4, "expected the test on the lines below 'expect! \"it runs\"'");
+}
+
 test "a server app gives the platform its simulations, an empty list when it has none" {
     try check(
         \\app [Settings, main] { Platform: platform "server" }
         \\
         \\x = 1
     ,
-        \\app [Settings, main, simulations] { pf: platform "server" }
+        \\app [Settings, main, simulations, punk_expects] { pf: platform "server" }
         \\
         \\x = 1
         \\
         \\simulations = []
+        \\
+        \\punk_expects = []
         \\
     );
     try check(
@@ -148,9 +202,11 @@ test "a server app gives the platform its simulations, an empty list when it has
         \\
         \\simulations = []
     ,
-        \\app [Settings, main, simulations] { pf: platform "../platforms/server/main.roc" }
+        \\app [Settings, main, simulations, punk_expects] { pf: platform "../platforms/server/main.roc" }
         \\
         \\simulations = []
+        \\
+        \\punk_expects = []
         \\
     );
     // Not for the other platforms.
@@ -3568,7 +3624,7 @@ test "capabilities: the app's platform and packages in punk.toml" {
     try std.testing.expect(!try mod.isAppAt(a, "app/Other.punk", other, reader));
     // It translates as an app, and the check of punk.toml still holds.
     const out = try mod.toRocWith(a, "app/Notes.punk", app, reader);
-    try std.testing.expect(std.mem.find(u8, out, "\napp [Settings, main, simulations] { pf: platform \"server\", json: \"json\", tokens: ") != null);
+    try std.testing.expect(std.mem.find(u8, out, "\napp [Settings, main, simulations, punk_expects] { pf: platform \"server\", json: \"json\", tokens: ") != null);
     const no_clock = Files{ .entries = &.{.{ "app/punk.toml", "[app]\nplatform = \"server\"\nmain = \"Notes.punk\"\n" }} };
     try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/Notes.punk", app, .{ .ctx = @ptrCast(@constCast(&no_clock)), .read = Files.read }));
     try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "app/Notes.punk")).?, "app/Notes.punk:11:5: P501: Clock.now!") != null);

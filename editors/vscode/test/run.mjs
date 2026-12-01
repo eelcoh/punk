@@ -137,7 +137,7 @@ for (const file of files) {
 }
 
 // Quick Fix helpers (editors/vscode/quickfix.js).
-const { byteColToUtf16, provideQuickFixes } = require("../quickfix.js");
+const { byteColToUtf16, provideQuickFixes, forgetFixes } = require("../quickfix.js");
 
 class FakeRange {
   constructor(startLine, startChar, endLine, endChar) {
@@ -228,6 +228,26 @@ if (noneOutside.length !== 0) fail(`quickfix expected 0 actions outside diagnost
 const editedDoc = makeDoc(docPath, "café = { x= 1 }\n");
 const noneStale = provideQuickFixes(fakeVscode, editedDoc, new FakeRange(0, 10, 0, 11), fixesByFile);
 if (noneStale.length !== 0) fail(`quickfix expected 0 actions for stale buffer, got ${noneStale.length}`);
+
+// An insertion (empty oldText) matches any buffer, so a change to the buffer
+// must drop the file's fixes; otherwise applying it twice duplicates the import.
+const importEntry = {
+  diagnostic: { range: new FakeRange(2, 0, 2, 3) },
+  baseDir: root,
+  fix: {
+    title: "Import Platform.Sql",
+    edits: [{ file: "Main.punk", line: 2, column: 1, endLine: 2, endColumn: 1, oldText: "", newText: "import Platform.Sql\n" }],
+  },
+};
+const importFixes = new Map([[docPath, [importEntry]]]);
+const importDoc = makeDoc(docPath, "module X\nimport Platform.Sql\nbar = Sql.x\n");
+if (provideQuickFixes(fakeVscode, importDoc, new FakeRange(2, 0, 2, 1), importFixes).length !== 1) {
+  fail("quickfix expected the insertion fix before the buffer changed");
+}
+forgetFixes(importFixes, docPath);
+if (provideQuickFixes(fakeVscode, importDoc, new FakeRange(2, 0, 2, 1), importFixes).length !== 0) {
+  fail("quickfix expected no fixes after the buffer changed");
+}
 
 console.log(`${cases.length} cases, ${files.length} example files, quickfix checks, ${failures} failure(s)`);
 process.exit(failures === 0 ? 0 : 1);

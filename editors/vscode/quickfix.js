@@ -74,4 +74,12 @@ function provideQuickFixes(vscode, document, range, fixesByFile) {
   return actions;
 }
 
-module.exports = { byteColToUtf16, editRange, toFixAction, provideQuickFixes };
+/**
+ * Drops the recorded fixes of `fileName`, for when its buffer changed after
+ * the check that produced them.
+ */
+function forgetFixes(fixesByFile, fileName) {
+  fixesByFile.delete(fileName);
+}
+
+module.exports = { byteColToUtf16, editRange, toFixAction, provideQuickFixes, forgetFixes };

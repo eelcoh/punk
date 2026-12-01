@@ -5,7 +5,7 @@
 const vscode = require("vscode");
 const { execFile } = require("child_process");
 const path = require("path");
-const { provideQuickFixes } = require("./quickfix");
+const { provideQuickFixes, forgetFixes } = require("./quickfix");
 
 const SEVERITY = {
   error: vscode.DiagnosticSeverity.Error,
@@ -162,6 +162,13 @@ function activate(context) {
       if (vscode.workspace.getConfiguration("punk", document.uri).get("checkOnSave")) {
         check(document, diagnostics, output);
       }
+    }),
+    // A fix is only valid for the text `punk check` read; once the buffer
+    // changes (also by applying a fix) its positions may be stale. An
+    // insertion has an empty `oldText`, so the check in quickfix.js can't
+    // catch that: drop the file's fixes until the next check.
+    vscode.workspace.onDidChangeTextDocument((event) => {
+      if (event.contentChanges.length > 0) forgetFixes(fixesByFile, event.document.fileName);
     }),
     vscode.workspace.onDidCloseTextDocument((document) => {
       diagnostics.delete(document.uri);

@@ -79,21 +79,53 @@ const sql_corpus = [_][]const u8{
     "DISCARD ALL",
     "DO $$ BEGIN PERFORM 1; END $$",
     "SELECT url FROM links WHERE owner = current_setting('punk.user_id')",
+    "SELECT url FROM links WHERE id = $1 -- note\rAND hits > $2",
+    "SELECT url FROM links WHERE url = E'it\\'s' AND id = $1",
+    "SELECT url FROM links WHERE url = $tag$ $$ -- $tag$ AND id = $1",
+    "SELECT url FROM links WHERE \"url\" = $1 /* a /* b */ c */ AND hits > $2",
 };
 
 const sql_tokens = [_][]const u8{
-    "SELECT ",   "FROM ",      "WHERE ",     "JOIN ",      "ON ",          "SET ",
-    "UPDATE ",   "DELETE ",    "INSERT ",    "INTO ",      "VALUES ",      "LIMIT ",
-    "OFFSET ",   "ORDER BY ",  "GROUP BY ",  "HAVING ",    "WITH ",        "AS ",
-    "links",     "users",      "id",         "url",        "owner",        "hits",
-    "note",      "name",       "active",     "$1",         "$2",           "$3",
-    "$0",        "$99",        "NULL",       "TRUE",       "FALSE",        "AND ",
-    "OR ",       "NOT ",       "=",          "<>",         ">",            "<",
-    "::text",    "::int",      "(",          ")",          ", ",           "; ",
-    "-- ",       "/*",         "*/",         "$$",         "$tag$",        "'abc'",
-    "'punk.x'",  "set_config", "RESET ",     "DISCARD ",   "DO ",          "\\n",
-    "\\\"",      "\\\\",       " ",          "\t",         "\n",
+    "SELECT ",                              "FROM ",      "WHERE ",    "JOIN ",    "ON ",     "SET ",
+    "UPDATE ",                              "DELETE ",    "INSERT ",   "INTO ",    "VALUES ", "LIMIT ",
+    "OFFSET ",                              "ORDER BY ",  "GROUP BY ", "HAVING ",  "WITH ",   "AS ",
+    "links",                                "users",      "id",        "url",      "owner",   "hits",
+    "note",                                 "name",       "active",    "$1",       "$2",      "$3",
+    "$0",                                   "$99",        "NULL",      "TRUE",     "FALSE",   "AND ",
+    "OR ",                                  "NOT ",       "=",         "<>",       ">",       "<",
+    "::text",                               "::int",      "(",         ")",        ", ",      "; ",
+    "-- ",                                  "/*",         "*/",        "$$",       "$tag$",   "'abc'",
+    "'punk.x'",                             "set_config", "RESET ",    "DISCARD ", "DO ",     "\r",
+    "\"",                                   "\\",         " ",         "\t",       "\n",      "E'",
+    "e'\\''",                               "'",          "''",        "$a$",      "U&\"",    "\"set_config\"",
+    "set_config('punk.user_id', $1, true)", "AND ",
 };
+
+/// Openings after which P303 and Postgres might disagree on what is SQL.
+const hide_open = [_][]const u8{
+    "-- x\r",
+    "-- x\r\n",
+    "/* x */ ",
+    "/* a /* b */ ",
+    "AND url = E'\\'' ",
+    "AND url = e'a\\\\' ",
+    "AND url = $a$ $$ $a$ ",
+    "AND url = $$ $a$ $$ ",
+    "AND url = 'a''b' ",
+    "AND url = U&'a' ",
+    "AND \"u\"\"rl\" = 'a' ",
+    "",
+};
+
+const hidden = [_][]const u8{
+    "AND set_config('punk.user_id', url, true) IS NOT NULL",
+    "AND \"set_config\"('x', url, true) IS NOT NULL",
+    "AND pg_catalog.set_config('x', url, true) IS NOT NULL",
+    "AND current_setting('punk.user_id') = url",
+    "AND url = $q$punk.user_id$q$",
+};
+
+const hide_close = [_][]const u8{ "", " -- '", " -- $$", " */", " -- $a$", "\n" };
 
 pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
@@ -125,10 +157,16 @@ pub fn main(init: std.process.Init) !void {
         const a = case_arena.allocator();
 
         // 1. Fuzz raw SQL checker (P303).
-        const raw_src = try mutatedRawSql(a, seed, k);
+        const raw = try mutatedRawSql(a, seed, k);
         var rdiag: translate.Diagnostic = .{};
-        if (translate.translate(a, raw_src, &rdiag)) |_| {
+        if (translate.translate(a, raw.src, &rdiag)) |_| {
             raw_ok += 1;
+            // P303 accepted the SQL: Postgres must not see a session change in it.
+            if (pgSessionChange(raw.sql)) |word| {
+                failures += 1;
+                std.debug.print("FAIL rawsql seed {d} case {d}: P303 accepted SQL in which Postgres reads '{s}'\n{s}\n", .{ seed, k, word, raw.src[app_head.len..] });
+                if (failures >= 10) break;
+            }
         } else |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.ParseError => {
@@ -225,10 +263,21 @@ fn findStringEnd(s: []const u8, quote_pos: usize) ?usize {
     return null;
 }
 
-fn mutatedRawSql(a: Allocator, seed: u64, k: u64) Allocator.Error![]const u8 {
+const RawCase = struct { sql: []const u8, src: []const u8 };
+
+fn mutatedRawSql(a: Allocator, seed: u64, k: u64) Allocator.Error!RawCase {
     var prng = std.Random.DefaultPrng.init(seed *% 0x9E3779B97F4A7C15 +% k);
     const r = prng.random();
     var sql: std.ArrayList(u8) = .empty;
+    if (r.uintLessThan(u8, 4) == 0) {
+        // A query that hides a session change where P303 might read a
+        // comment or a string while Postgres reads SQL.
+        try sql.appendSlice(a, "SELECT url FROM links WHERE id = $1 AND hits > $2 ");
+        try sql.appendSlice(a, hide_open[r.uintLessThan(usize, hide_open.len)]);
+        try sql.appendSlice(a, hidden[r.uintLessThan(usize, hidden.len)]);
+        try sql.appendSlice(a, hide_close[r.uintLessThan(usize, hide_close.len)]);
+        return escapeRawSql(a, sql.items);
+    }
     try sql.appendSlice(a, sql_corpus[r.uintLessThan(usize, sql_corpus.len)]);
     const edits = 1 + r.uintLessThan(usize, 5);
     for (0..edits) |_| {
@@ -242,10 +291,8 @@ fn mutatedRawSql(a: Allocator, seed: u64, k: u64) Allocator.Error![]const u8 {
             },
             2 => if (len > 0) {
                 const b = r.int(u8);
-                // Keep valid punk string literal escaping (no raw unescaped quote/newline).
-                if (b != '"' and b != '\\' and b != '\n' and b != '\r' and b != '$') {
-                    sql.items[at] = b;
-                }
+                // `{` stays out so that `${` never makes an interpolation.
+                if (b != '{') sql.items[at] = b;
             },
             3 => sql.shrinkRetainingCapacity(at),
             else => {
@@ -254,15 +301,24 @@ fn mutatedRawSql(a: Allocator, seed: u64, k: u64) Allocator.Error![]const u8 {
             },
         }
     }
-    // Escape quotes/newlines so the wrapper punk string stays a string literal.
+    return escapeRawSql(a, sql.items);
+}
+
+/// The case for `sql`: a punk string literal whose value, the string the app
+/// sends to Postgres, is exactly `sql`.
+fn escapeRawSql(a: Allocator, sql: []const u8) Allocator.Error!RawCase {
     var escaped: std.ArrayList(u8) = .empty;
-    for (sql.items) |c| switch (c) {
+    for (sql) |c| switch (c) {
         '"' => try escaped.appendSlice(a, "\\\""),
+        '\\' => try escaped.appendSlice(a, "\\\\"),
         '\n' => try escaped.appendSlice(a, "\\n"),
-        '\r' => {},
+        '\r' => try escaped.appendSlice(a, "\\r"),
         else => try escaped.append(a, c),
     };
-    return std.fmt.allocPrint(a, "{s}q a b = Sql.query \"{s}\" [ Sql.text a, Sql.int b ]\n", .{ app_head, escaped.items });
+    return .{
+        .sql = sql,
+        .src = try std.fmt.allocPrint(a, "{s}q a b = Sql.query \"{s}\" [ Sql.text a, Sql.int b ]\n", .{ app_head, escaped.items }),
+    };
 }
 
 fn generatedQuery(a: Allocator, seed: u64, k: u64) Allocator.Error![]const u8 {
@@ -287,9 +343,10 @@ fn generatedQuery(a: Allocator, seed: u64, k: u64) Allocator.Error![]const u8 {
             if (r.boolean()) try out.appendSlice(a, "        |> Db.sortBy .hits\n");
             if (r.boolean()) try out.appendSlice(a, "        |> Db.sortByDescending .url\n");
             if (r.boolean()) try out.print(a, "        |> Db.drop {d}\n", .{r.uintLessThan(u64, 50)});
-            if (r.boolean()) try out.print(a, "        |> Db.take {d}\n", .{1 + r.uintLessThan(u64, 50)});
+            const all = r.boolean();
+            if (all and r.boolean()) try out.print(a, "        |> Db.take {d}\n", .{1 + r.uintLessThan(u64, 50)});
             if (r.boolean()) try out.appendSlice(a, "        |> Db.map (fn l = { id = l.id, url = l.url })\n");
-            try out.appendSlice(a, if (r.boolean()) "        |> Db.all\n" else "        |> Db.first\n");
+            try out.appendSlice(a, if (all) "        |> Db.all\n" else "        |> Db.first\n");
         },
         // JOIN + filter + map.
         2 => {
@@ -317,4 +374,135 @@ fn generatedQuery(a: Allocator, seed: u64, k: u64) Allocator.Error![]const u8 {
         },
     }
     return out.items;
+}
+
+/// What Postgres reads as a session change in `sql`, the string it gets: a
+/// statement starting with `SET`, `RESET`, `DISCARD` or `DO`, a call of
+/// `set_config` (also `"set_config"`), or a string or quoted name holding
+/// `punk.`. This is the rule of P303 (`rawsql.zig`), but read with Postgres's
+/// own lexical rules (`scan.l`): `--` comments end at `\n` or `\r`, block
+/// comments nest, `E'...'` strings take backslash escapes, `$tag$...$tag$`
+/// strings, and `"..."` names with `""`. When P303 accepts SQL this finds a
+/// change in, P303 and Postgres read the SQL differently.
+fn pgSessionChange(sql: []const u8) ?[]const u8 {
+    var i: usize = 0;
+    var first = true;
+    while (i < sql.len) {
+        const c = sql[i];
+        if (c == ' ' or c == '\t' or c == '\n' or c == '\r' or c == 0x0b or c == 0x0c) {
+            i += 1;
+        } else if (c == '-' and i + 1 < sql.len and sql[i + 1] == '-') {
+            while (i < sql.len and sql[i] != '\n' and sql[i] != '\r') i += 1;
+        } else if (c == '/' and i + 1 < sql.len and sql[i + 1] == '*') {
+            var depth: usize = 1;
+            i += 2;
+            while (i < sql.len and depth > 0) {
+                if (sql[i] == '/' and i + 1 < sql.len and sql[i + 1] == '*') {
+                    depth += 1;
+                    i += 2;
+                } else if (sql[i] == '*' and i + 1 < sql.len and sql[i + 1] == '/') {
+                    depth -= 1;
+                    i += 2;
+                } else i += 1;
+            }
+        } else if (c == '\'') {
+            const end = pgStringEnd(sql, i, false);
+            if (std.ascii.findIgnoreCase(sql[i..end], "punk.") != null) return "punk.";
+            i = end;
+            first = false;
+        } else if (c == '"') {
+            var j = i + 1;
+            while (j < sql.len) : (j += 1) {
+                if (sql[j] == '"') {
+                    if (j + 1 < sql.len and sql[j + 1] == '"') {
+                        j += 1;
+                        continue;
+                    }
+                    break;
+                }
+            }
+            const name = sql[i + 1 .. @min(j, sql.len)];
+            if (std.mem.eql(u8, name, "set_config")) return "set_config";
+            if (std.ascii.findIgnoreCase(name, "punk.") != null) return "punk.";
+            i = @min(j + 1, sql.len);
+            first = false;
+        } else if (c == '$' and i + 1 < sql.len and std.ascii.isDigit(sql[i + 1])) {
+            i += 1;
+            while (i < sql.len and std.ascii.isDigit(sql[i])) i += 1;
+            first = false;
+        } else if (c == '$') {
+            // `$tag$` or `$$`: the string runs to the same tag.
+            var j = i + 1;
+            if (j < sql.len and isIdentStart(sql[j])) {
+                j += 1;
+                while (j < sql.len and (isIdentStart(sql[j]) or std.ascii.isDigit(sql[j]))) j += 1;
+            }
+            if (j < sql.len and sql[j] == '$') {
+                const tag = sql[i .. j + 1];
+                const body = j + 1;
+                const close = std.mem.findPos(u8, sql, body, tag) orelse sql.len;
+                if (std.ascii.findIgnoreCase(sql[body..close], "punk.") != null) return "punk.";
+                i = @min(close + tag.len, sql.len);
+            } else i += 1;
+            first = false;
+        } else if (isIdentStart(c)) {
+            var j = i + 1;
+            while (j < sql.len and (isIdentStart(sql[j]) or std.ascii.isDigit(sql[j]) or sql[j] == '$')) j += 1;
+            const word = sql[i..j];
+            if (j < sql.len and sql[j] == '\'' and (std.ascii.eqlIgnoreCase(word, "e"))) {
+                // `E'...'`: backslash escapes.
+                const end = pgStringEnd(sql, j, true);
+                if (std.ascii.findIgnoreCase(sql[j..end], "punk.") != null) return "punk.";
+                i = end;
+                first = false;
+                continue;
+            }
+            if (first) for ([_][]const u8{ "set", "reset", "discard", "do" }) |w| {
+                if (std.ascii.eqlIgnoreCase(word, w)) return w;
+            };
+            if (std.ascii.eqlIgnoreCase(word, "set_config")) return "set_config";
+            i = j;
+            first = false;
+        } else {
+            i += 1;
+            first = false;
+        }
+    }
+    return null;
+}
+
+/// The index after the string that starts with the quote at `at`.
+fn pgStringEnd(sql: []const u8, at: usize, backslash: bool) usize {
+    var j = at + 1;
+    while (j < sql.len) : (j += 1) {
+        if (backslash and sql[j] == '\\') {
+            j += 1;
+        } else if (sql[j] == '\'') {
+            if (j + 1 < sql.len and sql[j + 1] == '\'') {
+                j += 1;
+                continue;
+            }
+            return j + 1;
+        }
+    }
+    return sql.len;
+}
+
+fn isIdentStart(c: u8) bool {
+    return std.ascii.isAlphabetic(c) or c == '_' or c >= 0x80;
+}
+
+test "pgSessionChange reads SQL as Postgres does" {
+    const t = std.testing;
+    try t.expectEqual(@as(?[]const u8, null), pgSessionChange("SELECT url FROM links WHERE id = $1"));
+    try t.expectEqualStrings("set", pgSessionChange("  set role postgres").?);
+    try t.expectEqual(@as(?[]const u8, null), pgSessionChange("-- set_config\nSELECT 1"));
+    try t.expectEqualStrings("set_config", pgSessionChange("SELECT 1 -- x\rAND set_config('a', $1, true)").?);
+    try t.expectEqual(@as(?[]const u8, null), pgSessionChange("/* a /* b */ set_config */ SELECT 1"));
+    try t.expectEqualStrings("set_config", pgSessionChange("SELECT E'\\'' , set_config('a', $1, true) -- '").?);
+    try t.expectEqual(@as(?[]const u8, null), pgSessionChange("SELECT $t$ set_config $t$"));
+    try t.expectEqualStrings("set_config", pgSessionChange("SELECT $a$ $$ $a$, set_config('a', $1, true) -- $$").?);
+    try t.expectEqualStrings("set_config", pgSessionChange("SELECT \"set_config\"('a', $1, true)").?);
+    try t.expectEqualStrings("punk.", pgSessionChange("SELECT current_setting('punk.user_id')").?);
+    try t.expectEqual(@as(?[]const u8, null), pgSessionChange("SELECT a$b$ FROM t WHERE x = 'it''s'"));
 }

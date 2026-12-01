@@ -136,5 +136,98 @@ for (const file of files) {
   if (open && last.text.trim() !== "") fail(`${path.relative(repo, file)}: ends inside ${open}`);
 }
 
-console.log(`${cases.length} cases, ${files.length} example files, ${failures} failure(s)`);
+// Quick Fix helpers (editors/vscode/quickfix.js).
+const { byteColToUtf16, provideQuickFixes } = require("../quickfix.js");
+
+class FakeRange {
+  constructor(startLine, startChar, endLine, endChar) {
+    this.start = { line: startLine, character: startChar };
+    this.end = { line: endLine, character: endChar };
+  }
+  intersection(other) {
+    const before =
+      this.end.line < other.start.line ||
+      (this.end.line === other.start.line && this.end.character < other.start.character);
+    const after =
+      other.end.line < this.start.line ||
+      (other.end.line === this.start.line && other.end.character < this.start.character);
+    return before || after ? undefined : this;
+  }
+}
+
+class FakeWorkspaceEdit {
+  constructor() {
+    this.edits = [];
+  }
+  replace(uri, range, newText) {
+    this.edits.push({ uri, range, newText });
+  }
+}
+
+class FakeCodeAction {
+  constructor(title, kind) {
+    this.title = title;
+    this.kind = kind;
+  }
+}
+
+const fakeVscode = {
+  Range: FakeRange,
+  WorkspaceEdit: FakeWorkspaceEdit,
+  CodeAction: FakeCodeAction,
+  CodeActionKind: { QuickFix: "quickfix" },
+};
+
+function makeDoc(fileName, text) {
+  const lines = text.split("\n");
+  return {
+    fileName,
+    uri: `file://${fileName}`,
+    lineCount: lines.length,
+    lineAt: (n) => ({ text: lines[n] }),
+    getText: (range) => {
+      if (range.start.line === range.end.line) {
+        return lines[range.start.line].slice(range.start.character, range.end.character);
+      }
+      const out = [lines[range.start.line].slice(range.start.character)];
+      for (let l = range.start.line + 1; l < range.end.line; l++) out.push(lines[l]);
+      out.push(lines[range.end.line].slice(0, range.end.character));
+      return out.join("\n");
+    },
+  };
+}
+
+// UTF-8 byte column -> UTF-16 character index on a line with multi-byte characters.
+if (byteColToUtf16("café = { x: 1 }", 12) !== 10) {
+  fail(`byteColToUtf16 expected 10, got ${byteColToUtf16("café = { x: 1 }", 12)}`);
+}
+
+const docPath = path.join(root, "Main.punk");
+const doc = makeDoc(docPath, "café = { x: 1 }\n");
+const diag = { range: new FakeRange(0, 10, 0, 11) };
+const fixEntry = {
+  diagnostic: diag,
+  baseDir: root,
+  fix: {
+    title: "Write '=' instead of ':'",
+    edits: [{ file: "Main.punk", line: 1, column: 12, endLine: 1, endColumn: 13, oldText: ":", newText: "=" }],
+  },
+};
+const fixesByFile = new Map([[docPath, [fixEntry]]]);
+
+const actions = provideQuickFixes(fakeVscode, doc, new FakeRange(0, 10, 0, 10), fixesByFile);
+if (actions.length !== 1 || actions[0].title !== "Write '=' instead of ':'" || actions[0].edit.edits[0].newText !== "=") {
+  fail(`quickfix expected 1 matching action, got ${JSON.stringify(actions)}`);
+}
+
+// Non-overlapping cursor range produces no Quick Fix.
+const noneOutside = provideQuickFixes(fakeVscode, doc, new FakeRange(0, 0, 0, 2), fixesByFile);
+if (noneOutside.length !== 0) fail(`quickfix expected 0 actions outside diagnostic range, got ${noneOutside.length}`);
+
+// Stale document (oldText no longer matches) is not offered.
+const editedDoc = makeDoc(docPath, "café = { x= 1 }\n");
+const noneStale = provideQuickFixes(fakeVscode, editedDoc, new FakeRange(0, 10, 0, 11), fixesByFile);
+if (noneStale.length !== 0) fail(`quickfix expected 0 actions for stale buffer, got ${noneStale.length}`);
+
+console.log(`${cases.length} cases, ${files.length} example files, quickfix checks, ${failures} failure(s)`);
 process.exit(failures === 0 ? 0 : 1);

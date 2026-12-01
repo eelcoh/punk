@@ -13,6 +13,7 @@
 use std::cell::{Cell, RefCell};
 use std::time::UNIX_EPOCH;
 
+pub mod capabilities;
 mod database;
 pub use database::{
     Database, DbError, Rows, Transaction, Value, is_decimal, parse_uuid, uuid_text,
@@ -366,35 +367,9 @@ impl Limits {
     /// Reads the optional `"limits"` object from `capabilities.json`.
     pub fn from_capabilities_json(json: &str) -> Result<Self, String> {
         let mut limits = Self::default();
-        let Some(pos) = json.find("\"limits\"") else {
-            return Ok(limits);
-        };
-        let rest = &json[pos + "\"limits\"".len()..];
-        let colon = rest
-            .find(':')
-            .ok_or_else(|| "capabilities.json: expected ':' after \"limits\"".to_owned())?;
-        let rest = rest[colon + 1..].trim_start();
-        let rest = rest
-            .strip_prefix('{')
-            .ok_or_else(|| "capabilities.json: \"limits\" must be an object".to_owned())?;
-        let close = rest
-            .find('}')
-            .ok_or_else(|| "capabilities.json: unterminated \"limits\" object".to_owned())?;
-        let body = rest[..close].trim();
-        if body.is_empty() {
-            return Ok(limits);
-        }
-        for entry in body.split(',') {
-            let entry = entry.trim();
-            if entry.is_empty() {
-                continue;
-            }
-            let (k, v) = entry
-                .split_once(':')
-                .ok_or_else(|| format!("capabilities.json: bad limit entry {entry:?}"))?;
-            let key = unquote_json(k.trim())?;
-            let val = unquote_json(v.trim())?;
-            match key {
+        for (key, val) in capabilities::limits(json)? {
+            let val = val.as_str();
+            match key.as_str() {
                 "memory" => limits.memory = Some(parse_bytes(val)?),
                 "request-timeout" => limits.request_timeout = Some(parse_duration(val)?),
                 "request-body" => {
@@ -409,12 +384,6 @@ impl Limits {
         }
         Ok(limits)
     }
-}
-
-fn unquote_json(s: &str) -> Result<&str, String> {
-    s.strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .ok_or_else(|| format!("capabilities.json: expected JSON string, got {s:?}"))
 }
 
 fn parse_bytes(s: &str) -> Result<u64, String> {

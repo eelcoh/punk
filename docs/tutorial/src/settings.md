@@ -99,7 +99,7 @@ right.
 
 `hasKey` does no effects, so the `expect`s test it with a key of their own:
 `Secret.fromText` makes a secret in the code, which is fine for a test and
-nowhere else. The last one tests the decoder itself: `Config.decode` runs
+nowhere else: outside an `expect` punk refuses it (P105). The last one tests the decoder itself: `Config.decode` runs
 it on settings you give it.
 
 ```sh

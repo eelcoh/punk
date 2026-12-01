@@ -458,6 +458,22 @@ impl Owner {
         ))
     }
 
+    /// Lets `role` perform only the per-table operations listed under `"capabilities"."postgres"`
+    /// in `capabilities.json` (written by `punk check --schema`), revoking any broader table
+    /// privileges on the current schema first, also the default ones [`Owner::grant`] gives to
+    /// tables made later. It takes the place of `grant`, and goes after [`Owner::migrate`]: a
+    /// table made after it is one the role can't touch. An `update` or `delete` also gives
+    /// `SELECT`, which Postgres wants for the columns of a `WHERE`.
+    pub fn grant_from_capabilities(
+        &self,
+        role: &str,
+        capabilities_json: &str,
+    ) -> Result<(), DbError> {
+        let schema = self.schema()?;
+        let sql = grant_sql_from_capabilities(&schema, role, capabilities_json)?;
+        self.batch(&sql)
+    }
+
     fn schema(&self) -> Result<String, DbError> {
         let mut client = self.client.lock().unwrap_or_else(|e| e.into_inner());
         let row = client
@@ -465,6 +481,57 @@ impl Owner {
             .map_err(db_error)?;
         Ok(quote_ident(&row.get::<_, String>(0)))
     }
+}
+
+/// Builds the `GRANT`/`REVOKE` SQL for `role` on `schema` (already quoted) from the
+/// `"capabilities"."postgres"` map in `capabilities.json`.
+fn grant_sql_from_capabilities(
+    schema: &str,
+    role: &str,
+    capabilities_json: &str,
+) -> Result<String, DbError> {
+    let tables = punk_server::capabilities::postgres_tables(capabilities_json)
+        .map_err(|e| DbError::new("P0502", e))?;
+    let role = quote_ident(role);
+    let mut sql = format!(
+        "GRANT USAGE ON SCHEMA {schema} TO {role};\n\
+         REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {schema} FROM {role};\n\
+         ALTER DEFAULT PRIVILEGES IN SCHEMA {schema} REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM {role};\n"
+    );
+    for (table, ops) in tables {
+        if ops.is_empty() {
+            continue;
+        }
+        let mut privs = Vec::with_capacity(ops.len());
+        for op in ops {
+            let p = match op.as_str() {
+                "read" => "SELECT",
+                "insert" => "INSERT",
+                "update" => "UPDATE",
+                "delete" => "DELETE",
+                other => {
+                    return Err(DbError::new(
+                        "P0502",
+                        format!("capabilities.json has unknown postgres operation {other:?} on table {table:?}"),
+                    ));
+                }
+            };
+            if !privs.contains(&p) {
+                privs.push(p);
+            }
+        }
+        // Postgres wants SELECT on the columns an UPDATE or DELETE reads in its WHERE, (and in
+        // RETURNING): without it a filtered update or delete fails with 42501 at run time.
+        if (privs.contains(&"UPDATE") || privs.contains(&"DELETE")) && !privs.contains(&"SELECT") {
+            privs.insert(0, "SELECT");
+        }
+        sql.push_str(&format!(
+            "GRANT {} ON TABLE {schema}.{} TO {role};\n",
+            privs.join(", "),
+            quote_ident(&table)
+        ));
+    }
+    Ok(sql)
 }
 
 /// For tests against a real database: `PUNK_TEST_POSTGRES` is its connection string, as a role

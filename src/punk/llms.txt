@@ -395,6 +395,7 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P102` | `dbg` outside an `expect` |
 | `P103` | an import of a `.roc` file next to the program: the program's modules are `.punk` files; Roc code comes in as a package |
 | `P104` | `expect!` outside the app module of a server app: test pure functions with `expect` |
+| `P105` | `Secret.fromText` outside an `expect` or `expect!` test: read secrets from settings (`Config.secret`) |
 | `P201` | an exposed value of a module has no type annotation |
 | `P301` | the SQL of `Sql.query` is not a string literal: pass values as parameters (`$1`) |
 | `P303` | the SQL of `Sql.query` names a table the module doesn't declare or a column it doesn't have, gives a parameter of another type than its column (`hits > $1` wants `Sql.int`), or the list doesn't have `$1` up to the last parameter; or the SQL changes settings or the role (`SET`, `RESET`, `set_config`, `DO`, `'punk.user_id'`) |
@@ -604,7 +605,7 @@ Config.succeed : a -> Config.Decoder a              -- also Config.fail : Str ->
 Config.decode : Config.Decoder a -> List (Str, Str) -> Result a Str   -- for tests: Config.decode settings [("BASE_URL", "x")]
 Secret.matches : Str -> Secret -> Bool              -- constant time: Secret.matches token config.apiKey
 Secret.verifyHmacSha256! : List U8 -> List U8 -> Secret => Bool  -- input, MAC, key; HS256 JWTs via the jwt package
-Secret.fromText : Str -> Secret                     -- for tests only; import Platform.Secret
+Secret.fromText : Str -> Secret                     -- only in expect/expect! tests (P105); import Platform.Secret
 ```
 
 #### Tests with effects: `expect!` and simulations

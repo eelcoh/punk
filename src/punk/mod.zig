@@ -710,16 +710,21 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
         }
     }
     file.* = "";
-    const json = try capabilities.json(arena, platform_name, summary, located.items);
     if (manifest) |text| {
         var problem: toml.Problem = .{ .line = 0, .message = "" };
         const parsed = capabilities.parseManifest(arena, text, &problem) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             // The build reports it (P502).
-            error.Invalid => return .{ .json = json, .starter = null, .unused = &.{} },
+            error.Invalid => return .{
+                .json = try capabilities.json(arena, platform_name, summary, located.items, &.{}),
+                .starter = null,
+                .unused = &.{},
+            },
         };
+        const json = try capabilities.json(arena, platform_name, summary, located.items, parsed.limits);
         return .{ .json = json, .starter = null, .unused = try capabilities.unused(arena, parsed, summary) };
     }
+    const json = try capabilities.json(arena, platform_name, summary, located.items, &.{});
     const stem = std.fs.path.stem(std.fs.path.basename(dir));
     return .{ .json = json, .starter = try capabilities.starter(arena, if (stem.len > 0 and !std.mem.eql(u8, stem, ".")) stem else "app", summary), .unused = &.{} };
 }

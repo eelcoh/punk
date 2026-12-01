@@ -13,6 +13,7 @@
 use std::cell::{Cell, RefCell};
 use std::time::UNIX_EPOCH;
 
+pub mod capabilities;
 mod database;
 pub use database::{
     Database, DbError, Rows, Transaction, Value, is_decimal, parse_uuid, uuid_text,
@@ -352,6 +353,70 @@ impl std::fmt::Display for BadSettings {
 }
 
 impl std::error::Error for BadSettings {}
+
+/// Resource limits from `capabilities.json` (declared under `[limits]` in `punk.toml`), for
+/// the wiring of an app to apply to its server and deployment.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Limits {
+    pub memory: Option<u64>,
+    pub request_timeout: Option<std::time::Duration>,
+    pub request_body: Option<usize>,
+}
+
+impl Limits {
+    /// Reads the optional `"limits"` object from `capabilities.json`.
+    pub fn from_capabilities_json(json: &str) -> Result<Self, String> {
+        let mut limits = Self::default();
+        for (key, val) in capabilities::limits(json)? {
+            let val = val.as_str();
+            match key.as_str() {
+                "memory" => limits.memory = Some(parse_bytes(val)?),
+                "request-timeout" => limits.request_timeout = Some(parse_duration(val)?),
+                "request-body" => {
+                    let bytes = parse_bytes(val)?;
+                    limits.request_body = Some(
+                        usize::try_from(bytes)
+                            .map_err(|_| format!("request-body limit too large: {val:?}"))?,
+                    );
+                }
+                other => return Err(format!("capabilities.json: unknown limit {other:?}")),
+            }
+        }
+        Ok(limits)
+    }
+}
+
+fn parse_bytes(s: &str) -> Result<u64, String> {
+    let split = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    let n: u64 = s[..split]
+        .parse()
+        .map_err(|_| format!("invalid byte size {s:?}"))?;
+    let mult: u64 = match &s[split..] {
+        "" => 1,
+        "Ki" => 1024,
+        "Mi" => 1024 * 1024,
+        "Gi" => 1024 * 1024 * 1024,
+        suffix => return Err(format!("unknown byte unit {suffix:?} in {s:?}")),
+    };
+    n.checked_mul(mult)
+        .ok_or_else(|| format!("byte size overflow in {s:?}"))
+}
+
+fn parse_duration(s: &str) -> Result<std::time::Duration, String> {
+    let split = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    let n: u64 = s[..split]
+        .parse()
+        .map_err(|_| format!("invalid duration {s:?}"))?;
+    match &s[split..] {
+        "ms" => Ok(std::time::Duration::from_millis(n)),
+        "s" => Ok(std::time::Duration::from_secs(n)),
+        "m" => n
+            .checked_mul(60)
+            .map(std::time::Duration::from_secs)
+            .ok_or_else(|| format!("duration overflow in {s:?}")),
+        suffix => Err(format!("unknown duration unit {suffix:?} in {s:?}")),
+    }
+}
 
 // --- The app that's running on this thread ------------------------------------------------------
 
@@ -949,5 +1014,35 @@ mod tests {
             b"what do ya want for nothing?",
             &mac
         ));
+    }
+
+    #[test]
+    fn limits_parse_from_capabilities_json() {
+        use super::Limits;
+        use std::time::Duration;
+
+        let none = Limits::from_capabilities_json(r#"{"platform":"server","capabilities":{},"uses":[]}"#).unwrap();
+        assert_eq!(none, Limits::default());
+
+        let parsed = Limits::from_capabilities_json(
+            r#"{
+              "platform": "server",
+              "capabilities": {},
+              "limits": {
+                "memory": "128Mi",
+                "request-timeout": "5s",
+                "request-body": "1Mi"
+              },
+              "uses": []
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.memory, Some(128 * 1024 * 1024));
+        assert_eq!(parsed.request_timeout, Some(Duration::from_secs(5)));
+        assert_eq!(parsed.request_body, Some(1024 * 1024));
+
+        assert!(Limits::from_capabilities_json(r#"{"limits":{"unknown":"1s"}}"#).is_err());
+        assert!(Limits::from_capabilities_json(r#"{"limits":{"memory":"128MB"}}"#).is_err());
+        assert!(Limits::from_capabilities_json(r#"{"limits":{"request-timeout":"5h"}}"#).is_err());
     }
 }

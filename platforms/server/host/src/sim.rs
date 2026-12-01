@@ -5,12 +5,17 @@
 //! them at each effect in an order the seed picks. Each simulation runs with several seeds; the
 //! report names the seed of a failure, and `PUNK_SIM_SEED` runs only that one again.
 //!
-//! An app's `server/tests/simulations.rs` runs them:
+//! The app's `expect!` tests run in the same world, once each, with seed 1.
+//!
+//! An app's `server/tests/punk.rs` runs them:
 //!
 //! ```ignore
 //! #[test]
-//! fn simulations() {
-//!     punk_server::sim::Simulations::new().run().assert_passed();
+//! fn punk() {
+//!     punk_server::sim::Simulations::new()
+//!         .tables(|run| testing::simulation(&format!("notes_{run}"), notes::SCHEMA))
+//!         .run()
+//!         .assert_passed();
 //! }
 //! ```
 //!
@@ -25,7 +30,19 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use punk_roc_abi::{RocList, RocPair, RocStr};
 
-use crate::{OPEN, OPEN_DOCUMENTS, RocResponse};
+use crate::{DbError, OPEN, OPEN_DOCUMENTS, RocResponse};
+
+/// The tables of a run's database, for what a test does as their owner: `Sim.migrate!` and
+/// `Sim.sql!`. `punk_server_postgres::testing::simulation` gives them, with an empty schema:
+/// the runner brings it to a version of the app's `schema.sql` when the test needs it.
+pub trait Tables {
+    /// Applies the versions of the app's `schema.sql` up to `version` (all of them: `None`)
+    /// that the database doesn't have yet. Gives the version the database is at now.
+    fn migrate(&self, version: Option<u32>) -> Result<u32, DbError>;
+
+    /// Runs SQL as the owner of the tables, past their policies.
+    fn sql(&self, sql: &str) -> Result<(), DbError>;
+}
 
 /// `Http.Request` of `platforms/server/Http.roc`: five fields of the same alignment, in
 /// alphabetical order.
@@ -243,8 +260,56 @@ pub extern "C" fn roc_sim_seed() -> u64 {
     0
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_sim_migrate(version: i64) {
+    #[cfg(feature = "sim")]
+    world::migrate(version);
+    let _ = version;
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_sim_sql(sql: RocStr) {
+    #[cfg(feature = "sim")]
+    world::sql(sql.as_str());
+    let _ = sql;
+}
+
+/// `Sim.signed_token!`: the arguments in Roc's order, the claims first.
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_sim_signed_token(claims: RocStr, key: RocStr) -> RocStr {
+    RocStr::new(&signed_token(key.as_str(), claims.as_str()))
+}
+
+/// A compact JSON Web Token: the header `{"alg":"HS256","typ":"JWT"}`, these claims, and the
+/// HMAC-SHA256 of both with `key` (RFC 7519), each in base64url without padding.
+fn signed_token(key: &str, claims: &str) -> String {
+    use hmac::{Hmac, KeyInit, Mac};
+    let input = format!(
+        "{}.{}",
+        base64url(br#"{"alg":"HS256","typ":"JWT"}"#),
+        base64url(claims.as_bytes())
+    );
+    // HMAC takes a key of any length; the app decides which it accepts.
+    let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(key.as_bytes())
+        .expect("HMAC takes a key of any length");
+    mac.update(input.as_bytes());
+    format!("{input}.{}", base64url(&mac.finalize().into_bytes()))
+}
+
+fn base64url(bytes: &[u8]) -> String {
+    const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().fold(0u32, |n, b| (n << 8) | u32::from(*b)) << (8 * (3 - chunk.len()));
+        for i in 0..=chunk.len() {
+            out.push(DIGITS[(n >> (18 - 6 * i) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
 #[cfg(feature = "sim")]
-pub use world::{Report, Simulations};
+pub use world::{Failure, Report, Simulations};
 
 #[cfg(feature = "sim")]
 mod world {
@@ -272,6 +337,19 @@ mod world {
 
         /// Runs simulation number `index` once: `simulate_for_host!`.
         fn roc_simulate(index: u64);
+
+        /// The name and settings of each of the app's `expect!` tests: `expects_for_host!`.
+        fn roc_expects() -> RocList<RocSimulation>;
+
+        /// Runs `expect!` test number `index`: `expect_for_host!`.
+        fn roc_expect(index: u64);
+    }
+
+    /// An `expect!` test (once, seed 1) or a simulation (with each seed).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Kind {
+        Expect,
+        Simulation,
     }
 
     /// `{ name : Str, settings : List((Str, Str)) }`: of the same alignment, in alphabetical
@@ -301,6 +379,12 @@ mod world {
         /// For `Sim.together!`: a new order each time, from the seed.
         together: std::cell::Cell<u64>,
         failures: RefCell<Vec<String>>,
+        /// The owner of the database's tables, when the runner has one (`Simulations::tables`).
+        tables: Option<Box<dyn super::Tables>>,
+        /// The version of `schema.sql` the database is at: `None` until the test first needs it.
+        version: std::cell::Cell<Option<u32>>,
+        /// Whether that is the last version, as a request needs it.
+        latest: std::cell::Cell<bool>,
     }
 
     thread_local! {
@@ -319,6 +403,67 @@ mod world {
         match world() {
             Some(w) => w.failures.borrow_mut().push(message.to_owned()),
             None => tracing::error!("Sim.equal!/check! outside a simulation: {message}"),
+        }
+    }
+
+    /// Brings the tables to the last version of `schema.sql`: before each request, as the app
+    /// is written for it (a test that chose an older one with `Sim.migrate!` gets the migration
+    /// here), and before `Sim.sql!` when the test chose no version.
+    fn ensure_tables(w: &World, for_request: bool) {
+        let Some(tables) = &w.tables else { return };
+        if w.latest.get() || (!for_request && w.version.get().is_some()) {
+            return;
+        }
+        // Once is enough, also when it fails.
+        w.latest.set(true);
+        match tables.migrate(None) {
+            Ok(version) => w.version.set(Some(version)),
+            Err(e) => failed(&format!(
+                "the tables could not be brought to the last version of schema.sql: {e}"
+            )),
+        }
+    }
+
+    pub(super) fn migrate(version: i64) {
+        let Some(w) = world() else { return };
+        let Some(tables) = &w.tables else {
+            failed(
+                "Sim.migrate! needs the owner of the tables: the runner in server/tests/ gives them with Simulations::tables",
+            );
+            return;
+        };
+        let Ok(wanted) = u32::try_from(version) else {
+            failed(&format!("Sim.migrate! {version}: there is no such version"));
+            return;
+        };
+        if let Some(now) = w.version.get()
+            && wanted < now
+        {
+            failed(&format!(
+                "Sim.migrate! {wanted}: the database is at version {now} already, and can't go back. Call Sim.migrate! before the first request: a request brings the database to the last version"
+            ));
+            return;
+        }
+        match tables.migrate(Some(wanted)) {
+            Ok(now) => {
+                w.version.set(Some(now));
+                w.latest.set(false);
+            }
+            Err(e) => failed(&format!("Sim.migrate! {wanted} failed: {e}")),
+        }
+    }
+
+    pub(super) fn sql(sql: &str) {
+        let Some(w) = world() else { return };
+        let Some(tables) = &w.tables else {
+            failed(
+                "Sim.sql! needs the owner of the tables: the runner in server/tests/ gives them with Simulations::tables",
+            );
+            return;
+        };
+        ensure_tables(&w, false);
+        if let Err(e) = tables.sql(sql) {
+            failed(&format!("Sim.sql! failed: {e}\n    {sql}"));
         }
     }
 
@@ -377,6 +522,7 @@ mod world {
         body: &RocList<u8>,
     ) -> Option<RocResponse> {
         let w = world()?;
+        ensure_tables(&w, true);
         let req = to_request(
             method.as_str(),
             path.as_str(),
@@ -389,6 +535,7 @@ mod world {
 
     pub(super) fn together(requests: &[RocRequest]) -> Option<RocList<RocResponse>> {
         let w = world()?;
+        ensure_tables(&w, true);
         let requests: Vec<Request> = requests
             .iter()
             .map(|r| {
@@ -601,12 +748,15 @@ mod world {
     /// Gives a run its own database: the name is unique per simulation and seed (`s2_seed7`),
     /// for a schema of its own. `None` skips the simulations (no test database here).
     type MakeDatabase = Box<dyn Fn(&str) -> Option<Box<dyn Database>>>;
+    type MakeTables = Box<dyn Fn(&str) -> Option<(Box<dyn super::Tables>, Box<dyn Database>)>>;
     type MakeDocuments = Box<dyn Fn(&str) -> Option<Box<dyn Documents>>>;
 
-    /// The app's simulations, and how to run them.
+    /// The app's `expect!` tests and simulations, and how to run them.
     pub struct Simulations {
         seeds: Vec<u64>,
+        only: Option<String>,
         database: Option<MakeDatabase>,
+        tables: Option<MakeTables>,
         documents: Option<MakeDocuments>,
     }
 
@@ -617,9 +767,11 @@ mod world {
     }
 
     impl Simulations {
-        /// Each simulation runs with the seeds 1 to 20, or `PUNK_SIM_SEEDS` of them, or only
-        /// `PUNK_SIM_SEED` (to run a failure again). Without [`Simulations::database`] every query
-        /// fails with "08000", as in a server given no database.
+        /// Each `expect!` test runs once, with seed 1. Each simulation runs with the seeds 1 to
+        /// 20, or `PUNK_SIM_SEEDS` of them, or only `PUNK_SIM_SEED` (to run a failure again).
+        /// `PUNK_ONLY` runs only the tests and simulations whose name has that text in it.
+        /// Without [`Simulations::tables`] or [`Simulations::database`] every query fails with
+        /// "08000", as in a server given no database.
         pub fn new() -> Self {
             let seeds = match (
                 std::env::var("PUNK_SIM_SEED")
@@ -635,7 +787,9 @@ mod world {
             };
             Self {
                 seeds,
+                only: std::env::var("PUNK_ONLY").ok().filter(|s| !s.is_empty()),
                 database: None,
+                tables: None,
                 documents: None,
             }
         }
@@ -655,6 +809,25 @@ mod world {
             self
         }
 
+        /// A new database for each run, from its name, with the owner of its tables: for
+        /// Postgres, `punk_server_postgres::testing::simulation`, an empty schema of its own. The
+        /// tables come when the run first needs them, at the last version of `schema.sql` or the
+        /// one `Sim.migrate!` asks for; `Sim.sql!` works on them as their owner.
+        pub fn tables<T: super::Tables + 'static, D: Database>(
+            mut self,
+            make: impl Fn(&str) -> Option<(T, D)> + 'static,
+        ) -> Self {
+            self.tables = Some(Box::new(move |name| {
+                make(name).map(|(t, d)| {
+                    (
+                        Box::new(t) as Box<dyn super::Tables>,
+                        Box::new(d) as Box<dyn Database>,
+                    )
+                })
+            }));
+            self
+        }
+
         /// A new document database for each run, from its name.
         pub fn documents<D: Documents>(
             mut self,
@@ -666,14 +839,36 @@ mod world {
             self
         }
 
-        /// Runs every simulation with every seed, one after the other, on this thread.
+        /// Runs every `expect!` test once, and then every simulation with every seed, one after
+        /// the other, on this thread.
         pub fn run(self) -> Report {
-            let list = list();
             let mut report = Report::default();
-            for (index, (name, settings)) in list.iter().enumerate() {
+            let wanted = |name: &str| self.only.as_deref().is_none_or(|only| name.contains(only));
+            for (index, (name, settings)) in list(Kind::Expect).iter().enumerate() {
+                if !wanted(name) {
+                    continue;
+                }
+                let run_name = format!("e{index}");
+                match self.run_one(Kind::Expect, index, settings, 1, &run_name) {
+                    Outcome::Passed => report.passed += 1,
+                    Outcome::Skipped(why) => {
+                        report.skipped.push(format!("expect! \"{name}\": {why}"))
+                    }
+                    Outcome::Failed(problems) => report.failures.push(Failure {
+                        kind: Kind::Expect,
+                        simulation: name.clone(),
+                        seed: 1,
+                        problems,
+                    }),
+                }
+            }
+            for (index, (name, settings)) in list(Kind::Simulation).iter().enumerate() {
+                if !wanted(name) {
+                    continue;
+                }
                 for &seed in &self.seeds {
                     let run_name = format!("s{index}_seed{seed}");
-                    let outcome = self.run_one(index, settings, seed, &run_name);
+                    let outcome = self.run_one(Kind::Simulation, index, settings, seed, &run_name);
                     match outcome {
                         Outcome::Passed => report.passed += 1,
                         Outcome::Skipped(why) => {
@@ -682,6 +877,7 @@ mod world {
                         }
                         Outcome::Failed(problems) => {
                             report.failures.push(Failure {
+                                kind: Kind::Simulation,
                                 simulation: name.clone(),
                                 seed,
                                 problems,
@@ -695,7 +891,14 @@ mod world {
             report
         }
 
-        fn run_one(&self, index: usize, settings: &Settings, seed: u64, run_name: &str) -> Outcome {
+        fn run_one(
+            &self,
+            kind: Kind,
+            index: usize,
+            settings: &Settings,
+            seed: u64,
+            run_name: &str,
+        ) -> Outcome {
             let clock = SimClock::at(UNIX_EPOCH + START);
             let kv = MemKv::new();
             let database_down = Arc::new(AtomicBool::new(false));
@@ -709,15 +912,26 @@ mod world {
                 Ok(app) => app,
                 Err(bad) => return Outcome::Failed(bad.problems),
             };
-            let app = match &self.database {
-                None => app,
-                Some(make) => match make(run_name) {
+            let mut tables = None;
+            let app = match (&self.tables, &self.database) {
+                (Some(make), _) => match make(run_name) {
+                    None => return Outcome::Skipped("no test database".into()),
+                    Some((owner, inner)) => {
+                        tables = Some(owner);
+                        app.with_database(SimDatabase {
+                            inner,
+                            down: Arc::clone(&database_down),
+                        })
+                    }
+                },
+                (None, Some(make)) => match make(run_name) {
                     None => return Outcome::Skipped("no test database".into()),
                     Some(inner) => app.with_database(SimDatabase {
                         inner,
                         down: Arc::clone(&database_down),
                     }),
                 },
+                (None, None) => app,
             };
             let app = match &self.documents {
                 None => app,
@@ -738,11 +952,17 @@ mod world {
                 seed,
                 together: std::cell::Cell::new(0),
                 failures: RefCell::new(Vec::new()),
+                tables,
+                version: std::cell::Cell::new(None),
+                latest: std::cell::Cell::new(false),
             });
             WORLD.with(|w| *w.borrow_mut() = Some(Rc::clone(&world)));
-            // SAFETY: the app's `simulate_for_host!` takes an index; the hosted functions it calls
-            // find the app set by `with_app` and the world set above.
-            with_app(&world.app, || unsafe { roc_simulate(index as u64) });
+            // SAFETY: the app's `simulate_for_host!` and `expect_for_host!` take an index; the
+            // hosted functions they call find the app set by `with_app` and the world set above.
+            with_app(&world.app, || match kind {
+                Kind::Expect => unsafe { roc_expect(index as u64) },
+                Kind::Simulation => unsafe { roc_simulate(index as u64) },
+            });
             WORLD.with(|w| *w.borrow_mut() = None);
             let failures = world.failures.take();
             if failures.is_empty() {
@@ -759,12 +979,15 @@ mod world {
         Failed(Vec<String>),
     }
 
-    /// The names and settings of the app's simulations. The app's settings check is not run
-    /// here: there is no app yet.
-    fn list() -> Vec<(String, Settings)> {
-        // SAFETY: `simulations_for_host!` takes nothing, calls no hosted function and returns a
-        // list we own.
-        let list = unsafe { roc_simulations() };
+    /// The names and settings of the app's `expect!` tests or simulations. The app's settings
+    /// check is not run here: there is no app yet.
+    fn list(kind: Kind) -> Vec<(String, Settings)> {
+        // SAFETY: `expects_for_host!` and `simulations_for_host!` take nothing, call no hosted
+        // function and return a list we own.
+        let list = match kind {
+            Kind::Expect => unsafe { roc_expects() },
+            Kind::Simulation => unsafe { roc_simulations() },
+        };
         list.as_slice()
             .iter()
             .map(|s| {
@@ -780,19 +1003,21 @@ mod world {
             .collect()
     }
 
-    /// What the simulations found.
+    /// What the `expect!` tests and simulations found.
     #[derive(Debug, Default)]
     pub struct Report {
-        /// Runs (a simulation with one seed) that passed.
+        /// Runs (an `expect!` test, or a simulation with one seed) that passed.
         pub passed: usize,
-        /// Simulations that didn't run, and why.
+        /// Tests and simulations that didn't run, and why.
         pub skipped: Vec<String>,
         pub failures: Vec<Failure>,
     }
 
-    /// A simulation that failed, with the first seed it failed with.
+    /// An `expect!` test that failed, or a simulation with the first seed it failed with.
     #[derive(Debug)]
     pub struct Failure {
+        pub kind: Kind,
+        /// The name of the test or simulation.
         pub simulation: String,
         pub seed: u64,
         pub problems: Vec<String>,
@@ -809,15 +1034,52 @@ mod world {
             }
             let mut text = String::new();
             for f in &self.failures {
-                text.push_str(&format!(
-                    "\nsimulation \"{}\" failed with seed {} (PUNK_SIM_SEED={} runs only that seed):\n",
-                    f.simulation, f.seed, f.seed
-                ));
+                text.push_str(&match f.kind {
+                    Kind::Expect => format!("\nexpect! \"{}\" failed:\n", f.simulation),
+                    Kind::Simulation => format!(
+                        "\nsimulation \"{}\" failed with seed {} (PUNK_SIM_SEED={} runs only that seed):\n",
+                        f.simulation, f.seed, f.seed
+                    ),
+                });
                 for p in &f.problems {
                     text.push_str(&format!("  - {p}\n"));
                 }
             }
-            panic!("{} simulation(s) failed:{text}", self.failures.len());
+            panic!(
+                "{} of the tests in punk failed (PUNK_ONLY=<part of a name> runs only those):{text}",
+                self.failures.len()
+            );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{base64url, signed_token};
+
+    #[test]
+    fn base64url_has_no_padding() {
+        assert_eq!(base64url(b""), "");
+        assert_eq!(base64url(b"f"), "Zg");
+        assert_eq!(base64url(b"fo"), "Zm8");
+        assert_eq!(base64url(b"foo"), "Zm9v");
+        assert_eq!(base64url(&[0xfb, 0xff]), "-_8");
+    }
+
+    #[test]
+    fn a_signed_token_verifies_with_its_key() {
+        let key = "a test key of at least thirty-two bytes, never a real one";
+        let token = signed_token(key, r#"{"sub":"ada"}"#);
+        let parts: Vec<&str> = token.split('.').collect();
+        assert_eq!(parts[0], "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9");
+        assert_eq!(parts[1], base64url(br#"{"sub":"ada"}"#));
+        let input = format!("{}.{}", parts[0], parts[1]);
+        let mac = signed_token(key, r#"{"sub":"ada"}"#);
+        assert_eq!(token, mac, "the same claims and key, the same token");
+        use hmac::{Hmac, KeyInit, Mac};
+        let mut check = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(key.as_bytes()).unwrap();
+        check.update(input.as_bytes());
+        assert_eq!(parts[2], base64url(&check.finalize().into_bytes()));
+        assert_ne!(token, signed_token("another key", r#"{"sub":"ada"}"#));
     }
 }

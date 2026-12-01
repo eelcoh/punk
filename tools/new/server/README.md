@@ -90,14 +90,18 @@ set `DATABASE_URL` and `DATABASE_OWNER_URL`.
 punk fmt @App@.punk
 punk check @App@.punk                # fix the first problem, repeat
 punk check --schema @App@.punk       # after changing a table: a new version in schema.sql
-cd server && cargo test              # the tests in server/tests (with PUNK_TEST_POSTGRES)
+cd server && cargo test              # the tests in punk (with PUNK_TEST_POSTGRES)
 ```
 
-`simulations` in `@App@.punk` are tests in punk itself: requests to the app in a world the
-test controls, with `Sim.request!`, `Sim.together!` (requests at the same time), `Sim.advance!`
-(the clock), `Sim.down!`/`Sim.up!` (outages) and `Sim.equal!`. `cargo test` runs each with 20
-seeds; a failure names its seed, and `PUNK_SIM_SEED=<seed> cargo test --test simulations`
-runs it again, the same way.
+The tests are in `@App@.punk`, in punk itself. `expect` tests the pure functions (`punk test
+@App@.punk` runs them). `expect! "name"` sends requests to the app, on a database of its own,
+with `Sim.request!` and checks the answers with `Sim.equal!` and `Sim.check!`; `Sim.migrate!`
+and `Sim.sql!` set up rows as they were before a migration. `simulations` go further: a world
+the test controls, with `Sim.together!` (requests at the same time), `Sim.advance!` (the clock)
+and `Sim.down!`/`Sim.up!` (outages), each run with 20 seeds. `cargo test` in `server/` runs the
+`expect!` tests and the simulations (`server/tests/punk.rs`); `PUNK_ONLY=<part of a name>` runs
+only those, and a failing simulation names its seed: `PUNK_SIM_SEED=<seed> cargo test` runs it
+again, the same way.
 
 The server applies new versions of `schema.sql` when it starts: that is the migration.
 

@@ -99,7 +99,7 @@ right.
 
 `hasKey` does no effects, so the `expect`s test it with a key of their own:
 `Secret.fromText` makes a secret in the code, which is fine for a test and
-nowhere else. The last one tests the decoder itself: `Config.decode` runs
+nowhere else: outside an `expect` punk refuses it (P105). The last one tests the decoder itself: `Config.decode` runs
 it on settings you give it.
 
 ```sh
@@ -151,13 +151,25 @@ curl -s localhost:8080/notes -H "Authorization: Bearer $API_KEY" \
 
 ## Test it
 
-The tutorial's
-[spec](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/server/tests/spec.rs)
-gives the app a key of its own (`Settings::new().set("API_KEY", KEY)`),
-sends it with each request that writes, and has two new tests: a write
-without the key, with a wrong one or with the key but without `Bearer` is a
-`401` and changes nothing, and the app doesn't start without `API_KEY` or
-with an empty one. Copy those, then:
+The tests give the app a key of their own, in `testSettings`, and send it
+with each request that writes. The new test: a write without the key, with
+a wrong one or with the key but without `Bearer` is a `401` and changes
+nothing.
+
+```elm
+{{#include ../../../examples/tutorial/notes/Notes.punk:test-settings}}
+
+{{#include ../../../examples/tutorial/notes/Notes.punk:expect-key}}
+```
+
+That the app doesn't start without `API_KEY` is pure: `Config.decode`
+runs the `settings` decoder on a list of settings, in an `expect`:
+
+```elm
+expect
+    Config.decode settings []
+        |> Result.isErr
+```
 
 ```sh
 cargo test

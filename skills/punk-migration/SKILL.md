@@ -35,7 +35,21 @@ wiring applies each new version once, in order, at startup.
    and reports what changed. Read the generated SQL.
 6. **Remove the `migrate`**: once its version is in `schema.sql`, a
    leftover `migrate` is itself a `P405`.
-7. Run the skill `punk-check-loop`, then the app's tests
+7. **Test the rows from before.** Add an `expect!` test that starts at the
+   old version and checks what the API shows after the migration:
+
+   ```elm
+   expect! "old links get the owner anonymous"
+       Sim.migrate! 2
+       Sim.sql! "INSERT INTO links (id, url, created) VALUES ('abc', 'https://a.example', to_timestamp(0))"
+       Sim.migrate! 3
+       Sim.equal! 200 (Sim.request! (Http.request Get "/links/abc")).status
+   ```
+
+   `Sim.migrate! n` brings the test's database to version `n` of
+   `schema.sql` (before its first request), and `Sim.sql!` runs SQL as the
+   owner of the tables, past their policies.
+8. Run the skill `punk-check-loop`, then the app's tests
    (`cargo test --locked` in `server/`, with `PUNK_TEST_POSTGRES`).
 
 ## Rules

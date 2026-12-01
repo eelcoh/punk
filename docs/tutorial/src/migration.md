@@ -148,12 +148,50 @@ First the tests next to the code. The encoder now has `created`, so its
 punk test Notes.punk
 ```
 
-Then the tests of the whole app. `server/tests/spec.rs` sends requests to the app, on a fresh schema of
-`PUNK_TEST_POSTGRES` for each test. The tutorial's own
-[spec](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/server/tests/spec.rs)
-has a test for each route, and one for this migration: it applies version 1,
-adds a note, applies version 2, and reads the note back, made in 1970.
-Replace the hello tests in yours with those, then:
+Then the tests of the whole app, which send requests to it. They are in
+punk too, in `Notes.punk`: an `expect!` (with `!`, as a function with
+effects) has a name, and below it what it does:
+
+```elm
+{{#include ../../../examples/tutorial/notes/Notes.punk:test-settings}}
+
+{{#include ../../../examples/tutorial/notes/Notes.punk:expect-read-back}}
+```
+
+- `Sim.request! req` gives the request to the app, as one from the network,
+  and gives its response.
+- `Sim.equal! expected actual` checks a value, and `Sim.check! "what should
+  hold" condition` a condition. A failure is reported, and the test goes on,
+  so one run shows everything that went wrong.
+- `testSettings` are the settings the app gets in the tests (the next page
+  is about settings; until then the list is empty).
+
+Each `expect!` runs on a database of its own, a fresh schema of
+`PUNK_TEST_POSTGRES`, at a clock that starts at 2023-11-14 22:13:20 UTC and
+only moves when the test says so (`Sim.advance! 60000`, a minute). That is
+why the test knows the `created` of the note.
+
+A migration gets a test too: the notes from before it should look right
+after it. `Sim.migrate! 1` starts the test's database at version 1 of
+`schema.sql`, `Sim.sql!` adds a row as it was then (as the owner of the
+table, past its policies), and the first request brings the database to the
+last version, as the server does when it starts:
+
+```elm
+{{#include ../../../examples/tutorial/notes/Notes.punk:expect-migration}}
+```
+
+The tutorial's
+[`Notes.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/Notes.punk)
+has a test for each route. `cargo test` in `server/` runs them
+(`server/tests/punk.rs` only does the wiring); `PUNK_ONLY=migration cargo
+test` runs only the tests with `migration` in their name. A failure says
+which test, and what it saw:
+
+```
+expect! "the migration keeps the old notes" failed:
+  - expected "{\"id\":...,\"created\":\"1970-01-01T00:00:00.000Z\"}", got "{\"error\":\"no note ...\"}"
+```
 
 ```sh
 cargo test

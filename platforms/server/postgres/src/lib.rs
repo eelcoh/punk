@@ -774,6 +774,55 @@ pub mod testing {
         Some((owner, Postgres::with_tls(config, tls, 2)))
     }
 
+    /// For the `expect!` tests and simulations of an app (`punk_server::sim::Simulations::tables`):
+    /// a fresh, empty schema `schema` of the test database, as [`database`] makes it, with the
+    /// owner of its tables, who brings it to a version of `schema_sql` (the app's `schema.sql`)
+    /// when the run needs it. `None` when there is no test database, as for [`database`].
+    pub fn simulation(schema: &str, schema_sql: &str) -> Option<(Tables, Postgres)> {
+        let (owner, db) = database(schema, "")?;
+        Some((
+            Tables {
+                owner,
+                schema_sql: schema_sql.to_owned(),
+            },
+            db,
+        ))
+    }
+
+    /// The tables of a run of [`simulation`], with their owner.
+    pub struct Tables {
+        owner: Owner,
+        schema_sql: String,
+    }
+
+    impl punk_server::sim::Tables for Tables {
+        fn migrate(&self, version: Option<u32>) -> Result<u32, DbError> {
+            let all = versions(&self.schema_sql)?;
+            let wanted = version.unwrap_or(all.len() as u32);
+            if wanted as usize > all.len() {
+                return Err(DbError::new(
+                    "P0405",
+                    format!(
+                        "schema.sql has no version {wanted}: its last is {}",
+                        all.len()
+                    ),
+                ));
+            }
+            // The versions up to `wanted`, as `punk check --schema` wrote them.
+            let end = all
+                .get(wanted as usize)
+                .map_or(self.schema_sql.len(), |(_, text)| {
+                    text.as_ptr() as usize - self.schema_sql.as_ptr() as usize
+                });
+            self.owner.migrate(&self.schema_sql[..end])?;
+            Ok(wanted)
+        }
+
+        fn sql(&self, sql: &str) -> Result<(), DbError> {
+            self.owner.batch(sql)
+        }
+    }
+
     /// `url` with `schema` as its search path.
     fn with_search_path(url: &str, schema: &str) -> String {
         if url.contains("://") {

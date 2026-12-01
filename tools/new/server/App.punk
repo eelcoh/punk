@@ -53,12 +53,32 @@ problemJson : U16 -> Str -> Response
 problemJson status message =
     json status (E.object [("error", E.string message)])
 
+-- Tests with effects: requests to the app, on a database of its own, with
+-- the settings in `testSettings`. `cargo test` in `server/` runs them.
+testSettings : List (Str, Str)
+testSettings =
+    []
+
+expect! "hello"
+    answer = Sim.request! (Http.request Get "/hello")
+    Sim.equal! 200 answer.status
+    Sim.equal! "{\"hello\":\"world\"}" (bodyText answer)
+
+expect! "an unknown path is not found"
+    answer = Sim.request! (Http.request Get "/nothing")
+    Sim.equal! (404, "{\"error\":\"not found\"}") (answer.status, bodyText answer)
+
+-- The body of a response, as text.
+bodyText : Response -> Str
+bodyText response =
+    Str.fromUtf8 response.body
+        |> Result.withDefault "(not UTF-8)"
+
 -- Simulations: requests to the app in a world the test controls (its clock,
--- randomness, outages, requests at the same time). `cargo test` in
--- `server/` runs them.
+-- randomness, outages, requests at the same time), each run with 20 seeds.
 simulations : List Simulation
 simulations =
-    [ { name = "hello, also twice at the same time", settings = [], run! = hello! } ]
+    [ { name = "hello, also twice at the same time", settings = testSettings, run! = hello! } ]
 
 hello! : () => {}
 hello! () =

@@ -129,6 +129,7 @@ pub fn collect(e: *Emitter, items: []const Item) Error!void {
     for (items) |item| switch (item.kind) {
         .def => |d| try w.block(d.body),
         .expect => |b| try w.block(b),
+        .expect_fx => |x| try w.block(x.body),
         .raw, .anno, .type_alias, .type_nominal, .table, .migrate => {},
     };
 }

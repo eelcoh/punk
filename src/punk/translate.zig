@@ -167,6 +167,7 @@ pub fn translateMapped(arena: Allocator, src_in: []const u8, diag: *Diagnostic, 
     try e.emitModule(items);
     // A server app without simulations has none: the platform asks for the list.
     if (simulations == .missing) try e.w("\nsimulations = []\n");
+    try emitExpects(&e, items, simulations != .not_server);
     try capabilities.collect(&e, items);
     if (resolver) |r| if (r.manifest != Resolver.noManifest) try checkManifest(&e, items, r);
     return .{ .roc = e.buf.items, .marks = e.marks.items };
@@ -200,17 +201,55 @@ fn exposeSimulations(a: Allocator, src: []const u8, items: []Item) Allocator.Err
     const raw = h.kind.raw;
     const open = std.mem.findScalar(u8, raw, '[') orelse return .not_server;
     const close = std.mem.findScalarPos(u8, raw, open, ']') orelse return .not_server;
-    var listed = false;
-    var it = std.mem.tokenizeAny(u8, raw[open + 1 .. close], " ,\t\r\n");
-    while (it.next()) |name| if (std.mem.eql(u8, name, "simulations")) {
-        listed = true;
-    };
-    if (!listed) {
+    var add: []const u8 = "";
+    for ([_][]const u8{ "simulations", "punk_expects" }) |wanted| {
+        var listed = false;
+        var it = std.mem.tokenizeAny(u8, raw[open + 1 .. close], " ,\t\r\n");
+        while (it.next()) |name| if (std.mem.eql(u8, name, wanted)) {
+            listed = true;
+        };
+        if (!listed) add = if (add.len == 0) wanted else try std.mem.concat(a, u8, &.{ add, ", ", wanted });
+    }
+    if (add.len > 0) {
         const before = std.mem.trimEnd(u8, raw[open + 1 .. close], " \t\r\n");
         const sep: []const u8 = if (before.len == 0) "" else ", ";
-        h.kind = .{ .raw = try std.mem.concat(a, u8, &.{ raw[0 .. open + 1 + before.len], sep, "simulations", raw[open + 1 + before.len ..] }) };
+        h.kind = .{ .raw = try std.mem.concat(a, u8, &.{ raw[0 .. open + 1 + before.len], sep, add, raw[open + 1 + before.len ..] }) };
     }
     return if (defined) .defined else .missing;
+}
+
+/// A server app gives the platform its `expect!` tests as `punk_expects`,
+/// a list of `Sim.Simulation`s that run once each: their name, the app's
+/// `testSettings` (none when it has no such value), and the function the
+/// test became (`punk_expect_1!`, written where the test is). Elsewhere an
+/// `expect!` is an error: only a server app has a world to run it in.
+fn emitExpects(e: *Emitter, items: []const Item, server_app: bool) Error!void {
+    var settings: []const u8 = "[]";
+    for (items) |item| switch (item.kind) {
+        .def => |d| if (d.pat.* == .ident and std.mem.eql(u8, d.pat.ident, "testSettings")) {
+            settings = "test_settings";
+        },
+        .expect_fx => |x| if (!server_app) {
+            return failRule(e.a, e.diag, x.line, x.col, .expect_fx_place, "an 'expect!' test runs the app's requests in a simulated world, so it goes in the app module of a server app (the file `main` of punk.toml names). Here, test with 'expect' and pure functions");
+        },
+        else => {},
+    };
+    if (!server_app) return;
+    try e.w("\npunk_expects = [");
+    var first = true;
+    for (items) |item| switch (item.kind) {
+        .expect_fx => |x| {
+            if (!first) try e.w(", ");
+            first = false;
+            try e.w("{ name: ");
+            try e.emitExpr(x.name);
+            try e.w(", settings: ");
+            try e.w(settings);
+            try e.w(try std.fmt.allocPrint(e.a, ", run!: punk_expect_{d}! }}", .{x.index}));
+        },
+        else => {},
+    };
+    try e.w("]\n");
 }
 
 /// Rules P501 and P502: the module does only what the program's
@@ -972,6 +1011,11 @@ pub const Type = union(enum) {
 /// A record field in a type.
 pub const TField = struct { name: []const u8, ty: *Type };
 
+/// `expect! "a note can be read back"` with its block. `index` counts the
+/// module's tests with effects from 1: the translation names each one's
+/// function after it (`punk_expect_1!`).
+pub const ExpectFx = struct { name: *Expr, body: *Block, index: u32, line: u32, col: u32 };
+
 /// A top-level item of a module.
 pub const Item = struct {
     comments: []const []const u8,
@@ -983,6 +1027,9 @@ pub const Item = struct {
         type_alias: struct { name: []const u8, params: [][]const u8, ty: *Type },
         type_nominal: struct { name: []const u8, params: [][]const u8, alts: []*Type },
         expect: *Block,
+        /// `expect! "name"` and its block: a test with effects, which runs
+        /// the app in a simulated world (platforms/server/Sim.roc).
+        expect_fx: ExpectFx,
         /// `table links : Link` with its key and policy (query.zig).
         table: query.TableDecl,
         /// `migrate links` and its function (migrate.zig).
@@ -1013,6 +1060,8 @@ pub const Parser = struct {
     /// How many `expect` tests the parser is inside; `crash` and `dbg` are
     /// only allowed there (rules P101, P102).
     test_depth: u32 = 0,
+    /// How many `expect!` tests the module has so far.
+    expect_fx_count: u32 = 0,
 
     fn tok(p: *Parser) Token {
         return p.toks[p.pos];
@@ -1126,6 +1175,7 @@ pub const Parser = struct {
                 return .{ .expect = try p.parseTest() };
             },
             .lower => {
+                if (std.mem.eql(u8, t.text, "expect!")) return p.parseExpectFx();
                 if (std.mem.eql(u8, t.text, "table") and p.peekAt(1).tag == .lower and p.peekAt(2).tag == .colon) return p.parseTable();
                 if (std.mem.eql(u8, t.text, "migrate") and t.col == 1 and p.peekAt(1).tag == .lower and p.peekAt(2).first_on_line and p.peekAt(2).col > 1) {
                     _ = p.advance();
@@ -1246,6 +1296,25 @@ pub const Parser = struct {
     }
 
     // blocks
+
+    /// `expect! "name"` and the test's block below it, which may use effects.
+    fn parseExpectFx(p: *Parser) Error!@FieldType(Item, "kind") {
+        _ = p.advance();
+        const name = p.tok();
+        if (name.tag != .string or name.first_on_line) {
+            return p.errAt(name, "expected the name of the test after 'expect!', a string, as in 'expect! \"a new note can be read back\"', but found '{s}'", .{describe(name)});
+        }
+        const name_expr = try p.parseAtom();
+        if (name_expr.* != .string or std.mem.indexOf(u8, name_expr.string, "${") != null) {
+            return p.errAt(name, "the name of an 'expect!' test is a plain string, without '${{...}}'", .{});
+        }
+        const t = p.tok();
+        if (!t.first_on_line or p.atStop()) {
+            return p.errAt(t, "expected the test on the lines below 'expect! {s}', indented, but found '{s}'", .{ name_expr.string, describe(t) });
+        }
+        p.expect_fx_count += 1;
+        return .{ .expect_fx = .{ .name = name_expr, .body = try p.parseTest(), .index = p.expect_fx_count, .line = name.line, .col = name.col } };
+    }
 
     /// The body of an `expect` test.
     fn parseTest(p: *Parser) Error!*Block {
@@ -2295,8 +2364,8 @@ pub const Emitter = struct {
     /// `Db.query` after `import pf.Sql as Db`, `query` when it is exposed):
     /// its SQL has to be written in the program (rule P301).
     sql_query_names: std.ArrayList([]const u8) = .empty,
-    /// The names that mean the platform's `Secret.fromText` here (rule P104):
-    /// only allowed inside an `expect` test.
+    /// The names that mean the platform's `Secret.fromText` here (rule P105):
+    /// only allowed inside an `expect` or `expect!` test.
     secret_from_text_names: std.ArrayList([]const u8) = .empty,
     /// Nesting depth inside `expect` tests while emitting.
     test_depth: usize = 0,
@@ -2555,7 +2624,7 @@ pub const Emitter = struct {
                     own_type = item;
                     continue;
                 },
-                .anno, .def, .type_alias, .expect, .table, .migrate => {},
+                .anno, .def, .type_alias, .expect, .expect_fx, .table, .migrate => {},
             }
             try inner.append(e.a, item);
         }
@@ -2611,7 +2680,7 @@ pub const Emitter = struct {
         if (items.len == 0) return null;
         const raw = switch (items[0].kind) {
             .raw => |r| r,
-            .anno, .def, .type_alias, .type_nominal, .expect, .table, .migrate => return null,
+            .anno, .def, .type_alias, .type_nominal, .expect, .expect_fx, .table, .migrate => return null,
         };
         if (!std.mem.startsWith(u8, raw, "module ")) return null;
         const rest = std.mem.trimStart(u8, raw["module ".len..], " ");
@@ -2666,6 +2735,13 @@ pub const Emitter = struct {
                     try e.w("expect ");
                     try e.emitBody(b);
                 },
+                // The platform runs it, through `punk_expects` (emitExpects).
+                .expect_fx => |x| {
+                    e.test_depth += 1;
+                    defer e.test_depth -= 1;
+                    try e.w(try std.fmt.allocPrint(e.a, "punk_expect_{d}! = || ", .{x.index}));
+                    try e.emitBody(x.body);
+                },
                 // A table lives in the database; its queries carry its SQL.
                 .table => |t| {
                     try e.w("# table ");
@@ -2689,7 +2765,7 @@ pub const Emitter = struct {
     fn definesEquality(items: []const Item) bool {
         for (items) |item| switch (item.kind) {
             .def => |d| if (d.pat.* == .ident and (std.mem.eql(u8, d.pat.ident, "isEq") or std.mem.eql(u8, d.pat.ident, "toHash"))) return true,
-            .raw, .anno, .type_alias, .type_nominal, .expect, .table, .migrate => {},
+            .raw, .anno, .type_alias, .type_nominal, .expect, .expect_fx, .table, .migrate => {},
         };
         return false;
     }
@@ -3038,7 +3114,7 @@ pub const Emitter = struct {
         for (items) |item| switch (item.kind) {
             .anno => |an| try e.scope.append(e.a, .{ .name = try snake(e.a, an.name), .arity = typeArity(an.ty), .anno = true }),
             .def => |d| try e.bindDef(d.pat, d.body),
-            .raw, .type_alias, .type_nominal, .expect, .table, .migrate => {},
+            .raw, .type_alias, .type_nominal, .expect, .expect_fx, .table, .migrate => {},
         };
     }
 
@@ -3321,7 +3397,7 @@ pub const Emitter = struct {
                 }
             },
             .table => |t| try iface.tables.put(e.a, t.name, {}),
-            .raw, .expect, .migrate => {},
+            .raw, .expect, .expect_fx, .migrate => {},
         };
         if (moduleHeaderName(items)) |m| if (iface.types.get(m)) |tags| if (tags.len == 0 and !hasNominal(items, m)) {
             iface.own_alias = m;
@@ -3408,7 +3484,7 @@ pub const Emitter = struct {
 
     fn checkSecretFromText(e: *Emitter, name: []const u8) Error!void {
         if (e.test_depth == 0 and e.isSecretFromText(name)) {
-            return e.errAtRule(name, .secret_from_text_outside_test, try std.fmt.allocPrint(e.a, "'{s}' is only allowed inside an 'expect' test. Read secrets from settings with Config.secret or Config.signingKey instead of writing them in the program.", .{name}));
+            return e.errAtRule(name, .secret_from_text_outside_test, try std.fmt.allocPrint(e.a, "'{s}' is only allowed inside an 'expect' or 'expect!' test. Read secrets from settings with Config.secret or Config.signingKey instead of writing them in the program.", .{name}));
         }
     }
 
@@ -3527,7 +3603,7 @@ pub const Emitter = struct {
                 const msg = try std.fmt.allocPrint(e.a, "'{s}' is exposed, so it needs a type annotation. Write '{s} : ...' on the line above its definition.", .{ raw, raw });
                 return e.errAtRule(raw, .exposed_without_annotation, msg);
             },
-            .raw, .anno, .type_alias, .type_nominal, .expect, .table, .migrate => {},
+            .raw, .anno, .type_alias, .type_nominal, .expect, .expect_fx, .table, .migrate => {},
         };
     }
 

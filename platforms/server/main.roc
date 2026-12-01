@@ -5,6 +5,7 @@ platform ""
             handle! : settings, Http.Request => Http.Response,
         },
         simulations : List(Sim.Simulation),
+        punk_expects : List(Sim.Simulation),
     }
     exposes [Http, Clock, Random, Kv, Config, Secret, Time, Uuid, Log, Postgres, Sql, Row, Db, Mongo, Bson, Doc, Filter, Update, Sim]
     packages {}
@@ -13,6 +14,8 @@ platform ""
         "roc_handle": handle_for_host!,
         "roc_simulations": simulations_for_host!,
         "roc_simulate": simulate_for_host!,
+        "roc_expects": expects_for_host!,
+        "roc_expect": expect_for_host!,
     }
     hosted {
         "roc_clock_now": Clock.now!,
@@ -36,8 +39,11 @@ platform ""
         "roc_sim_advance": Sim.advance!,
         "roc_sim_down": Sim.down_host!,
         "roc_sim_failed": Sim.failed_host!,
+        "roc_sim_migrate": Sim.migrate!,
         "roc_sim_request": Sim.request_host!,
         "roc_sim_seed": Sim.seed!,
+        "roc_sim_signed_token": Sim.signed_token!,
+        "roc_sim_sql": Sim.sql!,
         "roc_sim_together": Sim.together_host!,
         "roc_sim_up": Sim.up_host!,
     }
@@ -106,6 +112,21 @@ simulations_for_host! = |{}|
 simulate_for_host! : U64 => {}
 simulate_for_host! = |index|
     match List.get(simulations, index) {
+        Ok(s) => (s.run!)()
+        Err(_) => {}
+    }
+
+## Called by the runner: the name and settings of each of the app's `expect!`
+## tests, in order (punk writes them as `punk_expects`).
+expects_for_host! : {} => List({ name : Str, settings : List((Str, Str)) })
+expects_for_host! = |{}|
+    List.map(punk_expects, |s| { name: s.name, settings: s.settings })
+
+## Called by the runner to run `expect!` test number `index`, on a new app
+## with the simulated world set up by the host.
+expect_for_host! : U64 => {}
+expect_for_host! = |index|
+    match List.get(punk_expects, index) {
         Ok(s) => (s.run!)()
         Err(_) => {}
     }

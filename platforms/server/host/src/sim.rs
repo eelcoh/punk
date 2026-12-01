@@ -1,0 +1,823 @@
+//! Simulations: the app's `simulations` (platforms/server/Sim.roc), run in a world the test
+//! controls, with ambit's deterministic capabilities. The clock only moves when the simulation
+//! says so, randomness comes from a seed, the key-value store, the database and the document
+//! database can go down, and `Sim.together!` runs requests at the same time, switching between
+//! them at each effect in an order the seed picks. Each simulation runs with several seeds; the
+//! report names the seed of a failure, and `PUNK_SIM_SEED` runs only that one again.
+//!
+//! An app's `server/tests/simulations.rs` runs them:
+//!
+//! ```ignore
+//! #[test]
+//! fn simulations() {
+//!     punk_server::sim::Simulations::new().run().assert_passed();
+//! }
+//! ```
+//!
+//! Without the `sim` feature only the hosted functions are here, and they do nothing: a server
+//! doesn't carry the simulated world.
+
+// Without `sim` the scheduler is there for `before_effect`, but nothing starts one.
+#![cfg_attr(not(feature = "sim"), allow(dead_code))]
+
+use std::cell::RefCell;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+
+use punk_roc_abi::{RocList, RocPair, RocStr};
+
+use crate::{OPEN, OPEN_DOCUMENTS, RocResponse};
+
+/// `Http.Request` of `platforms/server/Http.roc`: five fields of the same alignment, in
+/// alphabetical order.
+#[repr(C)]
+pub struct RocRequest {
+    body: RocList<u8>,
+    headers: RocList<RocPair>,
+    method: RocStr,
+    path: RocStr,
+    query: RocStr,
+}
+
+// SAFETY: it holds lists and `Str`s.
+unsafe impl punk_roc_abi::Element for RocRequest {
+    const REFCOUNTED: bool = true;
+}
+
+// SAFETY: it holds two lists.
+unsafe impl punk_roc_abi::Element for RocResponse {
+    const REFCOUNTED: bool = true;
+}
+
+// --- Switching between the requests of `Sim.together!` ------------------------------------------
+
+/// Lets one of the requests of `Sim.together!` run at a time, and picks the next one at each
+/// effect, from the seed: the same seed, the same order.
+pub(crate) struct Scheduler {
+    state: Mutex<Turns>,
+    changed: Condvar,
+}
+
+struct Turns {
+    /// Whose turn it is.
+    turn: usize,
+    /// Which requests have not finished.
+    running: Vec<bool>,
+    /// splitmix64.
+    random: u64,
+}
+
+impl Turns {
+    fn next_random(&mut self) -> u64 {
+        self.random = self.random.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.random;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// Gives the turn to one of the requests still running, if any.
+    fn pick(&mut self) {
+        let running: Vec<usize> = (0..self.running.len())
+            .filter(|&i| self.running[i])
+            .collect();
+        if !running.is_empty() {
+            let n = running.len() as u64;
+            self.turn = running[(self.next_random() % n) as usize];
+        }
+    }
+}
+
+impl Scheduler {
+    pub(crate) fn new(requests: usize, seed: u64) -> Self {
+        let mut turns = Turns {
+            turn: 0,
+            running: vec![true; requests],
+            random: seed ^ 0x5eed_5eed_5eed_5eed,
+        };
+        turns.pick();
+        Self {
+            state: Mutex::new(turns),
+            changed: Condvar::new(),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Turns> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn wait_for_turn<'a>(&'a self, mut turns: MutexGuard<'a, Turns>, me: usize) {
+        while turns.turn != me {
+            turns = self
+                .changed
+                .wait(turns)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+    }
+
+    /// Waits until it is this request's turn.
+    pub(crate) fn start(&self, me: usize) {
+        let turns = self.lock();
+        self.wait_for_turn(turns, me);
+    }
+
+    /// The request is about to use an effect: the seed picks who goes on (perhaps itself).
+    fn switch(&self, me: usize) {
+        let mut turns = self.lock();
+        turns.pick();
+        self.changed.notify_all();
+        self.wait_for_turn(turns, me);
+    }
+
+    /// The request has its answer: one of the others goes on.
+    pub(crate) fn finish(&self, me: usize) {
+        let mut turns = self.lock();
+        turns.running[me] = false;
+        turns.pick();
+        self.changed.notify_all();
+    }
+}
+
+thread_local! {
+    /// The scheduler of the `Sim.together!` this thread runs a request of, and which one.
+    static TURN: RefCell<Option<(Arc<Scheduler>, usize)>> = const { RefCell::new(None) };
+}
+
+/// Called before each effect of the app. In a request of `Sim.together!` another request may go
+/// first; never inside a transaction, which would hold locks the others may wait for.
+pub(crate) fn before_effect() {
+    let turn = TURN.with(|t| t.borrow().clone());
+    let Some((scheduler, me)) = turn else {
+        return;
+    };
+    // A hosted function that works on the open transaction holds it borrowed while it calls
+    // `app`: that is inside a transaction too.
+    let in_transaction = OPEN.with(|o| o.try_borrow().map_or(true, |o| o.is_some()))
+        || OPEN_DOCUMENTS.with(|o| o.try_borrow().map_or(true, |o| o.is_some()));
+    if !in_transaction {
+        scheduler.switch(me);
+    }
+}
+
+pub(crate) fn set_turn(turn: Option<(Arc<Scheduler>, usize)>) {
+    TURN.with(|t| *t.borrow_mut() = turn);
+}
+
+// --- Hosted functions ----------------------------------------------------------------------------
+
+fn not_simulated() -> RocResponse {
+    tracing::error!("the app used Sim outside a simulation");
+    RocResponse {
+        body: RocList::from_bytes(b"Sim is for simulations\n"),
+        headers: RocList::empty(),
+        status: 500,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_sim_request(
+    method: RocStr,
+    path: RocStr,
+    query: RocStr,
+    headers: RocList<RocPair>,
+    body: RocList<u8>,
+) -> RocResponse {
+    #[cfg(feature = "sim")]
+    if let Some(response) = world::request(&method, &path, &query, &headers, &body) {
+        return response;
+    }
+    let _ = (method, path, query, headers, body);
+    not_simulated()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_sim_together(requests: RocList<RocRequest>) -> RocList<RocResponse> {
+    #[cfg(feature = "sim")]
+    if let Some(responses) = world::together(requests.as_slice()) {
+        return responses;
+    }
+    RocList::from_vec(
+        requests
+            .as_slice()
+            .iter()
+            .map(|_| not_simulated())
+            .collect(),
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_sim_advance(milliseconds: i64) {
+    #[cfg(feature = "sim")]
+    world::advance(milliseconds);
+    let _ = milliseconds;
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_sim_down(part: u8) {
+    #[cfg(feature = "sim")]
+    world::set(part, true);
+    let _ = part;
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_sim_up(part: u8) {
+    #[cfg(feature = "sim")]
+    world::set(part, false);
+    let _ = part;
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_sim_failed(message: RocStr) {
+    #[cfg(feature = "sim")]
+    world::failed(message.as_str());
+    let _ = message;
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_sim_seed() -> u64 {
+    #[cfg(feature = "sim")]
+    if let Some(seed) = world::seed() {
+        return seed;
+    }
+    0
+}
+
+#[cfg(feature = "sim")]
+pub use world::{Report, Simulations};
+
+#[cfg(feature = "sim")]
+mod world {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use ambit_caps_sim::{Faults, MemKv, SeededRandom, SimClock};
+    use ambit_server::http;
+    use punk_roc_abi::{RocList, RocPair, RocStr};
+
+    use super::{RocRequest, Scheduler, set_turn};
+    use crate::documents::{Change, Doc, Documents, DocumentsTransaction, Filter, Search, Stage};
+    use crate::{
+        App, Database, DbError, Handler, Request, Response, RocResponse, Rows, Settings,
+        Transaction, Value, to_roc_response, with_app,
+    };
+
+    unsafe extern "C" {
+        /// The name and settings of each of the app's simulations: `simulations_for_host!` of
+        /// platforms/server/main.roc.
+        fn roc_simulations() -> RocList<RocSimulation>;
+
+        /// Runs simulation number `index` once: `simulate_for_host!`.
+        fn roc_simulate(index: u64);
+    }
+
+    /// `{ name : Str, settings : List((Str, Str)) }`: of the same alignment, in alphabetical
+    /// order.
+    #[repr(C)]
+    struct RocSimulation {
+        name: RocStr,
+        settings: RocList<RocPair>,
+    }
+
+    // SAFETY: it holds a `Str` and a list.
+    unsafe impl punk_roc_abi::Element for RocSimulation {
+        const REFCOUNTED: bool = true;
+    }
+
+    /// 2023-11-14 22:13:20 UTC: the time at which every run starts, as in ambit's specs.
+    const START: Duration = Duration::from_secs(1_700_000_000);
+
+    /// The world of the run on this thread.
+    struct World {
+        app: Rc<App>,
+        clock: SimClock,
+        kv: MemKv,
+        database_down: Arc<AtomicBool>,
+        documents_down: Arc<AtomicBool>,
+        seed: u64,
+        /// For `Sim.together!`: a new order each time, from the seed.
+        together: std::cell::Cell<u64>,
+        failures: RefCell<Vec<String>>,
+    }
+
+    thread_local! {
+        static WORLD: RefCell<Option<Rc<World>>> = const { RefCell::new(None) };
+    }
+
+    fn world() -> Option<Rc<World>> {
+        WORLD.with(|w| w.borrow().clone())
+    }
+
+    pub(super) fn seed() -> Option<u64> {
+        world().map(|w| w.seed)
+    }
+
+    pub(super) fn failed(message: &str) {
+        match world() {
+            Some(w) => w.failures.borrow_mut().push(message.to_owned()),
+            None => tracing::error!("Sim.equal!/check! outside a simulation: {message}"),
+        }
+    }
+
+    pub(super) fn advance(milliseconds: i64) {
+        if let Some(w) = world() {
+            if milliseconds < 0 {
+                failed("Sim.advance! can't turn the clock back");
+            } else {
+                w.clock.advance(Duration::from_millis(milliseconds as u64));
+            }
+        }
+    }
+
+    /// `Sim.down!` and `Sim.up!`. The parts are numbered as in `part_code` of Sim.roc.
+    pub(super) fn set(part: u8, down: bool) {
+        let Some(w) = world() else { return };
+        match (part, down) {
+            (0, true) => w.kv.fail(Faults::All),
+            (1, true) => w.kv.fail(Faults::Writes),
+            (0 | 1, false) => w.kv.fail(Faults::None),
+            (2, _) => w.database_down.store(down, Ordering::SeqCst),
+            (3, _) => w.documents_down.store(down, Ordering::SeqCst),
+            _ => {}
+        }
+    }
+
+    fn to_request(
+        method: &str,
+        path: &str,
+        query: &str,
+        headers: &[RocPair],
+        body: &[u8],
+    ) -> Request {
+        let uri = if query.is_empty() {
+            path.to_owned()
+        } else {
+            format!("{path}?{query}")
+        };
+        let mut builder = http::Request::builder().method(method).uri(uri);
+        for pair in headers {
+            builder = builder.header(pair.first.as_str(), pair.second.as_str());
+        }
+        builder.body(body.to_vec()).unwrap_or_else(|e| {
+            failed(&format!(
+                "the simulation made a request HTTP can't carry: {e}"
+            ));
+            http::Request::new(Vec::new())
+        })
+    }
+
+    pub(super) fn request(
+        method: &RocStr,
+        path: &RocStr,
+        query: &RocStr,
+        headers: &RocList<RocPair>,
+        body: &RocList<u8>,
+    ) -> Option<RocResponse> {
+        let w = world()?;
+        let req = to_request(
+            method.as_str(),
+            path.as_str(),
+            query.as_str(),
+            headers.as_slice(),
+            body.as_slice(),
+        );
+        Some(to_roc_response(w.app.handle(req)))
+    }
+
+    pub(super) fn together(requests: &[RocRequest]) -> Option<RocList<RocResponse>> {
+        let w = world()?;
+        let requests: Vec<Request> = requests
+            .iter()
+            .map(|r| {
+                to_request(
+                    r.method.as_str(),
+                    r.path.as_str(),
+                    r.query.as_str(),
+                    r.headers.as_slice(),
+                    r.body.as_slice(),
+                )
+            })
+            .collect();
+        let round = w.together.get().wrapping_add(1);
+        w.together.set(round);
+        let scheduler = Arc::new(Scheduler::new(
+            requests.len(),
+            w.seed.wrapping_mul(0x2545_f491_4f6c_dd1d) ^ round,
+        ));
+        let app: &App = &w.app;
+        let responses: Vec<Response> = std::thread::scope(|scope| {
+            let handles: Vec<_> = requests
+                .into_iter()
+                .enumerate()
+                .map(|(me, req)| {
+                    let scheduler = Arc::clone(&scheduler);
+                    let app = SendApp(app);
+                    scope.spawn(move || {
+                        let app = app;
+                        scheduler.start(me);
+                        set_turn(Some((Arc::clone(&scheduler), me)));
+                        let response = app.0.handle(req);
+                        set_turn(None);
+                        scheduler.finish(me);
+                        response
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("a request of Sim.together! panicked"))
+                .collect()
+        });
+        Some(RocList::from_vec(
+            responses.into_iter().map(to_roc_response).collect(),
+        ))
+    }
+
+    /// The app, to share with the threads of `Sim.together!`: the hosted functions only read it,
+    /// and its capabilities are `Send + Sync`.
+    struct SendApp<'a>(&'a App);
+    // SAFETY: `App` is only read through `&self`; its fields are boxed `Send + Sync`
+    // capabilities and settings.
+    unsafe impl Send for SendApp<'_> {}
+
+    // --- The database and document database, with an outage switch ----------------------------
+
+    fn database_down() -> DbError {
+        DbError::new("08006", "the database is down (Sim.down! Database)")
+    }
+
+    struct SimDatabase {
+        inner: Box<dyn Database>,
+        down: Arc<AtomicBool>,
+    }
+
+    impl SimDatabase {
+        fn check(&self) -> Result<(), DbError> {
+            if self.down.load(Ordering::SeqCst) {
+                Err(database_down())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    impl Database for SimDatabase {
+        fn run(&self, sql: &str, params: &[Value]) -> Result<Rows, DbError> {
+            self.check()?;
+            self.inner.run(sql, params)
+        }
+
+        fn run_as(
+            &self,
+            settings: &[(String, String)],
+            sql: &str,
+            params: &[Value],
+        ) -> Result<Rows, DbError> {
+            self.check()?;
+            self.inner.run_as(settings, sql, params)
+        }
+
+        fn begin(&self, settings: &[(String, String)]) -> Result<Box<dyn Transaction>, DbError> {
+            self.check()?;
+            Ok(Box::new(SimTransaction {
+                inner: self.inner.begin(settings)?,
+                down: Arc::clone(&self.down),
+            }))
+        }
+    }
+
+    struct SimTransaction {
+        inner: Box<dyn Transaction>,
+        down: Arc<AtomicBool>,
+    }
+
+    impl Transaction for SimTransaction {
+        fn run(&mut self, sql: &str, params: &[Value]) -> Result<Rows, DbError> {
+            if self.down.load(Ordering::SeqCst) {
+                return Err(database_down());
+            }
+            self.inner.run(sql, params)
+        }
+
+        fn commit(self: Box<Self>) -> Result<(), DbError> {
+            if self.down.load(Ordering::SeqCst) {
+                // Dropping the inner transaction rolls it back.
+                return Err(database_down());
+            }
+            self.inner.commit()
+        }
+    }
+
+    fn documents_down() -> DbError {
+        DbError::new("6", "the document database is down (Sim.down! Documents)")
+    }
+
+    struct SimDocuments<D: ?Sized> {
+        inner: Box<D>,
+        down: Arc<AtomicBool>,
+    }
+
+    impl<D: Documents + ?Sized> SimDocuments<D> {
+        fn check(&self) -> Result<(), DbError> {
+            if self.down.load(Ordering::SeqCst) {
+                Err(documents_down())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    impl<D: Documents + ?Sized> Documents for SimDocuments<D> {
+        fn find(&self, collection: &str, search: &Search) -> Result<Vec<Doc>, DbError> {
+            self.check()?;
+            self.inner.find(collection, search)
+        }
+        fn count(&self, collection: &str, search: &Search) -> Result<u64, DbError> {
+            self.check()?;
+            self.inner.count(collection, search)
+        }
+        fn insert(&self, collection: &str, document: &Doc) -> Result<(), DbError> {
+            self.check()?;
+            self.inner.insert(collection, document)
+        }
+        fn update(
+            &self,
+            collection: &str,
+            filter: &Filter,
+            changes: &[Change],
+        ) -> Result<u64, DbError> {
+            self.check()?;
+            self.inner.update(collection, filter, changes)
+        }
+        fn delete(&self, collection: &str, filter: &Filter) -> Result<u64, DbError> {
+            self.check()?;
+            self.inner.delete(collection, filter)
+        }
+        fn aggregate(
+            &self,
+            collection: &str,
+            search: &Search,
+            stages: &[Stage],
+        ) -> Result<Vec<Doc>, DbError> {
+            self.check()?;
+            self.inner.aggregate(collection, search, stages)
+        }
+        fn aggregate_count(
+            &self,
+            collection: &str,
+            search: &Search,
+            stages: &[Stage],
+        ) -> Result<u64, DbError> {
+            self.check()?;
+            self.inner.aggregate_count(collection, search, stages)
+        }
+        fn begin(&self) -> Result<Box<dyn DocumentsTransaction>, DbError> {
+            self.check()?;
+            Ok(Box::new(SimDocuments {
+                inner: self.inner.begin()?,
+                down: Arc::clone(&self.down),
+            }))
+        }
+    }
+
+    impl DocumentsTransaction for SimDocuments<dyn DocumentsTransaction> {
+        fn commit(self: Box<Self>) -> Result<(), DbError> {
+            if self.down.load(Ordering::SeqCst) {
+                let _ = self.inner.rollback();
+                return Err(documents_down());
+            }
+            self.inner.commit()
+        }
+        fn rollback(self: Box<Self>) -> Result<(), DbError> {
+            self.inner.rollback()
+        }
+    }
+
+    // --- The runner ------------------------------------------------------------------------------
+
+    /// Gives a run its own database: the name is unique per simulation and seed (`s2_seed7`),
+    /// for a schema of its own. `None` skips the simulations (no test database here).
+    type MakeDatabase = Box<dyn Fn(&str) -> Option<Box<dyn Database>>>;
+    type MakeDocuments = Box<dyn Fn(&str) -> Option<Box<dyn Documents>>>;
+
+    /// The app's simulations, and how to run them.
+    pub struct Simulations {
+        seeds: Vec<u64>,
+        database: Option<MakeDatabase>,
+        documents: Option<MakeDocuments>,
+    }
+
+    impl Default for Simulations {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Simulations {
+        /// Each simulation runs with the seeds 1 to 20, or `PUNK_SIM_SEEDS` of them, or only
+        /// `PUNK_SIM_SEED` (to run a failure again). Without [`Simulations::database`] every query
+        /// fails with "08000", as in a server given no database.
+        pub fn new() -> Self {
+            let seeds = match (
+                std::env::var("PUNK_SIM_SEED")
+                    .ok()
+                    .and_then(|s| s.parse().ok()),
+                std::env::var("PUNK_SIM_SEEDS")
+                    .ok()
+                    .and_then(|s| s.parse().ok()),
+            ) {
+                (Some(seed), _) => vec![seed],
+                (None, Some(n)) => (1..=n).collect(),
+                (None, None) => (1..=20).collect(),
+            };
+            Self {
+                seeds,
+                database: None,
+                documents: None,
+            }
+        }
+
+        /// Runs each simulation with these seeds.
+        pub fn seeds(mut self, seeds: impl IntoIterator<Item = u64>) -> Self {
+            self.seeds = seeds.into_iter().collect();
+            self
+        }
+
+        /// A new database for each run, from its name: for Postgres, a schema of its own with the
+        /// app's tables (`punk_server_postgres::testing::database`).
+        pub fn database<D: Database>(mut self, make: impl Fn(&str) -> Option<D> + 'static) -> Self {
+            self.database = Some(Box::new(move |name| {
+                make(name).map(|d| Box::new(d) as Box<dyn Database>)
+            }));
+            self
+        }
+
+        /// A new document database for each run, from its name.
+        pub fn documents<D: Documents>(
+            mut self,
+            make: impl Fn(&str) -> Option<D> + 'static,
+        ) -> Self {
+            self.documents = Some(Box::new(move |name| {
+                make(name).map(|d| Box::new(d) as Box<dyn Documents>)
+            }));
+            self
+        }
+
+        /// Runs every simulation with every seed, one after the other, on this thread.
+        pub fn run(self) -> Report {
+            let list = list();
+            let mut report = Report::default();
+            for (index, (name, settings)) in list.iter().enumerate() {
+                for &seed in &self.seeds {
+                    let run_name = format!("s{index}_seed{seed}");
+                    let outcome = self.run_one(index, settings, seed, &run_name);
+                    match outcome {
+                        Outcome::Passed => report.passed += 1,
+                        Outcome::Skipped(why) => {
+                            report.skipped.push(format!("{name}: {why}"));
+                            break;
+                        }
+                        Outcome::Failed(problems) => {
+                            report.failures.push(Failure {
+                                simulation: name.clone(),
+                                seed,
+                                problems,
+                            });
+                            // One seed that fails is enough to go on with.
+                            break;
+                        }
+                    }
+                }
+            }
+            report
+        }
+
+        fn run_one(&self, index: usize, settings: &Settings, seed: u64, run_name: &str) -> Outcome {
+            let clock = SimClock::at(UNIX_EPOCH + START);
+            let kv = MemKv::new();
+            let database_down = Arc::new(AtomicBool::new(false));
+            let documents_down = Arc::new(AtomicBool::new(false));
+            let app = match App::new(
+                clock.clone(),
+                SeededRandom::new(seed),
+                kv.clone(),
+                settings.clone(),
+            ) {
+                Ok(app) => app,
+                Err(bad) => return Outcome::Failed(bad.problems),
+            };
+            let app = match &self.database {
+                None => app,
+                Some(make) => match make(run_name) {
+                    None => return Outcome::Skipped("no test database".into()),
+                    Some(inner) => app.with_database(SimDatabase {
+                        inner,
+                        down: Arc::clone(&database_down),
+                    }),
+                },
+            };
+            let app = match &self.documents {
+                None => app,
+                Some(make) => match make(run_name) {
+                    None => return Outcome::Skipped("no test document database".into()),
+                    Some(inner) => app.with_documents(SimDocuments {
+                        inner,
+                        down: Arc::clone(&documents_down),
+                    }),
+                },
+            };
+            let world = Rc::new(World {
+                app: Rc::new(app),
+                clock,
+                kv,
+                database_down,
+                documents_down,
+                seed,
+                together: std::cell::Cell::new(0),
+                failures: RefCell::new(Vec::new()),
+            });
+            WORLD.with(|w| *w.borrow_mut() = Some(Rc::clone(&world)));
+            // SAFETY: the app's `simulate_for_host!` takes an index; the hosted functions it calls
+            // find the app set by `with_app` and the world set above.
+            with_app(&world.app, || unsafe { roc_simulate(index as u64) });
+            WORLD.with(|w| *w.borrow_mut() = None);
+            let failures = world.failures.take();
+            if failures.is_empty() {
+                Outcome::Passed
+            } else {
+                Outcome::Failed(failures)
+            }
+        }
+    }
+
+    enum Outcome {
+        Passed,
+        Skipped(String),
+        Failed(Vec<String>),
+    }
+
+    /// The names and settings of the app's simulations. The app's settings check is not run
+    /// here: there is no app yet.
+    fn list() -> Vec<(String, Settings)> {
+        // SAFETY: `simulations_for_host!` takes nothing, calls no hosted function and returns a
+        // list we own.
+        let list = unsafe { roc_simulations() };
+        list.as_slice()
+            .iter()
+            .map(|s| {
+                let settings = s
+                    .settings
+                    .as_slice()
+                    .iter()
+                    .fold(Settings::new(), |settings, pair| {
+                        settings.set(pair.first.as_str(), pair.second.as_str())
+                    });
+                (s.name.as_str().to_owned(), settings)
+            })
+            .collect()
+    }
+
+    /// What the simulations found.
+    #[derive(Debug, Default)]
+    pub struct Report {
+        /// Runs (a simulation with one seed) that passed.
+        pub passed: usize,
+        /// Simulations that didn't run, and why.
+        pub skipped: Vec<String>,
+        pub failures: Vec<Failure>,
+    }
+
+    /// A simulation that failed, with the first seed it failed with.
+    #[derive(Debug)]
+    pub struct Failure {
+        pub simulation: String,
+        pub seed: u64,
+        pub problems: Vec<String>,
+    }
+
+    impl Report {
+        /// Panics with every failure, each with the seed that runs it again.
+        pub fn assert_passed(&self) {
+            for skipped in &self.skipped {
+                eprintln!("skipped {skipped}");
+            }
+            if self.failures.is_empty() {
+                return;
+            }
+            let mut text = String::new();
+            for f in &self.failures {
+                text.push_str(&format!(
+                    "\nsimulation \"{}\" failed with seed {} (PUNK_SIM_SEED={} runs only that seed):\n",
+                    f.simulation, f.seed, f.seed
+                ));
+                for p in &f.problems {
+                    text.push_str(&format!("  - {p}\n"));
+                }
+            }
+            panic!("{} simulation(s) failed:{text}", self.failures.len());
+        }
+    }
+}

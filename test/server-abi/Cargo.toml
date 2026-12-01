@@ -9,5 +9,5 @@ name = "roundtrip"
 path = "roundtrip.rs"
 
 [dependencies]
-punk-server = { path = "../../platforms/server/host" }
+punk-server = { path = "../../platforms/server/host", features = ["sim"] }
 ambit-server-sim = { git = "https://github.com/eelcoh/ambit", rev = "d039ab5afb81fe81faa5ce00c41e937e4879ea85" }

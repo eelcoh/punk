@@ -29,6 +29,7 @@ const rawsql = @import("rawsql.zig");
 const capabilities = @import("capabilities.zig");
 const migrate = @import("migrate.zig");
 const mongo_schema = @import("mongo_schema.zig");
+const platforms = @import("platforms.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Interface = interface.Interface;
@@ -156,11 +157,55 @@ pub fn translateMapped(arena: Allocator, src: []const u8, diag: *Diagnostic, res
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     const items = try p.parseModule();
     try renamePackages(arena, items);
+    const simulations = try exposeSimulations(arena, src, items);
     var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
     try e.emitModule(items);
+    // A server app without simulations has none: the platform asks for the list.
+    if (simulations == .missing) try e.w("\nsimulations = []\n");
     try capabilities.collect(&e, items);
     if (resolver) |r| if (r.manifest != Resolver.noManifest) try checkManifest(&e, items, r);
     return .{ .roc = e.buf.items, .marks = e.marks.items };
+}
+
+const Simulations = enum { not_server, defined, missing };
+
+/// A server app gives the platform its `simulations` (see
+/// platforms/server/Sim.roc) next to `main`. The app header lists only what
+/// the app writes (`app [Settings, main]`), so the translation adds
+/// `simulations` to the list there; an app that defines none gets an empty
+/// one (`missing`: the caller adds it after the app).
+fn exposeSimulations(a: Allocator, src: []const u8, items: []Item) Allocator.Error!Simulations {
+    const platform = platforms.platformOf(src) orelse return .not_server;
+    if (!std.mem.eql(u8, platform, "server")) return .not_server;
+    var header: ?*Item = null;
+    var defined = false;
+    for (items) |*item| switch (item.kind) {
+        .raw => |raw| if (header == null and std.mem.startsWith(u8, raw, "app")) {
+            header = item;
+        },
+        .def => |d| switch (d.pat.*) {
+            .ident => |name| if (std.mem.eql(u8, name, "simulations")) {
+                defined = true;
+            },
+            else => {},
+        },
+        else => {},
+    };
+    const h = header orelse return .not_server;
+    const raw = h.kind.raw;
+    const open = std.mem.findScalar(u8, raw, '[') orelse return .not_server;
+    const close = std.mem.findScalarPos(u8, raw, open, ']') orelse return .not_server;
+    var listed = false;
+    var it = std.mem.tokenizeAny(u8, raw[open + 1 .. close], " ,\t\r\n");
+    while (it.next()) |name| if (std.mem.eql(u8, name, "simulations")) {
+        listed = true;
+    };
+    if (!listed) {
+        const before = std.mem.trimEnd(u8, raw[open + 1 .. close], " \t\r\n");
+        const sep: []const u8 = if (before.len == 0) "" else ", ";
+        h.kind = .{ .raw = try std.mem.concat(a, u8, &.{ raw[0 .. open + 1 + before.len], sep, "simulations", raw[open + 1 + before.len ..] }) };
+    }
+    return if (defined) .defined else .missing;
 }
 
 /// Rules P501 and P502: the module does only what the program's

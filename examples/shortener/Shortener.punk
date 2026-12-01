@@ -6,6 +6,7 @@ import Platform.Random
 import Platform.Kv
 import Platform.Config
 import Platform.Log
+import Platform.Sim exposing [Simulation]
 import Json.Decode as D
 import Json.Encode as E
 
@@ -194,3 +195,102 @@ text status body =
 withHeader : Str -> Str -> Response -> Response
 withHeader name value response =
     { response | headers = List.append (name, value) response.headers }
+
+-- Simulations: the app in a world the test controls (`cargo test` in
+-- `server/` runs them, each with 20 seeds).
+simulations : List Simulation
+simulations =
+    [ { name = "a link redirects until it expires", settings = testSettings, run! = expires! }
+    , { name = "storage down is a 503, and the link is kept", settings = testSettings, run! = storageDown! }
+    , { name = "links made at the same time get their own ids", settings = testSettings, run! = sameTime! }
+    ]
+
+testSettings : List (Str, Str)
+testSettings =
+    [("BASE_URL", "https://s.test"), ("TTL_SECONDS", "60")]
+
+post : Str -> Request
+post url =
+    { method = "POST"
+    , path = "/links"
+    , query = ""
+    , headers = []
+    , body = Str.toUtf8 url
+    }
+
+get : Str -> Request
+get path =
+    { method = "GET", path, query = "", headers = [], body = [] }
+
+-- The path of the short URL in a 201.
+shortPath : Response -> Str
+shortPath response =
+    Str.fromUtf8 response.body
+        |> Result.withDefault ""
+        |> String.trim
+        |> Str.dropPrefix "https://s.test"
+
+expires! : () => {}
+expires! () =
+    created = Sim.request! (post "https://example.com/page")
+    Sim.equal! 201 created.status
+    path = shortPath created
+    Sim.equal! 302 (Sim.request! (get path)).status
+    Sim.advance! 59999
+    Sim.equal! 302 (Sim.request! (get path)).status
+    Sim.advance! 1
+    Sim.equal! 410 (Sim.request! (get path)).status
+
+storageDown! : () => {}
+storageDown! () =
+    created = Sim.request! (post "https://example.com")
+    path = shortPath created
+    Sim.down! KvWrites
+    Sim.equal! 503 (Sim.request! (post "https://example.com/other")).status
+    Sim.equal! 302 (Sim.request! (get path)).status
+    Sim.down! KvStore
+    Sim.equal! 503 (Sim.request! (get path)).status
+    Sim.up! KvStore
+    Sim.equal! 302 (Sim.request! (get path)).status
+
+sameTime! : () => {}
+sameTime! () =
+    answers =
+        Sim.together!
+            [ post "https://a.example"
+            , post "https://b.example"
+            , post "https://c.example"
+            ]
+    Sim.equal! [201, 201, 201] (List.map .status answers)
+    paths = List.map shortPath answers
+    Sim.check! "three different ids" (List.length (unique paths) == 3)
+    case paths of
+        [a, b, c] ->
+            Sim.equal!
+                (Just "https://a.example")
+                (location (Sim.request! (get a)))
+            Sim.equal!
+                (Just "https://b.example")
+                (location (Sim.request! (get b)))
+            Sim.equal!
+                (Just "https://c.example")
+                (location (Sim.request! (get c)))
+        _ -> Sim.check! "three short URLs" False
+
+location : Response -> Maybe Str
+location response =
+    List.foldl
+        (fn (name, value) found =
+            if name == "location" then Just value else found
+        )
+        Nothing
+        response.headers
+
+unique : List Str -> List Str
+unique items =
+    List.foldl
+        (fn item seen =
+            if List.member item seen then seen else List.append item seen
+        )
+        []
+        items

@@ -40,8 +40,12 @@ See **Style** in that reference for module boundaries and server layout.
 punk fmt App.punk
 punk check --json App.punk      # fix the first problem, repeat
 punk test App.punk              # the expect tests next to the code
-cd server && cargo test --locked  # the spec, over HTTP (needs PUNK_TEST_POSTGRES for Postgres)
+cd server && cargo test --locked  # the simulations and the spec (needs PUNK_TEST_POSTGRES for Postgres)
 ```
+
+Test the API with `simulations` in the app (`Sim.request!`, `Sim.together!`,
+`Sim.down!`, `Sim.equal!`; see llms.txt): they run with 20 seeds, and a
+failure names its seed (`PUNK_SIM_SEED=<seed>` runs it again).
 
 Skills: `punk-check-loop`, `punk-endpoint` (a new route), `punk-migration`
 (a changed table).

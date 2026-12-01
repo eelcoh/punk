@@ -93,6 +93,12 @@ punk check --schema @App@.punk       # after changing a table: a new version in 
 cd server && cargo test              # the tests in server/tests (with PUNK_TEST_POSTGRES)
 ```
 
+`simulations` in `@App@.punk` are tests in punk itself: requests to the app in a world the
+test controls, with `Sim.request!`, `Sim.together!` (requests at the same time), `Sim.advance!`
+(the clock), `Sim.down!`/`Sim.up!` (outages) and `Sim.equal!`. `cargo test` runs each with 20
+seeds; a failure names its seed, and `PUNK_SIM_SEED=<seed> cargo test --test simulations`
+runs it again, the same way.
+
 The server applies new versions of `schema.sql` when it starts: that is the migration.
 
 `AGENTS.md` is for coding agents, and `.claude/skills/` has punk's skills.

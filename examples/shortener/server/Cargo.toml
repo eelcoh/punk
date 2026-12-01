@@ -35,6 +35,8 @@ ambit-server-hermit = { git = "https://github.com/eelcoh/ambit", rev = "d039ab5a
 hermit = { git = "https://github.com/hermit-os/hermit-rs.git", tag = "hermit-0.13.2", default-features = false, features = ["acpi", "pci", "tcp", "dhcpv4", "virtio-net"] }
 
 [dev-dependencies]
+# The app's own simulations (`simulations` in ../Shortener.punk): tests/simulations.rs.
+punk-server = { path = "../../../platforms/server/host", features = ["sim"] }
 ambit-server-sim = { git = "https://github.com/eelcoh/ambit", rev = "d039ab5afb81fe81faa5ce00c41e937e4879ea85" }
 
 [profile.release]

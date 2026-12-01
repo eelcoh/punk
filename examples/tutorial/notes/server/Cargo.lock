@@ -694,6 +694,7 @@ name = "punk-server"
 version = "0.1.0"
 dependencies = [
  "ambit-caps",
+ "ambit-caps-sim",
  "ambit-server",
  "hmac",
  "punk-roc-abi",

@@ -59,6 +59,7 @@ expect toRoute (Http.request Get "/hello") == Just Hello
 | `Doc` | decoders for documents, as Elm's `Json.Decode`: `field "url" Doc.text`, `optionalField`, `int`, `float`, `text`, `bool`, `objectId`, `time` (a `Posix`), `list`, `nullable`, `map` to `map5`, `andThen`, `oneOf`, `succeed`, `fail`, `decode` |
 | `Filter` | `equals`, `notEquals`, `lessThan`, `atMost`, `greaterThan`, `atLeast`, `oneOf`, `exists`, `missing` (each `"field" value`), `all [..]`, `any [..]`, `everything` |
 | `Update` | `set "field" value`, `unset "field"`, `increment "field" n` |
+| `Sim` | for the app's `simulations` (tests in punk, see Simulations below): `request!`, `together!` (requests at the same time), `advance!` (the clock), `down!`/`up!` (`KvStore`, `KvWrites`, `Database`, `Documents`), `equal!`, `check!`, `seed!` |
 
 The example app is ambit's link shortener: `examples/shortener/`, and
 the same app with its links in Postgres: `examples/shortener-postgres/`,
@@ -740,3 +741,46 @@ shortener checks it too).
   Mongo on hermit (the driver needs tokio).
 - `Kv.scan` (ambit has it): no app needed it yet.
 - A store that survives a restart on hermit (ambit has none there yet either).
+
+## Simulations
+
+`simulations` in the app are tests in punk that send requests to the app in
+a world the test controls: ambit's `sim` capabilities (a clock that moves
+only when told, randomness from a seed, a key-value store that can fail),
+Postgres and Mongo behind a switch that takes them down, and
+`Sim.together!`, which runs requests at the same time and lets the seed pick
+which one goes on at each effect (never inside a transaction, which would
+hold locks the others wait for). The same seed, the same run.
+
+```
+simulations : List Simulation
+simulations =
+    [ { name = "links made at the same time get their own ids", settings = testSettings, run! = sameTime! } ]
+
+sameTime! : () => {}
+sameTime! () =
+    answers = Sim.together! [post "https://a.example", post "https://b.example"]
+    Sim.equal! [201, 201] (List.map .status answers)
+```
+
+The host runs them with the `sim` feature of `punk-server` (only the app
+crate's tests turn it on, so a server doesn't carry the simulated world):
+
+```rust
+#[test]
+fn simulations() {
+    punk_server::sim::Simulations::new()
+        .database(|run| testing::database(&format!("notes_{run}"), notes::SCHEMA).map(|(_, db)| db))
+        .run()
+        .assert_passed();
+}
+```
+
+Each simulation runs with the seeds 1 to 20 (`PUNK_SIM_SEEDS=n` for more,
+`PUNK_SIM_SEED=s` for one), each run on a new app with the simulation's
+settings, an empty store and its own database. A failing `Sim.equal!` or
+`Sim.check!` is reported with the seed and the run goes on, so one run shows
+all that went wrong. An app that defines no `simulations` has none: punk adds
+an empty list in the translation. Examples: `examples/shortener/`,
+`examples/tutorial/notes/` and `test/server-abi/` (a lost update that
+`Sim.together!` finds).

@@ -14,7 +14,10 @@ fn app() -> App {
         SimClock::at(UNIX_EPOCH),
         SeededRandom::new(1),
         MemKv::new(),
-        Settings::new().set("JWT_KEY", "a key of at least thirty-two bytes, for the ABI test"),
+        Settings::new().set(
+            "JWT_KEY",
+            "a key of at least thirty-two bytes, for the ABI test",
+        ),
     )
     .unwrap()
 }
@@ -66,7 +69,10 @@ fn a_short_signing_key_stops_the_app() {
     .err()
     .expect("a short key is refused");
     let message = format!("{error}");
-    assert!(message.contains("JWT_KEY should be a key of at least 32 bytes"), "{message}");
+    assert!(
+        message.contains("JWT_KEY should be a key of at least 32 bytes"),
+        "{message}"
+    );
     assert!(!message.contains("too short"), "{message}");
 }
 
@@ -222,4 +228,82 @@ fn mongo_error_preserves_code_and_message() {
         503,
         "11600:Mongo error returned by the test host",
     );
+}
+
+// --- Simulations (platforms/server/Sim.roc) ------------------------------------------------------
+
+/// The failures of the simulations of Roundtrip.punk with these seeds, by simulation.
+fn simulate(seeds: impl IntoIterator<Item = u64>) -> punk_server::sim::Report {
+    punk_server::sim::Simulations::new()
+        .seeds(seeds)
+        .database(|_| {
+            Some(SqlFixture {
+                reply: Err(DbError::new("08000", "no rows here")),
+                calls: Mutex::new(Vec::new()),
+            })
+        })
+        .documents(|_| {
+            Some(DocumentFixture {
+                reply: Ok(Vec::new()),
+                calls: Mutex::new(Vec::new()),
+            })
+        })
+        .run()
+}
+
+#[test]
+fn a_simulation_controls_the_clock_the_store_and_the_databases() {
+    let report = simulate([3]);
+    let world = report
+        .failures
+        .iter()
+        .find(|f| f.simulation == "the world")
+        .expect("the world reports its two deliberate failures");
+    assert_eq!(
+        world.problems,
+        ["expected \"expected\", got \"actual\"", "it goes on"],
+        "only the deliberate failures: the clock, the store and the outages behaved"
+    );
+    let bad = report
+        .failures
+        .iter()
+        .find(|f| f.simulation == "bad settings")
+        .expect("a simulation whose settings don't fit the app fails");
+    assert_eq!(bad.problems, ["JWT_KEY is missing"]);
+}
+
+#[test]
+fn together_interleaves_requests_by_the_seed_and_finds_a_lost_update() {
+    let lost_update = |seed: u64| {
+        simulate([seed])
+            .failures
+            .iter()
+            .find(|f| f.simulation == "two counts at the same time")
+            .map(|f| f.problems.clone())
+    };
+    let outcomes: Vec<_> = (1..=20).map(lost_update).collect();
+    // Some orders lose an increment, some don't.
+    assert!(
+        outcomes
+            .iter()
+            .any(|o| o.as_deref() == Some(&["expected \"2\", got \"1\"".to_owned()][..])),
+        "{outcomes:?}"
+    );
+    assert!(outcomes.iter().any(Option::is_none), "{outcomes:?}");
+    // The same seed, the same order.
+    for seed in 1..=20 {
+        assert_eq!(
+            lost_update(seed),
+            outcomes[seed as usize - 1],
+            "seed {seed}"
+        );
+    }
+}
+
+#[test]
+fn sim_outside_a_simulation_does_nothing() {
+    // In a running server `Sim` is inert: its requests answer 500, and never reach the app.
+    let response = app().handle(get("/sim"));
+    assert_eq!(response.status().as_u16(), 500);
+    assert_eq!(response.into_body(), b"Sim is for simulations\n");
 }

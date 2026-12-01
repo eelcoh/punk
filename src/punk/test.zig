@@ -130,6 +130,42 @@ test "equality takes records and tuples apart" {
     );
 }
 
+test "a server app gives the platform its simulations, an empty list when it has none" {
+    try check(
+        \\app [Settings, main] { Platform: platform "server" }
+        \\
+        \\x = 1
+    ,
+        \\app [Settings, main, simulations] { pf: platform "server" }
+        \\
+        \\x = 1
+        \\
+        \\simulations = []
+        \\
+    );
+    try check(
+        \\app [Settings, main] { Platform: platform "../platforms/server/main.roc" }
+        \\
+        \\simulations = []
+    ,
+        \\app [Settings, main, simulations] { pf: platform "../platforms/server/main.roc" }
+        \\
+        \\simulations = []
+        \\
+    );
+    // Not for the other platforms.
+    try check(
+        \\app [main!] { Platform: platform "cli" }
+        \\
+        \\x = 1
+    ,
+        \\app [main!] { pf: platform "cli" }
+        \\
+        \\x = 1
+        \\
+    );
+}
+
 test "fn _ for the () of an annotation takes no parameters" {
     try check(
         \\greet! : () => {}

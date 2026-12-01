@@ -293,6 +293,7 @@ fn sql_that_changes_the_session_is_refused() {
         "SELECT U&\"set!005fconfig\" UESCAPE '!' ('punk.user_id', 'ann', false)",
         "SELECT E'a\\'' , set_config('punk.user_id', 'ann', false) --'",
         "SELECT e'\\\\', set_config('punk.user_id', 'ann', false)",
+        "SELECT id FROM notes WHERE id = $1 -- x\rAND set_config('punk.user_id', 'x', true) IS NOT NULL",
     ] {
         assert!(changes_session(sql).is_some(), "{sql}");
     }

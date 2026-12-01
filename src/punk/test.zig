@@ -1620,6 +1620,8 @@ test "rules: the SQL of Sql.query fits the tables (P303)" {
     try checkRule(head ++ "q = Sql.query \"/* outer /* inner */ still */ SET ROLE postgres\" []\n", 35, 46, .sql_tables);
     try checkRule(head ++ "q = Sql.query \"SELECT U&\\\"set\\\\005fconfig\\\"('x', 'y', false)\" []\n", 35, 27, .sql_tables);
     try checkRule(head ++ "q = Sql.query \"SELECT url FROM links WHERE owner = current_setting('punk.user_id')\" []\n", 35, 68, .sql_tables);
+    // A `--` comment ends at a carriage return too.
+    try checkRule(head ++ "q id = Sql.query \"SELECT url FROM links WHERE id = $1 -- x\\rAND set_config('x', 'y', true) IS NOT NULL\" [ Sql.text id ]\n", 35, 65, .sql_tables);
     // An escape string ends where Postgres ends it: `\'` inside does not close it.
     try checkRule(head ++ "q = Sql.query \"SELECT url FROM links WHERE url = E'a\\\\'' OR set_config('x', 'y', false) = ''\" []\n", 35, 61, .sql_tables);
     try checkRule(head ++ "q = Sql.query \"SELECT url FROM links WHERE url = '' OR U&\\\"set!005fconfig\\\" UESCAPE '!' ('x', 'y', false) = ''\" []\n", 35, 77, .sql_tables);

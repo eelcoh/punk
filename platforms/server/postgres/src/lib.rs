@@ -617,10 +617,10 @@ fn changes_session(sql: &str) -> Option<&'static str> {
             i += 1;
             continue;
         }
-        // Line comment: `-- ...`
+        // Line comment: `-- ...`, which Postgres ends at `\n` or at `\r`.
         if b == b'-' && bytes.get(i + 1) == Some(&b'-') {
             i += 2;
-            while i < bytes.len() && bytes[i] != b'\n' {
+            while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
                 i += 1;
             }
             continue;

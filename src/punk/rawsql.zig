@@ -76,7 +76,8 @@ fn tokenize(a: Allocator, literal: []const u8) Allocator.Error![]Tok {
         } else if (c == ' ' or c == '\t' or c == '\n' or c == '\r') {
             i += 1;
         } else if (c == '-' and i + 1 < s.len and s[i + 1] == '-') {
-            while (i < s.len and s[i] != '\n' and !(s[i] == '\\' and i + 1 < s.len and s[i + 1] == 'n')) i += 1;
+            // Postgres ends a `--` comment at a line feed or a carriage return.
+            while (i < s.len and s[i] != '\n' and s[i] != '\r' and !(s[i] == '\\' and i + 1 < s.len and (s[i + 1] == 'n' or s[i + 1] == 'r'))) i += 1;
         } else if (c == '/' and i + 1 < s.len and s[i + 1] == '*') {
             var depth: usize = 1;
             i += 2;

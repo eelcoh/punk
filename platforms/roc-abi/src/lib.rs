@@ -35,6 +35,8 @@ static LIVE_BYTES: AtomicIsize = AtomicIsize::new(0);
 thread_local! {
     /// The same, for this thread only: a server checks that one request frees what it allocated.
     static THREAD_LIVE_BYTES: Cell<isize> = const { Cell::new(0) };
+    /// Optional per-request allocation cap: `(baseline_live_bytes, max_bytes)`.
+    static THREAD_LIMIT: Cell<Option<(isize, usize)>> = const { Cell::new(None) };
 }
 
 pub fn live_bytes() -> isize {
@@ -44,6 +46,34 @@ pub fn live_bytes() -> isize {
 /// What this thread allocated minus what it freed.
 pub fn thread_live_bytes() -> isize {
     THREAD_LIVE_BYTES.with(Cell::get)
+}
+
+/// Runs `f` with an optional cap on live Roc bytes allocated on this thread (measured relative to
+/// the thread's live bytes on entry). Restores the previous cap when `f` returns or unwinds.
+pub fn with_thread_limit<R>(limit: Option<usize>, f: impl FnOnce() -> R) -> R {
+    struct Reset(Option<(isize, usize)>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            THREAD_LIMIT.with(|c| c.set(self.0));
+        }
+    }
+    let next = limit.map(|max| (thread_live_bytes(), max));
+    let prev = THREAD_LIMIT.with(|c| c.replace(next));
+    let _reset = Reset(prev);
+    f()
+}
+
+/// Checks whether allocating `additional` more bytes on this thread stays within the active
+/// [`with_thread_limit`] cap. Returns `Err(limit)` if it would exceed the cap.
+pub fn check_thread_limit(additional: usize) -> Result<(), usize> {
+    let Some((base, limit)) = THREAD_LIMIT.with(Cell::get) else {
+        return Ok(());
+    };
+    let used = (thread_live_bytes() - base).max(0) as usize;
+    match used.checked_add(additional) {
+        Some(next) if next <= limit => Ok(()),
+        _ => Err(limit),
+    }
 }
 
 fn count(bytes: isize) {
@@ -66,9 +96,17 @@ pub fn out_of_memory() -> ! {
     std::process::exit(1)
 }
 
+fn memory_limit_exceeded(limit: usize) -> ! {
+    eprintln!("Host error: request exceeded memory limit ({limit} bytes)");
+    std::process::exit(1)
+}
+
 pub fn allocate(length: usize, alignment: usize) -> *mut u8 {
     let pre = prefix(alignment);
     let total = length.checked_add(pre).unwrap_or_else(|| out_of_memory());
+    if let Err(limit) = check_thread_limit(total) {
+        memory_limit_exceeded(limit);
+    }
     // SAFETY: the layout is never zero-sized (it holds at least the prefix), and the size is
     // written inside the block, in the word before the data.
     unsafe {
@@ -106,6 +144,11 @@ pub unsafe fn reallocate(data: *mut u8, new_length: usize, alignment: usize) -> 
     // the alignment of the old layout and the bytes of the old block.
     unsafe {
         let total = data.cast::<usize>().sub(1).read();
+        if let Some(growth) = new_total.checked_sub(total) {
+            if let Err(limit) = check_thread_limit(growth) {
+                memory_limit_exceeded(limit);
+            }
+        }
         let base = alloc::realloc(data.sub(pre), layout(total, alignment), new_total);
         if base.is_null() {
             out_of_memory();
@@ -456,5 +499,28 @@ mod tests {
         assert!(thread_live_bytes() > before);
         drop((list, pairs, bytes));
         assert_eq!(thread_live_bytes(), before);
+    }
+
+    #[test]
+    fn thread_limit_tracks_live_budget_and_reclaims_on_drop() {
+        // Without a limit, any allocation size checks OK.
+        assert_eq!(check_thread_limit(1024 * 1024), Ok(()));
+
+        with_thread_limit(Some(256), || {
+            assert_eq!(check_thread_limit(256), Ok(()));
+            assert_eq!(check_thread_limit(257), Err(256));
+
+            let s = RocStr::new("a heap-allocated string longer than 23 bytes!");
+            // Consumed ~61 bytes (45 bytes + 8 refcount + 8 prefix).
+            assert_eq!(check_thread_limit(100), Ok(()));
+            assert_eq!(check_thread_limit(240), Err(256));
+
+            // Dropping reclaims the budget.
+            drop(s);
+            assert_eq!(check_thread_limit(256), Ok(()));
+        });
+
+        // Restored after scope exits.
+        assert_eq!(check_thread_limit(1024 * 1024), Ok(()));
     }
 }

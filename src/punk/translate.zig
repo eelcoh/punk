@@ -2295,6 +2295,11 @@ pub const Emitter = struct {
     /// `Db.query` after `import pf.Sql as Db`, `query` when it is exposed):
     /// its SQL has to be written in the program (rule P301).
     sql_query_names: std.ArrayList([]const u8) = .empty,
+    /// The names that mean the platform's `Secret.fromText` here (rule P104):
+    /// only allowed inside an `expect` test.
+    secret_from_text_names: std.ArrayList([]const u8) = .empty,
+    /// Nesting depth inside `expect` tests while emitting.
+    test_depth: usize = 0,
     /// The names that mean a function of the platform's `Mongo`, `Filter`
     /// or `Update` whose first argument names a collection or a field
     /// (`Mongo.collection`, `Filter.equals`, `equals` when it is exposed):
@@ -2656,6 +2661,8 @@ pub const Emitter = struct {
                     }
                 },
                 .expect => |b| {
+                    e.test_depth += 1;
+                    defer e.test_depth -= 1;
                     try e.w("expect ");
                     try e.emitBody(b);
                 },
@@ -2945,6 +2952,8 @@ pub const Emitter = struct {
                 try e.emitType(an.ty, false);
             },
             .expect => |b| {
+                e.test_depth += 1;
+                defer e.test_depth -= 1;
                 try e.w("expect ");
                 try e.emitBody(b);
             },
@@ -3371,6 +3380,14 @@ pub const Emitter = struct {
                     while (names.next()) |n| try e.doc_exposed.append(e.a, n);
                 }
             }
+            if (imp.package != null and std.mem.eql(u8, imp.module, "Secret")) {
+                try e.secret_from_text_names.append(e.a, try std.fmt.allocPrint(e.a, "{s}.fromText", .{imp.alias}));
+                try e.secret_from_text_names.append(e.a, try std.fmt.allocPrint(e.a, "{s}.from_text", .{imp.alias}));
+                if (imp.exposing) |list| {
+                    var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
+                    while (names.next()) |n| if (std.mem.eql(u8, n, "fromText") or std.mem.eql(u8, n, "from_text")) try e.secret_from_text_names.append(e.a, n);
+                }
+            }
             if (imp.package == null or !std.mem.eql(u8, imp.module, "Sql")) continue;
             try e.sql_query_names.append(e.a, try std.fmt.allocPrint(e.a, "{s}.query", .{imp.alias}));
             const list = imp.exposing orelse continue;
@@ -3382,6 +3399,17 @@ pub const Emitter = struct {
     fn isSqlQuery(e: *Emitter, name: []const u8) bool {
         for (e.sql_query_names.items) |n| if (std.mem.eql(u8, n, name)) return true;
         return false;
+    }
+
+    fn isSecretFromText(e: *Emitter, name: []const u8) bool {
+        for (e.secret_from_text_names.items) |n| if (std.mem.eql(u8, n, name)) return true;
+        return false;
+    }
+
+    fn checkSecretFromText(e: *Emitter, name: []const u8) Error!void {
+        if (e.test_depth == 0 and e.isSecretFromText(name)) {
+            return e.errAtRule(name, .secret_from_text_outside_test, try std.fmt.allocPrint(e.a, "'{s}' is only allowed inside an 'expect' test. Read secrets from settings with Config.secret or Config.signingKey instead of writing them in the program.", .{name}));
+        }
     }
 
     fn mongoName(e: *Emitter, name: []const u8) ?MongoName {
@@ -3724,6 +3752,7 @@ pub const Emitter = struct {
         const func = call.func;
         const args = call.args;
         const f_ident = if (func.* == .paren and func.paren.* == .ident) func.paren else func;
+        if (f_ident.* == .ident) try e.checkSecretFromText(f_ident.ident);
         if (f_ident.* == .ident and e.isSqlQuery(f_ident.ident)) try e.checkSqlLiteral(f_ident.ident, args);
         if (f_ident.* == .ident) if (e.mongoName(f_ident.ident)) |m| try e.checkMongoName(f_ident.ident, m, args);
         if (f_ident.* == .ident) try e.checkMongoStage(f_ident.ident, args);
@@ -3944,6 +3973,7 @@ pub const Emitter = struct {
     pub fn emitExpr(e: *Emitter, x: *Expr) Error!void {
         switch (x.*) {
             .ident => |name| {
+                try e.checkSecretFromText(name);
                 // `Sql.query` as a value would let SQL in that isn't in the program.
                 if (e.isSqlQuery(name)) try e.checkSqlLiteral(name, &.{});
                 if (e.mongoName(name)) |m| try e.checkMongoName(name, m, &.{});

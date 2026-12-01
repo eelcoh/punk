@@ -39,10 +39,10 @@ the threat model. In order of how much punk is designed around them:
 
 Business logic that is wrong but well-formed (a discount computed with the
 wrong rate, an endpoint that is public but should not be) is not something a
-type system can rule out. punk's answer there is tests (`expect` in the
-module, the spec in Rust today, effectful tests later, roadmap K5), and code
-that is short enough to review. That is a claim about productivity, measured
-in K3, not a security promise.
+type system can rule out. punk's answer there is tests (`expect` and `expect!`
+effectful tests in the module, deterministic simulations on ambit's `sim`
+backend, roadmap K5), and code that is short enough to review. That is a claim
+about productivity, measured in K3, not a security promise.
 
 ## Trust boundaries
 
@@ -283,11 +283,12 @@ wrong layout.
   allocated (`thread_live_bytes`). Upstream Roc is merged only behind the
   golden tests and the server spec. The sandbox (T5) limits what a memory
   error could reach.
-- **Not covered.** No fuzzing of the translator, the query compiler or the ABI
-  yet (K1). No differential tests against equivalent Roc programs yet. The
-  generated SQL is checked by golden tests, not by a property that every
-  value is a parameter.
-- **Evidence.** Golden tests, translator unit tests, the server spec with the
+- **Not covered.** No fuzzing of the query compiler or the ABI yet (K1;
+  the translator, formatter, `punk check --json` fixes and `json` package are
+  fuzzed in CI via `test/fuzz.sh`). No differential tests against equivalent
+  Roc programs yet.
+- **Evidence.** Golden tests, translator unit tests, `test/fuzz.sh`
+  (`src/punk/fuzz.zig` and `test/fuzz/fuzz_json.py`), the server spec with the
   leak check.
 
 ### T7. HTTP-level attacks
@@ -460,10 +461,13 @@ fix.
 - **Row-level security**: the Postgres tests in
   `platforms/server/postgres/src/tests.rs`, against a real database in CI.
 - **The sandbox**: ambit's lockdown tests and acceptance runs.
-- **Next** (roadmap K1, K5): fuzzing the translator, the query compiler, the
-  JSON parser and the ABI; property tests that generated SQL only ever has
-  values as parameters; deterministic simulation of failures through ambit's
-  `sim` backend.
+- **Fuzzing**: `test/fuzz.sh` (`src/punk/fuzz.zig` for the translator,
+  formatter and `punk check --json` fixes; `test/fuzz/fuzz_json.py` for the
+  `json` package).
+- **Simulations**: `expect!` tests and `Sim.together!` deterministic
+  simulations on ambit's `sim` backend (K5).
+- **Next** (roadmap K1): fuzzing the query compiler and the ABI, and property
+  tests that generated SQL only ever has values as parameters.
 
 When a claim in the README changes, this document changes in the same pull
 request.

@@ -150,8 +150,10 @@ stdout (`src/punk/roc/json.zig`): per problem the severity, a stable `code`
 (`P101` for a punk rule, `P001` for other punk syntax errors,
 `roc/type-mismatch` for what the type checker finds), the title, the place in
 the `.punk` file (1-based line and column, and where it ends) and the message
-as plain text. `fix` is there for a replacement text, but nothing fills it
-yet. The exit code is 1 when there are errors.
+as plain text. When there is one obvious change, `fix` holds a `title` and
+non-overlapping `edits` (`file`, `line`, `column`, `endLine`, `endColumn`,
+`oldText`, `newText`) that an agent or editor can apply directly (null
+otherwise). The exit code is 1 when there are errors.
 
 **`llms.txt`** is the reference for an agent that has never seen punk:
 the tools, the syntax, the differences from Elm and from Roc, the error
@@ -393,6 +395,8 @@ tool or an agent can recognise it without reading the text
 | `P101` | `crash` is only allowed inside an `expect` test. A program returns a `Result` or `Maybe` instead of stopping halfway. |
 | `P102` | `dbg` is only allowed inside an `expect` test, so no debug output stays behind. |
 | `P103` | The modules of a program are `.punk` files. A Roc file next to it would be compiled with it without punk's rules (`crash`, SQL made from text), so importing one is an error; Roc code comes in as a package, which can't reach the platform's effects. |
+| `P104` | An `expect!` test (with effects) belongs in the app module of a server app. |
+| `P105` | `Secret.fromText` is only allowed inside an `expect` or `expect!` test. Read secrets from settings (`Config.secret` / `Config.signingKey`) instead of writing them in the program. |
 | `P201` | Everything a module exposes has a type annotation (with `exposing (..)`: every top-level value). Apps are exempt: the platform fixes the type of `main!`. |
 | `P301` | The SQL of `Sql.query` (server platform) is a string literal without `${...}`, and `Sql.query` is only used by calling it. Values go in as parameters (`$1`), so no request can change what a query does. |
 | `P303` | The SQL of `Sql.query` names only tables the module declares (`table links : Link`) and their columns; a bare column is in one table only; each parameter `$n` has the `Sql` type of the column it is compared with or goes into, `LIMIT`/`OFFSET` take `Sql.int`, `Sql.null` only goes into a `Maybe` column, and the list gives exactly `$1` up to the last one. It doesn't change settings or the role (`SET`, `RESET`, `DISCARD`, `DO`, `set_config`, or text naming `punk.user_id`): the policies read the user from those settings, and on a connection of the pool such a change would outlive the request. What the check doesn't read (columns of a `WITH` or subquery, `$1::text`) Postgres checks when it prepares the query. |
@@ -403,6 +407,8 @@ tool or an agent can recognise it without reading the text
 | `P403` | A query uses columns its table has, with values of their type. |
 | `P404` | A query only does what its table's policy allows, and `Db.runAs!` and `Db.transactionAs!` are only used where a policy looks at the user. |
 | `P405` | The tables are what the last version of `schema.sql` says; a changed table has a `migrate` until `punk check --schema` has added its version (src/punk/migrate.zig). |
+| `P501` | The program does only what its `punk.toml` allows: the platform's clock, randomness, log, key-value store and files, and the Postgres tables (with their operations) and Mongo collections it names (`src/punk/capabilities.zig`). |
+| `P502` | `punk.toml` is one punk can read: its tables, keys and values are the ones it knows, and a library's `main.roc` matches its `[package]`. |
 
 ```
 Day01.punk:12:9: P101: 'crash' is only allowed inside an 'expect' test. A program must not stop halfway: ...

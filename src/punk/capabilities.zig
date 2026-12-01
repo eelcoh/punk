@@ -129,6 +129,7 @@ pub fn collect(e: *Emitter, items: []const Item) Error!void {
     for (items) |item| switch (item.kind) {
         .def => |d| try w.block(d.body),
         .expect => |b| try w.block(b),
+        .expect_fx => |x| try w.block(x.body),
         .raw, .anno, .type_alias, .type_nominal, .table, .migrate => {},
     };
 }
@@ -608,8 +609,8 @@ pub const Summary = struct {
 pub const Located = struct { use: Use, file: []const u8, line: u32 };
 
 /// The text of `capabilities.json`: what the program uses (in the shape of
-/// `punk.toml`'s capabilities), and where.
-pub fn json(a: Allocator, platform: []const u8, summary: Summary, located: []const Located) Allocator.Error![]const u8 {
+/// `punk.toml`'s capabilities), its `[limits]` when declared, and where.
+pub fn json(a: Allocator, platform: []const u8, summary: Summary, located: []const Located, limit_list: []const Limit) Allocator.Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     try out.appendSlice(a, "{\n  \"platform\": ");
     try jsonString(a, &out, platform);
@@ -651,6 +652,16 @@ pub fn json(a: Allocator, platform: []const u8, summary: Summary, located: []con
         try out.appendSlice(a, "] }");
     }
     try out.appendSlice(a, if (first) "},\n" else "\n  },\n");
+    if (limit_list.len > 0) {
+        try out.appendSlice(a, "  \"limits\": {");
+        for (limit_list, 0..) |l, i| {
+            try out.appendSlice(a, if (i == 0) "\n    " else ",\n    ");
+            try jsonString(a, &out, l.key);
+            try out.appendSlice(a, ": ");
+            try jsonString(a, &out, l.value);
+        }
+        try out.appendSlice(a, "\n  },\n");
+    }
     try out.appendSlice(a, "  \"uses\": [");
     for (located, 0..) |l, i| {
         try out.appendSlice(a, if (i == 0) "\n    " else ",\n    ");

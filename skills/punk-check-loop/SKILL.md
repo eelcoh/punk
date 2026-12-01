@@ -21,7 +21,8 @@ loop is clean.
    often caused by earlier ones.
 5. When there are no errors and no warnings (a warning also fails a build),
    run the tests: `punk test File.punk` for `expect`s, and for a server or
-   terminal app, `cargo test` in its Rust crate.
+   terminal app, `cargo test` in its Rust crate (for a server it runs the
+   app's `expect!` tests and simulations).
 
 ## Readability pass
 

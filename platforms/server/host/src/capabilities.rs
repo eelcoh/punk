@@ -1,0 +1,315 @@
+//! Reading `capabilities.json`, the file `punk check --schema` writes next to an app: what the
+//! program uses (`"capabilities"`) and its `[limits]` from `punk.toml` (`"limits"`). The wiring
+//! of an app reads it to lock the app down: the Postgres GRANTs (`punk-server-postgres`) and the
+//! server's [`Limits`](crate::Limits).
+//!
+//! The file is small and written by punk, so this is a small, strict JSON reader with no crates
+//! of its own; it keeps the whole document so a key is only ever found in its own place.
+
+/// A JSON value. Numbers keep their text: `capabilities.json` has none that punk reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Json {
+    Null,
+    Bool(bool),
+    Number(String),
+    String(String),
+    Array(Vec<Json>),
+    Object(Vec<(String, Json)>),
+}
+
+impl Json {
+    /// Parses a whole JSON document.
+    pub fn parse(text: &str) -> Result<Json, String> {
+        let mut p = Reader {
+            s: text.as_bytes(),
+            i: 0,
+            depth: 0,
+        };
+        let value = p.value()?;
+        p.skip_ws();
+        if p.i != p.s.len() {
+            return Err(p.err("text after the JSON value"));
+        }
+        Ok(value)
+    }
+
+    /// The value of `key` when this is an object that has it.
+    pub fn get(&self, key: &str) -> Option<&Json> {
+        match self {
+            Json::Object(fields) => fields.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+}
+
+/// How deep arrays and objects may nest; `capabilities.json` needs three.
+const MAX_DEPTH: usize = 32;
+
+struct Reader<'a> {
+    s: &'a [u8],
+    i: usize,
+    depth: usize,
+}
+
+impl Reader<'_> {
+    fn err(&self, msg: &str) -> String {
+        format!("capabilities.json: {msg} at byte {}", self.i)
+    }
+
+    fn skip_ws(&mut self) {
+        while self.i < self.s.len() && matches!(self.s[self.i], b' ' | b'\t' | b'\n' | b'\r') {
+            self.i += 1;
+        }
+    }
+
+    fn eat(&mut self, b: u8) -> bool {
+        self.skip_ws();
+        if self.s.get(self.i) == Some(&b) {
+            self.i += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect(&mut self, b: u8) -> Result<(), String> {
+        if self.eat(b) {
+            Ok(())
+        } else {
+            Err(self.err(&format!("expected '{}'", b as char)))
+        }
+    }
+
+    fn value(&mut self) -> Result<Json, String> {
+        self.skip_ws();
+        match self.s.get(self.i).copied() {
+            Some(b'"') => Ok(Json::String(self.string()?)),
+            Some(b'{') => {
+                self.nest()?;
+                self.i += 1;
+                let mut fields = Vec::new();
+                if !self.eat(b'}') {
+                    loop {
+                        self.skip_ws();
+                        let key = self.string()?;
+                        self.expect(b':')?;
+                        let value = self.value()?;
+                        fields.push((key, value));
+                        if self.eat(b',') {
+                            continue;
+                        }
+                        self.expect(b'}')?;
+                        break;
+                    }
+                }
+                self.depth -= 1;
+                Ok(Json::Object(fields))
+            }
+            Some(b'[') => {
+                self.nest()?;
+                self.i += 1;
+                let mut items = Vec::new();
+                if !self.eat(b']') {
+                    loop {
+                        items.push(self.value()?);
+                        if self.eat(b',') {
+                            continue;
+                        }
+                        self.expect(b']')?;
+                        break;
+                    }
+                }
+                self.depth -= 1;
+                Ok(Json::Array(items))
+            }
+            Some(b't') => self.word("true", Json::Bool(true)),
+            Some(b'f') => self.word("false", Json::Bool(false)),
+            Some(b'n') => self.word("null", Json::Null),
+            Some(b'-' | b'0'..=b'9') => {
+                let start = self.i;
+                while self.i < self.s.len()
+                    && matches!(
+                        self.s[self.i],
+                        b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9'
+                    )
+                {
+                    self.i += 1;
+                }
+                Ok(Json::Number(
+                    String::from_utf8_lossy(&self.s[start..self.i]).into_owned(),
+                ))
+            }
+            Some(_) => Err(self.err("expected a JSON value")),
+            None => Err(self.err("unexpected end of JSON")),
+        }
+    }
+
+    fn nest(&mut self) -> Result<(), String> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(self.err("nested too deeply"));
+        }
+        Ok(())
+    }
+
+    fn word(&mut self, word: &str, value: Json) -> Result<Json, String> {
+        if self.s[self.i..].starts_with(word.as_bytes()) {
+            self.i += word.len();
+            Ok(value)
+        } else {
+            Err(self.err("expected a JSON value"))
+        }
+    }
+
+    fn string(&mut self) -> Result<String, String> {
+        if self.s.get(self.i) != Some(&b'"') {
+            return Err(self.err("expected a string"));
+        }
+        self.i += 1;
+        let mut out: Vec<u8> = Vec::new();
+        while let Some(&b) = self.s.get(self.i) {
+            self.i += 1;
+            match b {
+                b'"' => {
+                    return String::from_utf8(out).map_err(|_| self.err("a string is not UTF-8"));
+                }
+                b'\\' => {
+                    let esc = *self
+                        .s
+                        .get(self.i)
+                        .ok_or_else(|| self.err("unterminated escape"))?;
+                    self.i += 1;
+                    let ch = match esc {
+                        b'"' => '"',
+                        b'\\' => '\\',
+                        b'/' => '/',
+                        b'b' => '\u{8}',
+                        b'f' => '\u{c}',
+                        b'n' => '\n',
+                        b'r' => '\r',
+                        b't' => '\t',
+                        b'u' => {
+                            let hex = self
+                                .s
+                                .get(self.i..self.i + 4)
+                                .and_then(|h| std::str::from_utf8(h).ok())
+                                .and_then(|h| u32::from_str_radix(h, 16).ok())
+                                .ok_or_else(|| self.err("bad unicode escape"))?;
+                            self.i += 4;
+                            // punk writes no surrogate pairs; refuse them rather than guess.
+                            char::from_u32(hex).ok_or_else(|| self.err("bad unicode escape"))?
+                        }
+                        _ => return Err(self.err("unknown escape")),
+                    };
+                    let mut buf = [0u8; 4];
+                    out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                }
+                0x00..=0x1f => return Err(self.err("a control character in a string")),
+                _ => out.push(b),
+            }
+        }
+        Err(self.err("unterminated string"))
+    }
+}
+
+/// The tables of `"capabilities"."postgres"` and the operations the program does on each
+/// (`"read"`, `"insert"`, `"update"`, `"delete"`), in the order of the file. Empty when the
+/// program doesn't use Postgres.
+pub fn postgres_tables(capabilities_json: &str) -> Result<Vec<(String, Vec<String>)>, String> {
+    let doc = Json::parse(capabilities_json)?;
+    let Some(postgres) = doc.get("capabilities").and_then(|c| c.get("postgres")) else {
+        return Ok(Vec::new());
+    };
+    let Json::Object(tables) = postgres else {
+        return Err(
+            "capabilities.json: \"capabilities\".\"postgres\" must be an object".to_owned(),
+        );
+    };
+    let mut out = Vec::with_capacity(tables.len());
+    for (table, ops) in tables {
+        let Json::Array(ops) = ops else {
+            return Err(format!(
+                "capabilities.json: the operations on table {table:?} must be a list"
+            ));
+        };
+        let ops = ops
+            .iter()
+            .map(|op| match op {
+                Json::String(s) => Ok(s.clone()),
+                _ => Err(format!(
+                    "capabilities.json: an operation on table {table:?} is not text"
+                )),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        out.push((table.clone(), ops));
+    }
+    Ok(out)
+}
+
+/// The `"limits"` object: each limit's name and its text (`"memory": "128Mi"`). Empty when the
+/// app's `punk.toml` declares none.
+pub fn limits(capabilities_json: &str) -> Result<Vec<(String, String)>, String> {
+    let doc = Json::parse(capabilities_json)?;
+    let Some(limits) = doc.get("limits") else {
+        return Ok(Vec::new());
+    };
+    let Json::Object(fields) = limits else {
+        return Err("capabilities.json: \"limits\" must be an object".to_owned());
+    };
+    fields
+        .iter()
+        .map(|(k, v)| match v {
+            Json::String(s) => Ok((k.clone(), s.clone())),
+            _ => Err(format!("capabilities.json: the limit {k:?} is not text")),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_tables_and_limits_from_their_own_place() {
+        // A table and a collection named `limits` are not the limits.
+        let json = r#"{
+          "platform": "server",
+          "capabilities": {
+            "postgres": { "limits": ["read"], "café": ["insert"] },
+            "mongo": { "collections": ["limits"] }
+          },
+          "limits": { "memory": "128Mi" },
+          "uses": [ { "capability": "postgres limits read", "code": "Db.all", "file": "A.punk", "line": 3 } ]
+        }"#;
+        assert_eq!(
+            postgres_tables(json).unwrap(),
+            vec![
+                ("limits".to_owned(), vec!["read".to_owned()]),
+                ("café".to_owned(), vec!["insert".to_owned()]),
+            ]
+        );
+        assert_eq!(
+            limits(json).unwrap(),
+            vec![("memory".to_owned(), "128Mi".to_owned())]
+        );
+
+        let none =
+            r#"{"platform":"server","capabilities":{"postgres":{"limits":["read"]}},"uses":[]}"#;
+        assert!(limits(none).unwrap().is_empty());
+        assert!(
+            postgres_tables(r#"{"capabilities":{}}"#)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn refuses_what_is_not_json() {
+        assert!(Json::parse(r#"{"a": }"#).is_err());
+        assert!(Json::parse(r#"{"a": 1} x"#).is_err());
+        assert!(Json::parse("\"unterminated").is_err());
+        assert!(Json::parse(&"[".repeat(100)).is_err());
+        assert!(postgres_tables(r#"{"capabilities":{"postgres":{"t":"read"}}}"#).is_err());
+        assert!(limits(r#"{"limits":["memory"]}"#).is_err());
+    }
+}

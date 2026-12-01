@@ -34,8 +34,7 @@ ambit-server-hermit = { @ambit@ }
 hermit = { git = "https://github.com/hermit-os/hermit-rs.git", tag = "hermit-0.13.2", default-features = false, features = ["acpi", "pci", "tcp", "dhcpv4", "dns", "virtio-net"] }
 
 [dev-dependencies]
-ambit-server-sim = { @ambit@ }
-# The app's simulations (`simulations` in ../@App@.punk): tests/simulations.rs.
+# The app's tests in punk (`expect!` and `simulations` in ../@App@.punk): tests/punk.rs.
 punk-server = { @punk:platforms/server/host@, features = ["sim"] }
 
 [profile.release]

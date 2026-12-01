@@ -202,8 +202,9 @@ punk test Notes.punk
 ```
 
 They test what is pure: decoders, encoders, helpers. What does effects, a
-request through `handle!` to the database, is tested by `server/tests/` in
-Rust, on a real Postgres (see [the next page](migration.md#test-it)).
+request through `handle!` to the database, is tested by `expect!`: also in
+punk, next to the code, on a real Postgres (see [the next
+page](migration.md#test-it)).
 
 ## Run it
 

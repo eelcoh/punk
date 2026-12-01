@@ -40,12 +40,25 @@ See **Style** in that reference for module boundaries and server layout.
 punk fmt App.punk
 punk check --json App.punk      # fix the first problem, repeat
 punk test App.punk              # the expect tests next to the code
-cd server && cargo test --locked  # the simulations and the spec (needs PUNK_TEST_POSTGRES for Postgres)
+cd server && cargo test --locked  # the expect! tests and simulations (needs PUNK_TEST_POSTGRES for Postgres)
 ```
 
-Test the API with `simulations` in the app (`Sim.request!`, `Sim.together!`,
-`Sim.down!`, `Sim.equal!`; see llms.txt): they run with 20 seeds, and a
-failure names its seed (`PUNK_SIM_SEED=<seed>` runs it again).
+Tests are written in punk, in the app, never in Rust:
+
+- `expect` for pure functions (a route, a decoder, a rule).
+- `expect! "what it shows"` for the API: `Sim.request!` sends a request to
+  the app on a database of its own, `Sim.equal! expected actual` and
+  `Sim.check! "why" condition` check the answer. For a changed table, start
+  at the old version: `Sim.migrate! 3`, rows as they were with `Sim.sql!`,
+  then `Sim.migrate! 4` and check what the API shows. Settings come from
+  `testSettings`; a token from `Sim.signedToken! key claims`.
+- `simulations` for time, outages and requests at the same time
+  (`Sim.together!`, `Sim.advance!`, `Sim.down!`): they run with 20 seeds,
+  and a failure names its seed (`PUNK_SIM_SEED=<seed>` runs it again).
+
+`PUNK_ONLY=<part of a name> cargo test` runs only those tests. See
+llms.txt for every `Sim` function. `server/tests/punk.rs` only runs them:
+don't add tests there.
 
 Skills: `punk-check-loop`, `punk-endpoint` (a new route), `punk-migration`
 (a changed table).

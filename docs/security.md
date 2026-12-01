@@ -138,8 +138,8 @@ an id of one kind with another, `crash` to get past a type error.
     a subquery or `WITH` is left to Postgres when the statement is prepared.
     It does not look at *what* the SQL does, only at the names and
     parameters ([gap 2](#gap-2-raw-sql-can-change-who-the-database-thinks-the-user-is)).
-  - `Secret.fromText` is meant for tests but is allowed anywhere, so a key
-    can be written into the source. Not a compile error today.
+  - `Secret.fromText` is only allowed inside `expect` and `expect!` tests
+    (P105), so a key can't be written into the program itself.
 - **Evidence.** Golden tests per rule (`test/golden/`), translator unit
   tests. Bypass attempts in this document.
 
@@ -445,7 +445,6 @@ fix.
 
 ### Smaller ones
 
-- `Secret.fromText` allowed outside tests (T1).
 - Release workflow actions pinned by tag (T8).
 - No `cargo ambit check` (dependency allow-list, cackle, attack-surface
   report) on punk's hosts (T8).

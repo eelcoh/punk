@@ -1,8 +1,8 @@
 diff --git a/Notes.punk b/Notes.punk
-index 4adedec..6fa312a 100644
+index ec462df..6b4b8cd 100644
 --- a/Notes.punk
 +++ b/Notes.punk
-@@ -25,10 +25,14 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
+@@ -23,10 +23,14 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
  - `POST /notes` with `{"title": "...", "body": "..."}`: a new note, 201 with the note.
  - `GET /notes/<id>`: one note, 404 if there is none.
  - `DELETE /notes/<id>`: removes it, 204.
@@ -20,7 +20,7 @@ index 4adedec..6fa312a 100644
  -}
  
  -- ANCHOR: settings
-@@ -64,6 +68,7 @@ type alias Note =
+@@ -62,6 +66,7 @@ type alias Note =
      , body : Str
      , created : Posix
      , owner : Str
@@ -28,7 +28,7 @@ index 4adedec..6fa312a 100644
      }
  
  -- The notes, one row each. Everyone reads them; a user writes, changes
-@@ -78,13 +83,17 @@ table notes : Note
+@@ -76,13 +81,17 @@ table notes : Note
  
  -- In version 3 of schema.sql notes got an owner. Its migration was
  -- `fn old = { old | owner = "" }`: the notes from before belong to nobody.
@@ -48,7 +48,7 @@ index 4adedec..6fa312a 100644
          |> Db.sortByDescending (fn note = note.created)
          |> Db.all
  
-@@ -94,6 +103,12 @@ findNote id =
+@@ -92,6 +101,12 @@ findNote id =
          |> Db.filter (fn note = note.id == id)
          |> Db.first
  
@@ -61,7 +61,7 @@ index 4adedec..6fa312a 100644
  removeNote : Uuid -> Db.Query Int
  removeNote id =
      notes
-@@ -107,13 +122,27 @@ removeNote id =
+@@ -105,13 +120,27 @@ removeNote id =
  type alias NewNote =
      { title : Str
      , body : Str
@@ -90,7 +90,7 @@ index 4adedec..6fa312a 100644
  
  -- JSON out: what a client gets.
  encodeNote : Note -> Value
-@@ -124,6 +153,7 @@ encodeNote note =
+@@ -122,6 +151,7 @@ encodeNote note =
          , ("body", E.string note.body)
          , ("created", E.string (Time.toIso8601 note.created))
          , ("owner", E.string note.owner)
@@ -98,7 +98,7 @@ index 4adedec..6fa312a 100644
          ]
  
  -- ANCHOR_END: json
-@@ -136,6 +166,7 @@ type Route
+@@ -134,6 +164,7 @@ type Route
      | CreateNote
      | ShowNote Uuid
      | RemoveNote Uuid
@@ -106,7 +106,7 @@ index 4adedec..6fa312a 100644
  
  -- The route of a request, from its method and the parts of its path;
  -- `Nothing` when the API has no such route.
-@@ -146,6 +177,10 @@ toRoute req =
+@@ -144,6 +175,10 @@ toRoute req =
          (Post, ["notes"]) -> Just CreateNote
          (Get, ["notes", id]) -> Maybe.map ShowNote (Uuid.fromString id)
          (Delete, ["notes", id]) -> Maybe.map RemoveNote (Uuid.fromString id)
@@ -117,7 +117,7 @@ index 4adedec..6fa312a 100644
          _ -> Nothing
  
  expect toRoute (Http.request Get "/notes") == Just AllNotes
-@@ -166,6 +201,10 @@ expect toRoute (Http.request Put "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a")
+@@ -164,6 +199,10 @@ expect toRoute (Http.request Put "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a")
  
  expect toRoute (Http.request Get "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a/comments") == Nothing
  
@@ -128,7 +128,7 @@ index 4adedec..6fa312a 100644
  -- ANCHOR_END: route-type
  
  -- ANCHOR: routes
-@@ -193,6 +232,10 @@ route! config req =
+@@ -191,6 +230,10 @@ route! config req =
              case user! config req of
                  Ok user -> remove! user id
                  Err problem -> Ok (unauthorized! problem)
@@ -139,7 +139,7 @@ index 4adedec..6fa312a 100644
          Nothing -> Ok (problemJson 404 "not found")
  
  -- ANCHOR_END: routes
-@@ -282,8 +325,9 @@ expect
+@@ -280,8 +323,9 @@ expect
  -- ANCHOR: handlers
  list! : () => Result Response _
  list! () =
@@ -151,7 +151,7 @@ index 4adedec..6fa312a 100644
  
  create! : User -> List U8 => Result Response _
  create! user body =
-@@ -296,6 +340,7 @@ create! user body =
+@@ -294,6 +338,7 @@ create! user body =
                  , body = new.body
                  , created = Time.now! ()
                  , owner = user.id
@@ -159,7 +159,7 @@ index 4adedec..6fa312a 100644
                  }
              _ = try Db.runAs! user (Db.insert note notes)
              Ok (json 201 (encodeNote note))
-@@ -314,6 +359,16 @@ remove! user id =
+@@ -312,6 +357,16 @@ remove! user id =
      else
          Ok { status = 204, headers = [], body = [] }
  
@@ -176,7 +176,7 @@ index 4adedec..6fa312a 100644
  -- ANCHOR_END: handlers
  
  -- ANCHOR: helpers
-@@ -343,7 +398,15 @@ problemJson status message =
+@@ -341,7 +396,15 @@ problemJson status message =
  -- Tests next to the code: `punk test Notes.punk` runs them.
  expect
      decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\", \"body\": \"2 litres\"}")
@@ -193,7 +193,7 @@ index 4adedec..6fa312a 100644
  
  expect
      decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\"}")
-@@ -361,10 +424,11 @@ milk =
+@@ -359,12 +422,13 @@ milk =
                  , body = "2 litres"
                  , created = Time.millisToPosix 1795521600000
                  , owner = "ada"
@@ -205,7 +205,79 @@ index 4adedec..6fa312a 100644
      Maybe.map (fn note = E.encode 0 (encodeNote note)) milk
 -        == Just "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Milk\",\"body\":\"2 litres\",\"created\":\"2026-11-24T12:00:00.000Z\",\"owner\":\"ada\"}"
 +        == Just "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Milk\",\"body\":\"2 litres\",\"created\":\"2026-11-24T12:00:00.000Z\",\"owner\":\"ada\",\"pinned\":false}"
+ 
  -- ANCHOR_END: tests
+ 
+@@ -390,7 +454,7 @@ expect! "a new note can be read back"
+     Sim.equal! 201 created.status
+     id = idOf created
+     Sim.equal!
+-        "{\"id\":\"${id}\",\"title\":\"Shopping\",\"body\":\"milk, bread\",\"created\":\"2023-11-14T22:13:20.000Z\",\"owner\":\"ada\"}"
++        "{\"id\":\"${id}\",\"title\":\"Shopping\",\"body\":\"milk, bread\",\"created\":\"2023-11-14T22:13:20.000Z\",\"owner\":\"ada\",\"pinned\":false}"
+         (bodyText created)
+     Sim.check! "the id is a UUID" (Uuid.fromString id != Nothing)
+     shown = Sim.request! (Http.request Get "/notes/${id}")
+@@ -453,6 +517,38 @@ expect! "a user removes only their own notes"
+     Sim.equal! 204 (Sim.request! (as! "ada" "DELETE" path "")).status
+     Sim.equal! 404 (Sim.request! (Http.request Get path)).status
+ 
++expect! "pinned notes come first, and only their owner pins them"
++    old = Sim.request! (as! "ada" "POST" "/notes" (noteJson "Old" "first"))
++    Sim.advance! 60000
++    new = Sim.request! (as! "ada" "POST" "/notes" (noteJson "New" "second"))
++    path = "/notes/${idOf old}/pin"
++    Sim.equal! 404 (Sim.request! (as! "bob" "PUT" path "")).status
++    Sim.equal! 401 (Sim.request! (withHeader "" "PUT" path "")).status
++    pinned = Sim.request! (as! "ada" "PUT" path "")
++    Sim.equal! 200 pinned.status
++    Sim.equal! 200 (Sim.request! (as! "ada" "PUT" path "")).status
++    Sim.equal!
++        [ idOf old
++        , idOf new
++        ]
++        (idsOf (Sim.request! (Http.request Get "/notes")))
++    Sim.equal! 200 (Sim.request! (as! "ada" "DELETE" path "")).status
++    Sim.equal!
++        [ idOf new
++        , idOf old
++        ]
++        (idsOf (Sim.request! (Http.request Get "/notes")))
++
++expect! "pinned is a boolean"
++    answer = Sim.request! (as! "ada" "POST" "/notes" "{\"title\": \"a\", \"body\": \"b\", \"pinned\": \"yes\"}")
++    Sim.equal! 400 answer.status
++
++-- The ids of the notes in a list.
++idsOf : Response -> List Str
++idsOf response =
++    decodeBody (D.list (D.field "id" D.string)) response.body
++        |> Result.withDefault []
++
+ -- The migration of the chapter on users: notes made before version 3 of
+ -- `schema.sql` get the owner "", nobody: everyone reads them, and no user
+ -- can remove them.
+@@ -461,7 +557,7 @@ expect! "the migration gives old notes no owner"
+     Sim.sql! "INSERT INTO notes (id, title, body, created) VALUES ('0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a', 'Before', 'version 2', to_timestamp(0))"
+     path = "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a"
+     Sim.equal!
+-        "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Before\",\"body\":\"version 2\",\"created\":\"1970-01-01T00:00:00.000Z\",\"owner\":\"\"}"
++        "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Before\",\"body\":\"version 2\",\"created\":\"1970-01-01T00:00:00.000Z\",\"owner\":\"\",\"pinned\":false}"
+         (bodyText (Sim.request! (Http.request Get path)))
+     Sim.equal! 404 (Sim.request! (as! "ada" "DELETE" path "")).status
+ 
+diff --git a/punk.toml b/punk.toml
+index 59a0b41..7eed006 100644
+--- a/punk.toml
++++ b/punk.toml
+@@ -20,7 +20,7 @@ kv = false
+ files = "none"
+ 
+ [capabilities.postgres]
+-notes = ["read", "insert", "delete"]
++notes = ["read", "insert", "update", "delete"]
+ 
+ # Limits for the host and the deploy (not applied yet):
+ # [limits]
 diff --git a/schema.sql b/schema.sql
 index ba7f752..e8f81e7 100644
 --- a/schema.sql

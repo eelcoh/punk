@@ -278,18 +278,35 @@ fn sql_that_changes_the_session_is_refused() {
     for sql in [
         "SET punk.user_id = 'ann'",
         "  set role postgres",
+        "/* leading comment */ SET punk.user_id = 'ann'",
+        "/* nested /* comment */ still comment */ SET ROLE postgres",
+        "-- leading line comment\nSET punk.user_id = 'ann'",
         "RESET ALL",
         "DISCARD ALL",
         "DO $$ BEGIN PERFORM 1; END $$",
+        "CALL my_proc()",
+        "EXECUTE my_stmt",
         "SELECT set_config('punk.user_id', 'ann', false)",
         "SELECT pg_catalog.SET_CONFIG('x', 'y', false)",
+        "SELECT \"set_config\"('punk.user_id', 'ann', false)",
+        "SELECT U&\"set\\005fconfig\"('punk.user_id', 'ann', false)",
+        "SELECT U&\"set!005fconfig\" UESCAPE '!' ('punk.user_id', 'ann', false)",
+        "SELECT E'a\\'' , set_config('punk.user_id', 'ann', false) --'",
+        "SELECT e'\\\\', set_config('punk.user_id', 'ann', false)",
+        "SELECT id FROM notes WHERE id = $1 -- x\rAND set_config('punk.user_id', 'x', true) IS NOT NULL",
     ] {
         assert!(changes_session(sql).is_some(), "{sql}");
     }
     for sql in [
         "UPDATE notes SET public = true",
+        "-- set up report\nSELECT id FROM notes",
+        "/* do not reset */ SELECT id FROM notes",
         "SELECT id FROM notes WHERE owner = current_setting('punk.user_id', true)",
         "SELECT settings FROM preferences",
+        "SELECT 'set_config' FROM notes",
+        "SELECT $tag$set_config$tag$ FROM notes",
+        "SELECT E'it\\'s set_config' FROM notes",
+        "SELECT name FROM notes WHERE name = 'e' OR note = E'\\\\'",
     ] {
         assert_eq!(changes_session(sql), None, "{sql}");
     }
@@ -594,4 +611,80 @@ fn slow_query_hits_statement_timeout_and_keeps_connection_usable() {
     assert_eq!(err.code, "57014", "expected query_canceled, got: {err:?}");
     let rows = db.run("SELECT 1", &[]).unwrap();
     assert_eq!(rows.rows, vec![vec![Value::Int(1)]]);
+}
+
+#[test]
+fn grant_sql_from_capabilities_grants_only_declared_operations() {
+    let caps = include_str!("../../../../examples/notes/capabilities.json");
+    let sql = grant_sql_from_capabilities("\"public\"", "notes_app", caps).unwrap();
+    assert!(sql.contains("REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA \"public\" FROM \"notes_app\";"));
+    assert!(sql.contains("GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE \"public\".\"notes\" TO \"notes_app\";"));
+    assert!(sql.contains("GRANT SELECT, INSERT, UPDATE ON TABLE \"public\".\"people\" TO \"notes_app\";"));
+    assert!(!sql.contains("DELETE ON TABLE \"public\".\"people\""));
+    assert!(sql.contains("ALTER DEFAULT PRIVILEGES IN SCHEMA \"public\" REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM \"notes_app\";"));
+
+    // An update or delete reads the columns of its WHERE, so it gets SELECT too; insert alone doesn't.
+    let write_only = r#"{"capabilities":{"postgres":{"log":["insert"],"jobs":["delete"],"tags":["update","insert"]}}}"#;
+    let sql = grant_sql_from_capabilities("\"public\"", "app", write_only).unwrap();
+    assert!(sql.contains("GRANT INSERT ON TABLE \"public\".\"log\" TO \"app\";"));
+    assert!(sql.contains("GRANT SELECT, DELETE ON TABLE \"public\".\"jobs\" TO \"app\";"));
+    assert!(sql.contains("GRANT SELECT, UPDATE, INSERT ON TABLE \"public\".\"tags\" TO \"app\";"));
+
+    let bad = r#"{"platform":"server","capabilities":{"postgres":{"notes":["truncate"]}},"uses":[]}"#;
+    assert_eq!(
+        grant_sql_from_capabilities("\"public\"", "notes_app", bad)
+            .unwrap_err()
+            .code,
+        "P0502"
+    );
+}
+
+#[test]
+fn grant_from_capabilities_enforces_table_privileges_in_postgres() {
+    let Some((owner, db)) = testing::database("cap_grants", NOTES) else {
+        return;
+    };
+    let caps = r#"{
+        "platform": "server",
+        "capabilities": {
+            "postgres": {
+                "notes": ["read", "insert"]
+            }
+        },
+        "uses": []
+    }"#;
+    owner
+        .grant_from_capabilities(testing::APP_ROLE, caps)
+        .unwrap();
+    // SELECT is allowed; DELETE is refused by Postgres (42501 insufficient_privilege).
+    assert!(db.run("SELECT id FROM notes", &[]).is_ok());
+    let err = db
+        .run_as(&as_user("ann"), "DELETE FROM notes", &[])
+        .unwrap_err();
+    assert_eq!(err.code, "42501");
+}
+
+#[test]
+fn grant_from_capabilities_lets_a_filtered_delete_run_and_no_later_table_in() {
+    let Some((owner, db)) = testing::database(
+        "cap_grants_delete",
+        "CREATE TABLE jobs (id text PRIMARY KEY); INSERT INTO jobs VALUES ('j1'), ('j2');",
+    ) else {
+        return;
+    };
+    owner
+        .grant_from_capabilities(
+            testing::APP_ROLE,
+            r#"{"capabilities":{"postgres":{"jobs":["delete"]}}}"#,
+        )
+        .unwrap();
+    // A delete with a WHERE reads `id`: it runs because a delete also gives SELECT.
+    db.run("DELETE FROM jobs WHERE id = 'j1'", &[]).unwrap();
+    // Inserting isn't declared.
+    let err = db.run("INSERT INTO jobs VALUES ('j3')", &[]).unwrap_err();
+    assert_eq!(err.code, "42501");
+    // The default privileges of `grant` are gone: a table made now is closed to the app.
+    owner.batch("CREATE TABLE later (id text PRIMARY KEY)").unwrap();
+    let err = db.run("SELECT id FROM later", &[]).unwrap_err();
+    assert_eq!(err.code, "42501");
 }

@@ -458,6 +458,22 @@ impl Owner {
         ))
     }
 
+    /// Lets `role` perform only the per-table operations listed under `"capabilities"."postgres"`
+    /// in `capabilities.json` (written by `punk check --schema`), revoking any broader table
+    /// privileges on the current schema first, also the default ones [`Owner::grant`] gives to
+    /// tables made later. It takes the place of `grant`, and goes after [`Owner::migrate`]: a
+    /// table made after it is one the role can't touch. An `update` or `delete` also gives
+    /// `SELECT`, which Postgres wants for the columns of a `WHERE`.
+    pub fn grant_from_capabilities(
+        &self,
+        role: &str,
+        capabilities_json: &str,
+    ) -> Result<(), DbError> {
+        let schema = self.schema()?;
+        let sql = grant_sql_from_capabilities(&schema, role, capabilities_json)?;
+        self.batch(&sql)
+    }
+
     fn schema(&self) -> Result<String, DbError> {
         let mut client = self.client.lock().unwrap_or_else(|e| e.into_inner());
         let row = client
@@ -465,6 +481,57 @@ impl Owner {
             .map_err(db_error)?;
         Ok(quote_ident(&row.get::<_, String>(0)))
     }
+}
+
+/// Builds the `GRANT`/`REVOKE` SQL for `role` on `schema` (already quoted) from the
+/// `"capabilities"."postgres"` map in `capabilities.json`.
+fn grant_sql_from_capabilities(
+    schema: &str,
+    role: &str,
+    capabilities_json: &str,
+) -> Result<String, DbError> {
+    let tables = punk_server::capabilities::postgres_tables(capabilities_json)
+        .map_err(|e| DbError::new("P0502", e))?;
+    let role = quote_ident(role);
+    let mut sql = format!(
+        "GRANT USAGE ON SCHEMA {schema} TO {role};\n\
+         REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {schema} FROM {role};\n\
+         ALTER DEFAULT PRIVILEGES IN SCHEMA {schema} REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM {role};\n"
+    );
+    for (table, ops) in tables {
+        if ops.is_empty() {
+            continue;
+        }
+        let mut privs = Vec::with_capacity(ops.len());
+        for op in ops {
+            let p = match op.as_str() {
+                "read" => "SELECT",
+                "insert" => "INSERT",
+                "update" => "UPDATE",
+                "delete" => "DELETE",
+                other => {
+                    return Err(DbError::new(
+                        "P0502",
+                        format!("capabilities.json has unknown postgres operation {other:?} on table {table:?}"),
+                    ));
+                }
+            };
+            if !privs.contains(&p) {
+                privs.push(p);
+            }
+        }
+        // Postgres wants SELECT on the columns an UPDATE or DELETE reads in its WHERE, (and in
+        // RETURNING): without it a filtered update or delete fails with 42501 at run time.
+        if (privs.contains(&"UPDATE") || privs.contains(&"DELETE")) && !privs.contains(&"SELECT") {
+            privs.insert(0, "SELECT");
+        }
+        sql.push_str(&format!(
+            "GRANT {} ON TABLE {schema}.{} TO {role};\n",
+            privs.join(", "),
+            quote_ident(&table)
+        ));
+    }
+    Ok(sql)
 }
 
 /// For tests against a real database: `PUNK_TEST_POSTGRES` is its connection string, as a role
@@ -513,6 +580,55 @@ pub mod testing {
         }
         config.user(APP_ROLE).password("punk");
         Some((owner, Postgres::with_tls(config, tls, 2)))
+    }
+
+    /// For the `expect!` tests and simulations of an app (`punk_server::sim::Simulations::tables`):
+    /// a fresh, empty schema `schema` of the test database, as [`database`] makes it, with the
+    /// owner of its tables, who brings it to a version of `schema_sql` (the app's `schema.sql`)
+    /// when the run needs it. `None` when there is no test database, as for [`database`].
+    pub fn simulation(schema: &str, schema_sql: &str) -> Option<(Tables, Postgres)> {
+        let (owner, db) = database(schema, "")?;
+        Some((
+            Tables {
+                owner,
+                schema_sql: schema_sql.to_owned(),
+            },
+            db,
+        ))
+    }
+
+    /// The tables of a run of [`simulation`], with their owner.
+    pub struct Tables {
+        owner: Owner,
+        schema_sql: String,
+    }
+
+    impl punk_server::sim::Tables for Tables {
+        fn migrate(&self, version: Option<u32>) -> Result<u32, DbError> {
+            let all = versions(&self.schema_sql)?;
+            let wanted = version.unwrap_or(all.len() as u32);
+            if wanted as usize > all.len() {
+                return Err(DbError::new(
+                    "P0405",
+                    format!(
+                        "schema.sql has no version {wanted}: its last is {}",
+                        all.len()
+                    ),
+                ));
+            }
+            // The versions up to `wanted`, as `punk check --schema` wrote them.
+            let end = all
+                .get(wanted as usize)
+                .map_or(self.schema_sql.len(), |(_, text)| {
+                    text.as_ptr() as usize - self.schema_sql.as_ptr() as usize
+                });
+            self.owner.migrate(&self.schema_sql[..end])?;
+            Ok(wanted)
+        }
+
+        fn sql(&self, sql: &str) -> Result<(), DbError> {
+            self.owner.batch(sql)
+        }
     }
 
     /// `url` with `schema` as its search path.
@@ -598,27 +714,236 @@ impl Grants for Postgres {
 }
 
 /// Whether a statement changes the session, and the word that does: `SET` (also `SET ROLE`),
-/// `RESET`, `DISCARD` or a `DO` block at the start, or a call of `set_config` anywhere. The
+/// `RESET`, `DISCARD`, `DO`, `CALL` or `EXECUTE` at the start, a call of `set_config` anywhere,
+/// or `UESCAPE` anywhere (it could spell `set_config` in a way this scan doesn't decode). The
 /// policies read who the user is from punk's settings, which `Db.runAs!` sets for one
-/// transaction; a setting made for the session would outlive the request on a connection of
-/// the pool. punk rejects such SQL when it compiles (P303); this also covers SQL that didn't go
-/// through that check (a Roc module of the app). A prepared statement is one statement, so only
-/// its first word can start one.
+/// transaction; a setting made for the session would outlive the request on a connection of the
+/// pool. punk rejects such SQL when it compiles (P303); this also covers SQL that didn't go
+/// through that check. A prepared statement is one statement, so only its first SQL word can
+/// start one (after skipping whitespace and `--` / nested `/* ... */` comments). Strings
+/// (`'...'`, `E'...'`, `$tag$...$tag$`) and comments are skipped, so words in them don't count.
 fn changes_session(sql: &str) -> Option<&'static str> {
-    let mut words = sql
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .filter(|w| !w.is_empty());
-    let first = words.next().unwrap_or("");
-    let start = ["SET", "RESET", "DISCARD", "DO"]
-        .into_iter()
-        .find(|s| first.eq_ignore_ascii_case(s));
-    let call = || {
-        std::iter::once(first)
-            .chain(words)
-            .any(|w| w.eq_ignore_ascii_case("set_config"))
-            .then_some("set_config")
-    };
-    start.or_else(call)
+    let bytes = sql.as_bytes();
+    let mut i = 0;
+    let mut first_word = true;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        // Line comment: `-- ...`, which Postgres ends at `\n` or at `\r`.
+        if b == b'-' && bytes.get(i + 1) == Some(&b'-') {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
+                i += 1;
+            }
+            continue;
+        }
+        // Nested block comment: `/* ... */`
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            let mut depth = 1usize;
+            i += 2;
+            while i < bytes.len() && depth > 0 {
+                if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        // Single-quoted string literal: `'...'` with `''` escapes.
+        if b == b'\'' {
+            i = skip_string(bytes, i, false);
+            first_word = false;
+            continue;
+        }
+        // Dollar-quoted string literal: `$$...$$` or `$tag$...$tag$`.
+        if b == b'$' {
+            if let Some(tag_end) = dollar_quote_end(bytes, i) {
+                let tag = &bytes[i..tag_end];
+                i = tag_end;
+                while i + tag.len() <= bytes.len() {
+                    if &bytes[i..i + tag.len()] == tag {
+                        i += tag.len();
+                        break;
+                    }
+                    i += 1;
+                }
+                first_word = false;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        // Unicode-escaped quoted identifier: `U&"..."`
+        if (b == b'U' || b == b'u')
+            && bytes.get(i + 1) == Some(&b'&')
+            && bytes.get(i + 2) == Some(&b'"')
+        {
+            let (ident, next) = read_unicode_ident(bytes, i + 3);
+            i = next;
+            if ident.eq_ignore_ascii_case("set_config") {
+                return Some("set_config");
+            }
+            first_word = false;
+            continue;
+        }
+        // Double-quoted identifier: `"..."` with `""` escapes.
+        if b == b'"' {
+            let (ident, next) = read_quoted_ident(bytes, i + 1);
+            i = next;
+            if ident.eq_ignore_ascii_case("set_config") {
+                return Some("set_config");
+            }
+            first_word = false;
+            continue;
+        }
+        // Bare identifier or keyword.
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            i += 1;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$')
+            {
+                i += 1;
+            }
+            let word = &sql[start..i];
+            // Escape string literal: `E'...'`, where a backslash escapes the next character
+            // (`E'it\'s'`), so `\'` does not end it.
+            if word.eq_ignore_ascii_case("E") && bytes.get(i) == Some(&b'\'') {
+                i = skip_string(bytes, i, true);
+                first_word = false;
+                continue;
+            }
+            // `UESCAPE` picks another escape character for a `U&` identifier or string, which
+            // could spell `set_config` in a way this scan doesn't decode; refuse it outright.
+            if word.eq_ignore_ascii_case("UESCAPE") {
+                return Some("UESCAPE");
+            }
+            if first_word {
+                first_word = false;
+                if let Some(hit) = ["SET", "RESET", "DISCARD", "DO", "CALL", "EXECUTE"]
+                    .into_iter()
+                    .find(|s| word.eq_ignore_ascii_case(s))
+                {
+                    return Some(hit);
+                }
+            }
+            if word.eq_ignore_ascii_case("set_config") {
+                return Some("set_config");
+            }
+            continue;
+        }
+        // Any other non-whitespace token (punctuation, operator, number).
+        first_word = false;
+        i += 1;
+    }
+    None
+}
+
+/// End offset (exclusive) of the single-quoted string literal whose opening `'` is at `start`.
+/// `''` is a quote inside it; with `backslash` (an `E'...'` string) a backslash also escapes the
+/// next character.
+fn skip_string(bytes: &[u8], start: usize, backslash: bool) -> usize {
+    let mut i = start + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if backslash => i += 2,
+            b'\'' if bytes.get(i + 1) == Some(&b'\'') => i += 2,
+            b'\'' => return i + 1,
+            _ => i += 1,
+        }
+    }
+    bytes.len()
+}
+
+/// End offset (exclusive) of a dollar-quote opener (`$$` or `$tag$`) starting at `start`, if any.
+fn dollar_quote_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut j = start + 1;
+    if bytes.get(j) == Some(&b'$') {
+        return Some(j + 1);
+    }
+    let first = *bytes.get(j)?;
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return None;
+    }
+    j += 1;
+    while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+        j += 1;
+    }
+    (bytes.get(j) == Some(&b'$')).then_some(j + 1)
+}
+
+/// Reads a double-quoted SQL identifier starting just after the opening `"`.
+fn read_quoted_ident(bytes: &[u8], mut i: usize) -> (String, usize) {
+    let mut out = String::new();
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            if bytes.get(i + 1) == Some(&b'"') {
+                out.push('"');
+                i += 2;
+                continue;
+            }
+            i += 1;
+            break;
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    (out, i)
+}
+
+/// Reads a `U&"..."` Unicode-escaped SQL identifier starting just after `U&"`, decoding
+/// `\XXXX` and `\+XXXXXX` escapes (with default `\` escape character).
+fn read_unicode_ident(bytes: &[u8], mut i: usize) -> (String, usize) {
+    let mut out = String::new();
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            if bytes.get(i + 1) == Some(&b'"') {
+                out.push('"');
+                i += 2;
+                continue;
+            }
+            i += 1;
+            break;
+        }
+        if bytes[i] == b'\\' {
+            if bytes.get(i + 1) == Some(&b'\\') {
+                out.push('\\');
+                i += 2;
+                continue;
+            }
+            if bytes.get(i + 1) == Some(&b'+')
+                && i + 8 <= bytes.len()
+                && let Ok(hex) = std::str::from_utf8(&bytes[i + 2..i + 8])
+                && let Ok(code) = u32::from_str_radix(hex, 16)
+                && let Some(ch) = char::from_u32(code)
+            {
+                out.push(ch);
+                i += 8;
+                continue;
+            }
+            if i + 5 <= bytes.len()
+                && let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 5])
+                && let Ok(code) = u32::from_str_radix(hex, 16)
+                && let Some(ch) = char::from_u32(code)
+            {
+                out.push(ch);
+                i += 5;
+                continue;
+            }
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    (out, i)
 }
 
 fn run(conn: &mut Connection, sql: &str, params: &[Value]) -> Result<Rows, DbError> {

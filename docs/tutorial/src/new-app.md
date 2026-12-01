@@ -21,7 +21,7 @@ notes/
 │   ├── build.rs        compiles Notes.punk with `punk build`
 │   ├── src/lib.rs      which capabilities the app gets
 │   ├── src/main.rs     the settings: database, port
-│   └── tests/spec.rs   tests that send HTTP requests to the app
+│   └── tests/punk.rs   runs the tests in Notes.punk (only wiring)
 ├── Dockerfile          the app as a container image
 ├── AGENTS.md           instructions for coding agents
 ├── .claude/skills/     punk's skills for agents
@@ -144,7 +144,7 @@ Three commands do most of the work while you write punk:
 punk check Notes.punk    # does it compile? the problems, with what to do
 punk fmt Notes.punk      # the one layout (VS Code does this when you save)
 punk test Notes.punk     # the expects in Notes.punk
-cargo test               # in server/: the tests in server/tests/spec.rs
+cargo test               # in server/: the expect! tests in Notes.punk
 ```
 
 The tests need a database of their own to make tables in. Give them yours:

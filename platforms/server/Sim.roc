@@ -1,6 +1,7 @@
 import Http
 
-## Simulations: tests that run the app in a world the test controls, as
+## Tests with effects (`expect!`) and simulations: tests that run the app
+## in a world the test controls, as
 ## ambit's `sim` backend does for Rust apps. The clock only moves when the
 ## simulation moves it, randomness comes from a seed, the key-value store and
 ## the database can go down, and requests can run at the same time. The
@@ -18,6 +19,18 @@ import Http
 ##     Sim.advance! (60 * 60 * 1000)
 ##     ...
 ## ```
+##
+## An `expect!` test is the same, run once (with seed 1): in punk
+##
+## ```
+## expect! "a link can be read back"
+##     created = Sim.request! (Http.request Post "/links")
+##     Sim.equal! 201 created.status
+## ```
+##
+## next to the code it tests. Its settings are the app's `testSettings`
+## (none when there is no such value); punk gives the platform the app's
+## `expect!` tests as the list `punk_expects`.
 ##
 ## Outside a simulation (in a running server) these do nothing, and
 ## `request!` and `together!` answer 500: they are for tests only.
@@ -82,6 +95,27 @@ Sim := [].{
 
     ## The seed of this run: to make something of your own reproducible.
     seed! : () => U64
+
+    ## Brings the database to this version of the app's `schema.sql`, and
+    ## no further, until the next request: a request always brings it to
+    ## the last version, as the app is written for that one. Without it,
+    ## the database has every version as soon as the test uses it. To test
+    ## a migration: `Sim.migrate! 3`, rows as they were then (`Sim.sql!`),
+    ## then a request shows them as the app sees them now. A database can't
+    ## go back to an earlier version.
+    migrate! : I64 => {}
+
+    ## Runs this SQL on the database as the owner of its tables, past their
+    ## policies: rows as they were before a migration, or rows of another
+    ## user. In punk `Sim.sql! "INSERT INTO notes (id, title) VALUES (...)"`.
+    sql! : Str => {}
+
+    ## A JSON Web Token (HS256) with these claims, signed with this key:
+    ## what an app that checks tokens with `Secret.verifyHmacSha256!` (or
+    ## the `jwt` package) takes. In punk
+    ## `Sim.signedToken! key "{\"sub\": \"ada\", \"exp\": 1700003600}"`.
+    ## The test gives the app the same key in its settings.
+    signed_token! : Str, Str => Str
 
     part_code : [KvStore, KvWrites, Database, Documents] -> U8
     part_code = |part| match part {

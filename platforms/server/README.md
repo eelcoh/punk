@@ -59,7 +59,7 @@ expect toRoute (Http.request Get "/hello") == Just Hello
 | `Doc` | decoders for documents, as Elm's `Json.Decode`: `field "url" Doc.text`, `optionalField`, `int`, `float`, `text`, `bool`, `objectId`, `time` (a `Posix`), `list`, `nullable`, `map` to `map5`, `andThen`, `oneOf`, `succeed`, `fail`, `decode` |
 | `Filter` | `equals`, `notEquals`, `lessThan`, `atMost`, `greaterThan`, `atLeast`, `oneOf`, `exists`, `missing` (each `"field" value`), `all [..]`, `any [..]`, `everything` |
 | `Update` | `set "field" value`, `unset "field"`, `increment "field" n` |
-| `Sim` | for the app's `simulations` (tests in punk, see Simulations below): `request!`, `together!` (requests at the same time), `advance!` (the clock), `down!`/`up!` (`KvStore`, `KvWrites`, `Database`, `Documents`), `equal!`, `check!`, `seed!` |
+| `Sim` | for the app's `expect!` tests and `simulations` (tests in punk, see Tests in punk below): `request!`, `together!` (requests at the same time), `advance!` (the clock), `down!`/`up!` (`KvStore`, `KvWrites`, `Database`, `Documents`), `equal!`, `check!`, `migrate!` and `sql!` (rows from before a migration), `signedToken!` (an HS256 token), `seed!` |
 
 The example app is ambit's link shortener: `examples/shortener/`, and
 the same app with its links in Postgres: `examples/shortener-postgres/`,
@@ -742,9 +742,28 @@ shortener checks it too).
 - `Kv.scan` (ambit has it): no app needed it yet.
 - A store that survives a restart on hermit (ambit has none there yet either).
 
-## Simulations
+## Tests in punk: `expect!` and simulations
 
-`simulations` in the app are tests in punk that send requests to the app in
+An app's tests are written in punk, next to its code. `expect! "name"` and
+an indented block sends requests to the app (`Sim.request!`) and checks the
+answers (`Sim.equal!`, `Sim.check!`); it runs once, on a new app with the
+app's `testSettings` and a database of its own. punk gives the platform the
+app's `expect!` tests as the list `punk_expects` (`main.roc` requires it next
+to `simulations`).
+
+```
+expect! "a link can be read back"
+    created = Sim.request! (post "https://a.example")
+    Sim.equal! 201 created.status
+```
+
+The database of a test starts empty. Its first request brings it to the
+last version of `schema.sql`; `Sim.migrate! n` first brings it to version
+`n` only, and `Sim.sql!` runs SQL on it as the owner of the tables, so a
+test can make rows as they were before a migration and see what the app
+makes of them after it.
+
+`simulations` are tests in punk that send requests to the app in
 a world the test controls: ambit's `sim` capabilities (a clock that moves
 only when told, randomness from a seed, a key-value store that can fail),
 Postgres and Mongo behind a switch that takes them down, and
@@ -763,24 +782,31 @@ sameTime! () =
     Sim.equal! [201, 201] (List.map .status answers)
 ```
 
-The host runs them with the `sim` feature of `punk-server` (only the app
-crate's tests turn it on, so a server doesn't carry the simulated world):
+The host runs both with the `sim` feature of `punk-server` (only the app
+crate's tests turn it on, so a server doesn't carry the simulated world),
+in `server/tests/punk.rs`:
 
 ```rust
 #[test]
-fn simulations() {
+fn punk() {
     punk_server::sim::Simulations::new()
-        .database(|run| testing::database(&format!("notes_{run}"), notes::SCHEMA).map(|(_, db)| db))
+        .tables(|run| testing::simulation(&format!("notes_{run}"), notes::SCHEMA))
         .run()
         .assert_passed();
 }
 ```
 
+`testing::simulation` gives each run an empty schema and the owner of its
+tables (`punk_server::sim::Tables`); `.database(...)` instead gives a
+database without an owner (no `Sim.migrate!` and `Sim.sql!` then).
+`PUNK_ONLY=<part of a name>` runs only the tests and simulations with that
+in their name.
+
 Each simulation runs with the seeds 1 to 20 (`PUNK_SIM_SEEDS=n` for more,
 `PUNK_SIM_SEED=s` for one), each run on a new app with the simulation's
 settings, an empty store and its own database. A failing `Sim.equal!` or
 `Sim.check!` is reported with the seed and the run goes on, so one run shows
-all that went wrong. An app that defines no `simulations` has none: punk adds
-an empty list in the translation. Examples: `examples/shortener/`,
+all that went wrong. An app that defines no `simulations` or `expect!` has
+none: punk adds empty lists in the translation. Examples: `examples/shortener/`,
 `examples/tutorial/notes/` and `test/server-abi/` (a lost update that
 `Sim.together!` finds).

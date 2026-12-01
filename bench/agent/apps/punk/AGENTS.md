@@ -36,8 +36,14 @@ See **Style** in that reference for module boundaries and server layout.
 punk fmt Notes.punk
 punk check --json Notes.punk      # fix the first problem, repeat
 punk test Notes.punk              # the expect tests next to the code
-cd server && cargo test --locked  # the spec, over HTTP (needs PUNK_TEST_POSTGRES for Postgres)
+cd server && cargo test --locked  # the expect! tests of the API (needs PUNK_TEST_POSTGRES for Postgres)
 ```
+
+Tests are written in punk, in `Notes.punk`, never in Rust: `expect` for pure
+functions, `expect! "what it shows"` for the API (`Sim.request!`,
+`Sim.equal!`, tokens from `as!`, rows from before a migration with
+`Sim.migrate!` and `Sim.sql!`). See the tests at the end of `Notes.punk` and
+`Sim` in llms.txt. `PUNK_ONLY=<part of a name> cargo test` runs only those.
 
 Skills: `punk-check-loop`, `punk-endpoint` (a new route), `punk-migration`
 (a changed table), in `~/.punk/current/share/punk/skills/`.

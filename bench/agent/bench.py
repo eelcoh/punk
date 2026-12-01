@@ -65,6 +65,7 @@ class Lang:
     tests: tuple = ()             # the app's own tests (patterns)
     code: tuple = ()              # source files, for the static flags
     test_def: str = ""            # a line that starts one test (regex), to count deleted tests
+    inline_tests: tuple = ()      # files whose top-level `expect`/`expect!` items are tests
     env: dict = field(default_factory=dict)
 
 
@@ -88,7 +89,10 @@ LANGS = {
         generated=("schema.sql", "server/Cargo.lock"),
         tests=("server/tests/",),
         code=(".punk",),
-        test_def=r"^\s*fn \w+\(\)\s*\{",
+        # The tests are in the app: `expect` and `expect!`, and the helpers between
+        # `-- ANCHOR: expects` and `-- ANCHOR_END: expects`. Rust tests still count.
+        test_def=r"^(expect! \"[^\"]*\"|\s*fn \w+\(\)\s*\{)",
+        inline_tests=(".punk",),
         env=punk_env(),
     ),
     "typescript": Lang(
@@ -437,7 +441,44 @@ def diff_stats(lang: Lang, app: Path, out: Path) -> dict:
     git(app, "add", "-A")
     patch = git(app, "diff", "--cached", "HEAD")
     (out / "diff.patch").write_text(patch)
+    if lang.inline_tests:
+        # The whole files as context, to tell the tests in them from the code.
+        return patch_stats(lang, git(app, "diff", "--cached", "--unified=1000000", "HEAD"))
     return patch_stats(lang, patch)
+
+
+class InlineTests:
+    """Tells which lines of a file with tests in it (punk's `expect` and `expect!`) are test
+    lines, from the lines of a diff with the whole file as context. A top-level item that
+    starts with `expect` is a test, with the comments above it; so is everything between
+    `-- ANCHOR: expects` and `-- ANCHOR_END: expects` (the tests' helpers)."""
+
+    def __init__(self):
+        self.in_test = False
+        self.in_section = False
+        self.pending = []       # (sign, text) of comments and blank lines above the next item
+
+    def feed(self, sign: str, text: str) -> list:
+        """Takes one line; gives the lines it can now classify, as (sign, text, is_test)."""
+        if text.startswith("-- ANCHOR: expects"):
+            self.in_section = True
+        if text.startswith("-- ANCHOR_END: expects"):
+            self.in_section = False
+            return self.flush(True) + [(sign, text, True)]
+        if self.in_section:
+            return self.flush(True) + [(sign, text, True)]
+        if text.startswith("--") or text.strip() == "":
+            self.pending.append((sign, text))
+            return []
+        if not text[:1].isspace():
+            self.in_test = text.startswith("expect")
+            return self.flush(self.in_test) + [(sign, text, self.in_test)]
+        return self.flush(self.in_test) + [(sign, text, self.in_test)]
+
+    def flush(self, is_test: bool) -> list:
+        out = [(sign, text, is_test) for sign, text in self.pending]
+        self.pending = []
+        return out
 
 
 def patch_stats(lang: Lang, patch: str) -> dict:
@@ -448,7 +489,25 @@ def patch_stats(lang: Lang, patch: str) -> dict:
     test_defs = {"+": [], "-": []}
     test_def = re.compile(lang.test_def) if lang.test_def else None
     path, header, skip, is_test = "", False, False, False
+    # First which lines are tests inside files with tests in them (`inline_tests`).
+    inline, new_path = None, ""
+    lines = []
     for line in patch.splitlines():
+        if line.startswith("diff --git ") and inline:
+            lines += [(s + t, it) for s, t, it in inline.flush(inline.in_test)]
+            inline = None
+        if line.startswith("diff --git "):
+            new_path = line.split(" b/", 1)[-1]
+        if line.startswith(("diff --git ", "--- ", "+++ ", "@@")) or inline is None:
+            lines.append((line, None))
+            if line.startswith("@@") and lang.inline_tests and new_path.endswith(lang.inline_tests):
+                inline = InlineTests()
+            continue
+        sign = line[:1] if line[:1] in "+-" else " "
+        lines += [(s + t, it) for s, t, it in inline.feed(sign, line[1:])]
+    if inline:
+        lines += [(s + t, it) for s, t, it in inline.flush(inline.in_test)]
+    for line, inline_test in lines:
         if line.startswith("diff --git "):
             header = True                           # until the first "@@"
             continue
@@ -472,7 +531,9 @@ def patch_stats(lang: Lang, patch: str) -> dict:
             continue
         sign = line[0]
         stats["added" if sign == "+" else "removed"] += 1
-        if is_test:
+        if inline_test and path not in stats["tests_changed"]:
+            stats["tests_changed"].append(path)
+        if is_test or inline_test:
             stats["test_lines_added" if sign == "+" else "test_lines_removed"] += 1
             if test_def and test_def.search(line[1:]):
                 test_defs[sign].append(line[1:].strip())

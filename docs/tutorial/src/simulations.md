@@ -1,10 +1,10 @@
 # Simulations
 
-The tests of [the JSON API](notes-api.md) so far are of two kinds: `expect`s
-next to the code, for the parts without effects, and the Rust tests in
-`server/tests/`, which send requests to the app on a real database. This
-page adds a third kind, written in punk itself: **simulations**. A
-simulation sends requests to the app in a world the test controls:
+The tests of [the JSON API](notes-api.md) so far are of two kinds, both in
+punk, next to the code: `expect`s for the parts without effects, and
+`expect!`s, which send requests to the app on a real database. This page
+adds a third kind: **simulations**. A simulation sends requests to the app
+in a world the test controls, as an `expect!` does, and goes further:
 
 - the clock only moves when the simulation moves it,
 - randomness (`Uuid.generate!`, `Random.u64!`) comes from a seed,
@@ -35,15 +35,11 @@ import Platform.Sim exposing [Simulation]
 {{#include ../../../examples/tutorial/notes/Notes.punk:simulations}}
 ```
 
-`simulations` is a list: each has a name, the settings the app gets (the
-`API_KEY` it reads with its `settings` decoder) and a function with effects
-that does the work:
+`simulations` is a list: each has a name, the settings the app gets (here
+the `testSettings` of the `expect!` tests) and a function with effects that
+does the work. `Sim.request!`, `Sim.equal!` and `Sim.check!` are the ones
+of the `expect!` tests; the others are new:
 
-- `Sim.request! req` gives the request to the app, as one from the network,
-  and gives its response.
-- `Sim.equal! expected actual` checks a value. A failure is reported, and the
-  simulation goes on, so one run shows everything that went wrong.
-  `Sim.check! "what should hold" condition` checks a condition.
 - `Sim.down! Database` takes the database down: from then on every query
   fails as Postgres does when its connection is gone (SQLSTATE `08006`), and
   the app answers what it answers then (here a `503`). `Sim.up! Database`
@@ -58,10 +54,11 @@ that does the work:
 
 ## Running them
 
-The server crate runs them, in `server/tests/simulations.rs`:
+`cargo test` in `server/` runs them after the `expect!` tests, with the same
+wiring, `server/tests/punk.rs`:
 
 ```rust
-{{#include ../../../examples/tutorial/notes/server/tests/simulations.rs:runner}}
+{{#include ../../../examples/tutorial/notes/server/tests/punk.rs:runner}}
 ```
 
 and in `server/Cargo.toml` the tests turn on the `sim` feature of the
@@ -73,11 +70,11 @@ punk-server = { path = "...", features = ["sim"] }
 ```
 
 An app made with `punk new server` has both already. Each run gets a
-schema of its own in the test database, as the other tests do:
+schema of its own in the test database:
 
 ```
 cd server
-PUNK_TEST_POSTGRES=postgres://localhost/notes cargo test --test simulations
+PUNK_TEST_POSTGRES=postgres://localhost/notes cargo test
 ```
 
 ## A failure
@@ -90,7 +87,7 @@ simulation "notes made at the same time are all kept" failed with seed 7 (PUNK_S
   - expected 4, got 3
 ```
 
-`PUNK_SIM_SEED=7 cargo test --test simulations` runs that seed again, in the
+`PUNK_SIM_SEED=7 cargo test` runs that seed again, in the
 same order, as often as you (or your agent) need to find the cause.
 
 What `Sim.together!` finds is the kind of bug a test that sends one request

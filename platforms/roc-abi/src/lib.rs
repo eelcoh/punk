@@ -529,6 +529,34 @@ mod tests {
         assert_eq!(check_thread_limit(1024 * 1024), Ok(()));
     }
 
+    /// Over the cap, an allocation stops the process with a message: run in a child process
+    /// (this test binary again, with only `over_limit_child`), which must exit with status 1.
+    #[test]
+    fn allocation_over_thread_limit_stops_the_process() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::over_limit_child", "--nocapture"])
+            .env("PUNK_ROC_ABI_OVER_LIMIT_CHILD", "1")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("request exceeded memory limit (64 bytes)"),
+            "{stderr}"
+        );
+    }
+
+    #[test]
+    fn over_limit_child() {
+        if std::env::var_os("PUNK_ROC_ABI_OVER_LIMIT_CHILD").is_none() {
+            return;
+        }
+        with_thread_limit(Some(64), || {
+            let _s = RocStr::new("a heap-allocated string that is longer than 64 bytes, so over");
+        });
+        unreachable!("the allocation over the limit returned");
+    }
+
     struct Rng(u64);
     impl Rng {
         fn next(&mut self) -> u64 {

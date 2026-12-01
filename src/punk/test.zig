@@ -3534,6 +3534,9 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
         .{ .toml = "[capabilities]\nnetwork = true\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: [capabilities] has no 'network'" },
         .{ .toml = "[capabilities.postgres]\nnotes = [\"read\", \"drop\"]\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: \"drop\" is not an operation on a table" },
         .{ .toml = "[limits]\nmemory = \"lots\"\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: memory is a size (a number with Ki, Mi or Gi), as in memory = \"128Mi\"" },
+        .{ .toml = "[limits]\nrequest-memory = \"32MB\"\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: request-memory is a size (a number with Ki, Mi or Gi), as in request-memory = \"32Mi\"" },
+        .{ .toml = "[limits]\nrequest-body = \"2Mi\"\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: request-body is at most \"1Mi\": the server answers 413 to a larger body before the app sees it, so \"2Mi\" would never apply" },
+        .{ .toml = "[limits]\nrequest-body = \"99999999999999999999\"\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: request-body is at most \"1Mi\"" },
         .{ .toml = "[network]\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 1: punk.toml has no table [network]" },
     };
     for (cases) |c| {
@@ -3613,12 +3616,12 @@ test "capabilities: files, the key-value store and Mongo" {
         a,
         "app/main.punk",
         app,
-        "[capabilities]\nfiles = \"write\"\n\n[limits]\nmemory = \"128Mi\"\nrequest-timeout = \"5s\"\nrequest-body = \"1Mi\"\n",
+        "[capabilities]\nfiles = \"write\"\n\n[limits]\nmemory = \"128Mi\"\nrequest-memory = \"32Mi\"\nrequest-timeout = \"5s\"\nrequest-body = \"1Mi\"\n",
         &diag,
         &file,
         reader,
     );
-    try std.testing.expect(std.mem.find(u8, with_limits.json, "\"limits\": {\n    \"memory\": \"128Mi\",\n    \"request-timeout\": \"5s\",\n    \"request-body\": \"1Mi\"\n  }") != null);
+    try std.testing.expect(std.mem.find(u8, with_limits.json, "\"limits\": {\n    \"memory\": \"128Mi\",\n    \"request-memory\": \"32Mi\",\n    \"request-timeout\": \"5s\",\n    \"request-body\": \"1Mi\"\n  }") != null);
 }
 
 test "rules: Secret.fromText only inside expect and expect! tests (P105)" {

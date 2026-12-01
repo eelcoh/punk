@@ -468,10 +468,11 @@ notes = ["read", "insert", "delete"]
 [capabilities.mongo]             # Mongo
 collections = ["links"]
 
-[limits]                         # for the host and the deploy (not applied yet)
+[limits]                         # memory, request-timeout: for the deploy
 memory = "128Mi"
+request-memory = "32Mi"          # the server: Roc memory one request may hold
 request-timeout = "5s"
-request-body = "1Mi"
+request-body = "1Mi"             # the server: at most 1Mi (413 above it)
 ```
 
 `punk check --schema app.punk` writes `capabilities.json`: what the program

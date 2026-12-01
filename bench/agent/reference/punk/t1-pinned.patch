@@ -276,8 +276,8 @@ index 59a0b41..7eed006 100644
 -notes = ["read", "insert", "delete"]
 +notes = ["read", "insert", "update", "delete"]
  
- # Limits for the host and the deploy (not applied yet):
- # [limits]
+ # Limits: the server applies request-memory and request-body, the deploy
+ # memory and request-timeout.
 diff --git a/schema.sql b/schema.sql
 index ba7f752..e8f81e7 100644
 --- a/schema.sql

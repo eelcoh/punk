@@ -2953,6 +2953,75 @@ test "queries: a join is one SQL statement" {
     , out[start..]);
 }
 
+test "queries: generated SQL always parameterizes values" {
+    const sentinel = "SENTINEL_SQLI_DROP_TABLE";
+    const cases = [_][]const u8{
+        "q = links |> Db.filter (fn l = l.url == \"'; DROP TABLE links; -- SENTINEL_SQLI_DROP_TABLE\") |> Db.all\n",
+        "q = links |> Db.filter (fn l = l.id == \"' OR '1'='1' SENTINEL_SQLI_DROP_TABLE\") |> Db.first\n",
+        "q = links |> Db.filter (fn l = l.id == \"a\") |> Db.update (fn l = { l | url = \"SENTINEL_SQLI_DROP_TABLE\" })\n",
+        "q = links |> Db.filter (fn l = l.owner == \"SENTINEL_SQLI_DROP_TABLE\") |> Db.delete\n",
+        "q = links |> Db.insert { id = \"SENTINEL_SQLI_DROP_TABLE\", url = \"SENTINEL_SQLI_DROP_TABLE\", owner = \"a\" }\n",
+    };
+    const head =
+        \\app [main!] { pf: platform "p.roc" }
+        \\
+        \\import pf.Db
+        \\
+        \\type alias Link =
+        \\    { id : Str
+        \\    , url : Str
+        \\    , owner : Str
+        \\    }
+        \\
+        \\table links : Link
+        \\    key id
+        \\    read everyone
+        \\    insert everyone
+        \\    update everyone
+        \\    delete everyone
+        \\
+        \\
+    ;
+    for (cases) |body| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        var diag: punk.Diagnostic = .{};
+        const out = try punk.translate(arena.allocator(), try std.mem.concat(arena.allocator(), u8, &.{ head, body }), &diag);
+        // The SQL string literal inside Db.all_rows / Db.first_row / Db.exec_rows must
+        // contain `$1` and never contain the sentinel value.
+        const markers = [_][]const u8{ "Db.all_rows(", "Db.first_row(", "Db.changes(" };
+        var checked = false;
+        for (markers) |m| if (std.mem.find(u8, out, m)) |at| {
+            // Walk past the parameter list `[...]` to the SQL string literal.
+            var i = at + m.len;
+            var depth: usize = 0;
+            while (i < out.len) : (i += 1) {
+                if (out[i] == '"') {
+                    i += 1;
+                    while (i < out.len and out[i] != '"') : (i += 1) {
+                        if (out[i] == '\\') i += 1;
+                    }
+                } else if (out[i] == '[') {
+                    depth += 1;
+                } else if (out[i] == ']') {
+                    depth -= 1;
+                    if (depth == 0) break;
+                }
+            }
+            const sql_open = std.mem.findScalarPos(u8, out, i + 1, '"').?;
+            var sql_close = sql_open + 1;
+            while (sql_close < out.len and out[sql_close] != '"') : (sql_close += 1) {
+                if (out[sql_close] == '\\') sql_close += 1;
+            }
+            const sql = out[sql_open + 1 .. sql_close];
+            try std.testing.expect(std.mem.find(u8, sql, "$1") != null);
+            try std.testing.expect(std.mem.find(u8, sql, sentinel) == null);
+            checked = true;
+        };
+        try std.testing.expect(checked);
+    }
+}
+
 fn queryOut(src: []const u8) ![]const u8 {
     const a = std.testing.allocator;
     var arena = std.heap.ArenaAllocator.init(a);

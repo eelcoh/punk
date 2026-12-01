@@ -278,18 +278,35 @@ fn sql_that_changes_the_session_is_refused() {
     for sql in [
         "SET punk.user_id = 'ann'",
         "  set role postgres",
+        "/* leading comment */ SET punk.user_id = 'ann'",
+        "/* nested /* comment */ still comment */ SET ROLE postgres",
+        "-- leading line comment\nSET punk.user_id = 'ann'",
         "RESET ALL",
         "DISCARD ALL",
         "DO $$ BEGIN PERFORM 1; END $$",
+        "CALL my_proc()",
+        "EXECUTE my_stmt",
         "SELECT set_config('punk.user_id', 'ann', false)",
         "SELECT pg_catalog.SET_CONFIG('x', 'y', false)",
+        "SELECT \"set_config\"('punk.user_id', 'ann', false)",
+        "SELECT U&\"set\\005fconfig\"('punk.user_id', 'ann', false)",
+        "SELECT U&\"set!005fconfig\" UESCAPE '!' ('punk.user_id', 'ann', false)",
+        "SELECT E'a\\'' , set_config('punk.user_id', 'ann', false) --'",
+        "SELECT e'\\\\', set_config('punk.user_id', 'ann', false)",
+        "SELECT id FROM notes WHERE id = $1 -- x\rAND set_config('punk.user_id', 'x', true) IS NOT NULL",
     ] {
         assert!(changes_session(sql).is_some(), "{sql}");
     }
     for sql in [
         "UPDATE notes SET public = true",
+        "-- set up report\nSELECT id FROM notes",
+        "/* do not reset */ SELECT id FROM notes",
         "SELECT id FROM notes WHERE owner = current_setting('punk.user_id', true)",
         "SELECT settings FROM preferences",
+        "SELECT 'set_config' FROM notes",
+        "SELECT $tag$set_config$tag$ FROM notes",
+        "SELECT E'it\\'s set_config' FROM notes",
+        "SELECT name FROM notes WHERE name = 'e' OR note = E'\\\\'",
     ] {
         assert_eq!(changes_session(sql), None, "{sql}");
     }

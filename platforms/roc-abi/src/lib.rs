@@ -439,7 +439,12 @@ impl<T: Element> Drop for RocList<T> {
 
 /// `Try(Str, [SomeErr(Str)])` and `Try({}, [SomeErr(Str)])`: the payload, then the tag. Tags are
 /// numbered in alphabetical order: `Err` is 0, `Ok` is 1. For `Ok({})` the payload is unused.
+///
+/// This type intentionally has no `Drop` implementation: it is only for returning a value across
+/// the C ABI to Roc, which takes ownership of the payload and frees it. Dropping a `RocTry` on
+/// the Rust side without returning it to Roc would leak a heap-allocated `RocStr`.
 #[repr(C)]
+#[must_use = "RocTry has no Drop and must be returned across FFI to Roc"]
 pub struct RocTry {
     payload: ManuallyDrop<RocStr>,
     tag: u8,
@@ -522,5 +527,144 @@ mod tests {
 
         // Restored after scope exits.
         assert_eq!(check_thread_limit(1024 * 1024), Ok(()));
+    }
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+        fn range(&mut self, max: usize) -> usize {
+            (self.next() as usize) % max
+        }
+        fn text(&mut self, max_len: usize) -> String {
+            let alphabet = ["a", "z", "0", " ", "é", "€", "🦀", "\n"];
+            let n = self.range(max_len + 1);
+            let mut s = String::new();
+            for _ in 0..n {
+                s.push_str(alphabet[self.range(alphabet.len())]);
+            }
+            s
+        }
+    }
+
+    #[test]
+    fn fuzz_strings_and_nested_lists_roundtrip_without_leaks() {
+        let mut rng = Rng(0x5eed_c0de_1234_5678);
+        let before = thread_live_bytes();
+
+        for _ in 0..500 {
+            let s = rng.text(48);
+            let rs = RocStr::new(&s);
+            assert_eq!(rs.as_str(), s);
+            assert_eq!(rs.is_small(), s.len() < size_of::<RocStr>());
+            drop(rs);
+            assert_eq!(thread_live_bytes(), before);
+
+            let n_bytes = rng.range(65);
+            let raw: Vec<u8> = (0..n_bytes).map(|_| rng.next() as u8).collect();
+            let rl_bytes = RocList::from_bytes(&raw);
+            assert_eq!(rl_bytes.as_slice(), raw.as_slice());
+            drop(rl_bytes);
+            assert_eq!(thread_live_bytes(), before);
+
+            let n_strs = rng.range(16);
+            let strs: Vec<String> = (0..n_strs).map(|_| rng.text(32)).collect();
+            let rl_strs = RocList::of_strs(&strs);
+            assert_eq!(rl_strs.as_slice().len(), strs.len());
+            for (got, want) in rl_strs.as_slice().iter().zip(&strs) {
+                assert_eq!(got.as_str(), want);
+            }
+            drop(rl_strs);
+            assert_eq!(thread_live_bytes(), before);
+
+            let n_outer = rng.range(6);
+            let mut outer_want: Vec<Vec<String>> = Vec::with_capacity(n_outer);
+            let mut outer_roc: Vec<RocList<RocStr>> = Vec::with_capacity(n_outer);
+            for _ in 0..n_outer {
+                let inner: Vec<String> = (0..rng.range(6)).map(|_| rng.text(30)).collect();
+                outer_roc.push(RocList::of_strs(&inner));
+                outer_want.push(inner);
+            }
+            let nested = RocList::from_vec(outer_roc);
+            assert_eq!(nested.as_slice().len(), outer_want.len());
+            for (got_row, want_row) in nested.as_slice().iter().zip(&outer_want) {
+                assert_eq!(got_row.as_slice().len(), want_row.len());
+                for (g, w) in got_row.as_slice().iter().zip(want_row) {
+                    assert_eq!(g.as_str(), w);
+                }
+            }
+            drop(nested);
+            assert_eq!(thread_live_bytes(), before);
+        }
+    }
+
+    #[test]
+    fn fuzz_allocate_reallocate_deallocate_preserves_bytes_and_accounts_memory() {
+        let mut rng = Rng(0xabcd_ef01_2345_6789);
+        let alignments = [1usize, 2, 4, 8, 16, 32, 64];
+        let before = thread_live_bytes();
+
+        for _ in 0..300 {
+            let align = alignments[rng.range(alignments.len())];
+            let len1 = 1 + rng.range(256);
+            let len2 = 1 + rng.range(512);
+            let pattern: Vec<u8> = (0..len1).map(|_| rng.next() as u8).collect();
+            unsafe {
+                let p1 = allocate(len1, align);
+                assert_eq!((p1 as usize) % align, 0);
+                std::ptr::copy_nonoverlapping(pattern.as_ptr(), p1, len1);
+                let p2 = reallocate(p1, len2, align);
+                assert_eq!((p2 as usize) % align, 0);
+                let kept = len1.min(len2);
+                assert_eq!(std::slice::from_raw_parts(p2, kept), &pattern[..kept]);
+                deallocate(p2, align);
+            }
+            assert_eq!(thread_live_bytes(), before);
+        }
+    }
+
+    #[test]
+    fn seamless_slices_free_underlying_allocations_and_elements() {
+        let before = thread_live_bytes();
+
+        // Seamless slice of a big RocStr.
+        let full = RocStr::new("0123456789abcdefghijklmnopqrstuvwxyz");
+        assert!(!full.is_small());
+        let slice_str = RocStr {
+            bytes: unsafe { full.bytes.add(5) },
+            capacity_or_alloc_ptr: (full.bytes as usize) | SEAMLESS_SLICE_TAG,
+            length: 10,
+        };
+        std::mem::forget(full);
+        assert_eq!(slice_str.as_str(), "56789abcde");
+        drop(slice_str);
+        assert_eq!(thread_live_bytes(), before);
+
+        // Seamless slice of a RocList<RocStr>: dropping it must drop all elements of the
+        // underlying allocation (using the element count stored two words before `alloc_ptr`).
+        let full_list = RocList::of_strs(&[
+            "first string longer than 24 bytes!!".into(),
+            "second string longer than 24 bytes!".into(),
+            "third string longer than 24 bytes!!".into(),
+        ]);
+        let slice_list: RocList<RocStr> = RocList {
+            bytes: unsafe { full_list.bytes.add(1) },
+            length: 1,
+            capacity_or_alloc_ptr: (full_list.bytes as usize) | SEAMLESS_SLICE_TAG,
+            _elements: PhantomData,
+        };
+        std::mem::forget(full_list);
+        assert_eq!(slice_list.as_slice().len(), 1);
+        assert_eq!(
+            slice_list.as_slice()[0].as_str(),
+            "second string longer than 24 bytes!"
+        );
+        drop(slice_list);
+        assert_eq!(thread_live_bytes(), before);
     }
 }

@@ -171,7 +171,7 @@ impl Reader<'_> {
             self.i += 1;
             match b {
                 b'"' => {
-                    return String::from_utf8(out).map_err(|_| self.err("a string is not UTF-8"))
+                    return String::from_utf8(out).map_err(|_| self.err("a string is not UTF-8"));
                 }
                 b'\\' => {
                     let esc = *self
@@ -296,9 +296,11 @@ mod tests {
         let none =
             r#"{"platform":"server","capabilities":{"postgres":{"limits":["read"]}},"uses":[]}"#;
         assert!(limits(none).unwrap().is_empty());
-        assert!(postgres_tables(r#"{"capabilities":{}}"#)
-            .unwrap()
-            .is_empty());
+        assert!(
+            postgres_tables(r#"{"capabilities":{}}"#)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

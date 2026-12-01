@@ -1671,9 +1671,20 @@ test "rules: the SQL of Sql.query fits the tables (P303)" {
     try checkRule(head ++ "q = Sql.query \"set role postgres\" []\n", 35, 16, .sql_tables);
     try checkRule(head ++ "q = Sql.query \"RESET ALL\" []\n", 35, 16, .sql_tables);
     try checkRule(head ++ "q = Sql.query \"DO $$ BEGIN PERFORM 1; END $$\" []\n", 35, 16, .sql_tables);
+    try checkRule(head ++ "q = Sql.query \"CALL my_proc()\" []\n", 35, 16, .sql_tables);
+    try checkRule(head ++ "q = Sql.query \"EXECUTE my_stmt\" []\n", 35, 16, .sql_tables);
+    try checkRule(head ++ "q = Sql.query \"/* outer /* inner */ still */ SET ROLE postgres\" []\n", 35, 46, .sql_tables);
+    try checkRule(head ++ "q = Sql.query \"SELECT U&\\\"set\\\\005fconfig\\\"('x', 'y', false)\" []\n", 35, 27, .sql_tables);
     try checkRule(head ++ "q = Sql.query \"SELECT url FROM links WHERE owner = current_setting('punk.user_id')\" []\n", 35, 68, .sql_tables);
-    // `SET` in an UPDATE is not a session change.
+    // A `--` comment ends at a carriage return too.
+    try checkRule(head ++ "q id = Sql.query \"SELECT url FROM links WHERE id = $1 -- x\\rAND set_config('x', 'y', true) IS NOT NULL\" [ Sql.text id ]\n", 35, 65, .sql_tables);
+    // An escape string ends where Postgres ends it: `\'` inside does not close it.
+    try checkRule(head ++ "q = Sql.query \"SELECT url FROM links WHERE url = E'a\\\\'' OR set_config('x', 'y', false) = ''\" []\n", 35, 61, .sql_tables);
+    try checkRule(head ++ "q = Sql.query \"SELECT url FROM links WHERE url = '' OR U&\\\"set!005fconfig\\\" UESCAPE '!' ('x', 'y', false) = ''\" []\n", 35, 77, .sql_tables);
+    // `SET` in an UPDATE, leading comments, and tagged dollar-quoted strings are not session changes.
     try translateOk(head ++ "q id = Sql.query \"UPDATE links SET hits = 0 WHERE id = $1\" [ Sql.text id ]\n");
+    try translateOk(head ++ "q = Sql.query \"SELECT url FROM links WHERE url = E'it\\\\'s set_config' OR url = e'\\\\\\\\'\" []\n");
+    try translateOk(head ++ "q = Sql.query \"/* outer /* inner */ end */ SELECT url FROM links WHERE url = $tag$hello$tag$\" []\n");
 }
 
 test "rules: Mongo collection and field names are text in the program" {
@@ -3019,6 +3030,75 @@ test "queries: a join is one SQL statement" {
         \\q = |min| Db.all_rows([Db.param_text(min)], "SELECT t0.url AS url, t1.name AS name FROM links t0 JOIN users t1 ON t0.owner = t1.id WHERE t1.active AND t1.name > $1 ORDER BY t0.url ASC", Db.field(Db.read_text, "url", |punk_c1| Db.field(Db.read_text, "name", |punk_c2| Db.done({ url: punk_c1, name: punk_c2 }))))
         \\
     , out[start..]);
+}
+
+test "queries: generated SQL always parameterizes values" {
+    const sentinel = "SENTINEL_SQLI_DROP_TABLE";
+    const cases = [_][]const u8{
+        "q = links |> Db.filter (fn l = l.url == \"'; DROP TABLE links; -- SENTINEL_SQLI_DROP_TABLE\") |> Db.all\n",
+        "q = links |> Db.filter (fn l = l.id == \"' OR '1'='1' SENTINEL_SQLI_DROP_TABLE\") |> Db.first\n",
+        "q = links |> Db.filter (fn l = l.id == \"a\") |> Db.update (fn l = { l | url = \"SENTINEL_SQLI_DROP_TABLE\" })\n",
+        "q = links |> Db.filter (fn l = l.owner == \"SENTINEL_SQLI_DROP_TABLE\") |> Db.delete\n",
+        "q = links |> Db.insert { id = \"SENTINEL_SQLI_DROP_TABLE\", url = \"SENTINEL_SQLI_DROP_TABLE\", owner = \"a\" }\n",
+    };
+    const head =
+        \\app [main!] { pf: platform "p.roc" }
+        \\
+        \\import pf.Db
+        \\
+        \\type alias Link =
+        \\    { id : Str
+        \\    , url : Str
+        \\    , owner : Str
+        \\    }
+        \\
+        \\table links : Link
+        \\    key id
+        \\    read everyone
+        \\    insert everyone
+        \\    update everyone
+        \\    delete everyone
+        \\
+        \\
+    ;
+    for (cases) |body| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        var diag: punk.Diagnostic = .{};
+        const out = try punk.translate(arena.allocator(), try std.mem.concat(arena.allocator(), u8, &.{ head, body }), &diag);
+        // The SQL string literal inside Db.all_rows / Db.first_row / Db.exec_rows must
+        // contain `$1` and never contain the sentinel value.
+        const markers = [_][]const u8{ "Db.all_rows(", "Db.first_row(", "Db.changes(" };
+        var checked = false;
+        for (markers) |m| if (std.mem.find(u8, out, m)) |at| {
+            // Walk past the parameter list `[...]` to the SQL string literal.
+            var i = at + m.len;
+            var depth: usize = 0;
+            while (i < out.len) : (i += 1) {
+                if (out[i] == '"') {
+                    i += 1;
+                    while (i < out.len and out[i] != '"') : (i += 1) {
+                        if (out[i] == '\\') i += 1;
+                    }
+                } else if (out[i] == '[') {
+                    depth += 1;
+                } else if (out[i] == ']') {
+                    depth -= 1;
+                    if (depth == 0) break;
+                }
+            }
+            const sql_open = std.mem.findScalarPos(u8, out, i + 1, '"').?;
+            var sql_close = sql_open + 1;
+            while (sql_close < out.len and out[sql_close] != '"') : (sql_close += 1) {
+                if (out[sql_close] == '\\') sql_close += 1;
+            }
+            const sql = out[sql_open + 1 .. sql_close];
+            try std.testing.expect(std.mem.find(u8, sql, "$1") != null);
+            try std.testing.expect(std.mem.find(u8, sql, sentinel) == null);
+            checked = true;
+        };
+        try std.testing.expect(checked);
+    }
 }
 
 fn queryOut(src: []const u8) ![]const u8 {

@@ -153,6 +153,14 @@ the `.punk` file (1-based line and column, and where it ends) and the message
 as plain text. `fix` is there for a replacement text, but nothing fills it
 yet. The exit code is 1 when there are errors.
 
+**`punk review [--base BASE.punk] [--json] FILE.punk`** writes a compiler-
+generated audit or PR review brief (`src/punk/review.zig`, ADR 0002): the
+app's platform, `[packages]`, `[limits]`, declared and used capabilities,
+Postgres tables and RLS policies, exposed module APIs (noting opaque vs.
+transparent types), and `expect` / `expect!` test counts. With `--base`, it
+reports only what changed and marks security-relevant or breaking changes
+with `[!]`, failing closed with a non-zero exit if any file has an error.
+
 **`llms.txt`** is the reference for an agent that has never seen punk:
 the tools, the syntax, the differences from Elm and from Roc, the error
 codes, the platform, the standard library's signatures and a cookbook. The

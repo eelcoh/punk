@@ -2,15 +2,16 @@
 //!
 //! Reads a punk app (and its imported local `.punk` modules and `punk.toml`)
 //! using only the translator (`src/punk/`, no Roc dependency) and reports:
-//! - platform, `[packages]`, `[limits]`, and used capabilities,
+//! - platform, `[packages]` (from `punk.toml` or an `app` header), `[limits]`,
+//!   declared `punk.toml` capabilities, and used capabilities,
 //! - Postgres `table` schemas, keys, and row-level security policies,
 //! - exposed module APIs (value type signatures, nominal/alias types, and
 //!   whether constructors are opaque or exposed via `(..)`),
 //! - `expect` and `expect!` test counts.
 //!
-//! Given a `--base` snapshot and a head snapshot, `diff` highlights every
-//! change and flags security-relevant escalations (new capabilities, widened
-//! RLS policies, changed packages, opaque types becoming transparent).
+//! Fails closed: any syntax, manifest, import, table, or RLS policy error
+//! returns `error.ParseError` with diagnostics instead of emitting a partial
+//! or misleading brief.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -35,7 +36,7 @@ pub const AccessSummary = struct {
         return switch (s.kind) {
             .everyone => "everyone",
             .nobody => "nobody",
-            .rule => std.fmt.allocPrint(a, "rule (`{s}`)", .{s.rule}),
+            .rule => std.fmt.allocPrint(a, "rule ({s})", .{try mdCode(a, s.rule)}),
         };
     }
 
@@ -88,10 +89,14 @@ pub const ModuleApi = struct {
 pub const Snapshot = struct {
     entry: []const u8,
     platform: []const u8,
+    has_manifest: bool,
     packages: []const capabilities.Package,
     limits: []const capabilities.Limit,
-    /// Normalized capability tokens (e.g. `"clock"`, `"files:write"`,
-    /// `"postgres:notes:read"`, `"mongo:links"`), sorted.
+    /// Capabilities declared in `punk.toml` (e.g. `"clock"`, `"files write"`,
+    /// `"postgres notes read"`, `"mongo links"`), sorted.
+    declared_capabilities: []const []const u8,
+    /// Capabilities actually used by the code (e.g. `"clock"`, `"files write"`,
+    /// `"postgres notes read"`, `"mongo links"`), sorted.
     capabilities: []const []const u8,
     tables: []const TableSummary,
     modules: []const ModuleApi,
@@ -110,10 +115,13 @@ pub const ColumnChange = struct {
     name: []const u8,
     before: ?[]const u8,
     after: ?[]const u8,
+    escalation: bool = false,
 };
 
 pub const TableChange = struct {
     name: []const u8,
+    key_before: ?[]const u8 = null,
+    key_after: ?[]const u8 = null,
     columns: []const ColumnChange,
     policies: []const PolicyChange,
 };
@@ -133,6 +141,8 @@ pub const ModuleChange = struct {
 
 pub const Diff = struct {
     escalations: []const []const u8,
+    declared_caps_added: []const []const u8,
+    declared_caps_removed: []const []const u8,
     caps_added: []const []const u8,
     caps_removed: []const []const u8,
     packages: []const NamedChange,
@@ -149,7 +159,9 @@ pub const Diff = struct {
     expect_fx_after: usize,
 
     pub fn isEmpty(d: Diff) bool {
-        return d.caps_added.len == 0 and
+        return d.declared_caps_added.len == 0 and
+            d.declared_caps_removed.len == 0 and
+            d.caps_added.len == 0 and
             d.caps_removed.len == 0 and
             d.packages.len == 0 and
             d.limits.len == 0 and
@@ -167,7 +179,7 @@ pub const Diff = struct {
 const op_names = [_][]const u8{ "read", "insert", "update", "delete" };
 
 /// Inspects a punk entry file (app or module), its `punk.toml` (if present),
-/// and all local `.punk` modules it imports.
+/// and all local `.punk` modules it imports. Fails closed on any error.
 pub fn inspect(
     arena: Allocator,
     path: []const u8,
@@ -175,10 +187,25 @@ pub fn inspect(
     diag: *tr.Diagnostic,
     reader: mod.Reader,
 ) tr.Error!Snapshot {
+    var err_file: []const u8 = "";
+    return inspectAt(arena, path, src_in, diag, &err_file, reader);
+}
+
+/// Like `inspect`, and writes the failing file path (relative or full) into
+/// `err_file` when `error.ParseError` is returned.
+pub fn inspectAt(
+    arena: Allocator,
+    path: []const u8,
+    src_in: []const u8,
+    diag: *tr.Diagnostic,
+    err_file: *[]const u8,
+    reader: mod.Reader,
+) tr.Error!Snapshot {
     const dir = std.fs.path.dirname(path) orelse ".";
     const base_name = std.fs.path.basename(path);
+    err_file.* = path;
 
-    // 1. Read optional punk.toml next to the entry file.
+    // 1. Read optional punk.toml next to the entry file; fail closed if invalid.
     const toml_path = try std.fs.path.join(arena, &.{ dir, capabilities.file_name });
     const manifest_text = reader.read(reader.ctx, arena, toml_path);
     var manifest: capabilities.Manifest = .{};
@@ -186,19 +213,21 @@ pub fn inspect(
         var problem: toml.Problem = .{ .line = 0, .message = "" };
         manifest = capabilities.parseManifest(arena, text, &problem) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
-            error.Invalid => blk: {
+            error.Invalid => {
+                err_file.* = toml_path;
                 diag.* = .{
                     .line = problem.line,
                     .col = 1,
-                    .message = try std.fmt.allocPrint(arena, "P502: punk.toml, line {d}: {s}", .{ problem.line, problem.message }),
+                    .message = try std.fmt.allocPrint(arena, "P502: {s}", .{problem.message}),
                     .code = "P502",
                 };
-                break :blk .{};
+                return error.ParseError;
             },
         };
     }
 
     // 2. Resolve app header (synthetic app header when punk.toml has platform/main).
+    const is_app = try mod.isAppAt(arena, path, src_in, reader);
     const app_src = switch (try mod.appSource(arena, path, src_in, reader)) {
         .src => |s| s,
         .problem => |p| {
@@ -208,19 +237,61 @@ pub fn inspect(
     };
     const platform = manifest.platform orelse extractPlatformName(app_src);
 
-    // 3. Collect capabilities across the program via `capabilitiesAt`.
-    var cap_file: []const u8 = "";
-    const cap_res = mod.capabilitiesAt(arena, path, src_in, manifest_text, diag, &cap_file, reader) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        // Fall back to empty uses if entry is a standalone module without an app header.
-        error.ParseError => null,
-    };
-    const cap_tokens = if (cap_res) |cr| try extractCapTokensFromJson(arena, cr.json) else &.{};
-
-    // 4. Collect tables (including imported modules like Tables.punk) via `punkInterface`.
+    // 3. Walk entry + imported local `.punk` modules strictly for syntax,
+    //    imported tables/RLS, public APIs, and tests (before full program
+    //    analysis so errors in imported modules report their own file & line).
     const resolver = try mod.resolverFor(arena, path, reader);
-    var iface_diag: tr.Diagnostic = .{};
-    const entry_iface = try tr.punkInterface(arena, app_src, &iface_diag, resolver);
+    var modules: std.ArrayList(ModuleApi) = .empty;
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    const QueueItem = struct { file: []const u8, path: []const u8, src: []const u8 };
+    var queue: std.ArrayList(QueueItem) = .empty;
+    try queue.append(arena, .{ .file = base_name, .path = path, .src = src_in });
+    try seen.put(arena, base_name, {});
+
+    var expect_count: usize = 0;
+    var expect_fx_count: usize = 0;
+
+    var qi: usize = 0;
+    while (qi < queue.items.len) : (qi += 1) {
+        const item = queue.items[qi];
+        err_file.* = item.path;
+        const items = try tr.parseItems(arena, item.src, diag);
+        if (qi > 0) {
+            _ = try tr.punkInterfaceStrict(arena, item.src, diag, resolver);
+        }
+
+        for (items) |it| switch (it.kind) {
+            .expect => expect_count += 1,
+            .expect_fx => expect_fx_count += 1,
+            .raw => |raw| {
+                const imp = tr.Emitter.parseImport(raw) orelse continue;
+                if (imp.package != null) continue;
+                const rel = try arena.dupe(u8, imp.module);
+                std.mem.replaceScalar(u8, rel, '.', '/');
+                const rel_file = try std.mem.concat(arena, u8, &.{ rel, mod.extension });
+                if (seen.contains(rel_file)) continue;
+                try seen.put(arena, rel_file, {});
+                const mpath = try std.fs.path.join(arena, &.{ dir, rel_file });
+                const msrc = reader.read(reader.ctx, arena, mpath) orelse continue;
+                try queue.append(arena, .{ .file = rel_file, .path = mpath, .src = msrc });
+            },
+            else => {},
+        };
+
+        if (try extractModuleApi(arena, item.file, items)) |api| {
+            try modules.append(arena, api);
+        }
+    }
+    err_file.* = path;
+
+    std.mem.sort(ModuleApi, modules.items, {}, struct {
+        fn lt(_: void, x: ModuleApi, y: ModuleApi) bool {
+            return std.mem.order(u8, x.name, y.name) == .lt;
+        }
+    }.lt);
+
+    // 4. Collect tables (entry + imported modules) strictly.
+    const entry_iface = try tr.punkInterfaceStrict(arena, app_src, diag, resolver);
     var tables: std.ArrayList(TableSummary) = .empty;
     for (entry_iface.shared) |sh| {
         const t = sh.table;
@@ -250,55 +321,28 @@ pub fn inspect(
         }
     }.lt);
 
-    // 5. Walk entry + imported local `.punk` modules for public APIs and test counts.
-    var modules: std.ArrayList(ModuleApi) = .empty;
-    var seen: std.StringHashMapUnmanaged(void) = .empty;
-    const QueueItem = struct { file: []const u8, path: []const u8, src: []const u8 };
-    var queue: std.ArrayList(QueueItem) = .empty;
-    try queue.append(arena, .{ .file = base_name, .path = path, .src = src_in });
-    try seen.put(arena, base_name, {});
-
-    var expect_count: usize = 0;
-    var expect_fx_count: usize = 0;
-
-    var qi: usize = 0;
-    while (qi < queue.items.len) : (qi += 1) {
-        const item = queue.items[qi];
-        var pdiag: tr.Diagnostic = .{};
-        const items = tr.parseItems(arena, item.src, &pdiag) catch continue;
-
-        for (items) |it| switch (it.kind) {
-            .expect => expect_count += 1,
-            .expect_fx => expect_fx_count += 1,
-            .raw => |raw| {
-                const imp = tr.Emitter.parseImport(raw) orelse continue;
-                if (imp.package != null) continue;
-                const rel = try arena.dupe(u8, imp.module);
-                std.mem.replaceScalar(u8, rel, '.', '/');
-                const rel_file = try std.mem.concat(arena, u8, &.{ rel, mod.extension });
-                if (seen.contains(rel_file)) continue;
-                try seen.put(arena, rel_file, {});
-                const mpath = try std.fs.path.join(arena, &.{ dir, rel_file });
-                const msrc = reader.read(reader.ctx, arena, mpath) orelse continue;
-                try queue.append(arena, .{ .file = rel_file, .path = mpath, .src = msrc });
+    // 5. Collect capabilities actually used across the program (only for apps;
+    //    fail closed if analysis fails on an app).
+    const cap_tokens: []const []const u8 = if (is_app) blk: {
+        var cap_file: []const u8 = "";
+        const cap_res = mod.capabilitiesAt(arena, path, src_in, manifest_text, diag, &cap_file, reader) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.ParseError => {
+                if (cap_file.len > 0) err_file.* = try std.fs.path.join(arena, &.{ dir, cap_file });
+                return error.ParseError;
             },
-            else => {},
         };
+        break :blk try extractCapTokensFromJson(arena, cap_res.json);
+    } else &.{};
 
-        if (try extractModuleApi(arena, item.file, items)) |api| {
-            try modules.append(arena, api);
-        }
-    }
+    const declared_caps = if (manifest_text != null) try declaredCapTokens(arena, manifest) else &.{};
 
-    std.mem.sort(ModuleApi, modules.items, {}, struct {
-        fn lt(_: void, x: ModuleApi, y: ModuleApi) bool {
-            return std.mem.order(u8, x.name, y.name) == .lt;
-        }
-    }.lt);
-
-    // 6. Sort packages and limits.
-    const pkgs = try arena.dupe(capabilities.Package, manifest.packages);
-    std.mem.sort(capabilities.Package, pkgs, {}, struct {
+    // 6. Collect packages (from punk.toml [packages], or from single-file `app [...] { ... }` header).
+    const raw_pkgs = if (manifest.packages.len > 0)
+        try arena.dupe(capabilities.Package, manifest.packages)
+    else
+        try extractHeaderPackages(arena, src_in);
+    std.mem.sort(capabilities.Package, raw_pkgs, {}, struct {
         fn lt(_: void, x: capabilities.Package, y: capabilities.Package) bool {
             return std.mem.order(u8, x.name, y.name) == .lt;
         }
@@ -314,8 +358,10 @@ pub fn inspect(
     return .{
         .entry = base_name,
         .platform = platform,
-        .packages = pkgs,
+        .has_manifest = manifest_text != null,
+        .packages = raw_pkgs,
         .limits = lims,
+        .declared_capabilities = declared_caps,
         .capabilities = cap_tokens,
         .tables = tables.items,
         .modules = modules.items,
@@ -328,30 +374,43 @@ pub fn inspect(
 pub fn diff(a: Allocator, base: Snapshot, head: Snapshot) Allocator.Error!Diff {
     var escalations: std.ArrayList([]const u8) = .empty;
 
-    // 1. Capabilities.
+    // 1. Declared capabilities (`punk.toml [capabilities]`).
+    var declared_added: std.ArrayList([]const u8) = .empty;
+    var declared_removed: std.ArrayList([]const u8) = .empty;
+    for (head.declared_capabilities) |c| {
+        if (!containsStr(base.declared_capabilities, c)) {
+            try declared_added.append(a, c);
+            try escalations.append(a, try std.fmt.allocPrint(a, "Declared capability granted in punk.toml: {s}", .{try mdCode(a, c)}));
+        }
+    }
+    for (base.declared_capabilities) |c| {
+        if (!containsStr(head.declared_capabilities, c)) try declared_removed.append(a, c);
+    }
+
+    // 2. Used capabilities (code).
     var caps_added: std.ArrayList([]const u8) = .empty;
     var caps_removed: std.ArrayList([]const u8) = .empty;
     for (head.capabilities) |c| {
         if (!containsStr(base.capabilities, c)) {
             try caps_added.append(a, c);
-            try escalations.append(a, try std.fmt.allocPrint(a, "Added capability `{s}`", .{c}));
+            try escalations.append(a, try std.fmt.allocPrint(a, "Added capability {s}", .{try mdCode(a, c)}));
         }
     }
     for (base.capabilities) |c| {
         if (!containsStr(head.capabilities, c)) try caps_removed.append(a, c);
     }
 
-    // 2. Packages.
+    // 3. Packages.
     var pkg_changes: std.ArrayList(NamedChange) = .empty;
     for (head.packages) |hp| {
         if (findPackage(base.packages, hp.name)) |bp| {
             if (!std.mem.eql(u8, bp.source, hp.source)) {
                 try pkg_changes.append(a, .{ .name = hp.name, .before = bp.source, .after = hp.source, .escalation = true });
-                try escalations.append(a, try std.fmt.allocPrint(a, "Package `{s}` source changed: `{s}` -> `{s}`", .{ hp.name, bp.source, hp.source }));
+                try escalations.append(a, try std.fmt.allocPrint(a, "Package {s} source changed: {s} -> {s}", .{ try mdCode(a, hp.name), try mdCode(a, bp.source), try mdCode(a, hp.source) }));
             }
         } else {
             try pkg_changes.append(a, .{ .name = hp.name, .before = null, .after = hp.source, .escalation = true });
-            try escalations.append(a, try std.fmt.allocPrint(a, "Added package `{s}` (`{s}`)", .{ hp.name, hp.source }));
+            try escalations.append(a, try std.fmt.allocPrint(a, "Added package {s} ({s})", .{ try mdCode(a, hp.name), try mdCode(a, hp.source) }));
         }
     }
     for (base.packages) |bp| {
@@ -360,12 +419,16 @@ pub fn diff(a: Allocator, base: Snapshot, head: Snapshot) Allocator.Error!Diff {
         }
     }
 
-    // 3. Limits.
+    // 4. Limits (removing or raising a limit is a security-relevant escalation).
     var lim_changes: std.ArrayList(NamedChange) = .empty;
     for (head.limits) |hl| {
         if (findLimit(base.limits, hl.key)) |bl| {
             if (!std.mem.eql(u8, bl.value, hl.value)) {
-                try lim_changes.append(a, .{ .name = hl.key, .before = bl.value, .after = hl.value });
+                const raised = isLimitRaised(bl.value, hl.value);
+                try lim_changes.append(a, .{ .name = hl.key, .before = bl.value, .after = hl.value, .escalation = raised });
+                if (raised) {
+                    try escalations.append(a, try std.fmt.allocPrint(a, "Limit {s} raised: {s} -> {s}", .{ try mdCode(a, hl.key), try mdCode(a, bl.value), try mdCode(a, hl.value) }));
+                }
             }
         } else {
             try lim_changes.append(a, .{ .name = hl.key, .before = null, .after = hl.value });
@@ -374,22 +437,28 @@ pub fn diff(a: Allocator, base: Snapshot, head: Snapshot) Allocator.Error!Diff {
     for (base.limits) |bl| {
         if (findLimit(head.limits, bl.key) == null) {
             try lim_changes.append(a, .{ .name = bl.key, .before = bl.value, .after = null, .escalation = true });
-            try escalations.append(a, try std.fmt.allocPrint(a, "Removed limit `{s}` (was `{s}`)", .{ bl.key, bl.value }));
+            try escalations.append(a, try std.fmt.allocPrint(a, "Removed limit {s} (was {s})", .{ try mdCode(a, bl.key), try mdCode(a, bl.value) }));
         }
     }
 
-    // 4. Tables & RLS policies.
+    // 5. Tables, keys, columns & RLS policies.
     var tables_added: std.ArrayList(TableSummary) = .empty;
     var tables_removed: std.ArrayList(TableSummary) = .empty;
     var table_changes: std.ArrayList(TableChange) = .empty;
 
     for (head.tables) |ht| {
         if (findTable(base.tables, ht.name)) |bt| {
+            const key_changed = !std.mem.eql(u8, bt.key, ht.key);
+            if (key_changed) {
+                try escalations.append(a, try std.fmt.allocPrint(a, "Table {s} key changed: {s} -> {s}", .{ try mdCode(a, ht.name), try mdCode(a, bt.key), try mdCode(a, ht.key) }));
+            }
+
             var col_changes: std.ArrayList(ColumnChange) = .empty;
             for (ht.columns) |hc| {
                 if (findColumn(bt.columns, hc.name)) |bc| {
                     if (!std.mem.eql(u8, bc.ty, hc.ty)) {
-                        try col_changes.append(a, .{ .name = hc.name, .before = bc.ty, .after = hc.ty });
+                        try col_changes.append(a, .{ .name = hc.name, .before = bc.ty, .after = hc.ty, .escalation = true });
+                        try escalations.append(a, try std.fmt.allocPrint(a, "Table {s} column {s} type changed: {s} -> {s}", .{ try mdCode(a, ht.name), try mdCode(a, hc.name), try mdCode(a, bc.ty), try mdCode(a, hc.ty) }));
                     }
                 } else {
                     try col_changes.append(a, .{ .name = hc.name, .before = null, .after = hc.ty });
@@ -397,7 +466,8 @@ pub fn diff(a: Allocator, base: Snapshot, head: Snapshot) Allocator.Error!Diff {
             }
             for (bt.columns) |bc| {
                 if (findColumn(ht.columns, bc.name) == null) {
-                    try col_changes.append(a, .{ .name = bc.name, .before = bc.ty, .after = null });
+                    try col_changes.append(a, .{ .name = bc.name, .before = bc.ty, .after = null, .escalation = true });
+                    try escalations.append(a, try std.fmt.allocPrint(a, "Table {s} removed column {s} ({s})", .{ try mdCode(a, ht.name), try mdCode(a, bc.name), try mdCode(a, bc.ty) }));
                 }
             }
             var pol_changes: std.ArrayList(PolicyChange) = .empty;
@@ -413,15 +483,17 @@ pub fn diff(a: Allocator, base: Snapshot, head: Snapshot) Allocator.Error!Diff {
                     if (esc) {
                         try escalations.append(a, try std.fmt.allocPrint(
                             a,
-                            "Table `{s}` `{s}` policy widened/changed: {s} -> {s}",
-                            .{ ht.name, op, try bt.access[idx].formatText(a), try ht.access[idx].formatText(a) },
+                            "Table {s} {s} policy widened/changed: {s} -> {s}",
+                            .{ try mdCode(a, ht.name), try mdCode(a, op), try bt.access[idx].formatText(a), try ht.access[idx].formatText(a) },
                         ));
                     }
                 }
             }
-            if (col_changes.items.len > 0 or pol_changes.items.len > 0) {
+            if (key_changed or col_changes.items.len > 0 or pol_changes.items.len > 0) {
                 try table_changes.append(a, .{
                     .name = ht.name,
+                    .key_before = if (key_changed) bt.key else null,
+                    .key_after = if (key_changed) ht.key else null,
                     .columns = col_changes.items,
                     .policies = pol_changes.items,
                 });
@@ -430,16 +502,19 @@ pub fn diff(a: Allocator, base: Snapshot, head: Snapshot) Allocator.Error!Diff {
             try tables_added.append(a, ht);
             for (op_names, 0..) |op, idx| {
                 if (ht.access[idx].kind == .everyone) {
-                    try escalations.append(a, try std.fmt.allocPrint(a, "New table `{s}` allows `{s}` by everyone", .{ ht.name, op }));
+                    try escalations.append(a, try std.fmt.allocPrint(a, "New table {s} allows {s} by everyone", .{ try mdCode(a, ht.name), try mdCode(a, op) }));
                 }
             }
         }
     }
     for (base.tables) |bt| {
-        if (findTable(head.tables, bt.name) == null) try tables_removed.append(a, bt);
+        if (findTable(head.tables, bt.name) == null) {
+            try tables_removed.append(a, bt);
+            try escalations.append(a, try std.fmt.allocPrint(a, "Removed table {s}", .{try mdCode(a, bt.name)}));
+        }
     }
 
-    // 5. Public module APIs (#56 & #52).
+    // 6. Public module APIs (#56 & #52).
     var modules_added: std.ArrayList([]const u8) = .empty;
     var modules_removed: std.ArrayList([]const u8) = .empty;
     var module_changes: std.ArrayList(ModuleChange) = .empty;
@@ -450,7 +525,12 @@ pub fn diff(a: Allocator, base: Snapshot, head: Snapshot) Allocator.Error!Diff {
             for (hm.values) |hv| {
                 if (findValue(bm.values, hv.name)) |bv| {
                     if (!std.mem.eql(u8, bv.signature, hv.signature)) {
-                        try val_changes.append(a, .{ .name = hv.name, .before = bv.signature, .after = hv.signature });
+                        try val_changes.append(a, .{ .name = hv.name, .before = bv.signature, .after = hv.signature, .escalation = true });
+                        try escalations.append(a, try std.fmt.allocPrint(
+                            a,
+                            "Exposed value {s} signature changed: {s} -> {s}",
+                            .{ try mdCode(a, try std.fmt.allocPrint(a, "{s}.{s}", .{ hm.name, hv.name })), try mdCode(a, bv.signature), try mdCode(a, hv.signature) },
+                        ));
                     }
                 } else {
                     try val_changes.append(a, .{ .name = hv.name, .before = null, .after = hv.signature });
@@ -458,7 +538,12 @@ pub fn diff(a: Allocator, base: Snapshot, head: Snapshot) Allocator.Error!Diff {
             }
             for (bm.values) |bv| {
                 if (findValue(hm.values, bv.name) == null) {
-                    try val_changes.append(a, .{ .name = bv.name, .before = bv.signature, .after = null });
+                    try val_changes.append(a, .{ .name = bv.name, .before = bv.signature, .after = null, .escalation = true });
+                    try escalations.append(a, try std.fmt.allocPrint(
+                        a,
+                        "Removed exposed value {s}",
+                        .{try mdCode(a, try std.fmt.allocPrint(a, "{s}.{s}", .{ hm.name, bv.name }))},
+                    ));
                 }
             }
 
@@ -469,12 +554,18 @@ pub fn diff(a: Allocator, base: Snapshot, head: Snapshot) Allocator.Error!Diff {
                     const bdesc = try describeTypeExport(a, bt);
                     if (!std.mem.eql(u8, bdesc, hdesc)) {
                         const opened = bt.is_opaque and !ht.is_opaque;
-                        try type_changes.append(a, .{ .name = ht.name, .before = bdesc, .after = hdesc, .escalation = opened });
+                        try type_changes.append(a, .{ .name = ht.name, .before = bdesc, .after = hdesc, .escalation = true });
                         if (opened) {
                             try escalations.append(a, try std.fmt.allocPrint(
                                 a,
-                                "Opaque type `{s}.{s}` now exposes constructors (`{s}`)",
-                                .{ hm.name, ht.name, hdesc },
+                                "Opaque type {s} now exposes constructors ({s})",
+                                .{ try mdCode(a, try std.fmt.allocPrint(a, "{s}.{s}", .{ hm.name, ht.name })), try mdCode(a, hdesc) },
+                            ));
+                        } else {
+                            try escalations.append(a, try std.fmt.allocPrint(
+                                a,
+                                "Exposed type {s} changed: {s} -> {s}",
+                                .{ try mdCode(a, try std.fmt.allocPrint(a, "{s}.{s}", .{ hm.name, ht.name })), try mdCode(a, bdesc), try mdCode(a, hdesc) },
                             ));
                         }
                     }
@@ -484,7 +575,12 @@ pub fn diff(a: Allocator, base: Snapshot, head: Snapshot) Allocator.Error!Diff {
             }
             for (bm.types) |bt| {
                 if (findTypeExport(hm.types, bt.name) == null) {
-                    try type_changes.append(a, .{ .name = bt.name, .before = try describeTypeExport(a, bt), .after = null });
+                    try type_changes.append(a, .{ .name = bt.name, .before = try describeTypeExport(a, bt), .after = null, .escalation = true });
+                    try escalations.append(a, try std.fmt.allocPrint(
+                        a,
+                        "Removed exposed type {s}",
+                        .{try mdCode(a, try std.fmt.allocPrint(a, "{s}.{s}", .{ hm.name, bt.name }))},
+                    ));
                 }
             }
 
@@ -500,7 +596,10 @@ pub fn diff(a: Allocator, base: Snapshot, head: Snapshot) Allocator.Error!Diff {
         }
     }
     for (base.modules) |bm| {
-        if (findModule(head.modules, bm.name) == null) try modules_removed.append(a, bm.name);
+        if (findModule(head.modules, bm.name) == null) {
+            try modules_removed.append(a, bm.name);
+            try escalations.append(a, try std.fmt.allocPrint(a, "Removed module {s}", .{try mdCode(a, bm.name)}));
+        }
     }
 
     if (head.expect_count + head.expect_fx_count < base.expect_count + base.expect_fx_count) {
@@ -520,6 +619,8 @@ pub fn diff(a: Allocator, base: Snapshot, head: Snapshot) Allocator.Error!Diff {
 
     return .{
         .escalations = escalations.items,
+        .declared_caps_added = declared_added.items,
+        .declared_caps_removed = declared_removed.items,
         .caps_added = caps_added.items,
         .caps_removed = caps_removed.items,
         .packages = pkg_changes.items,
@@ -540,39 +641,48 @@ pub fn diff(a: Allocator, base: Snapshot, head: Snapshot) Allocator.Error!Diff {
 /// Renders a single-snapshot audit brief in Markdown.
 pub fn renderMarkdown(a: Allocator, s: Snapshot) Allocator.Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
-    try out.print(a, "# punk review: `{s}`\n\n", .{s.entry});
-    if (s.platform.len > 0) try out.print(a, "- **Platform**: `{s}`\n", .{s.platform});
+    try out.print(a, "# punk review: {s}\n\n", .{try mdCode(a, s.entry)});
+    if (s.platform.len > 0) try out.print(a, "- **Platform**: {s}\n", .{try mdCode(a, s.platform)});
     try out.print(a, "- **Tests**: {d} `expect`, {d} `expect!`\n", .{ s.expect_count, s.expect_fx_count });
 
-    try out.appendSlice(a, "\n## Capabilities\n");
+    if (s.has_manifest) {
+        try out.appendSlice(a, "\n## Declared Capabilities (`punk.toml`)\n");
+        if (s.declared_capabilities.len == 0) {
+            try out.appendSlice(a, "- none\n");
+        } else {
+            for (s.declared_capabilities) |c| try out.print(a, "- {s}\n", .{try mdCode(a, c)});
+        }
+    }
+
+    try out.appendSlice(a, "\n## Capabilities (Used)\n");
     if (s.capabilities.len == 0) {
         try out.appendSlice(a, "- none\n");
     } else {
-        for (s.capabilities) |c| try out.print(a, "- `{s}`\n", .{c});
+        for (s.capabilities) |c| try out.print(a, "- {s}\n", .{try mdCode(a, c)});
     }
 
     if (s.limits.len > 0) {
         try out.appendSlice(a, "\n## Limits\n");
-        for (s.limits) |l| try out.print(a, "- `{s}` = `{s}`\n", .{ l.key, l.value });
+        for (s.limits) |l| try out.print(a, "- {s} = {s}\n", .{ try mdCode(a, l.key), try mdCode(a, l.value) });
     }
 
     if (s.packages.len > 0) {
         try out.appendSlice(a, "\n## Packages\n");
-        for (s.packages) |p| try out.print(a, "- `{s}`: `{s}`\n", .{ p.name, p.source });
+        for (s.packages) |p| try out.print(a, "- {s}: {s}\n", .{ try mdCode(a, p.name), try mdCode(a, p.source) });
     }
 
     if (s.tables.len > 0) {
         try out.appendSlice(a, "\n## Tables & RLS Policies\n");
         for (s.tables) |t| {
-            try out.print(a, "\n### `{s}` (key: `{s}`)\n", .{ t.name, t.key });
+            try out.print(a, "\n### {s} (key: {s})\n", .{ try mdCode(a, t.name), try mdCode(a, t.key) });
             try out.appendSlice(a, "- **Columns**: ");
             for (t.columns, 0..) |c, i| {
                 if (i > 0) try out.appendSlice(a, ", ");
-                try out.print(a, "`{s} : {s}`", .{ c.name, c.ty });
+                try out.print(a, "{s}", .{try mdCode(a, try std.fmt.allocPrint(a, "{s} : {s}", .{ c.name, c.ty }))});
             }
             try out.appendSlice(a, "\n- **Policies**:\n");
             for (op_names, 0..) |op, idx| {
-                try out.print(a, "  - `{s}`: {s}\n", .{ op, try t.access[idx].formatText(a) });
+                try out.print(a, "  - {s}: {s}\n", .{ try mdCode(a, op), try t.access[idx].formatText(a) });
             }
         }
     }
@@ -580,15 +690,15 @@ pub fn renderMarkdown(a: Allocator, s: Snapshot) Allocator.Error![]const u8 {
     if (s.modules.len > 0) {
         try out.appendSlice(a, "\n## Public Module APIs\n");
         for (s.modules) |m| {
-            try out.print(a, "\n### `{s}` (`{s}`)\n", .{ m.name, m.file });
+            try out.print(a, "\n### {s} ({s})\n", .{ try mdCode(a, m.name), try mdCode(a, m.file) });
             for (m.types) |ty| {
-                try out.print(a, "- type `{s}`\n", .{try describeTypeExport(a, ty)});
+                try out.print(a, "- type {s}\n", .{try mdCode(a, try describeTypeExport(a, ty))});
             }
             for (m.values) |v| {
                 if (v.signature.len > 0) {
-                    try out.print(a, "- `{s} : {s}`\n", .{ v.name, v.signature });
+                    try out.print(a, "- {s}\n", .{try mdCode(a, try std.fmt.allocPrint(a, "{s} : {s}", .{ v.name, v.signature }))});
                 } else {
-                    try out.print(a, "- `{s}`\n", .{v.name});
+                    try out.print(a, "- {s}\n", .{try mdCode(a, v.name)});
                 }
             }
         }
@@ -600,7 +710,7 @@ pub fn renderMarkdown(a: Allocator, s: Snapshot) Allocator.Error![]const u8 {
 /// Renders a base-vs-head PR review brief in Markdown.
 pub fn renderDiffMarkdown(a: Allocator, base: Snapshot, head: Snapshot, d: Diff) Allocator.Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
-    try out.print(a, "# punk review diff: `{s}` -> `{s}`\n\n", .{ base.entry, head.entry });
+    try out.print(a, "# punk review diff: {s} -> {s}\n\n", .{ try mdCode(a, base.entry), try mdCode(a, head.entry) });
 
     if (d.isEmpty()) {
         try out.appendSlice(a, "No changes to capabilities, packages, limits, tables/RLS policies, public APIs, or test counts.\n");
@@ -613,10 +723,17 @@ pub fn renderDiffMarkdown(a: Allocator, base: Snapshot, head: Snapshot, d: Diff)
         try out.appendSlice(a, "\n");
     }
 
+    if (d.declared_caps_added.len > 0 or d.declared_caps_removed.len > 0) {
+        try out.appendSlice(a, "## Declared Capabilities (`punk.toml`)\n");
+        for (d.declared_caps_added) |c| try out.print(a, "- `+` [!] {s}\n", .{try mdCode(a, c)});
+        for (d.declared_caps_removed) |c| try out.print(a, "- `-` {s}\n", .{try mdCode(a, c)});
+        try out.appendSlice(a, "\n");
+    }
+
     if (d.caps_added.len > 0 or d.caps_removed.len > 0) {
-        try out.appendSlice(a, "## Capabilities\n");
-        for (d.caps_added) |c| try out.print(a, "- `+` `{s}`\n", .{c});
-        for (d.caps_removed) |c| try out.print(a, "- `-` `{s}`\n", .{c});
+        try out.appendSlice(a, "## Capabilities (Used)\n");
+        for (d.caps_added) |c| try out.print(a, "- `+` [!] {s}\n", .{try mdCode(a, c)});
+        for (d.caps_removed) |c| try out.print(a, "- `-` {s}\n", .{try mdCode(a, c)});
         try out.appendSlice(a, "\n");
     }
 
@@ -634,23 +751,27 @@ pub fn renderDiffMarkdown(a: Allocator, base: Snapshot, head: Snapshot, d: Diff)
 
     if (d.tables_added.len > 0 or d.tables_removed.len > 0 or d.table_changes.len > 0) {
         try out.appendSlice(a, "## Tables & RLS Policies\n");
-        for (d.tables_added) |t| try out.print(a, "- `+` table `{s}` (key: `{s}`)\n", .{ t.name, t.key });
-        for (d.tables_removed) |t| try out.print(a, "- `-` table `{s}`\n", .{t.name});
+        for (d.tables_added) |t| try out.print(a, "- `+` table {s} (key: {s})\n", .{ try mdCode(a, t.name), try mdCode(a, t.key) });
+        for (d.tables_removed) |t| try out.print(a, "- `-` [!] table {s}\n", .{try mdCode(a, t.name)});
         for (d.table_changes) |tc| {
-            try out.print(a, "- `~` table `{s}`:\n", .{tc.name});
+            try out.print(a, "- `~` table {s}:\n", .{try mdCode(a, tc.name)});
+            if (tc.key_before != null and tc.key_after != null) {
+                try out.print(a, "  - `~` [!] key: {s} -> {s}\n", .{ try mdCode(a, tc.key_before.?), try mdCode(a, tc.key_after.?) });
+            }
             for (tc.columns) |c| {
+                const tag: []const u8 = if (c.escalation) " [!]" else "";
                 if (c.before == null) {
-                    try out.print(a, "  - `+` column `{s} : {s}`\n", .{ c.name, c.after.? });
+                    try out.print(a, "  - `+`{s} column {s}\n", .{ tag, try mdCode(a, try std.fmt.allocPrint(a, "{s} : {s}", .{ c.name, c.after.? })) });
                 } else if (c.after == null) {
-                    try out.print(a, "  - `-` column `{s} : {s}`\n", .{ c.name, c.before.? });
+                    try out.print(a, "  - `-`{s} column {s}\n", .{ tag, try mdCode(a, try std.fmt.allocPrint(a, "{s} : {s}", .{ c.name, c.before.? })) });
                 } else {
-                    try out.print(a, "  - `~` column `{s}`: `{s}` -> `{s}`\n", .{ c.name, c.before.?, c.after.? });
+                    try out.print(a, "  - `~`{s} column {s}: {s} -> {s}\n", .{ tag, try mdCode(a, c.name), try mdCode(a, c.before.?), try mdCode(a, c.after.?) });
                 }
             }
             for (tc.policies) |p| {
                 const tag: []const u8 = if (p.escalation) " [!]" else "";
-                try out.print(a, "  - `~` policy `{s}`{s}: {s} -> {s}\n", .{
-                    p.op,
+                try out.print(a, "  - `~` policy {s}{s}: {s} -> {s}\n", .{
+                    try mdCode(a, p.op),
                     tag,
                     try p.before.formatText(a),
                     try p.after.formatText(a),
@@ -662,10 +783,10 @@ pub fn renderDiffMarkdown(a: Allocator, base: Snapshot, head: Snapshot, d: Diff)
 
     if (d.modules_added.len > 0 or d.modules_removed.len > 0 or d.module_changes.len > 0) {
         try out.appendSlice(a, "## Public Module APIs\n");
-        for (d.modules_added) |m| try out.print(a, "- `+` module `{s}`\n", .{m});
-        for (d.modules_removed) |m| try out.print(a, "- `-` module `{s}`\n", .{m});
+        for (d.modules_added) |m| try out.print(a, "- `+` module {s}\n", .{try mdCode(a, m)});
+        for (d.modules_removed) |m| try out.print(a, "- `-` [!] module {s}\n", .{try mdCode(a, m)});
         for (d.module_changes) |mc| {
-            try out.print(a, "- `~` module `{s}`:\n", .{mc.module});
+            try out.print(a, "- `~` module {s}:\n", .{try mdCode(a, mc.module)});
             for (mc.types) |tc| {
                 try out.appendSlice(a, "  ");
                 try writeNamedChange(a, &out, tc);
@@ -696,12 +817,12 @@ pub fn renderJson(a: Allocator, s: Snapshot) Allocator.Error![]const u8 {
     try writeJsonStr(a, &out, s.platform);
     try out.print(a, ",\n  \"tests\": {{ \"expect\": {d}, \"expectFx\": {d} }}", .{ s.expect_count, s.expect_fx_count });
 
-    try out.appendSlice(a, ",\n  \"capabilities\": [");
-    for (s.capabilities, 0..) |c, i| {
-        if (i > 0) try out.appendSlice(a, ", ");
-        try writeJsonStr(a, &out, c);
-    }
-    try out.appendSlice(a, "],\n  \"packages\": {");
+    try out.appendSlice(a, ",\n  \"declaredCapabilities\": ");
+    try writeJsonStrList(a, &out, s.declared_capabilities);
+    try out.appendSlice(a, ",\n  \"capabilities\": ");
+    try writeJsonStrList(a, &out, s.capabilities);
+
+    try out.appendSlice(a, ",\n  \"packages\": {");
     for (s.packages, 0..) |p, i| {
         if (i > 0) try out.appendSlice(a, ", ");
         try writeJsonStr(a, &out, p.name);
@@ -717,30 +838,8 @@ pub fn renderJson(a: Allocator, s: Snapshot) Allocator.Error![]const u8 {
     }
     try out.appendSlice(a, "},\n  \"tables\": [");
     for (s.tables, 0..) |t, i| {
-        try out.appendSlice(a, if (i == 0) "\n    { \"name\": " else ",\n    { \"name\": ");
-        try writeJsonStr(a, &out, t.name);
-        try out.appendSlice(a, ", \"key\": ");
-        try writeJsonStr(a, &out, t.key);
-        try out.appendSlice(a, ", \"columns\": [");
-        for (t.columns, 0..) |c, ci| {
-            if (ci > 0) try out.appendSlice(a, ", ");
-            try out.appendSlice(a, "{ \"name\": ");
-            try writeJsonStr(a, &out, c.name);
-            try out.appendSlice(a, ", \"type\": ");
-            try writeJsonStr(a, &out, c.ty);
-            try out.appendSlice(a, " }");
-        }
-        try out.appendSlice(a, "], \"policies\": {");
-        for (op_names, 0..) |op, pi| {
-            if (pi > 0) try out.appendSlice(a, ", ");
-            try out.print(a, "\"{s}\": ", .{op});
-            try writeJsonStr(a, &out, switch (t.access[pi].kind) {
-                .everyone => "everyone",
-                .nobody => "nobody",
-                .rule => t.access[pi].rule,
-            });
-        }
-        try out.appendSlice(a, "} }");
+        try out.appendSlice(a, if (i == 0) "\n    " else ",\n    ");
+        try writeTableJson(a, &out, t);
     }
     try out.appendSlice(a, if (s.tables.len > 0) "\n  ],\n  \"modules\": [" else "],\n  \"modules\": [");
     for (s.modules, 0..) |m, i| {
@@ -770,26 +869,85 @@ pub fn renderJson(a: Allocator, s: Snapshot) Allocator.Error![]const u8 {
     return out.items;
 }
 
-/// Renders a base-vs-head diff as JSON.
+/// Renders a complete base-vs-head diff as JSON (matching the full Markdown diff).
 pub fn renderDiffJson(a: Allocator, d: Diff) Allocator.Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
-    try out.appendSlice(a, "{\n  \"escalations\": [");
-    for (d.escalations, 0..) |e, i| {
-        try out.appendSlice(a, if (i == 0) "\n    " else ",\n    ");
-        try writeJsonStr(a, &out, e);
-    }
-    try out.appendSlice(a, if (d.escalations.len > 0) "\n  ]" else "]");
+    try out.appendSlice(a, "{\n  \"escalations\": ");
+    try writeJsonStrList(a, &out, d.escalations);
+    try out.appendSlice(a, ",\n  \"declaredCapabilitiesAdded\": ");
+    try writeJsonStrList(a, &out, d.declared_caps_added);
+    try out.appendSlice(a, ",\n  \"declaredCapabilitiesRemoved\": ");
+    try writeJsonStrList(a, &out, d.declared_caps_removed);
+    try out.appendSlice(a, ",\n  \"capabilitiesAdded\": ");
+    try writeJsonStrList(a, &out, d.caps_added);
+    try out.appendSlice(a, ",\n  \"capabilitiesRemoved\": ");
+    try writeJsonStrList(a, &out, d.caps_removed);
 
-    try out.appendSlice(a, ",\n  \"capabilitiesAdded\": [");
-    for (d.caps_added, 0..) |c, i| {
+    try out.appendSlice(a, ",\n  \"packages\": ");
+    try writeNamedChangesJson(a, &out, d.packages);
+    try out.appendSlice(a, ",\n  \"limits\": ");
+    try writeNamedChangesJson(a, &out, d.limits);
+
+    try out.appendSlice(a, ",\n  \"tablesAdded\": [");
+    for (d.tables_added, 0..) |t, i| {
         if (i > 0) try out.appendSlice(a, ", ");
-        try writeJsonStr(a, &out, c);
+        try writeTableJson(a, &out, t);
     }
-    try out.appendSlice(a, "],\n  \"capabilitiesRemoved\": [");
-    for (d.caps_removed, 0..) |c, i| {
+    try out.appendSlice(a, "],\n  \"tablesRemoved\": [");
+    for (d.tables_removed, 0..) |t, i| {
         if (i > 0) try out.appendSlice(a, ", ");
-        try writeJsonStr(a, &out, c);
+        try writeTableJson(a, &out, t);
     }
+    try out.appendSlice(a, "],\n  \"tableChanges\": [");
+    for (d.table_changes, 0..) |tc, i| {
+        if (i > 0) try out.appendSlice(a, ", ");
+        try out.appendSlice(a, "{ \"name\": ");
+        try writeJsonStr(a, &out, tc.name);
+        try out.appendSlice(a, ", \"keyBefore\": ");
+        try writeOptJsonStr(a, &out, tc.key_before);
+        try out.appendSlice(a, ", \"keyAfter\": ");
+        try writeOptJsonStr(a, &out, tc.key_after);
+        try out.appendSlice(a, ", \"columns\": [");
+        for (tc.columns, 0..) |c, ci| {
+            if (ci > 0) try out.appendSlice(a, ", ");
+            try out.appendSlice(a, "{ \"name\": ");
+            try writeJsonStr(a, &out, c.name);
+            try out.appendSlice(a, ", \"before\": ");
+            try writeOptJsonStr(a, &out, c.before);
+            try out.appendSlice(a, ", \"after\": ");
+            try writeOptJsonStr(a, &out, c.after);
+            try out.print(a, ", \"escalation\": {} }}", .{c.escalation});
+        }
+        try out.appendSlice(a, "], \"policies\": [");
+        for (tc.policies, 0..) |p, pi| {
+            if (pi > 0) try out.appendSlice(a, ", ");
+            try out.appendSlice(a, "{ \"op\": ");
+            try writeJsonStr(a, &out, p.op);
+            try out.appendSlice(a, ", \"before\": ");
+            try writeJsonStr(a, &out, accessJsonText(p.before));
+            try out.appendSlice(a, ", \"after\": ");
+            try writeJsonStr(a, &out, accessJsonText(p.after));
+            try out.print(a, ", \"escalation\": {} }}", .{p.escalation});
+        }
+        try out.appendSlice(a, "] }");
+    }
+
+    try out.appendSlice(a, "],\n  \"modulesAdded\": ");
+    try writeJsonStrList(a, &out, d.modules_added);
+    try out.appendSlice(a, ",\n  \"modulesRemoved\": ");
+    try writeJsonStrList(a, &out, d.modules_removed);
+    try out.appendSlice(a, ",\n  \"moduleChanges\": [");
+    for (d.module_changes, 0..) |mc, i| {
+        if (i > 0) try out.appendSlice(a, ", ");
+        try out.appendSlice(a, "{ \"module\": ");
+        try writeJsonStr(a, &out, mc.module);
+        try out.appendSlice(a, ", \"types\": ");
+        try writeNamedChangesJson(a, &out, mc.types);
+        try out.appendSlice(a, ", \"values\": ");
+        try writeNamedChangesJson(a, &out, mc.values);
+        try out.appendSlice(a, " }");
+    }
+
     try out.print(a, "],\n  \"tests\": {{ \"expectBefore\": {d}, \"expectAfter\": {d}, \"expectFxBefore\": {d}, \"expectFxAfter\": {d} }}\n}}\n", .{
         d.expect_before,
         d.expect_after,
@@ -801,14 +959,42 @@ pub fn renderDiffJson(a: Allocator, d: Diff) Allocator.Error![]const u8 {
 
 // --- Internal helpers ---------------------------------------------------------------------------
 
+/// Wraps `text` in a Markdown inline code span that cannot be broken by
+/// backticks or line breaks inside `text`.
+fn mdCode(a: Allocator, text: []const u8) Allocator.Error![]const u8 {
+    // Flatten newlines/tabs to single spaces so inline code stays on one line.
+    var clean: std.ArrayList(u8) = .empty;
+    var max_run: usize = 0;
+    var cur_run: usize = 0;
+    for (text) |c| {
+        const ch: u8 = if (c == '\n' or c == '\r' or c == '\t') ' ' else c;
+        try clean.append(a, ch);
+        if (ch == '`') {
+            cur_run += 1;
+            if (cur_run > max_run) max_run = cur_run;
+        } else {
+            cur_run = 0;
+        }
+    }
+    const ticks = max_run + 1;
+    const pad = clean.items.len > 0 and (clean.items[0] == '`' or clean.items[clean.items.len - 1] == '`');
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendNTimes(a, '`', ticks);
+    if (pad) try out.append(a, ' ');
+    try out.appendSlice(a, clean.items);
+    if (pad) try out.append(a, ' ');
+    try out.appendNTimes(a, '`', ticks);
+    return out.items;
+}
+
 fn writeNamedChange(a: Allocator, out: *std.ArrayList(u8), c: NamedChange) Allocator.Error!void {
     const tag: []const u8 = if (c.escalation) " [!]" else "";
     if (c.before == null) {
-        try out.print(a, "- `+`{s} `{s}`: `{s}`\n", .{ tag, c.name, c.after.? });
+        try out.print(a, "- `+`{s} {s}: {s}\n", .{ tag, try mdCode(a, c.name), try mdCode(a, c.after.?) });
     } else if (c.after == null) {
-        try out.print(a, "- `-`{s} `{s}` (was `{s}`)\n", .{ tag, c.name, c.before.? });
+        try out.print(a, "- `-`{s} {s} (was {s})\n", .{ tag, try mdCode(a, c.name), try mdCode(a, c.before.?) });
     } else {
-        try out.print(a, "- `~`{s} `{s}`: `{s}` -> `{s}`\n", .{ tag, c.name, c.before.?, c.after.? });
+        try out.print(a, "- `~`{s} {s}: {s} -> {s}\n", .{ tag, try mdCode(a, c.name), try mdCode(a, c.before.?), try mdCode(a, c.after.?) });
     }
 }
 
@@ -823,6 +1009,107 @@ fn describeTypeExport(a: Allocator, t: TypeExport) Allocator.Error![]const u8 {
         try out.appendSlice(a, tag);
     }
     try out.append(a, ')');
+    return out.items;
+}
+
+/// Converts a parsed `punk.toml` `Manifest`'s `[capabilities]` grants into
+/// normalized sorted tokens matching `capabilities.json` (`"clock"`,
+/// `"files write"`, `"postgres notes read"`, `"mongo links"`).
+fn declaredCapTokens(a: Allocator, m: capabilities.Manifest) Allocator.Error![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    if (m.clock) try out.append(a, "clock");
+    if (m.random) try out.append(a, "random");
+    if (m.log) try out.append(a, "log");
+    if (m.kv) try out.append(a, "kv");
+    switch (m.files) {
+        .none => {},
+        .read => try out.append(a, "files read"),
+        .write => {
+            try out.append(a, "files read");
+            try out.append(a, "files write");
+        },
+    }
+    if (m.postgres) |grants| {
+        try out.append(a, "postgres");
+        for (grants) |g| {
+            for (g.ops, op_names) |allowed, op| if (allowed) {
+                try out.append(a, try std.fmt.allocPrint(a, "postgres {s} {s}", .{ g.table, op }));
+            };
+        }
+    }
+    if (m.mongo) |cols| {
+        try out.append(a, "mongo");
+        for (cols) |c| {
+            try out.append(a, try std.fmt.allocPrint(a, "mongo {s}", .{c}));
+        }
+    }
+    std.mem.sort([]const u8, out.items, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.order(u8, x, y) == .lt;
+        }
+    }.lt);
+    return out.items;
+}
+
+/// Parses a limit value (`128Mi`, `5s`, `500ms`, `2m`, `1024`) to a comparable
+/// scalar (bytes for sizes, milliseconds for durations). Returns null if invalid.
+fn parseLimitAmount(s: []const u8) ?u128 {
+    var i: usize = 0;
+    while (i < s.len and std.ascii.isDigit(s[i])) i += 1;
+    if (i == 0) return null;
+    const n = std.fmt.parseInt(u128, s[0..i], 10) catch return null;
+    const suffix = s[i..];
+    const mult: u128 = if (std.mem.eql(u8, suffix, ""))
+        1
+    else if (std.mem.eql(u8, suffix, "Ki"))
+        1024
+    else if (std.mem.eql(u8, suffix, "Mi"))
+        1024 * 1024
+    else if (std.mem.eql(u8, suffix, "Gi"))
+        1024 * 1024 * 1024
+    else if (std.mem.eql(u8, suffix, "ms"))
+        1
+    else if (std.mem.eql(u8, suffix, "s"))
+        1000
+    else if (std.mem.eql(u8, suffix, "m"))
+        60 * 1000
+    else
+        return null;
+    return std.math.mul(u128, n, mult) catch null;
+}
+
+/// True when changing a limit from `before` to `after` raises it (or cannot be
+/// parsed, failing safe as an escalation).
+fn isLimitRaised(before: []const u8, after: []const u8) bool {
+    const b = parseLimitAmount(before) orelse return true;
+    const h = parseLimitAmount(after) orelse return true;
+    return h > b;
+}
+
+/// Extracts non-platform package entries from a single-file `app [...] { Name: "path", ... }` header.
+fn extractHeaderPackages(a: Allocator, src: []const u8) Allocator.Error![]capabilities.Package {
+    var out: std.ArrayList(capabilities.Package) = .empty;
+    var pdiag: tr.Diagnostic = .{};
+    const items = tr.parseItems(a, src, &pdiag) catch return out.items;
+    for (items) |it| {
+        if (it.kind != .raw or !std.mem.startsWith(u8, it.kind.raw, "app")) continue;
+        const raw = it.kind.raw;
+        const open = std.mem.findScalar(u8, raw, '{') orelse break;
+        const close = std.mem.findScalarLast(u8, raw, '}') orelse break;
+        if (close <= open) break;
+        var parts = std.mem.splitScalar(u8, raw[open + 1 .. close], ',');
+        while (parts.next()) |part| {
+            const entry = std.mem.trim(u8, part, " \t\r\n");
+            const colon = std.mem.findScalar(u8, entry, ':') orelse continue;
+            const name = std.mem.trim(u8, entry[0..colon], " \t\r\n");
+            const rhs = std.mem.trim(u8, entry[colon + 1 ..], " \t\r\n");
+            if (std.mem.startsWith(u8, rhs, "platform")) continue;
+            if (rhs.len >= 2 and rhs[0] == '"' and rhs[rhs.len - 1] == '"') {
+                try out.append(a, .{ .name = name, .source = rhs[1 .. rhs.len - 1] });
+            }
+        }
+        break;
+    }
     return out.items;
 }
 
@@ -844,7 +1131,6 @@ fn extractModuleApi(a: Allocator, file: []const u8, items: []const tr.Item) Allo
         }
     }
 
-    // Collect top-level annotations (`name -> punk signature`).
     var annos: std.StringHashMapUnmanaged([]const u8) = .empty;
     for (items) |it| {
         if (it.kind == .anno) {
@@ -986,8 +1272,6 @@ fn extractPlatformName(src: []const u8) []const u8 {
     return src[start..end];
 }
 
-/// Extracts sorted normalized capability tokens from the `"uses"` array of
-/// `capabilities.json` (which `capabilities.json()` always formats deterministically).
 fn extractCapTokensFromJson(a: Allocator, json_text: []const u8) Allocator.Error![]const []const u8 {
     var set: std.StringHashMapUnmanaged(void) = .empty;
     const needle = "\"capability\": \"";
@@ -996,8 +1280,6 @@ fn extractCapTokensFromJson(a: Allocator, json_text: []const u8) Allocator.Error
         const start = at + needle.len;
         const end = std.mem.findScalarPos(u8, json_text, start, '"') orelse break;
         const raw = json_text[start..end];
-        // Skip generic `"postgres"` / `"mongo"` when table/collection-specific uses exist,
-        // or keep all distinct capability strings directly.
         try set.put(a, raw, {});
         pos = end + 1;
     }
@@ -1010,6 +1292,65 @@ fn extractCapTokensFromJson(a: Allocator, json_text: []const u8) Allocator.Error
         }
     }.lt);
     return out.items;
+}
+
+fn accessJsonText(s: AccessSummary) []const u8 {
+    return switch (s.kind) {
+        .everyone => "everyone",
+        .nobody => "nobody",
+        .rule => s.rule,
+    };
+}
+
+fn writeTableJson(a: Allocator, out: *std.ArrayList(u8), t: TableSummary) Allocator.Error!void {
+    try out.appendSlice(a, "{ \"name\": ");
+    try writeJsonStr(a, out, t.name);
+    try out.appendSlice(a, ", \"key\": ");
+    try writeJsonStr(a, out, t.key);
+    try out.appendSlice(a, ", \"columns\": [");
+    for (t.columns, 0..) |c, ci| {
+        if (ci > 0) try out.appendSlice(a, ", ");
+        try out.appendSlice(a, "{ \"name\": ");
+        try writeJsonStr(a, out, c.name);
+        try out.appendSlice(a, ", \"type\": ");
+        try writeJsonStr(a, out, c.ty);
+        try out.appendSlice(a, " }");
+    }
+    try out.appendSlice(a, "], \"policies\": {");
+    for (op_names, 0..) |op, pi| {
+        if (pi > 0) try out.appendSlice(a, ", ");
+        try out.print(a, "\"{s}\": ", .{op});
+        try writeJsonStr(a, out, accessJsonText(t.access[pi]));
+    }
+    try out.appendSlice(a, "} }");
+}
+
+fn writeNamedChangesJson(a: Allocator, out: *std.ArrayList(u8), list: []const NamedChange) Allocator.Error!void {
+    try out.append(a, '[');
+    for (list, 0..) |c, i| {
+        if (i > 0) try out.appendSlice(a, ", ");
+        try out.appendSlice(a, "{ \"name\": ");
+        try writeJsonStr(a, out, c.name);
+        try out.appendSlice(a, ", \"before\": ");
+        try writeOptJsonStr(a, out, c.before);
+        try out.appendSlice(a, ", \"after\": ");
+        try writeOptJsonStr(a, out, c.after);
+        try out.print(a, ", \"escalation\": {} }}", .{c.escalation});
+    }
+    try out.append(a, ']');
+}
+
+fn writeJsonStrList(a: Allocator, out: *std.ArrayList(u8), list: []const []const u8) Allocator.Error!void {
+    try out.append(a, '[');
+    for (list, 0..) |item, i| {
+        if (i > 0) try out.appendSlice(a, ", ");
+        try writeJsonStr(a, out, item);
+    }
+    try out.append(a, ']');
+}
+
+fn writeOptJsonStr(a: Allocator, out: *std.ArrayList(u8), s: ?[]const u8) Allocator.Error!void {
+    if (s) |v| try writeJsonStr(a, out, v) else try out.appendSlice(a, "null");
 }
 
 fn containsStr(list: []const []const u8, target: []const u8) bool {

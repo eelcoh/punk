@@ -35,9 +35,12 @@ fn run(init: std.process.Init) !void {
             return;
         } else if (std.mem.eql(u8, arg, "--json")) {
             as_json = true;
-        } else if (std.mem.eql(u8, arg, "--base") and i + 1 < args.len) {
+        } else if (std.mem.eql(u8, arg, "--base")) {
+            if (i + 1 >= args.len) usage();
             i += 1;
             base_path = args[i];
+        } else if (std.mem.startsWith(u8, arg, "-")) {
+            usage();
         } else if (head_path == null) {
             head_path = arg;
         } else {
@@ -54,10 +57,11 @@ fn run(init: std.process.Init) !void {
         std.process.exit(1);
     };
     var diag: punk.Diagnostic = .{};
-    const head = punk.review.inspect(arena, target, head_src, &diag, reader) catch |err| switch (err) {
+    var err_file: []const u8 = target;
+    const head = punk.review.inspectAt(arena, target, head_src, &diag, &err_file, reader) catch |err| switch (err) {
         error.OutOfMemory => return err,
         error.ParseError => {
-            std.debug.print("{s}:{d}:{d}: {s}\n", .{ target, diag.line, diag.col, diag.message });
+            std.debug.print("{s}:{d}:{d}: {s}\n", .{ err_file, diag.line, diag.col, diag.message });
             std.process.exit(1);
         },
     };
@@ -68,10 +72,11 @@ fn run(init: std.process.Init) !void {
             std.process.exit(1);
         };
         var bdiag: punk.Diagnostic = .{};
-        const base = punk.review.inspect(arena, bp, base_src, &bdiag, reader) catch |err| switch (err) {
+        var berr_file: []const u8 = bp;
+        const base = punk.review.inspectAt(arena, bp, base_src, &bdiag, &berr_file, reader) catch |err| switch (err) {
             error.OutOfMemory => return err,
             error.ParseError => {
-                std.debug.print("{s}:{d}:{d}: {s}\n", .{ bp, bdiag.line, bdiag.col, bdiag.message });
+                std.debug.print("{s}:{d}:{d}: {s}\n", .{ berr_file, bdiag.line, bdiag.col, bdiag.message });
                 std.process.exit(1);
             },
         };

@@ -50,6 +50,11 @@ cp -R tools/new "$stage/share/punk/new"
 sed -n 's/^ambit-caps = .*rev = "\([0-9a-f]*\)".*/\1/p' platforms/server/host/Cargo.toml > "$stage/share/punk/new/ambit-rev"
 test -s "$stage/share/punk/new/ambit-rev" || { echo "package.sh: no ambit rev in platforms/server/host/Cargo.toml"; exit 1; }
 cp platforms/server/host/rust-toolchain.toml "$stage/share/punk/new/rust-toolchain.toml"
+if command -v sha256sum > /dev/null 2>&1; then
+    sha256sum install.sh | awk '{ print $1 }' > "$stage/share/punk/new/install-sha256"
+else
+    shasum -a 256 install.sh | awk '{ print $1 }' > "$stage/share/punk/new/install-sha256"
+fi
 cp src/punk/llms.txt "$stage/share/punk/llms.txt"
 for d in skills templates; do
     if [ -d "$d" ]; then cp -R "$d" "$stage/share/punk/$d"; fi

@@ -81,6 +81,14 @@ if [ -f "$here/../../build.zig" ]; then
     # The crate's path dependencies aren't in a container's build: its
     # Dockerfile needs a release (or PUNK_ARCHIVE and a crate on git).
     version=$(git -C "$root" describe --tags --abbrev=0 2>/dev/null || echo v0.0.0)
+    hash_stream() {
+        if command -v sha256sum > /dev/null 2>&1; then
+            sha256sum | awk '{ print $1 }'
+        else
+            shasum -a 256 | awk '{ print $1 }'
+        fi
+    }
+    install_sha256=$( (git -C "$root" show "$version:install.sh" 2>/dev/null || cat "$root/install.sh") | hash_stream )
 else
     # An installed punk: <prefix>/share/punk/new/new.sh.
     prefix=$(cd "$here/../../.." && pwd)
@@ -88,6 +96,7 @@ else
     version=$(cat "$prefix/VERSION")
     ambit_rev=$(cat "$here/ambit-rev")
     toolchain="$here/rust-toolchain.toml"
+    install_sha256=$(cat "$here/install-sha256" 2>/dev/null || true)
     punk_dep() { printf 'git = "https://github.com/eelcoh/punk", tag = "%s"' "$version"; }
 fi
 [ -n "$ambit_rev" ] || die "can't tell which ambit the platforms use"
@@ -112,6 +121,7 @@ fill() {
         -e "s|@platform@|$kind|g" \
         -e "s|@rust@|$rust|g" \
         -e "s|@version@|$version|g" \
+        -e "s|@install_sha256@|$install_sha256|g" \
         -e "s|App\.punk|$Name.punk|g" \
         "$1" > "$2"
 }
@@ -131,6 +141,7 @@ fi
 fill "$share/templates/$kind/AGENTS.md" "$folder/AGENTS.md"
 if [ "$kind" = server ]; then
     cp "$here/server/schema.sql" "$folder/schema.sql"
+    fill "$here/server/capabilities.json" "$folder/capabilities.json"
     fill "$here/server/Dockerfile" "$folder/Dockerfile"
     cp "$here/server/dockerignore" "$folder/.dockerignore"
 fi

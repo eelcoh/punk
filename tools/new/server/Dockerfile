@@ -21,13 +21,16 @@ RUN apt-get update \
 # The image's Rust is the one the platforms use; without its extras (rustfmt, clippy).
 ENV RUSTUP_TOOLCHAIN=@rust@
 ARG PUNK_VERSION=@version@
+ARG PUNK_INSTALL_SHA256=@install_sha256@
 # A punk archive in this folder instead of a release (to try an unreleased punk).
 ARG PUNK_ARCHIVE=
 WORKDIR /app
 COPY . .
 RUN if [ -n "$PUNK_ARCHIVE" ]; then export PUNK_ARCHIVE="/app/$PUNK_ARCHIVE"; fi \
-    && curl --proto '=https' -fsSL "https://raw.githubusercontent.com/eelcoh/punk/$PUNK_VERSION/install.sh" \
-        | PUNK_VERSION="$PUNK_VERSION" PUNK_HOME=/opt/punk PUNK_BIN_DIR=/usr/local/bin sh
+    && curl --proto '=https' -fsSL "https://raw.githubusercontent.com/eelcoh/punk/$PUNK_VERSION/install.sh" -o /tmp/install.sh \
+    && if [ -n "$PUNK_INSTALL_SHA256" ]; then echo "$PUNK_INSTALL_SHA256  /tmp/install.sh" | sha256sum -c -; fi \
+    && PUNK_VERSION="$PUNK_VERSION" PUNK_HOME=/opt/punk PUNK_BIN_DIR=/usr/local/bin sh /tmp/install.sh \
+    && rm -f /tmp/install.sh
 RUN target="$(uname -m)-unknown-linux-musl" \
     && cd server \
     && rustup target add "$target" \

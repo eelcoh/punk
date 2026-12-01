@@ -342,12 +342,14 @@ the wiring on Linux and macOS:
 
 ```rust
 let owner = punk_server_postgres::Owner::connect(&std::env::var("DATABASE_OWNER_URL")?)?;
-owner.migrate(include_str!("../../schema.sql"))?;     // the app's tables, at their last version
-owner.grant("app")?;                                   // the app's role may use them
+owner.migrate(include_str!("../../schema.sql"))?;                    // the app's tables, at their last version
+owner.grant_from_capabilities("app", CAPABILITIES)?;                 // only the tables and ops in capabilities.json
 drop(owner);
 let database = punk_server_postgres::Postgres::new(&std::env::var("DATABASE_URL")?, 8)?;
-Lockdown::new().allow(&database) ...                   // its port (and the resolver for a name)
-let app = punk_server::App::new(clock, random, kv, settings)?.with_database(database);
+Lockdown::new().allow(&database) ...                                 // its port (and the resolver for a name)
+let app = punk_server::App::new(clock, random, kv, settings)?
+    .with_database(database)
+    .with_capabilities_json(CAPABILITIES)?;
 ```
 
 **TLS.** The connection string decides, as with libpq: `sslmode=disable`,

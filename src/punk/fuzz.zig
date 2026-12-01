@@ -3,8 +3,9 @@
 //! as a corpus, mutates them (bytes, tokens, lines, splices between files)
 //! and checks, for every mutant:
 //!
-//! - the translator, the schema (`schema.sql`) and the formatter never crash
-//!   or hang: a source is either translated or gets a syntax error;
+//! - the translator, the schema (`schema.sql`), the check against a
+//!   `punk.toml` (P501) and the formatter never crash or hang: a source is
+//!   either translated or gets an error with its place;
 //! - a syntax error has a place in the source and a message;
 //! - a source that translates formats, `punk fmt` is idempotent, and the
 //!   formatted source translates to the same Roc (`format` checks the last);
@@ -273,6 +274,22 @@ pub fn checkCase(a: Allocator, src: []const u8, stats: *Stats) Allocator.Error!?
     _ = translate.schema(a, src, null, &sdiag) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.ParseError => if (try badDiagnostic(a, src, sdiag)) |p| return p,
+    };
+
+    // What it uses, checked against a punk.toml that allows nothing (P501):
+    // an error has a place in the source.
+    const NoManifest = struct {
+        fn load(_: ?*anyopaque, _: Allocator, _: translate.Import) translate.Error!?*const punk.Interface {
+            return null;
+        }
+        fn manifest(_: ?*anyopaque, _: Allocator, _: bool) ?[]const u8 {
+            return "[capabilities]\n";
+        }
+    };
+    var cdiag: translate.Diagnostic = .{};
+    _ = translate.translateMapped(a, src, &cdiag, .{ .ctx = null, .load = NoManifest.load, .manifest = NoManifest.manifest }) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.ParseError => if (try badDiagnostic(a, src, cdiag)) |p| return p,
     };
 
     var fdiag: translate.Diagnostic = .{};

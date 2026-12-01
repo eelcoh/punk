@@ -252,8 +252,15 @@ program, exfiltrate data.
   - Within its grants the app can do everything: read every row the policies
     let it read, write every collection the wiring allows, send any of it back
     in a response. Exfiltration *through the API it serves* is not something a
-    sandbox can see. That is what the policies, review and K6's manifest are
-    for.
+    sandbox can see. That is what the policies and review are for.
+  - The grants within the language are narrowed by the app's `punk.toml`
+    (K6, rule P501): the clock, randomness, the log, the key-value store,
+    files, and each Postgres table with its operations and each Mongo
+    collection have to be named there, or the code doesn't compile. A wider
+    grant is a reviewed change to that file. Not yet: an app without a
+    `punk.toml` is not checked, the database role still gets every table
+    (no `GRANT`s derived from it), and the `[limits]` are not applied by the
+    host.
   - The sandbox depends on the target (see [per deployment target](#per-deployment-target)):
     none on macOS, best effort when the kernel lacks Landlock (`apply_or_warn`
     warns and runs), and inside a container it depends on the container's own

@@ -20,6 +20,8 @@
 //! | P403 | a query uses columns the table has, with values of their type |
 //! | P404 | a query only does what the table's policy allows, and `Db.runAs!` only where a policy looks at the user |
 //! | P405 | the tables are what the last version of `schema.sql` says, or a `migrate` says how their rows change |
+//! | P501 | the program does only what its `punk.toml` allows: the platform's clock, randomness, log, key-value store and files, and the Postgres tables (with their operations) and Mongo collections it names |
+//! | P502 | `punk.toml` is one punk can read: its tables, keys and values are the ones it knows |
 
 /// One rule of the punk check layer.
 pub const Rule = enum {
@@ -36,6 +38,8 @@ pub const Rule = enum {
     query_type,
     not_allowed,
     migration,
+    capability,
+    manifest,
 
     /// The rule's stable code, such as `P101`.
     pub fn code(r: Rule) []const u8 {
@@ -53,6 +57,8 @@ pub const Rule = enum {
             .query_type => "P403",
             .not_allowed => "P404",
             .migration => "P405",
+            .capability => "P501",
+            .manifest => "P502",
         };
     }
 };

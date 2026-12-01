@@ -17,6 +17,10 @@ See **Style** in that reference for module boundaries and readable functions.
   error tags.
 - `punk fmt` decides the layout. Every `.punk` file is formatted.
 - Before you say a change is done, the loop below is clean and the tests pass.
+- `punk.toml` says what the app may do (the clock, randomness, the log,
+  files, which tables with which operations). It is the person's: never
+  widen it on your own. When a feature needs more (error P501), name the
+  line it needs in your answer or PR, as a change for review.
 - `update`, `view` and `subscriptions` are pure. Effects are `Cmd`s that the
   platform runs, and they answer with a `Msg`. Keys and timers come in only
   through `subscriptions`.

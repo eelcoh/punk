@@ -26,6 +26,7 @@ const numbers = @import("numbers.zig");
 const rules = @import("rules.zig");
 const query = @import("query.zig");
 const rawsql = @import("rawsql.zig");
+const capabilities = @import("capabilities.zig");
 const migrate = @import("migrate.zig");
 const mongo_schema = @import("mongo_schema.zig");
 const Allocator = std.mem.Allocator;
@@ -62,6 +63,15 @@ pub const Resolver = struct {
     /// indexes of an app's collections have to match it (P304,
     /// mongo_schema.zig).
     mongo_schema: *const fn (ctx: ?*anyopaque, arena: Allocator) ?[]const u8 = noSchema,
+    /// The `punk.toml` of the program the module is part of, null when
+    /// there is none: what the program may do (rule P501,
+    /// capabilities.zig). Next to the module, and for a module that is not
+    /// the app (`app_only` false) also in the folders above it.
+    manifest: *const fn (ctx: ?*anyopaque, arena: Allocator, app_only: bool) ?[]const u8 = noManifest,
+
+    pub fn noManifest(_: ?*anyopaque, _: Allocator, _: bool) ?[]const u8 {
+        return null;
+    }
 
     fn noSchema(_: ?*anyopaque, _: Allocator) ?[]const u8 {
         return null;
@@ -148,7 +158,48 @@ pub fn translateMapped(arena: Allocator, src: []const u8, diag: *Diagnostic, res
     try renamePackages(arena, items);
     var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
     try e.emitModule(items);
+    try capabilities.collect(&e, items);
+    if (resolver) |r| if (r.manifest != Resolver.noManifest) try checkManifest(&e, items, r);
     return .{ .roc = e.buf.items, .marks = e.marks.items };
+}
+
+/// Rules P501 and P502: the module does only what the program's
+/// `punk.toml` allows, and that file can be read. An app without uses
+/// still has its `punk.toml` read, so a mistake in it shows at once.
+fn checkManifest(e: *Emitter, items: []const Item, r: Resolver) Error!void {
+    const is_app = for (items) |item| {
+        if (item.kind == .raw and std.mem.startsWith(u8, item.kind.raw, "app")) break true;
+    } else false;
+    if (e.uses.items.len == 0 and !is_app) return;
+    const text = r.manifest(r.ctx, e.a, is_app) orelse return;
+    var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
+    const m = capabilities.parseManifest(e.a, text, &problem) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Invalid => return failRule(e.a, e.diag, 1, 1, .manifest, try std.fmt.allocPrint(e.a, "punk.toml, line {d}: {s}", .{ problem.line, problem.message })),
+    };
+    try capabilities.check(e, m);
+}
+
+/// What the module at `src` does that a manifest has to allow (K6,
+/// capabilities.zig), and the modules of the program it imports (`Notes`,
+/// `Domain.Activity`), to find theirs.
+pub const Uses = struct { uses: []const capabilities.Use, imports: []const []const u8 };
+
+pub fn usesWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: ?Resolver) Error!Uses {
+    const toks = try lex(arena, src, diag);
+    var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
+    const items = try p.parseModule();
+    try renamePackages(arena, items);
+    var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
+    try e.emitModule(items);
+    try capabilities.collect(&e, items);
+    var imports: std.ArrayList([]const u8) = .empty;
+    for (items) |item| {
+        if (item.kind != .raw) continue;
+        const imp = Emitter.parseImport(item.kind.raw) orelse continue;
+        if (imp.package == null) try imports.append(arena, imp.module);
+    }
+    return .{ .uses = capabilities.inSourceOrder(e.uses.items), .imports = imports.items };
 }
 
 /// Packages in punk are capitalized, as modules are: `{ Platform: platform
@@ -2222,6 +2273,9 @@ pub const Emitter = struct {
     /// Where an error points when its text is in another module (a table
     /// or migration it declares): the import that brought it in.
     foreign_at: ?[]const u8 = null,
+    /// What the module does that a `punk.toml` has to allow: platform
+    /// functions, tables, collections (capabilities.zig).
+    uses: std.ArrayList(capabilities.Use) = .empty,
 
     pub const MongoName = struct { name: []const u8, what: enum { collection, field } };
     pub const ImportedRecord = struct { alias: []const u8, columns: ?[]const query.Column };
@@ -3132,7 +3186,7 @@ pub const Emitter = struct {
         return out.items;
     }
 
-    const ParsedImport = struct {
+    pub const ParsedImport = struct {
         package: ?[]const u8,
         module: []const u8,
         /// The name the file uses for the module (`as` or the module name).
@@ -3142,7 +3196,7 @@ pub const Emitter = struct {
     };
 
     /// `import pf.Stdout`, `import Math as M exposing [double]`.
-    fn parseImport(raw: []const u8) ?ParsedImport {
+    pub fn parseImport(raw: []const u8) ?ParsedImport {
         if (!std.mem.startsWith(u8, raw, "import ")) return null;
         var rest = std.mem.trimStart(u8, raw["import ".len..], " \t");
         const path_end = std.mem.findAny(u8, rest, " \t\r\n") orelse rest.len;
@@ -3301,7 +3355,10 @@ pub const Emitter = struct {
                         break :blk false;
                     },
                 };
-                if (!bad_text and !bad_name) return;
+                if (!bad_text and !bad_name) {
+                    if (m.what == .collection) try capabilities.useCollection(e, text, quoted);
+                    return;
+                }
                 if (bad_text) return e.errAtRule(quoted, .mongo_name_not_literal, try std.fmt.allocPrint(e.a, "the {s} name of '{s}' can't contain '${{...}}' or escapes: write the name itself, as in {s}", .{ kind, m.name, example }));
                 return e.errAtRule(quoted, .mongo_name_not_literal, try std.fmt.allocPrint(e.a, "\"{s}\" is not a {s} name: it can't be empty{s}, and can't start with '$' (Mongo would read it as an operator)", .{ text, kind, if (m.what == .collection) " or start with 'system.'" else " or have an empty part between dots" }));
             }

@@ -15,12 +15,12 @@ fn main() {
         .unwrap_or_else(|| PathBuf::from("punk"));
 
     println!("cargo:rerun-if-env-changed=PUNK");
-    // The app and its own modules.
+    // The app, its own modules, its schema and its punk.toml.
     for entry in std::fs::read_dir(&app_dir).unwrap().flatten() {
         let path = entry.path();
         if matches!(
             path.extension().and_then(|e| e.to_str()),
-            Some("punk" | "sql")
+            Some("punk" | "sql" | "toml")
         ) {
             println!("cargo:rerun-if-changed={}", path.display());
         }

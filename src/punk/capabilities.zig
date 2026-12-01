@@ -313,6 +313,10 @@ pub const Manifest = struct {
     main: ?[]const u8 = null,
     /// The packages, by the name the app imports them with (`Json = "json"`).
     packages: []const Package = &.{},
+    /// A library's `punk.toml` has `[package]` in place of `[app]`: the
+    /// modules it exposes, from which punk writes its `main.roc`
+    /// (`packageMain`). Null for an app.
+    exposes: ?[]const []const u8 = null,
     clock: bool = false,
     random: bool = false,
     log: bool = false,
@@ -352,19 +356,26 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     var grants: std.ArrayList(Grant) = .empty;
     var limit_list: std.ArrayList(Limit) = .empty;
     var packages: std.ArrayList(Package) = .empty;
-    const known_tables = [_][]const u8{ "app", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "limits" };
+    const known_tables = [_][]const u8{ "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "limits" };
+    var package_line: ?u32 = null;
+    var app_line: ?u32 = null;
+    // The first table that only an app has, for a package's error.
+    var app_only: ?struct { name: []const u8, line: u32 } = null;
     for (doc.tables) |t| {
         const known = for (known_tables) |k| {
             if (std.mem.eql(u8, k, t.name)) break true;
         } else false;
-        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [app], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo] and [limits]", .{t.name}));
+        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo] and [limits]", .{t.name}));
+        if (std.mem.eql(u8, t.name, "package")) package_line = t.line;
+        if (std.mem.eql(u8, t.name, "app")) app_line = t.line;
+        if (app_only == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits"))) app_only = .{ .name = t.name, .line = t.line };
         if (std.mem.eql(u8, t.name, "capabilities.postgres")) m.postgres = &.{};
         if (std.mem.eql(u8, t.name, "capabilities.mongo")) m.mongo = &.{};
     }
     for (doc.entries) |en| {
         const v = en.value;
         if (std.mem.eql(u8, en.table, "")) {
-            return invalid(problem, en.line, try std.fmt.allocPrint(a, "'{s}' is outside a table: put it under [app], [capabilities] or [limits]", .{en.key}));
+            return invalid(problem, en.line, try std.fmt.allocPrint(a, "'{s}' is outside a table: put it under [app], [package], [capabilities] or [limits]", .{en.key}));
         } else if (std.mem.eql(u8, en.table, "app")) {
             const field: ?*?[]const u8 = if (std.mem.eql(u8, en.key, "name")) &m.name else if (std.mem.eql(u8, en.key, "platform")) &m.platform else if (std.mem.eql(u8, en.key, "main")) &m.main else null;
             const f = field orelse return invalid(problem, en.line, try std.fmt.allocPrint(a, "[app] has no '{s}'; it has name, platform and main", .{en.key}));
@@ -373,12 +384,31 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
                 return invalid(problem, en.line, try std.fmt.allocPrint(a, "main is the app's file next to punk.toml, as in main = \"Notes.punk\", not \"{s}\"", .{v.text}));
             }
             f.* = v.text;
+        } else if (std.mem.eql(u8, en.table, "package")) {
+            if (std.mem.eql(u8, en.key, "name")) {
+                if (v != .text or v.text.len == 0) return wrongKind(a, problem, en, "a text");
+                m.name = v.text;
+            } else if (std.mem.eql(u8, en.key, "exposes")) {
+                if (v != .list) return wrongKind(a, problem, en, "a list of module names, as in [\"Greeting\"]");
+                if (v.list.len == 0) return invalid(problem, en.line, "exposes names at least one module, as in exposes = [\"Greeting\"]");
+                for (v.list) |module| if (!isModuleName(module)) {
+                    return invalid(problem, en.line, try std.fmt.allocPrint(a, "\"{s}\" is not a module's name: a module is capitalized, as in \"Greeting\" or \"Json.Decode\"", .{module}));
+                };
+                m.exposes = v.list;
+            } else {
+                return invalid(problem, en.line, try std.fmt.allocPrint(a, "[package] has no '{s}'; it has name and exposes", .{en.key}));
+            }
         } else if (std.mem.eql(u8, en.table, "packages")) {
             if (!std.ascii.isUpper(en.key[0]) or std.mem.findScalar(u8, en.key, '-') != null) {
                 return invalid(problem, en.line, try std.fmt.allocPrint(a, "a package's name is the name the app imports it with, capitalized, as in Json = \"json\", not '{s}'", .{en.key}));
             }
             if (v != .text or v.text.len == 0) return wrongKind(a, problem, en, "a text: a package's name (\"json\"), path or URL");
             if (std.mem.eql(u8, en.key, "Platform")) return invalid(problem, en.line, "Platform is the platform: write platform = \"...\" under [app]");
+            // A library's main.roc is read as it is, on any computer: the
+            // name of a package that came with punk only works in an app.
+            if (package_line != null and std.mem.findScalar(u8, v.text, '/') == null) {
+                return invalid(problem, en.line, try std.fmt.allocPrint(a, "a package's own packages are a path or a URL, as in {s} = \"../{s}/main.roc\"; a name like \"{s}\" is for an app", .{ en.key, v.text, v.text }));
+            }
             try packages.append(a, .{ .name = en.key, .source = v.text });
         } else if (std.mem.eql(u8, en.table, "capabilities")) {
             const flag: ?*bool = if (std.mem.eql(u8, en.key, "clock")) &m.clock else if (std.mem.eql(u8, en.key, "random")) &m.random else if (std.mem.eql(u8, en.key, "log")) &m.log else if (std.mem.eql(u8, en.key, "kv")) &m.kv else null;
@@ -420,8 +450,45 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     m.packages = packages.items;
     if (m.platform != null and m.main == null) return invalid(problem, appLine(doc), "[app] has a platform, so it says which file is the app too, as in main = \"Notes.punk\"");
     if (m.main != null and m.platform == null) return invalid(problem, appLine(doc), "[app] has a main, so it says the platform too, as in platform = \"server\"");
-    if (m.packages.len > 0 and m.platform == null) return invalid(problem, appLine(doc), "[packages] belongs to an app whose platform is in punk.toml: add platform and main under [app]");
+    if (package_line) |line| {
+        if (app_line != null) return invalid(problem, line, "punk.toml is an app's ([app]) or a package's ([package]), not both");
+        if (app_only) |t| return invalid(problem, t.line, try std.fmt.allocPrint(a, "a package has no [{s}]: the app that uses the package says what it may do", .{t.name}));
+        if (m.exposes == null) return invalid(problem, line, "[package] says which modules the package exposes, as in exposes = [\"Greeting\"]");
+        return m;
+    }
+    if (m.packages.len > 0 and m.platform == null) return invalid(problem, appLine(doc), "[packages] belongs to an app whose platform is in punk.toml, or to a package: add platform and main under [app], or a [package]");
     return m;
+}
+
+fn isModuleName(s: []const u8) bool {
+    var parts = std.mem.splitScalar(u8, s, '.');
+    while (parts.next()) |part| {
+        if (part.len == 0 or !std.ascii.isUpper(part[0])) return false;
+        for (part) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_')) return false;
+    }
+    return true;
+}
+
+/// The name of the file a package's `punk.toml` is turned into.
+pub const package_main_name = "main.roc";
+
+/// The `main.roc` of a package, made from its `punk.toml`: the header Roc
+/// reads, with the modules it exposes and the packages it uses, by Roc's
+/// lowercase name (`Json` is `json`).
+pub fn packageMain(a: Allocator, m: Manifest) Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(a, "package [");
+    for (m.exposes orelse &.{}, 0..) |module, i| {
+        if (i > 0) try out.appendSlice(a, ", ");
+        try out.appendSlice(a, module);
+    }
+    try out.appendSlice(a, "] {");
+    for (m.packages, 0..) |pkg, i| {
+        try out.print(a, "{s} {s}: \"{s}\"", .{ if (i > 0) "," else "", try tr.snake(a, pkg.name), pkg.source });
+    }
+    try out.appendSlice(a, if (m.packages.len > 0) " }\n" else "}\n");
+    try out.appendSlice(a, "\n# punk check --schema writes this file from punk.toml; change that, not this.\n");
+    return out.items;
 }
 
 fn appLine(doc: toml.Doc) u32 {

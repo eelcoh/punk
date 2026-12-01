@@ -369,6 +369,12 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             },
         }
     }
+    if (reader) |r| if (try packageProblem(arena.allocator(), path, src, r)) |message| {
+        syntax_errors.set(path, try std.fmt.allocPrint(arena.allocator(), "{s}:1:1: {s}", .{ path, message }));
+        syntax_fixes.set(path, null);
+        source_maps.set(path, src, "", &.{});
+        return error.ParseError;
+    };
     if (reader) |r| {
         if (r.platform) |find| {
             const found = try platforms.resolve(arena.allocator(), src, path, .{ .ctx = r.ctx, .find = find });
@@ -603,14 +609,55 @@ fn loadManifest(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, app_only: bool) 
 const manifest_depth = 3;
 
 fn findManifest(reader: Reader, arena: std.mem.Allocator, start: []const u8, depth: u8) ?[]const u8 {
+    const found = findManifestIn(reader, arena, start, depth) orelse return null;
+    return found.text;
+}
+
+fn findManifestIn(reader: Reader, arena: std.mem.Allocator, start: []const u8, depth: u8) ?struct { text: []const u8, dir: []const u8 } {
     var dir: []const u8 = start;
     var up: u8 = 0;
     while (true) : (up += 1) {
         const path = std.fs.path.join(arena, &.{ dir, capabilities.file_name }) catch return null;
-        if (reader.read(reader.ctx, arena, path)) |text| return text;
+        if (reader.read(reader.ctx, arena, path)) |text| return .{ .text = text, .dir = dir };
         if (up == depth) return null;
         dir = std.fs.path.dirname(dir) orelse return null;
     }
+}
+
+/// The `main.roc` of a library, made from its `punk.toml` (`[package]`):
+/// null when the `punk.toml` is an app's, a problem when it can't be read.
+pub const PackageMain = union(enum) {
+    text: []const u8,
+    problem: struct { line: u32, message: []const u8 },
+};
+
+pub fn packageMain(arena: std.mem.Allocator, manifest: []const u8) std.mem.Allocator.Error!?PackageMain {
+    var problem: toml.Problem = .{ .line = 0, .message = "" };
+    const m = capabilities.parseManifest(arena, manifest, &problem) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Invalid => return .{ .problem = .{ .line = problem.line, .message = problem.message } },
+    };
+    if (m.exposes == null) return null;
+    return .{ .text = try capabilities.packageMain(arena, m) };
+}
+
+pub const package_main_name = capabilities.package_main_name;
+
+/// A module of a library whose `main.roc` is not what its `punk.toml`
+/// says (rule P502): Roc reads the `main.roc`, so the two have to agree.
+fn packageProblem(arena: std.mem.Allocator, path: []const u8, src: []const u8, reader: Reader) std.mem.Allocator.Error!?[]const u8 {
+    if (isApp(src)) return null;
+    const found = findManifestIn(reader, arena, std.fs.path.dirname(path) orelse ".", manifest_depth) orelse return null;
+    const want = switch (try packageMain(arena, found.text) orelse return null) {
+        .text => |t| t,
+        // Its uses are checked against it, which reports this.
+        .problem => return null,
+    };
+    const main_path = try std.fs.path.join(arena, &.{ found.dir, package_main_name });
+    const toml_path = try std.fs.path.join(arena, &.{ found.dir, capabilities.file_name });
+    const have = reader.read(reader.ctx, arena, main_path);
+    if (have != null and std.mem.eql(u8, have.?, want)) return null;
+    return try std.fmt.allocPrint(arena, "P502: {s} is not what the [package] of {s} says, and Roc reads it: run 'punk check --schema {s}' to write it anew", .{ main_path, toml_path, toml_path });
 }
 
 /// What `punk check --schema` makes of the capabilities of the app at

@@ -54,7 +54,7 @@ Before handing off a change, read the changed code using **Style** in
 | `P404` | a query the policy forbids, or `Db.runAs!` where no policy looks at the user | change the policy, or use `Db.run!` |
 | `P405` | the tables differ from `schema.sql` | see the skill `punk-migration` |
 | `P501` | the code does what `punk.toml` doesn't allow | don't widen `punk.toml` yourself: say which line the feature needs, for review |
-| `P502` | `punk.toml` can't be read, or the app it names has an `app` header | fix `punk.toml`; the app is a module (`module Notes exposing (Settings, main)`) |
+| `P502` | `punk.toml` can't be read, or the app it names has an `app` header, or a library's `main.roc` differs from its `[package]` | fix `punk.toml`; the app is a module (`module Notes exposing (Settings, main)`); for a library run `punk check --schema punk.toml` |
 | `roc/type-mismatch` | the types don't agree; the message shows both in punk syntax | read the expected type; often an argument order (value last, as in Elm) |
 | `roc/name-not-in-scope` | a typo, a missing `import`, or a Roc name (`keep_if`) instead of punk's (`List.filter`) | use the names in `llms.txt` |
 

@@ -3587,3 +3587,68 @@ test "capabilities: the app's platform and packages in punk.toml" {
         }
     }
 }
+
+test "capabilities: a library's main.roc from the [package] of its punk.toml" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const manifest =
+        \\[package]
+        \\name = "greeting"
+        \\exposes = ["Greeting", "Greeting.Polite"]
+        \\
+        \\[packages]
+        \\Json = "../json/main.roc"
+        \\JsonExtra = "https://example.com/AbC123.tar.zst"
+        \\
+    ;
+    const main = switch ((try mod.packageMain(a, manifest)).?) {
+        .text => |t| t,
+        .problem => |p| {
+            std.debug.print("{s}\n", .{p.message});
+            return error.TestUnexpectedResult;
+        },
+    };
+    try std.testing.expectEqualStrings(
+        \\package [Greeting, Greeting.Polite] { json: "../json/main.roc", json_extra: "https://example.com/AbC123.tar.zst" }
+        \\
+        \\# punk check --schema writes this file from punk.toml; change that, not this.
+        \\
+    , main);
+    // An app's punk.toml makes none.
+    try std.testing.expect(try mod.packageMain(a, "[app]\nname = \"x\"\n") == null);
+
+    // A module of the library translates while main.roc is what punk.toml
+    // says, and imports its packages by Roc's name.
+    const module = "module Greeting exposing (hello)\n\nimport JsonExtra.Thing\n\nhello : Str\nhello = \"hello\"\n";
+    const fresh = Files{ .entries = &.{ .{ "lib/punk.toml", manifest }, .{ "lib/main.roc", main } } };
+    const out = try mod.toRocWith(a, "lib/Greeting.punk", module, .{ .ctx = @ptrCast(@constCast(&fresh)), .read = Files.read });
+    try std.testing.expect(std.mem.find(u8, out, "import json_extra.Thing") != null);
+    // A nested module finds the punk.toml above it.
+    _ = try mod.toRocWith(a, "lib/Greeting/Polite.punk", "module Greeting.Polite exposing (hi)\n\nhi : Str\nhi = \"hi\"\n", .{ .ctx = @ptrCast(@constCast(&fresh)), .read = Files.read });
+    // A main.roc that is missing or out of date is an error.
+    for ([_]?[]const u8{ null, "package [Greeting] {}\n" }) |have| {
+        const stale = if (have) |h| Files{ .entries = &.{ .{ "lib/punk.toml", manifest }, .{ "lib/main.roc", h } } } else Files{ .entries = &.{.{ "lib/punk.toml", manifest }} };
+        try std.testing.expectError(error.ParseError, mod.toRocWith(a, "lib/Greeting.punk", module, .{ .ctx = @ptrCast(@constCast(&stale)), .read = Files.read }));
+        try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "lib/Greeting.punk")).?, "lib/Greeting.punk:1:1: P502: lib/main.roc is not what the [package] of lib/punk.toml says") != null);
+    }
+
+    // Mistakes.
+    const Case = struct { toml: []const u8, message: []const u8 };
+    const cases = [_]Case{
+        .{ .toml = "[package]\nname = \"x\"\n", .message = "[package] says which modules the package exposes" },
+        .{ .toml = "[package]\nexposes = []\n", .message = "exposes names at least one module" },
+        .{ .toml = "[package]\nexposes = [\"greeting\"]\n", .message = "\"greeting\" is not a module's name" },
+        .{ .toml = "[package]\nexposes = [\"Greeting\"]\n[app]\nname = \"x\"\n", .message = "an app's ([app]) or a package's ([package]), not both" },
+        .{ .toml = "[package]\nexposes = [\"Greeting\"]\n[capabilities]\nclock = true\n", .message = "a package has no [capabilities]" },
+        .{ .toml = "[package]\nexposes = [\"Greeting\"]\n[packages]\nJson = \"json\"\n", .message = "a package's own packages are a path or a URL" },
+        .{ .toml = "[package]\nexposes = [\"Greeting\"]\nmain = \"x\"\n", .message = "[package] has no 'main'" },
+    };
+    for (cases) |c| {
+        const got = (try mod.packageMain(a, c.toml)).?;
+        if (got != .problem or std.mem.find(u8, got.problem.message, c.message) == null) {
+            std.debug.print("toml: {s}\nwant: {s}\ngot:  {any}\n", .{ c.toml, c.message, got });
+            return error.TestUnexpectedResult;
+        }
+    }
+}

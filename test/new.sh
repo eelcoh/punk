@@ -20,10 +20,21 @@ sh "$root/tools/new/new.sh" package my-library checkout/my-library
 (
     cd checkout/my-library
     "$punk" fmt --check Greeting.punk test/PackageTest.punk
+    "$punk" check --schema punk.toml | grep -q 'main.roc is up to date'
     "$punk" check --json test/PackageTest.punk
     "$punk" test test/PackageTest.punk
     grep -q "PUNK_VERSION: 'v" .github/workflows/release.yml
     grep -qF 'punk bundle --output-dir dist main.roc' .github/workflows/release.yml
+    # A module it exposes is in punk.toml, and main.roc follows.
+    sed -i.bak 's/exposes = \["Greeting"\]/exposes = ["Greeting", "Farewell"]/' punk.toml
+    if "$punk" check --json test/PackageTest.punk > /dev/null 2>&1; then
+        echo "new.sh: a main.roc that punk.toml no longer matches passes the check"
+        exit 1
+    fi
+    "$punk" check --schema punk.toml > /dev/null
+    grep -qF 'package [Greeting, Farewell]' main.roc
+    mv punk.toml.bak punk.toml
+    "$punk" check --schema punk.toml > /dev/null
 )
 cat > Consumer.punk <<'EOF'
 app [main!] { Platform: platform "cli", Library: "checkout/my-library/main.roc" }

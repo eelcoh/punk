@@ -161,7 +161,7 @@ pub fn translateMapped(arena: Allocator, src_in: []const u8, diag: *Diagnostic, 
     const toks = try lex(arena, src, diag);
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     const items = try p.parseModule();
-    try renamePackages(arena, items);
+    try renamePackages(arena, items, resolver);
     const simulations = try exposeSimulations(arena, src, items);
     var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
     try e.emitModule(items);
@@ -239,7 +239,7 @@ pub fn usesWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: 
     const toks = try lex(arena, src, diag);
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     const items = try p.parseModule();
-    try renamePackages(arena, items);
+    try renamePackages(arena, items, resolver);
     var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
     try e.emitModule(items);
     try capabilities.collect(&e, items);
@@ -257,8 +257,9 @@ pub fn usesWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: 
 /// name, so the app header and the imports get Roc's: `Platform` is `pf`,
 /// any other `Name` is `name` (snake case). Lowercase names stay as they are.
 /// A module file has no `app` header, so the built-in package names
-/// (`Platform`, `Json`) are rewritten in its imports as well.
-fn renamePackages(a: Allocator, items: []Item) Error!void {
+/// (`Platform`, `Json`) are rewritten in its imports as well, and so are
+/// the packages its `punk.toml` names (`[packages]`).
+fn renamePackages(a: Allocator, items: []Item, resolver: ?Resolver) Error!void {
     var names: std.ArrayList([]const u8) = .empty;
     var has_app = false;
     for (items) |*item| {
@@ -292,6 +293,13 @@ fn renamePackages(a: Allocator, items: []Item) Error!void {
     }
     if (!has_app) {
         try names.appendSlice(a, &.{ "Platform", "Json" });
+        // And the packages of its app or library, in its punk.toml.
+        if (resolver) |r| if (r.manifest(r.ctx, a, false)) |text| {
+            var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
+            if (capabilities.parseManifest(a, text, &problem)) |m| {
+                for (m.packages) |pkg| try names.append(a, pkg.name);
+            } else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+        };
     }
     if (names.items.len == 0) return;
     for (items) |*item| {
@@ -361,7 +369,7 @@ pub fn schemaWith(arena: Allocator, src: []const u8, existing: ?[]const u8, diag
     const toks = try lex(arena, src, diag);
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     const items = try p.parseModule();
-    try renamePackages(arena, items);
+    try renamePackages(arena, items, null);
     var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
     try e.findSqlQuery(items);
     try e.loadImports(items);
@@ -378,7 +386,7 @@ pub fn mongoSchemaWith(arena: Allocator, src: []const u8, existing: ?[]const u8,
     const toks = try lex(arena, src, diag);
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     const items = try p.parseModule();
-    try renamePackages(arena, items);
+    try renamePackages(arena, items, null);
     var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
     try e.findSqlQuery(items);
     const collections = try mongo_schema.collect(&e, items);
@@ -390,7 +398,7 @@ pub fn punkInterface(arena: Allocator, src: []const u8, diag: *Diagnostic, resol
     const toks = try lex(arena, src, diag);
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     const items = try p.parseModule();
-    try renamePackages(arena, items);
+    try renamePackages(arena, items, null);
     var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
     // Its tables, and those of its imports: an error in them is reported
     // when the module itself is translated, so here it only leaves them out.

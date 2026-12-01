@@ -1,10 +1,15 @@
 # @app@
 
-A library in [punk-lang](https://github.com/eelcoh/punk). `main.roc` lists
-the public modules. `Greeting.punk` is the starter module, and
-`test/PackageTest.punk` imports it the way a consumer does.
+A library in [punk-lang](https://github.com/eelcoh/punk). `punk.toml` lists
+the public modules (`exposes` under `[package]`) and the packages the library
+uses (`[packages]`, by path or URL). `main.roc` is the header Roc reads:
+`punk check --schema punk.toml` writes it from `punk.toml`, and a check
+fails while the two differ (P502), so change `punk.toml`, not `main.roc`.
+`Greeting.punk` is the starter module, and `test/PackageTest.punk` imports
+it the way a consumer does.
 
 ```
+punk check --schema punk.toml
 punk fmt --check Greeting.punk test/PackageTest.punk
 punk check --json test/PackageTest.punk
 punk test test/PackageTest.punk

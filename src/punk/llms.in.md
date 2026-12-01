@@ -287,10 +287,24 @@ Everything a module exposes needs a type annotation (rule P201).
 
 ### Packages
 
-Create a library with `punk new package my-library`. Its `main.roc` is the
-manifest. The line `package [Greeting] {}` makes the `Greeting.punk` module
-available to consumers. From inside the package, run
-`punk test test/PackageTest.punk` to test it through that manifest.
+Create a library with `punk new package my-library`. Its `punk.toml` says
+which modules consumers get, and the packages it uses itself (by path or
+URL, not by name):
+
+```toml
+[package]
+name = "my-library"
+exposes = ["Greeting"]
+
+[packages]
+Json = "../json/main.roc"
+```
+
+`punk check --schema punk.toml` writes `main.roc` from it
+(`package [Greeting] { json: "../json/main.roc" }`), the header Roc reads.
+Don't edit `main.roc`: a check fails while it differs from `punk.toml`
+(P502). From inside the package, run `punk test test/PackageTest.punk` to
+test it through `main.roc`.
 
 If an app file is next to the `my-library/` checkout, it can import the
 module using a path relative to the app.
@@ -390,7 +404,7 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P404` | a query does what the table's policy forbids (`delete nobody`), or `Db.runAs!` where no policy looks at the user |
 | `P405` | the tables differ from `schema.sql`: run `punk check --schema`, with a `migrate` when rows change; or a `migrate` that is done |
 | `P501` | the code does what the app's `punk.toml` doesn't allow (the clock, randomness, the log, the key-value store, files, a Postgres table or operation, a Mongo collection). Don't widen `punk.toml` on your own: say which line the feature needs, a person reviews it |
-| `P502` | `punk.toml` has a table, key or value punk doesn't know; or the app it names has an `app` header, or a module header that doesn't list what it exposes |
+| `P502` | `punk.toml` has a table, key or value punk doesn't know; or the app it names has an `app` header, or a module header that doesn't list what it exposes; or a library's `main.roc` is not what its `[package]` says (run `punk check --schema punk.toml`) |
 | `roc/<title>` | a problem the type checker found, such as `roc/type-mismatch`, `roc/name-not-in-scope`, `roc/missing-method` |
 
 `fix` is null, or a change that fixes the problem when there is exactly one

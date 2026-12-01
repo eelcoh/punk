@@ -23,6 +23,8 @@ case "${1:-}" in
             echo "punk-lang $(cat "$prefix/VERSION")"
             exit 0
         fi ;;
+    review)
+        exec "$prefix/libexec/punk-review" "$@" ;;
     fmt)
         for arg in "$@"; do
             case "$arg" in

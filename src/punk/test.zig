@@ -3755,3 +3755,183 @@ test "capabilities: a library's main.roc from the [package] of its punk.toml" {
         }
     }
 }
+
+test "review: snapshot, diff, and security escalations (ADR 0002)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const base_toml =
+        \\[app]
+        \\name = "notes"
+        \\platform = "server"
+        \\main = "Notes.punk"
+        \\
+        \\[packages]
+        \\Json = "json"
+        \\
+        \\[capabilities]
+        \\clock = false
+        \\log = true
+        \\
+        \\[capabilities.postgres]
+        \\notes = ["read", "insert"]
+        \\
+        \\[limits]
+        \\memory = "128Mi"
+        \\
+    ;
+    const base_tables =
+        \\module Tables exposing (Email, Note, notes, makeEmail)
+        \\
+        \\type Email = Email Str
+        \\
+        \\makeEmail : Str -> Result Email Str
+        \\makeEmail s =
+        \\    Ok (Email s)
+        \\
+        \\type alias Note =
+        \\    { id : Str
+        \\    , owner : Str
+        \\    }
+        \\
+        \\table notes : Note
+        \\    key id
+        \\    read fn user note = note.owner == user.id
+        \\    insert fn user note = note.owner == user.id
+        \\    update nobody
+        \\    delete nobody
+        \\
+    ;
+    const base_app =
+        \\module Notes exposing (main)
+        \\
+        \\import Platform.Db
+        \\import Platform.Log
+        \\import Tables exposing (notes)
+        \\
+        \\listNotes : Db.Query (List Tables.Note)
+        \\listNotes =
+        \\    notes |> Db.all
+        \\
+        \\main! user =
+        \\    Log.info! "hi"
+        \\    Db.runAs! user listNotes
+        \\
+        \\expect 1 + 1 == 2
+        \\
+    ;
+
+    const head_toml =
+        \\[app]
+        \\name = "notes"
+        \\platform = "server"
+        \\main = "Notes.punk"
+        \\
+        \\[packages]
+        \\Json = "json"
+        \\Jwt = "https://example.com/jwt.tar.zst"
+        \\
+        \\[capabilities]
+        \\clock = true
+        \\log = true
+        \\
+        \\[capabilities.postgres]
+        \\notes = ["read", "insert", "delete"]
+        \\
+    ;
+    const head_tables =
+        \\module Tables exposing (Email(..), Note, notes, makeEmail)
+        \\
+        \\type Email = Email Str
+        \\
+        \\makeEmail : Str -> Maybe Email
+        \\makeEmail s =
+        \\    Just (Email s)
+        \\
+        \\type alias Note =
+        \\    { id : Str
+        \\    , owner : Str
+        \\    , pinned : Bool
+        \\    }
+        \\
+        \\table notes : Note
+        \\    key id
+        \\    read everyone
+        \\    insert fn user note = note.owner == user.id
+        \\    update nobody
+        \\    delete fn user note = note.owner == user.id
+        \\
+    ;
+    const head_app =
+        \\module Notes exposing (main)
+        \\
+        \\import Platform.Clock
+        \\import Platform.Db
+        \\import Platform.Log
+        \\import Tables exposing (notes)
+        \\
+        \\listNotes : Db.Query (List Tables.Note)
+        \\listNotes =
+        \\    notes |> Db.all
+        \\
+        \\removeAll =
+        \\    notes |> Db.delete
+        \\
+        \\main! user =
+        \\    _ = Clock.now! ()
+        \\    Log.info! "hi"
+        \\    _ = Db.runAs! user removeAll
+        \\    Db.runAs! user listNotes
+        \\
+    ;
+
+    const base_files = Files{ .entries = &.{
+        .{ "base/punk.toml", base_toml },
+        .{ "base/Tables.punk", base_tables },
+        .{ "base/Notes.punk", base_app },
+    } };
+    const head_files = Files{ .entries = &.{
+        .{ "head/punk.toml", head_toml },
+        .{ "head/Tables.punk", head_tables },
+        .{ "head/Notes.punk", head_app },
+    } };
+
+    var diag: punk.Diagnostic = .{};
+    const base_snap = try mod.review.inspect(a, "base/Notes.punk", base_app, &diag, .{ .ctx = @ptrCast(@constCast(&base_files)), .read = Files.read });
+    const head_snap = try mod.review.inspect(a, "head/Notes.punk", head_app, &diag, .{ .ctx = @ptrCast(@constCast(&head_files)), .read = Files.read });
+
+    try std.testing.expectEqualStrings("server", base_snap.platform);
+    try std.testing.expectEqual(@as(usize, 1), base_snap.expect_count);
+    try std.testing.expectEqual(@as(usize, 0), head_snap.expect_count);
+
+    // Single-snapshot Markdown and JSON render cleanly and mark Email as opaque in base.
+    const base_md = try mod.review.renderMarkdown(a, base_snap);
+    try std.testing.expect(std.mem.find(u8, base_md, "type `Email (opaque)`") != null);
+    try std.testing.expect(std.mem.find(u8, base_md, "`makeEmail : Str -> Result Email Str`") != null);
+    const base_json = try mod.review.renderJson(a, base_snap);
+    try std.testing.expect(std.mem.find(u8, base_json, "\"opaque\": true") != null);
+
+    // Diff detects all security escalations.
+    const d = try mod.review.diff(a, base_snap, head_snap);
+    try std.testing.expect(!d.isEmpty());
+    const diff_md = try mod.review.renderDiffMarkdown(a, base_snap, head_snap, d);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Added capability `clock`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Added capability `postgres notes delete`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Added package `Jwt`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Removed limit `memory`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Table `notes` `read` policy widened/changed:") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Table `notes` `delete` policy widened/changed: nobody ->") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Opaque type `Tables.Email` now exposes constructors") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Test count decreased: 1 -> 0") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "+` column `pinned : Bool`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "`makeEmail`: `Str -> Result Email Str` -> `Str -> Maybe Email`") != null);
+
+    const diff_json = try mod.review.renderDiffJson(a, d);
+    try std.testing.expect(std.mem.find(u8, diff_json, "\"capabilitiesAdded\":") != null);
+
+    // Identical snapshots produce an empty diff.
+    const same = try mod.review.diff(a, base_snap, base_snap);
+    try std.testing.expect(same.isEmpty());
+}
+

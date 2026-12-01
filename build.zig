@@ -30,6 +30,14 @@ pub fn build(b: *std.Build) void {
     }) });
     b.getInstallStep().dependOn(&b.addInstallArtifact(fmt_stdin, .{ .dest_dir = .{ .override = libexec } }).step);
 
+    // Compiler-generated review briefs (`punk review`) run purely on the translator.
+    const review_cli = b.addExecutable(.{ .name = "punk-review", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/punk/review_cli.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    b.getInstallStep().dependOn(&b.addInstallArtifact(review_cli, .{ .dest_dir = .{ .override = libexec } }).step);
+
     // Roc's builtins, which src/punk/gen_llms.py and gen_stdlib.py read.
     const builtins = b.addInstallFile(roc.path("src/build/roc/Builtin.roc"), "share/roc/Builtin.roc");
     b.getInstallStep().dependOn(&builtins.step);

@@ -402,6 +402,13 @@ pub fn schema(arena: Allocator, src: []const u8, existing: ?[]const u8, diag: *D
     return schemaWith(arena, src, existing, diag, null);
 }
 
+/// Parses a `.punk` module into its top-level items (for tools such as `punk review`).
+pub fn parseItems(arena: Allocator, src: []const u8, diag: *Diagnostic) Error![]Item {
+    const toks = try lex(arena, src, diag);
+    var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
+    return p.parseModule();
+}
+
 /// Like `schema`, with the tables of the modules the app imports, which
 /// `resolver` finds.
 pub fn schemaWith(arena: Allocator, src: []const u8, existing: ?[]const u8, diag: *Diagnostic, resolver: ?Resolver) Error!migrate.Result {

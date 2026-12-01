@@ -598,27 +598,212 @@ impl Grants for Postgres {
 }
 
 /// Whether a statement changes the session, and the word that does: `SET` (also `SET ROLE`),
-/// `RESET`, `DISCARD` or a `DO` block at the start, or a call of `set_config` anywhere. The
-/// policies read who the user is from punk's settings, which `Db.runAs!` sets for one
-/// transaction; a setting made for the session would outlive the request on a connection of
+/// `RESET`, `DISCARD`, `DO`, `CALL` or `EXECUTE` at the start, or a call of `set_config`
+/// anywhere. The policies read who the user is from punk's settings, which `Db.runAs!` sets for
+/// one transaction; a setting made for the session would outlive the request on a connection of
 /// the pool. punk rejects such SQL when it compiles (P303); this also covers SQL that didn't go
-/// through that check (a Roc module of the app). A prepared statement is one statement, so only
-/// its first word can start one.
+/// through that check. A prepared statement is one statement, so only its first SQL word can
+/// start one (after skipping whitespace and `--` / nested `/* ... */` comments).
 fn changes_session(sql: &str) -> Option<&'static str> {
-    let mut words = sql
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .filter(|w| !w.is_empty());
-    let first = words.next().unwrap_or("");
-    let start = ["SET", "RESET", "DISCARD", "DO"]
-        .into_iter()
-        .find(|s| first.eq_ignore_ascii_case(s));
-    let call = || {
-        std::iter::once(first)
-            .chain(words)
-            .any(|w| w.eq_ignore_ascii_case("set_config"))
-            .then_some("set_config")
-    };
-    start.or_else(call)
+    let bytes = sql.as_bytes();
+    let mut i = 0;
+    let mut first_word = true;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        // Line comment: `-- ...`
+        if b == b'-' && bytes.get(i + 1) == Some(&b'-') {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        // Nested block comment: `/* ... */`
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            let mut depth = 1usize;
+            i += 2;
+            while i < bytes.len() && depth > 0 {
+                if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        // Single-quoted string literal: `'...'` with `''` escapes.
+        if b == b'\'' {
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\'' {
+                    if bytes.get(i + 1) == Some(&b'\'') {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            first_word = false;
+            continue;
+        }
+        // Dollar-quoted string literal: `$$...$$` or `$tag$...$tag$`.
+        if b == b'$' {
+            if let Some(tag_end) = dollar_quote_end(bytes, i) {
+                let tag = &bytes[i..tag_end];
+                i = tag_end;
+                while i + tag.len() <= bytes.len() {
+                    if &bytes[i..i + tag.len()] == tag {
+                        i += tag.len();
+                        break;
+                    }
+                    i += 1;
+                }
+                first_word = false;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        // Unicode-escaped quoted identifier: `U&"..."`
+        if (b == b'U' || b == b'u') && bytes.get(i + 1) == Some(&b'&') && bytes.get(i + 2) == Some(&b'"') {
+            let (ident, next) = read_unicode_ident(bytes, i + 3);
+            i = next;
+            if ident.eq_ignore_ascii_case("set_config") {
+                return Some("set_config");
+            }
+            first_word = false;
+            continue;
+        }
+        // Double-quoted identifier: `"..."` with `""` escapes.
+        if b == b'"' {
+            let (ident, next) = read_quoted_ident(bytes, i + 1);
+            i = next;
+            if ident.eq_ignore_ascii_case("set_config") {
+                return Some("set_config");
+            }
+            first_word = false;
+            continue;
+        }
+        // Bare identifier or keyword.
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$') {
+                i += 1;
+            }
+            let word = &sql[start..i];
+            if first_word {
+                first_word = false;
+                if let Some(hit) = ["SET", "RESET", "DISCARD", "DO", "CALL", "EXECUTE"]
+                    .into_iter()
+                    .find(|s| word.eq_ignore_ascii_case(s))
+                {
+                    return Some(hit);
+                }
+            }
+            if word.eq_ignore_ascii_case("set_config") {
+                return Some("set_config");
+            }
+            continue;
+        }
+        // Any other non-whitespace token (punctuation, operator, number).
+        first_word = false;
+        i += 1;
+    }
+    None
+}
+
+/// End offset (exclusive) of a dollar-quote opener (`$$` or `$tag$`) starting at `start`, if any.
+fn dollar_quote_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut j = start + 1;
+    if bytes.get(j) == Some(&b'$') {
+        return Some(j + 1);
+    }
+    let first = *bytes.get(j)?;
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return None;
+    }
+    j += 1;
+    while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+        j += 1;
+    }
+    (bytes.get(j) == Some(&b'$')).then_some(j + 1)
+}
+
+/// Reads a double-quoted SQL identifier starting just after the opening `"`.
+fn read_quoted_ident(bytes: &[u8], mut i: usize) -> (String, usize) {
+    let mut out = String::new();
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            if bytes.get(i + 1) == Some(&b'"') {
+                out.push('"');
+                i += 2;
+                continue;
+            }
+            i += 1;
+            break;
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    (out, i)
+}
+
+/// Reads a `U&"..."` Unicode-escaped SQL identifier starting just after `U&"`, decoding
+/// `\XXXX` and `\+XXXXXX` escapes (with default `\` escape character).
+fn read_unicode_ident(bytes: &[u8], mut i: usize) -> (String, usize) {
+    let mut out = String::new();
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            if bytes.get(i + 1) == Some(&b'"') {
+                out.push('"');
+                i += 2;
+                continue;
+            }
+            i += 1;
+            break;
+        }
+        if bytes[i] == b'\\' {
+            if bytes.get(i + 1) == Some(&b'\\') {
+                out.push('\\');
+                i += 2;
+                continue;
+            }
+            if bytes.get(i + 1) == Some(&b'+')
+                && i + 8 <= bytes.len()
+                && let Ok(hex) = std::str::from_utf8(&bytes[i + 2..i + 8])
+                && let Ok(code) = u32::from_str_radix(hex, 16)
+                && let Some(ch) = char::from_u32(code)
+            {
+                out.push(ch);
+                i += 8;
+                continue;
+            }
+            if i + 5 <= bytes.len()
+                && let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 5])
+                && let Ok(code) = u32::from_str_radix(hex, 16)
+                && let Some(ch) = char::from_u32(code)
+            {
+                out.push(ch);
+                i += 5;
+                continue;
+            }
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    (out, i)
 }
 
 fn run(conn: &mut Connection, sql: &str, params: &[Value]) -> Result<Rows, DbError> {

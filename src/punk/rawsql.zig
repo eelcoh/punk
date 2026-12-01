@@ -78,8 +78,19 @@ fn tokenize(a: Allocator, literal: []const u8) Allocator.Error![]Tok {
         } else if (c == '-' and i + 1 < s.len and s[i + 1] == '-') {
             while (i < s.len and s[i] != '\n' and !(s[i] == '\\' and i + 1 < s.len and s[i + 1] == 'n')) i += 1;
         } else if (c == '/' and i + 1 < s.len and s[i + 1] == '*') {
-            const end = std.mem.findPos(u8, s, i + 2, "*/") orelse s.len;
-            i = @min(end + 2, s.len);
+            var depth: usize = 1;
+            i += 2;
+            while (i < s.len and depth > 0) {
+                if (s[i] == '/' and i + 1 < s.len and s[i + 1] == '*') {
+                    depth += 1;
+                    i += 2;
+                } else if (s[i] == '*' and i + 1 < s.len and s[i + 1] == '/') {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
         } else if (c == '\'') {
             var j = i + 1;
             while (j < s.len) : (j += 1) {
@@ -98,11 +109,20 @@ fn tokenize(a: Allocator, literal: []const u8) Allocator.Error![]Tok {
             while (j < s.len and std.ascii.isDigit(s[j])) j += 1;
             try toks.append(a, .{ .kind = .param, .text = s[i..j] });
             i = j;
-        } else if (c == '$' and i + 1 < s.len and s[i + 1] == '$') {
-            // A dollar-quoted string: `$$ ... $$`.
-            const end = std.mem.findPos(u8, s, i + 2, "$$") orelse s.len;
-            try toks.append(a, .{ .kind = .string, .text = s[i..@min(end + 2, s.len)] });
-            i = @min(end + 2, s.len);
+        } else if (c == '$' and dollarQuoteEnd(s, i) != null) {
+            // A dollar-quoted string: `$$ ... $$` or `$tag$ ... $tag$`.
+            const tag_end = dollarQuoteEnd(s, i).?;
+            const tag = s[i..tag_end];
+            const end = std.mem.findPos(u8, s, tag_end, tag) orelse s.len;
+            try toks.append(a, .{ .kind = .string, .text = s[i..@min(end + tag.len, s.len)] });
+            i = @min(end + tag.len, s.len);
+        } else if ((c == 'U' or c == 'u') and i + 3 < s.len and s[i + 1] == '&' and s[i + 2] == '\\' and s[i + 3] == '"') {
+            // A Unicode-escaped quoted identifier: `U&\"...\"`.
+            const start = i + 4;
+            var j = start;
+            while (j + 1 < s.len and !(s[j] == '\\' and s[j + 1] == '"')) j += 1;
+            try toks.append(a, .{ .kind = .quoted, .text = s[start..j] });
+            i = @min(j + 2, s.len);
         } else if (std.ascii.isDigit(c)) {
             var j = i;
             while (j < s.len and (std.ascii.isAlphanumeric(s[j]) or s[j] == '.')) j += 1;
@@ -535,16 +555,68 @@ const Meet = union(enum) {
     column: struct { c: *const Column, compare: bool },
 };
 
+/// End offset (exclusive) of a dollar-quote opener (`$$` or `$tag$`) at `start`.
+fn dollarQuoteEnd(s: []const u8, start: usize) ?usize {
+    var j = start + 1;
+    if (j >= s.len) return null;
+    if (s[j] == '$') return j + 1;
+    if (!std.ascii.isAlphabetic(s[j]) and s[j] != '_') return null;
+    j += 1;
+    while (j < s.len and (std.ascii.isAlphanumeric(s[j]) or s[j] == '_')) j += 1;
+    if (j < s.len and s[j] == '$') return j + 1;
+    return null;
+}
+
+/// Whether `text` (inside a quoted SQL identifier, possibly with `\\XXXX` or
+/// `\XXXX` Unicode escapes from a punk string literal) decodes to `set_config`.
+fn quotedIsSetConfig(text: []const u8) bool {
+    if (std.ascii.eqlIgnoreCase(text, "set_config")) return true;
+    var buf: [32]u8 = undefined;
+    var len: usize = 0;
+    var i: usize = 0;
+    while (i < text.len) {
+        if (len >= buf.len) return false;
+        if (text[i] == '\\') {
+            // In a punk string literal, a literal SQL backslash is `\\`.
+            const esc = if (i + 1 < text.len and text[i + 1] == '\\') i + 2 else i + 1;
+            if (esc + 4 <= text.len) {
+                if (std.fmt.parseInt(u21, text[esc .. esc + 4], 16)) |code| {
+                    if (code < 0x80) {
+                        buf[len] = @intCast(code);
+                        len += 1;
+                        i = esc + 4;
+                        continue;
+                    }
+                } else |_| {}
+            }
+            if (esc + 7 <= text.len and text[esc] == '+') {
+                if (std.fmt.parseInt(u21, text[esc + 1 .. esc + 7], 16)) |code| {
+                    if (code < 0x80) {
+                        buf[len] = @intCast(code);
+                        len += 1;
+                        i = esc + 7;
+                        continue;
+                    }
+                } else |_| {}
+            }
+        }
+        buf[len] = text[i];
+        len += 1;
+        i += 1;
+    }
+    return std.ascii.eqlIgnoreCase(buf[0..len], "set_config");
+}
+
 /// The token that makes a statement change the session: `SET` (also `SET
-/// ROLE`, `SET SESSION AUTHORIZATION`), `RESET`, `DISCARD` or a `DO` block
-/// at the start, a call of `set_config`, or text naming one of punk's
-/// settings (`'punk.user_id'`). A prepared statement is one statement, so
-/// only the first token can start one.
+/// ROLE`, `SET SESSION AUTHORIZATION`), `RESET`, `DISCARD`, `DO`, `CALL` or
+/// `EXECUTE` at the start, a call of `set_config`, or text naming one of
+/// punk's settings (`'punk.user_id'`). A prepared statement is one statement,
+/// so only the first token can start one.
 fn sessionChange(toks: []const Tok) ?Tok {
     const first = toks[0];
-    if (first.is("set") or first.is("reset") or first.is("discard") or first.is("do")) return first;
+    if (first.is("set") or first.is("reset") or first.is("discard") or first.is("do") or first.is("call") or first.is("execute")) return first;
     for (toks) |t| {
-        if (t.is("set_config") or (t.kind == .quoted and std.ascii.eqlIgnoreCase(t.text, "set_config"))) return t;
+        if (t.is("set_config") or (t.kind == .quoted and quotedIsSetConfig(t.text))) return t;
         if ((t.kind == .string or t.kind == .quoted) and std.ascii.findIgnoreCase(t.text, "punk.") != null) return t;
     }
     return null;

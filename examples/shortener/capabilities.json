@@ -1,0 +1,19 @@
+{
+  "platform": "server",
+  "capabilities": {
+    "clock": true,
+    "random": true,
+    "log": true,
+    "kv": true
+  },
+  "uses": [
+    { "capability": "log", "code": "Log.error!", "file": "Shortener.punk", "line": 85 },
+    { "capability": "log", "code": "Log.info!", "file": "Shortener.punk", "line": 96 },
+    { "capability": "kv", "code": "Kv.get!", "file": "Shortener.punk", "line": 102 },
+    { "capability": "clock", "code": "Clock.now!", "file": "Shortener.punk", "line": 110 },
+    { "capability": "random", "code": "Random.u64!", "file": "Shortener.punk", "line": 122 },
+    { "capability": "kv", "code": "Kv.get!", "file": "Shortener.punk", "line": 123 },
+    { "capability": "clock", "code": "Clock.now!", "file": "Shortener.punk", "line": 126 },
+    { "capability": "kv", "code": "Kv.put!", "file": "Shortener.punk", "line": 127 }
+  ]
+}

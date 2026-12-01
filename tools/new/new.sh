@@ -10,6 +10,8 @@
 #   Greeting.punk         (package) a starter module
 #   test/PackageTest.punk  (package) an app testing the public API
 #   .github/workflows/release.yml  (package) publishes a bundle on a tag
+#   punk.toml             (cli, server, tui) what the app may do: the compiler
+#                         checks the code against it (rule P501)
 #   schema.sql            (server) the tables, made by `punk check --schema`
 #   server/ or tui/       (server, tui) the Rust crate that runs the app:
 #                         `cargo run` builds the app with `punk build`
@@ -121,6 +123,7 @@ if [ "$kind" = package ]; then
     fill "$here/package/release.yml" "$folder/.github/workflows/release.yml"
 else
     fill "$here/$kind/App.punk" "$folder/$Name.punk"
+    fill "$here/$kind/punk.toml" "$folder/punk.toml"
 fi
 fill "$share/templates/$kind/AGENTS.md" "$folder/AGENTS.md"
 if [ "$kind" = server ]; then

@@ -22,6 +22,9 @@ type Shape = Circle F64 | Rect F64 F64  Shape := [Circle(F64), Rect(F64, F64)]
 - `stdlib.zig`: arity and argument order of the builtins (from `gen_stdlib.py`).
 - `interface.zig`: what punk knows about an imported module (step 4).
 - `format.zig`: `punk fmt`, the formatter.
+- `capabilities.zig`: what an app may do (`punk.toml`, rules P501/P502) and
+  what it does (`capabilities.json`, written by `punk check --schema`);
+  `toml.zig` reads the small part of TOML that `punk.toml` uses.
 - `main.zig`: the `punk2roc` command line tool.
 - `test.zig`: translation and formatter tests.
 - `fuzz.zig`: fuzzing of the translator, the formatter and the fixes of `punk check --json` (`sh test/fuzz.sh`).

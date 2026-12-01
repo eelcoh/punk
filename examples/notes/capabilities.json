@@ -1,0 +1,43 @@
+{
+  "platform": "server",
+  "capabilities": {
+    "log": true,
+    "postgres": {
+      "notes": ["read", "insert", "update", "delete"],
+      "people": ["read", "insert", "update"]
+    }
+  },
+  "uses": [
+    { "capability": "postgres notes read", "code": "Db.all", "file": "Notes.punk", "line": 55 },
+    { "capability": "postgres notes update", "code": "Db.update", "file": "Notes.punk", "line": 61 },
+    { "capability": "postgres notes update", "code": "Db.update", "file": "Notes.punk", "line": 67 },
+    { "capability": "postgres notes update", "code": "Db.update", "file": "Notes.punk", "line": 74 },
+    { "capability": "postgres people update", "code": "Db.update", "file": "Notes.punk", "line": 80 },
+    { "capability": "postgres people read", "code": "Db.join", "file": "Notes.punk", "line": 87 },
+    { "capability": "postgres notes read", "code": "Db.all", "file": "Notes.punk", "line": 93 },
+    { "capability": "postgres people read", "code": "Db.leftJoin", "file": "Notes.punk", "line": 100 },
+    { "capability": "postgres notes read", "code": "Db.all", "file": "Notes.punk", "line": 107 },
+    { "capability": "postgres notes read", "code": "Db.all", "file": "Notes.punk", "line": 120 },
+    { "capability": "postgres people read", "code": "Db.join", "file": "Notes.punk", "line": 127 },
+    { "capability": "postgres notes read", "code": "Db.all", "file": "Notes.punk", "line": 133 },
+    { "capability": "postgres notes delete", "code": "Db.delete", "file": "Notes.punk", "line": 139 },
+    { "capability": "log", "code": "Log.error!", "file": "Notes.punk", "line": 151 },
+    { "capability": "log", "code": "Log.error!", "file": "Notes.punk", "line": 154 },
+    { "capability": "postgres", "code": "Db.runAs!", "file": "Notes.punk", "line": 164 },
+    { "capability": "postgres", "code": "Db.transactionAs!", "file": "Notes.punk", "line": 165 },
+    { "capability": "postgres", "code": "Db.runAs!", "file": "Notes.punk", "line": 166 },
+    { "capability": "postgres", "code": "Db.runAs!", "file": "Notes.punk", "line": 222 },
+    { "capability": "postgres notes insert", "code": "Db.insert", "file": "Notes.punk", "line": 222 },
+    { "capability": "postgres", "code": "Db.runAs!", "file": "Notes.punk", "line": 227 },
+    { "capability": "postgres", "code": "Db.runAs!", "file": "Notes.punk", "line": 238 },
+    { "capability": "postgres", "code": "Db.runAs!", "file": "Notes.punk", "line": 239 },
+    { "capability": "postgres", "code": "Db.transactionAs!", "file": "Notes.punk", "line": 249 },
+    { "capability": "postgres", "code": "Db.runAs!", "file": "Notes.punk", "line": 255 },
+    { "capability": "postgres", "code": "Db.runAs!", "file": "Notes.punk", "line": 258 },
+    { "capability": "postgres people insert", "code": "Db.insert", "file": "Notes.punk", "line": 260 },
+    { "capability": "postgres", "code": "Db.runAs!", "file": "Notes.punk", "line": 267 },
+    { "capability": "postgres", "code": "Db.runAs!", "file": "Notes.punk", "line": 300 },
+    { "capability": "postgres", "code": "Db.runAs!", "file": "Notes.punk", "line": 309 },
+    { "capability": "postgres", "code": "Db.runAs!", "file": "Notes.punk", "line": 318 }
+  ]
+}

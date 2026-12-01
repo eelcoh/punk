@@ -327,6 +327,9 @@ pub fn check(e: *Emitter, sql_module: []const u8, literal: []const u8, params: ?
                         try std.fmt.allocPrint(a, "there is no table '{s}' in this module (it has {s})", .{ name.text, try tableNames(e) }));
                 };
                 rel.table = table;
+                // What the query does to the table, for punk.toml (P501).
+                const op: query.Op = if (t.is("into")) .insert else if (t.is("update")) .update else if (t.is("from") and i > 0 and toks[i - 1].is("delete")) .delete else .read;
+                try @import("capabilities.zig").useTable(e, table, op, "Sql.query", name.text);
             }
             try rels.append(a, rel);
             k += 1;

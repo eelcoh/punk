@@ -362,6 +362,8 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P403` | a query uses a column the table doesn't have, or a value of the wrong type |
 | `P404` | a query does what the table's policy forbids (`delete nobody`), or `Db.runAs!` where no policy looks at the user |
 | `P405` | the tables differ from `schema.sql`: run `punk check --schema`, with a `migrate` when rows change; or a `migrate` that is done |
+| `P501` | the code does what the app's `punk.toml` doesn't allow (the clock, randomness, the log, the key-value store, files, a Postgres table or operation, a Mongo collection). Don't widen `punk.toml` on your own: say which line the feature needs, a person reviews it |
+| `P502` | `punk.toml` has a table, key or value punk doesn't know |
 | `roc/<title>` | a problem the type checker found, such as `roc/type-mismatch`, `roc/name-not-in-scope`, `roc/missing-method` |
 
 `fix` is null, or a change that fixes the problem when there is exactly one
@@ -394,6 +396,41 @@ Warnings (`severity: "warning"`) do not stop the program. A warning
 
 Some type-checker messages mention Roc syntax (`.toStr()`, `List.len`): read
 them as the punk spelling (`String.fromInt`, `List.length`).
+
+## punk.toml: what the app may do
+
+Next to an app, `punk.toml` says what it may do. The compiler checks every
+module against it (P501): a call of `Clock.now!` needs `clock = true`, a
+`Db.delete` on `notes` needs `"delete"` in `notes = [...]`.
+
+```toml
+[app]
+name = "notes"
+
+[capabilities]
+clock = true          # Clock, Uuid.generate!
+random = true         # Random, Uuid.generate!
+log = true            # Log
+kv = false            # Kv
+files = "none"        # "read" (File.read!, File.read, File.list) or "write"
+
+[capabilities.postgres]          # Db.run!, Sql.query, Postgres
+notes = ["read", "insert", "delete"]
+
+[capabilities.mongo]             # Mongo
+collections = ["links"]
+
+[limits]                         # for the host and the deploy (not applied yet)
+memory = "128Mi"
+request-timeout = "5s"
+request-body = "1Mi"
+```
+
+`punk check --schema app.punk` writes `capabilities.json`: what the program
+uses now, and where (file and line). Without a `punk.toml` it writes one
+with exactly that; with one, it warns about what it allows and the app
+doesn't use. Treat `punk.toml` as the person's: when a feature needs more,
+name the line it needs in your answer, and leave the change to be reviewed.
 
 ## The platform
 

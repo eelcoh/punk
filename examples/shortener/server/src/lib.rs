@@ -9,6 +9,9 @@ use std::time::Duration;
 use ambit_caps::{Clock, Kv, Random};
 use ambit_server::Handler;
 
+/// The app's capabilities.json, which `build.rs` copies: the server applies its limits.
+pub const CAPABILITIES: &str = include_str!(concat!(env!("OUT_DIR"), "/capabilities.json"));
+
 pub struct Config {
     /// Prefix for the short URLs this app hands out, e.g. `https://ambit.link`.
     pub base_url: String,
@@ -24,4 +27,6 @@ pub fn init(clock: impl Clock, random: impl Random, kv: impl Kv, config: Config)
         .set("TTL_SECONDS", config.ttl.as_secs().to_string());
     punk_server::App::new(clock, random, kv, settings)
         .expect("the settings are made from a `Config`, so they fit the app")
+        .with_capabilities_json(CAPABILITIES)
+        .expect("capabilities.json is written by `punk check --schema`")
 }

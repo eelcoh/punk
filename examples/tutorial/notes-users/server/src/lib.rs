@@ -11,6 +11,9 @@ pub const SCHEMA: &str = include_str!("../../schema.sql");
 /// takes these from the environment, and no others.
 pub const SETTINGS: &[&str] = &["JWT_KEY", "JWT_ISSUER", "JWT_AUDIENCE"];
 
+/// The app's capabilities.json, which `build.rs` copies: the server applies its limits.
+pub const CAPABILITIES: &str = include_str!(concat!(env!("OUT_DIR"), "/capabilities.json"));
+
 /// The app's capabilities: a clock, randomness, a database, and its settings.
 pub fn init(
     clock: impl Clock,
@@ -18,7 +21,9 @@ pub fn init(
     database: impl Database,
     settings: Settings,
 ) -> Result<impl Handler, BadSettings> {
-    Ok(punk_server::App::new(clock, random, NoKv, settings)?.with_database(database))
+    Ok(punk_server::App::new(clock, random, NoKv, settings)?
+        .with_database(database)
+        .with_capabilities_json(CAPABILITIES)?)
 }
 
 /// The key-value store of an app that has a database instead.

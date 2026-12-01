@@ -57,6 +57,13 @@ fn main() {
         });
     assert!(status.success(), "punk build failed for {}", app.display());
 
+    // The app's capabilities.json (`punk check --schema`), for the limits the server applies;
+    // without one, an empty object: no limits.
+    let capabilities = manifest.join("../capabilities.json");
+    println!("cargo:rerun-if-changed={}", capabilities.display());
+    let json = std::fs::read_to_string(&capabilities).unwrap_or_else(|_| "{}".to_owned());
+    std::fs::write(out.join("capabilities.json"), json).unwrap();
+
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=app");
 }

@@ -218,19 +218,36 @@ A client makes the server slow, or stops it.
       256 KiB stack. About 400 levels of `[` (an 800-byte body) overflowed it.
       Now 128 levels is the limit.
     - **Integer overflow.** `+`, `-` and `*` on integers crash on overflow
-      (Roc's meaning; only `//` and `%` by zero were changed to give 0). A
+      (Roc's meaning). `//`, `%`, `modBy` and `remainderBy` don't: by zero
+      they give 0, `MIN // -1` gives `MAX`, and `% -1` gives 0. A
       number from a request plus a constant, or `b - '0'` on a byte below
       `'0'`, stops the server. `Int.checkedAdd` and friends exist, but nothing
-      makes an agent use them. This belongs to the numbers reflection of K1.
+      makes an agent use them. This belongs to the numbers reflection of K1;
+      the options are in [ADR 0001](adr/0001-integer-overflow.md).
+    - **Negative counts**, until #100: `List.take`, `List.drop` and
+      `String.repeat` turned a negative `Int` into a huge unsigned count, and
+      `String.repeat` then ran out of memory. A count of 0 or less now gives
+      `[]`, the whole list or `""`.
     - **Deep recursion in app code** on input-sized data (a non-tail-recursive
       function over a list from the request).
     - **Large allocations** driven by input (`List.repeat x n` with `n` from
-      the request): the allocator aborts on failure.
+      the request): the allocator aborts on failure. With `request-memory`
+      under `[limits]` in `punk.toml`, the host stops the process sooner and
+      predictably: when one request holds more Roc memory than that, the
+      process exits with "request exceeded memory limit". That is still a stop
+      of the whole process (every request in flight is lost), not a 413 or 500
+      for that request only: until Roc code can be unwound or a request gets
+      its own arena, there is no way to end one request alone. What the limit
+      buys is a clear cause and a stop well before the machine runs out of
+      memory. `memory` under `[limits]` is the whole process, for the deploy;
+      the host doesn't apply it.
   - A handler that loops for a long time holds its worker: there is no CPU
     time limit per request, only per I/O. Enough of them and the server answers
     503 to everyone.
-  - No memory limit per request, and no rate limit per client. Both belong in
-    front of the server today (a proxy, the platform's limits).
+  - No rate limit per client; that belongs in front of the server today (a
+    proxy, the platform's limits). The body of a request is at most 1 MiB
+    (ambit's `MAX_BODY`, 413 above it); `request-body` in `punk.toml` can only
+    lower that, and `punk check` refuses a higher one.
 - **Evidence.** ambit's `limits_and_rejections` test; ambit's 200-concurrent
   test on hermit (187 × 201, 13 × 503, VM stays up). The crashes above were
   reproduced against `examples/shortener` built with v0.1.5.
@@ -259,8 +276,9 @@ program, exfiltrate data.
     collection have to be named there, or the code doesn't compile. A wider
     grant is a reviewed change to that file. Not yet: an app without a
     `punk.toml` is not checked, the database role still gets every table
-    (no `GRANT`s derived from it), and the `[limits]` are not applied by the
-    host.
+    (no `GRANT`s derived from it), and of the `[limits]` the host applies
+    only `request-memory` and `request-body` (`request-timeout` and `memory`
+    are for the deploy).
   - The sandbox depends on the target (see [per deployment target](#per-deployment-target)):
     none on macOS, best effort when the kernel lacks Landlock (`apply_or_warn`
     warns and runs), and inside a container it depends on the container's own

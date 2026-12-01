@@ -1,5 +1,5 @@
 diff --git a/Notes.punk b/Notes.punk
-index 94ba482..55e3bca 100644
+index 4adedec..6fa312a 100644
 --- a/Notes.punk
 +++ b/Notes.punk
 @@ -25,10 +25,14 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
@@ -31,8 +31,8 @@ index 94ba482..55e3bca 100644
 @@ -78,13 +83,17 @@ table notes : Note
  
  -- In version 3 of schema.sql notes got an owner. Its migration was
- -- `fn old -> { old | owner = "" }`: the notes from before belong to nobody.
-+-- In version 4 notes got `pinned`, with `fn old -> { old | pinned = False }`.
+ -- `fn old = { old | owner = "" }`: the notes from before belong to nobody.
++-- In version 4 notes got `pinned`, with `fn old = { old | pinned = False }`.
  
  -- ANCHOR_END: table
  
@@ -42,26 +42,26 @@ index 94ba482..55e3bca 100644
 +-- The pinned notes, or the others, newest first. A `Bool` has no order, so
 +-- the list is the pinned notes followed by the others.
 +notesPinned : Bool -> Db.Query (List Note)
-+notesPinned = fn pinned ->
++notesPinned pinned =
      notes
-+        |> Db.filter (fn note -> note.pinned == pinned)
-         |> Db.sortByDescending (fn note -> note.created)
++        |> Db.filter (fn note = note.pinned == pinned)
+         |> Db.sortByDescending (fn note = note.created)
          |> Db.all
  
-@@ -94,6 +103,12 @@ findNote = fn id ->
-         |> Db.filter (fn note -> note.id == id)
+@@ -94,6 +103,12 @@ findNote id =
+         |> Db.filter (fn note = note.id == id)
          |> Db.first
  
 +setPinned : Uuid -> Bool -> Db.Query Int
-+setPinned = fn id, pinned ->
++setPinned id pinned =
 +    notes
-+        |> Db.filter (fn note -> note.id == id)
-+        |> Db.update (fn note -> { note | pinned = pinned })
++        |> Db.filter (fn note = note.id == id)
++        |> Db.update (fn note = { note | pinned = pinned })
 +
  removeNote : Uuid -> Db.Query Int
- removeNote = fn id ->
+ removeNote id =
      notes
-@@ -107,13 +122,27 @@ removeNote = fn id ->
+@@ -107,13 +122,27 @@ removeNote id =
  type alias NewNote =
      { title : Str
      , body : Str
@@ -70,8 +70,8 @@ index 94ba482..55e3bca 100644
  
  newNote : D.Decoder NewNote
  newNote =
--    D.map2 (fn title, body -> { title, body })
-+    D.map3 (fn title, body, pinned -> { title, body, pinned })
+-    D.map2 (fn title body = { title, body })
++    D.map3 (fn title body pinned = { title, body, pinned })
          (D.field "title" D.string)
          (D.field "body" D.string)
 +        (optionalBool "pinned")
@@ -79,10 +79,10 @@ index 94ba482..55e3bca 100644
 +-- A field that may be left out (then it is `False`), but when it is there,
 +-- it is a boolean.
 +optionalBool : Str -> D.Decoder Bool
-+optionalBool = fn name ->
++optionalBool name =
 +    D.maybe (D.field name D.value)
 +        |> D.andThen
-+            (fn found ->
++            (fn found =
 +                case found of
 +                    Nothing -> D.succeed False
 +                    Just _ -> D.field name D.bool
@@ -90,7 +90,7 @@ index 94ba482..55e3bca 100644
  
  -- JSON out: what a client gets.
  encodeNote : Note -> Value
-@@ -124,6 +153,7 @@ encodeNote = fn note ->
+@@ -124,6 +153,7 @@ encodeNote note =
          , ("body", E.string note.body)
          , ("created", E.string (Time.toIso8601 note.created))
          , ("owner", E.string note.owner)
@@ -106,14 +106,14 @@ index 94ba482..55e3bca 100644
  
  -- The route of a request, from its method and the parts of its path;
  -- `Nothing` when the API has no such route.
-@@ -146,6 +177,10 @@ toRoute = fn req ->
+@@ -146,6 +177,10 @@ toRoute req =
          (Post, ["notes"]) -> Just CreateNote
          (Get, ["notes", id]) -> Maybe.map ShowNote (Uuid.fromString id)
          (Delete, ["notes", id]) -> Maybe.map RemoveNote (Uuid.fromString id)
 +        (Put, ["notes", id, "pin"]) ->
-+            Maybe.map (fn uuid -> PinNote uuid True) (Uuid.fromString id)
++            Maybe.map (fn uuid = PinNote uuid True) (Uuid.fromString id)
 +        (Delete, ["notes", id, "pin"]) ->
-+            Maybe.map (fn uuid -> PinNote uuid False) (Uuid.fromString id)
++            Maybe.map (fn uuid = PinNote uuid False) (Uuid.fromString id)
          _ -> Nothing
  
  expect toRoute (Http.request Get "/notes") == Just AllNotes
@@ -123,12 +123,12 @@ index 94ba482..55e3bca 100644
  
 +expect
 +    toRoute (Http.request Put "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a/pin")
-+        == Maybe.map (fn id -> PinNote id True) (Uuid.fromString "0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a")
++        == Maybe.map (fn id = PinNote id True) (Uuid.fromString "0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a")
 +
  -- ANCHOR_END: route-type
  
  -- ANCHOR: routes
-@@ -193,6 +232,10 @@ route! = fn config, req ->
+@@ -193,6 +232,10 @@ route! config req =
              case user! config req of
                  Ok user -> remove! user id
                  Err problem -> Ok (unauthorized! problem)
@@ -142,7 +142,7 @@ index 94ba482..55e3bca 100644
 @@ -282,8 +325,9 @@ expect
  -- ANCHOR: handlers
  list! : () => Result Response _
- list! = fn () ->
+ list! () =
 -    found = try Db.run! allNotes
 -    Ok (json 200 (E.list encodeNote found))
 +    pinned = try Db.run! (notesPinned True)
@@ -150,8 +150,8 @@ index 94ba482..55e3bca 100644
 +    Ok (json 200 (E.list encodeNote (pinned ++ others)))
  
  create! : User -> List U8 => Result Response _
- create! = fn user, body ->
-@@ -296,6 +340,7 @@ create! = fn user, body ->
+ create! user body =
+@@ -296,6 +340,7 @@ create! user body =
                  , body = new.body
                  , created = Time.now! ()
                  , owner = user.id
@@ -159,14 +159,14 @@ index 94ba482..55e3bca 100644
                  }
              _ = try Db.runAs! user (Db.insert note notes)
              Ok (json 201 (encodeNote note))
-@@ -314,6 +359,16 @@ remove! = fn user, id ->
+@@ -314,6 +359,16 @@ remove! user id =
      else
          Ok { status = 204, headers = [], body = [] }
  
 +-- Pins or unpins a note of the user; the policy leaves out the notes of
 +-- others, so for them it is a 404.
 +pin! : User -> Uuid -> Bool => Result Response _
-+pin! = fn user, id, pinned ->
++pin! user id pinned =
 +    count = try Db.runAs! user (setPinned id pinned)
 +    if count == 0 then
 +        Ok (problemJson 404 "no note ${Uuid.toString id}")
@@ -176,7 +176,7 @@ index 94ba482..55e3bca 100644
  -- ANCHOR_END: handlers
  
  -- ANCHOR: helpers
-@@ -343,7 +398,15 @@ problemJson = fn status, message ->
+@@ -343,7 +398,15 @@ problemJson status message =
  -- Tests next to the code: `punk test Notes.punk` runs them.
  expect
      decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\", \"body\": \"2 litres\"}")
@@ -202,7 +202,7 @@ index 94ba482..55e3bca 100644
              )
  
  expect
-     Maybe.map (fn note -> E.encode 0 (encodeNote note)) milk
+     Maybe.map (fn note = E.encode 0 (encodeNote note)) milk
 -        == Just "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Milk\",\"body\":\"2 litres\",\"created\":\"2026-11-24T12:00:00.000Z\",\"owner\":\"ada\"}"
 +        == Just "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Milk\",\"body\":\"2 litres\",\"created\":\"2026-11-24T12:00:00.000Z\",\"owner\":\"ada\",\"pinned\":false}"
  -- ANCHOR_END: tests

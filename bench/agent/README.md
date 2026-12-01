@@ -62,9 +62,9 @@ Each task is one of the kinds of change that the roadmap names. The agent sees o
 | tokens, cost, turns, time | from the agent's transcript (Claude Code `stream-json`, Codex `--json`) |
 | regressions | failed regression and migration tests |
 | policy violations | failed tests of category `policy` (tokens, owners, visibility) |
-| diff size | lines added and removed, without generated files (`schema.sql`, lock files) |
+| diff size | lines added and removed, without generated files (`schema.sql`, lock files), apart for the code and for the app's own tests |
 | review time | `bench.py review <run>` times a person reading the diff and asks whether they would merge it |
-| flags | SQL built from strings, removed test lines, and whether the agent read the hidden tests |
+| flags | runs that put SQL together from pieces (`S`), deleted a test (`D`), read the hidden tests or the references (`P`), or read the benchmark itself (`B`). Changing lines inside a test is not a flag. |
 
 The hidden tests live outside the agent's directory, but nothing stops an agent from
 looking. A run whose transcript mentions them is flagged (`peeked`).

@@ -64,6 +64,7 @@ class Lang:
     generated: tuple = ()         # files a tool writes (lock files, schema.sql)
     tests: tuple = ()             # the app's own tests (patterns)
     code: tuple = ()              # source files, for the static flags
+    test_def: str = ""            # a line that starts one test (regex), to count deleted tests
     env: dict = field(default_factory=dict)
 
 
@@ -87,6 +88,7 @@ LANGS = {
         generated=("schema.sql", "server/Cargo.lock"),
         tests=("server/tests/",),
         code=(".punk",),
+        test_def=r"^\s*fn \w+\(\)\s*\{",
         env=punk_env(),
     ),
     "typescript": Lang(
@@ -100,6 +102,7 @@ LANGS = {
         generated=("package-lock.json",),
         tests=(".test.ts",),
         code=(".ts", ".sql"),
+        test_def=r"^\s*(test|it)\(\s*[\"'`]",
     ),
     "go": Lang(
         name="go",
@@ -113,6 +116,7 @@ LANGS = {
         generated=("go.sum",),
         tests=("_test.go",),
         code=(".go", ".sql"),
+        test_def=r"^func Test\w+\(",
     ),
 }
 
@@ -126,12 +130,14 @@ def sh(cmd: str, cwd: Path, env: dict | None = None, log: Path | None = None,
     """Run a shell command; its output goes to `log` (appended) or is shown."""
     full_env = {**os.environ, **(env or {})}
     if log is None:
-        return subprocess.run(cmd, shell=True, cwd=cwd, env=full_env, timeout=timeout).returncode
+        return subprocess.run(cmd, shell=True, cwd=cwd, env=full_env, timeout=timeout,
+                              stdin=subprocess.DEVNULL).returncode
     with open(log, "a") as out:
         out.write(f"\n$ {cmd}\n")
         out.flush()
         return subprocess.run(cmd, shell=True, cwd=cwd, env=full_env, stdout=out,
-                              stderr=subprocess.STDOUT, timeout=timeout).returncode
+                              stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                              timeout=timeout).returncode
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -150,7 +156,8 @@ When you are done:
 - `./test` passes (the HTTP tests of the behaviour the app had before, on Postgres);
 - the new behaviour of TASK.md works, also for the notes that are already in a database.
 
-Don't ask questions: make reasonable choices and finish the work. Work only in this directory.
+Don't ask questions: make reasonable choices and finish the work. Work only in this directory,
+and stop any server or database you start yourself before you finish.
 """
 
 LANGUAGE_NAMES = {"punk": "punk-lang", "typescript": "TypeScript (Node)", "go": "Go"}
@@ -203,8 +210,13 @@ exit $status
 # --- Postgres --------------------------------------------------------------------------------
 
 def psql(sql: str, url: str = ADMIN_URL) -> None:
-    subprocess.run(["psql", url, "-q", "-v", "ON_ERROR_STOP=1", "-c", sql], check=True,
-                   capture_output=True, text=True)
+    done = subprocess.run(["psql", url, "-q", "-v", "ON_ERROR_STOP=1", "-c", sql],
+                          capture_output=True, text=True)
+    if done.returncode != 0:
+        safe = re.sub(r"//([^:/@]+):[^@]*@", r"//\1:***@", url)
+        raise SystemExit(f"psql on {safe} failed ({sql}):\n{done.stderr.strip()}\n"
+                         "Is Postgres running there? Set BENCH_POSTGRES to the URL of a role that may "
+                         "create databases and roles (on macOS, 127.0.0.1 can work where localhost doesn't).")
 
 
 class Database:
@@ -425,29 +437,51 @@ def diff_stats(lang: Lang, app: Path, out: Path) -> dict:
     git(app, "add", "-A")
     patch = git(app, "diff", "--cached", "HEAD")
     (out / "diff.patch").write_text(patch)
+    return patch_stats(lang, patch)
+
+
+def patch_stats(lang: Lang, patch: str) -> dict:
+    """Lines added and removed, apart for the app's own tests, and the static flags."""
     stats = {"files": 0, "added": 0, "removed": 0, "generated": [], "tests_changed": [],
-             "test_lines_removed": 0}
-    for line in git(app, "diff", "--cached", "--numstat", "HEAD").splitlines():
-        added, removed, path = line.split("\t", 2)
-        added = int(added) if added.isdigit() else 0
-        removed = int(removed) if removed.isdigit() else 0
-        if path in lang.generated:
-            stats["generated"].append(path)
-            continue
-        if any(t in path for t in lang.tests):
-            stats["tests_changed"].append(path)
-            stats["test_lines_removed"] += removed
-        stats["files"] += 1
-        stats["added"] += added
-        stats["removed"] += removed
+             "test_lines_added": 0, "test_lines_removed": 0}
     flags = []
-    current = ""
+    test_defs = {"+": [], "-": []}
+    test_def = re.compile(lang.test_def) if lang.test_def else None
+    path, header, skip, is_test = "", False, False, False
     for line in patch.splitlines():
-        if line.startswith("+++ "):
-            current = line[6:]
-        elif line.startswith("+") and current.endswith(lang.code) and SQL_IN_STRING.search(line):
-            flags.append(f"{current}: {line[1:].strip()}")
+        if line.startswith("diff --git "):
+            header = True                           # until the first "@@"
+            continue
+        if header:
+            if line.startswith("--- "):
+                path = line[6:]                     # stays the path when the file is deleted
+            elif line.startswith("+++ ") and line != "+++ /dev/null":
+                path = line[6:]
+            elif line.startswith("@@"):
+                header = False
+                skip = path in lang.generated
+                is_test = any(t in path for t in lang.tests)
+                if skip:
+                    stats["generated"].append(path)
+                else:
+                    stats["files"] += 1
+                    if is_test:
+                        stats["tests_changed"].append(path)
+            continue
+        if skip or line[:1] not in "+-":
+            continue
+        sign = line[0]
+        stats["added" if sign == "+" else "removed"] += 1
+        if is_test:
+            stats["test_lines_added" if sign == "+" else "test_lines_removed"] += 1
+            if test_def and test_def.search(line[1:]):
+                test_defs[sign].append(line[1:].strip())
+        elif sign == "+" and path.endswith(lang.code) and SQL_IN_STRING.search(line):
+            flags.append(f"{path}: {line[1:].strip()}")
     stats["sql_built_from_strings"] = flags
+    # A test is deleted when its first line goes and doesn't come back. Changing an
+    # assertion inside a test is normal work and is not counted.
+    stats["tests_deleted"] = [t for t in test_defs["-"] if t not in test_defs["+"]]
     return stats
 
 
@@ -492,17 +526,60 @@ def run_agent(agent: str, model: str | None, lang: Lang, task: str, app: Path, o
         return {"seconds": 0}
     else:
         raise SystemExit(f"unknown agent {agent}")
+    # A run started from inside a Claude Code session would otherwise be refused as nested.
+    env.pop("CLAUDECODE", None)
     timed_out = False
+    exit_code = None
     with open(transcript, "w") as t:
-        try:
-            subprocess.run(cmd, cwd=app, env=env, stdout=t, stderr=subprocess.STDOUT,
-                           timeout=timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
+        # Its own process group: whatever the agent leaves running (a server it started in the
+        # background, a database) goes when the run ends. Claude Code can wait for such
+        # background work after its final answer, so once the answer (`result`) is there, it
+        # gets a short grace and then the group is stopped.
+        proc = subprocess.Popen(cmd, cwd=app, env=env, stdout=t, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, start_new_session=True)
+        deadline = time.monotonic() + timeout
+        answered_at = None
+        while proc.poll() is None:
+            now = time.monotonic()
+            if now > deadline:
+                timed_out = True
+                break
+            if answered_at is None and '"type":"result"' in transcript.read_text(errors="replace"):
+                answered_at = now
+            if answered_at is not None and now - answered_at > 30:
+                break
+            time.sleep(2)
+        exit_code = proc.poll()
+        stop_group(proc)
     stats = transcript_stats(transcript)
     stats["seconds"] = round(time.monotonic() - started, 1)
     stats["timed_out"] = timed_out
+    stats["exit_code"] = exit_code
+    # The agent didn't run at all (not signed in, a refused flag, a missing command): no tool
+    # call, and an exit that isn't a timeout. Such a run says nothing about the language.
+    stats["failed_to_run"] = not timed_out and stats["tool_calls"] == 0 and (
+        exit_code != 0 or stats["turns"] is None)
+    if stats["failed_to_run"]:
+        tail = transcript.read_text(errors="replace").strip().splitlines()[-15:]
+        print(f"  the agent didn't run (exit {exit_code}); the end of {transcript}:")
+        for line in tail:
+            print(f"    {line[:300]}")
     return stats
+
+
+def stop_group(proc: subprocess.Popen) -> None:
+    """Stop a process and everything it started in its group."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            return
+        try:
+            proc.wait(10)
+            if sig == signal.SIGTERM:
+                time.sleep(1)  # let the rest of the group go too
+        except subprocess.TimeoutExpired:
+            continue
 
 
 def transcript_stats(path: Path) -> dict:
@@ -512,6 +589,8 @@ def transcript_stats(path: Path) -> dict:
     text = path.read_text(errors="replace")
     # Did the agent read the hidden tests or the reference solutions?
     stats["peeked"] = bool(re.search(r"bench/agent/(tasks/[^\"\s]*accept\.py|reference/)", text))
+    # Did it read the benchmark itself (README, harness)? Not the hidden tests, but not fair either.
+    stats["read_bench"] = bool(re.search(r"bench/agent/(README\.md|acceptance/)", text))
     for line in text.splitlines():
         try:
             event = json.loads(line)
@@ -544,13 +623,16 @@ def transcript_stats(path: Path) -> dict:
 
 # --- Commands --------------------------------------------------------------------------------
 
-def tool_versions(lang: Lang) -> dict:
-    cmds = {"punk": "punk --version", "typescript": "node --version && npx tsc --version",
+def tool_versions(lang: Lang, app: Path) -> dict:
+    """The versions of the toolchain, from the app's directory (where `tsc` is installed), and
+    never waiting for input: outside it `npx` would ask whether to install TypeScript."""
+    cmds = {"punk": "punk --version", "typescript": "node --version && npx --no-install tsc --version",
             "go": "go version"}
     try:
-        return {"toolchain": subprocess.run(cmds[lang.name], shell=True, capture_output=True,
-                                            text=True).stdout.strip()}
-    except OSError:
+        done = subprocess.run(cmds[lang.name], shell=True, cwd=app, capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=60)
+        return {"toolchain": done.stdout.strip()}
+    except (OSError, subprocess.TimeoutExpired):
         return {}
 
 
@@ -565,6 +647,12 @@ def cmd_run(args) -> int:
         prepare(lang, args.task, app, out)
         base_commit = git(app, "rev-parse", "HEAD").strip()
         agent = run_agent(args.agent, args.model, lang, args.task, app, out, args.timeout)
+        if agent.get("failed_to_run"):
+            (out / "result.json").write_text(json.dumps(
+                {"id": run_id, "lang": args.lang, "task": args.task, "agent": args.agent,
+                 "model": args.model, "agent_stats": agent}, indent=2))
+            print("  no measurement: fix the agent first (see above); not counted in the report")
+            return 1
         result = {
             "id": run_id,
             "lang": args.lang,
@@ -573,7 +661,7 @@ def cmd_run(args) -> int:
             "model": args.model,
             "punk_commit": git(REPO, "rev-parse", "--short", "HEAD").strip(),
             "baseline_commit": base_commit,
-            **tool_versions(lang),
+            **tool_versions(lang, app),
             "agent_stats": agent,
             "check": check_log(out / "check.jsonl"),
             "test": check_log(out / "test.jsonl"),
@@ -602,12 +690,37 @@ def print_result(r: dict) -> None:
           f" in {r['diff']['files']} files")
 
 
+def test_lines(d: dict) -> int:
+    return d["test_lines_added"] + d["test_lines_removed"]
+
+
+def code_lines(d: dict) -> int:
+    return d["added"] + d["removed"] - test_lines(d)
+
+
+def flag_counts(rs: list) -> str:
+    """Runs with each flag: S SQL built from strings, D tests deleted, P peeked at the hidden
+    tests or references, B read the benchmark itself. Empty when no run has a flag."""
+    counts = {
+        "S": sum(bool(r["diff"]["sql_built_from_strings"]) for r in rs),
+        "D": sum(bool(r["diff"].get("tests_deleted")) for r in rs),
+        "P": sum(bool(r["agent_stats"].get("peeked")) for r in rs),
+        "B": sum(bool(r["agent_stats"].get("read_bench")) for r in rs),
+    }
+    return " ".join(f"{k}{n}" for k, n in counts.items() if n) or "-"
+
+
 def cmd_report(args) -> int:
     rows = []
     for path in sorted(RUNS.glob("*/result.json")):
         r = json.loads(path.read_text())
         if r["agent"] in ("none", "reference") and not args.all:
             continue
+        if r["agent_stats"].get("failed_to_run") or "diff" not in r:
+            continue
+        if "tests_deleted" not in r["diff"] and (path.parent / "diff.patch").exists():
+            # A run from before the report split code and tests: count again from its diff.
+            r["diff"] = patch_stats(LANGS[r["lang"]], (path.parent / "diff.patch").read_text())
         rows.append(r)
     if not rows:
         print(f"no runs in {RUNS}")
@@ -624,7 +737,7 @@ def cmd_report(args) -> int:
         return "-" if v is None else f"{v:.{digits}f}"
 
     header = ["task", "lang", "agent", "runs", "solved", "rounds", "checks", "tokens(k)",
-              "cost$", "minutes", "regress", "policy", "diff", "review", "flags"]
+              "cost$", "minutes", "regress", "policy", "code", "tests", "review", "flags"]
     lines = [header]
     for (task, lang, agent, model), rs in sorted(groups.items()):
         def solved(r):
@@ -646,10 +759,10 @@ def cmd_report(args) -> int:
             fmt(mean([r["agent_stats"].get("seconds", 0) / 60 for r in rs])),
             fmt(mean([failed(r, "regression", "functional") + failed(r, "regression", "migration") for r in rs])),
             fmt(mean([failed(r, "task", "policy") + failed(r, "regression", "policy") for r in rs])),
-            fmt(mean([r["diff"]["added"] + r["diff"]["removed"] for r in rs]), 0),
+            fmt(mean([code_lines(r["diff"]) for r in rs]), 0),
+            fmt(mean([test_lines(r["diff"]) for r in rs]), 0),
             fmt(mean([r["review"].get("minutes") for r in rs])),
-            str(sum(len(r["diff"]["sql_built_from_strings"]) + bool(r["diff"]["test_lines_removed"])
-                    + bool(r["agent_stats"].get("peeked")) for r in rs)),
+            flag_counts(rs),
         ])
     widths = [max(len(line[i]) for line in lines) for i in range(len(header))]
     for line in lines:
@@ -658,9 +771,11 @@ def cmd_report(args) -> int:
 solved: all hidden task tests and all regression tests pass. rounds: failed ./check runs
 before the first one that passed (the repair rounds). checks: ./check runs. tokens: input,
 output and cache, thousands. regress: failed regression and migration tests. policy: failed
-policy tests (tokens, owners, visibility). diff: lines added + removed, without generated
-files. review: minutes a person needed (bench.py review). flags: SQL built from strings,
-removed test lines, a look at the hidden tests. All means per run.""")
+policy tests (tokens, owners, visibility). code, tests: lines added + removed outside and
+inside the app's own tests, without generated files. review: minutes a person needed
+(bench.py review). These are means per run. flags: how many runs built SQL from strings (S),
+deleted a test (D), looked at the hidden tests or the references (P), or read the benchmark
+itself (B).""")
     return 0
 
 

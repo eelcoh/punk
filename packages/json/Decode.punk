@@ -243,9 +243,13 @@ index i (Decoder run) =
         (fn v =
             case v of
                 JArray items ->
-                    case List.get (fromInt i) items of
-                        Ok item if i >= 0 -> Result.mapError (fn e = Index i e) (run item)
-                        _ -> Err (Failure "Expecting a LONGER array, with an element at index ${String.fromInt i}" v)
+                    if i < 0 then
+                        Err (Failure "Expecting a LONGER array, with an element at index ${String.fromInt i}" v)
+                    else
+                        case List.get (fromInt i) items of
+                            Ok item ->
+                                Result.mapError (fn e = Index i e) (run item)
+                            Err _ -> Err (Failure "Expecting a LONGER array, with an element at index ${String.fromInt i}" v)
                 _ -> Err (Failure "Expecting an ARRAY" v)
         )
 

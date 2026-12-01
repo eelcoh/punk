@@ -632,9 +632,9 @@ test "operators" {
         \\g = x - 1
         \\h = List.from_iter(Iter.keep_if(1..=punk_int_div(n, 2), |d| punk_int_rem(n, d) == 0))
         \\
-        \\punk_int_div = |a, b| if b == 0 { 0 } else { a // b }
+        \\punk_int_div = |a, b| if b == 0 { 0 } else if b < 0 and b + 1 == 0 and a < 0 and a.minus_overflows(1) { a.minus_wrap(1) } else { a // b }
         \\
-        \\punk_int_rem = |a, b| if b == 0 { 0 } else { a % b }
+        \\punk_int_rem = |a, b| if b == 0 or (b < 0 and b + 1 == 0) { 0 } else { a % b }
         \\
     );
 }
@@ -1861,26 +1861,38 @@ test "rules: what a module exposes has a type annotation" {
     try check("double x = x * 2\n", "double = |x| x * 2\n");
 }
 
-test "numbers: dividing by zero gives 0, as in Elm" {
+test "numbers: dividing by zero and MIN // -1 never crash" {
     try check("a = x // y\n",
         \\a = punk_int_div(x, y)
         \\
-        \\punk_int_div = |a, b| if b == 0 { 0 } else { a // b }
+        \\punk_int_div = |a, b| if b == 0 { 0 } else if b < 0 and b + 1 == 0 and a < 0 and a.minus_overflows(1) { a.minus_wrap(1) } else { a // b }
         \\
     );
     try check("a = (x + 1) % 2 == 0\n",
         \\a = punk_int_rem(x + 1, 2) == 0
         \\
-        \\punk_int_rem = |a, b| if b == 0 { 0 } else { a % b }
+        \\punk_int_rem = |a, b| if b == 0 or (b < 0 and b + 1 == 0) { 0 } else { a % b }
         \\
     );
     try check("a = modBy 3 x\nb = List.map (remainderBy 2) xs\n",
         \\a = punk_mod_by(3, x)
         \\b = List.map(xs, |punk_a1| punk_remainder_by(2, punk_a1))
         \\
-        \\punk_mod_by = |n, x| if n == 0 { 0 } else { if x % n != 0 and (x % n < 0) != (n < 0) { x % n + n } else { x % n } }
+        \\punk_mod_by = |n, x| if n == 0 or (n < 0 and n + 1 == 0) { 0 } else { if x % n != 0 and (x % n < 0) != (n < 0) { x % n + n } else { x % n } }
         \\
-        \\punk_remainder_by = |n, x| if n == 0 { 0 } else { x % n }
+        \\punk_remainder_by = |n, x| if n == 0 or (n < 0 and n + 1 == 0) { 0 } else { x % n }
+        \\
+    );
+    try check("a = String.repeat n \"x\"\nb = List.take n xs\nc = List.drop n xs\n",
+        \\a = punk_string_repeat(n, "x")
+        \\b = punk_list_take(n, xs)
+        \\c = punk_list_drop(n, xs)
+        \\
+        \\punk_string_repeat = |n, s| if n <= 0 { "" } else { Str.repeat(s, n.to_u64_wrap()) }
+        \\
+        \\punk_list_take = |n, xs| if n <= 0 { [] } else { List.take_first(xs, n.to_u64_wrap()) }
+        \\
+        \\punk_list_drop = |n, xs| if n <= 0 { xs } else { List.drop_first(xs, n.to_u64_wrap()) }
         \\
     );
 }

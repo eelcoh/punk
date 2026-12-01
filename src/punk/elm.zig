@@ -97,8 +97,8 @@ const helpers = std.StaticStringMap(Helper).initComptime(.{
     .{ "List.length", Helper{ .name = "punk_list_length", .arity = 1, .def = "punk_list_length = |xs| List.len(xs).to_i64_wrap()" } },
     .{ "List.indexed_map", Helper{ .name = "punk_list_indexed_map", .arity = 2, .def = "punk_list_indexed_map = |f, xs| List.map_with_index(xs, |x, i| f(i.to_i64_wrap(), x))" } },
     .{ "List.sort_with", Helper{ .name = "punk_list_sort_with", .arity = 2, .def = "punk_list_sort_with = |f, xs| List.sort_with(xs, |a, b| match f(a, b) { LT => Before, EQ => Same, GT => After })" } },
-    .{ "List.take", Helper{ .name = "punk_list_take", .arity = 2, .def = "punk_list_take = |n, xs| List.take_first(xs, n.to_u64_wrap())" } },
-    .{ "List.drop", Helper{ .name = "punk_list_drop", .arity = 2, .def = "punk_list_drop = |n, xs| List.drop_first(xs, n.to_u64_wrap())" } },
+    .{ "List.take", Helper{ .name = "punk_list_take", .arity = 2, .def = "punk_list_take = |n, xs| if n <= 0 { [] } else { List.take_first(xs, n.to_u64_wrap()) }" } },
+    .{ "List.drop", Helper{ .name = "punk_list_drop", .arity = 2, .def = "punk_list_drop = |n, xs| if n <= 0 { xs } else { List.drop_first(xs, n.to_u64_wrap()) }" } },
     .{ "List.singleton", Helper{ .name = "punk_list_singleton", .arity = 1, .def = "punk_list_singleton = |x| [x]" } },
     .{ "List.is_member", Helper{ .name = "punk_list_is_member", .arity = 2, .def = "punk_list_is_member = |x, xs| List.contains(xs, x)" } },
     // Tuple
@@ -122,7 +122,7 @@ const helpers = std.StaticStringMap(Helper).initComptime(.{
     .{ "String.from_int", Helper{ .name = "punk_string_from_int", .arity = 1, .def = "punk_string_from_int = |n| I64.to_str(n)" } },
     .{ "String.append", Helper{ .name = "punk_string_append", .arity = 2, .def = "punk_string_append = |a, b| Str.concat(a, b)" } },
     .{ "String.concat", Helper{ .name = "punk_string_concat", .arity = 1, .def = "punk_string_concat = |ss| Str.join_with(ss, \"\")" } },
-    .{ "String.repeat", Helper{ .name = "punk_string_repeat", .arity = 2, .def = "punk_string_repeat = |n, s| Str.repeat(s, n.to_u64_wrap())" } },
+    .{ "String.repeat", Helper{ .name = "punk_string_repeat", .arity = 2, .def = "punk_string_repeat = |n, s| if n <= 0 { \"\" } else { Str.repeat(s, n.to_u64_wrap()) }" } },
     // Basics
     .{ "compare", Helper{ .name = "punk_compare", .arity = 2, .def = "punk_compare = |a, b| if a < b { LT } else if a > b { GT } else { EQ }" } },
     .{ "to_int", Helper{ .name = "punk_to_int", .arity = 1, .def = "punk_to_int = |n| U64.to_i64_wrap(n)" } },

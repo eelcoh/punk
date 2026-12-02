@@ -7,6 +7,7 @@ zig test src/punk/test.zig
 (cd platforms/roc-abi && cargo test --locked)
 (cd platforms/cli/host && cargo test --locked)
 (cd platforms/server/host && cargo test --locked)
+(cd platforms/server/http && cargo test --locked)
 (cd platforms/server/postgres && cargo test --locked)
 (cd platforms/server/mongo && cargo test --locked)
 (cd platforms/tui/host && cargo test --locked)

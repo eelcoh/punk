@@ -246,6 +246,36 @@ pub fn postgres_tables(capabilities_json: &str) -> Result<Vec<(String, Vec<Strin
     Ok(out)
 }
 
+/// The origins of `"capabilities"."http"."allow"`, in the order of the file. Empty when the
+/// program doesn't use outbound HTTP.
+pub fn http_allowed_origins(capabilities_json: &str) -> Result<Vec<String>, String> {
+    let doc = Json::parse(capabilities_json)?;
+    let Some(http) = doc.get("capabilities").and_then(|c| c.get("http")) else {
+        return Ok(Vec::new());
+    };
+    let Json::Object(_) = http else {
+        return Err("capabilities.json: \"capabilities\".\"http\" must be an object".to_owned());
+    };
+    let Some(allow) = http.get("allow") else {
+        return Ok(Vec::new());
+    };
+    let Json::Array(items) = allow else {
+        return Err(
+            "capabilities.json: \"capabilities\".\"http\".\"allow\" must be a list".to_owned(),
+        );
+    };
+    items
+        .iter()
+        .map(|item| match item {
+            Json::String(s) => Ok(s.clone()),
+            _ => Err(
+                "capabilities.json: an entry in \"capabilities\".\"http\".\"allow\" is not text"
+                    .to_owned(),
+            ),
+        })
+        .collect()
+}
+
 /// The `"limits"` object: each limit's name and its text (`"memory": "128Mi"`). Empty when the
 /// app's `punk.toml` declares none.
 pub fn limits(capabilities_json: &str) -> Result<Vec<(String, String)>, String> {
@@ -276,7 +306,8 @@ mod tests {
           "platform": "server",
           "capabilities": {
             "postgres": { "limits": ["read"], "café": ["insert"] },
-            "mongo": { "collections": ["limits"] }
+            "mongo": { "collections": ["limits"] },
+            "http": { "allow": ["https://api.example.com", "https://hooks.example.com:8443"] }
           },
           "limits": { "memory": "128Mi" },
           "uses": [ { "capability": "postgres limits read", "code": "Db.all", "file": "A.punk", "line": 3 } ]
@@ -289,6 +320,13 @@ mod tests {
             ]
         );
         assert_eq!(
+            http_allowed_origins(json).unwrap(),
+            vec![
+                "https://api.example.com".to_owned(),
+                "https://hooks.example.com:8443".to_owned(),
+            ]
+        );
+        assert_eq!(
             limits(json).unwrap(),
             vec![("memory".to_owned(), "128Mi".to_owned())]
         );
@@ -296,6 +334,7 @@ mod tests {
         let none =
             r#"{"platform":"server","capabilities":{"postgres":{"limits":["read"]}},"uses":[]}"#;
         assert!(limits(none).unwrap().is_empty());
+        assert!(http_allowed_origins(none).unwrap().is_empty());
         assert!(
             postgres_tables(r#"{"capabilities":{}}"#)
                 .unwrap()
@@ -310,6 +349,7 @@ mod tests {
         assert!(Json::parse("\"unterminated").is_err());
         assert!(Json::parse(&"[".repeat(100)).is_err());
         assert!(postgres_tables(r#"{"capabilities":{"postgres":{"t":"read"}}}"#).is_err());
+        assert!(http_allowed_origins(r#"{"capabilities":{"http":{"allow":"https://a.test"}}}"#).is_err());
         assert!(limits(r#"{"limits":["memory"]}"#).is_err());
     }
 }

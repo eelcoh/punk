@@ -1043,6 +1043,12 @@ fn declaredCapTokens(a: Allocator, m: capabilities.Manifest) Allocator.Error![]c
             try out.append(a, try std.fmt.allocPrint(a, "mongo {s}", .{c}));
         }
     }
+    if (m.http) |origins| {
+        try out.append(a, "http");
+        for (origins) |origin| {
+            try out.append(a, try std.fmt.allocPrint(a, "http {s}", .{origin}));
+        }
+    }
     std.mem.sort([]const u8, out.items, {}, struct {
         fn lt(_: void, x: []const u8, y: []const u8) bool {
             return std.mem.order(u8, x, y) == .lt;

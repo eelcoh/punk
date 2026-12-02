@@ -257,30 +257,39 @@ A client makes the server slow, or stops it.
 The app's code itself tries to do harm: read files, open connections, run a
 program, exfiltrate data.
 
-- **Promise.** There is no API for it. A punk app can only call the hosted
-  functions of its platform; there is no file, network, process or environment
-  access on the server platform, and no FFI from punk. On Linux the wiring
-  also locks the process (ambit's `Lockdown`): Landlock allows only the files
-  and ports granted (the database's port, the listening port), seccomp forbids
-  `execve`, ptrace, mount, namespaces, bpf and io_uring. So even code that
-  escaped the language (a compiler bug, a memory error in the ABI) can't reach
-  much more than the app could anyway.
+- **Promise.** There is no API for arbitrary I/O. A punk app can only call the
+  hosted functions of its platform; there is no file, process, environment, or
+  unrestricted network access on the server platform, and no FFI from punk.
+  Outbound HTTP (`Platform.HttpClient`, ADR 0005) is disabled by default
+  (`NoHttpClient`) and gated by `[capabilities.http]` exact-origin allow-lists
+  (`punk-server-http` resolves DNS once, rejects private/loopback/link-local/
+  metadata IPs by default, refuses automatic redirects, and caps timeouts and
+  response sizes). On Linux the wiring also locks the process (ambit's
+  `Lockdown`): Landlock allows only the files and ports granted (the
+  database's port, allowed outbound HTTP ports, the listening port), seccomp
+  forbids `execve`, ptrace, mount, namespaces, bpf and io_uring. So even code
+  that escaped the language (a compiler bug, a memory error in the ABI) can't
+  reach much more than the app could anyway.
 - **Not covered.**
   - Within its grants the app can do everything: read every row the policies
-    let it read, write every collection the wiring allows, send any of it back
-    in a response. Exfiltration *through the API it serves* is not something a
-    sandbox can see. That is what the policies and review are for.
+    let it read, write every collection the wiring allows, call allowed
+    outbound HTTP origins, send any of it back in a response. Exfiltration
+    *through the API it serves* or *to an explicitly allowed origin* is not
+    something a sandbox can see. That is what the policies and review are for.
   - The grants within the language are narrowed by the app's `punk.toml`
     (K6, rule P501): the clock, randomness, the log, the key-value store,
-    files, and each Postgres table with its operations and each Mongo
-    collection have to be named there, or the code doesn't compile. A wider
-    grant is a reviewed change to that file. `Owner::grant_from_capabilities`
-    derives the Postgres app role's per-table `GRANT`s from `capabilities.json`
-    (revoking broader and default privileges, and used by `punk new server`,
-    the Postgres examples, and their test suites). Not yet: an app without a
-    `punk.toml` is not checked, and of the `[limits]` the host applies only
-    `request-memory` and `request-body` (`request-timeout` and `memory` are
-    for the deploy).
+    files, each Postgres table with its operations, each Mongo collection, and
+    each outbound HTTP origin (`[capabilities.http].allow`) have to be named
+    there, or the code doesn't compile. A wider grant is a reviewed change to
+    that file. `Owner::grant_from_capabilities` derives the Postgres app role's
+    per-table `GRANT`s from `capabilities.json` (revoking broader and default
+    privileges, and used by `punk new server`, the Postgres examples, and their
+    test suites), and `punk_server_http::Client::from_capabilities_json`
+    enforces the HTTP allow-list and derives its `Lockdown` port grants. Not
+    yet: an app without a `punk.toml` is not checked, and of the `[limits]`
+    the host applies only `request-memory`, `request-body`, and outbound HTTP
+    `request-timeout` (`memory` and incoming `request-timeout` are for the
+    deploy).
   - The sandbox depends on the target (see [per deployment target](#per-deployment-target)):
     none on macOS, best effort when the kernel lacks Landlock (`apply_or_warn`
     warns and runs), and inside a container it depends on the container's own
@@ -288,7 +297,7 @@ program, exfiltrate data.
   - Landlock limits TCP by port, not by host; UDP is not limited.
 - **Evidence.** ambit's lockdown tests (locked children that try what they
   mustn't), `Seccomp: 2` in the server's `/proc` status in ambit's
-  acceptance run.
+  acceptance run, and `punk-server-http` SSRF/redirect/allow-list tests.
 
 ### T6. Compiler and ABI faults
 

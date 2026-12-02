@@ -63,12 +63,16 @@ pub const Kind = enum {
     mongo,
     /// One collection (`Mongo.collection "links"`).
     collection,
+    /// Outbound HTTP (`HttpClient.send!`, `HttpClient.get!`, `HttpClient.post!`).
+    http,
+    /// One outbound HTTP origin extracted from a literal URL in `HttpClient.*`.
+    http_origin,
 };
 
 /// Something a module does that a manifest has to allow.
 pub const Use = struct {
     kind: Kind,
-    /// The table or collection, for `.table` and `.collection`.
+    /// The table, collection, or HTTP origin, for `.table`, `.collection`, and `.http_origin`.
     name: []const u8 = "",
     op: Op = .read,
     /// What the code says (`Clock.now!`, `Db.delete`), for messages.
@@ -106,6 +110,9 @@ const platform_functions = [_]struct { module: []const u8, member: ?[]const u8, 
     .{ .module = "Mongo", .member = "update!", .kind = .mongo },
     .{ .module = "Mongo", .member = "delete!", .kind = .mongo },
     .{ .module = "Mongo", .member = "transaction!", .kind = .mongo },
+    .{ .module = "HttpClient", .member = "send!", .kind = .http },
+    .{ .module = "HttpClient", .member = "get!", .kind = .http },
+    .{ .module = "HttpClient", .member = "post!", .kind = .http },
 };
 
 // What the code does
@@ -189,27 +196,65 @@ const Walker = struct {
     e: *Emitter,
     names: []const PlatformName,
 
-    fn ident(w: *Walker, name: []const u8) Error!void {
-        var module: []const u8 = undefined;
-        var member: []const u8 = undefined;
+    fn resolvePlatform(w: *Walker, name: []const u8) ?struct { module: []const u8, member: []const u8 } {
         if (std.mem.findScalarLast(u8, name, '.')) |dot| {
             const prefix = name[0..dot];
             const found = for (w.names) |n| {
                 if (n.member == null and std.mem.eql(u8, n.name, prefix)) break n;
-            } else return;
-            module = found.module;
-            member = name[dot + 1 ..];
-        } else {
-            const found = for (w.names) |n| {
-                if (n.member != null and std.mem.eql(u8, n.name, name)) break n;
-            } else return;
-            module = found.module;
-            member = found.member.?;
+            } else return null;
+            return .{ .module = found.module, .member = name[dot + 1 ..] };
         }
+        const found = for (w.names) |n| {
+            if (n.member != null and std.mem.eql(u8, n.name, name)) break n;
+        } else return null;
+        return .{ .module = found.module, .member = found.member.? };
+    }
+
+    fn ident(w: *Walker, name: []const u8) Error!void {
+        const resolved = w.resolvePlatform(name) orelse return;
         for (platform_functions) |f| {
-            if (!std.mem.eql(u8, f.module, module)) continue;
-            if (f.member) |m| if (!std.mem.eql(u8, m, member)) continue;
+            if (!std.mem.eql(u8, f.module, resolved.module)) continue;
+            if (f.member) |m| if (!std.mem.eql(u8, m, resolved.member)) continue;
             try w.e.uses.append(w.e.a, .{ .kind = f.kind, .what = name, .at = name });
+        }
+    }
+
+    fn checkHttpCall(w: *Walker, func_in: *const Expr, args: []*Expr) Error!void {
+        var f = func_in;
+        while (f.* == .paren) f = f.paren;
+        if (f.* != .ident) return;
+        const resolved = w.resolvePlatform(f.ident) orelse return;
+        if (!std.mem.eql(u8, resolved.module, "HttpClient")) return;
+        if (args.len == 0) return;
+
+        var url_expr: ?*const Expr = null;
+        if (std.mem.eql(u8, resolved.member, "get!") or std.mem.eql(u8, resolved.member, "post!")) {
+            url_expr = args[0];
+        } else if (std.mem.eql(u8, resolved.member, "send!")) {
+            var a0: *const Expr = args[0];
+            while (a0.* == .paren) a0 = a0.paren;
+            if (a0.* == .record) {
+                for (a0.record.fields) |field| {
+                    if (std.mem.eql(u8, field.name, "url")) {
+                        url_expr = field.value;
+                        break;
+                    }
+                }
+            }
+        }
+        var ue = url_expr orelse return;
+        while (ue.* == .paren) ue = ue.paren;
+        if (ue.* != .string) return;
+        const raw = ue.string;
+        if (raw.len < 2 or raw[0] != '"' or raw[raw.len - 1] != '"' or std.mem.startsWith(u8, raw, "\"\"\"")) return;
+        const inner = raw[1 .. raw.len - 1];
+        if (try extractUrlOrigin(w.e.a, inner)) |origin| {
+            try w.e.uses.append(w.e.a, .{
+                .kind = .http_origin,
+                .name = origin,
+                .what = f.ident,
+                .at = raw,
+            });
         }
     }
 
@@ -219,6 +264,7 @@ const Walker = struct {
             .ident_raw, .upper, .literal, .string, .unit, .underscore => {},
             .field => |f| try w.expr(f.target),
             .app => |app| {
+                try w.checkHttpCall(app.func, app.args);
                 try w.expr(app.func);
                 for (app.args) |arg| try w.expr(arg);
             },
@@ -327,6 +373,8 @@ pub const Manifest = struct {
     postgres: ?[]const Grant = null,
     /// Null: no `[capabilities.mongo]`.
     mongo: ?[]const []const u8 = null,
+    /// Null: no `[capabilities.http]`. Otherwise normalized allowed origins (`https://api.example.com`).
+    http: ?[]const []const u8 = null,
     limits: []const Limit = &.{},
 
     fn grant(m: Manifest, table: []const u8) ?Grant {
@@ -336,6 +384,11 @@ pub const Manifest = struct {
 
     fn hasCollection(m: Manifest, name: []const u8) bool {
         for (m.mongo orelse return false) |c| if (std.mem.eql(u8, c, name)) return true;
+        return false;
+    }
+
+    fn allowsOrigin(m: Manifest, origin: []const u8) bool {
+        for (m.http orelse return false) |o| if (std.mem.eql(u8, o, origin)) return true;
         return false;
     }
 };
@@ -365,7 +418,7 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     var grants: std.ArrayList(Grant) = .empty;
     var limit_list: std.ArrayList(Limit) = .empty;
     var packages: std.ArrayList(Package) = .empty;
-    const known_tables = [_][]const u8{ "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "limits" };
+    const known_tables = [_][]const u8{ "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "capabilities.http", "limits" };
     var package_line: ?u32 = null;
     var app_line: ?u32 = null;
     // The first table that only an app has, for a package's error.
@@ -374,12 +427,13 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         const known = for (known_tables) |k| {
             if (std.mem.eql(u8, k, t.name)) break true;
         } else false;
-        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo] and [limits]", .{t.name}));
+        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo], [capabilities.http] and [limits]", .{t.name}));
         if (std.mem.eql(u8, t.name, "package")) package_line = t.line;
         if (std.mem.eql(u8, t.name, "app")) app_line = t.line;
         if (app_only == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits"))) app_only = .{ .name = t.name, .line = t.line };
         if (std.mem.eql(u8, t.name, "capabilities.postgres")) m.postgres = &.{};
         if (std.mem.eql(u8, t.name, "capabilities.mongo")) m.mongo = &.{};
+        if (std.mem.eql(u8, t.name, "capabilities.http")) m.http = &.{};
     }
     for (doc.entries) |en| {
         const v = en.value;
@@ -428,7 +482,7 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
                 if (v != .text) return wrongKind(a, problem, en, "\"none\", \"read\" or \"write\"");
                 m.files = std.meta.stringToEnum(Files, v.text) orelse return invalid(problem, en.line, try std.fmt.allocPrint(a, "files is \"none\", \"read\" or \"write\", not \"{s}\"", .{v.text}));
             } else {
-                return invalid(problem, en.line, try std.fmt.allocPrint(a, "[capabilities] has no '{s}'; it has clock, random, log, kv and files, and the tables [capabilities.postgres] and [capabilities.mongo]", .{en.key}));
+                return invalid(problem, en.line, try std.fmt.allocPrint(a, "[capabilities] has no '{s}'; it has clock, random, log, kv and files, and the tables [capabilities.postgres], [capabilities.mongo] and [capabilities.http]", .{en.key}));
             }
         } else if (std.mem.eql(u8, en.table, "capabilities.postgres")) {
             if (v != .list) return wrongKind(a, problem, en, "a list of operations, as in [\"read\", \"insert\"]");
@@ -444,6 +498,20 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
             if (!std.mem.eql(u8, en.key, "collections")) return invalid(problem, en.line, try std.fmt.allocPrint(a, "[capabilities.mongo] has no '{s}'; it has collections", .{en.key}));
             if (v != .list) return wrongKind(a, problem, en, "a list of collection names");
             m.mongo = v.list;
+        } else if (std.mem.eql(u8, en.table, "capabilities.http")) {
+            if (!std.mem.eql(u8, en.key, "allow")) return invalid(problem, en.line, try std.fmt.allocPrint(a, "[capabilities.http] has no '{s}'; it has allow", .{en.key}));
+            if (v != .list) return wrongKind(a, problem, en, "a list of origins, as in [\"https://api.example.com\"]");
+            var origins: std.ArrayList([]const u8) = .empty;
+            for (v.list) |raw_origin| {
+                const norm = (try normalizeOrigin(a, raw_origin)) orelse {
+                    return invalid(problem, en.line, try std.fmt.allocPrint(a, "\"{s}\" is not an HTTP origin: write scheme and host (and optional port) without a path, query or wildcard, as in \"https://api.example.com\"", .{raw_origin}));
+                };
+                const dup = for (origins.items) |prev| {
+                    if (std.mem.eql(u8, prev, norm)) break true;
+                } else false;
+                if (!dup) try origins.append(a, norm);
+            }
+            m.http = origins.items;
         } else if (std.mem.eql(u8, en.table, "limits")) {
             const limit = for (limits) |l| {
                 if (std.mem.eql(u8, l.key, en.key)) break l;
@@ -540,6 +608,97 @@ fn validLimit(text: []const u8, unit: @FieldType(@TypeOf(limits[0]), "unit")) bo
     return false;
 }
 
+/// Parses and normalizes an exact HTTP origin (`scheme://host[:port]`).
+/// Rejects wildcards, userinfo (`@`), paths/queries/fragments, whitespace, and
+/// invalid ports. Omits default ports (`:443` for `https`, `:80` for `http`)
+/// and lowercases scheme and host. Returns null if invalid.
+pub fn normalizeOrigin(a: Allocator, raw: []const u8) Allocator.Error!?[]const u8 {
+    for (raw) |c| {
+        if (c <= 0x20 or c >= 0x7f) return null;
+    }
+    const sep_idx = std.mem.find(u8, raw, "://") orelse return null;
+    const raw_scheme = raw[0..sep_idx];
+    const is_https = std.ascii.eqlIgnoreCase(raw_scheme, "https");
+    const is_http = std.ascii.eqlIgnoreCase(raw_scheme, "http");
+    if (!is_https and !is_http) return null;
+    const scheme: []const u8 = if (is_https) "https" else "http";
+    const default_port: u16 = if (is_https) 443 else 80;
+
+    const authority = raw[sep_idx + 3 ..];
+    if (authority.len == 0) return null;
+    if (std.mem.findAny(u8, authority, "/?#@*\\") != null) return null;
+
+    var host: []const u8 = authority;
+    var port_opt: ?u16 = null;
+    if (authority[0] == '[') {
+        const close = std.mem.findScalar(u8, authority, ']') orelse return null;
+        if (close <= 1) return null;
+        const inner = authority[1..close];
+        for (inner) |c| {
+            if (!(std.ascii.isHex(c) or c == ':' or c == '.')) return null;
+        }
+        host = authority[0 .. close + 1];
+        const rest = authority[close + 1 ..];
+        if (rest.len > 0) {
+            if (rest[0] != ':') return null;
+            port_opt = parsePort(rest[1..]) orelse return null;
+        }
+    } else {
+        if (std.mem.findScalar(u8, authority, ':')) |colon| {
+            host = authority[0..colon];
+            port_opt = parsePort(authority[colon + 1 ..]) orelse return null;
+        }
+        if (host.len == 0 or host[0] == '.' or host[0] == '-' or host[host.len - 1] == '.' or host[host.len - 1] == '-') return null;
+        var prev_dot = false;
+        for (host) |c| {
+            if (c == '.') {
+                if (prev_dot) return null;
+                prev_dot = true;
+            } else if (std.ascii.isAlphanumeric(c) or c == '-') {
+                prev_dot = false;
+            } else {
+                return null;
+            }
+        }
+    }
+
+    const lower_host = try a.alloc(u8, host.len);
+    for (host, lower_host) |c, *dst| dst.* = std.ascii.toLower(c);
+    if (port_opt) |p| {
+        if (p != default_port) {
+            return try std.fmt.allocPrint(a, "{s}://{s}:{d}", .{ scheme, lower_host, p });
+        }
+    }
+    return try std.fmt.allocPrint(a, "{s}://{s}", .{ scheme, lower_host });
+}
+
+fn parsePort(s: []const u8) ?u16 {
+    if (s.len == 0 or s.len > 5 or s[0] == '0') return null;
+    for (s) |c| if (!std.ascii.isDigit(c)) return null;
+    const p = std.fmt.parseInt(u16, s, 10) catch return null;
+    if (p == 0) return null;
+    return p;
+}
+
+/// Extracts the normalized origin from a string literal URL when its scheme
+/// and authority are statically known (no `${...}` interpolation or escape in
+/// the origin prefix). Returns null when the origin itself is dynamic.
+fn extractUrlOrigin(a: Allocator, url: []const u8) Allocator.Error!?[]const u8 {
+    if (url.len == 0) return null;
+    // Find the end of the authority (`://` followed by up to `/`, `?`, or `#`).
+    const scheme_end = std.mem.find(u8, url, "://") orelse {
+        // If there's no interpolation or escape, a literal without `://` is an invalid URL.
+        if (std.mem.find(u8, url, "${") != null or std.mem.findScalar(u8, url, '\\') != null) return null;
+        return url;
+    };
+    const auth_start = scheme_end + 3;
+    const tail = url[auth_start..];
+    const auth_end = std.mem.findAny(u8, tail, "/?#") orelse tail.len;
+    const origin_raw = url[0 .. auth_start + auth_end];
+    if (std.mem.find(u8, origin_raw, "${") != null or std.mem.findScalar(u8, origin_raw, '\\') != null) return null;
+    return (try normalizeOrigin(a, origin_raw)) orelse origin_raw;
+}
+
 /// Rule P501: every use of the module is in the manifest. The first one
 /// that isn't, in the order of the source, is the error.
 pub fn check(e: *Emitter, m: Manifest) Error!void {
@@ -563,6 +722,11 @@ pub fn check(e: *Emitter, m: Manifest) Error!void {
                 try std.fmt.allocPrint(e.a, "the collection \"{s}\" is in Mongo, and punk.toml has no [capabilities.mongo]: add it, with collections = [\"{s}\"]", .{ u.name, u.name })
             else
                 try std.fmt.allocPrint(e.a, "punk.toml doesn't name the collection \"{s}\": add it to collections under [capabilities.mongo]", .{u.name}),
+            .http => if (m.http != null and m.http.?.len > 0) null else try std.fmt.allocPrint(e.a, "{s} makes outbound HTTP requests, and punk.toml doesn't allow any origins: add [capabilities.http] with allow = [\"https://...\"]", .{u.what}),
+            .http_origin => if (m.allowsOrigin(u.name)) null else if (m.http == null)
+                try std.fmt.allocPrint(e.a, "{s} calls \"{s}\", and punk.toml has no [capabilities.http]: add it, with allow = [\"{s}\"]", .{ u.what, u.name, u.name })
+            else
+                try std.fmt.allocPrint(e.a, "punk.toml doesn't allow outbound HTTP to \"{s}\": add it to allow under [capabilities.http]", .{u.name}),
         };
         if (why) |w| return e.errAtRule(u.at, .capability, try std.fmt.allocPrint(e.a, "{s}. punk.toml says what the app may do; a person reviews a change to it.", .{w}));
     }
@@ -589,6 +753,7 @@ pub const Summary = struct {
     files: Files = .none,
     postgres: ?std.ArrayList(Grant) = null,
     mongo: ?std.ArrayList([]const u8) = null,
+    http: ?std.ArrayList([]const u8) = null,
 
     pub fn add(s: *Summary, a: Allocator, u: Use) Allocator.Error!void {
         switch (u.kind) {
@@ -622,6 +787,14 @@ pub const Summary = struct {
                 for (s.mongo.?.items) |c| if (std.mem.eql(u8, c, u.name)) return;
                 try s.mongo.?.append(a, u.name);
             },
+            .http => if (s.http == null) {
+                s.http = .empty;
+            },
+            .http_origin => {
+                if (s.http == null) s.http = .empty;
+                for (s.http.?.items) |o| if (std.mem.eql(u8, o, u.name)) return;
+                try s.http.?.append(a, u.name);
+            },
         }
     }
 };
@@ -631,7 +804,14 @@ pub const Located = struct { use: Use, file: []const u8, line: u32 };
 
 /// The text of `capabilities.json`: what the program uses (in the shape of
 /// `punk.toml`'s capabilities), its `[limits]` when declared, and where.
-pub fn json(a: Allocator, platform: []const u8, summary: Summary, located: []const Located, limit_list: []const Limit) Allocator.Error![]const u8 {
+pub fn json(
+    a: Allocator,
+    platform: []const u8,
+    summary: Summary,
+    located: []const Located,
+    limit_list: []const Limit,
+    manifest_http: ?[]const []const u8,
+) Allocator.Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     try out.appendSlice(a, "{\n  \"platform\": ");
     try jsonString(a, &out, platform);
@@ -672,6 +852,16 @@ pub fn json(a: Allocator, platform: []const u8, summary: Summary, located: []con
         }
         try out.appendSlice(a, "] }");
     }
+    if (summary.http != null) {
+        const origins: []const []const u8 = manifest_http orelse summary.http.?.items;
+        try sep(a, &out, &first);
+        try out.appendSlice(a, "    \"http\": { \"allow\": [");
+        for (origins, 0..) |o, i| {
+            if (i > 0) try out.appendSlice(a, ", ");
+            try jsonString(a, &out, o);
+        }
+        try out.appendSlice(a, "] }");
+    }
     try out.appendSlice(a, if (first) "},\n" else "\n  },\n");
     if (limit_list.len > 0) {
         try out.appendSlice(a, "  \"limits\": {");
@@ -704,14 +894,15 @@ fn sep(a: Allocator, out: *std.ArrayList(u8), first: *bool) Allocator.Error!void
 }
 
 /// How `capabilities.json` names a use: `clock`, `files write`,
-/// `postgres notes delete`, `mongo links`.
+/// `postgres notes delete`, `mongo links`, `http https://api.example.com`.
 fn capabilityText(a: Allocator, u: Use) Allocator.Error![]const u8 {
     return switch (u.kind) {
-        .clock, .random, .log, .kv, .postgres, .mongo => @tagName(u.kind),
+        .clock, .random, .log, .kv, .postgres, .mongo, .http => @tagName(u.kind),
         .files_read => "files read",
         .files_write => "files write",
         .table => try std.fmt.allocPrint(a, "postgres {s} {s}", .{ u.name, u.op.verb() }),
         .collection => try std.fmt.allocPrint(a, "mongo {s}", .{u.name}),
+        .http_origin => try std.fmt.allocPrint(a, "http {s}", .{u.name}),
     };
 }
 
@@ -759,6 +950,11 @@ pub fn starter(a: Allocator, name: []const u8, summary: Summary) Allocator.Error
         for (list.items, 0..) |c, i| try out.print(a, "{s}\"{s}\"", .{ if (i > 0) ", " else "", c });
         try out.appendSlice(a, "]\n");
     }
+    if (summary.http) |list| {
+        try out.appendSlice(a, "\n[capabilities.http]\nallow = [");
+        for (list.items, 0..) |o, i| try out.print(a, "{s}\"{s}\"", .{ if (i > 0) ", " else "", o });
+        try out.appendSlice(a, "]\n");
+    }
     try out.appendSlice(a,
         \\
         \\# Limits: the server applies request-memory and request-body, the deploy
@@ -800,6 +996,9 @@ pub fn unused(a: Allocator, m: Manifest, s: Summary) Allocator.Error![]const []c
             } else false else false;
             if (!used) try out.append(a, try std.fmt.allocPrint(a, "the collection \"{s}\", and the app doesn't use it", .{c}));
         }
+    }
+    if (m.http != null and s.http == null) {
+        try out.append(a, "[capabilities.http], and the app doesn't use HttpClient");
     }
     return out.items;
 }

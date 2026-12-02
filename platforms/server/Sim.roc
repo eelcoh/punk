@@ -62,15 +62,24 @@ Sim := [].{
 
     ## From now on this part fails: `KvStore` (every call), `KvWrites` (only
     ## `put!` and `delete!`), `Database` (every Postgres query, as
-    ## SQLSTATE "08006") or `Documents` (every Mongo call, code "6"). In
+    ## SQLSTATE "08006"), `Documents` (every Mongo call, code "6") or
+    ## `HttpClient` (every outbound HTTP request, code "network"). In
     ## punk `Sim.down! Database`.
-    down! : [KvStore, KvWrites, Database, Documents] => {}
+    down! : [KvStore, KvWrites, Database, Documents, HttpClient] => {}
     down! = |part| down_host!(part_code(part))
 
     ## The part works again (`up! KvWrites` and `up! KvStore` both bring
     ## the store back).
-    up! : [KvStore, KvWrites, Database, Documents] => {}
+    up! : [KvStore, KvWrites, Database, Documents, HttpClient] => {}
     up! = |part| up_host!(part_code(part))
+
+    ## Registers a simulated outbound HTTP response for `method` and `url`,
+    ## returned whenever the app calls `HttpClient` with that method and URL.
+    ## The response comes first here so punk writes
+    ## `Sim.httpReply! Get "https://api.example.com/health" response`.
+    http_reply! : Http.Response, Http.Method, Str => {}
+    http_reply! = |response, how, url|
+        http_reply_host!(method_text(how), url, response.status, response.headers, response.body)
 
     ## The simulation fails unless the two are equal: in punk
     ## `Sim.equal! expected actual`. It goes on either way, so one run
@@ -117,12 +126,25 @@ Sim := [].{
     ## The test gives the app the same key in its settings.
     signed_token! : Str, Str => Str
 
-    part_code : [KvStore, KvWrites, Database, Documents] -> U8
+    part_code : [KvStore, KvWrites, Database, Documents, HttpClient] -> U8
     part_code = |part| match part {
         KvStore => 0
         KvWrites => 1
         Database => 2
         Documents => 3
+        HttpClient => 4
+    }
+
+    method_text : Http.Method -> Str
+    method_text = |how| match how {
+        Get => "GET"
+        Head => "HEAD"
+        Post => "POST"
+        Put => "PUT"
+        Patch => "PATCH"
+        Delete => "DELETE"
+        Options => "OPTIONS"
+        Other(other) => other
     }
 
     ## What the host takes and gives.
@@ -131,4 +153,5 @@ Sim := [].{
     down_host! : U8 => {}
     up_host! : U8 => {}
     failed_host! : Str => {}
+    http_reply_host! : Str, Str, U16, List((Str, Str)), List(U8) => {}
 }

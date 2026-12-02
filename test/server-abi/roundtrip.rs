@@ -230,6 +230,41 @@ fn mongo_error_preserves_code_and_message() {
     );
 }
 
+#[test]
+fn http_client_roundtrips_response_and_error() {
+    // Default App has NoHttpClient -> returns not_allowed error cleanly.
+    let no_client = app();
+    let res = no_client.handle(request("GET", "/http/get", Vec::new()));
+    assert_eq!(res.status().as_u16(), 502);
+    assert!(
+        std::str::from_utf8(res.body())
+            .unwrap()
+            .starts_with("not_allowed:")
+    );
+
+    // SimHttpClient roundtrips heap-allocated headers and body across the Roc ABI.
+    let client = punk_server::SimHttpClient::new();
+    client.set_reply(
+        "GET",
+        "https://api.example.com/hello",
+        punk_server::OutboundResponse {
+            status: 201,
+            headers: vec![(
+                "x-upstream".into(),
+                "a heap-allocated upstream header value".into(),
+            )],
+            body: b"a heap-allocated upstream response body".to_vec(),
+        },
+    );
+    let app = app().with_http_client(client);
+    assert_response(
+        &app,
+        "/http/get",
+        200,
+        "201:x-upstream=a heap-allocated upstream header value:a heap-allocated upstream response body",
+    );
+}
+
 // --- Simulations (platforms/server/Sim.roc) ------------------------------------------------------
 
 /// The failures of the simulations of Roundtrip.punk with these seeds, by simulation.

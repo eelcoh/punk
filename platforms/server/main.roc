@@ -7,7 +7,7 @@ platform ""
         simulations : List(Sim.Simulation),
         punk_expects : List(Sim.Simulation),
     }
-    exposes [Http, Clock, Random, Kv, Config, Secret, Time, Uuid, Log, Postgres, Sql, Row, Db, Mongo, Bson, Doc, Filter, Update, Sim]
+    exposes [Http, HttpClient, Clock, Random, Kv, Config, Secret, Time, Uuid, Log, Postgres, Sql, Row, Db, Mongo, Bson, Doc, Filter, Update, Sim]
     packages {}
     provides {
         "roc_check_settings": check_settings_for_host!,
@@ -20,6 +20,7 @@ platform ""
     hosted {
         "roc_clock_now": Clock.now!,
         "roc_config_settings": Config.settings_host!,
+        "roc_http_send": HttpClient.send_host!,
         "roc_kv_delete": Kv.delete!,
         "roc_kv_get": Kv.get_host!,
         "roc_kv_put": Kv.put!,
@@ -39,6 +40,7 @@ platform ""
         "roc_sim_advance": Sim.advance!,
         "roc_sim_down": Sim.down_host!,
         "roc_sim_failed": Sim.failed_host!,
+        "roc_sim_http_reply": Sim.http_reply_host!,
         "roc_sim_migrate": Sim.migrate!,
         "roc_sim_request": Sim.request_host!,
         "roc_sim_seed": Sim.seed!,
@@ -59,6 +61,7 @@ platform ""
     }
 
 import Http
+import HttpClient
 import Clock
 import Config
 import Db

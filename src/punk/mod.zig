@@ -719,15 +719,15 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
             error.OutOfMemory => return error.OutOfMemory,
             // The build reports it (P502).
             error.Invalid => return .{
-                .json = try capabilities.json(arena, platform_name, summary, located.items, &.{}),
+                .json = try capabilities.json(arena, platform_name, summary, located.items, &.{}, null),
                 .starter = null,
                 .unused = &.{},
             },
         };
-        const json = try capabilities.json(arena, platform_name, summary, located.items, parsed.limits);
+        const json = try capabilities.json(arena, platform_name, summary, located.items, parsed.limits, parsed.http);
         return .{ .json = json, .starter = null, .unused = try capabilities.unused(arena, parsed, summary) };
     }
-    const json = try capabilities.json(arena, platform_name, summary, located.items, &.{});
+    const json = try capabilities.json(arena, platform_name, summary, located.items, &.{}, null);
     const stem = std.fs.path.stem(std.fs.path.basename(dir));
     return .{ .json = json, .starter = try capabilities.starter(arena, if (stem.len > 0 and !std.mem.eql(u8, stem, ".")) stem else "app", summary), .unused = &.{} };
 }

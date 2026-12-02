@@ -69,6 +69,9 @@ pub const punkType = @import("type_text.zig").punkType;
 /// `punk fmt`: lays out punkroc source in its one canonical form.
 pub const format = @import("format.zig");
 
+/// `punk review`: compiler-generated audit and PR review briefs (ADR 0002).
+pub const review = @import("review.zig");
+
 /// The relative path from the folder of an app to `platforms_dir/name/main.roc`
 /// (`platform "cli"`, src/punk/platforms.zig).
 pub const platformSpec = platforms.relativeSpec;

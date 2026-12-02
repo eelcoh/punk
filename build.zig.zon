@@ -9,8 +9,8 @@
         // places where the compiler calls punk's seam. Bumped by a PR when the
         // golden tests pass (see .github/workflows/punk.yml).
         .roc = .{
-            .url = "git+https://github.com/eelcoh/roc#0aa225a94a5c3d3d677a5bfe1ca020e1e35ec213",
-            .hash = "roc-0.0.0-NAC9w1FZCQXImhtfyPEOpXi4PbfLvK3Su9nsj4mCWqFI",
+            .url = "git+https://github.com/eelcoh/roc#35166e0ce10c82cfefca6dc2e7552a1f5c94d70b",
+            .hash = "roc-0.0.0-NAC9w3JkIgXlns0etxjENIw1QIbLFmZr1eSdDHfFOcfq",
         },
     },
     .paths = .{

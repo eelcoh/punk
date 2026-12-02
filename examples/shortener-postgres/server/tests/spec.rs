@@ -20,7 +20,11 @@ const TTL: Duration = Duration::from_secs(3600);
 /// owner, or `None` when there is no test database. The app connects as a role of its own, which
 /// keeps to the table's row-level security.
 fn database(name: &str) -> Option<(std::sync::Arc<Postgres>, Owner)> {
-    let (owner, db) = testing::database(&format!("punk_shortener_{name}"), shortener::SCHEMA)?;
+    let (owner, db) = testing::database_with_capabilities(
+        &format!("punk_shortener_{name}"),
+        shortener::SCHEMA,
+        shortener::CAPABILITIES,
+    )?;
     Some((std::sync::Arc::new(db), owner))
 }
 

@@ -4197,7 +4197,7 @@ test "review: declared grants, raised limits, table changes, escaping, header pa
         \\archive = ["read"]
         \\
         \\[limits]
-        \\request-body = "1Mi"
+        \\request-body = "64Ki"
         \\memory = "128Mi"
         \\
     ;
@@ -4269,7 +4269,7 @@ test "review: declared grants, raised limits, table changes, escaping, header pa
         \\items = ["read"]
         \\
         \\[limits]
-        \\request-body = "1000Gi"
+        \\request-body = "1Mi"
         \\memory = "64Mi"
         \\
     ;
@@ -4326,7 +4326,7 @@ test "review: declared grants, raised limits, table changes, escaping, header pa
     try std.testing.expect(std.mem.find(u8, diff_md, "[!] Declared capability granted in punk.toml: `kv`") != null);
 
     // Raised limit escalates; lowered limit does not.
-    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Limit `request-body` raised: `1Mi` -> `1000Gi`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Limit `request-body` raised: `64Ki` -> `1Mi`") != null);
     try std.testing.expect(std.mem.find(u8, diff_md, "[!] Limit `memory` raised") == null);
     try std.testing.expect(std.mem.find(u8, diff_md, "- `~` `memory`: `128Mi` -> `64Mi`") != null);
 
@@ -4363,4 +4363,95 @@ test "review: declared grants, raised limits, table changes, escaping, header pa
     try std.testing.expectEqualStrings("strings/main.roc", single_snap.packages[0].source);
 }
 
+test "capabilities: raw SQL DO UPDATE, FOR UPDATE/SHARE, and RETURNING" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
 
+    const head =
+        \\module App exposing (main)
+        \\
+        \\import Platform.Sql
+        \\
+        \\type alias Link =
+        \\    { id : Str
+        \\    , url : Str
+        \\    }
+        \\
+        \\table links : Link
+        \\    key id
+        \\    read everyone
+        \\    insert everyone
+        \\    update everyone
+        \\    delete everyone
+        \\
+        \\main = 0
+        \\
+    ;
+
+    const Case = struct {
+        sql: []const u8,
+        insufficient: []const u8,
+        sufficient: []const u8,
+        want_json: []const u8,
+    };
+    const cases = [_]Case{
+        // ON CONFLICT ... DO UPDATE needs UPDATE in Postgres.
+        .{
+            .sql = "q id url = Sql.query \"INSERT INTO links (id, url) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET url = excluded.url\" [ Sql.text id, Sql.text url ]\n",
+            .insufficient = "[\"read\", \"insert\"]",
+            .sufficient = "[\"read\", \"insert\", \"update\"]",
+            .want_json = "\"links\": [\"insert\", \"update\"]",
+        },
+        // SELECT ... FOR UPDATE / FOR NO KEY UPDATE / FOR SHARE / FOR UPDATE OF l need UPDATE in Postgres.
+        .{
+            .sql = "q id = Sql.query \"SELECT url FROM links WHERE id = $1 FOR UPDATE\" [ Sql.text id ]\n",
+            .insufficient = "[\"read\"]",
+            .sufficient = "[\"read\", \"update\"]",
+            .want_json = "\"links\": [\"read\", \"update\"]",
+        },
+        .{
+            .sql = "q id = Sql.query \"SELECT url FROM links l WHERE l.id = $1 FOR NO KEY UPDATE OF l\" [ Sql.text id ]\n",
+            .insufficient = "[\"read\"]",
+            .sufficient = "[\"read\", \"update\"]",
+            .want_json = "\"links\": [\"read\", \"update\"]",
+        },
+        .{
+            .sql = "q id = Sql.query \"SELECT url FROM links WHERE id = $1 FOR SHARE\" [ Sql.text id ]\n",
+            .insufficient = "[\"read\"]",
+            .sufficient = "[\"read\", \"update\"]",
+            .want_json = "\"links\": [\"read\", \"update\"]",
+        },
+        // INSERT ... RETURNING needs SELECT in Postgres.
+        .{
+            .sql = "q id url = Sql.query \"INSERT INTO links (id, url) VALUES ($1, $2) RETURNING id\" [ Sql.text id, Sql.text url ]\n",
+            .insufficient = "[\"insert\"]",
+            .sufficient = "[\"read\", \"insert\"]",
+            .want_json = "\"links\": [\"read\", \"insert\"]",
+        },
+    };
+
+    var sdiag: punk.Diagnostic = .{};
+    const schema_sql = (try punk.schema(a, head, null, &sdiag)).sql;
+
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.sql });
+        const bad_toml = try std.fmt.allocPrint(a, "[app]\nplatform = \"server\"\nmain = \"App.punk\"\n[capabilities.postgres]\nlinks = {s}\n", .{c.insufficient});
+        const bad_fs = Files{ .entries = &.{ .{ "app/punk.toml", bad_toml }, .{ "app/schema.sql", schema_sql }, .{ "app/App.punk", src } } };
+        try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/App.punk", src, .{ .ctx = @ptrCast(@constCast(&bad_fs)), .read = Files.read }));
+        try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "app/App.punk")).?, "P501:") != null);
+
+        const good_toml = try std.fmt.allocPrint(a, "[app]\nplatform = \"server\"\nmain = \"App.punk\"\n[capabilities.postgres]\nlinks = {s}\n", .{c.sufficient});
+        const good_fs = Files{ .entries = &.{ .{ "app/punk.toml", good_toml }, .{ "app/schema.sql", schema_sql }, .{ "app/App.punk", src } } };
+        const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&good_fs)), .read = Files.read };
+        _ = try mod.toRocWith(a, "app/App.punk", src, reader);
+
+        var diag: punk.Diagnostic = .{};
+        var file: []const u8 = "";
+        const caps = try mod.capabilitiesAt(a, "app/App.punk", src, good_toml, &diag, &file, reader);
+        if (std.mem.find(u8, caps.json, c.want_json) == null) {
+            std.debug.print("sql:  {s}\nwant: {s}\ngot:\n{s}\n", .{ c.sql, c.want_json, caps.json });
+            return error.TestUnexpectedResult;
+        }
+    }
+}

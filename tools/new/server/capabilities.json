@@ -1,0 +1,9 @@
+{
+  "platform": "server",
+  "capabilities": {
+    "log": true
+  },
+  "uses": [
+    { "capability": "log", "code": "Log.info!", "file": "App.punk", "line": 24 }
+  ]
+}

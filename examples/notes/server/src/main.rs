@@ -24,7 +24,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .to_owned();
     let owner = Owner::connect(&owner_url)?;
     owner.migrate(notes::SCHEMA)?;
-    owner.grant(&app_role)?;
+    owner.grant_from_capabilities(&app_role, notes::CAPABILITIES)?;
     drop(owner);
 
     let listen = Listen {

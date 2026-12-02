@@ -12,7 +12,11 @@ use punk_server::{Database, Settings, Value};
 use punk_server_postgres::{Owner, Postgres, testing};
 
 fn setup(name: &str) -> Option<(impl Handler, std::sync::Arc<Postgres>, Owner)> {
-    let (owner, db) = testing::database(&format!("punk_notes_{name}"), notes::SCHEMA)?;
+    let (owner, db) = testing::database_with_capabilities(
+        &format!("punk_notes_{name}"),
+        notes::SCHEMA,
+        notes::CAPABILITIES,
+    )?;
     let db = std::sync::Arc::new(db);
     let clock = SimClock::at(UNIX_EPOCH + Duration::from_secs(1_700_000_000));
     let app = notes::init(clock, SeededRandom::new(1), db.clone(), Settings::new())
@@ -168,6 +172,9 @@ fn notes_from_before_version_2_are_kept() {
     // note isn't pinned.
     assert_eq!(owner.migrate(notes::SCHEMA).unwrap(), [2, 3]);
     assert!(owner.migrate(notes::SCHEMA).unwrap().is_empty());
+    owner
+        .grant_from_capabilities(testing::APP_ROLE, notes::CAPABILITIES)
+        .unwrap();
     let db = std::sync::Arc::new(db);
     let clock = SimClock::at(UNIX_EPOCH + Duration::from_secs(1_700_000_000));
     let app = notes::init(clock, SeededRandom::new(1), db.clone(), Settings::new())

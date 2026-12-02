@@ -76,7 +76,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     for version in applied {
         tracing::info!("applied version {version} of schema.sql");
     }
-    owner.grant(&app_role)?;
+    owner.grant_from_capabilities(&app_role, notes::CAPABILITIES)?;
     drop(owner);
 
     Lockdown::new()

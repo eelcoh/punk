@@ -484,12 +484,26 @@ impl Owner {
 }
 
 /// Builds the `GRANT`/`REVOKE` SQL for `role` on `schema` (already quoted) from the
-/// `"capabilities"."postgres"` map in `capabilities.json`.
+/// `"capabilities"."postgres"` map in `capabilities.json`. Refuses an empty or hand-rolled JSON
+/// without a non-empty `"platform"` string (such as `{}` written by `build.rs` when
+/// `capabilities.json` is missing), so a missing manifest fails loudly instead of silently
+/// revoking every table privilege.
 fn grant_sql_from_capabilities(
     schema: &str,
     role: &str,
     capabilities_json: &str,
 ) -> Result<String, DbError> {
+    let doc = punk_server::capabilities::Json::parse(capabilities_json)
+        .map_err(|e| DbError::new("P0502", e))?;
+    match doc.get("platform") {
+        Some(punk_server::capabilities::Json::String(p)) if !p.is_empty() => {}
+        _ => {
+            return Err(DbError::new(
+                "P0502",
+                "capabilities.json is missing or empty (no \"platform\"): run `punk check --schema` before building the server",
+            ));
+        }
+    }
     let tables = punk_server::capabilities::postgres_tables(capabilities_json)
         .map_err(|e| DbError::new("P0502", e))?;
     let role = quote_ident(role);
@@ -546,6 +560,25 @@ pub mod testing {
     /// `schema_sql`: migrated when it is a `schema.sql` of punk, else run as it is) and a pool for the app, as [`APP_ROLE`]. `None` when there is no test
     /// database, unless `PUNK_REQUIRE_POSTGRES` is set (as in CI): then it panics.
     pub fn database(schema: &str, schema_sql: &str) -> Option<(Owner, Postgres)> {
+        database_inner(schema, schema_sql, None)
+    }
+
+    /// Like [`database`], and grants [`APP_ROLE`] only the per-table privileges listed in
+    /// `capabilities_json` (`Owner::grant_from_capabilities`) instead of blanket table grants, so
+    /// app specs exercise the same least-privilege path as production wiring.
+    pub fn database_with_capabilities(
+        schema: &str,
+        schema_sql: &str,
+        capabilities_json: &str,
+    ) -> Option<(Owner, Postgres)> {
+        database_inner(schema, schema_sql, Some(capabilities_json))
+    }
+
+    fn database_inner(
+        schema: &str,
+        schema_sql: &str,
+        capabilities_json: Option<&str>,
+    ) -> Option<(Owner, Postgres)> {
         let Ok(url) = std::env::var("PUNK_TEST_POSTGRES") else {
             assert!(
                 std::env::var_os("PUNK_REQUIRE_POSTGRES").is_none(),
@@ -571,7 +604,11 @@ pub mod testing {
         } else {
             owner.batch(schema_sql).unwrap();
         }
-        owner.grant(APP_ROLE).unwrap();
+        if let Some(caps) = capabilities_json {
+            owner.grant_from_capabilities(APP_ROLE, caps).unwrap();
+        } else {
+            owner.grant(APP_ROLE).unwrap();
+        }
         let tls::Settings { mut config, tls } = tls::settings(&url).unwrap();
         // Without a database name, Postgres takes the user's: keep the one of the URL.
         if config.get_dbname().is_none() {
@@ -592,6 +629,26 @@ pub mod testing {
             Tables {
                 owner,
                 schema_sql: schema_sql.to_owned(),
+                capabilities_json: None,
+            },
+            db,
+        ))
+    }
+
+    /// Like [`simulation`], applying [`Owner::grant_from_capabilities`] once the schema reaches
+    /// its latest version (which happens before every app request), so `expect!` tests and
+    /// simulations run under the app's exact table privileges.
+    pub fn simulation_with_capabilities(
+        schema: &str,
+        schema_sql: &str,
+        capabilities_json: &str,
+    ) -> Option<(Tables, Postgres)> {
+        let (owner, db) = database(schema, "")?;
+        Some((
+            Tables {
+                owner,
+                schema_sql: schema_sql.to_owned(),
+                capabilities_json: Some(capabilities_json.to_owned()),
             },
             db,
         ))
@@ -601,6 +658,7 @@ pub mod testing {
     pub struct Tables {
         owner: Owner,
         schema_sql: String,
+        capabilities_json: Option<String>,
     }
 
     impl punk_server::sim::Tables for Tables {
@@ -623,6 +681,11 @@ pub mod testing {
                     text.as_ptr() as usize - self.schema_sql.as_ptr() as usize
                 });
             self.owner.migrate(&self.schema_sql[..end])?;
+            if wanted as usize == all.len()
+                && let Some(caps) = &self.capabilities_json
+            {
+                self.owner.grant_from_capabilities(APP_ROLE, caps)?;
+            }
             Ok(wanted)
         }
 

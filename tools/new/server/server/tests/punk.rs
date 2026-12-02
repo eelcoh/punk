@@ -11,7 +11,13 @@ use punk_server_postgres::testing;
 #[test]
 fn punk() {
     punk_server::sim::Simulations::new()
-        .tables(|run| testing::simulation(&format!("@crate@_{run}"), @crate@::SCHEMA))
+        .tables(|run| {
+            testing::simulation_with_capabilities(
+                &format!("@crate@_{run}"),
+                @crate@::SCHEMA,
+                @crate@::CAPABILITIES,
+            )
+        })
         .run()
         .assert_passed();
 }

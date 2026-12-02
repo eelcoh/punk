@@ -165,23 +165,23 @@ fn tokenize(a: Allocator, literal: []const u8) Allocator.Error![]Tok {
 /// Words of SQL that are never a column: keywords, and type names after
 /// `::` that are more than one word.
 const keywords = [_][]const u8{
-    "all",               "and",          "any",       "array",    "as",         "asc",       "between",        "by",
-    "case",              "cast",         "collate",   "conflict", "constraint", "cross",     "current_date",   "current_time",
-    "current_timestamp", "current_user", "default",   "delete",   "desc",       "distinct",  "do",             "else",
-    "end",               "escape",       "except",    "exists",   "false",      "fetch",     "filter",         "first",
-    "for",               "from",         "full",      "group",    "having",     "ilike",     "in",             "inner",
-    "insert",            "intersect",    "interval",  "into",     "is",         "isnull",    "join",           "last",
-    "lateral",           "left",         "like",      "limit",    "local",      "localtime", "localtimestamp", "materialized",
-    "natural",           "next",         "not",       "nothing",  "notnull",    "null",      "nulls",          "of",
-    "offset",            "on",           "only",      "or",       "order",      "outer",     "over",           "partition",
-    "precision",         "recursive",    "returning", "right",    "row",        "rows",      "select",         "session_user",
-    "set",               "similar",      "skip",      "some",     "symmetric",  "table",     "then",           "ties",
-    "time",              "timestamp",    "to",        "true",     "union",      "unknown",   "update",         "user",
-    "using",             "values",       "varying",   "when",     "where",      "window",    "with",           "without",
-    "zone",              "excluded",     "locked",    "nowait",   "share",      "key",       "double",         "character",
-    "unbounded",         "preceding",    "following", "current",  "range",      "groups",    "ordinality",     "uescape",
-    "year",              "month",        "day",       "hour",     "minute",     "second",    "epoch",          "leading",
-    "trailing",          "both",
+    "all",               "and",          "any",       "array",     "as",         "asc",       "between",        "by",
+    "case",              "cast",         "collate",   "conflict",  "constraint", "cross",     "current_date",   "current_time",
+    "current_timestamp", "current_user", "default",   "delete",    "desc",       "distinct",  "do",             "else",
+    "end",               "escape",       "except",    "exists",    "false",      "fetch",     "filter",         "first",
+    "for",               "from",         "full",      "group",     "having",     "ilike",     "in",             "inner",
+    "insert",            "intersect",    "interval",  "into",      "is",         "isnull",    "join",           "last",
+    "lateral",           "left",         "like",      "limit",     "local",      "localtime", "localtimestamp", "materialized",
+    "natural",           "next",         "no",        "not",       "nothing",    "notnull",   "null",           "nulls",
+    "of",                "offset",       "on",        "only",      "or",         "order",     "outer",          "over",
+    "partition",         "precision",    "recursive", "returning", "right",      "row",       "rows",           "select",
+    "session_user",      "set",          "similar",   "skip",      "some",       "symmetric", "table",          "then",
+    "ties",              "time",         "timestamp", "to",        "true",       "union",     "unknown",        "update",
+    "user",              "using",        "values",    "varying",   "when",       "where",     "window",         "with",
+    "without",           "zone",         "excluded",  "locked",    "nowait",     "share",     "key",            "double",
+    "character",         "unbounded",    "preceding", "following", "current",    "range",     "groups",         "ordinality",
+    "uescape",           "year",         "month",     "day",       "hour",       "minute",    "second",         "epoch",
+    "leading",           "trailing",     "both",
 };
 
 fn isKeyword(t: Tok) bool {
@@ -291,6 +291,8 @@ pub fn check(e: *Emitter, sql_module: []const u8, literal: []const u8, params: ?
     // Tables after FROM, JOIN, INTO and UPDATE, with their aliases;
     // subqueries with theirs.
     var insert: ?struct { table: *const Table, columns: []const ?*const Column, values_at: usize } = null;
+    var last_insert_table: ?*const Table = null;
+    var last_dml_table: ?*const Table = null;
     var paren_alias: std.ArrayList(usize) = .empty; // depths of `FROM (` subqueries
     // For each open parenthesis, whether it is a function's (`extract(epoch
     // FROM created)`), where FROM is not a clause.
@@ -326,9 +328,71 @@ pub fn check(e: *Emitter, sql_module: []const u8, literal: []const u8, params: ?
             }
             continue;
         }
-        const starts = t.is("from") or t.is("join") or t.is("into") or (t.is("update") and !(i > 0 and toks[i - 1].is("do")) and !(i > 0 and toks[i - 1].is("for")));
+        const in_call = calls.items.len > 0 and calls.items[calls.items.len - 1];
+        if (!in_call) {
+            // `INSERT ... ON CONFLICT ... DO UPDATE` requires UPDATE privilege in Postgres.
+            if (t.is("do") and i + 1 < toks.len and toks[i + 1].is("update")) {
+                if (last_insert_table) |tbl| {
+                    try @import("capabilities.zig").useTable(e, tbl, .update, "Sql.query", t.text);
+                }
+                i += 1;
+                continue;
+            }
+            // Row-locking clauses (`FOR [NO KEY] UPDATE`, `FOR [KEY] SHARE`) require UPDATE in Postgres.
+            if (t.is("for")) {
+                const lock_end: ?usize = if (i + 1 < toks.len and (toks[i + 1].is("update") or toks[i + 1].is("share")))
+                    i + 1
+                else if (i + 3 < toks.len and toks[i + 1].is("no") and toks[i + 2].is("key") and toks[i + 3].is("update"))
+                    i + 3
+                else if (i + 2 < toks.len and toks[i + 1].is("key") and toks[i + 2].is("share"))
+                    i + 2
+                else
+                    null;
+                if (lock_end) |end_idx| {
+                    var next = end_idx + 1;
+                    if (next < toks.len and toks[next].is("of")) {
+                        next += 1;
+                        while (next < toks.len) {
+                            const target = toks[next];
+                            if (target.kind != .ident and target.kind != .quoted) break;
+                            if (target.kind == .ident and isKeyword(target)) break;
+                            defines[next] = true;
+                            for (rels.items) |r| {
+                                if (r.table) |tbl| if (nameIs(target, r.name, r.quoted)) {
+                                    try @import("capabilities.zig").useTable(e, tbl, .update, "Sql.query", t.text);
+                                    break;
+                                };
+                            }
+                            next += 1;
+                            if (next < toks.len and toks[next].punctIs(",")) {
+                                next += 1;
+                            } else break;
+                        }
+                        i = next - 1;
+                    } else {
+                        for (rels.items, 0..) |r, ri| {
+                            const tbl = r.table orelse continue;
+                            const dup = for (rels.items[0..ri]) |prev| {
+                                if (prev.table == tbl) break true;
+                            } else false;
+                            if (!dup) try @import("capabilities.zig").useTable(e, tbl, .update, "Sql.query", t.text);
+                        }
+                        i = end_idx;
+                    }
+                    continue;
+                }
+            }
+            // `INSERT/UPDATE/DELETE ... RETURNING ...` reads rows back (requires SELECT in Postgres).
+            if (t.is("returning")) {
+                if (last_dml_table) |tbl| {
+                    try @import("capabilities.zig").useTable(e, tbl, .read, "Sql.query", t.text);
+                }
+                continue;
+            }
+        }
+        const starts = t.is("from") or t.is("join") or t.is("into") or t.is("update");
         if (!starts) continue;
-        if (calls.items.len > 0 and calls.items[calls.items.len - 1]) continue;
+        if (in_call) continue;
         // The tables of this clause, separated by commas after FROM.
         var k = i + 1;
         while (k < toks.len) {
@@ -358,6 +422,8 @@ pub fn check(e: *Emitter, sql_module: []const u8, literal: []const u8, params: ?
                 rel.table = table;
                 // What the query does to the table, for punk.toml (P501).
                 const op: query.Op = if (t.is("into")) .insert else if (t.is("update")) .update else if (t.is("from") and i > 0 and toks[i - 1].is("delete")) .delete else .read;
+                if (op == .insert) last_insert_table = table;
+                if (op != .read) last_dml_table = table;
                 try @import("capabilities.zig").useTable(e, table, op, "Sql.query", name.text);
             }
             try rels.append(a, rel);

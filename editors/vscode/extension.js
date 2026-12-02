@@ -5,6 +5,7 @@
 const vscode = require("vscode");
 const { execFile } = require("child_process");
 const path = require("path");
+const { provideQuickFixes, forgetFixes } = require("./quickfix");
 
 const SEVERITY = {
   error: vscode.DiagnosticSeverity.Error,
@@ -83,14 +84,16 @@ function toDiagnostic(problem) {
 // the relative paths in its header and imports resolve.
 const checkSeq = new Map();
 const relatedFiles = new Map();
+const fixesByFile = new Map();
 
 async function check(document, diagnostics, output) {
   if (document.languageId !== "punk" || document.uri.scheme !== "file") return;
   const key = document.fileName;
+  const baseDir = path.dirname(key);
   const seq = (checkSeq.get(key) || 0) + 1;
   checkSeq.set(key, seq);
   const command = punkCommand(document.uri);
-  const result = await run(command, ["check", "--json", key], path.dirname(key));
+  const result = await run(command, ["check", "--json", key], baseDir);
   if (checkSeq.get(key) !== seq) return;
   if (notFound(result, command, output)) return;
   let report;
@@ -101,21 +104,35 @@ async function check(document, diagnostics, output) {
     return;
   }
   const byFile = new Map();
+  const nextFixes = new Map();
   for (const problem of report.problems || []) {
-    const file = problem.file ? path.resolve(path.dirname(key), problem.file) : key;
+    const file = problem.file ? path.resolve(baseDir, problem.file) : key;
+    const diagnostic = toDiagnostic(problem);
     if (!byFile.has(file)) byFile.set(file, []);
-    byFile.get(file).push(toDiagnostic(problem));
+    byFile.get(file).push(diagnostic);
+    if (problem.fix) {
+      if (!nextFixes.has(file)) nextFixes.set(file, []);
+      nextFixes.get(file).push({ diagnostic, fix: problem.fix, baseDir });
+    }
   }
   diagnostics.set(document.uri, byFile.get(key) || []);
+  if (nextFixes.has(key)) fixesByFile.set(key, nextFixes.get(key));
+  else fixesByFile.delete(key);
+
   const nextRelated = new Set();
   for (const [file, list] of byFile) {
     if (file !== key) {
       diagnostics.set(vscode.Uri.file(file), list);
+      if (nextFixes.has(file)) fixesByFile.set(file, nextFixes.get(file));
+      else fixesByFile.delete(file);
       nextRelated.add(file);
     }
   }
   for (const oldFile of relatedFiles.get(key) || []) {
-    if (!nextRelated.has(oldFile)) diagnostics.delete(vscode.Uri.file(oldFile));
+    if (!nextRelated.has(oldFile)) {
+      diagnostics.delete(vscode.Uri.file(oldFile));
+      fixesByFile.delete(oldFile);
+    }
   }
   relatedFiles.set(key, nextRelated);
 }
@@ -129,6 +146,13 @@ function activate(context) {
     vscode.languages.registerDocumentFormattingEditProvider("punk", {
       provideDocumentFormattingEdits: (document) => format(document, output),
     }),
+    vscode.languages.registerCodeActionsProvider(
+      "punk",
+      {
+        provideCodeActions: (document, range) => provideQuickFixes(vscode, document, range, fixesByFile),
+      },
+      { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] },
+    ),
     vscode.workspace.onDidSaveTextDocument((document) => {
       if (vscode.workspace.getConfiguration("punk", document.uri).get("checkOnSave")) {
         check(document, diagnostics, output);
@@ -139,9 +163,17 @@ function activate(context) {
         check(document, diagnostics, output);
       }
     }),
+    // A fix is only valid for the text `punk check` read; once the buffer
+    // changes (also by applying a fix) its positions may be stale. An
+    // insertion has an empty `oldText`, so the check in quickfix.js can't
+    // catch that: drop the file's fixes until the next check.
+    vscode.workspace.onDidChangeTextDocument((event) => {
+      if (event.contentChanges.length > 0) forgetFixes(fixesByFile, event.document.fileName);
+    }),
     vscode.workspace.onDidCloseTextDocument((document) => {
       diagnostics.delete(document.uri);
       relatedFiles.delete(document.fileName);
+      fixesByFile.delete(document.fileName);
       checkSeq.delete(document.fileName);
     }),
     vscode.commands.registerCommand("punk.check", () => {

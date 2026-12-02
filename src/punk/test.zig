@@ -3840,6 +3840,529 @@ test "capabilities: a library's main.roc from the [package] of its punk.toml" {
     }
 }
 
+test "review: snapshot, diff, and security escalations (ADR 0002)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const base_toml =
+        \\[app]
+        \\name = "notes"
+        \\platform = "server"
+        \\main = "Notes.punk"
+        \\
+        \\[packages]
+        \\Json = "json"
+        \\
+        \\[capabilities]
+        \\clock = false
+        \\log = true
+        \\
+        \\[capabilities.postgres]
+        \\notes = ["read", "insert"]
+        \\
+        \\[limits]
+        \\memory = "128Mi"
+        \\
+    ;
+    const base_tables =
+        \\module Tables exposing (Email, Note, notes, makeEmail)
+        \\
+        \\type Email = Email Str
+        \\
+        \\makeEmail : Str -> Result Email Str
+        \\makeEmail s =
+        \\    Ok (Email s)
+        \\
+        \\type alias Note =
+        \\    { id : Str
+        \\    , owner : Str
+        \\    }
+        \\
+        \\table notes : Note
+        \\    key id
+        \\    read fn user note = note.owner == user.id
+        \\    insert fn user note = note.owner == user.id
+        \\    update nobody
+        \\    delete nobody
+        \\
+    ;
+    const base_app =
+        \\module Notes exposing (main)
+        \\
+        \\import Platform.Db
+        \\import Platform.Log
+        \\import Tables exposing (notes)
+        \\
+        \\listNotes : Db.Query (List Tables.Note)
+        \\listNotes =
+        \\    notes |> Db.all
+        \\
+        \\main! user =
+        \\    Log.info! "hi"
+        \\    Db.runAs! user listNotes
+        \\
+        \\expect 1 + 1 == 2
+        \\
+    ;
+
+    const head_toml =
+        \\[app]
+        \\name = "notes"
+        \\platform = "server"
+        \\main = "Notes.punk"
+        \\
+        \\[packages]
+        \\Json = "json"
+        \\Jwt = "https://example.com/jwt.tar.zst"
+        \\
+        \\[capabilities]
+        \\clock = true
+        \\log = true
+        \\
+        \\[capabilities.postgres]
+        \\notes = ["read", "insert", "delete"]
+        \\
+    ;
+    const head_tables =
+        \\module Tables exposing (Email(..), Note, notes, makeEmail)
+        \\
+        \\type Email = Email Str
+        \\
+        \\makeEmail : Str -> Maybe Email
+        \\makeEmail s =
+        \\    Just (Email s)
+        \\
+        \\type alias Note =
+        \\    { id : Str
+        \\    , owner : Str
+        \\    , pinned : Bool
+        \\    }
+        \\
+        \\table notes : Note
+        \\    key id
+        \\    read everyone
+        \\    insert fn user note = note.owner == user.id
+        \\    update nobody
+        \\    delete fn user note = note.owner == user.id
+        \\
+    ;
+    const head_app =
+        \\module Notes exposing (main)
+        \\
+        \\import Platform.Clock
+        \\import Platform.Db
+        \\import Platform.Log
+        \\import Tables exposing (notes)
+        \\
+        \\listNotes : Db.Query (List Tables.Note)
+        \\listNotes =
+        \\    notes |> Db.all
+        \\
+        \\removeAll =
+        \\    notes |> Db.delete
+        \\
+        \\main! user =
+        \\    _ = Clock.now! ()
+        \\    Log.info! "hi"
+        \\    _ = Db.runAs! user removeAll
+        \\    Db.runAs! user listNotes
+        \\
+    ;
+
+    const base_files = Files{ .entries = &.{
+        .{ "base/punk.toml", base_toml },
+        .{ "base/Tables.punk", base_tables },
+        .{ "base/Notes.punk", base_app },
+    } };
+    const head_files = Files{ .entries = &.{
+        .{ "head/punk.toml", head_toml },
+        .{ "head/Tables.punk", head_tables },
+        .{ "head/Notes.punk", head_app },
+    } };
+
+    var diag: punk.Diagnostic = .{};
+    const base_snap = try mod.review.inspect(a, "base/Notes.punk", base_app, &diag, .{ .ctx = @ptrCast(@constCast(&base_files)), .read = Files.read });
+    const head_snap = try mod.review.inspect(a, "head/Notes.punk", head_app, &diag, .{ .ctx = @ptrCast(@constCast(&head_files)), .read = Files.read });
+
+    try std.testing.expectEqualStrings("server", base_snap.platform);
+    try std.testing.expectEqual(@as(usize, 1), base_snap.expect_count);
+    try std.testing.expectEqual(@as(usize, 0), head_snap.expect_count);
+
+    // Single-snapshot Markdown and JSON render cleanly and mark Email as opaque in base.
+    const base_md = try mod.review.renderMarkdown(a, base_snap);
+    try std.testing.expect(std.mem.find(u8, base_md, "type `Email (opaque)`") != null);
+    try std.testing.expect(std.mem.find(u8, base_md, "`makeEmail : Str -> Result Email Str`") != null);
+    const base_json = try mod.review.renderJson(a, base_snap);
+    try std.testing.expect(std.mem.find(u8, base_json, "\"opaque\": true") != null);
+
+    // Diff detects all security escalations.
+    const d = try mod.review.diff(a, base_snap, head_snap);
+    try std.testing.expect(!d.isEmpty());
+    const diff_md = try mod.review.renderDiffMarkdown(a, base_snap, head_snap, d);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Declared capability granted in punk.toml: `clock`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Declared capability granted in punk.toml: `postgres notes delete`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Added capability `clock`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Added capability `postgres notes delete`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Added package `Jwt`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Removed limit `memory`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Table `notes` `read` policy widened/changed:") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Table `notes` `delete` policy widened/changed: nobody ->") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Opaque type `Tables.Email` now exposes constructors") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Exposed value `Tables.makeEmail` signature changed:") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Test count decreased: 1 -> 0") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "+` column `pinned : Bool`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "`makeEmail`: `Str -> Result Email Str` -> `Str -> Maybe Email`") != null);
+
+    const diff_json = try mod.review.renderDiffJson(a, d);
+    try std.testing.expect(std.mem.find(u8, diff_json, "\"declaredCapabilitiesAdded\":") != null);
+    try std.testing.expect(std.mem.find(u8, diff_json, "\"capabilitiesAdded\":") != null);
+    try std.testing.expect(std.mem.find(u8, diff_json, "\"packages\":") != null);
+    try std.testing.expect(std.mem.find(u8, diff_json, "\"limits\":") != null);
+    try std.testing.expect(std.mem.find(u8, diff_json, "\"tableChanges\":") != null);
+    try std.testing.expect(std.mem.find(u8, diff_json, "\"moduleChanges\":") != null);
+
+    // Identical snapshots produce an empty diff.
+    const same = try mod.review.diff(a, base_snap, base_snap);
+    try std.testing.expect(same.isEmpty());
+}
+
+test "review: fails closed on invalid manifest, syntax, RLS, and capability errors" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // 1. Invalid punk.toml fails closed and points to punk.toml.
+    {
+        const bad_toml =
+            \\[app]
+            \\name = "bad"
+            \\platform = "server"
+            \\main = "App.punk"
+            \\
+            \\[capabilities]
+            \\clock = "not-a-bool"
+            \\
+        ;
+        const app_src =
+            \\module App exposing (main)
+            \\
+            \\main = 1
+            \\
+        ;
+        const fs = Files{ .entries = &.{
+            .{ "bad/punk.toml", bad_toml },
+            .{ "bad/App.punk", app_src },
+        } };
+        var diag: punk.Diagnostic = .{};
+        var err_file: []const u8 = "";
+        try std.testing.expectError(
+            error.ParseError,
+            mod.review.inspectAt(a, "bad/App.punk", app_src, &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read }),
+        );
+        try std.testing.expect(std.mem.endsWith(u8, err_file, "punk.toml"));
+    }
+
+    // 2. Syntax error in an imported local module fails closed with that module's path.
+    {
+        const app_src =
+            \\module App exposing (main)
+            \\
+            \\import Broken
+            \\
+            \\main = Broken.x
+            \\
+        ;
+        const broken_src =
+            \\module Broken exposing (x)
+            \\
+            \\x = (((
+            \\
+        ;
+        const fs = Files{ .entries = &.{
+            .{ "syn/App.punk", app_src },
+            .{ "syn/Broken.punk", broken_src },
+        } };
+        var diag: punk.Diagnostic = .{};
+        var err_file: []const u8 = "";
+        try std.testing.expectError(
+            error.ParseError,
+            mod.review.inspectAt(a, "syn/App.punk", app_src, &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read }),
+        );
+        try std.testing.expect(std.mem.endsWith(u8, err_file, "Broken.punk"));
+    }
+
+    // 3. Broken RLS rule in an imported table module fails closed instead of omitting the table.
+    {
+        const toml_src =
+            \\[app]
+            \\name = "rls"
+            \\platform = "server"
+            \\main = "App.punk"
+            \\
+            \\[capabilities.postgres]
+            \\notes = ["read"]
+            \\
+        ;
+        const tables_src =
+            \\module Tables exposing (Note, notes)
+            \\
+            \\type alias Note =
+            \\    { id : Str
+            \\    , owner : Str
+            \\    }
+            \\
+            \\table notes : Note
+            \\    key id
+            \\    read fn user note = note.missingCol == user.id
+            \\    insert nobody
+            \\    update nobody
+            \\    delete nobody
+            \\
+        ;
+        const app_src =
+            \\module App exposing (main)
+            \\
+            \\import Platform.Db
+            \\import Tables exposing (notes)
+            \\
+            \\main! user =
+            \\    Db.runAs! user (notes |> Db.all)
+            \\
+        ;
+        const fs = Files{ .entries = &.{
+            .{ "rls/punk.toml", toml_src },
+            .{ "rls/Tables.punk", tables_src },
+            .{ "rls/App.punk", app_src },
+        } };
+        var diag: punk.Diagnostic = .{};
+        var err_file: []const u8 = "";
+        try std.testing.expectError(
+            error.ParseError,
+            mod.review.inspectAt(a, "rls/App.punk", app_src, &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read }),
+        );
+        try std.testing.expect(std.mem.endsWith(u8, err_file, "Tables.punk"));
+    }
+
+    // 4. Analysis error during capabilitiesAt (e.g. crash outside tests, P101)
+    //    fails closed instead of returning empty capabilities.
+    {
+        const toml_src =
+            \\[app]
+            \\name = "cap"
+            \\platform = "server"
+            \\main = "App.punk"
+            \\
+        ;
+        const app_src =
+            \\module App exposing (main)
+            \\
+            \\main =
+            \\    crash "boom"
+            \\
+        ;
+        const fs = Files{ .entries = &.{
+            .{ "cap/punk.toml", toml_src },
+            .{ "cap/App.punk", app_src },
+        } };
+        var diag: punk.Diagnostic = .{};
+        var err_file: []const u8 = "";
+        try std.testing.expectError(
+            error.ParseError,
+            mod.review.inspectAt(a, "cap/App.punk", app_src, &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read }),
+        );
+    }
+}
+
+test "review: declared grants, raised limits, table changes, escaping, header packages" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // 1. Declared punk.toml grants without code use, raised vs lowered limits,
+    //    structural table changes (key, removed col, type change, removed table),
+    //    and removed module/value/type.
+    const base_toml =
+        \\[app]
+        \\name = "shop"
+        \\platform = "server"
+        \\main = "App.punk"
+        \\
+        \\[capabilities]
+        \\files = "none"
+        \\kv = false
+        \\
+        \\[capabilities.postgres]
+        \\items = ["read"]
+        \\archive = ["read"]
+        \\
+        \\[limits]
+        \\request-body = "64Ki"
+        \\memory = "128Mi"
+        \\
+    ;
+    const base_tables =
+        \\module Tables exposing (Item, OldType, items, archive, helper)
+        \\
+        \\type OldType = OldType Str
+        \\
+        \\helper : Str -> Str
+        \\helper s = s
+        \\
+        \\type alias Item =
+        \\    { id : Str
+        \\    , slug : Str
+        \\    , count : Int
+        \\    , legacy : Str
+        \\    }
+        \\
+        \\table items : Item
+        \\    key id
+        \\    read everyone
+        \\    insert nobody
+        \\    update nobody
+        \\    delete nobody
+        \\
+        \\table archive : Item
+        \\    key id
+        \\    read everyone
+        \\    insert nobody
+        \\    update nobody
+        \\    delete nobody
+        \\
+    ;
+    const base_legacy =
+        \\module Legacy exposing (x)
+        \\
+        \\x : Int
+        \\x = 1
+        \\
+    ;
+    const base_app =
+        \\module App exposing (main)
+        \\
+        \\import Legacy
+        \\import Platform.Db
+        \\import Tables exposing (items, archive)
+        \\
+        \\main! =
+        \\    _ = Legacy.x
+        \\    _ = Db.run! (archive |> Db.all)
+        \\    Db.run! (items |> Db.all)
+        \\
+    ;
+
+    const head_toml =
+        \\[app]
+        \\name = "shop"
+        \\platform = "server"
+        \\main = "App.punk"
+        \\
+        \\[packages]
+        \\Odd = "pkg/`weird`"
+        \\
+        \\[capabilities]
+        \\files = "write"
+        \\kv = true
+        \\
+        \\[capabilities.postgres]
+        \\items = ["read"]
+        \\
+        \\[limits]
+        \\request-body = "1Mi"
+        \\memory = "64Mi"
+        \\
+    ;
+    const head_tables =
+        \\module Tables exposing (Item, items)
+        \\
+        \\type alias Item =
+        \\    { id : Str
+        \\    , slug : Str
+        \\    , count : Str
+        \\    }
+        \\
+        \\table items : Item
+        \\    key slug
+        \\    read everyone
+        \\    insert nobody
+        \\    update nobody
+        \\    delete nobody
+        \\
+    ;
+    const head_app =
+        \\module App exposing (main)
+        \\
+        \\import Platform.Db
+        \\import Tables exposing (items)
+        \\
+        \\main! =
+        \\    Db.run! (items |> Db.all)
+        \\
+    ;
+
+    const base_files = Files{ .entries = &.{
+        .{ "b/punk.toml", base_toml },
+        .{ "b/Tables.punk", base_tables },
+        .{ "b/Legacy.punk", base_legacy },
+        .{ "b/App.punk", base_app },
+    } };
+    const head_files = Files{ .entries = &.{
+        .{ "h/punk.toml", head_toml },
+        .{ "h/Tables.punk", head_tables },
+        .{ "h/App.punk", head_app },
+    } };
+
+    var diag: punk.Diagnostic = .{};
+    const base_snap = try mod.review.inspect(a, "b/App.punk", base_app, &diag, .{ .ctx = @ptrCast(@constCast(&base_files)), .read = Files.read });
+    const head_snap = try mod.review.inspect(a, "h/App.punk", head_app, &diag, .{ .ctx = @ptrCast(@constCast(&head_files)), .read = Files.read });
+
+    const d = try mod.review.diff(a, base_snap, head_snap);
+    const diff_md = try mod.review.renderDiffMarkdown(a, base_snap, head_snap, d);
+    const diff_json = try mod.review.renderDiffJson(a, d);
+
+    // Declared grants without code usage still escalate.
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Declared capability granted in punk.toml: `files write`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Declared capability granted in punk.toml: `kv`") != null);
+
+    // Raised limit escalates; lowered limit does not.
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Limit `request-body` raised: `64Ki` -> `1Mi`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Limit `memory` raised") == null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "- `~` `memory`: `128Mi` -> `64Mi`") != null);
+
+    // Structural / destructive table changes escalate.
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Table `items` key changed: `id` -> `slug`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Table `items` removed column `legacy` (`Str`)") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Table `items` column `count` type changed: `Int` -> `Str`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Removed table `archive`") != null);
+
+    // Removed module, exposed value, and exposed type escalate.
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Removed module `Legacy`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Removed exposed value `Tables.helper`") != null);
+    try std.testing.expect(std.mem.find(u8, diff_md, "[!] Removed exposed type `Tables.OldType`") != null);
+
+    // Backticks inside package source are safely fenced with double backticks.
+    try std.testing.expect(std.mem.find(u8, diff_md, "`` pkg/`weird` ``") != null);
+
+    // Complete JSON diff includes keyBefore/keyAfter, tablesRemoved, and moduleChanges.
+    try std.testing.expect(std.mem.find(u8, diff_json, "\"keyBefore\": \"id\", \"keyAfter\": \"slug\"") != null);
+    try std.testing.expect(std.mem.find(u8, diff_json, "\"tablesRemoved\": [{ \"name\": \"archive\"") != null);
+    try std.testing.expect(std.mem.find(u8, diff_json, "\"modulesRemoved\": [\"Legacy\"]") != null);
+
+    // 2. Single-file app header packages (without punk.toml).
+    const single_src =
+        \\app [main!] { pf: platform "cli", Strings: "strings/main.roc" }
+        \\
+        \\main! _ = ()
+        \\
+    ;
+    const single_files = Files{ .entries = &.{.{ "single/app.punk", single_src }} };
+    const single_snap = try mod.review.inspect(a, "single/app.punk", single_src, &diag, .{ .ctx = @ptrCast(@constCast(&single_files)), .read = Files.read });
+    try std.testing.expectEqual(@as(usize, 1), single_snap.packages.len);
+    try std.testing.expectEqualStrings("Strings", single_snap.packages[0].name);
+    try std.testing.expectEqualStrings("strings/main.roc", single_snap.packages[0].source);
+}
+
 test "capabilities: raw SQL DO UPDATE, FOR UPDATE/SHARE, and RETURNING" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -3932,4 +4455,3 @@ test "capabilities: raw SQL DO UPDATE, FOR UPDATE/SHARE, and RETURNING" {
         }
     }
 }
-

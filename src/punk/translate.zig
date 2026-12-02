@@ -402,6 +402,13 @@ pub fn schema(arena: Allocator, src: []const u8, existing: ?[]const u8, diag: *D
     return schemaWith(arena, src, existing, diag, null);
 }
 
+/// Parses a `.punk` module into its top-level items (for tools such as `punk review`).
+pub fn parseItems(arena: Allocator, src: []const u8, diag: *Diagnostic) Error![]Item {
+    const toks = try lex(arena, src, diag);
+    var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
+    return p.parseModule();
+}
+
 /// Like `schema`, with the tables of the modules the app imports, which
 /// `resolver` finds.
 pub fn schemaWith(arena: Allocator, src: []const u8, existing: ?[]const u8, diag: *Diagnostic, resolver: ?Resolver) Error!migrate.Result {
@@ -434,24 +441,43 @@ pub fn mongoSchemaWith(arena: Allocator, src: []const u8, existing: ?[]const u8,
 }
 
 pub fn punkInterface(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: ?Resolver) Error!Interface {
+    return punkInterfaceImpl(arena, src, diag, resolver, false);
+}
+
+/// Like `punkInterface`, but propagates import/table/RLS errors instead of
+/// swallowing them (used by `punk review` so broken inputs never fail open).
+pub fn punkInterfaceStrict(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: ?Resolver) Error!Interface {
+    return punkInterfaceImpl(arena, src, diag, resolver, true);
+}
+
+fn punkInterfaceImpl(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: ?Resolver, strict: bool) Error!Interface {
     const toks = try lex(arena, src, diag);
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     const items = try p.parseModule();
     try renamePackages(arena, items, null);
     var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
-    // Its tables, and those of its imports: an error in them is reported
-    // when the module itself is translated, so here it only leaves them out.
+    // Its tables, and those of its imports: when `strict` is false, an error
+    // in them is reported when the module itself is translated.
     var tables_ok = true;
     e.findSqlQuery(items) catch |err| switch (err) {
-        error.ParseError => tables_ok = false,
+        error.ParseError => {
+            if (strict) return error.ParseError;
+            tables_ok = false;
+        },
         error.OutOfMemory => return error.OutOfMemory,
     };
     if (tables_ok) e.loadImports(items) catch |err| switch (err) {
-        error.ParseError => tables_ok = false,
+        error.ParseError => {
+            if (strict) return error.ParseError;
+            tables_ok = false;
+        },
         error.OutOfMemory => return error.OutOfMemory,
     };
     if (tables_ok) query.resolveTables(&e, items) catch |err| switch (err) {
-        error.ParseError => tables_ok = false,
+        error.ParseError => {
+            if (strict) return error.ParseError;
+            tables_ok = false;
+        },
         error.OutOfMemory => return error.OutOfMemory,
     };
     e.diag.* = .{};

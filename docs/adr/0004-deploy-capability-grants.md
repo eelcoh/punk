@@ -1,4 +1,4 @@
-# ADR 0003: Capability-Derived Postgres Grants and Pinned Container Builds
+# ADR 0004: Capability-Derived Postgres Grants and Pinned Container Builds
 
 - **Status**: Proposed (implements [#103](https://github.com/eelcoh/punk/issues/103); builds on [#92](https://github.com/eelcoh/punk/issues/92) and [#105](https://github.com/eelcoh/punk/pull/105))
 - **Context**: Security model T5 & T8 (`docs/security.md`), Track 4 production deployment hardening

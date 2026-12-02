@@ -146,6 +146,7 @@ pub struct App {
     database: Box<dyn Database>,
     documents: Box<dyn Documents>,
     settings: Settings,
+    limits: Limits,
 }
 
 impl App {
@@ -164,6 +165,7 @@ impl App {
             database: Box::new(database::NoDatabase),
             documents: Box::new(documents::NoDocuments),
             settings,
+            limits: Limits::default(),
         };
         // SAFETY: the app's settings check takes nothing and returns a `Str`, which we own; the
         // one hosted function it calls finds the app set by `with_app`.
@@ -190,30 +192,76 @@ impl App {
         self.documents = Box::new(documents);
         self
     }
+
+    /// Applies resource limits from `capabilities.json` (`Limits::from_capabilities_json`):
+    /// `request_body` rejects oversized bodies with `413 Payload Too Large` before invoking the
+    /// app, and `request_memory` bounds the Roc memory one request holds on its worker thread.
+    /// A request over that bound stops the whole process (see docs/security.md, T4): Roc code
+    /// can't be unwound, so this is a predictable stop instead of the system running out of
+    /// memory. `memory` and `request_timeout` are for the deploy, not applied here.
+    pub fn with_limits(mut self, limits: Limits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// [`App::with_limits`] with the limits of the app's `capabilities.json` (its text, as the
+    /// wiring includes it). A `capabilities.json` that isn't valid is a problem with the
+    /// settings: the app doesn't start.
+    pub fn with_capabilities_json(self, json: &str) -> Result<Self, BadSettings> {
+        let limits = Limits::from_capabilities_json(json).map_err(|e| BadSettings {
+            problems: vec![format!("capabilities.json: {e}")],
+        })?;
+        Ok(self.with_limits(limits))
+    }
+
+    /// The resource limits configured on this app.
+    pub fn limits(&self) -> Limits {
+        self.limits
+    }
+}
+
+fn check_request_body(limits: Limits, body_len: usize) -> Option<Response> {
+    let max = limits.request_body?;
+    if body_len <= max {
+        return None;
+    }
+    let mut response = Response::new(b"payload too large\n".to_vec());
+    *response.status_mut() = StatusCode::PAYLOAD_TOO_LARGE;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    Some(response)
 }
 
 impl Handler for App {
     fn handle(&self, req: Request) -> Response {
+        if let Some(rejected) = check_request_body(self.limits, req.body().len()) {
+            return rejected;
+        }
+        let memory_limit = self.limits.request_memory;
         let before = thread_live_bytes();
-        let response = with_app(self, || {
-            let headers = req
-                .headers()
-                .iter()
-                .map(|(name, value)| RocPair {
-                    first: RocStr::new(name.as_str()),
-                    second: RocStr::new(&String::from_utf8_lossy(value.as_bytes())),
-                })
-                .collect();
-            let method = RocStr::new(req.method().as_str());
-            let path = RocStr::new(req.uri().path());
-            let query = RocStr::new(req.uri().query().unwrap_or(""));
-            let headers = RocList::from_vec(headers);
-            let body = RocList::from_bytes(req.body());
-            // SAFETY: the app's entry point takes these five values (it owns them from now on)
-            // and returns a response, which we own; every hosted function it calls finds the
-            // app set by `with_app`.
-            let response = unsafe { roc_handle(method, path, query, headers, body) };
-            to_http(&response)
+        let response = punk_roc_abi::with_thread_limit(memory_limit, || {
+            with_app(self, || {
+                let headers = req
+                    .headers()
+                    .iter()
+                    .map(|(name, value)| RocPair {
+                        first: RocStr::new(name.as_str()),
+                        second: RocStr::new(&String::from_utf8_lossy(value.as_bytes())),
+                    })
+                    .collect();
+                let method = RocStr::new(req.method().as_str());
+                let path = RocStr::new(req.uri().path());
+                let query = RocStr::new(req.uri().query().unwrap_or(""));
+                let headers = RocList::from_vec(headers);
+                let body = RocList::from_bytes(req.body());
+                // SAFETY: the app's entry point takes these five values (it owns them from now on)
+                // and returns a response, which we own; every hosted function it calls finds the
+                // app set by `with_app`.
+                let response = unsafe { roc_handle(method, path, query, headers, body) };
+                to_http(&response)
+            })
         });
         let leaked = thread_live_bytes() - before;
         if leaked != 0 {
@@ -354,11 +402,13 @@ impl std::fmt::Display for BadSettings {
 
 impl std::error::Error for BadSettings {}
 
-/// Resource limits from `capabilities.json` (declared under `[limits]` in `punk.toml`), for
-/// the wiring of an app to apply to its server and deployment.
+/// Resource limits from `capabilities.json` (declared under `[limits]` in `punk.toml`). The
+/// server applies `request_memory` and `request_body` ([`App::with_limits`]); `memory` (the whole
+/// process) and `request_timeout` are for the deployment.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Limits {
     pub memory: Option<u64>,
+    pub request_memory: Option<usize>,
     pub request_timeout: Option<std::time::Duration>,
     pub request_body: Option<usize>,
 }
@@ -371,6 +421,13 @@ impl Limits {
             let val = val.as_str();
             match key.as_str() {
                 "memory" => limits.memory = Some(parse_bytes(val)?),
+                "request-memory" => {
+                    let bytes = parse_bytes(val)?;
+                    limits.request_memory = Some(
+                        usize::try_from(bytes)
+                            .map_err(|_| format!("request-memory limit too large: {val:?}"))?,
+                    );
+                }
                 "request-timeout" => limits.request_timeout = Some(parse_duration(val)?),
                 "request-body" => {
                     let bytes = parse_bytes(val)?;
@@ -1129,6 +1186,7 @@ mod tests {
               "capabilities": {},
               "limits": {
                 "memory": "128Mi",
+                "request-memory": "32Mi",
                 "request-timeout": "5s",
                 "request-body": "1Mi"
               },
@@ -1137,11 +1195,30 @@ mod tests {
         )
         .unwrap();
         assert_eq!(parsed.memory, Some(128 * 1024 * 1024));
+        assert_eq!(parsed.request_memory, Some(32 * 1024 * 1024));
         assert_eq!(parsed.request_timeout, Some(Duration::from_secs(5)));
         assert_eq!(parsed.request_body, Some(1024 * 1024));
 
+        // The wiring's build.rs writes `{}` when an app has no capabilities.json yet.
+        assert_eq!(Limits::from_capabilities_json("{}").unwrap(), Limits::default());
         assert!(Limits::from_capabilities_json(r#"{"limits":{"unknown":"1s"}}"#).is_err());
         assert!(Limits::from_capabilities_json(r#"{"limits":{"memory":"128MB"}}"#).is_err());
         assert!(Limits::from_capabilities_json(r#"{"limits":{"request-timeout":"5h"}}"#).is_err());
+    }
+
+    #[test]
+    fn request_body_limit_rejects_oversized_payload_with_413() {
+        use super::{Limits, StatusCode, check_request_body};
+
+        assert!(check_request_body(Limits::default(), 10_000).is_none());
+
+        let limits = Limits {
+            request_body: Some(128),
+            ..Limits::default()
+        };
+        assert!(check_request_body(limits, 128).is_none());
+        let resp = check_request_body(limits, 129).expect("should reject");
+        assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(resp.body(), b"payload too large\n");
     }
 }

@@ -342,13 +342,21 @@ pub const Manifest = struct {
 
 const ops = [_][]const u8{ "read", "insert", "update", "delete" };
 
-/// The limits `punk.toml` knows, with an example of each. The host and the
-/// deploy apply them; the compiler only checks how they are written.
+/// The limits `punk.toml` knows, with an example of each. The server host
+/// applies `request-memory` (the Roc memory one request may hold) and
+/// `request-body`; `memory` (the whole process) and `request-timeout` are for
+/// the deploy. The compiler checks how they are written.
 const limits = [_]struct { key: []const u8, unit: enum { bytes, duration }, example: []const u8 }{
     .{ .key = "memory", .unit = .bytes, .example = "128Mi" },
+    .{ .key = "request-memory", .unit = .bytes, .example = "32Mi" },
     .{ .key = "request-timeout", .unit = .duration, .example = "5s" },
     .{ .key = "request-body", .unit = .bytes, .example = "1Mi" },
 };
+
+/// The largest body ambit's server reads (`ambit_server_std::MAX_BODY`): it
+/// answers 413 to a larger one before the app sees it, so a `request-body`
+/// above this would never apply.
+const max_request_body: u64 = 1024 * 1024;
 
 /// Reads a `punk.toml`. On `error.Invalid`, `problem` says where and why.
 pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml.Error!Manifest {
@@ -439,9 +447,12 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         } else if (std.mem.eql(u8, en.table, "limits")) {
             const limit = for (limits) |l| {
                 if (std.mem.eql(u8, l.key, en.key)) break l;
-            } else return invalid(problem, en.line, try std.fmt.allocPrint(a, "[limits] has no '{s}'; it has memory, request-timeout and request-body", .{en.key}));
+            } else return invalid(problem, en.line, try std.fmt.allocPrint(a, "[limits] has no '{s}'; it has memory, request-memory, request-timeout and request-body", .{en.key}));
             if (v != .text or !validLimit(v.text, limit.unit)) {
                 return invalid(problem, en.line, try std.fmt.allocPrint(a, "{s} is {s}, as in {s} = \"{s}\"", .{ en.key, if (limit.unit == .bytes) "a size (a number with Ki, Mi or Gi)" else "a duration (a number with ms, s or m)", en.key, limit.example }));
+            }
+            if (std.mem.eql(u8, en.key, "request-body") and (limitBytes(v.text) orelse max_request_body + 1) > max_request_body) {
+                return invalid(problem, en.line, try std.fmt.allocPrint(a, "request-body is at most \"1Mi\": the server answers 413 to a larger body before the app sees it, so \"{s}\" would never apply", .{v.text}));
             }
             try limit_list.append(a, .{ .key = en.key, .value = v.text });
         }
@@ -504,6 +515,16 @@ fn invalid(problem: *toml.Problem, line: u32, message: []const u8) toml.Error {
 
 fn wrongKind(a: Allocator, problem: *toml.Problem, en: toml.Entry, want: []const u8) toml.Error {
     return invalid(problem, en.line, try std.fmt.allocPrint(a, "{s} is {s}, not {s}", .{ en.key, want, en.value.kindName() }));
+}
+
+/// The bytes of a valid size limit, or null when it doesn't fit in a u64.
+fn limitBytes(text: []const u8) ?u64 {
+    var i: usize = 0;
+    while (i < text.len and std.ascii.isDigit(text[i])) i += 1;
+    const n = std.fmt.parseInt(u64, text[0..i], 10) catch return null;
+    const suffix = text[i..];
+    const mult: u64 = if (suffix.len == 0) 1 else if (std.mem.eql(u8, suffix, "Ki")) 1024 else if (std.mem.eql(u8, suffix, "Mi")) 1024 * 1024 else 1024 * 1024 * 1024;
+    return std.math.mul(u64, n, mult) catch null;
 }
 
 fn validLimit(text: []const u8, unit: @FieldType(@TypeOf(limits[0]), "unit")) bool {
@@ -740,9 +761,11 @@ pub fn starter(a: Allocator, name: []const u8, summary: Summary) Allocator.Error
     }
     try out.appendSlice(a,
         \\
-        \\# Limits for the host and the deploy (not applied yet):
+        \\# Limits: the server applies request-memory and request-body, the deploy
+        \\# memory and request-timeout.
         \\# [limits]
         \\# memory = "128Mi"
+        \\# request-memory = "32Mi"
         \\# request-timeout = "5s"
         \\# request-body = "1Mi"
         \\

@@ -53,18 +53,38 @@ fn guard(comptime divisor: []const u8, comptime body: []const u8) []const u8 {
     return if (policy == .elm) "if " ++ divisor ++ " == 0 { 0 } else { " ++ body ++ " }" else body;
 }
 
-const int_div: elm.Helper = .{ .name = "punk_int_div", .arity = 2, .def = "punk_int_div = |a, b| " ++ guard("b", "a // b") };
-const int_rem: elm.Helper = .{ .name = "punk_int_rem", .arity = 2, .def = "punk_int_rem = |a, b| " ++ guard("b", "a % b") };
+/// Guards `divisor == 0` and `divisor == -1` (where remainder/mod is always 0,
+/// avoiding signed `MIN % -1` traps without negative literals so unsigned types
+/// also typecheck).
+fn guardRem(comptime divisor: []const u8, comptime body: []const u8) []const u8 {
+    return if (policy == .elm)
+        "if " ++ divisor ++ " == 0 or (" ++ divisor ++ " < 0 and " ++ divisor ++ " + 1 == 0) { 0 } else { " ++ body ++ " }"
+    else
+        body;
+}
+
+/// Guards `b == 0` (returns 0) and signed `MIN // -1` (saturates to `MAX`,
+/// avoiding signed division overflow traps while remaining polymorphic across
+/// signed and unsigned integer types).
+const int_div: elm.Helper = .{
+    .name = "punk_int_div",
+    .arity = 2,
+    .def = if (policy == .elm)
+        "punk_int_div = |a, b| if b == 0 { 0 } else if b < 0 and b + 1 == 0 and a < 0 and a.minus_overflows(1) { a.minus_wrap(1) } else { a // b }"
+    else
+        "punk_int_div = |a, b| a // b",
+};
+const int_rem: elm.Helper = .{ .name = "punk_int_rem", .arity = 2, .def = "punk_int_rem = |a, b| " ++ guardRem("b", "a % b") };
 
 /// Elm's `modBy n x`: the result has the sign of `n`, `modBy 3 -1 == 2`.
 const mod_by: elm.Helper = .{
     .name = "punk_mod_by",
     .arity = 2,
-    .def = "punk_mod_by = |n, x| " ++ guard("n", "if x % n != 0 and (x % n < 0) != (n < 0) { x % n + n } else { x % n }"),
+    .def = "punk_mod_by = |n, x| " ++ guardRem("n", "if x % n != 0 and (x % n < 0) != (n < 0) { x % n + n } else { x % n }"),
 };
 
 /// Elm's `remainderBy n x`: the result has the sign of `x`, `remainderBy 3 -1 == -1`.
-const remainder_by: elm.Helper = .{ .name = "punk_remainder_by", .arity = 2, .def = "punk_remainder_by = |n, x| " ++ guard("n", "x % n") };
+const remainder_by: elm.Helper = .{ .name = "punk_remainder_by", .arity = 2, .def = "punk_remainder_by = |n, x| " ++ guardRem("n", "x % n") };
 
 const named_helpers = std.StaticStringMap(elm.Helper).initComptime(.{
     .{ "mod_by", mod_by },

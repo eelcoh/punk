@@ -19,8 +19,10 @@ files = "none"
 notes = ["read", "insert", "update", "delete"]
 people = ["read", "insert", "update"]
 
-# Limits for the host and the deploy (not applied yet):
+# Limits: the server applies request-memory and request-body, the deploy
+# memory and request-timeout.
 # [limits]
 # memory = "128Mi"
+# request-memory = "32Mi"
 # request-timeout = "5s"
 # request-body = "1Mi"

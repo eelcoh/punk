@@ -321,7 +321,7 @@ write indent depth value =
 
 joinLines : Int -> Int -> Str -> Str -> List Str -> Str
 joinLines indent depth open close parts =
-    if indent == 0 then
+    if indent <= 0 then
         "${open}${Str.joinWith "," parts}${close}"
     else
         inner = spaces (indent * (depth + 1))
@@ -334,7 +334,7 @@ joinLines indent depth open close parts =
 
 spaces : Int -> Str
 spaces n =
-    Str.repeat (fromInt n) " "
+    if n <= 0 then "" else Str.repeat (fromInt n) " "
 
 {-| The text in quotes, with `"`, `\` and control characters escaped. -}
 quote : Str -> Str

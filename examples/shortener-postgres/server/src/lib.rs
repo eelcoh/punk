@@ -14,6 +14,9 @@ use punk_server::Database;
 /// The table the app needs; the wiring applies it before the app starts.
 pub const SCHEMA: &str = include_str!("../../schema.sql");
 
+/// The app's capabilities.json, which `build.rs` copies: the server applies its limits.
+pub const CAPABILITIES: &str = include_str!(concat!(env!("OUT_DIR"), "/capabilities.json"));
+
 pub struct Config {
     /// Prefix for the short URLs this app hands out, e.g. `https://ambit.link`.
     pub base_url: String,
@@ -36,6 +39,8 @@ pub fn init(
     punk_server::App::new(clock, random, NoKv, settings)
         .expect("the settings are made from a `Config`, so they fit the app")
         .with_database(database)
+        .with_capabilities_json(CAPABILITIES)
+        .expect("capabilities.json is written by `punk check --schema`")
 }
 
 /// The key-value store of an app that has a database instead.

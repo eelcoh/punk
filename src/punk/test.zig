@@ -632,9 +632,9 @@ test "operators" {
         \\g = x - 1
         \\h = List.from_iter(Iter.keep_if(1..=punk_int_div(n, 2), |d| punk_int_rem(n, d) == 0))
         \\
-        \\punk_int_div = |a, b| if b == 0 { 0 } else { a // b }
+        \\punk_int_div = |a, b| if b == 0 { 0 } else if b < 0 and b + 1 == 0 and a < 0 and a.minus_overflows(1) { a.minus_wrap(1) } else { a // b }
         \\
-        \\punk_int_rem = |a, b| if b == 0 { 0 } else { a % b }
+        \\punk_int_rem = |a, b| if b == 0 or (b < 0 and b + 1 == 0) { 0 } else { a % b }
         \\
     );
 }
@@ -1872,26 +1872,38 @@ test "rules: what a module exposes has a type annotation" {
     try check("double x = x * 2\n", "double = |x| x * 2\n");
 }
 
-test "numbers: dividing by zero gives 0, as in Elm" {
+test "numbers: dividing by zero and MIN // -1 never crash" {
     try check("a = x // y\n",
         \\a = punk_int_div(x, y)
         \\
-        \\punk_int_div = |a, b| if b == 0 { 0 } else { a // b }
+        \\punk_int_div = |a, b| if b == 0 { 0 } else if b < 0 and b + 1 == 0 and a < 0 and a.minus_overflows(1) { a.minus_wrap(1) } else { a // b }
         \\
     );
     try check("a = (x + 1) % 2 == 0\n",
         \\a = punk_int_rem(x + 1, 2) == 0
         \\
-        \\punk_int_rem = |a, b| if b == 0 { 0 } else { a % b }
+        \\punk_int_rem = |a, b| if b == 0 or (b < 0 and b + 1 == 0) { 0 } else { a % b }
         \\
     );
     try check("a = modBy 3 x\nb = List.map (remainderBy 2) xs\n",
         \\a = punk_mod_by(3, x)
         \\b = List.map(xs, |punk_a1| punk_remainder_by(2, punk_a1))
         \\
-        \\punk_mod_by = |n, x| if n == 0 { 0 } else { if x % n != 0 and (x % n < 0) != (n < 0) { x % n + n } else { x % n } }
+        \\punk_mod_by = |n, x| if n == 0 or (n < 0 and n + 1 == 0) { 0 } else { if x % n != 0 and (x % n < 0) != (n < 0) { x % n + n } else { x % n } }
         \\
-        \\punk_remainder_by = |n, x| if n == 0 { 0 } else { x % n }
+        \\punk_remainder_by = |n, x| if n == 0 or (n < 0 and n + 1 == 0) { 0 } else { x % n }
+        \\
+    );
+    try check("a = String.repeat n \"x\"\nb = List.take n xs\nc = List.drop n xs\n",
+        \\a = punk_string_repeat(n, "x")
+        \\b = punk_list_take(n, xs)
+        \\c = punk_list_drop(n, xs)
+        \\
+        \\punk_string_repeat = |n, s| if n <= 0 { "" } else { Str.repeat(s, n.to_u64_wrap()) }
+        \\
+        \\punk_list_take = |n, xs| if n <= 0 { [] } else { List.take_first(xs, n.to_u64_wrap()) }
+        \\
+        \\punk_list_drop = |n, xs| if n <= 0 { xs } else { List.drop_first(xs, n.to_u64_wrap()) }
         \\
     );
 }
@@ -3522,6 +3534,9 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
         .{ .toml = "[capabilities]\nnetwork = true\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: [capabilities] has no 'network'" },
         .{ .toml = "[capabilities.postgres]\nnotes = [\"read\", \"drop\"]\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: \"drop\" is not an operation on a table" },
         .{ .toml = "[limits]\nmemory = \"lots\"\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: memory is a size (a number with Ki, Mi or Gi), as in memory = \"128Mi\"" },
+        .{ .toml = "[limits]\nrequest-memory = \"32MB\"\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: request-memory is a size (a number with Ki, Mi or Gi), as in request-memory = \"32Mi\"" },
+        .{ .toml = "[limits]\nrequest-body = \"2Mi\"\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: request-body is at most \"1Mi\": the server answers 413 to a larger body before the app sees it, so \"2Mi\" would never apply" },
+        .{ .toml = "[limits]\nrequest-body = \"99999999999999999999\"\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: request-body is at most \"1Mi\"" },
         .{ .toml = "[network]\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 1: punk.toml has no table [network]" },
     };
     for (cases) |c| {
@@ -3601,12 +3616,12 @@ test "capabilities: files, the key-value store and Mongo" {
         a,
         "app/main.punk",
         app,
-        "[capabilities]\nfiles = \"write\"\n\n[limits]\nmemory = \"128Mi\"\nrequest-timeout = \"5s\"\nrequest-body = \"1Mi\"\n",
+        "[capabilities]\nfiles = \"write\"\n\n[limits]\nmemory = \"128Mi\"\nrequest-memory = \"32Mi\"\nrequest-timeout = \"5s\"\nrequest-body = \"1Mi\"\n",
         &diag,
         &file,
         reader,
     );
-    try std.testing.expect(std.mem.find(u8, with_limits.json, "\"limits\": {\n    \"memory\": \"128Mi\",\n    \"request-timeout\": \"5s\",\n    \"request-body\": \"1Mi\"\n  }") != null);
+    try std.testing.expect(std.mem.find(u8, with_limits.json, "\"limits\": {\n    \"memory\": \"128Mi\",\n    \"request-memory\": \"32Mi\",\n    \"request-timeout\": \"5s\",\n    \"request-body\": \"1Mi\"\n  }") != null);
 }
 
 test "rules: Secret.fromText only inside expect and expect! tests (P105)" {

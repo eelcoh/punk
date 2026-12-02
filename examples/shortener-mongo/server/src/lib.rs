@@ -11,6 +11,9 @@ use ambit_caps::{Clock, Random};
 use ambit_server::Handler;
 use punk_server::Documents;
 
+/// The app's capabilities.json, which `build.rs` copies: the server applies its limits.
+pub const CAPABILITIES: &str = include_str!(concat!(env!("OUT_DIR"), "/capabilities.json"));
+
 /// The collection the app uses, and how: the wiring allows it, and no other.
 pub const COLLECTION: &str = "links";
 
@@ -43,6 +46,8 @@ pub fn init(
     punk_server::App::new(clock, random, NoKv, settings)
         .expect("the settings are made from a `Config`, so they fit the app")
         .with_documents(documents)
+        .with_capabilities_json(CAPABILITIES)
+        .expect("capabilities.json is written by `punk check --schema`")
 }
 
 /// The key-value store of an app that has a database instead.

@@ -184,9 +184,9 @@ findLink id =
 - **A role that keeps to the policies.** The app connects as a role of its
   own: `Postgres::new` refuses a superuser or a role with `BYPASSRLS`, which
   skip row-level security. The wiring makes the tables with `Owner` (a role
-  that owns them) and lets the app's role use them with `Owner::grant`;
-  `examples/notes` shows it, and `punk_server_postgres::testing` sets
-  up both roles for tests.
+  that owns them) and lets the app's role use only its declared tables and
+  operations with `Owner::grant_from_capabilities`; `examples/notes` shows it,
+  and `punk_server_postgres::testing` sets up both roles for tests.
 - **Tables in a module of their own.** A module can declare tables and
   expose them like values; a module that imports it starts queries from
   them as from its own:
@@ -792,17 +792,24 @@ in `server/tests/punk.rs`:
 #[test]
 fn punk() {
     punk_server::sim::Simulations::new()
-        .tables(|run| testing::simulation(&format!("notes_{run}"), notes::SCHEMA))
+        .tables(|run| {
+            testing::simulation_with_capabilities(
+                &format!("notes_{run}"),
+                notes::SCHEMA,
+                notes::CAPABILITIES,
+            )
+        })
         .run()
         .assert_passed();
 }
 ```
 
-`testing::simulation` gives each run an empty schema and the owner of its
-tables (`punk_server::sim::Tables`); `.database(...)` instead gives a
-database without an owner (no `Sim.migrate!` and `Sim.sql!` then).
-`PUNK_ONLY=<part of a name>` runs only the tests and simulations with that
-in their name.
+`testing::simulation_with_capabilities` gives each run an empty schema and the
+owner of its tables (`punk_server::sim::Tables`), applying
+`Owner::grant_from_capabilities` once migrated to the latest version;
+`.database(...)` instead gives a database without an owner (no `Sim.migrate!`
+and `Sim.sql!` then). `PUNK_ONLY=<part of a name>` runs only the tests and
+simulations with that in their name.
 
 Each simulation runs with the seeds 1 to 20 (`PUNK_SIM_SEEDS=n` for more,
 `PUNK_SIM_SEED=s` for one), each run on a new app with the simulation's

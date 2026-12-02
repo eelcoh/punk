@@ -274,11 +274,13 @@ program, exfiltrate data.
     (K6, rule P501): the clock, randomness, the log, the key-value store,
     files, and each Postgres table with its operations and each Mongo
     collection have to be named there, or the code doesn't compile. A wider
-    grant is a reviewed change to that file. Not yet: an app without a
-    `punk.toml` is not checked, the database role still gets every table
-    (no `GRANT`s derived from it), and of the `[limits]` the host applies
-    only `request-memory` and `request-body` (`request-timeout` and `memory`
-    are for the deploy).
+    grant is a reviewed change to that file. `Owner::grant_from_capabilities`
+    derives the Postgres app role's per-table `GRANT`s from `capabilities.json`
+    (revoking broader and default privileges, and used by `punk new server`,
+    the Postgres examples, and their test suites). Not yet: an app without a
+    `punk.toml` is not checked, and of the `[limits]` the host applies only
+    `request-memory` and `request-body` (`request-timeout` and `memory` are
+    for the deploy).
   - The sandbox depends on the target (see [per deployment target](#per-deployment-target)):
     none on macOS, best effort when the kernel lacks Landlock (`apply_or_warn`
     warns and runs), and inside a container it depends on the container's own
@@ -335,12 +337,16 @@ A dependency, the compiler or the toolchain is replaced or changes under us.
     (`platforms/server/hermit/vendor`), with what changed listed.
   - punk packages: by URL with the BLAKE3 hash of the bundle in the URL; the
     download is checked against it.
-  - punk itself: `install.sh` checks the release against `SHA256SUMS`.
+  - punk itself: the `Dockerfile` written by `punk new` pins `PUNK_VERSION`
+    and `PUNK_INSTALL_SHA256` (verifying `install.sh` by SHA-256 before
+    running it, failing closed if unset), and `install.sh` checks the release
+    archive against `SHA256SUMS`.
   - GitHub Actions in `punk.yml` and the checkout/setup steps of
     `release.yml`: by commit.
 - **Not covered.**
   - `SHA256SUMS` comes from the same release as the archive: it catches a
-    broken download, not a replaced release.
+    broken download, not a replaced release tag (though `install.sh` itself
+    is pinned by SHA-256 in the `Dockerfile`).
   - Some actions are pinned by tag only: `upload-artifact`,
     `download-artifact` and `setup-node` in `release.yml`, and the actions in
     `docs.yml` and `editor.yml`. The release workflow builds what users
@@ -351,8 +357,8 @@ A dependency, the compiler or the toolchain is replaced or changes under us.
     don't yet, so a new transitive dependency doesn't show up in review.
   - The roadmap's "Roc packages only from an approved list" isn't
     implemented: any package URL with a hash is accepted.
-  - The `Dockerfile` written by `punk new` installs punk by tag from
-    `raw.githubusercontent.com`; tags can move.
+  - Base container images in the `Dockerfile` are pinned by tag rather than
+    digest.
 - **Evidence.** CI builds with `--locked`; the package hash check in the
   bundle loader.
 

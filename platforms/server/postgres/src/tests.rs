@@ -624,7 +624,7 @@ fn grant_sql_from_capabilities_grants_only_declared_operations() {
     assert!(sql.contains("ALTER DEFAULT PRIVILEGES IN SCHEMA \"public\" REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM \"notes_app\";"));
 
     // An update or delete reads the columns of its WHERE, so it gets SELECT too; insert alone doesn't.
-    let write_only = r#"{"capabilities":{"postgres":{"log":["insert"],"jobs":["delete"],"tags":["update","insert"]}}}"#;
+    let write_only = r#"{"platform":"server","capabilities":{"postgres":{"log":["insert"],"jobs":["delete"],"tags":["update","insert"]}}}"#;
     let sql = grant_sql_from_capabilities("\"public\"", "app", write_only).unwrap();
     assert!(sql.contains("GRANT INSERT ON TABLE \"public\".\"log\" TO \"app\";"));
     assert!(sql.contains("GRANT SELECT, DELETE ON TABLE \"public\".\"jobs\" TO \"app\";"));
@@ -633,6 +633,15 @@ fn grant_sql_from_capabilities_grants_only_declared_operations() {
     let bad = r#"{"platform":"server","capabilities":{"postgres":{"notes":["truncate"]}},"uses":[]}"#;
     assert_eq!(
         grant_sql_from_capabilities("\"public\"", "notes_app", bad)
+            .unwrap_err()
+            .code,
+        "P0502"
+    );
+
+    // An empty `{}` (written by build.rs when capabilities.json is missing) is refused instead
+    // of silently revoking every table privilege.
+    assert_eq!(
+        grant_sql_from_capabilities("\"public\"", "notes_app", "{}")
             .unwrap_err()
             .code,
         "P0502"
@@ -675,7 +684,7 @@ fn grant_from_capabilities_lets_a_filtered_delete_run_and_no_later_table_in() {
     owner
         .grant_from_capabilities(
             testing::APP_ROLE,
-            r#"{"capabilities":{"postgres":{"jobs":["delete"]}}}"#,
+            r#"{"platform":"server","capabilities":{"postgres":{"jobs":["delete"]}}}"#,
         )
         .unwrap();
     // A delete with a WHERE reads `id`: it runs because a delete also gives SELECT.

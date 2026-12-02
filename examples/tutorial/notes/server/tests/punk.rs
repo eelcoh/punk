@@ -10,7 +10,13 @@ use punk_server_postgres::testing;
 #[test]
 fn punk() {
     punk_server::sim::Simulations::new()
-        .tables(|run| testing::simulation(&format!("notes_{run}"), notes::SCHEMA))
+        .tables(|run| {
+            testing::simulation_with_capabilities(
+                &format!("notes_{run}"),
+                notes::SCHEMA,
+                notes::CAPABILITIES,
+            )
+        })
         .run()
         .assert_passed();
 }

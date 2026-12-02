@@ -97,6 +97,9 @@ else
     ambit_rev=$(cat "$here/ambit-rev")
     toolchain="$here/rust-toolchain.toml"
     install_sha256=$(cat "$here/install-sha256" 2>/dev/null || true)
+    if [ -z "$install_sha256" ]; then
+        echo "punk new: warning: $here/install-sha256 is missing; set PUNK_INSTALL_SHA256 before building Dockerfile" >&2
+    fi
     punk_dep() { printf 'git = "https://github.com/eelcoh/punk", tag = "%s"' "$version"; }
 fi
 [ -n "$ambit_rev" ] || die "can't tell which ambit the platforms use"

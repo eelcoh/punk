@@ -12,7 +12,11 @@ use punk_server::Settings;
 use punk_server_postgres::{Owner, testing};
 
 fn setup(name: &str) -> Option<(impl Handler, Owner)> {
-    let (owner, db) = testing::database(&format!("punk_todos_{name}"), todos::SCHEMA)?;
+    let (owner, db) = testing::database_with_capabilities(
+        &format!("punk_todos_{name}"),
+        todos::SCHEMA,
+        todos::CAPABILITIES,
+    )?;
     let clock = SimClock::at(UNIX_EPOCH + Duration::from_secs(1_700_000_000));
     Some((
         todos::init(clock, SeededRandom::new(1), db, Settings::new())

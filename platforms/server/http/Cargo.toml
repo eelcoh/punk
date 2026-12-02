@@ -1,0 +1,22 @@
+[package]
+name = "punk-server-http"
+description = "Capability-gated outbound HTTP/HTTPS client for punk's server platform (ADR 0005)."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# A library for the wiring of an app (its main.rs), on Linux and macOS: the app itself only sees
+# the `HttpClient` capability of punk-server. See docs/adr/0005-outbound-http-capability.md.
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+punk-server = { path = "../host" }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-pki-types = { version = "1.16.0", features = ["std"] }
+tracing = "0.1"
+webpki-roots = "1.0.12"
+
+# Locking a process down is for Linux and macOS: a Hermit unikernel is the whole machine.
+[target.'cfg(not(target_os = "hermit"))'.dependencies]
+ambit-lockdown = { git = "https://github.com/eelcoh/ambit", rev = "d039ab5afb81fe81faa5ce00c41e937e4879ea85" }

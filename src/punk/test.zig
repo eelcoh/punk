@@ -4455,3 +4455,107 @@ test "capabilities: raw SQL DO UPDATE, FOR UPDATE/SHARE, and RETURNING" {
         }
     }
 }
+
+test "capabilities: outbound HTTP ([capabilities.http], P501, P502, review)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const app =
+        \\module App exposing (main)
+        \\
+        \\import Platform.HttpClient
+        \\
+        \\fetch! id =
+        \\    _ = HttpClient.get! "https://API.example.com:443/v1/users/${id}"
+        \\    HttpClient.send! { method = Post, url = "https://hooks.example.com:8443/events", headers = [], body = [] }
+        \\
+        \\main = 0
+        \\
+    ;
+
+    // 1. Missing [capabilities.http] is refused (P501).
+    {
+        const toml_src = "[app]\nplatform = \"server\"\nmain = \"App.punk\"\n";
+        const fs = Files{ .entries = &.{ .{ "h/punk.toml", toml_src }, .{ "h/App.punk", app } } };
+        try std.testing.expectError(error.ParseError, mod.toRocWith(a, "h/App.punk", app, .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read }));
+        try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "h/App.punk")).?, "P501:") != null);
+    }
+
+    // 2. Partial allow-list rejects the unlisted literal origin statically (P501).
+    {
+        const toml_src =
+            \\[app]
+            \\platform = "server"
+            \\main = "App.punk"
+            \\
+            \\[capabilities.http]
+            \\allow = ["https://api.example.com"]
+            \\
+        ;
+        const fs = Files{ .entries = &.{ .{ "h/punk.toml", toml_src }, .{ "h/App.punk", app } } };
+        try std.testing.expectError(error.ParseError, mod.toRocWith(a, "h/App.punk", app, .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read }));
+        const msg = (try mod.syntaxError(a, "h/App.punk")).?;
+        try std.testing.expect(std.mem.find(u8, msg, "P501:") != null);
+        try std.testing.expect(std.mem.find(u8, msg, "https://hooks.example.com:8443") != null);
+    }
+
+    // 3. Matching origins (with case/default-port normalization) pass and appear in capabilities.json.
+    const good_toml =
+        \\[app]
+        \\platform = "server"
+        \\main = "App.punk"
+        \\
+        \\[capabilities.http]
+        \\allow = ["https://api.example.com", "https://hooks.example.com:8443"]
+        \\
+    ;
+    const good_fs = Files{ .entries = &.{ .{ "h/punk.toml", good_toml }, .{ "h/App.punk", app } } };
+    const good_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&good_fs)), .read = Files.read };
+    _ = try mod.toRocWith(a, "h/App.punk", app, good_reader);
+
+    var diag: punk.Diagnostic = .{};
+    var file: []const u8 = "";
+    const caps = try mod.capabilitiesAt(a, "h/App.punk", app, good_toml, &diag, &file, good_reader);
+    try std.testing.expect(std.mem.find(u8, caps.json, "\"http\": { \"allow\": [\"https://api.example.com\", \"https://hooks.example.com:8443\"] }") != null);
+    try std.testing.expect(std.mem.find(u8, caps.json, "\"capability\": \"http https://api.example.com\"") != null);
+    try std.testing.expectEqual(@as(usize, 0), caps.unused.len);
+
+    // 4. Invalid origins in [capabilities.http] are rejected (P502).
+    const bad_origins = [_][]const u8{
+        "ftp://api.example.com",
+        "https://*.example.com",
+        "https://api.example.com/",
+        "https://api.example.com/v1",
+        "https://user:pass@api.example.com",
+        "https://api.example.com:0",
+        "https://api.example.com:99999",
+        "api.example.com",
+    };
+    for (bad_origins) |bad| {
+        const bad_toml = try std.fmt.allocPrint(a, "[app]\nplatform = \"server\"\nmain = \"App.punk\"\n[capabilities.http]\nallow = [\"{s}\"]\n", .{bad});
+        var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
+        try std.testing.expectError(error.Invalid, @import("capabilities.zig").parseManifest(a, bad_toml, &problem));
+    }
+
+    // 5. punk review flags newly declared [capabilities.http] origins as [!].
+    const base_toml =
+        \\[app]
+        \\platform = "server"
+        \\main = "App.punk"
+        \\
+    ;
+    const base_app =
+        \\module App exposing (main)
+        \\
+        \\main = 0
+        \\
+    ;
+    const base_fs = Files{ .entries = &.{ .{ "b/punk.toml", base_toml }, .{ "b/App.punk", base_app } } };
+    const base_snap = try mod.review.inspect(a, "b/App.punk", base_app, &diag, .{ .ctx = @ptrCast(@constCast(&base_fs)), .read = Files.read });
+    const head_snap = try mod.review.inspect(a, "h/App.punk", app, &diag, good_reader);
+    const d = try mod.review.diff(a, base_snap, head_snap);
+    const md = try mod.review.renderDiffMarkdown(a, base_snap, head_snap, d);
+    try std.testing.expect(std.mem.find(u8, md, "[!] Declared capability granted in punk.toml: `http https://api.example.com`") != null);
+    try std.testing.expect(std.mem.find(u8, md, "[!] Declared capability granted in punk.toml: `http https://hooks.example.com:8443`") != null);
+}

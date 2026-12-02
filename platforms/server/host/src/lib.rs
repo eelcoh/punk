@@ -19,10 +19,15 @@ pub use database::{
     Database, DbError, Rows, Transaction, Value, is_decimal, parse_uuid, uuid_text,
 };
 pub mod documents;
+pub mod http_client;
 pub mod sim;
 pub use documents::{
     Accumulator, Change, Comparison, Doc, Documents, DocumentsTransaction, Filter, Order, Search,
     Stage,
+};
+pub use http_client::{
+    HttpClient, HttpError, NoHttpClient, Origin, OutboundRequest, OutboundResponse, ParsedUrl,
+    Scheme, SimHttpClient, parse_origin, parse_url,
 };
 
 use ambit_caps::{Clock, Kv, Random};
@@ -138,6 +143,18 @@ unsafe extern "C" {
     ) -> RocResponse;
 }
 
+/// What `HttpClient.send_host!` gives: 8-byte fields in alphabetical order, `status` (u16),
+/// `ok` (bool) last.
+#[repr(C)]
+pub struct RocHttpResult {
+    body: RocList<u8>,
+    error_code: RocStr,
+    error_message: RocStr,
+    headers: RocList<RocPair>,
+    status: u16,
+    ok: bool,
+}
+
 /// A punk app with its capabilities: an ambit server [`Handler`].
 pub struct App {
     clock: Box<dyn Clock>,
@@ -145,6 +162,7 @@ pub struct App {
     kv: Box<dyn Kv>,
     database: Box<dyn Database>,
     documents: Box<dyn Documents>,
+    http_client: Box<dyn HttpClient>,
     settings: Settings,
     limits: Limits,
 }
@@ -164,6 +182,7 @@ impl App {
             kv: Box::new(kv),
             database: Box::new(database::NoDatabase),
             documents: Box::new(documents::NoDocuments),
+            http_client: Box::new(http_client::NoHttpClient),
             settings,
             limits: Limits::default(),
         };
@@ -190,6 +209,13 @@ impl App {
     /// operation fails with `MongoErr { code = "6", .. }`.
     pub fn with_documents(mut self, documents: impl Documents) -> Self {
         self.documents = Box::new(documents);
+        self
+    }
+
+    /// The app, with the outbound HTTP client its `HttpClient` calls run on. Without one, every
+    /// outbound request fails with `HttpErr { code = "not_allowed", .. }`.
+    pub fn with_http_client(mut self, client: impl HttpClient) -> Self {
+        self.http_client = Box::new(client);
         self
     }
 
@@ -734,6 +760,51 @@ pub extern "C" fn roc_log_warn(message: RocStr) {
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_log_error(message: RocStr) {
     tracing::error!("{}", sanitize_log(message.as_str()));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_http_send(
+    method: RocStr,
+    url: RocStr,
+    headers: RocList<RocPair>,
+    body: RocList<u8>,
+) -> RocHttpResult {
+    let request = OutboundRequest {
+        method: method.as_str().to_owned(),
+        url: url.as_str().to_owned(),
+        headers: headers
+            .as_slice()
+            .iter()
+            .map(|p| (p.first.as_str().to_owned(), p.second.as_str().to_owned()))
+            .collect(),
+        body: body.as_slice().to_vec(),
+    };
+    app(|app| match app.http_client.send(&request) {
+        Ok(resp) => RocHttpResult {
+            body: RocList::from_bytes(&resp.body),
+            error_code: RocStr::empty(),
+            error_message: RocStr::empty(),
+            headers: RocList::from_vec(
+                resp.headers
+                    .iter()
+                    .map(|(k, v)| RocPair {
+                        first: RocStr::new(k),
+                        second: RocStr::new(v),
+                    })
+                    .collect(),
+            ),
+            status: resp.status,
+            ok: true,
+        },
+        Err(err) => RocHttpResult {
+            body: RocList::empty(),
+            error_code: RocStr::new(&err.code),
+            error_message: RocStr::new(&err.message),
+            headers: RocList::empty(),
+            status: 0,
+            ok: false,
+        },
+    })
 }
 
 /// `Postgres.run_host!`: runs one query on the app's database, with the settings of its

@@ -6,6 +6,7 @@ import Platform.Db
 import Platform.Doc
 import Platform.Filter
 import Platform.Http exposing (Request, Response)
+import Platform.HttpClient
 import Platform.Kv
 import Platform.Clock
 import Platform.Sim exposing (Simulation)
@@ -35,6 +36,7 @@ handle! settings req =
             sqlResponse (Db.transaction! (fn _ = Ok "committed"))
         "/mongo/documents" -> mongoResponse (mongoDocuments! req.query)
         "/mongo/count" -> mongoResponse (mongoCount! req.query)
+        "/http/get" -> httpGet! ()
         "/count" -> count! ()
         "/sim" -> Sim.request! (get "/clock")
         "/count/value" ->
@@ -144,6 +146,19 @@ count! () =
                 Err (KvErr message) -> text 503 message
         Err (KvErr message) -> text 503 message
 
+httpGet! : () => Response
+httpGet! () =
+    case HttpClient.get! "https://api.example.com/hello" of
+        Ok resp ->
+            hdr =
+                case List.first resp.headers of
+                    Ok (k, v) -> "${k}=${v}"
+                    Err _ -> ""
+            text 200 "${U16.toStr resp.status}:${hdr}:${body resp}"
+
+        Err (HttpErr problem) ->
+            text 502 "${problem.code}:${problem.message}"
+
 simulations : List Simulation
 simulations =
     [ { name = "the world", settings = settings, run! = world! }
@@ -185,6 +200,28 @@ world! () =
     Sim.check!
         "Mongo is down"
         (String.startsWith "6:" (body (Sim.request! (get "/mongo/count"))))
+    -- Outbound HTTP: unstubbed is not_allowed, stubbed returns reply, down is network.
+    Sim.check!
+        "HttpClient unstubbed"
+        (String.startsWith "not_allowed:" (body (Sim.request! (get "/http/get"))))
+    Sim.httpReply!
+        Get
+        "https://api.example.com/hello"
+        { status = 200
+        , headers = [("x-from", "a heap-allocated sim header value")]
+        , body = Str.toUtf8 "a heap-allocated sim response body"
+        }
+    Sim.equal!
+        "200:x-from=a heap-allocated sim header value:a heap-allocated sim response body"
+        (body (Sim.request! (get "/http/get")))
+    Sim.down! HttpClient
+    Sim.check!
+        "HttpClient is down"
+        (String.startsWith "network:" (body (Sim.request! (get "/http/get"))))
+    Sim.up! HttpClient
+    Sim.equal!
+        "200:x-from=a heap-allocated sim header value:a heap-allocated sim response body"
+        (body (Sim.request! (get "/http/get")))
     -- A failure is reported, and the simulation goes on.
     Sim.equal! "expected" "actual"
     Sim.check! "it goes on" False

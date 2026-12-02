@@ -819,3 +819,32 @@ all that went wrong. An app that defines no `simulations` or `expect!` has
 none: punk adds empty lists in the translation. Examples: `examples/shortener/`,
 `examples/tutorial/notes/` and `test/server-abi/` (a lost update that
 `Sim.together!` finds).
+
+## Outbound HTTP
+
+Outbound HTTP is disabled by default (`NoHttpClient`). To let an app call
+external HTTPS/HTTP services, declare exact origins in `punk.toml` (ADR 0005):
+
+```toml
+[capabilities.http]
+allow = ["https://api.example.com"]
+```
+
+The app calls `Platform.HttpClient` (`HttpClient.get!`, `HttpClient.post!`,
+`HttpClient.send!`), and the wiring attaches `punk-server-http`:
+
+```rust
+let http_client = punk_server_http::Client::from_capabilities_json(CAPABILITIES)?;
+Lockdown::new().allow(&http_client) ...
+let app = punk_server::App::new(clock, random, kv, settings)?
+    .with_http_client(http_client)
+    .with_capabilities_json(CAPABILITIES)?;
+```
+
+`punk-server-http` enforces the exact-origin allow-list, resolves DNS once and
+rejects private/loopback/link-local/metadata IP addresses by default (SSRF and
+DNS-rebinding defense), returns `3xx` redirects verbatim without following
+them, enforces timeouts and response size caps, and grants only the allowed
+ports plus DNS in `Lockdown`. In `expect!` tests and `simulations`, stub
+responses with `Sim.httpReply!` and inject outages with `Sim.down! HttpClient`.
+

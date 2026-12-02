@@ -245,6 +245,25 @@ pub extern "C" fn roc_sim_up(part: u8) {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn roc_sim_http_reply(
+    method: RocStr,
+    url: RocStr,
+    status: u16,
+    headers: RocList<RocPair>,
+    body: RocList<u8>,
+) {
+    #[cfg(feature = "sim")]
+    world::http_reply(
+        method.as_str(),
+        url.as_str(),
+        status,
+        headers.as_slice(),
+        body.as_slice(),
+    );
+    let _ = (method, url, status, headers, body);
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn roc_sim_failed(message: RocStr) {
     #[cfg(feature = "sim")]
     world::failed(message.as_str());
@@ -326,8 +345,8 @@ mod world {
     use super::{RocRequest, Scheduler, set_turn};
     use crate::documents::{Change, Doc, Documents, DocumentsTransaction, Filter, Search, Stage};
     use crate::{
-        App, Database, DbError, Handler, Request, Response, RocResponse, Rows, Settings,
-        Transaction, Value, to_roc_response, with_app,
+        App, Database, DbError, Handler, OutboundResponse, Request, Response, RocResponse, Rows,
+        Settings, SimHttpClient, Transaction, Value, to_roc_response, with_app,
     };
 
     unsafe extern "C" {
@@ -375,6 +394,7 @@ mod world {
         kv: MemKv,
         database_down: Arc<AtomicBool>,
         documents_down: Arc<AtomicBool>,
+        http_client: SimHttpClient,
         seed: u64,
         /// For `Sim.together!`: a new order each time, from the seed.
         together: std::cell::Cell<u64>,
@@ -486,8 +506,31 @@ mod world {
             (0 | 1, false) => w.kv.fail(Faults::None),
             (2, _) => w.database_down.store(down, Ordering::SeqCst),
             (3, _) => w.documents_down.store(down, Ordering::SeqCst),
+            (4, _) => w.http_client.set_down(down),
             _ => {}
         }
+    }
+
+    pub(super) fn http_reply(
+        method: &str,
+        url: &str,
+        status: u16,
+        headers: &[RocPair],
+        body: &[u8],
+    ) {
+        let Some(w) = world() else { return };
+        w.http_client.set_reply(
+            method,
+            url,
+            OutboundResponse {
+                status,
+                headers: headers
+                    .iter()
+                    .map(|p| (p.first.as_str().to_owned(), p.second.as_str().to_owned()))
+                    .collect(),
+                body: body.to_vec(),
+            },
+        );
     }
 
     fn to_request(
@@ -903,13 +946,14 @@ mod world {
             let kv = MemKv::new();
             let database_down = Arc::new(AtomicBool::new(false));
             let documents_down = Arc::new(AtomicBool::new(false));
+            let http_client = SimHttpClient::new();
             let app = match App::new(
                 clock.clone(),
                 SeededRandom::new(seed),
                 kv.clone(),
                 settings.clone(),
             ) {
-                Ok(app) => app,
+                Ok(app) => app.with_http_client(http_client.clone()),
                 Err(bad) => return Outcome::Failed(bad.problems),
             };
             let mut tables = None;
@@ -949,6 +993,7 @@ mod world {
                 kv,
                 database_down,
                 documents_down,
+                http_client,
                 seed,
                 together: std::cell::Cell::new(0),
                 failures: RefCell::new(Vec::new()),

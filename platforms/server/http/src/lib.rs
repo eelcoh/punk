@@ -1,0 +1,1123 @@
+//! Capability-gated outbound HTTP/HTTPS client for punk's server platform (ADR 0005, #104).
+//!
+//! Security properties enforced on every request:
+//! - **Exact-origin allow-list**: only `(scheme, host, port)` origins listed in
+//!   `capabilities.json` (`"capabilities"."http"."allow"`) are permitted.
+//! - **SSRF & DNS-rebinding defense**: DNS is resolved once per request; if any resolved address
+//!   is loopback, private (RFC 1918 / RFC 4193), link-local/metadata (`169.254.0.0/16`,
+//!   `fe80::/10`), CGNAT (`100.64.0.0/10`), unspecified, multicast, or an IPv4-mapped IPv6
+//!   equivalent, the request is rejected (`code = "ssrf"`). The TCP socket connects directly to
+//!   the validated IP address, with TLS SNI and certificate verification pinned to the allowed
+//!   hostname via `rustls` + `webpki-roots`.
+//! - **No automatic redirects**: `3xx` responses are returned directly to the app so a remote
+//!   server cannot redirect requests to disallowed hosts or internal IPs.
+//! - **Strict bounds**: connect, write, and read timeouts plus hard header (64 KiB) and response
+//!   body (default 1 MiB) size caps prevent slowloris and memory-exhaustion attacks.
+//! - **Lockdown integration**: implements `ambit_lockdown::Grants` (`Grant::Connect(port)` for
+//!   each allowed origin port, plus `Grant::Resolve` when any origin uses a hostname).
+
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+
+#[cfg(not(target_os = "hermit"))]
+use ambit_lockdown::{Grant, Grants};
+use punk_server::{
+    HttpClient, HttpError, Limits, Origin, OutboundRequest, OutboundResponse, Scheme, parse_origin,
+    parse_url,
+};
+use rustls::pki_types::ServerName;
+use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+
+/// Default timeout for connect, write, and read operations.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Default maximum response body size (1 MiB).
+pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+
+/// Maximum size of HTTP response status line + headers (64 KiB).
+const MAX_HEADER_BYTES: usize = 64 * 1024;
+
+/// Outbound HTTP/HTTPS client bound to an explicit origin allow-list.
+#[derive(Clone)]
+pub struct Client {
+    allowed: Vec<Origin>,
+    tls: Arc<ClientConfig>,
+    timeout: Duration,
+    max_response_bytes: usize,
+    allow_private_ips: bool,
+}
+
+impl Client {
+    /// Builds a client from the app's `capabilities.json` (written by `punk check --schema`).
+    ///
+    /// Refuses an empty or hand-rolled JSON without a non-empty `"platform"` string (such as `{}`
+    /// written by `build.rs` when `capabilities.json` is missing), parses
+    /// `"capabilities"."http"."allow"`, and caps the outbound timeout at half of
+    /// `"limits"."request-timeout"` (never raising it above [`DEFAULT_TIMEOUT`]) so a single
+    /// outbound call cannot exhaust the inbound request budget.
+    pub fn from_capabilities_json(capabilities_json: &str) -> Result<Self, HttpError> {
+        let doc = punk_server::capabilities::Json::parse(capabilities_json)
+            .map_err(|e| HttpError::new("invalid_request", e))?;
+        match doc.get("platform") {
+            Some(punk_server::capabilities::Json::String(p)) if !p.is_empty() => {}
+            _ => {
+                return Err(HttpError::new(
+                    "invalid_request",
+                    "capabilities.json is missing or empty (no \"platform\"): run `punk check --schema` before building the server",
+                ));
+            }
+        }
+        let raw_origins = punk_server::capabilities::http_allowed_origins(capabilities_json)
+            .map_err(|e| HttpError::new("invalid_request", e))?;
+        let origin_refs: Vec<&str> = raw_origins.iter().map(String::as_str).collect();
+        let mut client = Self::new(&origin_refs)?;
+        let limits = Limits::from_capabilities_json(capabilities_json)
+            .map_err(|e| HttpError::new("invalid_request", e))?;
+        if let Some(request_timeout) = limits.request_timeout {
+            let half = (request_timeout / 2).max(Duration::from_millis(1));
+            client.timeout = DEFAULT_TIMEOUT.min(half);
+        }
+        Ok(client)
+    }
+
+    /// Builds a client allowing only the exact origins in `allowed_origins`
+    /// (e.g. `["https://api.example.com"]`).
+    pub fn new(allowed_origins: &[&str]) -> Result<Self, HttpError> {
+        let mut allowed = Vec::with_capacity(allowed_origins.len());
+        for raw in allowed_origins {
+            let origin = parse_origin(raw)?;
+            if !allowed.contains(&origin) {
+                allowed.push(origin);
+            }
+        }
+        Ok(Self {
+            allowed,
+            tls: default_tls_config(),
+            timeout: DEFAULT_TIMEOUT,
+            max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+            allow_private_ips: false,
+        })
+    }
+
+    /// Sets the total per-request timeout (DNS + connect + write + read).
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// Sets the maximum response body size in bytes.
+    pub fn with_max_response_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_response_bytes = max_bytes;
+        self
+    }
+
+    /// Allows connections to private, loopback, and link-local IP addresses.
+    ///
+    /// Disabled by default (`false`) to prevent SSRF; intended only for local development or
+    /// localhost integration tests.
+    pub fn allow_private_ips(mut self, allow: bool) -> Self {
+        self.allow_private_ips = allow;
+        self
+    }
+
+    /// The canonical allowed origins configured on this client.
+    pub fn allowed_origins(&self) -> &[Origin] {
+        &self.allowed
+    }
+
+    fn resolve_and_validate(
+        &self,
+        origin: &Origin,
+        deadline: Instant,
+    ) -> Result<Vec<SocketAddr>, HttpError> {
+        let addrs: Vec<SocketAddr> = if let Ok(ip) = origin.host.parse::<IpAddr>() {
+            vec![SocketAddr::new(ip, origin.port)]
+        } else {
+            let rem = remaining_timeout(deadline)?;
+            let host = origin.host.clone();
+            let port = origin.port;
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let res = (host.as_str(), port)
+                    .to_socket_addrs()
+                    .map(|iter| iter.collect::<Vec<_>>());
+                let _ = tx.send(res);
+            });
+            match rx.recv_timeout(rem) {
+                Ok(Ok(addrs)) => addrs,
+                Ok(Err(e)) => {
+                    return Err(HttpError::new("network", format!("DNS lookup failed: {e}")));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    return Err(HttpError::new("timeout", "DNS lookup timed out"));
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(HttpError::new("network", "DNS lookup thread terminated"));
+                }
+            }
+        };
+        if addrs.is_empty() {
+            return Err(HttpError::new(
+                "network",
+                format!("DNS lookup returned no addresses for {}", origin.host),
+            ));
+        }
+        if !self.allow_private_ips {
+            for addr in &addrs {
+                if is_blocked_ip(addr.ip()) {
+                    return Err(HttpError::new(
+                        "ssrf",
+                        format!(
+                            "refused connection to non-public address {} for {}",
+                            addr.ip(),
+                            origin.canonical()
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(addrs)
+    }
+}
+
+/// A `TcpStream` wrapper that updates `SO_RCVTIMEO` / `SO_SNDTIMEO` to the remaining time until
+/// `deadline` before every read or write, preventing a multi-phase stall from overrunning the
+/// per-request timeout budget.
+struct DeadlineStream {
+    stream: TcpStream,
+    deadline: Instant,
+}
+
+impl DeadlineStream {
+    fn remaining_io(&self) -> io::Result<Duration> {
+        self.deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::TimedOut, "outbound HTTP request timed out")
+            })
+    }
+}
+
+impl Read for DeadlineStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let rem = self.remaining_io()?;
+            self.stream.set_read_timeout(Some(rem))?;
+            match self.stream.read(buf) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                other => return other,
+            }
+        }
+    }
+}
+
+impl Write for DeadlineStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        loop {
+            let rem = self.remaining_io()?;
+            self.stream.set_write_timeout(Some(rem))?;
+            match self.stream.write(buf) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                other => return other,
+            }
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let rem = self.remaining_io()?;
+        self.stream.set_write_timeout(Some(rem))?;
+        self.stream.flush()
+    }
+}
+
+impl HttpClient for Client {
+    fn send(&self, request: &OutboundRequest) -> Result<OutboundResponse, HttpError> {
+        validate_method(&request.method)?;
+        validate_headers(&request.headers)?;
+        let parsed = parse_url(&request.url)?;
+        if !self.allowed.contains(&parsed.origin) {
+            return Err(HttpError::new(
+                "not_allowed",
+                format!(
+                    "outbound HTTP origin {} is not in [capabilities.http].allow",
+                    parsed.origin.canonical()
+                ),
+            ));
+        }
+
+        let deadline = Instant::now() + self.timeout;
+        let addrs = self.resolve_and_validate(&parsed.origin, deadline)?;
+
+        let mut last_err: Option<io::Error> = None;
+        let mut connected: Option<TcpStream> = None;
+        for addr in addrs {
+            let remaining = remaining_timeout(deadline)?;
+            match TcpStream::connect_timeout(&addr, remaining) {
+                Ok(stream) => {
+                    connected = Some(stream);
+                    break;
+                }
+                Err(e) => last_err = Some(e),
+            }
+        }
+        let stream = connected.ok_or_else(|| match last_err {
+            Some(e) if is_timeout(&e) => {
+                HttpError::new("timeout", format!("connect timed out: {e}"))
+            }
+            Some(e) => HttpError::new("network", format!("connect failed: {e}")),
+            None => HttpError::new("network", "no address could be connected"),
+        })?;
+
+        let deadline_stream = DeadlineStream { stream, deadline };
+        let wire_req = build_http1_request(request, &parsed.origin, &parsed.target);
+        let head_method = request.method.eq_ignore_ascii_case("HEAD");
+
+        match parsed.origin.scheme {
+            Scheme::Http => {
+                let mut s = deadline_stream;
+                send_and_read(
+                    &mut s,
+                    &wire_req,
+                    head_method,
+                    deadline,
+                    self.max_response_bytes,
+                )
+            }
+            Scheme::Https => {
+                let server_name =
+                    ServerName::try_from(parsed.origin.host.clone()).map_err(|e| {
+                        HttpError::new(
+                            "invalid_request",
+                            format!("invalid TLS server name {:?}: {e}", parsed.origin.host),
+                        )
+                    })?;
+                let conn = ClientConnection::new(Arc::clone(&self.tls), server_name)
+                    .map_err(|e| HttpError::new("network", format!("TLS setup failed: {e}")))?;
+                let mut tls_stream = StreamOwned::new(conn, deadline_stream);
+                send_and_read(
+                    &mut tls_stream,
+                    &wire_req,
+                    head_method,
+                    deadline,
+                    self.max_response_bytes,
+                )
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "hermit"))]
+impl Grants for Client {
+    fn grants(&self) -> Vec<Grant> {
+        let mut grants = Vec::new();
+        for origin in &self.allowed {
+            let connect = Grant::Connect(origin.port);
+            if !grants.contains(&connect) {
+                grants.push(connect);
+            }
+            if origin.host.parse::<IpAddr>().is_err() && !grants.contains(&Grant::Resolve) {
+                grants.push(Grant::Resolve);
+            }
+        }
+        grants
+    }
+}
+
+fn default_tls_config() -> Arc<ClientConfig> {
+    let roots = RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    let config =
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("default rustls protocol versions are valid")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+    Arc::new(config)
+}
+
+/// True when `ip` is a loopback, private, link-local (including cloud metadata `169.254.169.254`),
+/// CGNAT (`100.64.0.0/10`), unspecified, broadcast, multicast, reserved, or IPv4-mapped IPv6
+/// equivalent address.
+pub fn is_blocked_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_blocked_v4(v4),
+        IpAddr::V6(v6) => is_blocked_v6(v6),
+    }
+}
+
+fn is_blocked_v4(ip: Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_broadcast()
+        || ip.is_documentation()
+        || ip.is_multicast()
+        || ip.is_unspecified()
+        || a == 0 // 0.0.0.0/8 "this network"
+        || (a == 100 && (64..=127).contains(&b)) // 100.64.0.0/10 CGNAT (RFC 6598)
+        || (a == 192 && b == 0 && c == 0) // 192.0.0.0/24 IETF protocol assignments
+        || (a == 192 && b == 88 && c == 99) // 192.88.99.0/24 deprecated 6to4 relay anycast
+        || (a == 198 && (b == 18 || b == 19)) // 198.18.0.0/15 benchmarking
+        || a >= 240 // 240.0.0.0/4 reserved
+}
+
+fn is_blocked_v6(ip: Ipv6Addr) -> bool {
+    // IPv4-mapped addresses (::ffff:0:0/96): validate the embedded IPv4 address.
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_blocked_v4(v4);
+    }
+    let segs = ip.segments();
+    // Well-known NAT64 / DNS64 prefix (64:ff9b::/96, RFC 6052): validate the embedded IPv4
+    // address so public APIs remain reachable on IPv6-only networks while internal IPv4
+    // destinations stay blocked. Local-use NAT64 (64:ff9b:1::/48) falls outside 2000::/3 and
+    // stays blocked below.
+    if segs[0] == 0x0064
+        && segs[1] == 0xff9b
+        && segs[2] == 0
+        && segs[3] == 0
+        && segs[4] == 0
+        && segs[5] == 0
+    {
+        let embedded = Ipv4Addr::new(
+            (segs[6] >> 8) as u8,
+            (segs[6] & 0xff) as u8,
+            (segs[7] >> 8) as u8,
+            (segs[7] & 0xff) as u8,
+        );
+        return is_blocked_v4(embedded);
+    }
+    // Fail-closed allow-list: only Global Unicast (2000::/3) is permitted. This automatically
+    // blocks unspecified (::), loopback (::1), IPv4-compatible (::/96), IPv4-translated
+    // (::ffff:0:0:0/96), discard-only (100::/64), local-use NAT64 (64:ff9b:1::/48), unique-local
+    // (fc00::/7), link-local (fe80::/10), deprecated site-local (fec0::/10), multicast
+    // (ff00::/8), and all reserved/unallocated prefixes.
+    if (segs[0] & 0xe000) != 0x2000 {
+        return true;
+    }
+    // Special-purpose ranges inside 2000::/3:
+    // - 2001::/23: IETF protocol assignments (includes Teredo 2001::/32, Benchmarking
+    //   2001:2::/48, ORCHID 2001:10::/28 and ORCHIDv2 2001:20::/28)
+    // - 2001:db8::/32: documentation (RFC 3849)
+    // - 2002::/16: deprecated 6to4 (RFC 3056 / RFC 7526), which embeds IPv4 addresses
+    // - 3fff::/20: documentation (RFC 9637)
+    (segs[0] == 0x2001 && (segs[1] & 0xfe00) == 0x0000)
+        || (segs[0] == 0x2001 && segs[1] == 0x0db8)
+        || segs[0] == 0x2002
+        || (segs[0] == 0x3fff && (segs[1] & 0xf000) == 0x0000)
+}
+
+fn is_tchar(b: u8) -> bool {
+    b.is_ascii_alphanumeric()
+        || matches!(
+            b,
+            b'!' | b'#'
+                | b'$'
+                | b'%'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'+'
+                | b'-'
+                | b'.'
+                | b'^'
+                | b'_'
+                | b'`'
+                | b'|'
+                | b'~'
+        )
+}
+
+fn validate_method(method: &str) -> Result<(), HttpError> {
+    if method.is_empty() || !method.bytes().all(is_tchar) {
+        return Err(HttpError::new(
+            "invalid_request",
+            format!("invalid HTTP method: {method:?}"),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_headers(headers: &[(String, String)]) -> Result<(), HttpError> {
+    for (name, value) in headers {
+        if name.is_empty() || !name.bytes().all(is_tchar) {
+            return Err(HttpError::new(
+                "invalid_request",
+                format!("invalid HTTP header name: {name:?}"),
+            ));
+        }
+        if name.eq_ignore_ascii_case("host")
+            || name.eq_ignore_ascii_case("content-length")
+            || name.eq_ignore_ascii_case("transfer-encoding")
+            || name.eq_ignore_ascii_case("connection")
+        {
+            return Err(HttpError::new(
+                "invalid_request",
+                format!(
+                    "header {name:?} is managed by the HTTP client and may not be set directly"
+                ),
+            ));
+        }
+        if value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
+            return Err(HttpError::new(
+                "invalid_request",
+                format!("header {name:?} value contains CR, LF, or NUL"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn build_http1_request(req: &OutboundRequest, origin: &Origin, target: &str) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(256 + req.body.len());
+    let _ = write!(
+        buf,
+        "{} {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n",
+        req.method,
+        target,
+        origin.host_header()
+    );
+    if !req.body.is_empty()
+        || req.method.eq_ignore_ascii_case("POST")
+        || req.method.eq_ignore_ascii_case("PUT")
+        || req.method.eq_ignore_ascii_case("PATCH")
+    {
+        let _ = write!(buf, "Content-Length: {}\r\n", req.body.len());
+    }
+    for (name, value) in &req.headers {
+        let _ = write!(buf, "{name}: {value}\r\n");
+    }
+    buf.extend_from_slice(b"\r\n");
+    buf.extend_from_slice(&req.body);
+    buf
+}
+
+fn remaining_timeout(deadline: Instant) -> Result<Duration, HttpError> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|d| !d.is_zero())
+        .ok_or_else(|| HttpError::new("timeout", "outbound HTTP request timed out"))
+}
+
+fn is_timeout(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+    )
+}
+
+fn map_io_err(context: &str, err: io::Error) -> HttpError {
+    if is_timeout(&err) {
+        HttpError::new("timeout", format!("{context}: {err}"))
+    } else {
+        HttpError::new("network", format!("{context}: {err}"))
+    }
+}
+
+fn send_and_read<S: Read + Write>(
+    stream: &mut S,
+    wire_req: &[u8],
+    head_method: bool,
+    deadline: Instant,
+    max_response_bytes: usize,
+) -> Result<OutboundResponse, HttpError> {
+    stream
+        .write_all(wire_req)
+        .map_err(|e| map_io_err("write failed", e))?;
+    stream.flush().map_err(|e| map_io_err("flush failed", e))?;
+
+    // Read until end of header block (`\r\n\r\n`), capped at MAX_HEADER_BYTES.
+    let mut raw = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        remaining_timeout(deadline)?;
+        if let Some(pos) = find_header_end(&raw) {
+            break pos;
+        }
+        if raw.len() >= MAX_HEADER_BYTES {
+            return Err(HttpError::new(
+                "too_large",
+                "response headers exceeded 64 KiB limit",
+            ));
+        }
+        let n = stream
+            .read(&mut chunk)
+            .map_err(|e| map_io_err("read headers failed", e))?;
+        if n == 0 {
+            return Err(HttpError::new(
+                "network",
+                "connection closed before HTTP response headers completed",
+            ));
+        }
+        raw.extend_from_slice(&chunk[..n]);
+    };
+
+    let header_bytes = &raw[..header_end];
+    let leftover = &raw[header_end + 4..];
+
+    let header_text = std::str::from_utf8(header_bytes)
+        .map_err(|_| HttpError::new("network", "response headers are not valid UTF-8"))?;
+    let mut lines = header_text.split("\r\n");
+    let status_line = lines
+        .next()
+        .ok_or_else(|| HttpError::new("network", "empty HTTP response"))?;
+    let status = parse_status_line(status_line)?;
+
+    let mut headers = Vec::new();
+    let mut content_length: Option<usize> = None;
+    let mut chunked = false;
+
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        let Some((name, value)) = line.split_once(':') else {
+            return Err(HttpError::new("network", "malformed HTTP response header"));
+        };
+        let lower_name = name.trim().to_ascii_lowercase();
+        let trimmed_val = value.trim().to_owned();
+        if lower_name == "content-length" {
+            let parsed_len: usize = trimmed_val.parse().map_err(|_| {
+                HttpError::new(
+                    "network",
+                    format!("invalid Content-Length: {trimmed_val:?}"),
+                )
+            })?;
+            if let Some(prev) = content_length
+                && prev != parsed_len
+            {
+                return Err(HttpError::new(
+                    "network",
+                    "conflicting Content-Length headers",
+                ));
+            }
+            content_length = Some(parsed_len);
+        } else if lower_name == "transfer-encoding"
+            && trimmed_val
+                .split(',')
+                .any(|part| part.trim().eq_ignore_ascii_case("chunked"))
+        {
+            chunked = true;
+        }
+        headers.push((lower_name, trimmed_val));
+    }
+
+    let body = if head_method || status == 204 || status == 304 || (100..200).contains(&status) {
+        Vec::new()
+    } else if chunked {
+        read_chunked_body(stream, leftover, deadline, max_response_bytes)?
+    } else if let Some(len) = content_length {
+        if len > max_response_bytes {
+            return Err(HttpError::new(
+                "too_large",
+                format!("response body ({len} bytes) exceeds limit of {max_response_bytes} bytes"),
+            ));
+        }
+        read_exact_body(stream, leftover, len, deadline)?
+    } else {
+        read_eof_body(stream, leftover, deadline, max_response_bytes)?
+    };
+
+    Ok(OutboundResponse {
+        status,
+        headers,
+        body,
+    })
+}
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n")
+}
+
+fn parse_status_line(line: &str) -> Result<u16, HttpError> {
+    let mut parts = line.splitn(3, ' ');
+    let version = parts
+        .next()
+        .ok_or_else(|| HttpError::new("network", "missing HTTP version"))?;
+    if !version.starts_with("HTTP/1.") {
+        return Err(HttpError::new(
+            "network",
+            format!("unexpected HTTP version {version:?}"),
+        ));
+    }
+    let code_str = parts
+        .next()
+        .ok_or_else(|| HttpError::new("network", "missing HTTP status code"))?;
+    let status: u16 = code_str
+        .parse()
+        .map_err(|_| HttpError::new("network", format!("invalid HTTP status {code_str:?}")))?;
+    if !(100..=999).contains(&status) {
+        return Err(HttpError::new(
+            "network",
+            format!("HTTP status {status} out of range"),
+        ));
+    }
+    Ok(status)
+}
+
+fn read_exact_body<S: Read>(
+    stream: &mut S,
+    leftover: &[u8],
+    len: usize,
+    deadline: Instant,
+) -> Result<Vec<u8>, HttpError> {
+    let mut body = Vec::with_capacity(len);
+    let take = leftover.len().min(len);
+    body.extend_from_slice(&leftover[..take]);
+    let mut buf = [0u8; 8192];
+    while body.len() < len {
+        remaining_timeout(deadline)?;
+        let want = (len - body.len()).min(buf.len());
+        let n = stream
+            .read(&mut buf[..want])
+            .map_err(|e| map_io_err("read body failed", e))?;
+        if n == 0 {
+            return Err(HttpError::new(
+                "network",
+                "connection closed before Content-Length bytes were received",
+            ));
+        }
+        body.extend_from_slice(&buf[..n]);
+    }
+    Ok(body)
+}
+
+fn read_eof_body<S: Read>(
+    stream: &mut S,
+    leftover: &[u8],
+    deadline: Instant,
+    max_bytes: usize,
+) -> Result<Vec<u8>, HttpError> {
+    if leftover.len() > max_bytes {
+        return Err(HttpError::new(
+            "too_large",
+            format!("response body exceeds limit of {max_bytes} bytes"),
+        ));
+    }
+    let mut body = leftover.to_vec();
+    let mut buf = [0u8; 8192];
+    loop {
+        remaining_timeout(deadline)?;
+        let n = match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            // Do not swallow UnexpectedEof: over TLS, rustls returns UnexpectedEof when the peer
+            // closes TCP without a TLS close_notify (possible truncation), whereas a clean EOF
+            // (plain TCP FIN or verified TLS close_notify) returns Ok(0).
+            Err(e) => return Err(map_io_err("read body failed", e)),
+        };
+        if body.len().saturating_add(n) > max_bytes {
+            return Err(HttpError::new(
+                "too_large",
+                format!("response body exceeds limit of {max_bytes} bytes"),
+            ));
+        }
+        body.extend_from_slice(&buf[..n]);
+    }
+    Ok(body)
+}
+
+fn read_chunked_body<S: Read>(
+    stream: &mut S,
+    leftover: &[u8],
+    deadline: Instant,
+    max_bytes: usize,
+) -> Result<Vec<u8>, HttpError> {
+    let mut raw = leftover.to_vec();
+    let mut pos = 0usize;
+    let mut out = Vec::new();
+    let mut tmp = [0u8; 4096];
+
+    loop {
+        // Ensure we have the chunk-size line ending with `\r\n`.
+        let crlf = loop {
+            if let Some(rel) = raw[pos..].windows(2).position(|w| w == b"\r\n") {
+                break pos + rel;
+            }
+            if raw.len() - pos > 1024 {
+                return Err(HttpError::new("network", "chunk size line too long"));
+            }
+            remaining_timeout(deadline)?;
+            let n = stream
+                .read(&mut tmp)
+                .map_err(|e| map_io_err("read chunk header failed", e))?;
+            if n == 0 {
+                return Err(HttpError::new(
+                    "network",
+                    "unexpected EOF while reading chunked response",
+                ));
+            }
+            raw.extend_from_slice(&tmp[..n]);
+        };
+
+        let size_line = std::str::from_utf8(&raw[pos..crlf])
+            .map_err(|_| HttpError::new("network", "chunk size is not UTF-8"))?;
+        let size_hex = size_line.split(';').next().unwrap_or("").trim();
+        let chunk_len = usize::from_str_radix(size_hex, 16)
+            .map_err(|_| HttpError::new("network", format!("invalid chunk size {size_hex:?}")))?;
+        pos = crlf + 2;
+
+        if chunk_len == 0 {
+            break;
+        }
+        if out.len().saturating_add(chunk_len) > max_bytes {
+            return Err(HttpError::new(
+                "too_large",
+                format!("chunked response body exceeds limit of {max_bytes} bytes"),
+            ));
+        }
+
+        // Ensure we have `chunk_len` bytes + trailing `\r\n`.
+        let need = chunk_len + 2;
+        while raw.len() - pos < need {
+            remaining_timeout(deadline)?;
+            let n = stream
+                .read(&mut tmp)
+                .map_err(|e| map_io_err("read chunk body failed", e))?;
+            if n == 0 {
+                return Err(HttpError::new(
+                    "network",
+                    "unexpected EOF inside chunked response body",
+                ));
+            }
+            raw.extend_from_slice(&tmp[..n]);
+        }
+        out.extend_from_slice(&raw[pos..pos + chunk_len]);
+        if &raw[pos + chunk_len..pos + chunk_len + 2] != b"\r\n" {
+            return Err(HttpError::new("network", "missing CRLF after chunk body"));
+        }
+        pos += need;
+        if pos > 8192 {
+            raw.drain(..pos);
+            pos = 0;
+        }
+    }
+
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::thread;
+
+    fn spawn_once(reply: &'static [u8], delay: Option<Duration>) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut req_buf = [0u8; 4096];
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = stream.read(&mut req_buf);
+                if let Some(d) = delay {
+                    thread::sleep(d);
+                }
+                let _ = stream.write_all(reply);
+                let _ = stream.flush();
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn ssrf_ip_filter_blocks_private_loopback_metadata_and_special_v6() {
+        for blocked in [
+            "127.0.0.1",
+            "127.255.255.254",
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "192.88.99.1",
+            "224.0.0.1",
+            "::1",
+            "::",
+            "::7f00:1",
+            "::a00:1",
+            "::ffff:0:7f00:1",
+            "100::1",
+            "2001::1",
+            "2001:db8::1",
+            "2002:7f00:1::",
+            "2002:a9fe:a9fe::",
+            "3fff::1",
+            "64:ff9b::127.0.0.1",
+            "64:ff9b::169.254.169.254",
+            "64:ff9b:1::93.184.216.34",
+            "fc00::1",
+            "fd12:3456::1",
+            "fe80::1",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.169.254",
+            "::ffff:10.0.0.1",
+        ] {
+            let ip: IpAddr = blocked.parse().unwrap();
+            assert!(is_blocked_ip(ip), "expected {blocked} to be blocked");
+        }
+        for public in [
+            "93.184.216.34",
+            "1.1.1.1",
+            "2606:2800:220:1:248:1893:25c8:1946",
+            "2001:4860:4860::8888",
+            "::ffff:93.184.216.34",
+            "64:ff9b::93.184.216.34",
+        ] {
+            let ip: IpAddr = public.parse().unwrap();
+            assert!(!is_blocked_ip(ip), "expected {public} to be allowed");
+        }
+    }
+
+    #[test]
+    fn capabilities_json_and_lockdown_grants_match_allowed_origins() {
+        let json = r#"{
+          "platform": "server",
+          "capabilities": {
+            "http": {
+              "allow": [
+                "https://api.example.com",
+                "https://hooks.example.com:8443",
+                "https://1.1.1.1"
+              ]
+            }
+          },
+          "limits": { "request-timeout": "3s" },
+          "uses": []
+        }"#;
+        let client = Client::from_capabilities_json(json).unwrap();
+        assert_eq!(client.allowed_origins().len(), 3);
+        assert_eq!(client.timeout, Duration::from_millis(1500));
+
+        // Large inbound request-timeout never raises outbound timeout above DEFAULT_TIMEOUT.
+        let large_json = r#"{
+          "platform": "server",
+          "capabilities": { "http": { "allow": ["https://api.example.com"] } },
+          "limits": { "request-timeout": "60s" },
+          "uses": []
+        }"#;
+        let large = Client::from_capabilities_json(large_json).unwrap();
+        assert_eq!(large.timeout, DEFAULT_TIMEOUT);
+
+        #[cfg(not(target_os = "hermit"))]
+        {
+            let grants = client.grants();
+            assert_eq!(
+                grants,
+                vec![Grant::Connect(443), Grant::Resolve, Grant::Connect(8443)]
+            );
+        }
+
+        // Empty `{}` without `"platform"` is refused.
+        assert!(Client::from_capabilities_json("{}").is_err());
+    }
+
+    #[test]
+    fn allow_list_ssrf_redirects_chunked_size_cap_and_timeout() {
+        // 1. Default client blocks loopback with `ssrf` even when 127.0.0.1 is in allow-list.
+        let port = spawn_once(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", None);
+        let origin = format!("http://127.0.0.1:{port}");
+        let strict = Client::new(&[&origin]).unwrap();
+        let err = strict
+            .send(&OutboundRequest {
+                method: "GET".into(),
+                url: format!("{origin}/test"),
+                headers: vec![],
+                body: vec![],
+            })
+            .unwrap_err();
+        assert_eq!(err.code, "ssrf");
+
+        // Disallowed origin fails with `not_allowed` before touching DNS/network.
+        let err = strict
+            .send(&OutboundRequest {
+                method: "GET".into(),
+                url: "https://evil.example.com/steal".into(),
+                headers: vec![],
+                body: vec![],
+            })
+            .unwrap_err();
+        assert_eq!(err.code, "not_allowed");
+
+        // Header injection / Host override is refused with `invalid_request`.
+        let err = strict
+            .send(&OutboundRequest {
+                method: "GET".into(),
+                url: format!("{origin}/test"),
+                headers: vec![("Host".into(), "evil.example.com".into())],
+                body: vec![],
+            })
+            .unwrap_err();
+        assert_eq!(err.code, "invalid_request");
+
+        // 2. Roundtrip with allow_private_ips(true) succeeds.
+        let local = Client::new(&[&origin]).unwrap().allow_private_ips(true);
+        let resp = local
+            .send(&OutboundRequest {
+                method: "GET".into(),
+                url: format!("{origin}/test"),
+                headers: vec![("x-test".into(), "1".into())],
+                body: vec![],
+            })
+            .unwrap();
+        assert_eq!(resp.status, 200);
+        assert_eq!(resp.body, b"ok");
+
+        // 3. 302 redirect is returned verbatim (NOT followed to disallowed target).
+        let rport = spawn_once(
+            b"HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest/meta-data/\r\nContent-Length: 0\r\n\r\n",
+            None,
+        );
+        let rorigin = format!("http://127.0.0.1:{rport}");
+        let rclient = Client::new(&[&rorigin]).unwrap().allow_private_ips(true);
+        let rresp = rclient
+            .send(&OutboundRequest {
+                method: "GET".into(),
+                url: format!("{rorigin}/redir"),
+                headers: vec![],
+                body: vec![],
+            })
+            .unwrap();
+        assert_eq!(rresp.status, 302);
+        assert!(
+            rresp
+                .headers
+                .iter()
+                .any(|(k, v)| k == "location" && v.contains("169.254.169.254"))
+        );
+
+        // 4. Chunked transfer encoding decodes cleanly and enforces max_response_bytes.
+        let cport = spawn_once(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n",
+            None,
+        );
+        let corigin = format!("http://127.0.0.1:{cport}");
+        let cclient = Client::new(&[&corigin]).unwrap().allow_private_ips(true);
+        let cresp = cclient
+            .send(&OutboundRequest {
+                method: "GET".into(),
+                url: format!("{corigin}/chunked"),
+                headers: vec![],
+                body: vec![],
+            })
+            .unwrap();
+        assert_eq!(cresp.body, b"hello world");
+
+        // Oversized response is rejected with `too_large`.
+        let bport = spawn_once(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n01234567890123456789",
+            None,
+        );
+        let borigin = format!("http://127.0.0.1:{bport}");
+        let bclient = Client::new(&[&borigin])
+            .unwrap()
+            .allow_private_ips(true)
+            .with_max_response_bytes(10);
+        let berr = bclient
+            .send(&OutboundRequest {
+                method: "GET".into(),
+                url: format!("{borigin}/big"),
+                headers: vec![],
+                body: vec![],
+            })
+            .unwrap_err();
+        assert_eq!(berr.code, "too_large");
+
+        // 5. Slow response hits `timeout`.
+        let tport = spawn_once(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
+            Some(Duration::from_millis(300)),
+        );
+        let torigin = format!("http://127.0.0.1:{tport}");
+        let tclient = Client::new(&[&torigin])
+            .unwrap()
+            .allow_private_ips(true)
+            .with_timeout(Duration::from_millis(80));
+        let terr = tclient
+            .send(&OutboundRequest {
+                method: "GET".into(),
+                url: format!("{torigin}/slow"),
+                headers: vec![],
+                body: vec![],
+            })
+            .unwrap_err();
+        assert_eq!(terr.code, "timeout");
+    }
+
+    #[test]
+    fn deadline_is_not_overrun_across_multiple_read_phases() {
+        // Server delays headers by 150ms, then stalls indefinitely on body. With a 250ms budget,
+        // DeadlineStream must shorten SO_RCVTIMEO to ~100ms for the body read instead of waiting
+        // another full 250ms.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut req_buf = [0u8; 4096];
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = stream.read(&mut req_buf);
+                thread::sleep(Duration::from_millis(150));
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n");
+                let _ = stream.flush();
+                thread::sleep(Duration::from_secs(2));
+            }
+        });
+
+        let origin = format!("http://127.0.0.1:{port}");
+        let client = Client::new(&[&origin])
+            .unwrap()
+            .allow_private_ips(true)
+            .with_timeout(Duration::from_millis(250));
+        let started = Instant::now();
+        let err = client
+            .send(&OutboundRequest {
+                method: "GET".into(),
+                url: format!("{origin}/stall"),
+                headers: vec![],
+                body: vec![],
+            })
+            .unwrap_err();
+        let elapsed = started.elapsed();
+        assert_eq!(err.code, "timeout");
+        assert!(
+            elapsed < Duration::from_millis(380),
+            "deadline overran across phases: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn read_eof_body_rejects_unexpected_eof_as_network_error() {
+        struct TruncatedTls {
+            sent: bool,
+        }
+        impl Read for TruncatedTls {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if !self.sent {
+                    self.sent = true;
+                    buf[..4].copy_from_slice(b"part");
+                    Ok(4)
+                } else {
+                    Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "peer closed connection without sending TLS close_notify",
+                    ))
+                }
+            }
+        }
+
+        let mut reader = TruncatedTls { sent: false };
+        let err = read_eof_body(
+            &mut reader,
+            b"",
+            Instant::now() + Duration::from_secs(1),
+            1024,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "network");
+    }
+}

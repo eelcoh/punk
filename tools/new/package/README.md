@@ -37,20 +37,26 @@ package style guidance.
 
 ## Publish
 
-Push a tag, and `.github/workflows/release.yml` tests the package, bundles
-it with `punk bundle` and attaches the bundle to a GitHub release:
+Semantic versioning is enforced by the compiler (starting at `1.0.0`): `punk diff`
+shows the public API change from a previous version (`PATCH`, `MINOR` or `MAJOR`),
+and `punk bump` sets `version` in `punk.toml` from the last `v*` release tag:
 
 ```
-git tag v0.1.0 && git push origin v0.1.0
+punk bump
+git commit -am "Release 1.0.0"
+git tag v1.0.0 && git push origin main v1.0.0
 ```
 
-The release notes give the URL for `punk.toml` or the app header. The file name is the
-BLAKE3 hash of the bundle, and the compiler checks it after downloading, so
-the URL pins exactly these files:
+`.github/workflows/release.yml` checks that the tag satisfies the API diff
+(`punk bump --check`), runs the tests, bundles the package with `punk bundle`
+and attaches the bundle to a GitHub release. The release notes give the URL for
+`punk.toml` or the app header. The file name is the BLAKE3 hash of the bundle,
+and the compiler checks it after downloading, so the URL pins exactly these
+files:
 
 ```
-app [main!] { Platform: platform "cli", Library: "https://github.com/<you>/@app@/releases/download/v0.1.0/<hash>.tar.zst" }
+app [main!] { Platform: platform "cli", Library: "https://github.com/<you>/@app@/releases/download/v1.0.0/<hash>.tar.zst" }
 ```
 
-A new version is a new tag and a new URL; an app moves to it by changing
-its header. To bundle by hand: `punk bundle --output-dir dist main.roc`.
+To compare two versions or bundles directly: `punk diff v1.0.0 .`. To bundle by
+hand: `punk bundle --output-dir dist main.roc`.

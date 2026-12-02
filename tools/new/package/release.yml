@@ -1,8 +1,10 @@
-# Publishes this package: on a tag `v*` (`git tag v0.1.0 && git push origin
-# v0.1.0`), test it with punk @version@, bundle it with `punk bundle`, and
-# attach the bundle to a GitHub release. The bundle's name is the BLAKE3 hash
-# of its contents, so the URL pins exactly these files: an app that uses
-# it gets these files or an error, never other code.
+# Publishes this package: on a tag `v*` (`punk bump && git commit -am "Release 1.0.0"
+# && git tag v1.0.0 && git push origin main v1.0.0`), verify the version bump
+# against the compiler API diff (`punk bump --check`), test it with punk
+# @version@, bundle it with `punk bundle`, and attach the bundle to a GitHub
+# release. The bundle's name is the BLAKE3 hash of its contents, so the URL
+# pins exactly these files: an app that uses it gets these files or an error,
+# never other code.
 
 name: release
 
@@ -22,6 +24,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # ratchet:actions/checkout@v6.0.2
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Install punk
         env:
           PUNK_VERSION: '@version@'
@@ -29,7 +32,10 @@ jobs:
           curl --proto '=https' -fsSL "https://raw.githubusercontent.com/eelcoh/punk/$PUNK_VERSION/install.sh" | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Test
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
+          punk bump --check --tag "$TAG"
           punk fmt --check *.punk test/*.punk
           punk test test/PackageTest.punk
       - name: Bundle

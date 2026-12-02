@@ -68,15 +68,20 @@ pub const TableSummary = struct {
 pub const ValueExport = struct {
     name: []const u8,
     signature: []const u8,
+    canonical: []const u8 = "",
 };
 
 pub const TypeExport = struct {
     name: []const u8,
+    params: []const []const u8 = &.{},
     is_alias: bool,
     /// True when a nominal type is exposed without `(..)` so callers cannot
     /// construct or pattern-match its tags directly (#52).
     is_opaque: bool,
     tags: []const []const u8,
+    alias_type: []const u8 = "",
+    constructors: []const []const u8 = &.{},
+    canonical: []const u8 = "",
 };
 
 pub const ModuleApi = struct {
@@ -84,6 +89,21 @@ pub const ModuleApi = struct {
     file: []const u8,
     values: []const ValueExport,
     types: []const TypeExport,
+};
+
+/// Module-level type environment for resolving qualified/imported/local type
+/// names and expanding `type alias` definitions across a package (ADR 0003).
+pub const ModTypeEnv = struct {
+    mod_name: []const u8,
+    local_types: std.StringHashMapUnmanaged(void) = .empty,
+    module_aliases: std.StringHashMapUnmanaged([]const u8) = .empty,
+    exposed_imports: std.StringHashMapUnmanaged([]const u8) = .empty,
+};
+
+pub const PackageAlias = struct {
+    env: *const ModTypeEnv,
+    params: []const []const u8,
+    ty: *const tr.Type,
 };
 
 pub const Snapshot = struct {
@@ -524,7 +544,11 @@ pub fn diff(a: Allocator, base: Snapshot, head: Snapshot) Allocator.Error!Diff {
             var val_changes: std.ArrayList(NamedChange) = .empty;
             for (hm.values) |hv| {
                 if (findValue(bm.values, hv.name)) |bv| {
-                    if (!std.mem.eql(u8, bv.signature, hv.signature)) {
+                    const changed = if (bv.canonical.len > 0 and hv.canonical.len > 0)
+                        !std.mem.eql(u8, bv.canonical, hv.canonical)
+                    else
+                        !std.mem.eql(u8, bv.signature, hv.signature);
+                    if (changed) {
                         try val_changes.append(a, .{ .name = hv.name, .before = bv.signature, .after = hv.signature, .escalation = true });
                         try escalations.append(a, try std.fmt.allocPrint(
                             a,
@@ -552,20 +576,26 @@ pub fn diff(a: Allocator, base: Snapshot, head: Snapshot) Allocator.Error!Diff {
                 const hdesc = try describeTypeExport(a, ht);
                 if (findTypeExport(bm.types, ht.name)) |bt| {
                     const bdesc = try describeTypeExport(a, bt);
-                    if (!std.mem.eql(u8, bdesc, hdesc)) {
+                    const changed = if (bt.canonical.len > 0 and ht.canonical.len > 0)
+                        !std.mem.eql(u8, bt.canonical, ht.canonical)
+                    else
+                        !std.mem.eql(u8, bdesc, hdesc);
+                    if (changed) {
+                        const before_txt = if (std.mem.eql(u8, bdesc, hdesc)) try formatTypeExport(a, bt) else bdesc;
+                        const after_txt = if (std.mem.eql(u8, bdesc, hdesc)) try formatTypeExport(a, ht) else hdesc;
                         const opened = bt.is_opaque and !ht.is_opaque;
-                        try type_changes.append(a, .{ .name = ht.name, .before = bdesc, .after = hdesc, .escalation = true });
+                        try type_changes.append(a, .{ .name = ht.name, .before = before_txt, .after = after_txt, .escalation = true });
                         if (opened) {
                             try escalations.append(a, try std.fmt.allocPrint(
                                 a,
                                 "Opaque type {s} now exposes constructors ({s})",
-                                .{ try mdCode(a, try std.fmt.allocPrint(a, "{s}.{s}", .{ hm.name, ht.name })), try mdCode(a, hdesc) },
+                                .{ try mdCode(a, try std.fmt.allocPrint(a, "{s}.{s}", .{ hm.name, ht.name })), try mdCode(a, after_txt) },
                             ));
                         } else {
                             try escalations.append(a, try std.fmt.allocPrint(
                                 a,
                                 "Exposed type {s} changed: {s} -> {s}",
-                                .{ try mdCode(a, try std.fmt.allocPrint(a, "{s}.{s}", .{ hm.name, ht.name })), try mdCode(a, bdesc), try mdCode(a, hdesc) },
+                                .{ try mdCode(a, try std.fmt.allocPrint(a, "{s}.{s}", .{ hm.name, ht.name })), try mdCode(a, before_txt), try mdCode(a, after_txt) },
                             ));
                         }
                     }
@@ -1012,6 +1042,29 @@ fn describeTypeExport(a: Allocator, t: TypeExport) Allocator.Error![]const u8 {
     return out.items;
 }
 
+/// Formats an exposed type declaration in full punk syntax for API diffs
+/// (`type alias Pair a = (a, a)`, `type Token` for opaque, `type Res a = Ok a | Err Str`).
+pub fn formatTypeExport(a: Allocator, t: TypeExport) Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(a, if (t.is_alias) "type alias " else "type ");
+    try out.appendSlice(a, t.name);
+    for (t.params) |p| {
+        try out.append(a, ' ');
+        try out.appendSlice(a, p);
+    }
+    if (t.is_alias) {
+        try out.appendSlice(a, " = ");
+        try out.appendSlice(a, t.alias_type);
+    } else if (!t.is_opaque and t.constructors.len > 0) {
+        try out.appendSlice(a, " = ");
+        for (t.constructors, 0..) |ctor, i| {
+            if (i > 0) try out.appendSlice(a, " | ");
+            try out.appendSlice(a, ctor);
+        }
+    }
+    return out.items;
+}
+
 /// Converts a parsed `punk.toml` `Manifest`'s `[capabilities]` grants into
 /// normalized sorted tokens matching `capabilities.json` (`"clock"`,
 /// `"files write"`, `"postgres notes read"`, `"mongo links"`).
@@ -1119,14 +1172,91 @@ fn extractHeaderPackages(a: Allocator, src: []const u8) Allocator.Error![]capabi
     return out.items;
 }
 
-fn extractModuleApi(a: Allocator, file: []const u8, items: []const tr.Item) Allocator.Error!?ModuleApi {
+/// Parses the `module <Name>` header of `items`, returning `<Name>` or null.
+pub fn parseModuleHeaderName(items: []const tr.Item) ?[]const u8 {
     if (items.len == 0 or items[0].kind != .raw) return null;
     const raw = items[0].kind.raw;
     if (!std.mem.startsWith(u8, raw, "module ")) return null;
     const rest = std.mem.trimStart(u8, raw["module ".len..], " \t");
     const name_end = std.mem.findAny(u8, rest, " \t\n\r") orelse rest.len;
     if (name_end == 0) return null;
-    const mod_name = rest[0..name_end];
+    return rest[0..name_end];
+}
+
+/// Builds the module type environment (`local_types`, `module_aliases`, `exposed_imports`)
+/// and registers all `type alias` definitions of `items` into `aliases`.
+pub fn collectModuleAliases(
+    a: Allocator,
+    items: []const tr.Item,
+    aliases: *std.StringHashMapUnmanaged(PackageAlias),
+) Allocator.Error!?*const ModTypeEnv {
+    const mod_name = parseModuleHeaderName(items) orelse return null;
+    const env = try arenaAllocEnv(a, mod_name, items);
+    for (items) |it| {
+        if (it.kind == .type_alias) {
+            const ta = it.kind.type_alias;
+            const key = try std.fmt.allocPrint(a, "{s}.{s}", .{ mod_name, ta.name });
+            try aliases.put(a, key, .{ .env = env, .params = ta.params, .ty = ta.ty });
+        }
+    }
+    return env;
+}
+
+fn arenaAllocEnv(a: Allocator, mod_name: []const u8, items: []const tr.Item) Allocator.Error!*const ModTypeEnv {
+    const env = try a.create(ModTypeEnv);
+    env.* = .{ .mod_name = mod_name };
+    for (items) |it| switch (it.kind) {
+        .type_alias => |ta| try env.local_types.put(a, ta.name, {}),
+        .type_nominal => |tn| try env.local_types.put(a, tn.name, {}),
+        .raw => |raw| {
+            const imp = tr.Emitter.parseImport(raw) orelse continue;
+            const full_mod = if (imp.package) |pkg| blk: {
+                const cap_pkg = try a.dupe(u8, pkg);
+                if (cap_pkg.len > 0) cap_pkg[0] = std.ascii.toUpper(cap_pkg[0]);
+                break :blk try std.fmt.allocPrint(a, "{s}.{s}", .{ cap_pkg, imp.module });
+            } else imp.module;
+            try env.module_aliases.put(a, imp.alias, full_mod);
+            if (imp.exposing) |exp_raw| {
+                const parsed = try interface.parseExposing(a, exp_raw, tr.snake);
+                if (parsed) |ex| {
+                    var tit = ex.types.keyIterator();
+                    while (tit.next()) |tname| {
+                        const qual = try std.fmt.allocPrint(a, "{s}.{s}", .{ full_mod, tname.* });
+                        try env.exposed_imports.put(a, tname.*, qual);
+                    }
+                }
+            }
+        },
+        else => {},
+    };
+    return env;
+}
+
+pub fn extractModuleApi(a: Allocator, file: []const u8, items: []const tr.Item) Allocator.Error!?ModuleApi {
+    var local_aliases: std.StringHashMapUnmanaged(PackageAlias) = .empty;
+    const env = (try collectModuleAliases(a, items, &local_aliases)) orelse return null;
+    return extractModuleApiWithEnv(a, file, items, env, &local_aliases);
+}
+
+pub fn extractModuleApiWithAliases(
+    a: Allocator,
+    file: []const u8,
+    items: []const tr.Item,
+    env: *const ModTypeEnv,
+    aliases: *const std.StringHashMapUnmanaged(PackageAlias),
+) Allocator.Error!?ModuleApi {
+    return extractModuleApiWithEnv(a, file, items, env, aliases);
+}
+
+fn extractModuleApiWithEnv(
+    a: Allocator,
+    file: []const u8,
+    items: []const tr.Item,
+    env: *const ModTypeEnv,
+    aliases: *const std.StringHashMapUnmanaged(PackageAlias),
+) Allocator.Error!?ModuleApi {
+    const mod_name = env.mod_name;
+    const raw = items[0].kind.raw;
 
     var exposing: ?interface.Interface.Exposing = null;
     if (std.mem.findScalar(u8, raw, '(')) |open| {
@@ -1137,10 +1267,10 @@ fn extractModuleApi(a: Allocator, file: []const u8, items: []const tr.Item) Allo
         }
     }
 
-    var annos: std.StringHashMapUnmanaged([]const u8) = .empty;
+    var annos: std.StringHashMapUnmanaged(*const tr.Type) = .empty;
     for (items) |it| {
         if (it.kind == .anno) {
-            try annos.put(a, it.kind.anno.name, try formatType(a, it.kind.anno.ty));
+            try annos.put(a, it.kind.anno.name, it.kind.anno.ty);
         }
     }
 
@@ -1156,7 +1286,15 @@ fn extractModuleApi(a: Allocator, file: []const u8, items: []const tr.Item) Allo
             if (!ex.values.contains(sn)) continue;
         }
         try seen_vals.put(a, name, {});
-        try values.append(a, .{ .name = name, .signature = annos.get(name) orelse "" });
+        if (annos.get(name)) |anno_ty| {
+            try values.append(a, .{
+                .name = name,
+                .signature = try formatType(a, anno_ty),
+                .canonical = try canonicalValueType(a, env, aliases, anno_ty),
+            });
+        } else {
+            try values.append(a, .{ .name = name, .signature = "", .canonical = "" });
+        }
     }
     std.mem.sort(ValueExport, values.items, {}, struct {
         fn lt(_: void, x: ValueExport, y: ValueExport) bool {
@@ -1168,7 +1306,17 @@ fn extractModuleApi(a: Allocator, file: []const u8, items: []const tr.Item) Allo
     for (items) |it| switch (it.kind) {
         .type_alias => |ta| {
             if (exposing) |ex| if (!ex.types.contains(ta.name)) continue;
-            try types.append(a, .{ .name = ta.name, .is_alias = true, .is_opaque = false, .tags = &.{} });
+            const alias_str = try formatType(a, ta.ty);
+            const canon = try canonicalAliasDecl(a, env, aliases, ta.params, ta.ty);
+            try types.append(a, .{
+                .name = ta.name,
+                .params = ta.params,
+                .is_alias = true,
+                .is_opaque = false,
+                .tags = &.{},
+                .alias_type = alias_str,
+                .canonical = canon,
+            });
         },
         .type_nominal => |tn| {
             var expose_tags = true;
@@ -1176,19 +1324,22 @@ fn extractModuleApi(a: Allocator, file: []const u8, items: []const tr.Item) Allo
                 expose_tags = ex.types.get(tn.name) orelse continue;
             }
             var tags: std.ArrayList([]const u8) = .empty;
+            var ctors: std.ArrayList([]const u8) = .empty;
             for (tn.alts) |alt| {
-                const tname = switch (alt.*) {
-                    .name => |n| n,
-                    .app => |ap| ap.head,
-                    else => "",
-                };
+                const tname = tagHeadName(alt);
                 if (tname.len > 0) try tags.append(a, tname);
+                if (expose_tags) try ctors.append(a, try formatType(a, alt));
             }
+            const is_opaque = !expose_tags and tags.items.len > 0;
+            const canon = try canonicalNominalDecl(a, env, aliases, tn.params, tn.alts, is_opaque);
             try types.append(a, .{
                 .name = tn.name,
+                .params = tn.params,
                 .is_alias = false,
-                .is_opaque = !expose_tags and tags.items.len > 0,
+                .is_opaque = is_opaque,
                 .tags = if (expose_tags) tags.items else &.{},
+                .constructors = if (expose_tags) ctors.items else &.{},
+                .canonical = canon,
             });
         },
         else => {},
@@ -1205,6 +1356,289 @@ fn extractModuleApi(a: Allocator, file: []const u8, items: []const tr.Item) Allo
         .values = values.items,
         .types = types.items,
     };
+}
+
+fn tagHeadName(ty: *const tr.Type) []const u8 {
+    const inner = unwrapParen(ty);
+    return switch (inner.*) {
+        .name => |n| n,
+        .app => |ap| ap.head,
+        else => "",
+    };
+}
+
+fn unwrapParen(ty: *const tr.Type) *const tr.Type {
+    var cur = ty;
+    while (cur.* == .paren) cur = cur.paren;
+    return cur;
+}
+
+const SubstArg = struct {
+    env: *const ModTypeEnv,
+    ty: *const tr.Type,
+};
+
+const CanonState = struct {
+    a: Allocator,
+    aliases: *const std.StringHashMapUnmanaged(PackageAlias),
+    vars: std.StringHashMapUnmanaged([]const u8) = .empty,
+    next_var: usize = 0,
+
+    fn bindParam(c: *CanonState, name: []const u8) Allocator.Error!void {
+        const tok = try std.fmt.allocPrint(c.a, "${d}", .{c.next_var});
+        c.next_var += 1;
+        try c.vars.put(c.a, name, tok);
+    }
+
+    fn varToken(c: *CanonState, name: []const u8) Allocator.Error![]const u8 {
+        if (c.vars.get(name)) |tok| return tok;
+        const tok = try std.fmt.allocPrint(c.a, "${d}", .{c.next_var});
+        c.next_var += 1;
+        try c.vars.put(c.a, name, tok);
+        return tok;
+    }
+
+    fn resolveUpper(c: *CanonState, env: *const ModTypeEnv, raw_name: []const u8) Allocator.Error![]const u8 {
+        if (std.mem.findScalar(u8, raw_name, '.')) |dot| {
+            const prefix = raw_name[0..dot];
+            const rest = raw_name[dot + 1 ..];
+            if (env.module_aliases.get(prefix)) |target_mod| {
+                return std.fmt.allocPrint(c.a, "{s}.{s}", .{ target_mod, rest });
+            }
+            return raw_name;
+        }
+        if (env.local_types.contains(raw_name)) {
+            return std.fmt.allocPrint(c.a, "{s}.{s}", .{ env.mod_name, raw_name });
+        }
+        if (env.exposed_imports.get(raw_name)) |qual| return qual;
+        if (std.mem.eql(u8, raw_name, "I64")) return "Int";
+        if (std.mem.eql(u8, raw_name, "F64")) return "Float";
+        if (std.mem.eql(u8, raw_name, "Try")) return "Result";
+        return raw_name;
+    }
+
+    fn writeCanon(
+        c: *CanonState,
+        out: *std.ArrayList(u8),
+        env: *const ModTypeEnv,
+        subst: ?*const std.StringHashMapUnmanaged(SubstArg),
+        ty_raw: *const tr.Type,
+        parens_for_app: bool,
+        depth: u8,
+    ) Allocator.Error!void {
+        const ty = unwrapParen(ty_raw);
+        switch (ty.*) {
+            .unit => try out.appendSlice(c.a, "()"),
+            .paren => unreachable,
+            .name => |n| {
+                if (n.len > 0 and std.ascii.isLower(n[0])) {
+                    if (subst) |s| if (s.get(n)) |sub| {
+                        return c.writeCanon(out, sub.env, null, sub.ty, parens_for_app, depth);
+                    };
+                    try out.appendSlice(c.a, try c.varToken(n));
+                    return;
+                }
+                const full = try c.resolveUpper(env, n);
+                if (depth < 16) if (c.aliases.get(full)) |al| if (al.params.len == 0) {
+                    return c.writeCanon(out, al.env, null, al.ty, parens_for_app, depth + 1);
+                };
+                try out.appendSlice(c.a, full);
+            },
+            .app => |ap| {
+                if (ap.head.len > 0 and !std.ascii.isLower(ap.head[0])) {
+                    const full = try c.resolveUpper(env, ap.head);
+                    if (depth < 16) if (c.aliases.get(full)) |al| if (al.params.len == ap.args.len) {
+                        var child_subst: std.StringHashMapUnmanaged(SubstArg) = .empty;
+                        for (al.params, ap.args) |pname, arg| {
+                            const inner_arg = unwrapParen(arg);
+                            if (inner_arg.* == .name and inner_arg.name.len > 0 and std.ascii.isLower(inner_arg.name[0])) {
+                                if (subst) |s| if (s.get(inner_arg.name)) |prev| {
+                                    try child_subst.put(c.a, pname, prev);
+                                    continue;
+                                };
+                            }
+                            try child_subst.put(c.a, pname, .{ .env = env, .ty = arg });
+                        }
+                        return c.writeCanon(out, al.env, &child_subst, al.ty, parens_for_app, depth + 1);
+                    };
+                    if (parens_for_app and ap.args.len > 0) try out.append(c.a, '(');
+                    try out.appendSlice(c.a, full);
+                    for (ap.args) |arg| {
+                        try out.append(c.a, ' ');
+                        try c.writeCanon(out, env, subst, arg, true, depth);
+                    }
+                    if (parens_for_app and ap.args.len > 0) try out.append(c.a, ')');
+                    return;
+                }
+                // Type variable applied as higher-kinded head (rare).
+                if (parens_for_app and ap.args.len > 0) try out.append(c.a, '(');
+                try out.appendSlice(c.a, try c.varToken(ap.head));
+                for (ap.args) |arg| {
+                    try out.append(c.a, ' ');
+                    try c.writeCanon(out, env, subst, arg, true, depth);
+                }
+                if (parens_for_app and ap.args.len > 0) try out.append(c.a, ')');
+            },
+            .func => {
+                if (parens_for_app) try out.append(c.a, '(');
+                var cur: *const tr.Type = ty;
+                var first_seg = true;
+                while (cur.* == .func) {
+                    const f = cur.func;
+                    for (f.args, 0..) |arg, i| {
+                        if (!first_seg or i > 0) try out.appendSlice(c.a, " -> ");
+                        first_seg = false;
+                        const inner_arg = unwrapParen(arg);
+                        const wrap_fn = inner_arg.* == .func;
+                        if (wrap_fn) try out.append(c.a, '(');
+                        try c.writeCanon(out, env, subst, inner_arg, false, depth);
+                        if (wrap_fn) try out.append(c.a, ')');
+                    }
+                    const next = unwrapParen(f.ret);
+                    if (!f.effectful and next.* == .func) {
+                        cur = next;
+                        continue;
+                    }
+                    try out.appendSlice(c.a, if (f.effectful) " => " else " -> ");
+                    try c.writeCanon(out, env, subst, next, false, depth);
+                    break;
+                }
+                if (parens_for_app) try out.append(c.a, ')');
+            },
+            .record => |rec| {
+                if (rec.fields.len == 0 and rec.ext == null) {
+                    try out.appendSlice(c.a, "{}");
+                    return;
+                }
+                try out.appendSlice(c.a, "{ ");
+                if (rec.ext) |ext| {
+                    if (subst) |s| if (s.get(ext)) |sub| {
+                        try c.writeCanon(out, sub.env, null, sub.ty, false, depth);
+                        try out.appendSlice(c.a, " | ");
+                    } else {
+                        try out.print(c.a, "{s} | ", .{try c.varToken(ext)});
+                    } else {
+                        try out.print(c.a, "{s} | ", .{try c.varToken(ext)});
+                    }
+                }
+                const sorted = try c.a.dupe(@TypeOf(rec.fields[0]), rec.fields);
+                std.mem.sort(@TypeOf(rec.fields[0]), sorted, {}, struct {
+                    fn lt(_: void, x: @TypeOf(rec.fields[0]), y: @TypeOf(rec.fields[0])) bool {
+                        return std.mem.order(u8, x.name, y.name) == .lt;
+                    }
+                }.lt);
+                for (sorted, 0..) |f, i| {
+                    if (i > 0) try out.appendSlice(c.a, ", ");
+                    try out.print(c.a, "{s} : ", .{f.name});
+                    try c.writeCanon(out, env, subst, f.ty, false, depth);
+                }
+                try out.appendSlice(c.a, " }");
+            },
+            .tuple => |items| {
+                try out.append(c.a, '(');
+                for (items, 0..) |it, i| {
+                    if (i > 0) try out.appendSlice(c.a, ", ");
+                    try c.writeCanon(out, env, subst, it, false, depth);
+                }
+                try out.append(c.a, ')');
+            },
+            .union_ => |u| {
+                if (parens_for_app) try out.append(c.a, '(');
+                try out.append(c.a, '[');
+                const sorted = try c.a.dupe(*tr.Type, u.tags);
+                std.mem.sort(*tr.Type, sorted, {}, struct {
+                    fn lt(_: void, x: *tr.Type, y: *tr.Type) bool {
+                        return std.mem.order(u8, tagHeadName(x), tagHeadName(y)) == .lt;
+                    }
+                }.lt);
+                for (sorted, 0..) |tag, i| {
+                    if (i > 0) try out.appendSlice(c.a, " | ");
+                    try c.writeCanonTag(out, env, subst, tag, depth);
+                }
+                try out.append(c.a, ']');
+                if (parens_for_app) try out.append(c.a, ')');
+            },
+        }
+    }
+
+    /// Writes a tag constructor (`Tag` or `Tag arg1 arg2`): the tag name itself
+    /// is a constructor label, NOT a type reference to qualify!
+    fn writeCanonTag(
+        c: *CanonState,
+        out: *std.ArrayList(u8),
+        env: *const ModTypeEnv,
+        subst: ?*const std.StringHashMapUnmanaged(SubstArg),
+        tag_raw: *const tr.Type,
+        depth: u8,
+    ) Allocator.Error!void {
+        const tag = unwrapParen(tag_raw);
+        switch (tag.*) {
+            .name => |n| try out.appendSlice(c.a, n),
+            .app => |ap| {
+                try out.appendSlice(c.a, ap.head);
+                for (ap.args) |arg| {
+                    try out.append(c.a, ' ');
+                    try c.writeCanon(out, env, subst, arg, true, depth);
+                }
+            },
+            else => try c.writeCanon(out, env, subst, tag, false, depth),
+        }
+    }
+};
+
+fn canonicalValueType(
+    a: Allocator,
+    env: *const ModTypeEnv,
+    aliases: *const std.StringHashMapUnmanaged(PackageAlias),
+    ty: *const tr.Type,
+) Allocator.Error![]const u8 {
+    var st = CanonState{ .a = a, .aliases = aliases };
+    var out: std.ArrayList(u8) = .empty;
+    try st.writeCanon(&out, env, null, ty, false, 0);
+    return out.items;
+}
+
+fn canonicalAliasDecl(
+    a: Allocator,
+    env: *const ModTypeEnv,
+    aliases: *const std.StringHashMapUnmanaged(PackageAlias),
+    params: []const []const u8,
+    ty: *const tr.Type,
+) Allocator.Error![]const u8 {
+    var st = CanonState{ .a = a, .aliases = aliases };
+    for (params) |p| try st.bindParam(p);
+    var out: std.ArrayList(u8) = .empty;
+    try out.print(a, "alias/{d} = ", .{params.len});
+    try st.writeCanon(&out, env, null, ty, false, 0);
+    return out.items;
+}
+
+fn canonicalNominalDecl(
+    a: Allocator,
+    env: *const ModTypeEnv,
+    aliases: *const std.StringHashMapUnmanaged(PackageAlias),
+    params: []const []const u8,
+    alts: []const *tr.Type,
+    is_opaque: bool,
+) Allocator.Error![]const u8 {
+    if (is_opaque) {
+        return std.fmt.allocPrint(a, "opaque/{d}", .{params.len});
+    }
+    var st = CanonState{ .a = a, .aliases = aliases };
+    for (params) |p| try st.bindParam(p);
+    const sorted = try a.dupe(*tr.Type, alts);
+    std.mem.sort(*tr.Type, sorted, {}, struct {
+        fn lt(_: void, x: *tr.Type, y: *tr.Type) bool {
+            return std.mem.order(u8, tagHeadName(x), tagHeadName(y)) == .lt;
+        }
+    }.lt);
+    var out: std.ArrayList(u8) = .empty;
+    try out.print(a, "type/{d} = ", .{params.len});
+    for (sorted, 0..) |alt, i| {
+        if (i > 0) try out.appendSlice(a, " | ");
+        try st.writeCanonTag(&out, env, null, alt, 0);
+    }
+    return out.items;
 }
 
 fn formatType(a: Allocator, ty: *const tr.Type) Allocator.Error![]const u8 {
@@ -1231,7 +1665,7 @@ fn writeType(a: Allocator, out: *std.ArrayList(u8), ty: *const tr.Type, parens_f
             if (parens_for_app) try out.append(a, '(');
             for (f.args, 0..) |arg, i| {
                 if (i > 0) try out.appendSlice(a, " -> ");
-                const wrap_fn = arg.* == .func;
+                const wrap_fn = unwrapParen(arg).* == .func;
                 if (wrap_fn) try out.append(a, '(');
                 try writeType(a, out, arg, false);
                 if (wrap_fn) try out.append(a, ')');

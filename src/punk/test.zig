@@ -4559,3 +4559,253 @@ test "capabilities: outbound HTTP ([capabilities.http], P501, P502, review)" {
     try std.testing.expect(std.mem.find(u8, md, "[!] Declared capability granted in punk.toml: `http https://api.example.com`") != null);
     try std.testing.expect(std.mem.find(u8, md, "[!] Declared capability granted in punk.toml: `http https://hooks.example.com:8443`") != null);
 }
+
+test "semver: [package] version, API diff (PATCH/MINOR/MAJOR), bump rules, and archives (ADR 0003)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const semver = mod.semver;
+
+    // 1. [package] version validation in punk.toml (starts at 1.0.0, no 0.x).
+    {
+        var prob: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
+        const parsed = try @import("capabilities.zig").parseManifest(a, "[package]\nname = \"pkg\"\nversion = \"1.2.3\"\nexposes = [\"Greeting\"]\n", &prob);
+        try std.testing.expectEqualStrings("1.2.3", parsed.version.?);
+
+        for ([_][]const u8{ "0.1.0", "0.0.1", "1.0", "1.0.0.0", "01.0.0", "1.02.0", "1.0.0-alpha", "v1.0.0" }) |bad_ver| {
+            const bad_toml = try std.fmt.allocPrint(a, "[package]\nversion = \"{s}\"\nexposes = [\"Greeting\"]\n", .{bad_ver});
+            try std.testing.expectError(error.Invalid, @import("capabilities.zig").parseManifest(a, bad_toml, &prob));
+        }
+    }
+
+    // 2. Version bump and release check rules (ADR 0003: first release 1.0.0, higher single-step bump allowed).
+    {
+        const v100 = semver.Version.parsePackage("1.0.0").?;
+        const v101 = semver.Version.parsePackage("1.0.1").?;
+        const v110 = semver.Version.parsePackage("1.1.0").?;
+        const v200 = semver.Version.parsePackage("2.0.0").?;
+        const v150 = semver.Version.parsePackage("1.5.0").?;
+        const v010 = semver.Version.parseTag("v0.1.0").?;
+
+        try std.testing.expect(v010.bump(.patch).eql(v100));
+        try std.testing.expect(semver.checkReleaseBump(null, v100, .patch) == .ok);
+        try std.testing.expect(semver.checkReleaseBump(null, v200, .patch) == .not_initial_one);
+        try std.testing.expect(semver.checkReleaseBump(v010, v100, .minor) == .ok);
+
+        try std.testing.expect(semver.checkReleaseBump(v100, v101, .patch) == .ok);
+        try std.testing.expect(semver.checkReleaseBump(v100, v110, .patch) == .ok);
+        try std.testing.expect(semver.checkReleaseBump(v100, v200, .patch) == .ok);
+        try std.testing.expect(semver.checkReleaseBump(v100, v101, .minor) == .too_low);
+        try std.testing.expect(semver.checkReleaseBump(v100, v110, .minor) == .ok);
+        try std.testing.expect(semver.checkReleaseBump(v100, v200, .minor) == .ok);
+        try std.testing.expect(semver.checkReleaseBump(v100, v110, .major) == .too_low);
+        try std.testing.expect(semver.checkReleaseBump(v100, v200, .major) == .ok);
+        try std.testing.expect(semver.checkReleaseBump(v100, v150, .minor) == .skipped);
+
+        const updated = try semver.setManifestVersion(a, "# comment\n[package]\nname = \"my-lib\"\nexposes = [\"Greeting\"]\n", v100);
+        try std.testing.expectEqualStrings("# comment\n[package]\nname = \"my-lib\"\nversion = \"1.0.0\"\nexposes = [\"Greeting\"]\n", updated);
+        const bumped = try semver.setManifestVersion(a, updated, v110);
+        try std.testing.expectEqualStrings("# comment\n[package]\nname = \"my-lib\"\nversion = \"1.1.0\"\nexposes = [\"Greeting\"]\n", bumped);
+    }
+
+    // 3. PATCH equivalence: alpha-renaming, record field order, Int/I64, import aliases,
+    //    private helper alias refactoring, and internal constructor change on an opaque type.
+    const v1_toml =
+        \\[package]
+        \\name = "lib"
+        \\version = "1.0.0"
+        \\exposes = ["Greeting"]
+        \\
+    ;
+    const v1_main = (try mod.packageMain(a, v1_toml)).?.text;
+    const v1_internal =
+        \\module Internal exposing (RawText)
+        \\
+        \\type alias RawText = Str
+        \\
+    ;
+    const v1_greeting =
+        \\module Greeting exposing (Token, Outcome(..), Config, mapItems, decodeCount, greet)
+        \\
+        \\import Internal exposing (RawText)
+        \\import Json.Decode as D
+        \\
+        \\type Token = Token Str
+        \\
+        \\type Outcome err ok = Ok ok | Err err
+        \\
+        \\type alias Config = { retries : Int, label : Str }
+        \\
+        \\mapItems : (a -> b) -> List a -> List b
+        \\mapItems f xs = List.map f xs
+        \\
+        \\decodeCount : D.Decoder Int
+        \\decodeCount = D.int
+        \\
+        \\greet : RawText -> Str
+        \\greet s = s
+        \\
+    ;
+    const v1_fs = Files{ .entries = &.{
+        .{ "v1/punk.toml", v1_toml },
+        .{ "v1/main.roc", v1_main },
+        .{ "v1/Internal.punk", v1_internal },
+        .{ "v1/Greeting.punk", v1_greeting },
+    } };
+
+    // Equivalent API written with renamed type vars, reordered fields/constructors,
+    // I64, `exposing (Decoder)`, direct `Str` instead of private `RawText`, and extra
+    // internal fields on opaque `Token` ( plus bundle-style `main.roc`-only layout ).
+    const v1_equiv_greeting =
+        \\module Greeting exposing (Token, Outcome(..), Config, mapItems, decodeCount, greet)
+        \\
+        \\import Json.Decode exposing (Decoder)
+        \\
+        \\type Token = Token Str Int Bool
+        \\
+        \\type Outcome e v = Err e | Ok v
+        \\
+        \\type alias Config = { label : Str, retries : I64 }
+        \\
+        \\mapItems : (x -> y) -> List x -> List y
+        \\mapItems fn1 items = List.map fn1 items
+        \\
+        \\decodeCount : Decoder I64
+        \\decodeCount = D.int
+        \\
+        \\greet : Str -> Str
+        \\greet s = "hi " ++ s
+        \\
+    ;
+    const v1_bundle_fs = Files{ .entries = &.{
+        .{ "bundle/main.roc", v1_main },
+        .{ "bundle/Greeting.punk", v1_equiv_greeting },
+    } };
+
+    var diag: punk.Diagnostic = .{};
+    var err_file: []const u8 = "";
+    const api_v1 = try semver.inspectPackage(a, "v1", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&v1_fs)), .read = Files.read });
+    const api_equiv = try semver.inspectPackage(a, "bundle", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&v1_bundle_fs)), .read = Files.read });
+    const patch_diff = try semver.diff(a, api_v1, api_equiv);
+    try std.testing.expectEqual(semver.Magnitude.patch, patch_diff.magnitude);
+    try std.testing.expectEqualStrings("Magnitude: PATCH (no public API changes)\n", try semver.renderDiffText(a, patch_diff));
+
+    // 4. MINOR: adding an exposed value, a new type with constructors, and a new module.
+    const v1_minor_toml =
+        \\[package]
+        \\name = "lib"
+        \\version = "1.1.0"
+        \\exposes = ["Greeting", "Farewell"]
+        \\
+    ;
+    const v1_minor_main = (try mod.packageMain(a, v1_minor_toml)).?.text;
+    const v1_minor_greeting =
+        \\module Greeting exposing (Token, Outcome(..), Style(..), Config, mapItems, decodeCount, greet, shout)
+        \\
+        \\import Json.Decode exposing (Decoder)
+        \\
+        \\type Token = Token Str
+        \\
+        \\type Outcome e v = Ok v | Err e
+        \\
+        \\type Style = Casual | Formal
+        \\
+        \\type alias Config = { retries : Int, label : Str }
+        \\
+        \\mapItems : (a -> b) -> List a -> List b
+        \\mapItems f xs = List.map f xs
+        \\
+        \\decodeCount : Decoder Int
+        \\decodeCount = D.int
+        \\
+        \\greet : Str -> Str
+        \\greet s = s
+        \\
+        \\shout : Str -> Str
+        \\shout s = s
+        \\
+    ;
+    const v1_farewell =
+        \\module Farewell exposing (bye)
+        \\
+        \\bye : Str -> Str
+        \\bye s = s
+        \\
+    ;
+    const minor_fs = Files{ .entries = &.{
+        .{ "minor/punk.toml", v1_minor_toml },
+        .{ "minor/main.roc", v1_minor_main },
+        .{ "minor/Greeting.punk", v1_minor_greeting },
+        .{ "minor/Farewell.punk", v1_farewell },
+    } };
+    const api_minor = try semver.inspectPackage(a, "minor", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&minor_fs)), .read = Files.read });
+    const minor_diff = try semver.diff(a, api_v1, api_minor);
+    try std.testing.expectEqual(semver.Magnitude.minor, minor_diff.magnitude);
+    const minor_txt = try semver.renderDiffText(a, minor_diff);
+    try std.testing.expect(std.mem.find(u8, minor_txt, "+ Farewell") != null);
+    try std.testing.expect(std.mem.find(u8, minor_txt, "+ type Style = Casual | Formal") != null);
+    try std.testing.expect(std.mem.find(u8, minor_txt, "+ shout : Str -> Str") != null);
+
+    // Reversing (minor -> v1) removes module, type, and value -> MAJOR!
+    const rev_diff = try semver.diff(a, api_minor, api_v1);
+    try std.testing.expectEqual(semver.Magnitude.major, rev_diff.magnitude);
+
+    // 5. MAJOR cases:
+    // (a) Opaque -> transparent (`Token` -> `Token(..)`) AND transparent -> opaque (`Token(..)` -> `Token`).
+    const opened_greeting = try std.mem.replaceOwned(u8, a, v1_equiv_greeting, "exposing (Token,", "exposing (Token(..),");
+    const opened_fs = Files{ .entries = &.{ .{ "o/main.roc", v1_main }, .{ "o/Greeting.punk", opened_greeting } } };
+    const api_opened = try semver.inspectPackage(a, "o", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&opened_fs)), .read = Files.read });
+    try std.testing.expectEqual(semver.Magnitude.major, (try semver.diff(a, api_v1, api_opened)).magnitude);
+    try std.testing.expectEqual(semver.Magnitude.major, (try semver.diff(a, api_opened, api_v1)).magnitude);
+
+    // (b) Adding a constructor to an existing transparent `Outcome(..)` -> MAJOR.
+    const extra_ctor = try std.mem.replaceOwned(u8, a, v1_equiv_greeting, "Err e | Ok v", "Err e | Ok v | Pending");
+    const ctor_fs = Files{ .entries = &.{ .{ "c/main.roc", v1_main }, .{ "c/Greeting.punk", extra_ctor } } };
+    const api_ctor = try semver.inspectPackage(a, "c", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&ctor_fs)), .read = Files.read });
+    try std.testing.expectEqual(semver.Magnitude.major, (try semver.diff(a, api_v1, api_ctor)).magnitude);
+
+    // (c) Swapping type parameter roles (`Outcome v e = Err e | Ok v`) -> MAJOR.
+    const swapped_params = try std.mem.replaceOwned(u8, a, v1_equiv_greeting, "type Outcome e v", "type Outcome v e");
+    const swap_fs = Files{ .entries = &.{ .{ "s/main.roc", v1_main }, .{ "s/Greeting.punk", swapped_params } } };
+    const api_swap = try semver.inspectPackage(a, "s", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&swap_fs)), .read = Files.read });
+    try std.testing.expectEqual(semver.Magnitude.major, (try semver.diff(a, api_v1, api_swap)).magnitude);
+
+    // (d) Changing an unexposed cross-module `type alias` (`Internal.RawText` `Str` -> `Int`) -> MAJOR!
+    const changed_internal = "module Internal exposing (RawText)\n\ntype alias RawText = Int\n";
+    const int_fs = Files{ .entries = &.{
+        .{ "i/punk.toml", v1_toml },
+        .{ "i/main.roc", v1_main },
+        .{ "i/Internal.punk", changed_internal },
+        .{ "i/Greeting.punk", v1_greeting },
+    } };
+    const api_int = try semver.inspectPackage(a, "i", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&int_fs)), .read = Files.read });
+    try std.testing.expectEqual(semver.Magnitude.major, (try semver.diff(a, api_v1, api_int)).magnitude);
+
+    // 6. Fail-closed on unannotated export (P201) and missing exposed module.
+    const bad_p201 = Files{ .entries = &.{
+        .{ "bad/main.roc", "package [Greeting] {}\n" },
+        .{ "bad/Greeting.punk", "module Greeting exposing (x)\n\nx = 1\n" },
+    } };
+    try std.testing.expectError(error.ParseError, semver.inspectPackage(a, "bad", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&bad_p201)), .read = Files.read }));
+    try std.testing.expectEqualStrings("P201", diag.code);
+
+    const missing_mod = Files{ .entries = &.{.{ "miss/main.roc", "package [Missing] {}\n" }} };
+    try std.testing.expectError(error.ParseError, semver.inspectPackage(a, "miss", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&missing_mod)), .read = Files.read }));
+
+    // 7. Base58 roundtrip (matching Roc's u256 Base58, including leading 0x00 bytes) & tar path safety.
+    var zero_hash: [32]u8 = @splat(0);
+    var b58_buf: [44]u8 = undefined;
+    try std.testing.expectEqualStrings("1", semver.encodeBase58Hash(zero_hash, &b58_buf));
+    try std.testing.expectEqual(zero_hash, try semver.decodeBase58Hash("1"));
+
+    zero_hash[3] = 0xab;
+    zero_hash[31] = 0xcd;
+    const encoded = semver.encodeBase58Hash(zero_hash, &b58_buf);
+    try std.testing.expectEqual(zero_hash, try semver.decodeBase58Hash(encoded));
+
+    // Build an in-memory tar with `..` traversal and verify `extractTar` rejects it.
+    var tar_out: std.Io.Writer.Allocating = .init(a);
+    var tw: std.tar.Writer = .{ .underlying_writer = &tar_out.writer };
+    try tw.writeFileBytes("../escape.punk", "bad", .{});
+    try std.testing.expectError(error.UnsafeArchivePath, semver.extractTar(a, tar_out.written()));
+}

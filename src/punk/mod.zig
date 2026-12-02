@@ -72,6 +72,9 @@ pub const format = @import("format.zig");
 /// `punk review`: compiler-generated audit and PR review briefs (ADR 0002).
 pub const review = @import("review.zig");
 
+/// `punk diff` and `punk bump`: enforced semantic versioning for packages (ADR 0003).
+pub const semver = @import("semver.zig");
+
 /// The relative path from the folder of an app to `platforms_dir/name/main.roc`
 /// (`platform "cli"`, src/punk/platforms.zig).
 pub const platformSpec = platforms.relativeSpec;

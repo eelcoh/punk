@@ -234,12 +234,19 @@ fn mongo_error_preserves_code_and_message() {
 fn http_client_roundtrips_response_and_error() {
     // Default App has NoHttpClient -> returns not_allowed error cleanly.
     let no_client = app();
-    let res = no_client.handle(request("GET", "/http/get", Vec::new()));
+    let before = thread_live_bytes();
+    let res = no_client.handle(get("/http/get"));
     assert_eq!(res.status().as_u16(), 502);
     assert!(
         std::str::from_utf8(res.body())
             .unwrap()
             .starts_with("not_allowed:")
+    );
+    drop(res);
+    assert_eq!(
+        thread_live_bytes(),
+        before,
+        "allocations left after /http/get error"
     );
 
     // SimHttpClient roundtrips heap-allocated headers and body across the Roc ABI.

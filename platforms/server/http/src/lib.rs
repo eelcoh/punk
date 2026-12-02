@@ -18,7 +18,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 #[cfg(not(target_os = "hermit"))]
@@ -54,7 +54,9 @@ impl Client {
     ///
     /// Refuses an empty or hand-rolled JSON without a non-empty `"platform"` string (such as `{}`
     /// written by `build.rs` when `capabilities.json` is missing), parses
-    /// `"capabilities"."http"."allow"`, and applies `"limits"."request-timeout"` when present.
+    /// `"capabilities"."http"."allow"`, and caps the outbound timeout at half of
+    /// `"limits"."request-timeout"` (never raising it above [`DEFAULT_TIMEOUT`]) so a single
+    /// outbound call cannot exhaust the inbound request budget.
     pub fn from_capabilities_json(capabilities_json: &str) -> Result<Self, HttpError> {
         let doc = punk_server::capabilities::Json::parse(capabilities_json)
             .map_err(|e| HttpError::new("invalid_request", e))?;
@@ -73,8 +75,9 @@ impl Client {
         let mut client = Self::new(&origin_refs)?;
         let limits = Limits::from_capabilities_json(capabilities_json)
             .map_err(|e| HttpError::new("invalid_request", e))?;
-        if let Some(timeout) = limits.request_timeout {
-            client.timeout = timeout;
+        if let Some(request_timeout) = limits.request_timeout {
+            let half = (request_timeout / 2).max(Duration::from_millis(1));
+            client.timeout = DEFAULT_TIMEOUT.min(half);
         }
         Ok(client)
     }
@@ -98,7 +101,7 @@ impl Client {
         })
     }
 
-    /// Sets the total per-request timeout (connect + write + read).
+    /// Sets the total per-request timeout (DNS + connect + write + read).
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
@@ -124,11 +127,37 @@ impl Client {
         &self.allowed
     }
 
-    fn resolve_and_validate(&self, origin: &Origin) -> Result<Vec<SocketAddr>, HttpError> {
-        let addrs: Vec<SocketAddr> = (origin.host.as_str(), origin.port)
-            .to_socket_addrs()
-            .map_err(|e| HttpError::new("network", format!("DNS lookup failed: {e}")))?
-            .collect();
+    fn resolve_and_validate(
+        &self,
+        origin: &Origin,
+        deadline: Instant,
+    ) -> Result<Vec<SocketAddr>, HttpError> {
+        let addrs: Vec<SocketAddr> = if let Ok(ip) = origin.host.parse::<IpAddr>() {
+            vec![SocketAddr::new(ip, origin.port)]
+        } else {
+            let rem = remaining_timeout(deadline)?;
+            let host = origin.host.clone();
+            let port = origin.port;
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let res = (host.as_str(), port)
+                    .to_socket_addrs()
+                    .map(|iter| iter.collect::<Vec<_>>());
+                let _ = tx.send(res);
+            });
+            match rx.recv_timeout(rem) {
+                Ok(Ok(addrs)) => addrs,
+                Ok(Err(e)) => {
+                    return Err(HttpError::new("network", format!("DNS lookup failed: {e}")));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    return Err(HttpError::new("timeout", "DNS lookup timed out"));
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(HttpError::new("network", "DNS lookup thread terminated"));
+                }
+            }
+        };
         if addrs.is_empty() {
             return Err(HttpError::new(
                 "network",
@@ -153,6 +182,57 @@ impl Client {
     }
 }
 
+/// A `TcpStream` wrapper that updates `SO_RCVTIMEO` / `SO_SNDTIMEO` to the remaining time until
+/// `deadline` before every read or write, preventing a multi-phase stall from overrunning the
+/// per-request timeout budget.
+struct DeadlineStream {
+    stream: TcpStream,
+    deadline: Instant,
+}
+
+impl DeadlineStream {
+    fn remaining_io(&self) -> io::Result<Duration> {
+        self.deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::TimedOut, "outbound HTTP request timed out")
+            })
+    }
+}
+
+impl Read for DeadlineStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let rem = self.remaining_io()?;
+            self.stream.set_read_timeout(Some(rem))?;
+            match self.stream.read(buf) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                other => return other,
+            }
+        }
+    }
+}
+
+impl Write for DeadlineStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        loop {
+            let rem = self.remaining_io()?;
+            self.stream.set_write_timeout(Some(rem))?;
+            match self.stream.write(buf) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                other => return other,
+            }
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let rem = self.remaining_io()?;
+        self.stream.set_write_timeout(Some(rem))?;
+        self.stream.flush()
+    }
+}
+
 impl HttpClient for Client {
     fn send(&self, request: &OutboundRequest) -> Result<OutboundResponse, HttpError> {
         validate_method(&request.method)?;
@@ -169,7 +249,7 @@ impl HttpClient for Client {
         }
 
         let deadline = Instant::now() + self.timeout;
-        let addrs = self.resolve_and_validate(&parsed.origin)?;
+        let addrs = self.resolve_and_validate(&parsed.origin, deadline)?;
 
         let mut last_err: Option<io::Error> = None;
         let mut connected: Option<TcpStream> = None;
@@ -191,20 +271,13 @@ impl HttpClient for Client {
             None => HttpError::new("network", "no address could be connected"),
         })?;
 
-        let rem = remaining_timeout(deadline)?;
-        stream
-            .set_read_timeout(Some(rem))
-            .map_err(|e| HttpError::new("network", format!("failed to set read timeout: {e}")))?;
-        stream
-            .set_write_timeout(Some(rem))
-            .map_err(|e| HttpError::new("network", format!("failed to set write timeout: {e}")))?;
-
+        let deadline_stream = DeadlineStream { stream, deadline };
         let wire_req = build_http1_request(request, &parsed.origin, &parsed.target);
         let head_method = request.method.eq_ignore_ascii_case("HEAD");
 
         match parsed.origin.scheme {
             Scheme::Http => {
-                let mut s = stream;
+                let mut s = deadline_stream;
                 send_and_read(
                     &mut s,
                     &wire_req,
@@ -223,7 +296,7 @@ impl HttpClient for Client {
                     })?;
                 let conn = ClientConnection::new(Arc::clone(&self.tls), server_name)
                     .map_err(|e| HttpError::new("network", format!("TLS setup failed: {e}")))?;
-                let mut tls_stream = StreamOwned::new(conn, stream);
+                let mut tls_stream = StreamOwned::new(conn, deadline_stream);
                 send_and_read(
                     &mut tls_stream,
                     &wire_req,
@@ -288,23 +361,54 @@ fn is_blocked_v4(ip: Ipv4Addr) -> bool {
         || a == 0 // 0.0.0.0/8 "this network"
         || (a == 100 && (64..=127).contains(&b)) // 100.64.0.0/10 CGNAT (RFC 6598)
         || (a == 192 && b == 0 && c == 0) // 192.0.0.0/24 IETF protocol assignments
+        || (a == 192 && b == 88 && c == 99) // 192.88.99.0/24 deprecated 6to4 relay anycast
         || (a == 198 && (b == 18 || b == 19)) // 198.18.0.0/15 benchmarking
         || a >= 240 // 240.0.0.0/4 reserved
 }
 
 fn is_blocked_v6(ip: Ipv6Addr) -> bool {
+    // IPv4-mapped addresses (::ffff:0:0/96): validate the embedded IPv4 address.
     if let Some(v4) = ip.to_ipv4_mapped() {
         return is_blocked_v4(v4);
     }
     let segs = ip.segments();
-    ip.is_loopback()
-        || ip.is_unspecified()
-        || ip.is_multicast()
-        || (segs[0] & 0xfe00) == 0xfc00 // fc00::/7 unique local
-        || (segs[0] & 0xffc0) == 0xfe80 // fe80::/10 link-local
-        || (segs[0] & 0xffc0) == 0xfec0 // fec0::/10 deprecated site-local
-        || (segs[0] == 0x2001 && segs[1] == 0x0db8) // 2001:db8::/32 documentation
-        || (segs[0] == 0x0064 && segs[1] == 0xff9b) // 64:ff9b::/96 NAT64 well-known prefix
+    // Well-known NAT64 / DNS64 prefix (64:ff9b::/96, RFC 6052): validate the embedded IPv4
+    // address so public APIs remain reachable on IPv6-only networks while internal IPv4
+    // destinations stay blocked. Local-use NAT64 (64:ff9b:1::/48) falls outside 2000::/3 and
+    // stays blocked below.
+    if segs[0] == 0x0064
+        && segs[1] == 0xff9b
+        && segs[2] == 0
+        && segs[3] == 0
+        && segs[4] == 0
+        && segs[5] == 0
+    {
+        let embedded = Ipv4Addr::new(
+            (segs[6] >> 8) as u8,
+            (segs[6] & 0xff) as u8,
+            (segs[7] >> 8) as u8,
+            (segs[7] & 0xff) as u8,
+        );
+        return is_blocked_v4(embedded);
+    }
+    // Fail-closed allow-list: only Global Unicast (2000::/3) is permitted. This automatically
+    // blocks unspecified (::), loopback (::1), IPv4-compatible (::/96), IPv4-translated
+    // (::ffff:0:0:0/96), discard-only (100::/64), local-use NAT64 (64:ff9b:1::/48), unique-local
+    // (fc00::/7), link-local (fe80::/10), deprecated site-local (fec0::/10), multicast
+    // (ff00::/8), and all reserved/unallocated prefixes.
+    if (segs[0] & 0xe000) != 0x2000 {
+        return true;
+    }
+    // Special-purpose ranges inside 2000::/3:
+    // - 2001::/23: IETF protocol assignments (includes Teredo 2001::/32, Benchmarking
+    //   2001:2::/48, ORCHID 2001:10::/28 and ORCHIDv2 2001:20::/28)
+    // - 2001:db8::/32: documentation (RFC 3849)
+    // - 2002::/16: deprecated 6to4 (RFC 3056 / RFC 7526), which embeds IPv4 addresses
+    // - 3fff::/20: documentation (RFC 9637)
+    (segs[0] == 0x2001 && (segs[1] & 0xfe00) == 0x0000)
+        || (segs[0] == 0x2001 && segs[1] == 0x0db8)
+        || segs[0] == 0x2002
+        || (segs[0] == 0x3fff && (segs[1] & 0xf000) == 0x0000)
 }
 
 fn is_tchar(b: u8) -> bool {
@@ -601,7 +705,9 @@ fn read_eof_body<S: Read>(
         let n = match stream.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => break,
+            // Do not swallow UnexpectedEof: over TLS, rustls returns UnexpectedEof when the peer
+            // closes TCP without a TLS close_notify (possible truncation), whereas a clean EOF
+            // (plain TCP FIN or verified TLS close_notify) returns Ok(0).
             Err(e) => return Err(map_io_err("read body failed", e)),
         };
         if body.len().saturating_add(n) > max_bytes {
@@ -719,7 +825,7 @@ mod tests {
     }
 
     #[test]
-    fn ssrf_ip_filter_blocks_private_loopback_metadata_and_v4_mapped_v6() {
+    fn ssrf_ip_filter_blocks_private_loopback_metadata_and_special_v6() {
         for blocked in [
             "127.0.0.1",
             "127.255.255.254",
@@ -729,9 +835,22 @@ mod tests {
             "169.254.169.254",
             "100.64.0.1",
             "0.0.0.0",
+            "192.88.99.1",
             "224.0.0.1",
             "::1",
             "::",
+            "::7f00:1",
+            "::a00:1",
+            "::ffff:0:7f00:1",
+            "100::1",
+            "2001::1",
+            "2001:db8::1",
+            "2002:7f00:1::",
+            "2002:a9fe:a9fe::",
+            "3fff::1",
+            "64:ff9b::127.0.0.1",
+            "64:ff9b::169.254.169.254",
+            "64:ff9b:1::93.184.216.34",
             "fc00::1",
             "fd12:3456::1",
             "fe80::1",
@@ -746,6 +865,9 @@ mod tests {
             "93.184.216.34",
             "1.1.1.1",
             "2606:2800:220:1:248:1893:25c8:1946",
+            "2001:4860:4860::8888",
+            "::ffff:93.184.216.34",
+            "64:ff9b::93.184.216.34",
         ] {
             let ip: IpAddr = public.parse().unwrap();
             assert!(!is_blocked_ip(ip), "expected {public} to be allowed");
@@ -770,7 +892,17 @@ mod tests {
         }"#;
         let client = Client::from_capabilities_json(json).unwrap();
         assert_eq!(client.allowed_origins().len(), 3);
-        assert_eq!(client.timeout, Duration::from_secs(3));
+        assert_eq!(client.timeout, Duration::from_millis(1500));
+
+        // Large inbound request-timeout never raises outbound timeout above DEFAULT_TIMEOUT.
+        let large_json = r#"{
+          "platform": "server",
+          "capabilities": { "http": { "allow": ["https://api.example.com"] } },
+          "limits": { "request-timeout": "60s" },
+          "uses": []
+        }"#;
+        let large = Client::from_capabilities_json(large_json).unwrap();
+        assert_eq!(large.timeout, DEFAULT_TIMEOUT);
 
         #[cfg(not(target_os = "hermit"))]
         {
@@ -915,5 +1047,77 @@ mod tests {
             })
             .unwrap_err();
         assert_eq!(terr.code, "timeout");
+    }
+
+    #[test]
+    fn deadline_is_not_overrun_across_multiple_read_phases() {
+        // Server delays headers by 150ms, then stalls indefinitely on body. With a 250ms budget,
+        // DeadlineStream must shorten SO_RCVTIMEO to ~100ms for the body read instead of waiting
+        // another full 250ms.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut req_buf = [0u8; 4096];
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = stream.read(&mut req_buf);
+                thread::sleep(Duration::from_millis(150));
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n");
+                let _ = stream.flush();
+                thread::sleep(Duration::from_secs(2));
+            }
+        });
+
+        let origin = format!("http://127.0.0.1:{port}");
+        let client = Client::new(&[&origin])
+            .unwrap()
+            .allow_private_ips(true)
+            .with_timeout(Duration::from_millis(250));
+        let started = Instant::now();
+        let err = client
+            .send(&OutboundRequest {
+                method: "GET".into(),
+                url: format!("{origin}/stall"),
+                headers: vec![],
+                body: vec![],
+            })
+            .unwrap_err();
+        let elapsed = started.elapsed();
+        assert_eq!(err.code, "timeout");
+        assert!(
+            elapsed < Duration::from_millis(380),
+            "deadline overran across phases: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn read_eof_body_rejects_unexpected_eof_as_network_error() {
+        struct TruncatedTls {
+            sent: bool,
+        }
+        impl Read for TruncatedTls {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if !self.sent {
+                    self.sent = true;
+                    buf[..4].copy_from_slice(b"part");
+                    Ok(4)
+                } else {
+                    Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "peer closed connection without sending TLS close_notify",
+                    ))
+                }
+            }
+        }
+
+        let mut reader = TruncatedTls { sent: false };
+        let err = read_eof_body(
+            &mut reader,
+            b"",
+            Instant::now() + Duration::from_secs(1),
+            1024,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "network");
     }
 }

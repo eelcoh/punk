@@ -69,6 +69,8 @@ pub const ValueExport = struct {
     name: []const u8,
     signature: []const u8,
     canonical: []const u8 = "",
+    has_wildcard: bool = false,
+    unverified_reason: ?[]const u8 = null,
 };
 
 pub const TypeExport = struct {
@@ -82,6 +84,8 @@ pub const TypeExport = struct {
     alias_type: []const u8 = "",
     constructors: []const []const u8 = &.{},
     canonical: []const u8 = "",
+    has_wildcard: bool = false,
+    unverified_reason: ?[]const u8 = null,
 };
 
 pub const ModuleApi = struct {
@@ -91,6 +95,15 @@ pub const ModuleApi = struct {
     types: []const TypeExport,
 };
 
+pub const DepStatus = union(enum) {
+    /// Loaded path dependency whose modules live under this namespace prefix (e.g. `"dep:sub"`).
+    loaded: []const u8,
+    /// Content-addressed URL dependency (`"url:<hash>"`).
+    pinned_url: []const u8,
+    /// Unreadable or unsupported dependency: fails closed if any type from it reaches the public API.
+    unverified: []const u8,
+};
+
 /// Module-level type environment for resolving qualified/imported/local type
 /// names and expanding `type alias` definitions across a package (ADR 0003).
 pub const ModTypeEnv = struct {
@@ -98,12 +111,37 @@ pub const ModTypeEnv = struct {
     local_types: std.StringHashMapUnmanaged(void) = .empty,
     module_aliases: std.StringHashMapUnmanaged([]const u8) = .empty,
     exposed_imports: std.StringHashMapUnmanaged([]const u8) = .empty,
+    deps: ?*const std.StringHashMapUnmanaged(DepStatus) = null,
+    unverified_modules: ?*const std.StringHashMapUnmanaged([]const u8) = null,
 };
 
 pub const PackageAlias = struct {
     env: *const ModTypeEnv,
     params: []const []const u8,
     ty: *const tr.Type,
+    exposed: bool = true,
+};
+
+pub const PackageNominal = struct {
+    env: *const ModTypeEnv,
+    params: []const []const u8,
+    alts: []const *tr.Type,
+    is_opaque: bool,
+    exposed: bool = true,
+};
+
+pub const NominalFp = struct {
+    text: []const u8,
+    has_wildcard: bool = false,
+    unverified_reason: ?[]const u8 = null,
+};
+
+pub const TypeRegistry = struct {
+    aliases: std.StringHashMapUnmanaged(PackageAlias) = .empty,
+    /// Nominal types from dependencies or internal helper modules whose structural/opaque
+    /// definition is fingerprinted when referenced by an exposed signature.
+    nominals: std.StringHashMapUnmanaged(PackageNominal) = .empty,
+    nominal_fingerprints: std.StringHashMapUnmanaged(NominalFp) = .empty,
 };
 
 pub const Snapshot = struct {
@@ -1183,45 +1221,103 @@ pub fn parseModuleHeaderName(items: []const tr.Item) ?[]const u8 {
     return rest[0..name_end];
 }
 
-/// Builds the module type environment (`local_types`, `module_aliases`, `exposed_imports`)
-/// and registers all `type alias` definitions of `items` into `aliases`.
-pub fn collectModuleAliases(
+/// Builds the module type environment and registers its `type alias`es (and
+/// optionally its nominal `type`s when `register_nominals` is true, e.g. for
+/// bundled dependencies and unexposed helper modules) into `registry`.
+pub fn registerModuleTypes(
     a: Allocator,
+    ns_prefix: []const u8,
+    mod_name_override: ?[]const u8,
     items: []const tr.Item,
-    aliases: *std.StringHashMapUnmanaged(PackageAlias),
+    deps: ?*const std.StringHashMapUnmanaged(DepStatus),
+    unverified_modules: ?*std.StringHashMapUnmanaged([]const u8),
+    registry: *TypeRegistry,
+    register_nominals: bool,
 ) Allocator.Error!?*const ModTypeEnv {
-    const mod_name = parseModuleHeaderName(items) orelse return null;
-    const env = try arenaAllocEnv(a, mod_name, items);
-    for (items) |it| {
-        if (it.kind == .type_alias) {
-            const ta = it.kind.type_alias;
-            const key = try std.fmt.allocPrint(a, "{s}.{s}", .{ mod_name, ta.name });
-            try aliases.put(a, key, .{ .env = env, .params = ta.params, .ty = ta.ty });
+    const raw_mod_name = mod_name_override orelse (parseModuleHeaderName(items) orelse return null);
+    if (parseModuleHeaderName(items) == null) return null;
+    const canon_mod = if (ns_prefix.len == 0)
+        raw_mod_name
+    else
+        try std.fmt.allocPrint(a, "{s}{s}", .{ ns_prefix, raw_mod_name });
+
+    const env = try buildModTypeEnv(a, canon_mod, ns_prefix, items, deps, unverified_modules);
+
+    var exposing: ?interface.Interface.Exposing = null;
+    const raw = items[0].kind.raw;
+    if (std.mem.findScalar(u8, raw, '(')) |open| {
+        if (std.mem.findScalarLast(u8, raw, ')')) |close| {
+            if (close > open) {
+                exposing = try interface.parseExposing(a, raw[open + 1 .. close], tr.snake);
+            }
         }
     }
+
+    for (items) |it| switch (it.kind) {
+        .type_alias => |ta| {
+            const is_exp = if (exposing) |ex| ex.types.contains(ta.name) else true;
+            const key = try std.fmt.allocPrint(a, "{s}.{s}", .{ canon_mod, ta.name });
+            try registry.aliases.put(a, key, .{
+                .env = env,
+                .params = ta.params,
+                .ty = ta.ty,
+                .exposed = is_exp,
+            });
+        },
+        .type_nominal => |tn| {
+            if (!register_nominals) continue;
+            var is_exp = true;
+            var expose_tags = true;
+            if (exposing) |ex| {
+                if (ex.types.get(tn.name)) |et| {
+                    expose_tags = et;
+                } else {
+                    is_exp = false;
+                    expose_tags = false;
+                }
+            }
+            const is_opaque = !expose_tags and tn.alts.len > 0;
+            const key = try std.fmt.allocPrint(a, "{s}.{s}", .{ canon_mod, tn.name });
+            try registry.nominals.put(a, key, .{
+                .env = env,
+                .params = tn.params,
+                .alts = tn.alts,
+                .is_opaque = is_opaque,
+                .exposed = is_exp,
+            });
+        },
+        else => {},
+    };
     return env;
 }
 
-fn arenaAllocEnv(a: Allocator, mod_name: []const u8, items: []const tr.Item) Allocator.Error!*const ModTypeEnv {
+fn buildModTypeEnv(
+    a: Allocator,
+    canon_mod: []const u8,
+    ns_prefix: []const u8,
+    items: []const tr.Item,
+    deps: ?*const std.StringHashMapUnmanaged(DepStatus),
+    unverified_modules: ?*std.StringHashMapUnmanaged([]const u8),
+) Allocator.Error!*const ModTypeEnv {
     const env = try a.create(ModTypeEnv);
-    env.* = .{ .mod_name = mod_name };
+    env.* = .{
+        .mod_name = canon_mod,
+        .deps = deps,
+        .unverified_modules = if (unverified_modules) |um| um else null,
+    };
     for (items) |it| switch (it.kind) {
         .type_alias => |ta| try env.local_types.put(a, ta.name, {}),
         .type_nominal => |tn| try env.local_types.put(a, tn.name, {}),
         .raw => |raw| {
             const imp = tr.Emitter.parseImport(raw) orelse continue;
-            const full_mod = if (imp.package) |pkg| blk: {
-                const cap_pkg = try a.dupe(u8, pkg);
-                if (cap_pkg.len > 0) cap_pkg[0] = std.ascii.toUpper(cap_pkg[0]);
-                break :blk try std.fmt.allocPrint(a, "{s}.{s}", .{ cap_pkg, imp.module });
-            } else imp.module;
-            try env.module_aliases.put(a, imp.alias, full_mod);
+            const target_mod = try resolveImportedModule(a, ns_prefix, imp, deps, unverified_modules);
+            try env.module_aliases.put(a, imp.alias, target_mod);
             if (imp.exposing) |exp_raw| {
                 const parsed = try interface.parseExposing(a, exp_raw, tr.snake);
                 if (parsed) |ex| {
                     var tit = ex.types.keyIterator();
                     while (tit.next()) |tname| {
-                        const qual = try std.fmt.allocPrint(a, "{s}.{s}", .{ full_mod, tname.* });
+                        const qual = try std.fmt.allocPrint(a, "{s}.{s}", .{ target_mod, tname.* });
                         try env.exposed_imports.put(a, tname.*, qual);
                     }
                 }
@@ -1232,30 +1328,72 @@ fn arenaAllocEnv(a: Allocator, mod_name: []const u8, items: []const tr.Item) All
     return env;
 }
 
+fn resolveImportedModule(
+    a: Allocator,
+    ns_prefix: []const u8,
+    imp: tr.Emitter.ParsedImport,
+    deps: ?*const std.StringHashMapUnmanaged(DepStatus),
+    unverified_modules: ?*std.StringHashMapUnmanaged([]const u8),
+) Allocator.Error![]const u8 {
+    if (imp.package) |pkg| {
+        if (deps) |dmap| {
+            const dep_snake = try tr.snake(a, pkg);
+            if (dmap.get(dep_snake)) |st| {
+                return targetForDepStatus(a, dep_snake, imp.module, st, unverified_modules);
+            }
+        }
+        const cap_pkg = try a.dupe(u8, pkg);
+        if (cap_pkg.len > 0) cap_pkg[0] = std.ascii.toUpper(cap_pkg[0]);
+        return std.fmt.allocPrint(a, "{s}.{s}", .{ cap_pkg, imp.module });
+    }
+
+    if (deps) |dmap| {
+        if (std.mem.findScalar(u8, imp.module, '.')) |dot| {
+            const first = imp.module[0..dot];
+            const rest = imp.module[dot + 1 ..];
+            const first_snake = try tr.snake(a, first);
+            if (dmap.get(first_snake)) |st| {
+                return targetForDepStatus(a, first_snake, rest, st, unverified_modules);
+            }
+        }
+    }
+
+    if (ns_prefix.len == 0) return imp.module;
+    return std.fmt.allocPrint(a, "{s}{s}", .{ ns_prefix, imp.module });
+}
+
+fn targetForDepStatus(
+    a: Allocator,
+    dep_snake: []const u8,
+    sub_mod: []const u8,
+    st: DepStatus,
+    unverified_modules: ?*std.StringHashMapUnmanaged([]const u8),
+) Allocator.Error![]const u8 {
+    return switch (st) {
+        .loaded => |prefix| std.fmt.allocPrint(a, "{s}:{s}", .{ prefix, sub_mod }),
+        .pinned_url => |prefix| std.fmt.allocPrint(a, "{s}:{s}", .{ prefix, sub_mod }),
+        .unverified => |reason| blk: {
+            const tag_mod = try std.fmt.allocPrint(a, "unverified:{s}:{s}", .{ dep_snake, sub_mod });
+            if (unverified_modules) |um| try um.put(a, tag_mod, reason);
+            break :blk tag_mod;
+        },
+    };
+}
+
 pub fn extractModuleApi(a: Allocator, file: []const u8, items: []const tr.Item) Allocator.Error!?ModuleApi {
-    var local_aliases: std.StringHashMapUnmanaged(PackageAlias) = .empty;
-    const env = (try collectModuleAliases(a, items, &local_aliases)) orelse return null;
-    return extractModuleApiWithEnv(a, file, items, env, &local_aliases);
+    var local_reg: TypeRegistry = .{};
+    const env = (try registerModuleTypes(a, "", null, items, null, null, &local_reg, false)) orelse return null;
+    return extractModuleApiWithRegistry(a, file, items, env, &local_reg);
 }
 
-pub fn extractModuleApiWithAliases(
+pub fn extractModuleApiWithRegistry(
     a: Allocator,
     file: []const u8,
     items: []const tr.Item,
     env: *const ModTypeEnv,
-    aliases: *const std.StringHashMapUnmanaged(PackageAlias),
+    registry: *TypeRegistry,
 ) Allocator.Error!?ModuleApi {
-    return extractModuleApiWithEnv(a, file, items, env, aliases);
-}
-
-fn extractModuleApiWithEnv(
-    a: Allocator,
-    file: []const u8,
-    items: []const tr.Item,
-    env: *const ModTypeEnv,
-    aliases: *const std.StringHashMapUnmanaged(PackageAlias),
-) Allocator.Error!?ModuleApi {
-    const mod_name = env.mod_name;
+    const mod_name = parseModuleHeaderName(items) orelse env.mod_name;
     const raw = items[0].kind.raw;
 
     var exposing: ?interface.Interface.Exposing = null;
@@ -1274,12 +1412,14 @@ fn extractModuleApiWithEnv(
         }
     }
 
+    var defined_names: std.ArrayList([]const u8) = .empty;
+    for (items) |it| {
+        if (it.kind == .def) try collectPatternIdents(a, it.kind.def.pat, &defined_names);
+    }
+
     var values: std.ArrayList(ValueExport) = .empty;
     var seen_vals: std.StringHashMapUnmanaged(void) = .empty;
-    for (items) |it| {
-        if (it.kind != .def) continue;
-        if (it.kind.def.pat.* != .ident) continue;
-        const name = it.kind.def.pat.ident;
+    for (defined_names.items) |name| {
         if (seen_vals.contains(name)) continue;
         if (exposing) |ex| {
             const sn = try tr.snake(a, name);
@@ -1287,10 +1427,13 @@ fn extractModuleApiWithEnv(
         }
         try seen_vals.put(a, name, {});
         if (annos.get(name)) |anno_ty| {
+            const res = try canonicalValueType(a, env, registry, anno_ty);
             try values.append(a, .{
                 .name = name,
                 .signature = try formatType(a, anno_ty),
-                .canonical = try canonicalValueType(a, env, aliases, anno_ty),
+                .canonical = res.text,
+                .has_wildcard = res.has_wildcard,
+                .unverified_reason = res.unverified_reason,
             });
         } else {
             try values.append(a, .{ .name = name, .signature = "", .canonical = "" });
@@ -1307,7 +1450,7 @@ fn extractModuleApiWithEnv(
         .type_alias => |ta| {
             if (exposing) |ex| if (!ex.types.contains(ta.name)) continue;
             const alias_str = try formatType(a, ta.ty);
-            const canon = try canonicalAliasDecl(a, env, aliases, ta.params, ta.ty);
+            const res = try canonicalAliasDecl(a, env, registry, ta.params, ta.ty);
             try types.append(a, .{
                 .name = ta.name,
                 .params = ta.params,
@@ -1315,7 +1458,9 @@ fn extractModuleApiWithEnv(
                 .is_opaque = false,
                 .tags = &.{},
                 .alias_type = alias_str,
-                .canonical = canon,
+                .canonical = res.text,
+                .has_wildcard = res.has_wildcard,
+                .unverified_reason = res.unverified_reason,
             });
         },
         .type_nominal => |tn| {
@@ -1331,7 +1476,7 @@ fn extractModuleApiWithEnv(
                 if (expose_tags) try ctors.append(a, try formatType(a, alt));
             }
             const is_opaque = !expose_tags and tags.items.len > 0;
-            const canon = try canonicalNominalDecl(a, env, aliases, tn.params, tn.alts, is_opaque);
+            const res = try canonicalNominalDecl(a, env, registry, tn.params, tn.alts, is_opaque);
             try types.append(a, .{
                 .name = tn.name,
                 .params = tn.params,
@@ -1339,7 +1484,9 @@ fn extractModuleApiWithEnv(
                 .is_opaque = is_opaque,
                 .tags = if (expose_tags) tags.items else &.{},
                 .constructors = if (expose_tags) ctors.items else &.{},
-                .canonical = canon,
+                .canonical = res.text,
+                .has_wildcard = res.has_wildcard,
+                .unverified_reason = res.unverified_reason,
             });
         },
         else => {},
@@ -1358,6 +1505,23 @@ fn extractModuleApiWithEnv(
     };
 }
 
+fn collectPatternIdents(a: Allocator, pat: *const tr.Pattern, out: *std.ArrayList([]const u8)) Allocator.Error!void {
+    switch (pat.*) {
+        .ident => |name| try out.append(a, name),
+        .underscore, .literal, .string, .unit => {},
+        .tag => |tg| for (tg.args) |arg| try collectPatternIdents(a, arg, out),
+        .record => |fields| for (fields) |f| {
+            if (f.pat) |sub| try collectPatternIdents(a, sub, out) else try out.append(a, f.name);
+        },
+        .list, .tuple => |elems| for (elems) |el| try collectPatternIdents(a, el, out),
+        .rest => |maybe_name| if (maybe_name) |n| if (n.len > 0) try out.append(a, n),
+        .as_ => |as_p| {
+            try collectPatternIdents(a, as_p.pat, out);
+            try out.append(a, as_p.name);
+        },
+    }
+}
+
 fn tagHeadName(ty: *const tr.Type) []const u8 {
     const inner = unwrapParen(ty);
     return switch (inner.*) {
@@ -1373,215 +1537,538 @@ fn unwrapParen(ty: *const tr.Type) *const tr.Type {
     return cur;
 }
 
-const SubstArg = struct {
-    env: *const ModTypeEnv,
-    ty: *const tr.Type,
+// --- Two-phase Canonical Type Expander & Serializer (ADR 0003) ----------------------------------
+
+const VarId = struct {
+    scope: u32,
+    name: []const u8,
 };
 
-const CanonState = struct {
+const CanonField = struct {
+    name: []const u8,
+    ty: *const CanonType,
+};
+
+const CanonTag = struct {
+    name: []const u8,
+    args: []const *const CanonType,
+};
+
+const CanonType = union(enum) {
+    unit,
+    wildcard,
+    type_var: VarId,
+    named: struct {
+        full_name: []const u8,
+        fingerprint: []const u8 = "",
+        args: []const *const CanonType,
+    },
+    func: struct {
+        args: []const *const CanonType,
+        ret: *const CanonType,
+        effectful: bool,
+    },
+    record: struct {
+        ext: ?VarId,
+        fields: []const CanonField,
+    },
+    tuple: []const *const CanonType,
+    union_: struct {
+        tags: []const CanonTag,
+        ext: ?VarId,
+    },
+};
+
+const CanonResult = struct {
+    text: []const u8,
+    has_wildcard: bool,
+    unverified_reason: ?[]const u8,
+};
+
+const SubstMap = std.StringHashMapUnmanaged(*const CanonType);
+
+const Expander = struct {
     a: Allocator,
-    aliases: *const std.StringHashMapUnmanaged(PackageAlias),
-    vars: std.StringHashMapUnmanaged([]const u8) = .empty,
-    next_var: usize = 0,
+    registry: *TypeRegistry,
+    visiting_nominals: std.StringHashMapUnmanaged(void) = .empty,
+    next_scope: u32 = 1,
+    has_wildcard: bool = false,
+    unverified_reason: ?[]const u8 = null,
 
-    fn bindParam(c: *CanonState, name: []const u8) Allocator.Error!void {
-        const tok = try std.fmt.allocPrint(c.a, "${d}", .{c.next_var});
-        c.next_var += 1;
-        try c.vars.put(c.a, name, tok);
+    fn allocScope(e: *Expander) u32 {
+        const id = e.next_scope;
+        e.next_scope += 1;
+        return id;
     }
 
-    fn varToken(c: *CanonState, name: []const u8) Allocator.Error![]const u8 {
-        if (c.vars.get(name)) |tok| return tok;
-        const tok = try std.fmt.allocPrint(c.a, "${d}", .{c.next_var});
-        c.next_var += 1;
-        try c.vars.put(c.a, name, tok);
-        return tok;
+    fn noteUnverified(e: *Expander, reason: []const u8) void {
+        if (e.unverified_reason == null) e.unverified_reason = reason;
     }
 
-    fn resolveUpper(c: *CanonState, env: *const ModTypeEnv, raw_name: []const u8) Allocator.Error![]const u8 {
+    fn checkModuleUnverified(e: *Expander, env: *const ModTypeEnv, full_type: []const u8) void {
+        const um = env.unverified_modules orelse return;
+        if (um.get(full_type)) |reason| {
+            e.noteUnverified(reason);
+            return;
+        }
+        if (std.mem.findScalarLast(u8, full_type, '.')) |last_dot| {
+            const mod_part = full_type[0..last_dot];
+            if (um.get(mod_part)) |reason| {
+                e.noteUnverified(reason);
+                return;
+            }
+        }
+        if (std.mem.startsWith(u8, full_type, "unverified:")) {
+            e.noteUnverified("public type depends on an unreadable dependency");
+        }
+    }
+
+    fn resolveUpper(e: *Expander, env: *const ModTypeEnv, raw_name: []const u8) Allocator.Error![]const u8 {
         if (std.mem.findScalar(u8, raw_name, '.')) |dot| {
             const prefix = raw_name[0..dot];
             const rest = raw_name[dot + 1 ..];
             if (env.module_aliases.get(prefix)) |target_mod| {
-                return std.fmt.allocPrint(c.a, "{s}.{s}", .{ target_mod, rest });
+                const full = try std.fmt.allocPrint(e.a, "{s}.{s}", .{ target_mod, rest });
+                e.checkModuleUnverified(env, full);
+                return full;
+            }
+            if (env.deps) |dmap| {
+                const prefix_snake = try tr.snake(e.a, prefix);
+                if (dmap.get(prefix_snake)) |st| {
+                    const qual_rest = if (std.mem.findScalar(u8, rest, '.') == null)
+                        try std.fmt.allocPrint(e.a, "{s}.{s}", .{ rest, rest })
+                    else
+                        rest;
+                    switch (st) {
+                        .loaded => |dep_ns| {
+                            const full = try std.fmt.allocPrint(e.a, "{s}:{s}", .{ dep_ns, qual_rest });
+                            e.checkModuleUnverified(env, full);
+                            return full;
+                        },
+                        .pinned_url => |url_ns| return std.fmt.allocPrint(e.a, "{s}:{s}", .{ url_ns, qual_rest }),
+                        .unverified => |reason| {
+                            e.noteUnverified(reason);
+                            return std.fmt.allocPrint(e.a, "unverified:{s}:{s}", .{ prefix_snake, qual_rest });
+                        },
+                    }
+                }
             }
             return raw_name;
         }
         if (env.local_types.contains(raw_name)) {
-            return std.fmt.allocPrint(c.a, "{s}.{s}", .{ env.mod_name, raw_name });
+            return std.fmt.allocPrint(e.a, "{s}.{s}", .{ env.mod_name, raw_name });
         }
-        if (env.exposed_imports.get(raw_name)) |qual| return qual;
+        if (env.exposed_imports.get(raw_name)) |qual| {
+            e.checkModuleUnverified(env, qual);
+            return qual;
+        }
+        if (env.module_aliases.get(raw_name)) |target_mod| {
+            const own_name = lastModSegment(target_mod);
+            const full = try std.fmt.allocPrint(e.a, "{s}.{s}", .{ target_mod, own_name });
+            e.checkModuleUnverified(env, full);
+            return full;
+        }
         if (std.mem.eql(u8, raw_name, "I64")) return "Int";
         if (std.mem.eql(u8, raw_name, "F64")) return "Float";
         if (std.mem.eql(u8, raw_name, "Try")) return "Result";
         return raw_name;
     }
 
-    fn writeCanon(
-        c: *CanonState,
-        out: *std.ArrayList(u8),
+    fn makeNode(e: *Expander, val: CanonType) Allocator.Error!*const CanonType {
+        const ptr = try e.a.create(CanonType);
+        ptr.* = val;
+        return ptr;
+    }
+
+    fn expand(
+        e: *Expander,
         env: *const ModTypeEnv,
-        subst: ?*const std.StringHashMapUnmanaged(SubstArg),
+        scope: u32,
+        subst: ?*const SubstMap,
         ty_raw: *const tr.Type,
-        parens_for_app: bool,
         depth: u8,
-    ) Allocator.Error!void {
+    ) Allocator.Error!*const CanonType {
         const ty = unwrapParen(ty_raw);
         switch (ty.*) {
-            .unit => try out.appendSlice(c.a, "()"),
+            .unit => return e.makeNode(.unit),
             .paren => unreachable,
             .name => |n| {
-                if (n.len > 0 and std.ascii.isLower(n[0])) {
-                    if (subst) |s| if (s.get(n)) |sub| {
-                        return c.writeCanon(out, sub.env, null, sub.ty, parens_for_app, depth);
-                    };
-                    try out.appendSlice(c.a, try c.varToken(n));
-                    return;
+                if (n.len == 0 or n[0] == '_') {
+                    e.has_wildcard = true;
+                    return e.makeNode(.wildcard);
                 }
-                const full = try c.resolveUpper(env, n);
-                if (depth < 16) if (c.aliases.get(full)) |al| if (al.params.len == 0) {
-                    return c.writeCanon(out, al.env, null, al.ty, parens_for_app, depth + 1);
-                };
-                try out.appendSlice(c.a, full);
+                if (std.ascii.isLower(n[0])) {
+                    if (subst) |s| if (s.get(n)) |bound| return bound;
+                    return e.makeNode(.{ .type_var = .{ .scope = scope, .name = n } });
+                }
+                return e.expandUpperApp(env, scope, subst, n, &.{}, depth);
             },
             .app => |ap| {
-                if (ap.head.len > 0 and !std.ascii.isLower(ap.head[0])) {
-                    const full = try c.resolveUpper(env, ap.head);
-                    if (depth < 16) if (c.aliases.get(full)) |al| if (al.params.len == ap.args.len) {
-                        var child_subst: std.StringHashMapUnmanaged(SubstArg) = .empty;
-                        for (al.params, ap.args) |pname, arg| {
-                            const inner_arg = unwrapParen(arg);
-                            if (inner_arg.* == .name and inner_arg.name.len > 0 and std.ascii.isLower(inner_arg.name[0])) {
-                                if (subst) |s| if (s.get(inner_arg.name)) |prev| {
-                                    try child_subst.put(c.a, pname, prev);
-                                    continue;
-                                };
-                            }
-                            try child_subst.put(c.a, pname, .{ .env = env, .ty = arg });
-                        }
-                        return c.writeCanon(out, al.env, &child_subst, al.ty, parens_for_app, depth + 1);
-                    };
-                    if (parens_for_app and ap.args.len > 0) try out.append(c.a, '(');
-                    try out.appendSlice(c.a, full);
-                    for (ap.args) |arg| {
-                        try out.append(c.a, ' ');
-                        try c.writeCanon(out, env, subst, arg, true, depth);
-                    }
-                    if (parens_for_app and ap.args.len > 0) try out.append(c.a, ')');
-                    return;
+                const exp_args = try e.a.alloc(*const CanonType, ap.args.len);
+                for (ap.args, 0..) |arg, i| {
+                    exp_args[i] = try e.expand(env, scope, subst, arg, depth);
                 }
-                // Type variable applied as higher-kinded head (rare).
-                if (parens_for_app and ap.args.len > 0) try out.append(c.a, '(');
-                try out.appendSlice(c.a, try c.varToken(ap.head));
-                for (ap.args) |arg| {
-                    try out.append(c.a, ' ');
-                    try c.writeCanon(out, env, subst, arg, true, depth);
+                if (ap.head.len == 0 or ap.head[0] == '_') {
+                    e.has_wildcard = true;
+                    return e.makeNode(.wildcard);
                 }
-                if (parens_for_app and ap.args.len > 0) try out.append(c.a, ')');
+                if (std.ascii.isLower(ap.head[0])) {
+                    // Higher-kinded type variable application (rare).
+                    const head_name = if (subst) |s| (if (s.get(ap.head)) |b| (if (b.* == .type_var) b.type_var.name else ap.head) else ap.head) else ap.head;
+                    return e.makeNode(.{ .named = .{ .full_name = head_name, .args = exp_args } });
+                }
+                return e.expandUpperApp(env, scope, subst, ap.head, exp_args, depth);
             },
-            .func => {
-                if (parens_for_app) try out.append(c.a, '(');
-                var cur: *const tr.Type = ty;
-                var first_seg = true;
-                while (cur.* == .func) {
-                    const f = cur.func;
-                    for (f.args, 0..) |arg, i| {
-                        if (!first_seg or i > 0) try out.appendSlice(c.a, " -> ");
-                        first_seg = false;
-                        const inner_arg = unwrapParen(arg);
-                        const wrap_fn = inner_arg.* == .func;
-                        if (wrap_fn) try out.append(c.a, '(');
-                        try c.writeCanon(out, env, subst, inner_arg, false, depth);
-                        if (wrap_fn) try out.append(c.a, ')');
-                    }
-                    const next = unwrapParen(f.ret);
-                    if (!f.effectful and next.* == .func) {
-                        cur = next;
-                        continue;
-                    }
-                    try out.appendSlice(c.a, if (f.effectful) " => " else " -> ");
-                    try c.writeCanon(out, env, subst, next, false, depth);
-                    break;
+            .func => |f| {
+                var args_list: std.ArrayList(*const CanonType) = .empty;
+                for (f.args) |arg| {
+                    try args_list.append(e.a, try e.expand(env, scope, subst, arg, depth));
                 }
-                if (parens_for_app) try out.append(c.a, ')');
+                var ret_ct = try e.expand(env, scope, subst, f.ret, depth);
+                var effectful = f.effectful;
+                // Flatten curried pure `->` return spine (`A -> (B -> C)` == `A -> B -> C`),
+                // while keeping `func` in argument positions (`(A -> B) -> C`) intact.
+                if (!effectful and ret_ct.* == .func) {
+                    try args_list.appendSlice(e.a, ret_ct.func.args);
+                    effectful = ret_ct.func.effectful;
+                    ret_ct = ret_ct.func.ret;
+                }
+                return e.makeNode(.{ .func = .{
+                    .args = args_list.items,
+                    .ret = ret_ct,
+                    .effectful = effectful,
+                } });
             },
             .record => |rec| {
-                if (rec.fields.len == 0 and rec.ext == null) {
-                    try out.appendSlice(c.a, "{}");
-                    return;
-                }
-                try out.appendSlice(c.a, "{ ");
-                if (rec.ext) |ext| {
-                    if (subst) |s| if (s.get(ext)) |sub| {
-                        try c.writeCanon(out, sub.env, null, sub.ty, false, depth);
-                        try out.appendSlice(c.a, " | ");
+                var fields_list: std.ArrayList(CanonField) = .empty;
+                var ext_var: ?VarId = null;
+                if (rec.ext) |ext_name| {
+                    if (ext_name.len == 0 or ext_name[0] == '_') {
+                        e.has_wildcard = true;
+                    } else if (subst) |s| {
+                        if (s.get(ext_name)) |sub_ct| {
+                            switch (sub_ct.*) {
+                                .record => |sub_rec| {
+                                    ext_var = sub_rec.ext;
+                                    try fields_list.appendSlice(e.a, sub_rec.fields);
+                                },
+                                .type_var => |vid| ext_var = vid,
+                                .wildcard => e.has_wildcard = true,
+                                else => {},
+                            }
+                        } else {
+                            ext_var = .{ .scope = scope, .name = ext_name };
+                        }
                     } else {
-                        try out.print(c.a, "{s} | ", .{try c.varToken(ext)});
-                    } else {
-                        try out.print(c.a, "{s} | ", .{try c.varToken(ext)});
+                        ext_var = .{ .scope = scope, .name = ext_name };
                     }
                 }
-                const sorted = try c.a.dupe(@TypeOf(rec.fields[0]), rec.fields);
-                std.mem.sort(@TypeOf(rec.fields[0]), sorted, {}, struct {
-                    fn lt(_: void, x: @TypeOf(rec.fields[0]), y: @TypeOf(rec.fields[0])) bool {
+                for (rec.fields) |fld| {
+                    try fields_list.append(e.a, .{
+                        .name = fld.name,
+                        .ty = try e.expand(env, scope, subst, fld.ty, depth),
+                    });
+                }
+                std.mem.sort(CanonField, fields_list.items, {}, struct {
+                    fn lt(_: void, x: CanonField, y: CanonField) bool {
                         return std.mem.order(u8, x.name, y.name) == .lt;
                     }
                 }.lt);
-                for (sorted, 0..) |f, i| {
-                    if (i > 0) try out.appendSlice(c.a, ", ");
-                    try out.print(c.a, "{s} : ", .{f.name});
-                    try c.writeCanon(out, env, subst, f.ty, false, depth);
-                }
-                try out.appendSlice(c.a, " }");
+                return e.makeNode(.{ .record = .{ .ext = ext_var, .fields = fields_list.items } });
             },
-            .tuple => |items| {
-                try out.append(c.a, '(');
-                for (items, 0..) |it, i| {
-                    if (i > 0) try out.appendSlice(c.a, ", ");
-                    try c.writeCanon(out, env, subst, it, false, depth);
+            .tuple => |elems| {
+                const exp_elems = try e.a.alloc(*const CanonType, elems.len);
+                for (elems, 0..) |el, i| {
+                    exp_elems[i] = try e.expand(env, scope, subst, el, depth);
                 }
-                try out.append(c.a, ')');
+                return e.makeNode(.{ .tuple = exp_elems });
             },
             .union_ => |u| {
-                if (parens_for_app) try out.append(c.a, '(');
-                try out.append(c.a, '[');
-                const sorted = try c.a.dupe(*tr.Type, u.tags);
-                std.mem.sort(*tr.Type, sorted, {}, struct {
-                    fn lt(_: void, x: *tr.Type, y: *tr.Type) bool {
-                        return std.mem.order(u8, tagHeadName(x), tagHeadName(y)) == .lt;
+                var tags_list: std.ArrayList(CanonTag) = .empty;
+                var ext_var: ?VarId = null;
+                if (u.ext) |ext_name| {
+                    if (ext_name.len == 0 or ext_name[0] == '_') {
+                        e.has_wildcard = true;
+                    } else if (subst) |s| {
+                        if (s.get(ext_name)) |sub_ct| {
+                            switch (sub_ct.*) {
+                                .union_ => |sub_u| {
+                                    ext_var = sub_u.ext;
+                                    try tags_list.appendSlice(e.a, sub_u.tags);
+                                },
+                                .type_var => |vid| ext_var = vid,
+                                .wildcard => e.has_wildcard = true,
+                                else => {},
+                            }
+                        } else {
+                            ext_var = .{ .scope = scope, .name = ext_name };
+                        }
+                    } else {
+                        ext_var = .{ .scope = scope, .name = ext_name };
+                    }
+                }
+                for (u.tags) |raw_tag| {
+                    try tags_list.append(e.a, try e.expandTag(env, scope, subst, raw_tag, depth));
+                }
+                std.mem.sort(CanonTag, tags_list.items, {}, struct {
+                    fn lt(_: void, x: CanonTag, y: CanonTag) bool {
+                        return std.mem.order(u8, x.name, y.name) == .lt;
                     }
                 }.lt);
-                for (sorted, 0..) |tag, i| {
-                    if (i > 0) try out.appendSlice(c.a, " | ");
-                    try c.writeCanonTag(out, env, subst, tag, depth);
-                }
-                try out.append(c.a, ']');
-                if (parens_for_app) try out.append(c.a, ')');
+                return e.makeNode(.{ .union_ = .{ .tags = tags_list.items, .ext = ext_var } });
             },
         }
     }
 
-    /// Writes a tag constructor (`Tag` or `Tag arg1 arg2`): the tag name itself
-    /// is a constructor label, NOT a type reference to qualify!
-    fn writeCanonTag(
-        c: *CanonState,
-        out: *std.ArrayList(u8),
+    fn expandUpperApp(
+        e: *Expander,
         env: *const ModTypeEnv,
-        subst: ?*const std.StringHashMapUnmanaged(SubstArg),
+        _: u32,
+        _: ?*const SubstMap,
+        raw_head: []const u8,
+        exp_args: []const *const CanonType,
+        depth: u8,
+    ) Allocator.Error!*const CanonType {
+        var full = try e.resolveUpper(env, raw_head);
+        if (!e.registry.aliases.contains(full) and !e.registry.nominals.contains(full)) {
+            const own_cand = try std.fmt.allocPrint(e.a, "{s}.{s}", .{ full, lastModSegment(full) });
+            if (e.registry.aliases.contains(own_cand) or e.registry.nominals.contains(own_cand)) {
+                full = own_cand;
+            }
+        }
+
+        if (e.registry.aliases.get(full)) |al| {
+            if (!al.exposed and !std.mem.eql(u8, al.env.mod_name, env.mod_name)) {
+                e.noteUnverified(try std.fmt.allocPrint(e.a, "type alias '{s}' is not exposed by its module", .{raw_head}));
+            }
+            if (al.params.len != exp_args.len) {
+                e.noteUnverified(try std.fmt.allocPrint(e.a, "type alias '{s}' expects {d} argument(s), got {d}", .{ raw_head, al.params.len, exp_args.len }));
+                return e.makeNode(.{ .named = .{ .full_name = full, .args = exp_args } });
+            }
+            if (depth >= 32) {
+                e.noteUnverified(try std.fmt.allocPrint(e.a, "cyclic or deeply nested type alias '{s}'", .{raw_head}));
+                return e.makeNode(.{ .named = .{ .full_name = full, .args = exp_args } });
+            }
+            var child_subst: SubstMap = .empty;
+            for (al.params, exp_args) |pname, arg_ct| {
+                try child_subst.put(e.a, pname, arg_ct);
+            }
+            const child_scope = e.allocScope();
+            return e.expand(al.env, child_scope, &child_subst, al.ty, depth + 1);
+        }
+
+        if (e.registry.nominals.get(full)) |nom| {
+            if (!nom.exposed and !std.mem.eql(u8, nom.env.mod_name, env.mod_name)) {
+                e.noteUnverified(try std.fmt.allocPrint(e.a, "type '{s}' is not exposed by its module", .{raw_head}));
+            }
+            if (nom.params.len != exp_args.len) {
+                e.noteUnverified(try std.fmt.allocPrint(e.a, "type '{s}' expects {d} argument(s), got {d}", .{ raw_head, nom.params.len, exp_args.len }));
+            }
+            const fp = try e.getNominalFingerprint(full, nom, depth);
+            return e.makeNode(.{ .named = .{ .full_name = full, .fingerprint = fp, .args = exp_args } });
+        }
+
+        // If `full` resolved into a loaded path dependency (`dep:...`) yet neither an alias nor
+        // a nominal type was found in that dependency, fail closed rather than assuming unchanged!
+        if (std.mem.startsWith(u8, full, "dep:")) {
+            e.noteUnverified(try std.fmt.allocPrint(e.a, "dependency type '{s}' could not be resolved", .{raw_head}));
+        }
+
+        return e.makeNode(.{ .named = .{ .full_name = full, .args = exp_args } });
+    }
+
+    fn getNominalFingerprint(
+        e: *Expander,
+        full: []const u8,
+        nom: PackageNominal,
+        depth: u8,
+    ) Allocator.Error![]const u8 {
+        if (e.registry.nominal_fingerprints.get(full)) |cached| {
+            if (cached.has_wildcard) e.has_wildcard = true;
+            if (cached.unverified_reason) |r| e.noteUnverified(r);
+            return cached.text;
+        }
+        if (e.visiting_nominals.contains(full)) return "";
+        try e.visiting_nominals.put(e.a, full, {});
+        defer _ = e.visiting_nominals.remove(full);
+
+        if (nom.is_opaque) {
+            const fp = try std.fmt.allocPrint(e.a, "{{opaque/{d}}}", .{nom.params.len});
+            try e.registry.nominal_fingerprints.put(e.a, full, .{ .text = fp });
+            return fp;
+        }
+
+        const saved_wildcard = e.has_wildcard;
+        const saved_unverified = e.unverified_reason;
+        e.has_wildcard = false;
+        e.unverified_reason = null;
+
+        const nom_scope = e.allocScope();
+        var ser = Serializer{ .a = e.a };
+        for (nom.params) |p| _ = try ser.varToken(.{ .scope = nom_scope, .name = p });
+
+        var tags_list: std.ArrayList(CanonTag) = .empty;
+        for (nom.alts) |alt| {
+            try tags_list.append(e.a, try e.expandTag(nom.env, nom_scope, null, alt, depth + 1));
+        }
+        std.mem.sort(CanonTag, tags_list.items, {}, struct {
+            fn lt(_: void, x: CanonTag, y: CanonTag) bool {
+                return std.mem.order(u8, x.name, y.name) == .lt;
+            }
+        }.lt);
+
+        var buf: std.ArrayList(u8) = .empty;
+        try buf.print(e.a, "{{type/{d} = ", .{nom.params.len});
+        for (tags_list.items, 0..) |tg, i| {
+            if (i > 0) try buf.appendSlice(e.a, " | ");
+            try ser.writeTag(&buf, tg);
+        }
+        try buf.append(e.a, '}');
+
+        const nom_wildcard = e.has_wildcard;
+        const nom_unverified = e.unverified_reason;
+        e.has_wildcard = saved_wildcard or nom_wildcard;
+        e.unverified_reason = saved_unverified orelse nom_unverified;
+
+        if (e.visiting_nominals.count() == 1) {
+            try e.registry.nominal_fingerprints.put(e.a, full, .{
+                .text = buf.items,
+                .has_wildcard = nom_wildcard,
+                .unverified_reason = nom_unverified,
+            });
+        }
+        return buf.items;
+    }
+
+    fn expandTag(
+        e: *Expander,
+        env: *const ModTypeEnv,
+        scope: u32,
+        subst: ?*const SubstMap,
         tag_raw: *const tr.Type,
         depth: u8,
-    ) Allocator.Error!void {
+    ) Allocator.Error!CanonTag {
         const tag = unwrapParen(tag_raw);
-        switch (tag.*) {
-            .name => |n| try out.appendSlice(c.a, n),
-            .app => |ap| {
-                try out.appendSlice(c.a, ap.head);
-                for (ap.args) |arg| {
-                    try out.append(c.a, ' ');
-                    try c.writeCanon(out, env, subst, arg, true, depth);
+        return switch (tag.*) {
+            .name => |n| .{ .name = n, .args = &.{} },
+            .app => |ap| blk: {
+                const exp_args = try e.a.alloc(*const CanonType, ap.args.len);
+                for (ap.args, 0..) |arg, i| {
+                    exp_args[i] = try e.expand(env, scope, subst, arg, depth);
                 }
+                break :blk .{ .name = ap.head, .args = exp_args };
             },
-            else => try c.writeCanon(out, env, subst, tag, false, depth),
+            else => .{ .name = "", .args = &.{try e.expand(env, scope, subst, tag, depth)} },
+        };
+    }
+};
+
+fn lastModSegment(mod_path: []const u8) []const u8 {
+    var start: usize = 0;
+    for (mod_path, 0..) |c, idx| {
+        if (c == ':' or c == '.') start = idx + 1;
+    }
+    return mod_path[start..];
+}
+
+const Serializer = struct {
+    a: Allocator,
+    vars: std.ArrayList(struct { id: VarId, tok: []const u8 }) = .empty,
+    next_var: usize = 0,
+    next_wildcard: usize = 0,
+
+    fn varToken(s: *Serializer, id: VarId) Allocator.Error![]const u8 {
+        for (s.vars.items) |entry| {
+            if (entry.id.scope == id.scope and std.mem.eql(u8, entry.id.name, id.name)) {
+                return entry.tok;
+            }
+        }
+        const tok = try std.fmt.allocPrint(s.a, "${d}", .{s.next_var});
+        s.next_var += 1;
+        try s.vars.append(s.a, .{ .id = id, .tok = tok });
+        return tok;
+    }
+
+    fn write(s: *Serializer, out: *std.ArrayList(u8), ct: *const CanonType, parens_for_app: bool) Allocator.Error!void {
+        switch (ct.*) {
+            .unit => try out.appendSlice(s.a, "()"),
+            .wildcard => {
+                try out.print(s.a, "_?{d}", .{s.next_wildcard});
+                s.next_wildcard += 1;
+            },
+            .type_var => |vid| try out.appendSlice(s.a, try s.varToken(vid)),
+            .named => |nm| {
+                if (parens_for_app and nm.args.len > 0) try out.append(s.a, '(');
+                try out.appendSlice(s.a, nm.full_name);
+                if (nm.fingerprint.len > 0) try out.appendSlice(s.a, nm.fingerprint);
+                for (nm.args) |arg| {
+                    try out.append(s.a, ' ');
+                    try s.write(out, arg, true);
+                }
+                if (parens_for_app and nm.args.len > 0) try out.append(s.a, ')');
+            },
+            .func => |f| {
+                if (parens_for_app) try out.append(s.a, '(');
+                for (f.args, 0..) |arg, i| {
+                    if (i > 0) try out.appendSlice(s.a, " -> ");
+                    const wrap_fn = arg.* == .func;
+                    if (wrap_fn) try out.append(s.a, '(');
+                    try s.write(out, arg, false);
+                    if (wrap_fn) try out.append(s.a, ')');
+                }
+                try out.appendSlice(s.a, if (f.effectful) " => " else " -> ");
+                const wrap_ret = f.ret.* == .func;
+                if (wrap_ret) try out.append(s.a, '(');
+                try s.write(out, f.ret, false);
+                if (wrap_ret) try out.append(s.a, ')');
+                if (parens_for_app) try out.append(s.a, ')');
+            },
+            .record => |rec| {
+                if (rec.fields.len == 0 and rec.ext == null) {
+                    try out.appendSlice(s.a, "{}");
+                    return;
+                }
+                try out.appendSlice(s.a, "{ ");
+                if (rec.ext) |ext_id| {
+                    try out.print(s.a, "{s} | ", .{try s.varToken(ext_id)});
+                }
+                for (rec.fields, 0..) |fld, i| {
+                    if (i > 0) try out.appendSlice(s.a, ", ");
+                    try out.print(s.a, "{s} : ", .{fld.name});
+                    try s.write(out, fld.ty, false);
+                }
+                try out.appendSlice(s.a, " }");
+            },
+            .tuple => |elems| {
+                try out.append(s.a, '(');
+                for (elems, 0..) |el, i| {
+                    if (i > 0) try out.appendSlice(s.a, ", ");
+                    try s.write(out, el, false);
+                }
+                try out.append(s.a, ')');
+            },
+            .union_ => |u| {
+                if (parens_for_app) try out.append(s.a, '(');
+                try out.append(s.a, '[');
+                for (u.tags, 0..) |tg, i| {
+                    if (i > 0) try out.appendSlice(s.a, " | ");
+                    try s.writeTag(out, tg);
+                }
+                if (u.ext) |ext_id| {
+                    if (u.tags.len > 0) try out.appendSlice(s.a, " | ");
+                    try out.print(s.a, "..{s}", .{try s.varToken(ext_id)});
+                }
+                try out.append(s.a, ']');
+                if (parens_for_app) try out.append(s.a, ')');
+            },
+        }
+    }
+
+    fn writeTag(s: *Serializer, out: *std.ArrayList(u8), tg: CanonTag) Allocator.Error!void {
+        try out.appendSlice(s.a, tg.name);
+        for (tg.args) |arg| {
+            try out.append(s.a, ' ');
+            try s.write(out, arg, true);
         }
     }
 };
@@ -1589,56 +2076,85 @@ const CanonState = struct {
 fn canonicalValueType(
     a: Allocator,
     env: *const ModTypeEnv,
-    aliases: *const std.StringHashMapUnmanaged(PackageAlias),
+    registry: *TypeRegistry,
     ty: *const tr.Type,
-) Allocator.Error![]const u8 {
-    var st = CanonState{ .a = a, .aliases = aliases };
+) Allocator.Error!CanonResult {
+    var exp = Expander{ .a = a, .registry = registry };
+    const root_scope = exp.allocScope();
+    const ct = try exp.expand(env, root_scope, null, ty, 0);
+    var ser = Serializer{ .a = a };
     var out: std.ArrayList(u8) = .empty;
-    try st.writeCanon(&out, env, null, ty, false, 0);
-    return out.items;
+    try ser.write(&out, ct, false);
+    return .{
+        .text = out.items,
+        .has_wildcard = exp.has_wildcard,
+        .unverified_reason = exp.unverified_reason,
+    };
 }
 
 fn canonicalAliasDecl(
     a: Allocator,
     env: *const ModTypeEnv,
-    aliases: *const std.StringHashMapUnmanaged(PackageAlias),
+    registry: *TypeRegistry,
     params: []const []const u8,
     ty: *const tr.Type,
-) Allocator.Error![]const u8 {
-    var st = CanonState{ .a = a, .aliases = aliases };
-    for (params) |p| try st.bindParam(p);
+) Allocator.Error!CanonResult {
+    var exp = Expander{ .a = a, .registry = registry };
+    const root_scope = exp.allocScope();
+    const ct = try exp.expand(env, root_scope, null, ty, 0);
+    var ser = Serializer{ .a = a };
+    for (params) |p| _ = try ser.varToken(.{ .scope = root_scope, .name = p });
     var out: std.ArrayList(u8) = .empty;
     try out.print(a, "alias/{d} = ", .{params.len});
-    try st.writeCanon(&out, env, null, ty, false, 0);
-    return out.items;
+    try ser.write(&out, ct, false);
+    return .{
+        .text = out.items,
+        .has_wildcard = exp.has_wildcard,
+        .unverified_reason = exp.unverified_reason,
+    };
 }
 
 fn canonicalNominalDecl(
     a: Allocator,
     env: *const ModTypeEnv,
-    aliases: *const std.StringHashMapUnmanaged(PackageAlias),
+    registry: *TypeRegistry,
     params: []const []const u8,
     alts: []const *tr.Type,
     is_opaque: bool,
-) Allocator.Error![]const u8 {
+) Allocator.Error!CanonResult {
     if (is_opaque) {
-        return std.fmt.allocPrint(a, "opaque/{d}", .{params.len});
+        return .{
+            .text = try std.fmt.allocPrint(a, "opaque/{d}", .{params.len}),
+            .has_wildcard = false,
+            .unverified_reason = null,
+        };
     }
-    var st = CanonState{ .a = a, .aliases = aliases };
-    for (params) |p| try st.bindParam(p);
-    const sorted = try a.dupe(*tr.Type, alts);
-    std.mem.sort(*tr.Type, sorted, {}, struct {
-        fn lt(_: void, x: *tr.Type, y: *tr.Type) bool {
-            return std.mem.order(u8, tagHeadName(x), tagHeadName(y)) == .lt;
+    var exp = Expander{ .a = a, .registry = registry };
+    const root_scope = exp.allocScope();
+    var ser = Serializer{ .a = a };
+    for (params) |p| _ = try ser.varToken(.{ .scope = root_scope, .name = p });
+
+    var tags_list: std.ArrayList(CanonTag) = .empty;
+    for (alts) |alt| {
+        try tags_list.append(a, try exp.expandTag(env, root_scope, null, alt, 0));
+    }
+    std.mem.sort(CanonTag, tags_list.items, {}, struct {
+        fn lt(_: void, x: CanonTag, y: CanonTag) bool {
+            return std.mem.order(u8, x.name, y.name) == .lt;
         }
     }.lt);
+
     var out: std.ArrayList(u8) = .empty;
     try out.print(a, "type/{d} = ", .{params.len});
-    for (sorted, 0..) |alt, i| {
+    for (tags_list.items, 0..) |tg, i| {
         if (i > 0) try out.appendSlice(a, " | ");
-        try st.writeCanonTag(&out, env, null, alt, 0);
+        try ser.writeTag(&out, tg);
     }
-    return out.items;
+    return .{
+        .text = out.items,
+        .has_wildcard = exp.has_wildcard,
+        .unverified_reason = exp.unverified_reason,
+    };
 }
 
 fn formatType(a: Allocator, ty: *const tr.Type) Allocator.Error![]const u8 {
@@ -1699,6 +2215,10 @@ fn writeType(a: Allocator, out: *std.ArrayList(u8), ty: *const tr.Type, parens_f
             for (u.tags, 0..) |tag, i| {
                 if (i > 0) try out.appendSlice(a, " | ");
                 try writeType(a, out, tag, false);
+            }
+            if (u.ext) |ext| {
+                if (u.tags.len > 0) try out.appendSlice(a, " | ");
+                try out.print(a, "..{s}", .{ext});
             }
             if (parens_for_app) try out.append(a, ')');
         },

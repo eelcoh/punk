@@ -4809,3 +4809,228 @@ test "semver: [package] version, API diff (PATCH/MINOR/MAJOR), bump rules, and a
     try tw.writeFileBytes("../escape.punk", "bad", .{});
     try std.testing.expectError(error.UnsafeArchivePath, semver.extractTar(a, tar_out.written()));
 }
+
+test "semver: composed aliases, function alias grouping, bundled deps, wildcards, and Roc modules" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const semver = mod.semver;
+
+    var diag: mod.Diagnostic = .{};
+    var err_file: []const u8 = "";
+
+    // 1. Composed type aliases preserve substitutions across nested compound arguments.
+    const comp_v1 = Files{ .entries = &.{
+        .{ "p1/main.roc", "package [Api] {}\n" },
+        .{
+            "p1/Api.punk",
+            \\module Api exposing (consume, swapFn)
+            \\
+            \\type alias Wrapper a = { item : a }
+            \\type alias Batch a = Wrapper (List a)
+            \\type alias Pair a b = { first : a, second : b }
+            \\type alias Swap a b = Pair b a
+            \\
+            \\consume : Batch Int -> U64
+            \\consume _ = 0
+            \\
+            \\swapFn : Swap a b -> Int
+            \\swapFn _ = 0
+            \\
+        },
+    } };
+    const comp_v2_break = Files{ .entries = &.{
+        .{ "p2/main.roc", "package [Api] {}\n" },
+        .{
+            "p2/Api.punk",
+            \\module Api exposing (consume, swapFn)
+            \\
+            \\type alias Wrapper a = { item : a }
+            \\type alias Batch a = Wrapper (List a)
+            \\type alias Pair a b = { first : a, second : b }
+            \\type alias Swap a b = Pair b a
+            \\
+            \\consume : Batch Str -> U64
+            \\consume _ = 0
+            \\
+            \\swapFn : Swap a b -> Int
+            \\swapFn _ = 0
+            \\
+        },
+    } };
+    const comp_v1_expanded = Files{ .entries = &.{
+        .{ "p3/main.roc", "package [Api] {}\n" },
+        .{
+            "p3/Api.punk",
+            \\module Api exposing (consume, swapFn)
+            \\
+            \\consume : { item : List Int } -> U64
+            \\consume _ = 0
+            \\
+            \\swapFn : { first : b, second : a } -> Int
+            \\swapFn _ = 0
+            \\
+        },
+    } };
+    const api_comp_v1 = try semver.inspectPackage(a, "p1", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&comp_v1)), .read = Files.read });
+    const api_comp_v2 = try semver.inspectPackage(a, "p2", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&comp_v2_break)), .read = Files.read });
+    const api_comp_eq = try semver.inspectPackage(a, "p3", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&comp_v1_expanded)), .read = Files.read });
+    try std.testing.expectEqual(semver.Magnitude.major, (try semver.diff(a, api_comp_v1, api_comp_v2)).magnitude);
+    try std.testing.expectEqual(semver.Magnitude.patch, (try semver.diff(a, api_comp_v1, api_comp_eq)).magnitude);
+
+    // 2. Function argument grouping is preserved through alias expansion (`Callback -> Bool` != `Int -> Str -> Bool`).
+    const fn_v1 = Files{ .entries = &.{
+        .{ "f1/main.roc", "package [Api] {}\n" },
+        .{
+            "f1/Api.punk",
+            \\module Api exposing (consume, produce)
+            \\
+            \\type alias Callback = Int -> Str
+            \\
+            \\consume : Callback -> Bool
+            \\consume _ = True
+            \\
+            \\produce : Bool -> Callback
+            \\produce _ = fn _ = "ok"
+            \\
+        },
+    } };
+    const fn_uncurried = Files{ .entries = &.{
+        .{ "f2/main.roc", "package [Api] {}\n" },
+        .{
+            "f2/Api.punk",
+            \\module Api exposing (consume, produce)
+            \\
+            \\consume : Int -> Str -> Bool
+            \\consume _ _ = True
+            \\
+            \\produce : Bool -> Int -> Str
+            \\produce _ _ = "ok"
+            \\
+        },
+    } };
+    const fn_grouped = Files{ .entries = &.{
+        .{ "f3/main.roc", "package [Api] {}\n" },
+        .{
+            "f3/Api.punk",
+            \\module Api exposing (consume, produce)
+            \\
+            \\consume : (Int -> Str) -> Bool
+            \\consume _ = True
+            \\
+            \\produce : Bool -> Int -> Str
+            \\produce _ _ = "ok"
+            \\
+        },
+    } };
+    const api_fn_v1 = try semver.inspectPackage(a, "f1", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&fn_v1)), .read = Files.read });
+    const api_fn_uncurried = try semver.inspectPackage(a, "f2", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&fn_uncurried)), .read = Files.read });
+    const api_fn_grouped = try semver.inspectPackage(a, "f3", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&fn_grouped)), .read = Files.read });
+    try std.testing.expectEqual(semver.Magnitude.major, (try semver.diff(a, api_fn_v1, api_fn_uncurried)).magnitude);
+    try std.testing.expectEqual(semver.Magnitude.patch, (try semver.diff(a, api_fn_v1, api_fn_grouped)).magnitude);
+
+    // 3. Bundled path dependencies: alias and nominal changes inside `vendor/sub` are detected as MAJOR,
+    //    and unreadable dependencies fail closed if referenced in the public API.
+    const dep_toml =
+        \\[package]
+        \\name = "outer"
+        \\version = "1.0.0"
+        \\exposes = ["Api"]
+        \\
+        \\[packages]
+        \\Sub = "vendor/sub/main.roc"
+        \\
+    ;
+    const dep_main = (try mod.packageMain(a, dep_toml)).?.text;
+    const outer_api_src =
+        \\module Api exposing (consume, wrapBox)
+        \\
+        \\import Sub.Types exposing (Data)
+        \\import Sub.Box
+        \\
+        \\consume : Data -> Data
+        \\consume x = x
+        \\
+        \\wrapBox : Box -> Box
+        \\wrapBox b = b
+        \\
+    ;
+    const dep_v1 = Files{ .entries = &.{
+        .{ "d1/punk.toml", dep_toml },
+        .{ "d1/main.roc", dep_main },
+        .{ "d1/Api.punk", outer_api_src },
+        .{ "d1/vendor/sub/main.roc", "package [Types, Box] {}\n" },
+        .{ "d1/vendor/sub/Types.punk", "module Types exposing (Data)\n\ntype alias Data = Str\n" },
+        .{ "d1/vendor/sub/Box.punk", "module Box exposing (Box(..))\n\ntype Box = Box Str\n" },
+    } };
+    const dep_v2_alias_changed = Files{ .entries = &.{
+        .{ "d2/main.roc", dep_main },
+        .{ "d2/Api.punk", outer_api_src },
+        .{ "d2/vendor/sub/main.roc", "package [Types, Box] {}\n" },
+        .{ "d2/vendor/sub/Types.punk", "module Types exposing (Data)\n\ntype alias Data = Int\n" },
+        .{ "d2/vendor/sub/Box.punk", "module Box exposing (Box(..))\n\ntype Box = Box Str\n" },
+    } };
+    const dep_v3_nom_changed = Files{ .entries = &.{
+        .{ "d3/main.roc", dep_main },
+        .{ "d3/Api.punk", outer_api_src },
+        .{ "d3/vendor/sub/main.roc", "package [Types, Box] {}\n" },
+        .{ "d3/vendor/sub/Types.punk", "module Types exposing (Data)\n\ntype alias Data = Str\n" },
+        .{ "d3/vendor/sub/Box.punk", "module Box exposing (Box(..))\n\ntype Box = Box Int\n" },
+    } };
+    const api_dep_v1 = try semver.inspectPackage(a, "d1", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&dep_v1)), .read = Files.read });
+    const api_dep_v2 = try semver.inspectPackage(a, "d2", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&dep_v2_alias_changed)), .read = Files.read });
+    const api_dep_v3 = try semver.inspectPackage(a, "d3", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&dep_v3_nom_changed)), .read = Files.read });
+    try std.testing.expectEqual(semver.Magnitude.major, (try semver.diff(a, api_dep_v1, api_dep_v2)).magnitude);
+    try std.testing.expectEqual(semver.Magnitude.major, (try semver.diff(a, api_dep_v1, api_dep_v3)).magnitude);
+
+    // Unreadable path dependency reaching public API -> fails closed (P502).
+    const dep_unreadable_pub = Files{ .entries = &.{
+        .{ "du/main.roc", "package [Api] { sub: \"../missing/main.roc\" }\n" },
+        .{ "du/Api.punk", "module Api exposing (consume)\n\nimport Sub.Types exposing (Data)\n\nconsume : Data -> Data\nconsume x = x\n" },
+    } };
+    try std.testing.expectError(error.ParseError, semver.inspectPackage(a, "du", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&dep_unreadable_pub)), .read = Files.read }));
+    try std.testing.expectEqualStrings("P502", diag.code);
+
+    // Unreadable path dependency used ONLY internally (not in public signatures) -> allowed!
+    const dep_unreadable_priv = Files{ .entries = &.{
+        .{ "dp/main.roc", "package [Api] { sub: \"../missing/main.roc\" }\n" },
+        .{ "dp/Api.punk", "module Api exposing (consume)\n\nimport Sub.Types\n\nconsume : Str -> Str\nconsume x = Types.clean x\n" },
+    } };
+    _ = try semver.inspectPackage(a, "dp", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&dep_unreadable_priv)), .read = Files.read });
+
+    // 4. Inferred wildcards (`_`, `_hole`, `(A | ..)`, and private `type alias Hole = _`) are rejected with P201.
+    const wildcard_cases = [_][]const u8{
+        "module Api exposing (answer)\n\nanswer : _\nanswer = 42\n",
+        "module Api exposing (pair)\n\npair : (Int, _b)\npair = (1, 2)\n",
+        "module Api exposing (open)\n\nopen : (A | ..)\nopen = A\n",
+        "module Api exposing (answer)\n\ntype alias Hole = _\n\nanswer : Hole\nanswer = 42\n",
+        "module Api exposing (Hole)\n\ntype alias Hole = List _\n",
+    };
+    for (wildcard_cases) |wsrc| {
+        const wfs = Files{ .entries = &.{
+            .{ "w/main.roc", "package [Api] {}\n" },
+            .{ "w/Api.punk", wsrc },
+        } };
+        try std.testing.expectError(error.ParseError, semver.inspectPackage(a, "w", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&wfs)), .read = Files.read }));
+        try std.testing.expectEqualStrings("P201", diag.code);
+    }
+
+    // 5. Roc modules fail closed in root packages (even if shadowed by a `.punk` file) and when a
+    //    dependency Roc module's type reaches the public API.
+    const roc_root = Files{ .entries = &.{
+        .{ "r1/main.roc", "package [Fast] {}\n" },
+        .{ "r1/Fast.roc", "module [run]\nrun : Str -> Str\nrun = |s| s\n" },
+        .{ "r1/Fast.punk", "module Fast exposing (run)\n\nrun : Str -> Str\nrun s = s\n" },
+    } };
+    try std.testing.expectError(error.ParseError, semver.inspectPackage(a, "r1", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&roc_root)), .read = Files.read }));
+    try std.testing.expectEqualStrings("P502", diag.code);
+
+    const roc_dep_pub = Files{ .entries = &.{
+        .{ "r2/main.roc", "package [Api] { sub: \"vendor/sub/main.roc\" }\n" },
+        .{ "r2/Api.punk", "module Api exposing (run)\n\nimport Sub.Fast\n\nrun : Fast -> Fast\nrun x = x\n" },
+        .{ "r2/vendor/sub/main.roc", "package [Fast] {}\n" },
+        .{ "r2/vendor/sub/Fast.roc", "Fast := [Fast]\n" },
+    } };
+    try std.testing.expectError(error.ParseError, semver.inspectPackage(a, "r2", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&roc_dep_pub)), .read = Files.read }));
+    try std.testing.expectEqualStrings("P502", diag.code);
+}

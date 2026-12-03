@@ -33,9 +33,21 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Test
         env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          punk bump --check --tag "$TAG"
+          prev=$(gh api --paginate "repos/$REPO/releases?per_page=100" | jq -rs --arg tag "$TAG" '
+            [ .[][] | select((.draft | not) and (.prerelease | not)) | .tag_name
+              | select(. != $tag and test("^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")) ]
+            | sort_by(ltrimstr("v") | split(".") | map(tonumber))
+            | last // empty
+          ')
+          if [ -n "$prev" ]; then
+            punk bump --check --tag "$TAG" --base "$prev"
+          else
+            punk bump --check --tag "$TAG" --initial
+          fi
           punk fmt --check *.punk test/*.punk
           punk test test/PackageTest.punk
       - name: Bundle

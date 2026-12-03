@@ -14,7 +14,6 @@ const mod = @import("mod.zig");
 const tr = @import("translate.zig");
 const review = @import("review.zig");
 const capabilities = @import("capabilities.zig");
-const interface = @import("interface.zig");
 const toml = @import("toml.zig");
 
 /// Maximum expanded bytes allowed when unpacking a `.tar` or `.tar.zst` package archive.
@@ -176,18 +175,17 @@ pub fn inspectPackage(
     err_file: *[]const u8,
     reader: mod.Reader,
 ) tr.Error!PackageApi {
-    const dir = resolvePackageDir(arena, dir_in, reader) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-    };
+    const dir = try resolvePackageDir(arena, dir_in, reader);
 
-    const toml_path = try joinClean(arena, dir, capabilities.file_name);
-    const main_path = try joinClean(arena, dir, capabilities.package_main_name);
+    const toml_path = try joinNormalized(arena, dir, capabilities.file_name);
+    const main_path = try joinNormalized(arena, dir, capabilities.package_main_name);
     const toml_src = reader.read(reader.ctx, arena, toml_path);
     const main_src = reader.read(reader.ctx, arena, main_path);
 
     var pkg_name: []const u8 = "";
     var pkg_version: ?Version = null;
     var exposes: []const []const u8 = &.{};
+    var declared_deps: []const capabilities.Package = &.{};
 
     if (toml_src) |tsrc| {
         var problem: toml.Problem = .{ .line = 0, .message = "" };
@@ -230,6 +228,7 @@ pub fn inspectPackage(
         pkg_name = m.name orelse "";
         pkg_version = if (m.version) |vs| Version.parsePackage(vs) else null;
         exposes = exp;
+        declared_deps = m.packages;
     } else if (main_src) |msrc| {
         exposes = (try parseMainRocExposes(arena, msrc)) orelse {
             err_file.* = main_path;
@@ -241,6 +240,7 @@ pub fn inspectPackage(
             };
             return error.ParseError;
         };
+        declared_deps = try parseMainRocDeps(arena, msrc);
     } else {
         err_file.* = toml_path;
         diag.* = .{
@@ -252,9 +252,26 @@ pub fn inspectPackage(
         return error.ParseError;
     }
 
+    var registry: review.TypeRegistry = .{};
+    const unverified_modules = try arena.create(std.StringHashMapUnmanaged([]const u8));
+    unverified_modules.* = .empty;
+    var visited_dirs: std.StringHashMapUnmanaged(void) = .empty;
+    try visited_dirs.put(arena, dir, {});
+
+    const deps_map = try loadDeclaredDeps(
+        arena,
+        dir,
+        "",
+        declared_deps,
+        reader,
+        &registry,
+        unverified_modules,
+        &visited_dirs,
+    );
+
     // Load all exposed modules plus transitive local `.punk` imports so in-package
-    // `type alias` definitions are expanded accurately across modules.
-    const anchor = try joinClean(arena, dir, "main.punk");
+    // `type alias` and helper nominal definitions are tracked accurately across modules.
+    const anchor = try joinNormalized(arena, dir, "main.punk");
     const resolver = try mod.resolverFor(arena, anchor, reader);
 
     const ParsedMod = struct {
@@ -267,9 +284,7 @@ pub fn inspectPackage(
     };
 
     var parsed_mods: std.ArrayList(ParsedMod) = .empty;
-    var roc_mods: std.ArrayList(review.ModuleApi) = .empty;
     var seen_files: std.StringHashMapUnmanaged(void) = .empty;
-    var aliases: std.StringHashMapUnmanaged(review.PackageAlias) = .empty;
 
     const QueueEntry = struct { mod_name: []const u8, exposed: bool };
     var queue: std.ArrayList(QueueEntry) = .empty;
@@ -283,7 +298,27 @@ pub fn inspectPackage(
         const punk_rel = try std.mem.concat(arena, u8, &.{ rel_stem, mod.extension });
         if (seen_files.contains(punk_rel)) continue;
 
-        const punk_path = try joinClean(arena, dir, punk_rel);
+        // `Foo.roc` wins over `Foo.punk` in the Roc compiler (`mod.zig`).
+        // Fail closed when a package exposes a `.roc` module because `.roc` type
+        // annotations are not parsed for semantic version verification.
+        const roc_rel = try std.mem.concat(arena, u8, &.{ rel_stem, ".roc" });
+        const roc_path = try joinNormalized(arena, dir, roc_rel);
+        if (reader.read(reader.ctx, arena, roc_path) != null) {
+            err_file.* = roc_path;
+            diag.* = .{
+                .line = 1,
+                .col = 1,
+                .message = try std.fmt.allocPrint(
+                    arena,
+                    "P502: module '{s}' ({s}) is a Roc module; semantic version checking requires .punk modules with complete type annotations",
+                    .{ q.mod_name, roc_rel },
+                ),
+                .code = "P502",
+            };
+            return error.ParseError;
+        }
+
+        const punk_path = try joinNormalized(arena, dir, punk_rel);
         if (reader.read(reader.ctx, arena, punk_path)) |msrc| {
             try seen_files.put(arena, punk_rel, {});
             err_file.* = punk_path;
@@ -308,7 +343,16 @@ pub fn inspectPackage(
                 };
                 return error.ParseError;
             }
-            const env = (try review.collectModuleAliases(arena, items, &aliases)).?;
+            const env = (try review.registerModuleTypes(
+                arena,
+                "",
+                q.mod_name,
+                items,
+                deps_map,
+                unverified_modules,
+                &registry,
+                !q.exposed,
+            )).?;
             try parsed_mods.append(arena, .{
                 .mod_name = q.mod_name,
                 .rel_file = punk_rel,
@@ -321,21 +365,13 @@ pub fn inspectPackage(
             for (items) |it| {
                 if (it.kind != .raw) continue;
                 const imp = tr.Emitter.parseImport(it.kind.raw) orelse continue;
-                if (imp.package != null) continue;
+                if (try isImportFromDeclaredDep(arena, imp, deps_map)) continue;
                 try queue.append(arena, .{ .mod_name = imp.module, .exposed = false });
             }
             continue;
         }
 
-        // Curated Roc packages may expose `.roc` modules directly.
         if (q.exposed) {
-            const roc_rel = try std.mem.concat(arena, u8, &.{ rel_stem, ".roc" });
-            const roc_path = try joinClean(arena, dir, roc_rel);
-            if (reader.read(reader.ctx, arena, roc_path)) |rsrc| {
-                try seen_files.put(arena, punk_rel, {});
-                try roc_mods.append(arena, try extractRocModuleApi(arena, q.mod_name, roc_rel, rsrc));
-                continue;
-            }
             err_file.* = punk_path;
             diag.* = .{
                 .line = 1,
@@ -350,7 +386,37 @@ pub fn inspectPackage(
     var modules: std.ArrayList(review.ModuleApi) = .empty;
     for (parsed_mods.items) |pm| {
         if (!pm.exposed) continue;
-        const api = (try review.extractModuleApiWithAliases(arena, pm.rel_file, pm.items, pm.env, &aliases)).?;
+        const api = (try review.extractModuleApiWithRegistry(arena, pm.rel_file, pm.items, pm.env, &registry)).?;
+        for (api.types) |t| {
+            if (t.has_wildcard) {
+                err_file.* = pm.full_path;
+                diag.* = .{
+                    .line = 1,
+                    .col = 1,
+                    .message = try std.fmt.allocPrint(
+                        arena,
+                        "P201: '{s}' is exposed, so its type definition cannot contain '_' or inferred '..' wildcards.",
+                        .{t.name},
+                    ),
+                    .code = "P201",
+                };
+                return error.ParseError;
+            }
+            if (t.unverified_reason) |reason| {
+                err_file.* = pm.full_path;
+                diag.* = .{
+                    .line = 1,
+                    .col = 1,
+                    .message = try std.fmt.allocPrint(
+                        arena,
+                        "P502: cannot verify public type '{s}' in '{s}': {s}",
+                        .{ t.name, pm.mod_name, reason },
+                    ),
+                    .code = "P502",
+                };
+                return error.ParseError;
+            }
+        }
         for (api.values) |v| {
             if (v.signature.len == 0) {
                 err_file.* = pm.full_path;
@@ -362,10 +428,37 @@ pub fn inspectPackage(
                 };
                 return error.ParseError;
             }
+            if (v.has_wildcard) {
+                err_file.* = pm.full_path;
+                diag.* = .{
+                    .line = 1,
+                    .col = 1,
+                    .message = try std.fmt.allocPrint(
+                        arena,
+                        "P201: '{s}' is exposed, so its type annotation must be complete and cannot contain '_' or inferred '..'.",
+                        .{v.name},
+                    ),
+                    .code = "P201",
+                };
+                return error.ParseError;
+            }
+            if (v.unverified_reason) |reason| {
+                err_file.* = pm.full_path;
+                diag.* = .{
+                    .line = 1,
+                    .col = 1,
+                    .message = try std.fmt.allocPrint(
+                        arena,
+                        "P502: cannot verify public signature of '{s}' in '{s}': {s}",
+                        .{ v.name, pm.mod_name, reason },
+                    ),
+                    .code = "P502",
+                };
+                return error.ParseError;
+            }
         }
         try modules.append(arena, api);
     }
-    for (roc_mods.items) |rm| try modules.append(arena, rm);
 
     std.mem.sort(review.ModuleApi, modules.items, {}, struct {
         fn lt(_: void, x: review.ModuleApi, y: review.ModuleApi) bool {
@@ -744,7 +837,7 @@ pub const Archive = struct {
 
     fn readEntry(ctx: ?*anyopaque, allocator: Allocator, path: []const u8) ?[]u8 {
         const self: *const Archive = @ptrCast(@alignCast(ctx.?));
-        const clean = normalizeLookupPath(path);
+        const clean = normalizePath(allocator, path) catch return null;
         const data = self.files.get(clean) orelse return null;
         return allocator.dupe(u8, data) catch null;
     }
@@ -823,46 +916,314 @@ fn validateArchivePath(raw: []const u8) ?[]const u8 {
     return s;
 }
 
-fn normalizeLookupPath(path: []const u8) []const u8 {
-    var s = path;
-    while (std.mem.startsWith(u8, s, "./")) s = s[2..];
-    return s;
-}
-
 // --- Internal helpers ---------------------------------------------------------------------------
 
 fn resolvePackageDir(arena: Allocator, dir_in: []const u8, reader: mod.Reader) Allocator.Error![]const u8 {
-    const clean = if (dir_in.len == 0) "." else dir_in;
-    const toml_p = try joinClean(arena, clean, capabilities.file_name);
-    const main_p = try joinClean(arena, clean, capabilities.package_main_name);
+    const clean = try normalizePath(arena, if (dir_in.len == 0) "." else dir_in);
+    const toml_p = try joinNormalized(arena, clean, capabilities.file_name);
+    const main_p = try joinNormalized(arena, clean, capabilities.package_main_name);
     if (reader.read(reader.ctx, arena, toml_p) != null or reader.read(reader.ctx, arena, main_p) != null) {
         return clean;
     }
     // Fallback for archives where package sources live under `src/` (e.g. `src/main.roc`).
-    const src_dir = try joinClean(arena, clean, "src");
-    const src_toml = try joinClean(arena, src_dir, capabilities.file_name);
-    const src_main = try joinClean(arena, src_dir, capabilities.package_main_name);
+    const src_dir = try joinNormalized(arena, clean, "src");
+    const src_toml = try joinNormalized(arena, src_dir, capabilities.file_name);
+    const src_main = try joinNormalized(arena, src_dir, capabilities.package_main_name);
     if (reader.read(reader.ctx, arena, src_toml) != null or reader.read(reader.ctx, arena, src_main) != null) {
         return src_dir;
     }
     return clean;
 }
 
-fn joinClean(arena: Allocator, dir: []const u8, child: []const u8) Allocator.Error![]const u8 {
-    if (dir.len == 0 or std.mem.eql(u8, dir, ".")) return arena.dupe(u8, child);
-    return std.fs.path.join(arena, &.{ dir, child });
+fn joinNormalized(arena: Allocator, dir: []const u8, child: []const u8) Allocator.Error![]const u8 {
+    if (std.fs.path.isAbsolute(child)) return normalizePath(arena, child);
+    if (dir.len == 0 or std.mem.eql(u8, dir, ".")) return normalizePath(arena, child);
+    const joined = try std.fmt.allocPrint(arena, "{s}/{s}", .{ dir, child });
+    return normalizePath(arena, joined);
+}
+
+fn normalizePath(arena: Allocator, raw: []const u8) Allocator.Error![]const u8 {
+    if (raw.len == 0) return ".";
+    const is_abs = raw[0] == '/';
+    var stack: std.ArrayList([]const u8) = .empty;
+    var parts = std.mem.splitScalar(u8, raw, '/');
+    while (parts.next()) |part| {
+        if (part.len == 0 or std.mem.eql(u8, part, ".")) continue;
+        if (std.mem.eql(u8, part, "..")) {
+            if (stack.items.len > 0 and !std.mem.eql(u8, stack.items[stack.items.len - 1], "..")) {
+                _ = stack.pop();
+            } else if (!is_abs) {
+                try stack.append(arena, "..");
+            }
+        } else {
+            try stack.append(arena, part);
+        }
+    }
+    if (stack.items.len == 0) return if (is_abs) "/" else ".";
+    var out: std.ArrayList(u8) = .empty;
+    if (is_abs) try out.append(arena, '/');
+    for (stack.items, 0..) |seg, i| {
+        if (i > 0) try out.append(arena, '/');
+        try out.appendSlice(arena, seg);
+    }
+    return out.items;
+}
+
+fn depRootDir(arena: Allocator, pkg_dir: []const u8, source: []const u8) Allocator.Error![]const u8 {
+    const base = std.fs.path.basename(source);
+    const rel_dir = if (std.mem.eql(u8, base, capabilities.package_main_name) or std.mem.eql(u8, base, capabilities.file_name))
+        (std.fs.path.dirname(source) orelse ".")
+    else
+        source;
+    return joinNormalized(arena, pkg_dir, rel_dir);
+}
+
+fn isImportFromDeclaredDep(
+    arena: Allocator,
+    imp: tr.Emitter.ParsedImport,
+    deps_map: *const std.StringHashMapUnmanaged(review.DepStatus),
+) Allocator.Error!bool {
+    if (imp.package != null) return true;
+    if (std.mem.findScalar(u8, imp.module, '.')) |dot| {
+        const first_snake = try tr.snake(arena, imp.module[0..dot]);
+        if (deps_map.contains(first_snake)) return true;
+    }
+    return false;
+}
+
+fn loadDeclaredDeps(
+    arena: Allocator,
+    pkg_dir: []const u8,
+    ns_prefix: []const u8,
+    deps: []const capabilities.Package,
+    reader: mod.Reader,
+    registry: *review.TypeRegistry,
+    unverified_modules: *std.StringHashMapUnmanaged([]const u8),
+    visited_dirs: *std.StringHashMapUnmanaged(void),
+) Allocator.Error!*const std.StringHashMapUnmanaged(review.DepStatus) {
+    const deps_map = try arena.create(std.StringHashMapUnmanaged(review.DepStatus));
+    deps_map.* = .empty;
+
+    for (deps) |p| {
+        const dep_snake = try tr.snake(arena, p.name);
+        if (std.mem.startsWith(u8, p.source, "https://") or std.mem.startsWith(u8, p.source, "http://")) {
+            if (bundleHashStem(p.source)) |stem| {
+                if (decodeBase58Hash(stem)) |_| {
+                    const url_ns = try std.fmt.allocPrint(arena, "url:{s}", .{stem});
+                    try deps_map.put(arena, dep_snake, .{ .pinned_url = url_ns });
+                    continue;
+                } else |_| {}
+            }
+            const reason = try std.fmt.allocPrint(
+                arena,
+                "URL dependency '{s}' ('{s}') does not end with a valid <hash>.tar.zst",
+                .{ p.name, p.source },
+            );
+            try deps_map.put(arena, dep_snake, .{ .unverified = reason });
+            continue;
+        }
+
+        const raw_dep_dir = try depRootDir(arena, pkg_dir, p.source);
+        const dep_dir = try resolvePackageDir(arena, raw_dep_dir, reader);
+        if (visited_dirs.contains(dep_dir)) {
+            const reason = try std.fmt.allocPrint(arena, "cyclic path dependency '{s}' ('{s}')", .{ p.name, p.source });
+            try deps_map.put(arena, dep_snake, .{ .unverified = reason });
+            continue;
+        }
+
+        try visited_dirs.put(arena, dep_dir, {});
+        defer _ = visited_dirs.remove(dep_dir);
+
+        const child_ns = try std.fmt.allocPrint(arena, "{s}dep:{s}", .{ ns_prefix, dep_snake });
+        const child_ns_prefix = try std.fmt.allocPrint(arena, "{s}:", .{child_ns});
+
+        if (try loadSubPackage(
+            arena,
+            p.name,
+            p.source,
+            dep_dir,
+            child_ns_prefix,
+            reader,
+            registry,
+            unverified_modules,
+            visited_dirs,
+        )) |fail_reason| {
+            try deps_map.put(arena, dep_snake, .{ .unverified = fail_reason });
+        } else {
+            try deps_map.put(arena, dep_snake, .{ .loaded = child_ns });
+        }
+    }
+
+    return deps_map;
+}
+
+/// Loads a bundled path dependency into `registry`. Returns `null` on success, or an
+/// explanatory reason string if the dependency could not be verified (so `inspectPackage`
+/// fails closed if and only if a type from this dependency reaches the root public API).
+fn loadSubPackage(
+    arena: Allocator,
+    dep_name: []const u8,
+    dep_source: []const u8,
+    dep_dir: []const u8,
+    ns_prefix: []const u8,
+    reader: mod.Reader,
+    registry: *review.TypeRegistry,
+    unverified_modules: *std.StringHashMapUnmanaged([]const u8),
+    visited_dirs: *std.StringHashMapUnmanaged(void),
+) Allocator.Error!?[]const u8 {
+    const toml_path = try joinNormalized(arena, dep_dir, capabilities.file_name);
+    const main_path = try joinNormalized(arena, dep_dir, capabilities.package_main_name);
+    const toml_src = reader.read(reader.ctx, arena, toml_path);
+    const main_src = reader.read(reader.ctx, arena, main_path);
+
+    var exposes: []const []const u8 = &.{};
+    var sub_deps: []const capabilities.Package = &.{};
+
+    if (toml_src) |tsrc| {
+        var problem: toml.Problem = .{ .line = 0, .message = "" };
+        const m = capabilities.parseManifest(arena, tsrc, &problem) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Invalid => return try std.fmt.allocPrint(
+                arena,
+                "path dependency '{s}' has an invalid punk.toml: {s}",
+                .{ dep_name, problem.message },
+            ),
+        };
+        exposes = m.exposes orelse return try std.fmt.allocPrint(
+            arena,
+            "path dependency '{s}' has no [package] in punk.toml",
+            .{dep_name},
+        );
+        if (main_src) |msrc| {
+            const want_main = try capabilities.packageMain(arena, m);
+            if (!std.mem.eql(u8, msrc, want_main)) {
+                return try std.fmt.allocPrint(
+                    arena,
+                    "path dependency '{s}' has an out-of-sync main.roc",
+                    .{dep_name},
+                );
+            }
+        }
+        sub_deps = m.packages;
+    } else if (main_src) |msrc| {
+        exposes = (try parseMainRocExposes(arena, msrc)) orelse return try std.fmt.allocPrint(
+            arena,
+            "path dependency '{s}' has an invalid main.roc",
+            .{dep_name},
+        );
+        sub_deps = try parseMainRocDeps(arena, msrc);
+    } else {
+        return try std.fmt.allocPrint(
+            arena,
+            "path dependency '{s}' ('{s}') could not be read",
+            .{ dep_name, dep_source },
+        );
+    }
+
+    const sub_deps_map = try loadDeclaredDeps(
+        arena,
+        dep_dir,
+        ns_prefix,
+        sub_deps,
+        reader,
+        registry,
+        unverified_modules,
+        visited_dirs,
+    );
+
+    var seen_files: std.StringHashMapUnmanaged(void) = .empty;
+    var queue: std.ArrayList([]const u8) = .empty;
+    for (exposes) |mname| try queue.append(arena, mname);
+
+    var qi: usize = 0;
+    while (qi < queue.items.len) : (qi += 1) {
+        const mod_name = queue.items[qi];
+        const rel_stem = try arena.dupe(u8, mod_name);
+        std.mem.replaceScalar(u8, rel_stem, '.', '/');
+        const punk_rel = try std.mem.concat(arena, u8, &.{ rel_stem, mod.extension });
+        if (seen_files.contains(punk_rel)) continue;
+        try seen_files.put(arena, punk_rel, {});
+
+        const canon_mod = try std.fmt.allocPrint(arena, "{s}{s}", .{ ns_prefix, mod_name });
+
+        const roc_rel = try std.mem.concat(arena, u8, &.{ rel_stem, ".roc" });
+        const roc_path = try joinNormalized(arena, dep_dir, roc_rel);
+        if (reader.read(reader.ctx, arena, roc_path) != null) {
+            try unverified_modules.put(
+                arena,
+                canon_mod,
+                try std.fmt.allocPrint(
+                    arena,
+                    "dependency module '{s}.{s}' ({s}) is a Roc module whose types cannot be verified",
+                    .{ dep_name, mod_name, roc_rel },
+                ),
+            );
+            continue;
+        }
+
+        const punk_path = try joinNormalized(arena, dep_dir, punk_rel);
+        const msrc = reader.read(reader.ctx, arena, punk_path) orelse {
+            try unverified_modules.put(
+                arena,
+                canon_mod,
+                try std.fmt.allocPrint(
+                    arena,
+                    "dependency module '{s}.{s}' ({s}) was not found",
+                    .{ dep_name, mod_name, punk_rel },
+                ),
+            );
+            continue;
+        };
+
+        var sub_diag: tr.Diagnostic = .{};
+        const items = tr.parseItems(arena, msrc, &sub_diag) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.ParseError => {
+                try unverified_modules.put(
+                    arena,
+                    canon_mod,
+                    try std.fmt.allocPrint(
+                        arena,
+                        "dependency module '{s}.{s}' failed to parse: {s}",
+                        .{ dep_name, mod_name, sub_diag.message },
+                    ),
+                );
+                continue;
+            },
+        };
+
+        _ = (try review.registerModuleTypes(
+            arena,
+            ns_prefix,
+            mod_name,
+            items,
+            sub_deps_map,
+            unverified_modules,
+            registry,
+            true,
+        )) orelse {
+            try unverified_modules.put(
+                arena,
+                canon_mod,
+                try std.fmt.allocPrint(arena, "dependency module '{s}.{s}' has no module header", .{ dep_name, mod_name }),
+            );
+            continue;
+        };
+
+        for (items) |it| {
+            if (it.kind != .raw) continue;
+            const imp = tr.Emitter.parseImport(it.kind.raw) orelse continue;
+            if (try isImportFromDeclaredDep(arena, imp, sub_deps_map)) continue;
+            try queue.append(arena, imp.module);
+        }
+    }
+
+    return null;
 }
 
 /// Parses `package [Mod1, Mod2, ...] { ... }` from `main.roc`, ignoring `#` comments.
 pub fn parseMainRocExposes(arena: Allocator, src: []const u8) Allocator.Error!?[]const []const u8 {
-    var clean: std.ArrayList(u8) = .empty;
-    var lines = std.mem.splitScalar(u8, src, '\n');
-    while (lines.next()) |line| {
-        const no_comment = stripHashComment(line);
-        try clean.appendSlice(arena, no_comment);
-        try clean.append(arena, ' ');
-    }
-    const trimmed = std.mem.trim(u8, clean.items, " \t\r\n");
+    const trimmed = try cleanMainRoc(arena, src);
     if (!std.mem.startsWith(u8, trimmed, "package")) return null;
     const rest = std.mem.trimStart(u8, trimmed["package".len..], " \t\r\n");
     if (rest.len == 0 or rest[0] != '[') return null;
@@ -879,6 +1240,49 @@ pub fn parseMainRocExposes(arena: Allocator, src: []const u8) Allocator.Error!?[
     return out.items;
 }
 
+/// Parses `{ alias: "path_or_url", ... }` from `main.roc`, ignoring `#` comments.
+pub fn parseMainRocDeps(arena: Allocator, src: []const u8) Allocator.Error![]const capabilities.Package {
+    const trimmed = try cleanMainRoc(arena, src);
+    var out: std.ArrayList(capabilities.Package) = .empty;
+    const close_brack = std.mem.findScalar(u8, trimmed, ']') orelse return out.items;
+    const after = trimmed[close_brack + 1 ..];
+    const open_brace = std.mem.findScalar(u8, after, '{') orelse return out.items;
+    const close_brace = std.mem.findScalarLast(u8, after, '}') orelse return out.items;
+    if (close_brace <= open_brace) return out.items;
+
+    const body = after[open_brace + 1 .. close_brace];
+    var i: usize = 0;
+    while (i < body.len) {
+        while (i < body.len and (body[i] == ' ' or body[i] == '\t' or body[i] == '\r' or body[i] == '\n' or body[i] == ',')) : (i += 1) {}
+        if (i >= body.len) break;
+        const name_start = i;
+        while (i < body.len and (std.ascii.isAlphanumeric(body[i]) or body[i] == '_')) : (i += 1) {}
+        const name = body[name_start..i];
+        while (i < body.len and (body[i] == ' ' or body[i] == '\t' or body[i] == '\r' or body[i] == '\n')) : (i += 1) {}
+        if (name.len == 0 or i >= body.len or body[i] != ':') {
+            i = (std.mem.findScalarPos(u8, body, i, ',') orelse body.len);
+            continue;
+        }
+        i += 1;
+        const q1 = std.mem.findScalarPos(u8, body, i, '"') orelse break;
+        const q2 = std.mem.findScalarPos(u8, body, q1 + 1, '"') orelse break;
+        try out.append(arena, .{ .name = name, .source = body[q1 + 1 .. q2] });
+        i = q2 + 1;
+    }
+    return out.items;
+}
+
+fn cleanMainRoc(arena: Allocator, src: []const u8) Allocator.Error![]const u8 {
+    var clean: std.ArrayList(u8) = .empty;
+    var lines = std.mem.splitScalar(u8, src, '\n');
+    while (lines.next()) |line| {
+        const no_comment = stripHashComment(line);
+        try clean.appendSlice(arena, no_comment);
+        try clean.append(arena, ' ');
+    }
+    return std.mem.trim(u8, clean.items, " \t\r\n");
+}
+
 fn stripHashComment(line: []const u8) []const u8 {
     var in_str = false;
     var i: usize = 0;
@@ -893,30 +1297,6 @@ fn stripHashComment(line: []const u8) []const u8 {
         }
     }
     return line;
-}
-
-fn extractRocModuleApi(a: Allocator, mod_name: []const u8, file: []const u8, src: []const u8) Allocator.Error!review.ModuleApi {
-    const iface = try interface.scanRoc(a, src);
-    var vals: std.ArrayList(review.ValueExport) = .empty;
-    var vit = iface.values.iterator();
-    while (vit.next()) |entry| {
-        const sig = if (entry.value_ptr.*) |ar|
-            try std.fmt.allocPrint(a, "fn/{d}", .{ar})
-        else
-            "value";
-        try vals.append(a, .{ .name = entry.key_ptr.*, .signature = sig, .canonical = sig });
-    }
-    std.mem.sort(review.ValueExport, vals.items, {}, struct {
-        fn lt(_: void, x: review.ValueExport, y: review.ValueExport) bool {
-            return std.mem.order(u8, x.name, y.name) == .lt;
-        }
-    }.lt);
-    return .{
-        .name = mod_name,
-        .file = file,
-        .values = vals.items,
-        .types = &.{},
-    };
 }
 
 fn findModule(list: []const review.ModuleApi, name: []const u8) ?review.ModuleApi {

@@ -1,7 +1,7 @@
 //! `punk diff` and `punk bump`: enforced semantic versioning CLI for packages (ADR 0003, #109).
 //!
 //!     punk diff [--json] OLD NEW
-//!     punk bump [--dry-run] [--check] [--tag TAG] [--json] [DIR]
+//!     punk bump [--dry-run] [--check [--tag TAG]] [--base OLD | --initial] [--json] [DIR]
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -77,6 +77,8 @@ fn runBump(init: std.process.Init, arena: Allocator, args: []const []const u8) !
     var dry_run = false;
     var check_mode = false;
     var as_json = false;
+    var initial_mode = false;
+    var base_arg: ?[]const u8 = null;
     var tag_arg: ?[]const u8 = null;
     var dir_arg: ?[]const u8 = null;
 
@@ -92,6 +94,12 @@ fn runBump(init: std.process.Init, arena: Allocator, args: []const []const u8) !
             as_json = true;
         } else if (std.mem.eql(u8, arg, "--check")) {
             check_mode = true;
+        } else if (std.mem.eql(u8, arg, "--initial")) {
+            initial_mode = true;
+        } else if (std.mem.eql(u8, arg, "--base")) {
+            if (i + 1 >= args.len) usageBump();
+            i += 1;
+            base_arg = args[i];
         } else if (std.mem.eql(u8, arg, "--tag")) {
             if (i + 1 >= args.len) usageBump();
             i += 1;
@@ -106,6 +114,8 @@ fn runBump(init: std.process.Init, arena: Allocator, args: []const []const u8) !
             usageBump();
         }
     }
+
+    if (initial_mode and base_arg != null) usageBump();
 
     const raw_target = dir_arg orelse ".";
     const pkg_dir = normalizePkgDirArg(raw_target);
@@ -159,12 +169,20 @@ fn runBump(init: std.process.Init, arena: Allocator, args: []const []const u8) !
         check_target_ver = manifest_ver;
     }
 
-    const prev_tag = try findPreviousSemverTag(init.gpa, init.io, arena, pkg_dir, check_target_ver);
-    const prev_ver: ?semver.Version = if (prev_tag) |pt| pt.version else null;
-    const api_diff: ?semver.ApiDiff = if (prev_tag) |pt| blk: {
-        const old_api = try loadFromGitRef(init.gpa, init.io, arena, pkg_dir, pt.tag);
-        break :blk try semver.diff(arena, old_api, head_api);
-    } else null;
+    var prev_ver: ?semver.Version = null;
+    var api_diff: ?semver.ApiDiff = null;
+
+    if (initial_mode) {
+        prev_ver = null;
+        api_diff = null;
+    } else if (base_arg) |base_spec| {
+        const old_api = try loadTarget(init, arena, base_spec, pkg_dir);
+        prev_ver = try resolveBaselineVersion(arena, base_spec, old_api);
+        api_diff = try semver.diff(arena, old_api, head_api);
+    } else if (try findPreviousValidRelease(init.gpa, init.io, arena, pkg_dir, check_target_ver)) |prev_rel| {
+        prev_ver = prev_rel.version;
+        api_diff = try semver.diff(arena, prev_rel.api, head_api);
+    }
 
     if (check_mode) {
         const target = check_target_ver.?;
@@ -474,20 +492,53 @@ fn fetchUrlBounded(gpa: Allocator, io: std.Io, arena: Allocator, url: []const u8
     return state.finish() catch fail("punk diff: bundle at {s} exceeds 64 MiB limit\n", .{url});
 }
 
-// --- Git Tag Discovery & Archive Loading --------------------------------------------------------
+// --- Baseline Resolution & Git Tag Validation ---------------------------------------------------
 
 const TaggedVersion = struct {
     tag: []const u8,
     version: semver.Version,
 };
 
-fn findPreviousSemverTag(
+const ValidatedRelease = struct {
+    tag: []const u8,
+    version: semver.Version,
+    api: semver.PackageApi,
+};
+
+fn resolveBaselineVersion(arena: Allocator, base_spec: []const u8, old_api: semver.PackageApi) !semver.Version {
+    if (semver.Version.parseTag(base_spec)) |v| {
+        if (v.major >= 1 and old_api.version != null and !old_api.version.?.eql(v)) {
+            fail(
+                "punk bump: baseline '{s}' has mismatched punk.toml version = \"{s}\"\n",
+                .{ base_spec, try old_api.version.?.formatText(arena) },
+            );
+        }
+        return v;
+    }
+    if (old_api.version) |v| return v;
+    if (extractVersionFromPathOrUrl(base_spec)) |v| return v;
+    fail("punk bump: cannot determine baseline version for '{s}'\n", .{base_spec});
+}
+
+fn extractVersionFromPathOrUrl(spec: []const u8) ?semver.Version {
+    var best: ?semver.Version = null;
+    var parts = std.mem.splitScalar(u8, spec, '/');
+    while (parts.next()) |seg| {
+        if (semver.Version.parseTag(seg)) |v| best = v;
+    }
+    return best;
+}
+
+/// Walks local `vMAJOR.MINOR.PATCH` git tags in ascending version order and keeps
+/// only tags that form a valid, inspectable semantic-version release chain from
+/// `1.0.0` (so a leftover tag from a rejected/failed release never poisons the baseline).
+fn findPreviousValidRelease(
     gpa: Allocator,
     io: std.Io,
     arena: Allocator,
     pkg_dir: []const u8,
     exclude: ?semver.Version,
-) !?TaggedVersion {
+) !?ValidatedRelease {
     const res = std.process.run(gpa, io, .{
         .argv = &.{ "git", "-C", pkg_dir, "tag", "--list", "v*" },
         .stdout_limit = .limited(4 * 1024 * 1024),
@@ -511,15 +562,32 @@ fn findPreviousSemverTag(
         try candidates.append(arena, .{ .tag = try arena.dupe(u8, tag), .version = ver });
     }
     std.mem.sort(TaggedVersion, candidates.items, {}, struct {
-        fn gt(_: void, x: TaggedVersion, y: TaggedVersion) bool {
-            return x.version.order(y.version) == .gt;
+        fn lt(_: void, x: TaggedVersion, y: TaggedVersion) bool {
+            return x.version.order(y.version) == .lt;
         }
-    }.gt);
+    }.lt);
 
+    var last_valid: ?ValidatedRelease = null;
     for (candidates.items) |cand| {
-        if (hasGitPackageAtRef(gpa, io, pkg_dir, cand.tag)) return cand;
+        const cand_api = (try tryGitArchiveQuiet(gpa, io, arena, pkg_dir, cand.tag)) orelse continue;
+        if (cand.version.major == 0) {
+            if (last_valid != null and last_valid.?.version.major != 0) continue;
+            last_valid = .{ .tag = cand.tag, .version = cand.version, .api = cand_api };
+            continue;
+        }
+
+        if (cand_api.version == null or !cand_api.version.?.eql(cand.version)) continue;
+
+        const prev_ver: ?semver.Version = if (last_valid) |lv| lv.version else null;
+        const req: semver.Magnitude = if (last_valid) |lv|
+            (if (lv.version.major == 0) .major else (try semver.diff(arena, lv.api, cand_api)).magnitude)
+        else
+            .major;
+
+        if (semver.checkReleaseBump(prev_ver, cand.version, req) != .ok) continue;
+        last_valid = .{ .tag = cand.tag, .version = cand.version, .api = cand_api };
     }
-    return null;
+    return last_valid;
 }
 
 fn hasGitPackageAtRef(gpa: Allocator, io: std.Io, pkg_dir: []const u8, ref: []const u8) bool {
@@ -552,15 +620,41 @@ fn loadFromGitVersion(
     fail("punk diff: git tag '{s}' was not found in '{s}'\n", .{ primary_ref, git_dir });
 }
 
-fn loadFromGitRef(
+fn tryGitArchiveQuiet(
     gpa: Allocator,
     io: std.Io,
     arena: Allocator,
     git_dir: []const u8,
     ref: []const u8,
-) !semver.PackageApi {
-    if (try tryGitArchive(gpa, io, arena, git_dir, ref)) |api| return api;
-    fail("punk bump: failed to read git tag '{s}' in '{s}'\n", .{ ref, git_dir });
+) Allocator.Error!?semver.PackageApi {
+    if (semver.Version.parseTag(ref) == null) return null;
+    if (!hasGitPackageAtRef(gpa, io, git_dir, ref)) return null;
+
+    const res = std.process.run(gpa, io, .{
+        .argv = &.{ "git", "-C", git_dir, "archive", "--format=tar", ref },
+        .stdout_limit = source_limit,
+        .stderr_limit = .limited(64 * 1024),
+    }) catch return null;
+    defer gpa.free(res.stdout);
+    defer gpa.free(res.stderr);
+
+    switch (res.term) {
+        .exited => |code| if (code != 0) return null,
+        else => return null,
+    }
+
+    const archive = semver.extractTar(arena, res.stdout) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return null,
+    };
+    if (archive.files.count() == 0) return null;
+
+    var diag: punk.Diagnostic = .{};
+    var err_file: []const u8 = ref;
+    return semver.inspectPackage(arena, ".", &diag, &err_file, archive.reader()) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.ParseError => return null,
+    };
 }
 
 fn tryGitArchive(
@@ -658,10 +752,11 @@ fn printDiffHelp(io: std.Io) void {
 
 fn printBumpHelp(io: std.Io) void {
     writeStdout(io,
-        \\usage: punk bump [--dry-run] [--check [--tag TAG]] [--json] [DIR]
+        \\usage: punk bump [--dry-run] [--check [--tag TAG]] [--base OLD | --initial] [--json] [DIR]
         \\
         \\Compute and set the next semantic version in [package] of punk.toml
-        \\from the last published vMAJOR.MINOR.PATCH git tag (starting at 1.0.0).
+        \\from the last valid vMAJOR.MINOR.PATCH release (starting at 1.0.0),
+        \\or against an explicit --base release/bundle (or --initial).
         \\
         \\With --check (and optional --tag vX.Y.Z), verifies that punk.toml,
         \\main.roc, and the release tag satisfy the required API version bump.
@@ -680,6 +775,6 @@ fn usageDiff() noreturn {
 }
 
 fn usageBump() noreturn {
-    std.debug.print("usage: punk bump [--dry-run] [--check [--tag TAG]] [--json] [DIR]\n", .{});
+    std.debug.print("usage: punk bump [--dry-run] [--check [--tag TAG]] [--base OLD | --initial] [--json] [DIR]\n", .{});
     std.process.exit(2);
 }

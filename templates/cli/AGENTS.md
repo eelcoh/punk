@@ -24,10 +24,11 @@ See **Style** in that reference for module boundaries and readable functions.
 ## Work loop
 
 ```
-punk fmt Main.punk
-punk check --json Main.punk     # fix the first problem, repeat
-punk test Main.punk             # the expect tests
-punk Main.punk [args]           # run it
+punk fmt src/Main.punk
+punk check --json src/Main.punk # fix the first problem, repeat
+punk test src/Main.punk         # the expect tests
+punk run                        # run it from the project directory
+punk build                      # write the executable to build/
 ```
 
 The skill `punk-check-loop` explains the error codes.

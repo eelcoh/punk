@@ -38,6 +38,13 @@ pub fn build(b: *std.Build) void {
     }) });
     b.getInstallStep().dependOn(&b.addInstallArtifact(review_cli, .{ .dest_dir = .{ .override = libexec } }).step);
 
+    const project_cli = b.addExecutable(.{ .name = "punk-project", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/punk/project_cli.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    b.getInstallStep().dependOn(&b.addInstallArtifact(project_cli, .{ .dest_dir = .{ .override = libexec } }).step);
+
     // Roc's builtins, which src/punk/gen_llms.py and gen_stdlib.py read.
     const builtins = b.addInstallFile(roc.path("src/build/roc/Builtin.roc"), "share/roc/Builtin.roc");
     b.getInstallStep().dependOn(&builtins.step);

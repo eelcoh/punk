@@ -11,10 +11,22 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT INT TERM
 
 cd "$work"
-sh "$root/tools/new/new.sh" cli hello
-out=$("$punk" hello/Hello.punk)
-[ "$out" = "Hello, world!" ] || { echo "new.sh: hello says \"$out\""; exit 1; }
-"$punk" test hello/Hello.punk
+"$punk" --help | grep -q '^Usage: punk <command>'
+"$punk" new cli hello
+(
+    cd hello
+    test -f punk.toml
+    "$punk" fmt --check src/Main.punk
+    "$punk" check --json src/Main.punk
+    "$punk" check --schema src/Main.punk
+    test ! -f src/punk.toml
+    "$punk" test src/Main.punk
+    out=$("$punk" run)
+    [ "$out" = "Hello, world!" ] || { echo "new.sh: hello says \"$out\""; exit 1; }
+    "$punk" build
+    out=$(./build/hello)
+    [ "$out" = "Hello, world!" ] || { echo "new.sh: built hello says \"$out\""; exit 1; }
+)
 
 sh "$root/tools/new/new.sh" package my-library checkout/my-library
 (

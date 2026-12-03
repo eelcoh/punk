@@ -5,7 +5,8 @@
 #
 # Makes <folder> (default: <name>) with:
 #
-#   <Name>.punk           the app: a hello world for its platform
+#   src/Main.punk         a command-line app
+#   <Name>.punk           the server or TUI app
 #   main.roc              (package) Roc's header of the package, which
 #                         `punk check --schema punk.toml` writes from punk.toml
 #   Greeting.punk         (package) a starter module
@@ -137,6 +138,9 @@ if [ "$kind" = package ]; then
     cp "$here/package/test/PackageTest.punk" "$folder/test/"
     mkdir -p "$folder/.github/workflows"
     fill "$here/package/release.yml" "$folder/.github/workflows/release.yml"
+elif [ "$kind" = cli ]; then
+    fill "$here/cli/App.punk" "$folder/src/Main.punk"
+    fill "$here/cli/punk.toml" "$folder/punk.toml"
 else
     fill "$here/$kind/App.punk" "$folder/$Name.punk"
     fill "$here/$kind/punk.toml" "$folder/punk.toml"
@@ -171,6 +175,9 @@ fill "$here/$kind/README.md" "$folder/README.md"
 cat > "$folder/.gitignore" <<'EOF'
 target/
 EOF
+if [ "$kind" = cli ]; then
+    printf '/build/\n' >> "$folder/.gitignore"
+fi
 
 if command -v git > /dev/null && ! (cd "$folder" && git rev-parse --is-inside-work-tree > /dev/null 2>&1); then
     (cd "$folder" && git init -q && git add -A)
@@ -184,7 +191,7 @@ case "$kind" in
     *) echo "made $folder$made_git, a $kind app:" ;;
 esac
 case "$kind" in
-    cli) echo "    cd $folder && punk $Name.punk" ;;
+    cli) echo "    cd $folder && punk run" ;;
     server) echo "    cd $folder/server && cargo run      # see README.md for the database" ;;
     tui) echo "    cd $folder/tui && cargo run" ;;
     package) echo "    cd $folder && punk test test/PackageTest.punk" ;;

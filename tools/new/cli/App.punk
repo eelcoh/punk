@@ -1,9 +1,9 @@
-module @App@ exposing (main!)
+module Main exposing (main!)
 
 import Platform.Stdout
 
 
-{-| @App@: a punk-lang program. Run it with `punk @App@.punk`.
+{-| @App@: a punk-lang program. Run it with `punk run`.
 -}
 
 main! : () => {}

@@ -355,7 +355,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
     var load_ctx: LoadCtx = undefined;
     var resolver: ?translate_mod.Resolver = null;
     if (reader) |r| {
-        load_ctx = .{ .reader = r, .dir = std.fs.path.dirname(path) orelse "." };
+        load_ctx = .{ .reader = r, .dir = std.fs.path.dirname(path) orelse ".", .path = path };
         resolver = .{ .ctx = &load_ctx, .load = load, .schema = loadSchema, .mongo_schema = loadMongoSchema, .manifest = loadManifest };
     }
     // `platform "cli"`, `Json: "json"`: the platform or package of that name
@@ -600,30 +600,35 @@ fn loadMongoSchema(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator) ?[]const u8 {
     return ctx.reader.read(ctx.reader.ctx, arena, path);
 }
 
-/// The `punk.toml` of the program: next to the file being translated, or
-/// for a module in a folder of the app (`Domain/Activity.punk`) in a folder
-/// above it. An app's is next to it.
+/// For an app, read its own manifest. A module can also inherit the
+/// manifest of its enclosing project.
 fn loadManifest(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, app_only: bool) ?[]const u8 {
     const ctx: *LoadCtx = @ptrCast(@alignCast(ctx_ptr.?));
-    return findManifest(ctx.reader, arena, ctx.dir, if (app_only) 0 else manifest_depth);
+    if (app_only) {
+        const app = (locateAppManifest(arena, ctx.path, ctx.reader) catch return null) orelse return null;
+        return app.file.text;
+    }
+    const found = findManifestIn(ctx.reader, arena, ctx.dir, manifest_depth) orelse return null;
+    return found.text;
 }
 
 /// How many folders above a module `punk.toml` is looked for.
 const manifest_depth = 3;
+const ManifestFile = struct { text: []const u8, dir: []const u8 };
 
-fn findManifest(reader: Reader, arena: std.mem.Allocator, start: []const u8, depth: u8) ?[]const u8 {
-    const found = findManifestIn(reader, arena, start, depth) orelse return null;
-    return found.text;
-}
-
-fn findManifestIn(reader: Reader, arena: std.mem.Allocator, start: []const u8, depth: u8) ?struct { text: []const u8, dir: []const u8 } {
+fn findManifestIn(reader: Reader, arena: std.mem.Allocator, start: []const u8, depth: ?u8) ?ManifestFile {
     var dir: []const u8 = start;
-    var up: u8 = 0;
+    var up: usize = 0;
     while (true) : (up += 1) {
         const path = std.fs.path.join(arena, &.{ dir, capabilities.file_name }) catch return null;
         if (reader.read(reader.ctx, arena, path)) |text| return .{ .text = text, .dir = dir };
-        if (up == depth) return null;
-        dir = std.fs.path.dirname(dir) orelse return null;
+        if (depth != null and up == depth.?) return null;
+        if (std.fs.path.dirname(dir)) |parent| {
+            dir = parent;
+        } else {
+            if (std.fs.path.isAbsolute(dir) or std.mem.eql(u8, dir, ".") or std.mem.eql(u8, dir, "..")) return null;
+            dir = ".";
+        }
     }
 }
 
@@ -749,8 +754,7 @@ fn lineOf(src: []const u8, at: []const u8) u32 {
 }
 
 /// Whether `src`, read from `path`, is an app: it starts with an `app`
-/// header (after comments), or it is the app the `punk.toml` next to it
-/// names (`main`).
+/// header (after comments), or it is the app named in `punk.toml`.
 pub fn isAppAt(arena: std.mem.Allocator, path: []const u8, src: []const u8, reader: Reader) std.mem.Allocator.Error!bool {
     if (isApp(src)) return true;
     return switch (try appSource(arena, path, src, reader)) {
@@ -760,7 +764,7 @@ pub fn isAppAt(arena: std.mem.Allocator, path: []const u8, src: []const u8, read
 }
 
 /// The source of a file as the translator reads it. The app that the
-/// `punk.toml` next to it names (`[app] main = "Notes.punk"`) is a module,
+/// `punk.toml` names (`[app] main = "src/Notes.punk"`) is a module,
 /// `module Notes exposing (Settings, main)`: in its place it gets the `app`
 /// header that Roc wants, made from `punk.toml`'s platform and packages,
 /// on as many lines, so the lines after it keep their numbers. Any other
@@ -771,29 +775,52 @@ pub const AppSource = union(enum) {
     problem: struct { line: u32, col: u32, message: []const u8 },
 };
 
-pub fn appSource(arena: std.mem.Allocator, path: []const u8, src: []const u8, reader: Reader) std.mem.Allocator.Error!AppSource {
+const AppManifest = struct {
+    file: ManifestFile,
+    parsed: ?capabilities.Manifest,
+    problem: toml.Problem,
+    is_main: bool,
+};
+
+fn locateAppManifest(arena: std.mem.Allocator, path: []const u8, reader: Reader) std.mem.Allocator.Error!?AppManifest {
     const dir = std.fs.path.dirname(path) orelse ".";
-    const file = std.fs.path.basename(path);
-    const toml_path = try std.fs.path.join(arena, &.{ dir, capabilities.file_name });
-    const text = reader.read(reader.ctx, arena, toml_path) orelse return .{ .src = src };
-    const header = firstHeader(src);
+    const file = findManifestIn(reader, arena, dir, null) orelse return null;
     var problem: toml.Problem = .{ .line = 0, .message = "" };
-    const m = capabilities.parseManifest(arena, text, &problem) catch |err| switch (err) {
+    const parsed: ?capabilities.Manifest = capabilities.parseManifest(arena, file.text, &problem) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        error.Invalid => {
-            // An app whose header is in punk.toml can't be read without it;
-            // any other file gets the error from the check of its uses.
-            if (header.kind == .module and (std.mem.find(u8, text, file) != null or std.mem.find(u8, text, "platform") != null)) {
-                return .{ .problem = .{ .line = 1, .col = 1, .message = try std.fmt.allocPrint(arena, "P502: punk.toml, line {d}: {s}", .{ problem.line, problem.message }) } };
-            }
-            return .{ .src = src };
-        },
+        error.Invalid => null,
+    };
+    const main_file = if (parsed) |m| m.main else null;
+    const is_main = if (main_file) |main| blk: {
+        const entry = try std.fs.path.resolveAlloc(arena, &.{ file.dir, main });
+        const source = try std.fs.path.resolveAlloc(arena, &.{path});
+        break :blk std.mem.eql(u8, entry, source);
+    } else false;
+    if (!is_main and !std.mem.eql(u8, file.dir, dir)) return null;
+    return .{ .file = file, .parsed = parsed, .problem = problem, .is_main = is_main };
+}
+
+pub fn manifestDirForApp(arena: std.mem.Allocator, path: []const u8, reader: Reader) std.mem.Allocator.Error!?[]const u8 {
+    const found = (try locateAppManifest(arena, path, reader)) orelse return null;
+    return found.file.dir;
+}
+
+pub fn appSource(arena: std.mem.Allocator, path: []const u8, src: []const u8, reader: Reader) std.mem.Allocator.Error!AppSource {
+    const found = (try locateAppManifest(arena, path, reader)) orelse return .{ .src = src };
+    const file = std.fs.path.basename(path);
+    const header = firstHeader(src);
+    const m = found.parsed orelse {
+        // A module whose app header is configured here needs a valid manifest.
+        if (header.kind == .module and (std.mem.find(u8, found.file.text, file) != null or std.mem.find(u8, found.file.text, "platform") != null)) {
+            return .{ .problem = .{ .line = 1, .col = 1, .message = try std.fmt.allocPrint(arena, "P502: punk.toml, line {d}: {s}", .{ found.problem.line, found.problem.message }) } };
+        }
+        return .{ .src = src };
     };
     const platform = m.platform orelse return .{ .src = src };
     if (header.kind == .app) {
         return .{ .problem = .{ .line = header.line, .col = 1, .message = "P502: punk.toml says the platform and packages of this app, so the app starts as a module, as in 'module Notes exposing (Settings, main)': remove its app header" } };
     }
-    if (!std.mem.eql(u8, file, m.main.?)) return .{ .src = src };
+    if (!found.is_main) return .{ .src = src };
     if (header.kind != .module) {
         return .{ .problem = .{ .line = header.line, .col = 1, .message = try std.fmt.allocPrint(arena, "P502: punk.toml says {s} is the app, so it starts with a module header that exposes what the platform wants, as in 'module Notes exposing (Settings, main)'", .{file}) } };
     }
@@ -812,13 +839,28 @@ pub fn appSource(arena: std.mem.Allocator, path: []const u8, src: []const u8, re
         try out.appendSlice(arena, name);
     }
     if (n == 0) return badExposing(header);
-    try out.print(arena, "] {{ Platform: platform \"{s}\"", .{platform});
-    for (m.packages) |pkg| try out.print(arena, ", {s}: \"{s}\"", .{ pkg.name, pkg.source });
+    const levels = std.mem.countScalar(u8, m.main.?, '/');
+    try out.appendSlice(arena, "] { Platform: platform \"");
+    try appendManifestRef(arena, &out, platform, levels);
+    try out.append(arena, '"');
+    for (m.packages) |pkg| {
+        try out.print(arena, ", {s}: \"", .{pkg.name});
+        try appendManifestRef(arena, &out, pkg.source, levels);
+        try out.append(arena, '"');
+    }
     try out.appendSlice(arena, " }");
     // The same number of lines as the module header.
     for (0..std.mem.count(u8, h, "\n")) |_| try out.append(arena, '\n');
     try out.appendSlice(arena, src[header.end..]);
     return .{ .src = out.items };
+}
+
+/// Relative dependencies in the manifest are relative to the project root.
+fn appendManifestRef(arena: std.mem.Allocator, out: *std.ArrayList(u8), spec: []const u8, levels: usize) std.mem.Allocator.Error!void {
+    if (!platforms.isName(spec) and !std.fs.path.isAbsolute(spec) and std.mem.find(u8, spec, "://") == null) {
+        for (0..levels) |_| try out.appendSlice(arena, "../");
+    }
+    try out.appendSlice(arena, spec);
 }
 
 fn badExposing(header: Header) AppSource {

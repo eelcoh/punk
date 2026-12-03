@@ -1312,6 +1312,7 @@ import Platform.Stdout
 import Platform.File
 import Platform.Arg
 
+
 {-| Advent of Code 2024, day 1: Historian Hysteria.
 
 Without arguments it solves the example; `roc Day01.punk input.txt` solves
@@ -1328,22 +1329,30 @@ example =
     3   3
     """
 
+
 main! () =
     case Arg.list! () of
         [path] ->
             case File.read! path of
-                Ok input -> solve! (String.trim input)
-                Err (FileErr msg) -> Stdout.line! msg
+                Ok input ->
+                    solve! (String.trim input)
+
+                Err (FileErr msg) ->
+                    Stdout.line! msg
+
         _ ->
             solve! example
+
 
 solve! input =
     case parse input of
         Ok (left, right) ->
             Stdout.line! "Part 1: ${U64.toStr (part1 left right)}"
             Stdout.line! "Part 2: ${U64.toStr (part2 left right)}"
+
         Err _ ->
             Stdout.line! "could not parse the input"
+
 
 parse : Str -> Result (List U64, List U64) _
 parse input =
@@ -1351,22 +1360,30 @@ parse input =
         input
             |> Str.splitOn "\n"
             |> try List.mapTry parseLine
+
     Ok (List.map .0 pairs, List.map .1 pairs)
+
 
 parseLine : Str -> Result (U64, U64) _
 parseLine line =
     case line |> Str.splitOn " " |> List.dropIf Str.isEmpty of
-        [a, b] -> Ok (try U64.fromStr a, try U64.fromStr b)
-        _ -> Err (BadLine line)
+        [a, b] ->
+            Ok (try U64.fromStr a, try U64.fromStr b)
+
+        _ ->
+            Err (BadLine line)
+
 
 part1 : List U64 -> List U64 -> U64
 part1 left right =
     List.map2 distance (List.sort left) (List.sort right)
         |> List.sum
 
+
 distance : U64 -> U64 -> U64
 distance a b =
     U64.absDiff a b
+
 
 part2 : List U64 -> List U64 -> U64
 part2 left right =
@@ -1386,6 +1403,7 @@ import Platform.Stdout
 import Platform.File
 import Platform.Arg
 
+
 {-| Advent of Code 2024, day 10: Hoof It.
 
 Without arguments it solves the example; `roc Day10.punk input.txt` solves
@@ -1404,20 +1422,31 @@ example =
     10456732
     """
 
+
 main! () =
     case Arg.list! () of
         [path] ->
             case File.read! path of
-                Ok input -> solve! (String.trim input)
-                Err (FileErr msg) -> Stdout.line! msg
+                Ok input ->
+                    solve! (String.trim input)
+
+                Err (FileErr msg) ->
+                    Stdout.line! msg
+
         _ ->
             solve! example
 
+
 solve! input =
-    grid = parse input
-    heads = trailheads grid
+    grid =
+        parse input
+
+    heads =
+        trailheads grid
+
     Stdout.line! "Part 1: ${String.fromInt (part1 grid heads)}"
     Stdout.line! "Part 2: ${String.fromInt (part2 grid heads)}"
+
 
 parse : Str -> Dict (Int, Int) Int
 parse input =
@@ -1427,11 +1456,13 @@ parse input =
         |> List.join
         |> Dict.fromList
 
+
 parseRow : Int -> Str -> List ((Int, Int), Int)
 parseRow r line =
     line
         |> Str.toUtf8
         |> List.indexedMap (fn c b = ((r, c), U8.toI64 b - 48))
+
 
 trailheads : Dict (Int, Int) Int -> List (Int, Int)
 trailheads grid =
@@ -1440,26 +1471,34 @@ trailheads grid =
         |> List.filter (fn (_, h) = h == 0)
         |> List.map .0
 
+
 heightAt : (Int, Int) -> Dict (Int, Int) Int -> Int
 heightAt pos grid =
     case Dict.get pos grid of
-        Ok h -> h
-        Err _ -> -1
+        Ok h ->
+            h
+
+        Err _ ->
+            -1
+
 
 ends : Dict (Int, Int) Int -> Int -> (Int, Int) -> List (Int, Int)
 ends grid h (r, c) =
     if h == 9 then
         [(r, c)]
+
     else
         [(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)]
             |> List.filter (fn p = heightAt p grid == h + 1)
             |> List.concatMap (ends grid (h + 1))
+
 
 part1 : Dict (Int, Int) Int -> List (Int, Int) -> Int
 part1 grid heads =
     heads
         |> List.map (fn p = toInt (Set.len (Set.fromList (ends grid 0 p))))
         |> List.sum
+
 
 part2 : Dict (Int, Int) Int -> List (Int, Int) -> Int
 part2 grid heads =
@@ -1475,6 +1514,7 @@ app [main!] { Platform: platform "cli" }
 
 import Platform.Stdout
 
+
 {-| Folds without loops: the `fold` keyword, inline and as a block.
 See src/punk/README.md, "Folds instead of loops".
 -}
@@ -1484,30 +1524,45 @@ type Instr
     | Do
     | Dont
 
+
 main! () =
-    numbers = [3, 9, 4, 9, 1]
+    numbers =
+        [3, 9, 4, 9, 1]
+
     Stdout.line! "som: ${U64.toStr (som numbers)}"
     Stdout.line! "som (blok): ${U64.toStr (somBlok numbers)}"
-    best = maxIndex numbers
+    best =
+        maxIndex numbers
+
     Stdout.line! "max: ${U64.toStr best.bestX} op index ${U64.toStr best.bestI}"
-    instrs = [Mul 2 4, Dont, Mul 5 5, Mul 11 8, Do, Mul 8 5]
+    instrs =
+        [Mul 2 4, Dont, Mul 5 5, Mul 11 8, Do, Mul 8 5]
+
     Stdout.line! "aan/uit: ${U64.toStr (run instrs)}"
     Stdout.line! "met step: ${U64.toStr (runStep instrs)}"
     Stdout.line! "gemiddelde: ${U64.toStr (gemiddelde numbers)}"
 
+
 som : List U64 -> U64
 som xs =
     fold xs into 0 with fn x total = total + x
+
 
 somBlok : List U64 -> U64
 somBlok xs =
     fold x in xs into total = 0
         total + x
 
+
 -- The first one wins when two are equal
 maxIndex xs =
     fold (i, x) in List.mapWithIndex (fn x i = (i, x)) xs into bestI = 0, bestX = 0
-        if x > bestX then { bestI = i, bestX = x } else {}
+        if x > bestX then
+            { bestI = i, bestX = x }
+
+        else
+            {}
+
 
 -- AoC 2024 day 3, part 2: only a Mul after a Do counts
 run : List Instr -> U64
@@ -1515,10 +1570,21 @@ run instrs =
     result =
         fold instr in instrs into on = True, total = 0
             case instr of
-                Do -> { on = True }
-                Dont -> { on = False }
-                Mul a b -> if on then { total = total + a * b } else {}
+                Do ->
+                    { on = True }
+
+                Dont ->
+                    { on = False }
+
+                Mul a b ->
+                    if on then
+                        { total = total + a * b }
+
+                    else
+                        {}
+
     result.total
+
 
 -- The same with a named step, as in Elm's `update msg model`
 runStep : List Instr -> U64
@@ -1527,17 +1593,29 @@ runStep instrs =
         |> fold into { on = True, total = 0 } with step
         |> .total
 
+
 step instr s =
     case instr of
-        Do -> { s | on = True }
-        Dont -> { s | on = False }
-        Mul a b -> if s.on then { s | total = s.total + a * b } else s
+        Do ->
+            { s | on = True }
+
+        Dont ->
+            { s | on = False }
+
+        Mul a b ->
+            if s.on then
+                { s | total = s.total + a * b }
+
+            else
+                s
+
 
 gemiddelde : List U64 -> U64
 gemiddelde xs =
     s =
         fold x in xs into total = 0, count = 0
             { total = total + x, count = count + 1 }
+
     s.total // s.count
 ```
 
@@ -1547,6 +1625,7 @@ gemiddelde xs =
 app [main!] { Platform: platform "cli" }
 
 import Platform.Stdout
+
 
 {-| Elm's names in punk: List, Tuple, Maybe, String, compare and Int. -}
 
@@ -1565,11 +1644,15 @@ main! () =
     Stdout.line! "toInt: ${showMaybe (String.toInt "42")} ${showMaybe (String.toInt "x")}"
     Stdout.line! "default: ${String.fromInt (Maybe.withDefault 0 (List.maximum [4, 9, 2]))}"
 
+
 showMaybe : Maybe Int -> Str
 showMaybe m =
     case m of
-        Just n -> "Just ${String.fromInt n}"
-        Nothing -> "Nothing"
+        Just n ->
+            "Just ${String.fromInt n}"
+
+        Nothing ->
+            "Nothing"
 ```
 
 ### Standard input and files
@@ -1582,19 +1665,27 @@ import Platform.Stdin
 import Platform.File
 import Platform.Arg
 
+
 {-| punk's platform: the command line, files and standard input. -}
 
 main! () =
     case Arg.list! () of
         [path] ->
             case File.read! path of
-                Ok text -> report! "${path}" text
-                Err (FileErr msg) -> Stdout.line! msg
+                Ok text ->
+                    report! "${path}" text
+
+                Err (FileErr msg) ->
+                    Stdout.line! msg
+
         _ ->
             report! "stdin" (Stdin.readAll! ())
 
+
 report! name text =
-    lines = String.lines (String.trim text)
+    lines =
+        String.lines (String.trim text)
+
     Stdout.line! "${name}: ${String.fromInt (List.length lines)} lines"
     Stdout.line! "first: ${Maybe.withDefault "" (List.head lines)}"
 ```
@@ -1609,6 +1700,7 @@ import Json.Value
 import Json.Decode as D
 import Json.Encode as E
 
+
 {-| JSON with the `json` package: Elm-style decoders and encoders, written by hand. -}
 
 type alias User =
@@ -1618,6 +1710,7 @@ type alias User =
     , tags : List Str
     }
 
+
 user : D.Decoder User
 user =
     D.map4 (fn name age email tags = { name, age, email, tags })
@@ -1625,6 +1718,7 @@ user =
         (D.field "age" D.int)
         (D.maybe (D.field "email" D.string))
         (D.oneOf [D.field "tags" (D.list D.string), D.succeed []])
+
 
 encodeUser : User -> Value
 encodeUser u =
@@ -1635,9 +1729,11 @@ encodeUser u =
         , ("tags", E.list E.string u.tags)
         ]
 
+
 type Shape
     = Circle Float
     | Rect Float Float
+
 
 -- A union: the "kind" field says which fields follow.
 shape : D.Decoder Shape
@@ -1646,32 +1742,49 @@ shape =
         |> D.andThen
             (fn kind =
                 case kind of
-                    "circle" -> D.map (fn r = Circle r) (D.field "r" D.float)
+                    "circle" ->
+                        D.map (fn r = Circle r) (D.field "r" D.float)
+
                     "rect" ->
                         D.map2
                             (fn w h = Rect w h)
                             (D.field "w" D.float)
                             (D.field "h" D.float)
-                    _ -> D.fail "unknown kind ${kind}"
+
+                    _ ->
+                        D.fail "unknown kind ${kind}"
             )
+
 
 area : Shape -> Float
 area s =
     case s of
-        Circle r -> 3.0 * r * r
-        Rect w h -> w * h
+        Circle r ->
+            3.0 * r * r
+
+        Rect w h ->
+            w * h
+
 
 roundTrip : Int -> Str -> Str
 roundTrip indent text =
     case Value.parse text of
-        Ok v -> Value.encode indent v
-        Err problem -> "error: ${problem}"
+        Ok v ->
+            Value.encode indent v
+
+        Err problem ->
+            "error: ${problem}"
+
 
 show : Result a D.Error -> (a -> Str) -> Str
 show result f =
     case result of
-        Ok x -> f x
-        Err e -> "error: ${D.errorToString e}"
+        Ok x ->
+            f x
+
+        Err e ->
+            "error: ${D.errorToString e}"
+
 
 inputs : List Str
 inputs =
@@ -1682,6 +1795,7 @@ inputs =
     , "[1, 2"
     , "{\"name\": \"Ed\", \"age\": 3, \"tags\": [\"x\", 4]}"
     ]
+
 
 main! () =
     Stdout.line! "-- users"
@@ -1707,7 +1821,9 @@ main! () =
 
     Stdout.line! "-- text"
     -- Escapes and characters beyond ASCII survive a round trip.
-    tricky = "  {\"s\": \"tab\\there \\\"quoted\\\" \\u00e9 \\ud83d\\ude00\", \"n\": -0.5e-3, \"empty\": [], \"o\": {}}  "
+    tricky =
+        "  {\"s\": \"tab\\there \\\"quoted\\\" \\u00e9 \\ud83d\\ude00\", \"n\": -0.5e-3, \"empty\": [], \"o\": {}}  "
+
     Stdout.line! (roundTrip 0 tricky)
     Stdout.line! (roundTrip 4 tricky)
 
@@ -1717,7 +1833,9 @@ main! () =
         |> List.forEach! Stdout.line!
 
     Stdout.line! "-- at, index, keyValuePairs, nullable"
-    nested = "{\"user\": {\"names\": [\"first\", \"second\"]}, \"counts\": {\"a\": 1, \"b\": 2}, \"x\": null}"
+    nested =
+        "{\"user\": {\"names\": [\"first\", \"second\"]}, \"counts\": {\"a\": 1, \"b\": 2}, \"x\": null}"
+
     Stdout.line!
         (show
             (D.decodeString
@@ -1750,9 +1868,11 @@ main! () =
             (Str.joinWith ",")
         )
 
+
 -- Compared as text or as a Maybe: `==` on a type that holds itself (Value, D.Error)
 -- makes the compiler hang for now.
 expect Result.map (Value.encode 0) (Value.parse " [true , false,null] ") == Ok "[true,false,null]"
+
 
 expect Result.toMaybe (D.decodeString (D.list D.int) "[1, 2, 3]") == Just
     [ 1
@@ -1760,13 +1880,18 @@ expect Result.toMaybe (D.decodeString (D.list D.int) "[1, 2, 3]") == Just
     , 3
     ]
 
+
 expect E.encode 0 (E.float 1.5) == "1.5"
+
 
 expect Result.toMaybe (D.decodeString D.dec "12.50") == Just 12.5
 
+
 expect Result.isErr (D.decodeString D.dec "\"12.50\"")
 
+
 expect E.encode 0 (E.dec 0.1) == "0.1"
+
 
 -- Arrays and objects nest at most 128 deep, so a short body of `[[[[...` can't
 -- overflow the stack of a server.
@@ -1774,9 +1899,12 @@ nested : Int -> Str
 nested depth =
     String.repeat depth "[" ++ String.repeat depth "]"
 
+
 expect Result.isOk (Value.parse (nested 128))
 
+
 expect Value.parse (nested 129) == Err "JSON nested deeper than 128 levels at byte 128"
+
 
 expect Result.isErr (D.decodeString D.value (String.repeat 100000 "{\"a\":"))
 ```
@@ -1796,6 +1924,7 @@ import Platform.Sim exposing [Simulation]
 import Json.Decode as D
 import Json.Encode as E
 
+
 {-| A link shortener: ambit's `apps/shortener`, in punk.
 
 - `POST /links` with a URL as body: creates a short link, 201 with the short URL.
@@ -1808,6 +1937,7 @@ key-value store, its configuration and a log.
 main =
     { settings = settings, handle! = handle! }
 
+
 -- The settings, from the wiring: `BASE_URL` (`https://s.test`) and
 -- `TTL_SECONDS` (3600 when it is missing).
 type alias Settings =
@@ -1815,19 +1945,23 @@ type alias Settings =
     , ttlSeconds : Int
     }
 
+
 settings : Config.Decoder Settings
 settings =
     Config.map2 (fn baseUrl ttlSeconds = { baseUrl, ttlSeconds })
         (Config.text "BASE_URL")
         (Config.int "TTL_SECONDS" |> Config.withDefault 3600)
 
+
 expect
     Config.decode settings [("BASE_URL", "https://s.test")]
         == Ok { baseUrl = "https://s.test", ttlSeconds = 3600 }
 
+
 expect
     Config.decode settings [("TTL_SECONDS", "soon")]
         == Err "BASE_URL is missing\nTTL_SECONDS should be a whole number, it is \"soon\""
+
 
 -- A stored link: `{"created": 1700000000, "url": "https://example.com"}`
 type alias Link =
@@ -1835,11 +1969,13 @@ type alias Link =
     , url : Str
     }
 
+
 linkDecoder : D.Decoder Link
 linkDecoder =
     D.map2 (fn created url = { created, url })
         (D.field "created" D.int)
         (D.field "url" D.string)
+
 
 encodeLink : Link -> Str
 encodeLink link =
@@ -1849,74 +1985,115 @@ encodeLink link =
         ]
         |> E.encode 0
 
+
 maxUrl : U64
-maxUrl = 2048
+maxUrl =
+    2048
+
 
 idLength : Int
-idLength = 7
+idLength =
+    7
+
 
 idAttempts : Int
-idAttempts = 5
+idAttempts =
+    5
+
 
 handle! : Settings -> Request => Response
 handle! config req =
-    id = Str.dropPrefix "/" req.path
+    id =
+        Str.dropPrefix "/" req.path
+
     result =
         case req.method of
-            "POST" if req.path == "/links" -> create! config req.body
-            "GET" if isId id -> resolve! config id
-            _ -> Ok (text 404 "not found\n")
+            "POST" if req.path == "/links" ->
+                create! config req.body
+
+            "GET" if isId id ->
+                resolve! config id
+
+            _ ->
+                Ok (text 404 "not found\n")
+
     case result of
-        Ok response -> response
+        Ok response ->
+            response
+
         Err (KvErr message) ->
             Log.error! "storage failed: ${message}"
             text 503 "storage unavailable\n"
 
+
 create! : Settings -> List U8 => Result Response _
 create! config body =
     case validUrl body of
-        Nothing -> Ok (text 400 "body must be an http(s) URL\n")
+        Nothing ->
+            Ok (text 400 "body must be an http(s) URL\n")
+
         Just url ->
             case try store! url idAttempts of
-                Nothing -> Ok (text 503 "no free id, try again\n")
+                Nothing ->
+                    Ok (text 503 "no free id, try again\n")
+
                 Just id ->
                     Log.info! "link created: ${id}"
-                    short = "${config.baseUrl}/${id}"
+                    short =
+                        "${config.baseUrl}/${id}"
+
                     Ok (withHeader "location" short (text 201 "${short}\n"))
+
 
 resolve! : Settings -> Str => Result Response _
 resolve! config id =
-    stored = try Kv.get! (key id)
+    stored =
+        try Kv.get! (key id)
+
     link =
         stored
             |> Maybe.andThen
                 (fn json = Result.toMaybe (D.decodeString linkDecoder json))
+
     case link of
-        Nothing -> Ok (text 404 "not found\n")
+        Nothing ->
+            Ok (text 404 "not found\n")
+
         Just { created, url } ->
             if unixSeconds (Clock.now! ()) >= created + config.ttlSeconds then
                 Ok (text 410 "expired\n")
+
             else
                 -- The URL was checked to be a valid header value when it was stored.
                 Ok (withHeader "location" url (text 302 ""))
+
 
 -- Stores the URL under a fresh id; `Nothing` when no free id was found.
 store! : Str -> Int => Result (Maybe Str) _
 store! url attemptsLeft =
     if attemptsLeft <= 0 then
         Ok Nothing
+
     else
-        id = newId (Random.u64! ())
+        id =
+            newId (Random.u64! ())
+
         case try Kv.get! (key id) of
-            Just _ -> store! url (attemptsLeft - 1)
+            Just _ ->
+                store! url (attemptsLeft - 1)
+
             Nothing ->
-                link = { created = unixSeconds (Clock.now! ()), url }
+                link =
+                    { created = unixSeconds (Clock.now! ()), url }
+
                 try Kv.put! (key id) (encodeLink link)
                 Ok (Just id)
+
 
 alphabet : List U8
 alphabet =
     Str.toUtf8 "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
 
 -- Seven characters from the alphabet, the lowest digits of `n` in base 62 first.
 newId : U64 -> Str
@@ -1925,51 +2102,76 @@ newId n =
         |> Str.fromUtf8
         |> Result.withDefault ""
 
+
 idChars : U64 -> Int -> List U8 -> List U8
 idChars n left chars =
     if left <= 0 then
         chars
+
     else
         char =
             alphabet
                 |> List.get (n % 62)
                 |> Result.withDefault '0'
+
         idChars (n // 62) (left - 1) (List.append char chars)
+
 
 isId : Str -> Bool
 isId s =
-    bytes = Str.toUtf8 s
+    bytes =
+        Str.toUtf8 s
+
     List.length bytes == idLength && List.all isAlphanumeric bytes
+
 
 isAlphanumeric : U8 -> Bool
 isAlphanumeric b =
     (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
 
+
 key : Str -> Str
 key id =
     "link/${id}"
+
 
 -- An http(s) URL that fits in a header: no line breaks, nothing outside printable ASCII.
 validUrl : List U8 -> Maybe Str
 validUrl body =
     case Str.fromUtf8 body of
-        Err _ -> Nothing
+        Err _ ->
+            Nothing
+
         Ok raw ->
-            url = String.trim raw
-            bytes = Str.toUtf8 url
-            fits = List.len bytes <= maxUrl && List.all isHeaderByte bytes
+            url =
+                String.trim raw
+
+            bytes =
+                Str.toUtf8 url
+
+            fits =
+                List.len bytes <= maxUrl && List.all isHeaderByte bytes
+
             web =
                 String.startsWith "https://" url
                     || String.startsWith "http://" url
-            if fits && web then Just url else Nothing
+
+            if fits && web then
+                Just url
+
+            else
+                Nothing
+
 
 isHeaderByte : U8 -> Bool
 isHeaderByte b =
     (b >= 32 && b < 127) || b == '\t'
 
+
 unixSeconds : I64 -> Int
 unixSeconds millis =
     millis // 1000
+
 
 text : U16 -> Str -> Response
 text status body =
@@ -1978,9 +2180,11 @@ text status body =
     , body = Str.toUtf8 body
     }
 
+
 withHeader : Str -> Str -> Response -> Response
 withHeader name value response =
     { response | headers = List.append (name, value) response.headers }
+
 
 -- Simulations: the app in a world the test controls (`cargo test` in
 -- `server/` runs them, each with 20 seeds).
@@ -1991,9 +2195,11 @@ simulations =
     , { name = "links made at the same time get their own ids", settings = testSettings, run! = sameTime! }
     ]
 
+
 testSettings : List (Str, Str)
 testSettings =
     [("BASE_URL", "https://s.test"), ("TTL_SECONDS", "60")]
+
 
 post : Str -> Request
 post url =
@@ -2004,9 +2210,11 @@ post url =
     , body = Str.toUtf8 url
     }
 
+
 get : Str -> Request
 get path =
     { method = "GET", path, query = "", headers = [], body = [] }
+
 
 -- The path of the short URL in a 201.
 shortPath : Response -> Str
@@ -2016,21 +2224,31 @@ shortPath response =
         |> String.trim
         |> Str.dropPrefix "https://s.test"
 
+
 expires! : () => {}
 expires! () =
-    created = Sim.request! (post "https://example.com/page")
+    created =
+        Sim.request! (post "https://example.com/page")
+
     Sim.equal! 201 created.status
-    path = shortPath created
+    path =
+        shortPath created
+
     Sim.equal! 302 (Sim.request! (get path)).status
     Sim.advance! 59999
     Sim.equal! 302 (Sim.request! (get path)).status
     Sim.advance! 1
     Sim.equal! 410 (Sim.request! (get path)).status
 
+
 storageDown! : () => {}
 storageDown! () =
-    created = Sim.request! (post "https://example.com")
-    path = shortPath created
+    created =
+        Sim.request! (post "https://example.com")
+
+    path =
+        shortPath created
+
     Sim.down! KvWrites
     Sim.equal! 503 (Sim.request! (post "https://example.com/other")).status
     Sim.equal! 302 (Sim.request! (get path)).status
@@ -2038,6 +2256,7 @@ storageDown! () =
     Sim.equal! 503 (Sim.request! (get path)).status
     Sim.up! KvStore
     Sim.equal! 302 (Sim.request! (get path)).status
+
 
 sameTime! : () => {}
 sameTime! () =
@@ -2047,8 +2266,11 @@ sameTime! () =
             , post "https://b.example"
             , post "https://c.example"
             ]
+
     Sim.equal! [201, 201, 201] (List.map .status answers)
-    paths = List.map shortPath answers
+    paths =
+        List.map shortPath answers
+
     Sim.check! "three different ids" (List.length (unique paths) == 3)
     case paths of
         [a, b, c] ->
@@ -2061,22 +2283,34 @@ sameTime! () =
             Sim.equal!
                 (Just "https://c.example")
                 (location (Sim.request! (get c)))
-        _ -> Sim.check! "three short URLs" False
+
+        _ ->
+            Sim.check! "three short URLs" False
+
 
 location : Response -> Maybe Str
 location response =
     List.foldl
         (fn (name, value) found =
-            if name == "location" then Just value else found
+            if name == "location" then
+                Just value
+
+            else
+                found
         )
         Nothing
         response.headers
+
 
 unique : List Str -> List Str
 unique items =
     List.foldl
         (fn item seen =
-            if List.member item seen then seen else List.append item seen
+            if List.member item seen then
+                seen
+
+            else
+                List.append item seen
         )
         []
         items
@@ -2094,6 +2328,7 @@ import Platform.Db
 import Platform.Config
 import Platform.Log
 
+
 {-| A link shortener: ambit's `apps/shortener`, in punk, with its links in
 Postgres instead of a key-value store. The table and its queries are written
 in punk's query language: punk turns each query into one SQL statement, and
@@ -2109,6 +2344,7 @@ database, its configuration and a log. Which database is up to the wiring.
 main =
     { settings = settings, handle! = handle! }
 
+
 -- The settings, from the wiring: `BASE_URL` (`https://s.test`) and
 -- `TTL_SECONDS` (3600 when it is missing).
 type alias Settings =
@@ -2116,19 +2352,23 @@ type alias Settings =
     , ttlSeconds : Int
     }
 
+
 settings : Config.Decoder Settings
 settings =
     Config.map2 (fn baseUrl ttlSeconds = { baseUrl, ttlSeconds })
         (Config.text "BASE_URL")
         (Config.int "TTL_SECONDS" |> Config.withDefault 3600)
 
+
 expect
     Config.decode settings [("BASE_URL", "https://s.test")]
         == Ok { baseUrl = "https://s.test", ttlSeconds = 3600 }
 
+
 expect
     Config.decode settings [("TTL_SECONDS", "soon")]
         == Err "BASE_URL is missing\nTTL_SECONDS should be a whole number, it is \"soon\""
+
 
 -- A stored link: a row of the table `links`.
 type alias Link =
@@ -2136,6 +2376,7 @@ type alias Link =
     , url : Str
     , created : Int
     }
+
 
 -- The links, one row each. Anyone may look a link up or make one; nobody
 -- changes or removes one.
@@ -2146,83 +2387,125 @@ table links : Link
     update nobody
     delete nobody
 
+
 findLink : Str -> Db.Query (Maybe Link)
 findLink id =
     links
         |> Db.filter (fn link = link.id == id)
         |> Db.first
 
+
 -- Inserts the link, unless its id is taken: then it changes no row.
 insertLink : Link -> Db.Query Int
 insertLink link =
     Db.insertIfNew link links
 
+
 maxUrl : U64
-maxUrl = 2048
+maxUrl =
+    2048
+
 
 idLength : Int
-idLength = 7
+idLength =
+    7
+
 
 idAttempts : Int
-idAttempts = 5
+idAttempts =
+    5
+
 
 handle! : Settings -> Request => Response
 handle! config req =
-    id = Str.dropPrefix "/" req.path
+    id =
+        Str.dropPrefix "/" req.path
+
     result =
         case req.method of
-            "POST" if req.path == "/links" -> create! config req.body
-            "GET" if isId id -> resolve! config id
-            _ -> Ok (text 404 "not found\n")
+            "POST" if req.path == "/links" ->
+                create! config req.body
+
+            "GET" if isId id ->
+                resolve! config id
+
+            _ ->
+                Ok (text 404 "not found\n")
+
     case result of
-        Ok response -> response
+        Ok response ->
+            response
+
         Err (PgErr problem) ->
             Log.error! "storage failed (${problem.code}): ${problem.message}"
             text 503 "storage unavailable\n"
+
         Err (RowErr problem) ->
             Log.error! "a stored link doesn't fit: ${problem}"
             text 500 "internal error\n"
 
+
 create! : Settings -> List U8 => Result Response _
 create! config body =
     case validUrl body of
-        Nothing -> Ok (text 400 "body must be an http(s) URL\n")
+        Nothing ->
+            Ok (text 400 "body must be an http(s) URL\n")
+
         Just url ->
             case try store! url idAttempts of
-                Nothing -> Ok (text 503 "no free id, try again\n")
+                Nothing ->
+                    Ok (text 503 "no free id, try again\n")
+
                 Just id ->
                     Log.info! "link created: ${id}"
-                    short = "${config.baseUrl}/${id}"
+                    short =
+                        "${config.baseUrl}/${id}"
+
                     Ok (withHeader "location" short (text 201 "${short}\n"))
+
 
 resolve! : Settings -> Str => Result Response _
 resolve! config id =
     case try Db.run! (findLink id) of
-        Nothing -> Ok (text 404 "not found\n")
+        Nothing ->
+            Ok (text 404 "not found\n")
+
         Just link ->
             if unixSeconds (Clock.now! ()) >= link.created + config.ttlSeconds then
                 Ok (text 410 "expired\n")
+
             else
                 -- The URL was checked to be a valid header value when it was stored.
                 Ok (withHeader "location" link.url (text 302 ""))
+
 
 -- Stores the URL under a fresh id; `Nothing` when no free id was found.
 store! : Str -> Int => Result (Maybe Str) _
 store! url attemptsLeft =
     if attemptsLeft <= 0 then
         Ok Nothing
+
     else
-        id = newId (Random.u64! ())
-        link = { id, url, created = unixSeconds (Clock.now! ()) }
-        inserted = try Db.run! (insertLink link)
+        id =
+            newId (Random.u64! ())
+
+        link =
+            { id, url, created = unixSeconds (Clock.now! ()) }
+
+        inserted =
+            try Db.run! (insertLink link)
+
         if inserted == 0 then
             store! url (attemptsLeft - 1)
+
         else
             Ok (Just id)
+
 
 alphabet : List U8
 alphabet =
     Str.toUtf8 "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
 
 -- Seven characters from the alphabet, the lowest digits of `n` in base 62 first.
 newId : U64 -> Str
@@ -2231,47 +2514,71 @@ newId n =
         |> Str.fromUtf8
         |> Result.withDefault ""
 
+
 idChars : U64 -> Int -> List U8 -> List U8
 idChars n left chars =
     if left <= 0 then
         chars
+
     else
         char =
             alphabet
                 |> List.get (n % 62)
                 |> Result.withDefault '0'
+
         idChars (n // 62) (left - 1) (List.append char chars)
+
 
 isId : Str -> Bool
 isId s =
-    bytes = Str.toUtf8 s
+    bytes =
+        Str.toUtf8 s
+
     List.length bytes == idLength && List.all isAlphanumeric bytes
+
 
 isAlphanumeric : U8 -> Bool
 isAlphanumeric b =
     (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
 
+
 -- An http(s) URL that fits in a header: no line breaks, nothing outside printable ASCII.
 validUrl : List U8 -> Maybe Str
 validUrl body =
     case Str.fromUtf8 body of
-        Err _ -> Nothing
+        Err _ ->
+            Nothing
+
         Ok raw ->
-            url = String.trim raw
-            bytes = Str.toUtf8 url
-            fits = List.len bytes <= maxUrl && List.all isHeaderByte bytes
+            url =
+                String.trim raw
+
+            bytes =
+                Str.toUtf8 url
+
+            fits =
+                List.len bytes <= maxUrl && List.all isHeaderByte bytes
+
             web =
                 String.startsWith "https://" url
                     || String.startsWith "http://" url
-            if fits && web then Just url else Nothing
+
+            if fits && web then
+                Just url
+
+            else
+                Nothing
+
 
 isHeaderByte : U8 -> Bool
 isHeaderByte b =
     (b >= 32 && b < 127) || b == '\t'
 
+
 unixSeconds : I64 -> Int
 unixSeconds millis =
     millis // 1000
+
 
 text : U16 -> Str -> Response
 text status body =
@@ -2279,6 +2586,7 @@ text status body =
     , headers = [("content-type", "text/plain; charset=utf-8")]
     , body = Str.toUtf8 body
     }
+
 
 withHeader : Str -> Str -> Response -> Response
 withHeader name value response =
@@ -2299,6 +2607,7 @@ import Platform.Sub
 import Platform.Clock
 import Platform.View
 
+
 {-| The smallest punk terminal app: counts key presses, and ten more every
 second. q quits; p pauses the clock.
 -}
@@ -2308,31 +2617,45 @@ type alias Model =
     , paused : Bool
     }
 
+
 type Msg
     = Pressed Tui.Key
     | Tick Int
 
+
 main =
     { init = init, update = update, view = view, subscriptions = subscriptions }
+
 
 init : (Model, Cmd Msg)
 init =
     ({ count = 0, paused = False }, Cmd.none)
 
+
 update : Msg -> Model -> (Model, Cmd Msg)
 update msg model =
     case msg of
-        Pressed (Char "q") -> (model, Cmd.quit)
-        Pressed (Char "p") -> ({ model | paused = not model.paused }, Cmd.none)
-        Pressed _ -> ({ model | count = model.count + 1 }, Cmd.none)
-        Tick _ -> ({ model | count = model.count + 10 }, Cmd.none)
+        Pressed (Char "q") ->
+            (model, Cmd.quit)
+
+        Pressed (Char "p") ->
+            ({ model | paused = not model.paused }, Cmd.none)
+
+        Pressed _ ->
+            ({ model | count = model.count + 1 }, Cmd.none)
+
+        Tick _ ->
+            ({ model | count = model.count + 10 }, Cmd.none)
+
 
 subscriptions : Model -> Sub Msg
 subscriptions model =
     if model.paused then
         Sub.onKey Pressed
+
     else
         Sub.batch [Sub.onKey Pressed, Clock.every 1000 Tick]
+
 
 view : Model -> View
 view model =
@@ -2346,6 +2669,10 @@ view model =
 
 Use `punk fmt` for layout and annotate top-level functions. The following
 checks help a reader find the code that governs a behavior and follow it.
+
+`punk fmt` uses Elm-style spacing between declarations and gives definitions
+and case branches their own indented bodies. An annotation stays with its
+definition, and imports stay together.
 
 Use Elm's names where they exist, such as `List.filter`, `String.split`
 and `Maybe`. Use `List.*` or `fold` for iteration, and return a `Result`
@@ -2367,10 +2694,12 @@ import Json.Decode as D
 import Json.Encode as E
 import Json.Value
 
+
 type alias Activity =
     { title : Str
     , active : Bool
     }
+
 
 decode : D.Decoder Activity
 decode =
@@ -2378,12 +2707,14 @@ decode =
         (D.field "title" D.string)
         (D.field "active" D.bool)
 
+
 encode : Activity -> Value
 encode activity =
     E.object
         [ ("title", E.string activity.title)
         , ("active", E.bool activity.active)
         ]
+
 
 expect
     D.decodeString
@@ -2443,6 +2774,7 @@ import Json.Encode as E
 import Platform.Stdin
 import Platform.Stdout
 
+
 normalize : Str -> Result Str Str
 normalize payload =
     D.decodeString Activity.decode payload
@@ -2450,19 +2782,29 @@ normalize payload =
         |> Result.map (E.encode 0)
         |> Result.mapError D.errorToString
 
+
 sample : Str
-sample = "{\"active\":true,\"title\":\"Read the code\"}"
+sample =
+    "{\"active\":true,\"title\":\"Read the code\"}"
+
 
 expect normalize sample == Ok "{\"title\":\"Read the code\",\"active\":true}"
 
+
 expect Result.isErr (normalize "{\"active\":true}")
+
 
 main! : () => {}
 main! () =
-    payload = Stdin.readAll! ()
+    payload =
+        Stdin.readAll! ()
+
     case normalize payload of
-        Ok json -> Stdout.line! json
-        Err problem -> Stdout.line! problem
+        Ok json ->
+            Stdout.line! json
+
+        Err problem ->
+            Stdout.line! problem
 ```
 
 In a server, keep routing, validation, query construction and response

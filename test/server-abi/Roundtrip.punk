@@ -16,7 +16,10 @@ import Platform.Row
 import Platform.Secret
 import Platform.Sql
 
-type alias Settings = { jwtKey : Secret }
+
+type alias Settings =
+    { jwtKey : Secret }
+
 
 main =
     { settings =
@@ -26,31 +29,55 @@ main =
     , handle! = handle!
     }
 
+
 handle! : Settings -> Request => Response
 handle! settings req =
     case req.path of
-        "/hmac" -> hmac! settings.jwtKey req.query
-        "/sql/rows" -> sqlResponse (sqlRows! req.query)
-        "/sql/affected" -> sqlResponse (sqlAffected! req.query)
+        "/hmac" ->
+            hmac! settings.jwtKey req.query
+
+        "/sql/rows" ->
+            sqlResponse (sqlRows! req.query)
+
+        "/sql/affected" ->
+            sqlResponse (sqlAffected! req.query)
+
         "/sql/transaction" ->
             sqlResponse (Db.transaction! (fn _ = Ok "committed"))
-        "/mongo/documents" -> mongoResponse (mongoDocuments! req.query)
-        "/mongo/count" -> mongoResponse (mongoCount! req.query)
-        "/http/get" -> httpGet! ()
-        "/count" -> count! ()
-        "/sim" -> Sim.request! (get "/clock")
+
+        "/mongo/documents" ->
+            mongoResponse (mongoDocuments! req.query)
+
+        "/mongo/count" ->
+            mongoResponse (mongoCount! req.query)
+
+        "/http/get" ->
+            httpGet! ()
+
+        "/count" ->
+            count! ()
+
+        "/sim" ->
+            Sim.request! (get "/clock")
+
         "/count/value" ->
             text
                 200
                 (Kv.get! "count" |> Result.toMaybe |> Maybe.andThen identity |> Maybe.withDefault "0")
-        "/clock" -> text 200 (String.fromInt (Clock.now! ()))
-        _ -> text 404 "unknown path"
+
+        "/clock" ->
+            text 200 (String.fromInt (Clock.now! ()))
+
+        _ ->
+            text 404 "unknown path"
+
 
 sql : Str -> Sql.Query
 sql label =
     Sql.query
         "SELECT $1::text AS label, $2::bigint AS amount"
         [Sql.text label, Sql.int -4294967297]
+
 
 row : Row.Decoder Str
 row =
@@ -59,22 +86,35 @@ row =
         (Row.field "label" Row.text)
         (Row.field "amount" Row.int)
 
+
 sqlRows! : Str => Result Str _
 sqlRows! label =
-    rows = try Postgres.rows! row (sql label)
+    rows =
+        try Postgres.rows! row (sql label)
+
     Ok (String.join "|" rows)
+
 
 sqlAffected! : Str => Result Str _
 sqlAffected! label =
-    affected = try Postgres.execute! (sql label)
+    affected =
+        try Postgres.execute! (sql label)
+
     Ok (U64.toStr affected)
+
 
 sqlResponse : Result Str _ -> Response
 sqlResponse result =
     case result of
-        Ok body -> text 200 body
-        Err (PgErr problem) -> text 503 "${problem.code}:${problem.message}"
-        Err (RowErr problem) -> text 500 problem
+        Ok body ->
+            text 200 body
+
+        Err (PgErr problem) ->
+            text 503 "${problem.code}:${problem.message}"
+
+        Err (RowErr problem) ->
+            text 500 problem
+
 
 search : Str -> Mongo.Find
 search label =
@@ -84,6 +124,7 @@ search label =
         |> Mongo.drop 3
         |> Mongo.take 5
 
+
 document : Doc.Decoder Str
 document =
     Doc.map2
@@ -91,22 +132,35 @@ document =
         (Doc.field "details" (Doc.field "label" Doc.text))
         (Doc.field "amount" Doc.int)
 
+
 mongoDocuments! : Str => Result Str _
 mongoDocuments! label =
-    documents = try (search label |> Mongo.all! document)
+    documents =
+        try (search label |> Mongo.all! document)
+
     Ok (String.join "|" documents)
+
 
 mongoCount! : Str => Result Str _
 mongoCount! label =
-    count = try (search label |> Mongo.count!)
+    count =
+        try (search label |> Mongo.count!)
+
     Ok (String.fromInt count)
+
 
 mongoResponse : Result Str _ -> Response
 mongoResponse result =
     case result of
-        Ok body -> text 200 body
-        Err (MongoErr problem) -> text 503 "${problem.code}:${problem.message}"
-        Err (DocErr problem) -> text 500 problem
+        Ok body ->
+            text 200 body
+
+        Err (MongoErr problem) ->
+            text 503 "${problem.code}:${problem.message}"
+
+        Err (DocErr problem) ->
+            text 500 problem
+
 
 {-| The HMAC-SHA256 of "header.payload" with the key of `app()` in
 roundtrip.rs, computed with Python's `hmac`; "changed" flips its last bit.
@@ -117,13 +171,23 @@ hmac! key which =
         [ 187, 137, 87, 0, 69, 35, 176, 61, 18, 242, 230, 152, 74, 141, 57, 241
         , 127, 28, 87, 253, 76, 56, 179, 174, 119, 225, 184, 67, 156, 138, 211, 17
         ]
+
     mac =
         case which of
-            "changed" -> List.map (fn b = if b == 17 then 16 else b) good
-            "short" -> List.take 16 good
-            _ -> good
-    verified = Secret.verifyHmacSha256! (Str.toUtf8 "header.payload") mac key
+            "changed" ->
+                List.map (fn b = if b == 17 then 16 else b) good
+
+            "short" ->
+                List.take 16 good
+
+            _ ->
+                good
+
+    verified =
+        Secret.verifyHmacSha256! (Str.toUtf8 "header.payload") mac key
+
     text 200 (if verified then "verified" else "refused")
+
 
 text : U16 -> Str -> Response
 text status body =
@@ -131,6 +195,7 @@ text status body =
     , headers = [("x-abi", "a heap-allocated response header value"), ("content-type", "text/plain")]
     , body = Str.toUtf8 body
     }
+
 
 {-| A counter that reads and then writes: two requests at the same time can
 both read the old count, and one increment is lost. Its simulation finds
@@ -140,11 +205,19 @@ count! : () => Response
 count! () =
     case Kv.get! "count" of
         Ok found ->
-            n = Maybe.withDefault 0 (Maybe.andThen String.toInt found)
+            n =
+                Maybe.withDefault 0 (Maybe.andThen String.toInt found)
+
             case Kv.put! "count" (String.fromInt (n + 1)) of
-                Ok _ -> text 200 (String.fromInt (n + 1))
-                Err (KvErr message) -> text 503 message
-        Err (KvErr message) -> text 503 message
+                Ok _ ->
+                    text 200 (String.fromInt (n + 1))
+
+                Err (KvErr message) ->
+                    text 503 message
+
+        Err (KvErr message) ->
+            text 503 message
+
 
 httpGet! : () => Response
 httpGet! () =
@@ -152,12 +225,17 @@ httpGet! () =
         Ok resp ->
             hdr =
                 case List.first resp.headers of
-                    Ok (k, v) -> "${k}=${v}"
-                    Err _ -> ""
+                    Ok (k, v) ->
+                        "${k}=${v}"
+
+                    Err _ ->
+                        ""
+
             text 200 "${U16.toStr resp.status}:${hdr}:${body resp}"
 
         Err (HttpErr problem) ->
             text 502 "${problem.code}:${problem.message}"
+
 
 simulations : List Simulation
 simulations =
@@ -166,13 +244,16 @@ simulations =
     , { name = "bad settings", settings = [], run! = nothing! }
     ]
 
+
 settings : List (Str, Str)
 settings =
     [("JWT_KEY", "a key of at least thirty-two bytes, for the ABI test")]
 
+
 get : Str -> Request
 get path =
     Http.request Get path
+
 
 world! : () => {}
 world! () =
@@ -203,7 +284,10 @@ world! () =
     -- Outbound HTTP: unstubbed is not_allowed, stubbed returns reply, down is network.
     Sim.check!
         "HttpClient unstubbed"
-        (String.startsWith "not_allowed:" (body (Sim.request! (get "/http/get"))))
+        (String.startsWith
+            "not_allowed:"
+            (body (Sim.request! (get "/http/get")))
+        )
     Sim.httpReply!
         Get
         "https://api.example.com/hello"
@@ -226,15 +310,20 @@ world! () =
     Sim.equal! "expected" "actual"
     Sim.check! "it goes on" False
 
+
 nothing! : () => {}
 nothing! () =
     Sim.advance! 0
 
+
 twoCounts! : () => {}
 twoCounts! () =
-    answers = Sim.together! [get "/count", get "/count"]
+    answers =
+        Sim.together! [get "/count", get "/count"]
+
     Sim.equal! [200, 200] (List.map .status answers)
     Sim.equal! "2" (body (Sim.request! (get "/count/value")))
+
 
 body : Response -> Str
 body response =

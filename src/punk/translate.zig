@@ -409,6 +409,20 @@ pub fn parseItems(arena: Allocator, src: []const u8, diag: *Diagnostic) Error![]
     return p.parseModule();
 }
 
+/// Syntax boundaries used by the formatter. Indices refer to the lexer tokens.
+pub const LayoutHint = struct {
+    blank_before: bool = false,
+    line_break: ?struct { col: u32, end: usize, indent: bool } = null,
+};
+
+pub fn layoutHints(arena: Allocator, src: []const u8, toks: []const Token, diag: *Diagnostic) Error![]LayoutHint {
+    const hints = try arena.alloc(LayoutHint, toks.len);
+    @memset(hints, .{});
+    var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag, .layout = hints };
+    _ = try p.parseModule();
+    return hints;
+}
+
 /// Like `schema`, with the tables of the modules the app imports, which
 /// `resolver` finds.
 pub fn schemaWith(arena: Allocator, src: []const u8, existing: ?[]const u8, diag: *Diagnostic, resolver: ?Resolver) Error!migrate.Result {
@@ -1069,8 +1083,9 @@ pub const Item = struct {
 pub const Parser = struct {
     a: Allocator,
     src: []const u8,
-    toks: []Token,
+    toks: []const Token,
     diag: *Diagnostic,
+    layout: ?[]LayoutHint = null,
     pos: usize = 0,
     /// Layout: a token that starts a line at a column <= stop_col ends the
     /// current construct. 0 disables layout (inside brackets).
@@ -1250,7 +1265,7 @@ pub const Parser = struct {
             if (std.mem.findScalar(u8, name, '.') != null) return p.errAt(t, "cannot define a qualified name", .{});
             var params: std.ArrayList(*Pattern) = .empty;
             for (lhs.app.args) |arg| try params.append(p.a, try p.exprToPattern(arg, t));
-            const body = try p.parseBody();
+            const body = try p.parseIndentedBody(t.col);
             const lambda = try p.new(Expr, .{ .lambda = .{ .params = unitMeansNone(params.items), .body = body } });
             return .{
                 .pat = try p.new(Pattern, .{ .ident = name }),
@@ -1258,7 +1273,7 @@ pub const Parser = struct {
             };
         }
         const pat = try p.exprToPattern(lhs, t);
-        return .{ .pat = pat, .body = try p.parseBody() };
+        return .{ .pat = pat, .body = try p.parseIndentedBody(t.col) };
     }
 
     /// `table links : Link` and, indented below it, one line each for its
@@ -1302,21 +1317,28 @@ pub const Parser = struct {
     }
 
     fn parseTypeDecl(p: *Parser) Error!@FieldType(Item, "kind") {
-        _ = p.advance(); // type
+        const col = p.advance().col; // type
         const is_alias = p.at(.kw_alias);
         if (is_alias) _ = p.advance();
         const name = (try p.expect(.upper, "a type name")).text;
         var params: std.ArrayList([]const u8) = .empty;
         while (p.at(.lower)) try params.append(p.a, p.advance().text);
+        var start = p.pos;
         _ = try p.expect(.equals, "'=' in a type declaration");
         if (is_alias) {
-            return .{ .type_alias = .{ .name = name, .params = params.items, .ty = try p.parseType() } };
+            start = p.pos;
+            const ty = try p.parseType();
+            p.markLineBreak(start, col, true);
+            return .{ .type_alias = .{ .name = name, .params = params.items, .ty = ty } };
         }
         var alts: std.ArrayList(*Type) = .empty;
         try alts.append(p.a, try p.parseTypeApp());
+        p.markLineBreak(start, col, true);
         while (p.at(.bar)) {
+            start = p.pos;
             _ = p.advance();
             try alts.append(p.a, try p.parseTypeApp());
+            p.markLineBreak(start, col, true);
         }
         return .{ .type_nominal = .{ .name = name, .params = params.items, .alts = alts.items } };
     }
@@ -1349,6 +1371,19 @@ pub const Parser = struct {
         return p.parseBody();
     }
 
+    fn markLineBreak(p: *Parser, start: usize, col: u32, indent: bool) void {
+        if (p.layout) |hints| {
+            if (!p.toks[start].first_on_line) hints[start].line_break = .{ .col = col, .end = p.pos, .indent = indent };
+        }
+    }
+
+    fn parseIndentedBody(p: *Parser, col: u32) Error!*Block {
+        const start = p.pos;
+        const body = try p.parseBody();
+        p.markLineBreak(start, col, true);
+        return body;
+    }
+
     /// After `=`, `->`, `then`, `else`, `in`: either an indented block on the
     /// following lines, or an expression on the same line.
     fn parseBody(p: *Parser) Error!*Block {
@@ -1375,11 +1410,18 @@ pub const Parser = struct {
         while (true) {
             p.stop_col = block_col;
             p.stmt_start = p.pos;
+            const start = p.pos;
             const first = p.tok();
+            const kind = try p.parseStmtKind();
+            if (p.layout) |hints| {
+                if (stmts.items.len > 0 and stmts.items[stmts.items.len - 1].kind == .def) {
+                    hints[start].blank_before = true;
+                }
+            }
             try stmts.append(p.a, .{
                 .comments = first.comments,
                 .blank_before = first.blank_before and stmts.items.len > 0,
-                .kind = try p.parseStmtKind(),
+                .kind = kind,
             });
             const n = p.tok();
             if (n.tag == .eof or !n.first_on_line) break;
@@ -1963,22 +2005,30 @@ pub const Parser = struct {
     /// `min_col` is the column of the first `if` in an `else if` chain, so
     /// that every `else` may line up with it.
     fn parseIfFrom(p: *Parser, min_col: u32) Error!*Expr {
+        const if_tok = p.tok();
+        const at_line_start = if_tok.first_on_line or
+            (p.pos > 0 and p.toks[p.pos - 1].tag == .kw_else and p.toks[p.pos - 1].first_on_line);
         _ = p.advance(); // if
         const cond = try p.parseExpr();
         if (!p.atLoose(.kw_then, min_col)) return p.errAt(p.tok(), "expected 'then' but found '{s}'", .{describe(p.tok())});
         _ = p.advance();
-        const then = try p.parseBody();
+        const then = if (at_line_start) try p.parseIndentedBody(min_col) else try p.parseBody();
         if (!p.atLoose(.kw_else, min_col)) {
             // Roc allows an `if` without `else` as a statement (its value is {}).
             return p.new(Expr, .{ .if_ = .{ .cond = cond, .then = then, .else_ = null } });
         }
+        const else_start = p.pos;
         _ = p.advance();
         var else_: *Block = undefined;
         if (p.tok().tag == .kw_if and !p.tok().first_on_line) {
             const nested = try p.parseIfFrom(min_col);
             else_ = try p.new(Block, .{ .stmts = &.{}, .result = nested });
         } else {
-            else_ = try p.parseBody();
+            else_ = if (at_line_start) try p.parseIndentedBody(min_col) else try p.parseBody();
+        }
+        if (at_line_start) {
+            if (p.layout) |hints| hints[else_start].blank_before = true;
+            p.markLineBreak(else_start, min_col, false);
         }
         return p.new(Expr, .{ .if_ = .{ .cond = cond, .then = then, .else_ = else_ } });
     }
@@ -2004,6 +2054,7 @@ pub const Parser = struct {
         while (true) {
             p.stop_col = arm_col;
             p.stmt_start = p.pos;
+            if (p.layout) |hints| hints[p.pos].blank_before = arms.items.len > 0;
             var pats: std.ArrayList(*Pattern) = .empty;
             try pats.append(p.a, try p.parsePattern());
             while (p.at(.bar)) {
@@ -2016,7 +2067,7 @@ pub const Parser = struct {
                 guard = try p.parseExpr();
             }
             _ = try p.expect(.arrow, "'->' after the pattern");
-            try arms.append(p.a, .{ .pats = pats.items, .guard = guard, .body = try p.parseBody() });
+            try arms.append(p.a, .{ .pats = pats.items, .guard = guard, .body = try p.parseIndentedBody(arm_col) });
             const n = p.tok();
             if (n.tag != .eof and n.first_on_line and n.col == arm_col) continue;
             if (n.tag != .eof and n.first_on_line and n.col > arm_col) return p.errAt(n, "unexpected indentation", .{});

@@ -5,6 +5,7 @@ import Platform.File
 import Platform.Clock
 import Platform.Random
 
+
 {-| The capabilities of punk's cli platform: the clock, randomness, and
 only the files named on the command line. Run with `out.txt` as argument.
 -}
@@ -16,14 +17,26 @@ main! () =
     report! "write out.txt" (File.write! "out.txt" "written by caps.punk\n")
     report! "write secret.txt" (File.write! "secret.txt" "not allowed")
     case File.read! "out.txt" of
-        Ok text -> Stdout.write! "read out.txt: ${text}"
-        Err (FileErr msg) -> Stdout.line! msg
+        Ok text ->
+            Stdout.write! "read out.txt: ${text}"
+
+        Err (FileErr msg) ->
+            Stdout.line! msg
+
 
 yesNo : Bool -> Str
 yesNo answer =
-    if answer then "yes" else "no"
+    if answer then
+        "yes"
+
+    else
+        "no"
+
 
 report! what result =
     case result of
-        Ok _ -> Stdout.line! "${what}: ok"
-        Err (FileErr msg) -> Stdout.line! "${what}: ${msg}"
+        Ok _ ->
+            Stdout.line! "${what}: ok"
+
+        Err (FileErr msg) ->
+            Stdout.line! "${what}: ${msg}"

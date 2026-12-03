@@ -5,18 +5,26 @@ import Platform.Stdin
 import Platform.File
 import Platform.Arg
 
+
 {-| punk's platform: the command line, files and standard input. -}
 
 main! () =
     case Arg.list! () of
         [path] ->
             case File.read! path of
-                Ok text -> report! "${path}" text
-                Err (FileErr msg) -> Stdout.line! msg
+                Ok text ->
+                    report! "${path}" text
+
+                Err (FileErr msg) ->
+                    Stdout.line! msg
+
         _ ->
             report! "stdin" (Stdin.readAll! ())
 
+
 report! name text =
-    lines = String.lines (String.trim text)
+    lines =
+        String.lines (String.trim text)
+
     Stdout.line! "${name}: ${String.fromInt (List.length lines)} lines"
     Stdout.line! "first: ${Maybe.withDefault "" (List.head lines)}"

@@ -1179,6 +1179,10 @@ library view (sorting, marking, searching), with its tests on ambit's sim.
 Use `punk fmt` for layout and annotate top-level functions. The following
 checks help a reader find the code that governs a behavior and follow it.
 
+`punk fmt` uses Elm-style spacing between declarations and gives definitions
+and case branches their own indented bodies. An annotation stays with its
+definition, and imports stay together.
+
 Use Elm's names where they exist, such as `List.filter`, `String.split`
 and `Maybe`. Use `List.*` or `fold` for iteration, and return a `Result`
 with meaningful error tags for recoverable failures.

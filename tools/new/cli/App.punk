@@ -2,6 +2,7 @@ module @App@ exposing (main!)
 
 import Platform.Stdout
 
+
 {-| @App@: a punk-lang program. Run it with `punk @App@.punk`.
 -}
 
@@ -9,8 +10,10 @@ main! : () => {}
 main! () =
     Stdout.line! (greeting "world")
 
+
 greeting : Str -> Str
 greeting name =
     "Hello, ${name}!"
+
 
 expect greeting "punk" == "Hello, punk!"

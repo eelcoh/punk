@@ -1,19 +1,19 @@
 diff --git a/Notes.punk b/Notes.punk
-index ec462df..8ecb5e1 100644
+index 00abd50..b69a601 100644
 --- a/Notes.punk
 +++ b/Notes.punk
-@@ -21,6 +21,8 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
- 
+@@ -22,6 +22,8 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
+
  - `GET /notes`: all notes, as a JSON array, newest first.
  - `POST /notes` with `{"title": "...", "body": "..."}`: a new note, 201 with the note.
 +  The title is trimmed and has 1 to 100 characters (else 400), and a user
 +  has each title once (else 409).
  - `GET /notes/<id>`: one note, 404 if there is none.
  - `DELETE /notes/<id>`: removes it, 204.
- 
-@@ -92,6 +94,13 @@ findNote id =
-         |> Db.filter (fn note = note.id == id)
+
+@@ -100,6 +102,14 @@ findNote id =
          |> Db.first
+
  
 +-- The note of the owner with this title, if they have one.
 +withTitle : Str -> Str -> Db.Query (Maybe Note)
@@ -22,70 +22,86 @@ index ec462df..8ecb5e1 100644
 +        |> Db.filter (fn note = note.owner == owner && note.title == title)
 +        |> Db.first
 +
++
  removeNote : Uuid -> Db.Query Int
  removeNote id =
      notes
-@@ -110,9 +119,22 @@ type alias NewNote =
+@@ -120,10 +130,31 @@ type alias NewNote =
  newNote : D.Decoder NewNote
  newNote =
      D.map2 (fn title body = { title, body })
 -        (D.field "title" D.string)
 +        (D.field "title" (D.string |> D.andThen title))
          (D.field "body" D.string)
+
  
 +-- A title: without the whitespace around it, 1 to 100 characters.
 +title : Str -> D.Decoder Str
 +title text =
-+    trimmed = String.trim text
-+    length = String.length trimmed
++    trimmed =
++        String.trim text
++
++    length =
++        String.length trimmed
++
 +    if length < 1 || length > maxTitle then
 +        D.fail "a title has 1 to ${String.fromInt maxTitle} characters"
++
 +    else
 +        D.succeed trimmed
 +
++
 +maxTitle : Int
-+maxTitle = 100
++maxTitle =
++    100
++
 +
  -- JSON out: what a client gets.
  encodeNote : Note -> Value
  encodeNote note =
-@@ -295,6 +317,14 @@ create! user body =
-                 , created = Time.now! ()
+@@ -388,6 +419,17 @@ create! user body =
                  , owner = user.id
                  }
+
 +            Db.transactionAs! user (fn _ = insertNew! user note)
++
 +
 +-- Stores the note, unless the user has a note with its title already.
 +insertNew! : User -> Note => Result Response _
 +insertNew! user note =
 +    case try Db.runAs! user (withTitle user.id note.title) of
-+        Just _ -> Ok (problemJson 409 "you have a note with this title already")
++        Just _ ->
++            Ok (problemJson 409 "you have a note with this title already")
++
 +        Nothing ->
-             _ = try Db.runAs! user (Db.insert note notes)
-             Ok (json 201 (encodeNote note))
- 
-@@ -343,6 +373,14 @@ expect
-     decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\", \"body\": \"2 litres\"}")
+             _ =
+                 try Db.runAs! user (Db.insert note notes)
+
+@@ -453,6 +495,16 @@ expect
          == Ok { title = "Milk", body = "2 litres" }
+
  
 +expect
 +    decodeBody newNote (Str.toUtf8 "{\"title\": \" Milk\\t\", \"body\": \"x\"}")
 +        == Ok { title = "Milk", body = "x" }
 +
++
 +expect
 +    decodeBody newNote (Str.toUtf8 "{\"title\": \"  \", \"body\": \"x\"}")
 +        |> Result.isErr
 +
++
  expect
      decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\"}")
          == Err "the value: Expecting an OBJECT with a field named `body`, but got {\"title\":\"Milk\"}"
-@@ -453,6 +491,25 @@ expect! "a user removes only their own notes"
-     Sim.equal! 204 (Sim.request! (as! "ada" "DELETE" path "")).status
+@@ -607,6 +659,27 @@ expect! "a user removes only their own notes"
      Sim.equal! 404 (Sim.request! (Http.request Get path)).status
+
  
 +expect! "titles are trimmed, not empty and one per user"
 +    first =
 +        Sim.request! (as! "ada" "POST" "/notes" (noteJson "  Milk " "2 litres"))
++
 +    Sim.equal! 201 first.status
 +    Sim.check! "the title is trimmed" (String.contains "\"title\":\"Milk\"" (bodyText first))
 +    Sim.equal!
@@ -101,6 +117,7 @@ index ec462df..8ecb5e1 100644
 +    Sim.equal!
 +        201
 +        (Sim.request! (as! "ada" "POST" "/notes" (noteJson "Milk" "again"))).status
++
 +
  -- The migration of the chapter on users: notes made before version 3 of
  -- `schema.sql` get the owner "", nobody: everyone reads them, and no user

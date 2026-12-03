@@ -25,45 +25,59 @@ module Encode exposing
 
 import Value
 
+
 {-| The JSON text. Indent 0 puts it on one line; 4 indents each level by 4 spaces. -}
 encode : Int -> Value -> Str
 encode indent v =
     Value.encode indent v
 
+
 string : Str -> Value
 string text =
     JString text
+
 
 int : Int -> Value
 int n =
     JNumber (I64.toStr n)
 
+
 {-| A float. JSON has no NaN or infinity: those become `null`, as in Elm. -}
 float : Float -> Value
 float x =
     -- NaN and the infinities are the floats for which x - x is not 0.
-    if x - x == 0.0 then JNumber (F64.toStr x) else JNull
+    if x - x == 0.0 then
+        JNumber (F64.toStr x)
+
+    else
+        JNull
+
 
 {-| An exact decimal number: `12.5` is written `12.5`, not `12.499999...`. -}
 dec : Dec -> Value
 dec x =
     JNumber (Dec.toStr x)
 
+
 bool : Bool -> Value
 bool b =
     JBool b
+
 
 null : Value
 null =
     JNull
 
+
 list : (a -> Value) -> List a -> Value
 list f items =
     JArray (List.map f items)
 
+
 object : List (Str, Value) -> Value
 object fields =
     JObject fields
+
 
 {-| An object from a dictionary, keys turned into text by the first function. -}
 dict : (k -> Str) -> (v -> Value) -> Dict k v -> Value

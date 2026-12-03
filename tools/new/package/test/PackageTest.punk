@@ -2,7 +2,10 @@ app [main!] { Platform: platform "cli", Library: "../main.roc" }
 
 import Library.Greeting
 
+
 main! : () => {}
-main! () = {}
+main! () =
+    {}
+
 
 expect Greeting.forName "punk" == "Hello, punk!"

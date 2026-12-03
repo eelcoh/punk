@@ -1966,20 +1966,33 @@ test "fmt: indentation, spaces and blank lines" {
         \\import pf.Stdout
         \\import pf.Stdin
         \\
+        \\
         \\-- Sum of things
         \\total : List I64 -> I64
         \\total xs =
         \\    fold x in xs into acc = 0
         \\        acc + x -- add it
         \\
+        \\
         \\main! () =
-        \\    xs = [1, 2, 3]
-        \\    r = { a = 1, b = -2 }
-        \\    ys = xs |> List.map (fn x = x * 2) |> List.keepIf (fn x = x > 2)
-        \\    names = List.map .a [r]
+        \\    xs =
+        \\        [1, 2, 3]
+        \\
+        \\    r =
+        \\        { a = 1, b = -2 }
+        \\
+        \\    ys =
+        \\        xs |> List.map (fn x = x * 2) |> List.keepIf (fn x = x > 2)
+        \\
+        \\    names =
+        \\        List.map .a [r]
+        \\
         \\    case List.first ys of
-        \\        Ok v -> Stdout.line! "${I64.toStr (v + total xs + r.b)}"
-        \\        Err _ -> Stdout.line! "none"
+        \\        Ok v ->
+        \\            Stdout.line! "${I64.toStr (v + total xs + r.b)}"
+        \\
+        \\        Err _ ->
+        \\            Stdout.line! "none"
         \\
     );
 }
@@ -2017,7 +2030,11 @@ test "fmt: types, tuples, leading commas, multi-line strings" {
     ,
         \\module Shapes exposing (Shape(..), area, lst, neg)
         \\
-        \\type Shape = Circle F64 | Rect F64 F64
+        \\
+        \\type Shape
+        \\    = Circle F64
+        \\    | Rect F64 F64
+        \\
         \\
         \\{-| The area. -}
         \\area : Shape -> F64
@@ -2025,7 +2042,10 @@ test "fmt: types, tuples, leading commas, multi-line strings" {
         \\    case shape of
         \\        Circle r ->
         \\            3.14 * r * r
-        \\        Rect w h -> w * h
+        \\
+        \\        Rect w h ->
+        \\            w * h
+        \\
         \\
         \\lst : List I64
         \\lst =
@@ -2034,8 +2054,11 @@ test "fmt: types, tuples, leading commas, multi-line strings" {
         \\    , -3
         \\    ]
         \\
+        \\
         \\neg : (I64, I64) -> I64
-        \\neg (x, y) = -x
+        \\neg (x, y) =
+        \\    -x
+        \\
         \\
         \\example : Str
         \\example =
@@ -2070,16 +2093,20 @@ test "fmt: long lines are split, elm-format style" {
         \\            |> List.filter (fn u = u.age > 18)
         \\            |> List.map (fn u = u.name)
         \\            |> List.sortBy identity
+        \\
         \\    point =
         \\        { x = someLongFunctionName 1 2 3
         \\        , y = anotherLongFunctionName 4 5 6
         \\        , z = 0
         \\        }
+        \\
         \\    label =
         \\        if List.isEmpty names then
         \\            "nobody"
+        \\
         \\        else
         \\            String.join ", " (List.map String.toUpper names)
+        \\
         \\    Stdout.line!
         \\        (show
         \\            (Decode.decodeString (Decode.field "counts" Decode.int) input)
@@ -2090,7 +2117,10 @@ test "fmt: long lines are split, elm-format style" {
         \\        , anotherLongFunctionName 4 5 6
         \\        , yetAnother 7 8
         \\        )
-        \\    message = "a long string that does not fit on the line however it is laid out, so it stays"
+        \\
+        \\    message =
+        \\        "a long string that does not fit on the line however it is laid out, so it stays"
+        \\
         \\
         \\update : Msg -> Model -> Model
         \\update msg model =
@@ -2101,7 +2131,9 @@ test "fmt: long lines are split, elm-format style" {
         \\                , renamed = True
         \\                , history = List.append model.history model.name
         \\            }
-        \\        Noop -> model
+        \\
+        \\        Noop ->
+        \\            model
         \\
     );
     try checkFormat(
@@ -2132,12 +2164,14 @@ test "fmt: long lines are split, elm-format style" {
         \\    , body = Str.toUtf8 (E.encode 0 value)
         \\    }
         \\
+        \\
         \\items : List Int
         \\items =
         \\    [ 1 -- first
         \\    , 2
         \\    , 3
         \\    ]
+        \\
         \\
         \\updated =
         \\    { model
@@ -2199,17 +2233,68 @@ test "fmt: rewrites functions to the Elm style (punk#79)" {
         \\    fn x -> x
         \\
     ,
-        \\square n = n * n
+        \\square n =
+        \\    n * n
+        \\
         \\
         \\add a b =
         \\    a + b
         \\
+        \\
         \\main! () =
         \\    List.map (fn x i = x + i) xs
         \\
-        \\get (Ok x) d = x
         \\
-        \\later x = x
+        \\get (Ok x) d =
+        \\    x
+        \\
+        \\
+        \\later x =
+        \\    x
+        \\
+    );
+}
+
+test "fmt: short branches, nested bodies and comments get Elm-style spacing" {
+    try checkFormat(
+        \\type alias Entry = { name : Str, open : Bool }
+        \\label n = if n < 0 then "negative" else if n == 0 then "zero" else "positive"
+        \\show m = case m of
+        \\    Just n if n > 0 -> case n of
+        \\        1 -> "one"
+        \\        _ -> label n
+        \\    -- Fallback
+        \\    _ -> "other"
+        \\
+    ,
+        \\type alias Entry =
+        \\    { name : Str, open : Bool }
+        \\
+        \\
+        \\label n =
+        \\    if n < 0 then
+        \\        "negative"
+        \\
+        \\    else if n == 0 then
+        \\        "zero"
+        \\
+        \\    else
+        \\        "positive"
+        \\
+        \\
+        \\show m =
+        \\    case m of
+        \\        Just n if n > 0 ->
+        \\            case n of
+        \\                1 ->
+        \\                    "one"
+        \\
+        \\                _ ->
+        \\                    label n
+        \\
+        \\        -- Fallback
+        \\        _ ->
+        \\            "other"
         \\
     );
 }
@@ -2219,6 +2304,24 @@ test "fmt: a syntax error leaves the file alone" {
     defer arena.deinit();
     var diag: punk.Diagnostic = .{};
     try std.testing.expectError(error.ParseError, format.format(arena.allocator(), "x = (1 +\n", &diag));
+}
+
+test "fmt: unsafe reindentation produces a diagnostic" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var diag: punk.Diagnostic = .{};
+    const src =
+        \\f x =
+        \\    case x of
+        \\        y ->
+        \\                { value = y
+        \\       z }
+        \\        _ -> 0
+        \\
+    ;
+    try std.testing.expectError(error.Unsafe, format.format(arena.allocator(), src, &diag));
+    try std.testing.expect(diag.line > 0);
+    try std.testing.expect(diag.message.len > 0);
 }
 
 test "fmt: same-ignoring-space" {

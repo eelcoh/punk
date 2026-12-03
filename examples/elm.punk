@@ -2,6 +2,7 @@ app [main!] { Platform: platform "cli" }
 
 import Platform.Stdout
 
+
 {-| Elm's names in punk: List, Tuple, Maybe, String, compare and Int. -}
 
 main! () =
@@ -19,8 +20,12 @@ main! () =
     Stdout.line! "toInt: ${showMaybe (String.toInt "42")} ${showMaybe (String.toInt "x")}"
     Stdout.line! "default: ${String.fromInt (Maybe.withDefault 0 (List.maximum [4, 9, 2]))}"
 
+
 showMaybe : Maybe Int -> Str
 showMaybe m =
     case m of
-        Just n -> "Just ${String.fromInt n}"
-        Nothing -> "Nothing"
+        Just n ->
+            "Just ${String.fromInt n}"
+
+        Nothing ->
+            "Nothing"

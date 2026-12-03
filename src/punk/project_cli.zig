@@ -1,8 +1,10 @@
-//! The project forms of `punk run` and `punk build`.
+//! The project forms of `punk run`, `punk build`, and `punk test`.
 
 const std = @import("std");
 const capabilities = @import("capabilities.zig");
 const toml = @import("toml.zig");
+
+const Command = enum { run, build, @"test" };
 
 pub fn main(init: std.process.Init) void {
     run(init) catch |err| fail("{s}", .{@errorName(err)});
@@ -14,10 +16,11 @@ fn run(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(arena);
     if (args.len != 3) fail("expected a project command", .{});
     const compiler = args[1];
-    const command = args[2];
+    const command = std.meta.stringToEnum(Command, args[2]) orelse fail("unknown project command {s}", .{args[2]});
+    const command_name = @tagName(command);
     const cwd = std.Io.Dir.cwd();
     const text = cwd.readFileAlloc(io, capabilities.file_name, arena, .limited(1024 * 1024)) catch |err| switch (err) {
-        error.FileNotFound => fail("run `punk {s}` in a project directory with a punk.toml, or pass a .punk file", .{command}),
+        error.FileNotFound => fail("run `punk {s}` in a project directory with a punk.toml, or pass a .punk file", .{command_name}),
         else => fail("{s}: {s}", .{ capabilities.file_name, @errorName(err) }),
     };
     var problem: toml.Problem = .{ .line = 0, .message = "" };
@@ -26,22 +29,107 @@ fn run(init: std.process.Init) !void {
         else => return err,
     };
     const main_file = manifest.main orelse fail("set [app].main in {s} to the app's .punk file", .{capabilities.file_name});
-    const platform = manifest.platform.?;
-    if (!std.mem.eql(u8, platform, "cli")) fail("the {s} platform uses its host to {s} the app", .{ platform, command });
     cwd.access(io, main_file, .{}) catch |err| fail("{s}: {s}", .{ main_file, @errorName(err) });
+    const platform = manifest.platform.?;
+    if (std.mem.eql(u8, platform, "tui")) return runTui(init, compiler, command, manifest);
+    if (!std.mem.eql(u8, platform, "cli")) fail("the {s} platform uses its host to {s} the app", .{ platform, command_name });
+
     const entry = try std.fmt.allocPrint(arena, "./{s}", .{main_file});
+    if (command != .build) return std.process.replace(io, .{ .argv = &.{ compiler, command_name, entry } });
 
-    if (std.mem.eql(u8, command, "run")) {
-        return std.process.replace(io, .{ .argv = &.{ compiler, command, entry } });
-    }
+    const path = try outputPath(arena, manifest);
+    try cwd.createDirPath(io, "build");
+    const output = try std.fmt.allocPrint(arena, "--output={s}", .{path});
+    return std.process.replace(io, .{ .argv = &.{ compiler, command_name, output, entry } });
+}
 
-    const name = manifest.name orelse std.fs.path.stem(main_file);
+fn outputPath(arena: std.mem.Allocator, manifest: capabilities.Manifest) ![]const u8 {
+    const name = manifest.name orelse std.fs.path.stem(manifest.main.?);
     if (std.mem.findAny(u8, name, "/\\\x00") != null or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) {
         fail("[app].name must be a single filename to use as the build output", .{});
     }
-    try cwd.createDirPath(io, "build");
-    const output = try std.fmt.allocPrint(arena, "--output=build/{s}", .{name});
-    return std.process.replace(io, .{ .argv = &.{ compiler, command, output, entry } });
+    return std.fs.path.join(arena, &.{ "build", name });
+}
+
+fn runTui(init: std.process.Init, compiler: []const u8, command: Command, manifest: capabilities.Manifest) !void {
+    const arena = init.arena.allocator();
+    const io = init.io;
+    const cwd = std.Io.Dir.cwd();
+    const host_manifest = cwd.realPathFileAlloc(io, ".punk/host/Cargo.toml", arena) catch |err| switch (err) {
+        error.FileNotFound => cwd.realPathFileAlloc(io, "tui/Cargo.toml", arena) catch |legacy_err| switch (legacy_err) {
+            error.FileNotFound => fail("the TUI project needs its generated host in .punk/host", .{}),
+            else => return legacy_err,
+        },
+        else => return err,
+    };
+    const host_dir = std.fs.path.dirname(host_manifest).?;
+    const project_dir = try std.process.currentPathAlloc(io, arena);
+    const entry = try std.fs.path.join(arena, &.{ project_dir, manifest.main.? });
+    const env = init.environ_map;
+    if (!env.contains("PUNK")) try env.put("PUNK", compiler);
+    try env.put("PUNK_ENTRY", entry);
+
+    if (command == .@"test") {
+        return std.process.replace(io, .{ .argv = &.{ "cargo", "test" }, .cwd = .{ .path = host_dir }, .environ_map = env });
+    }
+    const path = if (command == .build) try outputPath(arena, manifest) else null;
+    const executable = try buildTui(init, host_manifest, host_dir);
+    if (path) |output| {
+        try cwd.copyFile(executable, cwd, output, io, .{ .make_path = true });
+        std.debug.print("Built {s}\n", .{output});
+    } else {
+        // Cargo runs in the host directory for its toolchain. The app runs
+        // from the project directory so its relative file paths work there.
+        return std.process.replace(io, .{ .argv = &.{executable} });
+    }
+}
+
+const CargoMessage = struct {
+    reason: []const u8,
+    manifest_path: ?[]const u8 = null,
+    executable: ?[]const u8 = null,
+    target: ?struct { kind: []const []const u8 } = null,
+};
+
+fn buildTui(init: std.process.Init, host_manifest: []const u8, host_dir: []const u8) ![]const u8 {
+    const arena = init.arena.allocator();
+    const io = init.io;
+    var cargo = std.process.spawn(io, .{
+        .argv = &.{ "cargo", "build", "--message-format=json-render-diagnostics" },
+        .cwd = .{ .path = host_dir },
+        .environ_map = init.environ_map,
+        .stdout = .pipe,
+    }) catch |err| switch (err) {
+        error.FileNotFound => fail("the TUI platform needs cargo on PATH", .{}),
+        else => return err,
+    };
+    defer cargo.kill(io);
+    var buffer: [4096]u8 = undefined;
+    var stdout = cargo.stdout.?.readerStreaming(io, &buffer);
+    const messages = try stdout.interface.allocRemaining(arena, .unlimited);
+    switch (try cargo.wait(io)) {
+        .exited => |code| if (code != 0) std.process.exit(code),
+        else => fail("cargo build was interrupted", .{}),
+    }
+
+    // Cargo reports the executable even with a custom target directory.
+    var executable: ?[]const u8 = null;
+    var lines = std.mem.tokenizeScalar(u8, messages, '\n');
+    while (lines.next()) |line| {
+        const message = std.json.parseFromSliceLeaky(CargoMessage, arena, line, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => continue,
+        };
+        if (!std.mem.eql(u8, message.reason, "compiler-artifact")) continue;
+        const owner = message.manifest_path orelse continue;
+        const target = message.target orelse continue;
+        const artifact = message.executable orelse continue;
+        if (!std.mem.eql(u8, owner, host_manifest)) continue;
+        if (target.kind.len != 1 or !std.mem.eql(u8, target.kind[0], "bin")) continue;
+        if (executable != null) fail("cargo built more than one TUI executable", .{});
+        executable = artifact;
+    }
+    return executable orelse fail("cargo did not report a TUI executable", .{});
 }
 
 fn fail(comptime fmt: []const u8, args: anytype) noreturn {

@@ -20,7 +20,7 @@ cd "$work"
     "$punk" check --json src/Main.punk
     "$punk" check --schema src/Main.punk
     test ! -f src/punk.toml
-    "$punk" test src/Main.punk
+    "$punk" test
     out=$("$punk" run)
     [ "$out" = "Hello, world!" ] || { echo "new.sh: hello says \"$out\""; exit 1; }
     "$punk" build
@@ -98,7 +98,15 @@ grep -qF 'release/my-notes"' my-notes/server/unikernel.sh
 grep -qF 'pub const SETTINGS: &[&str] = &[];' my-notes/server/src/lib.rs
 (cd my-notes/server && PUNK="$punk" cargo test)
 
-sh "$root/tools/new/new.sh" tui counter
-"$punk" check counter/Counter.punk
-(cd counter/tui && PUNK="$punk" cargo test)
+"$punk" new tui counter
+(
+    cd counter
+    test -f .punk/host/Cargo.toml
+    test ! -e tui
+    "$punk" fmt --check src/Main.punk
+    "$punk" check --json src/Main.punk
+    CARGO_TARGET_DIR="$work/tui target" "$punk" test
+    CARGO_TARGET_DIR="$work/tui target" "$punk" build
+    test -x build/counter
+)
 echo "new.sh: the apps and package of punk new check, and their tests pass"

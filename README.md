@@ -65,9 +65,10 @@ punk run
 punk build                      # build/hello
 ```
 
-`punk new server notes` and `punk new tui counter` create apps for their
-platforms. `punk new package my-library` creates a library with a public API
-test. A build from this repository uses its in-tree platforms.
+`punk new tui counter` uses the same project commands and needs Rust for
+its host. `punk new server notes` creates a server app, and
+`punk new package my-library` creates a library with a public API test.
+A build from this repository uses its in-tree platforms.
 
 For VS Code there is an extension in `editors/vscode/`: highlighting,
 `punk fmt` on save, and the problems of `punk check --json`.

@@ -43,5 +43,6 @@ grep -q "^ARG PUNK_VERSION=$(cat "$work/punk/current/VERSION")\$" my-notes/Docke
     { echo "try.sh: the Dockerfile doesn't install this release:"; grep PUNK_VERSION my-notes/Dockerfile; exit 1; }
 
 "$punk" new tui counter
-"$punk" check counter/Counter.punk
+test -f counter/.punk/host/Cargo.toml
+"$punk" check counter/src/Main.punk
 echo "try.sh: $(basename "$archive") installs and its scaffolds check"

@@ -6,18 +6,21 @@ clean up with the keyboard. It needs what you installed for the
 
 ```sh
 punk new tui shopping
-cd shopping/tui
-cargo run
+cd shopping
+punk run
 ```
 
 The new app is a counter: it counts the keys you press and adds ten every
 second. `p` pauses the clock and `q` quits. Like the server, it is a git
-repository with `AGENTS.md` and the skills, and `tui/` is the Rust program
-that runs it. You write `Shopping.punk`.
+repository with `AGENTS.md` and the skills. You write `src/Main.punk`.
+The generated Rust host lives in `.punk/host/`.
 
 The whole app of this page is
 [`examples/tutorial/shopping/Shopping.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/shopping/Shopping.punk).
-Replace the counter with the parts below, in order.
+Keep `module Main exposing (Model, Msg, main)` from the scaffold and copy
+its four `Platform` imports from the shopping example. Set `clock = false`
+in `punk.toml` because the list has no timer. Replace the counter's
+definitions with the parts below, in order.
 
 ## The Elm architecture
 
@@ -40,8 +43,8 @@ changes the model, so the screen is always the view of the current model.
 {{#include ../../../examples/tutorial/shopping/Shopping.punk:model}}
 ```
 
-The first line says which three things the app gives the `tui` platform:
-the types `Model` and `Msg`, and `main`, a record of its four parts.
+The module exposes `Model`, `Msg` and `main` for the TUI host. `main`
+collects the four parts of the app in a record.
 
 `Mode` is a custom type: either the app is browsing the list, or the user
 is typing the name of a new item, and then the model holds what they typed
@@ -93,8 +96,8 @@ they can't go stale.
 ## Run it
 
 ```sh
-punk check ../Shopping.punk
-cargo run
+punk check src/Main.punk
+punk run
 ```
 
 Press `a`, type `milk`, Enter; `a`, `bread`, Enter. Space ticks off the
@@ -110,12 +113,12 @@ to them:
 ```
 
 ```sh
-punk test ../Shopping.punk
+punk test src/Main.punk
 ```
 
 `empty` is the model `init` starts with. The keys and the screen are tested
-by `tui/tests/`, which runs the app on a simulated terminal: keys go in, and the
-screen comes out as text. The tutorial's
+by `.punk/host/tests/sim.rs`, which sends keys to the app on a simulated
+terminal and checks the screen text. The tutorial's
 [tests](https://github.com/eelcoh/punk/blob/main/examples/tutorial/shopping/tui/tests/sim.rs)
 add items, tick them off and delete them, for example:
 
@@ -135,7 +138,7 @@ fn space_ticks_off_the_selected_item() {
 Replace the counter's tests with those, then:
 
 ```sh
-cargo test
+punk test
 git add -A
 git commit -m "A shopping list"
 ```
@@ -144,7 +147,7 @@ git commit -m "A shopping list"
 
 - **Keep the list.** The platform can read and write files in one folder
   that the Rust program gives the app (`File` in the platform, and the
-  folder in `tui/src/lib.rs`). [`examples/library`](https://github.com/eelcoh/punk/tree/main/examples/library)
+  folder in `.punk/host/src/lib.rs`). [`examples/library`](https://github.com/eelcoh/punk/tree/main/examples/library)
   reads its books that way.
 - **Search.** Add a mode `Searching Str`, and show only the items whose
   name contains it: one more case in `update`, one more filter in `view`.

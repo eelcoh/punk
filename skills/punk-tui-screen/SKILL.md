@@ -38,9 +38,10 @@ models.
    `View.block "Title" ...`, `View.list selected lines`,
    `View.span [View.bold] "text"`. Pick the screen with `case model.screen of`.
 6. **Check.** Run the skill `punk-check-loop` until it is clean.
-7. **Test.** In the app's Rust crate (`tui/tests/`), drive it on ambit's sim
-   terminal: send the keys, then assert on the rendered screen text. Run
-   `cargo test --locked` in `tui/`.
+7. **Test.** Drive the app on ambit's sim terminal. Send keys, then assert
+   on the rendered screen text. The generated simulator tests live in
+   `.punk/host/tests/`. Run `punk test` from the project directory. Existing
+   projects with a `tui/` host can use the same command.
 
 ## Rules
 

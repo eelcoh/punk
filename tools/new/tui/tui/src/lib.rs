@@ -1,4 +1,4 @@
-//! @App@, compiled from `../@App@.punk` (see build.rs), as an ambit tui app.
+//! @App@, compiled from `src/Main.punk` (see build.rs), as an ambit tui app.
 
 use ambit_caps::Clock;
 

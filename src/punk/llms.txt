@@ -17,9 +17,10 @@ Everything not listed there works as in Elm.
 | `punk check --json app.punk` | Type-check without building. Problems as JSON on stdout (see "Errors"). Exit code 1 when there are errors. Fast (under a second). |
 | `punk fmt app.punk ...` | Lay files out in the one canonical form. `--check` only lists files that are not formatted. |
 | `punk fmt --stdin --path app.punk` | Format stdin to stdout, resolving imports relative to `app.punk` and leaving it untouched. |
-| `punk run` | Run the CLI app in the current project. |
-| `punk build` | Build the CLI app into `build/<app-name>`. |
+| `punk run` | Run the CLI or TUI app in the current project. |
+| `punk build` | Build the CLI or TUI app into `build/<app-name>`. |
 | `punk app.punk [args]` | Build and run a file. |
+| `punk test` | Run the current CLI project's `expect`s or the TUI project's simulation tests. |
 | `punk test app.punk` | Run the `expect` tests in the file (a server app's `expect!` tests run with `cargo test` in `server/`). |
 | `punk new server notes` | A new app (`cli`, `server` or `tui`) in the folder `notes`, with its `AGENTS.md` and the skills. |
 | `punk new package my-library` | A new library with a package manifest, a starter module, an API test and agent instructions. |
@@ -48,8 +49,8 @@ relative to the `.punk` file, works too.) A file is an `app`
 An app in a folder of its own (what `punk new` makes) has no `app` header:
 its `punk.toml` says the platform, the packages and which file is the app,
 and that file is a module that exposes what the platform wants. The CLI
-scaffold uses `src/Main.punk`. A relative `main` or dependency path in
-`punk.toml` is relative to the project directory.
+and TUI scaffolds use `src/Main.punk`. A relative `main` or dependency
+path in `punk.toml` is relative to the project directory.
 
 ```
 module Notes exposing (Settings, main)

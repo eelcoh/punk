@@ -28,10 +28,12 @@ See **Style** in that reference for module boundaries and readable functions.
 ## Work loop
 
 ```
-punk fmt App.punk
-punk check --json App.punk      # fix the first problem, repeat
-punk test App.punk              # the expect tests next to the code
-cd tui && cargo test --locked   # the app on ambit's sim terminal
+punk fmt src/Main.punk
+punk check --json src/Main.punk # fix the first problem, repeat
+punk test src/Main.punk         # the expect tests next to the code
+punk test                       # the app on ambit's sim terminal
+punk run                        # run it from the project directory
+punk build                      # write the executable to build/
 ```
 
 Skills: `punk-check-loop`, `punk-tui-screen` (a new screen, key or effect).

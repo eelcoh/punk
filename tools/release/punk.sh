@@ -24,10 +24,10 @@ Usage: punk <command> [arguments]
 
 Commands:
   new        Create an app or a package
-  run        Run a CLI project or a .punk file
-  build      Build a CLI project or a .punk file
+  run        Run a CLI or TUI project or a .punk file
+  build      Build a CLI or TUI project or a .punk file
   check      Check a file or update its schema and capabilities
-  test       Run a file's expect tests
+  test       Test a project or a .punk file
   fmt        Format .punk files
   review     Summarize an app's capabilities and data policies
   bundle     Package a library for distribution
@@ -51,7 +51,7 @@ EOF
             1:) exec "$prefix/libexec/punk-project" "$compiler" run ;;
             2:-h | 2:--help)
                 cat <<'EOF'
-Usage: punk run                 Run the CLI app from punk.toml
+Usage: punk run                 Run the app from punk.toml
        punk run FILE.punk [ARGS...]
 EOF
                 exit 0 ;;
@@ -61,11 +61,15 @@ EOF
             1:) exec "$prefix/libexec/punk-project" "$compiler" build ;;
             2:-h | 2:--help)
                 cat <<'EOF'
-Usage: punk build               Build the CLI app into build/<app-name>
+Usage: punk build               Build the app into build/<app-name>
        punk build [--output=PATH] FILE.punk
 EOF
                 exit 0 ;;
         esac ;;
+    test)
+        if [ "$#" -eq 1 ]; then
+            exec "$prefix/libexec/punk-project" "$compiler" test
+        fi ;;
     version | --version)
         if [ -f "$prefix/VERSION" ]; then
             echo "punk-lang $(cat "$prefix/VERSION")"

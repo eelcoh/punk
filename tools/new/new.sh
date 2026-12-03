@@ -5,8 +5,8 @@
 #
 # Makes <folder> (default: <name>) with:
 #
-#   src/Main.punk         a command-line app
-#   <Name>.punk           the server or TUI app
+#   src/Main.punk         a command-line or terminal app
+#   <Name>.punk           a server app
 #   main.roc              (package) Roc's header of the package, which
 #                         `punk check --schema punk.toml` writes from punk.toml
 #   Greeting.punk         (package) a starter module
@@ -16,8 +16,8 @@
 #                         may do: the compiler checks the code against it
 #                         (rule P501); (package) the modules it exposes
 #   schema.sql            (server) the tables, made by `punk check --schema`
-#   server/ or tui/       (server, tui) the Rust crate that runs the app:
-#                         `cargo run` builds the app with `punk build`
+#   server/              the Rust crate for a server app
+#   .punk/host/          the Rust host for a terminal app
 #   AGENTS.md             what an agent needs to know (templates/<kind>)
 #   .claude/skills/       the punk skills (skills/), for Claude Code and others
 #   Dockerfile            (server) the app as a container image, for a
@@ -108,6 +108,15 @@ rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$toolchain")
 [ -n "$rust" ] || die "can't tell which Rust the platforms use"
 ambit="git = \"https://github.com/eelcoh/ambit\", rev = \"$ambit_rev\""
 
+host_dir=$kind
+project_from_host=..
+project_entry=$Name.punk
+if [ "$kind" = tui ]; then
+    host_dir=.punk/host
+    project_from_host=../..
+    project_entry=src/Main.punk
+fi
+
 # Copies a template, filling in the names.
 fill() {
     mkdir -p "$(dirname "$2")"
@@ -123,6 +132,8 @@ fill() {
         -e "s|@punk:platforms/server/hermit/vendor/tokio@|$(punk_dep platforms/server/hermit/vendor/tokio)|g" \
         -e "s|@punk:platforms/server/hermit/vendor/whoami@|$(punk_dep platforms/server/hermit/vendor/whoami)|g" \
         -e "s|@platform@|$kind|g" \
+        -e "s|@project-from-host@|$project_from_host|g" \
+        -e "s|@project-entry@|$project_entry|g" \
         -e "s|@rust@|$rust|g" \
         -e "s|@version@|$version|g" \
         -e "s|@install_sha256@|$install_sha256|g" \
@@ -138,9 +149,9 @@ if [ "$kind" = package ]; then
     cp "$here/package/test/PackageTest.punk" "$folder/test/"
     mkdir -p "$folder/.github/workflows"
     fill "$here/package/release.yml" "$folder/.github/workflows/release.yml"
-elif [ "$kind" = cli ]; then
-    fill "$here/cli/App.punk" "$folder/src/Main.punk"
-    fill "$here/cli/punk.toml" "$folder/punk.toml"
+elif [ "$kind" = cli ] || [ "$kind" = tui ]; then
+    fill "$here/$kind/App.punk" "$folder/src/Main.punk"
+    fill "$here/$kind/punk.toml" "$folder/punk.toml"
 else
     fill "$here/$kind/App.punk" "$folder/$Name.punk"
     fill "$here/$kind/punk.toml" "$folder/punk.toml"
@@ -153,7 +164,7 @@ if [ "$kind" = server ]; then
     cp "$here/server/dockerignore" "$folder/.dockerignore"
 fi
 if [ "$kind" = server ] || [ "$kind" = tui ]; then
-    crate_dir="$folder/$kind"
+    crate_dir="$folder/$host_dir"
     # Cargo.toml.in: a template named Cargo.toml would be read by cargo as a
     # package when an app depends on this repository.
     (cd "$here/$kind/$kind" && find . -type f) | while read -r f; do
@@ -175,7 +186,7 @@ fill "$here/$kind/README.md" "$folder/README.md"
 cat > "$folder/.gitignore" <<'EOF'
 target/
 EOF
-if [ "$kind" = cli ]; then
+if [ "$kind" = cli ] || [ "$kind" = tui ]; then
     printf '/build/\n' >> "$folder/.gitignore"
 fi
 
@@ -191,8 +202,7 @@ case "$kind" in
     *) echo "made $folder$made_git, a $kind app:" ;;
 esac
 case "$kind" in
-    cli) echo "    cd $folder && punk run" ;;
+    cli | tui) echo "    cd $folder && punk run" ;;
     server) echo "    cd $folder/server && cargo run      # see README.md for the database" ;;
-    tui) echo "    cd $folder/tui && cargo run" ;;
     package) echo "    cd $folder && punk test test/PackageTest.punk" ;;
 esac

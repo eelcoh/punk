@@ -25,6 +25,8 @@ case "${1:-}" in
         fi ;;
     review)
         exec "$prefix/libexec/punk-review" "$@" ;;
+    diff | bump)
+        exec "$prefix/libexec/punk-pkg" "$@" ;;
     fmt)
         for arg in "$@"; do
             case "$arg" in

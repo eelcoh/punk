@@ -360,9 +360,10 @@ pub const Manifest = struct {
     main: ?[]const u8 = null,
     /// The packages, by the name the app imports them with (`Json = "json"`).
     packages: []const Package = &.{},
-    /// A library's `punk.toml` has `[package]` in place of `[app]`: the
-    /// modules it exposes, from which punk writes its `main.roc`
-    /// (`packageMain`). Null for an app.
+    /// A library's `punk.toml` has `[package]` in place of `[app]`: its
+    /// semantic version (`"1.0.0"`, ADR 0003) and the modules it exposes, from
+    /// which punk writes its `main.roc` (`packageMain`). Null for an app.
+    version: ?[]const u8 = null,
     exposes: ?[]const []const u8 = null,
     clock: bool = false,
     random: bool = false,
@@ -451,6 +452,12 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
             if (std.mem.eql(u8, en.key, "name")) {
                 if (v != .text or v.text.len == 0) return wrongKind(a, problem, en, "a text");
                 m.name = v.text;
+            } else if (std.mem.eql(u8, en.key, "version")) {
+                if (v != .text or v.text.len == 0) return wrongKind(a, problem, en, "a version text, as in \"1.0.0\"");
+                if (!isValidPackageVersion(v.text)) {
+                    return invalid(problem, en.line, try std.fmt.allocPrint(a, "version is MAJOR.MINOR.PATCH starting at \"1.0.0\", not \"{s}\"", .{v.text}));
+                }
+                m.version = v.text;
             } else if (std.mem.eql(u8, en.key, "exposes")) {
                 if (v != .list) return wrongKind(a, problem, en, "a list of module names, as in [\"Greeting\"]");
                 if (v.list.len == 0) return invalid(problem, en.line, "exposes names at least one module, as in exposes = [\"Greeting\"]");
@@ -459,7 +466,7 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
                 };
                 m.exposes = v.list;
             } else {
-                return invalid(problem, en.line, try std.fmt.allocPrint(a, "[package] has no '{s}'; it has name and exposes", .{en.key}));
+                return invalid(problem, en.line, try std.fmt.allocPrint(a, "[package] has no '{s}'; it has name, version and exposes", .{en.key}));
             }
         } else if (std.mem.eql(u8, en.table, "packages")) {
             if (!std.ascii.isUpper(en.key[0]) or std.mem.findScalar(u8, en.key, '-') != null) {
@@ -538,6 +545,20 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     }
     if (m.packages.len > 0 and m.platform == null) return invalid(problem, appLine(doc), "[packages] belongs to an app whose platform is in punk.toml, or to a package: add platform and main under [app], or a [package]");
     return m;
+}
+
+fn isValidPackageVersion(s: []const u8) bool {
+    var parts = std.mem.splitScalar(u8, s, '.');
+    var nums: [3]u32 = undefined;
+    for (&nums) |*slot| {
+        const part = parts.next() orelse return false;
+        if (part.len == 0) return false;
+        if (part.len > 1 and part[0] == '0') return false;
+        for (part) |c| if (!std.ascii.isDigit(c)) return false;
+        slot.* = std.fmt.parseInt(u32, part, 10) catch return false;
+    }
+    if (parts.next() != null) return false;
+    return nums[0] >= 1;
 }
 
 fn isModuleName(s: []const u8) bool {

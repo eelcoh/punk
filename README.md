@@ -59,12 +59,15 @@ Releases are made by `.github/workflows/release.yml` on a `v*` tag.
 Then make an app or a package with its `AGENTS.md` and punk's skills:
 
 ```
-punk new server notes           # or cli, or tui
-punk new package my-library     # a library with a public API test
+punk new cli hello
+cd hello                        # punk.toml and src/Main.punk
+punk run
+punk build                      # build/hello
 ```
 
-From this repository, use `sh tools/new/new.sh` with the same arguments.
-New apps use the platforms in the repository.
+`punk new server notes` and `punk new tui counter` create apps for their
+platforms. `punk new package my-library` creates a library with a public API
+test. A build from this repository uses its in-tree platforms.
 
 For VS Code there is an extension in `editors/vscode/`: highlighting,
 `punk fmt` on save, and the problems of `punk check --json`.

@@ -3,10 +3,11 @@
 A command-line program in [punk-lang](https://github.com/eelcoh/punk).
 
 ```
-punk @App@.punk              # run it
-punk test @App@.punk         # run its expect tests
-punk fmt @App@.punk          # format it
-punk check @App@.punk        # check it, without running
+punk run                      # run the app
+punk build                    # build/@app@
+punk test src/Main.punk       # run its expect tests
+punk fmt src/Main.punk        # format it
+punk check src/Main.punk      # check it, without running
 ```
 
 `AGENTS.md` is for coding agents, and `.claude/skills/` has punk's skills.

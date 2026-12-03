@@ -16,11 +16,16 @@ punk="$work/bin/punk"
 
 cd "$work"
 "$punk" new cli hello
-out=$("$punk" hello/Hello.punk)
-[ "$out" = "Hello, world!" ] || { echo "try.sh: hello says \"$out\""; exit 1; }
-"$punk" test hello/Hello.punk
-"$punk" fmt --stdin --path hello/Hello.punk < hello/Hello.punk > "$work/formatted.punk"
-cmp hello/Hello.punk "$work/formatted.punk"
+(
+    cd hello
+    out=$("$punk" run)
+    [ "$out" = "Hello, world!" ] || { echo "try.sh: hello says \"$out\""; exit 1; }
+    "$punk" build
+    [ "$(./build/hello)" = "Hello, world!" ]
+    "$punk" test src/Main.punk
+    "$punk" fmt --stdin --path src/Main.punk < src/Main.punk > "$work/formatted.punk"
+    cmp src/Main.punk "$work/formatted.punk"
+)
 
 "$punk" new package my-library
 (cd my-library && "$punk" test test/PackageTest.punk)

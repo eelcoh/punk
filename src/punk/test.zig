@@ -3864,7 +3864,7 @@ test "capabilities: the app's platform and packages in punk.toml" {
         .{ .toml = manifest, .src = "x = 1\n", .message = "app/Notes.punk:1:1: P502: punk.toml says Notes.punk is the app" },
         .{ .toml = manifest, .src = "module Notes exposing (..)\n\nx = 1\n", .message = "P502: the app's module header exposes what the platform wants, by name" },
         .{ .toml = "[app]\nplatform = \"server\"\n", .src = app, .message = "P502: punk.toml, line 1: [app] has a platform, so it says which file is the app too" },
-        .{ .toml = "[app]\nplatform = \"server\"\nmain = \"src/Notes.punk\"\n", .src = app, .message = "main is the app's file next to punk.toml" },
+        .{ .toml = "[app]\nplatform = \"server\"\nmain = \"../Notes.punk\"\n", .src = app, .message = "main must be a .punk path relative to the project" },
         .{ .toml = "[app]\nplatform = \"server\"\nmain = \"Notes.punk\"\n[packages]\njson = \"json\"\n", .src = app, .message = "a package's name is the name the app imports it with, capitalized" },
     };
     for (cases) |c| {
@@ -3876,6 +3876,40 @@ test "capabilities: the app's platform and packages in punk.toml" {
             return error.TestUnexpectedResult;
         }
     }
+}
+
+test "capabilities: a source entry point uses its project manifest" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const app =
+        \\module Main exposing (main!)
+        \\import Platform.Clock
+        \\main! : () => {}
+        \\main! () =
+        \\    time = Clock.now! ()
+        \\    {}
+        \\
+    ;
+    const manifest =
+        \\[app]
+        \\platform = "cli"
+        \\main = "src/Main.punk"
+        \\[packages]
+        \\Local = "deps/local/main.roc"
+        \\Json = "json"
+        \\
+    ;
+    const fs = Files{ .entries = &.{.{ "app/punk.toml", manifest }} };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+    const path = "app/src/Main.punk";
+    const as_app = (try mod.appSource(a, path, app, reader)).src;
+    try std.testing.expect(std.mem.startsWith(u8, as_app, "app [main!] { Platform: platform \"cli\", Local: \"../deps/local/main.roc\", Json: \"json\" }\n"));
+    try std.testing.expect(!try mod.isAppAt(a, "app/src/other/Main.punk", app, reader));
+    try std.testing.expectEqualStrings("app", (try mod.manifestDirForApp(a, path, reader)).?);
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, path, app, reader));
+    const problem = (try mod.syntaxError(a, path)).?;
+    try std.testing.expect(std.mem.find(u8, problem, "P501: Clock.now!") != null);
 }
 
 test "capabilities: a library's main.roc from the [package] of its punk.toml" {

@@ -10,6 +10,7 @@
 #   bin/punk                    the command launcher
 #   libexec/punk                the compiler
 #   libexec/punk-fmt            the formatter for editor buffers
+#   libexec/punk-project        project run and build commands
 #   platforms/cli/              the cli platform: its API and its prebuilt host
 #                               (targets/<target>/), so cli apps need no Rust
 #   platforms/server/, tui/     their API; their hosts still build with cargo,
@@ -45,7 +46,7 @@ rm -rf "$stage" "dist/$name.tar.gz"
 mkdir -p "$stage/bin" "$stage/libexec" "$stage/share/punk" "$stage/platforms" "$stage/packages"
 
 cp zig-out/bin/punk "$stage/bin/punk"
-cp zig-out/libexec/punk zig-out/libexec/punk-fmt zig-out/libexec/punk-review "$stage/libexec/"
+cp zig-out/libexec/punk zig-out/libexec/punk-fmt zig-out/libexec/punk-review zig-out/libexec/punk-project "$stage/libexec/"
 cp -R tools/new "$stage/share/punk/new"
 sed -n 's/^ambit-caps = .*rev = "\([0-9a-f]*\)".*/\1/p' platforms/server/host/Cargo.toml > "$stage/share/punk/new/ambit-rev"
 test -s "$stage/share/punk/new/ambit-rev" || { echo "package.sh: no ambit rev in platforms/server/host/Cargo.toml"; exit 1; }

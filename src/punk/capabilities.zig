@@ -443,8 +443,8 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
             const field: ?*?[]const u8 = if (std.mem.eql(u8, en.key, "name")) &m.name else if (std.mem.eql(u8, en.key, "platform")) &m.platform else if (std.mem.eql(u8, en.key, "main")) &m.main else null;
             const f = field orelse return invalid(problem, en.line, try std.fmt.allocPrint(a, "[app] has no '{s}'; it has name, platform and main", .{en.key}));
             if (v != .text or v.text.len == 0) return wrongKind(a, problem, en, "a text");
-            if (f == &m.main and (std.mem.findAny(u8, v.text, "/\\") != null or !std.mem.endsWith(u8, v.text, ".punk"))) {
-                return invalid(problem, en.line, try std.fmt.allocPrint(a, "main is the app's file next to punk.toml, as in main = \"Notes.punk\", not \"{s}\"", .{v.text}));
+            if (f == &m.main and !isMainPath(v.text)) {
+                return invalid(problem, en.line, "main must be a .punk path relative to the project, such as \"src/Main.punk\"");
             }
             f.* = v.text;
         } else if (std.mem.eql(u8, en.table, "package")) {
@@ -550,6 +550,15 @@ fn isModuleName(s: []const u8) bool {
 }
 
 /// The name of the file a package's `punk.toml` is turned into.
+fn isMainPath(path: []const u8) bool {
+    if (!std.mem.endsWith(u8, path, ".punk") or std.mem.findAny(u8, path, "\\\x00") != null or std.fs.path.isAbsoluteWindows(path)) return false;
+    var parts = std.mem.splitScalar(u8, path, '/');
+    while (parts.next()) |part| {
+        if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
+    }
+    return true;
+}
+
 pub const package_main_name = "main.roc";
 
 /// The `main.roc` of a package, made from its `punk.toml`: the header Roc

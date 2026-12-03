@@ -293,35 +293,37 @@ Everything a module exposes needs a type annotation (rule P201).
 ### Packages
 
 Create a library with `punk new package my-library`. Its `punk.toml` says
-which modules consumers get, and the packages it uses itself (by path or
-URL, not by name):
+where the modules live, which are public, and what the package depends on.
+Use paths relative to `punk.toml` or HTTPS bundle URLs for dependencies.
 
 ```toml
 [package]
 name = "my-library"
+source-dir = "src"
 exposes = ["Greeting"]
 
 [packages]
-Json = "../json/main.roc"
+Json = "src/vendor/json/main.roc"
 ```
 
-`punk check --schema punk.toml` writes `main.roc` from it
-(`package [Greeting] { json: "../json/main.roc" }`), the header Roc reads.
-Don't edit `main.roc`: a check fails while it differs from `punk.toml`
-(P502). From inside the package, run `punk test test/PackageTest.punk` to
-test it through `main.roc`.
+`punk check --schema punk.toml` generates `src/main.roc` next to the
+modules. Its paths are relative to that header. The compiler checks that
+the header matches `punk.toml` (P502). Packages that omit `source-dir`
+put their modules and header next to `punk.toml`. Run
+`punk test test/PackageTest.punk` to test the package through its header.
 
-If an app file is next to the `my-library/` checkout, it can import the
-module using a path relative to the app.
+A single-file app beside the `my-library/` checkout can declare the package
+with a path relative to the app file.
 
 ```
-app [main!] { Platform: platform "cli", Library: "my-library/main.roc" }
+app [main!] { Platform: platform "cli", Library: "my-library/src/main.roc" }
 
 import Library.Greeting
 ```
 
-In an app with a `punk.toml`, the package goes under `[packages]`:
-`Library = "my-library/main.roc"`, or its URL.
+For an app with a `punk.toml` at the same level, use
+`Library = "my-library/src/main.roc"` under `[packages]`. Either form can
+use the bundle's URL.
 
 ## Differences from Elm
 
@@ -1208,7 +1210,7 @@ the app so the module's package imports resolve in the app's context.
 
 ### Design a package API
 
-List modules in `main.roc` when callers should import them directly. Use
+List modules in `[package].exposes` when callers should import them directly. Use
 each module's `exposing` list to make its types and operations discoverable.
 Document inputs, errors and the behavior callers can rely on, and keep
 implementation helpers private where the module boundaries allow it.
@@ -1219,10 +1221,12 @@ functions. Keep a test app that imports the library through `main.roc`.
 Call the public functions in `expect`s so the tests cover the same exports
 and import paths a consumer uses.
 
-Publish a package as a bundle: `punk bundle --output-dir dist main.roc`
-makes `<hash>.tar.zst` (the `release.yml` of `punk new package` does it on
-a tag). An app names it by its HTTPS URL in the header, and the hash in the
-name pins its exact contents. Use only packages the project owner approved.
+Bundle a new package with `punk bundle --output-dir dist src/main.roc`
+after creating `dist/`. The release workflow does this on a tag. Keep
+vendored dependencies under the package's source directory so the bundle
+can keep their paths. An app names the resulting `<hash>.tar.zst` by its
+HTTPS URL, and the hash pins its exact contents. Use only packages the
+project owner approved.
 
 ### Make each step visible
 

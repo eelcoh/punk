@@ -28,7 +28,11 @@ cd "$work"
 )
 
 "$punk" new package my-library
-(cd my-library && "$punk" test test/PackageTest.punk)
+(
+    cd my-library
+    "$punk" check --schema punk.toml | grep -q 'src/main.roc is up to date'
+    "$punk" test test/PackageTest.punk
+)
 test -f my-library/AGENTS.md
 test -f my-library/.claude/skills/punk-check-loop/SKILL.md
 

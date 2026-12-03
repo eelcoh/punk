@@ -30,12 +30,12 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Test
         run: |
-          punk fmt --check *.punk test/*.punk
+          find src test -type f -name '*.punk' -exec punk fmt --check {} +
           punk test test/PackageTest.punk
       - name: Bundle
         run: |
           mkdir dist
-          punk bundle --output-dir dist main.roc
+          punk bundle --output-dir dist src/main.roc
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

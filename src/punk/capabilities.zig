@@ -35,6 +35,7 @@ const Allocator = std.mem.Allocator;
 const tr = @import("translate.zig");
 const query = @import("query.zig");
 const toml = @import("toml.zig");
+const platforms = @import("platforms.zig");
 
 const Emitter = tr.Emitter;
 const Expr = tr.Expr;
@@ -364,6 +365,8 @@ pub const Manifest = struct {
     /// modules it exposes, from which punk writes its `main.roc`
     /// (`packageMain`). Null for an app.
     exposes: ?[]const []const u8 = null,
+    /// A package's sources and generated header, relative to punk.toml.
+    source_dir: ?[]const u8 = null,
     clock: bool = false,
     random: bool = false,
     log: bool = false,
@@ -443,7 +446,7 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
             const field: ?*?[]const u8 = if (std.mem.eql(u8, en.key, "name")) &m.name else if (std.mem.eql(u8, en.key, "platform")) &m.platform else if (std.mem.eql(u8, en.key, "main")) &m.main else null;
             const f = field orelse return invalid(problem, en.line, try std.fmt.allocPrint(a, "[app] has no '{s}'; it has name, platform and main", .{en.key}));
             if (v != .text or v.text.len == 0) return wrongKind(a, problem, en, "a text");
-            if (f == &m.main and !isMainPath(v.text)) {
+            if (f == &m.main and (!std.mem.endsWith(u8, v.text, ".punk") or !isProjectPath(v.text))) {
                 return invalid(problem, en.line, "main must be a .punk path relative to the project, such as \"src/Main.punk\"");
             }
             f.* = v.text;
@@ -458,8 +461,12 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
                     return invalid(problem, en.line, try std.fmt.allocPrint(a, "\"{s}\" is not a module's name: a module is capitalized, as in \"Greeting\" or \"Json.Decode\"", .{module}));
                 };
                 m.exposes = v.list;
+            } else if (std.mem.eql(u8, en.key, "source-dir")) {
+                if (v != .text) return wrongKind(a, problem, en, "a directory name such as \"src\"");
+                if (!isProjectPath(v.text)) return invalid(problem, en.line, "source-dir must be a directory relative to the project, such as \"src\"");
+                m.source_dir = v.text;
             } else {
-                return invalid(problem, en.line, try std.fmt.allocPrint(a, "[package] has no '{s}'; it has name and exposes", .{en.key}));
+                return invalid(problem, en.line, try std.fmt.allocPrint(a, "[package] has no '{s}'; it has name, exposes and source-dir", .{en.key}));
             }
         } else if (std.mem.eql(u8, en.table, "packages")) {
             if (!std.ascii.isUpper(en.key[0]) or std.mem.findScalar(u8, en.key, '-') != null) {
@@ -549,9 +556,8 @@ fn isModuleName(s: []const u8) bool {
     return true;
 }
 
-/// The name of the file a package's `punk.toml` is turned into.
-fn isMainPath(path: []const u8) bool {
-    if (!std.mem.endsWith(u8, path, ".punk") or std.mem.findAny(u8, path, "\\\x00") != null or std.fs.path.isAbsoluteWindows(path)) return false;
+fn isProjectPath(path: []const u8) bool {
+    if (std.mem.findAny(u8, path, "\\\x00") != null or std.fs.path.isAbsoluteWindows(path)) return false;
     var parts = std.mem.splitScalar(u8, path, '/');
     while (parts.next()) |part| {
         if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
@@ -559,6 +565,7 @@ fn isMainPath(path: []const u8) bool {
     return true;
 }
 
+/// The name of the file a package's `punk.toml` is turned into.
 pub const package_main_name = "main.roc";
 
 /// The `main.roc` of a package, made from its `punk.toml`: the header Roc
@@ -573,7 +580,9 @@ pub fn packageMain(a: Allocator, m: Manifest) Allocator.Error![]const u8 {
     }
     try out.appendSlice(a, "] {");
     for (m.packages, 0..) |pkg, i| {
-        try out.print(a, "{s} {s}: \"{s}\"", .{ if (i > 0) "," else "", try tr.snake(a, pkg.name), pkg.source });
+        try out.print(a, "{s} {s}: \"", .{ if (i > 0) "," else "", try tr.snake(a, pkg.name) });
+        try platforms.appendProjectReference(a, &out, pkg.source, m.source_dir);
+        try out.append(a, '"');
     }
     try out.appendSlice(a, if (m.packages.len > 0) " }\n" else "}\n");
     try out.appendSlice(a, "\n# punk check --schema writes this file from punk.toml; change that, not this.\n");

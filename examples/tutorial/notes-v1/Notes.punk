@@ -9,6 +9,7 @@ import Json.Decode as D
 import Json.Encode as E
 import Json.Value
 
+
 {-| Notes: a JSON API in punk-lang, with its notes in Postgres. This is the
 app of the tutorial "From zero to a JSON API" (docs/tutorial), before its
 migration; ../notes is the app after it.
@@ -23,9 +24,11 @@ migration; ../notes is the app after it.
 main =
     { settings = Config.succeed {}, handle! = handle! }
 
+
 -- The app needs no settings.
 type alias Settings =
     {}
+
 
 -- ANCHOR_END: main
 
@@ -36,6 +39,7 @@ type alias Note =
     , body : Str
     }
 
+
 -- The notes, one row each. Everyone may do everything: this API has no
 -- users yet.
 table notes : Note
@@ -44,6 +48,7 @@ table notes : Note
     insert everyone
     update everyone
     delete everyone
+
 
 -- ANCHOR_END: table
 
@@ -54,17 +59,20 @@ allNotes =
         |> Db.sortBy (fn note = note.title)
         |> Db.all
 
+
 findNote : Uuid -> Db.Query (Maybe Note)
 findNote id =
     notes
         |> Db.filter (fn note = note.id == id)
         |> Db.first
 
+
 removeNote : Uuid -> Db.Query Int
 removeNote id =
     notes
         |> Db.filter (fn note = note.id == id)
         |> Db.delete
+
 
 -- ANCHOR_END: queries
 
@@ -75,11 +83,13 @@ type alias NewNote =
     , body : Str
     }
 
+
 newNote : D.Decoder NewNote
 newNote =
     D.map2 (fn title body = { title, body })
         (D.field "title" D.string)
         (D.field "body" D.string)
+
 
 -- JSON out: what a client gets.
 encodeNote : Note -> Value
@@ -89,6 +99,7 @@ encodeNote note =
         , ("title", E.string note.title)
         , ("body", E.string note.body)
         ]
+
 
 -- ANCHOR_END: json
 
@@ -101,34 +112,52 @@ type Route
     | ShowNote Uuid
     | RemoveNote Uuid
 
+
 -- The route of a request, from its method and the parts of its path;
 -- `Nothing` when the API has no such route.
 toRoute : Request -> Maybe Route
 toRoute req =
     case (Http.method req, Http.segments req) of
-        (Get, ["notes"]) -> Just AllNotes
-        (Post, ["notes"]) -> Just CreateNote
-        (Get, ["notes", id]) -> Maybe.map ShowNote (Uuid.fromString id)
-        (Delete, ["notes", id]) -> Maybe.map RemoveNote (Uuid.fromString id)
-        _ -> Nothing
+        (Get, ["notes"]) ->
+            Just AllNotes
+
+        (Post, ["notes"]) ->
+            Just CreateNote
+
+        (Get, ["notes", id]) ->
+            Maybe.map ShowNote (Uuid.fromString id)
+
+        (Delete, ["notes", id]) ->
+            Maybe.map RemoveNote (Uuid.fromString id)
+
+        _ ->
+            Nothing
+
 
 expect toRoute (Http.request Get "/notes") == Just AllNotes
 
+
 expect toRoute (Http.request Post "/notes/") == Just CreateNote
+
 
 expect
     toRoute (Http.request Get "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a")
         == Maybe.map ShowNote (Uuid.fromString "0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a")
 
+
 expect
     toRoute (Http.request Delete "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a")
         == Maybe.map RemoveNote (Uuid.fromString "0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a")
 
+
 expect toRoute (Http.request Get "/notes/n12") == Nothing
+
 
 expect toRoute (Http.request Put "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a") == Nothing
 
+
 expect toRoute (Http.request Get "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a/comments") == Nothing
+
 
 -- ANCHOR_END: route-type
 
@@ -136,54 +165,85 @@ expect toRoute (Http.request Get "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a/co
 handle! : Settings -> Request => Response
 handle! _ req =
     case route! req of
-        Ok response -> response
+        Ok response ->
+            response
+
         Err (PgErr problem) ->
             Log.error! "storage failed (${problem.code}): ${problem.message}"
             problemJson 503 "storage unavailable"
+
         Err (RowErr problem) ->
             Log.error! "a stored note doesn't fit: ${problem}"
             problemJson 500 "internal error"
 
+
 route! : Request => Result Response _
 route! req =
     case toRoute req of
-        Just AllNotes -> list! ()
-        Just CreateNote -> create! req.body
-        Just (ShowNote id) -> show! id
-        Just (RemoveNote id) -> remove! id
-        Nothing -> Ok (problemJson 404 "not found")
+        Just AllNotes ->
+            list! ()
+
+        Just CreateNote ->
+            create! req.body
+
+        Just (ShowNote id) ->
+            show! id
+
+        Just (RemoveNote id) ->
+            remove! id
+
+        Nothing ->
+            Ok (problemJson 404 "not found")
+
 
 -- ANCHOR_END: routes
 
 -- ANCHOR: handlers
 list! : () => Result Response _
 list! () =
-    found = try Db.run! allNotes
+    found =
+        try Db.run! allNotes
+
     Ok (json 200 (E.list encodeNote found))
+
 
 create! : List U8 => Result Response _
 create! body =
     case decodeBody newNote body of
-        Err problem -> Ok (problemJson 400 problem)
+        Err problem ->
+            Ok (problemJson 400 problem)
+
         Ok new ->
             note =
                 { id = Uuid.generate! (), title = new.title, body = new.body }
-            _ = try Db.run! (Db.insert note notes)
+
+            _ =
+                try Db.run! (Db.insert note notes)
+
             Ok (json 201 (encodeNote note))
+
 
 show! : Uuid => Result Response _
 show! id =
     case try Db.run! (findNote id) of
-        Nothing -> Ok (problemJson 404 "no note ${Uuid.toString id}")
-        Just note -> Ok (json 200 (encodeNote note))
+        Nothing ->
+            Ok (problemJson 404 "no note ${Uuid.toString id}")
+
+        Just note ->
+            Ok (json 200 (encodeNote note))
+
 
 remove! : Uuid => Result Response _
 remove! id =
-    count = try Db.run! (removeNote id)
+    count =
+        try Db.run! (removeNote id)
+
     if count == 0 then
         Ok (problemJson 404 "no note ${Uuid.toString id}")
+
     else
         Ok { status = 204, headers = [], body = [] }
+
 
 -- ANCHOR_END: handlers
 
@@ -192,10 +252,13 @@ remove! id =
 decodeBody : D.Decoder a -> List U8 -> Result a Str
 decodeBody decoder body =
     case Str.fromUtf8 body of
-        Err _ -> Err "the body is not UTF-8"
+        Err _ ->
+            Err "the body is not UTF-8"
+
         Ok text ->
             D.decodeString decoder text
                 |> Result.mapError D.errorToString
+
 
 json : U16 -> Value -> Response
 json status value =
@@ -204,9 +267,11 @@ json status value =
     , body = Str.toUtf8 (E.encode 0 value)
     }
 
+
 problemJson : U16 -> Str -> Response
 problemJson status message =
     json status (E.object [("error", E.string message)])
+
 
 -- ANCHOR_END: helpers
 
@@ -216,15 +281,18 @@ expect
     decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\", \"body\": \"2 litres\"}")
         == Ok { title = "Milk", body = "2 litres" }
 
+
 expect
     decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\"}")
         == Err "the value: Expecting an OBJECT with a field named `body`, but got {\"title\":\"Milk\"}"
+
 
 -- A note for the tests: its id is a UUID, read from its text.
 milk : Maybe Note
 milk =
     Uuid.fromString "0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a"
         |> Maybe.map (fn id = { id, title = "Milk", body = "2 litres" })
+
 
 expect
     Maybe.map (fn note = E.encode 0 (encodeNote note)) milk

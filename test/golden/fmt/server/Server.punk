@@ -4,10 +4,14 @@ import Platform.Config
 import Platform.Http exposing (Request, Response)
 import Data.Entry exposing (Entry)
 
-type alias Settings = {}
+
+type alias Settings =
+    {}
+
 
 main =
     { settings = Config.succeed {}, handle! = handle! }
+
 
 table entries : Entry
     key id
@@ -15,6 +19,7 @@ table entries : Entry
     insert nobody
     update nobody
     delete nobody
+
 
 handle! : Settings -> Request => Response
 handle! _ _ =

@@ -1,10 +1,10 @@
 diff --git a/Notes.punk b/Notes.punk
-index ec462df..320ccf6 100644
+index 00abd50..2278cab 100644
 --- a/Notes.punk
 +++ b/Notes.punk
-@@ -25,7 +25,9 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
+@@ -26,7 +26,9 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
  - `DELETE /notes/<id>`: removes it, 204.
- 
+
  `POST` and `DELETE` need the header `Authorization: Bearer <token>`, a
 -valid token; without one they are a 401. A user removes only their own
 +valid token; without one they are a 401. Reading may have a token too, and
@@ -12,13 +12,14 @@ index ec462df..320ccf6 100644
 +else it isn't there. A user removes only their own
  notes: someone else's is a 404, as if it weren't there.
  -}
- 
-@@ -62,20 +64,23 @@ type alias Note =
+
+@@ -66,15 +68,17 @@ type alias Note =
      , body : Str
      , created : Posix
      , owner : Str
 +    , private : Bool
      }
+
  
 --- The notes, one row each. Everyone reads them; a user writes, changes
 +-- The notes, one row each. Everyone reads the notes that aren't private,
@@ -32,19 +33,21 @@ index ec462df..320ccf6 100644
      insert fn user note = note.owner == user.id
      update fn user note = note.owner == user.id
      delete fn user note = note.owner == user.id
- 
+@@ -82,6 +86,7 @@ table notes : Note
+
  -- In version 3 of schema.sql notes got an owner. Its migration was
  -- `fn old = { old | owner = "" }`: the notes from before belong to nobody.
 +-- In version 4 notes got `private`, with `fn old = { old | private = False }`.
- 
+
  -- ANCHOR_END: table
- 
-@@ -105,13 +110,27 @@ removeNote id =
+
+@@ -114,14 +119,32 @@ removeNote id =
  type alias NewNote =
      { title : Str
      , body : Str
 +    , private : Bool
      }
+
  
  newNote : D.Decoder NewNote
  newNote =
@@ -54,6 +57,7 @@ index ec462df..320ccf6 100644
          (D.field "body" D.string)
 +        (optionalBool "private")
 +
++
 +-- A field that may be left out (then it is `False`), but when it is there,
 +-- it is a boolean.
 +optionalBool : Str -> D.Decoder Bool
@@ -62,84 +66,106 @@ index ec462df..320ccf6 100644
 +        |> D.andThen
 +            (fn found =
 +                case found of
-+                    Nothing -> D.succeed False
-+                    Just _ -> D.field name D.bool
++                    Nothing ->
++                        D.succeed False
++
++                    Just _ ->
++                        D.field name D.bool
 +            )
+
  
  -- JSON out: what a client gets.
- encodeNote : Note -> Value
-@@ -122,6 +141,7 @@ encodeNote note =
+@@ -133,6 +156,7 @@ encodeNote note =
          , ("body", E.string note.body)
          , ("created", E.string (Time.toIso8601 note.created))
          , ("owner", E.string note.owner)
 +        , ("private", E.bool note.private)
          ]
+
  
- -- ANCHOR_END: json
-@@ -181,12 +201,18 @@ handle! config req =
- route! : Settings -> Request => Result Response _
+@@ -216,7 +240,12 @@ route! : Settings -> Request => Result Response _
  route! config req =
      case toRoute req of
--        Just AllNotes -> list! ()
-+        Just AllNotes ->
+         Just AllNotes ->
+-            list! ()
 +            case viewer! config req of
-+                Ok viewer -> list! viewer
-+                Err problem -> Ok (unauthorized! problem)
++                Ok viewer ->
++                    list! viewer
++
++                Err problem ->
++                    Ok (unauthorized! problem)
+
          Just CreateNote ->
              case user! config req of
-                 Ok user -> create! user req.body
-                 Err problem -> Ok (unauthorized! problem)
--        Just (ShowNote id) -> show! id
-+        Just (ShowNote id) ->
+@@ -227,7 +256,12 @@ route! config req =
+                     Ok (unauthorized! problem)
+
+         Just (ShowNote id) ->
+-            show! id
 +            case viewer! config req of
-+                Ok viewer -> show! viewer id
-+                Err problem -> Ok (unauthorized! problem)
++                Ok viewer ->
++                    show! viewer id
++
++                Err problem ->
++                    Ok (unauthorized! problem)
+
          Just (RemoveNote id) ->
              case user! config req of
-                 Ok user -> remove! user id
-@@ -215,6 +241,21 @@ user! config req =
-     identity = try Jwt.finish config.policy now verified unchecked
+@@ -277,6 +311,29 @@ user! config req =
      Ok { id = identity.subject }
+
  
 +-- Who reads: the user of the token, or `Nothing` for a request without an
 +-- `Authorization` header. A header without a valid token is an error.
 +viewer! : Settings -> Request => Result (Maybe User) Jwt.Error
 +viewer! config req =
 +    case Http.header "authorization" req of
-+        Nothing -> Ok Nothing
-+        Just _ -> user! config req |> Result.map (fn user = Just user)
++        Nothing ->
++            Ok Nothing
++
++        Just _ ->
++            user! config req |> Result.map (fn user = Just user)
++
 +
 +-- A query as the viewer: their private notes are in it, those of others not.
 +read! : Maybe User -> Db.Query a => Result a _
 +read! viewer query =
 +    case viewer of
-+        Just user -> Db.runAs! user query
-+        Nothing -> Db.run! query
++        Just user ->
++            Db.runAs! user query
++
++        Nothing ->
++            Db.run! query
++
 +
  -- The token of `Authorization: Bearer <token>`.
  bearer : Request -> Maybe Str
  bearer req =
-@@ -278,9 +319,9 @@ expect
+@@ -365,10 +422,10 @@ expect
  -- ANCHOR_END: user
- 
+
  -- ANCHOR: handlers
 -list! : () => Result Response _
 -list! () =
--    found = try Db.run! allNotes
 +list! : Maybe User => Result Response _
 +list! viewer =
-+    found = try read! viewer allNotes
+     found =
+-        try Db.run! allNotes
++        try read! viewer allNotes
+
      Ok (json 200 (E.list encodeNote found))
- 
- create! : User -> List U8 => Result Response _
-@@ -294,13 +335,14 @@ create! user body =
+
+@@ -386,6 +443,7 @@ create! user body =
                  , body = new.body
                  , created = Time.now! ()
                  , owner = user.id
 +                , private = new.private
                  }
-             _ = try Db.runAs! user (Db.insert note notes)
+
+             _ =
+@@ -394,9 +452,9 @@ create! user body =
              Ok (json 201 (encodeNote note))
+
  
 -show! : Uuid => Result Response _
 -show! id =
@@ -147,53 +173,59 @@ index ec462df..320ccf6 100644
 +show! : Maybe User -> Uuid => Result Response _
 +show! viewer id =
 +    case try read! viewer (findNote id) of
-         Nothing -> Ok (problemJson 404 "no note ${Uuid.toString id}")
-         Just note -> Ok (json 200 (encodeNote note))
- 
-@@ -341,7 +383,11 @@ problemJson status message =
+         Nothing ->
+             Ok (problemJson 404 "no note ${Uuid.toString id}")
+
+@@ -450,7 +508,12 @@ problemJson status message =
  -- Tests next to the code: `punk test Notes.punk` runs them.
  expect
      decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\", \"body\": \"2 litres\"}")
 -        == Ok { title = "Milk", body = "2 litres" }
 +        == Ok { title = "Milk", body = "2 litres", private = False }
 +
++
 +expect
 +    decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\", \"body\": \"2 litres\", \"private\": 1}")
 +        |> Result.isErr
+
  
  expect
-     decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\"}")
-@@ -359,12 +405,13 @@ milk =
+@@ -470,13 +533,14 @@ milk =
                  , body = "2 litres"
                  , created = Time.millisToPosix 1795521600000
                  , owner = "ada"
 +                , private = False
                  }
              )
+
  
  expect
      Maybe.map (fn note = E.encode 0 (encodeNote note)) milk
 -        == Just "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Milk\",\"body\":\"2 litres\",\"created\":\"2026-11-24T12:00:00.000Z\",\"owner\":\"ada\"}"
 +        == Just "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Milk\",\"body\":\"2 litres\",\"created\":\"2026-11-24T12:00:00.000Z\",\"owner\":\"ada\",\"private\":false}"
+
  
  -- ANCHOR_END: tests
- 
-@@ -390,7 +437,7 @@ expect! "a new note can be read back"
-     Sim.equal! 201 created.status
-     id = idOf created
+@@ -508,7 +572,7 @@ expect! "a new note can be read back"
+         idOf created
+
      Sim.equal!
 -        "{\"id\":\"${id}\",\"title\":\"Shopping\",\"body\":\"milk, bread\",\"created\":\"2023-11-14T22:13:20.000Z\",\"owner\":\"ada\"}"
 +        "{\"id\":\"${id}\",\"title\":\"Shopping\",\"body\":\"milk, bread\",\"created\":\"2023-11-14T22:13:20.000Z\",\"owner\":\"ada\",\"private\":false}"
          (bodyText created)
      Sim.check! "the id is a UUID" (Uuid.fromString id != Nothing)
-     shown = Sim.request! (Http.request Get "/notes/${id}")
-@@ -453,6 +500,17 @@ expect! "a user removes only their own notes"
-     Sim.equal! 204 (Sim.request! (as! "ada" "DELETE" path "")).status
+     shown =
+@@ -607,6 +671,22 @@ expect! "a user removes only their own notes"
      Sim.equal! 404 (Sim.request! (Http.request Get path)).status
+
  
 +expect! "a private note is only for its owner"
-+    note = "{\"title\": \"Diary\", \"body\": \"secret\", \"private\": true}"
-+    path = "/notes/${idOf (Sim.request! (as! "ada" "POST" "/notes" note))}"
++    note =
++        "{\"title\": \"Diary\", \"body\": \"secret\", \"private\": true}"
++
++    path =
++        "/notes/${idOf (Sim.request! (as! "ada" "POST" "/notes" note))}"
++
 +    Sim.equal! 404 (Sim.request! (Http.request Get path)).status
 +    Sim.equal! 404 (Sim.request! (as! "bob" "GET" path "")).status
 +    Sim.equal! 200 (Sim.request! (as! "ada" "GET" path "")).status
@@ -202,18 +234,19 @@ index ec462df..320ccf6 100644
 +        401
 +        (Sim.request! (withHeader "Bearer not.a.token" "GET" "/notes" "")).status
 +
++
  -- The migration of the chapter on users: notes made before version 3 of
  -- `schema.sql` get the owner "", nobody: everyone reads them, and no user
  -- can remove them.
-@@ -461,7 +519,7 @@ expect! "the migration gives old notes no owner"
-     Sim.sql! "INSERT INTO notes (id, title, body, created) VALUES ('0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a', 'Before', 'version 2', to_timestamp(0))"
-     path = "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a"
+@@ -617,7 +697,7 @@ expect! "the migration gives old notes no owner"
+         "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a"
+
      Sim.equal!
 -        "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Before\",\"body\":\"version 2\",\"created\":\"1970-01-01T00:00:00.000Z\",\"owner\":\"\"}"
 +        "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Before\",\"body\":\"version 2\",\"created\":\"1970-01-01T00:00:00.000Z\",\"owner\":\"\",\"private\":false}"
          (bodyText (Sim.request! (Http.request Get path)))
      Sim.equal! 404 (Sim.request! (as! "ada" "DELETE" path "")).status
- 
+
 diff --git a/schema.sql b/schema.sql
 index ba7f752..5e18a3a 100644
 --- a/schema.sql

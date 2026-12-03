@@ -1,17 +1,21 @@
 module Math exposing (add, double, sumOfSquares)
 
+
 {-| Twice the number. -}
 double : I64 -> I64
 double x =
     x * 2
 
+
 add : I64 -> I64 -> I64
 add a b =
     a + b
 
+
 {-| Not exposed: `Math.square` is an error in other punk modules. -}
 square x =
     x * x
+
 
 sumOfSquares : List I64 -> I64
 sumOfSquares xs =

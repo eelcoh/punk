@@ -28,9 +28,11 @@ app [main!] { Platform: platform "cli" }
 
 import Platform.Stdout
 
+
 double : I64 -> I64
 double x =
     x * 2
+
 
 main! () =
     [1, 2, 3]

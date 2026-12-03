@@ -6,6 +6,7 @@ import Shape
 import Strings.Text
 import Strings.Report
 
+
 main! () =
     Stdout.line! "double 21 = ${I64.toStr (Math.double 21)}"
     Stdout.line! "sum of squares = ${I64.toStr (Math.sumOfSquares [1, 2, 3])}"

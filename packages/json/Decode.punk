@@ -50,9 +50,11 @@ of the program, and a change in it is a change you see.
 
 import Value
 
+
 {-| Something that turns a JSON value into an `a`, or says why it can't. -}
 type Decoder a
     = Decoder (Value -> Result a Error)
+
 
 {-| What went wrong, and location: `Field "user" (Field "age" (Failure "Expecting an INT" v))`. -}
 type Error
@@ -62,42 +64,66 @@ type Error
     | Failure Str Value
     | BadJson Str
 
+
 -- Running -------------------------------------------------------------------
 
 {-| Parses the text as JSON, then decodes it. -}
 decodeString : Decoder a -> Str -> Result a Error
 decodeString decoder text =
     case Value.parse text of
-        Ok v -> decodeValue decoder v
-        Err message -> Err (BadJson message)
+        Ok v ->
+            decodeValue decoder v
+
+        Err message ->
+            Err (BadJson message)
+
 
 decodeValue : Decoder a -> Value -> Result a Error
 decodeValue (Decoder run) v =
     run v
+
 
 {-| The error as a few lines of text, for a log or a 400 response. -}
 errorToString : Error -> Str
 errorToString error =
     describe [] error
 
+
 describe : List Str -> Error -> Str
 describe path error =
     case error of
-        Field name inner -> describe (List.append ".${name}" path) inner
-        Index i inner -> describe (List.append "[${String.fromInt i}]" path) inner
-        OneOf [] -> "${location path}: none of the decoders could run"
+        Field name inner ->
+            describe (List.append ".${name}" path) inner
+
+        Index i inner ->
+            describe (List.append "[${String.fromInt i}]" path) inner
+
+        OneOf [] ->
+            "${location path}: none of the decoders could run"
+
         OneOf errors ->
             alternatives =
                 errors
                     |> List.map (describe path)
                     |> Str.joinWith "\n  or "
+
             "${location path}: none of these worked:\n  ${alternatives}"
-        Failure message v -> "${location path}: ${message}, but got ${Value.encode 0 v}"
-        BadJson message -> "This is not valid JSON: ${message}"
+
+        Failure message v ->
+            "${location path}: ${message}, but got ${Value.encode 0 v}"
+
+        BadJson message ->
+            "This is not valid JSON: ${message}"
+
 
 location : List Str -> Str
 location path =
-    if List.isEmpty path then "the value" else "json${Str.joinWith "" path}"
+    if List.isEmpty path then
+        "the value"
+
+    else
+        "json${Str.joinWith "" path}"
+
 
 -- Primitives ----------------------------------------------------------------
 
@@ -106,9 +132,13 @@ string =
     Decoder
         (fn v =
             case v of
-                JString text -> Ok text
-                _ -> Err (Failure "Expecting a STRING" v)
+                JString text ->
+                    Ok text
+
+                _ ->
+                    Err (Failure "Expecting a STRING" v)
         )
+
 
 {-| A whole number: `7`, `-3`. Not `7.5`, and not one beyond 64 bits. -}
 int : Decoder Int
@@ -118,10 +148,16 @@ int =
             case v of
                 JNumber text ->
                     case I64.fromStr text of
-                        Ok n -> Ok n
-                        Err _ -> Err (Failure "Expecting an INT" v)
-                _ -> Err (Failure "Expecting an INT" v)
+                        Ok n ->
+                            Ok n
+
+                        Err _ ->
+                            Err (Failure "Expecting an INT" v)
+
+                _ ->
+                    Err (Failure "Expecting an INT" v)
         )
+
 
 {-| An exact decimal number, for money and the like: `12.50`, `-3`. A
 `Dec` has 18 digits after the point; a number beyond its range is an
@@ -133,10 +169,16 @@ dec =
             case v of
                 JNumber text ->
                     case Dec.fromStr text of
-                        Ok x -> Ok x
-                        Err _ -> Err (Failure "Expecting a DECIMAL" v)
-                _ -> Err (Failure "Expecting a DECIMAL" v)
+                        Ok x ->
+                            Ok x
+
+                        Err _ ->
+                            Err (Failure "Expecting a DECIMAL" v)
+
+                _ ->
+                    Err (Failure "Expecting a DECIMAL" v)
         )
+
 
 float : Decoder Float
 float =
@@ -145,19 +187,29 @@ float =
             case v of
                 JNumber text ->
                     case F64.fromStr text of
-                        Ok x -> Ok x
-                        Err _ -> Err (Failure "Expecting a FLOAT" v)
-                _ -> Err (Failure "Expecting a FLOAT" v)
+                        Ok x ->
+                            Ok x
+
+                        Err _ ->
+                            Err (Failure "Expecting a FLOAT" v)
+
+                _ ->
+                    Err (Failure "Expecting a FLOAT" v)
         )
+
 
 bool : Decoder Bool
 bool =
     Decoder
         (fn v =
             case v of
-                JBool b -> Ok b
-                _ -> Err (Failure "Expecting a BOOL" v)
+                JBool b ->
+                    Ok b
+
+                _ ->
+                    Err (Failure "Expecting a BOOL" v)
         )
+
 
 {-| `null`, which becomes the value you give. -}
 null : a -> Decoder a
@@ -165,14 +217,19 @@ null result =
     Decoder
         (fn v =
             case v of
-                JNull -> Ok result
-                _ -> Err (Failure "Expecting null" v)
+                JNull ->
+                    Ok result
+
+                _ ->
+                    Err (Failure "Expecting null" v)
         )
+
 
 {-| The JSON value itself, untouched. -}
 value : Decoder Value
 value =
     Decoder (fn v = Ok v)
+
 
 -- Structures ----------------------------------------------------------------
 
@@ -181,18 +238,28 @@ list (Decoder run) =
     Decoder
         (fn v =
             case v of
-                JArray items -> listItems run 0 items []
-                _ -> Err (Failure "Expecting a LIST" v)
+                JArray items ->
+                    listItems run 0 items []
+
+                _ ->
+                    Err (Failure "Expecting a LIST" v)
         )
+
 
 listItems : (Value -> Result a Error) -> Int -> List Value -> List a -> Result (List a) Error
 listItems run i items done =
     case items of
-        [] -> Ok done
+        [] ->
+            Ok done
+
         [item, ..rest] ->
             case run item of
-                Ok x -> listItems run (i + 1) rest (List.append x done)
-                Err e -> Err (Index i e)
+                Ok x ->
+                    listItems run (i + 1) rest (List.append x done)
+
+                Err e ->
+                    Err (Index i e)
+
 
 {-| All fields of an object, in the order they were written. -}
 keyValuePairs : Decoder a -> Decoder (List (Str, a))
@@ -200,18 +267,28 @@ keyValuePairs (Decoder run) =
     Decoder
         (fn v =
             case v of
-                JObject fields -> pairs run fields []
-                _ -> Err (Failure "Expecting an OBJECT" v)
+                JObject fields ->
+                    pairs run fields []
+
+                _ ->
+                    Err (Failure "Expecting an OBJECT" v)
         )
+
 
 pairs : (Value -> Result a Error) -> List (Str, Value) -> List (Str, a) -> Result (List (Str, a)) Error
 pairs run fields done =
     case fields of
-        [] -> Ok done
+        [] ->
+            Ok done
+
         [(name, item), ..rest] ->
             case run item of
-                Ok x -> pairs run rest (List.append (name, x) done)
-                Err e -> Err (Field name e)
+                Ok x ->
+                    pairs run rest (List.append (name, x) done)
+
+                Err e ->
+                    Err (Field name e)
+
 
 {-| The field of an object. When the object has the field twice, the last one counts. -}
 field : Str -> Decoder a -> Decoder a
@@ -223,19 +300,30 @@ field name (Decoder run) =
                     case lookup name fields of
                         Just item ->
                             Result.mapError (fn e = Field name e) (run item)
-                        Nothing -> Err (Failure "Expecting an OBJECT with a field named `${name}`" v)
-                _ -> Err (Failure "Expecting an OBJECT with a field named `${name}`" v)
+
+                        Nothing ->
+                            Err (Failure "Expecting an OBJECT with a field named `${name}`" v)
+
+                _ ->
+                    Err (Failure "Expecting an OBJECT with a field named `${name}`" v)
         )
+
 
 lookup : Str -> List (Str, Value) -> Maybe Value
 lookup name fields =
     fold f in fields into found = Nothing
-        if f.0 == name then Just f.1 else found
+        if f.0 == name then
+            Just f.1
+
+        else
+            found
+
 
 {-| A field inside fields: `at ["user", "name"] string`. -}
 at : List Str -> Decoder a -> Decoder a
 at names decoder =
     List.foldr field decoder names
+
 
 index : Int -> Decoder a -> Decoder a
 index i (Decoder run) =
@@ -245,13 +333,19 @@ index i (Decoder run) =
                 JArray items ->
                     if i < 0 then
                         Err (Failure "Expecting a LONGER array, with an element at index ${String.fromInt i}" v)
+
                     else
                         case List.get (fromInt i) items of
                             Ok item ->
                                 Result.mapError (fn e = Index i e) (run item)
-                            Err _ -> Err (Failure "Expecting a LONGER array, with an element at index ${String.fromInt i}" v)
-                _ -> Err (Failure "Expecting an ARRAY" v)
+
+                            Err _ ->
+                                Err (Failure "Expecting a LONGER array, with an element at index ${String.fromInt i}" v)
+
+                _ ->
+                    Err (Failure "Expecting an ARRAY" v)
         )
+
 
 {-| `Just` what the decoder gives, or `Nothing` when it fails. -}
 maybe : Decoder a -> Decoder (Maybe a)
@@ -259,9 +353,13 @@ maybe (Decoder run) =
     Decoder
         (fn v =
             case run v of
-                Ok x -> Ok (Just x)
-                Err _ -> Ok Nothing
+                Ok x ->
+                    Ok (Just x)
+
+                Err _ ->
+                    Ok Nothing
         )
+
 
 {-| `Nothing` for `null`, otherwise `Just` what the decoder gives. -}
 nullable : Decoder a -> Decoder (Maybe a)
@@ -269,23 +367,34 @@ nullable (Decoder run) =
     Decoder
         (fn v =
             case v of
-                JNull -> Ok Nothing
-                _ -> Result.map (fn x = Just x) (run v)
+                JNull ->
+                    Ok Nothing
+
+                _ ->
+                    Result.map (fn x = Just x) (run v)
         )
+
 
 {-| The first decoder that works. -}
 oneOf : List (Decoder a) -> Decoder a
 oneOf decoders =
     Decoder (fn v = firstOf decoders v [])
 
+
 firstOf : List (Decoder a) -> Value -> List Error -> Result a Error
 firstOf decoders v errors =
     case decoders of
-        [] -> Err (OneOf errors)
+        [] ->
+            Err (OneOf errors)
+
         [Decoder run, ..rest] ->
             case run v of
-                Ok x -> Ok x
-                Err e -> firstOf rest v (List.append e errors)
+                Ok x ->
+                    Ok x
+
+                Err e ->
+                    firstOf rest v (List.append e errors)
+
 
 -- Building ------------------------------------------------------------------
 
@@ -293,60 +402,97 @@ succeed : a -> Decoder a
 succeed x =
     Decoder (fn _ = Ok x)
 
+
 fail : Str -> Decoder a
 fail message =
     Decoder (fn v = Err (Failure message v))
+
 
 map : (a -> b) -> Decoder a -> Decoder b
 map f (Decoder run) =
     Decoder (fn v = Result.map f (run v))
 
+
 map2 : (a -> b -> c) -> Decoder a -> Decoder b -> Decoder c
 map2 f (Decoder runA) (Decoder runB) =
     Decoder
         (fn v =
-            a = try runA v
-            b = try runB v
+            a =
+                try runA v
+
+            b =
+                try runB v
+
             Ok (f a b)
         )
+
 
 map3 : (a -> b -> c -> d) -> Decoder a -> Decoder b -> Decoder c -> Decoder d
 map3 f (Decoder runA) (Decoder runB) (Decoder runC) =
     Decoder
         (fn v =
-            a = try runA v
-            b = try runB v
-            c = try runC v
+            a =
+                try runA v
+
+            b =
+                try runB v
+
+            c =
+                try runC v
+
             Ok (f a b c)
         )
+
 
 map4 : (a -> b -> c -> d -> e) -> Decoder a -> Decoder b -> Decoder c -> Decoder d -> Decoder e
 map4 f (Decoder runA) (Decoder runB) (Decoder runC) (Decoder runD) =
     Decoder
         (fn v =
-            a = try runA v
-            b = try runB v
-            c = try runC v
-            d = try runD v
+            a =
+                try runA v
+
+            b =
+                try runB v
+
+            c =
+                try runC v
+
+            d =
+                try runD v
+
             Ok (f a b c d)
         )
+
 
 map5 : (a -> b -> c -> d -> e -> f) -> Decoder a -> Decoder b -> Decoder c -> Decoder d -> Decoder e -> Decoder f
 map5 f (Decoder runA) (Decoder runB) (Decoder runC) (Decoder runD) (Decoder runE) =
     Decoder
         (fn v =
-            a = try runA v
-            b = try runB v
-            c = try runC v
-            d = try runD v
-            e = try runE v
+            a =
+                try runA v
+
+            b =
+                try runB v
+
+            c =
+                try runC v
+
+            d =
+                try runD v
+
+            e =
+                try runE v
+
             Ok (f a b c d e)
         )
+
 
 andThen : (a -> Decoder b) -> Decoder a -> Decoder b
 andThen f (Decoder run) =
     Decoder
         (fn v =
-            a = try run v
+            a =
+                try run v
+
             decodeValue (f a) v
         )

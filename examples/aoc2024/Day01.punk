@@ -4,6 +4,7 @@ import Platform.Stdout
 import Platform.File
 import Platform.Arg
 
+
 {-| Advent of Code 2024, day 1: Historian Hysteria.
 
 Without arguments it solves the example; `roc Day01.punk input.txt` solves
@@ -20,22 +21,30 @@ example =
     3   3
     """
 
+
 main! () =
     case Arg.list! () of
         [path] ->
             case File.read! path of
-                Ok input -> solve! (String.trim input)
-                Err (FileErr msg) -> Stdout.line! msg
+                Ok input ->
+                    solve! (String.trim input)
+
+                Err (FileErr msg) ->
+                    Stdout.line! msg
+
         _ ->
             solve! example
+
 
 solve! input =
     case parse input of
         Ok (left, right) ->
             Stdout.line! "Part 1: ${U64.toStr (part1 left right)}"
             Stdout.line! "Part 2: ${U64.toStr (part2 left right)}"
+
         Err _ ->
             Stdout.line! "could not parse the input"
+
 
 parse : Str -> Result (List U64, List U64) _
 parse input =
@@ -43,22 +52,30 @@ parse input =
         input
             |> Str.splitOn "\n"
             |> try List.mapTry parseLine
+
     Ok (List.map .0 pairs, List.map .1 pairs)
+
 
 parseLine : Str -> Result (U64, U64) _
 parseLine line =
     case line |> Str.splitOn " " |> List.dropIf Str.isEmpty of
-        [a, b] -> Ok (try U64.fromStr a, try U64.fromStr b)
-        _ -> Err (BadLine line)
+        [a, b] ->
+            Ok (try U64.fromStr a, try U64.fromStr b)
+
+        _ ->
+            Err (BadLine line)
+
 
 part1 : List U64 -> List U64 -> U64
 part1 left right =
     List.map2 distance (List.sort left) (List.sort right)
         |> List.sum
 
+
 distance : U64 -> U64 -> U64
 distance a b =
     U64.absDiff a b
+
 
 part2 : List U64 -> List U64 -> U64
 part2 left right =

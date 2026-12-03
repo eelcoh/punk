@@ -208,8 +208,12 @@ fmt_app="$golden/fmt/server/Server.punk"
 check_schema test/golden/fmt/server/schema.sql
 cp "$fmt_app" "$work/fmt.before"
 sed 's/"ready"/"from the buffer"/' "$fmt_app" > "$work/fmt.expected"
-sed 's/^handle! = /handle!   =   /' "$work/fmt.expected" > "$work/fmt.input"
-if "$roc" fmt --stdin --path "$fmt_app" < "$work/fmt.input" > "$work/fmt.out" 2> "$work/fmt.err" &&
+sed '/^handle! _ _ =$/ {
+    N
+    s/\n    / /
+}' "$work/fmt.expected" > "$work/fmt.input"
+if ! cmp -s "$work/fmt.expected" "$work/fmt.input" &&
+    "$roc" fmt --stdin --path "$fmt_app" < "$work/fmt.input" > "$work/fmt.out" 2> "$work/fmt.err" &&
     cmp -s "$work/fmt.expected" "$work/fmt.out" && cmp -s "$work/fmt.before" "$fmt_app"; then
     echo "ok   punk fmt --stdin with nested imports"
     passed=$((passed + 1))

@@ -7,13 +7,13 @@
     "kv": true
   },
   "uses": [
-    { "capability": "log", "code": "Log.error!", "file": "Shortener.punk", "line": 86 },
-    { "capability": "log", "code": "Log.info!", "file": "Shortener.punk", "line": 97 },
-    { "capability": "kv", "code": "Kv.get!", "file": "Shortener.punk", "line": 103 },
-    { "capability": "clock", "code": "Clock.now!", "file": "Shortener.punk", "line": 111 },
-    { "capability": "random", "code": "Random.u64!", "file": "Shortener.punk", "line": 123 },
-    { "capability": "kv", "code": "Kv.get!", "file": "Shortener.punk", "line": 124 },
-    { "capability": "clock", "code": "Clock.now!", "file": "Shortener.punk", "line": 127 },
-    { "capability": "kv", "code": "Kv.put!", "file": "Shortener.punk", "line": 128 }
+    { "capability": "log", "code": "Log.error!", "file": "Shortener.punk", "line": 111 },
+    { "capability": "log", "code": "Log.info!", "file": "Shortener.punk", "line": 127 },
+    { "capability": "kv", "code": "Kv.get!", "file": "Shortener.punk", "line": 137 },
+    { "capability": "clock", "code": "Clock.now!", "file": "Shortener.punk", "line": 149 },
+    { "capability": "random", "code": "Random.u64!", "file": "Shortener.punk", "line": 165 },
+    { "capability": "kv", "code": "Kv.get!", "file": "Shortener.punk", "line": 167 },
+    { "capability": "clock", "code": "Clock.now!", "file": "Shortener.punk", "line": 173 },
+    { "capability": "kv", "code": "Kv.put!", "file": "Shortener.punk", "line": 175 }
   ]
 }

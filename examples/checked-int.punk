@@ -2,22 +2,33 @@ app [main!] { Platform: platform "cli" }
 
 import Platform.Stdout
 
+
 -- In cents. Each failed operation returns before the next one runs.
 shareCost : Int -> Int -> Int -> Int -> Int -> Result Int (DivByZero | Overflow)
 shareCost quantity unitPrice fee discount people =
-    subtotal = try Int.checkedMul quantity unitPrice
+    subtotal =
+        try Int.checkedMul quantity unitPrice
+
     total =
         subtotal
             |> try Int.checkedAdd fee
             |> try Int.checkedSub discount
+
     total |> Int.checkedDiv people
+
 
 describe : Result Int (DivByZero | Overflow) -> Str
 describe result =
     case result of
-        Ok cents -> String.fromInt cents
-        Err DivByZero -> "division by zero"
-        Err Overflow -> "overflow"
+        Ok cents ->
+            String.fromInt cents
+
+        Err DivByZero ->
+            "division by zero"
+
+        Err Overflow ->
+            "overflow"
+
 
 main! () =
     Stdout.line! "share: ${describe (shareCost 2 350 100 50 3)}"

@@ -6,7 +6,7 @@ container of its own. The app's container holds only the app.
 
 ## The Dockerfile
 
-`punk new server` made a `Dockerfile` at the project root. It builds in
+`punk new server --db postgres notes` made a `Dockerfile` at the project root. It builds in
 two steps:
 
 1. **The build**, on an image with Rust: it installs punk-lang (the release
@@ -29,7 +29,7 @@ The first time takes a few minutes, as with `punk run`. The image is about
 11 MB.
 
 An app made with an older `punk new` has no `Dockerfile`: make a new app
-next to it (`punk new server notes2`) and copy its `Dockerfile` and
+next to it (`punk new server --db postgres notes notes2`) and copy its `Dockerfile` and
 `.dockerignore`.
 
 ## A database to try it with

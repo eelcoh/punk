@@ -65,9 +65,11 @@ punk run
 punk build                      # build/hello
 ```
 
-`punk new tui counter` and `punk new server notes` use the same project
-commands and need Rust for their hosts. `punk new package my-library`
-creates a library with a public API test.
+`punk new tui counter` and `punk new server hello-http` use the same project
+commands and need Rust for their hosts. The server starts with a JSON
+endpoint and no database. Choose `punk new server --db postgres notes` for
+Postgres wiring, migrations and database-backed tests.
+`punk new package my-library` creates a library with a public API test.
 A build from this repository uses its in-tree platforms.
 
 For VS Code there is an extension in `editors/vscode/`: highlighting,

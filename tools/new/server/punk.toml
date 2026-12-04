@@ -18,11 +18,6 @@ log = true
 kv = false
 files = "none"
 
-# The Postgres tables the app may use, with what it may do to their rows
-# ("read", "insert", "update", "delete"), as in:
-# notes = ["read", "insert"]
-[capabilities.postgres]
-
 # Limits: the server applies request-memory and request-body, the deploy
 # memory and request-timeout.
 # [limits]

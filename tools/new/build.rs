@@ -66,7 +66,7 @@ fn main() {
 
     // The app's capabilities.json (`punk check --schema`), for the limits the server applies;
     // without one, an empty object: no limits.
-    if platform == "server" {
+    if @postgres@ {
         let schema = source_dir.join("schema.sql");
         println!("cargo:rerun-if-changed={}", schema.display());
         std::fs::copy(&schema, out.join("schema.sql"))

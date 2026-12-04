@@ -2,15 +2,10 @@
 # linked against musl) on an image with nothing else in it but certificates.
 #
 #     docker build -t @app@ .
-#     docker run --rm -p 8080:8080 \
-#         -e DATABASE_URL='postgres://@crate@_app:...@db.example.com/@app@' \
-#         -e DATABASE_OWNER_URL='postgres://owner:...@db.example.com/@app@' \
-#         @app@
 #
-# The database runs elsewhere: on another machine, a managed service, or a
-# container of its own. A database that isn't on this machine gets TLS (see
-# README.md). The image builds on Linux and on a Mac, for the computer's own
-# kind of processor (`docker build --platform linux/amd64` for another).
+# See README.md for the run command and app settings. The image builds on
+# Linux or macOS for the local architecture. Use `--platform linux/amd64`
+# to target x86-64.
 
 # The build: Rust, punk-lang (from its release, checked against SHA256SUMS),
 # and a C compiler for musl (the TLS library has a little C).

@@ -1,0 +1,43 @@
+use std::net::IpAddr;
+use std::process::ExitCode;
+
+use ambit_lockdown::{Grant, Lockdown};
+use ambit_server_native::{Listen, OsRandom, StdClock};
+use punk_server::Settings;
+
+pub fn main() -> ExitCode {
+    ambit_server_native::init_tracing();
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("@app@: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let host: IpAddr = std::env::var("HOST")
+        .unwrap_or_else(|_| "127.0.0.1".into())
+        .parse()
+        .map_err(|error| format!("HOST: {error}"))?;
+    let port: u16 = std::env::var("PORT")
+        .unwrap_or_else(|_| "8080".into())
+        .parse()
+        .map_err(|error| format!("PORT: {error}"))?;
+    let listen = Listen {
+        addr: (host, port).into(),
+        threads: 8,
+        queue: 256,
+    };
+
+    Lockdown::new()
+        .allow(&Grant::Listen(port))
+        .apply_or_warn("@app@")?;
+
+    tracing::info!("@app@ listens on http://{}", listen.addr);
+    let settings = Settings::from_env(@crate@::SETTINGS);
+    let app = @crate@::init(StdClock::new(), OsRandom, settings)?;
+    ambit_server_native::serve(app, listen)?;
+    Ok(())
+}

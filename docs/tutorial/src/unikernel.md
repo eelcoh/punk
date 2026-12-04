@@ -29,8 +29,9 @@ standard library for Hermit to the Rust the server uses (from
 
 Earlier scaffolds placed the host in `server/`. If your project has
 `server/unikernel.sh`, run that script from the project root.
-For projects that predate Hermit support, create a fresh scaffold with
-the same app name and copy over the app's sources, manifest and settings.
+For notes projects that predate Hermit support, create a fresh scaffold
+with `--db postgres` and the same app name. Copy over the app's sources,
+manifest and settings.
 
 ## Boot it
 

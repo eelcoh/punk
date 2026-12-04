@@ -1,0 +1,4 @@
+
+# The Postgres tables the app may use and the operations it may perform.
+# For example, notes = ["read", "insert"].
+[capabilities.postgres]

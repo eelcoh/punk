@@ -283,7 +283,7 @@ program, exfiltrate data.
     there, or the code doesn't compile. A wider grant is a reviewed change to
     that file. `Owner::grant_from_capabilities` derives the Postgres app role's
     per-table `GRANT`s from `capabilities.json` (revoking broader and default
-    privileges, and used by `punk new server`, the Postgres examples, and their
+    privileges, and used by the `--db postgres` scaffold, the Postgres examples, and their
     test suites), and `punk_server_http::Client::from_capabilities_json`
     enforces the HTTP allow-list and derives its `Lockdown` port grants. Not
     yet: an app without a `punk.toml` is not checked, and of the `[limits]`

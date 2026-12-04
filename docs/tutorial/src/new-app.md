@@ -1,10 +1,10 @@
 # A new app
 
-Go to the folder where you keep your code, and make a server app called
-`notes`:
+Go to the folder where you keep your code and create the tutorial's
+`notes` server with the Postgres option.
 
 ```sh
-punk new server notes
+punk new server --db postgres notes
 cd notes
 ```
 

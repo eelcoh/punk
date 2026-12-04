@@ -69,8 +69,7 @@ problemJson status message =
     json status (E.object [("error", E.string message)])
 
 
--- Tests with effects: requests to the app, on a database of its own, with
--- the settings in `testSettings`. Run them with `punk test`.
+-- Tests with effects send requests to the app. Run them with `punk test`.
 testSettings : List (Str, Str)
 testSettings =
     []

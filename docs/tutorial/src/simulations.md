@@ -69,7 +69,7 @@ platform (the server itself doesn't carry the simulated world):
 punk-server = { path = "...", features = ["sim"] }
 ```
 
-An app made with `punk new server` has both already. Each run gets a
+An app made with `punk new server --db postgres` has both already. Each run gets a
 schema of its own in the test database:
 
 ```

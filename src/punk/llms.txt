@@ -22,7 +22,9 @@ Everything not listed there works as in Elm.
 | `punk app.punk [args]` | Build and run a file. |
 | `punk test` | Run the current CLI project's `expect`s or the host tests for a server or TUI project. |
 | `punk test app.punk` | Run the `expect` tests in the file. |
-| `punk new server notes` | A new app (`cli`, `server` or `tui`) in the folder `notes`, with its `AGENTS.md` and the skills. |
+| `punk new cli hello`, `punk new tui counter` | A command-line or terminal app with project commands and agent instructions. |
+| `punk new server hello-http` | An HTTP server with a JSON endpoint, no database, and its own `AGENTS.md` and skills. |
+| `punk new server --db postgres notes` | A server with Postgres wiring, migrations and database-backed simulations. |
 | `punk new package my-library` | A new library with a package manifest, a starter module, an API test and agent instructions. |
 
 Work in this loop: write the file, `punk fmt` it, `punk check --json` it, fix
@@ -2846,7 +2848,7 @@ Keep `schema.sql` beside the app entry point. Model the storage row
 separately when it differs from the domain or wire shape. A table can use a
 local row alias or an exposed, storable record alias from another module.
 Set `[app].main` in `punk.toml` to the entry point. The host builds that
-file when you use a project command and reads the schema
+file when you use a project command. A Postgres host reads the schema
 beside it.
 
 ```

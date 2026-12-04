@@ -36,7 +36,12 @@ cd "$work"
 test -f my-library/AGENTS.md
 test -f my-library/.claude/skills/punk-check-loop/SKILL.md
 
-"$punk" new server my-notes
+"$punk" new server hello-http
+"$punk" check hello-http/src/Main.punk
+test ! -e hello-http/src/schema.sql
+test -f hello-http/.punk/host/Cargo.toml
+
+"$punk" new server --db postgres my-notes
 "$punk" check my-notes/src/Main.punk
 test -f my-notes/src/schema.sql
 test -f my-notes/src/capabilities.json

@@ -2,6 +2,7 @@
 # punk new: a new punk-lang app or package, with its agent instructions.
 #
 #     punk new <cli|server|tui|package> <name> [<folder>]
+#     punk new server --db postgres <name> [<folder>]
 #
 # Makes <folder> (default: <name>) with:
 #
@@ -13,7 +14,7 @@
 #   punk.toml             (cli, server, tui) the app's platform and what it
 #                         may do: the compiler checks the code against it
 #                         (rule P501); (package) the modules it exposes
-#   src/schema.sql        (server) the tables, made by `punk check --schema`
+#   src/schema.sql        (--db postgres) tables made by `punk check --schema`
 #   src/capabilities.json (server) the capabilities used by the app
 #   .punk/host/           the Rust host for a server or terminal app
 #   AGENTS.md             what an agent needs to know (templates/<kind>)
@@ -36,26 +37,57 @@ die() { echo "punk new: $*" >&2; exit 1; }
 usage() {
     cat <<'EOF'
 usage: punk new <kind> <name> [<folder>]
+       punk new server --db postgres <name> [<folder>]
 
   <kind>      cli     a command-line program (no Rust needed)
-              server  an HTTP server with Postgres (needs Rust: rustup.rs)
+              server  an HTTP server (needs Rust: rustup.rs)
               tui     a terminal app (needs Rust: rustup.rs)
               package a library with a public API test (no Rust needed)
   <name>      lowercase letters, digits and -, such as notes or my-notes
   <folder>    where to make it (default: <name>)
+  --db postgres  add Postgres wiring, migrations and database tests
 EOF
 }
 
 case "${1:-}" in
     -h | --help | help) usage; exit 0 ;;
 esac
-[ $# -ge 2 ] && [ $# -le 3 ] || { usage >&2; exit 2; }
-kind=$1 app=$2 folder=${3:-$2}
+[ $# -ge 1 ] || { usage >&2; exit 2; }
+kind=$1
+shift
 
 case "$kind" in
     cli | server | tui | package) ;;
     *) die "unknown kind \"$kind\": give cli, server, tui or package" ;;
 esac
+case "${1:-}" in
+    -h | --help | help) usage; exit 0 ;;
+esac
+database=
+app= folder=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --db)
+            [ "$kind" = server ] || die "--db is only available for server apps"
+            [ -z "$database" ] || die "--db may be given once"
+            [ "${2:-}" = postgres ] || die "--db expects postgres"
+            database=$2
+            shift ;;
+        --*) die "unknown option \"$1\"" ;;
+        *)
+            if [ -z "$app" ]; then
+                app=$1
+            elif [ -z "$folder" ]; then
+                folder=$1
+            else
+                usage >&2
+                exit 2
+            fi ;;
+    esac
+    shift
+done
+[ -n "$app" ] || { usage >&2; exit 2; }
+folder=${folder:-$app}
 case "$app" in
     [a-z]*) ;;
     *) die "the name \"$app\" must start with a lowercase letter" ;;
@@ -107,10 +139,21 @@ rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$toolchain")
 ambit="git = \"https://github.com/eelcoh/ambit\", rev = \"$ambit_rev\""
 
 project_entry=src/Main.punk
+server_host=http
+readme=$here/$kind/README.md
+postgres=false
+unikernel_env=/dev/null
+if [ "$database" = postgres ]; then
+    server_host=server
+    readme=$here/server/README-postgres.md
+    postgres=true
+    unikernel_env=$here/server/unikernel-postgres.sh.in
+fi
 
 # Copies a template, filling in the names.
 fill() {
     mkdir -p "$(dirname "$2")"
+    sed -e "/^@unikernel-env@\$/r $unikernel_env" -e '/^@unikernel-env@$/d' "$1" |
     sed -e "s|@App@|$Name|g" \
         -e "s|@app@|$app|g" \
         -e "s|@crate@|$crate|g" \
@@ -123,12 +166,12 @@ fill() {
         -e "s|@punk:platforms/server/hermit/vendor/tokio@|$(punk_dep platforms/server/hermit/vendor/tokio)|g" \
         -e "s|@punk:platforms/server/hermit/vendor/whoami@|$(punk_dep platforms/server/hermit/vendor/whoami)|g" \
         -e "s|@platform@|$kind|g" \
+        -e "s|@postgres@|$postgres|g" \
         -e "s|@project-entry@|$project_entry|g" \
         -e "s|@rust@|$rust|g" \
         -e "s|@version@|$version|g" \
         -e "s|@install_sha256@|$install_sha256|g" \
-        -e "s|App\.punk|$Name.punk|g" \
-        "$1" > "$2"
+        -e "s|App\.punk|$Name.punk|g" > "$2"
 }
 
 mkdir -p "$folder"
@@ -145,17 +188,26 @@ else
 fi
 fill "$share/templates/$kind/AGENTS.md" "$folder/AGENTS.md"
 if [ "$kind" = server ]; then
-    cp "$here/server/schema.sql" "$folder/src/schema.sql"
+    if [ "$postgres" = true ]; then
+        cp "$here/server/schema.sql" "$folder/src/schema.sql"
+        cat "$here/server/postgres.toml" >> "$folder/punk.toml"
+    fi
     fill "$here/server/capabilities.json" "$folder/src/capabilities.json"
     fill "$here/server/Dockerfile" "$folder/Dockerfile"
     cp "$here/server/dockerignore" "$folder/.dockerignore"
 fi
 if [ "$kind" = server ] || [ "$kind" = tui ]; then
     crate_dir="$folder/.punk/host"
+    host_template="$here/tui/tui"
+    if [ "$kind" = server ]; then
+        host_template="$here/server/$server_host"
+        fill "$here/server/no_kv.rs" "$crate_dir/src/no_kv.rs"
+        fill "$here/server/unikernel.sh" "$crate_dir/unikernel.sh"
+    fi
     # Cargo.toml.in: a template named Cargo.toml would be read by cargo as a
     # package when an app depends on this repository.
-    (cd "$here/$kind/$kind" && find . -type f) | while read -r f; do
-        fill "$here/$kind/$kind/$f" "$crate_dir/${f%.in}"
+    (cd "$host_template" && find . -type f) | while read -r f; do
+        fill "$host_template/$f" "$crate_dir/${f%.in}"
     done
     fill "$here/build.rs" "$crate_dir/build.rs"
     cp "$toolchain" "$crate_dir/rust-toolchain.toml"
@@ -169,7 +221,7 @@ mkdir -p "$folder/.claude/skills"
 for skill in "$share"/skills/*/; do
     cp -R "${skill%/}" "$folder/.claude/skills/"
 done
-fill "$here/$kind/README.md" "$folder/README.md"
+fill "$readme" "$folder/README.md"
 cat > "$folder/.gitignore" <<'EOF'
 target/
 EOF
@@ -190,6 +242,11 @@ case "$kind" in
 esac
 case "$kind" in
     cli | tui) echo "    cd $folder && punk run" ;;
-    server) echo "    cd $folder && punk run      # see README.md for the database" ;;
+    server)
+        if [ "$postgres" = true ]; then
+            echo "    cd $folder && punk run      # see README.md for the database"
+        else
+            echo "    cd $folder && punk run"
+        fi ;;
     package) echo "    cd $folder && punk test test/PackageTest.punk" ;;
 esac

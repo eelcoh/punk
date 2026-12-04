@@ -85,7 +85,27 @@ sed "s|\"checkout/my-library/src/main.roc\"|\"https://example.com/$bundle\"|" Co
 out=$(XDG_CACHE_HOME="$work/xdg" "$punk" ByUrl.punk)
 [ "$out" = "Hello, world!" ] || { echo "new.sh: the consumer of the bundle says \"$out\""; exit 1; }
 
-"$punk" new server my-notes
+"$punk" new server hello-http
+(
+    cd hello-http
+    test ! -e server
+    test -f .punk/host/Cargo.toml
+    test -f src/capabilities.json
+    test ! -e src/schema.sql
+    if grep -q 'punk-server-postgres' .punk/host/Cargo.toml ||
+        grep -q '^\[capabilities.postgres\]' punk.toml; then
+        echo "new.sh: the default server has Postgres wiring"
+        exit 1
+    fi
+    "$punk" fmt --check src/Main.punk
+    "$punk" check --schema src/Main.punk | grep -q 'src/capabilities.json is up to date'
+    test ! -e src/schema.sql
+    "$punk" test
+    "$punk" build
+    test -x build/hello-http
+)
+
+"$punk" new server --db postgres my-notes
 "$punk" fmt --check my-notes/src/Main.punk
 "$punk" check my-notes/src/Main.punk
 "$punk" check --schema my-notes/src/Main.punk | grep -q 'src/capabilities.json is up to date'
@@ -101,10 +121,12 @@ test -f my-notes/src/capabilities.json
     cd my-notes
     test ! -e server
     test -f .punk/host/Cargo.toml
+    grep -q '^\[capabilities.postgres\]' punk.toml
     grep -qF 'owner.grant_from_capabilities(&app_role, my_notes::CAPABILITIES)?;' .punk/host/src/main.rs
     grep -qF 'owner.grant_from_capabilities(&app_role, my_notes::CAPABILITIES)?;' .punk/host/src/hermit.rs
     grep -qF 'simulation_with_capabilities' .punk/host/tests/punk.rs
     grep -qF 'release/my-notes"' .punk/host/unikernel.sh
+    grep -qF 'my_notes_app@10.0.2.2/my-notes' .punk/host/unikernel.sh
     grep -qF 'pub const SETTINGS: &[&str] = &[];' .punk/host/src/lib.rs
     "$punk" test
     "$punk" build

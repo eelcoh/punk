@@ -1,0 +1,92 @@
+module Main exposing (main!)
+
+import Platform.Arg
+import Platform.File
+import Platform.Stderr
+import Platform.Stdout
+
+
+main! : () => {}
+main! () =
+    case Arg.list! () of
+        [templatePath, examplePath, outputPath, installPath] ->
+            case renderFiles! templatePath examplePath outputPath installPath of
+                Ok page ->
+                    Stdout.write! page
+
+                Err (FileErr reason) ->
+                    Stderr.line! "website: ${reason}"
+
+        _ ->
+            Stderr.line! "website: give the template, example, example output, and install command"
+
+
+renderFiles! : Str -> Str -> Str -> Str => Result Str _
+renderFiles! templatePath examplePath outputPath installPath =
+    template =
+        try File.read! templatePath
+
+    example =
+        try File.read! examplePath
+
+    output =
+        try File.read! outputPath
+
+    install =
+        try File.read! installPath
+
+    Ok (render template example output install)
+
+
+render : Str -> Str -> Str -> Str -> Str
+render template example output install =
+    installHtml =
+        install
+            |> String.trim
+            |> escapeHtml
+            |> String.replace "/" "/<wbr>"
+
+    template
+        |> String.replace "{{EXAMPLE_SOURCE}}" (highlightExample example)
+        |> String.replace
+            "{{EXAMPLE_OUTPUT}}"
+            (escapeHtml (String.trimRight output))
+        |> String.replace "{{INSTALL_COMMAND}}" installHtml
+
+
+highlightExample : Str -> Str
+highlightExample source =
+    source
+        |> String.trimRight
+        |> String.split "\""
+        |> List.indexedMap highlightPart
+        |> String.join ""
+
+
+highlightPart : Int -> Str -> Str
+highlightPart index text =
+    escaped =
+        escapeHtml text
+
+    if modBy 2 index == 0 then
+        escaped
+            |> String.replace "module " "<span class=\"source-keyword\">module</span> "
+            |> String.replace " exposing " " <span class=\"source-keyword\">exposing</span> "
+            |> String.replace "import " "<span class=\"source-keyword\">import</span> "
+
+    else
+        "<span class=\"source-string\">&quot;${escaped}&quot;</span>"
+
+
+escapeHtml : Str -> Str
+escapeHtml text =
+    text
+        |> String.replace "&" "&amp;"
+        |> String.replace "<" "&lt;"
+        |> String.replace ">" "&gt;"
+
+
+expect escapeHtml "< & >" == "&lt; &amp; &gt;"
+
+
+expect highlightExample "\"import &\"" == "<span class=\"source-string\">&quot;import &amp;&quot;</span>"

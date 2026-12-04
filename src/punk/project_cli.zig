@@ -82,7 +82,9 @@ fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manif
     try env.put("PUNK_ENTRY", entry);
 
     if (command == .@"test") {
-        return std.process.replace(io, .{ .argv = &.{ "cargo", "test" }, .cwd = .{ .path = host_dir }, .environ_map = env });
+        // Zig 0.17.1's process replacement honors its cwd option on Darwin only.
+        try std.process.setCurrentPath(io, host_dir);
+        return std.process.replace(io, .{ .argv = &.{ "cargo", "test" }, .environ_map = env });
     }
     const path = if (command == .build) try outputPath(arena, manifest) else null;
     const executable = try buildHost(init, host_manifest, host_dir);

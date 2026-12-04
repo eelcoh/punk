@@ -1,0 +1,4 @@
+# QEMU reaches Postgres on the host at 10.0.2.2 by default.
+url=${DATABASE_URL:-postgres://@crate@_app@10.0.2.2/@app@?sslmode=disable}
+owner_url=${DATABASE_OWNER_URL:-postgres://$(id -un)@10.0.2.2/@app@?sslmode=disable}
+settings="$settings env=DATABASE_URL=$url env=DATABASE_OWNER_URL=$owner_url"

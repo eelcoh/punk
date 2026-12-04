@@ -89,9 +89,9 @@ the app as an object file, and the Rust host is linked with it.
   `punk` links each app with it into one program.
 - For `server` and `tui`, it goes the other way round: the app's Rust crate
   runs `punk build` from its `build.rs`, gets `libapp.a`, and `cargo build`
-  links it into the program. That is why such an app has a `server/` or
-  `tui/` folder with a `Cargo.toml`, and why the same server app can be
-  built for Linux in a container or as a Hermit unikernel.
+  links it into the program. Both scaffolds put this crate in `.punk/host/`.
+  The same server app can be built for Linux in a container or as a Hermit
+  unikernel.
 
 ambit is used as a Rust library, pinned to one commit in the hosts'
 `Cargo.toml`. ambit does not know punk exists.

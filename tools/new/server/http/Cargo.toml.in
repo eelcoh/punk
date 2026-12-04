@@ -1,0 +1,31 @@
+[package]
+name = "@app@"
+description = "The HTTP server for @app@."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "@crate@"
+
+[dependencies]
+ambit-caps = { @ambit@ }
+ambit-server = { @ambit@ }
+punk-server = { @punk:platforms/server/host@ }
+tracing = "0.1"
+
+[target.'cfg(not(target_os = "hermit"))'.dependencies]
+ambit-lockdown = { @ambit@ }
+ambit-server-native = { @ambit@ }
+
+[target.'cfg(target_os = "hermit")'.dependencies]
+ambit-server-hermit = { @ambit@ }
+hermit = { git = "https://github.com/hermit-os/hermit-rs.git", tag = "hermit-0.13.2", default-features = false, features = ["acpi", "pci", "tcp", "dhcpv4", "dns", "virtio-net"] }
+
+[dev-dependencies]
+punk-server = { @punk:platforms/server/host@, features = ["sim"] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true

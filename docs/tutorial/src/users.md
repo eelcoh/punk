@@ -57,7 +57,7 @@ wants at least 32 bytes: a short key is easy to guess, so the server doesn't
 start with one. `Jwt.Policy` says which issuer and audience the app
 accepts, and the type of token (`typ`).
 
-In `server/src/lib.rs` the server now passes those three settings, and no
+In `.punk/host/src/lib.rs` the server now passes those three settings, and no
 `API_KEY`:
 
 ```rust
@@ -90,8 +90,8 @@ everyone reads them and nobody removes them. Write version 3, and then
 remove the `migrate` again:
 
 ```sh
-punk check --schema Notes.punk
-# ./schema.sql: version 3:
+punk check --schema src/Main.punk
+# src/schema.sql: version 3:
 #   notes: owner added, '' for the rows there are
 ```
 
@@ -138,8 +138,8 @@ the policy hides it from his `DELETE`, nothing is removed, and the app
 answers `404`, as if there were no such note.
 
 ```sh
-punk check Notes.punk
-punk test Notes.punk
+punk check src/Main.punk
+punk test src/Main.punk
 ```
 
 ## Run it
@@ -150,8 +150,7 @@ Make a key, and pick an issuer and an audience:
 export JWT_KEY=$(openssl rand -hex 32)
 export JWT_ISSUER=https://auth.example
 export JWT_AUDIENCE=notes
-cd server
-cargo run
+punk run
 ```
 
 In production an identity provider signs the tokens. To try it, sign one
@@ -200,7 +199,7 @@ checks these cases:
 ```
 
 ```sh
-cargo test
+punk test
 git add -A
 git commit -m "Notes: users with JSON Web Tokens"
 ```

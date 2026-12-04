@@ -45,13 +45,13 @@ from `(Http.method req, Http.segments req)`. Models to copy from are
    Use the app's test helpers (`testSettings`, a request with a token, the
    body as text) when it has them. Add a simulation (`simulations`) only for
    requests that meet (`Sim.together!`), time (`Sim.advance!`) or an outage
-   (`Sim.down! Database`). Run `cargo test --locked` in `server/`: it runs
+   (`Sim.down! Database`). Run `punk test` from the project directory: it runs
    the `expect!` tests once and the simulations with 20 seeds.
    `PUNK_ONLY=<part of a name>` runs only those; a failing simulation names
    its seed (`PUNK_SIM_SEED=<seed>`). Database tests need
    `PUNK_TEST_POSTGRES` (or `PUNK_TEST_MONGO`). Don't write tests in Rust.
-8. Update the list of endpoints in the app's doc comment and in
-   `server/src/lib.rs`.
+8. Update the list of endpoints in the app's doc comment and in the host's
+   `src/lib.rs` under `.punk/host/` (or `server/` in older projects).
 
 ## Rules
 

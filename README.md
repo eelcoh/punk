@@ -65,8 +65,10 @@ punk run
 punk build                      # build/hello
 ```
 
-`punk new tui counter` uses the same project commands and needs Rust for
-its host. `punk new server notes` creates a server app, and
+`punk new tui counter` and `punk new server hello-http` use the same project
+commands and need Rust for their hosts. The server starts with a JSON
+endpoint and no database. Choose `punk new server --db postgres notes` for
+Postgres wiring, migrations and database-backed tests.
 `punk new package my-library` creates a library with a public API test.
 A build from this repository uses its in-tree platforms.
 

@@ -50,7 +50,7 @@ wiring applies each new version once, in order, at startup.
    `schema.sql` (before its first request), and `Sim.sql!` runs SQL as the
    owner of the tables, past their policies.
 8. Run the skill `punk-check-loop`, then the app's tests
-   (`cargo test --locked` in `server/`, with `PUNK_TEST_POSTGRES`).
+   (`punk test` from the project directory, with `PUNK_TEST_POSTGRES`).
 
 ## Rules
 

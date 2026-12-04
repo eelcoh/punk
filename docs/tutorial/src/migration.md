@@ -21,7 +21,7 @@ Postgres stores it as `timestamptz`:
 {{#include ../../../examples/tutorial/notes/Notes.punk:table}}
 ```
 
-`punk check Notes.punk` now finds every place that has to change with it.
+`punk check src/Main.punk` now finds every place that has to change with it.
 First it doesn't know `Posix`; import it with the rest of `Time`:
 
 ```elm
@@ -69,7 +69,7 @@ allNotes =
 `punk check` is left with one problem, `P405`: the table differs from
 `schema.sql`. A new column that isn't a `Maybe` needs a value for the rows
 that are there, so say how an old note becomes a new one. Add a `migrate`
-to `Notes.punk`, right after the `table notes` block (after its `delete`
+to `src/Main.punk`, right after the `table notes` block (after its `delete`
 line), at the start of the line like `table` itself:
 
 ```elm
@@ -89,8 +89,8 @@ the database, like a query, so it can use the old row and constants, but
 not the clock. Now write version 2:
 
 ```sh
-punk check --schema Notes.punk
-# ./schema.sql: version 2:
+punk check --schema src/Main.punk
+# src/schema.sql: version 2:
 #   notes: created added, to_timestamp(0::double precision / 1000) for the rows there are
 ```
 
@@ -110,7 +110,7 @@ The `migrate` has done its job, so remove its two lines again. A `migrate` that 
 already in `schema.sql` is itself a `P405`, so `punk check` reminds you.
 
 ```sh
-punk check Notes.punk     # no problems
+punk check src/Main.punk     # no problems
 ```
 
 Never change a version that is in `schema.sql` already. The server keeps a
@@ -121,8 +121,7 @@ checksum of each version it applied, and refuses to start when one changed.
 Start the server again:
 
 ```sh
-cd server
-cargo run
+punk run
 # ... applied version 2 of schema.sql
 ```
 
@@ -145,11 +144,11 @@ First the tests next to the code. The encoder now has `created`, so its
 `expect` does too:
 
 ```sh
-punk test Notes.punk
+punk test src/Main.punk
 ```
 
 Then the tests of the whole app, which send requests to it. They are in
-punk too, in `Notes.punk`: an `expect!` (with `!`, as a function with
+punk too, in `src/Main.punk`: an `expect!` (with `!`, as a function with
 effects) has a name, and below it what it does:
 
 ```elm
@@ -183,9 +182,8 @@ last version, as the server does when it starts:
 
 The tutorial's
 [`Notes.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/Notes.punk)
-has a test for each route. `cargo test` in `server/` runs them
-(`server/tests/punk.rs` only does the wiring); `PUNK_ONLY=migration cargo
-test` runs only the tests with `migration` in their name. A failure says
+has a test for each route. `punk test` runs them
+(`.punk/host/tests/punk.rs` wires them up). `PUNK_ONLY=migration punk test` runs tests with `migration` in their name. A failure says
 which test, and what it saw:
 
 ```
@@ -194,7 +192,7 @@ expect! "the migration keeps the old notes" failed:
 ```
 
 ```sh
-cargo test
+punk test
 git add -A
 git commit -m "Notes: newest first"
 ```

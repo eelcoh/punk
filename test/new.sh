@@ -11,6 +11,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT INT TERM
 
 cd "$work"
+# Roc compares the cached package's path with the filesystem's spelling.
+work=$(pwd -P)
 "$punk" --help | grep -q '^Usage: punk <command>'
 "$punk" new cli hello
 (
@@ -21,7 +23,7 @@ cd "$work"
     "$punk" check --schema src/Main.punk
     test ! -f src/punk.toml
     "$punk" test
-    out=$("$punk" run)
+    out=$("$punk" run 2>&1)
     [ "$out" = "Hello, world!" ] || { echo "new.sh: hello says \"$out\""; exit 1; }
     "$punk" build
     out=$(./build/hello)
@@ -31,12 +33,14 @@ cd "$work"
 sh "$root/tools/new/new.sh" package my-library checkout/my-library
 (
     cd checkout/my-library
-    "$punk" fmt --check Greeting.punk test/PackageTest.punk
-    "$punk" check --schema punk.toml | grep -q 'main.roc is up to date'
+    "$punk" fmt --check src/Greeting.punk test/PackageTest.punk
+    "$punk" check --schema punk.toml | grep -q 'src/main.roc is up to date'
+    test ! -e main.roc
+    "$punk" check --schema src/main.roc | grep -q 'src/main.roc is up to date'
     "$punk" check --json test/PackageTest.punk
     "$punk" test test/PackageTest.punk
     grep -q "PUNK_VERSION: 'v" .github/workflows/release.yml
-    grep -qF 'punk bundle --output-dir dist main.roc' .github/workflows/release.yml
+    grep -qF 'punk bundle --output-dir dist src/main.roc' .github/workflows/release.yml
     # A module it exposes is in punk.toml, and main.roc follows.
     sed -i.bak 's/exposes = \["Greeting"\]/exposes = ["Greeting", "Farewell"]/' punk.toml
     if "$punk" check --json test/PackageTest.punk > /dev/null 2>&1; then
@@ -44,12 +48,12 @@ sh "$root/tools/new/new.sh" package my-library checkout/my-library
         exit 1
     fi
     "$punk" check --schema punk.toml > /dev/null
-    grep -qF 'package [Greeting, Farewell]' main.roc
+    grep -qF 'package [Greeting, Farewell]' src/main.roc
     mv punk.toml.bak punk.toml
-    "$punk" check --schema punk.toml > /dev/null
+    "$punk" check --schema src/Greeting.punk | grep -q 'src/main.roc: the package'
 )
 cat > Consumer.punk <<'EOF'
-app [main!] { Platform: platform "cli", Library: "checkout/my-library/main.roc" }
+app [main!] { Platform: platform "cli", Library: "checkout/my-library/src/main.roc" }
 
 import Library.Greeting
 import Platform.Stdout
@@ -66,37 +70,68 @@ out=$("$punk" Consumer.punk)
 # its own, as the compiler would after downloading it, so no network is
 # needed; the name of the bundle is its hash.
 mkdir bundles
-(cd checkout/my-library && "$punk" bundle --output-dir "$work/bundles" main.roc > /dev/null)
+(cd checkout/my-library && "$punk" bundle --output-dir "$work/bundles" src/main.roc > /dev/null)
 bundle=$(cd bundles && ls -- *.tar.zst)
 hash=${bundle%.tar.zst}
 mkdir -p xdg/roc/packages
 (cd xdg/roc/packages && cp "$work/bundles/$bundle" . && "$punk" unbundle "$bundle" > /dev/null && rm "$bundle")
+test -f xdg/roc/packages/"$hash"/main.roc
 test -f xdg/roc/packages/"$hash"/Greeting.punk
 if find xdg/roc/packages/"$hash" -name '*.roc' ! -name main.roc | grep -q .; then
     echo "new.sh: the bundle has .roc modules"
     exit 1
 fi
-sed "s|\"checkout/my-library/main.roc\"|\"https://example.com/$bundle\"|" Consumer.punk > ByUrl.punk
+sed "s|\"checkout/my-library/src/main.roc\"|\"https://example.com/$bundle\"|" Consumer.punk > ByUrl.punk
 out=$(XDG_CACHE_HOME="$work/xdg" "$punk" ByUrl.punk)
 [ "$out" = "Hello, world!" ] || { echo "new.sh: the consumer of the bundle says \"$out\""; exit 1; }
 
-sh "$root/tools/new/new.sh" server my-notes
-"$punk" check my-notes/MyNotes.punk
-"$punk" check --schema my-notes/MyNotes.punk | grep -q 'capabilities.json is up to date'
-"$punk" test my-notes/MyNotes.punk
+"$punk" new server hello-http
+(
+    cd hello-http
+    test ! -e server
+    test -f .punk/host/Cargo.toml
+    test -f src/capabilities.json
+    test ! -e src/schema.sql
+    if grep -q 'punk-server-postgres' .punk/host/Cargo.toml ||
+        grep -q '^\[capabilities.postgres\]' punk.toml; then
+        echo "new.sh: the default server has Postgres wiring"
+        exit 1
+    fi
+    "$punk" fmt --check src/Main.punk
+    "$punk" check --schema src/Main.punk | grep -q 'src/capabilities.json is up to date'
+    test ! -e src/schema.sql
+    "$punk" test
+    "$punk" build
+    test -x build/hello-http
+)
+
+"$punk" new server --db postgres my-notes
+"$punk" fmt --check my-notes/src/Main.punk
+"$punk" check my-notes/src/Main.punk
+"$punk" check --schema my-notes/src/Main.punk | grep -q 'src/capabilities.json is up to date'
+"$punk" test my-notes/src/Main.punk
 grep -q '^FROM rust:[0-9.]*-slim-trixie AS build$' my-notes/Dockerfile
 grep -q '^ARG PUNK_VERSION=v' my-notes/Dockerfile
 grep -q '^ARG PUNK_INSTALL_SHA256=[0-9a-f]\{64\}$' my-notes/Dockerfile
 grep -q '"/my-notes"' my-notes/Dockerfile
 test -f my-notes/.dockerignore
-test -f my-notes/capabilities.json
-test -f my-notes/server/src/hermit.rs
-grep -qF 'owner.grant_from_capabilities(&app_role, my_notes::CAPABILITIES)?;' my-notes/server/src/main.rs
-grep -qF 'owner.grant_from_capabilities(&app_role, my_notes::CAPABILITIES)?;' my-notes/server/src/hermit.rs
-grep -qF 'simulation_with_capabilities' my-notes/server/tests/punk.rs
-grep -qF 'release/my-notes"' my-notes/server/unikernel.sh
-grep -qF 'pub const SETTINGS: &[&str] = &[];' my-notes/server/src/lib.rs
-(cd my-notes/server && PUNK="$punk" cargo test)
+test -f my-notes/src/schema.sql
+test -f my-notes/src/capabilities.json
+(
+    cd my-notes
+    test ! -e server
+    test -f .punk/host/Cargo.toml
+    grep -q '^\[capabilities.postgres\]' punk.toml
+    grep -qF 'owner.grant_from_capabilities(&app_role, my_notes::CAPABILITIES)?;' .punk/host/src/main.rs
+    grep -qF 'owner.grant_from_capabilities(&app_role, my_notes::CAPABILITIES)?;' .punk/host/src/hermit.rs
+    grep -qF 'simulation_with_capabilities' .punk/host/tests/punk.rs
+    grep -qF 'release/my-notes"' .punk/host/unikernel.sh
+    grep -qF 'my_notes_app@10.0.2.2/my-notes' .punk/host/unikernel.sh
+    grep -qF 'pub const SETTINGS: &[&str] = &[];' .punk/host/src/lib.rs
+    "$punk" test
+    "$punk" build
+    test -x build/my-notes
+)
 
 "$punk" new tui counter
 (

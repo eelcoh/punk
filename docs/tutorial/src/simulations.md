@@ -25,7 +25,7 @@ the notes API of the pages before [Users with tokens](users.md).
 
 ## The simulations
 
-Add them at the end of `Notes.punk`:
+Add them at the end of `src/Main.punk`:
 
 ```elm
 import Platform.Sim exposing [Simulation]
@@ -54,14 +54,14 @@ of the `expect!` tests; the others are new:
 
 ## Running them
 
-`cargo test` in `server/` runs them after the `expect!` tests, with the same
-wiring, `server/tests/punk.rs`:
+`punk test` runs them after the `expect!` tests, with the same
+wiring, `.punk/host/tests/punk.rs`:
 
 ```rust
 {{#include ../../../examples/tutorial/notes/server/tests/punk.rs:runner}}
 ```
 
-and in `server/Cargo.toml` the tests turn on the `sim` feature of the
+and in `.punk/host/Cargo.toml` the tests turn on the `sim` feature of the
 platform (the server itself doesn't carry the simulated world):
 
 ```toml
@@ -69,12 +69,11 @@ platform (the server itself doesn't carry the simulated world):
 punk-server = { path = "...", features = ["sim"] }
 ```
 
-An app made with `punk new server` has both already. Each run gets a
+An app made with `punk new server --db postgres` has both already. Each run gets a
 schema of its own in the test database:
 
 ```
-cd server
-PUNK_TEST_POSTGRES=postgres://localhost/notes cargo test
+PUNK_TEST_POSTGRES=postgres://localhost/notes punk test
 ```
 
 ## A failure
@@ -87,7 +86,7 @@ simulation "notes made at the same time are all kept" failed with seed 7 (PUNK_S
   - expected 4, got 3
 ```
 
-`PUNK_SIM_SEED=7 cargo test` runs that seed again, in the
+`PUNK_SIM_SEED=7 punk test` runs that seed again, in the
 same order, as often as you (or your agent) need to find the cause.
 
 What `Sim.together!` finds is the kind of bug a test that sends one request

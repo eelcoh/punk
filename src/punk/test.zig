@@ -3926,13 +3926,15 @@ test "capabilities: a library's main.roc from the [package] of its punk.toml" {
         \\JsonExtra = "https://example.com/AbC123.tar.zst"
         \\
     ;
-    const main = switch ((try mod.packageMain(a, manifest)).?) {
-        .text => |t| t,
+    const generated = switch ((try mod.packageMain(a, manifest)).?) {
+        .header => |h| h,
         .problem => |p| {
             std.debug.print("{s}\n", .{p.message});
             return error.TestUnexpectedResult;
         },
     };
+    const main = generated.text;
+    try std.testing.expectEqualStrings("main.roc", generated.path);
     try std.testing.expectEqualStrings(
         \\package [Greeting, Greeting.Polite] { json: "../json/main.roc", json_extra: "https://example.com/AbC123.tar.zst" }
         \\
@@ -3975,6 +3977,49 @@ test "capabilities: a library's main.roc from the [package] of its punk.toml" {
             return error.TestUnexpectedResult;
         }
     }
+}
+
+test "packages: a source directory places the header and rebases local dependencies" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const manifest =
+        \\[package]
+        \\source-dir = "src"
+        \\exposes = ["Greeting.Polite"]
+        \\[packages]
+        \\Vendor = "src/vendor/main.roc"
+        \\Sibling = "../sibling/src/main.roc"
+        \\Remote = "https://example.com/bundle.tar.zst"
+        \\
+    ;
+    const generated = (try mod.packageMain(a, manifest)).?.header;
+    try std.testing.expectEqualStrings("src/main.roc", generated.path);
+    try std.testing.expectEqualStrings(
+        \\package [Greeting.Polite] { vendor: "vendor/main.roc", sibling: "../../sibling/src/main.roc", remote: "https://example.com/bundle.tar.zst" }
+        \\
+        \\# punk check --schema writes this file from punk.toml; change that, not this.
+        \\
+    , generated.text);
+
+    const module = "module Greeting.Polite exposing (hi)\n\nhi : Str\nhi = \"hello\"\n";
+    const path = "lib/src/Greeting/Polite.punk";
+    const legacy = Files{ .entries = &.{ .{ "lib/punk.toml", manifest }, .{ "lib/main.roc", generated.text } } };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&legacy)), .read = Files.read };
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, path, module, reader));
+    const problem = (try mod.syntaxError(a, path)).?;
+    try std.testing.expect(std.mem.find(u8, problem, "P502: lib/src/main.roc") != null);
+
+    const fresh = Files{ .entries = &.{ .{ "lib/punk.toml", manifest }, .{ "lib/src/main.roc", generated.text } } };
+    _ = try mod.toRocWith(a, path, module, .{ .ctx = @ptrCast(@constCast(&fresh)), .read = Files.read });
+    const bundle = Files{ .entries = &.{.{ "bundle/main.roc", generated.text }} };
+    const packed_module = "module Greeting.Polite exposing (hi)\n\nimport Vendor.Names\n\nhi : Str\nhi = \"hello\"\n";
+    const translated = try mod.toRocWith(a, "bundle/Greeting/Polite.punk", packed_module, .{ .ctx = @ptrCast(@constCast(&bundle)), .read = Files.read });
+    try std.testing.expect(std.mem.find(u8, translated, "import vendor.Names") != null);
+
+    const escaping = (try mod.packageMain(a, "[package]\nsource-dir = \"../elsewhere\"\nexposes = [\"Greeting\"]\n")).?;
+    try std.testing.expect(escaping == .problem);
+    try std.testing.expect(std.mem.startsWith(u8, escaping.problem.message, "source-dir must be a directory relative to the project"));
 }
 
 test "review: snapshot, diff, and security escalations (ADR 0002)" {

@@ -685,9 +685,9 @@ Setup (the Rust std for Hermit, QEMU, the loader) as in
 `platforms/cli/hermit/README.md`. Nothing has to be locked down: the image is
 the whole machine, and the only way in is the port.
 
-An app with Postgres runs as a unikernel too: `punk new server` writes
-`server/src/hermit.rs` (the same wiring as `main.rs`, with the settings from
-the kernel's command line) and `server/unikernel.sh`, which adds the Rust std
+An app with Postgres runs as a unikernel too. The `--db postgres` scaffold writes
+`.punk/host/src/hermit.rs` (the same wiring as `main.rs`, with the settings from
+the kernel's command line) and `.punk/host/unikernel.sh`, which adds the Rust std
 for Hermit when it isn't there, builds the image and boots it in QEMU, against
 Postgres on the same computer (10.0.2.2 in QEMU's network) or the URLs in
 `DATABASE_URL` and `DATABASE_OWNER_URL`. The Postgres driver and TLS need four
@@ -786,7 +786,7 @@ sameTime! () =
 
 The host runs both with the `sim` feature of `punk-server` (only the app
 crate's tests turn it on, so a server doesn't carry the simulated world),
-in `server/tests/punk.rs`:
+in `.punk/host/tests/punk.rs`:
 
 ```rust
 #[test]

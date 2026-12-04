@@ -24,8 +24,8 @@ Usage: punk <command> [arguments]
 
 Commands:
   new        Create an app or a package
-  run        Run a CLI or TUI project or a .punk file
-  build      Build a CLI or TUI project or a .punk file
+  run        Run the project app or a .punk file
+  build      Build the project app or a .punk file
   check      Check a file or update its schema and capabilities
   test       Test a project or a .punk file
   fmt        Format .punk files

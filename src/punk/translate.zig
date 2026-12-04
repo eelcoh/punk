@@ -69,6 +69,8 @@ pub const Resolver = struct {
     /// capabilities.zig). Next to the module, and for a module that is not
     /// the app (`app_only` false) also in the folders above it.
     manifest: *const fn (ctx: ?*anyopaque, arena: Allocator, app_only: bool) ?[]const u8 = noManifest,
+    /// A bundled module can read package aliases from its Roc header.
+    package_header: ?*const fn (ctx: ?*anyopaque, arena: Allocator) ?[]const u8 = null,
     /// The source as the translator reads it: for the app that `punk.toml`
     /// names, its module header becomes an app header (`mod.appSource`).
     /// For `punk fmt`, which keeps the source as it is written.
@@ -297,9 +299,10 @@ pub fn usesWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: 
 /// any other `Name` is `name` (snake case). Lowercase names stay as they are.
 /// A module file has no `app` header, so the built-in package names
 /// (`Platform`, `Json`) are rewritten in its imports as well, and so are
-/// the packages its `punk.toml` names (`[packages]`).
+/// the packages its manifest or bundled package header names.
 fn renamePackages(a: Allocator, items: []Item, resolver: ?Resolver) Error!void {
     var names: std.ArrayList([]const u8) = .empty;
+    var header_packages: []const Emitter.Package = &.{};
     var has_app = false;
     for (items) |*item| {
         if (item.kind != .raw or !std.mem.startsWith(u8, item.kind.raw, "app")) continue;
@@ -332,13 +335,16 @@ fn renamePackages(a: Allocator, items: []Item, resolver: ?Resolver) Error!void {
     }
     if (!has_app) {
         try names.appendSlice(a, &.{ "Platform", "Json" });
-        // And the packages of its app or library, in its punk.toml.
-        if (resolver) |r| if (r.manifest(r.ctx, a, false)) |text| {
-            var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
-            if (capabilities.parseManifest(a, text, &problem)) |m| {
-                for (m.packages) |pkg| try names.append(a, pkg.name);
-            } else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
-        };
+        if (resolver) |r| {
+            if (r.manifest(r.ctx, a, false)) |text| {
+                var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
+                if (capabilities.parseManifest(a, text, &problem)) |m| {
+                    for (m.packages) |pkg| try names.append(a, pkg.name);
+                } else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+            } else if (r.package_header) |read| {
+                if (read(r.ctx, a)) |header| header_packages = try Emitter.appPackages(a, header);
+            }
+        }
     }
     if (names.items.len == 0) return;
     for (items) |*item| {
@@ -347,10 +353,18 @@ fn renamePackages(a: Allocator, items: []Item, resolver: ?Resolver) Error!void {
         const start = "import ".len + (std.mem.findNone(u8, raw["import ".len..], " \t") orelse continue);
         const dot = std.mem.findScalarPos(u8, raw, start, '.') orelse continue;
         const first = raw[start..dot];
-        for (names.items) |name| if (std.mem.eql(u8, name, first)) {
-            item.kind = .{ .raw = try std.mem.concat(a, u8, &.{ raw[0..start], try packageName(a, name), raw[dot..] }) };
-            break;
-        };
+        const in_manifest = for (names.items) |name| {
+            if (std.mem.eql(u8, name, first)) break true;
+        } else false;
+        if (!in_manifest and (header_packages.len == 0 or first.len == 0 or !std.ascii.isUpper(first[0]))) continue;
+        const alias = try packageName(a, first);
+        if (!in_manifest) {
+            const in_header = for (header_packages) |pkg| {
+                if (std.mem.eql(u8, pkg.alias, alias)) break true;
+            } else false;
+            if (!in_header) continue;
+        }
+        item.kind = .{ .raw = try std.mem.concat(a, u8, &.{ raw[0..start], alias, raw[dot..] }) };
     }
 }
 
@@ -3383,7 +3397,7 @@ pub const Emitter = struct {
 
     const Package = struct { alias: []const u8, path: []const u8 };
 
-    /// The packages of an app header: `{ pf: platform "../pf/main.roc", json: "https://..." }`.
+    /// The package table in an app or package header.
     fn appPackages(a: Allocator, raw: []const u8) Error![]const Package {
         var out: std.ArrayList(Package) = .empty;
         const open = std.mem.findScalar(u8, raw, '{') orelse return out.items;

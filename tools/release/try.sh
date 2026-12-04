@@ -18,7 +18,7 @@ cd "$work"
 "$punk" new cli hello
 (
     cd hello
-    out=$("$punk" run)
+    out=$("$punk" run 2>&1)
     [ "$out" = "Hello, world!" ] || { echo "try.sh: hello says \"$out\""; exit 1; }
     "$punk" build
     [ "$(./build/hello)" = "Hello, world!" ]
@@ -28,14 +28,25 @@ cd "$work"
 )
 
 "$punk" new package my-library
-(cd my-library && "$punk" test test/PackageTest.punk)
+(
+    cd my-library
+    "$punk" check --schema punk.toml | grep -q 'src/main.roc is up to date'
+    "$punk" test test/PackageTest.punk
+)
 test -f my-library/AGENTS.md
 test -f my-library/.claude/skills/punk-check-loop/SKILL.md
 
-"$punk" new server my-notes
-"$punk" check my-notes/MyNotes.punk
-grep -qF 'punk-server = { git = "https://github.com/eelcoh/punk", tag = "' my-notes/server/Cargo.toml ||
-    { echo "try.sh: the server crate doesn't use the release's tag:"; grep punk-server my-notes/server/Cargo.toml; exit 1; }
+"$punk" new server hello-http
+"$punk" check hello-http/src/Main.punk
+test ! -e hello-http/src/schema.sql
+test -f hello-http/.punk/host/Cargo.toml
+
+"$punk" new server --db postgres my-notes
+"$punk" check my-notes/src/Main.punk
+test -f my-notes/src/schema.sql
+test -f my-notes/src/capabilities.json
+grep -qF 'punk-server = { git = "https://github.com/eelcoh/punk", tag = "' my-notes/.punk/host/Cargo.toml ||
+    { echo "try.sh: the server crate doesn't use the release's tag:"; grep punk-server my-notes/.punk/host/Cargo.toml; exit 1; }
 for f in AGENTS.md .claude/skills/punk-check-loop/SKILL.md; do
     test -f "my-notes/$f" || { echo "try.sh: punk new made no $f:"; find my-notes -not -path '*/.git/*'; exit 1; }
 done

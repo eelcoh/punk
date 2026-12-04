@@ -87,7 +87,7 @@ const Disk = struct {
 pub fn checkSchema(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, path: []const u8) Failed!void {
     const base = std.fs.path.basename(path);
     if (std.mem.eql(u8, base, punk.manifest_name) or std.mem.eql(u8, base, punk.package_main_name)) {
-        if (!try writePackage(gpa, io, stdout, stderr, std.fs.path.dirname(path) orelse ".", true)) {
+        if (!try writePackage(gpa, io, stdout, stderr, path, true)) {
             try stderr.print("{s}: there is no [package] in this punk.toml; for an app, run 'punk check --schema' on its file\n", .{path});
             return error.Failed;
         }
@@ -95,34 +95,42 @@ pub fn checkSchema(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer,
     }
     try writeSchema(gpa, io, stdout, stderr, path);
     try writeCapabilities(gpa, io, stdout, stderr, path);
-    _ = try writePackage(gpa, io, stdout, stderr, std.fs.path.dirname(path) orelse ".", false);
+    _ = try writePackage(gpa, io, stdout, stderr, path, false);
 }
 
-/// Writes the `main.roc` of the library in `dir`. False when `dir` has no
-/// `punk.toml` with a `[package]`. A `punk.toml` that can't be read is an
-/// error only when it was asked for (`explicit`): an app's is the build's.
-fn writePackage(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, dir: []const u8, explicit: bool) Failed!bool {
+/// Writes the package's header next to its sources. An explicit manifest
+/// path selects that file. A source or header finds the nearest manifest.
+fn writePackage(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, path: []const u8, explicit: bool) Failed!bool {
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const cwd = std.Io.Dir.cwd();
-    const manifest_path = try std.fs.path.join(arena, &.{ dir, punk.manifest_name });
-    const manifest = cwd.readFileAlloc(io, manifest_path, arena, .limited(1024 * 1024)) catch return false;
-    const text = switch (try punk.packageMain(arena, manifest) orelse return false) {
-        .text => |t| t,
+    const dir = std.fs.path.dirname(path) orelse ".";
+    var disk: Disk = .{ .io = io };
+    const found: punk.ProjectFile = if (std.mem.eql(u8, std.fs.path.basename(path), punk.manifest_name))
+        .{ .dir = dir, .text = cwd.readFileAlloc(io, path, arena, .limited(1024 * 1024)) catch return false }
+    else
+        punk.nearestManifest(.{ .ctx = &disk, .read = Disk.read }, arena, dir) orelse return false;
+    const manifest_path = try std.fs.path.join(arena, &.{ found.dir, punk.manifest_name });
+    const header = switch (try punk.packageMain(arena, found.text) orelse return false) {
+        .header => |h| h,
         .problem => |p| {
             if (!explicit) return false;
             try stderr.print("{s}:{d}:1: P502: {s}\n", .{ manifest_path, p.line, p.message });
             return error.Failed;
         },
     };
-    const main_path = try std.fs.path.join(arena, &.{ dir, punk.package_main_name });
+    const main_path = try std.fs.path.join(arena, &.{ found.dir, header.path });
     const existing: ?[]const u8 = cwd.readFileAlloc(io, main_path, arena, .limited(1024 * 1024)) catch null;
-    if (existing != null and std.mem.eql(u8, existing.?, text)) {
+    if (existing != null and std.mem.eql(u8, existing.?, header.text)) {
         try stdout.print("{s} is up to date\n", .{main_path});
         return true;
     }
-    cwd.writeFile(io, .{ .sub_path = main_path, .data = text }) catch |err| {
+    cwd.createDirPath(io, std.fs.path.dirname(main_path) orelse ".") catch |err| {
+        try stderr.print("{s}: cannot create source directory: {s}\n", .{ main_path, @errorName(err) });
+        return error.Failed;
+    };
+    cwd.writeFile(io, .{ .sub_path = main_path, .data = header.text }) catch |err| {
         try stderr.print("{s}: cannot write: {s}\n", .{ main_path, @errorName(err) });
         return error.Failed;
     };

@@ -7,7 +7,7 @@ use std::process::Command;
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let app_dir = manifest.join("@project-from-host@").canonicalize().unwrap();
+    let app_dir = manifest.join("../..").canonicalize().unwrap();
     let app = std::env::var_os("PUNK_ENTRY")
         .map(PathBuf::from)
         .unwrap_or_else(|| app_dir.join("@project-entry@"));

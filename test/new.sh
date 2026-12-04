@@ -23,7 +23,7 @@ work=$(pwd -P)
     "$punk" check --schema src/Main.punk
     test ! -f src/punk.toml
     "$punk" test
-    out=$("$punk" run)
+    out=$("$punk" run 2>&1)
     [ "$out" = "Hello, world!" ] || { echo "new.sh: hello says \"$out\""; exit 1; }
     "$punk" build
     out=$(./build/hello)
@@ -97,14 +97,15 @@ grep -q '"/my-notes"' my-notes/Dockerfile
 test -f my-notes/.dockerignore
 test -f my-notes/src/schema.sql
 test -f my-notes/src/capabilities.json
-test -f my-notes/server/src/hermit.rs
-grep -qF 'owner.grant_from_capabilities(&app_role, my_notes::CAPABILITIES)?;' my-notes/server/src/main.rs
-grep -qF 'owner.grant_from_capabilities(&app_role, my_notes::CAPABILITIES)?;' my-notes/server/src/hermit.rs
-grep -qF 'simulation_with_capabilities' my-notes/server/tests/punk.rs
-grep -qF 'release/my-notes"' my-notes/server/unikernel.sh
-grep -qF 'pub const SETTINGS: &[&str] = &[];' my-notes/server/src/lib.rs
 (
     cd my-notes
+    test ! -e server
+    test -f .punk/host/Cargo.toml
+    grep -qF 'owner.grant_from_capabilities(&app_role, my_notes::CAPABILITIES)?;' .punk/host/src/main.rs
+    grep -qF 'owner.grant_from_capabilities(&app_role, my_notes::CAPABILITIES)?;' .punk/host/src/hermit.rs
+    grep -qF 'simulation_with_capabilities' .punk/host/tests/punk.rs
+    grep -qF 'release/my-notes"' .punk/host/unikernel.sh
+    grep -qF 'pub const SETTINGS: &[&str] = &[];' .punk/host/src/lib.rs
     "$punk" test
     "$punk" build
     test -x build/my-notes

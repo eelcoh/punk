@@ -55,13 +55,13 @@ of the `expect!` tests; the others are new:
 ## Running them
 
 `punk test` runs them after the `expect!` tests, with the same
-wiring, `server/tests/punk.rs`:
+wiring, `.punk/host/tests/punk.rs`:
 
 ```rust
 {{#include ../../../examples/tutorial/notes/server/tests/punk.rs:runner}}
 ```
 
-and in `server/Cargo.toml` the tests turn on the `sim` feature of the
+and in `.punk/host/Cargo.toml` the tests turn on the `sim` feature of the
 platform (the server itself doesn't carry the simulated world):
 
 ```toml

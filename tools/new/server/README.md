@@ -2,8 +2,8 @@
 
 A JSON API in [punk-lang](https://github.com/eelcoh/punk), with Postgres.
 The entry point is `src/Main.punk`. `punk check --schema` generates
-`src/schema.sql` and `src/capabilities.json`. `server/` holds the Rust wiring
-for the database, listener, and app settings.
+`src/schema.sql` and `src/capabilities.json`. The Rust host in `.punk/host/`
+wires up the database, listener, and app settings.
 
 ## Run it
 
@@ -43,7 +43,7 @@ settings =
     Config.map (fn apiKey = { apiKey = apiKey }) (Config.secret "API_KEY")
 ```
 
-and `server/src/lib.rs` lists their names in `SETTINGS`: the server lets the app read those
+and `.punk/host/src/lib.rs` lists their names in `SETTINGS`: the server lets the app read those
 and no other environment variables. A setting that is missing or doesn't fit stops the server
 when it starts, with a message for each one. A `Secret` can't be turned into text, so it can't
 end up in a log or a response.
@@ -71,11 +71,11 @@ the authorities browsers trust. Add `sslrootcert=/certs/ca.pem` to the URLs (and
 
 The same server runs as a [Hermit](https://hermit-os.org) unikernel: the app,
 its server and a small kernel in one image of a few MB, booted in QEMU, with
-no operating system around it (`server/src/hermit.rs`). You need QEMU (on a
+no operating system around it (`.punk/host/src/hermit.rs`). You need QEMU (on a
 Mac: `brew install qemu`):
 
 ```
-sh server/unikernel.sh
+sh .punk/host/unikernel.sh
 ```
 
 It builds the image (the first time it also adds Rust's standard library for
@@ -99,7 +99,7 @@ with `Sim.request!` and checks the answers with `Sim.equal!` and `Sim.check!`; `
 and `Sim.sql!` set up rows as they were before a migration. `simulations` go further: a world
 the test controls, with `Sim.together!` (requests at the same time), `Sim.advance!` (the clock)
 and `Sim.down!`/`Sim.up!` (outages), each run with 20 seeds. `punk test` runs the
-`expect!` tests and simulations through `server/tests/punk.rs`. Use
+`expect!` tests and simulations through `.punk/host/tests/punk.rs`. Use
 `PUNK_ONLY=<part of a name>` to select tests. If a simulation fails, use
 `PUNK_SIM_SEED=<seed> punk test` to replay the reported seed.
 

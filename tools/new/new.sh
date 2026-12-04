@@ -15,8 +15,7 @@
 #                         (rule P501); (package) the modules it exposes
 #   src/schema.sql        (server) the tables, made by `punk check --schema`
 #   src/capabilities.json (server) the capabilities used by the app
-#   server/              the Rust crate for a server app
-#   .punk/host/          the Rust host for a terminal app
+#   .punk/host/           the Rust host for a server or terminal app
 #   AGENTS.md             what an agent needs to know (templates/<kind>)
 #   .claude/skills/       the punk skills (skills/), for Claude Code and others
 #   Dockerfile            (server) the app as a container image, for a
@@ -107,13 +106,7 @@ rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$toolchain")
 [ -n "$rust" ] || die "can't tell which Rust the platforms use"
 ambit="git = \"https://github.com/eelcoh/ambit\", rev = \"$ambit_rev\""
 
-host_dir=$kind
-project_from_host=..
 project_entry=src/Main.punk
-if [ "$kind" = tui ]; then
-    host_dir=.punk/host
-    project_from_host=../..
-fi
 
 # Copies a template, filling in the names.
 fill() {
@@ -130,7 +123,6 @@ fill() {
         -e "s|@punk:platforms/server/hermit/vendor/tokio@|$(punk_dep platforms/server/hermit/vendor/tokio)|g" \
         -e "s|@punk:platforms/server/hermit/vendor/whoami@|$(punk_dep platforms/server/hermit/vendor/whoami)|g" \
         -e "s|@platform@|$kind|g" \
-        -e "s|@project-from-host@|$project_from_host|g" \
         -e "s|@project-entry@|$project_entry|g" \
         -e "s|@rust@|$rust|g" \
         -e "s|@version@|$version|g" \
@@ -159,7 +151,7 @@ if [ "$kind" = server ]; then
     cp "$here/server/dockerignore" "$folder/.dockerignore"
 fi
 if [ "$kind" = server ] || [ "$kind" = tui ]; then
-    crate_dir="$folder/$host_dir"
+    crate_dir="$folder/.punk/host"
     # Cargo.toml.in: a template named Cargo.toml would be read by cargo as a
     # package when an app depends on this repository.
     (cd "$here/$kind/$kind" && find . -type f) | while read -r f; do

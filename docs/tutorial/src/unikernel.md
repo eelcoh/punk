@@ -27,10 +27,10 @@ The rest comes by itself: the first time, the script below adds Rust's
 standard library for Hermit to the Rust the server uses (from
 [hermit-os/rust-std-hermit](https://github.com/hermit-os/rust-std-hermit)).
 
-An app made with an older `punk new` has no `unikernel.sh`: make a new app
-next to it (`punk new server notes2`) and copy its `server/unikernel.sh`,
-`server/src/hermit.rs`, `server/build.rs` and the parts of
-`server/Cargo.toml` that mention Hermit.
+Earlier scaffolds placed the host in `server/`. If your project has
+`server/unikernel.sh`, run that script from the project root.
+For projects that predate Hermit support, create a fresh scaffold with
+the same app name and copy over the app's sources, manifest and settings.
 
 ## Boot it
 
@@ -38,11 +38,11 @@ Postgres is still running on your Mac from the chapters before. In the
 folder of the server:
 
 ```sh
-sh server/unikernel.sh
+sh .punk/host/unikernel.sh
 ```
 
 (with `API_KEY` still set from [Settings and a secret](settings.md): the
-script gives the app the settings that `SETTINGS` in `src/lib.rs` names).
+script gives the app the settings named in `SETTINGS` in `.punk/host/src/lib.rs`).
 The first build takes a few minutes: it also compiles the kernel. Then QEMU
 starts, the loader and the kernel say a few things, and then the app:
 
@@ -117,7 +117,7 @@ random numbers and the log. What differs is around it:
 Under the hood the Postgres driver needs a few small changes to run on
 Hermit; punk keeps those in
 [`platforms/server/hermit`](https://github.com/eelcoh/punk/tree/main/platforms/server/hermit),
-and `server/Cargo.toml` uses them (`[patch.crates-io]`). Elsewhere they are
+and `.punk/host/Cargo.toml` uses them (`[patch.crates-io]`). Elsewhere they are
 the same as on crates.io.
 
 Next: [users with tokens](users.md).

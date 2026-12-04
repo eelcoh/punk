@@ -110,7 +110,7 @@ punk test src/Main.punk
 
 The app says which settings it needs, but the server decides which ones it
 gets: only the environment variables named in `SETTINGS`, in
-`server/src/lib.rs`. Add the key:
+`.punk/host/src/lib.rs`. Add the key:
 
 ```rust
 pub const SETTINGS: &[&str] = &["API_KEY"];

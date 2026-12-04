@@ -57,7 +57,7 @@ wants at least 32 bytes: a short key is easy to guess, so the server doesn't
 start with one. `Jwt.Policy` says which issuer and audience the app
 accepts, and the type of token (`typ`).
 
-In `server/src/lib.rs` the server now passes those three settings, and no
+In `.punk/host/src/lib.rs` the server now passes those three settings, and no
 `API_KEY`:
 
 ```rust

@@ -183,7 +183,7 @@ last version, as the server does when it starts:
 The tutorial's
 [`Notes.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/Notes.punk)
 has a test for each route. `punk test` runs them
-(`server/tests/punk.rs` only does the wiring); `PUNK_ONLY=migration punk test` runs only the tests with `migration` in their name. A failure says
+(`.punk/host/tests/punk.rs` wires them up). `PUNK_ONLY=migration punk test` runs tests with `migration` in their name. A failure says
 which test, and what it saw:
 
 ```

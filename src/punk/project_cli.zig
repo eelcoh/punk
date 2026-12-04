@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const capabilities = @import("capabilities.zig");
+const project_run = @import("roc/project_run.zig");
 const toml = @import("toml.zig");
 
 const Command = enum { run, build, @"test" };
@@ -36,7 +37,8 @@ fn run(init: std.process.Init) !void {
     if (!std.mem.eql(u8, platform, "cli")) fail("the {s} platform uses its host to {s} the app", .{ platform, command_name });
 
     const entry = try std.fmt.allocPrint(arena, "./{s}", .{main_file});
-    if (command != .build) return std.process.replace(io, .{ .argv = &.{ compiler, command_name, entry } });
+    if (command == .run) return project_run.runOnce(io, compiler, entry);
+    if (command == .@"test") return std.process.replace(io, .{ .argv = &.{ compiler, command_name, entry } });
 
     const path = try outputPath(arena, manifest);
     try cwd.createDirPath(io, "build");
@@ -54,15 +56,13 @@ fn outputPath(arena: std.mem.Allocator, manifest: capabilities.Manifest) ![]cons
 
 fn findHostManifest(arena: std.mem.Allocator, io: std.Io, host: Host) ![]const u8 {
     const cwd = std.Io.Dir.cwd();
-    const path = switch (host) {
+    const path = ".punk/host/Cargo.toml";
+    const legacy = switch (host) {
         .server => "server/Cargo.toml",
-        .tui => ".punk/host/Cargo.toml",
+        .tui => "tui/Cargo.toml",
     };
-    if (cwd.realPathFileAlloc(io, path, arena)) |manifest| return manifest else |err| {
-        if (err != error.FileNotFound) return err;
-    }
-    if (host == .tui) {
-        if (cwd.realPathFileAlloc(io, "tui/Cargo.toml", arena)) |manifest| return manifest else |err| {
+    for ([_][]const u8{ path, legacy }) |candidate| {
+        if (cwd.realPathFileAlloc(io, candidate, arena)) |manifest| return manifest else |err| {
             if (err != error.FileNotFound) return err;
         }
     }

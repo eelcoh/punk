@@ -32,8 +32,9 @@ RUN if [ -n "$PUNK_ARCHIVE" ]; then export PUNK_ARCHIVE="/app/$PUNK_ARCHIVE"; fi
     && echo "$PUNK_INSTALL_SHA256  /tmp/install.sh" | sha256sum -c - \
     && PUNK_VERSION="$PUNK_VERSION" PUNK_HOME=/opt/punk PUNK_BIN_DIR=/usr/local/bin sh /tmp/install.sh \
     && rm -f /tmp/install.sh
-RUN target="$(uname -m)-unknown-linux-musl" \
-    && cd server \
+RUN target="$(uname -m)-unknown-linux-musl" host=.punk/host \
+    && { [ -f "$host/Cargo.toml" ] || host=server; } \
+    && cd "$host" \
     && rustup target add "$target" \
     && cargo build --release --locked --target "$target" \
     && cp "target/$target/release/@app@" /@app@

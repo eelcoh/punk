@@ -595,7 +595,7 @@ Log.info! : Str => {}                               -- also Log.warn!, Log.error
 Header names in a request are lower case.
 
 Settings are text the wiring gives by name (environment variables it lists
-in `SETTINGS` in `server/src/lib.rs`). The `settings` decoder types them;
+in `SETTINGS` in `.punk/host/src/lib.rs`). The `settings` decoder types them;
 the server runs it when it starts and refuses to start, naming every
 setting that is missing or wrong. A password, key or token is a `Secret`,
 never a `Str`: it can't become text, so it can't reach a log or a response.
@@ -623,7 +623,7 @@ A server app tests its API in punk itself, next to the code, never in Rust.
 requests to the app with `Sim.request!` and checks the answers. Each one
 runs once, on a database of its own (an empty schema, with the tables of
 `schema.sql`), with the settings in the app's `testSettings`. `punk test`
-runs them through `server/tests/punk.rs`. Use `PUNK_TEST_POSTGRES` for
+runs them through `.punk/host/tests/punk.rs`. Use `PUNK_TEST_POSTGRES` for
 Postgres and `PUNK_ONLY=<part of a name>` to select tests. A failure lists every check that failed, and the test goes on after
 one. `expect!` is only for the app module of a server app (P104).
 
@@ -2825,7 +2825,7 @@ should stop the whole operation and be handled by the caller.
 ### Lay out a multi-file server
 
 For a small server, keep the punk sources in `src/` and the Rust host and
-HTTP integration tests in `server/`. Sibling modules keep the paths short.
+HTTP integration tests in `.punk/host/`. Sibling modules keep the paths short.
 Start with modules that have a clear responsibility, then split further
 when it helps explain what the app does. For example, an activity feed can
 use this layout.
@@ -2836,7 +2836,7 @@ src/
     Activity.punk    Activity type, validation and codecs
     JsonFields.punk  Shared JSON field checks
     schema.sql       Generated migrations
-server/
+.punk/host/
     build.rs         Builds src/Activities.punk
     src/             Rust host and capability wiring
     tests/           HTTP integration tests
@@ -2845,8 +2845,8 @@ server/
 Keep `schema.sql` beside the app entry point. Model the storage row
 separately when it differs from the domain or wire shape. A table can use a
 local row alias or an exposed, storable record alias from another module.
-Set `[app].main` in `punk.toml` to the entry point. The generated `server/`
-host builds that file when you use a project command and reads the schema
+Set `[app].main` in `punk.toml` to the entry point. The host builds that
+file when you use a project command and reads the schema
 beside it.
 
 ```

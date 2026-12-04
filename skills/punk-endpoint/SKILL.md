@@ -50,8 +50,8 @@ from `(Http.method req, Http.segments req)`. Models to copy from are
    `PUNK_ONLY=<part of a name>` runs only those; a failing simulation names
    its seed (`PUNK_SIM_SEED=<seed>`). Database tests need
    `PUNK_TEST_POSTGRES` (or `PUNK_TEST_MONGO`). Don't write tests in Rust.
-8. Update the list of endpoints in the app's doc comment and in
-   `server/src/lib.rs`.
+8. Update the list of endpoints in the app's doc comment and in the host's
+   `src/lib.rs` under `.punk/host/` (or `server/` in older projects).
 
 ## Rules
 

@@ -102,7 +102,7 @@ anything wrong. They are the parts to review, test and keep small.
 | Platform hosts | `platforms/*/host`, `platforms/server/{postgres,mongo}` | every effect, the RLS settings, the response checks, the secret | Rust |
 | Platform modules | `platforms/*/*.roc` | the types the app sees (`Secret` is opaque, `Sql.Query` only from a literal) | Roc |
 | ambit | eelcoh/ambit at a pinned commit | HTTP server and its limits, capabilities, `Lockdown` | Rust; its own `attack-surface.md` |
-| The wiring of an app | `server/src/main.rs` of each app | which capabilities, which database role, which port; written by `punk new`, reviewed by people | a few dozen lines |
+| The wiring of an app | `.punk/host/src/main.rs` in a new server | which capabilities, which database role, which port; written by `punk new`, reviewed by people | a few dozen lines |
 | Rust dependencies | `Cargo.lock` of each app | TLS (rustls, ring), the Postgres and Mongo drivers, HMAC | large |
 | Postgres | the database | enforces row-level security | external |
 

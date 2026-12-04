@@ -1,3 +1,4 @@
 .git
+.punk/host/target
 server/target
 build/

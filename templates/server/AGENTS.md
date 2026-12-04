@@ -31,7 +31,7 @@ See **Style** in that reference for module boundaries and server layout.
 - Settings come from the `settings` decoder, never from a constant in the
   code. A password, key or token is a `Secret` (`Config.secret "API_KEY"`),
   never a `Str`, and compared with `Secret.matches`. A new setting also
-  needs its name in `SETTINGS` in `server/src/lib.rs`: say so in the PR,
+  needs its name in `SETTINGS` in `.punk/host/src/lib.rs`: say so in the PR,
   because that list is what the server lets the app read.
 
 ## Work loop
@@ -59,7 +59,7 @@ Tests are written in punk, in the app, never in Rust:
   and a failure names its seed (`PUNK_SIM_SEED=<seed>` runs it again).
 
 `PUNK_ONLY=<part of a name> punk test` runs only those tests. See
-llms.txt for every `Sim` function. `server/tests/punk.rs` only runs them:
+llms.txt for every `Sim` function. `.punk/host/tests/punk.rs` runs them:
 don't add tests there.
 
 Skills: `punk-check-loop`, `punk-endpoint` (a new route), `punk-migration`
@@ -69,4 +69,4 @@ Skills: `punk-check-loop`, `punk-endpoint` (a new route), `punk-migration`
 
 Only what the `server` platform gives and the app imports: `Http`, `Db`
 or `Postgres`, `Mongo`, `Kv`, `Clock`, `Random`, `Config`, `Secret`, `Log`. The
-Rust crate in `server/` decides which of them the app really gets.
+Rust crate in `.punk/host/` decides which of them the app really gets.

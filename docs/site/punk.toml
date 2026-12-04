@@ -1,0 +1,7 @@
+[app]
+name = "website"
+platform = "cli"
+main = "src/Main.punk"
+
+[capabilities]
+files = "read"

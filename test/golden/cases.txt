@@ -25,6 +25,7 @@ aoc2024/Day11           aoc2024/Day11.punk
 aoc_day2_functional     aoc_day2_functional.punk
 currying                currying.punk
 elm                     elm.punk
+hello                   hello/src/Main.punk
 fold                    fold.punk
 imports/app             imports/app.punk
 equality                equality/equality.punk

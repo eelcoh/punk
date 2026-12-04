@@ -1,0 +1,7 @@
+[app]
+name = "hello"
+platform = "cli"
+main = "src/Main.punk"
+
+[capabilities]
+files = "none"

@@ -1,13 +1,13 @@
-//! @App@, written in punk: `../@App@.punk` is the app, `../schema.sql` its tables.
+//! @App@, with its source and generated schema under `src/` at the project root.
 
 use ambit_caps::{Clock, Random};
 use ambit_server::Handler;
 use punk_server::{BadSettings, Database, Settings};
 
 /// The tables the app needs; the wiring applies them as the tables' owner.
-pub const SCHEMA: &str = include_str!("../../schema.sql");
+pub const SCHEMA: &str = include_str!(concat!(env!("OUT_DIR"), "/schema.sql"));
 
-/// The names of the settings the app reads (its `settings` decoder in `../@App@.punk`). The wiring
+/// The names of the settings the app reads (its `settings` decoder in `src/Main.punk`). The wiring
 /// takes these from the environment, and no others.
 pub const SETTINGS: &[&str] = &[];
 

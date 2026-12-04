@@ -37,7 +37,9 @@ test -f my-library/AGENTS.md
 test -f my-library/.claude/skills/punk-check-loop/SKILL.md
 
 "$punk" new server my-notes
-"$punk" check my-notes/MyNotes.punk
+"$punk" check my-notes/src/Main.punk
+test -f my-notes/src/schema.sql
+test -f my-notes/src/capabilities.json
 grep -qF 'punk-server = { git = "https://github.com/eelcoh/punk", tag = "' my-notes/server/Cargo.toml ||
     { echo "try.sh: the server crate doesn't use the release's tag:"; grep punk-server my-notes/server/Cargo.toml; exit 1; }
 for f in AGENTS.md .claude/skills/punk-check-loop/SKILL.md; do

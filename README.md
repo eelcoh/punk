@@ -65,9 +65,9 @@ punk run
 punk build                      # build/hello
 ```
 
-`punk new tui counter` uses the same project commands and needs Rust for
-its host. `punk new server notes` creates a server app, and
-`punk new package my-library` creates a library with a public API test.
+`punk new tui counter` and `punk new server notes` use the same project
+commands and need Rust for their hosts. `punk new package my-library`
+creates a library with a public API test.
 A build from this repository uses its in-tree platforms.
 
 For VS Code there is an extension in `editors/vscode/`: highlighting,

@@ -8,7 +8,7 @@
 # Needs QEMU (on a Mac: brew install qemu). The first time it adds Rust's
 # standard library for Hermit to the Rust of rust-toolchain.toml.
 #
-# The database: DATABASE_URL and DATABASE_OWNER_URL, as for `cargo run`.
+# The database: DATABASE_URL and DATABASE_OWNER_URL, as for `punk run`.
 # Without them it is Postgres on this computer, which the VM reaches at
 # 10.0.2.2. The app's own settings (SETTINGS in src/lib.rs) go to the VM as
 # they are set here. The server is on http://localhost:$PORT (8080). Ctrl-C

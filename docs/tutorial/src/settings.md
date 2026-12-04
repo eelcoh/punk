@@ -57,7 +57,7 @@ A `Secret` can't be turned into text. Try to log it:
 and `punk check` says no:
 
 ```
-── ✗ type mismatch ──────────────────────────────── Notes.punk:146:23
+── ✗ type mismatch ──────────────────────────────── src/Main.punk:146:23
 
 Log.info! "key: ${config.apiKey}"
                   ^^^^^^^^^^^^^
@@ -103,7 +103,7 @@ nowhere else: outside an `expect` punk refuses it (P105). The last one tests the
 it on settings you give it.
 
 ```sh
-punk test Notes.punk
+punk test src/Main.punk
 ```
 
 ## The server's side
@@ -119,15 +119,14 @@ pub const SETTINGS: &[&str] = &["API_KEY"];
 This list is the one place to see what the app can read from its
 environment; `DATABASE_URL` and the database password aren't on it, so the
 app can't read them, whatever its code does. An agent that adds a setting to
-`Notes.punk` has to add it here too, and you see that in the change.
+`src/Main.punk` has to add it here too, and you see that in the change.
 
 ## Run it
 
 Start the server without a key:
 
 ```sh
-cd server
-cargo run
+punk run
 # notes: the settings don't fit the app: API_KEY is missing
 ```
 
@@ -136,7 +135,7 @@ It doesn't start. Make a key, and keep it out of the code and out of git
 
 ```sh
 export API_KEY=$(openssl rand -hex 32)
-cargo run
+punk run
 ```
 
 Reading needs nothing, writing needs the key:
@@ -172,7 +171,7 @@ expect
 ```
 
 ```sh
-cargo test
+punk test
 git add -A
 git commit -m "Notes: writing needs the API key"
 ```

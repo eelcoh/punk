@@ -21,6 +21,7 @@ fn main() {
     if punk.is_absolute() {
         println!("cargo:rerun-if-changed={}", punk.display());
     }
+    let platform = "@platform@";
     let source_dir = app.parent().unwrap();
     println!("cargo:rerun-if-changed={}", app.display());
     if source_dir != app_dir {
@@ -46,7 +47,7 @@ fn main() {
         "aarch64-apple-darwin" => "arm64mac",
         // Freestanding ELF at the baseline CPU level: Hermit's QEMU CPU model has no AVX.
         "x86_64-unknown-hermit" => "x64v1elf",
-        other => panic!("punk's @platform@ platform has no target for {other} yet"),
+        other => panic!("punk's {platform} platform has no target for {other} yet"),
     };
     let archive = out.join("libapp.a");
     let status = Command::new(&punk)
@@ -65,6 +66,12 @@ fn main() {
 
     // The app's capabilities.json (`punk check --schema`), for the limits the server applies;
     // without one, an empty object: no limits.
+    if platform == "server" {
+        let schema = source_dir.join("schema.sql");
+        println!("cargo:rerun-if-changed={}", schema.display());
+        std::fs::copy(&schema, out.join("schema.sql"))
+            .unwrap_or_else(|e| panic!("could not copy {}: {e}", schema.display()));
+    }
     let capabilities = source_dir.join("capabilities.json");
     println!("cargo:rerun-if-changed={}", capabilities.display());
     let json = std::fs::read_to_string(&capabilities).unwrap_or_else(|_| "{}".to_owned());

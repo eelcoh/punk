@@ -22,7 +22,7 @@ loop is clean.
 5. When there are no errors and no warnings (a warning also fails a build),
    run `punk test File.punk` for `expect`s. For a terminal app, run
    `punk test` from the project directory for its simulation tests. For a
-   server app, `cargo test` in its Rust crate runs `expect!` and simulations.
+   server app, `punk test` runs `expect!` and simulations through its host.
 
 ## Readability pass
 

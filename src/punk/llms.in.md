@@ -16,11 +16,11 @@ Everything not listed there works as in Elm.
 | `punk check --json app.punk` | Type-check without building. Problems as JSON on stdout (see "Errors"). Exit code 1 when there are errors. Fast (under a second). |
 | `punk fmt app.punk ...` | Lay files out in the one canonical form. `--check` only lists files that are not formatted. |
 | `punk fmt --stdin --path app.punk` | Format stdin to stdout, resolving imports relative to `app.punk` and leaving it untouched. |
-| `punk run` | Run the CLI or TUI app in the current project. |
-| `punk build` | Build the CLI or TUI app into `build/<app-name>`. |
+| `punk run` | Run the app in the current project. |
+| `punk build` | Build the current app into `build/<app-name>`. |
 | `punk app.punk [args]` | Build and run a file. |
-| `punk test` | Run the current CLI project's `expect`s or the TUI project's simulation tests. |
-| `punk test app.punk` | Run the `expect` tests in the file (a server app's `expect!` tests run with `cargo test` in `server/`). |
+| `punk test` | Run the current CLI project's `expect`s or the host tests for a server or TUI project. |
+| `punk test app.punk` | Run the `expect` tests in the file. |
 | `punk new server notes` | A new app (`cli`, `server` or `tui`) in the folder `notes`, with its `AGENTS.md` and the skills. |
 | `punk new package my-library` | A new library with a package manifest, a starter module, an API test and agent instructions. |
 
@@ -47,12 +47,12 @@ relative to the `.punk` file, works too.) A file is an `app`
 
 An app in a folder of its own (what `punk new` makes) has no `app` header:
 its `punk.toml` says the platform, the packages and which file is the app,
-and that file is a module that exposes what the platform wants. The CLI
-and TUI scaffolds use `src/Main.punk`. A relative `main` or dependency
-path in `punk.toml` is relative to the project directory.
+and that file is a module that exposes what the platform wants. App
+scaffolds use `src/Main.punk`. A relative `main` or dependency path in
+`punk.toml` starts at the project directory.
 
 ```
-module Notes exposing (Settings, main)
+module Main exposing (Settings, main)
 
 import Platform.Http exposing [Request, Response]
 import Json.Encode as E
@@ -62,7 +62,7 @@ import Json.Encode as E
 [app]
 name = "notes"
 platform = "server"
-main = "Notes.punk"
+main = "src/Main.punk"
 
 [packages]
 Json = "json"
@@ -457,7 +457,7 @@ module against it (P501): a call of `Clock.now!` needs `clock = true`, a
 [app]
 name = "notes"
 platform = "server"   # the platform, as in an app header
-main = "Notes.punk"   # the app: a module that exposes what the platform wants
+main = "src/Main.punk" # the module that exposes what the platform wants
 
 [packages]                       # by the name the app imports them with
 Json = "json"
@@ -523,7 +523,7 @@ is a decoder for its settings and one function, called for every request
 with the settings and the request:
 
 ```
-module Notes exposing (Settings, main)     -- punk.toml: platform = "server", main = "Notes.punk"
+module Main exposing (Settings, main)      -- punk.toml: platform = "server", main = "src/Main.punk"
 
 import Platform.Http exposing [Request, Response]
 import Platform.Config
@@ -621,10 +621,9 @@ A server app tests its API in punk itself, next to the code, never in Rust.
 `expect! "name"` and an indented block is a test with effects: it sends
 requests to the app with `Sim.request!` and checks the answers. Each one
 runs once, on a database of its own (an empty schema, with the tables of
-`schema.sql`), with the settings in the app's `testSettings`. `cargo test`
-in `server/` runs them (`tests/punk.rs`, which is only wiring), with
-`PUNK_TEST_POSTGRES` for Postgres; `PUNK_ONLY=<part of a name>` runs only
-those. A failure lists every check that failed, and the test goes on after
+`schema.sql`), with the settings in the app's `testSettings`. `punk test`
+runs them through `server/tests/punk.rs`. Use `PUNK_TEST_POSTGRES` for
+Postgres and `PUNK_ONLY=<part of a name>` to select tests. A failure lists every check that failed, and the test goes on after
 one. `expect!` is only for the app module of a server app (P104).
 
 ```
@@ -649,7 +648,7 @@ expect! "old links get no owner"
 
 `simulations` go further: a world the test controls (the clock, randomness
 from a seed, outages, requests at the same time), each one run with 20
-seeds. A failure names its seed, and `PUNK_SIM_SEED=<seed> cargo test` runs
+seeds. A failure names its seed, and `PUNK_SIM_SEED=<seed> punk test` runs
 it again, exactly. Use them for time, outages and races; use `expect!` for
 the rest.
 
@@ -1052,7 +1051,7 @@ the encoded text instead.
 architecture. The app exposes its `Model` and `Msg` types and `main`:
 
 ```
-module Counter exposing (Model, Msg, main)     -- punk.toml: platform = "tui", main = "Counter.punk"
+module Main exposing (Model, Msg, main)     -- punk.toml: platform = "tui", main = "src/Main.punk"
 
 import Platform.Tui
 import Platform.Cmd
@@ -1281,15 +1280,16 @@ server/
 Keep `schema.sql` beside the app entry point. Model the storage row
 separately when it differs from the domain or wire shape. A table can use a
 local row alias or an exposed, storable record alias from another module.
-If you move the app, update the entry point in `server/build.rs`, have Cargo
-watch `src/` for source changes, and update where the host includes the schema.
+Set `[app].main` in `punk.toml` to the entry point. The generated `server/`
+host builds that file when you use a project command and reads the schema
+beside it.
 
 ```
 punk fmt --check src/*.punk
 punk check --json src/Activities.punk
 punk test src/Activities.punk
 punk check --schema src/Activities.punk
-(cd server && cargo test)
+punk test
 ```
 
 Set `PUNK_TEST_POSTGRES` when running the Postgres specs.

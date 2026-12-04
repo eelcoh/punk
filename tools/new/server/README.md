@@ -1,8 +1,9 @@
 # @app@
 
 A JSON API in [punk-lang](https://github.com/eelcoh/punk), with Postgres.
-`@App@.punk` is the app, `schema.sql` its tables (made by `punk check --schema`),
-and `server/` the Rust program that runs it.
+The entry point is `src/Main.punk`. `punk check --schema` generates
+`src/schema.sql` and `src/capabilities.json`. `server/` holds the Rust wiring
+for the database, listener, and app settings.
 
 ## Run it
 
@@ -14,8 +15,7 @@ brew services start postgresql@17
 export PATH="$(brew --prefix postgresql@17)/bin:$PATH"
 createdb @app@               # the database
 createuser @crate@_app       # the role the app connects as
-cd server
-cargo run
+punk run
 ```
 
 and in another terminal:
@@ -30,7 +30,7 @@ tables), `DATABASE_URL` (the app's role, not a superuser) and `PORT`.
 
 ## Settings
 
-The app's own settings (a base URL, an API key) are environment variables. `@App@.punk` says
+The app's own settings (a base URL, an API key) are environment variables. `src/Main.punk` says
 which ones it needs and what type each one is, with its `settings` decoder:
 
 ```
@@ -75,8 +75,7 @@ no operating system around it (`server/src/hermit.rs`). You need QEMU (on a
 Mac: `brew install qemu`):
 
 ```
-cd server
-sh unikernel.sh
+sh server/unikernel.sh
 ```
 
 It builds the image (the first time it also adds Rust's standard library for
@@ -87,22 +86,23 @@ set `DATABASE_URL` and `DATABASE_OWNER_URL`.
 ## Change it
 
 ```
-punk fmt @App@.punk
-punk check @App@.punk                # fix the first problem, repeat
-punk check --schema @App@.punk       # after changing a table: a new version in schema.sql
-cd server && cargo test              # the tests in punk (with PUNK_TEST_POSTGRES)
+punk fmt src/Main.punk
+punk check src/Main.punk                # fix the first problem, repeat
+punk check --schema src/Main.punk       # after changing a table: a new version in schema.sql
+punk test                           # API tests and simulations with PUNK_TEST_POSTGRES
+punk build                          # build/@app@
 ```
 
-The tests are in `@App@.punk`, in punk itself. `expect` tests the pure functions (`punk test
-@App@.punk` runs them). `expect! "name"` sends requests to the app, on a database of its own,
+The tests are in `src/Main.punk`, in punk itself. `expect` tests the pure functions (`punk test
+src/Main.punk` runs them). `expect! "name"` sends requests to the app, on a database of its own,
 with `Sim.request!` and checks the answers with `Sim.equal!` and `Sim.check!`; `Sim.migrate!`
 and `Sim.sql!` set up rows as they were before a migration. `simulations` go further: a world
 the test controls, with `Sim.together!` (requests at the same time), `Sim.advance!` (the clock)
-and `Sim.down!`/`Sim.up!` (outages), each run with 20 seeds. `cargo test` in `server/` runs the
-`expect!` tests and the simulations (`server/tests/punk.rs`); `PUNK_ONLY=<part of a name>` runs
-only those, and a failing simulation names its seed: `PUNK_SIM_SEED=<seed> cargo test` runs it
-again, the same way.
+and `Sim.down!`/`Sim.up!` (outages), each run with 20 seeds. `punk test` runs the
+`expect!` tests and simulations through `server/tests/punk.rs`. Use
+`PUNK_ONLY=<part of a name>` to select tests. If a simulation fails, use
+`PUNK_SIM_SEED=<seed> punk test` to replay the reported seed.
 
-The server applies new versions of `schema.sql` when it starts: that is the migration.
+The server applies new versions of `src/schema.sql` when it starts.
 
 `AGENTS.md` is for coding agents, and `.claude/skills/` has punk's skills.

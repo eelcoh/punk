@@ -1,4 +1,4 @@
-module @App@ exposing (Settings, main)
+module Main exposing (Settings, main)
 
 import Platform.Http exposing [Request, Response]
 import Platform.Config
@@ -8,7 +8,7 @@ import Json.Encode as E
 import Json.Value
 
 
-{-| @App@: a JSON API in punk-lang. The server in `server/` runs it.
+{-| @App@: a JSON API in punk-lang. Run it with `punk run`.
 
 - `GET /hello`: `{"hello": "world"}`.
 -}
@@ -70,7 +70,7 @@ problemJson status message =
 
 
 -- Tests with effects: requests to the app, on a database of its own, with
--- the settings in `testSettings`. `cargo test` in `server/` runs them.
+-- the settings in `testSettings`. Run them with `punk test`.
 testSettings : List (Str, Str)
 testSettings =
     []

@@ -8,7 +8,7 @@ one image of a few MB, which boots as a virtual machine and does nothing else.
 There is no shell, no other program and no file in it: the only way in is the
 port.
 
-The notes API runs that way without changes to `Notes.punk`: only the
+The notes API runs that way without changes to `src/Main.punk`: only the
 wiring in Rust is different.
 
 ## What you need
@@ -38,8 +38,7 @@ Postgres is still running on your Mac from the chapters before. In the
 folder of the server:
 
 ```sh
-cd server
-sh unikernel.sh
+sh server/unikernel.sh
 ```
 
 (with `API_KEY` still set from [Settings and a secret](settings.md): the
@@ -62,7 +61,7 @@ curl -s localhost:8080/notes -H "Authorization: Bearer $API_KEY" \
 curl -s localhost:8080/notes
 ```
 
-The notes you made with `cargo run` are there too: it is the same database.
+The notes you made with `punk run` are there too: it is the same database.
 Stop the virtual machine with Ctrl-C.
 
 The image itself is `target/x86_64-unknown-hermit/release/notes`, about 4 MB.
@@ -79,7 +78,7 @@ DATABASE_OWNER_URL=postgres://<you>@10.0.2.2/notes?sslmode=disable
 ```
 
 To Postgres the connections come from your Mac itself, so it lets them in
-as it does for `cargo run`. `sslmode=disable` is needed here: `10.0.2.2` is
+as it does for `punk run`. `sslmode=disable` is needed here: `10.0.2.2` is
 not `localhost` to the server, so without it the server would ask for TLS
 (see [In a container](container.md#tls)), and the traffic never leaves your
 Mac anyway.
@@ -112,7 +111,7 @@ random numbers and the log. What differs is around it:
   other programs, no other users.
 - **One app per machine.** The image boots as a whole virtual machine, so it
   runs where virtual machines run, not where containers run.
-- **Tests stay the same.** `cargo test` and `punk test` run on your Mac; the
+- **Tests stay the same.** `punk test` runs on your Mac; the
   unikernel is only another way to run the same server.
 
 Under the hood the Postgres driver needs a few small changes to run on

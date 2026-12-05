@@ -1,0 +1,83 @@
+:root {
+  --page: #151b21;
+  --panel: #202a31;
+  --text: #eaf0f3;
+  --muted: #b1bfc9;
+  --rule: #46545e;
+  --accent: #cbe989;
+  --on-accent: #1b2910;
+  --keyword: #d3bdef;
+  --string: #b8e3c3;
+  --sans: ui-sans-serif, system-ui, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+/* Workbench colors for mdBook's default theme. */
+html.navy {
+  --bg: var(--page);
+  --fg: var(--text);
+  --sidebar-bg: var(--panel);
+  --sidebar-fg: var(--muted);
+  --sidebar-active: var(--accent);
+  --sidebar-spacer: var(--rule);
+  --icons: var(--muted);
+  --icons-hover: var(--accent);
+  --links: var(--accent);
+  --inline-code-color: var(--text);
+  --theme-popup-bg: var(--page);
+  --theme-popup-border: var(--rule);
+  --theme-hover: var(--panel);
+  --quote-bg: var(--panel);
+  --quote-border: var(--rule);
+  --table-border-color: var(--rule);
+  --table-header-bg: var(--panel);
+  --table-alternate-bg: var(--panel);
+  --searchbar-border-color: var(--rule);
+  --searchbar-bg: var(--panel);
+  --searchbar-fg: var(--text);
+  --searchbar-shadow-color: var(--rule);
+  --searchresults-header-fg: var(--muted);
+  --searchresults-border-color: var(--rule);
+  --searchresults-li-bg: var(--panel);
+  --search-mark-bg: var(--accent);
+  --mono-font: var(--mono);
+  font-family: var(--sans);
+}
+
+.navy .menu-title {
+  color: var(--accent);
+  font-family: var(--mono);
+  font-weight: 600;
+  letter-spacing: -.08em;
+}
+
+.navy #menu-bar {
+  border-block-end-color: var(--rule);
+}
+
+.navy .sidebar {
+  border-inline-end: 1px solid var(--rule);
+}
+
+.navy .content h1,
+.navy .content h2 {
+  letter-spacing: -.035em;
+}
+
+.navy .hljs {
+  background-color: var(--panel);
+  color: var(--text);
+}
+
+.navy .hljs-keyword {
+  color: var(--keyword);
+}
+
+.navy .hljs-string {
+  color: var(--string);
+}
+
+.navy :is(a, button, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}

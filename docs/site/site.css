@@ -1,16 +1,5 @@
 :root {
   color-scheme: dark;
-  --page: #151b21;
-  --panel: #202a31;
-  --text: #eaf0f3;
-  --muted: #b1bfc9;
-  --rule: #46545e;
-  --accent: #cbe989;
-  --on-accent: #1b2910;
-  --keyword: #d3bdef;
-  --string: #b8e3c3;
-  --sans: ui-sans-serif, system-ui, sans-serif;
-  --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 
 * { box-sizing: border-box; }

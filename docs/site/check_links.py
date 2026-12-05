@@ -25,7 +25,7 @@ def main():
     homepage = Homepage()
     homepage.feed((book / "index.html").read_text(encoding="utf-8"))
 
-    for required in ("introduction.html", "install.html", "llms.txt"):
+    for required in ("introduction.html", "install.html", "reference.html", "llms.txt"):
         if required not in homepage.urls:
             raise SystemExit(f"Homepage is missing a link to {required}")
 

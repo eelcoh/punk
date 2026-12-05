@@ -19,7 +19,8 @@ mdBook outside your `PATH`.
 
 ## Update content
 
-- Edit `index.html` and `site.css` to change the homepage.
+- Edit `index.html` and `site.css` to change the homepage. The palette and
+  tutorial theme live in `docs/tutorial/theme/workbench.css`.
 - Edit `examples/hello/src/Main.punk` and its golden output to change the
   example. The build runs it through `punk run`, builds its executable,
   and checks that both produce the golden output.
@@ -27,7 +28,7 @@ mdBook outside your `PATH`.
   installation chapter in sync. The build takes the command from the
   README and checks it against the tutorial.
 - Update the language reference through `src/punk/gen_llms.py`. The site
-  publishes the checked-in generated reference at `llms.txt`.
+  renders it at `reference.html` and publishes the original at `llms.txt`.
 
 The docs workflow assembles and checks the same tree for pull requests.
 It publishes from `main` through the repository's existing GitHub Pages

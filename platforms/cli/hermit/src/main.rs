@@ -101,6 +101,14 @@ pub extern "C" fn roc_arg_list() -> RocList<RocStr> {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn roc_env_get(name: RocStr) -> RocTry {
+    match std::env::var(format!("PUNK_ENV_{}", name.as_str())) {
+        Ok(value) => RocTry::ok(RocStr::new(&value)),
+        Err(_) => RocTry::err(RocStr::new("")),
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn roc_clock_now() -> i64 {
     match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(since) => since.as_millis() as i64,

@@ -49,9 +49,12 @@ EOF
     run)
         case "$#:${2:-}" in
             1:) exec "$prefix/libexec/punk-project" "$compiler" run ;;
+            *:--)
+                shift 2
+                exec "$prefix/libexec/punk-project" "$compiler" run "$@" ;;
             2:-h | 2:--help)
                 cat <<'EOF'
-Usage: punk run                 Run the app from punk.toml
+Usage: punk run [-- ARGS...]    Run the app from punk.toml
        punk run FILE.punk [ARGS...]
 EOF
                 exit 0 ;;

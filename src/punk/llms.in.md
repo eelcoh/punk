@@ -16,7 +16,7 @@ Everything not listed there works as in Elm.
 | `punk check --json app.punk` | Type-check without building. Problems as JSON on stdout (see "Errors"). Exit code 1 when there are errors. Fast (under a second). |
 | `punk fmt app.punk ...` | Lay files out in the one canonical form. `--check` only lists files that are not formatted. |
 | `punk fmt --stdin --path app.punk` | Format stdin to stdout, resolving imports relative to `app.punk` and leaving it untouched. |
-| `punk run` | Run the app in the current project. |
+| `punk run [-- ARGS...]` | Run the app in the current project, passing the arguments after `--` to it. |
 | `punk build` | Build the current app into `build/<app-name>`. |
 | `punk app.punk [args]` | Build and run a file. |
 | `punk test` | Run the current CLI project's `expect`s or the host tests for a server or TUI project. |
@@ -503,6 +503,7 @@ Stdin.readAll! : () => Str
 File.read! : Str => Result Str [FileErr Str]
 File.write! : Str -> Str => Result {} [FileErr Str]   -- path, text
 Arg.list! : () => List Str           -- the arguments after the program name
+Env.get! : Str => Maybe Str         -- "GREETING" reads PUNK_ENV_GREETING
 Clock.now! : () => I64               -- milliseconds since 1970 (Elm's posixToMillis)
 Clock.elapsed! : () => I64           -- milliseconds since the program started
 Random.u64! : () => U64              -- 64 random bits from the OS
@@ -511,6 +512,13 @@ Random.u64! : () => U64              -- 64 random bits from the OS
 `File.read!` and `File.write!` only work on files named on the command line
 (`punk app.punk input.txt`); any other path gives `Err (FileErr msg)`. Take
 the path from `Arg.list!`, never write a file name into the program.
+
+Run a CLI project with `PUNK_ENV_GREETING=Hello punk run -- Ada` to give it
+the argument `"Ada"` and the setting `GREETING`. With
+`import Platform.Env`, `Env.get! "GREETING"` returns `Just "Hello"`, or
+`Nothing` if it is unset. The `PUNK_ENV_` prefix marks variables that
+the app can read. A built executable receives the same inputs directly,
+as in `PUNK_ENV_GREETING=Hello ./build/hello Ada`.
 
 Import what you use: `import Platform.Stdout`, `import Platform.File`, ...
 
@@ -594,6 +602,10 @@ Log.info! : Str => {}                               -- also Log.warn!, Log.error
 ```
 
 Header names in a request are lower case.
+
+For a server project, use `punk run -- "Ada Lovelace"` to give the app
+startup arguments. With `import Platform.Arg`, read them using
+`Arg.list! ()`. The built executable accepts the same arguments directly.
 
 Settings are text the wiring gives by name (environment variables it lists
 in `SETTINGS` in `.punk/host/src/lib.rs`). The `settings` decoder types them;

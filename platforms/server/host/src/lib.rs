@@ -370,6 +370,7 @@ fn internal_error() -> Response {
 #[derive(Clone, Default)]
 pub struct Settings {
     pairs: Vec<(String, String)>,
+    args: Vec<String>,
 }
 
 impl Settings {
@@ -395,6 +396,20 @@ impl Settings {
                 Ok(value) => settings.set(*name, value),
                 Err(_) => settings,
             })
+    }
+
+    /// Settings from the named environment variables and the arguments after the program name.
+    pub fn from_process(names: &[&str]) -> std::io::Result<Self> {
+        let mut settings = Self::from_env(names);
+        for (index, arg) in std::env::args_os().enumerate().skip(1) {
+            settings.args.push(arg.into_string().map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("argument {index} is not valid UTF-8"),
+                )
+            })?);
+        }
+        Ok(settings)
     }
 
     /// The names of the settings, in order.
@@ -666,6 +681,11 @@ fn verify_hmac_sha256(key: &[u8], input: &[u8], mac: &[u8]) -> bool {
     check.update(input);
     // `verify_slice` compares in constant time and refuses a MAC of another length.
     check.verify_slice(mac).is_ok()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_arg_list() -> RocList<RocStr> {
+    app(|app| RocList::of_strs(&app.settings.args))
 }
 
 #[unsafe(no_mangle)]

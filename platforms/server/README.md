@@ -47,6 +47,7 @@ expect toRoute (Http.request Get "/hello") == Just Hello
 | `Time` | as Elm's `Time`: the type `Posix` (a moment, in milliseconds since 1970 UTC), `now! : () => Posix`, `posixToMillis`, `millisToPosix`, `toIso8601 : Posix -> Str` (`"2026-11-24T12:14:20.123Z"`) and `fromIso8601 : Str -> Maybe Posix` (`Z` or an offset) |
 | `Uuid` | the type `Uuid`: `generate! : () => Uuid` (version 7: ids made later sort later), `toString` (lowercase `8-4-4-4-12`), `fromString : Str -> Maybe Uuid` (either case, with or without dashes) |
 | `Random` | `u64! : () => U64` |
+| `Arg` | `list! : () => List Str` (the arguments supplied at startup) |
 | `Config` | decoders for the app's settings, as Elm's `Json.Decode`: `text "BASE_URL"`, `int`, `bool`, `secret`; `withDefault`, `maybe`; `map` to `map6`, `succeed`, `fail`, `andThen`; `decode decoder [("NAME", "value")]` for tests (see Settings below) |
 | `Secret` | a password, key or token, from `Config.secret`: it can't become text (`Str.inspect` shows `<secret>`). `matches : Str -> Secret -> Bool` compares in constant time; `fromText` for tests |
 | `Log` | `info!`, `warn!`, `error! : Str => {}` |

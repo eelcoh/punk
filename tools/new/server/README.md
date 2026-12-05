@@ -25,6 +25,12 @@ punk build                # writes build/@app@
 
 Use the `settings` decoder in `src/Main.punk` and the `SETTINGS` allowlist
 in `.punk/host/src/lib.rs` to configure the app from environment variables.
+For example, add `GREETING` to the allowlist, decode it with
+`Config.text "GREETING"`, and start the app with
+`GREETING=Hello punk run -- Ada`. With `import Platform.Arg`, read startup
+arguments using `Arg.list! ()`. A built executable accepts those arguments
+directly as in `./build/@app@ Ada`.
+
 `punk check --schema src/Main.punk` updates the capability report when the
 app's capabilities change.
 

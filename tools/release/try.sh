@@ -20,8 +20,10 @@ cd "$work"
     cd hello
     out=$("$punk" run 2>&1)
     [ "$out" = "Hello, world!" ] || { echo "try.sh: hello says \"$out\""; exit 1; }
+    [ "$("$punk" run -- 'Ada Lovelace')" = "Hello, Ada Lovelace!" ]
     "$punk" build
     [ "$(./build/hello)" = "Hello, world!" ]
+    [ "$(./build/hello Ada)" = "Hello, Ada!" ]
     "$punk" test src/Main.punk
     "$punk" fmt --stdin --path src/Main.punk < src/Main.punk > "$work/formatted.punk"
     cmp src/Main.punk "$work/formatted.punk"

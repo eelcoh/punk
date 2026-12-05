@@ -82,8 +82,8 @@ pub fn specRange(src: []const u8) ?[2]usize {
 /// The modules the platforms that come with punk expose (the `exposes` of
 /// their `main.roc`; a test in src/punk/test.zig keeps this list honest).
 pub const modules = [_]struct { platform: []const u8, modules: []const []const u8 }{
-    .{ .platform = "cli", .modules = &.{ "Stdout", "Stderr", "Stdin", "File", "Arg", "Clock", "Random" } },
-    .{ .platform = "server", .modules = &.{ "Http", "HttpClient", "Clock", "Random", "Kv", "Config", "Secret", "Time", "Uuid", "Log", "Postgres", "Sql", "Row", "Db", "Mongo", "Bson", "Doc", "Filter", "Update", "Sim" } },
+    .{ .platform = "cli", .modules = &.{ "Stdout", "Stderr", "Stdin", "File", "Arg", "Env", "Clock", "Random" } },
+    .{ .platform = "server", .modules = &.{ "Http", "HttpClient", "Arg", "Clock", "Random", "Kv", "Config", "Secret", "Time", "Uuid", "Log", "Postgres", "Sql", "Row", "Db", "Mongo", "Bson", "Doc", "Filter", "Update", "Sim" } },
     .{ .platform = "tui", .modules = &.{ "Tui", "Cmd", "Sub", "View", "File", "Clock" } },
 };
 

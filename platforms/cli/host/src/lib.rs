@@ -228,6 +228,14 @@ pub extern "C" fn roc_clock_elapsed() -> i64 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn roc_env_get(name: RocStr) -> RocTry {
+    session(|s| match s.caps.setting(name.as_str()) {
+        Some(value) => RocTry::ok(RocStr::new(value)),
+        None => RocTry::err(RocStr::new("")),
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn roc_random_u64() -> u64 {
     session(|s| s.caps.random_u64())
 }

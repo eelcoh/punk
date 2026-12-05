@@ -11,6 +11,7 @@ solutions. Its host is written in Rust, on [ambit](https://github.com/eelcoh/amb
 | `Stdin` | `line! : () => Str` (one line, empty at the end), `readAll! : () => Str` |
 | `File` | `read! : Str => Result Str [FileErr Str]`, `write! path text`, only for files named on the command line |
 | `Arg` | `list! : () => List Str` (the arguments after the program's name) |
+| `Env` | `get! : Str => Maybe Str` (a setting supplied with the `PUNK_ENV_` prefix) |
 | `Clock` | `now! : () => I64` (milliseconds since 1970), `elapsed! : () => I64` (milliseconds since the start) |
 | `Random` | `u64! : () => U64` (64 random bits from the OS) |
 
@@ -30,6 +31,16 @@ main! () =
         _ ->
             Stdout.line! "give me a file"
 ```
+
+## Startup inputs
+
+Run a project with `punk run -- "Ada Lovelace"` to give the app one argument.
+Use `punk run app.punk "Ada Lovelace"` for a file or `./build/hello "Ada Lovelace"`
+for a built executable. The app reads the arguments with `Arg.list! ()`.
+
+With `import Platform.Env`, `Env.get! "GREETING"` reads the value of
+`PUNK_ENV_GREETING` as `Just value`, or returns `Nothing` if it is unset.
+For example, run `PUNK_ENV_GREETING=Hello punk run -- Ada`.
 
 ## Only the files you name
 

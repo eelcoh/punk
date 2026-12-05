@@ -7,7 +7,7 @@ platform ""
         simulations : List(Sim.Simulation),
         punk_expects : List(Sim.Simulation),
     }
-    exposes [Http, HttpClient, Clock, Random, Kv, Config, Secret, Time, Uuid, Log, Postgres, Sql, Row, Db, Mongo, Bson, Doc, Filter, Update, Sim]
+    exposes [Http, HttpClient, Arg, Clock, Random, Kv, Config, Secret, Time, Uuid, Log, Postgres, Sql, Row, Db, Mongo, Bson, Doc, Filter, Update, Sim]
     packages {}
     provides {
         "roc_check_settings": check_settings_for_host!,
@@ -18,6 +18,7 @@ platform ""
         "roc_expect": expect_for_host!,
     }
     hosted {
+        "roc_arg_list": Arg.list!,
         "roc_clock_now": Clock.now!,
         "roc_config_settings": Config.settings_host!,
         "roc_http_send": HttpClient.send_host!,
@@ -60,6 +61,7 @@ platform ""
         x64v1elf: { inputs: [app], output: Archive },
     }
 
+import Arg
 import Http
 import HttpClient
 import Clock

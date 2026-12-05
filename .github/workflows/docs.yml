@@ -10,7 +10,7 @@ on:
       - 'docs/**'
       - 'examples/**'
       - 'src/punk/llms.txt'
-      - 'test/golden/expected/hello.out'
+      - 'test/golden/expected/hello*.out'
       - 'README.md'
       - 'install.sh'
       - '.github/workflows/docs.yml'

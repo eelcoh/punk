@@ -1,8 +1,12 @@
 module Main exposing (main!)
 
+import Platform.Arg
 import Platform.Stdout
 
 
 main! : () => {}
 main! () =
-    Stdout.line! "Hello, world!"
+    name =
+        Arg.list! () |> List.first |> Result.withDefault "world"
+
+    Stdout.line! "Hello, ${name}!"

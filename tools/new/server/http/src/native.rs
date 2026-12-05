@@ -36,7 +36,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .apply_or_warn("@app@")?;
 
     tracing::info!("@app@ listens on http://{}", listen.addr);
-    let settings = Settings::from_env(@crate@::SETTINGS);
+    let settings = Settings::from_process(@crate@::SETTINGS)?;
     let app = @crate@::init(StdClock::new(), OsRandom, settings)?;
     ambit_server_native::serve(app, listen)?;
     Ok(())

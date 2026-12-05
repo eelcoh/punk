@@ -26,6 +26,7 @@ aoc_day2_functional     aoc_day2_functional.punk
 currying                currying.punk
 elm                     elm.punk
 hello                   hello/src/Main.punk
+hello-name              hello/src/Main.punk - Ada
 fold                    fold.punk
 imports/app             imports/app.punk
 equality                equality/equality.punk

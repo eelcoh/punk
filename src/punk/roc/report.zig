@@ -70,12 +70,17 @@ pub fn syntaxReport(gpa: Allocator, path: []const u8) Allocator.Error!?Report {
     _ = position.next();
     const line = position.next() orelse "?";
     const col = position.next() orelse "?";
-    var report = try Report.initWithPath(gpa, "Syntax Error", "There is a syntax error in ", path, ".", .fatal);
+    const capability_error = std.mem.startsWith(u8, message, "P501:");
+    const title = if (capability_error) "Capability Denied" else "Syntax Error";
+    const explanation = if (capability_error) "The project restricts an operation in " else "There is a syntax error in ";
+    var report = try Report.initWithPath(gpa, title, explanation, path, ".", .fatal);
     errdefer report.deinit();
-    // `punk check --json` finds the error's fix by the file (`punk.syntaxFix`).
-    report.file = try report.addOwnedString(path);
     try report.document.addReflowingText(message);
-    try addSyntaxErrorSource(&report, path, line, col);
+    // A report with a source region gets its filename from that region.
+    // The terminal renderer expects report.file only for reports without one.
+    if (!try addSyntaxErrorSource(&report, path, line, col)) {
+        report.file = try report.addOwnedString(path);
+    }
     return report;
 }
 
@@ -259,15 +264,15 @@ fn linesOf(doc: *Document, path: []const u8, first: u32, last: u32) Allocator.Er
 
 /// Shows the line of a punkroc syntax error at `line`:`col` (as text, from
 /// the translator's message) below the message, with the place underlined.
-pub fn addSyntaxErrorSource(report: *Report, path: []const u8, line: []const u8, col: []const u8) Allocator.Error!void {
-    var l = std.fmt.parseInt(u32, line, 10) catch return;
-    var c = std.fmt.parseInt(u32, col, 10) catch return;
+fn addSyntaxErrorSource(report: *Report, path: []const u8, line: []const u8, col: []const u8) Allocator.Error!bool {
+    var l = std.fmt.parseInt(u32, line, 10) catch return false;
+    var c = std.fmt.parseInt(u32, col, 10) catch return false;
     const doc = &report.document;
-    var text = (try linesOf(doc, path, l, l)) orelse return;
+    var text = (try linesOf(doc, path, l, l)) orelse return false;
     // At the end of the file, point just after the last code instead.
     while (std.mem.trim(u8, text, " \t\r").len == 0 and l > 1) {
         l -= 1;
-        text = (try linesOf(doc, path, l, l)) orelse return;
+        text = (try linesOf(doc, path, l, l)) orelse return false;
         c = @intCast(std.mem.trimEnd(u8, text, " \t\r").len + 1);
     }
     const shown_line = l;
@@ -282,4 +287,5 @@ pub fn addSyntaxErrorSource(report: *Report, path: []const u8, line: []const u8,
         .region_annotation = .error_highlight,
         .filename = path,
     }, &.{.{ .start_line = shown_line, .start_column = c, .end_line = shown_line, .end_column = c + 1, .annotation = .error_highlight }});
+    return true;
 }

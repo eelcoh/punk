@@ -10,7 +10,7 @@ import Platform.Random
 only the files named on the command line. Run with `out.txt` as argument.
 -}
 
-main! () =
+main! _ =
     Stdout.line! "clock after 2026: ${yesNo (Clock.now! () > 1767225600000)}"
     Stdout.line! "elapsed is small: ${yesNo (Clock.elapsed! () < 60000)}"
     Stdout.line! "two random numbers differ: ${yesNo (Random.u64! () != Random.u64! ())}"

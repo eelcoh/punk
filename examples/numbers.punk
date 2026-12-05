@@ -7,7 +7,7 @@ import Platform.Stdout
 crashing (src/punk/numbers.zig).
 -}
 
-main! () =
+main! _ =
     Stdout.line! "7 // 2 = ${String.fromInt (7 // 2)}, -7 // 2 = ${String.fromInt (-7 // 2)}, 7 // 0 = ${String.fromInt (7 // 0)}"
     Stdout.line! "7 % 3 = ${String.fromInt (7 % 3)}, 7 % 0 = ${String.fromInt (7 % 0)}"
     Stdout.line! "modBy 3 -1 = ${String.fromInt (modBy 3 -1)}, modBy -3 5 = ${String.fromInt (modBy -3 5)}, modBy 0 7 = ${String.fromInt (modBy 0 7)}"

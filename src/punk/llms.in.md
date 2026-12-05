@@ -16,7 +16,7 @@ Everything not listed there works as in Elm.
 | `punk check --json app.punk` | Type-check without building. Problems as JSON on stdout (see "Errors"). Exit code 1 when there are errors. Fast (under a second). |
 | `punk fmt app.punk ...` | Lay files out in the one canonical form. `--check` only lists files that are not formatted. |
 | `punk fmt --stdin --path app.punk` | Format stdin to stdout, resolving imports relative to `app.punk` and leaving it untouched. |
-| `punk run` | Run the app in the current project. |
+| `punk run [-- ARGS...]` | Run the app in the current project, passing the arguments after `--` to it. |
 | `punk build` | Build the current app into `build/<app-name>`. |
 | `punk app.punk [args]` | Build and run a file. |
 | `punk test` | Run the current CLI project's `expect`s or the host tests for a server or TUI project. |
@@ -37,7 +37,7 @@ app [main!] { Platform: platform "cli" }
 
 import Platform.Stdout
 
-main! () =
+main! _ =
     Stdout.line! "Hello"
 ```
 
@@ -267,7 +267,7 @@ from other `!` functions; `main!` is the start. Each effect is one line in a
 block:
 
 ```
-main! () =
+main! _ =
     text = Stdin.readAll! ()
     Stdout.line! "read ${String.fromInt (String.length text)} bytes"
 ```
@@ -502,7 +502,7 @@ Stdin.line! : () => Str              -- one line, "" at the end of the input
 Stdin.readAll! : () => Str
 File.read! : Str => Result Str [FileErr Str]
 File.write! : Str -> Str => Result {} [FileErr Str]   -- path, text
-Arg.list! : () => List Str           -- the arguments after the program name
+Env.get! : Str => Maybe Str         -- "GREETING" reads PUNK_ENV_GREETING
 Clock.now! : () => I64               -- milliseconds since 1970 (Elm's posixToMillis)
 Clock.elapsed! : () => I64           -- milliseconds since the program started
 Random.u64! : () => U64              -- 64 random bits from the OS
@@ -510,7 +510,18 @@ Random.u64! : () => U64              -- 64 random bits from the OS
 
 `File.read!` and `File.write!` only work on files named on the command line
 (`punk app.punk input.txt`); any other path gives `Err (FileErr msg)`. Take
-the path from `Arg.list!`, never write a file name into the program.
+the path from the arguments passed to `main!`.
+
+Run a CLI project with `PUNK_ENV_GREETING=Hello punk run -- Ada` to give it
+the argument `"Ada"` and the setting `GREETING`. With
+`import Platform.Env`, `Env.get! "GREETING"` returns `Just "Hello"`, or
+`Nothing` if it is unset. The `PUNK_ENV_` prefix marks variables that
+the app can read. A built executable receives the same inputs directly,
+as in `PUNK_ENV_GREETING=Hello ./build/hello Ada`.
+
+`main! : List Str => {}` takes the raw arguments after the program name.
+`punk run -- --name Ada` passes `["--name", "Ada"]`, and the app can parse
+that list with a pure function. Use `main! _ = …` to ignore the arguments.
 
 Import what you use: `import Platform.Stdout`, `import Platform.File`, ...
 
@@ -595,6 +606,10 @@ Log.info! : Str => {}                               -- also Log.warn!, Log.error
 
 Header names in a request are lower case.
 
+For a server project, use `punk run -- "Ada Lovelace"` to give the app
+startup arguments. Include `Config.arguments` in the settings decoder.
+The built executable accepts the same arguments directly.
+
 Settings are text the wiring gives by name (environment variables it lists
 in `SETTINGS` in `.punk/host/src/lib.rs`). The `settings` decoder types them;
 the server runs it when it starts and refuses to start, naming every
@@ -603,6 +618,7 @@ never a `Str`: it can't become text, so it can't reach a log or a response.
 
 ```
 Config.text : Str -> Config.Decoder Str             -- the setting with this name: Config.text "BASE_URL"
+Config.arguments : Config.Decoder (List Str)        -- arguments in order, after the program name
 Config.int : Str -> Config.Decoder Int              -- "3600"
 Config.bool : Str -> Config.Decoder Bool            -- "true" or "false"
 Config.secret : Str -> Config.Decoder Secret        -- not empty; a message about it never shows it
@@ -612,6 +628,7 @@ Config.maybe : Config.Decoder a -> Config.Decoder (Maybe a)
 Config.map : (a -> b) -> Config.Decoder a -> Config.Decoder b     -- also map2 .. map6, as Json.Decode
 Config.succeed : a -> Config.Decoder a              -- also Config.fail : Str -> .., Config.andThen
 Config.decode : Config.Decoder a -> List (Str, Str) -> Result a Str   -- for tests: Config.decode settings [("BASE_URL", "x")]
+Config.decodeWithArgs : Config.Decoder a -> List Str -> List (Str, Str) -> Result a Str
 Secret.matches : Str -> Secret -> Bool              -- constant time: Secret.matches token config.apiKey
 Secret.verifyHmacSha256! : List U8 -> List U8 -> Secret => Bool  -- input, MAC, key; HS256 JWTs via the jwt package
 Secret.fromText : Str -> Secret                     -- only in expect/expect! tests (P105); import Platform.Secret

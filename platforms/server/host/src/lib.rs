@@ -370,6 +370,7 @@ fn internal_error() -> Response {
 #[derive(Clone, Default)]
 pub struct Settings {
     pairs: Vec<(String, String)>,
+    args: Vec<String>,
 }
 
 impl Settings {
@@ -395,6 +396,20 @@ impl Settings {
                 Ok(value) => settings.set(*name, value),
                 Err(_) => settings,
             })
+    }
+
+    /// Settings from the named environment variables and the arguments after the program name.
+    pub fn from_process(names: &[&str]) -> std::io::Result<Self> {
+        let mut settings = Self::from_env(names);
+        for (index, arg) in std::env::args_os().enumerate().skip(1) {
+            settings.args.push(arg.into_string().map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("argument {index} is not valid UTF-8"),
+                )
+            })?);
+        }
+        Ok(settings)
     }
 
     /// The names of the settings, in order.
@@ -679,6 +694,12 @@ pub extern "C" fn roc_config_settings() -> RocList<RocPair> {
                     first: RocStr::new(name),
                     second: RocStr::new(value),
                 })
+                // Startup.roc reserves a NUL name for arguments in the existing
+                // settings ABI. A process environment name cannot contain NUL.
+                .chain(app.settings.args.iter().map(|arg| RocPair {
+                    first: RocStr::new("\0"),
+                    second: RocStr::new(arg),
+                }))
                 .collect(),
         )
     })

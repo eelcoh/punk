@@ -21,7 +21,7 @@ example =
     """
 
 
-main! () =
+main! _ =
     grid =
         Grid.parse example
 

@@ -21,9 +21,10 @@ mdBook outside your `PATH`.
 
 - Edit `index.html` and `site.css` to change the homepage. The palette and
   tutorial theme live in `docs/tutorial/theme/workbench.css`.
-- Edit `examples/hello/src/Main.punk` and its golden output to change the
-  example. The build runs it through `punk run`, builds its executable,
-  and checks that both produce the golden output.
+- Edit `examples/hello/src/Main.punk` and its golden outputs to change the
+  example. The build checks both the default and named greetings in
+  `punk run` and in the built executable. The homepage uses the named
+  command supported by the installed version.
 - Keep the install command in the root `README.md` and the tutorial
   installation chapter in sync. The build takes the command from the
   README and checks it against the tutorial.

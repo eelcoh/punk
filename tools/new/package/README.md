@@ -25,8 +25,8 @@ app [main!] { Platform: platform "cli", Library: "@app@/src/main.roc" }
 import Library.Greeting
 import Platform.Stdout
 
-main! : () => {}
-main! () =
+main! : List Str => {}
+main! _ =
     Stdout.line! (Greeting.forName "world")
 ```
 

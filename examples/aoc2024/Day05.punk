@@ -42,7 +42,7 @@ type alias Rules =
     Set (U64, U64)
 
 
-main! () =
+main! _ =
     case parse example of
         Ok { rules, updates } ->
             Stdout.line! "Part 1: ${U64.toStr (part1 rules updates)}"

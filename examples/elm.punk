@@ -5,7 +5,7 @@ import Platform.Stdout
 
 {-| Elm's names in punk: List, Tuple, Maybe, String, compare and Int. -}
 
-main! () =
+main! _ =
     Stdout.line! "range: ${Str.inspect (List.range 1 5)}"
     Stdout.line! "head: ${showMaybe (List.head [3, 4])}, of []: ${showMaybe (List.head [])}"
     Stdout.line! "filter: ${Str.inspect (List.filter (fn n = n > 2) [1, 2, 3, 4])}"

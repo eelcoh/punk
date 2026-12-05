@@ -26,9 +26,10 @@ import Secret
 ## (In this file the arguments are in Roc's order: the decoder a function
 ## works on comes first. punk passes it last.)
 Config := [].{
-    ## Turns the settings (pairs of a name and its text) into an `a`, or says
-    ## what is wrong with them: every setting that is missing or doesn't fit.
-    Decoder(a) :: { run : List((Str, Str)) -> Try(a, List(Problem)) }
+    Inputs : { settings : List((Str, Str)), arguments : List(Str) }
+
+    ## Turns startup inputs into an `a`, or reports the problems with them.
+    Decoder(a) :: { run : Inputs -> Try(a, List(Problem)) }
 
     ## A setting that is missing (its name), or one that is wrong (a message).
     Problem : [Missing(Str), Wrong(Str)]
@@ -36,16 +37,20 @@ Config := [].{
     ## The setting as text, in punk `Config.text "BASE_URL"`.
     text : Str -> Decoder(Str)
     text = |name| {
-        run: |settings| match lookup(settings, name) {
+        run: |inputs| match lookup(inputs.settings, name) {
             Ok(value) => Ok(value)
             Err(NotFound) => Err([Missing(name)])
         },
     }
 
+    ## The command line arguments in order, after the program name.
+    arguments : Decoder(List(Str))
+    arguments = { run: |inputs| Ok(inputs.arguments) }
+
     ## The setting as a whole number: `3600`, `-1`.
     int : Str -> Decoder(I64)
     int = |name| {
-        run: |settings| match lookup(settings, name) {
+        run: |inputs| match lookup(inputs.settings, name) {
             Err(NotFound) => Err([Missing(name)])
             Ok(value) => match I64.from_str(Str.trim(value)) {
                 Ok(n) => Ok(n)
@@ -57,7 +62,7 @@ Config := [].{
     ## The setting as a bool: `true` or `false`.
     bool : Str -> Decoder(Bool)
     bool = |name| {
-        run: |settings| match lookup(settings, name) {
+        run: |inputs| match lookup(inputs.settings, name) {
             Err(NotFound) => Err([Missing(name)])
             Ok(value) => match Str.trim(value) {
                 "true" => Ok(True)
@@ -71,7 +76,7 @@ Config := [].{
     ## empty. A message about it never shows its value.
     secret : Str -> Decoder(Secret)
     secret = |name| {
-        run: |settings| match lookup(settings, name) {
+        run: |inputs| match lookup(inputs.settings, name) {
             Err(NotFound) => Err([Missing(name)])
             Ok(value) =>
                 if Str.is_empty(value) {
@@ -89,7 +94,7 @@ Config := [].{
     ## the name, never the value or its length.
     signing_key : Str -> Decoder(Secret)
     signing_key = |name| {
-        run: |settings| match lookup(settings, name) {
+        run: |inputs| match lookup(inputs.settings, name) {
             Err(NotFound) => Err([Missing(name)])
             Ok(value) =>
                 if Str.count_utf8_bytes(value) < 32 {
@@ -210,11 +215,13 @@ Config := [].{
     ## `Config.decode decoder [("BASE_URL", "https://s.test")]`: for tests of
     ## a decoder. The error has one line per problem.
     decode : List((Str, Str)), Decoder(a) -> Try(a, Str)
-    decode = |settings, decoder| match (decoder.run)(settings) {
-        Ok(value) => Ok(value)
-        Err(problems) => Err(Str.join_with(List.map(problems, describe), "\n"))
-    }
+    decode = |settings, decoder| decode_with_args(settings, decoder, [])
 
-    ## The settings as the wiring gave them.
-    settings_host! : () => List((Str, Str))
+    ## In punk `Config.decodeWithArgs decoder args settings` for tests.
+    decode_with_args : List((Str, Str)), Decoder(a), List(Str) -> Try(a, Str)
+    decode_with_args = |settings, decoder, args|
+        match (decoder.run)({ settings, arguments: args }) {
+            Ok(value) => Ok(value)
+            Err(problems) => Err(Str.join_with(List.map(problems, describe), "\n"))
+        }
 }

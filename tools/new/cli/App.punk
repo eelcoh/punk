@@ -6,9 +6,19 @@ import Platform.Stdout
 {-| @App@: a punk-lang program. Run it with `punk run`.
 -}
 
-main! : () => {}
-main! () =
-    Stdout.line! (greeting "world")
+main! : List Str => {}
+main! args =
+    Stdout.line! (greeting (nameFromArgs args))
+
+
+nameFromArgs : List Str -> Str
+nameFromArgs args =
+    case args of
+        ["--name", name] ->
+            name
+
+        _ ->
+            args |> List.first |> Result.withDefault "world"
 
 
 greeting : Str -> Str
@@ -17,3 +27,6 @@ greeting name =
 
 
 expect greeting "punk" == "Hello, punk!"
+
+
+expect nameFromArgs ["--name", "Ada Lovelace"] == "Ada Lovelace"

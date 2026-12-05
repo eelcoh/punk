@@ -47,7 +47,7 @@ expect toRoute (Http.request Get "/hello") == Just Hello
 | `Time` | as Elm's `Time`: the type `Posix` (a moment, in milliseconds since 1970 UTC), `now! : () => Posix`, `posixToMillis`, `millisToPosix`, `toIso8601 : Posix -> Str` (`"2026-11-24T12:14:20.123Z"`) and `fromIso8601 : Str -> Maybe Posix` (`Z` or an offset) |
 | `Uuid` | the type `Uuid`: `generate! : () => Uuid` (version 7: ids made later sort later), `toString` (lowercase `8-4-4-4-12`), `fromString : Str -> Maybe Uuid` (either case, with or without dashes) |
 | `Random` | `u64! : () => U64` |
-| `Config` | decoders for the app's settings, as Elm's `Json.Decode`: `text "BASE_URL"`, `int`, `bool`, `secret`; `withDefault`, `maybe`; `map` to `map6`, `succeed`, `fail`, `andThen`; `decode decoder [("NAME", "value")]` for tests (see Settings below) |
+| `Config` | decoders for startup arguments (`arguments`) and settings (as Elm's `Json.Decode`): `text "BASE_URL"`, `int`, `bool`, `secret`; `withDefault`, `maybe`; `map` to `map6`, `succeed`, `fail`, `andThen`; `decode decoder [("NAME", "value")]` and `decodeWithArgs decoder args settings` for tests |
 | `Secret` | a password, key or token, from `Config.secret`: it can't become text (`Str.inspect` shows `<secret>`). `matches : Str -> Secret -> Bool` compares in constant time; `fromText` for tests |
 | `Log` | `info!`, `warn!`, `error! : Str => {}` |
 | `Postgres` | `rows! : Row.Decoder a -> Sql.Query => Result (List a) _`, `row!` (at most one row: `Maybe a`), `execute! : Sql.Query => Result U64 _` (rows changed) |

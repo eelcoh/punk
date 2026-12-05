@@ -16,9 +16,12 @@ fn run(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const io = init.io;
     const args = try init.minimal.args.toSlice(arena);
-    if (args.len != 3) fail("expected a project command", .{});
+    if (args.len < 3) fail("expected a project command", .{});
     const compiler = args[1];
     const command = std.meta.stringToEnum(Command, args[2]) orelse fail("unknown project command {s}", .{args[2]});
+    if (command != .run and args.len != 3) fail("expected only a project command", .{});
+    const app_args = try arena.alloc([]const u8, args.len - 3);
+    for (app_args, args[3..]) |*dest, arg| dest.* = arg;
     const command_name = @tagName(command);
     const cwd = std.Io.Dir.cwd();
     const text = cwd.readFileAlloc(io, capabilities.file_name, arena, .limited(1024 * 1024)) catch |err| switch (err) {
@@ -33,11 +36,11 @@ fn run(init: std.process.Init) !void {
     const main_file = manifest.main orelse fail("set [app].main in {s} to the app's .punk file", .{capabilities.file_name});
     cwd.access(io, main_file, .{}) catch |err| fail("{s}: {s}", .{ main_file, @errorName(err) });
     const platform = manifest.platform.?;
-    if (std.meta.stringToEnum(Host, platform)) |host| return runHost(init, compiler, command, manifest, host);
+    if (std.meta.stringToEnum(Host, platform)) |host| return runHost(init, compiler, command, manifest, host, app_args);
     if (!std.mem.eql(u8, platform, "cli")) fail("the {s} platform uses its host to {s} the app", .{ platform, command_name });
 
     const entry = try std.fmt.allocPrint(arena, "./{s}", .{main_file});
-    if (command == .run) return project_run.runOnce(io, compiler, entry);
+    if (command == .run) return project_run.runOnce(arena, io, compiler, entry, app_args);
     if (command == .@"test") return std.process.replace(io, .{ .argv = &.{ compiler, command_name, entry } });
 
     const path = try outputPath(arena, manifest);
@@ -69,7 +72,7 @@ fn findHostManifest(arena: std.mem.Allocator, io: std.Io, host: Host) ![]const u
     fail("the {s} project needs its Rust host at {s}", .{ @tagName(host), path });
 }
 
-fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manifest: capabilities.Manifest, host: Host) !void {
+fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manifest: capabilities.Manifest, host: Host, app_args: []const []const u8) !void {
     const arena = init.arena.allocator();
     const io = init.io;
     const cwd = std.Io.Dir.cwd();
@@ -94,7 +97,8 @@ fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manif
     } else {
         // Cargo runs in the host directory for its toolchain. The app runs
         // from the project directory so its relative file paths work there.
-        return std.process.replace(io, .{ .argv = &.{executable} });
+        const argv = try std.mem.concat(arena, []const u8, &.{ &.{executable}, app_args });
+        return std.process.replace(io, .{ .argv = argv });
     }
 }
 

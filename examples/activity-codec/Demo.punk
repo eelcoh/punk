@@ -26,8 +26,8 @@ expect normalize sample == Ok "{\"title\":\"Read the code\",\"active\":true}"
 expect Result.isErr (normalize "{\"active\":true}")
 
 
-main! : () => {}
-main! () =
+main! : List Str => {}
+main! _ =
     payload =
         Stdin.readAll! ()
 

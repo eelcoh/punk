@@ -25,9 +25,37 @@ work=$(pwd -P)
     "$punk" test
     out=$("$punk" run 2>&1)
     [ "$out" = "Hello, world!" ] || { echo "new.sh: hello says \"$out\""; exit 1; }
+    [ "$("$punk" run -- 'Ada Lovelace')" = "Hello, Ada Lovelace!" ]
+    [ "$("$punk" run -- --name 'Ada Lovelace')" = "Hello, Ada Lovelace!" ]
+    [ "$("$punk" run -- --help)" = "Hello, --help!" ]
     "$punk" build
     out=$(./build/hello)
     [ "$out" = "Hello, world!" ] || { echo "new.sh: built hello says \"$out\""; exit 1; }
+    [ "$(./build/hello 'Ada Lovelace')" = "Hello, Ada Lovelace!" ]
+
+    cat > src/Main.punk <<'EOF'
+module Main exposing (main!)
+
+import Platform.Env
+import Platform.Stdout
+
+
+main! : List Str => {}
+main! _ =
+    case Env.get! "GREETING" of
+        Just value ->
+            Stdout.line! value
+
+        Nothing ->
+            Stdout.line! "missing"
+EOF
+    "$punk" fmt src/Main.punk
+    "$punk" check --json src/Main.punk
+    [ "$(GREETING=ambient "$punk" run)" = "missing" ]
+    [ "$(PUNK_ENV_GREETING='Hello, Ada!' "$punk" run)" = "Hello, Ada!" ]
+    "$punk" build
+    [ "$(PUNK_ENV_GREETING= ./build/hello)" = "" ]
+    [ "$(PUNK_ENV_GREETING='Hello, Ada!' ./build/hello)" = "Hello, Ada!" ]
 )
 
 sh "$root/tools/new/new.sh" package my-library checkout/my-library
@@ -58,8 +86,8 @@ app [main!] { Platform: platform "cli", Library: "checkout/my-library/src/main.r
 import Library.Greeting
 import Platform.Stdout
 
-main! : () => {}
-main! () =
+main! : List Str => {}
+main! _ =
     Stdout.line! (Greeting.forName "world")
 EOF
 out=$("$punk" Consumer.punk)
@@ -101,8 +129,89 @@ out=$(XDG_CACHE_HOME="$work/xdg" "$punk" ByUrl.punk)
     "$punk" check --schema src/Main.punk | grep -q 'src/capabilities.json is up to date'
     test ! -e src/schema.sql
     "$punk" test
+
+    # Give the app a startup argument and an allowlisted environment setting.
+    sed -i.bak '/^pub const SETTINGS:/s/\[\];$/["GREETING"];/' .punk/host/src/lib.rs
+    cat > src/Main.punk <<'EOF'
+module Main exposing (Settings, main)
+
+import Platform.Config
+import Platform.Http exposing [Request, Response]
+
+
+type alias Settings =
+    { greeting : Str
+    , args : List Str
+    }
+
+
+settings : Config.Decoder Settings
+settings =
+    Config.map2 (fn greeting args = { greeting = greeting, args = args })
+        (Config.text "GREETING")
+        Config.arguments
+
+
+main =
+    { settings = settings, handle! = handle! }
+
+
+handle! : Settings -> Request => Response
+handle! config _ =
+    { status = 200
+    , headers = []
+    , body = Str.toUtf8 "${config.greeting}: ${String.join "|" config.args}"
+    }
+
+
+expect
+    Config.decodeWithArgs settings ["Ada", "--", ""] [("GREETING", "Hello")]
+        == Ok { greeting = "Hello", args = ["Ada", "--", ""] }
+EOF
+    "$punk" fmt src/Main.punk
+    "$punk" check --json src/Main.punk
+    "$punk" test src/Main.punk
     "$punk" build
     test -x build/hello-http
+    python3 - "$punk" <<'PY'
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+
+with socket.socket() as listener:
+    listener.bind(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+
+env = dict(os.environ, HOST="127.0.0.1", PORT=str(port), GREETING="Hello")
+url = f"http://127.0.0.1:{port}/"
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+command = [sys.argv[1], "run", "--", "Ada Lovelace", "--", ""]
+with subprocess.Popen(command, env=env) as server:
+    try:
+        deadline = time.monotonic() + 30
+        while True:
+            if server.poll() is not None:
+                raise RuntimeError(f"server exited with {server.returncode}")
+            try:
+                with opener.open(url, timeout=1) as response:
+                    body = response.read().decode()
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
+            else:
+                assert body == "Hello: Ada Lovelace|--|", repr(body)
+                break
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+PY
 )
 
 "$punk" new server --db postgres my-notes

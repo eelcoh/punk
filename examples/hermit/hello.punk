@@ -10,7 +10,7 @@ randomness and the list builtins work there. See platforms/cli/hermit.
 It runs natively too, with the same output.
 -}
 
-main! () =
+main! _ =
     Stdout.line! "Hallo vanuit een punk-unikernel!"
     squares =
         List.range 1 10 |> List.map (fn n = n * n)

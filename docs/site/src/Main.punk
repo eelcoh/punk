@@ -1,16 +1,21 @@
 module Main exposing (main!)
 
-import Platform.Arg
 import Platform.File
 import Platform.Stderr
 import Platform.Stdout
 
 
-main! : () => {}
-main! () =
-    case Arg.list! () of
-        [templatePath, examplePath, outputPath, installPath] ->
-            case renderFiles! templatePath examplePath outputPath installPath of
+main! : List Str => {}
+main! args =
+    case args of
+        [ templatePath
+        , examplePath
+        , outputPath
+        , installPath
+        , namedCommand
+        , namedOutputPath
+        ] ->
+            case renderFiles! templatePath examplePath outputPath installPath namedCommand namedOutputPath of
                 Ok page ->
                     Stdout.write! page
 
@@ -18,11 +23,11 @@ main! () =
                     Stderr.line! "website: ${reason}"
 
         _ ->
-            Stderr.line! "website: give the template, example, example output, and install command"
+            Stderr.line! "website: give the template, example, example output, install command, named command and named output"
 
 
-renderFiles! : Str -> Str -> Str -> Str => Result Str _
-renderFiles! templatePath examplePath outputPath installPath =
+renderFiles! : Str -> Str -> Str -> Str -> Str -> Str => Result Str _
+renderFiles! templatePath examplePath outputPath installPath namedCommand namedOutputPath =
     template =
         try File.read! templatePath
 
@@ -35,11 +40,14 @@ renderFiles! templatePath examplePath outputPath installPath =
     install =
         try File.read! installPath
 
-    Ok (render template example output install)
+    namedOutput =
+        try File.read! namedOutputPath
+
+    Ok (render template example output install namedCommand namedOutput)
 
 
-render : Str -> Str -> Str -> Str -> Str
-render template example output install =
+render : Str -> Str -> Str -> Str -> Str -> Str -> Str
+render template example output install namedCommand namedOutput =
     installHtml =
         install
             |> String.trim
@@ -51,6 +59,10 @@ render template example output install =
         |> String.replace
             "{{EXAMPLE_OUTPUT}}"
             (escapeHtml (String.trimRight output))
+        |> String.replace "{{NAMED_COMMAND}}" (escapeHtml namedCommand)
+        |> String.replace
+            "{{NAMED_OUTPUT}}"
+            (escapeHtml (String.trimRight namedOutput))
         |> String.replace "{{INSTALL_COMMAND}}" installHtml
 
 

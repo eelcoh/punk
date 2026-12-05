@@ -30,7 +30,7 @@ describe result =
             "overflow"
 
 
-main! () =
+main! _ =
     Stdout.line! "share: ${describe (shareCost 2 350 100 50 3)}"
     Stdout.line! "multiplication: ${describe (shareCost 2 I64.highest 0 0 2)}"
     Stdout.line! "addition: ${describe (shareCost 1 I64.highest 1 0 2)}"

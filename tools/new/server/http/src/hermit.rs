@@ -27,7 +27,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     tracing::info!("@app@ listens on http://{}", listen.addr);
-    let settings = Settings::from_env(@crate@::SETTINGS);
+    let settings = Settings::from_process(@crate@::SETTINGS)?;
     let app = @crate@::init(StdClock::new(), HermitRandom::new()?, settings)?;
     ambit_server_hermit::serve(app, listen)?;
     Ok(())

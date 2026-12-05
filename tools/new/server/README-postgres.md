@@ -48,6 +48,10 @@ and no other environment variables. A setting that is missing or doesn't fit sto
 when it starts, with a message for each one. A `Secret` can't be turned into text, so it can't
 end up in a log or a response.
 
+Use `punk run -- Ada` to pass startup arguments to the app. Include
+`Config.arguments` in its settings decoder to pass the list to `handle!`.
+The built executable accepts those arguments directly as in `./build/@app@ Ada`.
+
 ## In a container
 
 `Dockerfile` builds the server as one static program on an image with nothing else in it

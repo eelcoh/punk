@@ -289,6 +289,7 @@ list! () =
     Ok (json 200 (E.list encodeNote found))
 
 
+-- ANCHOR: create-note
 create! : List U8 => Result Response _
 create! body =
     case decodeBody newNote body of
@@ -308,6 +309,8 @@ create! body =
 
             Ok (json 201 (encodeNote note))
 
+
+-- ANCHOR_END: create-note
 
 show! : Uuid => Result Response _
 show! id =
@@ -455,6 +458,7 @@ expect! "a note can be deleted once"
     Sim.equal! 404 (Sim.request! (Http.request Get "/notes/n1")).status
 
 
+-- ANCHOR: expect-bad-body
 expect! "a bad body is a 400 that says why"
     answer =
         Sim.request! (withKey "POST" "/notes" "{\"title\": \"no body\"}")
@@ -462,6 +466,8 @@ expect! "a bad body is a 400 that says why"
     Sim.equal! 400 answer.status
     Sim.check! "the answer is an error" (String.startsWith "{\"error\":" (bodyText answer))
 
+
+-- ANCHOR_END: expect-bad-body
 
 -- ANCHOR: expect-key
 expect! "writing needs the API key"

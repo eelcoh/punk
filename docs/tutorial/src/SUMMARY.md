@@ -13,6 +13,7 @@
 - [As a unikernel](unikernel.md)
 - [Users with tokens](users.md)
 - [Simulations](simulations.md)
+- [Follow a request through the notes app](notes-walkthrough.md)
 - [Next steps](next.md)
 
 # About punk-lang
@@ -28,3 +29,8 @@
 - [Language reference](reference.md)
 - [Package documentation](package-api.md)
     - [punk-jwt API](punk-jwt-api.md)
+
+# Try punk-lang
+
+- [Playground](playground.md)
+- [Notebook prototype](notebook.md)

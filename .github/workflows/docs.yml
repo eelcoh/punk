@@ -9,7 +9,11 @@ on:
     paths: &website_inputs
       - 'docs/**'
       - 'examples/**'
-      - 'src/punk/llms.txt'
+      - 'packages/json/**'
+      - 'platforms/browser/**'
+      - 'src/punk/**'
+      - 'build.zig'
+      - 'build.zig.zon'
       - 'test/golden/expected/hello*.out'
       - 'README.md'
       - 'install.sh'
@@ -31,7 +35,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:
@@ -42,10 +46,20 @@ jobs:
           curl -fsSL "https://github.com/rust-lang/mdBook/releases/download/v$MDBOOK_VERSION/mdbook-v$MDBOOK_VERSION-x86_64-unknown-linux-gnu.tar.gz" \
             | tar -xz -C "$RUNNER_TEMP/mdbook"
           echo "$RUNNER_TEMP/mdbook" >> "$GITHUB_PATH"
+      - name: Install Zig
+        uses: xyzzylabs/setup-zig@09d85d9dbb73308882e7a26e61a8f706eed40df1 # ratchet:xyzzylabs/setup-zig@v1.0.2
+        with:
+          version: 0.17.1
+          use-cache: false
       - name: Install published punk-lang
         run: |
           PUNK_HOME="$RUNNER_TEMP/punk" PUNK_BIN_DIR="$RUNNER_TEMP/punk-bin" sh install.sh
           echo "$RUNNER_TEMP/punk-bin" >> "$GITHUB_PATH"
+      - name: Build and verify the browser examples
+        run: |
+          zig build browser-runner -Doptimize=ReleaseSmall
+          PUNK="$(command -v punk)" zig build browser-counter
+          node docs/tutorial/browser/check.mjs
       - name: Build the homepage and tutorial
         run: sh docs/site/build.sh
       # An {{#include file:anchor}} whose anchor is gone gives an empty code

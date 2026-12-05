@@ -113,3 +113,10 @@ language, the command and the `.punk` files are `punk`; "punk-lang" is the
 name to search for. You will still meet
 "punkroc" in one place: the branch of eelcoh/roc that holds the Roc punk is
 built on.
+
+## Browser execution
+
+The [browser counter](browser-counter/index.html) is compiled directly to
+WebAssembly through Roc. Its browser host passes a count as an unsigned
+64-bit integer and renders the return value. The [playground](playground.md)
+uses a separate WebAssembly interpreter so it can run edited source locally.

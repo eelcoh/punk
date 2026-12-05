@@ -30,6 +30,9 @@ mdBook outside your `PATH`.
   README and checks it against the tutorial.
 - Update the language reference through `src/punk/gen_llms.py`. The site
   renders it at `reference.html` and publishes the original at `llms.txt`.
+- Format Punk examples with `punk fmt` and label their code fences `punk`.
+  The site build registers Punk with mdBook's highlighter, which the homepage
+  also uses.
 
 The docs workflow assembles and checks the same tree for pull requests.
 It publishes from `main` through the repository's existing GitHub Pages

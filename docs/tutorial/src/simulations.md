@@ -27,11 +27,11 @@ the notes API of the pages before [Users with tokens](users.md).
 
 Add them at the end of `src/Main.punk`:
 
-```elm
+```punk
 import Platform.Sim exposing [Simulation]
 ```
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes/Notes.punk:simulations}}
 ```
 
@@ -72,7 +72,7 @@ punk-server = { path = "...", features = ["sim"] }
 An app made with `punk new server --db postgres` has both already. Each run gets a
 schema of its own in the test database:
 
-```
+```sh
 PUNK_TEST_POSTGRES=postgres://localhost/notes punk test
 ```
 
@@ -81,7 +81,7 @@ PUNK_TEST_POSTGRES=postgres://localhost/notes punk test
 Say the list forgot a note now and then. A simulation that fails says which
 one, with which seed, and what it saw:
 
-```
+```text
 simulation "notes made at the same time are all kept" failed with seed 7 (PUNK_SIM_SEED=7 runs only that seed):
   - expected 4, got 3
 ```

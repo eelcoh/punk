@@ -7,7 +7,7 @@ This page explains why there are three, and where each one sits.
 
 ## The layers
 
-```
+```text
  you write             app.punk, its tests, its queries                 punk
  ──────────────────────────────────────────────────────────────────────────────
  the compiler          punk translator → Roc type checker → code        Zig

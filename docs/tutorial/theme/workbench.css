@@ -69,12 +69,30 @@ html.navy {
   color: var(--text);
 }
 
-.navy .hljs-keyword {
+.navy .hljs-keyword,
+.specimen .hljs-keyword {
   color: var(--keyword);
 }
 
-.navy .hljs-string {
+.navy .hljs-string,
+.specimen .hljs-string {
   color: var(--string);
+}
+
+:is(.navy, .specimen) .language-punk .hljs-comment {
+  color: var(--muted);
+}
+
+:is(.navy, .specimen) .language-punk :is(.hljs-number, .hljs-literal) {
+  color: var(--accent);
+}
+
+:is(.navy, .specimen) .language-punk .hljs-type {
+  color: var(--muted);
+}
+
+:is(.navy, .specimen) .language-punk .hljs-subst {
+  color: var(--text);
 }
 
 .navy :is(a, button, input):focus-visible {

@@ -77,7 +77,10 @@ fi
 
 "${MDBOOK:-mdbook}" build docs/tutorial
 book=docs/tutorial/book
+# Register Punk before mdBook highlights its language-tagged blocks.
+printf '\n' >> "$book/highlight.js"
+cat docs/site/punk-highlight.js >> "$book/highlight.js"
 cp "$work/index.html" "$book/index.html"
-cp docs/site/site.css docs/site/copy-install.js src/punk/llms.txt "$book/"
+cp docs/site/site.css docs/site/site.js src/punk/llms.txt "$book/"
 cmp src/punk/llms.txt "$book/llms.txt"
 python3 docs/site/check_links.py "$book"

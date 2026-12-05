@@ -30,6 +30,7 @@ Commands:
   test       Test a project or a .punk file
   fmt        Format .punk files
   review     Summarize an app's capabilities and data policies
+  docs       Write Markdown documentation for a package
   bundle     Package a library for distribution
   version    Show the punk-lang version
 
@@ -80,6 +81,9 @@ EOF
         fi ;;
     review)
         exec "$prefix/libexec/punk-review" "$@" ;;
+    docs)
+        shift
+        exec "$prefix/libexec/punk-docs" "$@" ;;
     fmt)
         for arg in "$@"; do
             case "$arg" in

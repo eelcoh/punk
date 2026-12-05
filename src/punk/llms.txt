@@ -19,6 +19,7 @@ Everything not listed there works as in Elm.
 | `punk fmt --stdin --path app.punk` | Format stdin to stdout, resolving imports relative to `app.punk` and leaving it untouched. |
 | `punk run [-- ARGS...]` | Run the app in the current project, passing the arguments after `--` to it. |
 | `punk build` | Build the current app into `build/<app-name>`. |
+| `punk docs [punk.toml]` | Write a package's public API as Markdown. |
 | `punk app.punk [args]` | Build and run a file. |
 | `punk test` | Run the current CLI project's `expect`s or the host tests for a server or TUI project. |
 | `punk test app.punk` | Run the `expect` tests in the file. |
@@ -2754,6 +2755,8 @@ List modules in `[package].exposes` when callers should import them directly. Us
 each module's `exposing` list to make its types and operations discoverable.
 Document inputs, errors and the behavior callers can rely on, and keep
 implementation helpers private where the module boundaries allow it.
+Use `{-| … -}` comments before the public declarations and `punk docs`
+to generate the API page from the package's exposed modules.
 
 Keep a reusable package independent of the consumer's platform. Let the
 app acquire values such as the current time and pass them into pure

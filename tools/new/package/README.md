@@ -13,6 +13,7 @@ punk check --schema punk.toml
 punk fmt --check src/Greeting.punk test/PackageTest.punk
 punk check --json test/PackageTest.punk
 punk test test/PackageTest.punk
+punk docs > API.md
 ```
 
 An app beside the `@app@/` checkout can declare the package in its root
@@ -34,6 +35,10 @@ Paths in a manifest start at its project directory. Paths in a program
 header start at the program file. The library receives data from the app,
 which holds the platform capabilities. `AGENTS.md` links to the package
 style guidance.
+
+`punk docs` writes Markdown from the package's public declarations and
+their doc comments. Put a `{-| … -}` comment directly above a public type
+or function annotation to explain its contract.
 
 ## Publish
 

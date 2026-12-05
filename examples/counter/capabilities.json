@@ -1,9 +1,0 @@
-{
-  "platform": "tui",
-  "capabilities": {
-    "clock": true
-  },
-  "uses": [
-    { "capability": "clock", "code": "Clock.every", "file": "Counter.punk", "line": 56 }
-  ]
-}

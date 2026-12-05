@@ -1186,7 +1186,7 @@ Written by an agent that had only this file, on the first try.
 
 ### A server: ambit's link shortener
 
-@@example shortener/Shortener.punk@@
+@@example shortener/src/Main.punk@@
 
 ### The same shortener with its links in Postgres
 
@@ -1197,7 +1197,7 @@ Written by an agent that had only this file, on the first try.
 The smallest one; `examples/library/Library.punk` is crossload's
 library view (sorting, marking, searching), with its tests on ambit's sim.
 
-@@example counter/Counter.punk@@
+@@example counter/src/Main.punk@@
 
 ## Style
 
@@ -1221,9 +1221,9 @@ shapes distinct names, such as `decodeCreateInput` for a request body.
 
 `Activity.punk` owns a type and an encoder and decoder for its JSON shape.
 
-@@example activity-codec/Activity.punk@@
+@@example activity-codec/src/Activity.punk@@
 
-The app declares `Json: "json"` and imports `Activity`. Run `punk test` on
+The app declares `Json = "json"` in `punk.toml` and imports `Activity`. Run `punk test` on
 the app so the module's package imports resolve in the app's context.
 
 ### Design a package API
@@ -1267,7 +1267,7 @@ normalize payload =
 The example app puts the transformations in a pipeline. Its `main!` reads
 and writes, and its pure `normalize` function can be tested with a string.
 
-@@example activity-codec/Demo.punk@@
+@@example activity-codec/src/Main.punk@@
 
 In a server, keep routing, validation, query construction and response
 encoding pure. Read the clock, generate IDs, run queries and log in the

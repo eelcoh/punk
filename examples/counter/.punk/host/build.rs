@@ -1,4 +1,4 @@
-//! Compiles the punk app (`../Counter.punk`) with punk's compiler into `libapp.a`, and
+//! Compiles the punk app (`../../src/Main.punk`) with punk's compiler into `libapp.a`, and
 //! links it into this crate. The compiler is `zig-out/bin/punk` of this repository (run
 //! `zig build` first), or the one in the `PUNK` environment variable.
 
@@ -7,15 +7,24 @@ use std::process::Command;
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let repo = manifest.join("../../..");
-    let app = manifest.join("../Counter.punk");
+    let project = manifest.join("../..");
+    let repo = project.join("../..");
+    let app = std::env::var_os("PUNK_ENTRY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| project.join("src/Main.punk"));
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let punk = std::env::var_os("PUNK")
         .map(PathBuf::from)
         .unwrap_or_else(|| repo.join("zig-out/bin/punk"));
 
     println!("cargo:rerun-if-env-changed=PUNK");
-    println!("cargo:rerun-if-changed={}", app.display());
+    println!("cargo:rerun-if-env-changed=PUNK_ENTRY");
+    let source_dir = app.parent().unwrap();
+    println!("cargo:rerun-if-changed={}", source_dir.display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        project.join("punk.toml").display()
+    );
     println!("cargo:rerun-if-changed={}", punk.display());
     for dir in ["platforms/tui", "packages/json"] {
         for entry in std::fs::read_dir(repo.join(dir)).unwrap().flatten() {

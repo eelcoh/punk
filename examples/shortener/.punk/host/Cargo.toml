@@ -1,13 +1,13 @@
 [package]
 name = "punk-shortener"
-description = "ambit's link shortener, written in punk (../Shortener.punk), on punk's server platform."
+description = "ambit's link shortener, written in punk (../../src/Main.punk), on punk's server platform."
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 # The library is called `shortener`, with the same `init` and `Config` as
 # ambit's apps/shortener, so that ambit's spec runs unchanged against it
-# (tests/spec.rs). `build.rs` compiles Shortener.punk with `punk build`.
+# (tests/spec.rs). `build.rs` compiles Main.punk with `punk build`.
 [lib]
 name = "shortener"
 path = "src/lib.rs"
@@ -20,7 +20,7 @@ path = "src/main.rs"
 [dependencies]
 ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "d039ab5afb81fe81faa5ce00c41e937e4879ea85" }
 ambit-server = { git = "https://github.com/eelcoh/ambit", rev = "d039ab5afb81fe81faa5ce00c41e937e4879ea85" }
-punk-server = { path = "../../../platforms/server/host" }
+punk-server = { path = "../../../../platforms/server/host" }
 
 # The wiring on Linux and macOS (src/main.rs): ambit's native backend, locked down.
 [target.'cfg(not(target_os = "hermit"))'.dependencies]
@@ -35,8 +35,8 @@ ambit-server-hermit = { git = "https://github.com/eelcoh/ambit", rev = "d039ab5a
 hermit = { git = "https://github.com/hermit-os/hermit-rs.git", tag = "hermit-0.13.2", default-features = false, features = ["acpi", "pci", "tcp", "dhcpv4", "virtio-net"] }
 
 [dev-dependencies]
-# The app's own simulations (`simulations` in ../Shortener.punk): tests/simulations.rs.
-punk-server = { path = "../../../platforms/server/host", features = ["sim"] }
+# The app's own simulations (`simulations` in ../../src/Main.punk): tests/simulations.rs.
+punk-server = { path = "../../../../platforms/server/host", features = ["sim"] }
 ambit-server-sim = { git = "https://github.com/eelcoh/ambit", rev = "d039ab5afb81fe81faa5ce00c41e937e4879ea85" }
 
 [profile.release]

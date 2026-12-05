@@ -11,7 +11,7 @@ with `update : Msg -> Model -> (Model, Cmd Msg)`, `view : Model -> View` and
 `subscriptions : Model -> Sub Msg`. The app does no effects itself: it
 returns `Cmd`s, and the platform answers with a `Msg`. Keys, pastes, the
 terminal's size and timers reach `update` only through `subscriptions`.
-`examples/library/Library.punk` and `examples/counter/Counter.punk` are the
+`examples/library/Library.punk` and `examples/counter/src/Main.punk` are the
 models.
 
 ## Steps

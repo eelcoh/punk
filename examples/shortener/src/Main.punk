@@ -1,4 +1,4 @@
-module Shortener exposing (Settings, main)
+module Main exposing (Settings, main)
 
 import Platform.Http exposing [Request, Response]
 import Platform.Clock

@@ -42,7 +42,7 @@ greeting greet name =
     "${greet}, ${name}!"
 
 
-main! () =
+main! _ =
     numbers =
         [1, 2, 3, 4, 5]
 

@@ -7,7 +7,7 @@ platform ""
         simulations : List(Sim.Simulation),
         punk_expects : List(Sim.Simulation),
     }
-    exposes [Http, HttpClient, Arg, Clock, Random, Kv, Config, Secret, Time, Uuid, Log, Postgres, Sql, Row, Db, Mongo, Bson, Doc, Filter, Update, Sim]
+    exposes [Http, HttpClient, Clock, Random, Kv, Config, Secret, Time, Uuid, Log, Postgres, Sql, Row, Db, Mongo, Bson, Doc, Filter, Update, Sim]
     packages {}
     provides {
         "roc_check_settings": check_settings_for_host!,
@@ -18,9 +18,8 @@ platform ""
         "roc_expect": expect_for_host!,
     }
     hosted {
-        "roc_arg_list": Arg.list!,
         "roc_clock_now": Clock.now!,
-        "roc_config_settings": Config.settings_host!,
+        "roc_config_settings": Startup.settings_host!,
         "roc_http_send": HttpClient.send_host!,
         "roc_kv_delete": Kv.delete!,
         "roc_kv_get": Kv.get_host!,
@@ -61,7 +60,6 @@ platform ""
         x64v1elf: { inputs: [app], output: Archive },
     }
 
-import Arg
 import Http
 import HttpClient
 import Clock
@@ -80,6 +78,7 @@ import Row
 import Secret
 import Sim
 import Sql
+import Startup
 import Time
 import Uuid
 
@@ -89,7 +88,7 @@ import Uuid
 ## start.
 check_settings_for_host! : {} => Str
 check_settings_for_host! = |{}|
-    match Config.decode(Config.settings_host!(), main.settings) {
+    match Startup.decode!(main.settings) {
         Ok(_) => ""
         Err(problems) => problems
     }
@@ -100,7 +99,7 @@ check_settings_for_host! = |{}|
 ## host's threads. They fit, since the host checked them at the start.
 handle_for_host! : Str, Str, Str, List((Str, Str)), List(U8) => Http.Response
 handle_for_host! = |method, path, query, headers, body|
-    match Config.decode(Config.settings_host!(), main.settings) {
+    match Startup.decode!(main.settings) {
         Ok(settings) => (main.handle!)(settings, { method, path, query, headers, body })
         Err(_) => { status: 500, headers: [], body: Str.to_utf8("bad settings\n") }
     }

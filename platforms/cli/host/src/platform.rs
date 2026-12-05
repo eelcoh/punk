@@ -2,7 +2,7 @@
 //! `abi.rs` turns Roc's values into the plain Rust ones these functions take.
 //!
 //! The app gets authority only through what's here (DESIGN.md of ambit): the program's own input
-//! and output, the arguments, explicitly supplied settings, a clock, randomness, and the files
+//! and output, explicitly supplied settings, a clock, randomness, and the files
 //! the user named on the command line.
 #![forbid(unsafe_code)]
 
@@ -16,8 +16,6 @@ use ambit_cli_native::{OsRandom, StdClock};
 
 /// Everything the app may use, made by the wiring before the app runs.
 pub struct Caps {
-    /// The arguments after the program's name.
-    pub args: Vec<String>,
     settings: HashMap<String, String>,
     clock: StdClock,
     random: OsRandom,
@@ -35,7 +33,6 @@ struct WriteTarget {
 impl Caps {
     pub fn new(args: &Args) -> Self {
         Self {
-            args: args.list().iter().skip(1).cloned().collect(),
             settings: std::env::vars_os()
                 .filter_map(|(name, value)| {
                     let name = name.to_str()?.strip_prefix("PUNK_ENV_")?;

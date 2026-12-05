@@ -6,6 +6,6 @@ total : List Int -> Int
 total numbers =
     List.sum numbers
 
-main! () =
+main! _ =
     Stdout.line! (String.fromInt (totl [1, 2, 3]))
     Stderr.line! "done"

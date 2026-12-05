@@ -445,8 +445,9 @@ uses `try` to propagate the errors.
 
 `platforms/cli` is punk's platform for command-line programs: `Stdout`,
 `Stderr`, `Stdin.line!` and `Stdin.readAll!`, `File.read!` and
-`File.write!` (only for files named on the command line), `Arg.list!`,
-`Clock` and `Random`. Its host is Rust, on ambit's cli platform. See
+`File.write!` (only for files named on the command line), `Env`, `Clock`
+and `Random`. Its Rust host passes startup arguments to `main!` as
+`List Str`. See
 `platforms/cli/README.md`.
 
 `platforms/server` is for HTTP servers (`platforms/server/README.md`), and

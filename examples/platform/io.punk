@@ -3,13 +3,12 @@ app [main!] { Platform: platform "cli" }
 import Platform.Stdout
 import Platform.Stdin
 import Platform.File
-import Platform.Arg
 
 
 {-| punk's platform: the command line, files and standard input. -}
 
-main! () =
-    case Arg.list! () of
+main! args =
+    case args of
         [path] ->
             case File.read! path of
                 Ok text ->

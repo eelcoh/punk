@@ -11,7 +11,8 @@ punk fmt src/Main.punk        # format it
 punk check src/Main.punk      # check it, without running
 ```
 
-Read startup arguments with `Arg.list! ()` after `import Platform.Arg`.
+Read startup arguments from `main!`'s `List Str` parameter.
+The starter also handles `punk run -- --name Ada`.
 To supply a setting, run `PUNK_ENV_GREETING=Hello punk run -- Ada` and
 read it with `Env.get! "GREETING"` after `import Platform.Env`.
 

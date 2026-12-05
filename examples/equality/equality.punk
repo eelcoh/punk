@@ -1,7 +1,6 @@
 app [main!] { Platform: platform "cli", Json: "json" }
 
 import Platform.Stdout
-import Platform.Arg
 import Json.Value
 
 
@@ -38,10 +37,7 @@ parsed text =
             JNull
 
 
-main! () =
-    args =
-        Arg.list! ()
-
+main! args =
     n =
         if List.isEmpty args then
             1

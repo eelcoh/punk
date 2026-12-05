@@ -10,7 +10,6 @@ solutions. Its host is written in Rust, on [ambit](https://github.com/eelcoh/amb
 | `Stderr` | `line! : Str => {}` |
 | `Stdin` | `line! : () => Str` (one line, empty at the end), `readAll! : () => Str` |
 | `File` | `read! : Str => Result Str [FileErr Str]`, `write! path text`, only for files named on the command line |
-| `Arg` | `list! : () => List Str` (the arguments after the program's name) |
 | `Env` | `get! : Str => Maybe Str` (a setting supplied with the `PUNK_ENV_` prefix) |
 | `Clock` | `now! : () => I64` (milliseconds since 1970), `elapsed! : () => I64` (milliseconds since the start) |
 | `Random` | `u64! : () => U64` (64 random bits from the OS) |
@@ -20,10 +19,10 @@ app [main!] { Platform: platform "cli" }
 
 import Platform.Stdout
 import Platform.File
-import Platform.Arg
 
-main! () =
-    case Arg.list! () of
+main! : List Str => {}
+main! args =
+    case args of
         [path] ->
             case File.read! path of
                 Ok text -> Stdout.line! "${String.fromInt (String.length text)} bytes"
@@ -36,7 +35,13 @@ main! () =
 
 Run a project with `punk run -- "Ada Lovelace"` to give the app one argument.
 Use `punk run app.punk "Ada Lovelace"` for a file or `./build/hello "Ada Lovelace"`
-for a built executable. The app reads the arguments with `Arg.list! ()`.
+for a built executable. The host gives `main!` a `List Str` containing the
+arguments in order after the program name. Parse flags in punk so that
+`punk run -- --name "Ada Lovelace"` can mean what your app needs.
+
+To migrate an older app, change `main! : () => {}` to
+`main! : List Str => {}` and replace `Arg.list! ()` with the parameter of
+`main!`. Use `main! _ = …` when the app ignores its arguments.
 
 With `import Platform.Env`, `Env.get! "GREETING"` reads the value of
 `PUNK_ENV_GREETING` as `Just value`, or returns `Nothing` if it is unset.

@@ -139,9 +139,9 @@ punk run
 ```
 
 Server projects can also take startup arguments. For example, run
-`punk run -- "Ada Lovelace"` and read the arguments with
-`Arg.list! ()` after adding `import Platform.Arg`. The built executable
-accepts the same arguments directly.
+`punk run -- "Ada Lovelace"` and add a decoder for `Config.arguments`
+to include the raw list in the settings passed to `handle!`. The built
+executable accepts the same arguments directly.
 If you created the server before this feature, update the `punk-server`
 dependency and use `Settings::from_process(SETTINGS)?` in the Rust host
 where it reads the startup settings.

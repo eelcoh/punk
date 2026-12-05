@@ -15,7 +15,7 @@ type alias Counts =
     Dict U64 U64
 
 
-main! () =
+main! _ =
     stones =
         example
             |> Str.splitOn " "

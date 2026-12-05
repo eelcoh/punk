@@ -1,12 +1,11 @@
 platform ""
     requires {
-        main! : () => {}
+        main! : List(Str) => {}
     }
-    exposes [Stdout, Stderr, Stdin, File, Arg, Env, Clock, Random]
+    exposes [Stdout, Stderr, Stdin, File, Env, Clock, Random]
     packages {}
     provides { "roc_main": main_for_host! }
     hosted {
-        "roc_arg_list": Arg.list!,
         "roc_clock_elapsed": Clock.elapsed!,
         "roc_clock_now": Clock.now!,
         "roc_env_get": Env.get_host!,
@@ -28,7 +27,6 @@ platform ""
         x64v1elf: { inputs: [app], output: Archive },
     }
 
-import Arg
 import Clock
 import Env
 import File
@@ -37,5 +35,5 @@ import Stdout
 import Stderr
 import Stdin
 
-main_for_host! : () => {}
+main_for_host! : List(Str) => {}
 main_for_host! = main!

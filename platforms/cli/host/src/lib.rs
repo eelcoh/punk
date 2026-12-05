@@ -24,13 +24,13 @@ use roc::{RocList, RocStr, RocTry};
 
 #[cfg(not(test))]
 unsafe extern "C" {
-    /// The app: `main_for_host!` of `platforms/cli/main.roc`, which takes and returns nothing.
-    fn roc_main();
+    /// The app takes ownership of the arguments after the program name.
+    fn roc_main(args: RocList<RocStr>);
 }
 
 /// The unit tests have no app.
 #[cfg(test)]
-unsafe fn roc_main() {}
+unsafe fn roc_main(_args: RocList<RocStr>) {}
 
 // --- The wiring ---------------------------------------------------------------------------------
 
@@ -42,15 +42,16 @@ struct PunkApp {
 impl App for PunkApp {
     type Done = Exit;
 
-    fn run(self, _args: &[String], io: &mut Io<'_>) -> Exit {
+    fn run(self, args: &[String], io: &mut Io<'_>) -> Exit {
+        let args = RocList::of_strs(args.get(1..).unwrap_or_default());
         let session = Session {
             caps: self.caps,
             io,
         };
         with_session(session, || {
-            // SAFETY: the app's entry point takes nothing and returns nothing; every hosted
-            // function it calls finds the session set here.
-            unsafe { roc_main() }
+            // SAFETY: the entry point owns a Roc list of strings. The session is
+            // available to any hosted functions the app calls.
+            unsafe { roc_main(args) }
         });
         Exit::SUCCESS
     }
@@ -211,11 +212,6 @@ pub unsafe extern "C" fn roc_crashed(bytes: *const u8, len: usize) {
 //
 // Each takes its arguments with Roc's C ABI. A `RocStr` argument is owned: it is freed (its
 // reference given back) when it goes out of scope here.
-
-#[unsafe(no_mangle)]
-pub extern "C" fn roc_arg_list() -> RocList<RocStr> {
-    session(|s| RocList::of_strs(&s.caps.args))
-}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_clock_now() -> i64 {

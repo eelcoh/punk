@@ -81,7 +81,7 @@ check line =
                     describe v
 
 
-main! () =
+main! _ =
     lines =
         Stdin.readAll! () |> String.lines |> List.filter (fn l = l /= "")
 

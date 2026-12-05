@@ -34,7 +34,7 @@ double x =
     x * 2
 
 
-main! () =
+main! _ =
     [1, 2, 3]
         |> List.map double
         |> List.map I64.toStr
@@ -63,13 +63,18 @@ punk new cli hello
 cd hello                        # punk.toml and src/Main.punk
 punk run
 punk run -- Ada                 # Hello, Ada!
+punk run -- --name Ada          # Hello, Ada!
 punk build                      # build/hello
 ```
 
-CLI and server code read startup arguments with `Platform.Arg.list!`.
+CLI apps receive startup arguments as a `List Str` in `main!`.
+Server apps include them in their startup settings with `Config.arguments`.
 Set a CLI setting with `PUNK_ENV_NAME=value` and read it with
 `Platform.Env.get! "NAME"`. Server settings use the `Platform.Config`
 decoder and the host's `SETTINGS` allowlist.
+
+See [ADR 0006](docs/adr/0006-startup-arguments.md) for the startup interface
+and how to migrate CLI apps that use `main! ()`.
 
 `punk new tui counter` and `punk new server hello-http` use the same project
 commands and need Rust for their hosts. The server starts with a JSON

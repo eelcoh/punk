@@ -21,6 +21,7 @@ cd "$work"
     out=$("$punk" run 2>&1)
     [ "$out" = "Hello, world!" ] || { echo "try.sh: hello says \"$out\""; exit 1; }
     [ "$("$punk" run -- 'Ada Lovelace')" = "Hello, Ada Lovelace!" ]
+    [ "$("$punk" run -- --name 'Ada Lovelace')" = "Hello, Ada Lovelace!" ]
     "$punk" build
     [ "$(./build/hello)" = "Hello, world!" ]
     [ "$(./build/hello Ada)" = "Hello, Ada!" ]

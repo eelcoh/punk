@@ -16,7 +16,7 @@ example =
     """
 
 
-main! () =
+main! _ =
     reports =
         parse example
 

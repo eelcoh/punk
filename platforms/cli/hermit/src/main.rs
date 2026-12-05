@@ -7,7 +7,7 @@
 //! ambit's hermit backend (`ambit-server-hermit`) instead.
 //!
 //! What the app can reach in the image: output (the serial console), the clock, randomness.
-//! Stdin is empty, there are no arguments and no files.
+//! Stdin is empty and there are no files.
 
 #[cfg(target_os = "hermit")]
 use hermit as _;
@@ -21,15 +21,16 @@ use roc::{RocList, RocStr, RocTry};
 
 unsafe extern "C" {
     /// The app: `main_for_host!` of `platforms/cli/main.roc`.
-    fn roc_main();
+    fn roc_main(args: RocList<RocStr>);
 }
 
 static START: OnceLock<Instant> = OnceLock::new();
 
 fn main() {
     START.get_or_init(Instant::now);
-    // SAFETY: the app's entry point takes nothing and returns nothing.
-    unsafe { roc_main() }
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    // SAFETY: the app's entry point takes ownership of a Roc list of strings.
+    unsafe { roc_main(RocList::of_strs(&args)) }
     let _ = std::io::stdout().flush();
     let leaked = roc::live_bytes();
     if leaked != 0 {
@@ -94,11 +95,6 @@ pub unsafe extern "C" fn roc_crashed(bytes: *const u8, len: usize) {
 }
 
 // --- Hosted functions: the effects of platforms/cli/*.roc ---------------------------------------
-
-#[unsafe(no_mangle)]
-pub extern "C" fn roc_arg_list() -> RocList<RocStr> {
-    RocList::of_strs(&[])
-}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_env_get(name: RocStr) -> RocTry {

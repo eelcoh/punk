@@ -38,7 +38,7 @@ app [main!] { Platform: platform "cli" }
 
 import Platform.Stdout
 
-main! () =
+main! _ =
     Stdout.line! "Hello"
 ```
 
@@ -268,7 +268,7 @@ from other `!` functions; `main!` is the start. Each effect is one line in a
 block:
 
 ```
-main! () =
+main! _ =
     text = Stdin.readAll! ()
     Stdout.line! "read ${String.fromInt (String.length text)} bytes"
 ```
@@ -503,7 +503,6 @@ Stdin.line! : () => Str              -- one line, "" at the end of the input
 Stdin.readAll! : () => Str
 File.read! : Str => Result Str [FileErr Str]
 File.write! : Str -> Str => Result {} [FileErr Str]   -- path, text
-Arg.list! : () => List Str           -- the arguments after the program name
 Env.get! : Str => Maybe Str         -- "GREETING" reads PUNK_ENV_GREETING
 Clock.now! : () => I64               -- milliseconds since 1970 (Elm's posixToMillis)
 Clock.elapsed! : () => I64           -- milliseconds since the program started
@@ -512,7 +511,7 @@ Random.u64! : () => U64              -- 64 random bits from the OS
 
 `File.read!` and `File.write!` only work on files named on the command line
 (`punk app.punk input.txt`); any other path gives `Err (FileErr msg)`. Take
-the path from `Arg.list!`, never write a file name into the program.
+the path from the arguments passed to `main!`.
 
 Run a CLI project with `PUNK_ENV_GREETING=Hello punk run -- Ada` to give it
 the argument `"Ada"` and the setting `GREETING`. With
@@ -520,6 +519,10 @@ the argument `"Ada"` and the setting `GREETING`. With
 `Nothing` if it is unset. The `PUNK_ENV_` prefix marks variables that
 the app can read. A built executable receives the same inputs directly,
 as in `PUNK_ENV_GREETING=Hello ./build/hello Ada`.
+
+`main! : List Str => {}` takes the raw arguments after the program name.
+`punk run -- --name Ada` passes `["--name", "Ada"]`, and the app can parse
+that list with a pure function. Use `main! _ = …` to ignore the arguments.
 
 Import what you use: `import Platform.Stdout`, `import Platform.File`, ...
 
@@ -605,8 +608,8 @@ Log.info! : Str => {}                               -- also Log.warn!, Log.error
 Header names in a request are lower case.
 
 For a server project, use `punk run -- "Ada Lovelace"` to give the app
-startup arguments. With `import Platform.Arg`, read them using
-`Arg.list! ()`. The built executable accepts the same arguments directly.
+startup arguments. Include `Config.arguments` in the settings decoder.
+The built executable accepts the same arguments directly.
 
 Settings are text the wiring gives by name (environment variables it lists
 in `SETTINGS` in `.punk/host/src/lib.rs`). The `settings` decoder types them;
@@ -616,6 +619,7 @@ never a `Str`: it can't become text, so it can't reach a log or a response.
 
 ```
 Config.text : Str -> Config.Decoder Str             -- the setting with this name: Config.text "BASE_URL"
+Config.arguments : Config.Decoder (List Str)        -- arguments in order, after the program name
 Config.int : Str -> Config.Decoder Int              -- "3600"
 Config.bool : Str -> Config.Decoder Bool            -- "true" or "false"
 Config.secret : Str -> Config.Decoder Secret        -- not empty; a message about it never shows it
@@ -625,6 +629,7 @@ Config.maybe : Config.Decoder a -> Config.Decoder (Maybe a)
 Config.map : (a -> b) -> Config.Decoder a -> Config.Decoder b     -- also map2 .. map6, as Json.Decode
 Config.succeed : a -> Config.Decoder a              -- also Config.fail : Str -> .., Config.andThen
 Config.decode : Config.Decoder a -> List (Str, Str) -> Result a Str   -- for tests: Config.decode settings [("BASE_URL", "x")]
+Config.decodeWithArgs : Config.Decoder a -> List Str -> List (Str, Str) -> Result a Str
 Secret.matches : Str -> Secret -> Bool              -- constant time: Secret.matches token config.apiKey
 Secret.verifyHmacSha256! : List U8 -> List U8 -> Secret => Bool  -- input, MAC, key; HS256 JWTs via the jwt package
 Secret.fromText : Str -> Secret                     -- only in expect/expect! tests (P105); import Platform.Secret
@@ -1330,7 +1335,6 @@ app [main!] { Platform: platform "cli" }
 
 import Platform.Stdout
 import Platform.File
-import Platform.Arg
 
 
 {-| Advent of Code 2024, day 1: Historian Hysteria.
@@ -1350,8 +1354,8 @@ example =
     """
 
 
-main! () =
-    case Arg.list! () of
+main! args =
+    case args of
         [path] ->
             case File.read! path of
                 Ok input ->
@@ -1421,7 +1425,6 @@ app [main!] { Platform: platform "cli" }
 
 import Platform.Stdout
 import Platform.File
-import Platform.Arg
 
 
 {-| Advent of Code 2024, day 10: Hoof It.
@@ -1443,8 +1446,8 @@ example =
     """
 
 
-main! () =
-    case Arg.list! () of
+main! args =
+    case args of
         [path] ->
             case File.read! path of
                 Ok input ->
@@ -1545,7 +1548,7 @@ type Instr
     | Dont
 
 
-main! () =
+main! _ =
     numbers =
         [3, 9, 4, 9, 1]
 
@@ -1649,7 +1652,7 @@ import Platform.Stdout
 
 {-| Elm's names in punk: List, Tuple, Maybe, String, compare and Int. -}
 
-main! () =
+main! _ =
     Stdout.line! "range: ${Str.inspect (List.range 1 5)}"
     Stdout.line! "head: ${showMaybe (List.head [3, 4])}, of []: ${showMaybe (List.head [])}"
     Stdout.line! "filter: ${Str.inspect (List.filter (fn n = n > 2) [1, 2, 3, 4])}"
@@ -1683,13 +1686,12 @@ app [main!] { Platform: platform "cli" }
 import Platform.Stdout
 import Platform.Stdin
 import Platform.File
-import Platform.Arg
 
 
 {-| punk's platform: the command line, files and standard input. -}
 
-main! () =
-    case Arg.list! () of
+main! args =
+    case args of
         [path] ->
             case File.read! path of
                 Ok text ->
@@ -1817,7 +1819,7 @@ inputs =
     ]
 
 
-main! () =
+main! _ =
     Stdout.line! "-- users"
     inputs
         |> List.map
@@ -2816,8 +2818,8 @@ expect normalize sample == Ok "{\"title\":\"Read the code\",\"active\":true}"
 expect Result.isErr (normalize "{\"active\":true}")
 
 
-main! : () => {}
-main! () =
+main! : List Str => {}
+main! _ =
     payload =
         Stdin.readAll! ()
 

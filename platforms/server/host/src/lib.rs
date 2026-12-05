@@ -684,11 +684,6 @@ fn verify_hmac_sha256(key: &[u8], input: &[u8], mac: &[u8]) -> bool {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn roc_arg_list() -> RocList<RocStr> {
-    app(|app| RocList::of_strs(&app.settings.args))
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn roc_config_settings() -> RocList<RocPair> {
     app(|app| {
         RocList::from_vec(
@@ -699,6 +694,12 @@ pub extern "C" fn roc_config_settings() -> RocList<RocPair> {
                     first: RocStr::new(name),
                     second: RocStr::new(value),
                 })
+                // Startup.roc reserves a NUL name for arguments in the existing
+                // settings ABI. A process environment name cannot contain NUL.
+                .chain(app.settings.args.iter().map(|arg| RocPair {
+                    first: RocStr::new("\0"),
+                    second: RocStr::new(arg),
+                }))
                 .collect(),
         )
     })

@@ -102,7 +102,7 @@ inputs =
     ]
 
 
-main! () =
+main! _ =
     Stdout.line! "-- users"
     inputs
         |> List.map

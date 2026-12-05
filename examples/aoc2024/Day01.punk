@@ -2,7 +2,6 @@ app [main!] { Platform: platform "cli" }
 
 import Platform.Stdout
 import Platform.File
-import Platform.Arg
 
 
 {-| Advent of Code 2024, day 1: Historian Hysteria.
@@ -22,8 +21,8 @@ example =
     """
 
 
-main! () =
-    case Arg.list! () of
+main! args =
+    case args of
         [path] ->
             case File.read! path of
                 Ok input ->

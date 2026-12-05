@@ -13,7 +13,7 @@ type Instr
     | Dont
 
 
-main! () =
+main! _ =
     numbers =
         [3, 9, 4, 9, 1]
 

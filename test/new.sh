@@ -26,6 +26,7 @@ work=$(pwd -P)
     out=$("$punk" run 2>&1)
     [ "$out" = "Hello, world!" ] || { echo "new.sh: hello says \"$out\""; exit 1; }
     [ "$("$punk" run -- 'Ada Lovelace')" = "Hello, Ada Lovelace!" ]
+    [ "$("$punk" run -- --name 'Ada Lovelace')" = "Hello, Ada Lovelace!" ]
     [ "$("$punk" run -- --help)" = "Hello, --help!" ]
     "$punk" build
     out=$(./build/hello)
@@ -39,8 +40,8 @@ import Platform.Env
 import Platform.Stdout
 
 
-main! : () => {}
-main! () =
+main! : List Str => {}
+main! _ =
     case Env.get! "GREETING" of
         Just value ->
             Stdout.line! value
@@ -85,8 +86,8 @@ app [main!] { Platform: platform "cli", Library: "checkout/my-library/src/main.r
 import Library.Greeting
 import Platform.Stdout
 
-main! : () => {}
-main! () =
+main! : List Str => {}
+main! _ =
     Stdout.line! (Greeting.forName "world")
 EOF
 out=$("$punk" Consumer.punk)
@@ -134,29 +135,42 @@ out=$(XDG_CACHE_HOME="$work/xdg" "$punk" ByUrl.punk)
     cat > src/Main.punk <<'EOF'
 module Main exposing (Settings, main)
 
-import Platform.Arg
 import Platform.Config
 import Platform.Http exposing [Request, Response]
 
 
 type alias Settings =
-    Str
+    { greeting : Str
+    , args : List Str
+    }
+
+
+settings : Config.Decoder Settings
+settings =
+    Config.map2 (fn greeting args = { greeting = greeting, args = args })
+        (Config.text "GREETING")
+        Config.arguments
 
 
 main =
-    { settings = Config.text "GREETING", handle! = handle! }
+    { settings = settings, handle! = handle! }
 
 
 handle! : Settings -> Request => Response
-handle! greeting _ =
-    args = Arg.list! ()
+handle! config _ =
     { status = 200
     , headers = []
-    , body = Str.toUtf8 "${greeting}: ${String.join "|" args}"
+    , body = Str.toUtf8 "${config.greeting}: ${String.join "|" config.args}"
     }
+
+
+expect
+    Config.decodeWithArgs settings ["Ada", "--", ""] [("GREETING", "Hello")]
+        == Ok { greeting = "Hello", args = ["Ada", "--", ""] }
 EOF
     "$punk" fmt src/Main.punk
     "$punk" check --json src/Main.punk
+    "$punk" test src/Main.punk
     "$punk" build
     test -x build/hello-http
     python3 - "$punk" <<'PY'

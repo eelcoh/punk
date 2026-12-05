@@ -1,14 +1,13 @@
 module Main exposing (main!)
 
-import Platform.Arg
 import Platform.File
 import Platform.Stderr
 import Platform.Stdout
 
 
-main! : () => {}
-main! () =
-    case Arg.list! () of
+main! : List Str => {}
+main! args =
+    case args of
         [ templatePath
         , examplePath
         , outputPath

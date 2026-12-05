@@ -29,7 +29,7 @@ type alias Equation =
     { target : U64, numbers : List U64 }
 
 
-main! () =
+main! _ =
     equations =
         example |> Str.splitOn "\n" |> List.keepOks parseEquation
 

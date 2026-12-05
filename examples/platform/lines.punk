@@ -3,7 +3,6 @@ app [main!] { Platform: platform "cli" }
 import Platform.Stdout
 import Platform.Stdin
 import Platform.File
-import Platform.Arg
 
 
 {-| Reads standard input line by line and writes it, numbered, to the file
@@ -11,8 +10,8 @@ named on the command line: `lines.punk numbered.txt < input.txt`. The
 platform only lets a program write a file the user named.
 -}
 
-main! () =
-    case Arg.list! () of
+main! args =
+    case args of
         [path] ->
             numbered =
                 readLines! 1 []

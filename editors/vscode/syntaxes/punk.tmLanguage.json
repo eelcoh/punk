@@ -132,7 +132,7 @@
       ]
     },
     "definition": {
-      "comment": "`answer = 42`, and a function with its parameters: `add a b =`, `main! () =`.",
+      "comment": "`answer = 42`, and a function with its parameters: `add a b =`, `main! args =`.",
       "match": "^([a-z][A-Za-z0-9_]*!?)(?=(?:\\s+[^=\\n]*?)?\\s*=(?!=))",
       "captures": { "1": { "name": "entity.name.function.punk" } }
     },

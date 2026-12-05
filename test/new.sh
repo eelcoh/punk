@@ -252,5 +252,26 @@ test -f my-notes/src/capabilities.json
     CARGO_TARGET_DIR="$work/tui target" "$punk" test
     CARGO_TARGET_DIR="$work/tui target" "$punk" build
     test -x build/counter
+
+    # A prohibited effect should point to the source before Cargo starts.
+    sed -i.bak '
+/^import Platform.Tui$/a\
+import Platform.File
+s/({ count = 0, paused = False }, Cmd.none)/({ count = 0, paused = False }, File.read "example.txt" (fn _ = Tick 0))/
+' src/Main.punk
+    for command in check run build; do
+        set -- "$command"
+        if [ "$command" = check ]; then set -- check src/Main.punk; fi
+        code=0
+        "$punk" "$@" > "$work/diagnostic" 2>&1 || code=$?
+        if [ "$code" -ne 1 ] ||
+            ! grep -Eq ' src/Main\.punk:[0-9]+:[0-9]+' "$work/diagnostic" ||
+            ! grep -Fq 'P501: File.read' "$work/diagnostic" ||
+            grep -qiE 'internal compiler error|panicked|cargo:|failed to run custom build command' "$work/diagnostic"; then
+            cat "$work/diagnostic" >&2
+            echo "new.sh: expected a punk capability error from $command" >&2
+            exit 1
+        fi
+    done
 )
 echo "new.sh: the apps and package of punk new check, and their tests pass"

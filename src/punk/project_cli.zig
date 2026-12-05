@@ -82,7 +82,14 @@ fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manif
     const entry = try std.fs.path.join(arena, &.{ project_dir, manifest.main.? });
     const env = init.environ_map;
     if (!env.contains("PUNK")) try env.put("PUNK", compiler);
+    const host_compiler = env.get("PUNK").?;
+    // A relative override with a directory was resolved from the Rust host.
+    // Resolve it once so the preflight can report paths from the project root.
+    if (std.fs.path.dirname(host_compiler) != null and !std.fs.path.isAbsolute(host_compiler)) {
+        try env.put("PUNK", try std.fs.path.join(arena, &.{ host_dir, host_compiler }));
+    }
     try env.put("PUNK_ENTRY", entry);
+    try project_run.check(io, env.get("PUNK").?, entry, env);
 
     if (command == .@"test") {
         // Zig 0.17.1's process replacement honors its cwd option on Darwin only.

@@ -67,6 +67,14 @@ sh "$root/tools/new/new.sh" package my-library checkout/my-library
     "$punk" check --schema src/main.roc | grep -q 'src/main.roc is up to date'
     "$punk" check --json test/PackageTest.punk
     "$punk" test test/PackageTest.punk
+    "$punk" docs > "$work/package-api.md"
+    grep -Fxq '## Greeting' "$work/package-api.md"
+    grep -Fxq 'forName : Str -> Str' "$work/package-api.md"
+    grep -Fxq 'A greeting for the supplied name.' "$work/package-api.md"
+    "$punk" docs src/main.roc > "$work/package-header-api.md"
+    sed '1d' "$work/package-api.md" > "$work/package-members.md"
+    sed '1d' "$work/package-header-api.md" > "$work/package-header-members.md"
+    cmp "$work/package-members.md" "$work/package-header-members.md"
     grep -q "PUNK_VERSION: 'v" .github/workflows/release.yml
     grep -qF 'punk bundle --output-dir dist src/main.roc' .github/workflows/release.yml
     # A module it exposes is in punk.toml, and main.roc follows.

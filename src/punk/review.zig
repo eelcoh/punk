@@ -68,6 +68,7 @@ pub const TableSummary = struct {
 pub const ValueExport = struct {
     name: []const u8,
     signature: []const u8,
+    comments: []const []const u8 = &.{},
 };
 
 pub const TypeExport = struct {
@@ -77,6 +78,10 @@ pub const TypeExport = struct {
     /// construct or pattern-match its tags directly (#52).
     is_opaque: bool,
     tags: []const []const u8,
+    params: []const []const u8 = &.{},
+    alias: ?[]const u8 = null,
+    constructors: []const []const u8 = &.{},
+    comments: []const []const u8 = &.{},
 };
 
 pub const ModuleApi = struct {
@@ -84,6 +89,7 @@ pub const ModuleApi = struct {
     file: []const u8,
     values: []const ValueExport,
     types: []const TypeExport,
+    comments: []const []const u8 = &.{},
 };
 
 pub const Snapshot = struct {
@@ -1119,7 +1125,7 @@ fn extractHeaderPackages(a: Allocator, src: []const u8) Allocator.Error![]capabi
     return out.items;
 }
 
-fn extractModuleApi(a: Allocator, file: []const u8, items: []const tr.Item) Allocator.Error!?ModuleApi {
+pub fn extractModuleApi(a: Allocator, file: []const u8, items: []const tr.Item) Allocator.Error!?ModuleApi {
     if (items.len == 0 or items[0].kind != .raw) return null;
     const raw = items[0].kind.raw;
     if (!std.mem.startsWith(u8, raw, "module ")) return null;
@@ -1137,10 +1143,14 @@ fn extractModuleApi(a: Allocator, file: []const u8, items: []const tr.Item) Allo
         }
     }
 
-    var annos: std.StringHashMapUnmanaged([]const u8) = .empty;
+    const Annotation = struct { signature: []const u8, comments: []const []const u8 };
+    var annos: std.StringHashMapUnmanaged(Annotation) = .empty;
     for (items) |it| {
         if (it.kind == .anno) {
-            try annos.put(a, it.kind.anno.name, try formatType(a, it.kind.anno.ty));
+            try annos.put(a, it.kind.anno.name, .{
+                .signature = try formatType(a, it.kind.anno.ty),
+                .comments = it.comments,
+            });
         }
     }
 
@@ -1156,7 +1166,12 @@ fn extractModuleApi(a: Allocator, file: []const u8, items: []const tr.Item) Allo
             if (!ex.values.contains(sn)) continue;
         }
         try seen_vals.put(a, name, {});
-        try values.append(a, .{ .name = name, .signature = annos.get(name) orelse "" });
+        const anno = annos.get(name) orelse Annotation{ .signature = "", .comments = &.{} };
+        try values.append(a, .{
+            .name = name,
+            .signature = anno.signature,
+            .comments = if (hasDocComment(anno.comments)) anno.comments else it.comments,
+        });
     }
     std.mem.sort(ValueExport, values.items, {}, struct {
         fn lt(_: void, x: ValueExport, y: ValueExport) bool {
@@ -1168,7 +1183,15 @@ fn extractModuleApi(a: Allocator, file: []const u8, items: []const tr.Item) Allo
     for (items) |it| switch (it.kind) {
         .type_alias => |ta| {
             if (exposing) |ex| if (!ex.types.contains(ta.name)) continue;
-            try types.append(a, .{ .name = ta.name, .is_alias = true, .is_opaque = false, .tags = &.{} });
+            try types.append(a, .{
+                .name = ta.name,
+                .is_alias = true,
+                .is_opaque = false,
+                .tags = &.{},
+                .params = ta.params,
+                .alias = try formatType(a, ta.ty),
+                .comments = it.comments,
+            });
         },
         .type_nominal => |tn| {
             var expose_tags = true;
@@ -1176,19 +1199,26 @@ fn extractModuleApi(a: Allocator, file: []const u8, items: []const tr.Item) Allo
                 expose_tags = ex.types.get(tn.name) orelse continue;
             }
             var tags: std.ArrayList([]const u8) = .empty;
+            var constructors: std.ArrayList([]const u8) = .empty;
             for (tn.alts) |alt| {
                 const tname = switch (alt.*) {
                     .name => |n| n,
                     .app => |ap| ap.head,
                     else => "",
                 };
-                if (tname.len > 0) try tags.append(a, tname);
+                if (tname.len > 0) {
+                    try tags.append(a, tname);
+                    if (expose_tags) try constructors.append(a, try formatType(a, alt));
+                }
             }
             try types.append(a, .{
                 .name = tn.name,
                 .is_alias = false,
                 .is_opaque = !expose_tags and tags.items.len > 0,
                 .tags = if (expose_tags) tags.items else &.{},
+                .params = tn.params,
+                .constructors = constructors.items,
+                .comments = it.comments,
             });
         },
         else => {},
@@ -1204,7 +1234,15 @@ fn extractModuleApi(a: Allocator, file: []const u8, items: []const tr.Item) Allo
         .file = file,
         .values = values.items,
         .types = types.items,
+        .comments = items[0].comments,
     };
+}
+
+fn hasDocComment(comments: []const []const u8) bool {
+    for (comments) |comment| {
+        if (std.mem.startsWith(u8, comment, "##")) return true;
+    }
+    return false;
 }
 
 fn formatType(a: Allocator, ty: *const tr.Type) Allocator.Error![]const u8 {

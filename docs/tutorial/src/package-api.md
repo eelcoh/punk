@@ -18,3 +18,22 @@ sources.
 ```sh
 punk docs /path/to/punk-jwt/src/main.roc
 ```
+
+## Try the JSON encoder
+
+This example uses the JSON package snapshot that ships with this version of
+the tutorial. The browser editor exposes its modules as `Encode` and `Value`.
+
+```elm
+{{#include ../browser/JsonExample.punk}}
+```
+
+```json
+{{#include ../browser/JsonExample.out}}
+```
+
+<div hidden data-punk-editor="example">
+  <button type="button">Edit example</button>
+  <span role="status"></span>
+</div>
+<script type="module" src="browser/editor.mjs"></script>

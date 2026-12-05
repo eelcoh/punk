@@ -77,6 +77,7 @@ fi
 
 "${MDBOOK:-mdbook}" build docs/tutorial
 book=docs/tutorial/book
+sh docs/tutorial/browser/install.sh "$book"
 cp "$work/index.html" "$book/index.html"
 cp docs/site/site.css docs/site/copy-install.js src/punk/llms.txt "$book/"
 cmp src/punk/llms.txt "$book/llms.txt"

@@ -6,10 +6,12 @@ result alongside the mdBook tutorial.
 
 ## Build locally
 
-With punk-lang v0.1.7 or later, mdBook 0.4.52, and Python 3.9 or later
-installed, run from the repository root.
+With punk-lang v0.1.7 or later, mdBook 0.4.52, Python 3.9 or later, and
+the Zig version in `build.zig.zon`, run from the repository root.
 
 ```sh
+zig build browser-runner -Doptimize=ReleaseSmall
+PUNK="$(command -v punk)" zig build browser-counter
 sh docs/site/build.sh
 python3 -m http.server --bind 127.0.0.1 --directory docs/tutorial/book
 ```

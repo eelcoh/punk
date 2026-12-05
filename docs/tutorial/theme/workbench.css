@@ -81,3 +81,206 @@ html.navy {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
+
+
+.punk-editor {
+  display: grid;
+  gap: .6rem;
+  margin: 1.25rem 0;
+  color: var(--fg);
+}
+
+.punk-editor :is(button, input, textarea) {
+  font: inherit;
+}
+
+.punk-toolbar, .punk-cell-header, .punk-feedback, .punk-output-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.punk-editor button {
+  padding: .3rem .6rem;
+  color: var(--fg);
+  background: transparent;
+  border: 0;
+  border-radius: .4rem;
+  cursor: pointer;
+}
+
+.punk-editor button:hover:enabled {
+  background: var(--quote-bg);
+}
+
+.punk-editor .punk-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 650;
+}
+
+.punk-editor .punk-primary:hover:enabled {
+  background: var(--accent);
+  filter: brightness(1.1);
+}
+
+.punk-editor button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+.punk-editor :is(button, input, textarea):focus-visible {
+  outline: 2px solid var(--links);
+  outline-offset: 2px;
+}
+
+.punk-cells {
+  display: grid;
+  gap: .65rem;
+  min-width: 0;
+}
+
+.punk-cell {
+  min-width: 0;
+  background: var(--quote-bg);
+  border-radius: .85rem;
+  padding: .7rem .85rem;
+}
+
+.punk-cell .punk-toolbar {
+  margin-inline-start: auto;
+}
+
+.punk-cell-header > label {
+  font-weight: 650;
+  margin-inline-end: auto;
+}
+
+.punk-code {
+  position: relative;
+  margin-block: .4rem;
+}
+
+.punk-editor :is(.punk-source, .punk-colours) {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: .45rem .15rem;
+  border: 0;
+  border-radius: .25rem;
+  background: transparent;
+  font: .9em/1.55 var(--mono);
+  letter-spacing: normal;
+  tab-size: 4;
+  white-space: pre;
+  overflow: scroll;
+  font-variant-ligatures: none;
+}
+
+.punk-colours {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  scrollbar-color: transparent transparent;
+}
+
+.punk-editor .punk-source {
+  position: relative;
+  display: block;
+  color: transparent;
+  caret-color: var(--fg);
+  resize: vertical;
+}
+
+.punk-source::selection {
+  color: transparent;
+  background: rgb(114 152 228 / 35%);
+}
+
+.punk-token-keyword { color: #b353c3; }
+.punk-token-string { color: #267c56; }
+.punk-token-number { color: #a74b27; }
+.punk-token-type { color: #326cc1; }
+.punk-token-comment { color: var(--sidebar-fg); }
+.punk-token-operator { color: #7653a6; }
+
+:is(.navy, .coal, .ayu) .punk-token-keyword { color: #c7a6fa; }
+:is(.navy, .coal, .ayu) .punk-token-string { color: #a8d7aa; }
+:is(.navy, .coal, .ayu) .punk-token-number { color: #ffad83; }
+:is(.navy, .coal, .ayu) .punk-token-type { color: #97c4f4; }
+:is(.navy, .coal, .ayu) .punk-token-operator { color: #cfb8ea; }
+
+.punk-result-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  font-size: .85em;
+  color: var(--sidebar-fg);
+}
+
+.punk-result-name input {
+  width: 13ch;
+  padding: .25rem .4rem;
+  border: 0;
+  border-radius: .3rem;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--mono);
+}
+
+.punk-output {
+  margin-top: .55rem;
+  padding: .55rem .65rem;
+  background: var(--bg);
+  border-radius: .5rem;
+}
+
+.punk-output-header {
+  justify-content: space-between;
+  color: var(--sidebar-fg);
+  font-size: .85em;
+}
+
+.punk-output-header span,
+.punk-output pre {
+  font-family: var(--mono);
+}
+
+.punk-output pre {
+  margin: .25rem 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.punk-feedback {
+  min-width: 0;
+  color: var(--sidebar-fg);
+  font-size: .9em;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.punk-feedback[data-state="error"] {
+  color: var(--fg);
+}
+
+.punk-feedback:not([data-state="error"]) button {
+  display: none;
+}
+
+.punk-editor [hidden] {
+  display: none;
+}
+
+@media (forced-colors: active) {
+  .punk-editor .punk-source { color: CanvasText; }
+  .punk-source::selection { color: HighlightText; background: Highlight; }
+  .punk-colours { visibility: hidden; }
+}
+
+.punk-editor .punk-source:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--links) 55%, transparent);
+  outline-offset: 1px;
+}

@@ -106,8 +106,11 @@ ALTER TABLE notes ALTER COLUMN created SET NOT NULL;
 ...
 ```
 
-The `migrate` has done its job, so remove its two lines again. A `migrate` that is
-already in `schema.sql` is itself a `P405`, so `punk check` reminds you.
+`punk check --schema` also records the original `migrate` in
+`src/migrations/0002.punk`, with the SHA-256 checksum of the SQL version.
+Commit both generated files. The record preserves the source and the SQL
+provides the table history. Remove the two active `migrate` lines once the
+record exists. `punk check` reports `P405` if they are still active.
 
 ```sh
 punk check src/Main.punk     # no problems
@@ -137,6 +140,20 @@ curl -s localhost:8080/notes
 
 The note from before the migration is still there, made in 1970, at the
 end.
+
+## Roll back an app
+
+The host compares the app's bundled schema version with the database before
+serving requests. A Notes build for schema version 1 stops with a clear
+error on a database already at version 2. Version 1 inserts omit the new
+required `created` column. Deploy a build for version 2, or recover the
+database to version 1 before starting the older app.
+
+An application rollback leaves database history intact. To recover lost
+data after a committed migration, use a tested backup restore or a new
+migration with a source for the data. For an older binary built before the
+startup check, compare its bundled schema version to the latest version in
+`punk_schema` as part of deployment.
 
 ## Test it
 

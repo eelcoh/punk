@@ -478,6 +478,20 @@ fn migrate_refuses_a_version_that_changed() {
 }
 
 #[test]
+fn a_schema_with_no_versions_refuses_an_existing_version() {
+    let Some((owner, _)) = owner("older_empty") else {
+        return;
+    };
+    owner.migrate(V1).unwrap();
+    let e = owner.migrate("-- an app with no tables\n").unwrap_err();
+    assert_eq!(e.code, "P0405");
+    assert!(
+        e.message
+            .contains("version 1 is newer than this app's version 0")
+    );
+}
+
+#[test]
 fn a_failed_version_changes_nothing() {
     let Some((owner, _)) = owner("failed") else {
         return;

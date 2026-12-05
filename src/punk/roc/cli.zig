@@ -200,7 +200,8 @@ fn writeSchema(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, pat
         try stderr.print("{s}: cannot read: {s}\n", .{ path, @errorName(err) });
         return error.Failed;
     };
-    const schema_path = try std.fs.path.join(arena, &.{ std.fs.path.dirname(path) orelse ".", "schema.sql" });
+    const source_dir = std.fs.path.dirname(path) orelse ".";
+    const schema_path = try std.fs.path.join(arena, &.{ source_dir, "schema.sql" });
     const existing: ?[]const u8 = cwd.readFileAlloc(io, schema_path, arena, .limited(256 * 1024 * 1024)) catch |err| switch (err) {
         error.FileNotFound => null,
         else => {
@@ -252,9 +253,62 @@ fn writeSchema(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, pat
         try stdout.print("{s} is up to date\n", .{schema_path});
         return;
     }
-    cwd.writeFile(io, .{ .sub_path = schema_path, .data = result.sql }) catch |err| {
+    // Writers lock the existing file before publishing its successor. A
+    // writer that opened the old file before a rename must recheck the path.
+    const lock = if (existing != null) cwd.openFile(io, schema_path, .{ .lock = .exclusive }) catch |err| {
+        try stderr.print("{s}: cannot lock: {s}\n", .{ schema_path, @errorName(err) });
+        return error.Failed;
+    } else null;
+    defer if (lock) |file| file.close(io);
+    if (existing) |before| {
+        const current = cwd.readFileAlloc(io, schema_path, arena, .limited(256 * 1024 * 1024)) catch |err| {
+            try stderr.print("{s}: cannot recheck: {s}\n", .{ schema_path, @errorName(err) });
+            return error.Failed;
+        };
+        if (!std.mem.eql(u8, before, current)) {
+            try stderr.print("{s}: changed during generation; run punk check --schema again\n", .{schema_path});
+            return error.Failed;
+        }
+    }
+    // Publish the archive before its SQL. After an interrupted write, an
+    // identical archive can be reused and a different one is never overwritten.
+    if (result.record) |record| {
+        const name = try std.fmt.allocPrint(arena, "{d:0>4}.punk", .{record.version});
+        const record_path = try std.fs.path.join(arena, &.{ source_dir, "migrations", name });
+        writeMigrationRecord(arena, io, record_path, record.text) catch |err| {
+            if (err == error.ConflictingMigrationRecord) {
+                try stderr.print("{s}: already contains a different migration for version {d}; reconcile the migration source and schema history before retrying\n", .{ record_path, record.version });
+            } else {
+                try stderr.print("{s}: cannot record migration: {s}\n", .{ record_path, @errorName(err) });
+            }
+            return error.Failed;
+        };
+        try stdout.print("{s}: recorded migration source for version {d}\n", .{ record_path, record.version });
+    }
+    publishSchema(io, schema_path, result.sql, existing != null) catch |err| {
         try stderr.print("{s}: cannot write: {s}\n", .{ schema_path, @errorName(err) });
         return error.Failed;
     };
     try stdout.print("{s}: {s}", .{ schema_path, result.report });
+}
+
+fn writeMigrationRecord(arena: Allocator, io: std.Io, path: []const u8, text: []const u8) !void {
+    const cwd = std.Io.Dir.cwd();
+    var file = try cwd.createFileAtomic(io, path, .{ .make_path = true });
+    defer file.deinit(io);
+    try file.file.writeStreamingAll(io, text);
+    file.link(io) catch |err| switch (err) {
+        error.PathAlreadyExists => {
+            const existing = try cwd.readFileAlloc(io, path, arena, .limited(256 * 1024 * 1024));
+            if (!std.mem.eql(u8, existing, text)) return error.ConflictingMigrationRecord;
+        },
+        else => return err,
+    };
+}
+
+fn publishSchema(io: std.Io, path: []const u8, text: []const u8, replace: bool) !void {
+    var file = try std.Io.Dir.cwd().createFileAtomic(io, path, .{ .replace = replace });
+    defer file.deinit(io);
+    try file.file.writeStreamingAll(io, text);
+    if (replace) try file.replace(io) else try file.link(io);
 }

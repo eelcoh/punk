@@ -21,3 +21,24 @@ fn punk() {
         .assert_passed();
 }
 // ANCHOR_END: runner
+
+#[test]
+fn an_older_notes_app_refuses_the_newer_schema() {
+    let Some((owner, _)) = testing::database("notes_rollback", "") else {
+        return;
+    };
+    let v1 = include_str!("../../../notes-v1/schema.sql");
+    assert_eq!(owner.migrate(v1).unwrap(), [1]);
+    assert_eq!(owner.migrate(notes::SCHEMA).unwrap(), [2]);
+
+    let error = owner.migrate(v1).unwrap_err();
+    assert_eq!(error.code, "P0405");
+    assert!(
+        error
+            .message
+            .contains("database schema version 2 is newer than this app's version 1"),
+        "{}",
+        error.message
+    );
+    assert!(owner.migrate(notes::SCHEMA).unwrap().is_empty());
+}

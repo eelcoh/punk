@@ -391,11 +391,14 @@ impl Owner {
     /// `punk check --schema` makes): applies each version the database doesn't have yet, in
     /// order, each in a transaction of its own, and records it in the table `punk_schema`. A
     /// version that was applied before but reads differently now is an error: the database
-    /// would not hold what the program declares. Gives the versions it applied.
+    /// would not hold what the program declares. A database with a newer version is also an
+    /// error. Gives the versions it applied.
     pub fn migrate(&self, schema: &str) -> Result<Vec<u32>, DbError> {
         let versions = versions(schema)?;
+        let expected = versions.last().map_or(0, |&(version, _)| version);
         let mut client = self.client.lock().unwrap_or_else(|e| e.into_inner());
-        client
+        let mut setup = migration_transaction(&mut client)?;
+        setup
             .batch_execute(
                 "CREATE TABLE IF NOT EXISTS punk_schema (
                      version integer PRIMARY KEY,
@@ -404,12 +407,13 @@ impl Owner {
                  )",
             )
             .map_err(db_error)?;
+        refuse_newer_schema(&mut setup, expected)?;
+        setup.commit().map_err(db_error)?;
         let mut applied = Vec::new();
         for (version, sql) in versions {
-            let mut tx = client.transaction().map_err(db_error)?;
-            // One wiring at a time: two servers starting at once apply a version once.
-            tx.batch_execute("SELECT pg_advisory_xact_lock(707275)")
-                .map_err(db_error)?;
+            let mut tx = migration_transaction(&mut client)?;
+            // Another server may have applied more versions since setup.
+            refuse_newer_schema(&mut tx, expected)?;
             let row = tx
                 .query_opt(
                     "SELECT sha256 = encode(sha256(convert_to($2, 'UTF8')), 'hex') FROM punk_schema WHERE version = $1",
@@ -703,6 +707,30 @@ pub mod testing {
             format!("{url} options='-c search_path={schema}'")
         }
     }
+}
+
+fn migration_transaction(client: &mut Client) -> Result<postgres::Transaction<'_>, DbError> {
+    let mut tx = client.transaction().map_err(db_error)?;
+    // Two servers starting at once create the ledger and apply each version once.
+    tx.batch_execute("SELECT pg_advisory_xact_lock(707275)")
+        .map_err(db_error)?;
+    Ok(tx)
+}
+
+fn refuse_newer_schema(tx: &mut postgres::Transaction<'_>, expected: u32) -> Result<(), DbError> {
+    let row = tx
+        .query_one("SELECT COALESCE(MAX(version), 0) FROM punk_schema", &[])
+        .map_err(db_error)?;
+    let actual: i32 = row.get(0);
+    if i64::from(actual) > i64::from(expected) {
+        return Err(DbError::new(
+            "P0405",
+            format!(
+                "database schema version {actual} is newer than this app's version {expected}; start an app built for version {actual} or recover a database at version {expected} before starting this app"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// The versions of a `schema.sql`: each starts at a line `-- punk version N`, and they count up

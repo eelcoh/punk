@@ -1,4 +1,4 @@
-module Counter exposing (Model, Msg, main)
+module Main exposing (Model, Msg, main)
 
 import Platform.Tui
 import Platform.Cmd

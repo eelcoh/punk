@@ -19,11 +19,11 @@ sh test/golden.sh
 # Fuzzing the translator, fmt, the fixes of `punk check --json`, and the
 # json package (a longer run with another seed on the schedule).
 sh test/fuzz.sh
-zig-out/bin/punk test examples/activity-codec/Demo.punk
+zig-out/bin/punk test examples/activity-codec/src/Main.punk
 # The server apps: ambit's spec against the punk shortener, on a key-value
 # store, on Postgres and on Mongo, and the notes kept apart by row-level
 # security.
-(cd examples/shortener/server && cargo test --locked)
+(cd examples/shortener/.punk/host && cargo test --locked)
 (cd examples/shortener-postgres/server && cargo test --locked)
 (cd examples/shortener-mongo/server && cargo test --locked)
 (cd examples/notes/server && cargo test --locked)
@@ -40,7 +40,7 @@ for patch in bench/agent/reference/punk/*.patch; do
 done
 # The terminal apps, on ambit's sim terminal: the counter and crossload's
 # library view.
-(cd examples/counter/tui && cargo test --locked)
+(cd examples/counter/.punk/host && cargo test --locked)
 (cd examples/library/tui && cargo test --locked)
 # The shopping list of the tutorial's terminal app.
 (cd examples/tutorial/shopping/tui && PUNK="$PWD/../../../../zig-out/bin/punk" cargo test --locked)

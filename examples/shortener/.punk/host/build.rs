@@ -1,4 +1,4 @@
-//! Compiles the punk app (`../Shortener.punk`) with punk's compiler into `libapp.a`, and
+//! Compiles the punk app (`../../src/Main.punk`) with punk's compiler into `libapp.a`, and
 //! links it into this crate. The compiler is `zig-out/bin/punk` of this repository (run
 //! `zig build` first), or the one in the `PUNK` environment variable.
 
@@ -7,20 +7,32 @@ use std::process::Command;
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let repo = manifest.join("../../..");
-    let app = manifest.join("../Shortener.punk");
+    let project = manifest.join("../..");
+    let repo = project.join("../..");
+    let app = std::env::var_os("PUNK_ENTRY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| project.join("src/Main.punk"));
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let punk = std::env::var_os("PUNK")
         .map(PathBuf::from)
         .unwrap_or_else(|| repo.join("zig-out/bin/punk"));
 
     println!("cargo:rerun-if-env-changed=PUNK");
-    println!("cargo:rerun-if-changed={}", app.display());
+    println!("cargo:rerun-if-env-changed=PUNK_ENTRY");
+    let source_dir = app.parent().unwrap();
+    println!("cargo:rerun-if-changed={}", source_dir.display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        project.join("punk.toml").display()
+    );
     println!("cargo:rerun-if-changed={}", punk.display());
     for dir in ["platforms/server", "packages/json"] {
         for entry in std::fs::read_dir(repo.join(dir)).unwrap().flatten() {
             let path = entry.path();
-            if matches!(path.extension().and_then(|e| e.to_str()), Some("roc" | "punk")) {
+            if matches!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("roc" | "punk")
+            ) {
                 println!("cargo:rerun-if-changed={}", path.display());
             }
         }
@@ -54,7 +66,7 @@ fn main() {
 
     // The app's capabilities.json (`punk check --schema`), for the limits the server applies;
     // without one, an empty object: no limits.
-    let capabilities = manifest.join("../capabilities.json");
+    let capabilities = source_dir.join("capabilities.json");
     println!("cargo:rerun-if-changed={}", capabilities.display());
     let json = std::fs::read_to_string(&capabilities).unwrap_or_else(|_| "{}".to_owned());
     std::fs::write(out.join("capabilities.json"), json).unwrap();

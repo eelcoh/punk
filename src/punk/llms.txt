@@ -1934,7 +1934,7 @@ expect Result.isErr (D.decodeString D.value (String.repeat 100000 "{\"a\":"))
 ### A server: ambit's link shortener
 
 ```
-module Shortener exposing (Settings, main)
+module Main exposing (Settings, main)
 
 import Platform.Http exposing [Request, Response]
 import Platform.Clock
@@ -2621,7 +2621,7 @@ The smallest one; `examples/library/Library.punk` is crossload's
 library view (sorting, marking, searching), with its tests on ambit's sim.
 
 ```
-module Counter exposing (Model, Msg, main)
+module Main exposing (Model, Msg, main)
 
 import Platform.Tui
 import Platform.Cmd
@@ -2745,7 +2745,7 @@ expect
         == Ok { title = "Read the code", active = True }
 ```
 
-The app declares `Json: "json"` and imports `Activity`. Run `punk test` on
+The app declares `Json = "json"` in `punk.toml` and imports `Activity`. Run `punk test` on
 the app so the module's package imports resolve in the app's context.
 
 ### Design a package API
@@ -2790,7 +2790,7 @@ The example app puts the transformations in a pipeline. Its `main!` reads
 and writes, and its pure `normalize` function can be tested with a string.
 
 ```
-app [main!] { Platform: platform "cli", Json: "json" }
+module Main exposing (main!)
 
 import Activity
 import Json.Decode as D

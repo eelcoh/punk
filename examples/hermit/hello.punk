@@ -11,20 +11,20 @@ It runs natively too, with the same output.
 -}
 
 main! _ =
-    Stdout.line! "Hallo vanuit een punk-unikernel!"
+    Stdout.line! "Hello from a punk unikernel!"
     squares =
         List.range 1 10 |> List.map (fn n = n * n)
 
-    Stdout.line! "Kwadraten: ${squares |> List.map String.fromInt |> String.join ", "}"
-    Stdout.line! "Som: ${String.fromInt (List.sum squares)}"
-    Stdout.line! "Klok na 2026: ${yesNo (Clock.now! () > 1767225600000)}"
-    Stdout.line! "Twee toevalsgetallen verschillen: ${yesNo (Random.u64! () != Random.u64! ())}"
+    Stdout.line! "Squares: ${squares |> List.map String.fromInt |> String.join ", "}"
+    Stdout.line! "Sum: ${String.fromInt (List.sum squares)}"
+    Stdout.line! "Clock after 2026: ${yesNo (Clock.now! () > 1767225600000)}"
+    Stdout.line! "Two random numbers differ: ${yesNo (Random.u64! () != Random.u64! ())}"
 
 
 yesNo : Bool -> Str
 yesNo answer =
     if answer then
-        "ja"
+        "yes"
 
     else
-        "nee"
+        "no"

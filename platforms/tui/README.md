@@ -107,9 +107,10 @@ sim.key('s').keys("/guin");
 assert!(sim.screen().contains("Library · 2 of 6"));
 ```
 
-Examples, each with such a crate in its `tui/` folder:
+Examples:
 
-- `examples/counter/`: the counter above.
+- `examples/counter/`: the counter above, with `src/Main.punk` and
+  `.punk/host/`. Run `punk test` from its project directory.
 - `examples/library/`: the library view of
   [crossload](https://github.com/eelcoh/crossload) (sorting, marking,
   searching), with its tests on the sim.

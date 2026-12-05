@@ -1,4 +1,4 @@
-app [main!] { Platform: platform "cli", Json: "json" }
+module Main exposing (main!)
 
 import Activity
 import Json.Decode as D

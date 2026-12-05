@@ -1,4 +1,4 @@
-# punk-lang (punk)
+# punk-lang language reference
 
 > punk-lang ("punk") is an Elm-like language on top of the Roc compiler: Elm's
 > syntax, names and argument order, Roc's types, platforms and speed. Files end

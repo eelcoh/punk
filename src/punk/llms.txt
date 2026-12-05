@@ -800,8 +800,7 @@ type is written `Tables.UserId` (or `UserId` when the import exposes
 When a table changes, the program doesn't compile (P405) until `punk check
 --schema` has added a version to `schema.sql`. A new table, a new `Maybe`
 column and a new policy need nothing more; any other change needs a
-migration from the old row to the new one, which is removed again once the
-version is in `schema.sql`:
+migration from the old row to the new one:
 
 ```
 migrate links
@@ -816,6 +815,12 @@ outside), and an old column the new row doesn't take is dropped. A constant time
 A renamed table says `migrate links from urls` (with a function below it when
 its columns change too); a table that goes, with its rows, is `remove table
 visits`. A table gone from the program without one of these doesn't compile.
+
+`punk check --schema` records explicit directives in `migrations/NNNN.punk`
+beside `schema.sql`, together with the SHA-256 of that SQL version. Commit
+both generated files, then remove the directives from the active modules.
+The host refuses to start when the database schema is newer than the app's
+bundled schema. A rollback of the app leaves the database history intact.
 
 ```
 Db.join : table -> (row -> row2 -> Bool) -> query -- JOIN ... ON; the steps after it take a row of each

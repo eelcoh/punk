@@ -16,6 +16,7 @@ zig build ${ZIG_BUILD_FLAGS:-}
 (cd test/server-abi && cargo test --locked)
 sh test/setup.sh
 sh test/golden.sh
+sh test/migration-history.sh
 # Fuzzing the translator, fmt, the fixes of `punk check --json`, and the
 # json package (a longer run with another seed on the schedule).
 sh test/fuzz.sh

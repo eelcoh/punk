@@ -32,5 +32,6 @@
 
 # Try punk-lang
 
+- [What’s left to buy?](first-notebook.md)
 - [Playground](playground.md)
 - [Notebook prototype](notebook.md)

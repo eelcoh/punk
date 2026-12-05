@@ -16,18 +16,45 @@
       <a class="brand" href="index.html">punk<span>-lang</span></a>
       <nav aria-label="Project">
         <a href="introduction.html">Tutorial</a>
-        <a href="https://github.com/eelcoh/punk/tree/main/examples">Examples</a>
-        <a href="https://github.com/eelcoh/punk/releases">Releases</a>
+        <a href="package-api.html">Packages</a>
+        <a href="reference.html">Reference</a>
         <a href="https://github.com/eelcoh/punk">GitHub</a>
       </nav>
     </div>
   </header>
 
   <main class="shell" id="main">
-    <section class="workbench" aria-labelledby="headline">
-      <h1 id="headline">A language for code you can review</h1>
-      <p class="intro">punk-lang is an Elm-inspired language for applications written with coding agents and reviewed by people. It compiles to native code and makes effects visible in the source.</p>
+    <section class="landing" aria-labelledby="headline">
+      <div>
+        <h1 id="headline">A language for code you can review</h1>
+        <p class="intro">punk-lang brings Elm-inspired syntax and explicit effects to native applications. Start with a notebook you can read, edit, and run in your browser.</p>
+        <div class="actions">
+          <a class="primary" href="first-notebook.html">Try the notebook <span aria-hidden="true">→</span></a>
+          <a href="introduction.html">Read the tutorial</a>
+        </div>
+      </div>
+      <figure class="notebook-preview">
+        <figcaption>What’s left to buy?</figcaption>
+        <pre tabindex="0" aria-label="Punk shopping-list code"><code><span class="punk-token-keyword">type alias</span> <span class="punk-token-type">Item</span> =
+    { name : <span class="punk-token-type">Str</span>, bought : <span class="punk-token-type">Bool</span> }
 
+
+stillToBuy : <span class="punk-token-type">List Item</span> -&gt; <span class="punk-token-type">List Str</span>
+stillToBuy items =
+    items
+        |&gt; <span class="punk-token-type">List</span>.filter isUnbought
+        |&gt; <span class="punk-token-type">List</span>.map .name
+
+
+isUnbought : <span class="punk-token-type">Item</span> -&gt; <span class="punk-token-type">Bool</span>
+isUnbought item =
+    <span class="punk-token-keyword">not</span> item.bought</code></pre>
+        <p class="preview-caption">Still to buy <code>[<span class="punk-token-string">"Milk"</span>, <span class="punk-token-string">"Apples"</span>]</code></p>
+      </figure>
+    </section>
+
+    <details class="workbench">
+      <summary>Install and run your first app</summary>
       <div class="example">
         <figure class="specimen">
           <figcaption>src/Main.punk</figcaption>
@@ -62,14 +89,13 @@ build/hello</code></pre>
       </div>
 
       <div class="actions">
-        <a class="primary" href="install.html">Start the tutorial</a>
-        <a href="reference.html">Language reference</a>
+        <a href="install.html">Installation guide</a>
         <a href="llms.txt"><code>llms.txt</code> for agents</a>
       </div>
-    </section>
+    </details>
 
     <section class="review" aria-labelledby="review-heading">
-      <h2 id="review-heading">What you can verify in the code</h2>
+      <h2 id="review-heading">What you can verify in the CLI example</h2>
       <dl>
         <div>
           <dt>Which functions do effects?</dt>

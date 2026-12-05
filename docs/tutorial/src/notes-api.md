@@ -21,7 +21,7 @@ when copying it into `src/Main.punk`.
 
 ## The header
 
-```elm
+```punk
 module Main exposing (Settings, main)
 
 import Platform.Http exposing [Request, Response]
@@ -55,13 +55,13 @@ to.
 After the comment that says what the app does comes `main`, as in the hello
 world: no settings yet.
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-v1/Notes.punk:main}}
 ```
 
 ## The table
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-v1/Notes.punk:table}}
 ```
 
@@ -111,7 +111,7 @@ starts.
 
 ## Queries
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-v1/Notes.punk:queries}}
 ```
 
@@ -129,7 +129,7 @@ A query is a value of type `Db.Query a`. Nothing happens until it runs, with
 
 ## JSON
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-v1/Notes.punk:json}}
 ```
 
@@ -142,7 +142,7 @@ changing the type cannot change it by accident.
 
 ## Routes
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-v1/Notes.punk:route-type}}
 ```
 
@@ -161,7 +161,7 @@ The `expect`s are tests, next to the code they test. Run them:
 punk test src/Main.punk
 ```
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-v1/Notes.punk:routes}}
 ```
 
@@ -175,7 +175,7 @@ them is a compile error too.
 
 ## Handlers
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-v1/Notes.punk:handlers}}
 ```
 
@@ -185,13 +185,13 @@ of notes, or `route!` stops there with the database's error.
 
 ## Helpers
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-v1/Notes.punk:helpers}}
 ```
 
 ## Tests next to the code
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-v1/Notes.punk:tests}}
 ```
 

@@ -18,11 +18,11 @@ The app after this page is
 Until now `main` said that the app needs no settings. Replace it, and the
 `Settings` under it:
 
-```elm
+```punk
 import Platform.Secret
 ```
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes/Notes.punk:settings}}
 ```
 
@@ -32,7 +32,7 @@ reads the setting `API_KEY` as a `Secret`, and `Config.map` makes the
 record. Other settings are `Config.text`, `Config.int` and `Config.bool`,
 and `Config.withDefault` gives the value for one that is missing:
 
-```elm
+```punk
 Config.int "PAGE_SIZE" |> Config.withDefault 50
 ```
 
@@ -50,13 +50,13 @@ empty.
 
 A `Secret` can't be turned into text. Try to log it:
 
-```elm
+```punk
     Log.info! "key: ${config.apiKey}"
 ```
 
 and `punk check` says no:
 
-```
+```text
 ── ✗ type mismatch ──────────────────────────────── src/Main.punk:146:23
 
 Log.info! "key: ${config.apiKey}"
@@ -82,14 +82,14 @@ a value with it.
 `config`, because `settings` is the decoder), and the two routes that write
 ask first:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes/Notes.punk:routes}}
 ```
 
 `hasKey` reads the header with `Http.header`, and `Secret.matches` compares
 the rest with the key:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes/Notes.punk:has-key}}
 ```
 
@@ -163,7 +163,7 @@ with each request that writes. The new test: a write without the key, with
 a wrong one or with the key but without `Bearer` is a `401` and changes
 nothing.
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes/Notes.punk:test-settings}}
 
 {{#include ../../../examples/tutorial/notes/Notes.punk:expect-key}}
@@ -172,7 +172,7 @@ nothing.
 That the app doesn't start without `API_KEY` is pure: `Config.decode`
 runs the `settings` decoder on a list of settings, in an `expect`:
 
-```elm
+```punk
 expect
     Config.decode settings []
         |> Result.isErr

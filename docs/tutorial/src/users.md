@@ -40,7 +40,7 @@ packages you trust: a package can't do effects, but a wrong answer from
 
 Then import its module, as you imported `Json.Decode`:
 
-```elm
+```punk
 import Tokens.Jwt
 ```
 
@@ -48,7 +48,7 @@ import Tokens.Jwt
 
 The API key goes, and three settings come in its place:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-users/Notes.punk:settings}}
 ```
 
@@ -68,7 +68,7 @@ pub const SETTINGS: &[&str] = &["JWT_KEY", "JWT_ISSUER", "JWT_AUDIENCE"];
 
 Add `owner` to the note, and make the policies functions of the user:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-users/Notes.punk:table}}
 ```
 
@@ -80,7 +80,7 @@ policy in `schema.sql`.
 The notes already in the database need an owner, so this is a migration
 again. Put it after the table, as on the migration page:
 
-```elm
+```punk
 migrate notes
     fn old = { old | owner = "" }
 ```
@@ -100,7 +100,7 @@ punk check --schema src/Main.punk
 `user!` turns a request into a `User`, or says what was wrong with its
 token:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-users/Notes.punk:user}}
 ```
 
@@ -123,13 +123,13 @@ the log does.
 
 The routes that write ask for the user first:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-users/Notes.punk:routes}}
 ```
 
 and run their queries with `Db.runAs! user` instead of `Db.run!`:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-users/Notes.punk:handlers}}
 ```
 
@@ -180,7 +180,7 @@ The tests sign their own tokens, with the test key: `Sim.signedToken! key
 claims` makes an HS256 token of the claims. A request as a user is then one
 line in a test:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-users/Notes.punk:as-user}}
 ```
 
@@ -194,7 +194,7 @@ checks these cases:
   (an `expect` with `Config.decode`);
 - the migration gives the old notes no owner.
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-users/Notes.punk:expect-token}}
 ```
 

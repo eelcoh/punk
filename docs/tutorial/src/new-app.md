@@ -41,7 +41,7 @@ code .
 
 `src/Main.punk` starts as a hello world:
 
-```elm
+```punk
 module Main exposing (Settings, main)
 
 import Platform.Http exposing [Request, Response]
@@ -50,32 +50,45 @@ import Platform.Log
 import Json.Encode as E
 import Json.Value
 
+
 main =
     { settings = Config.succeed {}, handle! = handle! }
+
 
 -- The app needs no settings.
 type alias Settings =
     {}
 
+
 handle! : Settings -> Request => Response
 handle! _ req =
     Log.info! "${req.method} ${req.path}"
     case toRoute req of
-        Just Hello -> json 200 (E.object [("hello", E.string "world")])
-        Nothing -> problemJson 404 "not found"
+        Just Hello ->
+            json 200 (E.object [("hello", E.string "world")])
+
+        Nothing ->
+            problemJson 404 "not found"
+
 
 -- What a request can ask for, one tag per route.
 type Route
     = Hello
 
+
 -- The route of a request, `Nothing` when there is no such route.
 toRoute : Request -> Maybe Route
 toRoute req =
     case (Http.method req, Http.segments req) of
-        (Get, ["hello"]) -> Just Hello
-        _ -> Nothing
+        (Get, ["hello"]) ->
+            Just Hello
+
+        _ ->
+            Nothing
+
 
 expect toRoute (Http.request Get "/hello") == Just Hello
+
 
 expect toRoute (Http.request Post "/hello") == Nothing
 ```

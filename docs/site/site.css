@@ -135,8 +135,6 @@ pre code {
 }
 
 .specimen pre { padding: .95rem 1.1rem 1.25rem; }
-.source-keyword { color: var(--keyword); }
-.source-string { color: var(--string); }
 .prompt { user-select: none; }
 
 .steps {

@@ -47,7 +47,7 @@ script gives the app the settings named in `SETTINGS` in `.punk/host/src/lib.rs`
 The first build takes a few minutes: it also compiles the kernel. Then QEMU
 starts, the loader and the kernel say a few things, and then the app:
 
-```
+```text
 INFO notes::hermit: applied version 1 of schema.sql
 INFO notes::hermit: applied version 2 of schema.sql
 INFO notes::hermit: notes listens on http://0.0.0.0:8080
@@ -73,7 +73,7 @@ The virtual machine has a network of its own, which QEMU connects to your
 Mac: inside it, your Mac is `10.0.2.2`. So without settings `unikernel.sh`
 gives the app these URLs:
 
-```
+```sh
 DATABASE_URL=postgres://notes_app@10.0.2.2/notes?sslmode=disable
 DATABASE_OWNER_URL=postgres://<you>@10.0.2.2/notes?sslmode=disable
 ```

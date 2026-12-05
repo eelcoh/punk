@@ -35,6 +35,11 @@ const missingBody = validation.replace(',\\"body\\":\\"milk, bread\\"', "");
 assert.notEqual(missingBody, validation);
 assert.match(value(evaluate(missingBody)), /field named `body`/);
 
+const shoppingList = await readFile(new URL("ShoppingList.punk", import.meta.url), "utf8");
+assert.deepEqual(JSON.parse(evaluate(shoppingList).values[0]), ["Milk", "Apples"]);
+const boughtMilk = shoppingList.replace(/(^milkBought =\n    )False$/m, (_, prefix) => prefix + "True");
+assert.deepEqual(JSON.parse(evaluate(boughtMilk).values[0]), ["Apples"]);
+
 const notebook = `module Example exposing (first, result)
 
 first : Int

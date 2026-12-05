@@ -284,3 +284,43 @@ html.navy {
   outline: 1px solid color-mix(in srgb, var(--links) 55%, transparent);
   outline-offset: 1px;
 }
+
+.shopping-demo {
+  max-width: 34em;
+  padding: 1em 1.2em;
+  margin-block: 1.5em 2em;
+  border-radius: .85em;
+  background: var(--quote-bg);
+}
+
+#shopping-input {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .65em;
+  color: var(--sidebar-fg);
+}
+
+#shopping-input[hidden] { display: none; }
+
+#shopping-status { font-size: .85em; }
+
+#shopping-results {
+  margin-block: .8em 0;
+  padding-inline-start: 1.2em;
+  min-height: 2lh;
+}
+
+/* Keep authored line breaks and confine overflow to the sample. */
+.content pre:has(> code) {
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: .55rem;
+  background: var(--quote-bg);
+}
+
+.content pre > code {
+  white-space: pre;
+  overflow-wrap: normal;
+  tab-size: 4;
+}

@@ -155,11 +155,19 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # ratchet:actions/checkout@v6.0.2
       - name: Setup Zig and build cache
+        id: zig
         uses: ./.github/actions/setup-zig
         with:
           scope: compiler
       - name: Build the compiler
-        run: sh test/ci.sh build
+        env:
+          ZIG_CACHE_HIT: ${{ steps.zig.outputs.cache-hit }}
+        run: |
+          if [ "$ZIG_CACHE_HIT" = "true" ] && [ -x zig-out/bin/punk ] && [ -x zig-out/libexec/punk ]; then
+            echo "Compiler restored from exact Zig build cache."
+          else
+            sh test/ci.sh build
+          fi
       - name: Package zig-out
         run: tar -I 'zstd -T0 -3' -cf "$RUNNER_TEMP/zig-out.tar.zst" zig-out
       - name: Upload compiler artifact
@@ -433,6 +441,7 @@ jobs:
         uses: ./.github/actions/setup-zig
         with:
           scope: upstream
+          cache-outputs: 'false'
       - name: Setup Rust cache
         uses: ./.github/actions/setup-rust-cache
         with:

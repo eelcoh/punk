@@ -54,6 +54,7 @@ jobs:
             | tar -xz -C "$RUNNER_TEMP/mdbook"
           echo "$RUNNER_TEMP/mdbook" >> "$GITHUB_PATH"
       - name: Setup Zig and build cache
+        id: zig
         uses: ./.github/actions/setup-zig
         with:
           scope: docs
@@ -75,10 +76,21 @@ jobs:
           fi
           echo "BROWSER_JSON_SOURCE=$json_source" >> "$GITHUB_ENV"
       - name: Build the browser previews and the native compiler
+        env:
+          ZIG_CACHE_HIT: ${{ steps.zig.outputs.cache-hit }}
         run: |
-          zig build browser-runner -Doptimize=ReleaseSmall \
-            -Dbrowser-json-source="$BROWSER_JSON_SOURCE"
-          zig build install browser-counter -Doptimize=ReleaseSafe -Dcpu=baseline
+          if [ "$ZIG_CACHE_HIT" = "true" ] &&
+            [ -x zig-out/bin/punk ] &&
+            [ -x zig-out/libexec/punk ] &&
+            [ -f zig-out/browser/repl.wasm ] &&
+            [ -f zig-out/browser/punk-translate.wasm ] &&
+            [ -f zig-out/browser-counter/counter.wasm ]; then
+            echo "Browser previews and native compiler restored from exact Zig build cache."
+          else
+            zig build browser-runner -Doptimize=ReleaseSmall \
+              -Dbrowser-json-source="$BROWSER_JSON_SOURCE"
+            zig build install browser-counter -Doptimize=ReleaseSafe -Dcpu=baseline
+          fi
       - name: Build the native CLI host for parity checks
         run: sh test/setup.sh
       - name: Build the homepage and tutorial

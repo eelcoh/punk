@@ -6,7 +6,10 @@ Rules (see AGENTS.md, "How work flows"):
   `Resolves #N` moves issue N to `status: in review`. A draft PR, or a PR
   closed without merging, moves it back to `status: in progress`.
 - A closed issue goes to Done on the board.
+- An open issue without a status label gets `status: backlog`.
 - The board column is the label's name (case and spaces ignored).
+- The board is sorted by the "## Todo order" list in the roadmap issue
+  (ORDER_ISSUE), re-applied whenever that issue is edited.
 
 Reads the event from GITHUB_EVENT_PATH. Standard library only.
 """
@@ -22,6 +25,7 @@ REPO = os.environ.get("GITHUB_REPOSITORY", "eelcoh/punk")
 API = "https://api.github.com"
 STATUSES = ["backlog", "todo", "in progress", "in review"]
 PREFIX = "status: "
+ORDER_ISSUE = int(os.environ.get("ORDER_ISSUE", "159"))  # "Roadmap: Todo order"
 CLOSING = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b", re.I)
 
 
@@ -75,6 +79,23 @@ class Board:
         self.id = project["id"]
         self.field = project["field"]["id"]
         self.options = {norm(o["name"]): o["id"] for o in project["field"]["options"]}
+        self.items = {}
+
+    def order(self, node_ids):
+        """Put these issues first on the board, in this order (manual sort)."""
+        after = None
+        for node_id in node_ids:
+            item = self.items.get(node_id)
+            if item is None:
+                continue
+            args = {"p": self.id, "i": item}
+            if after:
+                args["a"] = after
+            graphql("""
+              mutation($p: ID!, $i: ID!, $a: ID) {
+                updateProjectV2ItemPosition(input: {projectId: $p, itemId: $i, afterId: $a}) { clientMutationId } }""",
+                    **args)
+            after = item
 
     def put(self, issue_node_id, column):
         option = self.options.get(norm(column))
@@ -84,6 +105,7 @@ class Board:
         item = graphql("""
           mutation($p: ID!, $c: ID!) { addProjectV2ItemById(input: {projectId: $p, contentId: $c}) { item { id } } }""",
                        p=self.id, c=issue_node_id)["addProjectV2ItemById"]["item"]["id"]
+        self.items[issue_node_id] = item
         graphql("""
           mutation($p: ID!, $i: ID!, $f: ID!, $o: String!) {
             updateProjectV2ItemFieldValue(input: {projectId: $p, itemId: $i, fieldId: $f,
@@ -122,12 +144,38 @@ def column_of(issue):
 
 
 def sync(board, issue):
-    if issue.get("pull_request"):
+    if issue.get("pull_request") or issue["number"] == ORDER_ISSUE:
         return
+    if issue["state"] == "open" and not status_labels(issue):
+        # New or unplanned issues start in Backlog.
+        issue = set_status(issue["number"], "backlog")
     column = column_of(issue)
     if column and board:
         board.put(issue["node_id"], column)
         print(f"#{issue['number']} -> {column}")
+
+
+def todo_order():
+    """Issue numbers in the "## Todo order" list of the roadmap issue."""
+    body = rest(f"repos/{REPO}/issues/{ORDER_ISSUE}").get("body") or ""
+    m = re.search(r"^## Todo order\s*$(.*?)(?=^## |\Z)", body, re.M | re.S)
+    if not m:
+        return []
+    return [int(n) for n in re.findall(r"^\s*\d+\.\s+#(\d+)", m.group(1), re.M)]
+
+
+def reorder(board):
+    """Sort the board's open status-labelled issues: Todo order first."""
+    if not board:
+        return
+    ranked = []
+    for n in todo_order():
+        issue = rest(f"repos/{REPO}/issues/{n}")
+        if issue["state"] == "open":
+            sync(board, issue)
+            ranked.append(issue["node_id"])
+    board.order(ranked)
+    print(f"ordered: {todo_order()}")
 
 
 def main():
@@ -140,6 +188,9 @@ def main():
 
     if event_name == "issues":
         issue = event["issue"]
+        if issue["number"] == ORDER_ISSUE:
+            reorder(board)
+            return
         label = (event.get("label") or {}).get("name", "")
         if event["action"] == "labeled" and label.lower().startswith(PREFIX):
             issue = set_status(issue["number"], label.lower()[len(PREFIX):])
@@ -163,10 +214,12 @@ def main():
         while True:
             batch = rest(f"repos/{REPO}/issues?state=all&per_page=100&page={page}&sort=updated&direction=desc")
             for issue in batch:
-                sync(board, issue)
+                if issue["state"] == "open" or status_labels(issue):
+                    sync(board, issue)
             if len(batch) < 100 or page >= 5:
                 break
             page += 1
+        reorder(board)
 
 
 if __name__ == "__main__":

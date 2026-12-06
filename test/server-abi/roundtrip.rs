@@ -590,10 +590,9 @@ fn timed_out_requests_on_many_threads_leave_others_alone() {
 fn real_postgres_request_timeout_cancels_slow_query_rolls_back_and_keeps_others_running() {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    let Some((_owner, db)) = punk_server_postgres::testing::database(
-        "punk_abi_timeout",
-        "CREATE TABLE items (label text PRIMARY KEY)",
-    ) else {
+    let Some((_owner, db)) =
+        punk_server_postgres::testing::database("punk_abi_timeout", include_str!("schema.sql"))
+    else {
         return;
     };
     let db = Arc::new(db);

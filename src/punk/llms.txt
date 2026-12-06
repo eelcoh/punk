@@ -458,7 +458,7 @@ use the bundle's URL.
 | `List.filterMap` with `Maybe` | `List.filterMap` keeps the `Ok`s of a function that returns a `Result` |
 | `case` on `x :: xs` | list patterns `[x, ..xs]`; `::` does not exist |
 | `(+)`, `(::)` | write a lambda: `fn a b = a + b` |
-| `Html`, `Browser` | not yet; programs are command-line apps, servers or terminal apps on a platform |
+| `Html`, `Browser` | use the CLI, server or TUI platforms for app APIs. The browser counter exercises the Wasm host as a spike. See [ADR 0007](https://github.com/eelcoh/punk/blob/main/docs/adr/0007-browser-webassembly.md). |
 | `Cmd`, `Sub`, `Browser.element` | the tui platform: `init`, `update`, `view`, `subscriptions`, `Cmd` and `Sub` (see "The tui platform") |
 | `port`, `Task` | effects are `!` functions |
 | `type alias Model = {...}` | same |
@@ -594,11 +594,11 @@ notes = ["read", "insert", "delete"]
 [capabilities.mongo]             # Mongo
 collections = ["links"]
 
-[limits]                         # memory, request-timeout: for the deploy
-memory = "128Mi"
-request-memory = "32Mi"          # the server: Roc memory one request may hold
-request-timeout = "5s"
-request-body = "1Mi"             # the server: at most 1Mi (413 above it)
+[limits]
+memory = "128Mi"        # whole-process budget for the deployment
+request-memory = "32Mi" # live Roc allocations for one request
+request-timeout = "5s"  # used to cap outbound HTTP time
+request-body = "1Mi"    # maximum HTTP request body
 ```
 
 `punk check --schema app.punk` writes `capabilities.json`: what the program
@@ -606,6 +606,17 @@ uses now, and where (file and line). Without a `punk.toml` it writes one
 with exactly that; with one, it warns about what it allows and the app
 doesn't use. Treat `punk.toml` as the person's: when a feature needs more,
 name the line it needs in your answer, and leave the change to be reviewed.
+
+The generated report includes `[limits]`. The server can reduce ambit's
+1 MiB body limit with `request-body`, answering 413 before it calls the
+handler. An integer overflow, Roc trap, or breach of `request-memory`
+ends the request with 500 and frees its remaining Roc allocations.
+[ADR 0009](https://github.com/eelcoh/punk/blob/main/docs/adr/0009-request-isolation.md)
+
+The configured outbound HTTP client uses half of `request-timeout`, with
+a minimum of 1 ms and a maximum of 10 s. Incoming handler deadlines are
+tracked in [#156](https://github.com/eelcoh/punk/issues/156). The deployment
+is responsible for enforcing `memory` across the whole process or VM.
 
 ## The platform
 
@@ -1161,11 +1172,12 @@ Postgres.execute! : Sql.Query => Result U64 _ -- the number of rows changed
 -- errors: PgErr { code : Str, message : Str } (code is the SQLSTATE, "23505" = unique violation), RowErr Str
 ```
 
-Columns are read as bool, int (`int2/4/8`), float (`float4/8`) or text
-(`text`, `varchar`); convert anything else in the SQL (`created::text`,
-`extract(epoch from t)::int8`). A parameter must have the type the query
-expects (`Sql.int` for an `integer` column). Each query commits on its own:
-there are no transactions yet.
+Columns are read as bool, int (`int2/4/8`), float (`float4/8`), text,
+time, UUID, JSON text, or decimal (`numeric`). Use `Row.posix`, `Row.uuid`,
+`Row.json`, and `Row.dec` for the corresponding columns. A parameter must
+have the type the query expects (`Sql.int` for an `integer` column).
+Raw SQL calls take part in an open `Db.transaction!` with matching settings.
+Outside it, each query commits on its own.
 
 ### Mongo: documents
 

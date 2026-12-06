@@ -2,9 +2,9 @@ import Sql
 import Row
 
 ## The app's database: running `Sql.Query`s on the Postgres database the wiring
-## gives the app. The host keeps a pool of connections; each call takes one,
-## runs the query and gives it back. There are no transactions yet: each
-## query commits on its own.
+## gives the app. The host uses a pool of connections. Each call commits on
+## its own outside a transaction. Calls within `Db.transaction!` share the
+## transaction's connection and commit or roll back together.
 ##
 ## Errors: `PgErr { code, message }` when the database refused the query or
 ## couldn't be reached (`code` is Postgres's SQLSTATE, such as "23505" for a

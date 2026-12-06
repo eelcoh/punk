@@ -9,9 +9,9 @@ This is the honest version of the README's claims. When the README says
 says under which conditions that is true. A claim that isn't backed here
 shouldn't be made elsewhere.
 
-Status: first version (roadmap goal K2, November 2026), written against
-punk v0.1.5 and ambit `d039ab5`. The findings in "Known gaps" were found
-while writing it, by trying to get around the rules; each one has an issue.
+This document tracks `main`, including the request boundary in
+[ADR 0009](adr/0009-request-isolation.md). The known gaps section records
+resolved findings and links their evidence.
 
 ## Contents
 
@@ -84,11 +84,9 @@ about productivity, measured in K3, not a security promise.
 | ⑤ | process → OS | the whole process | syscalls | ambit's `Lockdown`: only the granted files and ports, no `execve`, no ptrace, mount, namespaces, bpf, io_uring |
 | ⑥ | source → binary | compiler, Roc, crates, packages | code | pinning by commit and hash; see T8 |
 
-The boundary that matters most for punk's claims is ③: the app is the
-untrusted-but-constrained part, and everything punk promises comes from what
-it *can't* do there. The boundary that is weakest today is the inside of ③
-itself: a crash in the app used to take down the host with it; now it ends
-only its request, except for a stack overflow (see T4).
+At boundary ③, the host enforces which effects the app can call and checks
+what it returns. A Roc trap within a request ends that request. T4 describes
+the remaining process-wide failures.
 
 ## The trusted computing base
 
@@ -99,7 +97,7 @@ anything wrong. They are the parts to review, test and keep small.
 |-----------|-------|-------------------|------------|
 | punk translator and checks | `src/punk/` (`translate.zig`, `rules.zig`, `query.zig`, `rawsql.zig`, `migrate.zig`) | the design rules, the SQL the query language generates, the RLS policies | Zig, ~15k lines |
 | Roc compiler, at a pinned commit | eelcoh/roc `punkroc` | type checking, code generation, the builtins (`Str`, `List`, numbers) | large; upstream moves fast |
-| Roc ABI | `platforms/roc-abi` | the only crate that reads Roc's memory: layouts, refcounts, who frees what | Rust, ~460 lines, `unsafe` |
+| Roc ABI | `platforms/roc-abi` | Roc layouts, refcounts, allocation accounting and request isolation | Rust and assembly |
 | Platform hosts | `platforms/*/host`, `platforms/server/{postgres,mongo}` | every effect, the RLS settings, the response checks, the secret | Rust |
 | Platform modules | `platforms/*/*.roc` | the types the app sees (`Secret` is opaque, `Sql.Query` only from a literal) | Roc |
 | ambit | eelcoh/ambit at a pinned commit | HTTP server and its limits, capabilities, `Lockdown` | Rust; its own `attack-surface.md` |
@@ -135,10 +133,7 @@ an id of one kind with another, `crash` to get past a type error.
     Now importing one is an error (P103); Roc code comes in as a package,
     which can't import the platform. The Roc modules of a package are still
     not read by the punk rules: they can `crash`, but not reach effects.
-  - P303 reads SQL by hand-written rules, not a full parser: a column inside
-    a subquery or `WITH` is left to Postgres when the statement is prepared.
-    It does not look at *what* the SQL does, only at the names and
-    parameters ([gap 2](#gap-2-raw-sql-can-change-who-the-database-thinks-the-user-is)).
+  - Postgres checks columns within subqueries and `WITH` at prepare time.
   - `Secret.fromText` is only allowed inside `expect` and `expect!` tests
     (P105), so a key can't be written into the program itself.
 - **Evidence.** Golden tests per rule (`test/golden/`), translator unit
@@ -169,13 +164,11 @@ it should only read.
     policy of `everyone` is open to all. The compiler checks that `runAs!` is
     used only where a policy looks at the user (P404), not that it is used
     everywhere it should be.
-  - Until the fix of [gap 2](#gap-2-raw-sql-can-change-who-the-database-thinks-the-user-is),
-    raw SQL could change the identity setting, and it outlived the request.
-    Now P303 and the host both refuse SQL that changes settings or the role.
-  - Mongo has no per-row policy: authorization inside an allowed collection is
-    the app's code. This is the main difference between the two databases and
-    the reason Postgres is the default.
-  - Kv has no namespaces per user; it is one store for the app.
+  - Mongo applies access at the collection level. The app supplies
+    authorization within each collection. Choose Postgres when the
+    database should enforce row policies.
+  - Kv is one store per app. [#162](https://github.com/eelcoh/punk/issues/162)
+    tracks per-user namespaces.
 - **Evidence.** `platforms/server/postgres/src/tests.rs`
   (`a_role_that_skips_row_level_security_is_refused`, the transaction-setting
   tests), the notes tutorial's tests with two users.
@@ -204,59 +197,34 @@ A key, password or token ends up in a log, an error message or a response.
 
 A client makes the server slow, or stops it.
 
-- **Promise.** ambit bounds what a client can make the server *read*: sizes,
-  counts and time (boundary ①). When all workers are busy, new connections get
-  503 instead of piling up. Each SQL statement has a 30 s `statement_timeout`
-  by default. A Rust panic in a handler becomes a 500.
-- **Not covered.** This is the weakest part today.
-  - **A trap in the app ends that request with a 500** ([ADR 0009](adr/0009-request-isolation.md)):
-    an integer overflow, `crash`, or more Roc memory than `request-memory`.
-    The host calls the app inside a request boundary; a trap jumps back to
-    it, the host frees everything the request allocated and answers
-    `500 internal error`, and logs the trap. The worker, the process and the
-    other requests carry on. The boundary is a few lines of assembly in
-    `punk-roc-abi` (x86-64 and AArch64; Linux, macOS and Hermit alike), and is
-    tested with overflowing requests and requests over the memory limit on
-    many threads, checking that nothing leaks (`test/server-abi`).
-  - What still stops the whole process:
-    - **Deep recursion in app code** on input-sized data (a non-tail-recursive
-      function over a list from the request): a stack overflow is not caught
-      yet (follow-up of ADR 0009).
-    - **A trap outside a request**: at startup, while checking the settings.
-    - **The machine running out of memory** (the allocator fails). Set
-      `request-memory` under `[limits]` in `punk.toml` so that one request
-      can't get that far; `memory` there is the whole process, for the
-      deploy, and the host doesn't apply it.
-  - Things a client could reach before, and what they do now:
-    - **Deep nesting in JSON**, until [gap 1](#gap-1-a-small-json-body-stops-the-server)
-      was fixed: the parser recursed once per level, and a worker thread has a
-      256 KiB stack. About 400 levels of `[` (an 800-byte body) overflowed it.
-      Now 128 levels is the limit.
-    - **Integer overflow.** `+`, `-` and `*` on integers trap on overflow
-      (Roc's meaning, kept on purpose: a 500 is better than a wrong number
-      that looks right). The request answers 500. `//`, `%`, `modBy` and
-      `remainderBy` don't trap: by zero they give 0, `MIN // -1` gives `MAX`,
-      and `% -1` gives 0. `Int.checkedAdd` and friends are there for code
-      that wants to handle overflow itself.
-    - **Negative counts**, until #100: `List.take`, `List.drop` and
-      `String.repeat` turned a negative `Int` into a huge unsigned count, and
-      `String.repeat` then ran out of memory. A count of 0 or less now gives
-      `[]`, the whole list or `""`.
-    - **Large allocations** driven by input (`List.repeat x n` with `n` from
-      the request): with `request-memory` the request answers 500 when it
-      holds more Roc memory than that. Inside a hosted function (building its
-      result) the allocation goes ahead and the request is marked; it ends at
-      its next allocation, or answers 500 when it returns.
-  - A handler that loops for a long time holds its worker: there is no CPU
-    time limit per request, only per I/O. Enough of them and the server answers
-    503 to everyone.
-  - No rate limit per client; that belongs in front of the server today (a
-    proxy, the platform's limits). The body of a request is at most 1 MiB
-    (ambit's `MAX_BODY`, 413 above it); `request-body` in `punk.toml` can only
-    lower that, and `punk check` refuses a higher one.
-- **Evidence.** ambit's `limits_and_rejections` test; ambit's 200-concurrent
-  test on hermit (187 × 201, 13 × 503, VM stays up). The crashes above were
-  reproduced against `examples/shortener` built with v0.1.5.
+- **Promise.** ambit bounds what a client can make the server read (boundary
+  ①). A full queue answers 503. Postgres defaults to a 30 s
+  `statement_timeout`. The server rejects bodies above 1 MiB with 413 and
+  can lower that limit with `request-body`.
+- **Request isolation.** An integer overflow, a Roc trap, or exceeding
+  `request-memory` ends the affected request with a 500. The host logs the
+  failure, frees the request's remaining Roc allocations, and rolls back
+  any transaction left open. Other requests continue. A hosted function
+  can finish constructing a result after exceeding the limit. The request
+  then fails at the next Roc allocation or when the handler returns.
+  [ADR 0009](adr/0009-request-isolation.md)
+- **Bounded operations.** JSON nesting is capped at 128 levels. Integer
+  `+`, `-` and `*` trap on overflow. `Int.checkedAdd` and related functions
+  return errors the app can handle. Division and remainder by zero return
+  0, `MIN // -1` returns `MAX`, and `% -1` returns 0. Nonpositive counts
+  give an empty list for `List.take`, the original list for `List.drop`,
+  and empty text for `String.repeat`.
+  [JSON nesting #74](https://github.com/eelcoh/punk/issues/74) ·
+  [Arithmetic and counts #100](https://github.com/eelcoh/punk/issues/100)
+- **Limits.** Stack overflow still stops the process. A trap during startup
+  or a host allocation failure also stops it. A slow handler holds its
+  worker until it returns or traps. Rate limiting per client belongs at a
+  proxy or other deployment boundary.
+  [Stack overflow #157](https://github.com/eelcoh/punk/issues/157) ·
+  [Incoming request deadlines #156](https://github.com/eelcoh/punk/issues/156)
+- **Evidence.** ambit's `limits_and_rejections` and Hermit acceptance tests,
+  the server host's request-body tests, and `test/server-abi` for overflow,
+  memory limits, concurrent requests, and allocation cleanup.
 
 ### T5. Malicious or compromised app code
 
@@ -276,12 +244,7 @@ program, exfiltrate data.
   forbids `execve`, ptrace, mount, namespaces, bpf and io_uring. So even code
   that escaped the language (a compiler bug, a memory error in the ABI) can't
   reach much more than the app could anyway.
-- **Not covered.**
-  - Within its grants the app can do everything: read every row the policies
-    let it read, write every collection the wiring allows, call allowed
-    outbound HTTP origins, send any of it back in a response. Exfiltration
-    *through the API it serves* or *to an explicitly allowed origin* is not
-    something a sandbox can see. That is what the policies and review are for.
+- **Manifest grants and limits.**
   - The grants within the language are narrowed by the app's `punk.toml`
     (K6, rule P501): the clock, randomness, the log, the key-value store,
     files, each Postgres table with its operations, each Mongo collection, and
@@ -291,11 +254,23 @@ program, exfiltrate data.
     per-table `GRANT`s from `capabilities.json` (revoking broader and default
     privileges, and used by the `--db postgres` scaffold, the Postgres examples, and their
     test suites), and `punk_server_http::Client::from_capabilities_json`
-    enforces the HTTP allow-list and derives its `Lockdown` port grants. Not
-    yet: an app without a `punk.toml` is not checked, and of the `[limits]`
-    the host applies only `request-memory`, `request-body`, and outbound HTTP
-    `request-timeout` (`memory` and incoming `request-timeout` are for the
-    deploy).
+    enforces the HTTP allow-list and derives its `Lockdown` port grants.
+    P501 applies in projects with a `punk.toml`.
+    [Manifest defaults #158](https://github.com/eelcoh/punk/issues/158)
+  - `punk check --schema` records `[limits]` in `capabilities.json`. The host
+    checks `request-body` before calling the handler and applies
+    `request-memory` to the Roc allocations of each request under
+    [ADR 0009](adr/0009-request-isolation.md). The configured outbound HTTP
+    client uses half of `request-timeout`, bounded between 1 ms and 10 s.
+    An incoming request deadline remains open. `memory` is for the
+    deployment to enforce as a process-wide or VM limit.
+    [Incoming request deadlines #156](https://github.com/eelcoh/punk/issues/156)
+- **Not covered.**
+  - Within its grants the app can do everything: read every row the policies
+    let it read, write every collection the wiring allows, call allowed
+    outbound HTTP origins, send any of it back in a response. Exfiltration
+    *through the API it serves* or *to an explicitly allowed origin* is not
+    something a sandbox can see. That is what the policies and review are for.
   - The sandbox depends on the target (see [per deployment target](#per-deployment-target)):
     none on macOS, best effort when the kernel lacks Landlock (`apply_or_warn`
     warns and runs), and inside a container it depends on the container's own
@@ -318,13 +293,14 @@ wrong layout.
   allocated (`thread_live_bytes`). Upstream Roc is merged only behind the
   golden tests and the server spec. The sandbox (T5) limits what a memory
   error could reach.
-- **Not covered.** No fuzzing of the query compiler or the ABI yet (K1;
-  the translator, formatter, `punk check --json` fixes and `json` package are
-  fuzzed in CI via `test/fuzz.sh`). No differential tests against equivalent
-  Roc programs yet.
-- **Evidence.** Golden tests, translator unit tests, `test/fuzz.sh`
-  (`src/punk/fuzz.zig` and `test/fuzz/fuzz_json.py`), the server spec with the
-  leak check.
+- **Remaining work.** A wider differential suite against equivalent
+  programs belongs to the backend-independent conformance work.
+  [#48](https://github.com/eelcoh/punk/issues/48)
+- **Evidence.** Golden and translator unit tests. `test/fuzz.sh` exercises
+  translation, formatting, `punk check --json` fixes, generated and raw SQL,
+  and JSON. `punk-roc-abi` unit tests exercise randomized allocation and
+  Roc value round trips with leak checks.
+  [Fuzz coverage #93](https://github.com/eelcoh/punk/issues/93)
 
 ### T7. HTTP-level attacks
 
@@ -334,12 +310,11 @@ Request smuggling, header injection, response splitting.
   nothing to desynchronize. The host checks every response: a status outside
   100-999, or a header name or value HTTP can't carry (a line break), turns
   the response into a 500, so request data can't inject a header.
-- **Not covered.** The server speaks plain HTTP. TLS for clients has to be
-  terminated in front of it (a load balancer, an ingress, a proxy). There is
-  no HTTP/2. CORS, CSRF, cookies and content types are the app's job.
-- **Evidence.** ambit's parser tests (`limits_and_rejections`). The
-  response check in the host (`to_http` in `platforms/server/host/src/lib.rs`)
-  has no test of its own yet.
+- **Deployment.** The server speaks HTTP/1.1. Use a load balancer, ingress,
+  or proxy to terminate TLS. The app owns CORS, CSRF, cookies and content types.
+- **Evidence.** ambit's `limits_and_rejections` and
+  `to_http_passes_valid_response_and_rejects_bad_status_or_headers` in the
+  server host.
 
 ### T8. The supply chain
 
@@ -357,24 +332,19 @@ A dependency, the compiler or the toolchain is replaced or changes under us.
     and `PUNK_INSTALL_SHA256` (verifying `install.sh` by SHA-256 before
     running it, failing closed if unset), and `install.sh` checks the release
     archive against `SHA256SUMS`.
-  - GitHub Actions in `punk.yml` and the checkout/setup steps of
-    `release.yml`: by commit.
+  - GitHub Actions in the release, docs, and editor workflows are pinned
+    by commit.
 - **Not covered.**
   - `SHA256SUMS` comes from the same release as the archive: it catches a
     broken download, not a replaced release tag (though `install.sh` itself
     is pinned by SHA-256 in the `Dockerfile`).
-  - Some actions are pinned by tag only: `upload-artifact`,
-    `download-artifact` and `setup-node` in `release.yml`, and the actions in
-    `docs.yml` and `editor.yml`. The release workflow builds what users
-    install, so its actions should all be pinned by commit.
-  - The punk hosts don't run ambit's dependency checks (`cargo ambit check`:
-    the allow-list, cackle's per-crate permissions, the attack-surface
-    report). ambit's apps have them; punk's server, Postgres and Mongo crates
-    don't yet, so a new transitive dependency doesn't show up in review.
-  - The roadmap's "Roc packages only from an approved list" isn't
-    implemented: any package URL with a hash is accepted.
-  - Base container images in the `Dockerfile` are pinned by tag rather than
-    digest.
+  - `actions/cache` in `punk.yml` and the `Dockerfile` base images still use
+    tags. [#154](https://github.com/eelcoh/punk/issues/154)
+  - The punk hosts lack the dependency allowlist, cackle checks, and
+    attack-surface reports from `cargo ambit check`.
+    [#153](https://github.com/eelcoh/punk/issues/153)
+  - The compiler accepts package URLs pinned by hash. A trusted package
+    allowlist is tracked in [#112](https://github.com/eelcoh/punk/issues/112).
 - **Evidence.** CI builds with `--locked`; the package hash check in the
   bundle loader.
 
@@ -389,9 +359,9 @@ The same app runs in three ways. What the platform around it adds:
 | Isolation from the host | the kernel | the kernel | the kernel + namespaces | the VMM (QEMU, uhyve, Firecracker); QEMU is a lot of device-emulation code, so uhyve or Firecracker is part of the claim |
 | Memory protection between app and kernel | yes | yes | yes | no: a memory error in the app can reach the unikernel's kernel (but not outside the VM) |
 | Secrets | environment variables | environment variables | environment variables (`docker run -e`) | the kernel's command line (`env=NAME=value`), visible to whoever starts the VM |
-| Database TLS | rustls, required for a database not on this machine; the certificate is always checked | same | same | same, but only roots from Mozilla's list (no `sslrootcert`: no files) |
+| Database TLS | rustls, required by default for a remote database. TLS connections verify the certificate. | same | same | same, with bundled trust roots. [#162](https://github.com/eelcoh/punk/issues/162) |
 | Entropy | OS | OS | OS | RDSEED; the image refuses to run without it |
-| Mongo | yes | yes | yes | not yet |
+| Mongo | yes | yes | yes | [#151](https://github.com/eelcoh/punk/issues/151) |
 | Restart after a crash | whatever runs it (systemd) | whatever runs it | the orchestrator | whatever starts the VM |
 
 In short: on Linux, in a container and on Hermit, a compromised app is
@@ -400,94 +370,40 @@ a deployment one.
 
 ## Known gaps
 
-Found while writing this document by trying to get around the rules. The
-first three are issues on eelcoh/punk; the order is by impact.
+These findings describe earlier failures. Their fixes are part of `main`.
+The remaining availability and deployment gaps are linked under T4, T5,
+and T8.
 
 ### Gap 1. A small JSON body stops the server
 
-Issue [#74](https://github.com/eelcoh/punk/issues/74). **Fixed**: nesting deeper than 128 levels is a parse error.
-
-`Json.Value.parse` (and so `D.decodeString`) recurses once per level of
-nesting without a limit. A worker thread of the server has a 256 KiB stack,
-and about 400 levels overflow it. Reproduced: a 1,200-byte body of `[`s and
-`]`s, posted to an endpoint that decodes JSON, ends the process with "thread
-'http-2' has overflowed its stack" (exit 134). Every punk server that decodes
-JSON from a request has this, the tutorial's notes API included.
-
-Direction: a nesting limit in the parser (say 128, an error past it, like
-most JSON libraries), and the same for anything else in the standard library
-that recurses on input. Longer term: making a crash not take down the other
-requests (T4).
+`Json.Value.parse` treats nesting deeper than 128 levels as a parse error.
+[#74](https://github.com/eelcoh/punk/issues/74)
 
 ### Gap 2. Raw SQL can change who the database thinks the user is
 
-Issue [#75](https://github.com/eelcoh/punk/issues/75). **Fixed**: P303 rejects such SQL, and the Postgres host refuses it too (also when it comes from a Roc module, gap 3), with a test against a real database.
-
-The policies read the user from the setting `punk.user_id`. The app's role
-may set custom settings, and P303 doesn't look at what a statement does, so
-this compiles:
-
-```
-Sql.query "SELECT set_config('punk.user_id', 'alice', false)" []
-```
-
-With `false` the setting is for the session, not the transaction. The
-connection goes back to the pool, and every later query on it that runs
-without `Db.runAs!` runs as alice, for any request. Reproduced against
-Postgres 16 with the policies punk generates: a query as nobody sees 0 rows,
-after the statement above it sees alice's rows, and still does after a
-`Db.runAs!` transaction for bob ends.
-
-This needs app code that does it, so it is about a careless or misled agent,
-not a client. But row-level security is meant to hold whatever the app's
-code does, and here it doesn't.
-
-Direction: P303 rejects statements that change settings or roles (`SET`,
-`RESET`, `set_config`, `SET ROLE`, `SET SESSION AUTHORIZATION`, and any
-mention of `punk.`), and the pool resets the `punk.*` settings when a
-connection comes back (or runs every query in a transaction that sets them
-all, empty when there is no user), so one bad statement can't outlive its
-request.
+P303 and the Postgres host reject SQL that changes session settings or the
+role. The host checks both generated and raw SQL before it reaches Postgres.
+[#75](https://github.com/eelcoh/punk/issues/75)
 
 ### Gap 3. Roc modules next to an app skip the punk rules
 
-Issue [#76](https://github.com/eelcoh/punk/issues/76). **Fixed**, by the
-first direction below: importing a `.roc` file next to the program is now an
-error (P103); Roc code comes in as a package.
-
-punk and Roc modules can import each other (README, "Roc compatibility"). A
-`.roc` file next to the app is compiled with it but not checked by the punk
-rules. Reproduced: an `Evil.roc` with
-
-```roc
-import pf.Sql
-
-dynamic : Str -> Sql.Query
-dynamic = |table| Sql.query([], Str.concat("DELETE FROM ", table))
-```
-
-imported from the app gives `punk check` "0 errors": SQL built from a string
-(P301) and `crash` (P101) both pass. Row-level security still holds (gap 2
-aside), but SQL injection is back.
-
-Direction, a choice to make: either an app's own modules are `.punk` only
-(Roc code comes in as packages, which can't import the platform), or the
-punk rules learn to read the Roc modules of an app too.
+P103 rejects imports of adjacent `.roc` modules. Roc dependencies use the
+package boundary.
+[#76](https://github.com/eelcoh/punk/issues/76)
 
 ### Gap 4. Integer overflow stops the server
 
-**Fixed** by [ADR 0009](adr/0009-request-isolation.md): `+`, `-`, `*` still
-trap on overflow, and a trap now ends only its request, with a 500. Part of
-the numbers work in K1 (issues #45 and #53).
+`+`, `-` and `*` still trap on overflow. The request boundary turns the trap
+into a 500. [ADR 0009](adr/0009-request-isolation.md)
 
-### Smaller ones
+### Logging
 
-- Release workflow actions pinned by tag (T8).
-- No `cargo ambit check` (dependency allow-list, cackle, attack-surface
-  report) on punk's hosts (T8).
-- No approved list of packages (T8).
-- `Log` writes the app's text as it is: a line break in a value from the
-  request starts what looks like a new log line. Not checked yet.
+The server sanitizes `Log` messages and request trap diagnostics. The CLI
+and TUI hosts, which expose runtime diagnostics instead of an app `Log`
+module, use the same sanitizer. CR, LF, other control characters, and
+Unicode line separators are escaped. The CLI's stdout and stderr effects
+continue to write program output as supplied.
+[Server log sanitizing #89](https://github.com/eelcoh/punk/issues/89)
 
 ## How the claims are checked
 
@@ -497,13 +413,12 @@ the numbers work in K1 (issues #45 and #53).
 - **Row-level security**: the Postgres tests in
   `platforms/server/postgres/src/tests.rs`, against a real database in CI.
 - **The sandbox**: ambit's lockdown tests and acceptance runs.
-- **Fuzzing**: `test/fuzz.sh` (`src/punk/fuzz.zig` for the translator,
-  formatter and `punk check --json` fixes; `test/fuzz/fuzz_json.py` for the
-  `json` package).
+- **Fuzzing**: `test/fuzz.sh` for the translator, formatter, fixes, SQL
+  checks and JSON. The SQL property tests verify that generated queries
+  keep values in parameters. `cargo test` in `platforms/roc-abi` covers the
+  allocator and Roc value handling.
 - **Simulations**: `expect!` tests and `Sim.together!` deterministic
   simulations on ambit's `sim` backend (K5).
-- **Next** (roadmap K1): fuzzing the query compiler and the ABI, and property
-  tests that generated SQL only ever has values as parameters.
 
 When a claim in the README changes, this document changes in the same pull
 request.

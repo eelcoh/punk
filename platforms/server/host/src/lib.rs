@@ -33,7 +33,7 @@ pub use http_client::{
 use ambit_caps::{Clock, Kv, Random};
 use ambit_server::http::{HeaderName, HeaderValue, StatusCode, header};
 pub use ambit_server::{Handler, Request, Response};
-use punk_roc_abi::{RocList, RocPair, RocStr, RocTry};
+use punk_roc_abi::{RocList, RocPair, RocStr, RocTry, sanitize_log};
 pub use punk_roc_abi::{live_bytes, thread_live_bytes};
 
 /// The app's result: `Http.Response` of `platforms/server/Http.roc`. Fields of the same alignment
@@ -223,8 +223,8 @@ impl App {
     /// `request_body` rejects oversized bodies with `413 Payload Too Large` before invoking the
     /// app, and `request_memory` bounds the Roc memory one request holds on its worker thread.
     /// A request over that bound ends with a 500, and what it allocated is freed (ADR 0009);
-    /// the other requests carry on. `memory` and `request_timeout` are for the deploy, not
-    /// applied here.
+    /// the other requests carry on. The deployment applies `memory`. The outbound HTTP
+    /// client can use `request_timeout`.
     pub fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
         self
@@ -466,8 +466,8 @@ impl std::fmt::Display for BadSettings {
 impl std::error::Error for BadSettings {}
 
 /// Resource limits from `capabilities.json` (declared under `[limits]` in `punk.toml`). The
-/// server applies `request_memory` and `request_body` ([`App::with_limits`]); `memory` (the whole
-/// process) and `request_timeout` are for the deployment.
+/// server applies `request_memory` and `request_body` ([`App::with_limits`]). The deployment
+/// applies `memory`. The outbound HTTP client can use `request_timeout`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Limits {
     pub memory: Option<u64>,
@@ -629,7 +629,8 @@ unsafe fn text<'a>(bytes: *const u8, len: usize) -> std::borrow::Cow<'a, str> {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn roc_dbg(bytes: *const u8, len: usize) {
     // SAFETY: by the caller's promise.
-    tracing::debug!("dbg: {}", unsafe { text(bytes, len) });
+    let message = unsafe { text(bytes, len) };
+    tracing::debug!("dbg: {}", sanitize_log(&message));
 }
 
 /// # Safety
@@ -637,7 +638,8 @@ pub unsafe extern "C" fn roc_dbg(bytes: *const u8, len: usize) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn roc_expect_failed(bytes: *const u8, len: usize) {
     // SAFETY: by the caller's promise.
-    tracing::error!("expect failed: {}", unsafe { text(bytes, len) }.trim());
+    let message = unsafe { text(bytes, len) };
+    tracing::error!("expect failed: {}", sanitize_log(message.trim()));
 }
 
 /// A crash (an integer overflow, `crash`, another trap) can't unwind through the app. Inside a
@@ -654,6 +656,7 @@ pub unsafe extern "C" fn roc_crashed(bytes: *const u8, len: usize) {
     // needs dropping before that.
     punk_roc_abi::request::crashed(unsafe { std::slice::from_raw_parts(bytes, len) });
     let message = unsafe { text(bytes, len) };
+    let message = sanitize_log(&message);
     tracing::error!("the app crashed: {message}");
     eprintln!("Roc crashed: {message}");
     std::process::abort();
@@ -777,28 +780,6 @@ pub extern "C" fn roc_kv_delete(key: RocStr) -> RocTry {
         Ok(()) => RocTry::ok_unit(),
         Err(e) => RocTry::err(RocStr::new(&e.to_string())),
     })
-}
-
-/// Escapes ASCII control characters (including CR and LF) so untrusted request data logged by
-/// the app cannot forge new log lines.
-fn sanitize_log(message: &str) -> std::borrow::Cow<'_, str> {
-    if !message.bytes().any(|b| b < 0x20 || b == 0x7f) {
-        return std::borrow::Cow::Borrowed(message);
-    }
-    let mut out = String::with_capacity(message.len());
-    for ch in message.chars() {
-        match ch {
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
-                use std::fmt::Write;
-                let _ = write!(out, "\\x{:02x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    std::borrow::Cow::Owned(out)
 }
 
 #[unsafe(no_mangle)]
@@ -1230,22 +1211,6 @@ mod tests {
             b"what do ya want for nothing?",
             &mac
         ));
-    }
-
-    #[test]
-    fn sanitize_log_escapes_newlines_and_control_chars() {
-        use super::sanitize_log;
-        use std::borrow::Cow;
-
-        assert!(matches!(
-            sanitize_log("hello world"),
-            Cow::Borrowed("hello world")
-        ));
-        assert_eq!(sanitize_log("line1\nline2"), "line1\\nline2");
-        assert_eq!(
-            sanitize_log("a\r\nb\tc\x00d\x7fe"),
-            "a\\r\\nb\\tc\\x00d\\x7fe"
-        );
     }
 
     #[test]

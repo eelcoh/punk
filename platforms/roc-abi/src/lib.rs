@@ -10,7 +10,9 @@
 //! hosted function's argument, the entry point's result) is the host's, freed when it drops.
 
 use std::alloc::{self, Layout};
+use std::borrow::Cow;
 use std::cell::Cell;
+use std::fmt::Write;
 use std::marker::PhantomData;
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -27,6 +29,26 @@ const REFCOUNT_STATIC_DATA: isize = 0;
 pub mod request;
 
 const _: () = assert!(WORD == 8 && cfg!(target_endian = "little"));
+
+/// Keeps app-provided diagnostics and log messages on one line.
+pub fn sanitize_log(message: &str) -> Cow<'_, str> {
+    let needs_escape = |ch: char| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}');
+    if !message.chars().any(needs_escape) {
+        return Cow::Borrowed(message);
+    }
+    let mut out = String::with_capacity(message.len());
+    for ch in message.chars() {
+        match ch {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_ascii_control() => write!(out, "\\x{:02x}", c as u32).unwrap(),
+            c if needs_escape(c) => out.extend(c.escape_default()),
+            c => out.push(c),
+        }
+    }
+    Cow::Owned(out)
+}
 
 // --- Memory -------------------------------------------------------------------------------------
 
@@ -576,6 +598,15 @@ impl RocTry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_messages_escape_controls_and_keep_printable_text() {
+        assert!(matches!(sanitize_log("café"), Cow::Borrowed("café")));
+        assert_eq!(
+            sanitize_log("café\r\n\t\x00\x1b\x7f\u{85}\u{2028}\u{2029}"),
+            "café\\r\\n\\t\\x00\\x1b\\x7f\\u{85}\\u{2028}\\u{2029}"
+        );
+    }
 
     #[test]
     fn strings_round_trip_small_and_big() {

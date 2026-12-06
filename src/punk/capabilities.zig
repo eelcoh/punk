@@ -401,8 +401,8 @@ const ops = [_][]const u8{ "read", "insert", "update", "delete" };
 
 /// The limits `punk.toml` knows, with an example of each. The server host
 /// applies `request-memory` (the Roc memory one request may hold) and
-/// `request-body`; `memory` (the whole process) and `request-timeout` are for
-/// the deploy. The compiler checks how they are written.
+/// `request-body`. The deployment applies `memory` and the outbound HTTP
+/// client can use `request-timeout`. The compiler checks how they are written.
 const limits = [_]struct { key: []const u8, unit: enum { bytes, duration }, example: []const u8 }{
     .{ .key = "memory", .unit = .bytes, .example = "128Mi" },
     .{ .key = "request-memory", .unit = .bytes, .example = "32Mi" },

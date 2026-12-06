@@ -36,11 +36,12 @@ concurrency:
 env:
   MDBOOK_VERSION: 0.4.52
   BROWSER_JSON_VERSION: v0.1.8
+  ZIG_VERSION: 0.17.1
 
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -54,8 +55,19 @@ jobs:
       - name: Install Zig
         uses: xyzzylabs/setup-zig@09d85d9dbb73308882e7a26e61a8f706eed40df1 # ratchet:xyzzylabs/setup-zig@v1.0.2
         with:
-          version: 0.17.1
+          version: ${{ env.ZIG_VERSION }}
           use-cache: false
+      - name: Cache Zig builds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # ratchet:actions/cache@v6.1.0
+        with:
+          path: |
+            .zig-cache
+            ${{ env.ZIG_GLOBAL_CACHE_DIR }}
+          # build.zig.zon includes the pinned Roc revision.
+          key: zig-docs-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-${{ hashFiles('build.zig.zon') }}-${{ hashFiles('build.zig', 'src/**', 'packages/json/**', 'platforms/browser/**') }}-${{ env.BROWSER_JSON_VERSION }}
+          restore-keys: |
+            zig-docs-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-${{ hashFiles('build.zig.zon') }}-
+            zig-docs-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-
       - name: Install published punk-lang
         run: |
           PUNK_HOME="$RUNNER_TEMP/punk" PUNK_BIN_DIR="$RUNNER_TEMP/punk-bin" sh install.sh
@@ -72,6 +84,8 @@ jobs:
           zig build browser-runner -Doptimize=ReleaseSmall \
             -Dbrowser-json-source="$BROWSER_JSON_SOURCE"
           zig build install browser-counter -Doptimize=ReleaseSafe -Dcpu=baseline
+      - name: Build the native CLI host for parity checks
+        run: |
           sh test/setup.sh
       - name: Build the homepage and tutorial
         run: PUNK_PARITY="$PWD/zig-out/bin/punk" sh docs/site/build.sh

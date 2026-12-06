@@ -316,6 +316,8 @@ pub fn guarded<F: FnOnce() -> R, R>(limit: Option<usize>, f: F) -> Result<R, Tra
     with_thread_limit(limit, || {
         let mut node = Box::new(Node::sentinel());
         let node_ptr: *mut Node = &mut *node;
+        // A ring of one from the start: a trap before the first allocation frees nothing.
+        (node.prev, node.next) = (node_ptr, node_ptr);
         let mut registers = Registers([0; 24]);
 
         struct Restore {
@@ -532,5 +534,48 @@ mod tests {
             let (ok, trapped) = thread.join().unwrap();
             assert!(ok > 13_000 && trapped > 6_000, "{ok} {trapped}");
         }
+    }
+
+    /// Like the server host: the app's arguments are made inside the boundary (under a hosted
+    /// guard) and moved into the app, which would free them; it traps first. They are on the
+    /// boundary's ring, so nothing leaks.
+    #[inline(never)]
+    extern "C" fn take_and_crash(body: *mut u8) -> u64 {
+        let _scratch = allocate(16, 8);
+        crashed(b"Integer addition overflowed!");
+        // SAFETY: never reached; the app would free its argument here.
+        unsafe { deallocate(body, 8) };
+        0
+    }
+
+    #[test]
+    fn arguments_made_inside_the_boundary_are_freed_after_a_trap() {
+        let before = thread_live_bytes();
+        let result = guarded(None, || {
+            let body = {
+                let _hosted = hosted();
+                allocate(1 << 20, 8) // a 1 MiB request body
+            };
+            take_and_crash(body)
+        });
+        assert!(result.is_err());
+        assert_eq!(thread_live_bytes() - before, 0, "leaked bytes");
+    }
+
+    #[inline(never)]
+    extern "C" fn crash_first() -> u64 {
+        crashed(b"Integer multiplication overflowed!");
+        0
+    }
+
+    #[test]
+    fn a_trap_before_any_allocation() {
+        let before = thread_live_bytes();
+        let result = guarded(None, || crash_first());
+        assert_eq!(
+            result,
+            Err(Trap::Crashed(String::from("Integer multiplication overflowed!")))
+        );
+        assert_eq!(thread_live_bytes(), before);
     }
 }

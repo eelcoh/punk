@@ -268,23 +268,31 @@ impl Handler for App {
         let memory_limit = self.limits.request_memory;
         let before = thread_live_bytes();
         let response = with_app(self, || {
-            let headers = req
-                .headers()
-                .iter()
-                .map(|(name, value)| RocPair {
-                    first: RocStr::new(name.as_str()),
-                    second: RocStr::new(&String::from_utf8_lossy(value.as_bytes())),
-                })
-                .collect();
-            let method = RocStr::new(req.method().as_str());
-            let path = RocStr::new(req.uri().path());
-            let query = RocStr::new(req.uri().query().unwrap_or(""));
-            let headers = RocList::from_vec(headers);
-            let body = RocList::from_bytes(req.body());
             // A trap in the app (an integer overflow, `crash`, more memory than
-            // `request-memory`) ends this request only (ADR 0009): the closure owns nothing but
-            // the five values it moves into the app.
-            let answer = punk_roc_abi::request::guarded(memory_limit, move || {
+            // `request-memory`) ends this request only (ADR 0009). The app's arguments are made
+            // inside the boundary, so they are on its ring and freed after a trap too; while
+            // they are made, the hosted guard keeps a memory-limit hit from jumping over this
+            // frame. After that the closure owns nothing but the five values it moves into the
+            // app.
+            let answer = punk_roc_abi::request::guarded(memory_limit, || {
+                let (method, path, query, headers, body) = {
+                    let _hosted = punk_roc_abi::request::hosted();
+                    let headers = req
+                        .headers()
+                        .iter()
+                        .map(|(name, value)| RocPair {
+                            first: RocStr::new(name.as_str()),
+                            second: RocStr::new(&String::from_utf8_lossy(value.as_bytes())),
+                        })
+                        .collect();
+                    (
+                        RocStr::new(req.method().as_str()),
+                        RocStr::new(req.uri().path()),
+                        RocStr::new(req.uri().query().unwrap_or("")),
+                        RocList::from_vec(headers),
+                        RocList::from_bytes(req.body()),
+                    )
+                };
                 // SAFETY: the app's entry point takes these five values (it owns them from now
                 // on) and returns a response, which we own; every hosted function it calls finds
                 // the app set by `with_app`.

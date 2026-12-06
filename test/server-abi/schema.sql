@@ -1,0 +1,18 @@
+-- Made by `punk check --schema` from the tables of the program: one version
+-- for each change of the tables. The wiring applies each version once, in
+-- order, and refuses a version that changed after it was applied. Change
+-- the tables in the program, not this file.
+
+-- punk version 1
+-- table items : label Str key
+-- policy items read true
+-- policy items insert true
+-- policy items update -
+-- policy items delete -
+CREATE TABLE items (
+    label text PRIMARY KEY
+);
+ALTER TABLE items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE items FORCE ROW LEVEL SECURITY;
+CREATE POLICY items_read ON items FOR SELECT USING (true);
+CREATE POLICY items_insert ON items FOR INSERT WITH CHECK (true);

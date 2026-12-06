@@ -45,6 +45,12 @@ handle! settings req =
         "/sql/transaction" ->
             sqlResponse (Db.transaction! (fn _ = Ok "committed"))
 
+        "/sql/tx-two" ->
+            sqlResponse (sqlTxTwo! req.query)
+
+        "/sql/pg-tx-sleep" ->
+            sqlResponse (sqlPgTxSleep! req.query)
+
         "/mongo/documents" ->
             mongoResponse (mongoDocuments! req.query)
 
@@ -82,6 +88,9 @@ handle! settings req =
                 200
                 (String.repeat (number req.query) "abcdefgh" |> String.length |> String.fromInt)
 
+        "/spin" ->
+            text 200 (String.fromInt (spin (number req.query) 0))
+
         _ ->
             text 404 "unknown path"
 
@@ -91,6 +100,30 @@ handle! settings req =
 number : Str -> Int
 number query =
     String.toInt query |> Maybe.withDefault 0
+
+
+{-| Allocates in a loop while keeping live memory tiny, to test cooperative
+request-timeout cancellation without hitting request-memory.
+-}
+spin : Int -> Int -> Int
+spin remaining acc =
+    if remaining <= 0 then
+        acc
+
+    else
+        spin (remaining - 1) (acc + String.length (String.repeat 32 (String.fromInt remaining)))
+
+
+type alias Item =
+    { label : Str }
+
+
+table items : Item
+    key label
+    read everyone
+    insert everyone
+    update nobody
+    delete nobody
 
 
 sql : Str -> Sql.Query
@@ -122,6 +155,49 @@ sqlAffected! label =
         try Postgres.execute! (sql label)
 
     Ok (U64.toStr affected)
+
+
+sqlTxTwo! : Str => Result Str _
+sqlTxTwo! label =
+    Db.transaction! (fn _ = sqlTxTwoBody! label)
+
+
+sqlTxTwoBody! : Str => Result Str _
+sqlTxTwoBody! label =
+    _ =
+        try Postgres.execute! (sql label)
+
+    rows =
+        try Postgres.rows! row (sql label)
+
+    Ok (String.join "|" rows)
+
+
+sqlPgTxSleep! : Str => Result Str _
+sqlPgTxSleep! label =
+    Db.transaction! (fn _ = sqlPgTxSleepBody! label)
+
+
+sqlPgTxSleepBody! : Str => Result Str _
+sqlPgTxSleepBody! label =
+    _ =
+        try
+            Postgres.execute!
+                (Sql.query
+                    "INSERT INTO items (label) VALUES ($1)"
+                    [Sql.text label]
+                )
+
+    rows =
+        try
+            Postgres.rows!
+                row
+                (Sql.query
+                    "SELECT pg_sleep(5)::text AS label, 1::bigint AS amount"
+                    []
+                )
+
+    Ok (String.join "|" rows)
 
 
 sqlResponse : Result Str _ -> Response

@@ -1,6 +1,6 @@
 # ADR 0010: Incoming Request Timeouts
 
-- **Status**: Proposed (addresses `docs/security.md` T4 and T5, issue [#156](https://github.com/eelcoh/punk/issues/156); builds on [ADR 0009](0009-request-isolation.md))
+- **Status**: Accepted (2026-12-06; addresses `docs/security.md` T4 and T5, issue [#156](https://github.com/eelcoh/punk/issues/156); builds on [ADR 0009](0009-request-isolation.md))
 - **Context**: Robust JSON API priority (roadmap, punk#19), security model T4 (availability) and T5 (resource bounds)
 
 ## Context

@@ -628,6 +628,64 @@ fn slow_query_hits_statement_timeout_and_keeps_connection_usable() {
 }
 
 #[test]
+fn request_deadline_cancels_slow_query_rolls_back_and_does_not_leak_session_timeout() {
+    let Some(db) = pool("req_timeout", "CREATE TABLE items (name text NOT NULL);") else {
+        return;
+    };
+    let db = std::sync::Arc::new(db);
+
+    // 1. Standalone slow query is bounded by the incoming request deadline via SET LOCAL.
+    let started = Instant::now();
+    let err = punk_server::with_request_deadline(Duration::from_millis(80), || {
+        db.run("SELECT pg_sleep(5)::text", &[])
+    })
+    .unwrap_err();
+    let elapsed = started.elapsed();
+    assert_eq!(err.code, "57014", "expected query_canceled, got: {err:?}");
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "standalone slow query overran request deadline: {elapsed:?}"
+    );
+
+    // The pooled connection kept its 30s session statement_timeout (SET LOCAL did not leak).
+    let rows = db.run("SHOW statement_timeout", &[]).unwrap();
+    assert_eq!(rows.rows, vec![vec![Value::Text("30s".to_owned())]]);
+
+    // 2. Inside a transaction, hitting the deadline rolls back earlier writes while a concurrent
+    //    worker on the same pool keeps answering normally.
+    let db_fast = std::sync::Arc::clone(&db);
+    let fast_worker = std::thread::spawn(move || {
+        for _ in 0..5 {
+            let rows = db_fast.run("SELECT 1", &[]).unwrap();
+            assert_eq!(rows.rows, vec![vec![Value::Int(1)]]);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+
+    let started = Instant::now();
+    let tx_err = punk_server::with_request_deadline(Duration::from_millis(100), || {
+        let mut tx = db.begin(&[])?;
+        tx.run("INSERT INTO items (name) VALUES ($1)", &[Value::Text("temp".into())])?;
+        tx.run("SELECT pg_sleep(5)::text", &[])?;
+        tx.commit()
+    })
+    .unwrap_err();
+    let elapsed = started.elapsed();
+    assert_eq!(tx_err.code, "57014", "expected query_canceled, got: {tx_err:?}");
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "transactional slow query overran request deadline: {elapsed:?}"
+    );
+    fast_worker.join().unwrap();
+
+    // The aborted transaction rolled back its INSERT and left the session timeout intact.
+    let rows = db.run("SELECT count(*) FROM items", &[]).unwrap();
+    assert_eq!(rows.rows, vec![vec![Value::Int(0)]]);
+    let rows = db.run("SHOW statement_timeout", &[]).unwrap();
+    assert_eq!(rows.rows, vec![vec![Value::Text("30s".to_owned())]]);
+}
+
+#[test]
 fn grant_sql_from_capabilities_grants_only_declared_operations() {
     let caps = include_str!("../../../../examples/notes/capabilities.json");
     let sql = grant_sql_from_capabilities("\"public\"", "notes_app", caps).unwrap();

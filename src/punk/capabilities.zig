@@ -536,6 +536,9 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
             if (std.mem.eql(u8, en.key, "request-body") and (limitBytes(v.text) orelse max_request_body + 1) > max_request_body) {
                 return invalid(problem, en.line, try std.fmt.allocPrint(a, "request-body is at most \"1Mi\": the server answers 413 to a larger body before the app sees it, so \"{s}\" would never apply", .{v.text}));
             }
+            if (std.mem.eql(u8, en.key, "request-timeout") and isZeroLimit(v.text)) {
+                return invalid(problem, en.line, "request-timeout must be greater than zero, as in request-timeout = \"5s\"");
+            }
             try limit_list.append(a, .{ .key = en.key, .value = v.text });
         }
     }
@@ -645,6 +648,16 @@ fn validLimit(text: []const u8, unit: @FieldType(@TypeOf(limits[0]), "unit")) bo
     };
     for (allowed) |s| if (std.mem.eql(u8, s, suffix)) return true;
     return false;
+}
+
+fn isZeroLimit(text: []const u8) bool {
+    var i: usize = 0;
+    while (i < text.len and std.ascii.isDigit(text[i])) i += 1;
+    if (i == 0) return false;
+    for (text[0..i]) |c| {
+        if (c != '0') return false;
+    }
+    return true;
 }
 
 /// Parses and normalizes an exact HTTP origin (`scheme://host[:port]`).

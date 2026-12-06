@@ -17,6 +17,7 @@
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr;
+use std::time::{Duration, Instant};
 
 use crate::{Node, free_node, with_thread_limit};
 
@@ -200,6 +201,8 @@ pub enum Trap {
     Crashed(String),
     /// The request held more Roc memory than its limit (bytes).
     MemoryLimit(usize),
+    /// The request exceeded its incoming request timeout (ADR 0010).
+    Timeout(Duration),
 }
 
 impl std::fmt::Display for Trap {
@@ -209,9 +212,15 @@ impl std::fmt::Display for Trap {
             Trap::MemoryLimit(limit) => {
                 write!(f, "the request exceeded its memory limit ({limit} bytes)")
             }
+            Trap::Timeout(limit) => {
+                write!(f, "the request timed out ({} ms)", limit.as_millis())
+            }
         }
     }
 }
+
+/// How many Roc allocations run between cooperative deadline checks (ADR 0010).
+const ALLOC_CHECK_INTERVAL: u32 = 1024;
 
 thread_local! {
     /// The boundary of the request running on this thread, if any.
@@ -222,6 +231,10 @@ thread_local! {
     static HOSTED: Cell<usize> = const { Cell::new(0) };
     /// The ring that allocations on this thread join: the node of the innermost boundary.
     pub(crate) static RING: Cell<*mut Node> = const { Cell::new(ptr::null_mut()) };
+    /// Optional per-request timeout limit and monotonic deadline on this thread.
+    static DEADLINE: Cell<Option<(Duration, Instant)>> = const { Cell::new(None) };
+    /// Countdown until the next cooperative deadline check inside `allocate`/`reallocate`.
+    static ALLOC_CHECK_COUNTER: Cell<u32> = const { Cell::new(ALLOC_CHECK_INTERVAL) };
 }
 
 /// Held by a hosted function while it runs: no escape from inside it.
@@ -243,6 +256,50 @@ impl Drop for Hosted {
 /// Whether an escape from here is allowed: inside a boundary, not inside a hosted function.
 fn can_escape() -> bool {
     SUPPORTED && !BOUNDARY.with(Cell::get).is_null() && HOSTED.with(Cell::get) == 0
+}
+
+/// The monotonic deadline of the running request, if any (ADR 0010).
+pub fn deadline() -> Option<Instant> {
+    DEADLINE.with(Cell::get).map(|(_, at)| at)
+}
+
+/// Time remaining until the running request's deadline, if any (zero once elapsed).
+pub fn remaining() -> Option<Duration> {
+    deadline().map(|at| at.saturating_duration_since(Instant::now()))
+}
+
+/// Whether the running request has a deadline and it has already elapsed.
+pub fn deadline_elapsed() -> bool {
+    deadline().is_some_and(|at| Instant::now() >= at)
+}
+
+/// Runs `f` with a thread-local request deadline active (without installing an escape boundary).
+/// Restores any previous deadline when `f` returns or unwinds.
+pub fn with_deadline<R>(limit: Duration, at: Instant, f: impl FnOnce() -> R) -> R {
+    struct Reset(Option<(Duration, Instant)>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            DEADLINE.with(|d| d.set(self.0));
+        }
+    }
+    let _reset = Reset(DEADLINE.with(|d| d.replace(Some((limit, at)))));
+    f()
+}
+
+/// Marks the running request as timed out without escaping immediately (safe inside a hosted
+/// function). The request escapes at the next Roc allocation or ends with `Trap::Timeout` when
+/// the boundary returns. Does nothing if there is no active boundary or deadline.
+pub fn mark_timeout() {
+    if BOUNDARY.with(Cell::get).is_null() || !SUPPORTED {
+        return;
+    }
+    let Some((limit, _)) = DEADLINE.with(Cell::get) else {
+        return;
+    };
+    TRAP.with(|t| {
+        let previous = t.take();
+        t.set(Some(previous.unwrap_or(Trap::Timeout(limit))));
+    });
 }
 
 /// Ends the running request when that is possible; returns otherwise (then the caller stops
@@ -272,8 +329,8 @@ pub(crate) fn over_limit(limit: usize) -> bool {
     false
 }
 
-/// Escapes when the running request already went over its memory limit inside a hosted
-/// function and this allocation comes from Roc code.
+/// Escapes when the running request already tripped a limit inside a hosted function and this
+/// allocation comes from Roc code.
 pub(crate) fn escape_if_marked() {
     if can_escape() {
         let marked = TRAP.with(|t| {
@@ -285,6 +342,34 @@ pub(crate) fn escape_if_marked() {
         if marked {
             escape();
         }
+    }
+}
+
+/// Periodically checks the request deadline during Roc heap allocations and escapes when it has
+/// elapsed (ADR 0010). Does nothing inside hosted functions or when no deadline is active.
+pub(crate) fn check_deadline_on_alloc() {
+    if !can_escape() {
+        return;
+    }
+    let Some((limit, at)) = DEADLINE.with(Cell::get) else {
+        return;
+    };
+    let check_now = ALLOC_CHECK_COUNTER.with(|c| {
+        let next = c.get().saturating_sub(1);
+        if next == 0 {
+            c.set(ALLOC_CHECK_INTERVAL);
+            true
+        } else {
+            c.set(next);
+            false
+        }
+    });
+    if check_now && Instant::now() >= at {
+        TRAP.with(|t| {
+            let previous = t.take();
+            t.set(Some(previous.unwrap_or(Trap::Timeout(limit))));
+        });
+        escape();
     }
 }
 
@@ -315,6 +400,19 @@ extern "C" fn run<F: FnOnce() -> R, R>(ctx: *mut c_void) {
 /// `f` must only call into Roc code, with values it owns: on a trap, its own frame is jumped
 /// over too, so it may hold nothing that needs dropping while Roc runs.
 pub fn guarded<F: FnOnce() -> R, R>(limit: Option<usize>, f: F) -> Result<R, Trap> {
+    guarded_with_deadline(limit, None, f)
+}
+
+/// As [`guarded`], with an optional `(timeout_limit, monotonic_deadline)` for ADR 0010.
+///
+/// If `f` finishes normally without being cut off (no escape and no marked trap), its result is
+/// returned even if `Instant::now()` has passed the deadline: callers may deliver the finished
+/// response and log it as slow.
+pub fn guarded_with_deadline<F: FnOnce() -> R, R>(
+    limit: Option<usize>,
+    timeout: Option<(Duration, Instant)>,
+    f: F,
+) -> Result<R, Trap> {
     with_thread_limit(limit, || {
         let mut node = Box::new(Node::sentinel());
         let node_ptr: *mut Node = &mut *node;
@@ -333,6 +431,8 @@ pub fn guarded<F: FnOnce() -> R, R>(limit: Option<usize>, f: F) -> Result<R, Tra
             node: *mut Node,
             trap: Option<Trap>,
             hosted: usize,
+            deadline: Option<(Duration, Instant)>,
+            alloc_counter: u32,
         }
         impl Drop for Restore {
             fn drop(&mut self) {
@@ -342,6 +442,8 @@ pub fn guarded<F: FnOnce() -> R, R>(limit: Option<usize>, f: F) -> Result<R, Tra
                 RING.with(|r| r.set(self.ring));
                 TRAP.with(|t| t.set(self.trap.take()));
                 HOSTED.with(|h| h.set(self.hosted));
+                DEADLINE.with(|d| d.set(self.deadline));
+                ALLOC_CHECK_COUNTER.with(|c| c.set(self.alloc_counter));
             }
         }
         let _restore = Restore {
@@ -350,6 +452,8 @@ pub fn guarded<F: FnOnce() -> R, R>(limit: Option<usize>, f: F) -> Result<R, Tra
             node: node_ptr,
             trap: TRAP.with(Cell::take),
             hosted: HOSTED.with(|h| h.replace(0)),
+            deadline: DEADLINE.with(|d| d.replace(timeout)),
+            alloc_counter: ALLOC_CHECK_COUNTER.with(|c| c.replace(ALLOC_CHECK_INTERVAL)),
         };
 
         let mut call = Call {
@@ -583,6 +687,68 @@ mod tests {
             result,
             Err(Trap::Crashed(String::from("Integer multiplication overflowed!")))
         );
+        assert_eq!(thread_live_bytes(), before);
+    }
+
+    #[test]
+    fn allocating_loop_escapes_at_deadline_and_frees_its_memory() {
+        let before = thread_live_bytes();
+        let limit = Duration::from_millis(20);
+        let at = Instant::now() + limit;
+        let result = guarded_with_deadline(None, Some((limit, at)), || loop {
+            let p = allocate(64, 8);
+            // Keep one allocation live across iterations while freeing the previous,
+            // staying tiny in memory so only the deadline stops the loop.
+            unsafe { deallocate(p, 8) };
+        });
+        assert_eq!(result, Err(Trap::Timeout(limit)));
+        assert_eq!(thread_live_bytes(), before);
+        assert!(deadline().is_none());
+    }
+
+    #[test]
+    fn mark_timeout_in_hosted_function_ends_request_without_jumping_over_rust() {
+        let before = thread_live_bytes();
+        let limit = Duration::from_millis(10);
+        let at = Instant::now() + limit;
+        // Escapes at the next Roc allocation after the hosted function returns.
+        let result = guarded_with_deadline(None, Some((limit, at)), || {
+            {
+                let _hosted = hosted();
+                let _held = RocStr::new("still inside hosted");
+                mark_timeout();
+            }
+            allocate(8, 8);
+            unreachable!("allocation after mark_timeout returned");
+        });
+        assert_eq!(result, Err(Trap::Timeout(limit)));
+        assert_eq!(thread_live_bytes(), before);
+
+        // Even without a subsequent allocation, a marked timeout fails the boundary.
+        let result = guarded_with_deadline(None, Some((limit, at)), || {
+            let _hosted = hosted();
+            mark_timeout();
+            RocStr::new("finished literal")
+        });
+        assert_eq!(result.err(), Some(Trap::Timeout(limit)));
+        assert_eq!(thread_live_bytes(), before);
+    }
+
+    #[test]
+    fn finished_call_past_deadline_without_cutoff_returns_ok() {
+        let before = thread_live_bytes();
+        let limit = Duration::from_millis(5);
+        let at = Instant::now() + limit;
+        let result = guarded_with_deadline(None, Some((limit, at)), || {
+            {
+                let _hosted = hosted();
+                std::thread::sleep(Duration::from_millis(15));
+                assert!(deadline_elapsed());
+            }
+            // No mark_timeout, no further allocating loop: finished result is delivered.
+            42u64
+        });
+        assert_eq!(result, Ok(42));
         assert_eq!(thread_live_bytes(), before);
     }
 }

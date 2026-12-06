@@ -219,6 +219,7 @@ pub fn allocate(length: usize, alignment: usize) -> *mut u8 {
     let pre = prefix(alignment);
     let total = length.checked_add(pre).unwrap_or_else(|| out_of_memory());
     request::escape_if_marked();
+    request::check_deadline_on_alloc();
     if let Err(limit) = check_thread_limit(total) {
         memory_limit_exceeded(limit);
     }
@@ -264,6 +265,7 @@ pub unsafe fn reallocate(data: *mut u8, new_length: usize, alignment: usize) -> 
         let node = node_of(data);
         let total = (*node).total;
         request::escape_if_marked();
+        request::check_deadline_on_alloc();
         if let Some(growth) = new_total.checked_sub(total)
             && let Err(limit) = check_thread_limit(growth)
         {

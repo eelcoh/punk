@@ -33,6 +33,12 @@ The roadmap lives as issues in this repository, shown on the project board
   issue in the "Todo order" list of the roadmap issue #159 that is in Todo
   and not yet claimed (no assignee, no `agent: ...` label). The Todo column
   on the board is sorted in the same order. Never skip ahead. `gh issue list --label "status: todo"` lists them.
+- **Read the Direction first.** Before an issue goes to Todo, Claude adds a
+  comment that starts with `## Direction`: scope, approach, boundaries
+  (what not to touch, e.g. ambit's API), acceptance criteria, and whether an
+  ADR is needed. Where it is more specific than the issue body, the latest
+  Direction comment wins. If it is unclear or turns out to be wrong, ask on
+  the issue instead of guessing.
 - When you start: assign yourself and set `status: in progress` (the other
   status labels are removed for you).
 - Work on a branch, open a PR into `main` whose body says `Closes #N`. The

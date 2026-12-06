@@ -14,6 +14,13 @@
 # the VM as they are set here. The server is on http://localhost:$PORT
 # (8080). Ctrl-C stops it.
 set -eu
+target_dir=target
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    case "$CARGO_TARGET_DIR" in
+        /*) target_dir="$CARGO_TARGET_DIR" ;;
+        *) target_dir="$PWD/$CARGO_TARGET_DIR" ;;
+    esac
+fi
 cd "$(dirname "$0")"
 
 target=x86_64-unknown-hermit
@@ -49,9 +56,9 @@ if [ ! -d "$sysroot/lib/rustlib/$target" ]; then
     rm -rf "$tmp"
 fi
 
-cargo build --release --target "$target"
+CARGO_TARGET_DIR="$target_dir" cargo build --release --target "$target"
 
-loader=target/hermit-loader-x86_64-$loader_version
+loader="$target_dir/hermit-loader-x86_64-$loader_version"
 [ -f "$loader" ] || curl -sSfL -o "$loader" \
     "https://github.com/hermit-os/loader/releases/download/$loader_version/hermit-loader-x86_64"
 
@@ -66,7 +73,7 @@ exec qemu-system-x86_64 $accel \
     -cpu qemu64,apic,fsgsbase,fxsr,rdrand,rdseed,rdtscp,xsave,xsaveopt \
     -smp 1 -m 256M -display none -serial stdio \
     -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
-    -kernel "$loader" -initrd "target/$target/release/notes" \
+    -kernel "$loader" -initrd "$target_dir/$target/release/notes" \
     -append "env=DATABASE_URL=$url env=DATABASE_OWNER_URL=$owner_url env=PORT=$port$settings" \
     -netdev "user,id=net0,hostfwd=tcp::$port-:$port" \
     -device virtio-net-pci,netdev=net0,disable-legacy=on

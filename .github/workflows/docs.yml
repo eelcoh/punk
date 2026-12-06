@@ -21,6 +21,8 @@ on:
       - 'tools/release/punk.sh'
       - 'README.md'
       - 'install.sh'
+      - '.github/actions/setup-zig/**'
+      - '.github/actions/setup-rust-cache/**'
       - '.github/workflows/docs.yml'
   pull_request:
     branches: [main]
@@ -40,7 +42,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -51,11 +53,16 @@ jobs:
           curl -fsSL "https://github.com/rust-lang/mdBook/releases/download/v$MDBOOK_VERSION/mdbook-v$MDBOOK_VERSION-x86_64-unknown-linux-gnu.tar.gz" \
             | tar -xz -C "$RUNNER_TEMP/mdbook"
           echo "$RUNNER_TEMP/mdbook" >> "$GITHUB_PATH"
-      - name: Install Zig
-        uses: xyzzylabs/setup-zig@09d85d9dbb73308882e7a26e61a8f706eed40df1 # ratchet:xyzzylabs/setup-zig@v1.0.2
+      - name: Setup Zig and build cache
+        uses: ./.github/actions/setup-zig
         with:
-          version: 0.17.1
-          use-cache: false
+          scope: docs
+          extra-key: -${{ hashFiles('packages/json/**', 'platforms/browser/**') }}-${{ env.BROWSER_JSON_VERSION }}
+      - name: Setup Rust cache for CLI host
+        uses: ./.github/actions/setup-rust-cache
+        with:
+          scope: cli-host
+          key-hash: ${{ hashFiles('platforms/cli/host/rust-toolchain.toml', 'platforms/cli/host/Cargo.lock') }}
       - name: Install published punk-lang
         run: |
           PUNK_HOME="$RUNNER_TEMP/punk" PUNK_BIN_DIR="$RUNNER_TEMP/punk-bin" sh install.sh
@@ -72,7 +79,8 @@ jobs:
           zig build browser-runner -Doptimize=ReleaseSmall \
             -Dbrowser-json-source="$BROWSER_JSON_SOURCE"
           zig build install browser-counter -Doptimize=ReleaseSafe -Dcpu=baseline
-          sh test/setup.sh
+      - name: Build the native CLI host for parity checks
+        run: sh test/setup.sh
       - name: Build the homepage and tutorial
         run: PUNK_PARITY="$PWD/zig-out/bin/punk" sh docs/site/build.sh
       # An {{#include file:anchor}} whose anchor is gone gives an empty code

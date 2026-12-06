@@ -75,9 +75,12 @@ zig build test             # translator unit tests (or: zig test src/punk/test.z
 sh test/setup.sh           # build the platform hosts (once, and after changing one)
 sh test/golden.sh          # golden tests; --update after an intended change
 sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
-                           # PUNK_TEST_POSTGRES / PUNK_TEST_MONGO)
+                           # PUNK_TEST_POSTGRES / PUNK_TEST_MONGO); pass
+                           # build|compiler|hosts|examples|new for one stage
 ```
 
+- `test/ci.sh` shares `CARGO_TARGET_DIR` (default `target/ci`, overridable)
+  across all Rust workspaces so common dependencies compile once.
 - A new example needs a case in `test/golden/cases.txt`.
 - When changing syntax, conventions, idioms make sure to fix the examples,
   references, websites and tutorials
@@ -88,3 +91,46 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
 - The agent benchmark (roadmap K3) is in `bench/agent/`: after changing a
   task, its tests or a baseline app, run `python3 bench/agent/bench.py
   selftest` (see `bench/agent/README.md`).
+
+### CI jobs and filters
+
+`.github/workflows/punk.yml` splits CI into:
+
+- `changes`: classifies PRs via `dorny/paths-filter`. Pushes to `main` and
+  scheduled/manual runs always enable every job.
+- `build`: builds `zig-out/` once using `.github/actions/setup-zig` (caching
+  `.zig-cache` and `$ZIG_GLOBAL_CACHE_DIR`, shared with `docs.yml`) and
+  uploads it as the `zig-out` artifact.
+- Parallel test stages (each downloads `zig-out`, shares Rust artifacts via
+  `.github/actions/setup-rust-cache`, and starts Postgres/Mongo only when
+  needed):
+  - `compiler` (`test/ci.sh compiler`): translator tests, CLI host setup,
+    golden, migration history, fuzz (no DB services; 50k fuzz cases on
+    `schedule`).
+  - `hosts` (`test/ci.sh hosts`): the 7 platform host crates + `test/server-abi`
+    (Postgres + Mongo).
+  - `examples` (`test/ci.sh examples`): server and TUI example suites +
+    benchmark patch check (Postgres + Mongo).
+  - `new` (`test/ci.sh new`): `test/new.sh` (Postgres).
+  - `hermit` (`test/hermit.sh`): notes API as a Hermit unikernel in QEMU
+    (Postgres).
+- `ci-ok`: always-reporting gate job (`if: always()`). Fails if any needed job
+  failed or was cancelled, and succeeds when jobs are skipped by the filter.
+  Branch protection should require only `ci-ok`.
+- `upstream`: runs on `schedule` / `workflow_dispatch` to merge upstream Roc
+  into `eelcoh/roc`'s `punkroc` branch.
+
+Path filters on PRs:
+
+- Docs, ADRs, `*.md`, `skills/**`, `editors/**`, other workflows: no build;
+  `ci-ok` turns green after `changes`.
+- `test/golden/**`, `test/fuzz/**`: `build` + `compiler`.
+- `examples/**`, `bench/**`: `build` + `compiler` + `examples` (+ `hermit` for
+  `examples/tutorial/notes/**`).
+- `tools/new/**`, `templates/**`: `build` + `new` (+ `hermit` for server
+  templates).
+- `platforms/**`, `test/server-abi/**`: `build` + `compiler` + `hosts` +
+  `examples` + `new` (+ `hermit` for `platforms/server/**` and
+  `platforms/roc-abi/**`).
+- `src/**`, `build.zig*`, `tools/release/punk.sh`, `packages/**`,
+  `.github/workflows/punk.yml`, `.github/actions/**`, `test/*.sh`: all jobs.

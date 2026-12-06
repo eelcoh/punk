@@ -46,6 +46,22 @@ runs:
         # and does not cover .zig-cache; manage both caches explicitly below.
         use-cache: false
 
+    - name: Pin Zig to a deterministic path
+      shell: sh
+      env:
+        ZIG_VERSION: ${{ steps.zig-version.outputs.version }}
+      run: |
+        # xyzzylabs/setup-zig unpacks into a random temp directory on GitHub-hosted
+        # runners, which changes Zig's lib_dir path and busts .zig-cache every run.
+        src_dir=$(dirname "$(command -v zig)")
+        dst_dir="$RUNNER_TEMP/zig-$ZIG_VERSION"
+        if [ "$src_dir" != "$dst_dir" ]; then
+          rm -rf "$dst_dir"
+          mv "$src_dir" "$dst_dir"
+        fi
+        echo "$dst_dir" >> "$GITHUB_PATH"
+        "$dst_dir/zig" env | grep -E 'zig_exe|lib_dir|global_cache_dir' || true
+
     - name: Cache Zig builds
       if: inputs.use-cache == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # ratchet:actions/cache@v6.1.0
@@ -54,9 +70,9 @@ runs:
           .zig-cache
           ${{ env.ZIG_GLOBAL_CACHE_DIR }}
         # build.zig.zon includes the pinned Roc revision.
-        key: zig-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-${{ hashFiles('build.zig.zon') }}-${{ inputs.scope }}-${{ hashFiles('build.zig', 'src/**', 'tools/release/punk.sh') }}${{ inputs.extra-key }}
+        key: zig-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-${{ hashFiles('build.zig.zon') }}-${{ inputs.scope }}-${{ hashFiles('build.zig', 'src/**', 'tools/release/punk.sh') }}${{ inputs.extra-key }}
         restore-keys: |
-          zig-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-${{ hashFiles('build.zig.zon') }}-${{ inputs.scope }}-
-          zig-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-${{ hashFiles('build.zig.zon') }}-compiler-
-          zig-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-${{ hashFiles('build.zig.zon') }}-
-          zig-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-
+          zig-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-${{ hashFiles('build.zig.zon') }}-${{ inputs.scope }}-
+          zig-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-${{ hashFiles('build.zig.zon') }}-compiler-
+          zig-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-${{ hashFiles('build.zig.zon') }}-
+          zig-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-

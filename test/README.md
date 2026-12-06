@@ -28,7 +28,7 @@ only type-checks it. Its own crate runs it against ambit's spec:
 
 ```
 zig build
-(cd examples/shortener/server && cargo test)
+(cd examples/shortener/.punk/host && cargo test)
 ```
 
 ## Server ABI round trips

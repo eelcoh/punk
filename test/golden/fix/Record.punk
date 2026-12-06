@@ -8,5 +8,5 @@ origin : Point
 origin =
     { x : 0, y = 0 }
 
-main! () =
+main! _ =
     Stdout.line! (String.fromInt origin.x)

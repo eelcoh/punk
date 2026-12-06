@@ -33,8 +33,10 @@ wiring applies each new version once, in order, at startup.
    An old column that the new row doesn't have is dropped.
 5. `punk check --schema App.punk`. It adds the next version to `schema.sql`
    and reports what changed. Read the generated SQL.
-6. **Remove the `migrate`**: once its version is in `schema.sql`, a
-   leftover `migrate` is itself a `P405`.
+6. **Archive the directive.** The same command records explicit `migrate`
+   and `remove table` directives in `migrations/NNNN.punk` beside `schema.sql`.
+   Once the record and SQL exist, remove the directive from the live module.
+   A leftover directive produces `P405`.
 7. **Test the rows from before.** Add an `expect!` test that starts at the
    old version and checks what the API shows after the migration:
 
@@ -50,12 +52,15 @@ wiring applies each new version once, in order, at startup.
    `schema.sql` (before its first request), and `Sim.sql!` runs SQL as the
    owner of the tables, past their policies.
 8. Run the skill `punk-check-loop`, then the app's tests
-   (`cargo test --locked` in `server/`, with `PUNK_TEST_POSTGRES`).
+   (`punk test` from the project directory, with `PUNK_TEST_POSTGRES`).
 
 ## Rules
 
-- Commit `schema.sql` together with the change of the table.
+- Commit `schema.sql` and the generated migration record together with the
+  change of the table.
 - Never change or remove a version that is already in `schema.sql`: the
   wiring refuses a version that changed after it was applied.
+- A host built for an older schema version stops before serving. Plan a
+  database restore or a new recovery migration separately from an app rollback.
 - Policies are security. Narrowing one (`everyone` to a function of the
   user) is a change of behaviour, so say so in the PR.

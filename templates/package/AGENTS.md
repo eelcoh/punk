@@ -5,18 +5,18 @@ language reference at `~/.punk/current/share/punk/llms.txt` (or
 `src/punk/llms.txt` in the punk repository). See **Style → Design a package
 API** for module exports, effects and tests.
 
-`punk.toml` lists the package's semantic `version` (starting at `1.0.0`), its
-public modules (`exposes` under `[package]`), and the packages this one uses
-(`[packages]`, by path or URL). `main.roc` is made from it: after a change to
-`punk.toml`, run `punk check --schema punk.toml`, and never edit `main.roc` by
-hand (a check fails while they differ, P502). `test/PackageTest.punk` imports
-the modules through `main.roc`. Use this app to check and test the package, and
-`punk diff` / `punk bump` to inspect API changes and compute the next release
-version.
+Put package modules in `src/` and list the public ones in `[package].exposes`.
+Paths in `[packages]` are relative to the package directory. After changing
+`punk.toml`, run `punk check --schema punk.toml` to regenerate the header
+`src/main.roc`. The compiler checks that the two agree (P502).
+`test/PackageTest.punk` imports the modules through that header.
+
+Use `punk diff` to inspect API changes and `punk bump` to set the next release
+`version` in `punk.toml`, starting at `1.0.0`.
 
 ```
 punk check --schema punk.toml
-punk fmt Greeting.punk test/PackageTest.punk
+punk fmt src/Greeting.punk test/PackageTest.punk
 punk check --json test/PackageTest.punk
 punk test test/PackageTest.punk
 punk bump --dry-run

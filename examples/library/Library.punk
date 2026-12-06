@@ -7,6 +7,7 @@ import Platform.View
 import Platform.File
 import Json.Decode as D
 
+
 {-| The library view of crossload (github.com/eelcoh/crossload), in punk.
 
 The books and where they are come from `library.json` in the folder the
@@ -28,6 +29,7 @@ Marked books stay marked when a search hides them.
 main =
     { init = init, update = update, view = view, subscriptions = subscriptions }
 
+
 -- MODEL
 
 type alias Book =
@@ -40,10 +42,12 @@ type alias Book =
     , crossPoint : Bool
     }
 
+
 type Sort
     = ByTitle
     | ByAuthor
     | BySeries
+
 
 type alias Model =
     { books : List Book
@@ -55,6 +59,7 @@ type alias Model =
     , status : Str
     , width : Int
     }
+
 
 init : (Model, Cmd Msg)
 init =
@@ -70,6 +75,7 @@ init =
     , File.read "library.json" Loaded
     )
 
+
 -- UPDATE
 
 type Msg
@@ -77,6 +83,7 @@ type Msg
     | Pressed Tui.Key
     | Pasted Str
     | Resized Int Int
+
 
 update : Msg -> Model -> (Model, Cmd Msg)
 update msg model =
@@ -98,18 +105,22 @@ update msg model =
         Pasted text ->
             if model.searching then
                 (search (model.query ++ text) model, Cmd.none)
+
             else
                 (model, Cmd.none)
 
         Pressed key ->
             if model.searching then
                 searchKey key model
+
             else
                 listKey key model
+
 
 subscriptions : Model -> Sub Msg
 subscriptions _ =
     Sub.batch [Sub.onKey Pressed, Sub.onPaste Pasted, Sub.onResize Resized]
+
 
 listKey : Tui.Key -> Model -> (Model, Cmd Msg)
 listKey key model =
@@ -141,6 +152,7 @@ listKey key model =
         _ ->
             (move key model, Cmd.none)
 
+
 searchKey : Tui.Key -> Model -> (Model, Cmd Msg)
 searchKey key model =
     case key of
@@ -165,35 +177,63 @@ searchKey key model =
         _ ->
             (move key model, Cmd.none)
 
+
 move : Tui.Key -> Model -> Model
 move key model =
-    last = List.length (shown model) - 1
+    last =
+        List.length (shown model) - 1
+
     to =
         case key of
-            Down -> model.selected + 1
-            Char "j" -> model.selected + 1
-            Up -> model.selected - 1
-            Char "k" -> model.selected - 1
-            Home -> 0
-            End -> last
-            PageDown -> model.selected + 10
-            PageUp -> model.selected - 10
-            _ -> model.selected
+            Down ->
+                model.selected + 1
+
+            Char "j" ->
+                model.selected + 1
+
+            Up ->
+                model.selected - 1
+
+            Char "k" ->
+                model.selected - 1
+
+            Home ->
+                0
+
+            End ->
+                last
+
+            PageDown ->
+                model.selected + 10
+
+            PageUp ->
+                model.selected - 10
+
+            _ ->
+                model.selected
+
     { model | selected = max 0 (min last to) }
+
 
 search : Str -> Model -> Model
 search query model =
     { model | query = query, selected = 0 }
+
 
 {-| Sorting keeps the highlighted book highlighted, wherever it lands. -}
 resort : Sort -> Model -> Model
 resort sort model =
     keepSelection { model | sort = sort } (sortBooks sort model.books)
 
+
 keepSelection : Model -> List Book -> Model
 keepSelection model books =
-    before = highlighted model
-    next = { model | books = books, status = "" }
+    before =
+        highlighted model
+
+    next =
+        { model | books = books, status = "" }
+
     case before of
         Just old ->
             { next | selected = Maybe.withDefault 0 (indexOf (fn b = b.id == old.id) (shown next)) }
@@ -201,52 +241,75 @@ keepSelection model books =
         Nothing ->
             { next | selected = 0 }
 
+
 toggle : Model -> Model
 toggle model =
     case highlighted model of
         Just b ->
             if List.member b.id model.marked then
                 { model | marked = List.filter (fn id = id /= b.id) model.marked }
+
             else
                 { model | marked = model.marked ++ [b.id] }
 
         Nothing ->
             model
 
+
 {-| Marks every book shown; when they are all marked already, unmarks them. -}
 markShown : Model -> Model
 markShown model =
-    ids = List.map .id (shown model)
+    ids =
+        List.map .id (shown model)
+
     allMarked =
         not (List.isEmpty ids)
             && List.all (fn id = List.member id model.marked) ids
+
     if allMarked then
         { model | marked = List.filter (fn id = not (List.member id ids)) model.marked }
+
     else
         { model | marked = model.marked ++ List.filter (fn id = not (List.member id model.marked)) ids }
+
 
 -- QUERIES
 
 {-| The books the search lets through, in the order of the list. -}
 shown : Model -> List Book
 shown model =
-    query = String.toLower model.query
+    query =
+        String.toLower model.query
+
     List.filter (matches query) model.books
+
 
 matches : Str -> Book -> Bool
 matches query b =
-    everything = String.toLower "${b.title} ${b.author} ${b.series}"
+    everything =
+        String.toLower "${b.title} ${b.author} ${b.series}"
+
     case Str.splitFirst ":" query of
         Ok parts ->
-            term = String.trimLeft parts.after
+            term =
+                String.trimLeft parts.after
+
             case parts.before of
-                "author" -> String.contains term (String.toLower b.author)
-                "title" -> String.contains term (String.toLower b.title)
-                "series" -> String.contains term (String.toLower b.series)
-                _ -> String.contains query everything
+                "author" ->
+                    String.contains term (String.toLower b.author)
+
+                "title" ->
+                    String.contains term (String.toLower b.title)
+
+                "series" ->
+                    String.contains term (String.toLower b.series)
+
+                _ ->
+                    String.contains query everything
 
         Err _ ->
             String.contains query everything
+
 
 highlighted : Model -> Maybe Book
 highlighted model =
@@ -254,42 +317,75 @@ highlighted model =
         |> List.drop model.selected
         |> List.head
 
+
 {-| By the sort's field, then by title; letter case doesn't count. -}
 sortBooks : Sort -> List Book -> List Book
 sortBooks sort books =
     List.sortWith (fn a b = byKey sort a b) books
 
+
 byKey : Sort -> Book -> Book -> Order
 byKey sort a b =
-    byTitle = compareText a.title b.title
+    byTitle =
+        compareText a.title b.title
+
     first =
         case sort of
-            ByTitle -> EQ
-            ByAuthor -> compareText a.author b.author
-            BySeries -> compareText a.series b.series
-    if first == EQ then byTitle else first
+            ByTitle ->
+                EQ
+
+            ByAuthor ->
+                compareText a.author b.author
+
+            BySeries ->
+                compareText a.series b.series
+
+    if first == EQ then
+        byTitle
+
+    else
+        first
+
 
 nextSort : Sort -> Sort
 nextSort sort =
     case sort of
-        ByTitle -> ByAuthor
-        ByAuthor -> BySeries
-        BySeries -> ByTitle
+        ByTitle ->
+            ByAuthor
+
+        ByAuthor ->
+            BySeries
+
+        BySeries ->
+            ByTitle
+
 
 sortLabel : Sort -> Str
 sortLabel sort =
     case sort of
-        ByTitle -> "title ↑"
-        ByAuthor -> "author ↑"
-        BySeries -> "series ↑"
+        ByTitle ->
+            "title ↑"
+
+        ByAuthor ->
+            "author ↑"
+
+        BySeries ->
+            "series ↑"
+
 
 -- VIEW
 
 view : Model -> View
 view model =
-    books = shown model
-    total = List.length model.books
-    count = List.length books
+    books =
+        shown model
+
+    total =
+        List.length model.books
+
+    count =
+        List.length books
+
     View.column
         [ View.height
             1
@@ -306,6 +402,7 @@ view model =
         , View.height 1 (View.paragraph [[View.span [View.dim] "↑↓ move · Space mark · a all · s sort · / search · q quit"]])
         ]
 
+
 infoLine : Model -> Int -> Int -> View.Line
 infoLine model count total =
     if model.searching then
@@ -313,26 +410,42 @@ infoLine model count total =
         , View.plain model.query
         , View.span [View.fg Cyan] "▏"
         ]
+
     else
-        matching = if String.isEmpty model.query then "" else " · matching ${model.query}"
-        marked = List.length model.marked
+        matching =
+            if String.isEmpty model.query then
+                ""
+
+            else
+                " · matching ${model.query}"
+
+        marked =
+            List.length model.marked
+
         [ View.span [View.bold] "All books"
         , View.plain "${matching}  ${String.fromInt count} of ${String.fromInt total} · ${sortLabel model.sort}"
         ]
             ++ (if marked > 0 then [View.span [View.fg Green] "  ✓ ${String.fromInt marked} marked"] else [])
 
+
 libraryTitle : Int -> Int -> Str
 libraryTitle count total =
     if count == total then
         " Library · ${String.fromInt total} "
+
     else
         " Library · ${String.fromInt count} of ${String.fromInt total} "
+
 
 bookLine : Model -> Book -> View.Line
 bookLine model b =
     -- The frame takes two columns, the mark and the places eight.
-    room = model.width - 10
-    titleWidth = max 10 (room * 55 // 100)
+    room =
+        model.width - 10
+
+    titleWidth =
+        max 10 (room * 55 // 100)
+
     [ if List.member b.id model.marked then View.span [View.fg Green] "✓" else View.plain " "
     , View.plain " "
     , presence b.local
@@ -346,9 +459,15 @@ bookLine model b =
     , View.span [View.dim] (fit (room - titleWidth) b.author)
     ]
 
+
 presence : Bool -> View.Span
 presence here =
-    if here then View.span [View.fg Green] "●" else View.plain "·"
+    if here then
+        View.span [View.fg Green] "●"
+
+    else
+        View.plain "·"
+
 
 -- DECODING
 
@@ -375,6 +494,7 @@ book =
         (D.oneOf [D.field "series" D.string, D.succeed ""])
         (D.field "on" (D.list D.string))
 
+
 -- TEXT
 
 {-| Text in alphabetical order, letter case aside. (`compare` doesn't take
@@ -384,25 +504,42 @@ compareText : Str -> Str -> Order
 compareText a b =
     compareBytes (Str.toUtf8 (String.toLower a)) (Str.toUtf8 (String.toLower b))
 
+
 compareBytes : List U8 -> List U8 -> Order
 compareBytes a b =
     case (a, b) of
-        ([], []) -> EQ
-        ([], _) -> LT
-        (_, []) -> GT
+        ([], []) ->
+            EQ
+
+        ([], _) ->
+            LT
+
+        (_, []) ->
+            GT
+
         ([x, ..xs], [y, ..ys]) ->
-            if x == y then compareBytes xs ys else compare x y
+            if x == y then
+                compareBytes xs ys
+
+            else
+                compare x y
+
 
 {-| The text in exactly this many columns: cut with `…`, or padded. -}
 fit : Int -> Str -> Str
 fit width text =
-    length = String.length text
+    length =
+        String.length text
+
     if width <= 0 then
         ""
+
     else if length > width then
         "${takeBytes (width - 1) text}…"
+
     else
         text ++ String.repeat (width - length) " "
+
 
 takeBytes : Int -> Str -> Str
 takeBytes n text =
@@ -411,15 +548,19 @@ takeBytes n text =
         |> Str.fromUtf8
         |> Result.withDefault text
 
+
 {-| The text without its last character (which can take up to four bytes). -}
 dropLast : Str -> Str
 dropLast text =
-    bytes = Str.toUtf8 text
+    bytes =
+        Str.toUtf8 text
+
     List.range 1 4
         |> List.filterMap
             (fn n = Str.fromUtf8 (List.take (List.length bytes - n) bytes))
         |> List.head
         |> Maybe.withDefault ""
+
 
 indexOf : (a -> Bool) -> List a -> Maybe Int
 indexOf found xs =

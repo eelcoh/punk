@@ -142,6 +142,7 @@ pub const PackageApi = struct {
     name: []const u8,
     version: ?Version,
     modules: []const review.ModuleApi,
+    missing_header: ?[]const u8 = null,
 };
 
 pub const ItemChange = struct {
@@ -178,9 +179,10 @@ pub fn inspectPackage(
     const dir = try resolvePackageDir(arena, dir_in, reader);
 
     const toml_path = try joinNormalized(arena, dir, capabilities.file_name);
-    const main_path = try joinNormalized(arena, dir, capabilities.package_main_name);
     const toml_src = reader.read(reader.ctx, arena, toml_path);
-    const main_src = reader.read(reader.ctx, arena, main_path);
+    var source_dir = dir;
+    var main_path = try joinNormalized(arena, dir, capabilities.package_main_name);
+    var missing_header: ?[]const u8 = null;
 
     var pkg_name: []const u8 = "";
     var pkg_version: ?Version = null;
@@ -212,7 +214,11 @@ pub fn inspectPackage(
             };
             return error.ParseError;
         };
-        if (main_src) |msrc| {
+        if (m.source_dir) |source| {
+            source_dir = try joinNormalized(arena, dir, source);
+            main_path = try joinNormalized(arena, source_dir, capabilities.package_main_name);
+        }
+        if (reader.read(reader.ctx, arena, main_path)) |msrc| {
             const want_main = try capabilities.packageMain(arena, m);
             if (!std.mem.eql(u8, msrc, want_main)) {
                 err_file.* = main_path;
@@ -224,12 +230,12 @@ pub fn inspectPackage(
                 };
                 return error.ParseError;
             }
-        }
+        } else missing_header = main_path;
         pkg_name = m.name orelse "";
         pkg_version = if (m.version) |vs| Version.parsePackage(vs) else null;
         exposes = exp;
         declared_deps = m.packages;
-    } else if (main_src) |msrc| {
+    } else if (reader.read(reader.ctx, arena, main_path)) |msrc| {
         exposes = (try parseMainRocExposes(arena, msrc)) orelse {
             err_file.* = main_path;
             diag.* = .{
@@ -271,7 +277,7 @@ pub fn inspectPackage(
 
     // Load all exposed modules plus transitive local `.punk` imports so in-package
     // `type alias` and helper nominal definitions are tracked accurately across modules.
-    const anchor = try joinNormalized(arena, dir, "main.punk");
+    const anchor = try joinNormalized(arena, source_dir, "main.punk");
     const resolver = try mod.resolverFor(arena, anchor, reader);
 
     const ParsedMod = struct {
@@ -302,7 +308,7 @@ pub fn inspectPackage(
         // Fail closed when a package exposes a `.roc` module because `.roc` type
         // annotations are not parsed for semantic version verification.
         const roc_rel = try std.mem.concat(arena, u8, &.{ rel_stem, ".roc" });
-        const roc_path = try joinNormalized(arena, dir, roc_rel);
+        const roc_path = try joinNormalized(arena, source_dir, roc_rel);
         if (reader.read(reader.ctx, arena, roc_path) != null) {
             err_file.* = roc_path;
             diag.* = .{
@@ -318,7 +324,7 @@ pub fn inspectPackage(
             return error.ParseError;
         }
 
-        const punk_path = try joinNormalized(arena, dir, punk_rel);
+        const punk_path = try joinNormalized(arena, source_dir, punk_rel);
         if (reader.read(reader.ctx, arena, punk_path)) |msrc| {
             try seen_files.put(arena, punk_rel, {});
             err_file.* = punk_path;
@@ -334,7 +340,7 @@ pub fn inspectPackage(
                 };
                 return error.ParseError;
             };
-            if (q.exposed and !std.mem.eql(u8, hdr_name, q.mod_name)) {
+            if (q.exposed and !review.matchesModuleHeader(q.mod_name, hdr_name)) {
                 diag.* = .{
                     .line = 1,
                     .col = 1,
@@ -386,7 +392,8 @@ pub fn inspectPackage(
     var modules: std.ArrayList(review.ModuleApi) = .empty;
     for (parsed_mods.items) |pm| {
         if (!pm.exposed) continue;
-        const api = (try review.extractModuleApiWithRegistry(arena, pm.rel_file, pm.items, pm.env, &registry)).?;
+        var api = (try review.extractModuleApiWithRegistry(arena, pm.rel_file, pm.items, pm.env, &registry)).?;
+        api.name = pm.mod_name;
         for (api.types) |t| {
             if (t.has_wildcard) {
                 err_file.* = pm.full_path;
@@ -471,6 +478,7 @@ pub fn inspectPackage(
         .name = pkg_name,
         .version = pkg_version,
         .modules = modules.items,
+        .missing_header = missing_header,
     };
 }
 
@@ -1072,9 +1080,9 @@ fn loadSubPackage(
     visited_dirs: *std.StringHashMapUnmanaged(void),
 ) Allocator.Error!?[]const u8 {
     const toml_path = try joinNormalized(arena, dep_dir, capabilities.file_name);
-    const main_path = try joinNormalized(arena, dep_dir, capabilities.package_main_name);
     const toml_src = reader.read(reader.ctx, arena, toml_path);
-    const main_src = reader.read(reader.ctx, arena, main_path);
+    var source_dir = dep_dir;
+    var main_path = try joinNormalized(arena, dep_dir, capabilities.package_main_name);
 
     var exposes: []const []const u8 = &.{};
     var sub_deps: []const capabilities.Package = &.{};
@@ -1094,7 +1102,11 @@ fn loadSubPackage(
             "path dependency '{s}' has no [package] in punk.toml",
             .{dep_name},
         );
-        if (main_src) |msrc| {
+        if (m.source_dir) |source| {
+            source_dir = try joinNormalized(arena, dep_dir, source);
+            main_path = try joinNormalized(arena, source_dir, capabilities.package_main_name);
+        }
+        if (reader.read(reader.ctx, arena, main_path)) |msrc| {
             const want_main = try capabilities.packageMain(arena, m);
             if (!std.mem.eql(u8, msrc, want_main)) {
                 return try std.fmt.allocPrint(
@@ -1105,7 +1117,7 @@ fn loadSubPackage(
             }
         }
         sub_deps = m.packages;
-    } else if (main_src) |msrc| {
+    } else if (reader.read(reader.ctx, arena, main_path)) |msrc| {
         exposes = (try parseMainRocExposes(arena, msrc)) orelse return try std.fmt.allocPrint(
             arena,
             "path dependency '{s}' has an invalid main.roc",
@@ -1147,7 +1159,7 @@ fn loadSubPackage(
         const canon_mod = try std.fmt.allocPrint(arena, "{s}{s}", .{ ns_prefix, mod_name });
 
         const roc_rel = try std.mem.concat(arena, u8, &.{ rel_stem, ".roc" });
-        const roc_path = try joinNormalized(arena, dep_dir, roc_rel);
+        const roc_path = try joinNormalized(arena, source_dir, roc_rel);
         if (reader.read(reader.ctx, arena, roc_path) != null) {
             try unverified_modules.put(
                 arena,
@@ -1161,7 +1173,7 @@ fn loadSubPackage(
             continue;
         }
 
-        const punk_path = try joinNormalized(arena, dep_dir, punk_rel);
+        const punk_path = try joinNormalized(arena, source_dir, punk_rel);
         const msrc = reader.read(reader.ctx, arena, punk_path) orelse {
             try unverified_modules.put(
                 arena,

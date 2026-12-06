@@ -1,0 +1,18 @@
+module Main exposing (main!)
+
+import Platform.Stdout
+
+
+main! : List Str => {}
+main! args =
+    Stdout.line! "Hello, ${nameFromArgs args}!"
+
+
+nameFromArgs : List Str -> Str
+nameFromArgs args =
+    case args of
+        ["--name", name] ->
+            name
+
+        _ ->
+            args |> List.first |> Result.withDefault "world"

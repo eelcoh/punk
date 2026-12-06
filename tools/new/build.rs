@@ -1,4 +1,4 @@
-//! Compiles the punk app (`../@App@.punk`) into `libapp.a` with `punk build`, and links it
+//! Compiles the punk app into `libapp.a` with `punk build`, and links it
 //! into this crate. The compiler is `punk` on your PATH, or the one in the `PUNK` environment
 //! variable.
 
@@ -7,15 +7,27 @@ use std::process::Command;
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let app_dir = manifest.join("..");
-    let app = app_dir.join("@App@.punk");
+    let app_dir = manifest.join("../..").canonicalize().unwrap();
+    let app = std::env::var_os("PUNK_ENTRY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| app_dir.join("@project-entry@"));
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let punk = std::env::var_os("PUNK")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("punk"));
 
     println!("cargo:rerun-if-env-changed=PUNK");
-    // The app, its own modules, its schema and its punk.toml.
+    println!("cargo:rerun-if-env-changed=PUNK_ENTRY");
+    if punk.is_absolute() {
+        println!("cargo:rerun-if-changed={}", punk.display());
+    }
+    let platform = "@platform@";
+    let source_dir = app.parent().unwrap();
+    println!("cargo:rerun-if-changed={}", app.display());
+    if source_dir != app_dir {
+        println!("cargo:rerun-if-changed={}", source_dir.display());
+    }
+    // The project manifest, schema, and modules next to them.
     for entry in std::fs::read_dir(&app_dir).unwrap().flatten() {
         let path = entry.path();
         if matches!(
@@ -35,7 +47,7 @@ fn main() {
         "aarch64-apple-darwin" => "arm64mac",
         // Freestanding ELF at the baseline CPU level: Hermit's QEMU CPU model has no AVX.
         "x86_64-unknown-hermit" => "x64v1elf",
-        other => panic!("punk's @platform@ platform has no target for {other} yet"),
+        other => panic!("punk's {platform} platform has no target for {other} yet"),
     };
     let archive = out.join("libapp.a");
     let status = Command::new(&punk)
@@ -54,7 +66,13 @@ fn main() {
 
     // The app's capabilities.json (`punk check --schema`), for the limits the server applies;
     // without one, an empty object: no limits.
-    let capabilities = manifest.join("../capabilities.json");
+    if @postgres@ {
+        let schema = source_dir.join("schema.sql");
+        println!("cargo:rerun-if-changed={}", schema.display());
+        std::fs::copy(&schema, out.join("schema.sql"))
+            .unwrap_or_else(|e| panic!("could not copy {}: {e}", schema.display()));
+    }
+    let capabilities = source_dir.join("capabilities.json");
     println!("cargo:rerun-if-changed={}", capabilities.display());
     let json = std::fs::read_to_string(&capabilities).unwrap_or_else(|_| "{}".to_owned());
     std::fs::write(out.join("capabilities.json"), json).unwrap();

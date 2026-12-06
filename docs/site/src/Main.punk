@@ -1,0 +1,79 @@
+module Main exposing (main!)
+
+import Platform.File
+import Platform.Stderr
+import Platform.Stdout
+
+
+main! : List Str => {}
+main! args =
+    case args of
+        [ templatePath
+        , examplePath
+        , outputPath
+        , installPath
+        , namedCommand
+        , namedOutputPath
+        ] ->
+            case renderFiles! templatePath examplePath outputPath installPath namedCommand namedOutputPath of
+                Ok page ->
+                    Stdout.write! page
+
+                Err (FileErr reason) ->
+                    Stderr.line! "website: ${reason}"
+
+        _ ->
+            Stderr.line! "website: give the template, example, example output, install command, named command and named output"
+
+
+renderFiles! : Str -> Str -> Str -> Str -> Str -> Str => Result Str _
+renderFiles! templatePath examplePath outputPath installPath namedCommand namedOutputPath =
+    template =
+        try File.read! templatePath
+
+    example =
+        try File.read! examplePath
+
+    output =
+        try File.read! outputPath
+
+    install =
+        try File.read! installPath
+
+    namedOutput =
+        try File.read! namedOutputPath
+
+    Ok (render template example output install namedCommand namedOutput)
+
+
+render : Str -> Str -> Str -> Str -> Str -> Str -> Str
+render template example output install namedCommand namedOutput =
+    installHtml =
+        install
+            |> String.trim
+            |> escapeHtml
+            |> String.replace "/" "/<wbr>"
+
+    template
+        |> String.replace
+            "{{EXAMPLE_SOURCE}}"
+            (escapeHtml (String.trimRight example))
+        |> String.replace
+            "{{EXAMPLE_OUTPUT}}"
+            (escapeHtml (String.trimRight output))
+        |> String.replace "{{NAMED_COMMAND}}" (escapeHtml namedCommand)
+        |> String.replace
+            "{{NAMED_OUTPUT}}"
+            (escapeHtml (String.trimRight namedOutput))
+        |> String.replace "{{INSTALL_COMMAND}}" installHtml
+
+
+escapeHtml : Str -> Str
+escapeHtml text =
+    text
+        |> String.replace "&" "&amp;"
+        |> String.replace "<" "&lt;"
+        |> String.replace ">" "&gt;"
+
+
+expect escapeHtml "< & >" == "&lt; &amp; &gt;"

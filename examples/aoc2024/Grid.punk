@@ -1,12 +1,17 @@
 module Grid exposing (Grid, Point, parse, at, points, find, add, scale)
 
+
 {-| A grid of characters, as read from an Advent of Code puzzle.
 Rows and columns start at 0; outside the grid every cell is ' '.
 -}
 
-type alias Grid = List (List U8)
+type alias Grid =
+    List (List U8)
 
-type alias Point = { row : I64, col : I64 }
+
+type alias Point =
+    { row : I64, col : I64 }
+
 
 parse : Str -> Grid
 parse input =
@@ -14,15 +19,18 @@ parse input =
         |> Str.splitOn "\n"
         |> List.map Str.toUtf8
 
+
 at : Grid -> Point -> U8
 at grid { row, col } =
     if row < 0 || col < 0 then
         ' '
+
     else
         grid
             |> List.get (I64.toU64Wrap row)
             |> Result.andThen (List.get (I64.toU64Wrap col))
             |> Result.withDefault ' '
+
 
 -- Every point of the grid, row by row
 points : Grid -> List Point
@@ -38,6 +46,7 @@ points grid =
             )
         |> List.join
 
+
 -- The first point that holds `char`
 find : U8 -> Grid -> Result Point _
 find char grid =
@@ -45,9 +54,11 @@ find char grid =
         |> points
         |> List.findFirst (fn p = at grid p == char)
 
+
 add : Point -> Point -> Point
 add a b =
     { row = a.row + b.row, col = a.col + b.col }
+
 
 scale : I64 -> Point -> Point
 scale n p =

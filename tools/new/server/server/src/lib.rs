@@ -1,13 +1,16 @@
-//! @App@, written in punk: `../@App@.punk` is the app, `../schema.sql` its tables.
+//! @App@, with its source and generated schema under `src/` at the project root.
 
 use ambit_caps::{Clock, Random};
 use ambit_server::Handler;
 use punk_server::{BadSettings, Database, Settings};
 
-/// The tables the app needs; the wiring applies them as the tables' owner.
-pub const SCHEMA: &str = include_str!("../../schema.sql");
+mod no_kv;
+use no_kv::NoKv;
 
-/// The names of the settings the app reads (its `settings` decoder in `../@App@.punk`). The wiring
+/// The tables the app needs; the wiring applies them as the tables' owner.
+pub const SCHEMA: &str = include_str!(concat!(env!("OUT_DIR"), "/schema.sql"));
+
+/// The names of the settings the app reads (its `settings` decoder in `src/Main.punk`). The wiring
 /// takes these from the environment, and no others.
 pub const SETTINGS: &[&str] = &[];
 
@@ -24,26 +27,4 @@ pub fn init(
     Ok(punk_server::App::new(clock, random, NoKv, settings)?
         .with_database(database)
         .with_capabilities_json(CAPABILITIES)?)
-}
-
-/// The key-value store of an app that has a database instead.
-struct NoKv;
-
-impl ambit_caps::Kv for NoKv {
-    fn get(&self, _: &[u8]) -> Result<Option<Vec<u8>>, ambit_caps::KvError> {
-        Err(no_kv())
-    }
-    fn put(&self, _: &[u8], _: &[u8]) -> Result<(), ambit_caps::KvError> {
-        Err(no_kv())
-    }
-    fn delete(&self, _: &[u8]) -> Result<(), ambit_caps::KvError> {
-        Err(no_kv())
-    }
-    fn scan(&self, _: &[u8]) -> Result<Vec<ambit_caps::Entry>, ambit_caps::KvError> {
-        Err(no_kv())
-    }
-}
-
-fn no_kv() -> ambit_caps::KvError {
-    ambit_caps::KvError::new("this app has no key-value store")
 }

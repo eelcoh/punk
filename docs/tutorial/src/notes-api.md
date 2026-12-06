@@ -13,15 +13,16 @@ A note looks like
 `{"id": "019ab5c4-1e2f-7a3b-9c4d-5e6f7a8b9c0d", "title": "Shopping", "body": "milk, bread"}`,
 and every error is `{"error": "what went wrong"}`.
 
-Replace everything in `Notes.punk` with the parts below, in order. The whole
+Replace everything in `src/Main.punk` with the parts below, in order. The whole
 file is
 [`examples/tutorial/notes-v1/Notes.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes-v1/Notes.punk),
-if you'd rather copy it at once.
+if you'd like to copy it at once. Keep `module Main` as the module header
+when copying it into `src/Main.punk`.
 
 ## The header
 
-```elm
-module Notes exposing (Settings, main)
+```punk
+module Main exposing (Settings, main)
 
 import Platform.Http exposing [Request, Response]
 import Platform.Config
@@ -34,13 +35,13 @@ import Json.Value
 ```
 
 The app is a module like any other. Which platform it runs on, and which
-packages it uses, is in `punk.toml` next to it:
+packages it uses, is in `punk.toml` at the project root:
 
 ```toml
 [app]
 name = "notes"
 platform = "server"
-main = "Notes.punk"
+main = "src/Main.punk"
 
 [packages]
 Json = "json"
@@ -54,13 +55,13 @@ to.
 After the comment that says what the app does comes `main`, as in the hello
 world: no settings yet.
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-v1/Notes.punk:main}}
 ```
 
 ## The table
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-v1/Notes.punk:table}}
 ```
 
@@ -78,7 +79,7 @@ function of the user and the row, such as `read fn user note = note.owner
 Run `punk check` now:
 
 ```sh
-punk check Notes.punk
+punk check src/Main.punk
 ```
 
 It stops you with `P405`: the tables in the program differ from
@@ -86,7 +87,7 @@ It stops you with `P405`: the tables in the program differ from
 which punk writes:
 
 ```sh
-punk check --schema Notes.punk
+punk check --schema src/Main.punk
 ```
 
 `schema.sql` now has version 1: the table, with row-level security and its
@@ -110,7 +111,7 @@ starts.
 
 ## Queries
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-v1/Notes.punk:queries}}
 ```
 
@@ -128,7 +129,7 @@ A query is a value of type `Db.Query a`. Nothing happens until it runs, with
 
 ## JSON
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-v1/Notes.punk:json}}
 ```
 
@@ -141,7 +142,7 @@ changing the type cannot change it by accident.
 
 ## Routes
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-v1/Notes.punk:route-type}}
 ```
 
@@ -157,10 +158,10 @@ doesn't know is `Nothing` too.
 The `expect`s are tests, next to the code they test. Run them:
 
 ```sh
-punk test Notes.punk
+punk test src/Main.punk
 ```
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-v1/Notes.punk:routes}}
 ```
 
@@ -174,7 +175,7 @@ them is a compile error too.
 
 ## Handlers
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-v1/Notes.punk:handlers}}
 ```
 
@@ -184,13 +185,13 @@ of notes, or `route!` stops there with the database's error.
 
 ## Helpers
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-v1/Notes.punk:helpers}}
 ```
 
 ## Tests next to the code
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-v1/Notes.punk:tests}}
 ```
 
@@ -198,7 +199,7 @@ An `expect` at the top level of the file is a test, next to the code it
 tests, as in Roc. `punk test` runs them:
 
 ```sh
-punk test Notes.punk
+punk test src/Main.punk
 ```
 
 They test what is pure: decoders, encoders, helpers. What does effects, a
@@ -209,9 +210,8 @@ page](migration.md#test-it)).
 ## Run it
 
 ```sh
-punk check Notes.punk     # no problems
-cd server
-cargo run
+punk check src/Main.punk     # no problems
+punk run
 ```
 
 The server makes the table (version 1 of `schema.sql`) as you, and then

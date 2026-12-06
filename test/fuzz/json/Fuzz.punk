@@ -5,6 +5,7 @@ import Platform.Stdout
 import Json.Value
 import Json.Decode as D
 
+
 {-| The JSON side of test/fuzz/fuzz_json.py. Each line of the input is `x`
 and a JSON text in hex (so it can hold any bytes, line breaks too). For each it prints
 one line: `badutf8`, `err`, or `ok`, what `D.int`, `D.float` and `D.dec`
@@ -15,46 +16,73 @@ nibble : U8 -> U8
 nibble c =
     if c >= 97 then
         c - 87
+
     else
         c - 48
+
 
 fromHex : Str -> List U8
 fromHex text =
     result =
         fold c in List.drop 1 (Str.toUtf8 text) into bytes = [], high = 0, odd = False
             if odd then
-                { bytes = List.append (high * 16 + nibble c) bytes, odd = False }
+                { bytes = List.append (high * 16 + nibble c) bytes
+                , odd = False
+                }
+
             else
                 { high = nibble c, odd = True }
+
     result.bytes
+
 
 okOrErr : Result a e -> Str
 okOrErr r =
     case r of
-        Ok _ -> "ok"
-        Err _ -> "err"
+        Ok _ ->
+            "ok"
+
+        Err _ ->
+            "err"
+
 
 describe : Value -> Str
 describe v =
     int =
         case D.decodeValue D.int v of
-            Ok n -> String.fromInt n
-            Err _ -> "-"
-    encoded = Value.encode 0 v
+            Ok n ->
+                String.fromInt n
+
+            Err _ ->
+                "-"
+
+    encoded =
+        Value.encode 0 v
+
     if Value.parse encoded == Ok v then
         "ok\t${int}\t${okOrErr (D.decodeValue D.float v)}\t${okOrErr (D.decodeValue D.dec v)}\t${encoded}"
+
     else
         "roundtrip\t${encoded}"
+
 
 check : Str -> Str
 check line =
     case Str.fromUtf8 (fromHex line) of
-        Err _ -> "badutf8"
+        Err _ ->
+            "badutf8"
+
         Ok text ->
             case Value.parse text of
-                Err _ -> "err"
-                Ok v -> describe v
+                Err _ ->
+                    "err"
 
-main! () =
-    lines = Stdin.readAll! () |> String.lines |> List.filter (fn l = l /= "")
+                Ok v ->
+                    describe v
+
+
+main! _ =
+    lines =
+        Stdin.readAll! () |> String.lines |> List.filter (fn l = l /= "")
+
     Stdout.write! (String.join "" (List.map (fn l = "${check l}\n") lines))

@@ -1,10 +1,11 @@
-app [main!] { Platform: platform "cli", Json: "json" }
+module Main exposing (main!)
 
 import Activity
 import Json.Decode as D
 import Json.Encode as E
 import Platform.Stdin
 import Platform.Stdout
+
 
 normalize : Str -> Result Str Str
 normalize payload =
@@ -13,16 +14,26 @@ normalize payload =
         |> Result.map (E.encode 0)
         |> Result.mapError D.errorToString
 
+
 sample : Str
-sample = "{\"active\":true,\"title\":\"Read the code\"}"
+sample =
+    "{\"active\":true,\"title\":\"Read the code\"}"
+
 
 expect normalize sample == Ok "{\"title\":\"Read the code\",\"active\":true}"
 
+
 expect Result.isErr (normalize "{\"active\":true}")
 
-main! : () => {}
-main! () =
-    payload = Stdin.readAll! ()
+
+main! : List Str => {}
+main! _ =
+    payload =
+        Stdin.readAll! ()
+
     case normalize payload of
-        Ok json -> Stdout.line! json
-        Err problem -> Stdout.line! problem
+        Ok json ->
+            Stdout.line! json
+
+        Err problem ->
+            Stdout.line! problem

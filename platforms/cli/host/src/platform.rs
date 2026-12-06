@@ -2,11 +2,11 @@
 //! `abi.rs` turns Roc's values into the plain Rust ones these functions take.
 //!
 //! The app gets authority only through what's here (DESIGN.md of ambit): the program's own input
-//! and output, the arguments, a clock, randomness, and the files the user named on the command
-//! line. Nothing else can be reached from punk.
+//! and output, explicitly supplied settings, a clock, randomness, and the files
+//! the user named on the command line.
 #![forbid(unsafe_code)]
 
-use std::io::Read;
+use std::{collections::HashMap, io::Read};
 
 use ambit_caps::{Clock, Random};
 use ambit_caps_dir::{Dir, DirError, DirErrorKind, DirModify, OneFile, RelPath};
@@ -16,8 +16,7 @@ use ambit_cli_native::{OsRandom, StdClock};
 
 /// Everything the app may use, made by the wiring before the app runs.
 pub struct Caps {
-    /// The arguments after the program's name.
-    pub args: Vec<String>,
+    settings: HashMap<String, String>,
     clock: StdClock,
     random: OsRandom,
     /// Files named on the command line, to read.
@@ -34,12 +33,21 @@ struct WriteTarget {
 impl Caps {
     pub fn new(args: &Args) -> Self {
         Self {
-            args: args.list().iter().skip(1).cloned().collect(),
+            settings: std::env::vars_os()
+                .filter_map(|(name, value)| {
+                    let name = name.to_str()?.strip_prefix("PUNK_ENV_")?;
+                    Some((name.to_owned(), value.into_string().ok()?))
+                })
+                .collect(),
             clock: StdClock::new(),
             random: OsRandom,
             read: args.named(open::file),
             write: args.named(open_for_writing),
         }
+    }
+
+    pub fn setting(&self, name: &str) -> Option<&str> {
+        self.settings.get(name).map(String::as_str)
     }
 
     pub fn now_millis(&self) -> i64 {

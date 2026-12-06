@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="punk-lang is an Elm-inspired language for building native applications with coding agents and reviewing them as a human.">
+  <title>punk-lang · A language for code you can review</title>
+  <link rel="stylesheet" href="theme/workbench.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="highlight.js" defer></script>
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="shell header-layout">
+      <a class="brand" href="index.html">punk<span>-lang</span></a>
+      <nav aria-label="Project">
+        <a href="introduction.html">Tutorial</a>
+        <a href="https://github.com/eelcoh/punk/tree/main/examples">Examples</a>
+        <a href="https://github.com/eelcoh/punk/releases">Releases</a>
+        <a href="https://github.com/eelcoh/punk">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="shell" id="main">
+    <section class="workbench" aria-labelledby="headline">
+      <h1 id="headline">A language for code you can review</h1>
+      <p class="intro">punk-lang is an Elm-inspired language for applications written with coding agents and reviewed by people. It compiles to native code and makes effects visible in the source.</p>
+
+      <div class="example">
+        <figure class="specimen">
+          <figcaption>src/Main.punk</figcaption>
+          <pre><code class="language-punk">{{EXAMPLE_SOURCE}}</code></pre>
+        </figure>
+
+        <div class="steps">
+          <section aria-labelledby="install-heading">
+            <div class="step-heading">
+              <h2 id="install-heading">Install on macOS or Linux</h2>
+              <button type="button" class="copy" id="copy-install" aria-label="Copy install command" hidden>Copy</button>
+            </div>
+            <pre><code id="install-command">{{INSTALL_COMMAND}}</code></pre>
+            <output class="copy-status" id="copy-status" aria-live="polite"></output>
+          </section>
+          <section aria-labelledby="run-heading">
+            <h2 id="run-heading">Create and run</h2>
+            <p>Save the example as <code>src/Main.punk</code> after creating the project.</p>
+            <pre><code><span class="prompt" aria-hidden="true">$ </span>punk new cli hello
+<span class="prompt" aria-hidden="true">$ </span>cd hello
+<span class="prompt" aria-hidden="true">$ </span>punk run
+{{EXAMPLE_OUTPUT}}
+<span class="prompt" aria-hidden="true">$ </span>{{NAMED_COMMAND}}
+{{NAMED_OUTPUT}}</code></pre>
+          </section>
+          <section aria-labelledby="build-heading">
+            <h2 id="build-heading">Build the executable</h2>
+            <pre><code><span class="prompt" aria-hidden="true">$ </span>punk build
+build/hello</code></pre>
+          </section>
+        </div>
+      </div>
+
+      <div class="actions">
+        <a class="primary" href="install.html">Start the tutorial</a>
+        <a href="reference.html">Language reference</a>
+        <a href="llms.txt"><code>llms.txt</code> for agents</a>
+      </div>
+    </section>
+
+    <section class="review" aria-labelledby="review-heading">
+      <h2 id="review-heading">What you can verify in the code</h2>
+      <dl>
+        <div>
+          <dt>Which functions do effects?</dt>
+          <dd><code>main!</code> writes to standard output through <code>Stdout.line!</code>. The <code>!</code> and the <code>=&gt;</code> in its type mark that effect.</dd>
+        </div>
+        <div>
+          <dt>What may the app access?</dt>
+          <dd><code>punk.toml</code> declares the platform and permissions. This example uses the CLI platform with <code>files = "none"</code>.</dd>
+        </div>
+        <div>
+          <dt>What is part of a module's API?</dt>
+          <dd>The <code>exposing</code> list selects the public names. The compiler requires annotations for exported values, so callers can see their types.</dd>
+        </div>
+      </dl>
+    </section>
+  </main>
+</body>
+</html>

@@ -4,10 +4,12 @@ import Json.Decode as D
 import Json.Encode as E
 import Json.Value
 
+
 type alias Activity =
     { title : Str
     , active : Bool
     }
+
 
 decode : D.Decoder Activity
 decode =
@@ -15,12 +17,14 @@ decode =
         (D.field "title" D.string)
         (D.field "active" D.bool)
 
+
 encode : Activity -> Value
 encode activity =
     E.object
         [ ("title", E.string activity.title)
         , ("active", E.bool activity.active)
         ]
+
 
 expect
     D.decodeString

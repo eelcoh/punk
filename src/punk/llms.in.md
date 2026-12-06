@@ -1,4 +1,4 @@
-# punk-lang (punk)
+# punk-lang language reference
 
 > punk-lang ("punk") is an Elm-like language on top of the Roc compiler: Elm's
 > syntax, names and argument order, Roc's types, platforms and speed. Files end
@@ -16,9 +16,15 @@ Everything not listed there works as in Elm.
 | `punk check --json app.punk` | Type-check without building. Problems as JSON on stdout (see "Errors"). Exit code 1 when there are errors. Fast (under a second). |
 | `punk fmt app.punk ...` | Lay files out in the one canonical form. `--check` only lists files that are not formatted. |
 | `punk fmt --stdin --path app.punk` | Format stdin to stdout, resolving imports relative to `app.punk` and leaving it untouched. |
-| `punk app.punk [args]` | Build and run the app. |
-| `punk test app.punk` | Run the `expect` tests in the file (a server app's `expect!` tests run with `cargo test` in `server/`). |
-| `punk new server notes` | A new app (`cli`, `server` or `tui`) in the folder `notes`, with its `AGENTS.md` and the skills. Only an installed punk has it. |
+| `punk run [-- ARGS...]` | Run the app in the current project, passing the arguments after `--` to it. |
+| `punk build` | Build the current app into `build/<app-name>`. |
+| `punk docs [punk.toml]` | Write a package's public API as Markdown. |
+| `punk app.punk [args]` | Build and run a file. |
+| `punk test` | Run the current CLI project's `expect`s or the host tests for a server or TUI project. |
+| `punk test app.punk` | Run the `expect` tests in the file. |
+| `punk new cli hello`, `punk new tui counter` | A command-line or terminal app with project commands and agent instructions. |
+| `punk new server hello-http` | An HTTP server with a JSON endpoint, no database, and its own `AGENTS.md` and skills. |
+| `punk new server --db postgres notes` | A server with Postgres wiring, migrations and database-backed simulations. |
 | `punk new package my-library` | A new library with a package manifest, a starter module, an API test and agent instructions. |
 
 Work in this loop: write the file, `punk fmt` it, `punk check --json` it, fix
@@ -27,12 +33,13 @@ is often caused by an earlier one.
 
 ## A program
 
-```
+```punk
 app [main!] { Platform: platform "cli" }
 
 import Platform.Stdout
 
-main! () =
+
+main! _ =
     Stdout.line! "Hello"
 ```
 
@@ -44,10 +51,12 @@ relative to the `.punk` file, works too.) A file is an `app`
 
 An app in a folder of its own (what `punk new` makes) has no `app` header:
 its `punk.toml` says the platform, the packages and which file is the app,
-and that file is a module that exposes what the platform wants:
+and that file is a module that exposes what the platform wants. App
+scaffolds use `src/Main.punk`. A relative `main` or dependency path in
+`punk.toml` starts at the project directory.
 
-```
-module Notes exposing (Settings, main)
+```punk
+module Main exposing (Settings, main)
 
 import Platform.Http exposing [Request, Response]
 import Json.Encode as E
@@ -57,7 +66,7 @@ import Json.Encode as E
 [app]
 name = "notes"
 platform = "server"
-main = "Notes.punk"
+main = "src/Main.punk"
 
 [packages]
 Json = "json"
@@ -69,45 +78,76 @@ have one (P502).
 
 ## Syntax
 
-```
+```punk
 -- a line comment
 {- a block comment -}
 {-| a doc comment, before a definition -}
 
-answer : Int                      -- type annotation, then the definition
-answer = 42
+-- A type annotation, then the definition.
+answer : Int
+answer =
+    42
 
-add : Int -> Int -> Int           -- functions are curried, as in Elm
-add a b =                         -- a function: its name, its parameters, `=`
+
+-- Functions are curried, as in Elm.
+add : Int -> Int -> Int
+add a b =
     a + b
 
-inc = add 1                       -- partial application
-twice f x = f (f x)               -- application by spaces: `f a b`, never `f(a, b)`
-double = fn n = n * 2             -- a lambda: `fn`, parameters, `=`, body
+
+-- Give a function fewer arguments to partially apply it.
+inc =
+    add 1
+
+
+-- Separate arguments with spaces.
+twice f x =
+    f (f x)
+
+
+-- A lambda starts with `fn`, followed by its parameters, `=` and its body.
+doubleAll numbers =
+    List.map (fn n = n * 2) numbers
+
 
 area shape =
-    case shape of                 -- `case ... of`, as in Elm
-        Circle r -> 3.14 * r * r
-        Rect w h -> w * h
+    case shape of
+        Circle r ->
+            3.14 * r * r
+
+        Rect w h ->
+            w * h
+
 
 sign n =
-    if n < 0 then -1 else if n == 0 then 0 else 1
+    if n < 0 then
+        -1
+
+    else if n == 0 then
+        0
+
+    else
+        1
 ```
 
 Indentation is significant (4 spaces per level; tabs are an error). A body
 on the next line is a block: any number of `name = value` lines and then the
 result. There is no `let ... in`:
 
-```
+```punk
 distance a b =
-    dx = a.x - b.x
-    dy = a.y - b.y
+    dx =
+        a.x - b.x
+
+    dy =
+        a.y - b.y
+
     F64.sqrt (dx * dx + dy * dy)
 ```
 
 Pipelines go line by line. `x |> f a` is `f a x`: the value goes last.
 
-```
+```punk
 total =
     input
         |> String.lines
@@ -138,16 +178,25 @@ integer by zero gives 0, as in Elm.
 
 ### Types
 
-```
-type Shape = Circle Float | Rect Float Float     -- a union (custom type)
+```punk
+-- A union (custom type).
+type Shape
+    = Circle Float
+    | Rect Float Float
+
 
 type Tree a
     = Leaf
     | Node (Tree a) a (Tree a)
 
-type alias Point = { x : Int, y : Int }         -- a record type
 
-parse : Str -> Result (List Int) _              -- `_`: let the compiler infer it
+-- A record type.
+type alias Point =
+    { x : Int, y : Int }
+
+
+-- Use `_` to let the compiler infer part of the type.
+parse : Str -> Result (List Int) _
 ```
 
 Builtin types: `Int` (64-bit, `I64`), `Float` (`F64`), `Bool` (`True`,
@@ -191,23 +240,74 @@ fail returns `Result value _` and makes up the error tags it needs:
 
 ### Patterns
 
-In `case`, in lambda parameters and on the left of `=`:
+Use patterns in `case` branches, in function and lambda parameters, and on
+the left of `=`. In a list pattern, `..` matches any remaining items and
+`..rest` binds them to `rest`.
 
+```punk
+describeList : List Str -> Str
+describeList xs =
+    case xs of
+        [] ->
+            "empty"
+
+        [x] ->
+            "only ${x}"
+
+        [first, second, ..] ->
+            "starts with ${first} and ${second}"
+
+
+splitFirst : List a -> Maybe (a, List a)
+splitFirst xs =
+    case xs of
+        [] ->
+            Nothing
+
+        [first, ..rest] ->
+            Just (first, rest)
 ```
-case xs of
-    [] -> "empty"
-    [x] -> "one"
-    [first, second, ..] -> "two or more"
-    [first, ..rest] -> "first and the rest"
 
-fn (a, b) = a + b                       -- tuple
-fn { x, y } = x + y                     -- record
-fn (Ok x) = x                           -- a tag with arguments in parentheses
-case r of
-    Ok n if n > 0 -> "positive"         -- guard
-    Ok _ -> "not positive"
-    Err (BadLine line) -> line
-    Err _ -> "other error"
+Destructure a tuple, record or tag directly in a parameter. Put a tag with
+arguments in parentheses.
+
+```punk
+addPair : (Int, Int) -> Int
+addPair (a, b) =
+    a + b
+
+
+addFields : { x : Int, y : Int } -> Int
+addFields { x, y } =
+    x + y
+
+
+type Circle
+    = Circle Float
+
+
+radius : Circle -> Float
+radius (Circle r) =
+    r
+```
+
+Add an `if` guard when matching the pattern alone is insufficient.
+
+```punk
+describeResult : Result Int _ -> Str
+describeResult result =
+    case result of
+        Ok n if n > 0 ->
+            "positive"
+
+        Ok _ ->
+            "not positive"
+
+        Err (BadLine line) ->
+            line
+
+        Err _ ->
+            "other error"
 ```
 
 ### Errors with `try`
@@ -215,42 +315,63 @@ case r of
 `try` before a call that returns a `Result` unwraps an `Ok`, or returns the
 `Err` from the enclosing function at once:
 
-```
+```punk
 parseLine : Str -> Result (I64, I64) _
 parseLine line =
     case String.split "," line of
-        [a, b] -> Ok (try I64.fromStr a, try I64.fromStr b)
-        _ -> Err (BadLine line)
+        [a, b] ->
+            Ok (try I64.fromStr a, try I64.fromStr b)
+
+        _ ->
+            Err (BadLine line)
+
 
 parseAll : Str -> Result (List (I64, I64)) _
 parseAll text =
     pairs =
         text
             |> String.lines
-            |> try List.mapTry parseLine  -- `try` in a pipeline checks the result
+            |> try List.mapTry parseLine
+
     Ok pairs
 ```
 
-`try` takes one call (`try f a b`); for more use parentheses:
+In a pipeline, `try` checks the result of that step. `try` takes one call
+(`try f a b`); for more use parentheses:
 `try (s |> String.trim |> parse)`. There is no postfix `?`.
 
 ### Loops: `fold`
 
-There is no `var`, `for`, `while` or `return`. Use `List.map`, `List.filter`,
-recursion, or `fold`:
+Use `List.map`, `List.filter`, recursion, or `fold` to work through a list.
 
+The inline form takes a function. It can also receive the list from a pipeline.
+
+```punk
+sum xs =
+    fold xs into 0 with fn x total = total + x
+
+
+sumFromPipe xs =
+    xs |> fold into 0 with add
 ```
-fold xs into 0 with fn x total = total + x       -- inline form
 
-xs |> fold into 0 with add                          -- the list from a pipe
+In the block form, the body returns the new accumulator value. With several
+accumulators, return a record of the fields that change. The fold returns a
+record of all the accumulators.
 
-fold x in xs into total = 0                         -- block form, one accumulator:
-    total + x                                       -- the body is its new value
+```punk
+sumFromBlock xs =
+    fold x in xs into total = 0
+        total + x
 
-fold x in xs into count = 0, sum = 0                -- more accumulators: the body is a
-    if x > 0 then { count = count + 1, sum = sum + x } else {}
-                                                    -- record of the ones that change;
-                                                    -- the fold's value is a record of all
+
+positiveStats xs =
+    fold x in xs into count = 0, sum = 0
+        if x > 0 then
+            { count = count + 1, sum = sum + x }
+
+        else
+            {}
 ```
 
 ### Effects
@@ -259,15 +380,17 @@ A name ending in `!` does something (prints, reads a file). Call effects only
 from other `!` functions; `main!` is the start. Each effect is one line in a
 block:
 
-```
-main! () =
-    text = Stdin.readAll! ()
+```punk
+main! _ =
+    text =
+        Stdin.readAll! ()
+
     Stdout.line! "read ${String.fromInt (String.length text)} bytes"
 ```
 
 ### Tests
 
-```
+```punk
 expect add 1 2 == 3
 ```
 
@@ -276,11 +399,11 @@ inside an `expect` (rules P101, P102).
 
 ### Modules
 
-```
-module Grid exposing (Grid, at, Cell(..))      -- (..) exposes the tags too
+```punk
+module Grid exposing (Grid, at, Cell(..)) -- (..) exposes the tags too
 
-import Grid exposing (Grid, at)                -- in another file: Grid.punk next to it
-import Grid                                    -- then use Grid.at
+import Grid exposing (Grid, at) -- in another file: Grid.punk next to it
+import Grid -- then use Grid.at
 ```
 
 Everything a module exposes needs a type annotation (rule P201).
@@ -288,35 +411,37 @@ Everything a module exposes needs a type annotation (rule P201).
 ### Packages
 
 Create a library with `punk new package my-library`. Its `punk.toml` says
-which modules consumers get, and the packages it uses itself (by path or
-URL, not by name):
+where the modules live, which are public, and what the package depends on.
+Use paths relative to `punk.toml` or HTTPS bundle URLs for dependencies.
 
 ```toml
 [package]
 name = "my-library"
+source-dir = "src"
 exposes = ["Greeting"]
 
 [packages]
-Json = "../json/main.roc"
+Json = "src/vendor/json/main.roc"
 ```
 
-`punk check --schema punk.toml` writes `main.roc` from it
-(`package [Greeting] { json: "../json/main.roc" }`), the header Roc reads.
-Don't edit `main.roc`: a check fails while it differs from `punk.toml`
-(P502). From inside the package, run `punk test test/PackageTest.punk` to
-test it through `main.roc`.
+`punk check --schema punk.toml` generates `src/main.roc` next to the
+modules. Its paths are relative to that header. The compiler checks that
+the header matches `punk.toml` (P502). Packages that omit `source-dir`
+put their modules and header next to `punk.toml`. Run
+`punk test test/PackageTest.punk` to test the package through its header.
 
-If an app file is next to the `my-library/` checkout, it can import the
-module using a path relative to the app.
+A single-file app beside the `my-library/` checkout can declare the package
+with a path relative to the app file.
 
-```
-app [main!] { Platform: platform "cli", Library: "my-library/main.roc" }
+```punk
+app [main!] { Platform: platform "cli", Library: "my-library/src/main.roc" }
 
 import Library.Greeting
 ```
 
-In an app with a `punk.toml`, the package goes under `[packages]`:
-`Library = "my-library/main.roc"`, or its URL.
+For an app with a `punk.toml` at the same level, use
+`Library = "my-library/src/main.roc"` under `[packages]`. Either form can
+use the bundle's URL.
 
 ## Differences from Elm
 
@@ -366,7 +491,7 @@ Number functions keep Roc's order: `U64.toStr n`, `U64.fromStr s`,
 
 `punk check --json` writes one JSON document:
 
-```
+```json
 {
   "file": "app.punk",
   "errors": 1,
@@ -412,7 +537,7 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 `fix` is null, or a change that fixes the problem when there is exactly one
 obvious one. Apply it as it is, then check again:
 
-```
+```json
 "fix": {
   "title": "Write '=' instead of ':'",
   "edits": [
@@ -450,7 +575,7 @@ module against it (P501): a call of `Clock.now!` needs `clock = true`, a
 [app]
 name = "notes"
 platform = "server"   # the platform, as in an app header
-main = "Notes.punk"   # the app: a module that exposes what the platform wants
+main = "src/Main.punk" # the module that exposes what the platform wants
 
 [packages]                       # by the name the app imports them with
 Json = "json"
@@ -485,23 +610,34 @@ name the line it needs in your answer, and leave the change to be reviewed.
 
 `cli` (`app [main!] { Platform: platform "cli" }`) provides:
 
-```
-Stdout.line! : Str => {}             -- prints a line
-Stdout.write! : Str => {}            -- prints without a newline
+```punk
+Stdout.line! : Str => {} -- prints a line
+Stdout.write! : Str => {} -- prints without a newline
 Stderr.line! : Str => {}
-Stdin.line! : () => Str              -- one line, "" at the end of the input
+Stdin.line! : () => Str -- one line, "" at the end of the input
 Stdin.readAll! : () => Str
 File.read! : Str => Result Str [FileErr Str]
-File.write! : Str -> Str => Result {} [FileErr Str]   -- path, text
-Arg.list! : () => List Str           -- the arguments after the program name
-Clock.now! : () => I64               -- milliseconds since 1970 (Elm's posixToMillis)
-Clock.elapsed! : () => I64           -- milliseconds since the program started
-Random.u64! : () => U64              -- 64 random bits from the OS
+File.write! : Str -> Str => Result {} [FileErr Str] -- path, text
+Env.get! : Str => Maybe Str -- "GREETING" reads PUNK_ENV_GREETING
+Clock.now! : () => I64 -- milliseconds since 1970 (Elm's posixToMillis)
+Clock.elapsed! : () => I64 -- milliseconds since the program started
+Random.u64! : () => U64 -- 64 random bits from the OS
 ```
 
 `File.read!` and `File.write!` only work on files named on the command line
 (`punk app.punk input.txt`); any other path gives `Err (FileErr msg)`. Take
-the path from `Arg.list!`, never write a file name into the program.
+the path from the arguments passed to `main!`.
+
+Run a CLI project with `PUNK_ENV_GREETING=Hello punk run -- Ada` to give it
+the argument `"Ada"` and the setting `GREETING`. With
+`import Platform.Env`, `Env.get! "GREETING"` returns `Just "Hello"`, or
+`Nothing` if it is unset. The `PUNK_ENV_` prefix marks variables that
+the app can read. A built executable receives the same inputs directly,
+as in `PUNK_ENV_GREETING=Hello ./build/hello Ada`.
+
+`main! : List Str => {}` takes the raw arguments after the program name.
+`punk run -- --name Ada` passes `["--name", "Ada"]`, and the app can parse
+that list with a pure function. Use `main! _ = …` to ignore the arguments.
 
 Import what you use: `import Platform.Stdout`, `import Platform.File`, ...
 
@@ -513,46 +649,63 @@ as D`. All examples use it; lowercase `pf` and `json` keep working.
 
 `platforms/server` is for HTTP servers (on ambit's server platform). The app
 is a decoder for its settings and one function, called for every request
-with the settings and the request:
+with the settings and the request. This example uses `platform = "server"`
+and `main = "src/Main.punk"` in `punk.toml`.
 
-```
-module Notes exposing (Settings, main)     -- punk.toml: platform = "server", main = "Notes.punk"
+```punk
+module Main exposing (Settings, main)
 
 import Platform.Http exposing [Request, Response]
 import Platform.Config
 
+
 main =
     { settings = settings, handle! = handle! }
+
 
 -- What the app needs from the server's settings; `Config.succeed {}` for none.
 type alias Settings =
     { greeting : Str
     }
 
+
 settings : Config.Decoder Settings
 settings =
     Config.map (fn greeting = { greeting = greeting })
         (Config.text "GREETING" |> Config.withDefault "hello")
 
+
 handle! : Settings -> Request => Response
 handle! config req =
     case toRoute req of
-        Just Hello -> { status = 200, headers = [], body = Str.toUtf8 "${config.greeting}\n" }
+        Just Hello ->
+            { status = 200, headers = [], body = Str.toUtf8 "${config.greeting}\n" }
+
         Just (Greet name) ->
             { status = 200, headers = [], body = Str.toUtf8 "${config.greeting} ${name}\n" }
-        Nothing -> { status = 404, headers = [], body = [] }
+
+        Nothing ->
+            { status = 404, headers = [], body = [] }
+
 
 -- The app's own type: one tag per route.
 type Route
     = Hello
     | Greet Str
 
+
 toRoute : Request -> Maybe Route
 toRoute req =
     case (Http.method req, Http.segments req) of
-        (Get, ["hello"]) -> Just Hello
-        (Get, ["hello", name]) -> Just (Greet name)
-        _ -> Nothing
+        (Get, ["hello"]) ->
+            Just Hello
+
+        (Get, ["hello", name]) ->
+            Just (Greet name)
+
+        _ ->
+            Nothing
+
 
 expect toRoute (Http.request Get "/hello/ann") == Just (Greet "ann")
 ```
@@ -562,50 +715,56 @@ Route with a `case` on `(Http.method req, Http.segments req)` into a
 `handle!` then has to cover every route, and `toRoute` is a pure function
 to test with `expect`.
 
-```
+```punk
 Request : { method : Str, path : Str, query : Str, headers : List (Str, Str), body : List U8 }
 Response : { status : U16, headers : List (Str, Str), body : List U8 }
-Http.method : Request -> Http.Method                -- Get | Head | Post | Put | Patch | Delete | Options | Other Str
-Http.segments : Request -> List Str                 -- "/notes/n1/" is ["notes", "n1"], each part percent-decoded
-Http.header : Str -> Request -> Maybe Str          -- a header, the name in any case: Http.header "authorization" req
-Http.request : Http.Method -> Str -> Request        -- a request to test a router on: Http.request Get "/notes?all=1"
+Http.method : Request -> Http.Method -- Get | Head | Post | Put | Patch | Delete | Options | Other Str
+Http.segments : Request -> List Str -- "/notes/n1/" is ["notes", "n1"], each part percent-decoded
+Http.header : Str -> Request -> Maybe Str -- a header, the name in any case: Http.header "authorization" req
+Http.request : Http.Method -> Str -> Request -- a request to test a router on: Http.request Get "/notes?all=1"
 Kv.get! : Str => Result (Maybe Str) [KvErr Str]
-Kv.put! : Str -> Str => Result {} [KvErr Str]      -- key, value
+Kv.put! : Str -> Str => Result {} [KvErr Str] -- key, value
 Kv.delete! : Str => Result {} [KvErr Str]
-Clock.now! : () => I64                              -- milliseconds since 1970
-Time.now! : () => Posix                             -- import Platform.Time exposing [Posix]
-Time.posixToMillis : Posix -> Int                   -- also Time.millisToPosix : Int -> Posix
-Time.toIso8601 : Posix -> Str                       -- "2026-11-24T12:14:20.123Z"
-Time.fromIso8601 : Str -> Maybe Posix               -- Z or an offset (+01:00); Nothing for anything else
-Uuid.generate! : () => Uuid                         -- import Platform.Uuid; version 7, ids made later sort later
-Uuid.toString : Uuid -> Str                         -- "019ab5c4-1e2f-7a3b-9c4d-5e6f7a8b9c0d"
-Uuid.fromString : Str -> Maybe Uuid                 -- either case, with or without the dashes
+Clock.now! : () => I64 -- milliseconds since 1970
+Time.now! : () => Posix -- import Platform.Time exposing [Posix]
+Time.posixToMillis : Posix -> Int -- also Time.millisToPosix : Int -> Posix
+Time.toIso8601 : Posix -> Str -- "2026-11-24T12:14:20.123Z"
+Time.fromIso8601 : Str -> Maybe Posix -- Z or an offset (+01:00); Nothing for anything else
+Uuid.generate! : () => Uuid -- import Platform.Uuid; version 7, ids made later sort later
+Uuid.toString : Uuid -> Str -- "019ab5c4-1e2f-7a3b-9c4d-5e6f7a8b9c0d"
+Uuid.fromString : Str -> Maybe Uuid -- either case, with or without the dashes
 Random.u64! : () => U64
-Log.info! : Str => {}                               -- also Log.warn!, Log.error!
+Log.info! : Str => {} -- also Log.warn!, Log.error!
 ```
 
 Header names in a request are lower case.
 
+For a server project, use `punk run -- "Ada Lovelace"` to give the app
+startup arguments. Include `Config.arguments` in the settings decoder.
+The built executable accepts the same arguments directly.
+
 Settings are text the wiring gives by name (environment variables it lists
-in `SETTINGS` in `server/src/lib.rs`). The `settings` decoder types them;
+in `SETTINGS` in `.punk/host/src/lib.rs`). The `settings` decoder types them;
 the server runs it when it starts and refuses to start, naming every
 setting that is missing or wrong. A password, key or token is a `Secret`,
 never a `Str`: it can't become text, so it can't reach a log or a response.
 
-```
-Config.text : Str -> Config.Decoder Str             -- the setting with this name: Config.text "BASE_URL"
-Config.int : Str -> Config.Decoder Int              -- "3600"
-Config.bool : Str -> Config.Decoder Bool            -- "true" or "false"
-Config.secret : Str -> Config.Decoder Secret        -- not empty; a message about it never shows it
-Config.signingKey : Str -> Config.Decoder Secret    -- an HMAC key: at least 32 bytes, checked at start
-Config.withDefault : a -> Config.Decoder a -> Config.Decoder a    -- when missing: Config.int "PORT" |> Config.withDefault 8080
+```punk
+Config.text : Str -> Config.Decoder Str -- the setting with this name: Config.text "BASE_URL"
+Config.arguments : Config.Decoder (List Str) -- arguments in order, after the program name
+Config.int : Str -> Config.Decoder Int -- "3600"
+Config.bool : Str -> Config.Decoder Bool -- "true" or "false"
+Config.secret : Str -> Config.Decoder Secret -- not empty; a message about it never shows it
+Config.signingKey : Str -> Config.Decoder Secret -- an HMAC key: at least 32 bytes, checked at start
+Config.withDefault : a -> Config.Decoder a -> Config.Decoder a -- when missing: Config.int "PORT" |> Config.withDefault 8080
 Config.maybe : Config.Decoder a -> Config.Decoder (Maybe a)
-Config.map : (a -> b) -> Config.Decoder a -> Config.Decoder b     -- also map2 .. map6, as Json.Decode
-Config.succeed : a -> Config.Decoder a              -- also Config.fail : Str -> .., Config.andThen
-Config.decode : Config.Decoder a -> List (Str, Str) -> Result a Str   -- for tests: Config.decode settings [("BASE_URL", "x")]
-Secret.matches : Str -> Secret -> Bool              -- constant time: Secret.matches token config.apiKey
-Secret.verifyHmacSha256! : List U8 -> List U8 -> Secret => Bool  -- input, MAC, key; HS256 JWTs via the jwt package
-Secret.fromText : Str -> Secret                     -- only in expect/expect! tests (P105); import Platform.Secret
+Config.map : (a -> b) -> Config.Decoder a -> Config.Decoder b -- also map2 .. map6, as Json.Decode
+Config.succeed : a -> Config.Decoder a -- also Config.fail : Str -> .., Config.andThen
+Config.decode : Config.Decoder a -> List (Str, Str) -> Result a Str -- for tests: Config.decode settings [("BASE_URL", "x")]
+Config.decodeWithArgs : Config.Decoder a -> List Str -> List (Str, Str) -> Result a Str
+Secret.matches : Str -> Secret -> Bool -- constant time: Secret.matches token config.apiKey
+Secret.verifyHmacSha256! : List U8 -> List U8 -> Secret => Bool -- input, MAC, key; HS256 JWTs via the jwt package
+Secret.fromText : Str -> Secret -- only in expect/expect! tests (P105); import Platform.Secret
 ```
 
 #### Tests with effects: `expect!` and simulations
@@ -614,24 +773,41 @@ A server app tests its API in punk itself, next to the code, never in Rust.
 `expect! "name"` and an indented block is a test with effects: it sends
 requests to the app with `Sim.request!` and checks the answers. Each one
 runs once, on a database of its own (an empty schema, with the tables of
-`schema.sql`), with the settings in the app's `testSettings`. `cargo test`
-in `server/` runs them (`tests/punk.rs`, which is only wiring), with
-`PUNK_TEST_POSTGRES` for Postgres; `PUNK_ONLY=<part of a name>` runs only
-those. A failure lists every check that failed, and the test goes on after
+`schema.sql`), with the settings in the app's `testSettings`. `punk test`
+runs them through `.punk/host/tests/punk.rs`. Use `PUNK_TEST_POSTGRES` for
+Postgres and `PUNK_ONLY=<part of a name>` to select tests. A failure lists every check that failed, and the test goes on after
 one. `expect!` is only for the app module of a server app (P104).
 
-```
+```punk
+import Platform.Http
 import Platform.Sim
+
 
 testSettings : List (Str, Str)
 testSettings =
     [("BASE_URL", "https://s.test")]
 
+
 expect! "a link can be read back"
-    created = Sim.request! { method = "POST", path = "/links", query = "", headers = [], body = Str.toUtf8 "https://a.example" }
+    created =
+        Sim.request!
+            { method = "POST"
+            , path = "/links"
+            , query = ""
+            , headers = []
+            , body = Str.toUtf8 "https://a.example"
+            }
+
     Sim.equal! 201 created.status
-    shown = Sim.request! (Http.request Get "/abc")
-    Sim.equal! (302, [("location", "https://a.example")]) (shown.status, shown.headers)
+    shown =
+        Sim.request! (Http.request Get "/abc")
+
+    Sim.equal!
+        ( 302
+        , [("location", "https://a.example")]
+        )
+        (shown.status, shown.headers)
+
 
 -- Rows from before a migration: start the database at that version.
 expect! "old links get no owner"
@@ -642,36 +818,46 @@ expect! "old links get no owner"
 
 `simulations` go further: a world the test controls (the clock, randomness
 from a seed, outages, requests at the same time), each one run with 20
-seeds. A failure names its seed, and `PUNK_SIM_SEED=<seed> cargo test` runs
+seeds. A failure names its seed, and `PUNK_SIM_SEED=<seed> punk test` runs
 it again, exactly. Use them for time, outages and races; use `expect!` for
 the rest.
 
-```
+```punk
 import Platform.Sim exposing [Simulation]
+
 
 simulations : List Simulation
 simulations =
-    [ { name = "a link expires", settings = testSettings, run! = expires! } ]
+    [{ name = "a link expires", settings = testSettings, run! = expires! }]
+
 
 expires! : () => {}
 expires! () =
-    created = Sim.request! { method = "POST", path = "/links", query = "", headers = [], body = Str.toUtf8 "https://a.example" }
+    created =
+        Sim.request!
+            { method = "POST"
+            , path = "/links"
+            , query = ""
+            , headers = []
+            , body = Str.toUtf8 "https://a.example"
+            }
+
     Sim.equal! 201 created.status
     Sim.advance! 3600000
     Sim.equal! 410 (Sim.request! (Http.request Get "/abc")).status
 ```
 
-```
-Sim.request! : Request => Response               -- the app answers it, as one from the network
-Sim.together! : List Request => List Response    -- at the same time: the seed picks who goes on at each effect (never inside a transaction)
-Sim.advance! : I64 => {}                         -- the clock, in milliseconds (it starts at 2023-11-14 22:13:20 UTC)
-Sim.down! : [KvStore, KvWrites, Database, Documents] => {}   -- from now on it fails (Postgres: SQLSTATE 08006, Mongo: code 6)
+```punk
+Sim.request! : Request => Response -- the app answers it, as one from the network
+Sim.together! : List Request => List Response -- at the same time: the seed picks who goes on at each effect (never inside a transaction)
+Sim.advance! : I64 => {} -- the clock, in milliseconds (it starts at 2023-11-14 22:13:20 UTC)
+Sim.down! : [KvStore, KvWrites, Database, Documents] => {} -- from now on it fails (Postgres: SQLSTATE 08006, Mongo: code 6)
 Sim.up! : [KvStore, KvWrites, Database, Documents] => {}
-Sim.equal! : a -> a => {}                        -- expected, actual; a failure is reported and the run goes on
-Sim.check! : Str -> Bool => {}                   -- Sim.check! "three ids" (List.length ids == 3)
-Sim.migrate! : I64 => {}                         -- the database at this version of schema.sql; the next request brings it to the last
-Sim.sql! : Str => {}                             -- SQL as the owner of the tables, past their policies: rows from before, or of other users
-Sim.signedToken! : Str -> Str => Str             -- key, claims JSON: an HS256 JSON Web Token, for an app that checks tokens
+Sim.equal! : a -> a => {} -- expected, actual; a failure is reported and the run goes on
+Sim.check! : Str -> Bool => {} -- Sim.check! "three ids" (List.length ids == 3)
+Sim.migrate! : I64 => {} -- the database at this version of schema.sql; the next request brings it to the last
+Sim.sql! : Str => {} -- SQL as the owner of the tables, past their policies: rows from before, or of other users
+Sim.signedToken! : Str -> Str => Str -- key, claims JSON: an HS256 JSON Web Token, for an app that checks tokens
 Sim.seed! : () => U64
 ```
 
@@ -697,12 +883,15 @@ into one SQL statement with parameters, and checks the columns and their
 types. `punk check --schema app.punk` writes `schema.sql` next to the app:
 the versions of the tables, which the wiring applies in order.
 
-```
+```punk
 import Platform.Db
 import Platform.Time exposing [Posix]
 import Platform.Uuid
 
-type LinkId = LinkId Uuid
+
+type LinkId
+    = LinkId Uuid
+
 
 type alias Link =
     { id : LinkId
@@ -710,12 +899,14 @@ type alias Link =
     , created : Posix
     }
 
+
 table links : Link
     key id
     read everyone
     insert everyone
     update nobody
     delete nobody
+
 
 findLink : LinkId -> Db.Query (Maybe Link)
 findLink id =
@@ -745,7 +936,7 @@ Postgres row-level security policy, so the database itself keeps to it, also
 for SQL by hand. Run a query as the user with `Db.runAs!`; with `Db.run!` the
 user is nobody, and a policy that looks at the user is false.
 
-```
+```punk
 table notes : Note
     key id
     read fn user note = note.public || note.owner == user.id
@@ -773,10 +964,9 @@ type is written `Tables.UserId` (or `UserId` when the import exposes
 When a table changes, the program doesn't compile (P405) until `punk check
 --schema` has added a version to `schema.sql`. A new table, a new `Maybe`
 column and a new policy need nothing more; any other change needs a
-migration from the old row to the new one, which is removed again once the
-version is in `schema.sql`:
+migration from the old row to the new one:
 
-```
+```punk
 migrate links
     fn old = { old | createdAt = old.created, owner = "anonymous" }
 ```
@@ -790,29 +980,37 @@ A renamed table says `migrate links from urls` (with a function below it when
 its columns change too); a table that goes, with its rows, is `remove table
 visits`. A table gone from the program without one of these doesn't compile.
 
-```
+`punk check --schema` records explicit directives in `migrations/NNNN.punk`
+beside `schema.sql`, together with the SHA-256 of that SQL version. Commit
+both generated files, then remove the directives from the active modules.
+The host refuses to start when the database schema is newer than the app's
+bundled schema. A rollback of the app leaves the database history intact.
+
+```punk
 Db.join : table -> (row -> row2 -> Bool) -> query -- JOIN ... ON; the steps after it take a row of each
 Db.leftJoin : table -> (row -> row2 -> Bool) -> query -- LEFT JOIN: the steps after it take a row and a Maybe row2
-Db.filter : (row -> Bool) -> query -> query       -- several filters: AND
-Db.groupBy : (row -> key) -> query -> query       -- GROUP BY: the steps after it take the key and the rows
-                                                  -- a Db.filter after it keeps groups: HAVING
-Db.count : rows -> Int                            -- in the map after a groupBy: COUNT(*)
-Db.sum : (row -> number) -> rows -> number        -- SUM; Db.min, Db.max keep the column type
-Db.avg : (row -> number) -> rows -> Float         -- AVG
-Db.sortBy : (row -> key) -> query -> query        -- ORDER BY ... ASC; the last sortBy decides first
+Db.filter : (row -> Bool) -> query -> query -- several filters: AND
+
+-- GROUP BY: subsequent steps take the key and the rows.
+-- A Db.filter after it keeps groups (HAVING).
+Db.groupBy : (row -> key) -> query -> query
+Db.count : rows -> Int -- in the map after a groupBy: COUNT(*)
+Db.sum : (row -> number) -> rows -> number -- SUM; Db.min, Db.max keep the column type
+Db.avg : (row -> number) -> rows -> Float -- AVG
+Db.sortBy : (row -> key) -> query -> query -- ORDER BY ... ASC; the last sortBy decides first
 Db.sortByDescending : (row -> key) -> query -> query
-Db.drop : Int -> query -> query                   -- OFFSET
-Db.take : Int -> query -> query                   -- LIMIT
-Db.map : (row -> b) -> query -> query             -- .url, or a record { url = l.url, ... }
-Db.all : query -> Db.Query (List row)             -- ends a query
-Db.first : query -> Db.Query (Maybe row)          -- LIMIT 1
-Db.insert : row -> table -> Db.Query Int          -- the number of rows changed
-Db.insertIfNew : row -> table -> Db.Query Int     -- ON CONFLICT DO NOTHING: 0 when the key is taken
+Db.drop : Int -> query -> query -- OFFSET
+Db.take : Int -> query -> query -- LIMIT
+Db.map : (row -> b) -> query -> query -- .url, or a record { url = l.url, ... }
+Db.all : query -> Db.Query (List row) -- ends a query
+Db.first : query -> Db.Query (Maybe row) -- LIMIT 1
+Db.insert : row -> table -> Db.Query Int -- the number of rows changed
+Db.insertIfNew : row -> table -> Db.Query Int -- ON CONFLICT DO NOTHING: 0 when the key is taken
 Db.update : (row -> row) -> query -> Db.Query Int -- (fn l = { l | url = new }), after filters
 Db.delete : query -> Db.Query Int
-Db.run! : Db.Query a => Result a _                -- errors: PgErr { code, message }, RowErr Str
-Db.runAs! : user -> Db.Query a => Result a _      -- as the user, for the policies; 42501 when one refuses
-Db.transaction! : ({} => Result a e) => Result a e        -- Ok commits, Err rolls back
+Db.run! : Db.Query a => Result a _ -- errors: PgErr { code, message }, RowErr Str
+Db.runAs! : user -> Db.Query a => Result a _ -- as the user, for the policies; 42501 when one refuses
+Db.transaction! : ({} => Result a e) => Result a e -- Ok commits, Err rolls back
 Db.transactionAs! : user -> ({} => Result a e) => Result a e
 Db.toSql : Db.Query a -> Str
 ```
@@ -823,14 +1021,14 @@ order: `join` (or `leftJoin`), `filter`, `groupBy` (and filters of groups),
 function takes a row of each table, and the query ends with a `map` that
 names what it gives:
 
-```
+```punk
 publicNotes : Db.Query (List { name : Str, body : Str })
 publicNotes =
     notes
         |> Db.join people (fn note person = note.owner == person.id)
         |> Db.filter (fn note _ = note.public)
         |> Db.sortBy (fn note _ = note.body)
-        |> Db.sortBy (fn _ person = person.name)   -- by name, then by body
+        |> Db.sortBy (fn _ person = person.name) -- by name, then by body
         |> Db.take 20
         |> Db.map (fn note person = { name = person.name, body = note.body })
         |> Db.all
@@ -844,22 +1042,30 @@ after the `groupBy` takes the key and the rows, and keeps groups (`HAVING`).
 After a `join`, the key and the functions of the aggregates take a row of each
 table.
 
-```
+```punk
 allPublicNotes : Db.Query (List { name : Maybe Str, body : Str })
 allPublicNotes =
     notes
         |> Db.leftJoin people (fn note person = note.owner == person.id)
         |> Db.filter (fn note _ = note.public)
-        |> Db.map (fn note person = { name = Maybe.map .name person, body = note.body })
+        |> Db.map
+            (fn note person =
+                { name = Maybe.map .name person, body = note.body }
+            )
         |> Db.all
+
 
 writers : Db.Query (List { owner : Str, count : Int, first : Str })
 writers =
     notes
         |> Db.groupBy .owner
         |> Db.sortBy (fn owner _ = owner)
-        |> Db.map (fn owner rows = { owner, count = Db.count rows, first = Db.min .body rows })
+        |> Db.map
+            (fn owner rows =
+                { owner, count = Db.count rows, first = Db.min .body rows }
+            )
         |> Db.all
+
 
 busyWriters : Db.Query (List { name : Str, count : Int, last : Str })
 busyWriters =
@@ -867,7 +1073,13 @@ busyWriters =
         |> Db.join people (fn note person = note.owner == person.id)
         |> Db.groupBy (fn _ person = person.name)
         |> Db.filter (fn _ rows = Db.count rows >= 2)
-        |> Db.map (fn name rows = { name, count = Db.count rows, last = Db.max (fn note _ = note.body) rows })
+        |> Db.map
+            (fn name rows =
+                { name
+                , count = Db.count rows
+                , last = Db.max (fn note _ = note.body) rows
+                }
+            )
         |> Db.all
 ```
 
@@ -876,11 +1088,19 @@ changes hold when it gives `Ok`, none when it gives `Err`. The queries in
 `Db.transactionAs! user` run as that user (`Db.runAs! user`); transactions
 don't nest.
 
-```
+```punk
 pinOnly! user id =
-    _ = try Db.runAs! user (unpinAll user.id)
-    count = try Db.runAs! user (pin id)
-    if count == 0 then Err NotFound else Ok count
+    _ =
+        try Db.runAs! user (unpinAll user.id)
+
+    count =
+        try Db.runAs! user (pin id)
+
+    if count == 0 then
+        Err NotFound
+
+    else
+        Ok count
 
 -- Db.transactionAs! user (fn _ = pinOnly! user id)
 ```
@@ -907,7 +1127,7 @@ tables and columns must exist, a parameter has the type of the column it
 meets (`created > $1` is `Sql.posix`, `LIMIT $1` is `Sql.int`), and the list
 has exactly `$1` up to the last one.
 
-```
+```punk
 import Platform.Postgres
 import Platform.Sql
 import Platform.Row
@@ -926,17 +1146,17 @@ busiest n =
 -- in an effect: visits = try Postgres.rows! visitsRow (busiest 10)
 ```
 
-```
-Sql.query : Str -> List Sql.Param -> Sql.Query      -- the Str must be a literal (P301)
-Sql.text : Str -> Sql.Param                        -- also Sql.int (Int), Sql.float, Sql.bool, Sql.dec, Sql.json (text), Sql.null
+```punk
+Sql.query : Str -> List Sql.Param -> Sql.Query -- the Str must be a literal (P301)
+Sql.text : Str -> Sql.Param -- also Sql.int (Int), Sql.float, Sql.bool, Sql.dec, Sql.json (text), Sql.null
 Sql.nullable : (a -> Sql.Param) -> Maybe a -> Sql.Param
-Row.field : Str -> Row.Column a -> Row.Decoder a   -- by column name
-Row.int, Row.float, Row.text, Row.bool : Row.Column _   -- Row.nullable : Row.Column a -> Row.Column (Maybe a)
-Row.posix, Row.uuid, Row.dec, Row.json (its text) : Row.Column _   -- Row.tryColumn Value.parse Row.json
+Row.field : Str -> Row.Column a -> Row.Decoder a -- by column name
+Row.int, Row.float, Row.text, Row.bool : Row.Column _ -- Row.nullable : Row.Column a -> Row.Column (Maybe a)
+Row.posix, Row.uuid, Row.dec, Row.json (its text) : Row.Column _ -- Row.tryColumn Value.parse Row.json
 Row.map, Row.map2 ... Row.map5, Row.succeed, Row.fail, Row.andThen
 Postgres.rows! : Row.Decoder a -> Sql.Query => Result (List a) _
-Postgres.row! : Row.Decoder a -> Sql.Query => Result (Maybe a) _      -- more than one row is a RowErr
-Postgres.execute! : Sql.Query => Result U64 _                         -- the number of rows changed
+Postgres.row! : Row.Decoder a -> Sql.Query => Result (Maybe a) _ -- more than one row is a RowErr
+Postgres.execute! : Sql.Query => Result U64 _ -- the number of rows changed
 -- errors: PgErr { code : Str, message : Str } (code is the SQLSTATE, "23505" = unique violation), RowErr Str
 ```
 
@@ -954,22 +1174,25 @@ collections it may read or change. Documents are written with `Bson` (as
 `Filter`s, changes `Update`s: the host writes Mongo's operators, a value is
 always data, and collection and field names are string literals (P302).
 
-```
+```punk
 import Platform.Mongo
 import Platform.Bson
 import Platform.Doc
 import Platform.Filter
 import Platform.Update
 
+
 links : Mongo.Collection
 links =
     Mongo.collection "links"
+
 
 linkDecoder : Doc.Decoder Link
 linkDecoder =
     Doc.map2 (fn url created = { url, created })
         (Doc.field "url" Doc.text)
         (Doc.field "created" Doc.int)
+
 
 findLink! : Str => Result (Maybe Link) _
 findLink! id =
@@ -978,32 +1201,33 @@ findLink! id =
         |> Mongo.first! linkDecoder
 ```
 
-```
-Mongo.collection : Str -> Mongo.Collection                 -- the Str must be a literal (P302)
+```punk
+Mongo.collection : Str -> Mongo.Collection -- the Str must be a literal (P302)
 Mongo.find : Filter -> Mongo.Collection -> Mongo.Find
-Mongo.sortBy, Mongo.sortByDescending : Str -> Mongo.Find -> Mongo.Find   -- the last one decides first
+Mongo.sortBy, Mongo.sortByDescending : Str -> Mongo.Find -> Mongo.Find -- the last one decides first
 Mongo.drop, Mongo.take : Int -> Mongo.Find -> Mongo.Find
 Mongo.all! : Doc.Decoder a -> Mongo.Find => Result (List a) _
 Mongo.first! : Doc.Decoder a -> Mongo.Find => Result (Maybe a) _
 Mongo.count! : Mongo.Find => Result Int _
-Mongo.insert! : Bson.Value -> Mongo.Collection => Result () _        -- a taken _id is code "11000"
+Mongo.insert! : Bson.Value -> Mongo.Collection => Result () _ -- a taken _id is code "11000"
 Mongo.insertIfNew! : Bson.Value -> Mongo.Collection => Result Bool _ -- False when the _id is taken
-Mongo.update! : Filter -> List Update -> Mongo.Collection => Result Int _   -- documents matched
+Mongo.update! : Filter -> List Update -> Mongo.Collection => Result Int _ -- documents matched
 Mongo.delete! : Filter -> Mongo.Collection => Result Int _
 Mongo.lookup : Str -> { from : Mongo.Collection, localField : Str, foreignField : Str } -> Mongo.Find -> Mongo.Find -- $lookup: a new list field
-Mongo.group : Str -> List (Str, Mongo.Accumulator) -> Mongo.Find -> Mongo.Find  -- $group by the field (its _id); sortBy/drop/take come after it
-Mongo.count : Mongo.Accumulator; Mongo.sum, Mongo.min, Mongo.max, Mongo.avg : Str -> Mongo.Accumulator
-Mongo.transaction! : ({} => Result a _) => Result a _   -- all changes hold on Ok, none on Err; needs a replica set ("20" without)
+Mongo.group : Str -> List (Str, Mongo.Accumulator) -> Mongo.Find -> Mongo.Find -- $group by the field (its _id); sortBy/drop/take come after it
+Mongo.count : Mongo.Accumulator
+Mongo.sum, Mongo.min, Mongo.max, Mongo.avg : Str -> Mongo.Accumulator
+Mongo.transaction! : ({} => Result a _) => Result a _ -- all changes hold on Ok, none on Err; needs a replica set ("20" without)
 Mongo.index, Mongo.unique : List Str -> Mongo.Collection -> Mongo.Collection -- only in a collection's declaration (P304)
-Mongo.validate : Doc.Decoder a -> Mongo.Collection -> Mongo.Collection   -- the decoder's JSON schema becomes the validator ("121" for another document)
+Mongo.validate : Doc.Decoder a -> Mongo.Collection -> Mongo.Collection -- the decoder's JSON schema becomes the validator ("121" for another document)
 Filter.equals, notEquals, lessThan, atMost, greaterThan, atLeast : Str -> Bson.Value -> Filter
-Filter.oneOf : Str -> List Bson.Value -> Filter    -- Filter.exists, Filter.missing : Str -> Filter
-Filter.all, Filter.any : List Filter -> Filter     -- Filter.everything : Filter
-Update.set : Str -> Bson.Value -> Update           -- Update.unset : Str -> Update, Update.increment : Str -> Int -> Update
+Filter.oneOf : Str -> List Bson.Value -> Filter -- Filter.exists, Filter.missing : Str -> Filter
+Filter.all, Filter.any : List Filter -> Filter -- Filter.everything : Filter
+Update.set : Str -> Bson.Value -> Update -- Update.unset : Str -> Update, Update.increment : Str -> Int -> Update
 Bson.text, Bson.int, Bson.float, Bson.bool, Bson.objectId (hex Str), Bson.time (ms Int) -- Bson.null
-Bson.list : List Bson.Value -> Bson.Value          -- Bson.object : List (Str, Bson.Value) -> Bson.Value
+Bson.list : List Bson.Value -> Bson.Value -- Bson.object : List (Str, Bson.Value) -> Bson.Value
 Bson.nullable : (a -> Bson.Value) -> Maybe a -> Bson.Value
-Doc.field : Str -> Doc.Decoder a -> Doc.Decoder a  -- Doc.optionalField : Str -> Doc.Decoder a -> Doc.Decoder (Maybe a)
+Doc.field : Str -> Doc.Decoder a -> Doc.Decoder a -- Doc.optionalField : Str -> Doc.Decoder a -> Doc.Decoder (Maybe a)
 Doc.text, Doc.int, Doc.float, Doc.bool, Doc.objectId, Doc.time : Doc.Decoder _
 Doc.list, Doc.nullable, Doc.map ... Doc.map5, Doc.andThen, Doc.oneOf, Doc.succeed, Doc.fail, Doc.decode
 -- errors: MongoErr { code : Str, message : Str } ("11000" duplicate key, "13" collection not allowed, "6" no server), DocErr Str
@@ -1015,11 +1239,14 @@ Elm's `Json.Decode` and `Json.Encode`, as the modules `Decode` and `Encode`
 of the package `json` that comes with punk (add `Json: "json"` to the app
 header):
 
-```
+```punk
 import Json.Decode as D
 import Json.Encode as E
 
-type alias Link = { url : Str, created : Int }
+
+type alias Link =
+    { url : Str, created : Int }
+
 
 link : D.Decoder Link
 link =
@@ -1027,9 +1254,22 @@ link =
         (D.field "url" D.string)
         (D.field "created" D.int)
 
-D.decodeString link text                    -- Result Link D.Error; D.errorToString for a message
-E.encode 0 (E.object [("url", E.string l.url), ("created", E.int l.created)])
+
+decodeLink : Str -> Result Link D.Error
+decodeLink text =
+    D.decodeString link text
+
+
+encodeLink : Link -> Str
+encodeLink value =
+    E.encode
+        0
+        (E.object
+            [("url", E.string value.url), ("created", E.int value.created)]
+        )
 ```
+
+Use `D.errorToString` to turn a decode error into a message.
 
 Decoders: `string int float dec bool null value list keyValuePairs field at index
 maybe nullable oneOf succeed fail map map2 map3 map4 map5 andThen`. Encoders:
@@ -1042,10 +1282,12 @@ the encoded text instead.
 ### The tui platform
 
 `platforms/tui` is for terminal apps (on ambit's tui platform), in the Elm
-architecture. The app exposes its `Model` and `Msg` types and `main`:
+architecture. The app exposes its `Model` and `Msg` types and `main`.
+This example uses `platform = "tui"` and `main = "src/Main.punk"` under
+`[app]`, and `files = "read"` under `[capabilities]` in `punk.toml`.
 
-```
-module Counter exposing (Model, Msg, main)     -- punk.toml: platform = "tui", main = "Counter.punk"
+```punk
+module Main exposing (Model, Msg, main)
 
 import Platform.Tui
 import Platform.Cmd
@@ -1053,58 +1295,80 @@ import Platform.Sub
 import Platform.View
 import Platform.File
 
+
+type alias Model =
+    { books : List Str }
+
+
 type Msg
     = Loaded (Result Str Str)
     | Pressed Tui.Key
 
-main = { init = init, update = update, view = view, subscriptions = subscriptions }
 
-init : (Model, Cmd Msg)                            -- a value, not a function
-init = ({ books = [] }, File.read "library.json" Loaded)
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ({ books = [] }, File.read "library.txt" Loaded)
+
 
 update : Msg -> Model -> (Model, Cmd Msg)
 update msg model =
     case msg of
-        Pressed (Char "q") -> (model, Cmd.quit)
-        Pressed Down -> ...
-        Loaded (Ok text) -> ...
-        _ -> (model, Cmd.none)
+        Pressed (Char "q") ->
+            (model, Cmd.quit)
 
-subscriptions : Model -> Sub Msg                   -- asked again after every update
-subscriptions _ = Sub.onKey Pressed
+        Loaded (Ok text) ->
+            ({ books = String.lines text }, Cmd.none)
+
+        _ ->
+            (model, Cmd.none)
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.onKey Pressed
+
 
 view : Model -> View
+view model =
+    View.column (List.map View.text model.books)
 ```
 
-```
+`init` is a value. The platform asks for `subscriptions` again after each update.
+
+```punk
 Tui.Key = Char Str | Ctrl Str | Alt Str | Enter | Esc | Backspace | Delete | Tab | BackTab
         | Up | Down | Left | Right | Home | End | PageUp | PageDown | Insert | F Int
 Cmd.none, Cmd.quit : Cmd msg
 Cmd.batch : List (Cmd msg) -> Cmd msg
-Cmd.after : Int -> msg -> Cmd msg                  -- milliseconds
+Cmd.after : Int -> msg -> Cmd msg -- milliseconds
 Cmd.map : (a -> b) -> Cmd a -> Cmd b
 Sub.none : Sub msg
 Sub.batch : List (Sub msg) -> Sub msg
 Sub.map : (a -> b) -> Sub a -> Sub b
 Sub.onKey : (Tui.Key -> msg) -> Sub msg
 Sub.onPaste : (Str -> msg) -> Sub msg
-Sub.onResize : (Int -> Int -> msg) -> Sub msg   -- columns, rows: once at the start, then on a change
-File.read : Str -> (Result Str Str -> msg) -> Cmd msg            -- only in the app's folder
-File.list : Str -> (Result (List Str) Str -> msg) -> Cmd msg     -- "" is the folder; folders end in /
-Clock.now : (Int -> msg) -> Cmd msg                -- milliseconds since 1970
-Clock.every : Int -> (Int -> msg) -> Sub msg       -- every this many milliseconds, with the time
-View.text : Str -> View                            -- lines of plain text
-View.paragraph : List View.Line -> View            -- View.Line = List View.Span
-View.list : Int -> List View.Line -> View          -- the line at this index highlighted, kept in sight
-View.column, View.row : List View -> View          -- above / beside each other, sharing the room
-View.height, View.width : Int -> View -> View      -- this many rows (in a column) / columns (in a row)
-View.block : Str -> View -> View                   -- a frame with a title
+Sub.onResize : (Int -> Int -> msg) -> Sub msg -- columns, rows: once at the start, then on a change
+File.read : Str -> (Result Str Str -> msg) -> Cmd msg -- only in the app's folder
+File.list : Str -> (Result (List Str) Str -> msg) -> Cmd msg -- "" is the folder; folders end in /
+Clock.now : (Int -> msg) -> Cmd msg -- milliseconds since 1970
+Clock.every : Int -> (Int -> msg) -> Sub msg -- every this many milliseconds, with the time
+View.text : Str -> View -- lines of plain text
+View.paragraph : List View.Line -> View -- View.Line = List View.Span
+View.list : Int -> List View.Line -> View -- the line at this index highlighted, kept in sight
+View.column, View.row : List View -> View -- above / beside each other, sharing the room
+View.height, View.width : Int -> View -> View -- this many rows (in a column) / columns (in a row)
+View.block : Str -> View -> View -- a frame with a title
 View.empty : View
-View.span : List View.Attr -> Str -> View.Span     -- View.span [View.bold, View.fg Yellow] "text"
+View.span : List View.Attr -> Str -> View.Span -- View.span [View.bold, View.fg Yellow] "text"
 View.plain : Str -> View.Span
 View.bold, View.dim, View.italic, View.underline, View.reversed : View.Attr
-View.fg, View.bg : View.Color -> View.Attr         -- Black Red Green Yellow Blue Magenta Cyan Gray DarkGray
-                                                   -- LightRed ... LightCyan White
+-- Black Red Green Yellow Blue Magenta Cyan Gray DarkGray
+-- LightRed ... LightCyan White
+View.fg, View.bg : View.Color -> View.Attr
 ```
 
 A tag with arguments is a function, as in Elm: `File.read path Loaded`.
@@ -1161,7 +1425,7 @@ Written by an agent that had only this file, on the first try.
 
 ### A server: ambit's link shortener
 
-@@example shortener/Shortener.punk@@
+@@example shortener/src/Main.punk@@
 
 ### The same shortener with its links in Postgres
 
@@ -1172,12 +1436,16 @@ Written by an agent that had only this file, on the first try.
 The smallest one; `examples/library/Library.punk` is crossload's
 library view (sorting, marking, searching), with its tests on ambit's sim.
 
-@@example counter/Counter.punk@@
+@@example counter/src/Main.punk@@
 
 ## Style
 
 Use `punk fmt` for layout and annotate top-level functions. The following
 checks help a reader find the code that governs a behavior and follow it.
+
+`punk fmt` uses Elm-style spacing between declarations and gives definitions
+and case branches their own indented bodies. An annotation stays with its
+definition, and imports stay together.
 
 Use Elm's names where they exist, such as `List.filter`, `String.split`
 and `Maybe`. Use `List.*` or `fold` for iteration, and return a `Result`
@@ -1192,17 +1460,19 @@ shapes distinct names, such as `decodeCreateInput` for a request body.
 
 `Activity.punk` owns a type and an encoder and decoder for its JSON shape.
 
-@@example activity-codec/Activity.punk@@
+@@example activity-codec/src/Activity.punk@@
 
-The app declares `Json: "json"` and imports `Activity`. Run `punk test` on
+The app declares `Json = "json"` in `punk.toml` and imports `Activity`. Run `punk test` on
 the app so the module's package imports resolve in the app's context.
 
 ### Design a package API
 
-List modules in `main.roc` when callers should import them directly. Use
+List modules in `[package].exposes` when callers should import them directly. Use
 each module's `exposing` list to make its types and operations discoverable.
 Document inputs, errors and the behavior callers can rely on, and keep
 implementation helpers private where the module boundaries allow it.
+Use `{-| … -}` comments before the public declarations and `punk docs`
+to generate the API page from the package's exposed modules.
 
 Keep a reusable package independent of the consumer's platform. Let the
 app acquire values such as the current time and pass them into pure
@@ -1210,10 +1480,12 @@ functions. Keep a test app that imports the library through `main.roc`.
 Call the public functions in `expect`s so the tests cover the same exports
 and import paths a consumer uses.
 
-Publish a package as a bundle: `punk bundle --output-dir dist main.roc`
-makes `<hash>.tar.zst` (the `release.yml` of `punk new package` does it on
-a tag). An app names it by its HTTPS URL in the header, and the hash in the
-name pins its exact contents. Use only packages the project owner approved.
+Bundle a new package with `punk bundle --output-dir dist src/main.roc`
+after creating `dist/`. The release workflow does this on a tag. Keep
+vendored dependencies under the package's source directory so the bundle
+can keep their paths. An app names the resulting `<hash>.tar.zst` by its
+HTTPS URL, and the hash pins its exact contents. Use only packages the
+project owner approved.
 
 ### Make each step visible
 
@@ -1225,18 +1497,21 @@ Use a local name or a helper when it describes a meaningful step. Use a
 This version combines success and error handling with decoding and encoding
 in one `case`.
 
-```
+```punk
 normalize : Str -> Result Str Str
 normalize payload =
     case D.decodeString Activity.decode payload of
-        Ok activity -> Ok (E.encode 0 (Activity.encode activity))
-        Err problem -> Err (D.errorToString problem)
+        Ok activity ->
+            Ok (E.encode 0 (Activity.encode activity))
+
+        Err problem ->
+            Err (D.errorToString problem)
 ```
 
 The example app puts the transformations in a pipeline. Its `main!` reads
 and writes, and its pure `normalize` function can be tested with a string.
 
-@@example activity-codec/Demo.punk@@
+@@example activity-codec/src/Main.punk@@
 
 In a server, keep routing, validation, query construction and response
 encoding pure. Read the clock, generate IDs, run queries and log in the
@@ -1248,7 +1523,7 @@ should stop the whole operation and be handled by the caller.
 ### Lay out a multi-file server
 
 For a small server, keep the punk sources in `src/` and the Rust host and
-HTTP integration tests in `server/`. Sibling modules keep the paths short.
+HTTP integration tests in `.punk/host/`. Sibling modules keep the paths short.
 Start with modules that have a clear responsibility, then split further
 when it helps explain what the app does. For example, an activity feed can
 use this layout.
@@ -1259,7 +1534,7 @@ src/
     Activity.punk    Activity type, validation and codecs
     JsonFields.punk  Shared JSON field checks
     schema.sql       Generated migrations
-server/
+.punk/host/
     build.rs         Builds src/Activities.punk
     src/             Rust host and capability wiring
     tests/           HTTP integration tests
@@ -1268,15 +1543,16 @@ server/
 Keep `schema.sql` beside the app entry point. Model the storage row
 separately when it differs from the domain or wire shape. A table can use a
 local row alias or an exposed, storable record alias from another module.
-If you move the app, update the entry point in `server/build.rs`, have Cargo
-watch `src/` for source changes, and update where the host includes the schema.
+Set `[app].main` in `punk.toml` to the entry point. The host builds that
+file when you use a project command. A Postgres host reads the schema
+beside it.
 
-```
+```sh
 punk fmt --check src/*.punk
 punk check --json src/Activities.punk
 punk test src/Activities.punk
 punk check --schema src/Activities.punk
-(cd server && cargo test)
+punk test
 ```
 
 Set `PUNK_TEST_POSTGRES` when running the Postgres specs.

@@ -1,11 +1,11 @@
 [package]
 name = "@app@"
-description = "@App@.punk as a terminal app, on punk's tui platform."
+description = "The terminal host for @app@."
 version = "0.1.0"
 edition = "2024"
 publish = false
 
-# `build.rs` compiles ../@App@.punk with `punk build`.
+# `build.rs` compiles src/Main.punk with `punk build`.
 [lib]
 name = "@crate@"
 path = "src/lib.rs"

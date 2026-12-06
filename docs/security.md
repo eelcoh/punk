@@ -102,7 +102,7 @@ anything wrong. They are the parts to review, test and keep small.
 | Platform hosts | `platforms/*/host`, `platforms/server/{postgres,mongo}` | every effect, the RLS settings, the response checks, the secret | Rust |
 | Platform modules | `platforms/*/*.roc` | the types the app sees (`Secret` is opaque, `Sql.Query` only from a literal) | Roc |
 | ambit | eelcoh/ambit at a pinned commit | HTTP server and its limits, capabilities, `Lockdown` | Rust; its own `attack-surface.md` |
-| The wiring of an app | `server/src/main.rs` of each app | which capabilities, which database role, which port; written by `punk new`, reviewed by people | a few dozen lines |
+| The wiring of an app | `.punk/host/src/main.rs` in a new server | which capabilities, which database role, which port; written by `punk new`, reviewed by people | a few dozen lines |
 | Rust dependencies | `Cargo.lock` of each app | TLS (rustls, ring), the Postgres and Mongo drivers, HMAC | large |
 | Postgres | the database | enforces row-level security | external |
 
@@ -283,7 +283,7 @@ program, exfiltrate data.
     there, or the code doesn't compile. A wider grant is a reviewed change to
     that file. `Owner::grant_from_capabilities` derives the Postgres app role's
     per-table `GRANT`s from `capabilities.json` (revoking broader and default
-    privileges, and used by `punk new server`, the Postgres examples, and their
+    privileges, and used by the `--db postgres` scaffold, the Postgres examples, and their
     test suites), and `punk_server_http::Client::from_capabilities_json`
     enforces the HTTP allow-list and derives its `Lockdown` port grants. Not
     yet: an app without a `punk.toml` is not checked, and of the `[limits]`

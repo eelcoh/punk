@@ -69,6 +69,8 @@ pub const Resolver = struct {
     /// capabilities.zig). Next to the module, and for a module that is not
     /// the app (`app_only` false) also in the folders above it.
     manifest: *const fn (ctx: ?*anyopaque, arena: Allocator, app_only: bool) ?[]const u8 = noManifest,
+    /// A bundled module can read package aliases from its Roc header.
+    package_header: ?*const fn (ctx: ?*anyopaque, arena: Allocator) ?[]const u8 = null,
     /// The source as the translator reads it: for the app that `punk.toml`
     /// names, its module header becomes an app header (`mod.appSource`).
     /// For `punk fmt`, which keeps the source as it is written.
@@ -297,9 +299,10 @@ pub fn usesWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: 
 /// any other `Name` is `name` (snake case). Lowercase names stay as they are.
 /// A module file has no `app` header, so the built-in package names
 /// (`Platform`, `Json`) are rewritten in its imports as well, and so are
-/// the packages its `punk.toml` names (`[packages]`).
+/// the packages its manifest or bundled package header names.
 fn renamePackages(a: Allocator, items: []Item, resolver: ?Resolver) Error!void {
     var names: std.ArrayList([]const u8) = .empty;
+    var header_packages: []const Emitter.Package = &.{};
     var has_app = false;
     for (items) |*item| {
         if (item.kind != .raw or !std.mem.startsWith(u8, item.kind.raw, "app")) continue;
@@ -332,13 +335,16 @@ fn renamePackages(a: Allocator, items: []Item, resolver: ?Resolver) Error!void {
     }
     if (!has_app) {
         try names.appendSlice(a, &.{ "Platform", "Json" });
-        // And the packages of its app or library, in its punk.toml.
-        if (resolver) |r| if (r.manifest(r.ctx, a, false)) |text| {
-            var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
-            if (capabilities.parseManifest(a, text, &problem)) |m| {
-                for (m.packages) |pkg| try names.append(a, pkg.name);
-            } else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
-        };
+        if (resolver) |r| {
+            if (r.manifest(r.ctx, a, false)) |text| {
+                var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
+                if (capabilities.parseManifest(a, text, &problem)) |m| {
+                    for (m.packages) |pkg| try names.append(a, pkg.name);
+                } else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+            } else if (r.package_header) |read| {
+                if (read(r.ctx, a)) |header| header_packages = try Emitter.appPackages(a, header);
+            }
+        }
     }
     if (names.items.len == 0) return;
     for (items) |*item| {
@@ -347,10 +353,18 @@ fn renamePackages(a: Allocator, items: []Item, resolver: ?Resolver) Error!void {
         const start = "import ".len + (std.mem.findNone(u8, raw["import ".len..], " \t") orelse continue);
         const dot = std.mem.findScalarPos(u8, raw, start, '.') orelse continue;
         const first = raw[start..dot];
-        for (names.items) |name| if (std.mem.eql(u8, name, first)) {
-            item.kind = .{ .raw = try std.mem.concat(a, u8, &.{ raw[0..start], try packageName(a, name), raw[dot..] }) };
-            break;
-        };
+        const in_manifest = for (names.items) |name| {
+            if (std.mem.eql(u8, name, first)) break true;
+        } else false;
+        if (!in_manifest and (header_packages.len == 0 or first.len == 0 or !std.ascii.isUpper(first[0]))) continue;
+        const alias = try packageName(a, first);
+        if (!in_manifest) {
+            const in_header = for (header_packages) |pkg| {
+                if (std.mem.eql(u8, pkg.alias, alias)) break true;
+            } else false;
+            if (!in_header) continue;
+        }
+        item.kind = .{ .raw = try std.mem.concat(a, u8, &.{ raw[0..start], alias, raw[dot..] }) };
     }
 }
 
@@ -407,6 +421,20 @@ pub fn parseItems(arena: Allocator, src: []const u8, diag: *Diagnostic) Error![]
     const toks = try lex(arena, src, diag);
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     return p.parseModule();
+}
+
+/// Syntax boundaries used by the formatter. Indices refer to the lexer tokens.
+pub const LayoutHint = struct {
+    blank_before: bool = false,
+    line_break: ?struct { col: u32, end: usize, indent: bool } = null,
+};
+
+pub fn layoutHints(arena: Allocator, src: []const u8, toks: []const Token, diag: *Diagnostic) Error![]LayoutHint {
+    const hints = try arena.alloc(LayoutHint, toks.len);
+    @memset(hints, .{});
+    var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag, .layout = hints };
+    _ = try p.parseModule();
+    return hints;
 }
 
 /// Like `schema`, with the tables of the modules the app imports, which
@@ -1069,8 +1097,9 @@ pub const Item = struct {
 pub const Parser = struct {
     a: Allocator,
     src: []const u8,
-    toks: []Token,
+    toks: []const Token,
     diag: *Diagnostic,
+    layout: ?[]LayoutHint = null,
     pos: usize = 0,
     /// Layout: a token that starts a line at a column <= stop_col ends the
     /// current construct. 0 disables layout (inside brackets).
@@ -1206,7 +1235,8 @@ pub const Parser = struct {
                 if (std.mem.eql(u8, t.text, "migrate") and t.col == 1 and p.peekAt(1).tag == .lower and p.peekAt(2).first_on_line and p.peekAt(2).col > 1) {
                     _ = p.advance();
                     const table = p.advance().text;
-                    return .{ .migrate = .{ .table = table, .func = try p.parseExpr() } };
+                    const func = try p.parseExpr();
+                    return .{ .migrate = .{ .table = table, .func = func, .source = p.itemSource(t) } };
                 }
                 // `migrate links from urls`, maybe with a function below:
                 // the table urls is now called links.
@@ -1216,14 +1246,14 @@ pub const Parser = struct {
                     _ = p.advance();
                     const from = p.advance().text;
                     const func: ?*Expr = if (p.peekAt(0).first_on_line and p.peekAt(0).col > 1 and p.peekAt(0).tag != .eof) try p.parseExpr() else null;
-                    return .{ .migrate = .{ .table = table, .func = func, .from = from } };
+                    return .{ .migrate = .{ .table = table, .func = func, .from = from, .source = p.itemSource(t) } };
                 }
                 // `remove table urls`: the table and its rows go.
                 if (std.mem.eql(u8, t.text, "remove") and t.col == 1 and std.mem.eql(u8, p.peekAt(1).text, "table") and p.peekAt(2).tag == .lower and !p.peekAt(2).first_on_line) {
                     _ = p.advance();
                     _ = p.advance();
                     const table = p.advance().text;
-                    return .{ .migrate = .{ .table = table, .func = null, .remove = true } };
+                    return .{ .migrate = .{ .table = table, .func = null, .remove = true, .source = p.itemSource(t) } };
                 }
                 if (p.peekAt(1).tag == .colon) {
                     _ = p.advance();
@@ -1244,13 +1274,17 @@ pub const Parser = struct {
     /// pattern (`x`, `Ok v`, `(a, b)`).
     const Def = struct { pat: *Pattern, body: *Block };
 
+    fn itemSource(p: *Parser, first: Token) []const u8 {
+        return p.src[first.start..p.toks[p.pos - 1].end];
+    }
+
     fn parseDef(p: *Parser, lhs: *Expr, t: Token) Error!Def {
         if (lhs.* == .app and lhs.app.func.* == .ident) {
             const name = lhs.app.func.ident;
             if (std.mem.findScalar(u8, name, '.') != null) return p.errAt(t, "cannot define a qualified name", .{});
             var params: std.ArrayList(*Pattern) = .empty;
             for (lhs.app.args) |arg| try params.append(p.a, try p.exprToPattern(arg, t));
-            const body = try p.parseBody();
+            const body = try p.parseIndentedBody(t.col);
             const lambda = try p.new(Expr, .{ .lambda = .{ .params = unitMeansNone(params.items), .body = body } });
             return .{
                 .pat = try p.new(Pattern, .{ .ident = name }),
@@ -1258,7 +1292,7 @@ pub const Parser = struct {
             };
         }
         const pat = try p.exprToPattern(lhs, t);
-        return .{ .pat = pat, .body = try p.parseBody() };
+        return .{ .pat = pat, .body = try p.parseIndentedBody(t.col) };
     }
 
     /// `table links : Link` and, indented below it, one line each for its
@@ -1302,21 +1336,28 @@ pub const Parser = struct {
     }
 
     fn parseTypeDecl(p: *Parser) Error!@FieldType(Item, "kind") {
-        _ = p.advance(); // type
+        const col = p.advance().col; // type
         const is_alias = p.at(.kw_alias);
         if (is_alias) _ = p.advance();
         const name = (try p.expect(.upper, "a type name")).text;
         var params: std.ArrayList([]const u8) = .empty;
         while (p.at(.lower)) try params.append(p.a, p.advance().text);
+        var start = p.pos;
         _ = try p.expect(.equals, "'=' in a type declaration");
         if (is_alias) {
-            return .{ .type_alias = .{ .name = name, .params = params.items, .ty = try p.parseType() } };
+            start = p.pos;
+            const ty = try p.parseType();
+            p.markLineBreak(start, col, true);
+            return .{ .type_alias = .{ .name = name, .params = params.items, .ty = ty } };
         }
         var alts: std.ArrayList(*Type) = .empty;
         try alts.append(p.a, try p.parseTypeApp());
+        p.markLineBreak(start, col, true);
         while (p.at(.bar)) {
+            start = p.pos;
             _ = p.advance();
             try alts.append(p.a, try p.parseTypeApp());
+            p.markLineBreak(start, col, true);
         }
         return .{ .type_nominal = .{ .name = name, .params = params.items, .alts = alts.items } };
     }
@@ -1349,6 +1390,19 @@ pub const Parser = struct {
         return p.parseBody();
     }
 
+    fn markLineBreak(p: *Parser, start: usize, col: u32, indent: bool) void {
+        if (p.layout) |hints| {
+            if (!p.toks[start].first_on_line) hints[start].line_break = .{ .col = col, .end = p.pos, .indent = indent };
+        }
+    }
+
+    fn parseIndentedBody(p: *Parser, col: u32) Error!*Block {
+        const start = p.pos;
+        const body = try p.parseBody();
+        p.markLineBreak(start, col, true);
+        return body;
+    }
+
     /// After `=`, `->`, `then`, `else`, `in`: either an indented block on the
     /// following lines, or an expression on the same line.
     fn parseBody(p: *Parser) Error!*Block {
@@ -1375,11 +1429,18 @@ pub const Parser = struct {
         while (true) {
             p.stop_col = block_col;
             p.stmt_start = p.pos;
+            const start = p.pos;
             const first = p.tok();
+            const kind = try p.parseStmtKind();
+            if (p.layout) |hints| {
+                if (stmts.items.len > 0 and stmts.items[stmts.items.len - 1].kind == .def) {
+                    hints[start].blank_before = true;
+                }
+            }
             try stmts.append(p.a, .{
                 .comments = first.comments,
                 .blank_before = first.blank_before and stmts.items.len > 0,
-                .kind = try p.parseStmtKind(),
+                .kind = kind,
             });
             const n = p.tok();
             if (n.tag == .eof or !n.first_on_line) break;
@@ -1963,22 +2024,30 @@ pub const Parser = struct {
     /// `min_col` is the column of the first `if` in an `else if` chain, so
     /// that every `else` may line up with it.
     fn parseIfFrom(p: *Parser, min_col: u32) Error!*Expr {
+        const if_tok = p.tok();
+        const at_line_start = if_tok.first_on_line or
+            (p.pos > 0 and p.toks[p.pos - 1].tag == .kw_else and p.toks[p.pos - 1].first_on_line);
         _ = p.advance(); // if
         const cond = try p.parseExpr();
         if (!p.atLoose(.kw_then, min_col)) return p.errAt(p.tok(), "expected 'then' but found '{s}'", .{describe(p.tok())});
         _ = p.advance();
-        const then = try p.parseBody();
+        const then = if (at_line_start) try p.parseIndentedBody(min_col) else try p.parseBody();
         if (!p.atLoose(.kw_else, min_col)) {
             // Roc allows an `if` without `else` as a statement (its value is {}).
             return p.new(Expr, .{ .if_ = .{ .cond = cond, .then = then, .else_ = null } });
         }
+        const else_start = p.pos;
         _ = p.advance();
         var else_: *Block = undefined;
         if (p.tok().tag == .kw_if and !p.tok().first_on_line) {
             const nested = try p.parseIfFrom(min_col);
             else_ = try p.new(Block, .{ .stmts = &.{}, .result = nested });
         } else {
-            else_ = try p.parseBody();
+            else_ = if (at_line_start) try p.parseIndentedBody(min_col) else try p.parseBody();
+        }
+        if (at_line_start) {
+            if (p.layout) |hints| hints[else_start].blank_before = true;
+            p.markLineBreak(else_start, min_col, false);
         }
         return p.new(Expr, .{ .if_ = .{ .cond = cond, .then = then, .else_ = else_ } });
     }
@@ -2004,6 +2073,7 @@ pub const Parser = struct {
         while (true) {
             p.stop_col = arm_col;
             p.stmt_start = p.pos;
+            if (p.layout) |hints| hints[p.pos].blank_before = arms.items.len > 0;
             var pats: std.ArrayList(*Pattern) = .empty;
             try pats.append(p.a, try p.parsePattern());
             while (p.at(.bar)) {
@@ -2016,7 +2086,7 @@ pub const Parser = struct {
                 guard = try p.parseExpr();
             }
             _ = try p.expect(.arrow, "'->' after the pattern");
-            try arms.append(p.a, .{ .pats = pats.items, .guard = guard, .body = try p.parseBody() });
+            try arms.append(p.a, .{ .pats = pats.items, .guard = guard, .body = try p.parseIndentedBody(arm_col) });
             const n = p.tok();
             if (n.tag != .eof and n.first_on_line and n.col == arm_col) continue;
             if (n.tag != .eof and n.first_on_line and n.col > arm_col) return p.errAt(n, "unexpected indentation", .{});
@@ -3332,7 +3402,7 @@ pub const Emitter = struct {
 
     const Package = struct { alias: []const u8, path: []const u8 };
 
-    /// The packages of an app header: `{ pf: platform "../pf/main.roc", json: "https://..." }`.
+    /// The package table in an app or package header.
     fn appPackages(a: Allocator, raw: []const u8) Error![]const Package {
         var out: std.ArrayList(Package) = .empty;
         const open = std.mem.findScalar(u8, raw, '{') orelse return out.items;

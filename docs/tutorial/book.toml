@@ -8,5 +8,8 @@ src = "src"
 build-dir = "book"
 
 [output.html]
+default-theme = "navy"
+preferred-dark-theme = "navy"
+additional-css = ["theme/workbench.css"]
 git-repository-url = "https://github.com/eelcoh/punk"
 edit-url-template = "https://github.com/eelcoh/punk/edit/main/docs/tutorial/{path}"

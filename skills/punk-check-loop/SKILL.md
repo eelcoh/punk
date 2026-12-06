@@ -20,9 +20,9 @@ loop is clean.
 4. Fix **the first problem only**, then go back to step 2. Later problems are
    often caused by earlier ones.
 5. When there are no errors and no warnings (a warning also fails a build),
-   run the tests: `punk test File.punk` for `expect`s, and for a server or
-   terminal app, `cargo test` in its Rust crate (for a server it runs the
-   app's `expect!` tests and simulations).
+   run `punk test File.punk` for `expect`s. For a terminal app, run
+   `punk test` from the project directory for its simulation tests. For a
+   server app, `punk test` runs `expect!` and simulations through its host.
 
 ## Readability pass
 

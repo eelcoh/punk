@@ -87,7 +87,7 @@ const Disk = struct {
 pub fn checkSchema(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, path: []const u8) Failed!void {
     const base = std.fs.path.basename(path);
     if (std.mem.eql(u8, base, punk.manifest_name) or std.mem.eql(u8, base, punk.package_main_name)) {
-        if (!try writePackage(gpa, io, stdout, stderr, std.fs.path.dirname(path) orelse ".", true)) {
+        if (!try writePackage(gpa, io, stdout, stderr, path, true)) {
             try stderr.print("{s}: there is no [package] in this punk.toml; for an app, run 'punk check --schema' on its file\n", .{path});
             return error.Failed;
         }
@@ -95,34 +95,42 @@ pub fn checkSchema(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer,
     }
     try writeSchema(gpa, io, stdout, stderr, path);
     try writeCapabilities(gpa, io, stdout, stderr, path);
-    _ = try writePackage(gpa, io, stdout, stderr, std.fs.path.dirname(path) orelse ".", false);
+    _ = try writePackage(gpa, io, stdout, stderr, path, false);
 }
 
-/// Writes the `main.roc` of the library in `dir`. False when `dir` has no
-/// `punk.toml` with a `[package]`. A `punk.toml` that can't be read is an
-/// error only when it was asked for (`explicit`): an app's is the build's.
-fn writePackage(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, dir: []const u8, explicit: bool) Failed!bool {
+/// Writes the package's header next to its sources. An explicit manifest
+/// path selects that file. A source or header finds the nearest manifest.
+fn writePackage(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, path: []const u8, explicit: bool) Failed!bool {
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const cwd = std.Io.Dir.cwd();
-    const manifest_path = try std.fs.path.join(arena, &.{ dir, punk.manifest_name });
-    const manifest = cwd.readFileAlloc(io, manifest_path, arena, .limited(1024 * 1024)) catch return false;
-    const text = switch (try punk.packageMain(arena, manifest) orelse return false) {
-        .text => |t| t,
+    const dir = std.fs.path.dirname(path) orelse ".";
+    var disk: Disk = .{ .io = io };
+    const found: punk.ProjectFile = if (std.mem.eql(u8, std.fs.path.basename(path), punk.manifest_name))
+        .{ .dir = dir, .text = cwd.readFileAlloc(io, path, arena, .limited(1024 * 1024)) catch return false }
+    else
+        punk.nearestManifest(.{ .ctx = &disk, .read = Disk.read }, arena, dir) orelse return false;
+    const manifest_path = try std.fs.path.join(arena, &.{ found.dir, punk.manifest_name });
+    const header = switch (try punk.packageMain(arena, found.text) orelse return false) {
+        .header => |h| h,
         .problem => |p| {
             if (!explicit) return false;
             try stderr.print("{s}:{d}:1: P502: {s}\n", .{ manifest_path, p.line, p.message });
             return error.Failed;
         },
     };
-    const main_path = try std.fs.path.join(arena, &.{ dir, punk.package_main_name });
+    const main_path = try std.fs.path.join(arena, &.{ found.dir, header.path });
     const existing: ?[]const u8 = cwd.readFileAlloc(io, main_path, arena, .limited(1024 * 1024)) catch null;
-    if (existing != null and std.mem.eql(u8, existing.?, text)) {
+    if (existing != null and std.mem.eql(u8, existing.?, header.text)) {
         try stdout.print("{s} is up to date\n", .{main_path});
         return true;
     }
-    cwd.writeFile(io, .{ .sub_path = main_path, .data = text }) catch |err| {
+    cwd.createDirPath(io, std.fs.path.dirname(main_path) orelse ".") catch |err| {
+        try stderr.print("{s}: cannot create source directory: {s}\n", .{ main_path, @errorName(err) });
+        return error.Failed;
+    };
+    cwd.writeFile(io, .{ .sub_path = main_path, .data = header.text }) catch |err| {
         try stderr.print("{s}: cannot write: {s}\n", .{ main_path, @errorName(err) });
         return error.Failed;
     };
@@ -140,9 +148,11 @@ fn writeCapabilities(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Write
         return error.Failed;
     };
     var disk: Disk = .{ .io = io };
-    if (!try punk.isAppAt(arena, path, src, .{ .ctx = &disk, .read = Disk.read })) return;
+    const reader: punk.Reader = .{ .ctx = &disk, .read = Disk.read };
+    if (!try punk.isAppAt(arena, path, src, reader)) return;
     const dir = std.fs.path.dirname(path) orelse ".";
-    const manifest_path = try std.fs.path.join(arena, &.{ dir, punk.manifest_name });
+    const manifest_dir = (try punk.manifestDirForApp(arena, path, reader)) orelse dir;
+    const manifest_path = try std.fs.path.join(arena, &.{ manifest_dir, punk.manifest_name });
     const manifest: ?[]const u8 = cwd.readFileAlloc(io, manifest_path, arena, .limited(1024 * 1024)) catch |err| switch (err) {
         error.FileNotFound => null,
         else => {
@@ -152,7 +162,7 @@ fn writeCapabilities(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Write
     };
     var diag: punk.Diagnostic = .{};
     var file: []const u8 = "";
-    const result = punk.capabilitiesAt(arena, path, src, manifest, &diag, &file, .{ .ctx = &disk, .read = Disk.read }) catch |err| switch (err) {
+    const result = punk.capabilitiesAt(arena, path, src, manifest, &diag, &file, reader) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.ParseError => {
             const at = try std.fs.path.join(arena, &.{ dir, file });
@@ -190,7 +200,8 @@ fn writeSchema(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, pat
         try stderr.print("{s}: cannot read: {s}\n", .{ path, @errorName(err) });
         return error.Failed;
     };
-    const schema_path = try std.fs.path.join(arena, &.{ std.fs.path.dirname(path) orelse ".", "schema.sql" });
+    const source_dir = std.fs.path.dirname(path) orelse ".";
+    const schema_path = try std.fs.path.join(arena, &.{ source_dir, "schema.sql" });
     const existing: ?[]const u8 = cwd.readFileAlloc(io, schema_path, arena, .limited(256 * 1024 * 1024)) catch |err| switch (err) {
         error.FileNotFound => null,
         else => {
@@ -242,9 +253,62 @@ fn writeSchema(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, pat
         try stdout.print("{s} is up to date\n", .{schema_path});
         return;
     }
-    cwd.writeFile(io, .{ .sub_path = schema_path, .data = result.sql }) catch |err| {
+    // Writers lock the existing file before publishing its successor. A
+    // writer that opened the old file before a rename must recheck the path.
+    const lock = if (existing != null) cwd.openFile(io, schema_path, .{ .lock = .exclusive }) catch |err| {
+        try stderr.print("{s}: cannot lock: {s}\n", .{ schema_path, @errorName(err) });
+        return error.Failed;
+    } else null;
+    defer if (lock) |file| file.close(io);
+    if (existing) |before| {
+        const current = cwd.readFileAlloc(io, schema_path, arena, .limited(256 * 1024 * 1024)) catch |err| {
+            try stderr.print("{s}: cannot recheck: {s}\n", .{ schema_path, @errorName(err) });
+            return error.Failed;
+        };
+        if (!std.mem.eql(u8, before, current)) {
+            try stderr.print("{s}: changed during generation; run punk check --schema again\n", .{schema_path});
+            return error.Failed;
+        }
+    }
+    // Publish the archive before its SQL. After an interrupted write, an
+    // identical archive can be reused and a different one is never overwritten.
+    if (result.record) |record| {
+        const name = try std.fmt.allocPrint(arena, "{d:0>4}.punk", .{record.version});
+        const record_path = try std.fs.path.join(arena, &.{ source_dir, "migrations", name });
+        writeMigrationRecord(arena, io, record_path, record.text) catch |err| {
+            if (err == error.ConflictingMigrationRecord) {
+                try stderr.print("{s}: already contains a different migration for version {d}; reconcile the migration source and schema history before retrying\n", .{ record_path, record.version });
+            } else {
+                try stderr.print("{s}: cannot record migration: {s}\n", .{ record_path, @errorName(err) });
+            }
+            return error.Failed;
+        };
+        try stdout.print("{s}: recorded migration source for version {d}\n", .{ record_path, record.version });
+    }
+    publishSchema(io, schema_path, result.sql, existing != null) catch |err| {
         try stderr.print("{s}: cannot write: {s}\n", .{ schema_path, @errorName(err) });
         return error.Failed;
     };
     try stdout.print("{s}: {s}", .{ schema_path, result.report });
+}
+
+fn writeMigrationRecord(arena: Allocator, io: std.Io, path: []const u8, text: []const u8) !void {
+    const cwd = std.Io.Dir.cwd();
+    var file = try cwd.createFileAtomic(io, path, .{ .make_path = true });
+    defer file.deinit(io);
+    try file.file.writeStreamingAll(io, text);
+    file.link(io) catch |err| switch (err) {
+        error.PathAlreadyExists => {
+            const existing = try cwd.readFileAlloc(io, path, arena, .limited(256 * 1024 * 1024));
+            if (!std.mem.eql(u8, existing, text)) return error.ConflictingMigrationRecord;
+        },
+        else => return err,
+    };
+}
+
+fn publishSchema(io: std.Io, path: []const u8, text: []const u8, replace: bool) !void {
+    var file = try std.Io.Dir.cwd().createFileAtomic(io, path, .{ .replace = replace });
+    defer file.deinit(io);
+    try file.file.writeStreamingAll(io, text);
+    if (replace) try file.replace(io) else try file.link(io);
 }

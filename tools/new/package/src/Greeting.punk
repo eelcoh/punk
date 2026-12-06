@@ -1,5 +1,7 @@
 module Greeting exposing (forName)
 
+
+{-| A greeting for the supplied name. -}
 forName : Str -> Str
 forName name =
     "Hello, ${name}!"

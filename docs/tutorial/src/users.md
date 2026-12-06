@@ -40,7 +40,7 @@ packages you trust: a package can't do effects, but a wrong answer from
 
 Then import its module, as you imported `Json.Decode`:
 
-```elm
+```punk
 import Tokens.Jwt
 ```
 
@@ -48,7 +48,7 @@ import Tokens.Jwt
 
 The API key goes, and three settings come in its place:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-users/Notes.punk:settings}}
 ```
 
@@ -57,7 +57,7 @@ wants at least 32 bytes: a short key is easy to guess, so the server doesn't
 start with one. `Jwt.Policy` says which issuer and audience the app
 accepts, and the type of token (`typ`).
 
-In `server/src/lib.rs` the server now passes those three settings, and no
+In `.punk/host/src/lib.rs` the server now passes those three settings, and no
 `API_KEY`:
 
 ```rust
@@ -68,7 +68,7 @@ pub const SETTINGS: &[&str] = &["JWT_KEY", "JWT_ISSUER", "JWT_AUDIENCE"];
 
 Add `owner` to the note, and make the policies functions of the user:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-users/Notes.punk:table}}
 ```
 
@@ -80,7 +80,7 @@ policy in `schema.sql`.
 The notes already in the database need an owner, so this is a migration
 again. Put it after the table, as on the migration page:
 
-```elm
+```punk
 migrate notes
     fn old = { old | owner = "" }
 ```
@@ -90,8 +90,8 @@ everyone reads them and nobody removes them. Write version 3, and then
 remove the `migrate` again:
 
 ```sh
-punk check --schema Notes.punk
-# ./schema.sql: version 3:
+punk check --schema src/Main.punk
+# src/schema.sql: version 3:
 #   notes: owner added, '' for the rows there are
 ```
 
@@ -100,7 +100,7 @@ punk check --schema Notes.punk
 `user!` turns a request into a `User`, or says what was wrong with its
 token:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-users/Notes.punk:user}}
 ```
 
@@ -123,13 +123,13 @@ the log does.
 
 The routes that write ask for the user first:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-users/Notes.punk:routes}}
 ```
 
 and run their queries with `Db.runAs! user` instead of `Db.run!`:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-users/Notes.punk:handlers}}
 ```
 
@@ -138,8 +138,8 @@ the policy hides it from his `DELETE`, nothing is removed, and the app
 answers `404`, as if there were no such note.
 
 ```sh
-punk check Notes.punk
-punk test Notes.punk
+punk check src/Main.punk
+punk test src/Main.punk
 ```
 
 ## Run it
@@ -150,8 +150,7 @@ Make a key, and pick an issuer and an audience:
 export JWT_KEY=$(openssl rand -hex 32)
 export JWT_ISSUER=https://auth.example
 export JWT_AUDIENCE=notes
-cd server
-cargo run
+punk run
 ```
 
 In production an identity provider signs the tokens. To try it, sign one
@@ -181,7 +180,7 @@ The tests sign their own tokens, with the test key: `Sim.signedToken! key
 claims` makes an HS256 token of the claims. A request as a user is then one
 line in a test:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-users/Notes.punk:as-user}}
 ```
 
@@ -195,12 +194,12 @@ checks these cases:
   (an `expect` with `Config.decode`);
 - the migration gives the old notes no owner.
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes-users/Notes.punk:expect-token}}
 ```
 
 ```sh
-cargo test
+punk test
 git add -A
 git commit -m "Notes: users with JSON Web Tokens"
 ```

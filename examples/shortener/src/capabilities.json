@@ -1,0 +1,19 @@
+{
+  "platform": "server",
+  "capabilities": {
+    "clock": true,
+    "random": true,
+    "log": true,
+    "kv": true
+  },
+  "uses": [
+    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 111 },
+    { "capability": "log", "code": "Log.info!", "file": "Main.punk", "line": 127 },
+    { "capability": "kv", "code": "Kv.get!", "file": "Main.punk", "line": 137 },
+    { "capability": "clock", "code": "Clock.now!", "file": "Main.punk", "line": 149 },
+    { "capability": "random", "code": "Random.u64!", "file": "Main.punk", "line": 165 },
+    { "capability": "kv", "code": "Kv.get!", "file": "Main.punk", "line": 167 },
+    { "capability": "clock", "code": "Clock.now!", "file": "Main.punk", "line": 173 },
+    { "capability": "kv", "code": "Kv.put!", "file": "Main.punk", "line": 175 }
+  ]
+}

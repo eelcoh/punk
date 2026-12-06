@@ -7,7 +7,7 @@
 #     sh test/golden.sh            check
 #     sh test/golden.sh --update   write the expected output anew
 #
-# Server and terminal apps are only type-checked here (their crate's cargo test runs them).
+# Server and terminal apps are type-checked here (their Rust hosts run their tests).
 # A schema.sql next to an app has to be up to date (`punk check --schema`),
 # and so does a capabilities.json, whose punk.toml allows no more than the app uses.
 # It fails as well when a program in examples/ has no case, so that a
@@ -87,7 +87,7 @@ done < "$work/cases"
 # run here: it is an archive that its Rust crate links and tests (cargo test
 # in its server/ or tui/ folder, on ambit's spec or sim). Here it only has to
 # type-check.
-server_apps=$( (cd examples && grep -lE '^app.*platform "(server|tui)"' $(find . -name '*.punk')
+server_apps=$( (cd examples && grep -lE '^app.*platform "(server|tui)"' $(find . -type f -name '*.punk')
     # An app whose punk.toml says its platform: the file it names.
     for t in $(find . -name punk.toml); do
         grep -qE '^platform = "(server|tui)"' "$t" &&
@@ -168,13 +168,16 @@ done < "$work/schemas"
 # punk.toml allows no more than the app uses (`punk check --schema` warns).
 check_capabilities() {
     derived=$1
-    dir=$(dirname "$derived")
-    app=$(app_in "$dir")
-    copy="$work/capabilities/$dir"
-    if [ -z "$app" ] || [ ! -f "$dir/punk.toml" ]; then
-        echo "FAIL $derived: no app with a punk.toml next to it"
+    project=$(dirname "$derived")
+    while [ "$project" != examples ] && [ ! -f "$project/punk.toml" ]; do
+        project=$(dirname "$project")
+    done
+    app=$(app_in "$project")
+    copy="$work/capabilities/$project"
+    if [ -z "$app" ] || [ ! -f "$project/punk.toml" ]; then
+        echo "FAIL $derived: no app with a punk.toml"
         failed=$((failed + 1))
-    elif ! mkdir -p "$copy" || ! find "$dir" \( -name target -o -name .git \) -prune -o \
+    elif ! mkdir -p "$copy" || ! find "$project" \( -name target -o -name .git \) -prune -o \
             -type f \( -name '*.punk' -o -name '*.roc' -o -name '*.sql' -o -name punk.toml -o -name capabilities.json -o -name mongo.json \) -exec sh -c '
                 source_dir=$1 dest=$2
                 shift 2
@@ -182,10 +185,10 @@ check_capabilities() {
                     target="$dest/${file#"$source_dir"/}"
                     mkdir -p "$(dirname "$target")" && cp "$file" "$target" || exit 1
                 done
-            ' sh "$dir" "$copy" {} +; then
+            ' sh "$project" "$copy" {} +; then
         echo "FAIL $derived: could not copy its source tree"
         failed=$((failed + 1))
-    elif "$roc" check --schema "$copy/$(basename "$app")" > "$work/capabilities.out" 2>&1 &&
+    elif "$roc" check --schema "$copy/${app#"$project"/}" > "$work/capabilities.out" 2>&1 &&
         grep -q 'capabilities.json is up to date' "$work/capabilities.out" &&
         ! grep -q 'warning' "$work/capabilities.out"; then
         echo "ok   capabilities $derived"
@@ -208,8 +211,12 @@ fmt_app="$golden/fmt/server/Server.punk"
 check_schema test/golden/fmt/server/schema.sql
 cp "$fmt_app" "$work/fmt.before"
 sed 's/"ready"/"from the buffer"/' "$fmt_app" > "$work/fmt.expected"
-sed 's/^handle! = /handle!   =   /' "$work/fmt.expected" > "$work/fmt.input"
-if "$roc" fmt --stdin --path "$fmt_app" < "$work/fmt.input" > "$work/fmt.out" 2> "$work/fmt.err" &&
+sed '/^handle! _ _ =$/ {
+    N
+    s/\n    / /
+}' "$work/fmt.expected" > "$work/fmt.input"
+if ! cmp -s "$work/fmt.expected" "$work/fmt.input" &&
+    "$roc" fmt --stdin --path "$fmt_app" < "$work/fmt.input" > "$work/fmt.out" 2> "$work/fmt.err" &&
     cmp -s "$work/fmt.expected" "$work/fmt.out" && cmp -s "$work/fmt.before" "$fmt_app"; then
     echo "ok   punk fmt --stdin with nested imports"
     passed=$((passed + 1))
@@ -252,7 +259,7 @@ else
 fi
 
 # Every other app in examples/ needs at least one case.
-for f in $(cd examples && grep -l '^app' $(find . -name '*.punk') | sed 's|^\./||' | grep -vxF "$server_apps" | sort); do
+for f in $(cd examples && grep -l '^app' $(find . -type f -name '*.punk') | sed 's|^\./||' | grep -vxF "$server_apps" | sort); do
     if ! awk '{print $2}' "$work/cases" | grep -qxF "$f"; then
         echo "FAIL examples/$f has no case in test/golden/cases.txt"
         failed=$((failed + 1))
@@ -260,7 +267,7 @@ for f in $(cd examples && grep -l '^app' $(find . -name '*.punk') | sed 's|^\./|
 done
 
 # Every .punk file in examples/ is formatted as `punk fmt` lays it out.
-unformatted=$("$roc" fmt --check $(find examples -name '*.punk' | sort) 2>&1)
+unformatted=$("$roc" fmt --check $(find examples -type f -name '*.punk' | sort) 2>&1)
 if [ $? -ne 0 ]; then
     echo "FAIL punk fmt --check:"
     echo "$unformatted" | sed 's/^/     /'

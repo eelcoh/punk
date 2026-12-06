@@ -9,15 +9,15 @@
     }
   },
   "uses": [
-    { "capability": "postgres links read", "code": "Db.first", "file": "Shortener.punk", "line": 66 },
-    { "capability": "postgres links insert", "code": "Db.insertIfNew", "file": "Shortener.punk", "line": 71 },
-    { "capability": "log", "code": "Log.error!", "file": "Shortener.punk", "line": 93 },
-    { "capability": "log", "code": "Log.error!", "file": "Shortener.punk", "line": 96 },
-    { "capability": "log", "code": "Log.info!", "file": "Shortener.punk", "line": 107 },
-    { "capability": "postgres", "code": "Db.run!", "file": "Shortener.punk", "line": 113 },
-    { "capability": "clock", "code": "Clock.now!", "file": "Shortener.punk", "line": 116 },
-    { "capability": "random", "code": "Random.u64!", "file": "Shortener.punk", "line": 128 },
-    { "capability": "clock", "code": "Clock.now!", "file": "Shortener.punk", "line": 129 },
-    { "capability": "postgres", "code": "Db.run!", "file": "Shortener.punk", "line": 130 }
+    { "capability": "postgres links read", "code": "Db.first", "file": "Shortener.punk", "line": 74 },
+    { "capability": "postgres links insert", "code": "Db.insertIfNew", "file": "Shortener.punk", "line": 80 },
+    { "capability": "log", "code": "Log.error!", "file": "Shortener.punk", "line": 119 },
+    { "capability": "log", "code": "Log.error!", "file": "Shortener.punk", "line": 123 },
+    { "capability": "log", "code": "Log.info!", "file": "Shortener.punk", "line": 139 },
+    { "capability": "postgres", "code": "Db.run!", "file": "Shortener.punk", "line": 148 },
+    { "capability": "clock", "code": "Clock.now!", "file": "Shortener.punk", "line": 153 },
+    { "capability": "random", "code": "Random.u64!", "file": "Shortener.punk", "line": 169 },
+    { "capability": "clock", "code": "Clock.now!", "file": "Shortener.punk", "line": 172 },
+    { "capability": "postgres", "code": "Db.run!", "file": "Shortener.punk", "line": 175 }
   ]
 }

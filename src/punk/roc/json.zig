@@ -156,8 +156,10 @@ pub fn write(
         const headline = try renderPlain(a, &report.headline, config);
         const body = try renderPlain(a, &report.document, config);
         const message = if (headline.len == 0) body else if (body.len == 0) headline else try std.fmt.allocPrint(a, "{s}\n\n{s}", .{ headline, body });
+        const loc = locationOf(&report.headline) orelse locationOf(&report.document);
+        const file = (if (loc) |l| l.file else null) orelse report.file;
         const code = punkCode(body) orelse punkCode(headline) orelse
-            if (std.mem.eql(u8, report.title, "Syntax Error") and std.mem.endsWith(u8, report.file orelse path, ".punk")) "P001" else try rocCode(a, report.title);
+            if (std.mem.eql(u8, report.title, "Syntax Error") and std.mem.endsWith(u8, file orelse path, ".punk")) "P001" else try rocCode(a, report.title);
         const severity: []const u8 = if (report.severity.isError()) "error" else "warning";
         try w.writeAll("\n      \"severity\": ");
         try writeString(w, severity);
@@ -165,9 +167,7 @@ pub fn write(
         try writeString(w, code);
         try w.writeAll(",\n      \"title\": ");
         try writeString(w, report.title);
-        const loc = locationOf(&report.headline) orelse locationOf(&report.document);
         try w.writeAll(",\n      \"file\": ");
-        const file = if (loc) |l| l.file else report.file;
         if (file) |f| try writeString(w, try reporting.displayPath(a, f, config.source_path_base)) else try w.writeAll("null");
         if (loc) |l| {
             try w.print(",\n      \"line\": {d}, \"column\": {d}, \"endLine\": {d}, \"endColumn\": {d}", .{ l.line, l.column, l.end_line, l.end_column });
@@ -178,7 +178,7 @@ pub fn write(
         try writeString(w, message);
         try w.writeAll(",\n      \"fix\": ");
         const fix = if (code.len == 4 and code[0] == 'P')
-            (if (report.file) |f| try punk.syntaxFix(a, f) else null)
+            (if (file) |f| try punk.syntaxFix(a, f) else null)
         else if (loc) |l| (if (l.file) |f| try punk.reportFix(a, f, code, l.line, l.column, l.end_line, l.end_column, message) else null) else null;
         if (fix) |f| try writeFix(a, w, f, if (file) |p| try reporting.displayPath(a, p, config.source_path_base) else null) else try w.writeAll("null");
         try w.writeAll("\n    }");

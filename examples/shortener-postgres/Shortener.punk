@@ -7,6 +7,7 @@ import Platform.Db
 import Platform.Config
 import Platform.Log
 
+
 {-| A link shortener: ambit's `apps/shortener`, in punk, with its links in
 Postgres instead of a key-value store. The table and its queries are written
 in punk's query language: punk turns each query into one SQL statement, and
@@ -22,6 +23,7 @@ database, its configuration and a log. Which database is up to the wiring.
 main =
     { settings = settings, handle! = handle! }
 
+
 -- The settings, from the wiring: `BASE_URL` (`https://s.test`) and
 -- `TTL_SECONDS` (3600 when it is missing).
 type alias Settings =
@@ -29,19 +31,23 @@ type alias Settings =
     , ttlSeconds : Int
     }
 
+
 settings : Config.Decoder Settings
 settings =
     Config.map2 (fn baseUrl ttlSeconds = { baseUrl, ttlSeconds })
         (Config.text "BASE_URL")
         (Config.int "TTL_SECONDS" |> Config.withDefault 3600)
 
+
 expect
     Config.decode settings [("BASE_URL", "https://s.test")]
         == Ok { baseUrl = "https://s.test", ttlSeconds = 3600 }
 
+
 expect
     Config.decode settings [("TTL_SECONDS", "soon")]
         == Err "BASE_URL is missing\nTTL_SECONDS should be a whole number, it is \"soon\""
+
 
 -- A stored link: a row of the table `links`.
 type alias Link =
@@ -49,6 +55,7 @@ type alias Link =
     , url : Str
     , created : Int
     }
+
 
 -- The links, one row each. Anyone may look a link up or make one; nobody
 -- changes or removes one.
@@ -59,83 +66,125 @@ table links : Link
     update nobody
     delete nobody
 
+
 findLink : Str -> Db.Query (Maybe Link)
 findLink id =
     links
         |> Db.filter (fn link = link.id == id)
         |> Db.first
 
+
 -- Inserts the link, unless its id is taken: then it changes no row.
 insertLink : Link -> Db.Query Int
 insertLink link =
     Db.insertIfNew link links
 
+
 maxUrl : U64
-maxUrl = 2048
+maxUrl =
+    2048
+
 
 idLength : Int
-idLength = 7
+idLength =
+    7
+
 
 idAttempts : Int
-idAttempts = 5
+idAttempts =
+    5
+
 
 handle! : Settings -> Request => Response
 handle! config req =
-    id = Str.dropPrefix "/" req.path
+    id =
+        Str.dropPrefix "/" req.path
+
     result =
         case req.method of
-            "POST" if req.path == "/links" -> create! config req.body
-            "GET" if isId id -> resolve! config id
-            _ -> Ok (text 404 "not found\n")
+            "POST" if req.path == "/links" ->
+                create! config req.body
+
+            "GET" if isId id ->
+                resolve! config id
+
+            _ ->
+                Ok (text 404 "not found\n")
+
     case result of
-        Ok response -> response
+        Ok response ->
+            response
+
         Err (PgErr problem) ->
             Log.error! "storage failed (${problem.code}): ${problem.message}"
             text 503 "storage unavailable\n"
+
         Err (RowErr problem) ->
             Log.error! "a stored link doesn't fit: ${problem}"
             text 500 "internal error\n"
 
+
 create! : Settings -> List U8 => Result Response _
 create! config body =
     case validUrl body of
-        Nothing -> Ok (text 400 "body must be an http(s) URL\n")
+        Nothing ->
+            Ok (text 400 "body must be an http(s) URL\n")
+
         Just url ->
             case try store! url idAttempts of
-                Nothing -> Ok (text 503 "no free id, try again\n")
+                Nothing ->
+                    Ok (text 503 "no free id, try again\n")
+
                 Just id ->
                     Log.info! "link created: ${id}"
-                    short = "${config.baseUrl}/${id}"
+                    short =
+                        "${config.baseUrl}/${id}"
+
                     Ok (withHeader "location" short (text 201 "${short}\n"))
+
 
 resolve! : Settings -> Str => Result Response _
 resolve! config id =
     case try Db.run! (findLink id) of
-        Nothing -> Ok (text 404 "not found\n")
+        Nothing ->
+            Ok (text 404 "not found\n")
+
         Just link ->
             if unixSeconds (Clock.now! ()) >= link.created + config.ttlSeconds then
                 Ok (text 410 "expired\n")
+
             else
                 -- The URL was checked to be a valid header value when it was stored.
                 Ok (withHeader "location" link.url (text 302 ""))
+
 
 -- Stores the URL under a fresh id; `Nothing` when no free id was found.
 store! : Str -> Int => Result (Maybe Str) _
 store! url attemptsLeft =
     if attemptsLeft <= 0 then
         Ok Nothing
+
     else
-        id = newId (Random.u64! ())
-        link = { id, url, created = unixSeconds (Clock.now! ()) }
-        inserted = try Db.run! (insertLink link)
+        id =
+            newId (Random.u64! ())
+
+        link =
+            { id, url, created = unixSeconds (Clock.now! ()) }
+
+        inserted =
+            try Db.run! (insertLink link)
+
         if inserted == 0 then
             store! url (attemptsLeft - 1)
+
         else
             Ok (Just id)
+
 
 alphabet : List U8
 alphabet =
     Str.toUtf8 "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
 
 -- Seven characters from the alphabet, the lowest digits of `n` in base 62 first.
 newId : U64 -> Str
@@ -144,47 +193,71 @@ newId n =
         |> Str.fromUtf8
         |> Result.withDefault ""
 
+
 idChars : U64 -> Int -> List U8 -> List U8
 idChars n left chars =
     if left <= 0 then
         chars
+
     else
         char =
             alphabet
                 |> List.get (n % 62)
                 |> Result.withDefault '0'
+
         idChars (n // 62) (left - 1) (List.append char chars)
+
 
 isId : Str -> Bool
 isId s =
-    bytes = Str.toUtf8 s
+    bytes =
+        Str.toUtf8 s
+
     List.length bytes == idLength && List.all isAlphanumeric bytes
+
 
 isAlphanumeric : U8 -> Bool
 isAlphanumeric b =
     (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
 
+
 -- An http(s) URL that fits in a header: no line breaks, nothing outside printable ASCII.
 validUrl : List U8 -> Maybe Str
 validUrl body =
     case Str.fromUtf8 body of
-        Err _ -> Nothing
+        Err _ ->
+            Nothing
+
         Ok raw ->
-            url = String.trim raw
-            bytes = Str.toUtf8 url
-            fits = List.len bytes <= maxUrl && List.all isHeaderByte bytes
+            url =
+                String.trim raw
+
+            bytes =
+                Str.toUtf8 url
+
+            fits =
+                List.len bytes <= maxUrl && List.all isHeaderByte bytes
+
             web =
                 String.startsWith "https://" url
                     || String.startsWith "http://" url
-            if fits && web then Just url else Nothing
+
+            if fits && web then
+                Just url
+
+            else
+                Nothing
+
 
 isHeaderByte : U8 -> Bool
 isHeaderByte b =
     (b >= 32 && b < 127) || b == '\t'
 
+
 unixSeconds : I64 -> Int
 unixSeconds millis =
     millis // 1000
+
 
 text : U16 -> Str -> Response
 text status body =
@@ -192,6 +265,7 @@ text status body =
     , headers = [("content-type", "text/plain; charset=utf-8")]
     , body = Str.toUtf8 body
     }
+
 
 withHeader : Str -> Str -> Response -> Response
 withHeader name value response =

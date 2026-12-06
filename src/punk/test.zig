@@ -1966,20 +1966,33 @@ test "fmt: indentation, spaces and blank lines" {
         \\import pf.Stdout
         \\import pf.Stdin
         \\
+        \\
         \\-- Sum of things
         \\total : List I64 -> I64
         \\total xs =
         \\    fold x in xs into acc = 0
         \\        acc + x -- add it
         \\
+        \\
         \\main! () =
-        \\    xs = [1, 2, 3]
-        \\    r = { a = 1, b = -2 }
-        \\    ys = xs |> List.map (fn x = x * 2) |> List.keepIf (fn x = x > 2)
-        \\    names = List.map .a [r]
+        \\    xs =
+        \\        [1, 2, 3]
+        \\
+        \\    r =
+        \\        { a = 1, b = -2 }
+        \\
+        \\    ys =
+        \\        xs |> List.map (fn x = x * 2) |> List.keepIf (fn x = x > 2)
+        \\
+        \\    names =
+        \\        List.map .a [r]
+        \\
         \\    case List.first ys of
-        \\        Ok v -> Stdout.line! "${I64.toStr (v + total xs + r.b)}"
-        \\        Err _ -> Stdout.line! "none"
+        \\        Ok v ->
+        \\            Stdout.line! "${I64.toStr (v + total xs + r.b)}"
+        \\
+        \\        Err _ ->
+        \\            Stdout.line! "none"
         \\
     );
 }
@@ -2017,7 +2030,11 @@ test "fmt: types, tuples, leading commas, multi-line strings" {
     ,
         \\module Shapes exposing (Shape(..), area, lst, neg)
         \\
-        \\type Shape = Circle F64 | Rect F64 F64
+        \\
+        \\type Shape
+        \\    = Circle F64
+        \\    | Rect F64 F64
+        \\
         \\
         \\{-| The area. -}
         \\area : Shape -> F64
@@ -2025,7 +2042,10 @@ test "fmt: types, tuples, leading commas, multi-line strings" {
         \\    case shape of
         \\        Circle r ->
         \\            3.14 * r * r
-        \\        Rect w h -> w * h
+        \\
+        \\        Rect w h ->
+        \\            w * h
+        \\
         \\
         \\lst : List I64
         \\lst =
@@ -2034,8 +2054,11 @@ test "fmt: types, tuples, leading commas, multi-line strings" {
         \\    , -3
         \\    ]
         \\
+        \\
         \\neg : (I64, I64) -> I64
-        \\neg (x, y) = -x
+        \\neg (x, y) =
+        \\    -x
+        \\
         \\
         \\example : Str
         \\example =
@@ -2070,16 +2093,20 @@ test "fmt: long lines are split, elm-format style" {
         \\            |> List.filter (fn u = u.age > 18)
         \\            |> List.map (fn u = u.name)
         \\            |> List.sortBy identity
+        \\
         \\    point =
         \\        { x = someLongFunctionName 1 2 3
         \\        , y = anotherLongFunctionName 4 5 6
         \\        , z = 0
         \\        }
+        \\
         \\    label =
         \\        if List.isEmpty names then
         \\            "nobody"
+        \\
         \\        else
         \\            String.join ", " (List.map String.toUpper names)
+        \\
         \\    Stdout.line!
         \\        (show
         \\            (Decode.decodeString (Decode.field "counts" Decode.int) input)
@@ -2090,7 +2117,10 @@ test "fmt: long lines are split, elm-format style" {
         \\        , anotherLongFunctionName 4 5 6
         \\        , yetAnother 7 8
         \\        )
-        \\    message = "a long string that does not fit on the line however it is laid out, so it stays"
+        \\
+        \\    message =
+        \\        "a long string that does not fit on the line however it is laid out, so it stays"
+        \\
         \\
         \\update : Msg -> Model -> Model
         \\update msg model =
@@ -2101,7 +2131,9 @@ test "fmt: long lines are split, elm-format style" {
         \\                , renamed = True
         \\                , history = List.append model.history model.name
         \\            }
-        \\        Noop -> model
+        \\
+        \\        Noop ->
+        \\            model
         \\
     );
     try checkFormat(
@@ -2132,12 +2164,14 @@ test "fmt: long lines are split, elm-format style" {
         \\    , body = Str.toUtf8 (E.encode 0 value)
         \\    }
         \\
+        \\
         \\items : List Int
         \\items =
         \\    [ 1 -- first
         \\    , 2
         \\    , 3
         \\    ]
+        \\
         \\
         \\updated =
         \\    { model
@@ -2199,17 +2233,68 @@ test "fmt: rewrites functions to the Elm style (punk#79)" {
         \\    fn x -> x
         \\
     ,
-        \\square n = n * n
+        \\square n =
+        \\    n * n
+        \\
         \\
         \\add a b =
         \\    a + b
         \\
+        \\
         \\main! () =
         \\    List.map (fn x i = x + i) xs
         \\
-        \\get (Ok x) d = x
         \\
-        \\later x = x
+        \\get (Ok x) d =
+        \\    x
+        \\
+        \\
+        \\later x =
+        \\    x
+        \\
+    );
+}
+
+test "fmt: short branches, nested bodies and comments get Elm-style spacing" {
+    try checkFormat(
+        \\type alias Entry = { name : Str, open : Bool }
+        \\label n = if n < 0 then "negative" else if n == 0 then "zero" else "positive"
+        \\show m = case m of
+        \\    Just n if n > 0 -> case n of
+        \\        1 -> "one"
+        \\        _ -> label n
+        \\    -- Fallback
+        \\    _ -> "other"
+        \\
+    ,
+        \\type alias Entry =
+        \\    { name : Str, open : Bool }
+        \\
+        \\
+        \\label n =
+        \\    if n < 0 then
+        \\        "negative"
+        \\
+        \\    else if n == 0 then
+        \\        "zero"
+        \\
+        \\    else
+        \\        "positive"
+        \\
+        \\
+        \\show m =
+        \\    case m of
+        \\        Just n if n > 0 ->
+        \\            case n of
+        \\                1 ->
+        \\                    "one"
+        \\
+        \\                _ ->
+        \\                    label n
+        \\
+        \\        -- Fallback
+        \\        _ ->
+        \\            "other"
         \\
     );
 }
@@ -2219,6 +2304,24 @@ test "fmt: a syntax error leaves the file alone" {
     defer arena.deinit();
     var diag: punk.Diagnostic = .{};
     try std.testing.expectError(error.ParseError, format.format(arena.allocator(), "x = (1 +\n", &diag));
+}
+
+test "fmt: unsafe reindentation produces a diagnostic" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var diag: punk.Diagnostic = .{};
+    const src =
+        \\f x =
+        \\    case x of
+        \\        y ->
+        \\                { value = y
+        \\       z }
+        \\        _ -> 0
+        \\
+    ;
+    try std.testing.expectError(error.Unsafe, format.format(arena.allocator(), src, &diag));
+    try std.testing.expect(diag.line > 0);
+    try std.testing.expect(diag.message.len > 0);
 }
 
 test "fmt: same-ignoring-space" {
@@ -3761,7 +3864,7 @@ test "capabilities: the app's platform and packages in punk.toml" {
         .{ .toml = manifest, .src = "x = 1\n", .message = "app/Notes.punk:1:1: P502: punk.toml says Notes.punk is the app" },
         .{ .toml = manifest, .src = "module Notes exposing (..)\n\nx = 1\n", .message = "P502: the app's module header exposes what the platform wants, by name" },
         .{ .toml = "[app]\nplatform = \"server\"\n", .src = app, .message = "P502: punk.toml, line 1: [app] has a platform, so it says which file is the app too" },
-        .{ .toml = "[app]\nplatform = \"server\"\nmain = \"src/Notes.punk\"\n", .src = app, .message = "main is the app's file next to punk.toml" },
+        .{ .toml = "[app]\nplatform = \"server\"\nmain = \"../Notes.punk\"\n", .src = app, .message = "main must be a .punk path relative to the project" },
         .{ .toml = "[app]\nplatform = \"server\"\nmain = \"Notes.punk\"\n[packages]\njson = \"json\"\n", .src = app, .message = "a package's name is the name the app imports it with, capitalized" },
     };
     for (cases) |c| {
@@ -3773,6 +3876,40 @@ test "capabilities: the app's platform and packages in punk.toml" {
             return error.TestUnexpectedResult;
         }
     }
+}
+
+test "capabilities: a source entry point uses its project manifest" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const app =
+        \\module Main exposing (main!)
+        \\import Platform.Clock
+        \\main! : () => {}
+        \\main! () =
+        \\    time = Clock.now! ()
+        \\    {}
+        \\
+    ;
+    const manifest =
+        \\[app]
+        \\platform = "cli"
+        \\main = "src/Main.punk"
+        \\[packages]
+        \\Local = "deps/local/main.roc"
+        \\Json = "json"
+        \\
+    ;
+    const fs = Files{ .entries = &.{.{ "app/punk.toml", manifest }} };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+    const path = "app/src/Main.punk";
+    const as_app = (try mod.appSource(a, path, app, reader)).src;
+    try std.testing.expect(std.mem.startsWith(u8, as_app, "app [main!] { Platform: platform \"cli\", Local: \"../deps/local/main.roc\", Json: \"json\" }\n"));
+    try std.testing.expect(!try mod.isAppAt(a, "app/src/other/Main.punk", app, reader));
+    try std.testing.expectEqualStrings("app", (try mod.manifestDirForApp(a, path, reader)).?);
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, path, app, reader));
+    const problem = (try mod.syntaxError(a, path)).?;
+    try std.testing.expect(std.mem.find(u8, problem, "P501: Clock.now!") != null);
 }
 
 test "capabilities: a library's main.roc from the [package] of its punk.toml" {
@@ -3789,13 +3926,15 @@ test "capabilities: a library's main.roc from the [package] of its punk.toml" {
         \\JsonExtra = "https://example.com/AbC123.tar.zst"
         \\
     ;
-    const main = switch ((try mod.packageMain(a, manifest)).?) {
-        .text => |t| t,
+    const generated = switch ((try mod.packageMain(a, manifest)).?) {
+        .header => |h| h,
         .problem => |p| {
             std.debug.print("{s}\n", .{p.message});
             return error.TestUnexpectedResult;
         },
     };
+    const main = generated.text;
+    try std.testing.expectEqualStrings("main.roc", generated.path);
     try std.testing.expectEqualStrings(
         \\package [Greeting, Greeting.Polite] { json: "../json/main.roc", json_extra: "https://example.com/AbC123.tar.zst" }
         \\
@@ -3838,6 +3977,49 @@ test "capabilities: a library's main.roc from the [package] of its punk.toml" {
             return error.TestUnexpectedResult;
         }
     }
+}
+
+test "packages: a source directory places the header and rebases local dependencies" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const manifest =
+        \\[package]
+        \\source-dir = "src"
+        \\exposes = ["Greeting.Polite"]
+        \\[packages]
+        \\Vendor = "src/vendor/main.roc"
+        \\Sibling = "../sibling/src/main.roc"
+        \\Remote = "https://example.com/bundle.tar.zst"
+        \\
+    ;
+    const generated = (try mod.packageMain(a, manifest)).?.header;
+    try std.testing.expectEqualStrings("src/main.roc", generated.path);
+    try std.testing.expectEqualStrings(
+        \\package [Greeting.Polite] { vendor: "vendor/main.roc", sibling: "../../sibling/src/main.roc", remote: "https://example.com/bundle.tar.zst" }
+        \\
+        \\# punk check --schema writes this file from punk.toml; change that, not this.
+        \\
+    , generated.text);
+
+    const module = "module Greeting.Polite exposing (hi)\n\nhi : Str\nhi = \"hello\"\n";
+    const path = "lib/src/Greeting/Polite.punk";
+    const legacy = Files{ .entries = &.{ .{ "lib/punk.toml", manifest }, .{ "lib/main.roc", generated.text } } };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&legacy)), .read = Files.read };
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, path, module, reader));
+    const problem = (try mod.syntaxError(a, path)).?;
+    try std.testing.expect(std.mem.find(u8, problem, "P502: lib/src/main.roc") != null);
+
+    const fresh = Files{ .entries = &.{ .{ "lib/punk.toml", manifest }, .{ "lib/src/main.roc", generated.text } } };
+    _ = try mod.toRocWith(a, path, module, .{ .ctx = @ptrCast(@constCast(&fresh)), .read = Files.read });
+    const bundle = Files{ .entries = &.{.{ "bundle/main.roc", generated.text }} };
+    const packed_module = "module Greeting.Polite exposing (hi)\n\nimport Vendor.Names\n\nhi : Str\nhi = \"hello\"\n";
+    const translated = try mod.toRocWith(a, "bundle/Greeting/Polite.punk", packed_module, .{ .ctx = @ptrCast(@constCast(&bundle)), .read = Files.read });
+    try std.testing.expect(std.mem.find(u8, translated, "import vendor.Names") != null);
+
+    const escaping = (try mod.packageMain(a, "[package]\nsource-dir = \"../elsewhere\"\nexposes = [\"Greeting\"]\n")).?;
+    try std.testing.expect(escaping == .problem);
+    try std.testing.expect(std.mem.startsWith(u8, escaping.problem.message, "source-dir must be a directory relative to the project"));
 }
 
 test "review: snapshot, diff, and security escalations (ADR 0002)" {
@@ -4617,7 +4799,7 @@ test "semver: [package] version, API diff (PATCH/MINOR/MAJOR), bump rules, and a
         \\exposes = ["Greeting"]
         \\
     ;
-    const v1_main = (try mod.packageMain(a, v1_toml)).?.text;
+    const v1_main = (try mod.packageMain(a, v1_toml)).?.header.text;
     const v1_internal =
         \\module Internal exposing (RawText)
         \\
@@ -4698,7 +4880,7 @@ test "semver: [package] version, API diff (PATCH/MINOR/MAJOR), bump rules, and a
         \\exposes = ["Greeting", "Farewell"]
         \\
     ;
-    const v1_minor_main = (try mod.packageMain(a, v1_minor_toml)).?.text;
+    const v1_minor_main = (try mod.packageMain(a, v1_minor_toml)).?.header.text;
     const v1_minor_greeting =
         \\module Greeting exposing (Token, Outcome(..), Style(..), Config, mapItems, decodeCount, greet, shout)
         \\
@@ -4935,13 +5117,14 @@ test "semver: composed aliases, function alias grouping, bundled deps, wildcards
         \\[package]
         \\name = "outer"
         \\version = "1.0.0"
+        \\source-dir = "src/library"
         \\exposes = ["Api"]
         \\
         \\[packages]
-        \\Sub = "vendor/sub/main.roc"
+        \\Sub = "src/library/vendor/sub/main.roc"
         \\
     ;
-    const dep_main = (try mod.packageMain(a, dep_toml)).?.text;
+    const dep_main = (try mod.packageMain(a, dep_toml)).?.header.text;
     const outer_api_src =
         \\module Api exposing (consume, wrapBox)
         \\
@@ -4957,11 +5140,11 @@ test "semver: composed aliases, function alias grouping, bundled deps, wildcards
     ;
     const dep_v1 = Files{ .entries = &.{
         .{ "d1/punk.toml", dep_toml },
-        .{ "d1/main.roc", dep_main },
-        .{ "d1/Api.punk", outer_api_src },
-        .{ "d1/vendor/sub/main.roc", "package [Types, Box] {}\n" },
-        .{ "d1/vendor/sub/Types.punk", "module Types exposing (Data)\n\ntype alias Data = Str\n" },
-        .{ "d1/vendor/sub/Box.punk", "module Box exposing (Box(..))\n\ntype Box = Box Str\n" },
+        .{ "d1/src/library/main.roc", dep_main },
+        .{ "d1/src/library/Api.punk", outer_api_src },
+        .{ "d1/src/library/vendor/sub/main.roc", "package [Types, Box] {}\n" },
+        .{ "d1/src/library/vendor/sub/Types.punk", "module Types exposing (Data)\n\ntype alias Data = Str\n" },
+        .{ "d1/src/library/vendor/sub/Box.punk", "module Box exposing (Box(..))\n\ntype Box = Box Str\n" },
     } };
     const dep_v2_alias_changed = Files{ .entries = &.{
         .{ "d2/main.roc", dep_main },

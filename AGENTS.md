@@ -34,6 +34,8 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
 ```
 
 - A new example needs a case in `test/golden/cases.txt`.
+- When changing syntax, conventions, idioms make sure to fix the examples,
+  references, websites and tutorials
 - After changing the stdlib tables, `src/punk/llms.in.md` or the examples,
   run `python3 src/punk/gen_llms.py` (it reads Roc's builtins from
   `zig-out/share/roc/Builtin.roc`, so `zig build` first).

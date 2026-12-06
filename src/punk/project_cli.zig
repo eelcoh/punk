@@ -1,0 +1,163 @@
+//! The project forms of `punk run`, `punk build`, and `punk test`.
+
+const std = @import("std");
+const capabilities = @import("capabilities.zig");
+const project_run = @import("roc/project_run.zig");
+const toml = @import("toml.zig");
+
+const Command = enum { run, build, @"test" };
+const Host = enum { server, tui };
+
+pub fn main(init: std.process.Init) void {
+    run(init) catch |err| fail("{s}", .{@errorName(err)});
+}
+
+fn run(init: std.process.Init) !void {
+    const arena = init.arena.allocator();
+    const io = init.io;
+    const args = try init.minimal.args.toSlice(arena);
+    if (args.len < 3) fail("expected a project command", .{});
+    const compiler = args[1];
+    const command = std.meta.stringToEnum(Command, args[2]) orelse fail("unknown project command {s}", .{args[2]});
+    if (command != .run and args.len != 3) fail("expected only a project command", .{});
+    const app_args = try arena.alloc([]const u8, args.len - 3);
+    for (app_args, args[3..]) |*dest, arg| dest.* = arg;
+    const command_name = @tagName(command);
+    const cwd = std.Io.Dir.cwd();
+    const text = cwd.readFileAlloc(io, capabilities.file_name, arena, .limited(1024 * 1024)) catch |err| switch (err) {
+        error.FileNotFound => fail("run `punk {s}` in a project directory with a punk.toml, or pass a .punk file", .{command_name}),
+        else => fail("{s}: {s}", .{ capabilities.file_name, @errorName(err) }),
+    };
+    var problem: toml.Problem = .{ .line = 0, .message = "" };
+    const manifest = capabilities.parseManifest(arena, text, &problem) catch |err| switch (err) {
+        error.Invalid => fail("{s}:{d}: {s}", .{ capabilities.file_name, problem.line, problem.message }),
+        else => return err,
+    };
+    const main_file = manifest.main orelse fail("set [app].main in {s} to the app's .punk file", .{capabilities.file_name});
+    cwd.access(io, main_file, .{}) catch |err| fail("{s}: {s}", .{ main_file, @errorName(err) });
+    const platform = manifest.platform.?;
+    if (std.meta.stringToEnum(Host, platform)) |host| return runHost(init, compiler, command, manifest, host, app_args);
+    if (!std.mem.eql(u8, platform, "cli")) fail("the {s} platform uses its host to {s} the app", .{ platform, command_name });
+
+    const entry = try std.fmt.allocPrint(arena, "./{s}", .{main_file});
+    if (command == .run) return project_run.runOnce(arena, io, compiler, entry, app_args);
+    if (command == .@"test") return std.process.replace(io, .{ .argv = &.{ compiler, command_name, entry } });
+
+    const path = try outputPath(arena, manifest);
+    try cwd.createDirPath(io, "build");
+    const output = try std.fmt.allocPrint(arena, "--output={s}", .{path});
+    return std.process.replace(io, .{ .argv = &.{ compiler, command_name, output, entry } });
+}
+
+fn outputPath(arena: std.mem.Allocator, manifest: capabilities.Manifest) ![]const u8 {
+    const name = manifest.name orelse std.fs.path.stem(manifest.main.?);
+    if (std.mem.findAny(u8, name, "/\\\x00") != null or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) {
+        fail("[app].name must be a single filename to use as the build output", .{});
+    }
+    return std.fs.path.join(arena, &.{ "build", name });
+}
+
+fn findHostManifest(arena: std.mem.Allocator, io: std.Io, host: Host) ![]const u8 {
+    const cwd = std.Io.Dir.cwd();
+    const path = ".punk/host/Cargo.toml";
+    const legacy = switch (host) {
+        .server => "server/Cargo.toml",
+        .tui => "tui/Cargo.toml",
+    };
+    for ([_][]const u8{ path, legacy }) |candidate| {
+        if (cwd.realPathFileAlloc(io, candidate, arena)) |manifest| return manifest else |err| {
+            if (err != error.FileNotFound) return err;
+        }
+    }
+    fail("the {s} project needs its Rust host at {s}", .{ @tagName(host), path });
+}
+
+fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manifest: capabilities.Manifest, host: Host, app_args: []const []const u8) !void {
+    const arena = init.arena.allocator();
+    const io = init.io;
+    const cwd = std.Io.Dir.cwd();
+    const host_manifest = try findHostManifest(arena, io, host);
+    const host_dir = std.fs.path.dirname(host_manifest).?;
+    const project_dir = try std.process.currentPathAlloc(io, arena);
+    const entry = try std.fs.path.join(arena, &.{ project_dir, manifest.main.? });
+    const env = init.environ_map;
+    if (!env.contains("PUNK")) try env.put("PUNK", compiler);
+    const host_compiler = env.get("PUNK").?;
+    // A relative override with a directory was resolved from the Rust host.
+    // Resolve it once so the preflight can report paths from the project root.
+    if (std.fs.path.dirname(host_compiler) != null and !std.fs.path.isAbsolute(host_compiler)) {
+        try env.put("PUNK", try std.fs.path.join(arena, &.{ host_dir, host_compiler }));
+    }
+    try env.put("PUNK_ENTRY", entry);
+    try project_run.check(io, env.get("PUNK").?, entry, env);
+
+    if (command == .@"test") {
+        // Zig 0.17.1's process replacement honors its cwd option on Darwin only.
+        try std.process.setCurrentPath(io, host_dir);
+        return std.process.replace(io, .{ .argv = &.{ "cargo", "test" }, .environ_map = env });
+    }
+    const path = if (command == .build) try outputPath(arena, manifest) else null;
+    const executable = try buildHost(init, host_manifest, host_dir);
+    if (path) |output| {
+        try cwd.copyFile(executable, cwd, output, io, .{ .make_path = true });
+        std.debug.print("Built {s}\n", .{output});
+    } else {
+        // Cargo runs in the host directory for its toolchain. The app runs
+        // from the project directory so its relative file paths work there.
+        const argv = try std.mem.concat(arena, []const u8, &.{ &.{executable}, app_args });
+        return std.process.replace(io, .{ .argv = argv });
+    }
+}
+
+const CargoMessage = struct {
+    reason: []const u8,
+    manifest_path: ?[]const u8 = null,
+    executable: ?[]const u8 = null,
+    target: ?struct { kind: []const []const u8 } = null,
+};
+
+fn buildHost(init: std.process.Init, host_manifest: []const u8, host_dir: []const u8) ![]const u8 {
+    const arena = init.arena.allocator();
+    const io = init.io;
+    var cargo = std.process.spawn(io, .{
+        .argv = &.{ "cargo", "build", "--message-format=json-render-diagnostics" },
+        .cwd = .{ .path = host_dir },
+        .environ_map = init.environ_map,
+        .stdout = .pipe,
+    }) catch |err| switch (err) {
+        error.FileNotFound => fail("this platform needs cargo on PATH", .{}),
+        else => return err,
+    };
+    defer cargo.kill(io);
+    var buffer: [4096]u8 = undefined;
+    var stdout = cargo.stdout.?.readerStreaming(io, &buffer);
+    const messages = try stdout.interface.allocRemaining(arena, .unlimited);
+    switch (try cargo.wait(io)) {
+        .exited => |code| if (code != 0) std.process.exit(code),
+        else => fail("cargo build was interrupted", .{}),
+    }
+
+    // Cargo reports the executable even with a custom target directory.
+    var executable: ?[]const u8 = null;
+    var lines = std.mem.tokenizeScalar(u8, messages, '\n');
+    while (lines.next()) |line| {
+        const message = std.json.parseFromSliceLeaky(CargoMessage, arena, line, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => continue,
+        };
+        if (!std.mem.eql(u8, message.reason, "compiler-artifact")) continue;
+        const owner = message.manifest_path orelse continue;
+        const target = message.target orelse continue;
+        const artifact = message.executable orelse continue;
+        if (!std.mem.eql(u8, owner, host_manifest)) continue;
+        if (target.kind.len != 1 or !std.mem.eql(u8, target.kind[0], "bin")) continue;
+        if (executable != null) fail("cargo built more than one app executable", .{});
+        executable = artifact;
+    }
+    return executable orelse fail("cargo did not report an app executable", .{});
+}
+
+fn fail(comptime fmt: []const u8, args: anytype) noreturn {
+    std.debug.print("punk: " ++ fmt ++ "\n", args);
+    std.process.exit(1);
+}

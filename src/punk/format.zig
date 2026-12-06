@@ -2,24 +2,25 @@
 //! elm-format). Agents do not have to think about style, and a reader always
 //! sees the same shape.
 //!
-//! The formatter works on the tokens, not on a syntax tree, so it never loses
-//! a comment and never changes what the code means:
+//! The formatter lays out tokens and comments using boundaries from the
+//! parser:
 //!
 //! - indentation is 4 spaces per level (each deeper indentation in the
 //!   source becomes one level deeper than the line it belongs under);
 //! - one space between tokens, none inside `( )` and `[ ]`, one inside
 //!   `{ }`, none before a comma and one after it, spaces around operators,
 //!   `=`, `->`, `:` and `|`; `.field` and `-x` keep their tight form;
-//! - at most one blank line in a row; exactly one between top-level
-//!   items, and none between an annotation and its definition or between
-//!   imports;
+//! - two blank lines between top-level declarations, one between the
+//!   header and imports, and none within the import group or between an
+//!   annotation and its definition;
+//! - indented definition bodies, type declarations and branches, with a
+//!   blank line between case branches, before else and after local bindings;
 //! - no trailing spaces, and one newline at the end of the file.
 //!
-//! Line breaks are the author's, except that a line longer than
-//! `max_width` is split, the way elm-format writes such code (see
-//! `breakLongLines`): the body of a definition or `case` branch goes on the
-//! next line, a pipeline gets one line per `|>`, an `if` gets its branches
-//! on lines of their own, a list, record or tuple is written with leading
+//! Other line breaks are the author's unless a line longer than
+//! `max_width` is split (see `breakLongLines`). A pipeline gets one line
+//! per `|>`, an `if` gets its branches on lines of their own, a list,
+//! record or tuple is written with leading
 //! commas, a call gets one argument per line, and a lambda in parentheses
 //! gets its body on a line of its own. A line that is still long (a long
 //! string) stays. The formatter does not join lines.
@@ -54,16 +55,23 @@ pub fn format(a: Allocator, src: []const u8, diag: *Diagnostic) Error![]const u8
 pub fn formatWith(a: Allocator, src: []const u8, diag: *Diagnostic, resolver: ?translate.Resolver) Error![]const u8 {
     const before = try translate.translateWith(a, src, diag, resolver);
     const modern = try modernize(a, src, try translate.lex(a, src, diag));
-    const toks = try translate.lex(a, modern, diag);
-    const laid_out = try render(a, modern, toks);
-    const out = try breakLongLines(a, laid_out, before, resolver);
     var d2: Diagnostic = .{};
+    const out = formatLayout(a, modern, &d2, before, resolver) catch |err| switch (err) {
+        error.ParseError => return unsafe(diag, d2.line, d2.col),
+        else => return err,
+    };
     const after = translate.translateWith(a, out, &d2, resolver) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.ParseError => return unsafe(diag, d2.line, d2.col),
     };
     if (!sameIgnoringSpace(before, after)) return unsafe(diag, 1, 1);
     return out;
+}
+
+fn formatLayout(a: Allocator, text: []const u8, diag: *Diagnostic, roc: []const u8, resolver: ?translate.Resolver) Error![]const u8 {
+    const laid_out = try relayout(a, text, diag);
+    const expanded = try expandBodies(a, laid_out, diag, roc, resolver);
+    return breakLongLines(a, expanded, roc, resolver);
 }
 
 /// Rewrites functions to the Elm-style syntax (punk#79): `fn a, b -> body`
@@ -172,6 +180,7 @@ const Renderer = struct {
     /// For each trailing `,` at the end of a line inside brackets: move it
     /// to a leading `, ` on the next line.
     move_comma: []bool = &.{},
+    layout: []const translate.LayoutHint,
 
     fn w(r: *Renderer, s: []const u8) Error!void {
         try r.out.appendSlice(r.a, s);
@@ -194,28 +203,6 @@ const Renderer = struct {
         const new = top.new + indent_width;
         try r.stack.append(r.a, .{ .orig = col, .new = new });
         return new;
-    }
-
-    /// Writes `text`, which starts in the source at a column `delta` columns
-    /// from where it is written now, moving its later lines by as much.
-    fn writeShifted(r: *Renderer, text: []const u8, delta: i64) Error!void {
-        var lines = std.mem.splitScalar(u8, text, '\n');
-        var first = true;
-        while (lines.next()) |l| {
-            if (!first) {
-                try r.w("\n");
-                var line = l;
-                if (delta > 0) {
-                    if (line.len > 0) try r.spaces(@intCast(delta));
-                } else if (delta < 0) {
-                    var k: usize = 0;
-                    while (k < @as(usize, @intCast(-delta)) and k < line.len and line[k] == ' ') k += 1;
-                    line = line[k..];
-                }
-                try r.w(line);
-            } else try r.w(l);
-            first = false;
-        }
     }
 
     fn markLeadingCommas(r: *Renderer) Error!void {
@@ -271,7 +258,7 @@ const Renderer = struct {
             const t = r.toks[i];
             const gap = r.src[prev_end..t.start];
             if (t.tag == .eof) {
-                try r.lineGap(gap, prev != null, false, 0, true);
+                try r.lineGap(gap, prev != null, 0, null);
                 break;
             }
             if (t.tag == .comma and r.move_comma[i]) {
@@ -295,13 +282,13 @@ const Renderer = struct {
                     }
                     break :blk try r.indentFor(t.col);
                 } else try r.indentFor(t.col);
-                var tight = false;
+                var blank_lines: ?u32 = if (r.layout[i].blank_before) 1 else null;
                 if (t.col == 1) {
-                    if (item_first) |f| tight = tightAfter(f, item_second, t, if (i + 1 < r.toks.len) r.toks[i + 1] else t);
+                    if (item_first) |f| blank_lines = declarationSpacing(f, item_second, t, r.toks[i + 1]);
                     item_first = t;
                     item_second = if (i + 1 < r.toks.len) r.toks[i + 1] else null;
                 }
-                try r.lineGap(gap, prev != null, t.col == 1 and prev != null, new_col, tight);
+                try r.lineGap(gap, prev != null, new_col, blank_lines);
                 r.old_indent = t.col;
                 r.new_indent = new_col;
                 try r.spaces(new_col - 1);
@@ -340,7 +327,7 @@ const Renderer = struct {
                 _ = brackets.pop();
             }
             const delta: i64 = @as(i64, r.new_indent) - @as(i64, r.old_indent);
-            try r.writeShifted(r.src[t.start..t.end], delta);
+            try writeShifted(r.a, &r.out, r.src[t.start..t.end], delta);
             r.prev_unary = isUnary(prev, t, r.toks, i);
             prev = t;
             prev_end = t.end;
@@ -366,10 +353,9 @@ const Renderer = struct {
         if (after_open or wantSpace(prev, cur, gap.len > 0, r.prev_unary, r.toks, i)) try r.w(" ");
     }
 
-    /// Writes the line break(s) and comments between two lines. `at_top` is
-    /// set when the next line is a new top-level item; `tight` when it may
-    /// follow the item before it without a blank line.
-    fn lineGap(r: *Renderer, gap: []const u8, after_token: bool, at_top: bool, new_col: u32, tight: bool) Error!void {
+    /// Writes line breaks and comments. Forced spacing applies before the
+    /// first standalone comment, so it stays with the following item.
+    fn lineGap(r: *Renderer, gap: []const u8, after_token: bool, new_col: u32, blank_lines: ?u32) Error!void {
         var k: usize = 0;
         var newlines: u32 = 0;
         var entries: u32 = 0;
@@ -406,11 +392,11 @@ const Renderer = struct {
                 if (newlines == 0 and after_token) {
                     // A comment at the end of the line before.
                     try r.w(" ");
-                    try r.writeShifted(text, @as(i64, r.new_indent) - @as(i64, r.old_indent));
+                    try writeShifted(r.a, &r.out, text, @as(i64, r.new_indent) - @as(i64, r.old_indent));
                 } else {
-                    try r.breaks(newlines, after_token or r.out.items.len > 0, at_top and entries == 0, tight);
+                    try r.breaks(newlines, after_token or r.out.items.len > 0, if (entries == 0) blank_lines else null);
                     try r.spaces(indent_out - 1);
-                    try r.writeShifted(text, @as(i64, indent_out) - old_col);
+                    try writeShifted(r.a, &r.out, text, @as(i64, indent_out) - old_col);
                     entries += 1;
                 }
                 newlines = 0;
@@ -418,29 +404,24 @@ const Renderer = struct {
             }
         }
         if (new_col == 0) return; // end of file
-        try r.breaks(newlines, after_token or r.out.items.len > 0, at_top and entries == 0, tight);
+        try r.breaks(newlines, after_token or r.out.items.len > 0, if (entries == 0) blank_lines else null);
     }
 
-    /// Ends the current line and writes the blank line (at most one) that
-    /// should follow.
-    fn breaks(r: *Renderer, newlines: u32, started: bool, at_top: bool, tight: bool) Error!void {
+    fn breaks(r: *Renderer, newlines: u32, started: bool, blank_lines: ?u32) Error!void {
         r.trimTrailingSpaces();
         if (!started) return;
-        try r.w("\n");
-        const blank = if (at_top) !tight else newlines >= 2;
-        if (blank) try r.w("\n");
+        try r.out.appendNTimes(r.a, '\n', 1 + (blank_lines orelse @intFromBool(newlines >= 2)));
     }
 };
 
-/// Whether a top-level item may follow the one before it without a blank
-/// line: a definition after its annotation, an import after an import.
-fn tightAfter(prev_first: Token, prev_second: ?Token, cur: Token, cur_second: Token) bool {
-    if (isImport(prev_first) and isImport(cur)) return true;
+/// The number of empty lines between top-level items.
+fn declarationSpacing(prev_first: Token, prev_second: ?Token, cur: Token, cur_second: Token) u32 {
+    if (isImport(prev_first) and isImport(cur)) return 0;
+    if (prev_first.tag == .kw_header and isImport(cur)) return 1;
     if (prev_first.tag == .lower and cur.tag == .lower and std.mem.eql(u8, prev_first.text, cur.text)) {
-        const s = prev_second orelse return false;
-        return s.tag == .colon and cur_second.tag != .colon;
+        if (prev_second) |s| if (s.tag == .colon and cur_second.tag != .colon) return 0;
     }
-    return false;
+    return 2;
 }
 
 fn isImport(t: Token) bool {
@@ -504,9 +485,73 @@ fn wantSpace(prev: Token, cur: Token, had: bool, prev_unary: bool, toks: []const
 }
 
 /// Lays out `toks` (the tokens of `src`) without the safety check.
-pub fn render(a: Allocator, src: []const u8, toks: []const Token) Error![]const u8 {
-    var r = Renderer{ .a = a, .src = src, .toks = toks };
+fn render(a: Allocator, src: []const u8, toks: []const Token, diag: *Diagnostic) Error![]const u8 {
+    const layout = try translate.layoutHints(a, src, toks, diag);
+    var r = Renderer{ .a = a, .src = src, .toks = toks, .layout = layout };
     return r.run();
+}
+
+/// Indent the remaining lines of a moved token or body. Keep blank lines empty.
+fn writeShifted(a: Allocator, out: *std.ArrayList(u8), text: []const u8, delta: i64) Error!void {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    try out.appendSlice(a, lines.next().?);
+    while (lines.next()) |l| {
+        try out.append(a, '\n');
+        if (l.len == 0) continue;
+        if (delta > 0) {
+            try out.appendNTimes(a, ' ', @intCast(delta));
+        }
+        var skip: usize = 0;
+        while (delta < 0 and skip < @as(usize, @intCast(-delta)) and skip < l.len and l[skip] == ' ') skip += 1;
+        try out.appendSlice(a, l[skip..]);
+    }
+}
+
+/// Move inline definition, type and case bodies to the following line,
+/// including the continuation lines of an expression that already spans lines.
+fn expandBodies(a: Allocator, text: []const u8, diag: *Diagnostic, roc: []const u8, resolver: ?translate.Resolver) Error![]const u8 {
+    var cur = text;
+    var scratch = std.heap.ArenaAllocator.init(a);
+    defer scratch.deinit();
+    const work = scratch.allocator();
+    outer: while (true) {
+        _ = scratch.reset(.retain_capacity);
+        const toks = try translate.lex(work, cur, diag);
+        const layout = try translate.layoutHints(work, cur, toks, diag);
+        for (layout, 0..) |hint, i| {
+            const split = hint.line_break orelse continue;
+            const gap_start = toks[i - 1].end;
+            const start = toks[i].start;
+            const end = toks[split.end - 1].end;
+            const indent: u32 = if (split.indent) indent_width else 0;
+            // Keep comments between the delimiter and body in their position.
+            if (std.mem.trim(u8, cur[gap_start..start], " \r").len != 0) continue;
+            var candidate: std.ArrayList(u8) = .empty;
+            try candidate.appendSlice(work, cur[0..gap_start]);
+            try candidate.append(work, '\n');
+            try candidate.appendNTimes(work, ' ', split.col + indent - 1);
+            try writeShifted(work, &candidate, cur[start..end], indent);
+            try candidate.appendSlice(work, cur[end..]);
+            if (try checkedLayout(work, candidate.items, roc, resolver)) |relaid| {
+                cur = try a.dupe(u8, relaid);
+                continue :outer;
+            }
+        }
+        return cur;
+    }
+}
+
+fn checkedLayout(a: Allocator, candidate: []const u8, roc: []const u8, resolver: ?translate.Resolver) Error!?[]const u8 {
+    var diag: Diagnostic = .{};
+    const relaid = relayout(a, candidate, &diag) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return null,
+    };
+    const after = translate.translateWith(a, relaid, &diag, resolver) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.ParseError => return null,
+    };
+    return if (sameIgnoringSpace(roc, after)) relaid else null;
 }
 
 // Long lines ----------------------------------------------------------------
@@ -547,17 +592,7 @@ fn breakLongLines(a: Allocator, text: []const u8, roc: []const u8, resolver: ?tr
             if (toks[i].tag == .kw_header) continue;
             const replacement = (try splitLine(a, cur, toks[i..j], end)) orelse continue;
             const candidate = try std.mem.concat(a, u8, &.{ cur[0..start], replacement, cur[end..] });
-            const relaid = relayout(a, candidate) catch |err| switch (err) {
-                error.OutOfMemory => return error.OutOfMemory,
-                else => continue,
-            };
-            var d2: Diagnostic = .{};
-            const after = translate.translateWith(a, relaid, &d2, resolver) catch |err| switch (err) {
-                error.OutOfMemory => return error.OutOfMemory,
-                error.ParseError => continue,
-            };
-            if (!sameIgnoringSpace(roc, after)) continue;
-            cur = relaid;
+            cur = (try checkedLayout(a, candidate, roc, resolver)) orelse continue;
             from_line = line;
             continue :outer;
         }
@@ -566,10 +601,9 @@ fn breakLongLines(a: Allocator, text: []const u8, roc: []const u8, resolver: ?tr
     return cur;
 }
 
-fn relayout(a: Allocator, text: []const u8) Error![]const u8 {
-    var diag: Diagnostic = .{};
-    const toks = try translate.lex(a, text, &diag);
-    return render(a, text, toks);
+fn relayout(a: Allocator, text: []const u8, diag: *Diagnostic) Error![]const u8 {
+    const toks = try translate.lex(a, text, diag);
+    return render(a, text, toks, diag);
 }
 
 fn lineStart(text: []const u8, at: usize) usize {

@@ -71,6 +71,7 @@ pub const ValueExport = struct {
     canonical: []const u8 = "",
     has_wildcard: bool = false,
     unverified_reason: ?[]const u8 = null,
+    comments: []const []const u8 = &.{},
 };
 
 pub const TypeExport = struct {
@@ -81,11 +82,12 @@ pub const TypeExport = struct {
     /// construct or pattern-match its tags directly (#52).
     is_opaque: bool,
     tags: []const []const u8,
-    alias_type: []const u8 = "",
+    alias: ?[]const u8 = null,
     constructors: []const []const u8 = &.{},
     canonical: []const u8 = "",
     has_wildcard: bool = false,
     unverified_reason: ?[]const u8 = null,
+    comments: []const []const u8 = &.{},
 };
 
 pub const ModuleApi = struct {
@@ -93,6 +95,7 @@ pub const ModuleApi = struct {
     file: []const u8,
     values: []const ValueExport,
     types: []const TypeExport,
+    comments: []const []const u8 = &.{},
 };
 
 pub const DepStatus = union(enum) {
@@ -1092,7 +1095,7 @@ pub fn formatTypeExport(a: Allocator, t: TypeExport) Allocator.Error![]const u8 
     }
     if (t.is_alias) {
         try out.appendSlice(a, " = ");
-        try out.appendSlice(a, t.alias_type);
+        try out.appendSlice(a, t.alias orelse "");
     } else if (!t.is_opaque and t.constructors.len > 0) {
         try out.appendSlice(a, " = ");
         for (t.constructors, 0..) |ctor, i| {
@@ -1219,6 +1222,12 @@ pub fn parseModuleHeaderName(items: []const tr.Item) ?[]const u8 {
     const name_end = std.mem.findAny(u8, rest, " \t\n\r") orelse rest.len;
     if (name_end == 0) return null;
     return rest[0..name_end];
+}
+
+/// A nested package module may use its leaf name in the source header.
+pub fn matchesModuleHeader(name: []const u8, header: []const u8) bool {
+    const leaf = if (std.mem.findScalarLast(u8, name, '.')) |dot| name[dot + 1 ..] else name;
+    return std.mem.eql(u8, name, header) or std.mem.eql(u8, leaf, header);
 }
 
 /// Builds the module type environment and registers its `type alias`es (and
@@ -1405,38 +1414,44 @@ pub fn extractModuleApiWithRegistry(
         }
     }
 
-    var annos: std.StringHashMapUnmanaged(*const tr.Type) = .empty;
+    const Annotation = struct { ty: *const tr.Type, comments: []const []const u8 };
+    var annos: std.StringHashMapUnmanaged(Annotation) = .empty;
     for (items) |it| {
         if (it.kind == .anno) {
-            try annos.put(a, it.kind.anno.name, it.kind.anno.ty);
+            try annos.put(a, it.kind.anno.name, .{
+                .ty = it.kind.anno.ty,
+                .comments = it.comments,
+            });
         }
     }
 
     var defined_names: std.ArrayList([]const u8) = .empty;
-    for (items) |it| {
-        if (it.kind == .def) try collectPatternIdents(a, it.kind.def.pat, &defined_names);
-    }
-
     var values: std.ArrayList(ValueExport) = .empty;
     var seen_vals: std.StringHashMapUnmanaged(void) = .empty;
-    for (defined_names.items) |name| {
-        if (seen_vals.contains(name)) continue;
-        if (exposing) |ex| {
-            const sn = try tr.snake(a, name);
-            if (!ex.values.contains(sn)) continue;
-        }
-        try seen_vals.put(a, name, {});
-        if (annos.get(name)) |anno_ty| {
-            const res = try canonicalValueType(a, env, registry, anno_ty);
-            try values.append(a, .{
-                .name = name,
-                .signature = try formatType(a, anno_ty),
-                .canonical = res.text,
-                .has_wildcard = res.has_wildcard,
-                .unverified_reason = res.unverified_reason,
-            });
-        } else {
-            try values.append(a, .{ .name = name, .signature = "", .canonical = "" });
+    for (items) |it| {
+        if (it.kind != .def) continue;
+        defined_names.clearRetainingCapacity();
+        try collectPatternIdents(a, it.kind.def.pat, &defined_names);
+        for (defined_names.items) |name| {
+            if (seen_vals.contains(name)) continue;
+            if (exposing) |ex| {
+                const sn = try tr.snake(a, name);
+                if (!ex.values.contains(sn)) continue;
+            }
+            try seen_vals.put(a, name, {});
+            if (annos.get(name)) |anno| {
+                const res = try canonicalValueType(a, env, registry, anno.ty);
+                try values.append(a, .{
+                    .name = name,
+                    .signature = try formatType(a, anno.ty),
+                    .comments = if (hasDocComment(anno.comments)) anno.comments else it.comments,
+                    .canonical = res.text,
+                    .has_wildcard = res.has_wildcard,
+                    .unverified_reason = res.unverified_reason,
+                });
+            } else {
+                try values.append(a, .{ .name = name, .signature = "", .comments = it.comments });
+            }
         }
     }
     std.mem.sort(ValueExport, values.items, {}, struct {
@@ -1457,7 +1472,8 @@ pub fn extractModuleApiWithRegistry(
                 .is_alias = true,
                 .is_opaque = false,
                 .tags = &.{},
-                .alias_type = alias_str,
+                .alias = alias_str,
+                .comments = it.comments,
                 .canonical = res.text,
                 .has_wildcard = res.has_wildcard,
                 .unverified_reason = res.unverified_reason,
@@ -1472,8 +1488,10 @@ pub fn extractModuleApiWithRegistry(
             var ctors: std.ArrayList([]const u8) = .empty;
             for (tn.alts) |alt| {
                 const tname = tagHeadName(alt);
-                if (tname.len > 0) try tags.append(a, tname);
-                if (expose_tags) try ctors.append(a, try formatType(a, alt));
+                if (tname.len > 0) {
+                    try tags.append(a, tname);
+                    if (expose_tags) try ctors.append(a, try formatType(a, alt));
+                }
             }
             const is_opaque = !expose_tags and tags.items.len > 0;
             const res = try canonicalNominalDecl(a, env, registry, tn.params, tn.alts, is_opaque);
@@ -1484,6 +1502,7 @@ pub fn extractModuleApiWithRegistry(
                 .is_opaque = is_opaque,
                 .tags = if (expose_tags) tags.items else &.{},
                 .constructors = if (expose_tags) ctors.items else &.{},
+                .comments = it.comments,
                 .canonical = res.text,
                 .has_wildcard = res.has_wildcard,
                 .unverified_reason = res.unverified_reason,
@@ -1502,6 +1521,7 @@ pub fn extractModuleApiWithRegistry(
         .file = file,
         .values = values.items,
         .types = types.items,
+        .comments = items[0].comments,
     };
 }
 
@@ -2155,6 +2175,13 @@ fn canonicalNominalDecl(
         .has_wildcard = exp.has_wildcard,
         .unverified_reason = exp.unverified_reason,
     };
+}
+
+fn hasDocComment(comments: []const []const u8) bool {
+    for (comments) |comment| {
+        if (std.mem.startsWith(u8, comment, "##")) return true;
+    }
+    return false;
 }
 
 fn formatType(a: Allocator, ty: *const tr.Type) Allocator.Error![]const u8 {

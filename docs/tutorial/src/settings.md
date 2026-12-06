@@ -18,11 +18,11 @@ The app after this page is
 Until now `main` said that the app needs no settings. Replace it, and the
 `Settings` under it:
 
-```elm
+```punk
 import Platform.Secret
 ```
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes/Notes.punk:settings}}
 ```
 
@@ -32,7 +32,7 @@ reads the setting `API_KEY` as a `Secret`, and `Config.map` makes the
 record. Other settings are `Config.text`, `Config.int` and `Config.bool`,
 and `Config.withDefault` gives the value for one that is missing:
 
-```elm
+```punk
 Config.int "PAGE_SIZE" |> Config.withDefault 50
 ```
 
@@ -50,14 +50,14 @@ empty.
 
 A `Secret` can't be turned into text. Try to log it:
 
-```elm
+```punk
     Log.info! "key: ${config.apiKey}"
 ```
 
 and `punk check` says no:
 
-```
-── ✗ type mismatch ──────────────────────────────── Notes.punk:146:23
+```text
+── ✗ type mismatch ──────────────────────────────── src/Main.punk:146:23
 
 Log.info! "key: ${config.apiKey}"
                   ^^^^^^^^^^^^^
@@ -82,14 +82,14 @@ a value with it.
 `config`, because `settings` is the decoder), and the two routes that write
 ask first:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes/Notes.punk:routes}}
 ```
 
 `hasKey` reads the header with `Http.header`, and `Secret.matches` compares
 the rest with the key:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes/Notes.punk:has-key}}
 ```
 
@@ -103,14 +103,14 @@ nowhere else: outside an `expect` punk refuses it (P105). The last one tests the
 it on settings you give it.
 
 ```sh
-punk test Notes.punk
+punk test src/Main.punk
 ```
 
 ## The server's side
 
 The app says which settings it needs, but the server decides which ones it
 gets: only the environment variables named in `SETTINGS`, in
-`server/src/lib.rs`. Add the key:
+`.punk/host/src/lib.rs`. Add the key:
 
 ```rust
 pub const SETTINGS: &[&str] = &["API_KEY"];
@@ -119,15 +119,14 @@ pub const SETTINGS: &[&str] = &["API_KEY"];
 This list is the one place to see what the app can read from its
 environment; `DATABASE_URL` and the database password aren't on it, so the
 app can't read them, whatever its code does. An agent that adds a setting to
-`Notes.punk` has to add it here too, and you see that in the change.
+`src/Main.punk` has to add it here too, and you see that in the change.
 
 ## Run it
 
 Start the server without a key:
 
 ```sh
-cd server
-cargo run
+punk run
 # notes: the settings don't fit the app: API_KEY is missing
 ```
 
@@ -136,8 +135,16 @@ It doesn't start. Make a key, and keep it out of the code and out of git
 
 ```sh
 export API_KEY=$(openssl rand -hex 32)
-cargo run
+punk run
 ```
+
+Server projects can also take startup arguments. For example, run
+`punk run -- "Ada Lovelace"` and add a decoder for `Config.arguments`
+to include the raw list in the settings passed to `handle!`. The built
+executable accepts the same arguments directly.
+If you created the server before this feature, update the `punk-server`
+dependency and use `Settings::from_process(SETTINGS)?` in the Rust host
+where it reads the startup settings.
 
 Reading needs nothing, writing needs the key:
 
@@ -156,7 +163,7 @@ with each request that writes. The new test: a write without the key, with
 a wrong one or with the key but without `Bearer` is a `401` and changes
 nothing.
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes/Notes.punk:test-settings}}
 
 {{#include ../../../examples/tutorial/notes/Notes.punk:expect-key}}
@@ -165,14 +172,14 @@ nothing.
 That the app doesn't start without `API_KEY` is pure: `Config.decode`
 runs the `settings` decoder on a list of settings, in an `expect`:
 
-```elm
+```punk
 expect
     Config.decode settings []
         |> Result.isErr
 ```
 
 ```sh
-cargo test
+punk test
 git add -A
 git commit -m "Notes: writing needs the API key"
 ```

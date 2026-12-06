@@ -2,6 +2,7 @@ app [main!] { Platform: platform "cli" }
 
 import Platform.Stdout
 
+
 {-| Advent of Code 2024, day 7: Bridge Repair. -}
 
 example =
@@ -17,14 +18,24 @@ example =
     292: 11 6 16 20
     """
 
-type Op = Add | Mul | Concat
 
-type alias Equation = { target : U64, numbers : List U64 }
+type Op
+    = Add
+    | Mul
+    | Concat
 
-main! () =
-    equations = example |> Str.splitOn "\n" |> List.keepOks parseEquation
+
+type alias Equation =
+    { target : U64, numbers : List U64 }
+
+
+main! _ =
+    equations =
+        example |> Str.splitOn "\n" |> List.keepOks parseEquation
+
     Stdout.line! "Part 1: ${U64.toStr (calibration [Add, Mul] equations)}"
     Stdout.line! "Part 2: ${U64.toStr (calibration [Add, Mul, Concat] equations)}"
+
 
 parseEquation : Str -> Result Equation _
 parseEquation line =
@@ -35,7 +46,10 @@ parseEquation line =
                 , numbers =
                     numbers |> Str.splitOn " " |> try List.mapTry U64.fromStr
                 }
-        _ -> Err (BadLine line)
+
+        _ ->
+            Err (BadLine line)
+
 
 calibration : List Op -> List Equation -> U64
 calibration ops equations =
@@ -44,30 +58,49 @@ calibration ops equations =
         |> List.map .target
         |> List.sum
 
+
 canBeTrue : List Op -> Equation -> Bool
 canBeTrue ops { target, numbers } =
     case numbers of
-        [first, ..rest] -> reaches ops target first rest
-        [] -> False
+        [first, ..rest] ->
+            reaches ops target first rest
+
+        [] ->
+            False
+
 
 -- Operators go left to right, and numbers only grow, so stop once past the target
 reaches : List Op -> U64 -> U64 -> List U64 -> Bool
 reaches ops target acc numbers =
     if acc > target then
         False
+
     else
         case numbers of
-            [] -> acc == target
+            [] ->
+                acc == target
+
             [n, ..rest] ->
                 List.any (fn op = reaches ops target (apply op acc n) rest) ops
+
 
 apply : Op -> U64 -> U64 -> U64
 apply op a b =
     case op of
-        Add -> a + b
-        Mul -> a * b
-        Concat -> a * nextPowerOfTen b + b
+        Add ->
+            a + b
+
+        Mul ->
+            a * b
+
+        Concat ->
+            a * nextPowerOfTen b + b
+
 
 nextPowerOfTen : U64 -> U64
 nextPowerOfTen n =
-    if n < 10 then 10 else 10 * nextPowerOfTen (n // 10)
+    if n < 10 then
+        10
+
+    else
+        10 * nextPowerOfTen (n // 10)

@@ -123,19 +123,10 @@ fn runBump(init: std.process.Init, arena: Allocator, args: []const []const u8) !
         punk.manifest_name
     else
         try std.fs.path.join(arena, &.{ pkg_dir, punk.manifest_name });
-    const main_path = if (std.mem.eql(u8, pkg_dir, "."))
-        punk.package_main_name
-    else
-        try std.fs.path.join(arena, &.{ pkg_dir, punk.package_main_name });
-
     var io = init.io;
     const toml_src = readFile(&io, arena, toml_path) orelse {
         fail("punk bump: cannot read {s}\n", .{toml_path});
     };
-    if (check_mode and readFile(&io, arena, main_path) == null) {
-        fail("punk bump: missing {s}; run 'punk check --schema {s}'\n", .{ main_path, toml_path });
-    }
-
     const disk_reader: punk.Reader = .{ .ctx = &io, .read = readFile };
     var diag: punk.Diagnostic = .{};
     var err_file: []const u8 = toml_path;
@@ -148,6 +139,9 @@ fn runBump(init: std.process.Init, arena: Allocator, args: []const []const u8) !
 
     var check_target_ver: ?semver.Version = null;
     if (check_mode) {
+        if (head_api.missing_header) |path| {
+            fail("punk bump: missing {s}; run 'punk check --schema {s}'\n", .{ path, toml_path });
+        }
         const manifest_ver = head_api.version orelse {
             fail("{s}:1:1: P502: [package] has no version; run 'punk bump' to set version = \"1.0.0\"\n", .{toml_path});
         };

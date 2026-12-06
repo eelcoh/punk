@@ -3,6 +3,7 @@ app [main!] { Platform: platform "cli" }
 import Platform.Stdout
 import Grid exposing (Grid, Point)
 
+
 {-| Advent of Code 2024, day 4: Ceres Search. -}
 
 example =
@@ -19,10 +20,14 @@ example =
     MXMXAXMASX
     """
 
-main! () =
-    grid = Grid.parse example
+
+main! _ =
+    grid =
+        Grid.parse example
+
     Stdout.line! "Part 1: ${U64.toStr (part1 grid)}"
     Stdout.line! "Part 2: ${U64.toStr (part2 grid)}"
+
 
 directions : List Point
 directions =
@@ -31,12 +36,14 @@ directions =
             (fn dr = [-1, 0, 1] |> List.map (fn dc = { row = dr, col = dc }))
         |> List.dropIf (fn d = d.row == 0 && d.col == 0)
 
+
 -- Count "XMAS" in every direction from every point
 part1 : Grid -> U64
 part1 grid =
     Grid.points grid
         |> List.joinMap (fn p = List.map (spells grid p) directions)
         |> List.countIf (fn found = found)
+
 
 spells : Grid -> Point -> Point -> Bool
 spells grid start dir =
@@ -47,7 +54,9 @@ spells grid start dir =
             , 2
             , 3
             ]
+
     letters == Str.toUtf8 "XMAS"
+
 
 -- An "A" with "MAS" on both diagonals, in either direction
 part2 : Grid -> U64
@@ -55,10 +64,15 @@ part2 grid =
     Grid.points grid
         |> List.countIf (isCross grid)
 
+
 isCross : Grid -> Point -> Bool
 isCross grid p =
-    corner dr dc = Grid.at grid (Grid.add p { row = dr, col = dc })
-    isMs pair = pair == ['M', 'S'] || pair == ['S', 'M']
+    corner dr dc =
+        Grid.at grid (Grid.add p { row = dr, col = dc })
+
+    isMs pair =
+        pair == ['M', 'S'] || pair == ['S', 'M']
+
     Grid.at grid p == 'A'
         && isMs [corner -1 -1, corner 1 1]
         && isMs [corner -1 1, corner 1 -1]

@@ -6,7 +6,7 @@
 [app]
 name = "@app@"
 platform = "tui"
-main = "App.punk"
+main = "src/Main.punk"
 
 [capabilities]
 clock = true

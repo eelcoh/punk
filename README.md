@@ -28,11 +28,13 @@ app [main!] { Platform: platform "cli" }
 
 import Platform.Stdout
 
+
 double : I64 -> I64
 double x =
     x * 2
 
-main! () =
+
+main! _ =
     [1, 2, 3]
         |> List.map double
         |> List.map I64.toStr
@@ -57,12 +59,29 @@ Releases are made by `.github/workflows/release.yml` on a `v*` tag.
 Then make an app or a package with its `AGENTS.md` and punk's skills:
 
 ```
-punk new server notes           # or cli, or tui
-punk new package my-library     # a library with a public API test
+punk new cli hello
+cd hello                        # punk.toml and src/Main.punk
+punk run
+punk run -- Ada                 # Hello, Ada!
+punk run -- --name Ada          # Hello, Ada!
+punk build                      # build/hello
 ```
 
-From this repository, use `sh tools/new/new.sh` with the same arguments.
-New apps use the platforms in the repository.
+CLI apps receive startup arguments as a `List Str` in `main!`.
+Server apps include them in their startup settings with `Config.arguments`.
+Set a CLI setting with `PUNK_ENV_NAME=value` and read it with
+`Platform.Env.get! "NAME"`. Server settings use the `Platform.Config`
+decoder and the host's `SETTINGS` allowlist.
+
+See [ADR 0006](docs/adr/0006-startup-arguments.md) for the startup interface
+and how to migrate CLI apps that use `main! ()`.
+
+`punk new tui counter` and `punk new server hello-http` use the same project
+commands and need Rust for their hosts. The server starts with a JSON
+endpoint and no database. Choose `punk new server --db postgres notes` for
+Postgres wiring, migrations and database-backed tests.
+`punk new package my-library` creates a library with a public API test.
+A build from this repository uses its in-tree platforms.
 
 For VS Code there is an extension in `editors/vscode/`: highlighting,
 `punk fmt` on save, and the problems of `punk check --json`.
@@ -92,6 +111,7 @@ zig-out/bin/punk fmt examples/elm.punk
 | `skills/`, `templates/` | agent skills per task (`SKILL.md`), and an `AGENTS.md` per platform for new apps |
 | `docs/security.md` | the security model: trust boundaries, what punk promises per threat and per deployment target, known gaps |
 | `docs/tutorial/` | the tutorial (mdBook; its code is included from `examples/`) |
+| `docs/site/` | the homepage and the GitHub Pages build |
 | `editors/vscode/` | the VS Code extension ([README](editors/vscode/README.md)) |
 | `install.sh`, `tools/release/` | installing a release, and packing one |
 | `tools/new/` | `punk new`: the new app per platform |

@@ -3,26 +3,36 @@ app [main!] { Platform: platform "cli" }
 import Platform.Stdout
 import Platform.Stdin
 import Platform.File
-import Platform.Arg
+
 
 {-| Reads standard input line by line and writes it, numbered, to the file
 named on the command line: `lines.punk numbered.txt < input.txt`. The
 platform only lets a program write a file the user named.
 -}
 
-main! () =
-    case Arg.list! () of
+main! args =
+    case args of
         [path] ->
-            numbered = readLines! 1 []
+            numbered =
+                readLines! 1 []
+
             case File.write! path (String.join "\n" numbered) of
-                Ok {} -> Stdout.line! "wrote ${String.fromInt (List.length numbered)} lines to ${path}"
-                Err (FileErr msg) -> Stdout.line! msg
+                Ok {} ->
+                    Stdout.line! "wrote ${String.fromInt (List.length numbered)} lines to ${path}"
+
+                Err (FileErr msg) ->
+                    Stdout.line! msg
+
         _ ->
             Stdout.line! "give me the file to write"
 
+
 readLines! n acc =
-    line = Stdin.line! ()
+    line =
+        Stdin.line! ()
+
     if line == "" then
         acc
+
     else
         readLines! (n + 1) (List.append "${String.fromInt n}: ${line}" acc)

@@ -11,23 +11,76 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT INT TERM
 
 cd "$work"
-sh "$root/tools/new/new.sh" cli hello
-out=$("$punk" hello/Hello.punk)
-[ "$out" = "Hello, world!" ] || { echo "new.sh: hello says \"$out\""; exit 1; }
-"$punk" test hello/Hello.punk
+# Roc compares the cached package's path with the filesystem's spelling.
+work=$(pwd -P)
+"$punk" --help | grep -q '^Usage: punk <command>'
+"$punk" new cli hello
+(
+    cd hello
+    test -f punk.toml
+    "$punk" fmt --check src/Main.punk
+    "$punk" check --json src/Main.punk
+    "$punk" check --schema src/Main.punk
+    test ! -f src/punk.toml
+    "$punk" test
+    out=$("$punk" run 2>&1)
+    [ "$out" = "Hello, world!" ] || { echo "new.sh: hello says \"$out\""; exit 1; }
+    [ "$("$punk" run -- 'Ada Lovelace')" = "Hello, Ada Lovelace!" ]
+    [ "$("$punk" run -- --name 'Ada Lovelace')" = "Hello, Ada Lovelace!" ]
+    [ "$("$punk" run -- --help)" = "Hello, --help!" ]
+    "$punk" build
+    out=$(./build/hello)
+    [ "$out" = "Hello, world!" ] || { echo "new.sh: built hello says \"$out\""; exit 1; }
+    [ "$(./build/hello 'Ada Lovelace')" = "Hello, Ada Lovelace!" ]
+
+    cat > src/Main.punk <<'EOF'
+module Main exposing (main!)
+
+import Platform.Env
+import Platform.Stdout
+
+
+main! : List Str => {}
+main! _ =
+    case Env.get! "GREETING" of
+        Just value ->
+            Stdout.line! value
+
+        Nothing ->
+            Stdout.line! "missing"
+EOF
+    "$punk" fmt src/Main.punk
+    "$punk" check --json src/Main.punk
+    [ "$(GREETING=ambient "$punk" run)" = "missing" ]
+    [ "$(PUNK_ENV_GREETING='Hello, Ada!' "$punk" run)" = "Hello, Ada!" ]
+    "$punk" build
+    [ "$(PUNK_ENV_GREETING= ./build/hello)" = "" ]
+    [ "$(PUNK_ENV_GREETING='Hello, Ada!' ./build/hello)" = "Hello, Ada!" ]
+)
 
 sh "$root/tools/new/new.sh" package my-library checkout/my-library
 (
     cd checkout/my-library
-    "$punk" fmt --check Greeting.punk test/PackageTest.punk
-    "$punk" check --schema punk.toml | grep -q 'main.roc is up to date'
+    "$punk" fmt --check src/Greeting.punk test/PackageTest.punk
+    "$punk" check --schema punk.toml | grep -q 'src/main.roc is up to date'
+    test ! -e main.roc
+    "$punk" check --schema src/main.roc | grep -q 'src/main.roc is up to date'
     "$punk" check --json test/PackageTest.punk
     "$punk" test test/PackageTest.punk
-    grep -qF 'version = "1.0.0"' punk.toml
+    "$punk" docs > "$work/package-api.md"
+    grep -Fxq '## Greeting' "$work/package-api.md"
+    grep -Fxq 'forName : Str -> Str' "$work/package-api.md"
+    grep -Fxq 'A greeting for the supplied name.' "$work/package-api.md"
+    "$punk" docs src/main.roc > "$work/package-header-api.md"
+    sed '1d' "$work/package-api.md" > "$work/package-members.md"
+    sed '1d' "$work/package-header-api.md" > "$work/package-header-members.md"
+    cmp "$work/package-members.md" "$work/package-header-members.md"
+    "$punk" diff . src/main.roc | grep -q '^Magnitude: PATCH (no public API changes)$'
     grep -q "PUNK_VERSION: 'v" .github/workflows/release.yml
+    grep -qF 'punk bundle --output-dir dist src/main.roc' .github/workflows/release.yml
+    grep -qF 'version = "1.0.0"' punk.toml
     grep -qF 'punk bump --check --tag "$TAG" --base "$prev"' .github/workflows/release.yml
     grep -qF 'punk bump --check --tag "$TAG" --initial' .github/workflows/release.yml
-    grep -qF 'punk bundle --output-dir dist main.roc' .github/workflows/release.yml
     # A module it exposes is in punk.toml, and main.roc follows.
     sed -i.bak 's/exposes = \["Greeting"\]/exposes = ["Greeting", "Farewell"]/' punk.toml
     if "$punk" check --json test/PackageTest.punk > /dev/null 2>&1; then
@@ -35,9 +88,21 @@ sh "$root/tools/new/new.sh" package my-library checkout/my-library
         exit 1
     fi
     "$punk" check --schema punk.toml > /dev/null
-    grep -qF 'package [Greeting, Farewell]' main.roc
+    grep -qF 'package [Greeting, Farewell]' src/main.roc
     mv punk.toml.bak punk.toml
-    "$punk" check --schema punk.toml > /dev/null
+    if "$punk" bump --check --initial > "$work/stale-package-header" 2>&1; then
+        echo "new.sh: bump accepted an out-of-sync src/main.roc"
+        exit 1
+    fi
+    grep -q 'P502: src/main.roc is not what the \[package\]' "$work/stale-package-header"
+    "$punk" check --schema src/Greeting.punk | grep -q 'src/main.roc: the package'
+    mv src/main.roc main.roc
+    if "$punk" bump --check --initial > "$work/missing-package-header" 2>&1; then
+        echo "new.sh: bump accepted a missing src/main.roc"
+        exit 1
+    fi
+    grep -q 'missing src/main.roc' "$work/missing-package-header"
+    mv main.roc src/main.roc
     # Initial release v1.0.0 checks cleanly; v0.1.0 and mismatched tags fail.
     git -c user.name=Test -c user.email=test@example.com commit -q -m "initial"
     git tag v1.0.0
@@ -53,13 +118,13 @@ sh "$root/tools/new/new.sh" package my-library checkout/my-library
     fi
 )
 cat > Consumer.punk <<'EOF'
-app [main!] { Platform: platform "cli", Library: "checkout/my-library/main.roc" }
+app [main!] { Platform: platform "cli", Library: "checkout/my-library/src/main.roc" }
 
 import Library.Greeting
 import Platform.Stdout
 
-main! : () => {}
-main! () =
+main! : List Str => {}
+main! _ =
     Stdout.line! (Greeting.forName "world")
 EOF
 out=$("$punk" Consumer.punk)
@@ -70,17 +135,18 @@ out=$("$punk" Consumer.punk)
 # its own, as the compiler would after downloading it, so no network is
 # needed; the name of the bundle is its hash.
 mkdir bundles
-(cd checkout/my-library && "$punk" bundle --output-dir "$work/bundles" main.roc > /dev/null)
+(cd checkout/my-library && "$punk" bundle --output-dir "$work/bundles" src/main.roc > /dev/null)
 bundle=$(cd bundles && ls -- *.tar.zst)
 hash=${bundle%.tar.zst}
 mkdir -p xdg/roc/packages
 (cd xdg/roc/packages && cp "$work/bundles/$bundle" . && "$punk" unbundle "$bundle" > /dev/null && rm "$bundle")
+test -f xdg/roc/packages/"$hash"/main.roc
 test -f xdg/roc/packages/"$hash"/Greeting.punk
 if find xdg/roc/packages/"$hash" -name '*.roc' ! -name main.roc | grep -q .; then
     echo "new.sh: the bundle has .roc modules"
     exit 1
 fi
-sed "s|\"checkout/my-library/main.roc\"|\"https://example.com/$bundle\"|" Consumer.punk > ByUrl.punk
+sed "s|\"checkout/my-library/src/main.roc\"|\"https://example.com/$bundle\"|" Consumer.punk > ByUrl.punk
 out=$(XDG_CACHE_HOME="$work/xdg" "$punk" ByUrl.punk)
 [ "$out" = "Hello, world!" ] || { echo "new.sh: the consumer of the bundle says \"$out\""; exit 1; }
 
@@ -88,7 +154,7 @@ out=$(XDG_CACHE_HOME="$work/xdg" "$punk" ByUrl.punk)
 # adding an export is MINOR (1.0.0 -> 1.1.0), and a patch bump (1.0.1) is refused.
 (
     cd checkout/my-library
-    cat > Greeting.punk <<'EOF'
+    cat > src/Greeting.punk <<'EOF'
 module Greeting exposing (forName, polite)
 
 forName : Str -> Str
@@ -116,7 +182,7 @@ EOF
     # A failed release leaves its git tag behind: a breaking change tagged as
     # v1.1.1 is rejected, and with v1.1.1 still in git, `punk bump` must still
     # compute 2.0.0 from v1.1.0 rather than accepting 1.1.2 as a patch.
-    cat > Greeting.punk <<'EOF'
+    cat > src/Greeting.punk <<'EOF'
 module Greeting exposing (forName, polite)
 
 forName : Int -> Int
@@ -149,25 +215,165 @@ EOF
     "$punk" bump --check --tag v2.0.0 --base v1.1.0 > /dev/null
 )
 
-sh "$root/tools/new/new.sh" server my-notes
-"$punk" check my-notes/MyNotes.punk
-"$punk" check --schema my-notes/MyNotes.punk | grep -q 'capabilities.json is up to date'
-"$punk" test my-notes/MyNotes.punk
+"$punk" new server hello-http
+(
+    cd hello-http
+    test ! -e server
+    test -f .punk/host/Cargo.toml
+    test -f src/capabilities.json
+    test ! -e src/schema.sql
+    if grep -q 'punk-server-postgres' .punk/host/Cargo.toml ||
+        grep -q '^\[capabilities.postgres\]' punk.toml; then
+        echo "new.sh: the default server has Postgres wiring"
+        exit 1
+    fi
+    "$punk" fmt --check src/Main.punk
+    "$punk" check --schema src/Main.punk | grep -q 'src/capabilities.json is up to date'
+    test ! -e src/schema.sql
+    "$punk" test
+
+    # Give the app a startup argument and an allowlisted environment setting.
+    sed -i.bak '/^pub const SETTINGS:/s/\[\];$/["GREETING"];/' .punk/host/src/lib.rs
+    cat > src/Main.punk <<'EOF'
+module Main exposing (Settings, main)
+
+import Platform.Config
+import Platform.Http exposing [Request, Response]
+
+
+type alias Settings =
+    { greeting : Str
+    , args : List Str
+    }
+
+
+settings : Config.Decoder Settings
+settings =
+    Config.map2 (fn greeting args = { greeting = greeting, args = args })
+        (Config.text "GREETING")
+        Config.arguments
+
+
+main =
+    { settings = settings, handle! = handle! }
+
+
+handle! : Settings -> Request => Response
+handle! config _ =
+    { status = 200
+    , headers = []
+    , body = Str.toUtf8 "${config.greeting}: ${String.join "|" config.args}"
+    }
+
+
+expect
+    Config.decodeWithArgs settings ["Ada", "--", ""] [("GREETING", "Hello")]
+        == Ok { greeting = "Hello", args = ["Ada", "--", ""] }
+EOF
+    "$punk" fmt src/Main.punk
+    "$punk" check --json src/Main.punk
+    "$punk" test src/Main.punk
+    "$punk" build
+    test -x build/hello-http
+    python3 - "$punk" <<'PY'
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+
+with socket.socket() as listener:
+    listener.bind(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+
+env = dict(os.environ, HOST="127.0.0.1", PORT=str(port), GREETING="Hello")
+url = f"http://127.0.0.1:{port}/"
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+command = [sys.argv[1], "run", "--", "Ada Lovelace", "--", ""]
+with subprocess.Popen(command, env=env) as server:
+    try:
+        deadline = time.monotonic() + 30
+        while True:
+            if server.poll() is not None:
+                raise RuntimeError(f"server exited with {server.returncode}")
+            try:
+                with opener.open(url, timeout=1) as response:
+                    body = response.read().decode()
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
+            else:
+                assert body == "Hello: Ada Lovelace|--|", repr(body)
+                break
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+PY
+)
+
+"$punk" new server --db postgres my-notes
+"$punk" fmt --check my-notes/src/Main.punk
+"$punk" check my-notes/src/Main.punk
+"$punk" check --schema my-notes/src/Main.punk | grep -q 'src/capabilities.json is up to date'
+"$punk" test my-notes/src/Main.punk
 grep -q '^FROM rust:[0-9.]*-slim-trixie AS build$' my-notes/Dockerfile
 grep -q '^ARG PUNK_VERSION=v' my-notes/Dockerfile
 grep -q '^ARG PUNK_INSTALL_SHA256=[0-9a-f]\{64\}$' my-notes/Dockerfile
 grep -q '"/my-notes"' my-notes/Dockerfile
 test -f my-notes/.dockerignore
-test -f my-notes/capabilities.json
-test -f my-notes/server/src/hermit.rs
-grep -qF 'owner.grant_from_capabilities(&app_role, my_notes::CAPABILITIES)?;' my-notes/server/src/main.rs
-grep -qF 'owner.grant_from_capabilities(&app_role, my_notes::CAPABILITIES)?;' my-notes/server/src/hermit.rs
-grep -qF 'simulation_with_capabilities' my-notes/server/tests/punk.rs
-grep -qF 'release/my-notes"' my-notes/server/unikernel.sh
-grep -qF 'pub const SETTINGS: &[&str] = &[];' my-notes/server/src/lib.rs
-(cd my-notes/server && PUNK="$punk" cargo test)
+test -f my-notes/src/schema.sql
+test -f my-notes/src/capabilities.json
+(
+    cd my-notes
+    test ! -e server
+    test -f .punk/host/Cargo.toml
+    grep -q '^\[capabilities.postgres\]' punk.toml
+    grep -qF 'owner.grant_from_capabilities(&app_role, my_notes::CAPABILITIES)?;' .punk/host/src/main.rs
+    grep -qF 'owner.grant_from_capabilities(&app_role, my_notes::CAPABILITIES)?;' .punk/host/src/hermit.rs
+    grep -qF 'simulation_with_capabilities' .punk/host/tests/punk.rs
+    grep -qF 'release/my-notes"' .punk/host/unikernel.sh
+    grep -qF 'my_notes_app@10.0.2.2/my-notes' .punk/host/unikernel.sh
+    grep -qF 'pub const SETTINGS: &[&str] = &[];' .punk/host/src/lib.rs
+    "$punk" test
+    "$punk" build
+    test -x build/my-notes
+)
 
-sh "$root/tools/new/new.sh" tui counter
-"$punk" check counter/Counter.punk
-(cd counter/tui && PUNK="$punk" cargo test)
+"$punk" new tui counter
+(
+    cd counter
+    test -f .punk/host/Cargo.toml
+    test ! -e tui
+    "$punk" fmt --check src/Main.punk
+    "$punk" check --json src/Main.punk
+    CARGO_TARGET_DIR="$work/tui target" "$punk" test
+    CARGO_TARGET_DIR="$work/tui target" "$punk" build
+    test -x build/counter
+
+    # A prohibited effect should point to the source before Cargo starts.
+    sed -i.bak '
+/^import Platform.Tui$/a\
+import Platform.File
+s/({ count = 0, paused = False }, Cmd.none)/({ count = 0, paused = False }, File.read "example.txt" (fn _ = Tick 0))/
+' src/Main.punk
+    for command in check run build; do
+        set -- "$command"
+        if [ "$command" = check ]; then set -- check src/Main.punk; fi
+        code=0
+        "$punk" "$@" > "$work/diagnostic" 2>&1 || code=$?
+        if [ "$code" -ne 1 ] ||
+            ! grep -Eq ' src/Main\.punk:[0-9]+:[0-9]+' "$work/diagnostic" ||
+            ! grep -Fq 'P501: File.read' "$work/diagnostic" ||
+            grep -qiE 'internal compiler error|panicked|cargo:|failed to run custom build command' "$work/diagnostic"; then
+            cat "$work/diagnostic" >&2
+            echo "new.sh: expected a punk capability error from $command" >&2
+            exit 1
+        fi
+    done
+)
 echo "new.sh: the apps and package of punk new check, and their tests pass"

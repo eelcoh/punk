@@ -4,6 +4,6 @@
     "log": true
   },
   "uses": [
-    { "capability": "log", "code": "Log.info!", "file": "App.punk", "line": 24 }
+    { "capability": "log", "code": "Log.info!", "file": "Main.punk", "line": 27 }
   ]
 }

@@ -1,8 +1,11 @@
-app [main!] { Platform: platform "cli", Library: "../main.roc" }
+app [main!] { Platform: platform "cli", Library: "../src/main.roc" }
 
 import Library.Greeting
 
-main! : () => {}
-main! () = {}
+
+main! : List Str => {}
+main! _ =
+    {}
+
 
 expect Greeting.forName "punk" == "Hello, punk!"

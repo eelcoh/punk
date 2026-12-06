@@ -2,7 +2,7 @@ app [main!] { Platform: platform "cli" }
 
 import Platform.Stdout
 import Platform.File
-import Platform.Arg
+
 
 {-| Advent of Code 2024, day 10: Hoof It.
 
@@ -22,20 +22,31 @@ example =
     10456732
     """
 
-main! () =
-    case Arg.list! () of
+
+main! args =
+    case args of
         [path] ->
             case File.read! path of
-                Ok input -> solve! (String.trim input)
-                Err (FileErr msg) -> Stdout.line! msg
+                Ok input ->
+                    solve! (String.trim input)
+
+                Err (FileErr msg) ->
+                    Stdout.line! msg
+
         _ ->
             solve! example
 
+
 solve! input =
-    grid = parse input
-    heads = trailheads grid
+    grid =
+        parse input
+
+    heads =
+        trailheads grid
+
     Stdout.line! "Part 1: ${String.fromInt (part1 grid heads)}"
     Stdout.line! "Part 2: ${String.fromInt (part2 grid heads)}"
+
 
 parse : Str -> Dict (Int, Int) Int
 parse input =
@@ -45,11 +56,13 @@ parse input =
         |> List.join
         |> Dict.fromList
 
+
 parseRow : Int -> Str -> List ((Int, Int), Int)
 parseRow r line =
     line
         |> Str.toUtf8
         |> List.indexedMap (fn c b = ((r, c), U8.toI64 b - 48))
+
 
 trailheads : Dict (Int, Int) Int -> List (Int, Int)
 trailheads grid =
@@ -58,26 +71,34 @@ trailheads grid =
         |> List.filter (fn (_, h) = h == 0)
         |> List.map .0
 
+
 heightAt : (Int, Int) -> Dict (Int, Int) Int -> Int
 heightAt pos grid =
     case Dict.get pos grid of
-        Ok h -> h
-        Err _ -> -1
+        Ok h ->
+            h
+
+        Err _ ->
+            -1
+
 
 ends : Dict (Int, Int) Int -> Int -> (Int, Int) -> List (Int, Int)
 ends grid h (r, c) =
     if h == 9 then
         [(r, c)]
+
     else
         [(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)]
             |> List.filter (fn p = heightAt p grid == h + 1)
             |> List.concatMap (ends grid (h + 1))
+
 
 part1 : Dict (Int, Int) Int -> List (Int, Int) -> Int
 part1 grid heads =
     heads
         |> List.map (fn p = toInt (Set.len (Set.fromList (ends grid 0 p))))
         |> List.sum
+
 
 part2 : Dict (Int, Int) Int -> List (Int, Int) -> Int
 part2 grid heads =

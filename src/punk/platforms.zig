@@ -48,6 +48,17 @@ pub fn isName(spec: []const u8) bool {
     return true;
 }
 
+/// A relative path in `punk.toml` starts at the project root. Write it
+/// relative to the source file that will contain the reference.
+pub fn appendProjectReference(a: Allocator, out: *std.ArrayList(u8), spec: []const u8, source_dir: ?[]const u8) Allocator.Error!void {
+    if (source_dir) |dir| {
+        if (!isName(spec) and !std.fs.path.isAbsolute(spec) and std.mem.find(u8, spec, "://") == null) {
+            return std.fs.path.relativeAppendPosix(a, out, ".", dir, spec);
+        }
+    }
+    try out.appendSlice(a, spec);
+}
+
 /// The place of the platform's string in the header of an app, as
 /// [start, end) of the text between the quotes. Null when `src` is not an
 /// app or names no platform.
@@ -71,7 +82,7 @@ pub fn specRange(src: []const u8) ?[2]usize {
 /// The modules the platforms that come with punk expose (the `exposes` of
 /// their `main.roc`; a test in src/punk/test.zig keeps this list honest).
 pub const modules = [_]struct { platform: []const u8, modules: []const []const u8 }{
-    .{ .platform = "cli", .modules = &.{ "Stdout", "Stderr", "Stdin", "File", "Arg", "Clock", "Random" } },
+    .{ .platform = "cli", .modules = &.{ "Stdout", "Stderr", "Stdin", "File", "Env", "Clock", "Random" } },
     .{ .platform = "server", .modules = &.{ "Http", "HttpClient", "Clock", "Random", "Kv", "Config", "Secret", "Time", "Uuid", "Log", "Postgres", "Sql", "Row", "Db", "Mongo", "Bson", "Doc", "Filter", "Update", "Sim" } },
     .{ .platform = "tui", .modules = &.{ "Tui", "Cmd", "Sub", "View", "File", "Clock" } },
 };

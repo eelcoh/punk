@@ -2,6 +2,7 @@ app [main!] { Platform: platform "cli" }
 
 import Platform.Stdout
 
+
 {-| Advent of Code 2024, day 5: Print Queue. -}
 
 example =
@@ -36,15 +37,20 @@ example =
     97,13,75,29,47
     """
 
-type alias Rules = Set (U64, U64)
 
-main! () =
+type alias Rules =
+    Set (U64, U64)
+
+
+main! _ =
     case parse example of
         Ok { rules, updates } ->
             Stdout.line! "Part 1: ${U64.toStr (part1 rules updates)}"
             Stdout.line! "Part 2: ${U64.toStr (part2 rules updates)}"
+
         Err _ ->
             Stdout.line! "could not parse the input"
+
 
 parse : Str -> Result { rules : Rules, updates : List (List U64) } _
 parse input =
@@ -55,6 +61,7 @@ parse input =
                     |> Str.splitOn "\n"
                     |> try List.mapTry parseRule
                     |> Set.fromList
+
             updates =
                 updatesPart
                     |> Str.splitOn "\n"
@@ -62,28 +69,39 @@ parse input =
                         (fn line =
                             line |> Str.splitOn "," |> List.mapTry U64.fromStr
                         )
+
             Ok { rules = rules, updates = updates }
+
         _ ->
             Err MissingBlankLine
+
 
 parseRule : Str -> Result (U64, U64) _
 parseRule line =
     case Str.splitOn "|" line of
-        [before, after] -> Ok (try U64.fromStr before, try U64.fromStr after)
-        _ -> Err (BadRule line)
+        [before, after] ->
+            Ok (try U64.fromStr before, try U64.fromStr after)
+
+        _ ->
+            Err (BadRule line)
+
 
 order : Rules -> U64 -> U64 -> Order
 order rules a b =
     if Set.contains (a, b) rules then
         LT
+
     else if Set.contains (b, a) rules then
         GT
+
     else
         EQ
+
 
 sortPages : Rules -> List U64 -> List U64
 sortPages rules pages =
     List.sortWith (order rules) pages
+
 
 middle : List U64 -> U64
 middle pages =
@@ -91,12 +109,14 @@ middle pages =
         |> List.get (List.len pages // 2)
         |> Result.withDefault 0
 
+
 part1 : Rules -> List (List U64) -> U64
 part1 rules updates =
     updates
         |> List.keepIf (fn pages = sortPages rules pages == pages)
         |> List.map middle
         |> List.sum
+
 
 part2 : Rules -> List (List U64) -> U64
 part2 rules updates =

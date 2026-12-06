@@ -22,3 +22,9 @@
 # A terminal app
 
 - [A shopping list in the terminal](tui.md)
+
+# Reference
+
+- [Language reference](reference.md)
+- [Package documentation](package-api.md)
+    - [punk-jwt API](punk-jwt-api.md)

@@ -1,5 +1,5 @@
 if (window.hljs) {
-  hljs.highlightBlock(document.querySelector(".specimen code"));
+  document.querySelectorAll("code.language-punk").forEach(code => hljs.highlightBlock(code));
 }
 
 const copy = document.getElementById("copy-install");

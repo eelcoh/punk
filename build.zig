@@ -64,6 +64,42 @@ pub fn build(b: *std.Build) void {
     const builtins = b.addInstallFile(roc.path("src/build/roc/Builtin.roc"), "share/roc/Builtin.roc");
     b.getInstallStep().dependOn(&builtins.step);
 
+    addBrowserRunner(b, roc);
+
+    const counter_host = b.addObject(.{
+        .name = "browser-counter-host",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("platforms/browser/example/platform/host.zig"),
+            .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
+            .optimize = .ReleaseSmall,
+            .pic = true,
+        }),
+    });
+    counter_host.root_module.addAnonymousImport("roc_host_tracking", .{ .root_source_file = roc.path("src/host_alloc/tracking.zig") });
+    const counter_source = b.addWriteFiles();
+    const counter_entry = counter_source.addCopyFile(b.path("platforms/browser/example/Counter.punk"), "Counter.punk");
+    _ = counter_source.addCopyFile(b.path("platforms/browser/example/platform/main.roc"), "platform/main.roc");
+    _ = counter_source.addCopyFile(counter_host.getEmittedBin(), "platform/targets/wasm32/host.wasm");
+    const link_counter = std.Build.Step.Run.create(b, "link browser counter");
+    if (b.graph.environ_map.get("PUNK")) |path| {
+        // An installed launcher can select a new compiler without changing itself.
+        link_counter.has_side_effects = true;
+        link_counter.addFileArg(.{ .cwd_relative = path });
+    } else {
+        link_counter.addFileArg(rocBinary(roc));
+    }
+    link_counter.addArgs(&.{ "build", "--target=wasm32" });
+    const counter_wasm = link_counter.addPrefixedOutputFileArg("--output=", "counter.wasm");
+    link_counter.addFileArg(counter_entry);
+    const counter = b.step("browser-counter", "Build the Punk WebAssembly counter and its browser host");
+    counter.dependOn(&b.addInstallFileWithDir(counter_wasm, .{ .custom = "browser-counter" }, "counter.wasm").step);
+    counter.dependOn(&b.addInstallFileWithDir(b.path("platforms/browser/example/index.html"), .{ .custom = "browser-counter" }, "index.html").step);
+    counter.dependOn(&b.addInstallFileWithDir(b.path("platforms/browser/example/counter.mjs"), .{ .custom = "browser-counter" }, "counter.mjs").step);
+    counter.dependOn(&b.addInstallFileWithDir(b.path("platforms/browser/example/host.mjs"), .{ .custom = "browser-counter" }, "host.mjs").step);
+    // The site check links a crashing fixture with the same host as the counter.
+    counter.dependOn(&b.addInstallFileWithDir(b.path("platforms/browser/example/platform/main.roc"), .{ .custom = "browser-counter" }, "platform/main.roc").step);
+    counter.dependOn(&b.addInstallFileWithDir(counter_host.getEmittedBin(), .{ .custom = "browser-counter" }, "platform/targets/wasm32/host.wasm").step);
+
     const tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/punk/test.zig"),
         .target = target,
@@ -71,6 +107,55 @@ pub fn build(b: *std.Build) void {
     }) });
     const test_step = b.step("test", "Run the translator's unit tests");
     test_step.dependOn(&b.addRunArtifact(tests).step);
+}
+
+fn addBrowserRunner(b: *std.Build, roc: *std.Build.Dependency) void {
+    const browser = b.step("browser-runner", "Build the WebAssembly translator and evaluator for editable examples");
+    const json_dir = b.option([]const u8, "browser-json-source", "Path to packages/json from punk-lang v0.1.8") orelse {
+        browser.dependOn(&b.addFail("Set -Dbrowser-json-source to packages/json from punk-lang v0.1.8").step);
+        return;
+    };
+    const snapshot = b.addWriteFiles();
+    for ([_][]const u8{ "Value.punk", "Encode.punk" }) |file| {
+        const source: std.Build.LazyPath = .{ .cwd_relative = b.pathJoin(&.{ json_dir, file }) };
+        _ = snapshot.addCopyFile(source, file);
+        browser.dependOn(&b.addInstallFileWithDir(source, .{ .custom = "browser" }, file).step);
+    }
+    const snapshot_module = snapshot.add("snapshot.zig",
+        \\pub const value = @embedFile("Value.punk");
+        \\pub const encode = @embedFile("Encode.punk");
+    );
+    const browser_translator = b.addExecutable(.{
+        .name = "punk-translate",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/punk/browser_translate.zig"),
+            .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
+            .optimize = .ReleaseSmall,
+        }),
+    });
+    browser_translator.entry = .disabled;
+    browser_translator.rdynamic = true;
+    browser_translator.root_module.addAnonymousImport("json_snapshot", .{ .root_source_file = snapshot_module });
+    browser.dependOn(&b.addInstallFileWithDir(browser_translator.getEmittedBin(), .{ .custom = "browser" }, "punk-translate.wasm").step);
+
+    installRocEvaluator(b, roc, browser);
+}
+
+// The runner protocol lives in docs/tutorial/browser. This adapter uses a
+// private build step of the pinned Roc evaluator (ADR 0008).
+fn installRocEvaluator(b: *std.Build, roc: *std.Build.Dependency, browser: *std.Build.Step) void {
+    const repl_steps = if (roc.builder.top_level_steps.get("build-repl-wasm")) |repl_step|
+        repl_step.step.dependencies.items
+    else
+        &.{};
+    for (repl_steps) |step| {
+        if (step.cast(std.Build.Step.InstallFile)) |file| {
+            if (std.mem.eql(u8, std.fs.path.basename(file.dest_rel_path), "repl.wasm")) {
+                browser.dependOn(&b.addInstallFileWithDir(file.source, .{ .custom = "browser" }, "repl.wasm").step);
+                break;
+            }
+        }
+    } else browser.dependOn(&b.addFail("Roc's build-repl-wasm step must provide repl.wasm").step);
 }
 
 /// The `roc` binary that Roc's build installs. On macOS Roc installs a copy

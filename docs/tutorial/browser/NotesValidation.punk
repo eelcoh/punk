@@ -1,0 +1,60 @@
+module Example exposing (result)
+
+import Encode as E
+import Value
+
+
+request : Str
+request =
+    "{\"title\":\"Shopping\",\"body\":\"milk, bread\"}"
+
+
+field : Str -> List (Str, Value) -> Result Str Str
+field name fields =
+    case fields of
+        [] ->
+            Err "Missing field named `${name}`"
+
+        [(key, value), ..rest] ->
+            if key == name then
+                case value of
+                    JString text ->
+                        Ok text
+
+                    _ ->
+                        Err "Expected a string for `${name}`"
+
+            else
+                field name rest
+
+
+validate : Str -> Result Str Str
+validate input =
+    case try Value.parse input of
+        JObject fields ->
+            title =
+                try field "title" fields
+
+            body =
+                try field "body" fields
+
+            Ok
+                (E.object
+                    [ ("title", E.string title)
+                    , ("body", E.string body)
+                    ]
+                    |> E.encode 0
+                )
+
+        _ ->
+            Err "Expected a JSON object"
+
+
+result : Str
+result =
+    case validate request of
+        Ok text ->
+            text
+
+        Err problem ->
+            problem

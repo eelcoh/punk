@@ -6,16 +6,23 @@ result alongside the mdBook tutorial.
 
 ## Build locally
 
-With punk-lang v0.1.7 or later, mdBook 0.4.52, and Python 3.9 or later
-installed, run from the repository root.
+With a published punk-lang release, mdBook 0.4.52, Node.js, Python 3.9 or
+later, and the Zig version in `build.zig.zon`, run from the repository root.
+The browser runner takes its JSON sources from the installed v0.1.8 release.
 
 ```sh
+zig build browser-runner -Doptimize=ReleaseSmall \
+    -Dbrowser-json-source="$HOME/.punk/versions/v0.1.8/packages/json"
+PUNK="$(command -v punk)" zig build browser-counter
 sh docs/site/build.sh
 python3 -m http.server --bind 127.0.0.1 --directory docs/tutorial/book
 ```
 
 Open <http://localhost:8000/>. Set `PUNK` or `MDBOOK` to use a compiler or
-mdBook outside your `PATH`.
+mdBook outside your `PATH`. The site build compares browser results with
+compiled examples. Set `PUNK_PARITY` to use a separate native compiler for
+that check, as CI does to test the checkout while rendering the homepage
+with the published version.
 
 ## Update content
 

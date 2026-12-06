@@ -1,0 +1,10 @@
+app [update] { Platform: platform "./platform/main.roc" }
+
+
+update : U64 -> U64
+update count =
+    if count >= 999 then
+        0
+
+    else
+        count + 1

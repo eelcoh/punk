@@ -1,0 +1,37 @@
+module Example exposing (result)
+
+
+-- ANCHOR: still-to-buy
+type alias Item =
+    { name : Str, bought : Bool }
+
+
+stillToBuy : List Item -> List Str
+stillToBuy items =
+    items
+        |> List.filter isUnbought
+        |> List.map .name
+
+
+isUnbought : Item -> Bool
+isUnbought item =
+    not item.bought
+
+
+-- ANCHOR_END: still-to-buy
+result : List Str
+result =
+    stillToBuy shopping
+
+
+shopping : List Item
+shopping =
+    [ { name = "Bread", bought = True }
+    , { name = "Milk", bought = milkBought }
+    , { name = "Apples", bought = False }
+    ]
+
+
+milkBought : Bool
+milkBought =
+    False

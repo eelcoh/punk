@@ -1,0 +1,12 @@
+module Example exposing (result)
+
+import Encode as E
+
+
+result : Str
+result =
+    E.object
+        [ ("title", E.string "Shopping")
+        , ("items", E.list E.string ["milk", "bread"])
+        ]
+        |> E.encode 0

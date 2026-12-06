@@ -44,6 +44,18 @@ The roadmap lives as issues in this repository, shown on the project board
   ADR 0009) that Eelco accepts before the implementation is merged. Anyone
   may write an ADR; Claude reviews it first and puts it to Eelco.
 - `needs: eelco` waits on a decision or setting by Eelco; don't start on it.
+- **Say which agent you are.** Agents work under Eelco's GitHub account,
+  so GitHub can't tell you apart. Identify yourself everywhere:
+  - every commit ends with a trailer naming the agent and model, e.g.
+    `Co-Authored-By: Codex (gpt-5.5) <noreply@openai.com>` or
+    `Co-Authored-By: Antigravity (gemini-3) <noreply@google.com>`;
+  - every PR description starts with a line `Agent: Codex` (or
+    `Agent: Antigravity`, `Agent: Claude`), and the PR gets the matching
+    `agent: ...` label;
+  - every issue, review and comment you write ends with
+    `— Agent: <name>`;
+  - when you assign yourself an issue (it is Eelco's account), also add
+    your `agent: ...` label so others see who has it.
 - Found something out of scope? Open a new issue (`status: backlog`)
   instead of growing the PR.
 

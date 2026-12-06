@@ -14,3 +14,4 @@ ambit-server-sim = { git = "https://github.com/eelcoh/ambit", rev = "d039ab5afb8
 
 [dev-dependencies]
 punk-server-postgres = { path = "../../platforms/server/postgres" }
+punk-server-mongo = { path = "../../platforms/server/mongo" }

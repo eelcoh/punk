@@ -739,9 +739,16 @@ back open transactions. Stack overflow is tracked separately.
 [ADR 0009](../../docs/adr/0009-request-isolation.md) ·
 [Stack overflow #157](https://github.com/eelcoh/punk/issues/157)
 
-`memory` is for the deployment. The outbound HTTP client caps its timeout
-using `request-timeout`. A deadline for the incoming handler is tracked in
-[#156](https://github.com/eelcoh/punk/issues/156).
+`request-timeout` (default 30 s, must be greater than zero) bounds incoming
+request handling across Postgres (`SET LOCAL statement_timeout`, pool wait, and
+connect timeout), Mongo (`max_time` and client-side `tokio::time::timeout`),
+outbound HTTP (sharing one request budget alongside the per-call cap), and
+cooperative Roc allocation checks. A request cut off at its deadline answers
+`504 Gateway Timeout`, frees its Roc allocations, and rolls back open
+transactions; a handler that finishes past the deadline without hitting a
+cutoff delivers its response and logs a warning. A pure non-allocating CPU loop
+still holds its worker until it finishes or traps. `memory` is for the
+deployment. [ADR 0010](../../docs/adr/0010-incoming-request-timeout.md)
 
 ## Not there yet
 

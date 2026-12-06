@@ -832,6 +832,11 @@ pub extern "C" fn roc_config_settings() -> RocList<RocPair> {
 }
 
 /// Returns true and arms `Trap::Timeout` when the running request's deadline has elapsed.
+///
+/// Hosted functions also mark a timeout when a capability returns an error after the deadline: any
+/// error coinciding with an expired deadline intentionally becomes `504` under ADR 0010's "cut off
+/// at the deadline" rule (whereas a call that succeeds past the deadline still lets the handler
+/// deliver its finished response with a warning log).
 fn request_timed_out() -> bool {
     if punk_roc_abi::request::deadline_elapsed() {
         punk_roc_abi::request::mark_timeout();

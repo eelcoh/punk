@@ -257,16 +257,13 @@ impl Database for Postgres {
         sql: &str,
         params: &[Value],
     ) -> Result<Rows, DbError> {
-        // When a per-request deadline is tighter than the connection's session statement_timeout,
-        // wrap even standalone queries in a short transaction so SET LOCAL statement_timeout is
-        // automatically restored by Postgres when the transaction ends (ADR 0010).
-        let needs_local_timeout =
-            match (punk_server::remaining_timeout(), self.pool.statement_timeout) {
-                (Some(rem), Some(pool_timeout)) => rem < pool_timeout,
-                (Some(_), None) => true,
-                (None, _) => false,
-            };
-        if settings.is_empty() && !needs_local_timeout {
+        // When a per-request deadline is meaningfully tighter than the connection's session
+        // statement_timeout, wrap even standalone queries in a short transaction so SET LOCAL
+        // statement_timeout is automatically restored by Postgres when the transaction ends
+        // (ADR 0010).
+        let needs_local = punk_server::remaining_timeout()
+            .is_some_and(|rem| needs_local_timeout(rem, self.pool.statement_timeout));
+        if settings.is_empty() && !needs_local {
             let mut conn = self.pool.take()?;
             let result = run(&mut conn, sql, params);
             self.pool.give_back(conn);
@@ -292,9 +289,29 @@ impl Database for Postgres {
         let mut tx = PgTransaction {
             pool: Arc::clone(&self.pool),
             conn: Some(conn),
+            last_local_timeout_ms: None,
         };
         let conn = tx.conn.as_mut().expect("just set");
-        conn.client.batch_execute("BEGIN").map_err(db_error)?;
+        let initial_local_ms = match punk_server::remaining_timeout() {
+            Some(rem) if rem.is_zero() => {
+                punk_server::mark_request_timeout();
+                return Err(DbError::new("57014", "request timed out"));
+            }
+            Some(rem) if needs_local_timeout(rem, self.pool.statement_timeout) => {
+                let cap = self.pool.statement_timeout.map_or(rem, |t| t.min(rem));
+                Some(statement_timeout_ms(cap))
+            }
+            _ => None,
+        };
+        if let Some(ms) = initial_local_ms {
+            // Send BEGIN and SET LOCAL in one round trip (directly on the connection, never as app SQL / P303).
+            conn.client
+                .batch_execute(&format!("BEGIN; SET LOCAL statement_timeout = {ms}"))
+                .map_err(db_error)?;
+            tx.last_local_timeout_ms = Some(ms);
+        } else {
+            conn.client.batch_execute("BEGIN").map_err(db_error)?;
+        }
         for (name, value) in settings {
             conn.client
                 .execute(
@@ -307,11 +324,26 @@ impl Database for Postgres {
     }
 }
 
+/// True when `remaining` is meaningfully tighter than the connection's session
+/// `statement_timeout`, so a standalone query should wrap in a short transaction with `SET LOCAL`.
+/// Skipping wrapping within 5% (capped at 250 ms) avoids three extra round trips for fresh
+/// requests under the default 30 s request-timeout and 30 s pool `statement_timeout`.
+fn needs_local_timeout(remaining: Duration, pool_timeout: Option<Duration>) -> bool {
+    match pool_timeout {
+        None => true,
+        Some(pool) => {
+            let slack = (pool / 20).min(Duration::from_millis(250));
+            remaining.saturating_add(slack) < pool
+        }
+    }
+}
+
 /// A transaction on a connection of the pool, with the settings it began with, which end with
 /// it. Dropped without a commit, it rolls back; either way the connection goes back to the pool.
 struct PgTransaction {
     pool: Arc<Pool>,
     conn: Option<Connection>,
+    last_local_timeout_ms: Option<u64>,
 }
 
 impl Transaction for PgTransaction {
@@ -327,13 +359,14 @@ impl Transaction for PgTransaction {
                     let cap = self.pool.statement_timeout.map_or(rem, |t| t.min(rem));
                     if self.pool.statement_timeout.is_none_or(|t| rem < t) {
                         capped_by_request = true;
-                        // Issued directly on the connection by the host, never as app SQL (P303).
-                        conn.client
-                            .batch_execute(&format!(
-                                "SET LOCAL statement_timeout = {}",
-                                statement_timeout_ms(cap)
-                            ))
-                            .map_err(db_error)?;
+                        let ms = statement_timeout_ms(cap);
+                        if self.last_local_timeout_ms.is_none_or(|prev| ms < prev) {
+                            // Issued directly on the connection by the host, never as app SQL (P303).
+                            conn.client
+                                .batch_execute(&format!("SET LOCAL statement_timeout = {ms}"))
+                                .map_err(db_error)?;
+                            self.last_local_timeout_ms = Some(ms);
+                        }
                     }
                 }
                 let result = run(conn, sql, params);

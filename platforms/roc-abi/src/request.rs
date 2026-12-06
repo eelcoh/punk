@@ -20,7 +20,9 @@ use std::ptr;
 
 use crate::{Node, free_node, with_thread_limit};
 
-/// The registers a call must preserve, the stack pointer and the return address.
+/// The registers a call must preserve, the stack pointer and the return address. Not the
+/// floating-point control registers (MXCSR and the x87 control word on x86-64, FPCR on
+/// AArch64): Roc code doesn't change them, so an escape finds them as the call left them.
 #[repr(C, align(16))]
 struct Registers([u64; 24]);
 
@@ -320,6 +322,11 @@ pub fn guarded<F: FnOnce() -> R, R>(limit: Option<usize>, f: F) -> Result<R, Tra
         (node.prev, node.next) = (node_ptr, node_ptr);
         let mut registers = Registers([0; 24]);
 
+        // After a normal return, the allocations the call left behind stay linked to each other
+        // in a ring without the boundary's node. That is safe because a Roc value is freed on
+        // one thread at a time (Roc values never cross threads; `Sim.together!` hands its
+        // threads Rust values). Two threads freeing two nodes of one ring at the same time
+        // would race on `prev`/`next`.
         struct Restore {
             boundary: *const Registers,
             ring: *mut Node,

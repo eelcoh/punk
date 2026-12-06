@@ -1,6 +1,6 @@
 # ADR 0001: Integer Overflow and Crash-Free Arithmetic Policy
 
-- **Status**: Proposed (input for [#45](https://github.com/eelcoh/punk/issues/45), [#49](https://github.com/eelcoh/punk/issues/49), [#53](https://github.com/eelcoh/punk/issues/53))
+- **Status**: Decided by [ADR 0009](0009-request-isolation.md) (was input for [#45](https://github.com/eelcoh/punk/issues/45), [#49](https://github.com/eelcoh/punk/issues/49), [#53](https://github.com/eelcoh/punk/issues/53))
 - **Decision**: taken in [ADR 0009](0009-request-isolation.md): `+`, `-`, `*` keep Roc's meaning (trap on overflow), and a trap ends only its request, with a 500, instead of the process. `x // 0 == 0` stays.
 - **Context**: Security model T4 (`docs/security.md`), Track 2 availability hardening
 

@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
-use ambit_server_sim::{MemKv, SeededRandom, SimClock, get};
+use ambit_server_sim::{MemKv, SeededRandom, SimClock, get, post};
 use punk_server::{
     App, Change, Comparison, Database, DbError, Doc, Documents, Filter, Handler, Order, Rows,
     Search, Settings, Value, thread_live_bytes,
@@ -369,6 +369,11 @@ fn integer_overflow_ends_only_its_request() {
     assert_trapped(&app, "/underflow?-2");
     assert_response(&app, "/times?1", 200, "4611686018427387904");
     assert_trapped(&app, "/times?2");
+    // The request's own arguments are freed too: a 1 MiB body the app never reached.
+    let before = thread_live_bytes();
+    let response = app.handle(post("/overflow?1", vec![b'x'; 1 << 20]));
+    assert_eq!(response.status().as_u16(), 500);
+    assert_eq!(thread_live_bytes(), before, "the body leaked");
     // The same app, the same thread: still answers.
     assert_response(&app, "/clock", 200, "0");
 }

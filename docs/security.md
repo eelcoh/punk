@@ -216,7 +216,12 @@ A client makes the server slow, or stops it.
   and empty text for `String.repeat`.
   [JSON nesting #74](https://github.com/eelcoh/punk/issues/74) ·
   [Arithmetic and counts #100](https://github.com/eelcoh/punk/issues/100)
-- **Limits.** Stack overflow still stops the process. A trap during startup
+- **Limits.** Stack overflow still stops the process. Proposed
+  [ADR 0011](adr/0011-linux-request-stack-overflow.md) addresses Linux
+  request stack exhaustion only; recovery is not a verified guarantee yet.
+  On Hermit, stack overflow remains process-fatal. The intended fix is
+  compiler-inserted stack checks in Punk Core / Rust backend (roadmap goal L).
+  A trap during startup
   or a host allocation failure also stops it. A slow handler holds its
   worker until it returns or traps. Rate limiting per client belongs at a
   proxy or other deployment boundary.

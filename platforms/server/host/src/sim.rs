@@ -964,7 +964,9 @@ mod world {
                 kv.clone(),
                 settings.clone(),
             ) {
-                Ok(app) => app.with_http_client(http_client.clone()),
+                Ok(app) => app
+                    .without_default_request_timeout()
+                    .with_http_client(http_client.clone()),
                 Err(bad) => return Outcome::Failed(bad.problems),
             };
             let mut tables = None;

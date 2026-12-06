@@ -161,17 +161,37 @@ impl Postgres {
 
 impl Pool {
     fn take(&self) -> Result<Connection, DbError> {
-        let deadline = Instant::now() + self.wait;
+        let req_remaining = punk_server::remaining_timeout();
+        if req_remaining == Some(Duration::ZERO) {
+            punk_server::mark_request_timeout();
+            return Err(DbError::new("57014", "request timed out"));
+        }
+        let wait = req_remaining.map_or(self.wait, |r| self.wait.min(r));
+        let deadline = Instant::now() + wait;
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             if let Some(conn) = state.idle.pop() {
                 return Ok(conn);
             }
             if state.open < self.max {
+                let conn_remaining = punk_server::remaining_timeout();
+                if conn_remaining == Some(Duration::ZERO) {
+                    punk_server::mark_request_timeout();
+                    return Err(DbError::new("57014", "request timed out"));
+                }
                 state.open += 1;
                 drop(state);
-                return match self
-                    .config
+                let mut config_override = None;
+                if let Some(rem) = conn_remaining {
+                    let capped = rem.max(Duration::from_millis(1));
+                    if self.config.get_connect_timeout().is_none_or(|t| capped < *t) {
+                        let mut cfg = self.config.clone();
+                        cfg.connect_timeout(capped);
+                        config_override = Some(cfg);
+                    }
+                }
+                let config = config_override.as_ref().unwrap_or(&self.config);
+                return match config
                     .connect(self.tls.clone())
                     .map_err(db_error)
                     .and_then(|client| checked(client, self.statement_timeout))
@@ -188,6 +208,10 @@ impl Pool {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
+                if punk_server::remaining_timeout() == Some(Duration::ZERO) {
+                    punk_server::mark_request_timeout();
+                    return Err(DbError::new("57014", "request timed out"));
+                }
                 return Err(DbError::new(
                     "53300",
                     format!("all {} connections to the database are busy", self.max),
@@ -233,7 +257,13 @@ impl Database for Postgres {
         sql: &str,
         params: &[Value],
     ) -> Result<Rows, DbError> {
-        if settings.is_empty() {
+        // When a per-request deadline is meaningfully tighter than the connection's session
+        // statement_timeout, wrap even standalone queries in a short transaction so SET LOCAL
+        // statement_timeout is automatically restored by Postgres when the transaction ends
+        // (ADR 0010).
+        let needs_local = punk_server::remaining_timeout()
+            .is_some_and(|rem| needs_local_timeout(rem, self.pool.statement_timeout));
+        if settings.is_empty() && !needs_local {
             let mut conn = self.pool.take()?;
             let result = run(&mut conn, sql, params);
             self.pool.give_back(conn);
@@ -259,9 +289,29 @@ impl Database for Postgres {
         let mut tx = PgTransaction {
             pool: Arc::clone(&self.pool),
             conn: Some(conn),
+            last_local_timeout_ms: None,
         };
         let conn = tx.conn.as_mut().expect("just set");
-        conn.client.batch_execute("BEGIN").map_err(db_error)?;
+        let initial_local_ms = match punk_server::remaining_timeout() {
+            Some(rem) if rem.is_zero() => {
+                punk_server::mark_request_timeout();
+                return Err(DbError::new("57014", "request timed out"));
+            }
+            Some(rem) if needs_local_timeout(rem, self.pool.statement_timeout) => {
+                let cap = self.pool.statement_timeout.map_or(rem, |t| t.min(rem));
+                Some(statement_timeout_ms(cap))
+            }
+            _ => None,
+        };
+        if let Some(ms) = initial_local_ms {
+            // Send BEGIN and SET LOCAL in one round trip (directly on the connection, never as app SQL / P303).
+            conn.client
+                .batch_execute(&format!("BEGIN; SET LOCAL statement_timeout = {ms}"))
+                .map_err(db_error)?;
+            tx.last_local_timeout_ms = Some(ms);
+        } else {
+            conn.client.batch_execute("BEGIN").map_err(db_error)?;
+        }
         for (name, value) in settings {
             conn.client
                 .execute(
@@ -274,22 +324,69 @@ impl Database for Postgres {
     }
 }
 
+/// True when `remaining` is meaningfully tighter than the connection's session
+/// `statement_timeout`, so a standalone query should wrap in a short transaction with `SET LOCAL`.
+/// Skipping wrapping within 5% (capped at 250 ms) avoids three extra round trips for fresh
+/// requests under the default 30 s request-timeout and 30 s pool `statement_timeout`.
+fn needs_local_timeout(remaining: Duration, pool_timeout: Option<Duration>) -> bool {
+    match pool_timeout {
+        None => true,
+        Some(pool) => {
+            let slack = (pool / 20).min(Duration::from_millis(250));
+            remaining.saturating_add(slack) < pool
+        }
+    }
+}
+
 /// A transaction on a connection of the pool, with the settings it began with, which end with
 /// it. Dropped without a commit, it rolls back; either way the connection goes back to the pool.
 struct PgTransaction {
     pool: Arc<Pool>,
     conn: Option<Connection>,
+    last_local_timeout_ms: Option<u64>,
 }
 
 impl Transaction for PgTransaction {
     fn run(&mut self, sql: &str, params: &[Value]) -> Result<Rows, DbError> {
         match self.conn.as_mut() {
-            Some(conn) => run(conn, sql, params),
+            Some(conn) => {
+                let mut capped_by_request = false;
+                if let Some(rem) = punk_server::remaining_timeout() {
+                    if rem.is_zero() {
+                        punk_server::mark_request_timeout();
+                        return Err(DbError::new("57014", "request timed out"));
+                    }
+                    let cap = self.pool.statement_timeout.map_or(rem, |t| t.min(rem));
+                    if self.pool.statement_timeout.is_none_or(|t| rem < t) {
+                        capped_by_request = true;
+                        let ms = statement_timeout_ms(cap);
+                        if self.last_local_timeout_ms.is_none_or(|prev| ms < prev) {
+                            // Issued directly on the connection by the host, never as app SQL (P303).
+                            conn.client
+                                .batch_execute(&format!("SET LOCAL statement_timeout = {ms}"))
+                                .map_err(db_error)?;
+                            self.last_local_timeout_ms = Some(ms);
+                        }
+                    }
+                }
+                let result = run(conn, sql, params);
+                if let Err(ref err) = result
+                    && capped_by_request
+                    && err.code == "57014"
+                {
+                    punk_server::mark_request_timeout();
+                }
+                result
+            }
             None => Err(DbError::new("25000", "the transaction has ended")),
         }
     }
 
     fn commit(mut self: Box<Self>) -> Result<(), DbError> {
+        if punk_server::remaining_timeout() == Some(Duration::ZERO) {
+            punk_server::mark_request_timeout();
+            return Err(DbError::new("57014", "request timed out"));
+        }
         let Some(mut conn) = self.conn.take() else {
             return Err(DbError::new("25000", "the transaction has ended"));
         };
@@ -319,12 +416,13 @@ impl Drop for PgTransaction {
 }
 
 /// Converts a statement timeout into milliseconds for Postgres (`SET statement_timeout`),
-/// rounding sub-millisecond non-zero durations up to 1 ms so they do not disable the timeout.
+/// rounding non-zero durations up to the next millisecond so sub-millisecond remainders do not
+/// truncate to zero (which would disable the timeout) or fire early.
 fn statement_timeout_ms(timeout: Duration) -> u64 {
     if timeout.is_zero() {
         return 0;
     }
-    let ms = timeout.as_millis().max(1);
+    let ms = timeout.as_nanos().div_ceil(1_000_000).max(1);
     ms.min(i32::MAX as u128) as u64
 }
 

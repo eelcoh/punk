@@ -235,9 +235,7 @@ fn tls_checks_the_servers_certificate() {
             "punk_tls",
         )?;
         mongo
-            .database()
-            .run_command(doc! { "ping": 1 })
-            .run()
+            .block_on(mongo.database().run_command(doc! { "ping": 1 }))
             .map_err(mongo_error)
     };
     // With the authority that signed it.
@@ -294,7 +292,9 @@ fn a_transaction_holds_all_its_changes_or_none() {
 }
 
 fn index_names(db: &Mongo, collection: &str) -> Vec<String> {
-    let mut names: Vec<String> = db.collection(collection).list_index_names().run().unwrap();
+    let mut names: Vec<String> = db
+        .block_on(db.collection(collection).list_index_names())
+        .unwrap();
     names.sort();
     names
 }
@@ -446,13 +446,11 @@ fn lookups_and_groups() {
         ]);
         db.insert("links", &doc).unwrap();
     }
-    db.collection("people")
-        .insert_many([
-            doc! { "_id": "ann", "name": "Ann" },
-            doc! { "_id": "bob", "name": "Bob" },
-        ])
-        .run()
-        .unwrap();
+    db.block_on(db.collection("people").insert_many([
+        doc! { "_id": "ann", "name": "Ann" },
+        doc! { "_id": "bob", "name": "Bob" },
+    ]))
+    .unwrap();
     let by_owner = Stage::Group {
         key: "owner".into(),
         fields: vec![
@@ -534,4 +532,129 @@ fn lookups_and_groups() {
         ..every()
     };
     assert_eq!(db.aggregate_count("links", &none, &[]).unwrap(), 0);
+}
+
+#[test]
+fn client_side_timeout_cancels_unresponsive_server_within_request_deadline() {
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+
+    // A local TCP tarpit: accepts connections and never replies, simulating a stalled Mongo
+    // server where server-side maxTimeMS cannot help.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    listener.set_nonblocking(true).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_accept = Arc::clone(&stop);
+    let tarpit = std::thread::spawn(move || {
+        let mut held = Vec::new();
+        while !stop_accept.load(Ordering::Relaxed) {
+            if let Ok((stream, _)) = listener.accept() {
+                held.push(stream);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(held);
+    });
+
+    let db = Mongo::connect(
+        &format!("mongodb://127.0.0.1:{port}/?serverSelectionTimeoutMS=5000&connectTimeoutMS=5000"),
+        "punk_mongo_tarpit",
+    )
+    .unwrap()
+    .allow("items", Access::ReadWrite);
+
+    let started = Instant::now();
+    let err = punk_server::with_request_deadline(Duration::from_millis(100), || {
+        db.find("items", &every())
+    })
+    .unwrap_err();
+    let elapsed = started.elapsed();
+
+    stop.store(true, Ordering::Relaxed);
+    tarpit.join().unwrap();
+
+    assert_eq!(err.code, "50", "expected timeout code 50, got: {err:?}");
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "client-side timeout should stop near 100ms, took {elapsed:?}"
+    );
+}
+
+#[test]
+fn request_deadline_cancels_slow_mongo_operation_rolls_back_and_keeps_others_running() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+
+    let Some(db) = testing::database(
+        "punk_mongo_timeout",
+        &[
+            ("items", Access::ReadWrite),
+            ("slow", Access::Read),
+            ("fast", Access::ReadWrite),
+        ],
+    ) else {
+        return;
+    };
+    let db = Arc::new(db);
+
+    // Pre-create `items` before starting a transaction and seed `slow` with enough matching rows
+    // that a self-$lookup takes several seconds on Mongo unless cancelled by max_time / timeout.
+    db.block_on(db.database().create_collection("items")).unwrap();
+    db.insert("fast", &object(&[("_id", text("ok"))])).unwrap();
+    let pad = "x".repeat(200);
+    let seed: Vec<Document> = (0..3000)
+        .map(|i| doc! { "_id": i, "k": 1, "pad": &pad })
+        .collect();
+    db.block_on(db.collection("slow").insert_many(seed)).unwrap();
+
+    let slow_lookup = Stage::Lookup {
+        from: "slow".into(),
+        local_field: "k".into(),
+        foreign_field: "k".into(),
+        as_field: "joined".into(),
+    };
+
+    // Concurrent fast queries on the same client keep succeeding while the slow one times out.
+    let done = Arc::new(AtomicBool::new(false));
+    let worker_done = Arc::clone(&done);
+    let worker_db = Arc::clone(&db);
+    let worker = std::thread::spawn(move || {
+        let mut served = 0usize;
+        while !worker_done.load(Ordering::Relaxed) || served < 5 {
+            assert_eq!(worker_db.count("fast", &every()).unwrap(), 1);
+            served += 1;
+        }
+        served
+    });
+
+    let started = Instant::now();
+    let err = punk_server::with_request_deadline(Duration::from_millis(120), || {
+        let tx = db.begin()?;
+        tx.insert("items", &object(&[("_id", text("should-rollback"))]))?;
+        let res = tx.aggregate("slow", &every(), std::slice::from_ref(&slow_lookup));
+        match res {
+            Ok(_) => tx.commit(),
+            Err(e) => {
+                let _ = tx.rollback();
+                Err(e)
+            }
+        }
+    })
+    .unwrap_err();
+    let elapsed = started.elapsed();
+
+    done.store(true, Ordering::Relaxed);
+    let served = worker.join().unwrap();
+    assert!(served >= 5, "concurrent fast Mongo queries must succeed");
+    assert_eq!(err.code, "50", "expected timeout code 50, got: {err:?}");
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "slow Mongo transaction should cancel near 120ms, took {elapsed:?}"
+    );
+    // The insert before the slow lookup must have been rolled back.
+    assert_eq!(db.count("items", &every()).unwrap(), 0);
 }

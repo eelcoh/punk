@@ -597,7 +597,7 @@ collections = ["links"]
 [limits]
 memory = "128Mi"        # whole-process budget for the deployment
 request-memory = "32Mi" # live Roc allocations for one request
-request-timeout = "5s"  # used to cap outbound HTTP time
+request-timeout = "5s"  # incoming request deadline (default 30s)
 request-body = "1Mi"    # maximum HTTP request body
 ```
 
@@ -613,10 +613,14 @@ handler. An integer overflow, Roc trap, or breach of `request-memory`
 ends the request with 500 and frees its remaining Roc allocations.
 [ADR 0009](https://github.com/eelcoh/punk/blob/main/docs/adr/0009-request-isolation.md)
 
-The configured outbound HTTP client uses half of `request-timeout`, with
-a minimum of 1 ms and a maximum of 10 s. Incoming handler deadlines are
-tracked in [#156](https://github.com/eelcoh/punk/issues/156). The deployment
-is responsible for enforcing `memory` across the whole process or VM.
+`request-timeout` (default 30 s, must be greater than zero) bounds incoming
+request handling across Postgres, Mongo, outbound HTTP (which also caps each
+call at half of `request-timeout`, between 1 ms and 10 s), and allocating Roc
+loops; a request cut off at its deadline answers 504, frees its allocations,
+and rolls back open transactions.
+[ADR 0010](https://github.com/eelcoh/punk/blob/main/docs/adr/0010-incoming-request-timeout.md)
+The deployment is responsible for enforcing `memory` across the whole process
+or VM.
 
 ## The platform
 

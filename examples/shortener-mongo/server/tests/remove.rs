@@ -42,9 +42,7 @@ fn create(app: &impl Handler, url: &str) -> String {
 }
 
 fn count(db: &Mongo, collection: &str) -> u64 {
-    db.collection(collection)
-        .count_documents(doc! {})
-        .run()
+    db.block_on(db.collection(collection).count_documents(doc! {}))
         .unwrap()
 }
 
@@ -59,9 +57,7 @@ fn a_removed_link_moves_to_removed() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(count(&db, "links"), 1);
     let kept = db
-        .collection("removed")
-        .find_one(doc! { "_id": &id })
-        .run()
+        .block_on(db.collection("removed").find_one(doc! { "_id": &id }))
         .unwrap()
         .expect("the link is in removed");
     assert_eq!(kept.get_str("url").unwrap(), "https://example.com/a");

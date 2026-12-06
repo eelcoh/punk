@@ -1,0 +1,46 @@
+name: Setup Rust cache
+description: Export a shared CARGO_TARGET_DIR and cache Cargo registry, git db, and compiled artifacts.
+
+inputs:
+  scope:
+    description: Cache namespace for this job (e.g. cli-host, hosts, examples, new, hermit, upstream).
+    required: true
+  key-hash:
+    description: Hash of lockfiles and toolchain files for the cache key.
+    required: true
+  target-dir:
+    description: Shared Cargo target directory path (defaults to $GITHUB_WORKSPACE/target/ci).
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Configure Cargo environment
+      id: cargo-env
+      shell: sh
+      env:
+        INPUT_TARGET_DIR: ${{ inputs.target-dir }}
+      run: |
+        cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+        target_dir="${INPUT_TARGET_DIR:-$GITHUB_WORKSPACE/target/ci}"
+        {
+          echo "cargo-home=$cargo_home"
+          echo "target-dir=$target_dir"
+        } >> "$GITHUB_OUTPUT"
+        {
+          echo "CARGO_TARGET_DIR=$target_dir"
+          echo "CARGO_INCREMENTAL=0"
+        } >> "$GITHUB_ENV"
+
+    - name: Cache Cargo registry and target directory
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # ratchet:actions/cache@v6.1.0
+      with:
+        path: |
+          ${{ steps.cargo-env.outputs.cargo-home }}/registry/index
+          ${{ steps.cargo-env.outputs.cargo-home }}/registry/cache
+          ${{ steps.cargo-env.outputs.cargo-home }}/git/db
+          ${{ steps.cargo-env.outputs.target-dir }}
+        key: rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.scope }}-${{ inputs.key-hash }}
+        restore-keys: |
+          rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.scope }}-

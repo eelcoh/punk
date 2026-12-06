@@ -51,9 +51,7 @@ fn the_index_on_visits_is_there() {
         return;
     };
     let names = db
-        .collection(shortener::COLLECTION)
-        .list_index_names()
-        .run()
+        .block_on(db.collection(shortener::COLLECTION).list_index_names())
         .unwrap();
     assert!(names.contains(&"punk_visits".to_owned()), "{names:?}");
 }
@@ -96,9 +94,7 @@ fn the_most_visited_first() {
         )
     );
     let stored = db
-        .collection("links")
-        .find_one(doc! { "_id": &ids[1] })
-        .run()
+        .block_on(db.collection("links").find_one(doc! { "_id": &ids[1] }))
         .unwrap()
         .unwrap();
     assert_eq!(stored.get_i64("visits").unwrap(), 5);
@@ -111,9 +107,7 @@ fn an_unknown_link_counts_nothing() {
     };
     assert_eq!(app.handle(get("/zzzzzzz")).status(), StatusCode::NOT_FOUND);
     assert_eq!(
-        db.collection("links")
-            .count_documents(doc! {})
-            .run()
+        db.block_on(db.collection("links").count_documents(doc! {}))
             .unwrap(),
         0
     );

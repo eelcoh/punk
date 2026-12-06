@@ -3640,6 +3640,8 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
         .{ .toml = "[limits]\nrequest-memory = \"32MB\"\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: request-memory is a size (a number with Ki, Mi or Gi), as in request-memory = \"32Mi\"" },
         .{ .toml = "[limits]\nrequest-body = \"2Mi\"\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: request-body is at most \"1Mi\": the server answers 413 to a larger body before the app sees it, so \"2Mi\" would never apply" },
         .{ .toml = "[limits]\nrequest-body = \"99999999999999999999\"\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: request-body is at most \"1Mi\"" },
+        .{ .toml = "[limits]\nrequest-timeout = \"0ms\"\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: request-timeout must be greater than zero, as in request-timeout = \"5s\"" },
+        .{ .toml = "[limits]\nrequest-timeout = \"0s\"\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: request-timeout must be greater than zero, as in request-timeout = \"5s\"" },
         .{ .toml = "[network]\n", .path = "app/main.punk", .line = 1, .col = 1, .message = "P502: punk.toml, line 1: punk.toml has no table [network]" },
     };
     for (cases) |c| {

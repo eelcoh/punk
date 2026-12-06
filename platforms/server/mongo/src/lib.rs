@@ -20,19 +20,97 @@
 //!   or only the authorities in `tlsCAFile`.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::future::Future;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use ambit_lockdown::{Grant, Grants};
 pub use mongodb::bson;
 use mongodb::bson::{Bson, Document, doc};
 use mongodb::error::{ErrorKind, WriteFailure};
-use mongodb::options::{ClientOptions, ServerAddress, Tls, TlsOptions};
-use mongodb::sync::{Client, ClientSession, Database};
+use mongodb::options::{ClientOptions, ServerAddress, Tls, TlsOptions, TransactionOptions};
+use mongodb::{Client, ClientSession, Collection, Database};
 use punk_server::{
     Accumulator, Change, Comparison, DbError, Doc, Documents, DocumentsTransaction, Filter, Order,
     Search, Stage,
 };
+
+/// Shared Tokio runtime backing async MongoDB operations and client-side request deadlines.
+static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime for punk-server-mongo")
+});
+
+/// Short bounded timeout for aborting an open Mongo transaction on rollback/drop so rollbacks
+/// still complete after a request hits its deadline (ADR 0010).
+const ROLLBACK_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Converts a remaining request duration into a server-side `maxTimeMS` duration, rounding
+/// non-zero durations up to the next millisecond so sub-millisecond remainders do not truncate
+/// to zero.
+fn max_time_duration(remaining: Duration) -> Duration {
+    let ms = remaining
+        .as_nanos()
+        .div_ceil(1_000_000)
+        .max(1)
+        .min(i32::MAX as u128) as u64;
+    Duration::from_millis(ms)
+}
+
+/// Runs an async Mongo operation under the active incoming request deadline (ADR 0010).
+///
+/// Passes the remaining budget to `build` so operations that support server-side `maxTimeMS` can
+/// set it, and wraps the future in `tokio::time::timeout` so network stalls, server selection,
+/// writes, and commits are bounded on the client side as well.
+fn run_with_deadline<T, F>(build: impl FnOnce(Option<Duration>) -> F) -> Result<T, DbError>
+where
+    F: Future<Output = Result<T, mongodb::error::Error>>,
+{
+    let remaining = punk_server::remaining_timeout();
+    if remaining == Some(Duration::ZERO) {
+        punk_server::mark_request_timeout();
+        return Err(DbError::new("50", "request timed out"));
+    }
+    let max_time = remaining.map(max_time_duration);
+    let fut = build(max_time);
+    let outcome = RUNTIME.block_on(async move {
+        match remaining {
+            Some(limit) => match tokio::time::timeout(limit, fut).await {
+                Ok(res) => Ok(res.map_err(mongo_error)),
+                Err(_) => Err(()),
+            },
+            None => Ok(fut.await.map_err(mongo_error)),
+        }
+    });
+    match outcome {
+        Err(()) => {
+            punk_server::mark_request_timeout();
+            Err(DbError::new("50", "request timed out"))
+        }
+        Ok(Err(err)) => {
+            if remaining.is_some()
+                && (err.code == "50" || punk_server::remaining_timeout() == Some(Duration::ZERO))
+            {
+                punk_server::mark_request_timeout();
+            }
+            Err(err)
+        }
+        Ok(Ok(value)) => Ok(value),
+    }
+}
+
+/// Aborts a Mongo session's transaction under a short bounded timeout independent of the
+/// request's (possibly expired) deadline.
+fn abort_bounded(mut session: ClientSession) -> Result<(), DbError> {
+    RUNTIME.block_on(async move {
+        match tokio::time::timeout(ROLLBACK_TIMEOUT, session.abort_transaction()).await {
+            Ok(res) => res.map_err(mongo_error),
+            Err(_) => Err(DbError::new("50", "transaction rollback timed out")),
+        }
+    })
+}
 
 /// What the app may do with a collection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,8 +137,8 @@ impl Mongo {
     /// (`mongodb://app:password@localhost:27017`). The app may use no collection until
     /// [`Mongo::allow`] says so. Connecting doesn't wait for the server: an operation does.
     pub fn connect(uri: &str, database: &str) -> Result<Self, DbError> {
-        let mut options = ClientOptions::parse(uri)
-            .run()
+        let mut options = RUNTIME
+            .block_on(async { ClientOptions::parse(uri).await })
             .map_err(|e| DbError::new("2", format!("bad connection string: {e}")))?;
         options
             .server_selection_timeout
@@ -75,7 +153,10 @@ impl Mongo {
         let srv = uri.starts_with("mongodb+srv://");
         let tls = srv || matches!(options.tls, Some(Tls::Enabled(_)));
         let hosts = options.hosts.clone();
-        let client = Client::with_options(options).map_err(mongo_error)?;
+        let client = {
+            let _guard = RUNTIME.enter();
+            Client::with_options(options).map_err(mongo_error)?
+        };
         Ok(Self {
             database: client.database(database),
             client,
@@ -84,6 +165,12 @@ impl Mongo {
             srv,
             tls,
         })
+    }
+
+    /// Runs an async Mongo driver action or future on the crate's internal Tokio runtime, for
+    /// wiring and tests that call [`Mongo::collection`] or [`Mongo::database`] directly.
+    pub fn block_on<F: std::future::IntoFuture>(&self, future: F) -> F::Output {
+        RUNTIME.block_on(future.into_future())
     }
 
     /// Whether the connection has TLS (the wiring logs it).
@@ -99,7 +186,7 @@ impl Mongo {
 
     /// The collection as the driver gives it, for the wiring and for tests (indexes, setup,
     /// checks): not limited to what the app may do.
-    pub fn collection(&self, name: &str) -> mongodb::sync::Collection<Document> {
+    pub fn collection(&self, name: &str) -> Collection<Document> {
         self.database.collection(name)
     }
 
@@ -118,9 +205,8 @@ impl Mongo {
                     .build(),
             )
             .build();
-        self.collection(collection)
-            .create_index(index)
-            .run()
+        let coll = self.collection(collection);
+        self.block_on(coll.create_index(index))
             .map(|_| ())
             .map_err(mongo_error)
     }
@@ -134,125 +220,116 @@ impl Mongo {
     /// to the collections the app may use.
     pub fn apply(&self, mongo_json: &str) -> Result<(), DbError> {
         let schema = schema::parse(mongo_json)?;
-        let existing = self
-            .database
-            .list_collection_names()
-            .run()
-            .map_err(mongo_error)?;
-        for collection in &schema {
-            if !existing.contains(&collection.name) {
-                match self.database.create_collection(&collection.name).run() {
-                    Ok(()) => tracing::info!(collection = collection.name, "collection made"),
-                    // Made by another server at the same moment.
-                    Err(e) if mongo_error(e.clone()).code == "48" => {}
-                    Err(e) => return Err(mongo_error(e)),
-                }
-            }
-        }
-        let mut names = existing;
-        for collection in &schema {
-            if !names.contains(&collection.name) {
-                names.push(collection.name.clone());
-            }
-        }
-        let validators: HashMap<String, Option<Document>> = self
-            .database
-            .list_collections()
-            .run()
-            .map_err(mongo_error)?
-            .map(|spec| {
-                spec.map(|spec| {
-                    let validator = spec.options.validator;
-                    (spec.name, validator)
-                })
-            })
-            .collect::<Result<_, _>>()
-            .map_err(mongo_error)?;
-        for name in &names {
-            let declared = schema.iter().find(|c| &c.name == name);
-            // The validator: the one declared, or none when punk's is no longer declared.
-            let have = validators.get(name).cloned().flatten();
-            let punks = have
-                .as_ref()
-                .and_then(|v| v.get_document("$jsonSchema").ok())
-                .and_then(|s| s.get_str("title").ok())
-                == Some("punk");
-            let want = declared.and_then(|c| c.validator.clone());
-            let set = match &want {
-                Some(want) => {
-                    have.as_ref()
-                        .and_then(|v| v.get_document("$jsonSchema").ok())
-                        != Some(want)
-                }
-                None => punks,
-            };
-            if set {
-                let validator = match want {
-                    Some(want) => doc! { "$jsonSchema": want },
-                    None => Document::new(),
-                };
-                self.database
-                    .run_command(doc! {
-                        "collMod": name,
-                        "validator": validator,
-                        "validationLevel": "strict",
-                        "validationAction": "error",
-                    })
-                    .run()
-                    .map_err(mongo_error)?;
-                tracing::info!(collection = name, "validator set");
-            }
-            let coll = self.collection(name);
-            let declared: &[schema::Index] = declared.map(|c| c.indexes.as_slice()).unwrap_or(&[]);
-            let indexes: Vec<mongodb::IndexModel> = coll
-                .list_indexes()
-                .run()
-                .map_err(mongo_error)?
-                .collect::<Result<_, _>>()
+        self.block_on(async {
+            let existing = self
+                .database
+                .list_collection_names()
+                .await
                 .map_err(mongo_error)?;
-            for index in &indexes {
-                let Some(have) = index.options.as_ref().and_then(|o| o.name.clone()) else {
-                    continue;
+            for collection in &schema {
+                if !existing.contains(&collection.name) {
+                    match self.database.create_collection(&collection.name).await {
+                        Ok(()) => tracing::info!(collection = collection.name, "collection made"),
+                        // Made by another server at the same moment.
+                        Err(e) if mongo_error(e.clone()).code == "48" => {}
+                        Err(e) => return Err(mongo_error(e)),
+                    }
+                }
+            }
+            let mut names = existing;
+            for collection in &schema {
+                if !names.contains(&collection.name) {
+                    names.push(collection.name.clone());
+                }
+            }
+            let mut validators: HashMap<String, Option<Document>> = HashMap::new();
+            let mut specs = self.database.list_collections().await.map_err(mongo_error)?;
+            while specs.advance().await.map_err(mongo_error)? {
+                let spec = specs.deserialize_current().map_err(mongo_error)?;
+                validators.insert(spec.name, spec.options.validator);
+            }
+            for name in &names {
+                let declared = schema.iter().find(|c| &c.name == name);
+                // The validator: the one declared, or none when punk's is no longer declared.
+                let have = validators.get(name).cloned().flatten();
+                let punks = have
+                    .as_ref()
+                    .and_then(|v| v.get_document("$jsonSchema").ok())
+                    .and_then(|s| s.get_str("title").ok())
+                    == Some("punk");
+                let want = declared.and_then(|c| c.validator.clone());
+                let set = match &want {
+                    Some(want) => {
+                        have.as_ref()
+                            .and_then(|v| v.get_document("$jsonSchema").ok())
+                            != Some(want)
+                    }
+                    None => punks,
                 };
-                if have.starts_with("punk_") && !declared.iter().any(|d| d.name() == have) {
-                    coll.drop_index(&have).run().map_err(mongo_error)?;
-                    tracing::info!(collection = name, index = have, "index dropped");
+                if set {
+                    let validator = match want {
+                        Some(want) => doc! { "$jsonSchema": want },
+                        None => Document::new(),
+                    };
+                    self.database
+                        .run_command(doc! {
+                            "collMod": name,
+                            "validator": validator,
+                            "validationLevel": "strict",
+                            "validationAction": "error",
+                        })
+                        .await
+                        .map_err(mongo_error)?;
+                    tracing::info!(collection = name, "validator set");
+                }
+                let coll = self.collection(name);
+                let declared: &[schema::Index] =
+                    declared.map(|c| c.indexes.as_slice()).unwrap_or(&[]);
+                let mut indexes: Vec<mongodb::IndexModel> = Vec::new();
+                let mut index_cursor = coll.list_indexes().await.map_err(mongo_error)?;
+                while index_cursor.advance().await.map_err(mongo_error)? {
+                    indexes.push(index_cursor.deserialize_current().map_err(mongo_error)?);
+                }
+                for index in &indexes {
+                    let Some(have) = index.options.as_ref().and_then(|o| o.name.clone()) else {
+                        continue;
+                    };
+                    if have.starts_with("punk_") && !declared.iter().any(|d| d.name() == have) {
+                        coll.drop_index(&have).await.map_err(mongo_error)?;
+                        tracing::info!(collection = name, index = have, "index dropped");
+                    }
+                }
+                for want in declared {
+                    let keys = want.keys();
+                    let there = indexes.iter().any(|index| {
+                        let unique = index
+                            .options
+                            .as_ref()
+                            .and_then(|o| o.unique)
+                            .unwrap_or(false);
+                        index.keys == keys && unique == want.unique
+                    });
+                    if there {
+                        continue;
+                    }
+                    let model = mongodb::IndexModel::builder()
+                        .keys(keys)
+                        .options(
+                            mongodb::options::IndexOptions::builder()
+                                .name(want.name())
+                                .unique(want.unique)
+                                .build(),
+                        )
+                        .build();
+                    coll.create_index(model).await.map_err(mongo_error)?;
+                    tracing::info!(collection = name, index = want.name(), "index made");
                 }
             }
-            for want in declared {
-                let keys = want.keys();
-                let there = indexes.iter().any(|index| {
-                    let unique = index
-                        .options
-                        .as_ref()
-                        .and_then(|o| o.unique)
-                        .unwrap_or(false);
-                    index.keys == keys && unique == want.unique
-                });
-                if there {
-                    continue;
-                }
-                let model = mongodb::IndexModel::builder()
-                    .keys(keys)
-                    .options(
-                        mongodb::options::IndexOptions::builder()
-                            .name(want.name())
-                            .unique(want.unique)
-                            .build(),
-                    )
-                    .build();
-                coll.create_index(model).run().map_err(mongo_error)?;
-                tracing::info!(collection = name, index = want.name(), "index made");
-            }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
-    fn may(
-        &self,
-        collection: &str,
-        write: bool,
-    ) -> Result<mongodb::sync::Collection<Document>, DbError> {
+    fn may(&self, collection: &str, write: bool) -> Result<Collection<Document>, DbError> {
         match self.allowed.get(collection) {
             Some(Access::ReadWrite) => {}
             Some(Access::Read) if !write => {}
@@ -281,28 +358,40 @@ impl Mongo {
         search: &Search,
     ) -> Result<Vec<Doc>, DbError> {
         let coll = self.may(collection, false)?;
-        let mut find = coll.find(filter_doc(&search.filter)?).skip(search.skip);
-        if !search.sort.is_empty() {
-            find = find.sort(sort_doc(&search.sort));
-        }
-        if let Some(limit) = search.limit {
-            find = find.limit(i64::try_from(limit).unwrap_or(i64::MAX));
-        }
-        let mut found = Vec::new();
-        match session {
-            None => {
-                for document in find.run().map_err(mongo_error)? {
-                    found.push(from_document(document.map_err(mongo_error)?));
+        let filter = filter_doc(&search.filter)?;
+        let sort = (!search.sort.is_empty()).then(|| sort_doc(&search.sort));
+        let skip = search.skip;
+        let limit = search
+            .limit
+            .map(|l| i64::try_from(l).unwrap_or(i64::MAX));
+        run_with_deadline(|max_time| async move {
+            let mut find = coll.find(filter).skip(skip);
+            if let Some(sort) = sort {
+                find = find.sort(sort);
+            }
+            if let Some(limit) = limit {
+                find = find.limit(limit);
+            }
+            if let Some(max_time) = max_time {
+                find = find.max_time(max_time);
+            }
+            let mut found = Vec::new();
+            match session {
+                None => {
+                    let mut cursor = find.await?;
+                    while cursor.advance().await? {
+                        found.push(from_document(cursor.deserialize_current()?));
+                    }
+                }
+                Some(session) => {
+                    let mut cursor = find.session(&mut *session).await?;
+                    while cursor.advance(&mut *session).await? {
+                        found.push(from_document(cursor.deserialize_current()?));
+                    }
                 }
             }
-            Some(session) => {
-                let mut cursor = find.session(&mut *session).run().map_err(mongo_error)?;
-                for document in cursor.iter(session) {
-                    found.push(from_document(document.map_err(mongo_error)?));
-                }
-            }
-        }
-        Ok(found)
+            Ok(found)
+        })
     }
 
     /// The pipeline of an aggregation: `$match` (the filter), the stages, `$sort`, `$skip`,
@@ -362,25 +451,28 @@ impl Mongo {
         if count {
             pipeline.push(doc! { "$count": "n" });
         }
-        let aggregate = coll.aggregate(pipeline);
-        let mut found = Vec::new();
-        match session {
-            None => {
-                for document in aggregate.run().map_err(mongo_error)? {
-                    found.push(document.map_err(mongo_error)?);
+        run_with_deadline(|max_time| async move {
+            let mut aggregate = coll.aggregate(pipeline);
+            if let Some(max_time) = max_time {
+                aggregate = aggregate.max_time(max_time);
+            }
+            let mut found = Vec::new();
+            match session {
+                None => {
+                    let mut cursor = aggregate.await?;
+                    while cursor.advance().await? {
+                        found.push(cursor.deserialize_current()?);
+                    }
+                }
+                Some(session) => {
+                    let mut cursor = aggregate.session(&mut *session).await?;
+                    while cursor.advance(&mut *session).await? {
+                        found.push(cursor.deserialize_current()?);
+                    }
                 }
             }
-            Some(session) => {
-                let mut cursor = aggregate
-                    .session(&mut *session)
-                    .run()
-                    .map_err(mongo_error)?;
-                for document in cursor.iter(session) {
-                    found.push(document.map_err(mongo_error)?);
-                }
-            }
-        }
-        Ok(found)
+            Ok(found)
+        })
     }
 
     fn aggregate_docs(
@@ -420,18 +512,25 @@ impl Mongo {
         search: &Search,
     ) -> Result<u64, DbError> {
         let coll = self.may(collection, false)?;
-        let mut count = coll.count_documents(filter_doc(&search.filter)?);
-        if search.skip > 0 {
-            count = count.skip(search.skip);
-        }
-        if let Some(limit) = search.limit {
-            count = count.limit(limit);
-        }
-        match session {
-            None => count.run(),
-            Some(session) => count.session(session).run(),
-        }
-        .map_err(mongo_error)
+        let filter = filter_doc(&search.filter)?;
+        let skip = search.skip;
+        let limit = search.limit;
+        run_with_deadline(|max_time| async move {
+            let mut count = coll.count_documents(filter);
+            if skip > 0 {
+                count = count.skip(skip);
+            }
+            if let Some(limit) = limit {
+                count = count.limit(limit);
+            }
+            if let Some(max_time) = max_time {
+                count = count.max_time(max_time);
+            }
+            match session {
+                None => count.await,
+                Some(session) => count.session(session).await,
+            }
+        })
     }
 
     fn insert_in(
@@ -444,13 +543,14 @@ impl Mongo {
         let Bson::Document(document) = to_bson(document)? else {
             return Err(DbError::new("2", "a document is an object"));
         };
-        let insert = coll.insert_one(document);
-        match session {
-            None => insert.run(),
-            Some(session) => insert.session(session).run(),
-        }
-        .map(|_| ())
-        .map_err(mongo_error)
+        run_with_deadline(|_max_time| async move {
+            let insert = coll.insert_one(document);
+            match session {
+                None => insert.await?,
+                Some(session) => insert.session(session).await?,
+            };
+            Ok(())
+        })
     }
 
     fn update_in(
@@ -463,12 +563,16 @@ impl Mongo {
         let coll = self.may(collection, true)?;
         let filter = filter_doc(filter)?;
         if changes.is_empty() {
-            let count = coll.count_documents(filter);
-            return match session {
-                None => count.run(),
-                Some(session) => count.session(session).run(),
-            }
-            .map_err(mongo_error);
+            return run_with_deadline(|max_time| async move {
+                let mut count = coll.count_documents(filter);
+                if let Some(max_time) = max_time {
+                    count = count.max_time(max_time);
+                }
+                match session {
+                    None => count.await,
+                    Some(session) => count.session(session).await,
+                }
+            });
         }
         let mut set = Document::new();
         let mut unset = Document::new();
@@ -492,13 +596,14 @@ impl Mongo {
                 update.insert(op, part);
             }
         }
-        let update = coll.update_many(filter, update);
-        match session {
-            None => update.run(),
-            Some(session) => update.session(session).run(),
-        }
-        .map(|result| result.matched_count)
-        .map_err(mongo_error)
+        run_with_deadline(|_max_time| async move {
+            let update = coll.update_many(filter, update);
+            let result = match session {
+                None => update.await?,
+                Some(session) => update.session(session).await?,
+            };
+            Ok(result.matched_count)
+        })
     }
 
     fn delete_in(
@@ -508,13 +613,15 @@ impl Mongo {
         filter: &Filter,
     ) -> Result<u64, DbError> {
         let coll = self.may(collection, true)?;
-        let delete = coll.delete_many(filter_doc(filter)?);
-        match session {
-            None => delete.run(),
-            Some(session) => delete.session(session).run(),
-        }
-        .map(|result| result.deleted_count)
-        .map_err(mongo_error)
+        let filter = filter_doc(filter)?;
+        run_with_deadline(|_max_time| async move {
+            let delete = coll.delete_many(filter);
+            let result = match session {
+                None => delete.await?,
+                Some(session) => delete.session(session).await?,
+            };
+            Ok(result.deleted_count)
+        })
     }
 }
 
@@ -565,28 +672,44 @@ impl Documents for Mongo {
     /// A transaction in a session of its own. Mongo has transactions on a replica set (one
     /// server of its own is enough: `--replSet`); a standalone server gives error "20".
     fn begin(&self) -> Result<Box<dyn DocumentsTransaction>, DbError> {
-        let mut session = self.client.start_session().run().map_err(mongo_error)?;
-        session.start_transaction().run().map_err(mongo_error)?;
+        let client = self.client.clone();
+        let session = run_with_deadline(|max_time| async move {
+            let mut session = client.start_session().await?;
+            let mut tx = session.start_transaction();
+            if let Some(max_time) = max_time {
+                tx = tx.with_options(
+                    TransactionOptions::builder()
+                        .max_commit_time(max_time)
+                        .build(),
+                );
+            }
+            tx.await?;
+            Ok(session)
+        })?;
         Ok(Box::new(MongoTransaction {
             mongo: self.clone(),
-            session: Mutex::new(session),
+            session: Mutex::new(Some(session)),
         }))
     }
 }
 
-/// The transaction of `Mongo.transaction!`: the operations run in its session.
+/// The transaction of `Mongo.transaction!`: the operations run in its session. Dropped without a
+/// commit, it aborts under a short bounded timeout.
 struct MongoTransaction {
     mongo: Mongo,
-    session: Mutex<ClientSession>,
+    session: Mutex<Option<ClientSession>>,
 }
 
 impl MongoTransaction {
-    fn with<R>(&self, f: impl FnOnce(&mut ClientSession) -> R) -> R {
-        let mut session = self
+    fn with<R>(&self, f: impl FnOnce(&mut ClientSession) -> Result<R, DbError>) -> Result<R, DbError> {
+        let mut guard = self
             .session
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        f(&mut session)
+        let Some(session) = guard.as_mut() else {
+            return Err(DbError::new("20", "the Mongo transaction has ended"));
+        };
+        f(session)
     }
 }
 
@@ -650,19 +773,45 @@ impl Documents for MongoTransaction {
 
 impl DocumentsTransaction for MongoTransaction {
     fn commit(self: Box<Self>) -> Result<(), DbError> {
-        let mut session = self
+        let Some(mut session) = self
             .session
-            .into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        session.commit_transaction().run().map_err(mongo_error)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        else {
+            return Err(DbError::new("20", "the Mongo transaction has ended"));
+        };
+        if punk_server::remaining_timeout() == Some(Duration::ZERO) {
+            let _ = abort_bounded(session);
+            punk_server::mark_request_timeout();
+            return Err(DbError::new("50", "request timed out"));
+        }
+        run_with_deadline(|_max_time| async move { session.commit_transaction().await })
     }
 
     fn rollback(self: Box<Self>) -> Result<(), DbError> {
-        let mut session = self
+        let Some(session) = self
             .session
-            .into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        session.abort_transaction().run().map_err(mongo_error)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        else {
+            return Ok(());
+        };
+        abort_bounded(session)
+    }
+}
+
+impl Drop for MongoTransaction {
+    fn drop(&mut self) {
+        if let Some(session) = self
+            .session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            let _ = abort_bounded(session);
+        }
     }
 }
 
@@ -835,7 +984,7 @@ pub mod testing {
             return None;
         };
         let mut mongo = Mongo::connect(&uri, name).unwrap();
-        mongo.database.drop().run().unwrap();
+        mongo.block_on(mongo.database.drop()).unwrap();
         for (collection, access) in collections {
             mongo = mongo.allow(collection, *access);
         }

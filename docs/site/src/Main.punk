@@ -55,7 +55,9 @@ render template example output install namedCommand namedOutput =
             |> String.replace "/" "/<wbr>"
 
     template
-        |> String.replace "{{EXAMPLE_SOURCE}}" (highlightExample example)
+        |> String.replace
+            "{{EXAMPLE_SOURCE}}"
+            (escapeHtml (String.trimRight example))
         |> String.replace
             "{{EXAMPLE_OUTPUT}}"
             (escapeHtml (String.trimRight output))
@@ -64,30 +66,6 @@ render template example output install namedCommand namedOutput =
             "{{NAMED_OUTPUT}}"
             (escapeHtml (String.trimRight namedOutput))
         |> String.replace "{{INSTALL_COMMAND}}" installHtml
-
-
-highlightExample : Str -> Str
-highlightExample source =
-    source
-        |> String.trimRight
-        |> String.split "\""
-        |> List.indexedMap highlightPart
-        |> String.join ""
-
-
-highlightPart : Int -> Str -> Str
-highlightPart index text =
-    escaped =
-        escapeHtml text
-
-    if modBy 2 index == 0 then
-        escaped
-            |> String.replace "module " "<span class=\"source-keyword\">module</span> "
-            |> String.replace " exposing " " <span class=\"source-keyword\">exposing</span> "
-            |> String.replace "import " "<span class=\"source-keyword\">import</span> "
-
-    else
-        "<span class=\"source-string\">&quot;${escaped}&quot;</span>"
 
 
 escapeHtml : Str -> Str
@@ -99,6 +77,3 @@ escapeHtml text =
 
 
 expect escapeHtml "< & >" == "&lt; &amp; &gt;"
-
-
-expect highlightExample "\"import &\"" == "<span class=\"source-string\">&quot;import &amp;&quot;</span>"

@@ -30,8 +30,8 @@
 //!
 //! Without the migration the program doesn't compile (P405), so the database
 //! always holds what the program declares. `punk check --schema app.punk`
-//! adds the new version to `schema.sql` and says what it does; after that the
-//! `migrate` has done its work and goes (P405 again while it is there).
+//! adds the new version to `schema.sql` and archives the migration source.
+//! The archived source is history and can be removed from the active module.
 
 const std = @import("std");
 const tr = @import("translate.zig");
@@ -47,6 +47,8 @@ const Op = query.Op;
 /// `migrate links` and its function, as the parser reads it.
 pub const MigrateDecl = struct {
     table: []const u8,
+    /// The original directive, including its body, for the migration record.
+    source: []const u8,
     /// `fn old = { old | ... }`; null for a rename without other changes
     /// and for a removal.
     func: ?*Expr,
@@ -92,7 +94,10 @@ pub const Result = struct {
     sql: []const u8,
     changed: bool,
     report: []const u8,
+    record: ?Record = null,
 };
+
+pub const Record = struct { version: u32, text: []const u8 };
 
 /// The schema of the module's tables, as a history that continues
 /// `existing` (the `schema.sql` there is, null when there is none).
@@ -120,6 +125,7 @@ pub fn history(e: *Emitter, items: []const tr.Item, existing: ?[]const u8) Error
 
     var body: std.ArrayList(u8) = .empty;
     var report: std.ArrayList(u8) = .empty;
+    var sources: std.ArrayList([]const u8) = .empty;
     const version = old.version + 1;
 
     // A rename names a table that schema.sql has (or had, before the
@@ -133,15 +139,16 @@ pub fn history(e: *Emitter, items: []const tr.Item, existing: ?[]const u8) Error
     // Tables that went away: removed, or renamed (`migrate links from urls`).
     for (old.tables) |snap| {
         if (programTable(e, snap.name) != null) continue;
-        const removed = for (migrations.items) |m| {
-            if (m.remove and std.mem.eql(u8, m.table, snap.name)) break true;
-        } else false;
+        const removal = for (migrations.items) |m| {
+            if (m.remove and std.mem.eql(u8, m.table, snap.name)) break m;
+        } else null;
         const renamed = for (migrations.items) |m| {
             if (m.from) |f| if (std.mem.eql(u8, f, snap.name)) break true;
         } else false;
-        if (removed) {
+        if (removal) |m| {
             try body.print(a, "DROP TABLE {s};\n", .{try query.sqlIdent(a, try tr.snake(a, snap.name))});
             try report.print(a, "  {s}: removed, with its rows\n", .{snap.name});
+            try sources.append(a, m.source);
             continue;
         }
         if (renamed) continue;
@@ -192,6 +199,7 @@ pub fn history(e: *Emitter, items: []const tr.Item, existing: ?[]const u8) Error
             }
             try query.policiesSql(a, &body, t);
             try report.print(a, "  {s}: renamed from {s}\n", .{ t.decl.name, from });
+            try sources.append(a, m.source);
             const renamed = try a.create(Snap);
             renamed.* = was.*;
             renamed.name = t.decl.name;
@@ -207,6 +215,7 @@ pub fn history(e: *Emitter, items: []const tr.Item, existing: ?[]const u8) Error
             continue;
         }
         try tableChange(e, t, snap.?, mig, &body, &report);
+        if (mig) |m| if (m.from == null) try sources.append(a, m.source);
     }
 
     if (body.items.len == 0) {
@@ -220,14 +229,28 @@ pub fn history(e: *Emitter, items: []const tr.Item, existing: ?[]const u8) Error
             if (text[text.len - 1] != '\n') try out.append(a, '\n');
         } else try out.appendSlice(a, header);
     } else try out.appendSlice(a, header);
-    try out.print(a, "\n-- punk version {d}\n", .{version});
+    try out.append(a, '\n');
+    const version_start = out.items.len;
+    try out.print(a, "-- punk version {d}\n", .{version});
     for (tables.items) |t| try snapshotLines(a, &out, t);
     try out.appendSlice(a, body.items);
     return .{
         .sql = out.items,
         .changed = true,
         .report = try std.fmt.allocPrint(a, "version {d}:\n{s}", .{ version, report.items }),
+        .record = if (sources.items.len == 0) null else try migrationRecord(a, version, out.items[version_start..], sources.items),
     };
+}
+
+fn migrationRecord(a: Allocator, version: u32, sql: []const u8, sources: []const []const u8) Allocator.Error!Record {
+    // The Postgres host hashes each version without trailing whitespace.
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(std.mem.trimEnd(u8, sql, " \t\r\n"), &digest, .{});
+    const hex = std.fmt.bytesToHex(digest, .lower);
+    var text: std.ArrayList(u8) = .empty;
+    try text.print(a, "-- Migration recorded by punk check --schema\n-- schema.sql version {d}\n-- SQL SHA-256: {s}\n", .{ version, &hex });
+    for (sources) |source| try text.print(a, "\n{s}\n", .{source});
+    return .{ .version = version, .text = text.items };
 }
 
 /// The error for a module whose tables differ from its `schema.sql`, or

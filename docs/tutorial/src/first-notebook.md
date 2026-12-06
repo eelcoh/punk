@@ -23,7 +23,7 @@ and returns a list of names. The pipe feeds the list through `List.filter`
 to keep the items that pass `isUnbought`, then through `List.map .name`
 to take their names.
 
-```elm
+```punk
 {{#include ../browser/ShoppingList.punk:still-to-buy}}
 ```
 

@@ -1235,7 +1235,8 @@ pub const Parser = struct {
                 if (std.mem.eql(u8, t.text, "migrate") and t.col == 1 and p.peekAt(1).tag == .lower and p.peekAt(2).first_on_line and p.peekAt(2).col > 1) {
                     _ = p.advance();
                     const table = p.advance().text;
-                    return .{ .migrate = .{ .table = table, .func = try p.parseExpr() } };
+                    const func = try p.parseExpr();
+                    return .{ .migrate = .{ .table = table, .func = func, .source = p.itemSource(t) } };
                 }
                 // `migrate links from urls`, maybe with a function below:
                 // the table urls is now called links.
@@ -1245,14 +1246,14 @@ pub const Parser = struct {
                     _ = p.advance();
                     const from = p.advance().text;
                     const func: ?*Expr = if (p.peekAt(0).first_on_line and p.peekAt(0).col > 1 and p.peekAt(0).tag != .eof) try p.parseExpr() else null;
-                    return .{ .migrate = .{ .table = table, .func = func, .from = from } };
+                    return .{ .migrate = .{ .table = table, .func = func, .from = from, .source = p.itemSource(t) } };
                 }
                 // `remove table urls`: the table and its rows go.
                 if (std.mem.eql(u8, t.text, "remove") and t.col == 1 and std.mem.eql(u8, p.peekAt(1).text, "table") and p.peekAt(2).tag == .lower and !p.peekAt(2).first_on_line) {
                     _ = p.advance();
                     _ = p.advance();
                     const table = p.advance().text;
-                    return .{ .migrate = .{ .table = table, .func = null, .remove = true } };
+                    return .{ .migrate = .{ .table = table, .func = null, .remove = true, .source = p.itemSource(t) } };
                 }
                 if (p.peekAt(1).tag == .colon) {
                     _ = p.advance();
@@ -1272,6 +1273,10 @@ pub const Parser = struct {
     /// Elm style: it means `square = fn n = n * n`. Any other left side is a
     /// pattern (`x`, `Ok v`, `(a, b)`).
     const Def = struct { pat: *Pattern, body: *Block };
+
+    fn itemSource(p: *Parser, first: Token) []const u8 {
+        return p.src[first.start..p.toks[p.pos - 1].end];
+    }
 
     fn parseDef(p: *Parser, lhs: *Expr, t: Token) Error!Def {
         if (lhs.* == .app and lhs.app.func.* == .ident) {

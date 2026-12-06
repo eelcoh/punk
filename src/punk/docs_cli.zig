@@ -43,8 +43,7 @@ fn run(init: std.process.Init) !void {
         const items = try parseSource(a, path, readFile(a, init.io, path));
         module.* = try review.extractModuleApi(a, filename, items) orelse
             fail("{s}: expected a module header with an exposing list", .{path});
-        const leaf = if (std.mem.findScalarLast(u8, name, '.')) |dot| name[dot + 1 ..] else name;
-        if (!std.mem.eql(u8, module.name, name) and !std.mem.eql(u8, module.name, leaf)) {
+        if (!review.matchesModuleHeader(name, module.name)) {
             fail("{s}: expected module {s}, found {s}", .{ path, name, module.name });
         }
         module.name = name;
@@ -124,9 +123,9 @@ fn writeDocs(w: *std.Io.Writer, name: ?[]const u8, modules: []const review.Modul
         try w.print("\n## {s}\n", .{module.name});
         try writeComments(w, module.comments);
         for (module.types) |ty| {
-            try w.print("\n### {s}\n\n```elm\ntype {s}{s}", .{ ty.name, if (ty.is_alias) "alias " else "", ty.name });
+            try w.print("\n### {s}\n\n```punk\ntype {s}{s}", .{ ty.name, if (ty.is_alias) "alias " else "", ty.name });
             for (ty.params) |param| try w.print(" {s}", .{param});
-            if (ty.alias) |alias| try w.print(" = {s}", .{alias});
+            if (ty.alias) |alias| try w.print(" =\n    {s}", .{alias});
             for (ty.constructors, 0..) |constructor, i| {
                 try w.print("\n    {s} {s}", .{ if (i == 0) "=" else "|", constructor });
             }
@@ -135,7 +134,7 @@ fn writeDocs(w: *std.Io.Writer, name: ?[]const u8, modules: []const review.Modul
         }
         for (module.values) |value| {
             try w.print("\n### {s}\n", .{value.name});
-            if (value.signature.len > 0) try w.print("\n```elm\n{s} : {s}\n```\n", .{ value.name, value.signature });
+            if (value.signature.len > 0) try w.print("\n```punk\n{s} : {s}\n```\n", .{ value.name, value.signature });
             try writeComments(w, value.comments);
         }
     }

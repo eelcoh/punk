@@ -136,8 +136,6 @@ pre code {
 }
 
 .specimen pre { padding: .95rem 1.1rem 1.25rem; }
-.source-keyword { color: var(--keyword); }
-.source-string { color: var(--string); }
 .prompt { user-select: none; }
 
 .steps {
@@ -313,9 +311,9 @@ pre code {
   border-radius: .25rem;
 }
 
-.notebook-preview .punk-token-keyword { color: var(--keyword); }
-.notebook-preview .punk-token-type { color: #97c4f4; }
-.notebook-preview .punk-token-string { color: var(--string); }
+.notebook-preview .hljs-keyword { color: var(--keyword); }
+.notebook-preview .hljs-type { color: #97c4f4; }
+.notebook-preview .hljs-string { color: var(--string); }
 
 .preview-caption {
   display: flex;

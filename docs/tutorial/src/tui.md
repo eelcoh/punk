@@ -39,7 +39,7 @@ changes the model, so the screen is always the view of the current model.
 
 ## The model
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/shopping/Shopping.punk:model}}
 ```
 
@@ -54,7 +54,7 @@ as `Char "a"`, or a key such as `Enter`, `Esc`, `Up`.
 
 ## Update
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/shopping/Shopping.punk:update}}
 ```
 
@@ -68,7 +68,7 @@ Each branch returns the next model and a command. `Cmd.none` does nothing;
 
 ## Changing the list
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/shopping/Shopping.punk:changes}}
 ```
 
@@ -79,7 +79,7 @@ other items, as in Elm. `select` keeps the selection inside the list, so
 
 ## The view
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/shopping/Shopping.punk:view}}
 ```
 
@@ -108,7 +108,7 @@ selected item, `d` deletes it, `↑` and `↓` move, `q` quits.
 The functions that change the list are pure, so they are tested right next
 to them:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/shopping/Shopping.punk:tests}}
 ```
 

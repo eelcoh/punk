@@ -7,7 +7,8 @@
   <title>punk-lang · A language for code you can review</title>
   <link rel="stylesheet" href="theme/workbench.css">
   <link rel="stylesheet" href="site.css">
-  <script src="copy-install.js" defer></script>
+  <script src="highlight.js" defer></script>
+  <script src="site.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -35,21 +36,21 @@
       </div>
       <figure class="notebook-preview">
         <figcaption>What’s left to buy?</figcaption>
-        <pre tabindex="0" aria-label="Punk shopping-list code"><code><span class="punk-token-keyword">type alias</span> <span class="punk-token-type">Item</span> =
-    { name : <span class="punk-token-type">Str</span>, bought : <span class="punk-token-type">Bool</span> }
+        <pre tabindex="0" aria-label="Punk shopping-list code"><code class="language-punk">type alias Item =
+    { name : Str, bought : Bool }
 
 
-stillToBuy : <span class="punk-token-type">List Item</span> -&gt; <span class="punk-token-type">List Str</span>
+stillToBuy : List Item -&gt; List Str
 stillToBuy items =
     items
-        |&gt; <span class="punk-token-type">List</span>.filter isUnbought
-        |&gt; <span class="punk-token-type">List</span>.map .name
+        |&gt; List.filter isUnbought
+        |&gt; List.map .name
 
 
-isUnbought : <span class="punk-token-type">Item</span> -&gt; <span class="punk-token-type">Bool</span>
+isUnbought : Item -&gt; Bool
 isUnbought item =
-    <span class="punk-token-keyword">not</span> item.bought</code></pre>
-        <p class="preview-caption">Still to buy <code>[<span class="punk-token-string">"Milk"</span>, <span class="punk-token-string">"Apples"</span>]</code></p>
+    not item.bought</code></pre>
+        <p class="preview-caption">Still to buy <code class="language-punk">["Milk", "Apples"]</code></p>
       </figure>
     </section>
 
@@ -58,7 +59,7 @@ isUnbought item =
       <div class="example">
         <figure class="specimen">
           <figcaption>src/Main.punk</figcaption>
-          <pre><code>{{EXAMPLE_SOURCE}}</code></pre>
+          <pre><code class="language-punk">{{EXAMPLE_SOURCE}}</code></pre>
         </figure>
 
         <div class="steps">

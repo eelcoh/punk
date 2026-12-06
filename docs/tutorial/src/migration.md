@@ -17,21 +17,21 @@ The app after this page and the next is
 Add `created` to the row: a `Posix`, a moment in time, as in Elm's `Time`.
 Postgres stores it as `timestamptz`:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes/Notes.punk:table}}
 ```
 
 `punk check src/Main.punk` now finds every place that has to change with it.
 First it doesn't know `Posix`; import it with the rest of `Time`:
 
-```elm
+```punk
 import Platform.Time exposing [Posix]
 ```
 
 The note made in `create!` misses `created`, so give it the time, from the
 clock:
 
-```elm
+```punk
             note =
                 { id = Uuid.generate! ()
                 , title = new.title
@@ -43,7 +43,7 @@ clock:
 Put it in the JSON, as ISO 8601 text in UTC (`"2026-11-24T12:14:20.123Z"`),
 which is what clients of a JSON API expect:
 
-```elm
+```punk
 encodeNote : Note -> Value
 encodeNote note =
     E.object
@@ -56,7 +56,7 @@ encodeNote note =
 
 and sort on it, newest first:
 
-```elm
+```punk
 allNotes : Db.Query (List Note)
 allNotes =
     notes
@@ -72,7 +72,7 @@ that are there, so say how an old note becomes a new one. Add a `migrate`
 to `src/Main.punk`, right after the `table notes` block (after its `delete`
 line), at the start of the line like `table` itself:
 
-```elm
+```punk
 table notes : Note
     key id
     read everyone
@@ -106,8 +106,11 @@ ALTER TABLE notes ALTER COLUMN created SET NOT NULL;
 ...
 ```
 
-The `migrate` has done its job, so remove its two lines again. A `migrate` that is
-already in `schema.sql` is itself a `P405`, so `punk check` reminds you.
+`punk check --schema` also records the original `migrate` in
+`src/migrations/0002.punk`, with the SHA-256 checksum of the SQL version.
+Commit both generated files. The record preserves the source and the SQL
+provides the table history. Remove the two active `migrate` lines once the
+record exists. `punk check` reports `P405` if they are still active.
 
 ```sh
 punk check src/Main.punk     # no problems
@@ -138,6 +141,20 @@ curl -s localhost:8080/notes
 The note from before the migration is still there, made in 1970, at the
 end.
 
+## Roll back an app
+
+The host compares the app's bundled schema version with the database before
+serving requests. A Notes build for schema version 1 stops with a clear
+error on a database already at version 2. Version 1 inserts omit the new
+required `created` column. Deploy a build for version 2, or recover the
+database to version 1 before starting the older app.
+
+An application rollback leaves database history intact. To recover lost
+data after a committed migration, use a tested backup restore or a new
+migration with a source for the data. For an older binary built before the
+startup check, compare its bundled schema version to the latest version in
+`punk_schema` as part of deployment.
+
 ## Test it
 
 First the tests next to the code. The encoder now has `created`, so its
@@ -151,7 +168,7 @@ Then the tests of the whole app, which send requests to it. They are in
 punk too, in `src/Main.punk`: an `expect!` (with `!`, as a function with
 effects) has a name, and below it what it does:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes/Notes.punk:test-settings}}
 
 {{#include ../../../examples/tutorial/notes/Notes.punk:expect-read-back}}
@@ -176,7 +193,7 @@ after it. `Sim.migrate! 1` starts the test's database at version 1 of
 table, past its policies), and the first request brings the database to the
 last version, as the server does when it starts:
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes/Notes.punk:expect-migration}}
 ```
 
@@ -186,7 +203,7 @@ has a test for each route. `punk test` runs them
 (`.punk/host/tests/punk.rs` wires them up). `PUNK_ONLY=migration punk test` runs tests with `migration` in their name. A failure says
 which test, and what it saw:
 
-```
+```text
 expect! "the migration keeps the old notes" failed:
   - expected "{\"id\":...,\"created\":\"1970-01-01T00:00:00.000Z\"}", got "{\"error\":\"no note ...\"}"
 ```

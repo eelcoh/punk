@@ -1,3 +1,7 @@
+if (window.hljs) {
+  document.querySelectorAll("code.language-punk").forEach(code => hljs.highlightBlock(code));
+}
+
 const copy = document.getElementById("copy-install");
 const command = document.getElementById("install-command");
 const status = document.getElementById("copy-status");

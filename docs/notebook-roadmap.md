@@ -6,6 +6,13 @@ next to their source, and controls close to the selected cell. Use the
 existing browser Wasm runner and measure interactive performance locally.
 [Roclet demos](https://ageron.github.io/roclet/)
 
+Editable examples and the notebook moved forward as onboarding work so that
+readers can try the language in the tutorial. Browser applications have a
+separate platform track in [ADR 0007](adr/0007-browser-webassembly.md). The
+notebook's dependency model uses the runner interface from
+[ADR 0008](adr/0008-editable-examples.md) and compiler-resolved symbols that
+can be supplied by the successor front end.
+
 Today the prototype shares a Punk module across code cells, displays named
 results, and runs either the whole notebook or a prefix. It can rebuild after
 an edit. The next milestone gives cells stable identities and makes their
@@ -24,7 +31,7 @@ an `expect` check they can make fail and fix.
 |---|---|
 | Document model | A single checked-in fixture stores Markdown and code cells with stable IDs. Readers can move a cell without changing its meaning. Markdown renders with scripts disabled, and user-authored Markdown cannot execute HTML or scripts. |
 | Inline evaluation | A code cell can end in an expression and display its value and type without a separate result-name field. A definition-only cell needs no output. Errors and test results appear at the cell that owns them. |
-| Dependencies | Resolve references with the Punk and Roc front end, including imports and local shadowing. Use the resolved symbols to map dependencies across cell IDs. Report duplicate definitions and unsupported cycles at the responsible cells. |
+| Dependencies | Resolve references through the compiler, including imports and local shadowing. Use the resolved symbols to map dependencies across cell IDs. Report duplicate definitions and unsupported cycles at the responsible cells. |
 | Reactive updates | Changes invalidate dependent results. The total updates when the reader edits an input below it. Moving the input keeps the total and checks unchanged. Removing or breaking the input clears affected results, and fixing it recovers without a page reload. Independent results remain visible. |
 | Publication | The homepage links directly to the tutorial. The initial explanation and a CI-checked result are readable before the engine loads. The same fixture drives the static page and the editable session. |
 

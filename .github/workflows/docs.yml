@@ -11,10 +11,14 @@ on:
       - 'examples/**'
       - 'packages/json/**'
       - 'platforms/browser/**'
+      - 'platforms/cli/**'
+      - 'platforms/roc-abi/**'
       - 'src/punk/**'
       - 'build.zig'
       - 'build.zig.zon'
       - 'test/golden/expected/hello*.out'
+      - 'test/setup.sh'
+      - 'tools/release/punk.sh'
       - 'README.md'
       - 'install.sh'
       - '.github/workflows/docs.yml'
@@ -52,16 +56,19 @@ jobs:
           version: 0.17.1
           use-cache: false
       - name: Install published punk-lang
+        env:
+          PUNK_VERSION: v0.1.8
         run: |
           PUNK_HOME="$RUNNER_TEMP/punk" PUNK_BIN_DIR="$RUNNER_TEMP/punk-bin" sh install.sh
           echo "$RUNNER_TEMP/punk-bin" >> "$GITHUB_PATH"
-      - name: Build and verify the browser examples
+      - name: Build the browser previews and the native compiler
         run: |
-          zig build browser-runner -Doptimize=ReleaseSmall
-          PUNK="$(command -v punk)" zig build browser-counter
-          node docs/tutorial/browser/check.mjs
+          zig build browser-runner -Doptimize=ReleaseSmall \
+            -Dbrowser-json-source="$RUNNER_TEMP/punk/current/packages/json"
+          zig build install browser-counter -Doptimize=ReleaseSafe -Dcpu=baseline
+          sh test/setup.sh
       - name: Build the homepage and tutorial
-        run: sh docs/site/build.sh
+        run: PUNK_PARITY="$PWD/zig-out/bin/punk" sh docs/site/build.sh
       # An {{#include file:anchor}} whose anchor is gone gives an empty code
       # block, and mdBook only warns; check that each one is there.
       - name: Every include finds its code

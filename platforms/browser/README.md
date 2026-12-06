@@ -13,9 +13,11 @@ To reuse an installed compiler, run
 
 Open `http://localhost:8000` and click **Add one**. The host calls `update`
 with a JavaScript BigInt, matching the Wasm i64 parameter and result. The
-demonstrator needs no browser imports. The host owns the event and the
-displayed state, and the Punk app calculates the next value. The host catches
-a failed call, displays the error and disables further events.
+JavaScript adapter owns the event and the displayed state. The Zig host is
+part of the spike described in [ADR 0007](../../docs/adr/0007-browser-webassembly.md).
+A crash reports its message through the `env.report_error` import before the
+failed call ends. The adapter displays the error and disables further events.
 
-For the tutorial's separate editable examples, build `browser-runner` as
-well and run `node docs/tutorial/browser/check.mjs` to check both Wasm paths.
+For the tutorial's editable examples, follow the
+[website build instructions](../../docs/site/README.md). The site build
+compares both Wasm paths with native compiled examples.

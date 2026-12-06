@@ -1,9 +1,5 @@
-import { highlightPunk } from "./syntax.mjs";
-
-const notebookCells = [
-  { source: "first : Int\nfirst =\n    21\n", result: "first" },
-  { source: "result : Int\nresult =\n    first * 2\n", result: "result" },
-];
+import { createRunner } from "./runner.mjs";
+import { notebookCells } from "./notebook-example.mjs";
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -56,8 +52,7 @@ function mount(root, initialCells) {
   root.replaceChildren(...(notebook ? [toolbar] : []), list, feedback);
 
   const cells = [];
-  let worker;
-  let engineReady = false;
+  const runner = createRunner();
   let pendingRun;
   let activeRun;
 
@@ -82,12 +77,6 @@ function mount(root, initialCells) {
     setStatus(message, state);
   }
 
-  function cancel() {
-    worker?.terminate();
-    worker = undefined;
-    engineReady = false;
-  }
-
   function clearOutputs() {
     for (const { output } of cells) output.hidden = true;
   }
@@ -95,7 +84,7 @@ function mount(root, initialCells) {
   function changed() {
     clearTimeout(pendingRun);
     clearOutputs();
-    if (activeRun) cancel();
+    if (activeRun) runner.interrupt();
     finish(autoRun.checked ? "Waiting for edits…" : "Edited. Run to update the result.");
     if (autoRun.checked) pendingRun = setTimeout(() => execute(cells.length), 400);
   }
@@ -124,7 +113,7 @@ function mount(root, initialCells) {
     }
   }
 
-  function execute(count) {
+  async function execute(count) {
     if (activeRun) return;
     clearTimeout(pendingRun);
     clearOutputs();
@@ -148,40 +137,24 @@ function mount(root, initialCells) {
       return location;
     });
     const source = header + included.map(({ editor }) => editor.value).join("\n\n");
-    setStatus(engineReady ? "Running…" : "Loading the WebAssembly engine…", "busy");
-    try {
-      worker ??= new Worker(new URL("worker.mjs", import.meta.url), { type: "module" });
-    } catch (error) {
-      finish(error.message, "error");
+    const current = {};
+    activeRun = current;
+    updateControls();
+    const data = await runner.run({ source, values: names }, phase => {
+      setStatus(phase === "run" ? "Running…" : "Loading the WebAssembly engine…", "busy");
+    });
+    if (activeRun !== current || data.cancelled) return;
+    if (data.diagnostic) {
+      showError(data, locations);
       return;
     }
-    const current = worker;
-    activeRun = { current };
-    updateControls();
-    current.onmessage = ({ data }) => {
-      if (activeRun?.current !== current) return;
-      if (data.phase === "run") {
-        engineReady = true;
-        setStatus("Running…", "busy");
-      } else if (data.diagnostic) {
-        if (data.failed) cancel();
-        showError(data, locations);
-      } else {
-        for (const { cell, name } of outputs) {
-          const index = names.indexOf(name);
-          cell.type.textContent = data.types?.[index] ?? "";
-          cell.value.textContent = displayValue(data.values[index], data.types?.[index]);
-          cell.output.hidden = false;
-        }
-        finish(notebook ? `Ran ${count} ${count === 1 ? "cell" : "cells"}.` : "Finished.", "success");
-      }
-    };
-    current.onerror = () => {
-      if (activeRun?.current !== current) return;
-      cancel();
-      finish("Could not start the evaluator. Run again to retry.", "error");
-    };
-    current.postMessage({ source, values: names });
+    for (const { cell, name } of outputs) {
+      const index = names.indexOf(name);
+      cell.type.textContent = data.types?.[index] ?? "";
+      cell.value.textContent = displayValue(data.values[index], data.types?.[index]);
+      cell.output.hidden = false;
+    }
+    finish(notebook ? `Ran ${count} ${count === 1 ? "cell" : "cells"}.` : "Finished.", "success");
   }
 
   function renumber() {
@@ -224,10 +197,11 @@ function mount(root, initialCells) {
     output.append(outputHeader, value);
     header.append(label, ...(notebook ? [runCell, remove] : [toolbar]));
     const code = element("div", "", "punk-code");
-    const layer = element("pre", "", "punk-colours");
+    const layer = element("pre", "", "punk-colours language-punk");
     layer.setAttribute("aria-hidden", "true");
     function refreshColours() {
-      highlightPunk(editor.value + "\n", layer);
+      layer.textContent = editor.value + "\n";
+      if (window.hljs?.getLanguage("punk")) window.hljs.highlightBlock(layer);
       layer.scrollTop = editor.scrollTop;
       layer.scrollLeft = editor.scrollLeft;
     }
@@ -268,20 +242,15 @@ function mount(root, initialCells) {
 
   initialCells.forEach(appendCell);
   cells[0].editor.focus();
-  try {
-    worker = new Worker(new URL("worker.mjs", import.meta.url), { type: "module" });
-    worker.onerror = cancel;
-  } catch {
-    // Run can retry if the browser could not start a worker here.
-  }
   run.onclick = () => execute(cells.length);
   stop.onclick = () => {
     clearTimeout(pendingRun);
-    cancel();
+    runner.interrupt();
     finish("Run stopped.");
     run.focus();
   };
   reset.onclick = () => {
+    runner.reset();
     cells[0].editor.value = initialCells[0].source;
     cells[0].refreshColours();
     changed();

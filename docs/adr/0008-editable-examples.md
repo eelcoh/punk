@@ -30,19 +30,32 @@ and source locations work through that entry point.
 
 ## Decision
 
-Share a runner interface across package docs, documents, the playground, and
-notebooks. The interface accepts Punk source and pinned dependencies and
-returns values or diagnostics in Punk source coordinates. It supports resetting
-and interrupting evaluation. Prototype the Wasm-hosted evaluator first and
-choose its implementation after the package example works end to end.
+The stable API is the runner interface shared by package docs, documents,
+the playground, and notebooks. A run accepts Punk source, pinned package
+inputs, and requested results. It returns typed values or diagnostics in
+Punk source coordinates when a location is available. The runner supports
+reset and interrupt. The prototype fixes the package inputs at build time.
+
+The Roc REPL is a replaceable implementation. Its `build-repl-wasm` build
+step, `InstallFile` layout and request protocol are private to the pinned
+Roc revision. An upstream sync may require adapting the build or the worker
+adapter. Consumers depend on the Punk runner interface. The compiler is
+authoritative for Punk semantics and the interpreter gives an interactive
+preview. The browser host for compiled apps is a separate boundary
+described in [ADR 0007](0007-browser-webassembly.md).
 
 Apply Punk translation and design rules to every runnable submission, including
 edits. Initially expose effect-free examples. Run evaluation in a restartable
-Web Worker, and discard results from superseded runs. Give each example an
-isolated session by default and let a document explicitly share a session
-between blocks. Package preparation uses the repository's existing content
-pinning and follows [ADR 0003](0003-package-versions.md) as its package workflow
-lands. Use the same resolved content in CI and in the browser.
+Web Worker and discard results from superseded runs. The caller terminates
+the worker after five seconds of evaluation or thirty seconds of engine
+loading. Give each example an isolated session by default and let a document
+explicitly share a session between blocks. Use the same content-pinned
+packages in CI and in the browser, following [ADR 0003](0003-package-versions.md).
+
+Before enabling shared notebooks with capabilities, present the requested
+effects per notebook and obtain the reader's consent for that notebook.
+A shared notebook opens with effect-free evaluation until the reader grants
+the requested effects. Reconfirm when the requested capability set changes.
 
 Docs show checked output before scripts load. Keep real server behavior in
 the existing test environment or a hosted demo. Use named fixtures when
@@ -96,9 +109,15 @@ reruns can follow when the compiler can identify dependencies between cells.
 
 ## Prototype Results
 
-The browser runner embeds `Encode` and `Value` from the repository's JSON
-package. The documentation checks its expected output using the same Wasm
-modules it serves. The downloadable engines total about 7.4 MB with gzip
+The browser runner embeds `Encode` and `Value` from the JSON package shipped
+in the verified punk-lang v0.1.8 release. The site build checks both source
+hashes. When JSON has its own published bundle, use that content pin for
+the same inputs. Docs CI verifies the displayed values and representative
+edits against native executables built with the checkout's compiler and the
+same JSON sources. A mismatch fails the site build. The check covers the JSON
+encoder, notes validation, shopping list, notebook and compiled counter.
+
+The downloadable engines total about 7.4 MB with gzip
 compression and load on the first run. On the development machine, the
 first JSON evaluation took about 2.6 seconds and an edit took 1.4 seconds
 in the Node smoke test.

@@ -1,4 +1,5 @@
 [package]
 name = "@app@"
+version = "1.0.0"
 source-dir = "src"
 exposes = ["Greeting"]

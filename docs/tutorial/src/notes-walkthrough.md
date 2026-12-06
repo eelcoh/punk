@@ -27,11 +27,11 @@ The Rust host passes the request to `handle!`. The router selects
 `CreateNote` for `POST /notes` and checks the API key before calling `create!`.
 The decoder requires a string for each of the two input fields.
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes/Notes.punk:routes}}
 ```
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes/Notes.punk:json}}
 ```
 
@@ -43,7 +43,7 @@ an insert value using `Db.insert`, and the host executes it when the app
 calls `Db.run!`. Postgres applies the table policy. The handler encodes the
 note only after the insert succeeds.
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes/Notes.punk:create-note}}
 ```
 
@@ -59,14 +59,14 @@ note only after the insert succeeds.
 The read-back spec checks the 201 status, the exact JSON with the generated
 UUID, the simulated timestamp, and a 200 response when it reads the row back.
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes/Notes.punk:expect-read-back}}
 ```
 
 The bad-body spec sends only `title`. It checks for 400 and a JSON error
 object. The decoder explains which field is missing.
 
-```elm
+```punk
 {{#include ../../../examples/tutorial/notes/Notes.punk:expect-bad-body}}
 ```
 

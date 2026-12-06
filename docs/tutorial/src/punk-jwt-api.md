@@ -4,7 +4,7 @@
 
 ### Error
 
-```elm
+```punk
 type Error
     = MalformedToken
     | InvalidMac
@@ -18,27 +18,30 @@ type Error
 
 ### Identity
 
-```elm
-type alias Identity = { issuer : Str, subject : Str }
+```punk
+type alias Identity =
+    { issuer : Str, subject : Str }
 ```
 
 ### MacInput
 
-```elm
-type alias MacInput = { signingInput : List U8, mac : List U8 }
+```punk
+type alias MacInput =
+    { signingInput : List U8, mac : List U8 }
 ```
 
 ### Policy
 
-```elm
-type alias Policy = { issuer : Str, audience : Str, tokenType : Str }
+```punk
+type alias Policy =
+    { issuer : Str, audience : Str, tokenType : Str }
 ```
 
 The trusted issuer, intended audience and protected header type.
 
 ### UncheckedToken
 
-```elm
+```punk
 type UncheckedToken
 ```
 
@@ -46,8 +49,9 @@ A token with its MAC input attached. The claims are still unverified.
 
 ### VerifyMac
 
-```elm
-type alias VerifyMac = List U8 -> List U8 -> Bool
+```punk
+type alias VerifyMac =
+    List U8 -> List U8 -> Bool
 ```
 
 Check an HS256 MAC. Receives the original signing bytes and the
@@ -56,7 +60,7 @@ configured issuer using a cryptographic library's constant-time verifier.
 
 ### finish
 
-```elm
+```punk
 finish : Policy -> Int -> Bool -> UncheckedToken -> Result Identity Error
 ```
 
@@ -65,13 +69,13 @@ MAC input. A failed MAC check stops verification before any claims are read.
 
 ### macInput
 
-```elm
+```punk
 macInput : UncheckedToken -> MacInput
 ```
 
 ### prepare
 
-```elm
+```punk
 prepare : Str -> Result UncheckedToken Error
 ```
 
@@ -79,7 +83,7 @@ Read the compact form and decode the MAC for a verifier at the app boundary.
 
 ### verify
 
-```elm
+```punk
 verify : VerifyMac -> Policy -> Int -> Str -> Result Identity Error
 ```
 

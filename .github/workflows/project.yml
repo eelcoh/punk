@@ -7,9 +7,10 @@ name: project board
 on:
   issues:
     types: [opened, reopened, closed, labeled, unlabeled, edited]
-  # pull_request_target runs the workflow from main with secrets, also for
-  # branches pushed by others; it never checks out or runs code from the PR.
-  pull_request_target:
+  # PRs come from branches in this repository (agents work under Eelco's
+  # account), so `pull_request` gets the secret; pull_request_target failed
+  # to start here. The job checks out only .github/scripts from main.
+  pull_request:
     types: [opened, reopened, edited, ready_for_review, converted_to_draft, closed]
   schedule:
     - cron: "17 3 * * *"

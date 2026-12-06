@@ -22,6 +22,45 @@ platforms with Rust hosts on ambit. Read `README.md` first, and
 - Code that knows Roc's compiler belongs in `src/punk/roc/` only. The rest of
   `src/punk/` imports nothing but `std`.
 
+## How work flows
+
+The roadmap lives as issues in this repository, shown on the project board
+"punk roadmap" (columns Backlog, Todo, In progress, In review, Done). The
+`status: ...` label on an issue is the source of truth; a workflow
+(`.github/workflows/project.yml`) moves the card.
+
+- **Pick up work only from `status: todo`, top to bottom.** Take the first
+  issue in the "Todo order" list of the roadmap issue #159 that is in Todo
+  and not yet claimed (no assignee, no `agent: ...` label). The Todo column
+  on the board is sorted in the same order. Never skip ahead. `gh issue list --label "status: todo"` lists them.
+- When you start: assign yourself and set `status: in progress` (the other
+  status labels are removed for you).
+- Work on a branch, open a PR into `main` whose body says `Closes #N`. The
+  issue moves to `status: in review` by itself (back to in progress while
+  the PR is a draft).
+- Claude (architect) reviews. Address every point with new commits (merge
+  `main` in, don't rebase or force-push a branch under review), then ask for
+  another review. **Never merge your own PR**: Claude merges once the review
+  is clean.
+- Issues labelled `needs: adr` need an ADR in `docs/adr/` (format as in
+  ADR 0009) that Eelco accepts before the implementation is merged. Anyone
+  may write an ADR; Claude reviews it first and puts it to Eelco.
+- `needs: eelco` waits on a decision or setting by Eelco; don't start on it.
+- **Say which agent you are.** Agents work under Eelco's GitHub account,
+  so GitHub can't tell you apart. Identify yourself everywhere:
+  - every commit ends with a trailer naming the agent and model, e.g.
+    `Co-Authored-By: Codex (<model>) <noreply@openai.com>` or
+    `Co-Authored-By: Antigravity (<model>) <noreply@google.com>`;
+  - every PR description starts with a line `Agent: Codex` (or
+    `Agent: Antigravity`, `Agent: Claude`), and the PR gets the matching
+    `agent: ...` label;
+  - every issue, review and comment you write ends with
+    `— Agent: <name>`;
+  - when you assign yourself an issue (it is Eelco's account), also add
+    your `agent: ...` label so others see who has it.
+- Found something out of scope? Open a new issue instead of growing the
+  PR; new issues land in Backlog. Only Claude moves issues into Todo.
+
 ## Build and test
 
 ```

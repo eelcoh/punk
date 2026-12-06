@@ -29,9 +29,8 @@ The roadmap lives as issues in this repository, shown on the project board
 `status: ...` label on an issue is the source of truth; a workflow
 (`.github/workflows/project.yml`) moves the card.
 
-- **Pick up work only from `status: todo`.** Take the open one with the
-  lowest number in the "Todo order" of the pinned roadmap issue (or, without
-  one, the oldest). `gh issue list --label "status: todo"` lists them.
+- **Pick up work only from `status: todo`.** Take the first unassigned one
+  in the "Todo order" of the roadmap issue #159. `gh issue list --label "status: todo"` lists them.
 - When you start: assign yourself and set `status: in progress` (the other
   status labels are removed for you).
 - Work on a branch, open a PR into `main` whose body says `Closes #N`. The

@@ -118,7 +118,7 @@ unsafe fn args(argc: c_int, argv: *const *const c_char) -> Args {
             Err(_) => {
                 eprintln!(
                     "argument {index} is not valid UTF-8: {}",
-                    arg.to_string_lossy()
+                    roc::sanitize_log(&arg.to_string_lossy())
                 );
                 std::process::exit(2);
             }
@@ -182,7 +182,8 @@ unsafe fn text<'a>(bytes: *const u8, len: usize) -> std::borrow::Cow<'a, str> {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn roc_dbg(bytes: *const u8, len: usize) {
     // SAFETY: by the caller's promise.
-    eprintln!("ROC DBG: {}", unsafe { text(bytes, len) });
+    let message = unsafe { text(bytes, len) };
+    eprintln!("ROC DBG: {}", roc::sanitize_log(&message));
 }
 
 /// # Safety
@@ -190,7 +191,8 @@ pub unsafe extern "C" fn roc_dbg(bytes: *const u8, len: usize) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn roc_expect_failed(bytes: *const u8, len: usize) {
     // SAFETY: by the caller's promise.
-    eprintln!("Expect failed: {}", unsafe { text(bytes, len) }.trim());
+    let message = unsafe { text(bytes, len) };
+    eprintln!("Expect failed: {}", roc::sanitize_log(message.trim()));
 }
 
 /// # Safety
@@ -204,7 +206,8 @@ pub unsafe extern "C" fn roc_crashed(bytes: *const u8, len: usize) {
         let _ = unsafe { &mut *ptr }.io.out.flush();
     }
     // SAFETY: by the caller's promise.
-    eprintln!("\nRoc crashed: {}", unsafe { text(bytes, len) });
+    let message = unsafe { text(bytes, len) };
+    eprintln!("\nRoc crashed: {}", roc::sanitize_log(&message));
     std::process::exit(1);
 }
 

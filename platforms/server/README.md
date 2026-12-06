@@ -1,9 +1,10 @@
 # punk's server platform
 
 The platform for punk HTTP servers. Its host is written in Rust, on
-[ambit](https://github.com/eelcoh/ambit)'s `server` platform and capabilities:
-ambit owns the listener, the threads and the limits (body size, timeouts, a
-full queue answers 503), and calls the punk app once per request.
+[ambit](https://github.com/eelcoh/ambit)'s `server` platform and capabilities.
+ambit owns the listener, worker pool, and HTTP parser limits. A full queue
+answers 503. The punk host applies app-specific limits before and during the
+handler call.
 
 ```
 app [Settings, main] { Platform: platform "server" }
@@ -255,8 +256,8 @@ findLink id =
   it is `Database::begin`, which gives a `Transaction` (`run`, `commit`;
   dropping it rolls back). `examples/notes` pins one note per user this
   way.
-- **SQL by hand stays.** For what the language can't do yet (subqueries,
-  `UNION`, window functions), `Sql.query` and `Row` below are the escape hatch.
+- **SQL by hand stays.** Use `Sql.query` and `Row` for subqueries, `UNION`,
+  and window functions.
 
 ## Postgres: SQL by hand
 
@@ -322,9 +323,9 @@ top! n =
   against the type the statement wants (`Sql.int` for an `integer`, an `Int`
   that doesn't fit an `int4` is an error, not a wrapped number). A column is
   read as bool, int (`int2/4/8`), float (`float4/8`), text (`text`,
-  `varchar`, `char`, `name`), time (`timestamptz`, `timestamp` as UTC) or
-  uuid; for any other type the error says how to
-  convert it in the SQL (`created::text`). The decoder then checks each
+  `varchar`, `char`, `name`), time (`timestamptz`, `timestamp` as UTC),
+  UUID, JSON (`json`/`jsonb` as text), or a decimal (`numeric`). For other
+  types the error suggests a conversion in the SQL. The decoder checks each
   column's kind, so a row that doesn't fit is `RowErr "column \"created\":
   expected an int, got text"`, not a wrong value.
 - **Errors are values.** `PgErr { code, message }` has Postgres's SQLSTATE
@@ -729,23 +730,35 @@ punk that isn't released (from `tools/release/package.sh`).
 - `../roc-abi`: Roc's `Str`, `List` and `Try`, and the allocator, shared with
   the cli platform.
 
-After each request the host checks that the app freed everything it
-allocated for it, and logs a warning when not (`tests/platform.rs` of the
-shortener checks it too).
+The host reads the app's `[limits]` from `capabilities.json`. `request-body`
+can lower ambit's 1 MiB body limit. The host answers 413 before calling the
+app. `request-memory` caps the Roc allocations held by one request. A cap
+breach, integer overflow, or Roc trap ends that request with 500. The host
+logs the error, frees the request's remaining Roc allocations, and rolls
+back open transactions. Stack overflow is tracked separately.
+[ADR 0009](../../docs/adr/0009-request-isolation.md) ·
+[Stack overflow #157](https://github.com/eelcoh/punk/issues/157)
+
+`memory` is for the deployment. The outbound HTTP client caps its timeout
+using `request-timeout`. A deadline for the incoming handler is tracked in
+[#156](https://github.com/eelcoh/punk/issues/156).
 
 ## Not there yet
 
-- On hermit: `sslrootcert` (a unikernel has no files) and a test of host
-  names (DNS); see `hermit/README.md`. Certificates for the app itself
-  (`sslcert`, `tlsCertificateKeyFile`).
-- Times, UUIDs, JSON and `numeric` as their own types: convert them in the
-  SQL for now.
-
-- Mongo: grouping by more than one field or by a computed value,
-  `$unwind` and other stages, indexes of collections declared in a module,
-  Mongo on hermit (the driver needs tokio).
-- `Kv.scan` (ambit has it): no app needed it yet.
-- A store that survives a restart on hermit (ambit has none there yet either).
+- **Postgres TLS and Hermit.** Custom CA files through `sslrootcert` are
+  available on file-backed hosts. Hermit uses bundled roots. DNS coverage
+  on Hermit and Postgres client certificates are tracked in
+  [#162](https://github.com/eelcoh/punk/issues/162). See [Hermit notes](hermit/README.md).
+- **Mongo aggregation and schemas.** `Mongo.group` groups on one field.
+  Index and validator declarations belong to the app entry point (P304).
+  Composite or computed group keys, additional stages such as `$unwind`,
+  and declarations in imported modules are tracked in
+  [#162](https://github.com/eelcoh/punk/issues/162).
+- **Mongo on Hermit.** The driver needs additional Tokio support on Hermit.
+  [#151](https://github.com/eelcoh/punk/issues/151)
+- **Key-value storage.** `Kv` exposes get, put, and delete. The Hermit
+  example uses an in-memory store. Scans and persistent storage on Hermit
+  are tracked in [#162](https://github.com/eelcoh/punk/issues/162).
 
 ## Tests in punk: `expect!` and simulations
 

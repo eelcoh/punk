@@ -22,7 +22,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use ambit_caps::Clock;
 use ambit_caps_dir::{Dir, DirError, DirErrorKind, RelPath};
 use ambit_tui::{Buffer, Cmd, Event, Key, KeyCode, Rect};
-use punk_roc_abi::RocStr;
+use punk_roc_abi::{RocStr, sanitize_log};
 pub use punk_roc_abi::{live_bytes, thread_live_bytes};
 
 mod view;
@@ -175,11 +175,11 @@ impl App {
         }
         let mut parts = line.splitn(3, '\t');
         let (Some(id), Some(kind), Some(arg)) = (parts.next(), parts.next(), parts.next()) else {
-            tracing::error!(line, "the app asked for work the host can't read");
+            tracing::error!(line = %sanitize_log(line), "the app asked for work the host can't read");
             return Cmd::None;
         };
         let Ok(id) = id.parse::<u64>() else {
-            tracing::error!(line, "the app asked for work without an id");
+            tracing::error!(line = %sanitize_log(line), "the app asked for work without an id");
             return Cmd::None;
         };
         let arg = unescape(arg);
@@ -400,7 +400,8 @@ unsafe fn text<'a>(bytes: *const u8, len: usize) -> std::borrow::Cow<'a, str> {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn roc_dbg(bytes: *const u8, len: usize) {
     // SAFETY: by the caller's promise.
-    tracing::debug!("dbg: {}", unsafe { text(bytes, len) });
+    let message = unsafe { text(bytes, len) };
+    tracing::debug!("dbg: {}", sanitize_log(&message));
 }
 
 /// # Safety
@@ -408,7 +409,8 @@ pub unsafe extern "C" fn roc_dbg(bytes: *const u8, len: usize) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn roc_expect_failed(bytes: *const u8, len: usize) {
     // SAFETY: by the caller's promise.
-    tracing::error!("expect failed: {}", unsafe { text(bytes, len) }.trim());
+    let message = unsafe { text(bytes, len) };
+    tracing::error!("expect failed: {}", sanitize_log(message.trim()));
 }
 
 /// A crash can't unwind through the app, and the app's memory is in an unknown state, so the
@@ -421,6 +423,7 @@ pub unsafe extern "C" fn roc_expect_failed(bytes: *const u8, len: usize) {
 pub unsafe extern "C" fn roc_crashed(bytes: *const u8, len: usize) {
     // SAFETY: by the caller's promise.
     let message = unsafe { text(bytes, len) };
+    let message = sanitize_log(&message);
     tracing::error!("the app crashed: {message}");
     eprintln!("Roc crashed: {message}");
     std::process::abort();

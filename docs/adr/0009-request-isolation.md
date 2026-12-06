@@ -123,6 +123,8 @@ Stack overflow (cause 4) is a follow-up, not part of the first step: on Linux
 it needs an alternate signal stack and a SIGSEGV handler that escapes to the
 same boundary (as upstream Roc does); on Hermit it needs a stack check in the
 kernel. Until then it keeps stopping the process, as today.
+See [ADR 0011](0011-linux-request-stack-overflow.md) for the proposed Linux
+recovery and the Hermit kernel limitation.
 
 - *Pros*: Covers 1, 2 and 3 with one mechanism, on Linux and Hermit alike. No
   change in Roc, in ambit, or in the meaning of the language. The

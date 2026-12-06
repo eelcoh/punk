@@ -31,6 +31,8 @@ Commands:
   fmt        Format .punk files
   review     Summarize an app's capabilities and data policies
   docs       Write Markdown documentation for a package
+  diff       Compare the public API of two package versions
+  bump       Set or verify a package's semantic version
   bundle     Package a library for distribution
   version    Show the punk-lang version
 
@@ -81,6 +83,8 @@ EOF
         fi ;;
     review)
         exec "$prefix/libexec/punk-review" "$@" ;;
+    diff | bump)
+        exec "$prefix/libexec/punk-pkg" "$@" ;;
     docs)
         shift
         exec "$prefix/libexec/punk-docs" "$@" ;;

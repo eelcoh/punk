@@ -11,11 +11,15 @@ Paths in `[packages]` are relative to the package directory. After changing
 `src/main.roc`. The compiler checks that the two agree (P502).
 `test/PackageTest.punk` imports the modules through that header.
 
+Use `punk diff` to inspect API changes and `punk bump` to set the next release
+`version` in `punk.toml`, starting at `1.0.0`.
+
 ```
 punk check --schema punk.toml
 punk fmt src/Greeting.punk test/PackageTest.punk
 punk check --json test/PackageTest.punk
 punk test test/PackageTest.punk
+punk bump --dry-run
 ```
 
 The skill `punk-check-loop` explains the error codes.

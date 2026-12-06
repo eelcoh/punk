@@ -1,6 +1,6 @@
 # ADR 0011: Isolate Request Stack Overflow on Linux
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-06)
 - **Context**: [ADR 0009](0009-request-isolation.md), availability threat T4, [#157](https://github.com/eelcoh/punk/issues/157)
 
 ## Context
@@ -31,13 +31,17 @@ request boundary and keep ambit's public API.
 1. Run Roc on a host-owned worker stack: allocate a page-aligned mapping
    with `mmap`, protect the lower guard with `PROT_NONE`, and record its
    exact bounds before entering Roc. Do not infer the guard from pthread
-   attributes. Use a proposed default of 2 MiB usable stack per worker,
+   attributes. Use a fixed 2 MiB usable stack per worker,
    excluding guard and alternate signal stack; validate this budget on
-   glibc and musl. Expose `[limits].request-stack` if it can be wired
-   without changing ambit’s API; otherwise retain the fixed default.
-   Reject invalid sizes and fail startup if required stack provisioning
-   fails. Keep mappings alive until execution has left them. Provide a
+   glibc and musl. No new `punk.toml` key is introduced.
+   Fail startup if required stack provisioning fails. Keep mappings alive until execution has left them. Provide a
    separate thread-local alternate signal stack of sufficient size.
+   Ambit retains ownership of its worker threads. The `punk_try_call`
+   assembly trampoline saves the original stack pointer, switches to the
+   aligned top of the owned mapping before entering Roc, and restores
+   the original stack on normal return or escape. The live jump target
+   resides on the original stack. No new worker threads or ambit API
+   changes are required.
    Validate stack alignment, guard coverage and stack-probing assumptions;
    faults that bypass the guard are not recoverable.
 2. Install a process-wide SIGSEGV handler with `SA_SIGINFO` and

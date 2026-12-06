@@ -1,0 +1,43 @@
+# Keeps the "punk roadmap" project board in step with the `status: ...`
+# labels on issues (the labels are the source of truth; see AGENTS.md,
+# "How work flows"). Needs the secret PROJECT_TOKEN: a classic token of the
+# project owner with the `project` scope. Without it the job does nothing.
+name: project board
+
+on:
+  issues:
+    types: [opened, reopened, closed, labeled, unlabeled]
+  # pull_request_target runs the workflow from main with secrets, also for
+  # branches pushed by others; it never checks out or runs code from the PR.
+  pull_request_target:
+    types: [opened, reopened, edited, ready_for_review, converted_to_draft, closed]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  pull-requests: read
+  contents: read
+
+concurrency:
+  group: project-board
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    if: github.repository == 'eelcoh/punk'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # ratchet:actions/checkout@v6.0.2
+        with:
+          ref: main
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Sync labels and board
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+          PROJECT_OWNER: eelcoh
+          PROJECT_TITLE: punk roadmap
+        run: python3 -I .github/scripts/project_sync.py

@@ -22,6 +22,32 @@ platforms with Rust hosts on ambit. Read `README.md` first, and
 - Code that knows Roc's compiler belongs in `src/punk/roc/` only. The rest of
   `src/punk/` imports nothing but `std`.
 
+## How work flows
+
+The roadmap lives as issues in this repository, shown on the project board
+"punk roadmap" (columns Backlog, Todo, In progress, In review, Done). The
+`status: ...` label on an issue is the source of truth; a workflow
+(`.github/workflows/project.yml`) moves the card.
+
+- **Pick up work only from `status: todo`.** Take the open one with the
+  lowest number in the "Todo order" of the pinned roadmap issue (or, without
+  one, the oldest). `gh issue list --label "status: todo"` lists them.
+- When you start: assign yourself and set `status: in progress` (the other
+  status labels are removed for you).
+- Work on a branch, open a PR into `main` whose body says `Closes #N`. The
+  issue moves to `status: in review` by itself (back to in progress while
+  the PR is a draft).
+- Claude (architect) reviews. Address every point with new commits (merge
+  `main` in, don't rebase or force-push a branch under review), then ask for
+  another review. **Never merge your own PR**: Claude merges once the review
+  is clean.
+- Issues labelled `needs: adr` need an ADR in `docs/adr/` (format as in
+  ADR 0009) that Eelco accepts before the implementation is merged. Anyone
+  may write an ADR; Claude reviews it first and puts it to Eelco.
+- `needs: eelco` waits on a decision or setting by Eelco; don't start on it.
+- Found something out of scope? Open a new issue (`status: backlog`)
+  instead of growing the PR.
+
 ## Build and test
 
 ```

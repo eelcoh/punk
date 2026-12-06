@@ -39,11 +39,18 @@ esac
 # rustup uses the Rust of its rust-toolchain.toml. On Linux the program is
 # static, with the C runtime and unwinder that Rust itself ships for musl.
 mkdir -p "platforms/cli/targets/$target"
+target_dir=target
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    case "$CARGO_TARGET_DIR" in
+        /*) target_dir="$CARGO_TARGET_DIR" ;;
+        *) target_dir="$PWD/$CARGO_TARGET_DIR" ;;
+    esac
+fi
 (
     cd platforms/cli/host
     if command -v rustup > /dev/null; then rustup target add "$triple" > /dev/null; fi
-    cargo build --release --locked --target "$triple"
-    cp "target/$triple/release/libpunk_cli_host.a" "../targets/$target/libhost.a"
+    CARGO_TARGET_DIR="$target_dir" cargo build --release --locked --target "$triple"
+    cp "$target_dir/$triple/release/libpunk_cli_host.a" "../targets/$target/libhost.a"
     case $target in
         *musl)
             musl="$(rustc --print sysroot)/lib/rustlib/$triple/lib/self-contained"

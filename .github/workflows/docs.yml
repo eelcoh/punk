@@ -35,6 +35,7 @@ concurrency:
 
 env:
   MDBOOK_VERSION: 0.4.52
+  BROWSER_JSON_VERSION: v0.1.8
 
 jobs:
   build:
@@ -56,15 +57,20 @@ jobs:
           version: 0.17.1
           use-cache: false
       - name: Install published punk-lang
-        env:
-          PUNK_VERSION: v0.1.8
         run: |
           PUNK_HOME="$RUNNER_TEMP/punk" PUNK_BIN_DIR="$RUNNER_TEMP/punk-bin" sh install.sh
           echo "$RUNNER_TEMP/punk-bin" >> "$GITHUB_PATH"
+          json_source="$RUNNER_TEMP/punk/versions/$BROWSER_JSON_VERSION/packages/json"
+          if [ ! -d "$json_source" ]; then
+            PUNK_VERSION="$BROWSER_JSON_VERSION" PUNK_HOME="$RUNNER_TEMP/punk-json" \
+              PUNK_BIN_DIR="$RUNNER_TEMP/punk-json-bin" sh install.sh
+            json_source="$RUNNER_TEMP/punk-json/versions/$BROWSER_JSON_VERSION/packages/json"
+          fi
+          echo "BROWSER_JSON_SOURCE=$json_source" >> "$GITHUB_ENV"
       - name: Build the browser previews and the native compiler
         run: |
           zig build browser-runner -Doptimize=ReleaseSmall \
-            -Dbrowser-json-source="$RUNNER_TEMP/punk/current/packages/json"
+            -Dbrowser-json-source="$BROWSER_JSON_SOURCE"
           zig build install browser-counter -Doptimize=ReleaseSafe -Dcpu=baseline
           sh test/setup.sh
       - name: Build the homepage and tutorial

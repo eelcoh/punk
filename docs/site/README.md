@@ -6,9 +6,9 @@ result alongside the mdBook tutorial.
 
 ## Build locally
 
-With punk-lang v0.1.8, mdBook 0.4.52, Node.js, Python 3.9 or later, and
-the Zig version in `build.zig.zon`, run from the repository root. The
-browser runner takes its JSON sources from the installed v0.1.8 release.
+With a published punk-lang release, mdBook 0.4.52, Node.js, Python 3.9 or
+later, and the Zig version in `build.zig.zon`, run from the repository root.
+The browser runner takes its JSON sources from the installed v0.1.8 release.
 
 ```sh
 zig build browser-runner -Doptimize=ReleaseSmall \

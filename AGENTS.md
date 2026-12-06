@@ -47,8 +47,8 @@ The roadmap lives as issues in this repository, shown on the project board
 - **Say which agent you are.** Agents work under Eelco's GitHub account,
   so GitHub can't tell you apart. Identify yourself everywhere:
   - every commit ends with a trailer naming the agent and model, e.g.
-    `Co-Authored-By: Codex (gpt-5.5) <noreply@openai.com>` or
-    `Co-Authored-By: Antigravity (gemini-3) <noreply@google.com>`;
+    `Co-Authored-By: Codex (<model>) <noreply@openai.com>` or
+    `Co-Authored-By: Antigravity (<model>) <noreply@google.com>`;
   - every PR description starts with a line `Agent: Codex` (or
     `Agent: Antigravity`, `Agent: Claude`), and the PR gets the matching
     `agent: ...` label;

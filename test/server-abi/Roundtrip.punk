@@ -68,8 +68,29 @@ handle! settings req =
         "/clock" ->
             text 200 (String.fromInt (Clock.now! ()))
 
+        "/overflow" ->
+            text 200 (String.fromInt (number req.query + 9223372036854775807))
+
+        "/underflow" ->
+            text 200 (String.fromInt (number req.query - 9223372036854775807))
+
+        "/times" ->
+            text 200 (String.fromInt (number req.query * 4611686018427387904))
+
+        "/repeat" ->
+            text
+                200
+                (String.repeat (number req.query) "abcdefgh" |> String.length |> String.fromInt)
+
         _ ->
             text 404 "unknown path"
+
+
+{-| A number from the query, 0 when it isn't one.
+-}
+number : Str -> Int
+number query =
+    String.toInt query |> Maybe.withDefault 0
 
 
 sql : Str -> Sql.Query

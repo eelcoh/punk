@@ -222,9 +222,9 @@ impl App {
     /// Applies resource limits from `capabilities.json` (`Limits::from_capabilities_json`):
     /// `request_body` rejects oversized bodies with `413 Payload Too Large` before invoking the
     /// app, and `request_memory` bounds the Roc memory one request holds on its worker thread.
-    /// A request over that bound stops the whole process (see docs/security.md, T4): Roc code
-    /// can't be unwound, so this is a predictable stop instead of the system running out of
-    /// memory. `memory` and `request_timeout` are for the deploy, not applied here.
+    /// A request over that bound ends with a 500, and what it allocated is freed (ADR 0009);
+    /// the other requests carry on. `memory` and `request_timeout` are for the deploy, not
+    /// applied here.
     pub fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
         self
@@ -267,27 +267,41 @@ impl Handler for App {
         }
         let memory_limit = self.limits.request_memory;
         let before = thread_live_bytes();
-        let response = punk_roc_abi::with_thread_limit(memory_limit, || {
-            with_app(self, || {
-                let headers = req
-                    .headers()
-                    .iter()
-                    .map(|(name, value)| RocPair {
-                        first: RocStr::new(name.as_str()),
-                        second: RocStr::new(&String::from_utf8_lossy(value.as_bytes())),
-                    })
-                    .collect();
-                let method = RocStr::new(req.method().as_str());
-                let path = RocStr::new(req.uri().path());
-                let query = RocStr::new(req.uri().query().unwrap_or(""));
-                let headers = RocList::from_vec(headers);
-                let body = RocList::from_bytes(req.body());
-                // SAFETY: the app's entry point takes these five values (it owns them from now on)
-                // and returns a response, which we own; every hosted function it calls finds the
-                // app set by `with_app`.
-                let response = unsafe { roc_handle(method, path, query, headers, body) };
-                to_http(&response)
-            })
+        let response = with_app(self, || {
+            let headers = req
+                .headers()
+                .iter()
+                .map(|(name, value)| RocPair {
+                    first: RocStr::new(name.as_str()),
+                    second: RocStr::new(&String::from_utf8_lossy(value.as_bytes())),
+                })
+                .collect();
+            let method = RocStr::new(req.method().as_str());
+            let path = RocStr::new(req.uri().path());
+            let query = RocStr::new(req.uri().query().unwrap_or(""));
+            let headers = RocList::from_vec(headers);
+            let body = RocList::from_bytes(req.body());
+            // A trap in the app (an integer overflow, `crash`, more memory than
+            // `request-memory`) ends this request only (ADR 0009): the closure owns nothing but
+            // the five values it moves into the app.
+            let answer = punk_roc_abi::request::guarded(memory_limit, move || {
+                // SAFETY: the app's entry point takes these five values (it owns them from now
+                // on) and returns a response, which we own; every hosted function it calls finds
+                // the app set by `with_app`.
+                unsafe { roc_handle(method, path, query, headers, body) }
+            });
+            match answer {
+                Ok(response) => to_http(&response),
+                Err(trap) => {
+                    tracing::error!(
+                        method = req.method().as_str(),
+                        path = req.uri().path(),
+                        "{}",
+                        sanitize_log(&trap.to_string())
+                    );
+                    internal_error()
+                }
+            }
         });
         let leaked = thread_live_bytes() - before;
         if leaked != 0 {
@@ -618,15 +632,19 @@ pub unsafe extern "C" fn roc_expect_failed(bytes: *const u8, len: usize) {
     tracing::error!("expect failed: {}", unsafe { text(bytes, len) }.trim());
 }
 
-/// A crash can't unwind through the app, and the app's memory is in an unknown state, so the
-/// server stops; whatever runs it starts it again. punk rules out `crash` outside tests (P101),
-/// so this is a bug in the app or the compiler, not an answer to a request.
+/// A crash (an integer overflow, `crash`, another trap) can't unwind through the app. Inside a
+/// request it ends that request with a 500 (ADR 0009): `punk_roc_abi::request` jumps back to
+/// where the host called the app and frees what the request allocated. Outside a request
+/// (startup) the server stops; whatever runs it starts it again.
 ///
 /// # Safety
 /// `bytes` points at `len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn roc_crashed(bytes: *const u8, len: usize) {
     // SAFETY: by the caller's promise.
+    // Escapes to the request's boundary, if there is one (which logs the trap). Nothing here
+    // needs dropping before that.
+    punk_roc_abi::request::crashed(unsafe { std::slice::from_raw_parts(bytes, len) });
     let message = unsafe { text(bytes, len) };
     tracing::error!("the app crashed: {message}");
     eprintln!("Roc crashed: {message}");
@@ -640,6 +658,7 @@ pub unsafe extern "C" fn roc_crashed(bytes: *const u8, len: usize) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_clock_now() -> i64 {
+    let _hosted = punk_roc_abi::request::hosted();
     app(|app| match app.clock.now().duration_since(UNIX_EPOCH) {
         Ok(since) => since.as_millis() as i64,
         Err(before) => -(before.duration().as_millis() as i64),
@@ -648,6 +667,7 @@ pub extern "C" fn roc_clock_now() -> i64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_random_u64() -> u64 {
+    let _hosted = punk_roc_abi::request::hosted();
     app(|app| app.random.u64())
 }
 
@@ -660,6 +680,7 @@ pub extern "C" fn roc_secret_verify_hmac_sha256(
     input: RocList<u8>,
     mac: RocList<u8>,
 ) -> u8 {
+    let _hosted = punk_roc_abi::request::hosted();
     u8::from(verify_hmac_sha256(
         key.as_bytes(),
         input.as_slice(),
@@ -685,6 +706,7 @@ fn verify_hmac_sha256(key: &[u8], input: &[u8], mac: &[u8]) -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_config_settings() -> RocList<RocPair> {
+    let _hosted = punk_roc_abi::request::hosted();
     app(|app| {
         RocList::from_vec(
             app.settings
@@ -707,6 +729,7 @@ pub extern "C" fn roc_config_settings() -> RocList<RocPair> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_kv_get(key: RocStr) -> RocFound {
+    let _hosted = punk_roc_abi::request::hosted();
     app(|app| match app.kv.get(key.as_bytes()) {
         Ok(None) => RocFound {
             text: RocStr::empty(),
@@ -732,6 +755,7 @@ pub extern "C" fn roc_kv_get(key: RocStr) -> RocFound {
 /// `Kv.put!`: the value comes first in Roc, so that punk writes `Kv.put! key value`.
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_kv_put(value: RocStr, key: RocStr) -> RocTry {
+    let _hosted = punk_roc_abi::request::hosted();
     app(|app| match app.kv.put(key.as_bytes(), value.as_bytes()) {
         Ok(()) => RocTry::ok_unit(),
         Err(e) => RocTry::err(RocStr::new(&e.to_string())),
@@ -740,6 +764,7 @@ pub extern "C" fn roc_kv_put(value: RocStr, key: RocStr) -> RocTry {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_kv_delete(key: RocStr) -> RocTry {
+    let _hosted = punk_roc_abi::request::hosted();
     app(|app| match app.kv.delete(key.as_bytes()) {
         Ok(()) => RocTry::ok_unit(),
         Err(e) => RocTry::err(RocStr::new(&e.to_string())),
@@ -770,16 +795,19 @@ fn sanitize_log(message: &str) -> std::borrow::Cow<'_, str> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_log_info(message: RocStr) {
+    let _hosted = punk_roc_abi::request::hosted();
     tracing::info!("{}", sanitize_log(message.as_str()));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_log_warn(message: RocStr) {
+    let _hosted = punk_roc_abi::request::hosted();
     tracing::warn!("{}", sanitize_log(message.as_str()));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_log_error(message: RocStr) {
+    let _hosted = punk_roc_abi::request::hosted();
     tracing::error!("{}", sanitize_log(message.as_str()));
 }
 
@@ -790,6 +818,7 @@ pub extern "C" fn roc_http_send(
     headers: RocList<RocPair>,
     body: RocList<u8>,
 ) -> RocHttpResult {
+    let _hosted = punk_roc_abi::request::hosted();
     let request = OutboundRequest {
         method: method.as_str().to_owned(),
         url: url.as_str().to_owned(),
@@ -837,6 +866,7 @@ pub extern "C" fn roc_pg_run(
     params: RocList<RocCell>,
     sql: RocStr,
 ) -> RocRun {
+    let _hosted = punk_roc_abi::request::hosted();
     let settings: Vec<(String, String)> = settings
         .as_slice()
         .iter()
@@ -899,6 +929,7 @@ pub extern "C" fn roc_pg_run(
 /// with these settings. The queries of the app run in it until it ends. Transactions don't nest.
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_pg_begin(settings: RocList<RocPair>) -> RocDone {
+    let _hosted = punk_roc_abi::request::hosted();
     let settings: Vec<(String, String)> = settings
         .as_slice()
         .iter()
@@ -924,6 +955,7 @@ pub extern "C" fn roc_pg_begin(settings: RocList<RocPair>) -> RocDone {
 /// `Postgres.commit_host!`: ends the open transaction, its changes hold.
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_pg_commit() -> RocDone {
+    let _hosted = punk_roc_abi::request::hosted();
     RocDone::of(match OPEN.with(|open| open.borrow_mut().take()) {
         Some(open) => open.transaction.commit(),
         None => Err(DbError::new("25000", "no transaction is open")),
@@ -933,6 +965,7 @@ pub extern "C" fn roc_pg_commit() -> RocDone {
 /// `Postgres.rollback_host!`: ends the open transaction, its changes go.
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_pg_rollback() -> RocDone {
+    let _hosted = punk_roc_abi::request::hosted();
     RocDone::of(match OPEN.with(|open| open.borrow_mut().take()) {
         Some(open) => {
             drop(open);
@@ -946,6 +979,7 @@ pub extern "C" fn roc_pg_rollback() -> RocDone {
 /// app run in it until it ends. Transactions don't nest.
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_mongo_begin() -> RocDone {
+    let _hosted = punk_roc_abi::request::hosted();
     RocDone::of(OPEN_DOCUMENTS.with(|open| {
         let mut open = open.borrow_mut();
         if open.is_some() {
@@ -962,6 +996,7 @@ pub extern "C" fn roc_mongo_begin() -> RocDone {
 /// `Mongo.commit_host!`: ends the open transaction, its changes hold.
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_mongo_commit() -> RocDone {
+    let _hosted = punk_roc_abi::request::hosted();
     RocDone::of(match OPEN_DOCUMENTS.with(|open| open.borrow_mut().take()) {
         Some(open) => open.commit(),
         None => Err(DbError::new("20", "no Mongo transaction is open")),
@@ -971,6 +1006,7 @@ pub extern "C" fn roc_mongo_commit() -> RocDone {
 /// `Mongo.rollback_host!`: ends the open transaction, its changes go.
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_mongo_rollback() -> RocDone {
+    let _hosted = punk_roc_abi::request::hosted();
     RocDone::of(match OPEN_DOCUMENTS.with(|open| open.borrow_mut().take()) {
         Some(open) => open.rollback(),
         None => Err(DbError::new("20", "no Mongo transaction is open")),
@@ -1037,6 +1073,7 @@ pub extern "C" fn roc_mongo_run(
     skip: u64,
     limit: u64,
 ) -> RocMongo {
+    let _hosted = punk_roc_abi::request::hosted();
     let collection = collection.as_str();
     let filter = nodes_of(&filter);
     let document = nodes_of(&document);
@@ -1292,7 +1329,10 @@ mod tests {
         assert_eq!(parsed.request_body, Some(1024 * 1024));
 
         // The wiring's build.rs writes `{}` when an app has no capabilities.json yet.
-        assert_eq!(Limits::from_capabilities_json("{}").unwrap(), Limits::default());
+        assert_eq!(
+            Limits::from_capabilities_json("{}").unwrap(),
+            Limits::default()
+        );
         assert!(Limits::from_capabilities_json(r#"{"limits":{"unknown":"1s"}}"#).is_err());
         assert!(Limits::from_capabilities_json(r#"{"limits":{"memory":"128MB"}}"#).is_err());
         assert!(Limits::from_capabilities_json(r#"{"limits":{"request-timeout":"5h"}}"#).is_err());
@@ -1312,5 +1352,45 @@ mod tests {
         let resp = check_request_body(limits, 129).expect("should reject");
         assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
         assert_eq!(resp.body(), b"payload too large\n");
+    }
+}
+
+#[cfg(test)]
+mod hosted_guard_tests {
+    /// Every hosted function holds `punk_roc_abi::request::hosted()` for its whole body: a trap
+    /// must never jump over a hosted function's frame (ADR 0009). The runtime functions
+    /// (`roc_alloc`, `roc_crashed`, ...) are not hosted functions.
+    #[test]
+    fn every_hosted_function_holds_the_hosted_guard() {
+        const RUNTIME: &[&str] = &[
+            "roc_alloc",
+            "roc_dealloc",
+            "roc_realloc",
+            "roc_dbg",
+            "roc_expect_failed",
+            "roc_crashed",
+        ];
+        for (file, source) in [
+            ("lib.rs", include_str!("lib.rs")),
+            ("sim.rs", include_str!("sim.rs")),
+        ] {
+            let mut rest = source;
+            while let Some(at) = rest.find("extern \"C\" fn roc_") {
+                let after = &rest[at + "extern \"C\" fn ".len()..];
+                let name: String = after
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                let body = &after[after.find('{').unwrap() + 1..];
+                let first = body.trim_start().lines().next().unwrap_or("");
+                if !RUNTIME.contains(&name.as_str()) {
+                    assert_eq!(
+                        first, "let _hosted = punk_roc_abi::request::hosted();",
+                        "{file}: {name} must start with the hosted guard"
+                    );
+                }
+                rest = body;
+            }
+        }
     }
 }

@@ -97,10 +97,12 @@ How, concretely (all in `platforms/roc-abi` and `platforms/server/host`):
 2. **What is jumped over** is only Roc's own frames and two small host frames
    (`roc_crashed` / `roc_alloc` and the callback that calls `roc_handle`),
    which hold nothing that needs dropping when they jump. Hosted functions
-   never jump: a trap only comes from Roc code.
+   never jump: a trap only comes from Roc code, and each hosted function
+   holds a guard for its whole body (a test checks that every one does).
 3. **Memory.** Every Roc allocation made during a request is on a per-request
-   list (the allocation header that already holds the size gets two more
-   words). On a normal return the list must be empty (today's leak warning).
+   list (the allocation header that held only the size now also holds the
+   two ring pointers and the alignment). On a normal return the list must be
+   empty (today's leak warning).
    After a jump, the host frees everything still on it. Nothing a request
    allocates can be reachable afterwards: Roc values are never shared across
    requests or threads (settings are decoded again per request), and literals
@@ -128,8 +130,8 @@ kernel. Until then it keeps stopping the process, as today.
   error" instead of a silently wrong number.
 - *Cons*: Unsafe code in the trusted computing base (the jump and freeing
   memory behind Roc's back), so it needs thorough tests: overflow, `crash`,
-  memory limit, nested `Sim.together!`, many threads, and no leaks
-  afterwards. Every allocation costs two more words and a list update. Trusts
+  memory limit, nesting, many threads, and no leaks afterwards. Every
+  allocation costs three more words and a list update. Trusts
   that Roc code keeps no state between calls (true today; checked by a test
   that runs a crashing request between normal ones).
 

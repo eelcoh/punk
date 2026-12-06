@@ -349,3 +349,72 @@ fn sim_outside_a_simulation_does_nothing() {
     assert_eq!(response.status().as_u16(), 500);
     assert_eq!(response.into_body(), b"Sim is for simulations\n");
 }
+
+/// A request that traps ends with a 500, frees what it allocated, and the app carries on
+/// (ADR 0009).
+fn assert_trapped(app: &App, path: &str) {
+    let before = thread_live_bytes();
+    let response = app.handle(get(path));
+    assert_eq!(response.status().as_u16(), 500, "{path}: {response:?}");
+    assert_eq!(response.into_body(), b"internal error\n", "{path}");
+    assert_eq!(thread_live_bytes(), before, "allocations left after {path}");
+}
+
+#[test]
+fn integer_overflow_ends_only_its_request() {
+    let app = app();
+    assert_response(&app, "/overflow?0", 200, "9223372036854775807");
+    assert_trapped(&app, "/overflow?1");
+    assert_response(&app, "/underflow?-1", 200, "-9223372036854775808");
+    assert_trapped(&app, "/underflow?-2");
+    assert_response(&app, "/times?1", 200, "4611686018427387904");
+    assert_trapped(&app, "/times?2");
+    // The same app, the same thread: still answers.
+    assert_response(&app, "/clock", 200, "0");
+}
+
+#[test]
+fn memory_over_the_request_limit_ends_only_its_request() {
+    let app = app()
+        .with_capabilities_json(
+            r#"{"platform":"server","capabilities":{},"limits":{"request-memory":"1Mi"},"uses":[]}"#,
+        )
+        .unwrap();
+    assert_response(&app, "/repeat?1000", 200, "8000");
+    assert_trapped(&app, "/repeat?1000000");
+    assert_response(&app, "/repeat?1000", 200, "8000");
+}
+
+#[test]
+fn trapped_requests_on_many_threads_leave_the_others_alone() {
+    let app = std::sync::Arc::new(
+        app()
+            .with_capabilities_json(
+                r#"{"platform":"server","capabilities":{},"limits":{"request-memory":"1Mi"},"uses":[]}"#,
+            )
+            .unwrap(),
+    );
+    let threads: Vec<_> = (0..8)
+        .map(|t| {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                for i in 0..300 {
+                    match (i + t) % 4 {
+                        0 => assert_trapped(&app, "/overflow?5"),
+                        1 => assert_trapped(&app, "/repeat?1000000"),
+                        2 => assert_response(&app, "/repeat?100", 200, "800"),
+                        _ => assert_response(
+                            &app,
+                            &format!("/overflow?-{i}"),
+                            200,
+                            &(i64::MAX - i).to_string(),
+                        ),
+                    }
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+}

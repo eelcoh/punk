@@ -1,0 +1,536 @@
+//! Ending one request alone (ADR 0009).
+//!
+//! Compiled Roc code can't be unwound: when it traps (integer overflow, `crash`) it calls
+//! `roc_crashed`, and that must not return. [`guarded`] runs one call into the app inside a
+//! *boundary*: a tiny assembly function saves the registers that the call must preserve, and
+//! [`escape`] restores them, so the call into the app returns early. What is jumped over is
+//! only Roc's own frames and a few host frames that hold nothing to drop.
+//!
+//! Every Roc allocation made inside the boundary is on a ring that starts at the boundary's
+//! own node. After an escape, everything still on it is freed: nothing a request allocated
+//! can be reached afterwards, since Roc values are never kept between requests.
+//!
+//! Hosted functions (Rust called by the app) must not be jumped over: they may hold locks or
+//! values to drop. Each one holds a [`hosted`] guard while it runs; inside one, the memory
+//! limit doesn't escape, it marks the request, and the next allocation from Roc code escapes.
+
+use std::cell::Cell;
+use std::ffi::c_void;
+use std::ptr;
+
+use crate::{Node, free_node, with_thread_limit};
+
+/// The registers a call must preserve, the stack pointer and the return address.
+#[repr(C, align(16))]
+struct Registers([u64; 24]);
+
+#[cfg(all(
+    target_arch = "x86_64",
+    not(target_os = "windows"),
+    not(target_vendor = "apple")
+))]
+std::arch::global_asm!(
+    ".text",
+    ".globl punk_try_call",
+    ".type punk_try_call,@function",
+    "punk_try_call:",
+    // rdi = registers, rsi = f, rdx = ctx
+    "mov [rdi + 0x00], rbx",
+    "mov [rdi + 0x08], rbp",
+    "mov [rdi + 0x10], r12",
+    "mov [rdi + 0x18], r13",
+    "mov [rdi + 0x20], r14",
+    "mov [rdi + 0x28], r15",
+    "lea rax, [rsp + 8]",
+    "mov [rdi + 0x30], rax",
+    "mov rax, [rsp]",
+    "mov [rdi + 0x38], rax",
+    "sub rsp, 8",
+    "mov rdi, rdx",
+    "call rsi",
+    "add rsp, 8",
+    "xor eax, eax",
+    "ret",
+    ".size punk_try_call, . - punk_try_call",
+    ".globl punk_escape",
+    ".type punk_escape,@function",
+    "punk_escape:",
+    "mov rbx, [rdi + 0x00]",
+    "mov rbp, [rdi + 0x08]",
+    "mov r12, [rdi + 0x10]",
+    "mov r13, [rdi + 0x18]",
+    "mov r14, [rdi + 0x20]",
+    "mov r15, [rdi + 0x28]",
+    "mov rsp, [rdi + 0x30]",
+    "mov eax, 1",
+    "jmp qword ptr [rdi + 0x38]",
+    ".size punk_escape, . - punk_escape",
+);
+
+#[cfg(all(target_arch = "x86_64", target_vendor = "apple"))]
+std::arch::global_asm!(
+    ".text",
+    ".globl _punk_try_call",
+    "_punk_try_call:",
+    "mov [rdi + 0x00], rbx",
+    "mov [rdi + 0x08], rbp",
+    "mov [rdi + 0x10], r12",
+    "mov [rdi + 0x18], r13",
+    "mov [rdi + 0x20], r14",
+    "mov [rdi + 0x28], r15",
+    "lea rax, [rsp + 8]",
+    "mov [rdi + 0x30], rax",
+    "mov rax, [rsp]",
+    "mov [rdi + 0x38], rax",
+    "sub rsp, 8",
+    "mov rdi, rdx",
+    "call rsi",
+    "add rsp, 8",
+    "xor eax, eax",
+    "ret",
+    ".globl _punk_escape",
+    "_punk_escape:",
+    "mov rbx, [rdi + 0x00]",
+    "mov rbp, [rdi + 0x08]",
+    "mov r12, [rdi + 0x10]",
+    "mov r13, [rdi + 0x18]",
+    "mov r14, [rdi + 0x20]",
+    "mov r15, [rdi + 0x28]",
+    "mov rsp, [rdi + 0x30]",
+    "mov eax, 1",
+    "jmp qword ptr [rdi + 0x38]",
+);
+
+/// AArch64 (Linux, Hermit, macOS): x19-x28, fp, lr, sp and d8-d15.
+#[allow(unused_macros)]
+macro_rules! aarch64_boundary {
+    ($try_call:literal, $escape:literal) => {
+        std::arch::global_asm!(
+            ".text",
+            concat!(".globl ", $try_call),
+            ".p2align 2",
+            concat!($try_call, ":"),
+            // x0 = registers, x1 = f, x2 = ctx
+            "stp x19, x20, [x0, #0]",
+            "stp x21, x22, [x0, #16]",
+            "stp x23, x24, [x0, #32]",
+            "stp x25, x26, [x0, #48]",
+            "stp x27, x28, [x0, #64]",
+            "stp x29, x30, [x0, #80]",
+            "mov x9, sp",
+            "str x9, [x0, #96]",
+            "stp d8, d9, [x0, #104]",
+            "stp d10, d11, [x0, #120]",
+            "stp d12, d13, [x0, #136]",
+            "stp d14, d15, [x0, #152]",
+            "stp x29, x30, [sp, #-16]!",
+            "mov x29, sp",
+            "mov x0, x2",
+            "blr x1",
+            "ldp x29, x30, [sp], #16",
+            "mov w0, #0",
+            "ret",
+            concat!(".globl ", $escape),
+            ".p2align 2",
+            concat!($escape, ":"),
+            "ldp x19, x20, [x0, #0]",
+            "ldp x21, x22, [x0, #16]",
+            "ldp x23, x24, [x0, #32]",
+            "ldp x25, x26, [x0, #48]",
+            "ldp x27, x28, [x0, #64]",
+            "ldp x29, x30, [x0, #80]",
+            "ldr x9, [x0, #96]",
+            "mov sp, x9",
+            "ldp d8, d9, [x0, #104]",
+            "ldp d10, d11, [x0, #120]",
+            "ldp d12, d13, [x0, #136]",
+            "ldp d14, d15, [x0, #152]",
+            "mov w0, #1",
+            "ret",
+        );
+    };
+}
+
+#[cfg(all(target_arch = "aarch64", not(target_vendor = "apple")))]
+aarch64_boundary!("punk_try_call", "punk_escape");
+#[cfg(all(target_arch = "aarch64", target_vendor = "apple"))]
+aarch64_boundary!("_punk_try_call", "_punk_escape");
+
+/// Whether this target has a boundary. Elsewhere a trap stops the process, as before.
+pub const SUPPORTED: bool =
+    cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) && !cfg!(target_os = "windows");
+
+#[cfg(any(
+    all(target_arch = "x86_64", not(target_os = "windows")),
+    all(target_arch = "aarch64", not(target_os = "windows"))
+))]
+unsafe extern "C" {
+    /// Calls `f(ctx)` and returns 0, or returns 1 when [`punk_escape`] was called with the
+    /// same registers while `f` ran.
+    fn punk_try_call(
+        registers: *mut Registers,
+        f: extern "C" fn(*mut c_void),
+        ctx: *mut c_void,
+    ) -> i32;
+    fn punk_escape(registers: *const Registers) -> !;
+}
+
+#[cfg(not(any(
+    all(target_arch = "x86_64", not(target_os = "windows")),
+    all(target_arch = "aarch64", not(target_os = "windows"))
+)))]
+unsafe fn punk_try_call(_: *mut Registers, f: extern "C" fn(*mut c_void), ctx: *mut c_void) -> i32 {
+    f(ctx);
+    0
+}
+#[cfg(not(any(
+    all(target_arch = "x86_64", not(target_os = "windows")),
+    all(target_arch = "aarch64", not(target_os = "windows"))
+)))]
+unsafe fn punk_escape(_: *const Registers) -> ! {
+    std::process::abort()
+}
+
+/// Why a request ended early.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Trap {
+    /// The app crashed: an integer overflow, `crash`, or another trap in Roc code.
+    Crashed(String),
+    /// The request held more Roc memory than its limit (bytes).
+    MemoryLimit(usize),
+}
+
+impl std::fmt::Display for Trap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Trap::Crashed(message) => write!(f, "the app crashed: {message}"),
+            Trap::MemoryLimit(limit) => {
+                write!(f, "the request exceeded its memory limit ({limit} bytes)")
+            }
+        }
+    }
+}
+
+thread_local! {
+    /// The boundary of the request running on this thread, if any.
+    static BOUNDARY: Cell<*const Registers> = const { Cell::new(ptr::null()) };
+    /// Why the running request escaped, or will end early.
+    static TRAP: Cell<Option<Trap>> = const { Cell::new(None) };
+    /// How many hosted functions are running on this thread (inside the app's call).
+    static HOSTED: Cell<usize> = const { Cell::new(0) };
+    /// The ring that allocations on this thread join: the node of the innermost boundary.
+    pub(crate) static RING: Cell<*mut Node> = const { Cell::new(ptr::null_mut()) };
+}
+
+/// Held by a hosted function while it runs: no escape from inside it.
+pub struct Hosted(());
+
+/// Marks the start of a hosted function. Every hosted function of a host that uses
+/// [`guarded`] holds one for its whole body.
+pub fn hosted() -> Hosted {
+    HOSTED.with(|h| h.set(h.get() + 1));
+    Hosted(())
+}
+
+impl Drop for Hosted {
+    fn drop(&mut self) {
+        HOSTED.with(|h| h.set(h.get() - 1));
+    }
+}
+
+/// Whether an escape from here is allowed: inside a boundary, not inside a hosted function.
+fn can_escape() -> bool {
+    SUPPORTED && !BOUNDARY.with(Cell::get).is_null() && HOSTED.with(Cell::get) == 0
+}
+
+/// Ends the running request when that is possible; returns otherwise (then the caller stops
+/// the process, as before).
+pub fn crashed(message: &[u8]) {
+    if can_escape() {
+        let message = String::from_utf8_lossy(message).into_owned();
+        TRAP.with(|t| t.set(Some(Trap::Crashed(message))));
+        escape();
+    }
+}
+
+/// Called when an allocation would go over the request's memory limit. Escapes when the
+/// allocation comes from Roc code; inside a hosted function it marks the request and returns
+/// `false` (the allocation goes ahead). Returns `true` when there is no boundary at all.
+pub(crate) fn over_limit(limit: usize) -> bool {
+    if BOUNDARY.with(Cell::get).is_null() || !SUPPORTED {
+        return true;
+    }
+    TRAP.with(|t| {
+        let previous = t.take();
+        t.set(Some(previous.unwrap_or(Trap::MemoryLimit(limit))));
+    });
+    if HOSTED.with(Cell::get) == 0 {
+        escape();
+    }
+    false
+}
+
+/// Escapes when the running request already went over its memory limit inside a hosted
+/// function and this allocation comes from Roc code.
+pub(crate) fn escape_if_marked() {
+    if can_escape() {
+        let marked = TRAP.with(|t| {
+            let trap = t.take();
+            let marked = trap.is_some();
+            t.set(trap);
+            marked
+        });
+        if marked {
+            escape();
+        }
+    }
+}
+
+fn escape() -> ! {
+    let registers = BOUNDARY.with(Cell::get);
+    // SAFETY: `can_escape` checked that a boundary is active on this thread; its registers live
+    // in `guarded`'s frame, which is below every frame jumped over.
+    unsafe { punk_escape(registers) }
+}
+
+struct Call<F, R> {
+    f: Option<F>,
+    result: Option<R>,
+}
+
+extern "C" fn run<F: FnOnce() -> R, R>(ctx: *mut c_void) {
+    // SAFETY: `guarded` passes a `Call<F, R>` that outlives this call.
+    let call = unsafe { &mut *ctx.cast::<Call<F, R>>() };
+    if let Some(f) = call.f.take() {
+        call.result = Some(f());
+    }
+}
+
+/// Runs `f`, one call into the app, so that a trap in it ends only this call. `limit` caps the
+/// Roc memory it holds (bytes). On a trap everything `f` allocated and didn't free is freed,
+/// and the reason is returned.
+///
+/// `f` must only call into Roc code, with values it owns: on a trap, its own frame is jumped
+/// over too, so it may hold nothing that needs dropping while Roc runs.
+pub fn guarded<F: FnOnce() -> R, R>(limit: Option<usize>, f: F) -> Result<R, Trap> {
+    with_thread_limit(limit, || {
+        let mut node = Box::new(Node::sentinel());
+        let node_ptr: *mut Node = &mut *node;
+        let mut registers = Registers([0; 24]);
+
+        struct Restore {
+            boundary: *const Registers,
+            ring: *mut Node,
+            node: *mut Node,
+            trap: Option<Trap>,
+            hosted: usize,
+        }
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                // SAFETY: the node is this boundary's, still alive (it is dropped after this).
+                unsafe { crate::unlink(self.node) };
+                BOUNDARY.with(|b| b.set(self.boundary));
+                RING.with(|r| r.set(self.ring));
+                TRAP.with(|t| t.set(self.trap.take()));
+                HOSTED.with(|h| h.set(self.hosted));
+            }
+        }
+        let _restore = Restore {
+            boundary: BOUNDARY.with(|b| b.replace(&registers)),
+            ring: RING.with(|r| r.replace(node_ptr)),
+            node: node_ptr,
+            trap: TRAP.with(Cell::take),
+            hosted: HOSTED.with(|h| h.replace(0)),
+        };
+
+        let mut call = Call {
+            f: Some(f),
+            result: None,
+        };
+        // SAFETY: `registers` and `call` live until it returns; `run::<F, R>` matches `call`.
+        let escaped = unsafe {
+            punk_try_call(
+                &mut registers,
+                run::<F, R>,
+                (&mut call as *mut Call<F, R>).cast(),
+            )
+        } != 0;
+        // Whatever the app's code did, it is no longer running on this thread.
+        HOSTED.with(|h| h.set(0));
+        let trap = TRAP.with(Cell::take);
+        if escaped {
+            // The app's frames are gone; what this call allocated and didn't free is garbage.
+            // SAFETY: every node on the ring is a live allocation of this boundary's.
+            unsafe { free_ring(node_ptr) };
+            return Err(trap.unwrap_or(Trap::Crashed(String::from("unknown"))));
+        }
+        let result = call
+            .result
+            .take()
+            .expect("the call returned without a result");
+        match trap {
+            None => Ok(result),
+            Some(trap) => {
+                drop(result);
+                Err(trap)
+            }
+        }
+    })
+}
+
+/// # Safety
+/// Every node on the ring of `sentinel` but the sentinel itself is a live allocation.
+unsafe fn free_ring(sentinel: *mut Node) {
+    // SAFETY: by the caller's promise.
+    unsafe {
+        loop {
+            let next = (*sentinel).next;
+            if next == sentinel {
+                break;
+            }
+            free_node(next);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{RocList, RocStr, allocate, deallocate, thread_live_bytes};
+
+    /// Stands in for Roc code: allocates on the way down, and traps at the bottom.
+    #[inline(never)]
+    extern "C" fn recurse_and_crash(depth: u32) -> u64 {
+        let data = allocate(64, 8);
+        if depth == 0 {
+            crashed(b"Integer addition overflowed!");
+            unreachable!("crashed returned inside a boundary");
+        }
+        let below = recurse_and_crash(depth - 1);
+        // SAFETY: allocated above.
+        unsafe { deallocate(data, 8) };
+        below + 1
+    }
+
+    #[inline(never)]
+    extern "C" fn allocate_and_free(n: usize) -> usize {
+        let data = allocate(n, 16);
+        assert_eq!(data as usize % 16, 0);
+        // SAFETY: allocated above.
+        unsafe { deallocate(data, 16) };
+        n
+    }
+
+    #[test]
+    fn a_crash_ends_the_call_and_frees_its_memory() {
+        let before = thread_live_bytes();
+        let result = guarded(None, || recurse_and_crash(100));
+        assert_eq!(
+            result,
+            Err(Trap::Crashed(String::from("Integer addition overflowed!")))
+        );
+        assert_eq!(thread_live_bytes(), before);
+        // The thread carries on as usual.
+        assert_eq!(guarded(None, || allocate_and_free(100)), Ok(100));
+        assert_eq!(thread_live_bytes(), before);
+    }
+
+    #[test]
+    fn memory_over_the_limit_from_the_app_ends_the_call() {
+        let before = thread_live_bytes();
+        let result = guarded(Some(1000), || {
+            let mut kept = Vec::new();
+            loop {
+                kept.push(allocate(100, 8));
+            }
+            #[allow(unreachable_code)]
+            kept.len()
+        });
+        assert_eq!(result, Err(Trap::MemoryLimit(1000)));
+        assert_eq!(thread_live_bytes(), before);
+    }
+
+    #[test]
+    fn memory_over_the_limit_in_a_hosted_function_ends_the_call_at_the_next_allocation() {
+        let before = thread_live_bytes();
+        let result = guarded(Some(1000), || {
+            let big = {
+                let _hosted = hosted();
+                // A hosted function's result: goes ahead, the request is marked.
+                RocStr::new(&"x".repeat(2000))
+            };
+            assert_eq!(big.as_str().len(), 2000);
+            std::mem::forget(big);
+            // The next allocation from the app's code escapes.
+            allocate(8, 8);
+            unreachable!("the allocation after the mark returned");
+        });
+        assert_eq!(result, Err(Trap::MemoryLimit(1000)));
+        assert_eq!(thread_live_bytes(), before);
+
+        // Without a later allocation, the call returns, and still fails.
+        let result = guarded(Some(1000), || {
+            let _hosted = hosted();
+            RocList::from_bytes(&[0; 2000]).as_slice().len()
+        });
+        assert_eq!(result, Err(Trap::MemoryLimit(1000)));
+        assert_eq!(thread_live_bytes(), before);
+    }
+
+    #[test]
+    fn no_escape_outside_a_boundary_or_inside_a_hosted_function() {
+        // Outside a boundary `crashed` returns: the caller stops the process.
+        crashed(b"outside");
+        let result = guarded(None, || {
+            let _hosted = hosted();
+            crashed(b"inside a hosted function");
+            7
+        });
+        assert_eq!(result, Ok(7));
+    }
+
+    #[test]
+    fn boundaries_nest() {
+        let before = thread_live_bytes();
+        let outer = guarded(None, || {
+            let kept = allocate(32, 8);
+            let inner = guarded(None, || recurse_and_crash(10));
+            assert!(matches!(inner, Err(Trap::Crashed(_))));
+            // SAFETY: allocated above, untouched by the inner escape.
+            unsafe { kept.write_bytes(1, 32) };
+            unsafe { deallocate(kept, 8) };
+            recurse_and_crash(3)
+        });
+        assert!(matches!(outer, Err(Trap::Crashed(_))));
+        assert_eq!(thread_live_bytes(), before);
+    }
+
+    #[test]
+    fn many_threads_crash_and_carry_on() {
+        let threads: Vec<_> = (0..8)
+            .map(|t| {
+                std::thread::spawn(move || {
+                    let before = thread_live_bytes();
+                    let (mut ok, mut trapped) = (0, 0);
+                    for i in 0..20_000u32 {
+                        let result = if (i + t) % 3 == 0 {
+                            guarded(Some(1 << 20), || recurse_and_crash(i % 50))
+                        } else {
+                            guarded(Some(1 << 20), || allocate_and_free(i as usize % 500) as u64)
+                        };
+                        match result {
+                            Ok(_) => ok += 1,
+                            Err(_) => trapped += 1,
+                        }
+                    }
+                    assert_eq!(thread_live_bytes(), before);
+                    (ok, trapped)
+                })
+            })
+            .collect();
+        for thread in threads {
+            let (ok, trapped) = thread.join().unwrap();
+            assert!(ok > 13_000 && trapped > 6_000, "{ok} {trapped}");
+        }
+    }
+}

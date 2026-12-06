@@ -95,9 +95,9 @@ runs:
       with:
         path: ${{ steps.cache-paths.outputs.paths }}
         # build.zig.zon includes the pinned Roc revision.
-        key: zig-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-${{ hashFiles('build.zig.zon') }}-${{ inputs.scope }}-${{ hashFiles('build.zig', 'src/**', 'tools/release/punk.sh') }}${{ inputs.extra-key }}
+        key: zig-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-${{ hashFiles('build.zig.zon') }}-${{ inputs.scope }}-${{ hashFiles('build.zig', 'src/**', 'tools/release/punk.sh') }}${{ inputs.extra-key }}
         restore-keys: |
-          zig-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-${{ hashFiles('build.zig.zon') }}-${{ inputs.scope }}-
-          zig-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-${{ hashFiles('build.zig.zon') }}-compiler-
-          zig-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-${{ hashFiles('build.zig.zon') }}-
-          zig-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-
+          zig-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-${{ hashFiles('build.zig.zon') }}-${{ inputs.scope }}-
+          zig-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-${{ hashFiles('build.zig.zon') }}-compiler-
+          zig-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-${{ hashFiles('build.zig.zon') }}-
+          zig-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig-version.outputs.version }}-

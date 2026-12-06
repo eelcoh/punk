@@ -162,6 +162,9 @@ jobs:
       - name: Build the compiler
         env:
           ZIG_CACHE_HIT: ${{ steps.zig.outputs.cache-hit }}
+          # GitHub-hosted ubuntu-24.04 runners have heterogeneous CPUs; baseline
+          # keeps zig-out portable across jobs and prevents .zig-cache misses.
+          ZIG_BUILD_FLAGS: -Dcpu=baseline
         run: |
           if [ "$ZIG_CACHE_HIT" = "true" ] && [ -x zig-out/bin/punk ] && [ -x zig-out/libexec/punk ]; then
             echo "Compiler restored from exact Zig build cache."
@@ -449,7 +452,7 @@ jobs:
           key-hash: ${{ hashFiles('**/rust-toolchain.toml', '**/Cargo.lock') }}
       - name: Build and test with the merged Roc
         if: steps.merge.outputs.nothing != 'yes'
-        run: ZIG_BUILD_FLAGS="--fork=$PWD/roc" sh test/ci.sh
+        run: ZIG_BUILD_FLAGS="-Dcpu=baseline --fork=$PWD/roc" sh test/ci.sh
       - name: Push the merge, pin it, and open a PR
         if: steps.merge.outputs.nothing != 'yes'
         run: |

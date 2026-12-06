@@ -87,7 +87,8 @@ about productivity, measured in K3, not a security promise.
 The boundary that matters most for punk's claims is ③: the app is the
 untrusted-but-constrained part, and everything punk promises comes from what
 it *can't* do there. The boundary that is weakest today is the inside of ③
-itself: a crash in the app takes down the host with it (see T4).
+itself: a crash in the app used to take down the host with it; now it ends
+only its request, except for a stack overflow (see T4).
 
 ## The trusted computing base
 
@@ -208,39 +209,44 @@ A client makes the server slow, or stops it.
   503 instead of piling up. Each SQL statement has a 30 s `statement_timeout`
   by default. A Rust panic in a handler becomes a 500.
 - **Not covered.** This is the weakest part today.
-  - **A crash in the app stops the whole process**, not only that request:
-    compiled punk can't unwind, so `roc_crashed` aborts, and so does a stack
-    overflow or running out of memory. Every request in flight on the other
-    workers is lost; whatever runs the server has to start it again.
-  - Things that crash and that a client can reach:
+  - **A trap in the app ends that request with a 500** ([ADR 0009](adr/0009-request-isolation.md)):
+    an integer overflow, `crash`, or more Roc memory than `request-memory`.
+    The host calls the app inside a request boundary; a trap jumps back to
+    it, the host frees everything the request allocated and answers
+    `500 internal error`, and logs the trap. The worker, the process and the
+    other requests carry on. The boundary is a few lines of assembly in
+    `punk-roc-abi` (x86-64 and AArch64; Linux, macOS and Hermit alike), and is
+    tested with overflowing requests and requests over the memory limit on
+    many threads, checking that nothing leaks (`test/server-abi`).
+  - What still stops the whole process:
+    - **Deep recursion in app code** on input-sized data (a non-tail-recursive
+      function over a list from the request): a stack overflow is not caught
+      yet (follow-up of ADR 0009).
+    - **A trap outside a request**: at startup, while checking the settings.
+    - **The machine running out of memory** (the allocator fails). Set
+      `request-memory` under `[limits]` in `punk.toml` so that one request
+      can't get that far; `memory` there is the whole process, for the
+      deploy, and the host doesn't apply it.
+  - Things a client could reach before, and what they do now:
     - **Deep nesting in JSON**, until [gap 1](#gap-1-a-small-json-body-stops-the-server)
       was fixed: the parser recursed once per level, and a worker thread has a
       256 KiB stack. About 400 levels of `[` (an 800-byte body) overflowed it.
       Now 128 levels is the limit.
-    - **Integer overflow.** `+`, `-` and `*` on integers crash on overflow
-      (Roc's meaning). `//`, `%`, `modBy` and `remainderBy` don't: by zero
-      they give 0, `MIN // -1` gives `MAX`, and `% -1` gives 0. A
-      number from a request plus a constant, or `b - '0'` on a byte below
-      `'0'`, stops the server. `Int.checkedAdd` and friends exist, but nothing
-      makes an agent use them. This belongs to the numbers reflection of K1;
-      the options are in [ADR 0001](adr/0001-integer-overflow.md).
+    - **Integer overflow.** `+`, `-` and `*` on integers trap on overflow
+      (Roc's meaning, kept on purpose: a 500 is better than a wrong number
+      that looks right). The request answers 500. `//`, `%`, `modBy` and
+      `remainderBy` don't trap: by zero they give 0, `MIN // -1` gives `MAX`,
+      and `% -1` gives 0. `Int.checkedAdd` and friends are there for code
+      that wants to handle overflow itself.
     - **Negative counts**, until #100: `List.take`, `List.drop` and
       `String.repeat` turned a negative `Int` into a huge unsigned count, and
       `String.repeat` then ran out of memory. A count of 0 or less now gives
       `[]`, the whole list or `""`.
-    - **Deep recursion in app code** on input-sized data (a non-tail-recursive
-      function over a list from the request).
     - **Large allocations** driven by input (`List.repeat x n` with `n` from
-      the request): the allocator aborts on failure. With `request-memory`
-      under `[limits]` in `punk.toml`, the host stops the process sooner and
-      predictably: when one request holds more Roc memory than that, the
-      process exits with "request exceeded memory limit". That is still a stop
-      of the whole process (every request in flight is lost), not a 413 or 500
-      for that request only: until Roc code can be unwound or a request gets
-      its own arena, there is no way to end one request alone. What the limit
-      buys is a clear cause and a stop well before the machine runs out of
-      memory. `memory` under `[limits]` is the whole process, for the deploy;
-      the host doesn't apply it.
+      the request): with `request-memory` the request answers 500 when it
+      holds more Roc memory than that. Inside a hosted function (building its
+      result) the allocation goes ahead and the request is marked; it ends at
+      its next allocation, or answers 500 when it returns.
   - A handler that loops for a long time holds its worker: there is no CPU
     time limit per request, only per I/O. Enough of them and the server answers
     503 to everyone.
@@ -470,12 +476,9 @@ punk rules learn to read the Roc modules of an app too.
 
 ### Gap 4. Integer overflow stops the server
 
-Part of the numbers work in K1 (issues #45 and #53).
-
-See T4: `+`, `-`, `*` crash on overflow, and a crash is the whole process.
-This is the input for the numbers reflection in K1 (wrapping, checked
-operations, or the compiler proving that it can't happen), not a separate
-fix.
+**Fixed** by [ADR 0009](adr/0009-request-isolation.md): `+`, `-`, `*` still
+trap on overflow, and a trap now ends only its request, with a 500. Part of
+the numbers work in K1 (issues #45 and #53).
 
 ### Smaller ones
 

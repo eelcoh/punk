@@ -24,6 +24,8 @@ const SEAMLESS_SLICE_TAG: usize = 1;
 /// The refcount of data that lives as long as the program (literals). Never freed.
 const REFCOUNT_STATIC_DATA: isize = 0;
 
+pub mod request;
+
 const _: () = assert!(WORD == 8 && cfg!(target_endian = "little"));
 
 // --- Memory -------------------------------------------------------------------------------------
@@ -81,14 +83,100 @@ fn count(bytes: isize) {
     THREAD_LIVE_BYTES.with(|c| c.set(c.get() + bytes));
 }
 
-/// `roc_dealloc` is not told the size, so every allocation starts with a prefix that holds it,
-/// in the word right before the data. The prefix keeps the data aligned.
+/// The header of every allocation, right before the data: the ring of the request that made it
+/// (see [`request`]), the alignment, and the size of the whole block (the last word, which
+/// `roc_dealloc` reads because it is not told the size). Padding before the header keeps the
+/// data aligned.
+#[repr(C)]
+pub(crate) struct Node {
+    prev: *mut Node,
+    next: *mut Node,
+    alignment: usize,
+    total: usize,
+}
+
+const NODE: usize = size_of::<Node>();
+
+impl Node {
+    /// The node of a boundary: a ring of one.
+    pub(crate) fn sentinel() -> Node {
+        Node {
+            prev: std::ptr::null_mut(),
+            next: std::ptr::null_mut(),
+            alignment: 0,
+            total: 0,
+        }
+    }
+}
+
+/// Puts `node` on the ring this thread's allocations join, or on a ring of its own.
+///
+/// # Safety
+/// `node` is valid and on no ring.
+unsafe fn link(node: *mut Node) {
+    let ring = request::RING.with(Cell::get);
+    // SAFETY: by the caller's promise; the ring's nodes are live (the boundary's node lives as
+    // long as it is the thread's ring).
+    unsafe {
+        if ring.is_null() {
+            (*node).prev = node;
+            (*node).next = node;
+        } else {
+            if (*ring).next.is_null() {
+                (*ring).prev = ring;
+                (*ring).next = ring;
+            }
+            (*node).prev = ring;
+            (*node).next = (*ring).next;
+            (*(*ring).next).prev = node;
+            (*ring).next = node;
+        }
+    }
+}
+
+/// Takes `node` off its ring; the ring stays closed without it.
+///
+/// # Safety
+/// `node` is valid; if it is on a ring, so are its neighbours.
+pub(crate) unsafe fn unlink(node: *mut Node) {
+    // SAFETY: by the caller's promise.
+    unsafe {
+        let (prev, next) = ((*node).prev, (*node).next);
+        if !prev.is_null() && prev != node {
+            (*prev).next = next;
+            (*next).prev = prev;
+        }
+        (*node).prev = node;
+        (*node).next = node;
+    }
+}
+
+/// Room before the data: the header, padded so that the data is aligned.
 fn prefix(alignment: usize) -> usize {
-    alignment.max(WORD)
+    alignment.max(NODE)
 }
 
 fn layout(total: usize, alignment: usize) -> Layout {
-    Layout::from_size_align(total, prefix(alignment)).unwrap_or_else(|_| out_of_memory())
+    Layout::from_size_align(total, alignment.max(WORD)).unwrap_or_else(|_| out_of_memory())
+}
+
+fn node_of(data: *mut u8) -> *mut Node {
+    data.wrapping_sub(NODE).cast()
+}
+
+/// Frees the allocation of `node` (taking it off its ring).
+///
+/// # Safety
+/// `node` is the header of a live allocation of [`allocate`] or [`reallocate`].
+pub(crate) unsafe fn free_node(node: *mut Node) {
+    // SAFETY: by the caller's promise.
+    unsafe {
+        unlink(node);
+        let (alignment, total) = ((*node).alignment, (*node).total);
+        count(-(total as isize));
+        let data = node.cast::<u8>().add(NODE);
+        alloc::dealloc(data.sub(prefix(alignment)), layout(total, alignment));
+    }
 }
 
 pub fn out_of_memory() -> ! {
@@ -96,26 +184,38 @@ pub fn out_of_memory() -> ! {
     std::process::exit(1)
 }
 
-fn memory_limit_exceeded(limit: usize) -> ! {
-    eprintln!("Host error: request exceeded memory limit ({limit} bytes)");
-    std::process::exit(1)
+/// Over the request's memory limit: inside a request boundary the request ends (or is marked,
+/// inside a hosted function, and this returns); without one the process stops.
+fn memory_limit_exceeded(limit: usize) {
+    if request::over_limit(limit) {
+        eprintln!("Host error: request exceeded memory limit ({limit} bytes)");
+        std::process::exit(1)
+    }
 }
 
 pub fn allocate(length: usize, alignment: usize) -> *mut u8 {
     let pre = prefix(alignment);
     let total = length.checked_add(pre).unwrap_or_else(|| out_of_memory());
+    request::escape_if_marked();
     if let Err(limit) = check_thread_limit(total) {
         memory_limit_exceeded(limit);
     }
-    // SAFETY: the layout is never zero-sized (it holds at least the prefix), and the size is
-    // written inside the block, in the word before the data.
+    // SAFETY: the layout is never zero-sized (it holds at least the header), and the header is
+    // written inside the block, right before the data.
     unsafe {
         let base = alloc::alloc(layout(total, alignment));
         if base.is_null() {
             out_of_memory();
         }
         let data = base.add(pre);
-        data.cast::<usize>().sub(1).write(total);
+        let node = node_of(data);
+        node.write(Node {
+            prev: std::ptr::null_mut(),
+            next: std::ptr::null_mut(),
+            alignment,
+            total,
+        });
+        link(node);
         count(total as isize);
         data
     }
@@ -123,14 +223,9 @@ pub fn allocate(length: usize, alignment: usize) -> *mut u8 {
 
 /// # Safety
 /// `data` came from [`allocate`] or [`reallocate`] with the same alignment, and is not used after.
-pub unsafe fn deallocate(data: *mut u8, alignment: usize) {
-    let pre = prefix(alignment);
-    // SAFETY: by the caller's promise, the size is in the word before `data`.
-    unsafe {
-        let total = data.cast::<usize>().sub(1).read();
-        count(-(total as isize));
-        alloc::dealloc(data.sub(pre), layout(total, alignment));
-    }
+pub unsafe fn deallocate(data: *mut u8, _alignment: usize) {
+    // SAFETY: by the caller's promise, the header is right before `data`.
+    unsafe { free_node(node_of(data)) }
 }
 
 /// # Safety
@@ -140,22 +235,30 @@ pub unsafe fn reallocate(data: *mut u8, new_length: usize, alignment: usize) -> 
     let new_total = new_length
         .checked_add(pre)
         .unwrap_or_else(|| out_of_memory());
-    // SAFETY: by the caller's promise, the size is in the word before `data`; `realloc` keeps
-    // the alignment of the old layout and the bytes of the old block.
+    // SAFETY: by the caller's promise, the header is right before `data`; `realloc` keeps
+    // the alignment of the old layout and the bytes of the old block. The node is off its ring
+    // while the block may move, and joins the thread's ring again after.
     unsafe {
-        let total = data.cast::<usize>().sub(1).read();
-        if let Some(growth) = new_total.checked_sub(total) {
-            if let Err(limit) = check_thread_limit(growth) {
-                memory_limit_exceeded(limit);
-            }
+        let node = node_of(data);
+        let total = (*node).total;
+        request::escape_if_marked();
+        if let Some(growth) = new_total.checked_sub(total)
+            && let Err(limit) = check_thread_limit(growth)
+        {
+            memory_limit_exceeded(limit);
         }
+        unlink(node);
         let base = alloc::realloc(data.sub(pre), layout(total, alignment), new_total);
         if base.is_null() {
             out_of_memory();
         }
         count(new_total as isize - total as isize);
         let data = base.add(pre);
-        data.cast::<usize>().sub(1).write(new_total);
+        let node = node_of(data);
+        (*node).total = new_total;
+        (*node).prev = std::ptr::null_mut();
+        (*node).next = std::ptr::null_mut();
+        link(node);
         data
     }
 }
@@ -494,7 +597,10 @@ mod tests {
     fn lists_free_their_elements() {
         let before = thread_live_bytes();
         let list = RocList::of_strs(&["a".into(), "a string longer than a small one".into()]);
-        assert_eq!(list.as_slice()[1].as_str(), "a string longer than a small one");
+        assert_eq!(
+            list.as_slice()[1].as_str(),
+            "a string longer than a small one"
+        );
         let pairs = RocList::from_vec(vec![RocPair {
             first: RocStr::new("location"),
             second: RocStr::new("https://example.com/a/long/enough/path"),

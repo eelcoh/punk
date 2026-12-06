@@ -200,6 +200,7 @@ pub extern "C" fn roc_sim_request(
     headers: RocList<RocPair>,
     body: RocList<u8>,
 ) -> RocResponse {
+    let _hosted = punk_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     if let Some(response) = world::request(&method, &path, &query, &headers, &body) {
         return response;
@@ -210,6 +211,7 @@ pub extern "C" fn roc_sim_request(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_sim_together(requests: RocList<RocRequest>) -> RocList<RocResponse> {
+    let _hosted = punk_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     if let Some(responses) = world::together(requests.as_slice()) {
         return responses;
@@ -225,6 +227,7 @@ pub extern "C" fn roc_sim_together(requests: RocList<RocRequest>) -> RocList<Roc
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_sim_advance(milliseconds: i64) {
+    let _hosted = punk_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     world::advance(milliseconds);
     let _ = milliseconds;
@@ -232,6 +235,7 @@ pub extern "C" fn roc_sim_advance(milliseconds: i64) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_sim_down(part: u8) {
+    let _hosted = punk_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     world::set(part, true);
     let _ = part;
@@ -239,6 +243,7 @@ pub extern "C" fn roc_sim_down(part: u8) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_sim_up(part: u8) {
+    let _hosted = punk_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     world::set(part, false);
     let _ = part;
@@ -252,6 +257,7 @@ pub extern "C" fn roc_sim_http_reply(
     headers: RocList<RocPair>,
     body: RocList<u8>,
 ) {
+    let _hosted = punk_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     world::http_reply(
         method.as_str(),
@@ -265,6 +271,7 @@ pub extern "C" fn roc_sim_http_reply(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_sim_failed(message: RocStr) {
+    let _hosted = punk_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     world::failed(message.as_str());
     let _ = message;
@@ -272,6 +279,7 @@ pub extern "C" fn roc_sim_failed(message: RocStr) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_sim_seed() -> u64 {
+    let _hosted = punk_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     if let Some(seed) = world::seed() {
         return seed;
@@ -281,6 +289,7 @@ pub extern "C" fn roc_sim_seed() -> u64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_sim_migrate(version: i64) {
+    let _hosted = punk_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     world::migrate(version);
     let _ = version;
@@ -288,6 +297,7 @@ pub extern "C" fn roc_sim_migrate(version: i64) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_sim_sql(sql: RocStr) {
+    let _hosted = punk_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     world::sql(sql.as_str());
     let _ = sql;
@@ -296,6 +306,7 @@ pub extern "C" fn roc_sim_sql(sql: RocStr) {
 /// `Sim.signed_token!`: the arguments in Roc's order, the claims first.
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_sim_signed_token(claims: RocStr, key: RocStr) -> RocStr {
+    let _hosted = punk_roc_abi::request::hosted();
     RocStr::new(&signed_token(key.as_str(), claims.as_str()))
 }
 

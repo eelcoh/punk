@@ -1,6 +1,6 @@
 # ADR 0009: One Bad Request Ends Only That Request
 
-- **Status**: Proposed (decides the open part of [ADR 0001](0001-integer-overflow.md); addresses `docs/security.md` T4 and gap 4, issues [#45](https://github.com/eelcoh/punk/issues/45) and [#53](https://github.com/eelcoh/punk/issues/53))
+- **Status**: Accepted (decides the open part of [ADR 0001](0001-integer-overflow.md); addresses `docs/security.md` T4 and gap 4, issues [#45](https://github.com/eelcoh/punk/issues/45) and [#53](https://github.com/eelcoh/punk/issues/53))
 - **Context**: Robust JSON API priority (roadmap, punk#19), security model T4 (availability)
 
 ## Context

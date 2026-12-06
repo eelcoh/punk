@@ -196,7 +196,7 @@ def main():
             issue = set_status(issue["number"], label.lower()[len(PREFIX):])
         sync(board, issue)
 
-    elif event_name == "pull_request_target":
+    elif event_name in ("pull_request", "pull_request_target"):
         pr = event["pull_request"]
         numbers = sorted({int(n) for n in CLOSING.findall(pr.get("body") or "")})
         if pr["state"] == "closed":

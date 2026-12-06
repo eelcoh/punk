@@ -43,8 +43,7 @@ fn run(init: std.process.Init) !void {
         const items = try parseSource(a, path, readFile(a, init.io, path));
         module.* = try review.extractModuleApi(a, filename, items) orelse
             fail("{s}: expected a module header with an exposing list", .{path});
-        const leaf = if (std.mem.findScalarLast(u8, name, '.')) |dot| name[dot + 1 ..] else name;
-        if (!std.mem.eql(u8, module.name, name) and !std.mem.eql(u8, module.name, leaf)) {
+        if (!review.matchesModuleHeader(name, module.name)) {
             fail("{s}: expected module {s}, found {s}", .{ path, name, module.name });
         }
         module.name = name;

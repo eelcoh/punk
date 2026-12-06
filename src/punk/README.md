@@ -163,6 +163,16 @@ transparent types), and `expect` / `expect!` test counts. With `--base`, it
 reports only what changed and marks security-relevant or breaking changes
 with `[!]`, failing closed with a non-zero exit if any file has an error.
 
+**`punk diff [--json] OLD NEW`** and **`punk bump [--dry-run] [--check [--tag TAG]] [--base OLD | --initial] [DIR]`**
+enforce Elm-style semantic versioning on packages (`src/punk/semver.zig`,
+ADR 0003): `punk diff` compares the public API of two package versions (by
+folder, `.tar.zst` bundle, bundle URL or `v*` git tag) using the same API
+extractor as `punk review` and classifies the change as `PATCH`, `MINOR` or
+`MAJOR`; `punk bump` sets `version` under `[package]` in `punk.toml` from the
+last valid `v*` release (starting at `1.0.0`, or an explicit `--base` /
+`--initial`), and `--check` fails the release workflow if the tag is lower
+than the diff requires.
+
 **`llms.txt`** is the reference for an agent that has never seen punk:
 the tools, the syntax, the differences from Elm and from Roc, the error
 codes, the platform, the standard library's signatures and a cookbook. The

@@ -38,6 +38,14 @@ pub fn build(b: *std.Build) void {
     }) });
     b.getInstallStep().dependOn(&b.addInstallArtifact(review_cli, .{ .dest_dir = .{ .override = libexec } }).step);
 
+    // Enforced semantic versioning (`punk diff` and `punk bump`, ADR 0003).
+    const pkg_cli = b.addExecutable(.{ .name = "punk-pkg", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/punk/pkg_cli.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    b.getInstallStep().dependOn(&b.addInstallArtifact(pkg_cli, .{ .dest_dir = .{ .override = libexec } }).step);
+
     const docs_cli = b.addExecutable(.{ .name = "punk-docs", .root_module = b.createModule(.{
         .root_source_file = b.path("src/punk/docs_cli.zig"),
         .target = target,

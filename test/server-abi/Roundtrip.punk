@@ -57,6 +57,9 @@ handle! settings req =
         "/mongo/count" ->
             mongoResponse (mongoCount! req.query)
 
+        "/mongo/tx-slow" ->
+            mongoResponse (mongoTxSlow! req.query)
+
         "/http/get" ->
             httpGet! ()
 
@@ -244,6 +247,37 @@ mongoCount! label =
         try (search label |> Mongo.count!)
 
     Ok (String.fromInt count)
+
+
+mongoTxSlow! : Str => Result Str _
+mongoTxSlow! label =
+    Mongo.transaction! (fn _ = mongoTxSlowBody! label)
+
+
+mongoTxSlowBody! : Str => Result Str _
+mongoTxSlowBody! label =
+    _ =
+        try
+            Mongo.insert!
+                (Bson.object [("_id", Bson.text label)])
+                (Mongo.collection "timeout_items")
+
+    slow =
+        Mongo.collection "slow"
+
+    docs =
+        try
+            (slow
+                |> Mongo.find Filter.everything
+                |> Mongo.lookup "joined"
+                    { from = slow
+                    , localField = "k"
+                    , foreignField = "k"
+                    }
+                |> Mongo.all! (Doc.field "_id" Doc.int)
+            )
+
+    Ok (String.fromInt (List.length docs))
 
 
 mongoResponse : Result Str _ -> Response

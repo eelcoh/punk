@@ -200,14 +200,23 @@ A client makes the server slow, or stops it.
 - **Promise.** ambit bounds what a client can make the server read (boundary
   ①). A full queue answers 503. Postgres defaults to a 30 s
   `statement_timeout`. The server rejects bodies above 1 MiB with 413 and
-  can lower that limit with `request-body`.
+  can lower that limit with `request-body`. Each incoming request runs under
+  a deadline (`request-timeout`, default 30 s): the host propagates the
+  remaining budget to Postgres (`SET LOCAL statement_timeout`, pool wait, and
+  connect timeout), Mongo (`max_time` and client-side `tokio::time::timeout`),
+  outbound HTTP (sharing one request budget across calls), and cooperative
+  checks in Roc heap allocations.
 - **Request isolation.** An integer overflow, a Roc trap, or exceeding
-  `request-memory` ends the affected request with a 500. The host logs the
+  `request-memory` ends the affected request with a 500; being cut off at
+  `request-timeout` ends it with a 504 (`Gateway Timeout`). The host logs the
   failure, frees the request's remaining Roc allocations, and rolls back
-  any transaction left open. Other requests continue. A hosted function
-  can finish constructing a result after exceeding the limit. The request
-  then fails at the next Roc allocation or when the handler returns.
-  [ADR 0009](adr/0009-request-isolation.md)
+  any open Postgres or Mongo transaction. Other requests continue. A hosted
+  function can finish constructing a result after exceeding a limit: a
+  `request-memory` breach fails at the next Roc allocation or when the
+  handler returns, while a handler that completes past `request-timeout`
+  without hitting a cutoff delivers its finished response and logs a warning.
+  [ADR 0009](adr/0009-request-isolation.md) ·
+  [ADR 0010](adr/0010-incoming-request-timeout.md)
 - **Bounded operations.** JSON nesting is capped at 128 levels. Integer
   `+`, `-` and `*` trap on overflow. `Int.checkedAdd` and related functions
   return errors the app can handle. Division and remainder by zero return
@@ -217,14 +226,16 @@ A client makes the server slow, or stops it.
   [JSON nesting #74](https://github.com/eelcoh/punk/issues/74) ·
   [Arithmetic and counts #100](https://github.com/eelcoh/punk/issues/100)
 - **Limits.** Stack overflow still stops the process. A trap during startup
-  or a host allocation failure also stops it. A slow handler holds its
-  worker until it returns or traps. Rate limiting per client belongs at a
-  proxy or other deployment boundary.
-  [Stack overflow #157](https://github.com/eelcoh/punk/issues/157) ·
-  [Incoming request deadlines #156](https://github.com/eelcoh/punk/issues/156)
+  or a host allocation failure also stops it. A pure non-allocating CPU loop
+  in Roc code does not cross a hosted call or allocation check, so it holds
+  its worker until it finishes or traps. Rate limiting per client belongs at
+  a proxy or other deployment boundary.
+  [Stack overflow #157](https://github.com/eelcoh/punk/issues/157)
 - **Evidence.** ambit's `limits_and_rejections` and Hermit acceptance tests,
-  the server host's request-body tests, and `test/server-abi` for overflow,
-  memory limits, concurrent requests, and allocation cleanup.
+  the server host's request-body and timeout tests, the Postgres, Mongo, and
+  outbound HTTP deadline tests, and `test/server-abi` for overflow, memory
+  limits, request timeouts (CPU loops, Postgres and Mongo cancellation with
+  rollback), concurrent requests, and allocation cleanup.
 
 ### T5. Malicious or compromised app code
 
@@ -258,13 +269,14 @@ program, exfiltrate data.
     P501 applies in projects with a `punk.toml`.
     [Manifest defaults #158](https://github.com/eelcoh/punk/issues/158)
   - `punk check --schema` records `[limits]` in `capabilities.json`. The host
-    checks `request-body` before calling the handler and applies
+    checks `request-body` before calling the handler, applies
     `request-memory` to the Roc allocations of each request under
-    [ADR 0009](adr/0009-request-isolation.md). The configured outbound HTTP
-    client uses half of `request-timeout`, bounded between 1 ms and 10 s.
-    An incoming request deadline remains open. `memory` is for the
-    deployment to enforce as a process-wide or VM limit.
-    [Incoming request deadlines #156](https://github.com/eelcoh/punk/issues/156)
+    [ADR 0009](adr/0009-request-isolation.md), and enforces `request-timeout`
+    (default 30 s, zero rejected) across incoming request handling, Postgres,
+    Mongo, outbound HTTP, and allocating Roc loops under
+    [ADR 0010](adr/0010-incoming-request-timeout.md). Each outbound HTTP call
+    is also capped at half of `request-timeout`, bounded between 1 ms and 10 s.
+    `memory` is for the deployment to enforce as a process-wide or VM limit.
 - **Not covered.**
   - Within its grants the app can do everything: read every row the policies
     let it read, write every collection the wiring allows, call allowed

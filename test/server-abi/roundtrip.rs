@@ -637,3 +637,78 @@ fn real_postgres_request_timeout_cancels_slow_query_rolls_back_and_keeps_others_
     let timeout = db.run("SHOW statement_timeout", &[]).unwrap();
     assert_eq!(timeout.rows, vec![vec![Value::Text("30s".into())]]);
 }
+
+#[test]
+fn real_mongo_request_timeout_cancels_slow_query_rolls_back_and_keeps_others_running() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use punk_server_mongo::bson::{Document, doc};
+    use punk_server_mongo::{Access, testing};
+
+    let Some(db) = testing::database(
+        "punk_abi_mongo_timeout",
+        &[
+            ("timeout_items", Access::ReadWrite),
+            ("slow", Access::Read),
+            ("abi_roundtrip", Access::ReadWrite),
+        ],
+    ) else {
+        return;
+    };
+    let db = Arc::new(db);
+    // Pre-create `timeout_items` before opening a transaction, seed `abi_roundtrip` for fast
+    // concurrent queries, and seed `slow` so a self-$lookup exceeds the 150 ms request timeout.
+    db.block_on(db.database().create_collection("timeout_items"))
+        .unwrap();
+    db.block_on(db.collection("abi_roundtrip").insert_many([
+        doc! { "label": "fast", "amount": 1_i64 },
+        doc! { "label": "fast", "amount": 2_i64 },
+        doc! { "label": "fast", "amount": 3_i64 },
+        doc! { "label": "fast", "amount": 4_i64 },
+    ]))
+    .unwrap();
+    let pad = "x".repeat(200);
+    let seed: Vec<Document> = (0..3000)
+        .map(|i| doc! { "_id": i, "k": 1, "pad": &pad })
+        .collect();
+    db.block_on(db.collection("slow").insert_many(seed)).unwrap();
+
+    let app = Arc::new(
+        app()
+            .with_documents(Arc::clone(&db))
+            .with_capabilities_json(
+                r#"{"platform":"server","capabilities":{},"limits":{"request-timeout":"150ms"},"uses":[]}"#,
+            )
+            .unwrap(),
+    );
+
+    let done = Arc::new(AtomicBool::new(false));
+    let worker_done = Arc::clone(&done);
+    let worker_app = Arc::clone(&app);
+    let worker = std::thread::spawn(move || {
+        let mut served = 0usize;
+        while !worker_done.load(Ordering::Relaxed) || served < 5 {
+            assert_response(&worker_app, "/mongo/count?fast", 200, "1");
+            served += 1;
+        }
+        served
+    });
+
+    let started = std::time::Instant::now();
+    assert_timed_out(&app, "/mongo/tx-slow?rolled-back");
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(3),
+        "slow Mongo transaction should cancel near 150ms, took {elapsed:?}"
+    );
+
+    done.store(true, Ordering::Relaxed);
+    let served = worker.join().unwrap();
+    assert!(served >= 5, "concurrent fast Mongo requests must succeed");
+
+    // The insert before the slow lookup must have been rolled back.
+    let count = db
+        .block_on(db.collection("timeout_items").count_documents(doc! {}))
+        .unwrap();
+    assert_eq!(count, 0);
+}

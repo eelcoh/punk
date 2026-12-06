@@ -41,9 +41,7 @@ fn setup(name: &str, seed: u64) -> Option<(impl Handler, SimClock, Arc<Mongo>)> 
 
 /// How many links are stored.
 fn stored(db: &Mongo) -> u64 {
-    db.collection("links")
-        .count_documents(doc! {})
-        .run()
+    db.block_on(db.collection("links").count_documents(doc! {}))
         .unwrap()
 }
 
@@ -185,17 +183,15 @@ fn storage_down_is_503_and_recovers() {
     let id = create(&app, "https://example.com");
     // A validator that refuses every link: the store fails writes until it goes away.
     let admin = db.database();
-    admin
-        .run_command(doc! { "collMod": "links", "validator": { "url": { "$exists": false } } })
-        .run()
-        .unwrap();
+    db.block_on(admin.run_command(
+        doc! { "collMod": "links", "validator": { "url": { "$exists": false } } },
+    ))
+    .unwrap();
     assert_eq!(
         app.handle(post("/links", "https://example.org")).status(),
         StatusCode::SERVICE_UNAVAILABLE
     );
-    admin
-        .run_command(doc! { "collMod": "links", "validator": {} })
-        .run()
+    db.block_on(admin.run_command(doc! { "collMod": "links", "validator": {} }))
         .unwrap();
     assert_eq!(
         app.handle(get(&format!("/{id}"))).status(),
@@ -235,10 +231,10 @@ fn failed_write_creates_nothing_but_reads_still_work() {
     };
     let id = create(&app, "https://example.com");
     // A validator no document passes: every insert fails (Mongo's code 121).
-    db.database()
-        .run_command(doc! { "collMod": "links", "validator": { "_id": { "$exists": false } } })
-        .run()
-        .unwrap();
+    db.block_on(db.database().run_command(
+        doc! { "collMod": "links", "validator": { "_id": { "$exists": false } } },
+    ))
+    .unwrap();
     assert_eq!(
         app.handle(post("/links", "https://example.org")).status(),
         StatusCode::SERVICE_UNAVAILABLE
@@ -257,14 +253,15 @@ fn a_document_that_does_not_fit_is_500() {
     };
     // The collection's validator (from `linkDecoder`, in mongo.json) refuses it now...
     let misfit = doc! { "_id": "abcdefg", "url": "https://x.org", "created": "7" };
-    let refused = db.collection("links").insert_one(misfit.clone()).run();
+    let refused = db.block_on(db.collection("links").insert_one(misfit.clone()));
     assert!(refused.is_err(), "the validator lets a misfit in");
     // ...but a document from before the validator can still be there.
-    db.collection("links")
-        .insert_one(misfit)
-        .bypass_document_validation(true)
-        .run()
-        .unwrap();
+    db.block_on(
+        db.collection("links")
+            .insert_one(misfit)
+            .bypass_document_validation(true),
+    )
+    .unwrap();
     assert_eq!(
         app.handle(get("/abcdefg")).status(),
         StatusCode::INTERNAL_SERVER_ERROR

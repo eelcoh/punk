@@ -11,7 +11,7 @@
 //! `ambit-server-sim` in its tests.
 
 use std::cell::{Cell, RefCell};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 pub mod capabilities;
 mod database;
@@ -33,8 +33,37 @@ pub use http_client::{
 use ambit_caps::{Clock, Kv, Random};
 use ambit_server::http::{HeaderName, HeaderValue, StatusCode, header};
 pub use ambit_server::{Handler, Request, Response};
+use punk_roc_abi::request::Trap;
 use punk_roc_abi::{RocList, RocPair, RocStr, RocTry, sanitize_log};
 pub use punk_roc_abi::{live_bytes, thread_live_bytes};
+
+/// Default incoming request timeout when `[limits] request-timeout` is not declared (ADR 0010).
+pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The monotonic deadline of the incoming request running on this thread, if any (ADR 0010).
+pub fn request_deadline() -> Option<Instant> {
+    punk_roc_abi::request::deadline()
+}
+
+/// Time remaining until the incoming request's deadline, if any (zero once elapsed).
+pub fn remaining_timeout() -> Option<Duration> {
+    punk_roc_abi::request::remaining()
+}
+
+/// Runs `f` with a thread-local incoming request deadline (`Instant::now() + timeout`) active.
+/// Intended for tests of backend crates (`punk-server-postgres`, `punk-server-mongo`,
+/// `punk-server-http`) that read [`request_deadline`] / [`remaining_timeout`].
+pub fn with_request_deadline<R>(timeout: Duration, f: impl FnOnce() -> R) -> R {
+    punk_roc_abi::request::with_deadline(timeout, Instant::now() + timeout, f)
+}
+
+/// Marks the active request on this thread as timed out (ADR 0010). Capability crates call this
+/// when an operation was cancelled specifically because of the request deadline (for instance,
+/// Postgres `SET LOCAL statement_timeout` or an outbound HTTP deadline whose timer fired a
+/// fraction of a millisecond before `Instant::now()` crossed the host's deadline).
+pub fn mark_request_timeout() {
+    punk_roc_abi::request::mark_timeout();
+}
 
 /// The app's result: `Http.Response` of `platforms/server/Http.roc`. Fields of the same alignment
 /// are in alphabetical order, the `U16` comes last.
@@ -165,6 +194,7 @@ pub struct App {
     http_client: Box<dyn HttpClient>,
     settings: Settings,
     limits: Limits,
+    default_request_timeout: bool,
 }
 
 impl App {
@@ -185,6 +215,7 @@ impl App {
             http_client: Box::new(http_client::NoHttpClient),
             settings,
             limits: Limits::default(),
+            default_request_timeout: true,
         };
         // SAFETY: the app's settings check takes nothing and returns a `Str`, which we own; the
         // one hosted function it calls finds the app set by `with_app`.
@@ -221,10 +252,9 @@ impl App {
 
     /// Applies resource limits from `capabilities.json` (`Limits::from_capabilities_json`):
     /// `request_body` rejects oversized bodies with `413 Payload Too Large` before invoking the
-    /// app, and `request_memory` bounds the Roc memory one request holds on its worker thread.
-    /// A request over that bound ends with a 500, and what it allocated is freed (ADR 0009);
-    /// the other requests carry on. The deployment applies `memory`. The outbound HTTP
-    /// client can use `request_timeout`.
+    /// app, `request_memory` bounds the Roc memory one request holds on its worker thread
+    /// (ADR 0009), and `request_timeout` bounds incoming request execution (default 30 s,
+    /// answering `504 Gateway Timeout` when cut off; ADR 0010). The deployment applies `memory`.
     pub fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
         self
@@ -243,6 +273,21 @@ impl App {
     /// The resource limits configured on this app.
     pub fn limits(&self) -> Limits {
         self.limits
+    }
+
+    /// Disables the default 30 s wall-clock request deadline unless `limits.request_timeout` is
+    /// explicitly set. Used by deterministic `Sim` runs so slow machines never cause spurious
+    /// timeouts (ADR 0010).
+    #[cfg(feature = "sim")]
+    pub(crate) fn without_default_request_timeout(mut self) -> Self {
+        self.default_request_timeout = false;
+        self
+    }
+
+    fn effective_request_timeout(&self) -> Option<Duration> {
+        self.limits
+            .request_timeout
+            .or(self.default_request_timeout.then_some(DEFAULT_REQUEST_TIMEOUT))
     }
 }
 
@@ -266,15 +311,18 @@ impl Handler for App {
             return rejected;
         }
         let memory_limit = self.limits.request_memory;
+        let timeout = self.effective_request_timeout();
+        let start = Instant::now();
+        let deadline = timeout.map(|limit| (limit, start + limit));
         let before = thread_live_bytes();
         let response = with_app(self, || {
             // A trap in the app (an integer overflow, `crash`, more memory than
-            // `request-memory`) ends this request only (ADR 0009). The app's arguments are made
-            // inside the boundary, so they are on its ring and freed after a trap too; while
-            // they are made, the hosted guard keeps a memory-limit hit from jumping over this
-            // frame. After that the closure owns nothing but the five values it moves into the
-            // app.
-            let answer = punk_roc_abi::request::guarded(memory_limit, || {
+            // `request-memory`, or exceeding `request-timeout`) ends this request only (ADR 0009,
+            // ADR 0010). The app's arguments are made inside the boundary, so they are on its
+            // ring and freed after a trap too; while they are made, the hosted guard keeps a
+            // memory-limit hit from jumping over this frame. After that the closure owns nothing
+            // but the five values it moves into the app.
+            let answer = punk_roc_abi::request::guarded_with_deadline(memory_limit, deadline, || {
                 let (method, path, query, headers, body) = {
                     let _hosted = punk_roc_abi::request::hosted();
                     let headers = req
@@ -299,11 +347,40 @@ impl Handler for App {
                 unsafe { roc_handle(method, path, query, headers, body) }
             });
             match answer {
-                Ok(response) => to_http(&response),
+                Ok(response) => {
+                    if let Some((limit, at)) = deadline
+                        && Instant::now() > at
+                    {
+                        let elapsed = start.elapsed();
+                        tracing::warn!(
+                            method = req.method().as_str(),
+                            path = %sanitize_log(req.uri().path()),
+                            timeout_ms = limit.as_millis() as u64,
+                            elapsed_ms = elapsed.as_millis() as u64,
+                            "the request exceeded its timeout before completing (limit {} ms, elapsed {} ms)",
+                            limit.as_millis(),
+                            elapsed.as_millis()
+                        );
+                    }
+                    to_http(&response)
+                }
+                Err(Trap::Timeout(limit)) => {
+                    let elapsed = start.elapsed();
+                    tracing::error!(
+                        method = req.method().as_str(),
+                        path = %sanitize_log(req.uri().path()),
+                        timeout_ms = limit.as_millis() as u64,
+                        elapsed_ms = elapsed.as_millis() as u64,
+                        "the request timed out (limit {} ms, elapsed {} ms)",
+                        limit.as_millis(),
+                        elapsed.as_millis()
+                    );
+                    gateway_timeout()
+                }
                 Err(trap) => {
                     tracing::error!(
                         method = req.method().as_str(),
-                        path = req.uri().path(),
+                        path = %sanitize_log(req.uri().path()),
                         "{}",
                         sanitize_log(&trap.to_string())
                     );
@@ -375,6 +452,16 @@ fn to_roc_response(response: Response) -> RocResponse {
 fn internal_error() -> Response {
     let mut response = Response::new(b"internal error\n".to_vec());
     *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    response
+}
+
+fn gateway_timeout() -> Response {
+    let mut response = Response::new(b"request timed out\n".to_vec());
+    *response.status_mut() = StatusCode::GATEWAY_TIMEOUT;
     response.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/plain; charset=utf-8"),
@@ -466,8 +553,8 @@ impl std::fmt::Display for BadSettings {
 impl std::error::Error for BadSettings {}
 
 /// Resource limits from `capabilities.json` (declared under `[limits]` in `punk.toml`). The
-/// server applies `request_memory` and `request_body` ([`App::with_limits`]). The deployment
-/// applies `memory`. The outbound HTTP client can use `request_timeout`.
+/// server applies `request_memory`, `request_body`, and `request_timeout` ([`App::with_limits`]).
+/// The deployment applies `memory`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Limits {
     pub memory: Option<u64>,
@@ -491,7 +578,13 @@ impl Limits {
                             .map_err(|_| format!("request-memory limit too large: {val:?}"))?,
                     );
                 }
-                "request-timeout" => limits.request_timeout = Some(parse_duration(val)?),
+                "request-timeout" => {
+                    let timeout = parse_duration(val)?;
+                    if timeout.is_zero() {
+                        return Err(format!("request-timeout must be greater than zero: {val:?}"));
+                    }
+                    limits.request_timeout = Some(timeout);
+                }
                 "request-body" => {
                     let bytes = parse_bytes(val)?;
                     limits.request_body = Some(
@@ -738,9 +831,25 @@ pub extern "C" fn roc_config_settings() -> RocList<RocPair> {
     })
 }
 
+/// Returns true and arms `Trap::Timeout` when the running request's deadline has elapsed.
+fn request_timed_out() -> bool {
+    if punk_roc_abi::request::deadline_elapsed() {
+        punk_roc_abi::request::mark_timeout();
+        true
+    } else {
+        false
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_kv_get(key: RocStr) -> RocFound {
     let _hosted = punk_roc_abi::request::hosted();
+    if request_timed_out() {
+        return RocFound {
+            text: RocStr::new("request timed out"),
+            code: 2,
+        };
+    }
     app(|app| match app.kv.get(key.as_bytes()) {
         Ok(None) => RocFound {
             text: RocStr::empty(),
@@ -767,6 +876,9 @@ pub extern "C" fn roc_kv_get(key: RocStr) -> RocFound {
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_kv_put(value: RocStr, key: RocStr) -> RocTry {
     let _hosted = punk_roc_abi::request::hosted();
+    if request_timed_out() {
+        return RocTry::err(RocStr::new("request timed out"));
+    }
     app(|app| match app.kv.put(key.as_bytes(), value.as_bytes()) {
         Ok(()) => RocTry::ok_unit(),
         Err(e) => RocTry::err(RocStr::new(&e.to_string())),
@@ -776,6 +888,9 @@ pub extern "C" fn roc_kv_put(value: RocStr, key: RocStr) -> RocTry {
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_kv_delete(key: RocStr) -> RocTry {
     let _hosted = punk_roc_abi::request::hosted();
+    if request_timed_out() {
+        return RocTry::err(RocStr::new("request timed out"));
+    }
     app(|app| match app.kv.delete(key.as_bytes()) {
         Ok(()) => RocTry::ok_unit(),
         Err(e) => RocTry::err(RocStr::new(&e.to_string())),
@@ -808,6 +923,16 @@ pub extern "C" fn roc_http_send(
     body: RocList<u8>,
 ) -> RocHttpResult {
     let _hosted = punk_roc_abi::request::hosted();
+    if request_timed_out() {
+        return RocHttpResult {
+            body: RocList::empty(),
+            error_code: RocStr::new("timeout"),
+            error_message: RocStr::new("request timed out"),
+            headers: RocList::empty(),
+            status: 0,
+            ok: false,
+        };
+    }
     let request = OutboundRequest {
         method: method.as_str().to_owned(),
         url: url.as_str().to_owned(),
@@ -835,14 +960,19 @@ pub extern "C" fn roc_http_send(
             status: resp.status,
             ok: true,
         },
-        Err(err) => RocHttpResult {
-            body: RocList::empty(),
-            error_code: RocStr::new(&err.code),
-            error_message: RocStr::new(&err.message),
-            headers: RocList::empty(),
-            status: 0,
-            ok: false,
-        },
+        Err(err) => {
+            if punk_roc_abi::request::deadline_elapsed() {
+                punk_roc_abi::request::mark_timeout();
+            }
+            RocHttpResult {
+                body: RocList::empty(),
+                error_code: RocStr::new(&err.code),
+                error_message: RocStr::new(&err.message),
+                headers: RocList::empty(),
+                status: 0,
+                ok: false,
+            }
+        }
     })
 }
 
@@ -856,6 +986,9 @@ pub extern "C" fn roc_pg_run(
     sql: RocStr,
 ) -> RocRun {
     let _hosted = punk_roc_abi::request::hosted();
+    if request_timed_out() {
+        return run_failed(&DbError::new("57014", "request timed out"));
+    }
     let settings: Vec<(String, String)> = settings
         .as_slice()
         .iter()
@@ -908,6 +1041,9 @@ pub extern "C" fn roc_pg_run(
             ok: true,
         },
         Err(e) => {
+            if punk_roc_abi::request::deadline_elapsed() {
+                punk_roc_abi::request::mark_timeout();
+            }
             tracing::warn!(code = e.code.as_str(), "query failed: {}", e.message);
             run_failed(&e)
         }
@@ -919,12 +1055,15 @@ pub extern "C" fn roc_pg_run(
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_pg_begin(settings: RocList<RocPair>) -> RocDone {
     let _hosted = punk_roc_abi::request::hosted();
+    if request_timed_out() {
+        return RocDone::of(Err(DbError::new("57014", "request timed out")));
+    }
     let settings: Vec<(String, String)> = settings
         .as_slice()
         .iter()
         .map(|s| (s.first.as_str().to_owned(), s.second.as_str().to_owned()))
         .collect();
-    RocDone::of(OPEN.with(|open| {
+    let result = OPEN.with(|open| {
         let mut open = open.borrow_mut();
         if open.is_some() {
             return Err(DbError::new(
@@ -938,17 +1077,28 @@ pub extern "C" fn roc_pg_begin(settings: RocList<RocPair>) -> RocDone {
             transaction,
         });
         Ok(())
-    }))
+    });
+    if result.is_err() && punk_roc_abi::request::deadline_elapsed() {
+        punk_roc_abi::request::mark_timeout();
+    }
+    RocDone::of(result)
 }
 
 /// `Postgres.commit_host!`: ends the open transaction, its changes hold.
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_pg_commit() -> RocDone {
     let _hosted = punk_roc_abi::request::hosted();
-    RocDone::of(match OPEN.with(|open| open.borrow_mut().take()) {
+    if request_timed_out() {
+        return RocDone::of(Err(DbError::new("57014", "request timed out")));
+    }
+    let result = match OPEN.with(|open| open.borrow_mut().take()) {
         Some(open) => open.transaction.commit(),
         None => Err(DbError::new("25000", "no transaction is open")),
-    })
+    };
+    if result.is_err() && punk_roc_abi::request::deadline_elapsed() {
+        punk_roc_abi::request::mark_timeout();
+    }
+    RocDone::of(result)
 }
 
 /// `Postgres.rollback_host!`: ends the open transaction, its changes go.
@@ -969,7 +1119,10 @@ pub extern "C" fn roc_pg_rollback() -> RocDone {
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_mongo_begin() -> RocDone {
     let _hosted = punk_roc_abi::request::hosted();
-    RocDone::of(OPEN_DOCUMENTS.with(|open| {
+    if request_timed_out() {
+        return RocDone::of(Err(DbError::new("50", "request timed out")));
+    }
+    let result = OPEN_DOCUMENTS.with(|open| {
         let mut open = open.borrow_mut();
         if open.is_some() {
             return Err(DbError::new(
@@ -979,17 +1132,28 @@ pub extern "C" fn roc_mongo_begin() -> RocDone {
         }
         *open = Some(app(|app| app.documents.begin())?);
         Ok(())
-    }))
+    });
+    if result.is_err() && punk_roc_abi::request::deadline_elapsed() {
+        punk_roc_abi::request::mark_timeout();
+    }
+    RocDone::of(result)
 }
 
 /// `Mongo.commit_host!`: ends the open transaction, its changes hold.
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_mongo_commit() -> RocDone {
     let _hosted = punk_roc_abi::request::hosted();
-    RocDone::of(match OPEN_DOCUMENTS.with(|open| open.borrow_mut().take()) {
+    if request_timed_out() {
+        return RocDone::of(Err(DbError::new("50", "request timed out")));
+    }
+    let result = match OPEN_DOCUMENTS.with(|open| open.borrow_mut().take()) {
         Some(open) => open.commit(),
         None => Err(DbError::new("20", "no Mongo transaction is open")),
-    })
+    };
+    if result.is_err() && punk_roc_abi::request::deadline_elapsed() {
+        punk_roc_abi::request::mark_timeout();
+    }
+    RocDone::of(result)
 }
 
 /// `Mongo.rollback_host!`: ends the open transaction, its changes go.
@@ -1063,6 +1227,15 @@ pub extern "C" fn roc_mongo_run(
     limit: u64,
 ) -> RocMongo {
     let _hosted = punk_roc_abi::request::hosted();
+    if request_timed_out() {
+        return RocMongo {
+            count: 0,
+            documents: RocList::empty(),
+            error_code: RocStr::new("50"),
+            error_message: RocStr::new("request timed out"),
+            ok: false,
+        };
+    }
     let collection = collection.as_str();
     let filter = nodes_of(&filter);
     let document = nodes_of(&document);
@@ -1146,6 +1319,9 @@ pub extern "C" fn roc_mongo_run(
             ok: true,
         },
         Err(e) => {
+            if punk_roc_abi::request::deadline_elapsed() {
+                punk_roc_abi::request::mark_timeout();
+            }
             tracing::warn!(
                 code = e.code.as_str(),
                 "mongo operation failed: {}",
@@ -1309,6 +1485,22 @@ mod tests {
         assert!(Limits::from_capabilities_json(r#"{"limits":{"unknown":"1s"}}"#).is_err());
         assert!(Limits::from_capabilities_json(r#"{"limits":{"memory":"128MB"}}"#).is_err());
         assert!(Limits::from_capabilities_json(r#"{"limits":{"request-timeout":"5h"}}"#).is_err());
+        assert!(Limits::from_capabilities_json(r#"{"limits":{"request-timeout":"0ms"}}"#).is_err());
+        assert!(Limits::from_capabilities_json(r#"{"limits":{"request-timeout":"0s"}}"#).is_err());
+        assert!(Limits::from_capabilities_json(r#"{"limits":{"request-timeout":"0m"}}"#).is_err());
+    }
+
+    #[test]
+    fn gateway_timeout_answers_504() {
+        use super::{StatusCode, gateway_timeout, header};
+
+        let resp = gateway_timeout();
+        assert_eq!(resp.status(), StatusCode::GATEWAY_TIMEOUT);
+        assert_eq!(resp.body(), b"request timed out\n");
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/plain; charset=utf-8"
+        );
     }
 
     #[test]

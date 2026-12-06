@@ -423,3 +423,218 @@ fn trapped_requests_on_many_threads_leave_the_others_alone() {
         thread.join().unwrap();
     }
 }
+
+/// A request that hits `request-timeout` ends with `504 Gateway Timeout`, frees what it
+/// allocated, and leaves the server healthy (ADR 0010).
+fn assert_timed_out(app: &App, path: &str) {
+    let before = thread_live_bytes();
+    let response = app.handle(get(path));
+    assert_eq!(response.status().as_u16(), 504, "{path}: {response:?}");
+    assert_eq!(
+        response.headers()["content-type"],
+        "text/plain; charset=utf-8"
+    );
+    assert_eq!(response.into_body(), b"request timed out\n", "{path}");
+    assert_eq!(thread_live_bytes(), before, "allocations left after {path}");
+}
+
+#[test]
+fn allocating_loop_times_out_with_504_and_frees_memory() {
+    let app = app()
+        .with_capabilities_json(
+            r#"{"platform":"server","capabilities":{},"limits":{"request-timeout":"50ms","request-memory":"16Mi"},"uses":[]}"#,
+        )
+        .unwrap();
+    assert_response(&app, "/spin?5", 200, "160");
+    let started = std::time::Instant::now();
+    assert_timed_out(&app, "/spin?100000000");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "timed-out loop should stop promptly, took {:?}",
+        started.elapsed()
+    );
+    // The same worker thread still handles requests afterwards.
+    assert_response(&app, "/spin?5", 200, "160");
+}
+
+#[test]
+fn finished_slow_query_without_cutoff_delivers_response() {
+    struct SlowOkDb;
+    impl Database for SlowOkDb {
+        fn run(&self, _sql: &str, _params: &[Value]) -> Result<Rows, DbError> {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            Ok(Rows {
+                columns: vec!["label".into(), "amount".into()],
+                rows: vec![vec![Value::Text("done".into()), Value::Int(1)]],
+                affected: 0,
+            })
+        }
+    }
+
+    let app = app()
+        .with_database(SlowOkDb)
+        .with_capabilities_json(
+            r#"{"platform":"server","capabilities":{},"limits":{"request-timeout":"30ms"},"uses":[]}"#,
+        )
+        .unwrap();
+    // ADR 0010: if the handler finishes without hitting a cutoff, deliver its response (and log
+    // a warning) instead of discarding completed work as 504.
+    assert_response(&app, "/sql/rows?slow", 200, "done:1");
+}
+
+#[test]
+fn slow_transaction_rolls_back_and_answers_504() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct TxState {
+        committed: AtomicBool,
+        rolled_back: AtomicBool,
+    }
+    struct SlowTxDb(Arc<TxState>);
+    struct SlowTx {
+        state: Arc<TxState>,
+        step: usize,
+        finished: bool,
+    }
+    impl punk_server::Transaction for SlowTx {
+        fn run(&mut self, _sql: &str, _params: &[Value]) -> Result<Rows, DbError> {
+            self.step += 1;
+            if self.step == 1 {
+                return Ok(Rows {
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    affected: 1,
+                });
+            }
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            Err(DbError::new("57014", "canceling statement due to statement timeout"))
+        }
+
+        fn commit(mut self: Box<Self>) -> Result<(), DbError> {
+            self.finished = true;
+            self.state.committed.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+    impl Drop for SlowTx {
+        fn drop(&mut self) {
+            if !self.finished {
+                self.state.rolled_back.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+    impl Database for SlowTxDb {
+        fn run(&self, _sql: &str, _params: &[Value]) -> Result<Rows, DbError> {
+            Err(DbError::new("0A000", "expected transaction"))
+        }
+
+        fn begin(
+            &self,
+            _settings: &[(String, String)],
+        ) -> Result<Box<dyn punk_server::Transaction>, DbError> {
+            Ok(Box::new(SlowTx {
+                state: Arc::clone(&self.0),
+                step: 0,
+                finished: false,
+            }))
+        }
+    }
+
+    let state = Arc::new(TxState {
+        committed: AtomicBool::new(false),
+        rolled_back: AtomicBool::new(false),
+    });
+    let app = app()
+        .with_database(SlowTxDb(Arc::clone(&state)))
+        .with_capabilities_json(
+            r#"{"platform":"server","capabilities":{},"limits":{"request-timeout":"40ms"},"uses":[]}"#,
+        )
+        .unwrap();
+    assert_timed_out(&app, "/sql/tx-two?item");
+    assert!(!state.committed.load(Ordering::SeqCst), "must not commit");
+    assert!(
+        state.rolled_back.load(Ordering::SeqCst),
+        "open transaction must roll back on timeout"
+    );
+}
+
+#[test]
+fn timed_out_requests_on_many_threads_leave_others_alone() {
+    let app = Arc::new(
+        app()
+            .with_capabilities_json(
+                r#"{"platform":"server","capabilities":{},"limits":{"request-timeout":"30ms"},"uses":[]}"#,
+            )
+            .unwrap(),
+    );
+    let threads: Vec<_> = (0..4)
+        .map(|t| {
+            let app = Arc::clone(&app);
+            std::thread::spawn(move || {
+                for i in 0..8 {
+                    if (i + t) % 2 == 0 {
+                        assert_timed_out(&app, "/spin?100000000");
+                    } else {
+                        assert_response(&app, "/clock", 200, "0");
+                    }
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+}
+
+#[test]
+fn real_postgres_request_timeout_cancels_slow_query_rolls_back_and_keeps_others_running() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let Some((_owner, db)) = punk_server_postgres::testing::database(
+        "punk_abi_timeout",
+        "CREATE TABLE items (label text PRIMARY KEY)",
+    ) else {
+        return;
+    };
+    let db = Arc::new(db);
+    let app = Arc::new(
+        app()
+            .with_database(Arc::clone(&db))
+            .with_capabilities_json(
+                r#"{"platform":"server","capabilities":{},"limits":{"request-timeout":"150ms"},"uses":[]}"#,
+            )
+            .unwrap(),
+    );
+
+    let done = Arc::new(AtomicBool::new(false));
+    let worker_done = Arc::clone(&done);
+    let worker_app = Arc::clone(&app);
+    let worker = std::thread::spawn(move || {
+        let mut served = 0usize;
+        while !worker_done.load(Ordering::Relaxed) || served < 5 {
+            assert_response(&worker_app, "/sql/rows?fast", 200, "fast:-4294967297");
+            served += 1;
+        }
+        served
+    });
+
+    let started = std::time::Instant::now();
+    assert_timed_out(&app, "/sql/pg-tx-sleep?rolled-back");
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(2),
+        "slow Postgres transaction should cancel near 150ms, took {elapsed:?}"
+    );
+
+    done.store(true, Ordering::Relaxed);
+    let served = worker.join().unwrap();
+    assert!(served >= 5, "concurrent fast requests must succeed");
+
+    // The INSERT before pg_sleep(5) must have been rolled back.
+    let count = db.run("SELECT COUNT(*) FROM items", &[]).unwrap();
+    assert_eq!(count.rows, vec![vec![Value::Int(0)]]);
+
+    // The session statement_timeout must remain at the pool default (30s).
+    let timeout = db.run("SHOW statement_timeout", &[]).unwrap();
+    assert_eq!(timeout.rows, vec![vec![Value::Text("30s".into())]]);
+}

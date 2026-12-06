@@ -248,64 +248,85 @@ impl HttpClient for Client {
             ));
         }
 
-        let deadline = Instant::now() + self.timeout;
-        let addrs = self.resolve_and_validate(&parsed.origin, deadline)?;
+        let now = Instant::now();
+        let mut deadline = now + self.timeout;
+        let mut capped_by_request = false;
+        if let Some(req_deadline) = punk_server::request_deadline() {
+            if req_deadline <= now {
+                punk_server::mark_request_timeout();
+                return Err(HttpError::new("timeout", "request timed out"));
+            }
+            if req_deadline < deadline {
+                deadline = req_deadline;
+                capped_by_request = true;
+            }
+        }
+        let result = (|| {
+            let addrs = self.resolve_and_validate(&parsed.origin, deadline)?;
 
-        let mut last_err: Option<io::Error> = None;
-        let mut connected: Option<TcpStream> = None;
-        for addr in addrs {
-            let remaining = remaining_timeout(deadline)?;
-            match TcpStream::connect_timeout(&addr, remaining) {
-                Ok(stream) => {
-                    connected = Some(stream);
-                    break;
+            let mut last_err: Option<io::Error> = None;
+            let mut connected: Option<TcpStream> = None;
+            for addr in addrs {
+                let remaining = remaining_timeout(deadline)?;
+                match TcpStream::connect_timeout(&addr, remaining) {
+                    Ok(stream) => {
+                        connected = Some(stream);
+                        break;
+                    }
+                    Err(e) => last_err = Some(e),
                 }
-                Err(e) => last_err = Some(e),
             }
-        }
-        let stream = connected.ok_or_else(|| match last_err {
-            Some(e) if is_timeout(&e) => {
-                HttpError::new("timeout", format!("connect timed out: {e}"))
-            }
-            Some(e) => HttpError::new("network", format!("connect failed: {e}")),
-            None => HttpError::new("network", "no address could be connected"),
-        })?;
+            let stream = connected.ok_or_else(|| match last_err {
+                Some(e) if is_timeout(&e) => {
+                    HttpError::new("timeout", format!("connect timed out: {e}"))
+                }
+                Some(e) => HttpError::new("network", format!("connect failed: {e}")),
+                None => HttpError::new("network", "no address could be connected"),
+            })?;
 
-        let deadline_stream = DeadlineStream { stream, deadline };
-        let wire_req = build_http1_request(request, &parsed.origin, &parsed.target);
-        let head_method = request.method.eq_ignore_ascii_case("HEAD");
+            let deadline_stream = DeadlineStream { stream, deadline };
+            let wire_req = build_http1_request(request, &parsed.origin, &parsed.target);
+            let head_method = request.method.eq_ignore_ascii_case("HEAD");
 
-        match parsed.origin.scheme {
-            Scheme::Http => {
-                let mut s = deadline_stream;
-                send_and_read(
-                    &mut s,
-                    &wire_req,
-                    head_method,
-                    deadline,
-                    self.max_response_bytes,
-                )
+            match parsed.origin.scheme {
+                Scheme::Http => {
+                    let mut s = deadline_stream;
+                    send_and_read(
+                        &mut s,
+                        &wire_req,
+                        head_method,
+                        deadline,
+                        self.max_response_bytes,
+                    )
+                }
+                Scheme::Https => {
+                    let server_name =
+                        ServerName::try_from(parsed.origin.host.clone()).map_err(|e| {
+                            HttpError::new(
+                                "invalid_request",
+                                format!("invalid TLS server name {:?}: {e}", parsed.origin.host),
+                            )
+                        })?;
+                    let conn = ClientConnection::new(Arc::clone(&self.tls), server_name)
+                        .map_err(|e| HttpError::new("network", format!("TLS setup failed: {e}")))?;
+                    let mut tls_stream = StreamOwned::new(conn, deadline_stream);
+                    send_and_read(
+                        &mut tls_stream,
+                        &wire_req,
+                        head_method,
+                        deadline,
+                        self.max_response_bytes,
+                    )
+                }
             }
-            Scheme::Https => {
-                let server_name =
-                    ServerName::try_from(parsed.origin.host.clone()).map_err(|e| {
-                        HttpError::new(
-                            "invalid_request",
-                            format!("invalid TLS server name {:?}: {e}", parsed.origin.host),
-                        )
-                    })?;
-                let conn = ClientConnection::new(Arc::clone(&self.tls), server_name)
-                    .map_err(|e| HttpError::new("network", format!("TLS setup failed: {e}")))?;
-                let mut tls_stream = StreamOwned::new(conn, deadline_stream);
-                send_and_read(
-                    &mut tls_stream,
-                    &wire_req,
-                    head_method,
-                    deadline,
-                    self.max_response_bytes,
-                )
-            }
+        })();
+        if let Err(ref err) = result
+            && err.code == "timeout"
+            && (capped_by_request || punk_server::remaining_timeout() == Some(Duration::ZERO))
+        {
+            punk_server::mark_request_timeout();
         }
+        result
     }
 }
 
@@ -1119,5 +1140,50 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.code, "network");
+    }
+
+    #[test]
+    fn multiple_outbound_calls_share_incoming_request_deadline() {
+        // Each upstream response takes 120ms, well below the client's 5s per-call timeout.
+        // Under a 180ms incoming request deadline, the first call succeeds and the second is
+        // cut off by the remaining budget instead of getting another full 5s.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for _ in 0..2 {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut req_buf = [0u8; 4096];
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let _ = stream.read(&mut req_buf);
+                    thread::sleep(Duration::from_millis(120));
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+                    let _ = stream.flush();
+                }
+            }
+        });
+
+        let origin = format!("http://127.0.0.1:{port}");
+        let client = Client::new(&[&origin])
+            .unwrap()
+            .allow_private_ips(true)
+            .with_timeout(Duration::from_secs(5));
+        let req = OutboundRequest {
+            method: "GET".into(),
+            url: format!("{origin}/slow"),
+            headers: vec![],
+            body: vec![],
+        };
+        let started = Instant::now();
+        let second_err = punk_server::with_request_deadline(Duration::from_millis(180), || {
+            let first = client.send(&req).expect("first call fits in budget");
+            assert_eq!(first.status, 200);
+            client.send(&req).unwrap_err()
+        });
+        let elapsed = started.elapsed();
+        assert_eq!(second_err.code, "timeout");
+        assert!(
+            elapsed < Duration::from_millis(400),
+            "second outbound call overran incoming request deadline: {elapsed:?}"
+        );
     }
 }

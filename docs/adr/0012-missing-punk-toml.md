@@ -1,7 +1,7 @@
-# ADR 0011: Require `punk.toml` for Server Apps
+# ADR 0012: Require `punk.toml` for Server Apps
 
-- **Status**: Proposed (addresses `docs/security.md` T5, issue [#158](https://github.com/eelcoh/punk/issues/158); split out of [#92](https://github.com/eelcoh/punk/issues/92))
-- **Context**: Security model T5 (malicious or compromised app code — manifest grants and limits), single-file ergonomics ([#86](https://github.com/eelcoh/punk/issues/86))
+- **Status**: Accepted (2026-12-06)
+- **Context**: Security model T5 (`docs/security.md`), [#158](https://github.com/eelcoh/punk/issues/158) (split out of [#92](https://github.com/eelcoh/punk/issues/92)), single-file ergonomics ([#86](https://github.com/eelcoh/punk/issues/86))
 
 ## Context
 
@@ -24,8 +24,9 @@ const text = r.manifest(r.ctx, e.a, is_app) orelse return;
 
 As a result, an app without a `punk.toml` is **not checked against P501 at
 all** (`docs/security.md` T5). The safest path is opt-in: a server app created
-by hand without `punk.toml` — or a PR that accidentally deletes `punk.toml` —
-compiles and builds with exit code 0 and zero capability checks.
+by hand with an inline `app [...]` header and no `punk.toml` — or a PR that
+accidentally deletes `punk.toml` next to such an app — compiles and builds with
+exit code 0 and zero capability checks.
 
 At the same time, single-file programs with an explicit `app [...] { ... }`
 header are intentionally supported ([#86](https://github.com/eelcoh/punk/issues/86)).
@@ -63,11 +64,11 @@ Constraints:
 
 ## Options considered
 
-### A. Error for `server` apps without `punk.toml` (with a zero-capability fix in `punk check --json`), optional for single-file `cli` (and `tui`) apps (recommended)
+### A. Error for `server` apps without `punk.toml` (with a zero-capability fix in `punk check --json`), optional for single-file `cli` and `tui` apps (chosen)
 
-When translating an app (`is_app == true`) whose platform is `"server"` and
-`locateAppManifest` finds no `punk.toml`, fail compilation with a new rule code
-**P503** at the `app` header:
+When translating an app with an inline `app [...]` header whose platform is
+`"server"` and `locateAppManifest` finds no `punk.toml`, fail compilation with
+a new rule code **P503** at the `app` header:
 
 ```
 P503: a server app needs a punk.toml next to it to declare its capabilities:
@@ -81,7 +82,16 @@ Concretely:
    punk can read") intact (`src/punk/rules.zig`: a code never changes meaning)
    and lets tools distinguish a missing manifest from a syntax error inside an
    existing one without parsing message text.
-2. **Zero-capability fix in `punk check --json`**. Attach a structured `fix`
+2. **Scope of `P503`**: applies only to files with an inline `app [...]` header
+   on the `server` platform. Since `#86`, a header-moved app (`module X
+   exposing (...)` whose `[app] platform/main` lives in `punk.toml`) cannot
+   identify its platform at all without `punk.toml` and already fails closed
+   today: project commands (`punk run`/`build`/`test` without a file) fail in
+   `src/punk/project_cli.zig` (`run 'punk <cmd>' in a project directory with a
+   punk.toml, or pass a .punk file`), and passing the file directly fails in
+   Roc because the file has no `app` header / platform (`Platform.*` imports
+   are not in scope and Roc refuses to build a plain module as an app).
+3. **Zero-capability fix in `punk check --json`**. Attach a structured `fix`
    whose single edit targets the sibling `punk.toml` (`line: 1, column: 1,
    endLine: 1, endColumn: 1, oldText: ""`) with a minimal manifest granting **no
    capabilities**:
@@ -108,25 +118,22 @@ Concretely:
      (reusing the existing `"file"` field on every edit object in
      `src/punk/roc/json.zig`); an edit with `line: 1, column: 1, endLine: 1,
      endColumn: 1, oldText: ""` on a non-existent `file` creates that file.
-3. **Human bootstrap (`punk check --schema`) unchanged**. `usesWith` and
+4. **Human bootstrap (`punk check --schema`) unchanged**. `usesWith` and
    `schemaAt` do not run `checkManifest`, so running `punk check --schema
    App.punk` explicitly on a new server app still writes `capabilities.json`
    and a starter `punk.toml` from current uses.
-4. **`punk fmt` unchanged**. `punk fmt` formats syntax without running
+5. **`punk fmt` unchanged**. `punk fmt` formats syntax without running
    `checkManifest`, so formatting scratch server files (including
    `test/golden/fmt/server/Server.punk`) works without `punk.toml`.
-5. **`punk review` fails closed**. `src/punk/review.zig` also reports `P503`
+6. **`punk review` fails closed**. `src/punk/review.zig` also reports `P503`
    when a `server` app has no `punk.toml`, so deleting `punk.toml` in a PR
    cannot silently strip capability auditing from `punk review`.
-6. **`cli` and `tui` stay optional without `punk.toml`**. Single-file `cli`
-   scripts (and single-file `tui` sketches) keep compiling without `punk.toml`,
+7. **`cli` and `tui` stay optional without `punk.toml`**. Scoped to `server`
+   apps only because T5's trust boundary is the network-facing server host.
+   Single-file `cli` scripts and `tui` apps keep compiling without `punk.toml`,
    while `punk new cli` and `punk new tui` continue to scaffold a `punk.toml`
    so every scaffolded project is checked by P501.
-   *(Open question for Eelco: if `tui` apps should also require `punk.toml`,
-   checking `platform == "server" or platform == "tui"` is a one-line change;
-   all three TUI examples already have one. Default recommendation is `server`
-   only because T5's trust boundary is the network-facing server host.)*
-7. **Standalone modules and packages**. Library modules and helper modules
+8. **Standalone modules and packages**. Library modules and helper modules
    without an `app` header do not declare a platform and are not checked for
    `P503`; they are checked through their enclosing app (which has `is_app ==
    true`) or inherit the nearest enclosing `punk.toml` as today.
@@ -134,14 +141,13 @@ Concretely:
 - *Pros*: Closes the T5 opt-in gap completely for every server app (including
   zero-capability servers and accidental deletions of `punk.toml`). Safe,
   privilege-free auto-fix in `punk check --json`. Zero disruption to
-  single-file `cli` scripts, AoC examples, or `punk fmt`. Minimal repository
-  churn (only `test/server-abi/punk.toml` and a few unit tests in
-  `src/punk/test.zig`).
+  single-file `cli` scripts, `tui` sketches, AoC examples, or `punk fmt`.
+  Minimal repository churn (only `test/server-abi/punk.toml` and a few unit
+  tests in `src/punk/test.zig`).
 - *Cons*: Small extension to `FixText.EditText` / `test/golden/fix/apply.py`
-  for sibling-file creation edits; a standalone `cli` script without
+  for sibling-file creation edits; a standalone `cli` or `tui` app without
   `punk.toml` remains unchecked by P501 (mitigated by the `cli` host's
-  command-line path capability model and `punk new cli` scaffolding
-  `punk.toml`).
+  command-line path capability model and `punk new` scaffolding `punk.toml`).
 
 ### B. Warning everywhere when `punk.toml` is missing
 
@@ -180,17 +186,23 @@ Mongo, or HTTP) on every platform so any capability use fails with **P501**.
 
 ## Decision
 
-Adopt **Option A**:
+Adopt **Option A**, scoped to `server` apps only:
 
 1. Every app on the `server` platform must have a `punk.toml` manifest; missing
    it is a compile error (**P503**) in `punk check`, `punk build`, `punk test`,
    and `punk review`.
+   - **Scope of P503**: P503 applies only to files with an inline `app [...]`
+     header on the `server` platform. Header-moved apps (`module X exposing
+     (...)` whose `[app] platform/main` lives in `punk.toml`) cannot exist as
+     apps without `punk.toml` and already fail closed when `punk.toml` is
+     deleted (project commands fail in `project_cli.zig`, and passing the file
+     directly fails in Roc because it has no `app` header or platform).
 2. `punk check --json` attaches a safe fix for `P503` that creates a sibling
    `punk.toml` granting **no capabilities** (keeping the app's existing header
    valid and immediately engaging P501).
-3. Single-file `cli` (and `tui`) apps remain allowed without a `punk.toml`;
-   when a `punk.toml` is present (as created by `punk new cli` and `punk new
-   tui`), P501 checks them as before.
+3. Single-file `cli` and `tui` apps remain allowed without a `punk.toml`; when
+   a `punk.toml` is present (as created by `punk new cli` and `punk new tui`),
+   P501 checks them as before.
 4. `punk check --schema` and `punk fmt` continue to work without an existing
    `punk.toml`.
 
@@ -198,11 +210,11 @@ Adopt **Option A**:
 
 - **`docs/security.md` T5**: remove the "an app without a `punk.toml` is not
   checked" gap for servers; state clearly that every `server` app requires a
-  `punk.toml` (P503), while single-file `cli` scripts remain optional.
+  `punk.toml` (P503), while single-file `cli` and `tui` apps remain optional.
 - **Compiler (`src/punk/`)**:
   - Add rule `P503` in `src/punk/rules.zig` and enforce it in `checkManifest`
     (`src/punk/translate.zig` / `src/punk/mod.zig`) and `src/punk/review.zig`
-    for `platform == "server"` when `locateAppManifest` returns `null`.
+    for inline `platform "server"` apps when `locateAppManifest` returns `null`.
   - Add optional `file` on `FixText.EditText` (`src/punk/mod.zig`,
     `src/punk/roc/json.zig`) so `P503` emits the zero-capability `punk.toml`
     creation fix in `punk check --json`, and update `test/golden/fix/apply.py`

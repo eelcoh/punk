@@ -370,12 +370,12 @@ grep -qFx '## Admin.Greeting' "$work/docs-bundle"
 grep -qFx '## A_B.Util' "$work/docs-bundle"
 
 # `punk diff`: checkout vs bundle = PATCH; moving source-dir = PATCH; breaking nested type = MAJOR.
-"$punk" diff "$work/nested-bundles/$nbundle" nested-lib | grep -q '^Magnitude: PATCH$'
+"$punk" diff "$work/nested-bundles/$nbundle" nested-lib | grep -q '^Magnitude: PATCH (no public API changes)$'
 cp -r nested-lib nested-moved
 mv nested-moved/src nested-moved/lib
 sed -i.bak 's/source-dir = "src"/source-dir = "lib"/' nested-moved/punk.toml && rm -f nested-moved/punk.toml.bak
-"$punk" diff "$work/nested-bundles/$nbundle" nested-moved | grep -q '^Magnitude: PATCH$'
-"$punk" diff nested-lib nested-moved | grep -q '^Magnitude: PATCH$'
+"$punk" diff "$work/nested-bundles/$nbundle" nested-moved | grep -q '^Magnitude: PATCH (no public API changes)$'
+"$punk" diff nested-lib nested-moved | grep -q '^Magnitude: PATCH (no public API changes)$'
 
 cat > nested-moved/lib/Domain/Greeting.punk <<'EOF'
 module Domain.Greeting exposing (Greeting, make, render)

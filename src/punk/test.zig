@@ -4331,9 +4331,9 @@ test "packages: nested public modules, collision-free bindings, interface lookup
     const moved_api = try semver.inspectPackage(a, "moved", &diag, &err_file, sreader);
     const broken_api = try semver.inspectPackage(a, "broken", &diag, &err_file, sreader);
 
-    try std.testing.expectEqualStrings("Domain.Greeting", bundle_api.modules[0].name);
+    try std.testing.expectEqualStrings("A_B.Util", bundle_api.modules[0].name);
     try std.testing.expectEqualStrings("Admin.Greeting", bundle_api.modules[1].name);
-    try std.testing.expectEqualStrings("A_B.Util", bundle_api.modules[2].name);
+    try std.testing.expectEqualStrings("Domain.Greeting", bundle_api.modules[2].name);
     try std.testing.expectEqual(semver.Magnitude.patch, (try semver.diff(a, bundle_api, moved_api)).magnitude);
     try std.testing.expectEqual(semver.Magnitude.major, (try semver.diff(a, bundle_api, broken_api)).magnitude);
 }

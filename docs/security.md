@@ -271,8 +271,11 @@ program, exfiltrate data.
     privileges, and used by the `--db postgres` scaffold, the Postgres examples, and their
     test suites), and `punk_server_http::Client::from_capabilities_json`
     enforces the HTTP allow-list and derives its `Lockdown` port grants.
-    P501 applies in projects with a `punk.toml`.
-    [Manifest defaults #158](https://github.com/eelcoh/punk/issues/158)
+    Every `server` app requires a `punk.toml` (rule P503 for inline `app`
+    headers; header-moved apps already fail closed without one, and
+    `punk review` fails closed too), while single-file `cli` and `tui` apps
+    remain optional without a `punk.toml`.
+    [ADR 0012](adr/0012-missing-punk-toml.md)
   - `punk check --schema` records `[limits]` in `capabilities.json`. The host
     checks `request-body` before calling the handler, applies
     `request-memory` to the Roc allocations of each request under
@@ -345,25 +348,31 @@ A dependency, the compiler or the toolchain is replaced or changes under us.
     (`platforms/server/hermit/vendor`), with what changed listed.
   - punk packages: by URL with the BLAKE3 hash of the bundle in the URL; the
     download is checked against it.
-  - punk itself: the `Dockerfile` written by `punk new` pins `PUNK_VERSION`
-    and `PUNK_INSTALL_SHA256` (verifying `install.sh` by SHA-256 before
-    running it, failing closed if unset), and `install.sh` checks the release
-    archive against `SHA256SUMS`.
-  - GitHub Actions in the release, docs, and editor workflows are pinned
-    by commit.
+  - punk itself: the `Dockerfile` written by `punk new server` pins both its
+    `rust` build image and `gcr.io/distroless/static-debian12:nonroot` runtime
+    image by multi-arch OCI digest (`@sha256:...`), pins `PUNK_VERSION` and
+    `PUNK_INSTALL_SHA256` (verifying `install.sh` by SHA-256 before running
+    it, failing closed if unset), and `install.sh` checks the release archive
+    against `SHA256SUMS`.
+  - GitHub Actions across `.github/workflows/`, `.github/actions/`, and the
+    package release template (`tools/new/package/release.yml`) are pinned by
+    full commit SHA, and the CI Postgres service image in `punk.yml` is pinned
+    by digest. `.github/dependabot.yml` schedules weekly update PRs (with a
+    3-day cooldown) for `github-actions` and `docker`.
 - **Not covered.**
   - `SHA256SUMS` comes from the same release as the archive: it catches a
     broken download, not a replaced release tag (though `install.sh` itself
     is pinned by SHA-256 in the `Dockerfile`).
-  - `actions/cache` in `punk.yml` and the `Dockerfile` base images still use
-    tags. [#154](https://github.com/eelcoh/punk/issues/154)
+  - OS packages installed with `apt-get` in the `Dockerfile` build stage and
+    `@vscode/vsce@3` in `release.yml` are not pinned by hash.
   - The punk hosts lack the dependency allowlist, cackle checks, and
     attack-surface reports from `cargo ambit check`.
     [#153](https://github.com/eelcoh/punk/issues/153)
   - The compiler accepts package URLs pinned by hash. A trusted package
     allowlist is tracked in [#112](https://github.com/eelcoh/punk/issues/112).
-- **Evidence.** CI builds with `--locked`; the package hash check in the
-  bundle loader.
+- **Evidence.** CI builds with `--locked`; `test/new.sh` and `tools/release/try.sh`
+  check the pinned `Dockerfile` digests and `PUNK_INSTALL_SHA256`; the package
+  hash check in the bundle loader.
 
 ## Per deployment target
 

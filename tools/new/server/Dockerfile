@@ -7,9 +7,10 @@
 # Linux or macOS for the local architecture. Use `--platform linux/amd64`
 # to target x86-64.
 
-# The build: Rust, punk-lang (from its release, checked against SHA256SUMS),
-# and a C compiler for musl (the TLS library has a little C).
-FROM rust:@rust@-slim-trixie AS build
+# The build: Rust (matching rust-toolchain.toml, pinned by multi-arch digest),
+# punk-lang (from its release, checked against SHA256SUMS), and a C compiler
+# for musl (the TLS library has a little C).
+FROM rust:1.97.1-slim-trixie@sha256:8e8cf8f7fd54a2d23d5a743b3a03f56e26b6c774276c33fa0595111704ebb15c AS build
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl musl-tools \
     && rm -rf /var/lib/apt/lists/*
@@ -35,7 +36,7 @@ RUN target="$(uname -m)-unknown-linux-musl" host=.punk/host \
     && cp "target/$target/release/@app@" /@app@
 
 # The image: the program, as a user without rights, and nothing to run but it.
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 COPY --from=build /@app@ /@app@
 ENV HOST=0.0.0.0 PORT=8080
 EXPOSE 8080

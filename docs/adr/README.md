@@ -1,0 +1,26 @@
+# Architecture Decision Records
+
+Architecture Decision Records (ADRs) for punk-lang live in this directory.
+Every design or architecture decision gets an ADR in English, numbered
+sequentially, following the format of [ADR 0009](0009-request-isolation.md).
+
+## Index
+
+| ADR | Title | Status | References |
+| --- | --- | --- | --- |
+| [0001](0001-integer-overflow.md) | Integer Overflow and Crash-Free Arithmetic Policy | Decided by [ADR 0009](0009-request-isolation.md) | [#45](https://github.com/eelcoh/punk/issues/45), [#49](https://github.com/eelcoh/punk/issues/49), [#53](https://github.com/eelcoh/punk/issues/53) |
+| [0002](0002-compiler-review-brief.md) | Compiler-Generated Review Briefs (`punk review`) | Proposed | [#102](https://github.com/eelcoh/punk/issues/102), [#56](https://github.com/eelcoh/punk/issues/56), [#52](https://github.com/eelcoh/punk/issues/52) |
+| [0003](0003-package-versions.md) | Package Versions, Enforced Semver and a Git Index | Proposed | [#109](https://github.com/eelcoh/punk/issues/109)–[#113](https://github.com/eelcoh/punk/issues/113), [#117](https://github.com/eelcoh/punk/pull/117) |
+| [0004](0004-deploy-capability-grants.md) | Capability-Derived Postgres Grants and Pinned Container Builds | Proposed | [#103](https://github.com/eelcoh/punk/issues/103), [#92](https://github.com/eelcoh/punk/issues/92), [#105](https://github.com/eelcoh/punk/pull/105) |
+| [0005](0005-outbound-http-capability.md) | Capability-Gated Outbound HTTP Client (`[capabilities.http]`) | Proposed | [#104](https://github.com/eelcoh/punk/issues/104) |
+| [0006](0006-startup-arguments.md) | Pass startup arguments as a list of strings | Accepted | [#134](https://github.com/eelcoh/punk/issues/134) |
+| [0007](0007-browser-webassembly.md) | WebAssembly as the punk-lang Browser Target | Spike | — |
+| [0008](0008-editable-examples.md) | Editable Examples for punk-lang | Proposed | [#129](https://github.com/eelcoh/punk/issues/129), [#121](https://github.com/eelcoh/punk/issues/121), [#120](https://github.com/eelcoh/punk/issues/120) |
+| [0009](0009-request-isolation.md) | One Bad Request Ends Only That Request | Accepted | [#45](https://github.com/eelcoh/punk/issues/45), [#53](https://github.com/eelcoh/punk/issues/53) |
+| [0010](0010-incoming-request-timeout.md) | Incoming Request Timeouts | Accepted (2026-12-06) | [#156](https://github.com/eelcoh/punk/issues/156) |
+| [0011](0011-linux-request-stack-overflow.md) | Isolate Request Stack Overflow on Linux | Accepted (2026-12-06) | [#157](https://github.com/eelcoh/punk/issues/157) |
+| [0012](0012-missing-punk-toml.md) | Require `punk.toml` for Server Apps | Accepted (2026-12-06) | [#158](https://github.com/eelcoh/punk/issues/158) |
+| [0014](0014-nested-public-modules.md) | Nested Public Modules in punk-lang Packages | Accepted (2026-12-07) | [#150](https://github.com/eelcoh/punk/issues/150) |
+| [0015](0015-project-layout-and-commands.md) | Project Layout, Hidden Rust Hosts, and Project Commands | Accepted (2026-12-03 – 2026-12-04) | [#123](https://github.com/eelcoh/punk/issues/123), [#124](https://github.com/eelcoh/punk/pull/124), [#125](https://github.com/eelcoh/punk/pull/125), [#127](https://github.com/eelcoh/punk/pull/127) |
+| [0016](0016-package-source-directory.md) | Package Source Directory (`src/` and `[package] source-dir`) | Accepted (2026-12-04) | [#126](https://github.com/eelcoh/punk/pull/126), [#117](https://github.com/eelcoh/punk/pull/117) |
+| [0017](0017-migration-history-and-schema-version-guard.md) | Migration Source History and Newer-Schema Startup Guard | Accepted (2026-12-05) | [#141](https://github.com/eelcoh/punk/issues/141), [#145](https://github.com/eelcoh/punk/pull/145) |

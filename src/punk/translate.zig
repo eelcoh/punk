@@ -50,6 +50,18 @@ pub const Import = struct {
     module: []const u8,
 };
 
+/// Result of looking up a package import against the target package's
+/// normalized public-module table (ADR 0014).
+pub const PackageModule = union(enum) {
+    /// Resolved flat Roc binding in the target package's `main.roc`
+    /// (e.g. `Domain__Greeting` or `Greeting`).
+    found: []const u8,
+    /// Target is an authoritative punk package that does not expose this module.
+    not_exposed,
+    /// Target package has a malformed or inconsistent `main.roc`.
+    invalid: []const u8,
+};
+
 /// Finds the interfaces of imported modules for the translator.
 pub const Resolver = struct {
     ctx: ?*anyopaque,
@@ -71,6 +83,11 @@ pub const Resolver = struct {
     manifest: *const fn (ctx: ?*anyopaque, arena: Allocator, app_only: bool) ?[]const u8 = noManifest,
     /// A bundled module can read package aliases from its Roc header.
     package_header: ?*const fn (ctx: ?*anyopaque, arena: Allocator) ?[]const u8 = null,
+    /// Resolves a package import against the target package's public-module table (ADR 0014).
+    /// Null when the target is not a resolvable package (e.g. a platform or missing path).
+    resolve_package_module: ?*const fn (ctx: ?*anyopaque, arena: Allocator, imp: Import) Allocator.Error!?PackageModule = null,
+    /// True when translating a module inside a punk package (ADR 0014 §5.5).
+    in_package: bool = false,
     /// The source as the translator reads it: for the app that `punk.toml`
     /// names, its module header becomes an app header (`mod.appSource`).
     /// For `punk fmt`, which keeps the source as it is written.
@@ -163,6 +180,7 @@ pub fn translateMapped(arena: Allocator, src_in: []const u8, diag: *Diagnostic, 
     const toks = try lex(arena, src, diag);
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     const items = try p.parseModule();
+    try checkImportAliases(arena, src, items, diag);
     try renamePackages(arena, items, resolver);
     const simulations = try exposeSimulations(arena, src, items);
     var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
@@ -280,6 +298,7 @@ pub fn usesWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: 
     const toks = try lex(arena, src, diag);
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     const items = try p.parseModule();
+    try checkImportAliases(arena, src, items, diag);
     try renamePackages(arena, items, resolver);
     var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
     try e.emitModule(items);
@@ -291,6 +310,68 @@ pub fn usesWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: 
         if (imp.package == null) try imports.append(arena, imp.module);
     }
     return .{ .uses = capabilities.inSourceOrder(e.uses.items), .imports = imports.items };
+}
+
+/// Checks that two different imports in the same module do not bind the same
+/// local name (ADR 0014 §5.3, e.g. `import Library.A.Util` and
+/// `import Library.B.Util` both binding `Util`). Runs before `renamePackages`
+/// so diagnostics show the original punk import spelling and suggest `as`.
+fn checkImportAliases(a: Allocator, src: []const u8, items: []const Item, diag: *Diagnostic) Error!void {
+    const Seen = struct { target: []const u8 };
+    var seen: std.StringHashMapUnmanaged(Seen) = .empty;
+    for (items) |item| {
+        if (item.kind != .raw) continue;
+        const raw = item.kind.raw;
+        const imp = Emitter.parseImport(raw) orelse continue;
+        const after_kw = std.mem.trimStart(u8, raw["import ".len..], " \t");
+        const path_end = std.mem.findAny(u8, after_kw, " \t\r\n") orelse after_kw.len;
+        const target = after_kw[0..path_end];
+        var tail_words = std.mem.tokenizeAny(u8, after_kw[path_end..], " \t\r\n");
+        const had_as = if (tail_words.next()) |w| std.mem.eql(u8, w, "as") else false;
+
+        if (seen.get(imp.alias)) |prev| {
+            if (std.mem.eql(u8, prev.target, target)) continue;
+            var line: u32 = 1;
+            var col: u32 = 1;
+            const base = @intFromPtr(src.ptr);
+            const at = @intFromPtr(raw.ptr);
+            if (at >= base and at <= base + src.len) {
+                for (src[0 .. at - base]) |c| {
+                    if (c == '\n') {
+                        line += 1;
+                        col = 1;
+                    } else col += 1;
+                }
+            }
+            const msg = if (!had_as) blk: {
+                const suggestion = try suggestImportAlias(a, target, imp.alias);
+                break :blk try std.fmt.allocPrint(
+                    a,
+                    "both 'import {s}' and 'import {s}' bind '{s}': add 'as' to give one a distinct alias, as in 'import {s} as {s}'",
+                    .{ prev.target, target, imp.alias, target, suggestion },
+                );
+            } else try std.fmt.allocPrint(
+                a,
+                "both 'import {s}' and 'import {s}' bind '{s}': give them distinct 'as' aliases",
+                .{ prev.target, target, imp.alias },
+            );
+            return fail(diag, line, col, msg);
+        }
+        try seen.put(a, imp.alias, .{ .target = target });
+    }
+}
+
+fn suggestImportAlias(a: Allocator, target: []const u8, leaf: []const u8) Allocator.Error![]const u8 {
+    if (std.mem.findScalarLast(u8, target, '.')) |last_dot| {
+        const prefix = target[0..last_dot];
+        const parent = if (std.mem.findScalarLast(u8, prefix, '.')) |prev_dot| prefix[prev_dot + 1 ..] else prefix;
+        if (parent.len > 0) {
+            const cap = try a.dupe(u8, parent);
+            cap[0] = std.ascii.toUpper(cap[0]);
+            return std.mem.concat(a, u8, &.{ cap, leaf });
+        }
+    }
+    return std.mem.concat(a, u8, &.{ "Other", leaf });
 }
 
 /// Packages in punk are capitalized, as modules are: `{ Platform: platform
@@ -2445,6 +2526,9 @@ pub const Emitter = struct {
     resolver: ?Resolver = null,
     /// Imported modules punkroc could read, by the name the file uses for them.
     modules: std.StringHashMapUnmanaged(*const Interface) = .empty,
+    /// Resolved flat Roc bindings for nested package imports, keyed by local alias
+    /// (`DG` -> `Domain__Greeting`, ADR 0014).
+    import_bindings: std.StringHashMapUnmanaged([]const u8) = .empty,
     /// The module's own name when it has a type alias of that name; see
     /// `Interface.own_alias`.
     own_alias: ?[]const u8 = null,
@@ -3312,7 +3396,27 @@ pub const Emitter = struct {
             if (imp.package) |pkg| for (packages) |known| {
                 if (std.mem.eql(u8, known.alias, pkg)) package_path = known.path;
             };
-            const iface = try resolver.load(resolver.ctx, e.a, .{ .package = imp.package, .package_path = package_path, .module = imp.module }) orelse continue;
+            const load_imp: Import = .{ .package = imp.package, .package_path = package_path, .module = imp.module };
+            if (imp.package) |pkg| {
+                if (resolver.resolve_package_module) |resolve_pkg| {
+                    if (try resolve_pkg(resolver.ctx, e.a, load_imp)) |resolved| {
+                        switch (resolved) {
+                            .found => |binding| {
+                                if (!std.mem.eql(u8, binding, imp.module)) {
+                                    try e.import_bindings.put(e.a, imp.alias, binding);
+                                }
+                            },
+                            .not_exposed => {
+                                return e.errAtText(imp.module, try std.fmt.allocPrint(e.a, "package '{s}' does not expose '{s}'", .{ pkg, imp.module }));
+                            },
+                            .invalid => |msg| {
+                                return e.errAtRule(imp.module, .manifest, try std.fmt.allocPrint(e.a, "package '{s}' has an invalid main.roc: {s}", .{ pkg, msg }));
+                            },
+                        }
+                    }
+                }
+            }
+            const iface = try resolver.load(resolver.ctx, e.a, load_imp) orelse continue;
             // A Roc file next to the program is compiled with it, but punk's
             // rules don't read it: `crash`, SQL made from text. Roc code
             // comes in as a package, which can't reach the platform's effects.
@@ -3354,12 +3458,16 @@ pub const Emitter = struct {
 
     /// Writes an import line for Roc. The exposing list may use Elm's
     /// parentheses (`exposing (Grid, at, Shape(..))`); Roc wants brackets,
-    /// snake_case names, and no `(..)` after a type.
+    /// snake_case names, and no `(..)` after a type. Nested package imports
+    /// use their resolved flat Roc binding with explicit `as`, and intra-package
+    /// nested local imports use Roc's `/Path/Module` form (ADR 0014).
     fn emitImport(e: *Emitter, raw: []const u8) Error!void {
-        const span = exposingSpan(raw) orelse return e.w(raw);
+        const parsed = parseImport(raw) orelse return e.w(raw);
+        const line = try e.rewriteImportTarget(raw, parsed);
+        const span = exposingSpan(line) orelse return e.w(line);
         var list: std.ArrayList(u8) = .empty;
-        var names = std.mem.tokenizeAny(u8, raw[span.open + 1 .. span.close], ", \t\r\n");
-        const iface: ?*const Interface = if (parseImport(raw)) |imp| e.modules.get(imp.alias) else null;
+        var names = std.mem.tokenizeAny(u8, line[span.open + 1 .. span.close], ", \t\r\n");
+        const iface: ?*const Interface = e.modules.get(parsed.alias);
         while (names.next()) |n| {
             const name = if (std.mem.endsWith(u8, n, "(..)")) n[0 .. n.len - 4] else n;
             if (name.len == 0) continue;
@@ -3372,15 +3480,42 @@ pub const Emitter = struct {
         }
         if (list.items.len == 0) {
             // Nothing left to expose: drop `exposing` altogether.
-            const at = std.mem.find(u8, raw, "exposing").?;
-            try e.w(std.mem.trimEnd(u8, raw[0..at], " \t"));
+            const at = std.mem.find(u8, line, "exposing").?;
+            try e.w(std.mem.trimEnd(u8, line[0..at], " \t"));
         } else {
-            try e.w(raw[0..span.open]);
+            try e.w(line[0..span.open]);
             try e.w("[");
             try e.w(list.items);
             try e.w("]");
         }
-        if (span.close < raw.len) try e.w(raw[span.close + 1 ..]);
+        if (span.close < line.len) try e.w(line[span.close + 1 ..]);
+    }
+
+    fn rewriteImportTarget(e: *Emitter, raw: []const u8, parsed: ParsedImport) Allocator.Error![]const u8 {
+        const after_kw = "import ".len;
+        const path_start = after_kw + (std.mem.findNone(u8, raw[after_kw..], " \t") orelse return raw);
+        const path_end = std.mem.findAnyPos(u8, raw, path_start, " \t\r\n") orelse raw.len;
+        const tail = raw[path_end..];
+
+        if (parsed.package) |pkg| {
+            if (e.import_bindings.get(parsed.alias)) |binding| {
+                var tail_words = std.mem.tokenizeAny(u8, tail, " \t\r\n");
+                const has_as = if (tail_words.next()) |word| std.mem.eql(u8, word, "as") else false;
+                if (has_as) {
+                    return std.fmt.allocPrint(e.a, "{s}{s}.{s}{s}", .{ raw[0..path_start], pkg, binding, tail });
+                }
+                return std.fmt.allocPrint(e.a, "{s}{s}.{s} as {s}{s}", .{ raw[0..path_start], pkg, binding, parsed.alias, tail });
+            }
+            return raw;
+        }
+
+        const in_package = if (e.resolver) |r| r.in_package else false;
+        if (in_package and std.mem.findScalar(u8, parsed.module, '.') != null) {
+            const slash = try e.a.dupe(u8, parsed.module);
+            std.mem.replaceScalar(u8, slash, '.', '/');
+            return std.fmt.allocPrint(e.a, "{s}/{s}{s}", .{ raw[0..path_start], slash, tail });
+        }
+        return raw;
     }
 
     /// Where the list of `exposing [..]` or `exposing (..)` starts and ends

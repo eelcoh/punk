@@ -51,8 +51,9 @@ request boundary and keep ambit's public API.
    any other fault take the fatal signal path. Preserve the previous
    signal disposition for faults the host does not handle.
 3. The escape may cross only Roc-generated frames and a minimal C/assembly
-   entry trampoline. Keep `sigsetjmp` in a live trampoline frame and
-   all Rust ownership, locks and pending `Drop` outside the jump interval.
+   entry trampoline. Use the live `punk_try_call` save point and
+   `punk_escape` from ADR 0009. Keep Rust ownership, locks and pending
+   `Drop` outside the jump interval.
    Disable recovery before entering any hosted function and restore it
    only after normal return. A hosted-call overflow must be fatal.
    Audit the complete call path, including callbacks; a test alone does

@@ -37,7 +37,7 @@ std::arch::global_asm!(
     ".globl punk_try_call",
     ".type punk_try_call,@function",
     "punk_try_call:",
-    // rdi = registers, rsi = f, rdx = ctx
+    // rdi = registers, rsi = f, rdx = ctx, rcx = stack top or null
     "mov [rdi + 0x00], rbx",
     "mov [rdi + 0x08], rbp",
     "mov [rdi + 0x10], r12",
@@ -48,6 +48,19 @@ std::arch::global_asm!(
     "mov [rdi + 0x30], rax",
     "mov rax, [rsp]",
     "mov [rdi + 0x38], rax",
+    "test rcx, rcx",
+    "jz 2f",
+    // Keep the original stack in registers. The callback preserves r12.
+    "mov r12, rdi",
+    "mov rsp, rcx",
+    "mov rdi, rdx",
+    "call rsi",
+    "mov rsp, [r12 + 0x30]",
+    "sub rsp, 8",
+    "mov r12, [r12 + 0x10]",
+    "xor eax, eax",
+    "ret",
+    "2:",
     "sub rsp, 8",
     "mov rdi, rdx",
     "call rsi",
@@ -113,7 +126,7 @@ macro_rules! aarch64_boundary {
             concat!(".globl ", $try_call),
             ".p2align 2",
             concat!($try_call, ":"),
-            // x0 = registers, x1 = f, x2 = ctx
+            // x0 = registers, x1 = f, x2 = ctx, x3 = stack top or null
             "stp x19, x20, [x0, #0]",
             "stp x21, x22, [x0, #16]",
             "stp x23, x24, [x0, #32]",
@@ -126,6 +139,19 @@ macro_rules! aarch64_boundary {
             "stp d10, d11, [x0, #120]",
             "stp d12, d13, [x0, #136]",
             "stp d14, d15, [x0, #152]",
+            "cbz x3, 2f",
+            // The callback preserves x19, which points to the saved original stack.
+            "mov x19, x0",
+            "mov sp, x3",
+            "mov x0, x2",
+            "blr x1",
+            "ldr x9, [x19, #96]",
+            "mov sp, x9",
+            "ldr x30, [x19, #88]",
+            "ldr x19, [x19]",
+            "mov w0, #0",
+            "ret",
+            "2:",
             "stp x29, x30, [sp, #-16]!",
             "mov x29, sp",
             "mov x0, x2",
@@ -169,11 +195,14 @@ pub const SUPPORTED: bool =
 ))]
 unsafe extern "C" {
     /// Calls `f(ctx)` and returns 0, or returns 1 when [`punk_escape`] was called with the
-    /// same registers while `f` ran.
+    /// same registers while `f` ran. A non-null `stack_top` supplies a writable stack
+    /// with a 16-byte-aligned top (supported on Linux x86-64 and AArch64). It must
+    /// remain mapped until the call returns or escapes.
     fn punk_try_call(
         registers: *mut Registers,
         f: extern "C" fn(*mut c_void),
         ctx: *mut c_void,
+        stack_top: *mut u8,
     ) -> i32;
     fn punk_escape(registers: *const Registers) -> !;
 }
@@ -182,7 +211,12 @@ unsafe extern "C" {
     all(target_arch = "x86_64", not(target_os = "windows")),
     all(target_arch = "aarch64", not(target_os = "windows"))
 )))]
-unsafe fn punk_try_call(_: *mut Registers, f: extern "C" fn(*mut c_void), ctx: *mut c_void) -> i32 {
+unsafe fn punk_try_call(
+    _: *mut Registers,
+    f: extern "C" fn(*mut c_void),
+    ctx: *mut c_void,
+    _: *mut u8,
+) -> i32 {
     f(ctx);
     0
 }
@@ -466,6 +500,7 @@ pub fn guarded_with_deadline<F: FnOnce() -> R, R>(
                 &mut registers,
                 run::<F, R>,
                 (&mut call as *mut Call<F, R>).cast(),
+                ptr::null_mut(),
             )
         } != 0;
         // Whatever the app's code did, it is no longer running on this thread.
@@ -510,6 +545,48 @@ unsafe fn free_ring(sentinel: *mut Node) {
 mod tests {
     use super::*;
     use crate::{RocList, RocStr, allocate, deallocate, thread_live_bytes};
+
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[test]
+    fn call_on_owned_stack_restores_the_original_stack() {
+        #[repr(align(16))]
+        struct Stack([u8; 64 * 1024]);
+
+        struct Call {
+            registers: *const Registers,
+            address: usize,
+            escape: bool,
+        }
+
+        extern "C" fn callback(ctx: *mut c_void) {
+            let local = 0_u8;
+            // SAFETY: the test passes a live Call disjoint from both stacks.
+            let call = unsafe { &mut *ctx.cast::<Call>() };
+            call.address = std::hint::black_box(&local) as *const u8 as usize;
+            if call.escape {
+                // SAFETY: the trampoline has saved the original stack and registers.
+                unsafe { punk_escape(call.registers) }
+            }
+        }
+
+        let mut stack = Box::new(Stack([0; 64 * 1024]));
+        let bounds = stack.0.as_mut_ptr_range();
+        let mut registers = Registers([0; 24]);
+        let registers = &raw mut registers;
+        for escape in [false, true] {
+            let mut call = Call {
+                registers,
+                address: 0,
+                escape,
+            };
+            // SAFETY: the stack is aligned, writable and alive for the entire call.
+            let result = unsafe {
+                punk_try_call(registers, callback, (&raw mut call).cast(), bounds.end)
+            };
+            assert_eq!(result, i32::from(escape));
+            assert!((bounds.start as usize..bounds.end as usize).contains(&call.address));
+        }
+    }
 
     /// Stands in for Roc code: allocates on the way down, and traps at the bottom.
     #[inline(never)]

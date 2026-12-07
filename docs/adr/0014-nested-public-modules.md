@@ -1,7 +1,7 @@
 # ADR 0014: Nested Public Modules in punk-lang Packages
 
-- **Status**: Proposed (tracked in [#150](https://github.com/eelcoh/punk/issues/150))
-- **Context**: Packages (J5), [ADR 0003](0003-package-versions.md) (package versions and bundles), [ADR 0002](0002-compiler-review-brief.md) (`punk review` and API extraction)
+- **Status**: Proposed
+- **Context**: Packages (J5, [#150](https://github.com/eelcoh/punk/issues/150)), [ADR 0003](0003-package-versions.md) (package versions and bundles), [ADR 0002](0002-compiler-review-brief.md) (`punk review` and API extraction)
 
 ## Context
 
@@ -98,6 +98,7 @@ Each exposed module gets a flat Roc `UpperIdent` binding used in `main.roc` and 
      - `A_u.B` → `A_uu__B`
    - Because `_` is always escaped to `_u`, the output of segment escaping never contains `__` and never ends with `_<digits>`. The mapping is therefore strictly injective over all nested module names of any depth.
 3. **Flat/nested collision safeguard**: if a package also exposes a flat module whose literal name happens to equal a nested module's encoded binding (for example, both `Domain.Greeting` and flat `Domain__Greeting`), append `_1`, `_2`, ... to the nested module's binding until it does not match any flat module name in `exposes`. Because no unescaped nested encoding ends in `_<digits>`, this cannot collide with any other nested or flat module.
+4. **Roc tokenizer and parser compatibility**: verified in `eelcoh/roc` (`src/parse/tokenize.zig` `chompIdentGeneral`, `src/parse/Parser.zig` `parseExposedItemTokens` and `parseImportStatementTokens`, and `src/canonicalize/Diagnostic.zig`) that Roc's tokenizer, `package [...]`, and `import ... as ...` accept `UpperIdent`s containing `__` and `_u` (such as `Domain__Greeting` and `A_uB__C`) with no error or style diagnostic (only `$` mid-identifier and non-ASCII bytes produce tokenizer diagnostics, and canonicalization has no underscore style rule on `UpperIdent`). The implementation will add an end-to-end test bundling and importing modules that exercise both `__` and `_u` through the real `punk` compiler.
 
 ### 3. Generated `main.roc` and bundle public-module table format
 
@@ -168,7 +169,8 @@ import Library.Domain.Greeting exposing (Greeting, forName)
    - When found, `loadAt` loads the interface from `<pkg_root>/<source_path>` (e.g. `Domain/Greeting.punk`), restoring `own_alias` (`Greeting` → `GreetingAlias`), `record_aliases`, function arities, and `exposing` checks for nested modules.
    - `loadAt` also provides the resolved `roc_binding` to the translator.
    - If the target is a punk package (from `punk.toml` or `# punk-modules v1:`) and `imp.module` is not in its exposed `PackageSurface`, punk reports a clear error (`<Package> does not expose <Module>`) rather than emitting a broken Roc import.
-3. **Roc import emission**:
+3. **Same-leaf import collision**: when a file imports two modules that bind the same local name — for example `import Library.A.Util` and `import Library.B.Util`, both without `as` (so both bind `Util`) — punk reports a clear error naming both imports and suggesting `as` (for example `import Library.A.Util as AUtil`), rather than leaving the duplicate binding to Roc. Tests for the `A.Util` / `B.Util` case will cover both this error and importing both under distinct `as` aliases.
+4. **Roc import emission**:
    - When `roc_binding` differs from `imp.module` (nested public module):
      - `import Library.Domain.Greeting` → `import library.Domain__Greeting as Greeting`
      - `import Library.Domain.Greeting as DG` → `import library.Domain__Greeting as DG`
@@ -176,7 +178,7 @@ import Library.Domain.Greeting exposing (Greeting, forName)
      - `import Library.Domain.Greeting as DG exposing (Greeting, forName)` → `import library.Domain__Greeting as DG exposing [for_name]`
      - Notice that omitting `as` in punk still binds the leaf segment (`Greeting`), so the emitted Roc import adds `as Greeting` explicitly; otherwise Roc would bind `Domain__Greeting`.
    - When `roc_binding` equals `imp.module` (flat module): emission is unchanged (`import library.Greeting`).
-4. **Intra-package nested imports**: when a module inside a package (or app) imports another local nested module (`import Domain.Helper`), punk emits Roc's package-root path form (`import /Domain/Helper` with `as Helper` if needed) so nested package modules can import sibling and internal modules cleanly during both compilation and `punk bundle`.
+5. **Intra-package nested imports (packages only)**: when a module inside a package imports another local nested module of the same package (`import Domain.Helper`), punk emits Roc's package-root path form (`import /Domain/Helper`) so nested package modules can import sibling and internal modules cleanly during compilation and `punk bundle`. Existing app behaviour for local imports is unchanged.
 
 ### 6. `punk docs`, `punk diff`, and `punk bump`
 

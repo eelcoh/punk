@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-cli-host`, for x86_64-unknown-linux-gnu
 
-30 crates ship: 0 from this workspace, 30 from outside it with 718,259 lines of Rust. 7 more run at build time.
+30 crates ship: 0 from this workspace, 30 from outside it with 718,371 lines of Rust. 7 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -37,7 +37,7 @@ What each program built here contains, and what runs while it's built. Generated
 | linux-raw-sys | 0.12.1 | crates.io | 479,351 | unsafe | - |
 | maybe-owned | 0.3.4 | crates.io | 927 |  | - |
 | once_cell | 1.21.4 | crates.io | 2,381 | unsafe | - |
-| punk-roc-abi | 0.1.0 | path | 1,459 | unsafe | - |
+| punk-roc-abi | 0.1.0 | path | 1,571 | unsafe | - |
 | rustix | 1.1.6 | crates.io | 66,459 | unsafe | env, fs, process |
 | rustix-linux-procfs | 0.1.1 | crates.io | 442 | unsafe | - |
 | seccompiler | 0.5.0 | crates.io | 3,549 | unsafe | - |

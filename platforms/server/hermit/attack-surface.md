@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-hermit`, for x86_64-unknown-linux-gnu
 
-86 crates ship: 0 from this workspace, 86 from outside it with 617,303 lines of Rust. 13 more run at build time.
+86 crates ship: 0 from this workspace, 86 from outside it with 617,413 lines of Rust. 13 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -61,8 +61,8 @@ What each program built here contains, and what runs while it's built. Generated
 | postgres | 0.19.14 | crates.io | 2,766 | unsafe | - |
 | postgres-protocol | 0.6.12 | crates.io | 3,018 |  | - |
 | postgres-types | 0.2.14 | crates.io | 3,751 |  | - |
-| punk-roc-abi | 0.1.0 | path | 1,459 | unsafe | - |
-| punk-server | 0.1.0 | path | 4,186 | unsafe | - |
+| punk-roc-abi | 0.1.0 | path | 1,571 | unsafe | - |
+| punk-server | 0.1.0 | path | 4,184 | unsafe | - |
 | punk-server-http | 0.1.0 | path | 1,115 |  | - |
 | punk-server-postgres | 0.1.0 | path | 2,475 |  | - |
 | rand | 0.10.4 | crates.io | 9,528 | unsafe | - |
@@ -117,7 +117,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-hermit`, for x86_64-unknown-hermit
 
-92 crates ship: 0 from this workspace, 92 from outside it with 642,760 lines of Rust. 12 more run at build time.
+92 crates ship: 0 from this workspace, 92 from outside it with 642,870 lines of Rust. 12 more run at build time.
 
 Hermit kernel features (each adds kernel code to the image): acpi, dhcpv4, dns, pci, tcp, virtio-net. The kernel itself is built by `hermit`'s build script and isn't counted here.
 
@@ -176,8 +176,8 @@ Hermit kernel features (each adds kernel code to the image): acpi, dhcpv4, dns, 
 | postgres | 0.19.14 | crates.io | 2,766 | unsafe | - |
 | postgres-protocol | 0.6.12 | crates.io | 3,018 |  | - |
 | postgres-types | 0.2.14 | crates.io | 3,751 |  | - |
-| punk-roc-abi | 0.1.0 | path | 1,459 | unsafe | - |
-| punk-server | 0.1.0 | path | 4,186 | unsafe | - |
+| punk-roc-abi | 0.1.0 | path | 1,571 | unsafe | - |
+| punk-server | 0.1.0 | path | 4,184 | unsafe | - |
 | punk-server-http | 0.1.0 | path | 1,115 |  | - |
 | punk-server-postgres | 0.1.0 | path | 2,475 |  | - |
 | rand | 0.10.4 | crates.io | 9,528 | unsafe | - |

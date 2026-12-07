@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-mongo`, for x86_64-unknown-linux-gnu
 
-155 crates ship: 0 from this workspace, 155 from outside it with 1,170,041 lines of Rust. 33 more run at build time.
+155 crates ship: 0 from this workspace, 155 from outside it with 1,170,151 lines of Rust. 33 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -99,8 +99,8 @@ What each program built here contains, and what runs while it's built. Generated
 | ppv-lite86 | 0.2.21 | crates.io | 3,642 | unsafe | - |
 | prefix-trie | 0.8.4 | crates.io | 11,805 | unsafe | - |
 | proc-macro2 | 1.0.107 | crates.io | 5,596 | unsafe | env, fs, process, terminate |
-| punk-roc-abi | 0.1.0 | path | 1,459 | unsafe | - |
-| punk-server | 0.1.0 | path | 4,186 | unsafe | - |
+| punk-roc-abi | 0.1.0 | path | 1,571 | unsafe | - |
+| punk-server | 0.1.0 | path | 4,184 | unsafe | - |
 | quote | 1.0.47 | crates.io | 2,439 |  | env, process |
 | radium | 0.7.0 | crates.io | 1,156 |  | env |
 | rand | 0.10.4 | crates.io | 9,528 | unsafe | - |

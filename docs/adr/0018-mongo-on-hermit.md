@@ -1,4 +1,4 @@
-# ADR Proposal: MongoDB on the Hermit Server
+# ADR 0018: MongoDB on the Hermit Server
 
 - **Status**: Proposed
 - **Context**: [#151](https://github.com/eelcoh/punk/issues/151), the Hermit
@@ -60,26 +60,47 @@ explicit addresses only.
 
 ## Options considered
 
-- Patch the official driver to request Tokio's process feature only
-  when it needs to spawn `mongocryptd`, and skip TCP keepalive on
-  Hermit. This preserves the driver, including its replica-set and
-  transaction code. Carry the minimum driver delta until upstream
-  provides equivalent target support.
-- Extend the Tokio and Hermit layers to emulate processes or report
-  process calls as unsupported. This expands the change across shared
-  infrastructure for a capability the server does not use.
+- **Patch the official driver.** Preserves the tested driver and its
+  replica-set and transaction code. Requires maintaining a temporary
+  vendored delta and testing upgrades on Hermit.
+- **Extend Tokio and Hermit with process support.** Could build the
+  unmodified driver. It expands shared infrastructure for a capability
+  the punk host does not use and would still leave keepalive and
+  resolver compatibility to solve.
 
-## Proposed decision
+## Decision
 
 Keep the official driver and reuse the Postgres dependency patches.
-Use target-specific Cargo features to disable SRV resolution on Hermit
-while retaining it for the native server. Start with a `mongodb://`
-URI containing an explicit address and replica-set name. Test TLS and
-hostname resolution separately. The QEMU test should explicitly set
-`tls=false` for its private, unencrypted test replica set because the
-host enables TLS by default for non-loopback addresses.
+Vendor MongoDB driver 3.10.2 in `platforms/server/hermit/vendor/mongodb`.
+Record both changes in its `PATCHES.md`: enable Tokio process support
+only with in-use encryption, and skip TCP keepalive on Hermit. Link an
+upstream issue for each change, opening one if an existing issue
+does not cover it. Drop each patch once an upstream release contains
+the equivalent fix. Dependabot cannot update the vendored copy; bump
+it manually and run the Hermit QEMU job.
 
-## Validation still needed
+Use target-specific Cargo features to disable SRV resolution on Hermit
+while retaining it for native servers. Verify the resolved Tokio and MongoDB
+features with `cargo tree -e features --target x86_64-unknown-hermit`
+and the equivalent native invocation. If the dependency layout unifies
+the features, use an explicit Hermit mode in the Mongo host and test
+that the generated Hermit build excludes SRV.
+
+On Hermit, reject `mongodb+srv://` at startup with “SRV isn't supported on
+Hermit; list the replica-set hosts”. Test the diagnostic without contacting
+the database. A regular `mongodb://` URI lists addresses and a replica-set
+name.
+
+The host continues to enable TLS by default for non-loopback addresses.
+The private, unencrypted QEMU test replica set explicitly uses
+`tls=false`. Deployment examples use TLS. Test TLS and hostname resolution
+separately from basic replica-set access.
+
+## Consequences
+
+- On Hermit the driver relies on its server-monitoring heartbeat
+  (10 seconds by default) and operation timeouts to detect a peer
+  that stops responding, without TCP keepalive.
 
 - Build and link the shortener for `x86_64-unknown-hermit`. Boot it in
   QEMU against a replica set whose advertised address is reachable

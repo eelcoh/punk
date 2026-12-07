@@ -285,9 +285,9 @@ impl App {
     }
 
     fn effective_request_timeout(&self) -> Option<Duration> {
-        self.limits
-            .request_timeout
-            .or(self.default_request_timeout.then_some(DEFAULT_REQUEST_TIMEOUT))
+        self.limits.request_timeout.or(self
+            .default_request_timeout
+            .then_some(DEFAULT_REQUEST_TIMEOUT))
     }
 }
 
@@ -322,30 +322,31 @@ impl Handler for App {
             // ring and freed after a trap too; while they are made, the hosted guard keeps a
             // memory-limit hit from jumping over this frame. After that the closure owns nothing
             // but the five values it moves into the app.
-            let answer = punk_roc_abi::request::guarded_with_deadline(memory_limit, deadline, || {
-                let (method, path, query, headers, body) = {
-                    let _hosted = punk_roc_abi::request::hosted();
-                    let headers = req
-                        .headers()
-                        .iter()
-                        .map(|(name, value)| RocPair {
-                            first: RocStr::new(name.as_str()),
-                            second: RocStr::new(&String::from_utf8_lossy(value.as_bytes())),
-                        })
-                        .collect();
-                    (
-                        RocStr::new(req.method().as_str()),
-                        RocStr::new(req.uri().path()),
-                        RocStr::new(req.uri().query().unwrap_or("")),
-                        RocList::from_vec(headers),
-                        RocList::from_bytes(req.body()),
-                    )
-                };
-                // SAFETY: the app's entry point takes these five values (it owns them from now
-                // on) and returns a response, which we own; every hosted function it calls finds
-                // the app set by `with_app`.
-                unsafe { roc_handle(method, path, query, headers, body) }
-            });
+            let answer =
+                punk_roc_abi::request::guarded_with_deadline(memory_limit, deadline, || {
+                    let (method, path, query, headers, body) = {
+                        let _hosted = punk_roc_abi::request::hosted();
+                        let headers = req
+                            .headers()
+                            .iter()
+                            .map(|(name, value)| RocPair {
+                                first: RocStr::new(name.as_str()),
+                                second: RocStr::new(&String::from_utf8_lossy(value.as_bytes())),
+                            })
+                            .collect();
+                        (
+                            RocStr::new(req.method().as_str()),
+                            RocStr::new(req.uri().path()),
+                            RocStr::new(req.uri().query().unwrap_or("")),
+                            RocList::from_vec(headers),
+                            RocList::from_bytes(req.body()),
+                        )
+                    };
+                    // SAFETY: the app's entry point takes these five values (it owns them from now
+                    // on) and returns a response, which we own; every hosted function it calls finds
+                    // the app set by `with_app`.
+                    unsafe { roc_handle(method, path, query, headers, body) }
+                });
             match answer {
                 Ok(response) => {
                     if let Some((limit, at)) = deadline
@@ -581,7 +582,9 @@ impl Limits {
                 "request-timeout" => {
                     let timeout = parse_duration(val)?;
                     if timeout.is_zero() {
-                        return Err(format!("request-timeout must be greater than zero: {val:?}"));
+                        return Err(format!(
+                            "request-timeout must be greater than zero: {val:?}"
+                        ));
                     }
                     limits.request_timeout = Some(timeout);
                 }

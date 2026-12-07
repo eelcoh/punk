@@ -25,3 +25,6 @@ panic = "abort"
 codegen-units = 1
 lto = true
 opt-level = "s"
+
+[package.metadata.ambit]
+target = "x86_64-unknown-hermit"

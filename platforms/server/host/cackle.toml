@@ -1,0 +1,129 @@
+# Level 2 enforcement: which crate may use which API, checked by cackle (`cargo acl`) on the
+# compiled code of every crate, dependencies included.
+#
+# Host of punk's server platform (`punk-server`): adapts a compiled punk app (via Roc's C ABI)
+# into an `ambit_server::Handler`. Every permission below is a reviewed decision.
+
+[common]
+version = 2
+import_std = ["fs", "net", "process", "env", "terminate"]
+
+[sandbox]
+kind = "Bubblewrap"
+
+[api.net]
+include = [
+    "cap-primitives::net",
+    "cap-std::net",
+    "mio::net",
+]
+
+[api.fs]
+include = [
+    "cap-primitives::fs",
+    "cap-std::fs",
+    "rustix::fs",
+]
+exclude = [
+    "std::path",
+]
+
+[api.path_fs]
+include = [
+    "std::path::Path::exists",
+    "std::path::Path::try_exists",
+    "std::path::Path::is_file",
+    "std::path::Path::is_dir",
+    "std::path::Path::is_symlink",
+    "std::path::Path::metadata",
+    "std::path::Path::symlink_metadata",
+    "std::path::Path::canonicalize",
+    "std::path::Path::read_link",
+    "std::path::Path::read_dir",
+    "std::path::absolute",
+]
+
+[api.process]
+include = [
+    "rustix::process",
+]
+
+# --- Punk host and Roc ABI ----------------------------------------------------------------------
+
+# Roc ABI memory layouts, allocation tracking, and inline-assembly request crash boundaries.
+# `terminate`: exits on OOM or memory-limit overflow outside a request boundary.
+[pkg.punk-roc-abi]
+allow_unsafe = true
+allow_apis = ["terminate"]
+
+# Calls into compiled Roc app symbols (`roc_handle`, `roc_settings`) and bridges hosted FFI calls.
+[pkg.punk-server]
+allow_unsafe = true
+
+# --- HTTP types and buffers (from ambit-server) -------------------------------------------------
+
+# Reference-counted byte buffers; `terminate` for abort-on-OOM paths.
+[pkg.bytes]
+allow_unsafe = true
+allow_apis = ["terminate"]
+
+# HTTP request/response types (unsafe for internal header map / byte-string invariants).
+[pkg.http]
+allow_unsafe = true
+
+# Fast integer formatting (unsafe buffer writes).
+[pkg.itoa]
+allow_unsafe = true
+
+# --- HMAC-SHA256 for Secret.verifyHmacSha256! (pure Rust crypto) --------------------------------
+
+# Fixed-size block buffers and hybrid arrays used by `digest` / `sha2` / `hmac`.
+[pkg.block-buffer]
+allow_unsafe = true
+
+[pkg.hybrid-array]
+allow_unsafe = true
+
+# Constant-time conditional moves, OID encoding, and CPU feature detection for SHA-256 SIMD.
+[pkg.cmov]
+allow_unsafe = true
+
+[pkg.const-oid]
+allow_unsafe = true
+
+[pkg.cpufeatures]
+allow_unsafe = true
+
+[pkg.sha2]
+allow_unsafe = true
+
+# --- Tracing and proc-macro toolchain -----------------------------------------------------------
+
+[pkg.once_cell]
+allow_unsafe = true
+
+[pkg.pin-project-lite]
+allow_unsafe = true
+
+[pkg.tracing]
+allow_unsafe = true
+
+[pkg.tracing-attributes]
+allow_proc_macro = true
+
+[pkg.tracing-core]
+allow_unsafe = true
+
+# Proc-macro lexer/parser/quoting dependencies (build time only).
+[pkg.proc-macro2]
+allow_unsafe = true
+build.allow_apis = ["env", "fs", "process", "terminate"]
+
+[pkg.quote]
+build.allow_apis = ["env", "process"]
+
+[pkg.syn]
+allow_unsafe = true
+
+[pkg.unicode-ident]
+allow_unsafe = true

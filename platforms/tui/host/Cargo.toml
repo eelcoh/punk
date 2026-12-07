@@ -14,10 +14,13 @@ path = "src/lib.rs"
 
 # ambit is used as a library, pinned to one commit, as in platforms/server/host.
 [dependencies]
-ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "d039ab5afb81fe81faa5ce00c41e937e4879ea85" }
-ambit-caps-dir = { git = "https://github.com/eelcoh/ambit", rev = "d039ab5afb81fe81faa5ce00c41e937e4879ea85" }
-ambit-tui = { git = "https://github.com/eelcoh/ambit", rev = "d039ab5afb81fe81faa5ce00c41e937e4879ea85" }
+ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "9f177cebfafab044173218e27967ebe55dc7dde6" }
+ambit-caps-dir = { git = "https://github.com/eelcoh/ambit", rev = "9f177cebfafab044173218e27967ebe55dc7dde6" }
+ambit-tui = { git = "https://github.com/eelcoh/ambit", rev = "9f177cebfafab044173218e27967ebe55dc7dde6" }
 punk-roc-abi = { path = "../../roc-abi" }
 # The same version and features as ambit's workspace, so there is one ratatui in the tree.
 ratatui-widgets = { version = "0.3.2", default-features = false }
 tracing = "0.1"
+
+[package.metadata.ambit]
+report = true

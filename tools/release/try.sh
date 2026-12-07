@@ -56,6 +56,10 @@ for f in AGENTS.md .claude/skills/punk-check-loop/SKILL.md; do
 done
 grep -q "^ARG PUNK_VERSION=$(cat "$work/punk/current/VERSION")\$" my-notes/Dockerfile ||
     { echo "try.sh: the Dockerfile doesn't install this release:"; grep PUNK_VERSION my-notes/Dockerfile; exit 1; }
+grep -q '^FROM rust:[0-9.]*-slim-trixie@sha256:[0-9a-f]\{64\} AS build$' my-notes/Dockerfile ||
+    { echo "try.sh: the Dockerfile rust base image isn't pinned by digest:"; grep '^FROM ' my-notes/Dockerfile; exit 1; }
+grep -q '^FROM gcr\.io/distroless/static-debian12:nonroot@sha256:[0-9a-f]\{64\}$' my-notes/Dockerfile ||
+    { echo "try.sh: the Dockerfile distroless base image isn't pinned by digest:"; grep '^FROM ' my-notes/Dockerfile; exit 1; }
 
 "$punk" new tui counter
 test -f counter/.punk/host/Cargo.toml

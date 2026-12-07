@@ -136,6 +136,10 @@ fi
 [ -n "$ambit_rev" ] || die "can't tell which ambit the platforms use"
 rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$toolchain")
 [ -n "$rust" ] || die "can't tell which Rust the platforms use"
+if [ "$kind" = server ]; then
+    dockerfile_rust=$(sed -n 's/^FROM rust:\([0-9.]*\)-slim-trixie@sha256:[0-9a-f]\{64\} AS build$/\1/p' "$here/server/Dockerfile")
+    [ "$dockerfile_rust" = "$rust" ] || die "Dockerfile rust base image (${dockerfile_rust:-unpinned}) does not match rust-toolchain.toml ($rust); update tools/new/server/Dockerfile"
+fi
 ambit="git = \"https://github.com/eelcoh/ambit\", rev = \"$ambit_rev\""
 
 project_entry=src/Main.punk

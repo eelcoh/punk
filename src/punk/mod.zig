@@ -168,6 +168,10 @@ pub const FixText = struct {
     edits: []const EditText,
 
     pub const EditText = struct {
+        /// Optional target file path when the edit creates or modifies a file
+        /// other than the diagnostic's own `.punk` file (e.g. a sibling
+        /// `punk.toml` for P503). Null targets the diagnostic's file.
+        file: ?[]const u8 = null,
         line: u32,
         column: u32,
         end_line: u32,
@@ -178,6 +182,7 @@ pub const FixText = struct {
 
     fn deinit(f: FixText, a: std.mem.Allocator) void {
         for (f.edits) |e| {
+            if (e.file) |path| a.free(path);
             a.free(e.old_text);
             a.free(e.new_text);
         }
@@ -188,6 +193,7 @@ pub const FixText = struct {
     fn dupe(f: FixText, a: std.mem.Allocator) std.mem.Allocator.Error!FixText {
         const edits = try a.alloc(EditText, f.edits.len);
         for (f.edits, edits) |e, *d| d.* = .{
+            .file = if (e.file) |path| try a.dupe(u8, path) else null,
             .line = e.line,
             .column = e.column,
             .end_line = e.end_line,
@@ -378,6 +384,23 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
     if (reader) |r| if (try packageProblem(arena.allocator(), path, src, r)) |message| {
         syntax_errors.set(path, try std.fmt.allocPrint(arena.allocator(), "{s}:1:1: {s}", .{ path, message }));
         syntax_fixes.set(path, null);
+        source_maps.set(path, src, "", &.{});
+        return error.ParseError;
+    };
+    if (reader) |r| if (try missingServerManifest(arena.allocator(), path, src_in, r)) |miss| {
+        syntax_errors.set(path, try std.fmt.allocPrint(arena.allocator(), "{s}:{d}:1: {s}", .{ path, miss.line, miss.message }));
+        syntax_fixes.set(path, .{
+            .title = "Create minimal punk.toml with no capabilities",
+            .edits = &.{.{
+                .file = miss.manifest_path,
+                .line = 1,
+                .column = 1,
+                .end_line = 1,
+                .end_column = 1,
+                .old_text = "",
+                .new_text = capabilities.empty_manifest,
+            }},
+        });
         source_maps.set(path, src, "", &.{});
         return error.ParseError;
     };
@@ -828,6 +851,34 @@ fn locateAppManifest(arena: std.mem.Allocator, path: []const u8, reader: Reader)
 pub fn manifestDirForApp(arena: std.mem.Allocator, path: []const u8, reader: Reader) std.mem.Allocator.Error!?[]const u8 {
     const found = (try locateAppManifest(arena, path, reader)) orelse return null;
     return found.file.dir;
+}
+
+pub const MissingManifest = struct {
+    line: u32,
+    message: []const u8,
+    manifest_path: []const u8,
+};
+
+/// Returns a P503 problem when `src` is a `server` app with an inline
+/// `app [...]` header and no `punk.toml` exists for it (ADR 0012).
+/// Header-moved apps (`module ...`) and single-file `cli`/`tui` apps return null.
+pub fn missingServerManifest(arena: std.mem.Allocator, path: []const u8, src: []const u8, reader: Reader) std.mem.Allocator.Error!?MissingManifest {
+    const header = firstHeader(src);
+    if (header.kind != .app) return null;
+    const platform = platforms.platformOf(src) orelse return null;
+    if (!std.mem.eql(u8, platform, "server")) return null;
+    if ((try locateAppManifest(arena, path, reader)) != null) return null;
+    const base = std.fs.path.basename(path);
+    const manifest_path = if (std.fs.path.dirname(path)) |dir|
+        try std.fs.path.join(arena, &.{ dir, manifest_name })
+    else
+        manifest_name;
+    const message = try std.fmt.allocPrint(
+        arena,
+        "P503: a server app needs a punk.toml next to it to declare its capabilities: create one with no capabilities, or run 'punk check --schema {s}' to start one from what the app uses",
+        .{base},
+    );
+    return .{ .line = header.line, .message = message, .manifest_path = manifest_path };
 }
 
 pub fn appSource(arena: std.mem.Allocator, path: []const u8, src: []const u8, reader: Reader) std.mem.Allocator.Error!AppSource {

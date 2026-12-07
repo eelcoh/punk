@@ -7,6 +7,7 @@ again, until no problem has a fix. Prints the file as it ends up.
 """
 
 import json
+import os
 import subprocess
 import sys
 
@@ -27,18 +28,32 @@ def apply(text, edits):
     return data.decode()
 
 
+def resolve_target(path, problem_file, edit_file):
+    if not edit_file or edit_file == problem_file:
+        return path
+    if os.path.isabs(edit_file):
+        return edit_file
+    if problem_file and os.path.dirname(problem_file) == "":
+        return os.path.join(os.path.dirname(path) or ".", edit_file)
+    return edit_file
+
+
 def main():
     punk, path = sys.argv[1], sys.argv[2]
     for _ in range(10):
         out = subprocess.run([punk, "check", "--json", path], capture_output=True, text=True).stdout
         problems = json.loads(out)["problems"]
-        fix = next((p["fix"] for p in problems if p["fix"]), None)
-        if fix is None:
+        picked = next((p for p in problems if p["fix"]), None)
+        if picked is None:
             break
-        with open(path) as f:
-            text = f.read()
-        with open(path, "w") as f:
-            f.write(apply(text, fix["edits"]))
+        by_file = {}
+        for edit in picked["fix"]["edits"]:
+            target = resolve_target(path, picked.get("file"), edit.get("file"))
+            by_file.setdefault(target, []).append(edit)
+        for target, edits in by_file.items():
+            text = open(target).read() if os.path.exists(target) else ""
+            with open(target, "w") as f:
+                f.write(apply(text, edits))
     with open(path) as f:
         sys.stdout.write(f.read())
 

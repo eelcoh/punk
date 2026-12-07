@@ -247,6 +247,119 @@ for broken in "$golden"/fix/*.punk; do
     fi
 done
 
+# Rule P503 (ADR 0012): an inline server app without punk.toml fails with P503
+# and a zero-capability punk.toml creation fix in `punk check --json`; applying
+# that fix lets a pure server pass and makes a capability-using server hit P501.
+# `punk check --schema` still bootstraps a missing punk.toml, and single-file
+# cli scripts continue to check without one.
+p503_dir="$work/p503"
+mkdir -p "$p503_dir/pure" "$p503_dir/clock" "$p503_dir/schema" "$p503_dir/cli"
+cat > "$p503_dir/pure/Server.punk" <<'EOF'
+app [Settings, main] { Platform: platform "server" }
+
+import Platform.Config
+import Platform.Http exposing (Request, Response)
+
+
+type alias Settings =
+    {}
+
+
+main =
+    { settings = Config.succeed {}, handle! = handle! }
+
+
+handle! : Settings -> Request => Response
+handle! _ _ =
+    { status = 200, headers = [], body = Str.toUtf8 "ok" }
+EOF
+cat > "$p503_dir/clock/Server.punk" <<'EOF'
+app [Settings, main] { Platform: platform "server" }
+
+import Platform.Clock
+import Platform.Config
+import Platform.Http exposing (Request, Response)
+
+
+type alias Settings =
+    {}
+
+
+main =
+    { settings = Config.succeed {}, handle! = handle! }
+
+
+handle! : Settings -> Request => Response
+handle! _ _ =
+    { status = 200, headers = [], body = Str.toUtf8 (String.fromInt (Clock.now! ())) }
+EOF
+cp "$p503_dir/clock/Server.punk" "$p503_dir/schema/Server.punk"
+cat > "$p503_dir/cli/Script.punk" <<'EOF'
+app [main!] { Platform: platform "cli" }
+
+import Platform.Clock
+import Platform.Stdout
+
+
+main! _ =
+    Stdout.line! (String.fromInt (Clock.now! ()))
+EOF
+
+if python3 -I - "$roc" "$golden/fix/apply.py" "$p503_dir" <<'PY'
+import json
+import os
+import subprocess
+import sys
+
+punk, apply_py, base = sys.argv[1], sys.argv[2], sys.argv[3]
+
+def check_json(path):
+    res = subprocess.run([punk, "check", "--json", path], capture_output=True, text=True)
+    data = json.loads(res.stdout)
+    return res.returncode, data
+
+# 1. Pure server without punk.toml -> P503 with zero-capability fix -> passes after fix.
+pure = os.path.join(base, "pure", "Server.punk")
+code, data = check_json(pure)
+assert code != 0, f"expected P503 failure for {pure}"
+assert any(p["code"] == "P503" and p["fix"] for p in data["problems"]), data
+subprocess.run([sys.executable, "-I", apply_py, punk, pure], check=True, stdout=subprocess.DEVNULL)
+toml_path = os.path.join(base, "pure", "punk.toml")
+assert os.path.exists(toml_path), "fix did not create punk.toml"
+toml_text = open(toml_path).read()
+assert "clock = false" in toml_text and "[app]" not in toml_text, toml_text
+code, data = check_json(pure)
+assert code == 0 and data["errors"] == 0, data
+
+# 2. Server using Clock without punk.toml -> P503 -> zero-capability fix -> P501 (no escalation).
+clock_app = os.path.join(base, "clock", "Server.punk")
+code, data = check_json(clock_app)
+assert code != 0 and any(p["code"] == "P503" and p["fix"] for p in data["problems"]), data
+subprocess.run([sys.executable, "-I", apply_py, punk, clock_app], check=True, stdout=subprocess.DEVNULL)
+code, data = check_json(clock_app)
+assert code != 0 and any(p["code"] == "P501" for p in data["problems"]), data
+
+# 3. `punk check --schema` still bootstraps punk.toml and capabilities.json.
+schema_app = os.path.join(base, "schema", "Server.punk")
+subprocess.run([punk, "check", "--schema", schema_app], check=True, stdout=subprocess.DEVNULL)
+assert os.path.exists(os.path.join(base, "schema", "punk.toml"))
+assert os.path.exists(os.path.join(base, "schema", "capabilities.json"))
+code, data = check_json(schema_app)
+assert code == 0 and data["errors"] == 0, data
+
+# 4. Single-file cli script using Clock without punk.toml still checks cleanly.
+cli_app = os.path.join(base, "cli", "Script.punk")
+code, data = check_json(cli_app)
+assert code == 0 and data["errors"] == 0, data
+PY
+then
+    echo "ok   P503 missing punk.toml on server apps (ADR 0012)"
+    passed=$((passed + 1))
+else
+    echo "FAIL P503 missing punk.toml on server apps (ADR 0012)"
+    failed=$((failed + 1))
+fi
+
 if printf 'broken = (\n' | "$roc" fmt --stdin --path "$fmt_app" > "$work/fmt.out" 2> "$work/fmt.err"; then
     echo "FAIL punk fmt --stdin: accepted invalid input"
     failed=$((failed + 1))

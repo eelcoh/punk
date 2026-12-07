@@ -5219,3 +5219,95 @@ test "semver: composed aliases, function alias grouping, bundled deps, wildcards
     try std.testing.expectError(error.ParseError, semver.inspectPackage(a, "r2", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&roc_dep_pub)), .read = Files.read }));
     try std.testing.expectEqualStrings("P502", diag.code);
 }
+
+test "capabilities: server apps require punk.toml (P503, ADR 0012)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const pure_server =
+        \\app [Settings, main] { Platform: platform "server" }
+        \\
+        \\import Platform.Config
+        \\import Platform.Http exposing (Request, Response)
+        \\
+        \\type alias Settings = {}
+        \\
+        \\main = { settings = Config.succeed {}, handle! = handle! }
+        \\
+        \\handle! : Settings -> Request => Response
+        \\handle! _ _ = { status = 200, headers = [], body = [] }
+        \\
+    ;
+    const clock_server =
+        \\app [Settings, main] { Platform: platform "server" }
+        \\
+        \\import Platform.Clock
+        \\import Platform.Config
+        \\import Platform.Http exposing (Request, Response)
+        \\
+        \\type alias Settings = {}
+        \\
+        \\main = { settings = Config.succeed {}, handle! = handle! }
+        \\
+        \\handle! : Settings -> Request => Response
+        \\handle! _ _ = { status = 200, headers = [], body = Str.toUtf8 (String.fromInt (Clock.now! ())) }
+        \\
+    ;
+    const cli_script =
+        \\app [main!] { Platform: platform "cli" }
+        \\
+        \\import Platform.Clock
+        \\import Platform.Stdout
+        \\
+        \\main! _ = Stdout.line! (String.fromInt (Clock.now! ()))
+        \\
+    ;
+    const tui_app =
+        \\app [Model, Msg, main] { Platform: platform "tui" }
+        \\
+        \\import Platform.Clock
+        \\
+        \\type alias Model = Int
+        \\type Msg = Tick
+        \\main = 0
+        \\
+    ;
+
+    const empty = Files{ .entries = &.{} };
+    const empty_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&empty)), .read = Files.read };
+
+    // 1. Inline server app without punk.toml fails with P503 and offers a zero-capability fix.
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "srv/Server.punk", pure_server, empty_reader));
+    const err_msg = (try mod.syntaxError(a, "srv/Server.punk")).?;
+    try std.testing.expect(std.mem.find(u8, err_msg, "srv/Server.punk:1:1: P503: a server app needs a punk.toml next to it") != null);
+    const fix = (try mod.syntaxFix(a, "srv/Server.punk")).?;
+    try std.testing.expectEqual(@as(usize, 1), fix.edits.len);
+    try std.testing.expectEqualStrings("srv/punk.toml", fix.edits[0].file.?);
+    try std.testing.expectEqual(@as(u32, 1), fix.edits[0].line);
+    try std.testing.expectEqual(@as(u32, 1), fix.edits[0].column);
+    try std.testing.expectEqualStrings("", fix.edits[0].old_text);
+    try std.testing.expect(std.mem.find(u8, fix.edits[0].new_text, "clock = false") != null);
+
+    // 2. Applying the zero-capability fix lets a pure server pass and makes a capability-using server hit P501.
+    const with_empty_toml = Files{ .entries = &.{.{ "srv/punk.toml", fix.edits[0].new_text }} };
+    const with_empty_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&with_empty_toml)), .read = Files.read };
+    _ = try mod.toRocWith(a, "srv/Server.punk", pure_server, with_empty_reader);
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "srv/Server.punk", clock_server, with_empty_reader));
+    try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "srv/Server.punk")).?, "P501:") != null);
+
+    // 3. `punk review` fails closed with P503 on an inline server app without punk.toml.
+    var diag: punk.Diagnostic = .{};
+    var err_file: []const u8 = "";
+    const srv_only = Files{ .entries = &.{.{ "srv/Server.punk", pure_server }} };
+    try std.testing.expectError(
+        error.ParseError,
+        mod.review.inspectAt(a, "srv/Server.punk", pure_server, &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&srv_only)), .read = Files.read }),
+    );
+    try std.testing.expectEqualStrings("P503", diag.code);
+    try std.testing.expectEqualStrings("srv/Server.punk", err_file);
+
+    // 4. Single-file cli and tui apps still translate without punk.toml.
+    _ = try mod.toRocWith(a, "cli/Script.punk", cli_script, empty_reader);
+    _ = try mod.toRocWith(a, "tui/App.punk", tui_app, empty_reader);
+}

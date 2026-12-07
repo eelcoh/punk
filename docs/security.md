@@ -271,8 +271,11 @@ program, exfiltrate data.
     privileges, and used by the `--db postgres` scaffold, the Postgres examples, and their
     test suites), and `punk_server_http::Client::from_capabilities_json`
     enforces the HTTP allow-list and derives its `Lockdown` port grants.
-    P501 applies in projects with a `punk.toml`.
-    [Manifest defaults #158](https://github.com/eelcoh/punk/issues/158)
+    Every `server` app requires a `punk.toml` (rule P503 for inline `app`
+    headers; header-moved apps already fail closed without one, and
+    `punk review` fails closed too), while single-file `cli` and `tui` apps
+    remain optional without a `punk.toml`.
+    [ADR 0012](adr/0012-missing-punk-toml.md)
   - `punk check --schema` records `[limits]` in `capabilities.json`. The host
     checks `request-body` before calling the handler, applies
     `request-memory` to the Roc allocations of each request under

@@ -27,8 +27,9 @@
 //! database role, the egress policy), and starts a `punk.toml` when there is
 //! none.
 //!
-//! An app without a `punk.toml` is not checked (yet). Packages can't reach
-//! the platform, so they have no uses of their own.
+//! A `server` app requires a `punk.toml` (rule P503, ADR 0012); single-file
+//! `cli` and `tui` apps without a `punk.toml` are not checked. Packages can't
+//! reach the platform, so they have no uses of their own.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -48,6 +49,25 @@ const Op = query.Op;
 pub const file_name = "punk.toml";
 /// The name of the file `punk check --schema` writes the uses to.
 pub const derived_name = "capabilities.json";
+
+/// Minimal `punk.toml` granting no capabilities, emitted by the P503 fix in
+/// `punk check --json` so applying fixes never escalates grants (ADR 0012).
+/// Deliberately omits `[app] platform/main` so an inline `app [...]` header
+/// remains valid.
+pub const empty_manifest =
+    \\# What this app may do. The compiler checks that the code stays inside
+    \\# it (rule P501): a feature that needs more is a change to this file,
+    \\# which a person reviews. `punk check --schema` writes what the code
+    \\# uses now to capabilities.json.
+    \\
+    \\[capabilities]
+    \\clock = false
+    \\random = false
+    \\log = false
+    \\kv = false
+    \\files = "none"
+    \\
+;
 
 pub const Kind = enum {
     clock,

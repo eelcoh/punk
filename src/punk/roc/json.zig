@@ -38,7 +38,9 @@
 //!
 //! Each edit replaces `oldText`, from `line`:`column` up to just before
 //! `endLine`:`endColumn` (lines and columns from 1, columns in bytes), with
-//! `newText`; an insertion has an empty `oldText`. The edits of a fix don't
+//! `newText`; an insertion has an empty `oldText`, and an edit at `1:1` with
+//! empty `oldText` targeting a non-existent `file` creates that file (for
+//! instance, creating a minimal `punk.toml` for P503). The edits of a fix don't
 //! overlap and are in the order of their place in the file, so applying
 //! them from the last to the first keeps the places of the others right.
 //! `oldText` lets a tool check that the file is still the one checked, or
@@ -180,20 +182,20 @@ pub fn write(
         const fix = if (code.len == 4 and code[0] == 'P')
             (if (file) |f| try punk.syntaxFix(a, f) else null)
         else if (loc) |l| (if (l.file) |f| try punk.reportFix(a, f, code, l.line, l.column, l.end_line, l.end_column, message) else null) else null;
-        if (fix) |f| try writeFix(a, w, f, if (file) |p| try reporting.displayPath(a, p, config.source_path_base) else null) else try w.writeAll("null");
+        if (fix) |f| try writeFix(a, w, f, if (file) |p| try reporting.displayPath(a, p, config.source_path_base) else null, config) else try w.writeAll("null");
         try w.writeAll("\n    }");
     };
     try w.writeAll(if (first) "]\n}\n" else "\n  ]\n}\n");
 }
 
-fn writeFix(a: Allocator, w: *std.Io.Writer, fix: punk.FixText, file: ?[]const u8) (Allocator.Error || error{WriteFailed})!void {
-    _ = a;
+fn writeFix(a: Allocator, w: *std.Io.Writer, fix: punk.FixText, file: ?[]const u8, config: reporting.ReportingConfig) (Allocator.Error || error{WriteFailed})!void {
     try w.writeAll("{\n        \"title\": ");
     try writeString(w, fix.title);
     try w.writeAll(",\n        \"edits\": [");
     for (fix.edits, 0..) |e, i| {
         try w.writeAll(if (i == 0) "\n          { \"file\": " else ",\n          { \"file\": ");
-        if (file) |f| try writeString(w, f) else try w.writeAll("null");
+        const target = if (e.file) |ef| try reporting.displayPath(a, ef, config.source_path_base) else file;
+        if (target) |f| try writeString(w, f) else try w.writeAll("null");
         try w.print(", \"line\": {d}, \"column\": {d}, \"endLine\": {d}, \"endColumn\": {d}, \"oldText\": ", .{ e.line, e.column, e.end_line, e.end_column });
         try writeString(w, e.old_text);
         try w.writeAll(", \"newText\": ");

@@ -1,0 +1,17 @@
+# Capabilities for the server ABI roundtrip fixture (Roundtrip.punk).
+
+[capabilities]
+clock = true
+random = false
+log = false
+kv = true
+files = "none"
+
+[capabilities.postgres]
+items = ["insert"]
+
+[capabilities.mongo]
+collections = ["abi_roundtrip", "timeout_items", "slow"]
+
+[capabilities.http]
+allow = ["https://api.example.com"]

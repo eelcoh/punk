@@ -532,6 +532,7 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P405` | the tables differ from `schema.sql`: run `punk check --schema`, with a `migrate` when rows change; or a `migrate` that is done |
 | `P501` | the code does what the app's `punk.toml` doesn't allow (the clock, randomness, the log, the key-value store, files, a Postgres table or operation, a Mongo collection). Don't widen `punk.toml` on your own: say which line the feature needs, a person reviews it |
 | `P502` | `punk.toml` has a table, key or value punk doesn't know; or the app it names has an `app` header, or a module header that doesn't list what it exposes; or a library's `main.roc` is not what its `[package]` says (run `punk check --schema punk.toml`) |
+| `P503` | a `server` app with an inline `app [...]` header has no `punk.toml` next to it (ADR 0012): apply the fix to create a minimal zero-capability `punk.toml`, or run `punk check --schema <file>` |
 | `roc/<title>` | a problem the type checker found, such as `roc/type-mismatch`, `roc/name-not-in-scope`, `roc/missing-method` |
 
 `fix` is null, or a change that fixes the problem when there is exactly one
@@ -549,14 +550,16 @@ obvious one. Apply it as it is, then check again:
 
 Each edit replaces `oldText` (from `line`:`column` up to just before
 `endLine`:`endColumn`, columns in bytes) with `newText`; an empty `oldText`
-is an insertion. Apply the edits of one fix from the last to the first. A
-fix can move the lines below it, so after one fix check again before using
-the places of the other problems. Fixes there are now: `:` instead of `=` in a
-record, `return`, a `?` after a call (`try` goes in front), `->` or commas in
-an Elm-style `fn`, a misspelt column of a table (P403), `Maybe.map` and
-`Maybe.andThen` on a column of a `leftJoin`, a misspelt name
-(`roc/name-not-in-scope`, when exactly one name in the file is close), and a
-missing `import Platform.X` (`roc/does-not-exist`).
+is an insertion, and an edit at `1:1` with empty `oldText` targeting a
+non-existent `file` creates that file. Apply the edits of one fix from the
+last to the first. A fix can move the lines below it, so after one fix check
+again before using the places of the other problems. Fixes there are now: `:`
+instead of `=` in a record, `return`, a `?` after a call (`try` goes in
+front), `->` or commas in an Elm-style `fn`, a misspelt column of a table
+(P403), `Maybe.map` and `Maybe.andThen` on a column of a `leftJoin`, a
+missing `punk.toml` on a `server` app (P503, creating a zero-capability
+manifest), a misspelt name (`roc/name-not-in-scope`, when exactly one name in
+the file is close), and a missing `import Platform.X` (`roc/does-not-exist`).
 
 Warnings (`severity: "warning"`) do not stop the program. A warning
 `roc/unconditional-condition` on `main!` for a value known at compile time

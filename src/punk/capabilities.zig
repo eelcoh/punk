@@ -27,15 +27,16 @@
 //! database role, the egress policy), and starts a `punk.toml` when there is
 //! none.
 //!
-//! An app without a `punk.toml` is not checked (yet). Packages can't reach
-//! the platform, so they have no uses of their own.
+//! A `server` app requires a `punk.toml` (rule P503, ADR 0012); single-file
+//! `cli` and `tui` apps without a `punk.toml` are not checked. Packages can't
+//! reach the platform, so they have no uses of their own.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const tr = @import("translate.zig");
 const query = @import("query.zig");
 const toml = @import("toml.zig");
-const platforms = @import("platforms.zig");
+const package_modules = @import("package_modules.zig");
 
 const Emitter = tr.Emitter;
 const Expr = tr.Expr;
@@ -48,6 +49,25 @@ const Op = query.Op;
 pub const file_name = "punk.toml";
 /// The name of the file `punk check --schema` writes the uses to.
 pub const derived_name = "capabilities.json";
+
+/// Minimal `punk.toml` granting no capabilities, emitted by the P503 fix in
+/// `punk check --json` so applying fixes never escalates grants (ADR 0012).
+/// Deliberately omits `[app] platform/main` so an inline `app [...]` header
+/// remains valid.
+pub const empty_manifest =
+    \\# What this app may do. The compiler checks that the code stays inside
+    \\# it (rule P501): a feature that needs more is a change to this file,
+    \\# which a person reviews. `punk check --schema` writes what the code
+    \\# uses now to capabilities.json.
+    \\
+    \\[capabilities]
+    \\clock = false
+    \\random = false
+    \\log = false
+    \\kv = false
+    \\files = "none"
+    \\
+;
 
 pub const Kind = enum {
     clock,
@@ -463,9 +483,10 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
                 m.version = v.text;
             } else if (std.mem.eql(u8, en.key, "exposes")) {
                 if (v != .list) return wrongKind(a, problem, en, "a list of module names, as in [\"Greeting\"]");
-                if (v.list.len == 0) return invalid(problem, en.line, "exposes names at least one module, as in exposes = [\"Greeting\"]");
-                for (v.list) |module| if (!isModuleName(module)) {
-                    return invalid(problem, en.line, try std.fmt.allocPrint(a, "\"{s}\" is not a module's name: a module is capitalized, as in \"Greeting\" or \"Json.Decode\"", .{module}));
+                var msg: []const u8 = "";
+                _ = package_modules.fromExposes(a, v.list, &msg) catch |err| switch (err) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    error.Invalid => return invalid(problem, en.line, msg),
                 };
                 m.exposes = v.list;
             } else if (std.mem.eql(u8, en.key, "source-dir")) {
@@ -571,15 +592,6 @@ fn isValidPackageVersion(s: []const u8) bool {
     return nums[0] >= 1;
 }
 
-fn isModuleName(s: []const u8) bool {
-    var parts = std.mem.splitScalar(u8, s, '.');
-    while (parts.next()) |part| {
-        if (part.len == 0 or !std.ascii.isUpper(part[0])) return false;
-        for (part) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_')) return false;
-    }
-    return true;
-}
-
 fn isProjectPath(path: []const u8) bool {
     if (std.mem.findAny(u8, path, "\\\x00") != null or std.fs.path.isAbsoluteWindows(path)) return false;
     var parts = std.mem.splitScalar(u8, path, '/');
@@ -593,24 +605,10 @@ fn isProjectPath(path: []const u8) bool {
 pub const package_main_name = "main.roc";
 
 /// The `main.roc` of a package, made from its `punk.toml`: the header Roc
-/// reads, with the modules it exposes and the packages it uses, by Roc's
-/// lowercase name (`Json` is `json`).
+/// reads, with the modules it exposes (and nested module table per ADR 0014)
+/// and the packages it uses, by Roc's lowercase name (`Json` is `json`).
 pub fn packageMain(a: Allocator, m: Manifest) Allocator.Error![]const u8 {
-    var out: std.ArrayList(u8) = .empty;
-    try out.appendSlice(a, "package [");
-    for (m.exposes orelse &.{}, 0..) |module, i| {
-        if (i > 0) try out.appendSlice(a, ", ");
-        try out.appendSlice(a, module);
-    }
-    try out.appendSlice(a, "] {");
-    for (m.packages, 0..) |pkg, i| {
-        try out.print(a, "{s} {s}: \"", .{ if (i > 0) "," else "", try tr.snake(a, pkg.name) });
-        try platforms.appendProjectReference(a, &out, pkg.source, m.source_dir);
-        try out.append(a, '"');
-    }
-    try out.appendSlice(a, if (m.packages.len > 0) " }\n" else "}\n");
-    try out.appendSlice(a, "\n# punk check --schema writes this file from punk.toml; change that, not this.\n");
-    return out.items;
+    return package_modules.renderMainRoc(a, m);
 }
 
 fn appLine(doc: toml.Doc) u32 {

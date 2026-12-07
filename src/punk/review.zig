@@ -266,8 +266,9 @@ pub fn inspectAt(
     const base_name = std.fs.path.basename(path);
     err_file.* = path;
 
-    // 1. Read optional punk.toml next to the entry file; fail closed if invalid.
-    const toml_path = try std.fs.path.join(arena, &.{ dir, capabilities.file_name });
+    // 1. Read optional punk.toml for the app (sibling or enclosing [app] manifest); fail closed if invalid.
+    const manifest_dir = (try mod.manifestDirForApp(arena, path, reader)) orelse dir;
+    const toml_path = try std.fs.path.join(arena, &.{ manifest_dir, capabilities.file_name });
     const manifest_text = reader.read(reader.ctx, arena, toml_path);
     var manifest: capabilities.Manifest = .{};
     if (manifest_text) |text| {
@@ -287,7 +288,18 @@ pub fn inspectAt(
         };
     }
 
-    // 2. Resolve app header (synthetic app header when punk.toml has platform/main).
+    // 2. Resolve app header (synthetic app header when punk.toml has platform/main),
+    //    and fail closed with P503 if an inline server app has no punk.toml (ADR 0012).
+    if (try mod.missingServerManifest(arena, path, src_in, reader)) |miss| {
+        err_file.* = path;
+        diag.* = .{
+            .line = miss.line,
+            .col = 1,
+            .message = miss.message,
+            .code = "P503",
+        };
+        return error.ParseError;
+    }
     const is_app = try mod.isAppAt(arena, path, src_in, reader);
     const app_src = switch (try mod.appSource(arena, path, src_in, reader)) {
         .src => |s| s,

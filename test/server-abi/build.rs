@@ -10,7 +10,12 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let archive = out.join("libapp.a");
 
-    for path in [&app, &punk, &repo.join("zig-out/libexec/punk")] {
+    for path in [
+        &app,
+        &manifest.join("punk.toml"),
+        &punk,
+        &repo.join("zig-out/libexec/punk"),
+    ] {
         println!("cargo:rerun-if-changed={}", path.display());
     }
     for entry in std::fs::read_dir(repo.join("platforms/server")).unwrap() {

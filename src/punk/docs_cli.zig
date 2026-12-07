@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const capabilities = @import("capabilities.zig");
+const package_modules = @import("package_modules.zig");
 const toml = @import("toml.zig");
 const review = @import("review.zig");
 const tr = @import("translate.zig");
@@ -13,7 +14,7 @@ const usage = "Usage: punk docs [punk.toml | src/main.roc]\n";
 const Package = struct {
     name: ?[]const u8,
     dir: []const u8,
-    exposes: []const []const u8,
+    modules: []const package_modules.PublicModule,
 };
 
 pub fn main(init: std.process.Init) void {
@@ -34,19 +35,16 @@ fn run(init: std.process.Init) !void {
     }
 
     const pkg = try readPackage(a, init.io, target);
-    const modules = try a.alloc(review.ModuleApi, pkg.exposes.len);
-    for (pkg.exposes, modules) |name, *module| {
-        const rel = try a.dupe(u8, name);
-        std.mem.replaceScalar(u8, rel, '.', '/');
-        const filename = try std.mem.concat(a, u8, &.{ rel, ".punk" });
-        const path = try std.fs.path.join(a, &.{ pkg.dir, filename });
+    const modules = try a.alloc(review.ModuleApi, pkg.modules.len);
+    for (pkg.modules, modules) |pm, *module| {
+        const path = try std.fs.path.join(a, &.{ pkg.dir, pm.source_path });
         const items = try parseSource(a, path, readFile(a, init.io, path));
-        module.* = try review.extractModuleApi(a, filename, items) orelse
+        module.* = try review.extractModuleApi(a, pm.source_path, items) orelse
             fail("{s}: expected a module header with an exposing list", .{path});
-        if (!review.matchesModuleHeader(name, module.name)) {
-            fail("{s}: expected module {s}, found {s}", .{ path, name, module.name });
+        if (!review.matchesModuleHeader(pm.public_name, module.name)) {
+            fail("{s}: expected module {s}, found {s}", .{ path, pm.public_name, module.name });
         }
-        module.name = name;
+        module.name = pm.public_name;
     }
     try writeDocs(&stdout.interface, pkg.name, modules);
     try stdout.interface.flush();
@@ -57,39 +55,12 @@ fn readPackage(a: Allocator, io: std.Io, path: []const u8) !Package {
     const src = readFile(a, io, path);
     if (std.mem.eql(u8, std.fs.path.basename(path), capabilities.package_main_name)) {
         // Published packages can have a package header without a punk.toml.
-        // Read only its export list. Comments and dependency URLs belong to
-        // the Roc header and do not enter the documentation.
-        var header: std.ArrayList(u8) = .empty;
-        var lines = std.mem.splitScalar(u8, src, '\n');
-        while (lines.next()) |line| {
-            const code = line[0 .. std.mem.findScalar(u8, line, '#') orelse line.len];
-            if (std.mem.findScalar(u8, code, ']')) |close| {
-                try header.appendSlice(a, code[0 .. close + 1]);
-                break;
-            }
-            try header.appendSlice(a, code);
-            try header.append(a, '\n');
-        }
-        var diag: tr.Diagnostic = .{};
-        const tokens = tr.lex(a, header.items, &diag) catch |err| switch (err) {
-            error.ParseError => fail("{s}:{d}:{d}: {s}", .{ path, diag.line, diag.col, diag.message }),
-            else => return err,
+        var err_msg: []const u8 = "";
+        const surface = package_modules.parseMainRoc(a, src, &err_msg) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            error.Invalid => fail("{s}: {s}", .{ path, err_msg }),
         };
-        if (tokens.len < 3 or !std.mem.eql(u8, tokens[0].text, "package") or tokens[1].tag != .lbrack) {
-            fail("{s}: expected a package header", .{path});
-        }
-        var exposed: std.ArrayList([]const u8) = .empty;
-        var i: usize = 2;
-        while (tokens[i].tag == .upper) {
-            try exposed.append(a, tokens[i].text);
-            i += 1;
-            if (tokens[i].tag != .comma) break;
-            i += 1;
-        }
-        if (exposed.items.len == 0 or tokens[i].tag != .rbrack) {
-            fail("{s}: expected a list of exposed modules", .{path});
-        }
-        return .{ .name = null, .dir = dir, .exposes = exposed.items };
+        return .{ .name = null, .dir = dir, .modules = surface.modules };
     }
 
     var problem: toml.Problem = .{ .line = 0, .message = "" };
@@ -97,10 +68,12 @@ fn readPackage(a: Allocator, io: std.Io, path: []const u8) !Package {
         error.Invalid => fail("{s}:{d}: {s}", .{ path, problem.line, problem.message }),
         else => return err,
     };
+    if (manifest.exposes == null) fail("{s}: expected a [package] manifest", .{path});
+    const surface = try package_modules.fromManifest(a, manifest);
     return .{
         .name = manifest.name,
         .dir = if (manifest.source_dir) |source| try std.fs.path.join(a, &.{ dir, source }) else dir,
-        .exposes = manifest.exposes orelse fail("{s}: expected a [package] manifest", .{path}),
+        .modules = surface.modules,
     };
 }
 

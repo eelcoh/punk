@@ -14,6 +14,7 @@ const mod = @import("mod.zig");
 const tr = @import("translate.zig");
 const review = @import("review.zig");
 const capabilities = @import("capabilities.zig");
+const package_modules = @import("package_modules.zig");
 const toml = @import("toml.zig");
 
 /// Maximum expanded bytes allowed when unpacking a `.tar` or `.tar.zst` package archive.
@@ -186,7 +187,7 @@ pub fn inspectPackage(
 
     var pkg_name: []const u8 = "";
     var pkg_version: ?Version = null;
-    var exposes: []const []const u8 = &.{};
+    var public_mods: []const package_modules.PublicModule = &.{};
     var declared_deps: []const capabilities.Package = &.{};
 
     if (toml_src) |tsrc| {
@@ -204,7 +205,7 @@ pub fn inspectPackage(
                 return error.ParseError;
             },
         };
-        const exp = m.exposes orelse {
+        if (m.exposes == null) {
             err_file.* = toml_path;
             diag.* = .{
                 .line = 1,
@@ -213,7 +214,7 @@ pub fn inspectPackage(
                 .code = "P502",
             };
             return error.ParseError;
-        };
+        }
         if (m.source_dir) |source| {
             source_dir = try joinNormalized(arena, dir, source);
             main_path = try joinNormalized(arena, source_dir, capabilities.package_main_name);
@@ -233,20 +234,25 @@ pub fn inspectPackage(
         } else missing_header = main_path;
         pkg_name = m.name orelse "";
         pkg_version = if (m.version) |vs| Version.parsePackage(vs) else null;
-        exposes = exp;
+        public_mods = (try package_modules.fromManifest(arena, m)).modules;
         declared_deps = m.packages;
     } else if (reader.read(reader.ctx, arena, main_path)) |msrc| {
-        exposes = (try parseMainRocExposes(arena, msrc)) orelse {
-            err_file.* = main_path;
-            diag.* = .{
-                .line = 1,
-                .col = 1,
-                .message = "main.roc does not start with a valid `package [...]` header",
-                .code = "P502",
-            };
-            return error.ParseError;
+        var err_msg: []const u8 = "";
+        const surface = package_modules.parseMainRoc(arena, msrc, &err_msg) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Invalid => {
+                err_file.* = main_path;
+                diag.* = .{
+                    .line = 1,
+                    .col = 1,
+                    .message = err_msg,
+                    .code = "P502",
+                };
+                return error.ParseError;
+            },
         };
-        declared_deps = try parseMainRocDeps(arena, msrc);
+        public_mods = surface.modules;
+        declared_deps = surface.deps;
     } else {
         err_file.* = toml_path;
         diag.* = .{
@@ -292,15 +298,14 @@ pub fn inspectPackage(
     var parsed_mods: std.ArrayList(ParsedMod) = .empty;
     var seen_files: std.StringHashMapUnmanaged(void) = .empty;
 
-    const QueueEntry = struct { mod_name: []const u8, exposed: bool };
+    const QueueEntry = struct { mod_name: []const u8, rel_stem: []const u8, exposed: bool };
     var queue: std.ArrayList(QueueEntry) = .empty;
-    for (exposes) |mname| try queue.append(arena, .{ .mod_name = mname, .exposed = true });
+    for (public_mods) |pm| try queue.append(arena, .{ .mod_name = pm.public_name, .rel_stem = pm.logical_path, .exposed = true });
 
     var qi: usize = 0;
     while (qi < queue.items.len) : (qi += 1) {
         const q = queue.items[qi];
-        const rel_stem = try arena.dupe(u8, q.mod_name);
-        std.mem.replaceScalar(u8, rel_stem, '.', '/');
+        const rel_stem = q.rel_stem;
         const punk_rel = try std.mem.concat(arena, u8, &.{ rel_stem, mod.extension });
         if (seen_files.contains(punk_rel)) continue;
 
@@ -372,7 +377,9 @@ pub fn inspectPackage(
                 if (it.kind != .raw) continue;
                 const imp = tr.Emitter.parseImport(it.kind.raw) orelse continue;
                 if (try isImportFromDeclaredDep(arena, imp, deps_map)) continue;
-                try queue.append(arena, .{ .mod_name = imp.module, .exposed = false });
+                const imp_stem = try arena.dupe(u8, imp.module);
+                std.mem.replaceScalar(u8, imp_stem, '.', '/');
+                try queue.append(arena, .{ .mod_name = imp.module, .rel_stem = imp_stem, .exposed = false });
             }
             continue;
         }
@@ -1084,7 +1091,7 @@ fn loadSubPackage(
     var source_dir = dep_dir;
     var main_path = try joinNormalized(arena, dep_dir, capabilities.package_main_name);
 
-    var exposes: []const []const u8 = &.{};
+    var public_mods: []const package_modules.PublicModule = &.{};
     var sub_deps: []const capabilities.Package = &.{};
 
     if (toml_src) |tsrc| {
@@ -1097,7 +1104,7 @@ fn loadSubPackage(
                 .{ dep_name, problem.message },
             ),
         };
-        exposes = m.exposes orelse return try std.fmt.allocPrint(
+        if (m.exposes == null) return try std.fmt.allocPrint(
             arena,
             "path dependency '{s}' has no [package] in punk.toml",
             .{dep_name},
@@ -1116,14 +1123,20 @@ fn loadSubPackage(
                 );
             }
         }
+        public_mods = (try package_modules.fromManifest(arena, m)).modules;
         sub_deps = m.packages;
     } else if (reader.read(reader.ctx, arena, main_path)) |msrc| {
-        exposes = (try parseMainRocExposes(arena, msrc)) orelse return try std.fmt.allocPrint(
-            arena,
-            "path dependency '{s}' has an invalid main.roc",
-            .{dep_name},
-        );
-        sub_deps = try parseMainRocDeps(arena, msrc);
+        var err_msg: []const u8 = "";
+        const surface = package_modules.parseMainRoc(arena, msrc, &err_msg) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Invalid => return try std.fmt.allocPrint(
+                arena,
+                "path dependency '{s}' has an invalid main.roc: {s}",
+                .{ dep_name, err_msg },
+            ),
+        };
+        public_mods = surface.modules;
+        sub_deps = surface.deps;
     } else {
         return try std.fmt.allocPrint(
             arena,
@@ -1143,15 +1156,16 @@ fn loadSubPackage(
         visited_dirs,
     );
 
+    const SubQueueEntry = struct { mod_name: []const u8, rel_stem: []const u8 };
     var seen_files: std.StringHashMapUnmanaged(void) = .empty;
-    var queue: std.ArrayList([]const u8) = .empty;
-    for (exposes) |mname| try queue.append(arena, mname);
+    var queue: std.ArrayList(SubQueueEntry) = .empty;
+    for (public_mods) |pm| try queue.append(arena, .{ .mod_name = pm.public_name, .rel_stem = pm.logical_path });
 
     var qi: usize = 0;
     while (qi < queue.items.len) : (qi += 1) {
-        const mod_name = queue.items[qi];
-        const rel_stem = try arena.dupe(u8, mod_name);
-        std.mem.replaceScalar(u8, rel_stem, '.', '/');
+        const entry = queue.items[qi];
+        const mod_name = entry.mod_name;
+        const rel_stem = entry.rel_stem;
         const punk_rel = try std.mem.concat(arena, u8, &.{ rel_stem, mod.extension });
         if (seen_files.contains(punk_rel)) continue;
         try seen_files.put(arena, punk_rel, {});
@@ -1226,89 +1240,13 @@ fn loadSubPackage(
             if (it.kind != .raw) continue;
             const imp = tr.Emitter.parseImport(it.kind.raw) orelse continue;
             if (try isImportFromDeclaredDep(arena, imp, sub_deps_map)) continue;
-            try queue.append(arena, imp.module);
+            const imp_stem = try arena.dupe(u8, imp.module);
+            std.mem.replaceScalar(u8, imp_stem, '.', '/');
+            try queue.append(arena, .{ .mod_name = imp.module, .rel_stem = imp_stem });
         }
     }
 
     return null;
-}
-
-/// Parses `package [Mod1, Mod2, ...] { ... }` from `main.roc`, ignoring `#` comments.
-pub fn parseMainRocExposes(arena: Allocator, src: []const u8) Allocator.Error!?[]const []const u8 {
-    const trimmed = try cleanMainRoc(arena, src);
-    if (!std.mem.startsWith(u8, trimmed, "package")) return null;
-    const rest = std.mem.trimStart(u8, trimmed["package".len..], " \t\r\n");
-    if (rest.len == 0 or rest[0] != '[') return null;
-    const close = std.mem.findScalar(u8, rest, ']') orelse return null;
-    const inner = rest[1..close];
-    var out: std.ArrayList([]const u8) = .empty;
-    var parts = std.mem.splitScalar(u8, inner, ',');
-    while (parts.next()) |part| {
-        const m = std.mem.trim(u8, part, " \t\r\n");
-        if (m.len == 0) continue;
-        try out.append(arena, m);
-    }
-    if (out.items.len == 0) return null;
-    return out.items;
-}
-
-/// Parses `{ alias: "path_or_url", ... }` from `main.roc`, ignoring `#` comments.
-pub fn parseMainRocDeps(arena: Allocator, src: []const u8) Allocator.Error![]const capabilities.Package {
-    const trimmed = try cleanMainRoc(arena, src);
-    var out: std.ArrayList(capabilities.Package) = .empty;
-    const close_brack = std.mem.findScalar(u8, trimmed, ']') orelse return out.items;
-    const after = trimmed[close_brack + 1 ..];
-    const open_brace = std.mem.findScalar(u8, after, '{') orelse return out.items;
-    const close_brace = std.mem.findScalarLast(u8, after, '}') orelse return out.items;
-    if (close_brace <= open_brace) return out.items;
-
-    const body = after[open_brace + 1 .. close_brace];
-    var i: usize = 0;
-    while (i < body.len) {
-        while (i < body.len and (body[i] == ' ' or body[i] == '\t' or body[i] == '\r' or body[i] == '\n' or body[i] == ',')) : (i += 1) {}
-        if (i >= body.len) break;
-        const name_start = i;
-        while (i < body.len and (std.ascii.isAlphanumeric(body[i]) or body[i] == '_')) : (i += 1) {}
-        const name = body[name_start..i];
-        while (i < body.len and (body[i] == ' ' or body[i] == '\t' or body[i] == '\r' or body[i] == '\n')) : (i += 1) {}
-        if (name.len == 0 or i >= body.len or body[i] != ':') {
-            i = (std.mem.findScalarPos(u8, body, i, ',') orelse body.len);
-            continue;
-        }
-        i += 1;
-        const q1 = std.mem.findScalarPos(u8, body, i, '"') orelse break;
-        const q2 = std.mem.findScalarPos(u8, body, q1 + 1, '"') orelse break;
-        try out.append(arena, .{ .name = name, .source = body[q1 + 1 .. q2] });
-        i = q2 + 1;
-    }
-    return out.items;
-}
-
-fn cleanMainRoc(arena: Allocator, src: []const u8) Allocator.Error![]const u8 {
-    var clean: std.ArrayList(u8) = .empty;
-    var lines = std.mem.splitScalar(u8, src, '\n');
-    while (lines.next()) |line| {
-        const no_comment = stripHashComment(line);
-        try clean.appendSlice(arena, no_comment);
-        try clean.append(arena, ' ');
-    }
-    return std.mem.trim(u8, clean.items, " \t\r\n");
-}
-
-fn stripHashComment(line: []const u8) []const u8 {
-    var in_str = false;
-    var i: usize = 0;
-    while (i < line.len) : (i += 1) {
-        switch (line[i]) {
-            '\\' => if (in_str) {
-                i += 1;
-            },
-            '"' => in_str = !in_str,
-            '#' => if (!in_str) return line[0..i],
-            else => {},
-        }
-    }
-    return line;
 }
 
 fn findModule(list: []const review.ModuleApi, name: []const u8) ?review.ModuleApi {

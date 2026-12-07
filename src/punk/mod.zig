@@ -8,6 +8,7 @@ const interface = @import("interface.zig");
 const platforms = @import("platforms.zig");
 const capabilities = @import("capabilities.zig");
 const toml = @import("toml.zig");
+pub const package_modules = @import("package_modules.zig");
 
 pub const Interface = interface.Interface;
 
@@ -24,7 +25,7 @@ pub fn schemaAt(arena: std.mem.Allocator, path: []const u8, src_in: []const u8, 
     const src = try appSourceOrFail(arena, path, src_in, diag, reader);
     const ctx = try arena.create(LoadCtx);
     ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse "." };
-    return translate_mod.schemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load });
+    return translate_mod.schemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load, .resolve_package_module = resolvePackageModule });
 }
 pub const SchemaResult = translate_mod.SchemaResult;
 
@@ -35,7 +36,7 @@ pub fn mongoSchemaAt(arena: std.mem.Allocator, path: []const u8, src_in: []const
     const src = try appSourceOrFail(arena, path, src_in, diag, reader);
     const ctx = try arena.create(LoadCtx);
     ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse "." };
-    return translate_mod.mongoSchemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load });
+    return translate_mod.mongoSchemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load, .resolve_package_module = resolvePackageModule });
 }
 
 /// `appSource`, with a problem as a syntax error in `diag`.
@@ -54,7 +55,7 @@ fn appSourceOrFail(arena: std.mem.Allocator, path: []const u8, src: []const u8, 
 pub fn resolverFor(arena: std.mem.Allocator, path: []const u8, reader: Reader) std.mem.Allocator.Error!translate_mod.Resolver {
     const ctx = try arena.create(LoadCtx);
     ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse ".", .path = path };
-    return .{ .ctx = ctx, .load = load, .app_source = loadAppSource };
+    return .{ .ctx = ctx, .load = load, .resolve_package_module = resolvePackageModule, .app_source = loadAppSource };
 }
 
 fn loadAppSource(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, src: []const u8, diag: *Diagnostic) Error![]const u8 {
@@ -363,10 +364,6 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
     var diag: Diagnostic = .{};
     var load_ctx: LoadCtx = undefined;
     var resolver: ?translate_mod.Resolver = null;
-    if (reader) |r| {
-        load_ctx = .{ .reader = r, .dir = std.fs.path.dirname(path) orelse ".", .path = path };
-        resolver = .{ .ctx = &load_ctx, .load = load, .schema = loadSchema, .mongo_schema = loadMongoSchema, .manifest = loadManifest, .package_header = readPackageHeader };
-    }
     // `platform "cli"`, `Json: "json"`: the platform or package of that name
     // that came with punk.
     var src = src_in;
@@ -380,6 +377,19 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
                 return error.ParseError;
             },
         }
+        const dir = std.fs.path.dirname(path) orelse ".";
+        load_ctx = .{ .reader = r, .dir = dir, .path = path };
+        const in_pkg = !isApp(src) and (try packageRootDir(r, arena.allocator(), dir)) != null;
+        resolver = .{
+            .ctx = &load_ctx,
+            .load = load,
+            .schema = loadSchema,
+            .mongo_schema = loadMongoSchema,
+            .manifest = loadManifest,
+            .package_header = readPackageHeader,
+            .resolve_package_module = resolvePackageModule,
+            .in_package = in_pkg,
+        };
     }
     if (reader) |r| if (try packageProblem(arena.allocator(), path, src, r)) |message| {
         syntax_errors.set(path, try std.fmt.allocPrint(arena.allocator(), "{s}:1:1: {s}", .{ path, message }));
@@ -748,7 +758,7 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
         const ctx = try arena.create(LoadCtx);
         ctx.* = .{ .reader = reader, .dir = dir };
         file.* = m.file;
-        const result = try translate_mod.usesWith(arena, src, diag, .{ .ctx = ctx, .load = load });
+        const result = try translate_mod.usesWith(arena, src, diag, .{ .ctx = ctx, .load = load, .resolve_package_module = resolvePackageModule });
         for (result.uses) |u| {
             try summary.add(arena, u);
             try located.append(arena, .{ .use = u, .file = m.file, .line = lineOf(src, u.at) });
@@ -992,34 +1002,141 @@ fn load(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, imp: translate_mod.Impor
     return loadAt(ctx.reader, ctx.dir, arena, imp, ctx.depth);
 }
 
+fn resolvePackageModule(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, imp: translate_mod.Import) std.mem.Allocator.Error!?translate_mod.PackageModule {
+    const ctx: *LoadCtx = @ptrCast(@alignCast(ctx_ptr.?));
+    const base = (try resolvePackageDir(ctx.reader, ctx.dir, arena, imp)) orelse return null;
+    switch (try package_modules.resolveInDir(arena, base, ctx.reader)) {
+        .none => return null,
+        .invalid => |msg| return .{ .invalid = msg },
+        .surface => |surface| {
+            if (surface.findByPublicName(imp.module)) |pm| {
+                return .{ .found = pm.roc_binding };
+            }
+            if (surface.is_punk_package) return .not_exposed;
+            return null;
+        },
+    }
+}
+
+/// Finds the source root directory of the package containing `dir`, if `dir`
+/// is inside a package (either a bundle/source-dir with a `package [...]`
+/// `main.roc`, or a checkout with `[package]` in `punk.toml`). Returns null
+/// for apps and platforms.
+fn packageRootDir(reader: Reader, arena: std.mem.Allocator, dir: []const u8) std.mem.Allocator.Error!?[]const u8 {
+    if (findProjectFile(reader, arena, dir, package_main_name, null)) |found| {
+        if (package_modules.hasPackageHeader(found.text)) return found.dir;
+    }
+    if (findManifestIn(reader, arena, dir, manifest_depth)) |found| {
+        var problem: toml.Problem = .{ .line = 0, .message = "" };
+        if (capabilities.parseManifest(arena, found.text, &problem)) |m| {
+            if (m.exposes != null) {
+                return if (m.source_dir) |sd| try std.fs.path.join(arena, &.{ found.dir, sd }) else found.dir;
+            }
+        } else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+    }
+    return null;
+}
+
+/// Resolves the root directory of an imported package from the explicit app
+/// header path, an enclosing `punk.toml`, an enclosing package `main.roc`, or
+/// a built-in package name.
+fn resolvePackageDir(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: translate_mod.Import) std.mem.Allocator.Error!?[]const u8 {
+    const pkg_name = imp.package orelse return null;
+    if (imp.package_path) |pkg| {
+        return packageSpecToDir(reader, dir, arena, pkg);
+    }
+
+    // Non-app modules inside an app or package read `[packages]` from `punk.toml`...
+    if (findManifestIn(reader, arena, dir, manifest_depth)) |found| {
+        var problem: toml.Problem = .{ .line = 0, .message = "" };
+        if (capabilities.parseManifest(arena, found.text, &problem)) |m| {
+            for (m.packages) |p| {
+                const alias = try translate_mod.snake(arena, p.name);
+                if (!std.mem.eql(u8, alias, pkg_name)) continue;
+                if (platforms.isName(p.source)) {
+                    if (reader.platform) |find| {
+                        const probe = try std.fs.path.join(arena, &.{ found.dir, "_" });
+                        const spec = find(reader.ctx, arena, probe, .package, p.source) orelse return null;
+                        return packageSpecToDir(reader, found.dir, arena, spec);
+                    }
+                    return null;
+                }
+                return packageSpecToDir(reader, found.dir, arena, p.source);
+            }
+        } else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+    }
+
+    // ...or from an enclosing bundled package `main.roc`...
+    if (findProjectFile(reader, arena, dir, package_main_name, null)) |found| {
+        if (package_modules.hasPackageHeader(found.text)) {
+            var err_msg: []const u8 = "";
+            if (package_modules.parseMainRoc(arena, found.text, &err_msg)) |surface| {
+                for (surface.deps) |dep| {
+                    if (std.mem.eql(u8, dep.name, pkg_name)) {
+                        return packageSpecToDir(reader, found.dir, arena, dep.source);
+                    }
+                }
+            } else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+        }
+    }
+
+    // ...or from a built-in package next to the compiler (`json`).
+    if (reader.platform) |find| {
+        const probe = try std.fs.path.join(arena, &.{ dir, "_" });
+        const pkg = find(reader.ctx, arena, probe, .package, pkg_name) orelse return null;
+        return packageSpecToDir(reader, dir, arena, pkg);
+    }
+    return null;
+}
+
+fn packageSpecToDir(reader: Reader, base_dir: []const u8, arena: std.mem.Allocator, spec: []const u8) std.mem.Allocator.Error!?[]const u8 {
+    if (std.mem.find(u8, spec, "://") != null) {
+        const find = reader.packageDir orelse return null;
+        return find(reader.ctx, arena, spec);
+    }
+    const main = if (std.fs.path.isAbsolute(spec)) spec else try std.fs.path.join(arena, &.{ base_dir, spec });
+    return std.fs.path.dirname(main) orelse ".";
+}
+
 /// How deep imports of imports are read for their tables; deeper (or a
 /// cycle of imports) leaves them out.
 const max_depth = 8;
 
 /// Finds an imported module next to the importing file, or in the directory
-/// of a package whose path the app header gives (`pf: platform "../pf/main.roc"`).
-/// `Foo.roc` wins over `Foo.punk`, as in the compiler. A package given by URL
-/// is looked up where `reader.packageDir` says it is.
+/// of a package whose path the app header, `punk.toml`, or enclosing
+/// `main.roc` gives. `Foo.roc` wins over `Foo.punk`, as in the compiler.
+/// Package imports consult the shared public-module table (`package_modules.zig`,
+/// ADR 0014) so nested public modules resolve to their real `.punk` path.
 pub fn loadFrom(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: translate_mod.Import) Error!?*const Interface {
     return loadAt(reader, dir, arena, imp, 0);
 }
 
 fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: translate_mod.Import, depth: u8) Error!?*const Interface {
-    const base = if (imp.package) |pkg_name| blk: {
-        const pkg = imp.package_path orelse if (reader.platform) |find| find_blk: {
-            const probe = try std.fs.path.join(arena, &.{ dir, "_" });
-            break :find_blk find(reader.ctx, arena, probe, .package, pkg_name) orelse return null;
-        } else return null;
-        if (std.mem.find(u8, pkg, "://") != null) {
-            const find = reader.packageDir orelse return null;
-            break :blk find(reader.ctx, arena, pkg) orelse return null;
-        }
-        const main = if (std.fs.path.isAbsolute(pkg)) pkg else try std.fs.path.join(arena, &.{ dir, pkg });
-        break :blk std.fs.path.dirname(main) orelse ".";
-    } else dir;
+    var base = dir;
+    var logical_mod: ?[]const u8 = null;
 
-    const rel = try arena.dupe(u8, imp.module);
-    std.mem.replaceScalar(u8, rel, '.', '/');
+    if (imp.package != null) {
+        base = (try resolvePackageDir(reader, dir, arena, imp)) orelse return null;
+        switch (try package_modules.resolveInDir(arena, base, reader)) {
+            .none => {},
+            .invalid => return null,
+            .surface => |surface| {
+                if (surface.findByPublicName(imp.module)) |pm| {
+                    logical_mod = pm.logical_path;
+                } else if (surface.is_punk_package) {
+                    return null;
+                }
+            },
+        }
+    } else if (try packageRootDir(reader, arena, dir)) |pkg_root| {
+        base = pkg_root;
+    }
+
+    const rel = if (logical_mod) |lp| lp else blk: {
+        const r = try arena.dupe(u8, imp.module);
+        std.mem.replaceScalar(u8, r, '.', '/');
+        break :blk r;
+    };
     for ([_][]const u8{ ".roc", extension }) |ext| {
         const file = try std.fs.path.join(arena, &.{ base, try std.mem.concat(arena, u8, &.{ rel, ext }) });
         const src = reader.read(reader.ctx, arena, file) orelse continue;
@@ -1035,7 +1152,12 @@ fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: transl
             if (depth < max_depth) {
                 const ctx = try arena.create(LoadCtx);
                 ctx.* = .{ .reader = reader, .dir = base, .depth = depth + 1 };
-                resolver = .{ .ctx = ctx, .load = load };
+                resolver = .{
+                    .ctx = ctx,
+                    .load = load,
+                    .resolve_package_module = resolvePackageModule,
+                    .in_package = (try packageRootDir(reader, arena, base)) != null,
+                };
             }
             iface.* = translate_mod.punkInterface(arena, src, &diag, resolver) catch |err| switch (err) {
                 error.ParseError => return null,

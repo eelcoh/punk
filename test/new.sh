@@ -325,10 +325,8 @@ import Platform.Stdout
 
 combine : DG.Greeting -> AG.Greeting -> Str
 combine d a =
-    let
-        fmt =
-            DG.render "user"
-    in
+    fmt =
+        DG.render "user"
     Util.wrap "${fmt d} | ${AG.render a}"
 
 

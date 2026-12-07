@@ -4154,6 +4154,11 @@ test "packages: nested public modules, collision-free bindings, interface lookup
         .{ "pkg/Domain/Helper.punk", domain_helper },
         .{ "pkg/Admin/Greeting.punk", admin_greeting },
         .{ "pkg/A_B/Util.punk", ab_util },
+        .{ "inline/../pkg/main.roc", pkg_main },
+        .{ "inline/../pkg/Domain/Greeting.punk", domain_greeting },
+        .{ "inline/../pkg/Domain/Helper.punk", domain_helper },
+        .{ "inline/../pkg/Admin/Greeting.punk", admin_greeting },
+        .{ "inline/../pkg/A_B/Util.punk", ab_util },
         .{ "app/../pkg/main.roc", pkg_main },
         .{ "app/../pkg/Domain/Greeting.punk", domain_greeting },
         .{ "app/../pkg/Domain/Helper.punk", domain_helper },
@@ -4167,7 +4172,7 @@ test "packages: nested public modules, collision-free bindings, interface lookup
     const pkg_mod_roc = try mod.toRocWith(a, "pkg/Domain/Greeting.punk", domain_greeting, reader);
     try std.testing.expect(std.mem.find(u8, pkg_mod_roc, "import /Domain/Helper") != null);
 
-    // Consumer importing both Domain.Greeting and Admin.Greeting with distinct aliases and own_alias types.
+    // Inline-header consumer importing both Domain.Greeting and Admin.Greeting with distinct aliases and own_alias types.
     const consumer_src =
         \\app [main!] { Platform: platform "../pf/main.roc", Library: "../pkg/main.roc" }
         \\
@@ -4177,9 +4182,7 @@ test "packages: nested public modules, collision-free bindings, interface lookup
         \\
         \\useBoth : DG.Greeting -> AG.Greeting -> Str
         \\useBoth d a =
-        \\    let
-        \\        f = DG.format "hi"
-        \\    in
+        \\    f = DG.format "hi"
         \\    Util.tag "${f d} / ${AG.label a}"
         \\
         \\main! : List Str => {}
@@ -4187,13 +4190,34 @@ test "packages: nested public modules, collision-free bindings, interface lookup
         \\    {}
         \\
     ;
-    const consumer_roc = try mod.toRocWith(a, "app/Consumer.punk", consumer_src, reader);
+    const consumer_roc = try mod.toRocWith(a, "inline/Consumer.punk", consumer_src, reader);
     try std.testing.expect(std.mem.find(u8, consumer_roc, "import library.Domain__Greeting as DG") != null);
     try std.testing.expect(std.mem.find(u8, consumer_roc, "import library.Admin__Greeting as AG") != null);
     try std.testing.expect(std.mem.find(u8, consumer_roc, "import library.A_uB__Util as Util") != null);
     try std.testing.expect(std.mem.find(u8, consumer_roc, "use_both : DG.GreetingAlias, AG.GreetingAlias -> Str") != null);
     // Partial application of `DG.format "hi"` proves the interface was loaded from `Domain/Greeting.punk`.
     try std.testing.expect(std.mem.find(u8, consumer_roc, "|punk_a1| DG.format(\"hi\", punk_a1)") != null);
+
+    // Manifest-backed app entrypoint (`module Main exposing (main!)` + `app/punk.toml` [packages]).
+    const manifest_app_src =
+        \\module Main exposing (main!)
+        \\
+        \\import Library.Domain.Greeting as DG
+        \\import Library.Admin.Greeting as AG
+        \\
+        \\show : DG.Greeting -> AG.Greeting -> Str
+        \\show d a =
+        \\    "${DG.format "hi" d} / ${AG.label a}"
+        \\
+        \\main! : List Str => {}
+        \\main! _ =
+        \\    {}
+        \\
+    ;
+    const manifest_app_roc = try mod.toRocWith(a, "app/Main.punk", manifest_app_src, reader);
+    try std.testing.expect(std.mem.find(u8, manifest_app_roc, "import library.Domain__Greeting as DG") != null);
+    try std.testing.expect(std.mem.find(u8, manifest_app_roc, "import library.Admin__Greeting as AG") != null);
+    try std.testing.expect(std.mem.find(u8, manifest_app_roc, "show : DG.GreetingAlias, AG.GreetingAlias -> Str") != null);
 
     // Default leaf alias with `exposing (Greeting, format)` inserts `as Greeting` and rewrites `GreetingAlias`.
     const exposing_src =
@@ -4210,7 +4234,7 @@ test "packages: nested public modules, collision-free bindings, interface lookup
         \\    {}
         \\
     ;
-    const exposing_roc = try mod.toRocWith(a, "app/Exposing.punk", exposing_src, reader);
+    const exposing_roc = try mod.toRocWith(a, "inline/Exposing.punk", exposing_src, reader);
     try std.testing.expect(std.mem.find(u8, exposing_roc, "import library.Domain__Greeting as Greeting exposing [format]") != null);
     try std.testing.expect(std.mem.find(u8, exposing_roc, "show : Greeting.GreetingAlias -> Str") != null);
 
@@ -4240,8 +4264,8 @@ test "packages: nested public modules, collision-free bindings, interface lookup
         \\    {}
         \\
     ;
-    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/Unexposed.punk", unexposed_src, reader));
-    const unexposed_err = (try mod.syntaxError(a, "app/Unexposed.punk")).?;
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "inline/Unexposed.punk", unexposed_src, reader));
+    const unexposed_err = (try mod.syntaxError(a, "inline/Unexposed.punk")).?;
     try std.testing.expect(std.mem.find(u8, unexposed_err, "package 'library' does not expose 'Domain.Helper'") != null);
 
     // Importing two modules with the same leaf without `as` reports a clear error naming both and suggesting `as`.
@@ -4256,8 +4280,8 @@ test "packages: nested public modules, collision-free bindings, interface lookup
         \\    {}
         \\
     ;
-    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/Collide.punk", collide_src, reader));
-    const collide_err = (try mod.syntaxError(a, "app/Collide.punk")).?;
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "inline/Collide.punk", collide_src, reader));
+    const collide_err = (try mod.syntaxError(a, "inline/Collide.punk")).?;
     try std.testing.expect(std.mem.find(u8, collide_err, "both 'import Library.Domain.Greeting' and 'import Library.Admin.Greeting' bind 'Greeting'") != null);
     try std.testing.expect(std.mem.find(u8, collide_err, "as AdminGreeting") != null);
 

@@ -354,12 +354,12 @@ main! : List Str => {}
 main! _ =
     Stdout.line! "unreachable"
 EOF
-if "$punk" check NestedCollide.punk > "$work/nested-collide" 2>&1; then
+if "$punk" check --json NestedCollide.punk > "$work/nested-collide" 2>&1; then
     echo "new.sh: same-leaf collision was accepted"
     exit 1
 fi
-grep -qF "both 'import Library.Domain.Greeting' and 'import Library.Admin.Greeting' bind 'Greeting'" "$work/nested-collide"
-grep -qF "as AdminGreeting" "$work/nested-collide"
+grep -qF "both 'import Library.Domain.Greeting' and 'import Library.Admin.Greeting' bind 'Greeting'" "$work/nested-collide" || { cat "$work/nested-collide"; exit 1; }
+grep -qF "as AdminGreeting" "$work/nested-collide" || { cat "$work/nested-collide"; exit 1; }
 
 # `punk docs` reports identical qualified public module names for checkout and bundle.
 "$punk" docs nested-lib/punk.toml | grep '^## ' > "$work/docs-checkout"

@@ -1,6 +1,6 @@
 # ADR 0018: MongoDB on the Hermit Server
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-07)
 - **Context**: [#151](https://github.com/eelcoh/punk/issues/151), the Hermit
   server and the Mongo-backed shortener
 

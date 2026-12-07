@@ -4299,6 +4299,7 @@ test "packages: nested public modules, collision-free bindings, interface lookup
         .{ "broken/lib/Admin/Greeting.punk", admin_greeting },
         .{ "broken/lib/A_B/Util.punk", ab_util },
     } };
+    const semver = mod.semver;
     const sreader: mod.Reader = .{ .ctx = @ptrCast(@constCast(&semver_fs)), .read = Files.read };
     var diag: mod.Diagnostic = .{};
     var err_file: []const u8 = "";

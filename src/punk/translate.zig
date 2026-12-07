@@ -3500,7 +3500,7 @@ pub const Emitter = struct {
         if (parsed.package) |pkg| {
             if (e.import_bindings.get(parsed.alias)) |binding| {
                 var tail_words = std.mem.tokenizeAny(u8, tail, " \t\r\n");
-                const has_as = if (tail_words.next()) |w| std.mem.eql(u8, w, "as") else false;
+                const has_as = if (tail_words.next()) |word| std.mem.eql(u8, word, "as") else false;
                 if (has_as) {
                     return std.fmt.allocPrint(e.a, "{s}{s}.{s}{s}", .{ raw[0..path_start], pkg, binding, tail });
                 }

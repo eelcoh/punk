@@ -316,15 +316,13 @@ impl Handler for App {
         let deadline = timeout.map(|limit| (limit, start + limit));
         let before = thread_live_bytes();
         let response = with_app(self, || {
-            // A trap in the app (an integer overflow, `crash`, more memory than
-            // `request-memory`, or exceeding `request-timeout`) ends this request only (ADR 0009,
-            // ADR 0010). The app's arguments are made inside the boundary, so they are on its
-            // ring and freed after a trap too; while they are made, the hosted guard keeps a
-            // memory-limit hit from jumping over this frame. After that the closure owns nothing
-            // but the five values it moves into the app.
-            let answer = punk_roc_abi::request::guarded_with_deadline(memory_limit, deadline, || {
-                let (method, path, query, headers, body) = {
-                    let _hosted = punk_roc_abi::request::hosted();
+            // Arguments are prepared on the host stack while allocations belong to the
+            // request. Roc takes ownership once invoked, and the boundary frees the
+            // remaining request allocations if Roc traps.
+            let answer = punk_roc_abi::request::guarded_with_args(
+                memory_limit,
+                deadline,
+                || {
                     let headers = req
                         .headers()
                         .iter()
@@ -340,12 +338,13 @@ impl Handler for App {
                         RocList::from_vec(headers),
                         RocList::from_bytes(req.body()),
                     )
-                };
-                // SAFETY: the app's entry point takes these five values (it owns them from now
-                // on) and returns a response, which we own; every hosted function it calls finds
-                // the app set by `with_app`.
-                unsafe { roc_handle(method, path, query, headers, body) }
-            });
+                },
+                |(method, path, query, headers, body)| {
+                    // SAFETY: the app owns these five arguments and returns a response
+                    // we own. Its hosted functions find the app set by `with_app`.
+                    unsafe { roc_handle(method, path, query, headers, body) }
+                },
+            );
             match answer {
                 Ok(response) => {
                     if let Some((limit, at)) = deadline

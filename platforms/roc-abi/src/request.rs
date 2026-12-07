@@ -427,6 +427,18 @@ extern "C" fn run<F: FnOnce() -> R, R>(ctx: *mut c_void) {
     }
 }
 
+fn try_call<F: FnOnce() -> R, R>(registers: &mut Registers, call: &mut Call<F, R>) -> bool {
+    // SAFETY: both values live until the trampoline returns, and `run` matches `call`.
+    unsafe {
+        punk_try_call(
+            registers,
+            run::<F, R>,
+            (call as *mut Call<F, R>).cast(),
+            ptr::null_mut(),
+        ) != 0
+    }
+}
+
 /// Runs `f`, one call into the app, so that a trap in it ends only this call. `limit` caps the
 /// Roc memory it holds (bytes). On a trap everything `f` allocated and didn't free is freed,
 /// and the reason is returned.
@@ -446,6 +458,21 @@ pub fn guarded_with_deadline<F: FnOnce() -> R, R>(
     limit: Option<usize>,
     timeout: Option<(Duration, Instant)>,
     f: F,
+) -> Result<R, Trap> {
+    guarded_with_args(limit, timeout, || f, |f| f())
+}
+
+/// Prepare Roc arguments on the host stack, with the request allocation ring and
+/// memory limit active, then pass ownership to the app under the trap boundary.
+///
+/// `prepare` must return normally. `invoke` must hold no Rust value that needs
+/// dropping once it enters Roc. The app owns the arguments from that point on;
+/// the boundary reclaims any Roc allocations remaining after a trap.
+pub fn guarded_with_args<A, R>(
+    limit: Option<usize>,
+    timeout: Option<(Duration, Instant)>,
+    prepare: impl FnOnce() -> A,
+    invoke: impl FnOnce(A) -> R,
 ) -> Result<R, Trap> {
     with_thread_limit(limit, || {
         let mut node = Box::new(Node::sentinel());
@@ -490,19 +517,15 @@ pub fn guarded_with_deadline<F: FnOnce() -> R, R>(
             alloc_counter: ALLOC_CHECK_COUNTER.with(|c| c.replace(ALLOC_CHECK_INTERVAL)),
         };
 
+        let args = {
+            let _hosted = hosted();
+            prepare()
+        };
         let mut call = Call {
-            f: Some(f),
+            f: Some(move || invoke(args)),
             result: None,
         };
-        // SAFETY: `registers` and `call` live until it returns; `run::<F, R>` matches `call`.
-        let escaped = unsafe {
-            punk_try_call(
-                &mut registers,
-                run::<F, R>,
-                (&mut call as *mut Call<F, R>).cast(),
-                ptr::null_mut(),
-            )
-        } != 0;
+        let escaped = try_call(&mut registers, &mut call);
         // Whatever the app's code did, it is no longer running on this thread.
         HOSTED.with(|h| h.set(0));
         let trap = TRAP.with(Cell::take);
@@ -739,13 +762,12 @@ mod tests {
     #[test]
     fn arguments_made_inside_the_boundary_are_freed_after_a_trap() {
         let before = thread_live_bytes();
-        let result = guarded(None, || {
-            let body = {
-                let _hosted = hosted();
-                allocate(1 << 20, 8) // a 1 MiB request body
-            };
-            take_and_crash(body)
-        });
+        let result = guarded_with_args(
+            None,
+            None,
+            || allocate(1 << 20, 8),
+            |body| take_and_crash(body),
+        );
         assert!(result.is_err());
         assert_eq!(thread_live_bytes() - before, 0, "leaked bytes");
     }

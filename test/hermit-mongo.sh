@@ -17,16 +17,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
+ready=no
 for _ in $(seq 900); do
-    if curl -s -o /dev/null -m 1 "$base/"; then break; fi
+    if curl -s -o /dev/null -m 1 "$base/"; then ready=yes; break; fi
     kill -0 "$pid" || exit 1
     sleep 1
 done
+[ "$ready" = yes ] || { echo "Hermit Mongo shortener did not become ready"; exit 1; }
 
 check() {
-    expected=$1
-    shift
-    actual=$(curl -sS -m 10 -D "$tmp/headers" -o "$tmp/body" -w '%{http_code}' "$@")
+    step=$1
+    expected=$2
+    shift 2
+    echo "Checking $step"
+    # Software-emulated QEMU can take several Mongo monitoring intervals to
+    # finish a request. Allow it to return the server's own status.
+    actual=$(curl -sS -m 90 -D "$tmp/headers" -o "$tmp/body" -w '%{http_code}' "$@")
     if [ "$actual" != "$expected" ]; then
         echo "Expected HTTP $expected, got $actual"
         cat "$tmp/body"
@@ -35,11 +41,11 @@ check() {
 }
 
 url=https://example.com/hermit-mongo
-check 201 -X POST -d "$url" "$base/links"
+check create 201 -X POST -d "$url" "$base/links"
 short=$(cat "$tmp/body")
 case "$short" in "$base/"?*) ;; *) echo "Unexpected short URL: $short"; exit 1 ;; esac
-check 302 "$short"
+check redirect 302 "$short"
 tr -d '\r' < "$tmp/headers" | grep -iFx "location: $url"
-check 200 -X DELETE "$short"
-check 404 "$short"
+check remove 200 -X DELETE "$short"
+check missing 404 "$short"
 echo "Hermit shortener created, resolved, and removed a Mongo link"

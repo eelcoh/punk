@@ -198,13 +198,29 @@ unsafe extern "C" {
     /// same registers while `f` ran. A non-null `stack_top` supplies a writable stack
     /// with a 16-byte-aligned top (supported on Linux x86-64 and AArch64). It must
     /// remain mapped until the call returns or escapes.
-    fn punk_try_call(
+    #[link_name = "punk_try_call"]
+    fn punk_try_call_asm(
         registers: *mut Registers,
         f: extern "C" fn(*mut c_void),
         ctx: *mut c_void,
         stack_top: *mut u8,
     ) -> i32;
     fn punk_escape(registers: *const Registers) -> !;
+}
+
+#[cfg(any(
+    all(target_arch = "x86_64", not(target_os = "windows")),
+    all(target_arch = "aarch64", not(target_os = "windows"))
+))]
+unsafe fn punk_try_call(
+    registers: *mut Registers,
+    f: extern "C" fn(*mut c_void),
+    ctx: *mut c_void,
+    stack_top: *mut u8,
+) -> i32 {
+    assert!(stack_top.is_null() || cfg!(target_os = "linux"));
+    // SAFETY: the caller supplies the live context and optional aligned stack.
+    unsafe { punk_try_call_asm(registers, f, ctx, stack_top) }
 }
 
 #[cfg(not(any(
@@ -419,6 +435,8 @@ struct Call<F, R> {
     result: Option<R>,
 }
 
+// The C ABI aborts if a Rust panic tries to leave this callback, before it can
+// unwind through the assembly trampoline.
 extern "C" fn run<F: FnOnce() -> R, R>(ctx: *mut c_void) {
     // SAFETY: `guarded` passes a `Call<F, R>` that outlives this call.
     let call = unsafe { &mut *ctx.cast::<Call<F, R>>() };

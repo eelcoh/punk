@@ -1,6 +1,6 @@
 # ADR 0014: Nested Public Modules in punk-lang Packages
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-07)
 - **Context**: Packages (J5, [#150](https://github.com/eelcoh/punk/issues/150)), [ADR 0003](0003-package-versions.md) (package versions and bundles), [ADR 0002](0002-compiler-review-brief.md) (`punk review` and API extraction)
 
 ## Context

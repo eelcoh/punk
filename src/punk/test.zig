@@ -3938,13 +3938,26 @@ test "capabilities: a library's main.roc from the [package] of its punk.toml" {
     const main = generated.text;
     try std.testing.expectEqualStrings("main.roc", generated.path);
     try std.testing.expectEqualStrings(
-        \\package [Greeting, Greeting.Polite] { json: "../json/main.roc", json_extra: "https://example.com/AbC123.tar.zst" }
+        \\package [Greeting, Greeting__Polite] { json: "../json/main.roc", json_extra: "https://example.com/AbC123.tar.zst" }
+        \\import /Greeting/Polite as Greeting__Polite
         \\
+        \\# punk-modules v1:
+        \\#   Greeting -> Greeting.punk as Greeting
+        \\#   Greeting.Polite -> Greeting/Polite.punk as Greeting__Polite
         \\# punk check --schema writes this file from punk.toml; change that, not this.
         \\
     , main);
     // An app's punk.toml makes none.
     try std.testing.expect(try mod.packageMain(a, "[app]\nname = \"x\"\n") == null);
+
+    // Flat-only packages stay byte-for-byte identical (no imports, no table).
+    const flat_main = (try mod.packageMain(a, "[package]\nname = \"json\"\nexposes = [\"Value\", \"Decode\", \"Encode\"]\n")).?.header;
+    try std.testing.expectEqualStrings(
+        \\package [Value, Decode, Encode] {}
+        \\
+        \\# punk check --schema writes this file from punk.toml; change that, not this.
+        \\
+    , flat_main.text);
 
     // A module of the library translates while main.roc is what punk.toml
     // says, and imports its packages by Roc's name.
@@ -3967,6 +3980,7 @@ test "capabilities: a library's main.roc from the [package] of its punk.toml" {
         .{ .toml = "[package]\nname = \"x\"\n", .message = "[package] says which modules the package exposes" },
         .{ .toml = "[package]\nexposes = []\n", .message = "exposes names at least one module" },
         .{ .toml = "[package]\nexposes = [\"greeting\"]\n", .message = "\"greeting\" is not a module's name" },
+        .{ .toml = "[package]\nexposes = [\"Domain.Greeting\", \"Domain.Greeting\"]\n", .message = "exposes lists \"Domain.Greeting\" more than once" },
         .{ .toml = "[package]\nexposes = [\"Greeting\"]\n[app]\nname = \"x\"\n", .message = "an app's ([app]) or a package's ([package]), not both" },
         .{ .toml = "[package]\nexposes = [\"Greeting\"]\n[capabilities]\nclock = true\n", .message = "a package has no [capabilities]" },
         .{ .toml = "[package]\nexposes = [\"Greeting\"]\n[packages]\nJson = \"json\"\n", .message = "a package's own packages are a path or a URL" },
@@ -3998,8 +4012,11 @@ test "packages: a source directory places the header and rebases local dependenc
     const generated = (try mod.packageMain(a, manifest)).?.header;
     try std.testing.expectEqualStrings("src/main.roc", generated.path);
     try std.testing.expectEqualStrings(
-        \\package [Greeting.Polite] { vendor: "vendor/main.roc", sibling: "../../sibling/src/main.roc", remote: "https://example.com/bundle.tar.zst" }
+        \\package [Greeting__Polite] { vendor: "vendor/main.roc", sibling: "../../sibling/src/main.roc", remote: "https://example.com/bundle.tar.zst" }
+        \\import /Greeting/Polite as Greeting__Polite
         \\
+        \\# punk-modules v1:
+        \\#   Greeting.Polite -> Greeting/Polite.punk as Greeting__Polite
         \\# punk check --schema writes this file from punk.toml; change that, not this.
         \\
     , generated.text);
@@ -4022,6 +4039,278 @@ test "packages: a source directory places the header and rebases local dependenc
     const escaping = (try mod.packageMain(a, "[package]\nsource-dir = \"../elsewhere\"\nexposes = [\"Greeting\"]\n")).?;
     try std.testing.expect(escaping == .problem);
     try std.testing.expect(std.mem.startsWith(u8, escaping.problem.message, "source-dir must be a directory relative to the project"));
+}
+
+test "packages: nested public modules, collision-free bindings, interface lookup, and semver (ADR 0014)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const pm = mod.package_modules;
+
+    // 1. Injective encoding and flat/nested collision safeguard.
+    var err_msg: []const u8 = "";
+    const mods = try pm.fromExposes(a, &.{
+        "Domain.Greeting",
+        "Admin.Greeting",
+        "A_B.Util",
+        "A.B_Util",
+        "A_u.B",
+        "Domain__Greeting",
+        "Domain__Greeting_1",
+    }, &err_msg);
+    try std.testing.expectEqualStrings("Domain__Greeting_2", mods[0].roc_binding);
+    try std.testing.expectEqualStrings("Admin__Greeting", mods[1].roc_binding);
+    try std.testing.expectEqualStrings("A_uB__Util", mods[2].roc_binding);
+    try std.testing.expectEqualStrings("A__B_uUtil", mods[3].roc_binding);
+    try std.testing.expectEqualStrings("A_uu__B", mods[4].roc_binding);
+    try std.testing.expectEqualStrings("Domain__Greeting", mods[5].roc_binding);
+    try std.testing.expectEqualStrings("Domain__Greeting_1", mods[6].roc_binding);
+
+    // 2. Roundtrip through main.roc and backwards compatibility for old flat / Roc packages.
+    const pkg_toml =
+        \\[package]
+        \\name = "greetings"
+        \\version = "1.0.0"
+        \\source-dir = "src"
+        \\exposes = ["Domain.Greeting", "Admin.Greeting", "A_B.Util"]
+        \\
+    ;
+    const pkg_main = (try mod.packageMain(a, pkg_toml)).?.header.text;
+    const parsed = try pm.parseMainRoc(a, pkg_main, &err_msg);
+    try std.testing.expect(parsed.has_table);
+    try std.testing.expect(parsed.is_punk_package);
+    try std.testing.expectEqual(@as(usize, 3), parsed.modules.len);
+    try std.testing.expectEqualStrings("Domain.Greeting", parsed.modules[0].public_name);
+    try std.testing.expectEqualStrings("Domain/Greeting.punk", parsed.modules[0].source_path);
+    try std.testing.expectEqualStrings("Domain__Greeting", parsed.modules[0].roc_binding);
+    try std.testing.expectEqualStrings("A_uB__Util", parsed.modules[2].roc_binding);
+
+    // Hand-written Roc package using `import /Internal/Parsing/Parser as Parser` keeps flat public name `Parser`.
+    const roc_pkg = try pm.parseMainRoc(a, "package [Parser, Direct] {}\nimport /Internal/Parsing/Parser as Parser\n", &err_msg);
+    try std.testing.expect(!roc_pkg.has_table);
+    try std.testing.expect(!roc_pkg.is_punk_package);
+    try std.testing.expectEqualStrings("Parser", roc_pkg.modules[0].public_name);
+    try std.testing.expectEqualStrings("Internal/Parsing/Parser", roc_pkg.modules[0].logical_path);
+    try std.testing.expectEqualStrings("Direct", roc_pkg.modules[1].public_name);
+
+    // Malformed / inconsistent `# punk-modules` fails closed.
+    const bad_mains = [_][]const u8{
+        "package [Domain__Greeting] {}\n# punk-modules v2:\n#   Domain.Greeting -> Domain/Greeting.punk as Domain__Greeting\n",
+        "package [Domain__Greeting] {}\n# punk-modules v1:\n#   Domain.Greeting -> Domain/Greeting.punk as Domain__Greeting\n",
+        "package [Domain__Greeting] {}\nimport /Other/Greeting as Domain__Greeting\n# punk-modules v1:\n#   Domain.Greeting -> Domain/Greeting.punk as Domain__Greeting\n",
+        "package [Wrong] {}\nimport /Domain/Greeting as Domain__Greeting\n# punk-modules v1:\n#   Domain.Greeting -> Domain/Greeting.punk as Domain__Greeting\n",
+        "package [Domain__Greeting] {}\nimport /Domain/Greeting as Domain__Greeting\n# punk-modules v1:\n#   Domain.Greeting -> ../Domain/Greeting.punk as Domain__Greeting\n",
+    };
+    for (bad_mains) |bad| {
+        try std.testing.expectError(error.Invalid, pm.parseMainRoc(a, bad, &err_msg));
+    }
+
+    // 3. Consumer imports: flat Roc bindings, `own_alias`, partial application, non-app modules,
+    //    unexposed module error, same-leaf collision error, and intra-package `/Path` imports.
+    const domain_greeting =
+        \\module Domain.Greeting exposing (Greeting, format)
+        \\
+        \\import Domain.Helper
+        \\
+        \\type alias Greeting =
+        \\    { text : Str }
+        \\
+        \\format : Str -> Greeting -> Str
+        \\format prefix g =
+        \\    Helper.join prefix g.text
+        \\
+    ;
+    const domain_helper =
+        \\module Domain.Helper exposing (join)
+        \\
+        \\join : Str -> Str -> Str
+        \\join a b =
+        \\    "${a}: ${b}"
+        \\
+    ;
+    const admin_greeting =
+        \\module Admin.Greeting exposing (Greeting, label)
+        \\
+        \\type alias Greeting =
+        \\    { banner : Str }
+        \\
+        \\label : Greeting -> Str
+        \\label g =
+        \\    g.banner
+        \\
+    ;
+    const ab_util =
+        \\module A_B.Util exposing (tag)
+        \\
+        \\tag : Str -> Str
+        \\tag s =
+        \\    s
+        \\
+    ;
+
+    const fs = Files{ .entries = &.{
+        .{ "pkg/main.roc", pkg_main },
+        .{ "pkg/Domain/Greeting.punk", domain_greeting },
+        .{ "pkg/Domain/Helper.punk", domain_helper },
+        .{ "pkg/Admin/Greeting.punk", admin_greeting },
+        .{ "pkg/A_B/Util.punk", ab_util },
+        .{ "app/../pkg/main.roc", pkg_main },
+        .{ "app/../pkg/Domain/Greeting.punk", domain_greeting },
+        .{ "app/../pkg/Domain/Helper.punk", domain_helper },
+        .{ "app/../pkg/Admin/Greeting.punk", admin_greeting },
+        .{ "app/../pkg/A_B/Util.punk", ab_util },
+        .{ "app/punk.toml", "[app]\nname = \"demo\"\nplatform = \"cli\"\nmain = \"Main.punk\"\n\n[packages]\nLibrary = \"../pkg/main.roc\"\n" },
+    } };
+    const reader: mod.Reader = .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+
+    // Intra-package nested local import rewrites to `/Domain/Helper`.
+    const pkg_mod_roc = try mod.toRocWith(a, "pkg/Domain/Greeting.punk", domain_greeting, reader);
+    try std.testing.expect(std.mem.find(u8, pkg_mod_roc, "import /Domain/Helper") != null);
+
+    // Consumer importing both Domain.Greeting and Admin.Greeting with distinct aliases and own_alias types.
+    const consumer_src =
+        \\app [main!] { Platform: platform "../pf/main.roc", Library: "../pkg/main.roc" }
+        \\
+        \\import Library.Domain.Greeting as DG
+        \\import Library.Admin.Greeting as AG
+        \\import Library.A_B.Util
+        \\
+        \\useBoth : DG.Greeting -> AG.Greeting -> Str
+        \\useBoth d a =
+        \\    let
+        \\        f = DG.format "hi"
+        \\    in
+        \\    Util.tag "${f d} / ${AG.label a}"
+        \\
+        \\main! : List Str => {}
+        \\main! _ =
+        \\    {}
+        \\
+    ;
+    const consumer_roc = try mod.toRocWith(a, "app/Consumer.punk", consumer_src, reader);
+    try std.testing.expect(std.mem.find(u8, consumer_roc, "import library.Domain__Greeting as DG") != null);
+    try std.testing.expect(std.mem.find(u8, consumer_roc, "import library.Admin__Greeting as AG") != null);
+    try std.testing.expect(std.mem.find(u8, consumer_roc, "import library.A_uB__Util as Util") != null);
+    try std.testing.expect(std.mem.find(u8, consumer_roc, "use_both : DG.GreetingAlias, AG.GreetingAlias -> Str") != null);
+    // Partial application of `DG.format "hi"` proves the interface was loaded from `Domain/Greeting.punk`.
+    try std.testing.expect(std.mem.find(u8, consumer_roc, "|punk_a1| DG.format(\"hi\", punk_a1)") != null);
+
+    // Default leaf alias with `exposing (Greeting, format)` inserts `as Greeting` and rewrites `GreetingAlias`.
+    const exposing_src =
+        \\app [main!] { Platform: platform "../pf/main.roc", Library: "../pkg/main.roc" }
+        \\
+        \\import Library.Domain.Greeting exposing (Greeting, format)
+        \\
+        \\show : Greeting -> Str
+        \\show g =
+        \\    format "hi" g
+        \\
+        \\main! : List Str => {}
+        \\main! _ =
+        \\    {}
+        \\
+    ;
+    const exposing_roc = try mod.toRocWith(a, "app/Exposing.punk", exposing_src, reader);
+    try std.testing.expect(std.mem.find(u8, exposing_roc, "import library.Domain__Greeting as Greeting exposing [format]") != null);
+    try std.testing.expect(std.mem.find(u8, exposing_roc, "show : Greeting.GreetingAlias -> Str") != null);
+
+    // Non-app module inside an app with `punk.toml` also resolves package interfaces and bindings.
+    const helper_src =
+        \\module Helper exposing (show)
+        \\
+        \\import Library.Domain.Greeting as DG
+        \\
+        \\show : DG.Greeting -> Str
+        \\show g =
+        \\    DG.format "hi" g
+        \\
+    ;
+    const helper_roc = try mod.toRocWith(a, "app/Helper.punk", helper_src, reader);
+    try std.testing.expect(std.mem.find(u8, helper_roc, "import library.Domain__Greeting as DG") != null);
+    try std.testing.expect(std.mem.find(u8, helper_roc, "show : DG.GreetingAlias -> Str") != null);
+
+    // Importing an unexposed nested module from a punk package fails cleanly.
+    const unexposed_src =
+        \\app [main!] { Platform: platform "../pf/main.roc", Library: "../pkg/main.roc" }
+        \\
+        \\import Library.Domain.Helper
+        \\
+        \\main! : List Str => {}
+        \\main! _ =
+        \\    {}
+        \\
+    ;
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/Unexposed.punk", unexposed_src, reader));
+    const unexposed_err = (try mod.syntaxError(a, "app/Unexposed.punk")).?;
+    try std.testing.expect(std.mem.find(u8, unexposed_err, "package 'library' does not expose 'Domain.Helper'") != null);
+
+    // Importing two modules with the same leaf without `as` reports a clear error naming both and suggesting `as`.
+    const collide_src =
+        \\app [main!] { Platform: platform "../pf/main.roc", Library: "../pkg/main.roc" }
+        \\
+        \\import Library.Domain.Greeting
+        \\import Library.Admin.Greeting
+        \\
+        \\main! : List Str => {}
+        \\main! _ =
+        \\    {}
+        \\
+    ;
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/Collide.punk", collide_src, reader));
+    const collide_err = (try mod.syntaxError(a, "app/Collide.punk")).?;
+    try std.testing.expect(std.mem.find(u8, collide_err, "both 'import Library.Domain.Greeting' and 'import Library.Admin.Greeting' bind 'Greeting'") != null);
+    try std.testing.expect(std.mem.find(u8, collide_err, "as AdminGreeting") != null);
+
+    // 4. Semver inspection & diff: checkout vs bundle, moving source-dir = PATCH, breaking type change = MAJOR.
+    const moved_toml =
+        \\[package]
+        \\name = "greetings"
+        \\version = "1.0.0"
+        \\source-dir = "lib"
+        \\exposes = ["Domain.Greeting", "Admin.Greeting", "A_B.Util"]
+        \\
+    ;
+    const broken_domain_greeting =
+        \\module Domain.Greeting exposing (Greeting, format)
+        \\
+        \\type alias Greeting =
+        \\    { text : Int }
+        \\
+        \\format : Str -> Greeting -> Str
+        \\format prefix _ =
+        \\    prefix
+        \\
+    ;
+    const semver_fs = Files{ .entries = &.{
+        .{ "bundle/main.roc", pkg_main },
+        .{ "bundle/Domain/Greeting.punk", domain_greeting },
+        .{ "bundle/Domain/Helper.punk", domain_helper },
+        .{ "bundle/Admin/Greeting.punk", admin_greeting },
+        .{ "bundle/A_B/Util.punk", ab_util },
+        .{ "moved/punk.toml", moved_toml },
+        .{ "moved/lib/main.roc", pkg_main },
+        .{ "moved/lib/Domain/Greeting.punk", domain_greeting },
+        .{ "moved/lib/Domain/Helper.punk", domain_helper },
+        .{ "moved/lib/Admin/Greeting.punk", admin_greeting },
+        .{ "moved/lib/A_B/Util.punk", ab_util },
+        .{ "broken/punk.toml", moved_toml },
+        .{ "broken/lib/main.roc", pkg_main },
+        .{ "broken/lib/Domain/Greeting.punk", broken_domain_greeting },
+        .{ "broken/lib/Admin/Greeting.punk", admin_greeting },
+        .{ "broken/lib/A_B/Util.punk", ab_util },
+    } };
+    const sreader: mod.Reader = .{ .ctx = @ptrCast(@constCast(&semver_fs)), .read = Files.read };
+    var diag: mod.Diagnostic = .{};
+    var err_file: []const u8 = "";
+    const bundle_api = try semver.inspectPackage(a, "bundle", &diag, &err_file, sreader);
+    const moved_api = try semver.inspectPackage(a, "moved", &diag, &err_file, sreader);
+    const broken_api = try semver.inspectPackage(a, "broken", &diag, &err_file, sreader);
+
+    try std.testing.expectEqualStrings("Domain.Greeting", bundle_api.modules[0].name);
+    try std.testing.expectEqualStrings("Admin.Greeting", bundle_api.modules[1].name);
+    try std.testing.expectEqualStrings("A_B.Util", bundle_api.modules[2].name);
+    try std.testing.expectEqual(semver.Magnitude.patch, (try semver.diff(a, bundle_api, moved_api)).magnitude);
+    try std.testing.expectEqual(semver.Magnitude.major, (try semver.diff(a, bundle_api, broken_api)).magnitude);
 }
 
 test "review: snapshot, diff, and security escalations (ADR 0002)" {

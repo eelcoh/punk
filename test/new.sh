@@ -215,6 +215,191 @@ EOF
     "$punk" bump --check --tag v2.0.0 --base v1.1.0 > /dev/null
 )
 
+# Existing flat packages bundle without a `# punk-modules` table (ADR 0014).
+if grep -q 'punk-modules' "xdg/roc/packages/$hash/main.roc"; then
+    echo "new.sh: flat package main.roc unexpectedly contains punk-modules table"
+    exit 1
+fi
+
+# Nested public modules in packages (ADR 0014, #150):
+# - Domain.Greeting, Admin.Greeting (same leaf), A_B.Util (exercises `_u` escaping)
+# - internal Domain.Helper imported inside Domain.Greeting
+# - bundle/unbundle, consumer import with distinct aliases + own_alias types + default leaf
+# - same-leaf collision diagnostic without `as`
+# - punk docs and punk diff parity between checkout and bundle, source-dir move = PATCH, breaking type = MAJOR
+mkdir -p nested-lib/src/Domain nested-lib/src/Admin nested-lib/src/A_B
+cat > nested-lib/punk.toml <<'EOF'
+[package]
+name = "nested-lib"
+version = "1.0.0"
+source-dir = "src"
+exposes = ["Domain.Greeting", "Admin.Greeting", "A_B.Util"]
+EOF
+cat > nested-lib/src/Domain/Helper.punk <<'EOF'
+module Domain.Helper exposing (join)
+
+
+join : Str -> Str -> Str
+join prefix body =
+    "${prefix}: ${body}"
+EOF
+cat > nested-lib/src/Domain/Greeting.punk <<'EOF'
+module Domain.Greeting exposing (Greeting, make, render)
+
+import Domain.Helper
+
+
+type alias Greeting =
+    { text : Str }
+
+
+make : Str -> Greeting
+make name =
+    { text = "Hello, ${name}!" }
+
+
+render : Str -> Greeting -> Str
+render prefix g =
+    Helper.join prefix g.text
+EOF
+cat > nested-lib/src/Admin/Greeting.punk <<'EOF'
+module Admin.Greeting exposing (Greeting, make, render)
+
+
+type alias Greeting =
+    { banner : Str }
+
+
+make : Str -> Greeting
+make name =
+    { banner = "Admin(${name})" }
+
+
+render : Greeting -> Str
+render g =
+    g.banner
+EOF
+cat > nested-lib/src/A_B/Util.punk <<'EOF'
+module A_B.Util exposing (wrap)
+
+
+wrap : Str -> Str
+wrap s =
+    "[${s}]"
+EOF
+(
+    cd nested-lib
+    "$punk" check --schema punk.toml > /dev/null
+    grep -qF 'package [Domain__Greeting, Admin__Greeting, A_uB__Util] {}' src/main.roc
+    grep -qF 'import /Domain/Greeting as Domain__Greeting' src/main.roc
+    grep -qF 'import /Admin/Greeting as Admin__Greeting' src/main.roc
+    grep -qF 'import /A_B/Util as A_uB__Util' src/main.roc
+    grep -qF '# punk-modules v1:' src/main.roc
+    grep -qF '#   Domain.Greeting -> Domain/Greeting.punk as Domain__Greeting' src/main.roc
+    grep -qF '#   Admin.Greeting -> Admin/Greeting.punk as Admin__Greeting' src/main.roc
+    grep -qF '#   A_B.Util -> A_B/Util.punk as A_uB__Util' src/main.roc
+)
+mkdir nested-bundles
+(cd nested-lib && "$punk" bundle --output-dir "$work/nested-bundles" src/main.roc > /dev/null)
+nbundle=$(cd nested-bundles && ls -- *.tar.zst)
+nhash=${nbundle%.tar.zst}
+(cd xdg/roc/packages && cp "$work/nested-bundles/$nbundle" . && "$punk" unbundle "$nbundle" > /dev/null && rm "$nbundle")
+test -f "xdg/roc/packages/$nhash/main.roc"
+test -f "xdg/roc/packages/$nhash/Domain/Greeting.punk"
+test -f "xdg/roc/packages/$nhash/Domain/Helper.punk"
+test -f "xdg/roc/packages/$nhash/Admin/Greeting.punk"
+test -f "xdg/roc/packages/$nhash/A_B/Util.punk"
+if find "xdg/roc/packages/$nhash" -name '*.roc' ! -name main.roc | grep -q .; then
+    echo "new.sh: nested bundle has .roc modules"
+    exit 1
+fi
+
+cat > NestedConsumer.punk <<'EOF'
+app [main!] { Platform: platform "cli", Library: "nested-lib/src/main.roc" }
+
+import Library.Domain.Greeting as DG
+import Library.Admin.Greeting as AG
+import Library.A_B.Util
+import Platform.Stdout
+
+
+combine : DG.Greeting -> AG.Greeting -> Str
+combine d a =
+    let
+        fmt =
+            DG.render "user"
+    in
+    Util.wrap "${fmt d} | ${AG.render a}"
+
+
+main! : List Str => {}
+main! _ =
+    Stdout.line! (combine (DG.make "world") (AG.make "root"))
+EOF
+out=$("$punk" NestedConsumer.punk)
+[ "$out" = "[user: Hello, world! | Admin(root)]" ] || { echo "new.sh: nested checkout consumer says \"$out\""; exit 1; }
+
+sed "s|\"nested-lib/src/main.roc\"|\"https://example.com/$nbundle\"|" NestedConsumer.punk > NestedByUrl.punk
+out=$(XDG_CACHE_HOME="$work/xdg" "$punk" NestedByUrl.punk)
+[ "$out" = "[user: Hello, world! | Admin(root)]" ] || { echo "new.sh: nested bundle consumer says \"$out\""; exit 1; }
+
+# Same-leaf import without `as` reports a clear error naming both imports and suggesting `as`.
+cat > NestedCollide.punk <<'EOF'
+app [main!] { Platform: platform "cli", Library: "nested-lib/src/main.roc" }
+
+import Library.Domain.Greeting
+import Library.Admin.Greeting
+import Platform.Stdout
+
+
+main! : List Str => {}
+main! _ =
+    Stdout.line! "unreachable"
+EOF
+if "$punk" check NestedCollide.punk > "$work/nested-collide" 2>&1; then
+    echo "new.sh: same-leaf collision was accepted"
+    exit 1
+fi
+grep -qF "both 'import Library.Domain.Greeting' and 'import Library.Admin.Greeting' bind 'Greeting'" "$work/nested-collide"
+grep -qF "as AdminGreeting" "$work/nested-collide"
+
+# `punk docs` reports identical qualified public module names for checkout and bundle.
+"$punk" docs nested-lib/punk.toml | grep '^## ' > "$work/docs-checkout"
+"$punk" docs "xdg/roc/packages/$nhash/main.roc" | grep '^## ' > "$work/docs-bundle"
+diff -u "$work/docs-checkout" "$work/docs-bundle"
+grep -qFx '## Domain.Greeting' "$work/docs-bundle"
+grep -qFx '## Admin.Greeting' "$work/docs-bundle"
+grep -qFx '## A_B.Util' "$work/docs-bundle"
+
+# `punk diff`: checkout vs bundle = PATCH; moving source-dir = PATCH; breaking nested type = MAJOR.
+"$punk" diff "$work/nested-bundles/$nbundle" nested-lib | grep -q '^Magnitude: PATCH$'
+cp -r nested-lib nested-moved
+mv nested-moved/src nested-moved/lib
+sed -i.bak 's/source-dir = "src"/source-dir = "lib"/' nested-moved/punk.toml && rm -f nested-moved/punk.toml.bak
+"$punk" diff "$work/nested-bundles/$nbundle" nested-moved | grep -q '^Magnitude: PATCH$'
+"$punk" diff nested-lib nested-moved | grep -q '^Magnitude: PATCH$'
+
+cat > nested-moved/lib/Domain/Greeting.punk <<'EOF'
+module Domain.Greeting exposing (Greeting, make, render)
+
+
+type alias Greeting =
+    { text : Int }
+
+
+make : Str -> Greeting
+make _ =
+    { text = 0 }
+
+
+render : Str -> Greeting -> Str
+render prefix _ =
+    prefix
+EOF
+"$punk" diff "$work/nested-bundles/$nbundle" nested-moved > "$work/nested-major"
+grep -q '^Magnitude: MAJOR$' "$work/nested-major"
+grep -qF 'Domain.Greeting' "$work/nested-major"
+
 "$punk" new server hello-http
 (
     cd hello-http

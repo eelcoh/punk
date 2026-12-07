@@ -504,7 +504,13 @@ PY
 "$punk" check my-notes/src/Main.punk
 "$punk" check --schema my-notes/src/Main.punk | grep -q 'src/capabilities.json is up to date'
 "$punk" test my-notes/src/Main.punk
-grep -q '^FROM rust:[0-9.]*-slim-trixie AS build$' my-notes/Dockerfile
+rust_channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$root/platforms/server/host/rust-toolchain.toml")
+grep -q "^FROM rust:$rust_channel-slim-trixie@sha256:[0-9a-f]\{64\} AS build\$" my-notes/Dockerfile
+grep -q '^FROM gcr\.io/distroless/static-debian12:nonroot@sha256:[0-9a-f]\{64\}$' my-notes/Dockerfile
+if grep '^FROM ' my-notes/Dockerfile | grep -qv '@sha256:[0-9a-f]\{64\}'; then
+    echo "new.sh: my-notes/Dockerfile has an unpinned FROM line" >&2
+    exit 1
+fi
 grep -q '^ARG PUNK_VERSION=v' my-notes/Dockerfile
 grep -q '^ARG PUNK_INSTALL_SHA256=[0-9a-f]\{64\}$' my-notes/Dockerfile
 grep -q '"/my-notes"' my-notes/Dockerfile

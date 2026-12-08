@@ -35,16 +35,34 @@ pub(crate) struct Settings {
     pub tls: MakeRustlsConnect,
 }
 
+/// Optional custom root CA source that replaces Mozilla's bundled roots.
+pub(crate) enum CustomCa<'a> {
+    /// Base64-encoded PEM certificate(s) from the `DATABASE_CA` environment variable.
+    Base64Pem(&'a str),
+    /// Plain PEM certificate(s), e.g. embedded into a Hermit unikernel image at build time.
+    Pem(&'a [u8]),
+}
+
 /// Reads `url` (`postgres://...` or `host=... user=...`), with the TLS settings above.
 pub(crate) fn settings(url: &str) -> Result<Settings, DbError> {
-    settings_with_ca(url, None)
+    settings_with_custom_ca(url, None)
 }
 
 /// Reads `url` together with an optional `DATABASE_CA` value (base64-encoded PEM certificates).
 /// Setting both `sslrootcert` in `url` and `ca_b64` is an error.
 pub(crate) fn settings_with_ca(url: &str, ca_b64: Option<&str>) -> Result<Settings, DbError> {
+    settings_with_custom_ca(url, ca_b64.map(CustomCa::Base64Pem))
+}
+
+/// Reads `url` together with optional plain PEM certificate(s) (for example embedded in a Hermit
+/// unikernel image at build time). Setting both `sslrootcert` in `url` and `ca_pem` is an error.
+pub(crate) fn settings_with_ca_pem(url: &str, ca_pem: Option<&[u8]>) -> Result<Settings, DbError> {
+    settings_with_custom_ca(url, ca_pem.map(CustomCa::Pem))
+}
+
+fn settings_with_custom_ca(url: &str, custom: Option<CustomCa<'_>>) -> Result<Settings, DbError> {
     let (url, mode, root_cert) = take_tls_options(url)?;
-    if root_cert.is_some() && ca_b64.is_some() {
+    if root_cert.is_some() && custom.is_some() {
         return Err(DbError::new(
             "08000",
             "both sslrootcert and DATABASE_CA are set: use one or the other",
@@ -67,22 +85,20 @@ pub(crate) fn settings_with_ca(url: &str, ca_b64: Option<&str>) -> Result<Settin
             ));
         }
     };
-    let tls = connector_with_ca(root_cert.as_deref(), ca_b64)?;
+    let tls = connector_with_custom_ca(root_cert.as_deref(), custom)?;
     Ok(Settings { config, tls })
 }
 
 /// A connector that checks certificates against `root_cert` (a PEM file), or Mozilla's list.
 pub(crate) fn connector(root_cert: Option<&str>) -> Result<MakeRustlsConnect, DbError> {
-    connector_with_ca(root_cert, None)
+    connector_with_custom_ca(root_cert, None)
 }
 
-/// A connector that checks certificates against `root_cert` (a PEM file), `ca_b64` (base64-encoded
-/// PEM from `DATABASE_CA`), or Mozilla's list. Setting both `root_cert` and `ca_b64` is an error.
-pub(crate) fn connector_with_ca(
+fn connector_with_custom_ca(
     root_cert: Option<&str>,
-    ca_b64: Option<&str>,
+    custom: Option<CustomCa<'_>>,
 ) -> Result<MakeRustlsConnect, DbError> {
-    let roots = root_store_with_ca(root_cert, ca_b64)?;
+    let roots = root_store_with_custom_ca(root_cert, custom)?;
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -92,39 +108,24 @@ pub(crate) fn connector_with_ca(
     Ok(MakeRustlsConnect::new(config))
 }
 
-fn root_store_with_ca(
+fn root_store_with_custom_ca(
     root_cert: Option<&str>,
-    ca_b64: Option<&str>,
+    custom: Option<CustomCa<'_>>,
 ) -> Result<RootCertStore, DbError> {
     let mut roots = RootCertStore::empty();
-    match (root_cert, ca_b64) {
+    match (root_cert, custom) {
         (Some(_), Some(_)) => {
             return Err(DbError::new(
                 "08000",
                 "both sslrootcert and DATABASE_CA are set: use one or the other",
             ));
         }
-        (None, Some(b64)) => {
+        (None, Some(CustomCa::Base64Pem(b64))) => {
             let pem = decode_base64_ca(b64)?;
-            let certs = CertificateDer::pem_slice_iter(&pem)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| {
-                    DbError::new(
-                        "08000",
-                        "DATABASE_CA: could not parse PEM certificate(s) from decoded value",
-                    )
-                })?;
-            if certs.is_empty() {
-                return Err(DbError::new(
-                    "08000",
-                    "DATABASE_CA: no PEM certificate found in decoded value",
-                ));
-            }
-            for cert in certs {
-                roots
-                    .add(cert)
-                    .map_err(|e| DbError::new("08000", format!("DATABASE_CA: {e}")))?;
-            }
+            load_pem_certs(&pem, &mut roots)?;
+        }
+        (None, Some(CustomCa::Pem(pem))) => {
+            load_pem_certs(pem, &mut roots)?;
         }
         (None | Some("system"), None) => {
             roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -146,6 +147,24 @@ fn root_store_with_ca(
         }
     }
     Ok(roots)
+}
+
+fn load_pem_certs(pem: &[u8], roots: &mut RootCertStore) -> Result<(), DbError> {
+    let certs = CertificateDer::pem_slice_iter(pem)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| DbError::new("08000", "DATABASE_CA: could not parse PEM certificate(s)"))?;
+    if certs.is_empty() {
+        return Err(DbError::new(
+            "08000",
+            "DATABASE_CA: no PEM certificate found",
+        ));
+    }
+    for cert in certs {
+        roots
+            .add(cert)
+            .map_err(|e| DbError::new("08000", format!("DATABASE_CA: {e}")))?;
+    }
+    Ok(())
 }
 
 /// Decodes standard RFC 4648 base64 (ignoring ASCII whitespace) without echoing the input in
@@ -432,22 +451,44 @@ mod tests {
             "S215cXo1NTJJaVlYUm4KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=",
         );
 
-        let bundled = root_store_with_ca(None, None).unwrap();
+        let bundled = root_store_with_custom_ca(None, None).unwrap();
         assert!(bundled.len() > 100);
 
-        let custom = root_store_with_ca(None, Some(TEST_CA_B64)).unwrap();
+        let custom =
+            root_store_with_custom_ca(None, Some(CustomCa::Base64Pem(TEST_CA_B64))).unwrap();
         assert_eq!(custom.len(), 1);
 
         // Whitespace-wrapped base64 and full settings_with_ca path work.
         let wrapped = format!("  {}\n  {}\r\n", &TEST_CA_B64[..40], &TEST_CA_B64[40..]);
         assert!(settings_with_ca("postgres://app@db.example.com/notes", Some(&wrapped)).is_ok());
 
-        // Multi-certificate PEM bundle loads every certificate and still replaces bundled roots.
+        // Plain PEM bytes (as embedded into a Hermit image) also replace bundled roots and reject
+        // being combined with sslrootcert or empty input.
         let pem = decode_base64_ca(TEST_CA_B64).unwrap();
+        let custom_pem = root_store_with_custom_ca(None, Some(CustomCa::Pem(&pem))).unwrap();
+        assert_eq!(custom_pem.len(), 1);
+        assert!(settings_with_ca_pem("postgres://app@db.example.com/notes", Some(&pem)).is_ok());
+        assert!(
+            settings_with_ca_pem(
+                "postgres://app@db.example.com/notes?sslrootcert=/ca.pem",
+                Some(&pem)
+            )
+            .is_err()
+        );
+        let empty_pem = settings_with_ca_pem("postgres://app@db.example.com/notes", Some(b""))
+            .err()
+            .unwrap();
+        assert!(empty_pem.message.contains("no PEM certificate"));
+
+        // Multi-certificate PEM bundle loads every certificate and still replaces bundled roots.
         let mut two_pems = pem.clone();
         two_pems.extend_from_slice(&pem);
         let two_b64 = crate::tests::encode_base64(&two_pems);
-        let custom_two = root_store_with_ca(None, Some(&two_b64)).unwrap();
+        let custom_two =
+            root_store_with_custom_ca(None, Some(CustomCa::Base64Pem(&two_b64))).unwrap();
         assert_eq!(custom_two.len(), 2);
+        let custom_two_pem =
+            root_store_with_custom_ca(None, Some(CustomCa::Pem(&two_pems))).unwrap();
+        assert_eq!(custom_two_pem.len(), 2);
     }
 }

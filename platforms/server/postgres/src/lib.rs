@@ -92,6 +92,14 @@ impl Postgres {
         Ok(Self::with_tls(settings.config, settings.tls, max))
     }
 
+    /// Like [`Postgres::new`], with optional plain PEM CA certificate(s) (for example embedded in
+    /// a Hermit unikernel image at build time) that replace the bundled trust roots. Setting both
+    /// `sslrootcert` in `url` and `ca_pem` is an error.
+    pub fn new_with_ca_pem(url: &str, max: usize, ca_pem: Option<&[u8]>) -> Result<Self, DbError> {
+        let settings = tls::settings_with_ca_pem(url, ca_pem)?;
+        Ok(Self::with_tls(settings.config, settings.tls, max))
+    }
+
     /// The same, for a connection string that [`postgres::Config`] already holds (to change its
     /// user, for instance), with its `ssl_mode` and the certificate authorities of Mozilla's list.
     pub fn from_config(config: postgres::Config, max: usize) -> Self {
@@ -484,7 +492,17 @@ impl Owner {
     /// that replaces the bundled trust roots. Setting both `sslrootcert` in `url` and `ca_b64` is
     /// an error.
     pub fn connect_with_ca(url: &str, ca_b64: Option<&str>) -> Result<Self, DbError> {
-        let tls::Settings { mut config, tls } = tls::settings_with_ca(url, ca_b64)?;
+        Self::connect_settings(tls::settings_with_ca(url, ca_b64)?)
+    }
+
+    /// Connects as the tables' owner with optional plain PEM CA certificate(s) (for example
+    /// embedded in a Hermit unikernel image at build time) that replace the bundled trust roots.
+    /// Setting both `sslrootcert` in `url` and `ca_pem` is an error.
+    pub fn connect_with_ca_pem(url: &str, ca_pem: Option<&[u8]>) -> Result<Self, DbError> {
+        Self::connect_settings(tls::settings_with_ca_pem(url, ca_pem)?)
+    }
+
+    fn connect_settings(tls::Settings { mut config, tls }: tls::Settings) -> Result<Self, DbError> {
         if config.get_connect_timeout().is_none() {
             config.connect_timeout(Duration::from_secs(5));
         }

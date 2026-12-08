@@ -59,6 +59,83 @@ fn main() {
     let json = std::fs::read_to_string(&capabilities).unwrap_or_else(|_| "{}".to_owned());
     std::fs::write(out.join("capabilities.json"), json).unwrap();
 
+    if target == "x64v1elf" {
+        write_hermit_ca(&app_dir, &out);
+    }
+
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=app");
+}
+
+fn write_hermit_ca(app_dir: &std::path::Path, out: &std::path::Path) {
+    let ca_file = app_dir.join("ca.pem");
+    println!("cargo:rerun-if-changed={}", ca_file.display());
+    println!("cargo:rerun-if-env-changed=DATABASE_CA");
+
+    let env_ca = match std::env::var("DATABASE_CA") {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => panic!("DATABASE_CA: not valid UTF-8"),
+    };
+    let has_file = ca_file.exists();
+    if env_ca.is_some() && has_file {
+        panic!("both DATABASE_CA and ca.pem are set: use one or the other");
+    }
+
+    let pem = if let Some(b64) = env_ca {
+        decode_base64_ca(&b64)
+    } else if has_file {
+        let bytes = std::fs::read(&ca_file)
+            .unwrap_or_else(|e| panic!("could not read {}: {e}", ca_file.display()));
+        assert!(
+            !bytes.iter().all(u8::is_ascii_whitespace),
+            "ca.pem is empty"
+        );
+        bytes
+    } else {
+        Vec::new()
+    };
+    std::fs::write(out.join("database-ca.pem"), pem).unwrap();
+}
+
+fn decode_base64_ca(input: &str) -> Vec<u8> {
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    assert!(!clean.is_empty(), "DATABASE_CA is empty");
+    assert!(clean.len().is_multiple_of(4), "DATABASE_CA: invalid base64");
+    let val = |b: u8| -> u8 {
+        match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => panic!("DATABASE_CA: invalid base64"),
+        }
+    };
+    let mut out = Vec::with_capacity(clean.len() / 4 * 3);
+    for (idx, chunk) in clean.chunks_exact(4).enumerate() {
+        let is_last = idx + 1 == clean.len() / 4;
+        let a = val(chunk[0]);
+        let b = val(chunk[1]);
+        match (chunk[2], chunk[3]) {
+            (b'=', b'=') if is_last => {
+                assert!((b & 0x0f) == 0, "DATABASE_CA: invalid base64");
+                out.push((a << 2) | (b >> 4));
+            }
+            (c_byte, b'=') if is_last => {
+                let c = val(c_byte);
+                assert!((c & 0x03) == 0, "DATABASE_CA: invalid base64");
+                out.push((a << 2) | (b >> 4));
+                out.push((b << 4) | (c >> 2));
+            }
+            (c_byte, d_byte) => {
+                let c = val(c_byte);
+                let d = val(d_byte);
+                out.push((a << 2) | (b >> 4));
+                out.push((b << 4) | (c >> 2));
+                out.push((c << 6) | d);
+            }
+        }
+    }
+    out
 }

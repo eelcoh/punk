@@ -395,7 +395,7 @@ The same app runs in three ways. What the platform around it adds:
 | Isolation from the host | the kernel | the kernel | the kernel + namespaces | the VMM (QEMU, uhyve, Firecracker); QEMU is a lot of device-emulation code, so uhyve or Firecracker is part of the claim |
 | Memory protection between app and kernel | yes | yes | yes | no: a memory error in the app can reach the unikernel's kernel (but not outside the VM) |
 | Secrets | environment variables | environment variables | environment variables (`docker run -e`) | the kernel's command line (`env=NAME=value`), visible to whoever starts the VM |
-| Database TLS | rustls, required by default for a remote database. TLS connections verify the certificate against bundled roots, or exclusively `sslrootcert=<file>` or `DATABASE_CA` (base64 PEM, replaces bundled roots; setting both is a startup error). | same | same | same, using bundled trust roots or `DATABASE_CA` (base64 PEM, replaces bundled roots; no filesystem for `sslrootcert`). |
+| Database TLS | rustls, required by default for a remote database. TLS connections verify the certificate against bundled roots, or exclusively `sslrootcert=<file>` or `DATABASE_CA` (base64 PEM, replaces bundled roots; setting both is a startup error). | same | same | same, using bundled trust roots or a custom CA embedded at build time from `ca.pem` or `DATABASE_CA` (replaces bundled roots; [ADR 0019](adr/0019-hermit-database-ca.md)). |
 | Entropy | OS | OS | OS | RDSEED; the image refuses to run without it |
 | Mongo | yes | yes | yes | [#151](https://github.com/eelcoh/punk/issues/151) |
 | Restart after a crash | whatever runs it (systemd) | whatever runs it | the orchestrator | whatever starts the VM |

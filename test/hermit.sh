@@ -68,12 +68,22 @@ run_notes_http_checks() {
 }
 
 cd examples/tutorial/notes/server
+hermit_target_dir="$PWD/target"
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    case "$CARGO_TARGET_DIR" in
+        /*) hermit_target_dir="$CARGO_TARGET_DIR" ;;
+        *) hermit_target_dir="$PWD/$CARGO_TARGET_DIR" ;;
+    esac
+fi
 
 echo "=== 1. Plaintext Hermit unikernel smoke test (10.0.2.2, sslmode=disable) ==="
-PUNK="$punk" PORT=$port API_KEY=hermit-key \
-    DATABASE_URL="postgres://notes_hermit_app:app-secret@10.0.2.2/notes_hermit?sslmode=disable" \
-    DATABASE_OWNER_URL="${vm_url%/*}/notes_hermit?sslmode=disable" \
-    sh unikernel.sh > "$log" 2>&1 &
+(
+    unset DATABASE_CA
+    PUNK="$punk" PORT=$port API_KEY=hermit-key \
+        DATABASE_URL="postgres://notes_hermit_app:app-secret@10.0.2.2/notes_hermit?sslmode=disable" \
+        DATABASE_OWNER_URL="${vm_url%/*}/notes_hermit?sslmode=disable" \
+        sh unikernel.sh
+) > "$log" 2>&1 &
 pid=$!
 
 base="http://localhost:$port"
@@ -96,8 +106,10 @@ pkill -f "hostfwd=tcp::$port-" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
 pid=""
 
-echo "=== 2. Generating throwaway CA and server certificates (pg.test & other.test) ==="
-openssl ecparam -name prime256v1 -genkey -noout -out "$work/ca.key"
+cp "$hermit_target_dir/x86_64-unknown-hermit/release/notes" "$work/notes-no-ca"
+
+echo "=== 2. Generating throwaway RSA-2048 CA and server certificates (pg.test & other.test) ==="
+openssl genrsa -out "$work/ca.key" 2048 2>/dev/null
 openssl req -x509 -new -key "$work/ca.key" -sha256 -days 2 \
     -subj "/CN=punk-hermit-test-ca" \
     -addext "basicConstraints=critical,CA:TRUE" \
@@ -118,6 +130,11 @@ make_server_cert other.test other-test
 
 ca_b64=$(base64 < "$work/ca.pem" | tr -d ' \t\r\n')
 printf 'nameserver 127.0.0.55\n' > "$work/resolv.conf"
+
+echo "=== 2b. Building Hermit image with embedded DATABASE_CA ==="
+PUNK="$punk" DATABASE_CA="$ca_b64" CARGO_TARGET_DIR="$hermit_target_dir" \
+    cargo build --release --target x86_64-unknown-hermit
+cp "$hermit_target_dir/x86_64-unknown-hermit/release/notes" "$work/notes-with-ca"
 
 # Parse host, port, and userinfo from PUNK_TEST_POSTGRES for the TLS proxy and owner URL.
 pg_host=$(python3 - "$PUNK_TEST_POSTGRES" <<'PY'
@@ -363,18 +380,14 @@ grep -q 'listening on 127.0.0.1:15433' "$WORK/proxy.log"
 
 assert_no_ca_leaked() {
     logfile=$1
-    # Hermit's kernel logs the multiboot command line ("bootargs = ...") at INFO
-    # before main() runs; ensure neither decoded PEM nor any app/host/error line
-    # leaks certificate contents.
-    if grep -q 'BEGIN CERTIFICATE' "$logfile" || grep -v 'bootargs =' "$logfile" | grep -Fq "$CA_B64"; then
+    if grep -q 'BEGIN CERTIFICATE' "$logfile" || grep -Fq "$CA_B64" "$logfile"; then
         echo "hermit: FAIL: certificate contents leaked into $logfile" >&2
         exit 1
     fi
 }
 
-echo "=== 3. Positive TLS + DNS test (pg.test, DATABASE_CA, sslmode=verify-full) ==="
-HERMIT_SKIP_BUILD=1 PUNK="$PUNK" PORT="$TLS_PORT" API_KEY=hermit-key \
-    DATABASE_CA="$CA_B64" \
+echo "=== 3. Positive TLS + DNS test (pg.test, embedded RSA-2048 CA, sslmode=verify-full) ==="
+HERMIT_SKIP_BUILD=1 HERMIT_BINARY="$WORK/notes-with-ca" PUNK="$PUNK" PORT="$TLS_PORT" API_KEY=hermit-key \
     DATABASE_URL="postgres://notes_hermit_app:app-secret@pg.test:15432/notes_hermit_tls?sslmode=verify-full" \
     DATABASE_OWNER_URL="postgres://$OWNER_AUTH@pg.test:15432/notes_hermit_tls?sslmode=verify-full" \
     sh unikernel.sh > "$WORK/tls-ok.log" 2>&1 &
@@ -428,24 +441,13 @@ run_negative_tls_test() {
     label=$1
     expected_re=$2
     logfile=$3
-    use_ca=$4
+    binary=$4
     target_port=$5
 
-    if [ "$use_ca" = yes ]; then
-        HERMIT_SKIP_BUILD=1 PUNK="$PUNK" PORT="$TLS_PORT" API_KEY=hermit-key \
-            DATABASE_CA="$CA_B64" \
-            DATABASE_URL="postgres://notes_hermit_app:app-secret@pg.test:$target_port/notes_hermit_tls?sslmode=verify-full" \
-            DATABASE_OWNER_URL="postgres://$OWNER_AUTH@pg.test:$target_port/notes_hermit_tls?sslmode=verify-full" \
-            sh unikernel.sh > "$logfile" 2>&1 &
-    else
-        (
-            unset DATABASE_CA
-            HERMIT_SKIP_BUILD=1 PUNK="$PUNK" PORT="$TLS_PORT" API_KEY=hermit-key \
-                DATABASE_URL="postgres://notes_hermit_app:app-secret@pg.test:$target_port/notes_hermit_tls?sslmode=verify-full" \
-                DATABASE_OWNER_URL="postgres://$OWNER_AUTH@pg.test:$target_port/notes_hermit_tls?sslmode=verify-full" \
-                sh unikernel.sh
-        ) > "$logfile" 2>&1 &
-    fi
+    HERMIT_SKIP_BUILD=1 HERMIT_BINARY="$binary" PUNK="$PUNK" PORT="$TLS_PORT" API_KEY=hermit-key \
+        DATABASE_URL="postgres://notes_hermit_app:app-secret@pg.test:$target_port/notes_hermit_tls?sslmode=verify-full" \
+        DATABASE_OWNER_URL="postgres://$OWNER_AUTH@pg.test:$target_port/notes_hermit_tls?sslmode=verify-full" \
+        sh unikernel.sh > "$logfile" 2>&1 &
     vm_pid=$!
 
     exited=no
@@ -487,15 +489,15 @@ run_negative_tls_test \
     "tls-untrusted-ca" \
     "UnknownIssuer|invalid peer certificate" \
     "$WORK/tls-untrusted.log" \
-    no \
+    "$WORK/notes-no-ca" \
     15432
 
-echo "=== 5. Negative TLS test 2: DATABASE_CA rejects certificate for wrong hostname ==="
+echo "=== 5. Negative TLS test 2: embedded DATABASE_CA rejects certificate for wrong hostname ==="
 run_negative_tls_test \
     "tls-wrong-hostname" \
     "NotValidForName|not valid for name" \
     "$WORK/tls-wrong-host.log" \
-    yes \
+    "$WORK/notes-with-ca" \
     15433
 
 echo "hermit: DNS + TLS positive and negative tests passed"

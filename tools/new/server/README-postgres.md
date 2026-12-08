@@ -86,8 +86,9 @@ sh .punk/host/unikernel.sh
 It builds the image (the first time it also adds Rust's standard library for
 Hermit) and boots it, on http://localhost:8080 as before. Without settings it
 uses Postgres on this computer, which the VM reaches at 10.0.2.2; elsewhere,
-set `DATABASE_URL` and `DATABASE_OWNER_URL` (and `DATABASE_CA`, base64-encoded
-PEM, if the database uses a custom certificate authority).
+set `DATABASE_URL` and `DATABASE_OWNER_URL` (and place `ca.pem` next to
+`punk.toml` or set `DATABASE_CA` at build time if the database uses a custom
+certificate authority).
 
 ## Change it
 

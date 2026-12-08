@@ -96,7 +96,7 @@ The private, unencrypted QEMU test replica set explicitly uses
 `tls=false`. Deployment examples use TLS. Test TLS and hostname resolution
 separately from basic replica-set access.
 
-### Hermit Tokio reactor amendment (proposed)
+### Hermit Tokio reactor amendment (accepted)
 
 Enable the vendored Tokio `hermit-nonblocking-poll` feature in the Mongo
 Hermit example. Its reactor polls readiness with a zero timeout, then

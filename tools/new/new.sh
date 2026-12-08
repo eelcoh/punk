@@ -105,6 +105,16 @@ esac
 Name=$(printf '%s\n' "$app" | awk -F- '{ for (i = 1; i <= NF; i++) printf "%s%s", toupper(substr($i, 1, 1)), substr($i, 2) } END { print "" }')
 crate=$(printf '%s\n' "$app" | tr - _)
 
+# Hash stdin on Linux and macOS, preserving a failure from the hash tool.
+hash_stream() {
+    if command -v sha256sum > /dev/null 2>&1; then
+        digest=$(sha256sum) || return
+    else
+        digest=$(shasum -a 256) || return
+    fi
+    printf '%s\n' "${digest%% *}"
+}
+
 here=$(cd "$(dirname "$0")" && pwd)
 if [ -f "$here/../../build.zig" ]; then
     # The punk repository.
@@ -116,13 +126,6 @@ if [ -f "$here/../../build.zig" ]; then
     # The crate's path dependencies aren't in a container's build: its
     # Dockerfile needs a release (or PUNK_ARCHIVE and a crate on git).
     version=$(git -C "$root" describe --tags --abbrev=0 2>/dev/null || echo v0.0.0)
-    hash_stream() {
-        if command -v sha256sum > /dev/null 2>&1; then
-            sha256sum | awk '{ print $1 }'
-        else
-            shasum -a 256 | awk '{ print $1 }'
-        fi
-    }
     install_sha256=$( (git -C "$root" show "$version:install.sh" 2>/dev/null || cat "$root/install.sh") | hash_stream )
 else
     # An installed punk: <prefix>/share/punk/new/new.sh.
@@ -242,6 +245,21 @@ for skill in "$share"/skills/*/; do
     cp -R "${skill%/}" "$folder/.claude/skills/"
 done
 fill "$readme" "$folder/README.md"
+if [ "$kind" = server ]; then
+    # Record the generated baseline after rustfmt has finished.
+    (
+        cd "$folder"
+        printf 'version %s\n' "$version"
+        for path in README.md .punk/host/Cargo.toml .punk/host/Cargo.lock \
+            .punk/host/src/lib.rs .punk/host/src/main.rs .punk/host/src/hermit.rs \
+            .punk/host/tests/punk.rs .punk/host/unikernel.sh \
+            src/schema.sql src/mongo.json src/capabilities.json; do
+            [ -f "$path" ] || continue
+            digest=$(hash_stream < "$path") || exit 1
+            printf '%s  %s\n' "$digest" "$path"
+        done
+    ) > "$folder/.punk/scaffold.lock"
+fi
 cat > "$folder/.gitignore" <<'EOF'
 target/
 EOF

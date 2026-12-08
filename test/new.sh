@@ -401,6 +401,16 @@ grep -qF 'Domain.Greeting' "$work/nested-major"
 "$punk" new server hello-http
 (
     cd hello-http
+    sed -n '1p' .punk/scaffold.lock | grep -q '^version [^ ]'
+    grep -q '  \.punk/host/Cargo.toml$' .punk/scaffold.lock
+    if command -v sha256sum > /dev/null 2>&1; then
+        tail -n +2 .punk/scaffold.lock | sha256sum -c -
+    else
+        tail -n +2 .punk/scaffold.lock | shasum -a 256 -c -
+    fi
+)
+(
+    cd hello-http
     test ! -e server
     test -f .punk/host/Cargo.toml
     test -f src/capabilities.json

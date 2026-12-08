@@ -402,6 +402,7 @@ check_scaffold_lock() (
     cd "$1"
     sed -n '1p' .punk/scaffold.lock | grep -q '^version [^ ]'
     grep -q '  \.punk/host/Cargo.toml$' .punk/scaffold.lock
+    grep -qF "  .punk/host/build.rs" .punk/scaffold.lock
     if grep -Eq '  (src/(schema.sql|mongo.json|capabilities.json)|\.punk/host/Cargo.lock)$' .punk/scaffold.lock; then
         echo "scaffold.lock lists a file that can be regenerated" >&2
         exit 1

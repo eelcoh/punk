@@ -254,9 +254,8 @@ if [ "$kind" = server ]; then
     (
         cd "$folder"
         printf 'version %s\n' "$version"
-        for path in .punk/host/Cargo.toml \
-            .punk/host/src/lib.rs .punk/host/src/main.rs .punk/host/src/hermit.rs \
-            .punk/host/tests/punk.rs .punk/host/unikernel.sh; do
+        . "$here/scaffold-files.sh"
+        for path in $host_files; do
             [ -f "$path" ] || continue
             digest=$(hash_stream < "$path") || exit 1
             printf '%s  %s\n' "$digest" "$path"

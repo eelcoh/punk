@@ -27,8 +27,7 @@ esac
 
 # Only read fixed scaffold paths, and refuse symlinked components before
 # inspecting any project file.
-host_files=".punk/host/Cargo.toml .punk/host/src/lib.rs .punk/host/src/main.rs
-.punk/host/src/hermit.rs .punk/host/tests/punk.rs .punk/host/unikernel.sh"
+. "$here/scaffold-files.sh"
 check_paths() {
     for path in src .punk .punk/host .punk/host/src .punk/host/tests; do
         [ -d "$path" ] && [ ! -L "$path" ] || die "$path must be a real directory"

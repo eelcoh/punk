@@ -185,11 +185,11 @@ impl Driver {
     fn turn(&mut self, handle: &Handle, max_wait: Option<Duration>) {
         // Hermit 0.13.2 can stall in a blocking poll even with a short
         // timeout. Sample readiness without parking inside the syscall.
-        #[cfg(target_os = "hermit")]
+        #[cfg(all(target_os = "hermit", feature = "hermit-nonblocking-poll"))]
         let idle_wait = max_wait
             .unwrap_or(Duration::MAX)
             .min(Duration::from_millis(10));
-        #[cfg(target_os = "hermit")]
+        #[cfg(all(target_os = "hermit", feature = "hermit-nonblocking-poll"))]
         let max_wait = Some(Duration::ZERO);
         debug_assert!(!handle.registrations.is_shutdown(&handle.synced.lock()));
 
@@ -215,7 +215,7 @@ impl Driver {
             Err(e) => panic!("unexpected error when polling the I/O driver: {e:?}"),
         }
 
-        #[cfg(target_os = "hermit")]
+        #[cfg(all(target_os = "hermit", feature = "hermit-nonblocking-poll"))]
         if events.is_empty() && !idle_wait.is_zero() {
             std::thread::sleep(idle_wait);
         }

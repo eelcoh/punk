@@ -1330,6 +1330,7 @@ dependencies = [
  "hermit",
  "punk-server",
  "punk-server-mongo",
+ "tokio",
 ]
 
 [[package]]

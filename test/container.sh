@@ -401,20 +401,30 @@ check_image "$pg_image" postgres
 
 echo "=== Starting Postgres container and pg-smoke ==="
 docker run -d --name "$pg_db" --network "$net" \
-    -e POSTGRES_USER=pg_owner \
+    -e POSTGRES_USER=smoke_owner \
     -e POSTGRES_PASSWORD=owner-secret \
-    -e POSTGRES_DB=pg_smoke \
+    -e POSTGRES_DB=smoke \
     "$POSTGRES_IMAGE" > /dev/null
+pg_ready=no
 for _ in $(seq 60); do
-    docker exec "$pg_db" pg_isready -U pg_owner -d pg_smoke > /dev/null 2>&1 && break
+    if docker exec "$pg_db" pg_isready -h 127.0.0.1 -U smoke_owner -d smoke > /dev/null 2>&1; then
+        pg_ready=yes
+        break
+    fi
+    if [ "$(docker inspect --format '{{.State.Running}}' "$pg_db" 2>/dev/null || echo false)" != true ]; then
+        echo "container.sh: Postgres container exited early:" >&2
+        docker logs "$pg_db" >&2 || true
+        exit 1
+    fi
     sleep 1
 done
-docker exec "$pg_db" psql -U pg_owner -d pg_smoke \
-    -c "CREATE ROLE pg_smoke_app LOGIN PASSWORD 'app-secret'" > /dev/null
+[ "$pg_ready" = yes ] || { echo "container.sh: Postgres did not become ready" >&2; docker logs "$pg_db" >&2 || true; exit 1; }
+docker exec "$pg_db" psql -U smoke_owner -d smoke \
+    -c "CREATE ROLE smoke_app LOGIN PASSWORD 'app-secret'" > /dev/null
 
 docker run -d --name "$pg_app" --network "$net" -p 127.0.0.1:0:8080 \
-    -e "DATABASE_OWNER_URL=postgres://pg_owner:owner-secret@$pg_db/pg_smoke?sslmode=disable" \
-    -e "DATABASE_URL=postgres://pg_smoke_app:app-secret@$pg_db/pg_smoke?sslmode=disable" \
+    -e "DATABASE_OWNER_URL=postgres://smoke_owner:owner-secret@$pg_db/smoke?sslmode=disable" \
+    -e "DATABASE_URL=postgres://smoke_app:app-secret@$pg_db/smoke?sslmode=disable" \
     "$pg_image" > /dev/null
 pg_port=$(docker port "$pg_app" 8080/tcp | head -n 1 | awk -F: '{ print $NF }')
 wait_for_http "$pg_app" "http://127.0.0.1:$pg_port/health" postgres
@@ -639,16 +649,31 @@ check_image "$mongo_image" mongo
 echo "=== Starting Mongo container and mongo-smoke ==="
 docker run -d --name "$mongo_db" --network "$net" \
     "$MONGO_IMAGE" --replSet rs0 --bind_ip_all > /dev/null
+mongo_ready=no
 for _ in $(seq 60); do
-    docker exec "$mongo_db" mongosh --quiet --eval 'db.runCommand({ping:1}).ok' > /dev/null 2>&1 && break
+    if docker exec "$mongo_db" mongosh --quiet --eval 'db.runCommand({ping:1}).ok' > /dev/null 2>&1; then
+        mongo_ready=yes
+        break
+    fi
+    if [ "$(docker inspect --format '{{.State.Running}}' "$mongo_db" 2>/dev/null || echo false)" != true ]; then
+        echo "container.sh: Mongo container exited early:" >&2
+        docker logs "$mongo_db" >&2 || true
+        exit 1
+    fi
     sleep 1
 done
+[ "$mongo_ready" = yes ] || { echo "container.sh: Mongo did not become ready" >&2; docker logs "$mongo_db" >&2 || true; exit 1; }
 docker exec "$mongo_db" mongosh --quiet --eval \
     "rs.initiate({_id: \"rs0\", members: [{_id: 0, host: \"$mongo_db:27017\"}]})" > /dev/null
+mongo_primary=no
 for _ in $(seq 60); do
-    [ "$(docker exec "$mongo_db" mongosh --quiet --eval 'db.hello().isWritablePrimary')" = true ] && break
+    if [ "$(docker exec "$mongo_db" mongosh --quiet --eval 'db.hello().isWritablePrimary')" = true ]; then
+        mongo_primary=yes
+        break
+    fi
     sleep 1
 done
+[ "$mongo_primary" = yes ] || { echo "container.sh: Mongo replica set did not become primary" >&2; docker logs "$mongo_db" >&2 || true; exit 1; }
 
 docker run -d --name "$mongo_app" --network "$net" -p 127.0.0.1:0:8080 \
     -e "MONGO_URL=mongodb://$mongo_db:27017/?replicaSet=rs0&tls=false" \

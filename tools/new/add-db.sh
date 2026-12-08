@@ -95,6 +95,7 @@ save_original() {
 }
 save_original punk.toml
 save_original .punk/scaffold.lock
+save_original .punk/host/Cargo.lock
 show_diff punk.toml "$tmp/original/punk.toml" "$tmp/updated/punk.toml"
 edited=no
 changes=
@@ -123,16 +124,17 @@ esac
 show_diff "$schema" /dev/null "$tmp/updated/$schema"
 [ "$edited" = no ] || die "the local scaffold differs from this version. See the manual database setup guide."
 printf '%s\n' "Database setup instructions: see the punk server guide for $database. README.md is preserved." >&2
+if [ -f "$tmp/backup/.punk/host/Cargo.lock" ]; then
+    printf '%s\n' "Cargo will re-resolve .punk/host/Cargo.lock with the new host dependencies." >&2
+fi
 [ "$mode" != --dry-run ] || exit 0
-[ ! -e .punk/host/Cargo.lock ] ||
-    die "upgrading a project with Cargo.lock still requires manual setup"
 if [ "$mode" != --yes ]; then
     [ -t 0 ] || die "confirmation requires a terminal or --yes"
     printf 'Apply these changes? [y/N] ' >&2
     read -r reply || exit 1
     case "$reply" in
         y | Y | yes | YES) ;;
-        *) exit 0 ;;
+        *) die "database upgrade declined" ;;
     esac
 fi
 
@@ -140,9 +142,19 @@ cp -p "$tmp/backup/punk.toml" "$tmp/updated/punk.toml"
 cat "$here/server/$database.toml" >> "$tmp/updated/punk.toml"
 changes="$changes $schema .punk/scaffold.lock punk.toml"
 
+# Resolve the existing lock against the staged host before editing the project.
+# Keep existing compatible dependency versions where Cargo can reuse them.
+if [ -f "$tmp/backup/.punk/host/Cargo.lock" ]; then
+    cp -p "$tmp/backup/.punk/host/Cargo.lock" "$tmp/updated/.punk/host/Cargo.lock"
+    (cd "$tmp/updated/.punk/host" && cargo update --workspace) ||
+        die "Cargo could not resolve the new host dependencies"
+    changes="$changes .punk/host/Cargo.lock"
+else
+    [ ! -e .punk/host/Cargo.lock ] || die ".punk/host/Cargo.lock appeared while planning"
+fi
+
 # Check again after the prompt. Refuse a plan that changed before any write.
 check_paths
-[ ! -e .punk/host/Cargo.lock ] || die ".punk/host/Cargo.lock appeared while planning"
 for path in $changes; do
     if [ -f "$tmp/backup/$path" ]; then
         cmp -s "$tmp/backup/$path" "$path" || die "$path changed while planning"
@@ -179,3 +191,7 @@ for path in $changes; do
     fi
 done
 printf 'Added %s wiring. Review the generated files and run punk check --schema.\n' "$database"
+if [ "$database" = mongo ] && [ -f "$tmp/backup/.punk/host/unikernel.sh" ] &&
+    [ ! -f "$tmp/updated/.punk/host/unikernel.sh" ]; then
+    printf '%s\n' 'The Mongo scaffold has no Hermit wiring yet. Removed .punk/host/unikernel.sh.'
+fi

@@ -528,6 +528,22 @@ with subprocess.Popen(command, env=env) as server:
 PY
 )
 
+"$punk" new server add-db-http
+(
+    cd add-db-http
+    cp src/Main.punk "$work/add-db-main"
+    if "$punk" add db postgres </dev/null > "$work/add-db-no-confirm" 2>&1; then
+        echo "punk add db applied without confirmation" >&2
+        exit 1
+    fi
+    test ! -e src/schema.sql
+    "$punk" add db postgres --yes > "$work/add-db-apply"
+    cmp src/Main.punk "$work/add-db-main"
+    grep -q '^\[capabilities.postgres\]' punk.toml
+    test -f src/schema.sql
+)
+check_scaffold_lock add-db-http
+
 "$punk" new server --db postgres my-notes
 check_scaffold_lock my-notes
 "$punk" fmt --check my-notes/src/Main.punk

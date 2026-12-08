@@ -1,5 +1,5 @@
 #!/bin/sh
-# Preview the scaffold edits for adding a database to an existing server.
+# Plan and apply scaffold edits for adding a database to an existing server.
 set -eu
 
 project_cli=$1
@@ -8,13 +8,18 @@ shift 2
 here=$(cd "$(dirname "$0")" && pwd)
 
 die() { printf 'punk add db: %s\n' "$*" >&2; exit 1; }
-usage() { printf '%s\n' 'Usage: punk add db postgres|mongo --dry-run'; }
+usage() { printf '%s\n' 'Usage: punk add db postgres|mongo [--dry-run|--yes]'; }
 
 case "${1:-}" in
     -h | --help) usage; exit 0 ;;
 esac
-[ "$#" -eq 3 ] && [ "$1" = db ] && [ "$3" = --dry-run ] || { usage >&2; exit 2; }
+[ "$#" -ge 2 ] && [ "$#" -le 3 ] && [ "$1" = db ] || { usage >&2; exit 2; }
 database=$2
+mode=${3:-}
+case "$mode" in
+    '' | --dry-run | --yes) ;;
+    *) usage >&2; exit 2 ;;
+esac
 case "$database" in
     postgres | mongo) ;;
     *) die "choose postgres or mongo" ;;
@@ -22,12 +27,19 @@ esac
 
 # Only read fixed scaffold paths, and refuse symlinked components before
 # inspecting any project file.
-for path in punk.toml src .punk .punk/scaffold.lock .punk/host \
-    .punk/host/src .punk/host/tests .punk/host/Cargo.toml .punk/host/src/lib.rs \
-    .punk/host/src/main.rs .punk/host/src/hermit.rs .punk/host/tests/punk.rs \
-    .punk/host/unikernel.sh src/schema.sql src/mongo.json; do
-    [ ! -L "$path" ] || die "$path is a symlink"
-done
+host_files=".punk/host/Cargo.toml .punk/host/src/lib.rs .punk/host/src/main.rs
+.punk/host/src/hermit.rs .punk/host/tests/punk.rs .punk/host/unikernel.sh"
+check_paths() {
+    for path in src .punk .punk/host .punk/host/src .punk/host/tests; do
+        [ -d "$path" ] && [ ! -L "$path" ] || die "$path must be a real directory"
+    done
+    for path in punk.toml .punk/scaffold.lock .punk/host/Cargo.lock \
+        $host_files src/schema.sql src/mongo.json; do
+        [ ! -L "$path" ] || die "$path is a symlink"
+        [ ! -e "$path" ] || [ -f "$path" ] || die "$path is not a regular file"
+    done
+}
+check_paths
 
 app=$("$project_cli" "$compiler" scaffold-name)
 for path in src/schema.sql src/mongo.json; do
@@ -59,36 +71,48 @@ show_diff() {
 }
 
 matches_scaffold() {
-    [ -f "$1" ] || return 1
-    if [ ! -f .punk/scaffold.lock ]; then
-        cmp -s "$2" "$1"
+    [ -f "$3" ] || return 1
+    if [ ! -f "$tmp/backup/.punk/scaffold.lock" ]; then
+        cmp -s "$2" "$3"
         return
     fi
-    expected=$(awk -v path="$1" '$2 == path && length($1) == 64 { print $1 }' .punk/scaffold.lock)
+    expected=$(awk -v path="$1" '$2 == path && length($1) == 64 { print $1 }' "$tmp/backup/.punk/scaffold.lock")
     if command -v sha256sum >/dev/null 2>&1; then
-        actual=$(sha256sum < "$1") || return 1
+        actual=$(sha256sum < "$3") || return 1
     else
-        actual=$(shasum -a 256 < "$1") || return 1
+        actual=$(shasum -a 256 < "$3") || return 1
     fi
     [ "$expected" = "${actual%% *}" ]
 }
 
+# Keep exact originals for revalidation and rollback. The plan contains only
+# fixed paths, so each word is one independent file replacement.
+save_original() {
+    if [ -f "$1" ]; then
+        mkdir -p "$tmp/backup/$(dirname "$1")"
+        cp -p "$1" "$tmp/backup/$1"
+    fi
+}
+save_original punk.toml
+save_original .punk/scaffold.lock
 show_diff punk.toml "$tmp/original/punk.toml" "$tmp/updated/punk.toml"
 edited=no
-for path in .punk/host/Cargo.toml .punk/host/src/lib.rs .punk/host/src/main.rs \
-    .punk/host/src/hermit.rs .punk/host/tests/punk.rs .punk/host/unikernel.sh; do
+changes=
+for path in $host_files; do
     before=$tmp/original/$path
     after=$tmp/updated/$path
     [ -f "$before" ] || before=/dev/null
     [ -f "$after" ] || after=/dev/null
     cmp -s "$before" "$after" && continue
+    save_original "$path"
     if [ "$before" = /dev/null ]; then
         [ ! -e "$path" ] || edited=yes
-    elif matches_scaffold "$path" "$before"; then
-        before=$path
+    elif matches_scaffold "$path" "$before" "$tmp/backup/$path"; then
+        before=$tmp/backup/$path
     else
         edited=yes
     fi
+    changes="$changes $path"
     show_diff "$path" "$before" "$after"
 done
 
@@ -99,3 +123,59 @@ esac
 show_diff "$schema" /dev/null "$tmp/updated/$schema"
 [ "$edited" = no ] || die "the local scaffold differs from this version. See the manual database setup guide."
 printf '%s\n' "Database setup instructions: see the punk server guide for $database. README.md is preserved." >&2
+[ "$mode" != --dry-run ] || exit 0
+[ ! -e .punk/host/Cargo.lock ] ||
+    die "upgrading a project with Cargo.lock still requires manual setup"
+if [ "$mode" != --yes ]; then
+    [ -t 0 ] || die "confirmation requires a terminal or --yes"
+    printf 'Apply these changes? [y/N] ' >&2
+    read -r reply || exit 1
+    case "$reply" in
+        y | Y | yes | YES) ;;
+        *) exit 0 ;;
+    esac
+fi
+
+cp -p "$tmp/backup/punk.toml" "$tmp/updated/punk.toml"
+cat "$here/server/$database.toml" >> "$tmp/updated/punk.toml"
+changes="$changes $schema .punk/scaffold.lock punk.toml"
+
+# Check again after the prompt. Refuse a plan that changed before any write.
+check_paths
+[ ! -e .punk/host/Cargo.lock ] || die ".punk/host/Cargo.lock appeared while planning"
+for path in $changes; do
+    if [ -f "$tmp/backup/$path" ]; then
+        cmp -s "$tmp/backup/$path" "$path" || die "$path changed while planning"
+    else
+        [ ! -e "$path" ] || die "$path appeared while planning"
+    fi
+done
+
+replace() {
+    source_file=$1
+    destination=$2
+    if [ ! -f "$source_file" ]; then
+        rm -f "$destination"
+        return
+    fi
+    staged=$(mktemp "$destination.punk-add.XXXXXX") || return 1
+    if cp -p "$source_file" "$staged" && mv -f "$staged" "$destination"; then
+        return 0
+    fi
+    rm -f "$staged"
+    return 1
+}
+
+applied=
+for path in $changes; do
+    if replace "$tmp/updated/$path" "$path"; then
+        applied="$path $applied"
+    else
+        for previous in $applied; do
+            replace "$tmp/backup/$previous" "$previous" ||
+                printf 'punk add db: could not restore %s\n' "$previous" >&2
+        done
+        die "could not apply $path"
+    fi
+done
+printf 'Added %s wiring. Review the generated files and run punk check --schema.\n' "$database"

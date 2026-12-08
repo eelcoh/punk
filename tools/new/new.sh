@@ -2,7 +2,7 @@
 # punk new: a new punk-lang app or package, with its agent instructions.
 #
 #     punk new <cli|server|tui|package> <name> [<folder>]
-#     punk new server --db postgres <name> [<folder>]
+#     punk new server --db postgres|mongo <name> [<folder>]
 #
 # Makes <folder> (default: <name>) with:
 #
@@ -15,6 +15,7 @@
 #                         may do: the compiler checks the code against it
 #                         (rule P501); (package) the modules it exposes
 #   src/schema.sql        (--db postgres) tables made by `punk check --schema`
+#   src/mongo.json        (--db mongo) collections and indexes made by `punk check --schema`
 #   src/capabilities.json (server) the capabilities used by the app
 #   .punk/host/           the Rust host for a server or terminal app
 #   AGENTS.md             what an agent needs to know (templates/<kind>)
@@ -37,7 +38,7 @@ die() { echo "punk new: $*" >&2; exit 1; }
 usage() {
     cat <<'EOF'
 usage: punk new <kind> <name> [<folder>]
-       punk new server --db postgres <name> [<folder>]
+       punk new server --db postgres|mongo <name> [<folder>]
 
   <kind>      cli     a command-line program (no Rust needed)
               server  an HTTP server (needs Rust: rustup.rs)
@@ -46,6 +47,7 @@ usage: punk new <kind> <name> [<folder>]
   <name>      lowercase letters, digits and -, such as notes or my-notes
   <folder>    where to make it (default: <name>)
   --db postgres  add Postgres wiring, migrations and database tests
+  --db mongo     add MongoDB wiring, schema and database tests
 EOF
 }
 
@@ -70,8 +72,10 @@ while [ $# -gt 0 ]; do
         --db)
             [ "$kind" = server ] || die "--db is only available for server apps"
             [ -z "$database" ] || die "--db may be given once"
-            [ "${2:-}" = postgres ] || die "--db expects postgres"
-            database=$2
+            case "${2:-}" in
+                postgres | mongo) database=$2 ;;
+                *) die "--db expects postgres or mongo" ;;
+            esac
             shift ;;
         --*) die "unknown option \"$1\"" ;;
         *)
@@ -146,12 +150,17 @@ project_entry=src/Main.punk
 server_host=http
 readme=$here/$kind/README.md
 postgres=false
+mongo=false
 unikernel_env=/dev/null
 if [ "$database" = postgres ]; then
     server_host=server
     readme=$here/server/README-postgres.md
     postgres=true
     unikernel_env=$here/server/unikernel-postgres.sh.in
+elif [ "$database" = mongo ]; then
+    server_host=mongo
+    readme=$here/server/README-mongo.md
+    mongo=true
 fi
 
 # Copies a template, filling in the names.
@@ -164,6 +173,7 @@ fill() {
         -e "s|@ambit@|$ambit|g" \
         -e "s|@punk:platforms/server/host@|$(punk_dep platforms/server/host)|g" \
         -e "s|@punk:platforms/server/postgres@|$(punk_dep platforms/server/postgres)|g" \
+        -e "s|@punk:platforms/server/mongo@|$(punk_dep platforms/server/mongo)|g" \
         -e "s|@punk:platforms/tui/host@|$(punk_dep platforms/tui/host)|g" \
         -e "s|@punk:platforms/server/hermit/vendor/ring@|$(punk_dep platforms/server/hermit/vendor/ring)|g" \
         -e "s|@punk:platforms/server/hermit/vendor/socket2@|$(punk_dep platforms/server/hermit/vendor/socket2)|g" \
@@ -171,6 +181,7 @@ fill() {
         -e "s|@punk:platforms/server/hermit/vendor/whoami@|$(punk_dep platforms/server/hermit/vendor/whoami)|g" \
         -e "s|@platform@|$kind|g" \
         -e "s|@postgres@|$postgres|g" \
+        -e "s|@mongo@|$mongo|g" \
         -e "s|@project-entry@|$project_entry|g" \
         -e "s|@rust@|$rust|g" \
         -e "s|@version@|$version|g" \
@@ -195,6 +206,9 @@ if [ "$kind" = server ]; then
     if [ "$postgres" = true ]; then
         cp "$here/server/schema.sql" "$folder/src/schema.sql"
         cat "$here/server/postgres.toml" >> "$folder/punk.toml"
+    elif [ "$mongo" = true ]; then
+        cp "$here/server/mongo.json" "$folder/src/mongo.json"
+        cat "$here/server/mongo.toml" >> "$folder/punk.toml"
     fi
     fill "$here/server/capabilities.json" "$folder/src/capabilities.json"
     fill "$here/server/Dockerfile" "$folder/Dockerfile"
@@ -206,7 +220,9 @@ if [ "$kind" = server ] || [ "$kind" = tui ]; then
     if [ "$kind" = server ]; then
         host_template="$here/server/$server_host"
         fill "$here/server/no_kv.rs" "$crate_dir/src/no_kv.rs"
-        fill "$here/server/unikernel.sh" "$crate_dir/unikernel.sh"
+        if [ "$mongo" != true ]; then
+            fill "$here/server/unikernel.sh" "$crate_dir/unikernel.sh"
+        fi
     fi
     # Cargo.toml.in: a template named Cargo.toml would be read by cargo as a
     # package when an app depends on this repository.
@@ -247,7 +263,7 @@ esac
 case "$kind" in
     cli | tui) echo "    cd $folder && punk run" ;;
     server)
-        if [ "$postgres" = true ]; then
+        if [ "$postgres" = true ] || [ "$mongo" = true ]; then
             echo "    cd $folder && punk run      # see README.md for the database"
         else
             echo "    cd $folder && punk run"

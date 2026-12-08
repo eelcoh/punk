@@ -533,6 +533,31 @@ test -f my-notes/src/capabilities.json
     test -x build/my-notes
 )
 
+"$punk" new server --db mongo my-links
+"$punk" fmt --check my-links/src/Main.punk
+"$punk" check my-links/src/Main.punk
+"$punk" check --schema my-links/src/Main.punk | grep -q 'src/capabilities.json is up to date'
+"$punk" test my-links/src/Main.punk
+grep -q "^FROM rust:$rust_channel-slim-trixie@sha256:[0-9a-f]\{64\} AS build\$" my-links/Dockerfile
+grep -q '^FROM gcr\.io/distroless/static-debian12:nonroot@sha256:[0-9a-f]\{64\}$' my-links/Dockerfile
+grep -q '"/my-links"' my-links/Dockerfile
+test -f my-links/.dockerignore
+test -f my-links/src/mongo.json
+test -f my-links/src/capabilities.json
+(
+    cd my-links
+    test ! -e server
+    test ! -e .punk/host/unikernel.sh
+    test -f .punk/host/Cargo.toml
+    grep -q '^\[capabilities.mongo\]' punk.toml
+    grep -qF '.allow_from_capabilities(my_links::CAPABILITIES)?;' .punk/host/src/main.rs
+    grep -qF 'database_with_capabilities' .punk/host/tests/punk.rs
+    grep -qF 'pub const SETTINGS: &[&str] = &[];' .punk/host/src/lib.rs
+    "$punk" test
+    "$punk" build
+    test -x build/my-links
+)
+
 "$punk" new tui counter
 (
     cd counter

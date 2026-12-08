@@ -137,4 +137,14 @@ server locks the process to its own port and the database's port (on Linux,
 with Landlock and seccomp), the image has no shell to break into, and the
 process has no rights in it.
 
+Apps created with `punk new server --db mongo` build the same distroless
+container image (passing `MONGO_URL` and `MONGO_DATABASE` instead of
+`DATABASE_OWNER_URL` and `DATABASE_URL`).
+
+For a working end-to-end reference of building the generated `Dockerfile`
+for both Postgres and Mongo, checking that the image runs as non-root and
+contains no shell, and smoke-testing it next to a database container, see the
+[`container` CI job](https://github.com/eelcoh/punk/blob/main/.github/workflows/punk.yml)
+and [`test/container.sh`](https://github.com/eelcoh/punk/blob/main/test/container.sh).
+
 Next: the same server [as a unikernel](unikernel.md).

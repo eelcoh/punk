@@ -183,16 +183,14 @@ impl Driver {
     }
 
     fn turn(&mut self, handle: &Handle, max_wait: Option<Duration>) {
-        // Hermit 0.13.2 can miss eventfd readiness between checking the counter
-        // and registering a reader in its poll implementation. Recheck the
-        // descriptors periodically so a lost notification cannot park the
-        // reactor until an unrelated socket event or timer.
+        // Hermit 0.13.2 can stall in a blocking poll even with a short
+        // timeout. Sample readiness without parking inside the syscall.
         #[cfg(target_os = "hermit")]
-        let max_wait = Some(
-            max_wait
-                .unwrap_or(Duration::MAX)
-                .min(Duration::from_millis(25)),
-        );
+        let idle_wait = max_wait
+            .unwrap_or(Duration::MAX)
+            .min(Duration::from_millis(10));
+        #[cfg(target_os = "hermit")]
+        let max_wait = Some(Duration::ZERO);
         debug_assert!(!handle.registrations.is_shutdown(&handle.synced.lock()));
 
         handle.release_pending_registrations();
@@ -215,6 +213,11 @@ impl Driver {
                 // just return from the park, as there would be nothing, which wakes us up.
             }
             Err(e) => panic!("unexpected error when polling the I/O driver: {e:?}"),
+        }
+
+        #[cfg(target_os = "hermit")]
+        if events.is_empty() && !idle_wait.is_zero() {
+            std::thread::sleep(idle_wait);
         }
 
         // Process all the events that came in, dispatching appropriately

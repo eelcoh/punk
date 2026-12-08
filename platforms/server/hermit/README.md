@@ -23,7 +23,7 @@ whoami = { path = ".../platforms/server/hermit/vendor/whoami" }
 |---------|---------|-------------------------|
 | ring    | 0.17.14 | `build.rs`: x86-64 Hermit gets the ELF assembly, as Linux (same ABI); its C is built without `-fstack-protector` (Hermit has no `__stack_chk_fail`) |
 | socket2 | 0.6.5   | Hermit is built like WASI preview 2: the `sys/unix.rs` code on Hermit's `libc`, without the options Hermit doesn't have; the types and constants its `libc` lacks are defined in `sys/unix.rs` (the kernel answers them with EINVAL); `fcntl` with its third argument |
-| tokio   | 1.54.1  | the `std::os::fd` traits for `TcpStream`, `TcpListener` and `TcpSocket` on Hermit; `libc` on Hermit; a connect checks the peer instead of `SO_ERROR`, which Hermit's kernel doesn't have. The I/O reactor also bounds each poll to 25 ms on Hermit so a missed eventfd notification cannot leave it parked indefinitely |
+| tokio   | 1.54.1  | the `std::os::fd` traits for `TcpStream`, `TcpListener` and `TcpSocket` on Hermit; `libc` on Hermit; a connect checks the peer instead of `SO_ERROR`, which Hermit's kernel doesn't have. The I/O reactor samples readiness without blocking in Hermit’s poll syscall and sleeps briefly between empty polls |
 | whoami  | 2.1.3   | `OsStringExt` from `std::os::hermit` |
 
 Besides these, `punk-server-postgres` turns TCP keepalive off on Hermit:

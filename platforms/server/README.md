@@ -361,8 +361,15 @@ Unix socket) is `disable` (nothing crosses a network), and any other is
 always checked, for its host name, also with `require` (where libpq checks
 nothing): against Mozilla's list of authorities (built in, so it works in an
 image without `/etc/ssl`), or only the authorities in the PEM file
-`sslrootcert=<file>` names (a cloud's own, or yours). The file is read when
-the pool is made, before the lockdown.
+`sslrootcert=<file>` names (a cloud's own, or yours), or only the
+base64-encoded PEM certificate(s) in `DATABASE_CA` (runtime env var on Linux
+and containers via `Postgres::new_with_ca` / `Owner::connect_with_ca`; on
+Hermit, embedded into the unikernel image at build time from `DATABASE_CA` or
+`ca.pem` next to `punk.toml` via `Postgres::new_with_ca_pem` /
+`Owner::connect_with_ca_pem`, see [ADR 0019](../../docs/adr/0019-hermit-database-ca.md)).
+Setting `sslrootcert` or a custom CA replaces the bundled roots rather than
+adding to them, and setting both is a startup error. `sslrootcert` is read
+when the pool is made, before the lockdown.
 
 It is a pool of at most `max` connections: a query takes a free one, or
 opens one, or waits up to 5 seconds (then `PgErr { code = "53300" }`). A
@@ -752,9 +759,12 @@ deployment. [ADR 0010](../../docs/adr/0010-incoming-request-timeout.md)
 
 ## Not there yet
 
-- **Postgres TLS and Hermit.** Custom CA files through `sslrootcert` are
-  available on file-backed hosts. Hermit uses bundled roots. DNS coverage
-  on Hermit and Postgres client certificates are tracked in
+- **Postgres TLS and Hermit.** Custom CA certificates work through
+  `sslrootcert=<file>` (file-backed hosts), runtime `DATABASE_CA`
+  (base64-encoded PEM on Linux and containers), or build-time `ca.pem` /
+  `DATABASE_CA` embedded into the Hermit image ([ADR 0019](../../docs/adr/0019-hermit-database-ca.md));
+  all replace bundled roots. Hermit DNS + TLS verification is covered in
+  `test/hermit.sh`. Postgres client certificates (mTLS) are tracked in
   [#162](https://github.com/eelcoh/punk/issues/162). See [Hermit notes](hermit/README.md).
 - **Mongo aggregation and schemas.** `Mongo.group` groups on one field.
   Index and validator declarations belong to the app entry point (P304).

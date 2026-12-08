@@ -91,15 +91,32 @@ with `std::env::var`, as `main.rs` does. A value there can't contain a space. Se
 `DATABASE_URL` and `DATABASE_OWNER_URL` yourself for another database:
 
 ```sh
-DATABASE_OWNER_URL='postgres://notes_owner:...@203.0.113.7/notes' \
-DATABASE_URL='postgres://notes_app:...@203.0.113.7/notes' \
-    sh unikernel.sh
+DATABASE_OWNER_URL='postgres://notes_owner:...@db.example.com/notes' \
+DATABASE_URL='postgres://notes_app:...@db.example.com/notes' \
+    sh .punk/host/unikernel.sh
 ```
 
-TLS works as in the container, with one difference: a unikernel has no files,
-so `sslrootcert=<file>` can't be used, and the database's certificate has to
-be signed by an authority browsers trust. Give an IP address in the URL for
-now: names of hosts go through Hermit's DNS, which isn't tested yet.
+TLS and DNS work as in the container, with one difference: a unikernel has no
+files, so `sslrootcert=<file>` can't be used. By default the server verifies
+the database's certificate against Mozilla's bundled root authorities. For a
+database with a private or cloud-specific certificate authority, put the PEM
+file as `ca.pem` next to `punk.toml`, or pass it base64-encoded in
+`DATABASE_CA` when building the image:
+
+```sh
+DATABASE_CA="$(base64 < ca.pem | tr -d '\n')" \
+DATABASE_OWNER_URL='postgres://notes_owner:...@db.example.com/notes?sslmode=verify-full' \
+DATABASE_URL='postgres://notes_app:...@db.example.com/notes?sslmode=verify-full' \
+    sh .punk/host/unikernel.sh
+```
+
+`build.rs` embeds the CA into the unikernel image (rather than passing it on
+QEMU's `-append` line, whose loader allocator caps the command line below
+typical CA sizes; see [ADR 0019](https://github.com/eelcoh/punk/blob/main/docs/adr/0019-hermit-database-ca.md)).
+On Linux, `DATABASE_CA` is read from the environment at runtime. In both cases
+a custom CA replaces the bundled root authorities (it does not add to them),
+and setting both `sslrootcert` and `DATABASE_CA` (or both `DATABASE_CA` and
+`ca.pem`) is an error.
 
 ## What is different from the container
 

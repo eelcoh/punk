@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-hermit`, for x86_64-unknown-linux-gnu
 
-86 crates ship: 0 from this workspace, 86 from outside it with 617,448 lines of Rust. 13 more run at build time.
+86 crates ship: 0 from this workspace, 86 from outside it with 617,827 lines of Rust. 13 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -64,7 +64,7 @@ What each program built here contains, and what runs while it's built. Generated
 | punk-roc-abi | 0.1.0 | path | 1,571 | unsafe | - |
 | punk-server | 0.1.0 | path | 4,219 | unsafe | - |
 | punk-server-http | 0.1.0 | path | 1,115 |  | - |
-| punk-server-postgres | 0.1.0 | path | 2,475 |  | - |
+| punk-server-postgres | 0.1.0 | path | 2,789 |  | - |
 | rand | 0.10.4 | crates.io | 9,528 | unsafe | - |
 | rand_core | 0.10.1 | crates.io | 992 |  | - |
 | ring | 0.17.14 | path | 22,740 | unsafe | env, fs, process |
@@ -82,7 +82,7 @@ What each program built here contains, and what runs while it's built. Generated
 | subtle | 2.6.1 | crates.io | 931 | unsafe | - |
 | thiserror | 2.0.21 | crates.io | 629 |  | env, fs, process, terminate |
 | tinyvec | 1.13.3 | crates.io | 5,790 |  | - |
-| tokio | 1.54.1 | path | 93,459 | unsafe | - |
+| tokio | 1.54.1 | path | 93,524 | unsafe | - |
 | tokio-postgres | 0.7.18 | crates.io | 7,871 |  | - |
 | tokio-postgres-rustls | 0.14.0 | crates.io | 367 |  | - |
 | tokio-rustls | 0.26.6 | crates.io | 2,033 |  | - |
@@ -117,7 +117,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-hermit`, for x86_64-unknown-hermit
 
-92 crates ship: 0 from this workspace, 92 from outside it with 642,905 lines of Rust. 12 more run at build time.
+92 crates ship: 0 from this workspace, 92 from outside it with 643,284 lines of Rust. 12 more run at build time.
 
 Hermit kernel features (each adds kernel code to the image): acpi, dhcpv4, dns, pci, tcp, virtio-net. The kernel itself is built by `hermit`'s build script and isn't counted here.
 
@@ -179,7 +179,7 @@ Hermit kernel features (each adds kernel code to the image): acpi, dhcpv4, dns, 
 | punk-roc-abi | 0.1.0 | path | 1,571 | unsafe | - |
 | punk-server | 0.1.0 | path | 4,219 | unsafe | - |
 | punk-server-http | 0.1.0 | path | 1,115 |  | - |
-| punk-server-postgres | 0.1.0 | path | 2,475 |  | - |
+| punk-server-postgres | 0.1.0 | path | 2,789 |  | - |
 | rand | 0.10.4 | crates.io | 9,528 | unsafe | - |
 | rand_core | 0.10.1 | crates.io | 992 |  | - |
 | ring | 0.17.14 | path | 22,740 | unsafe | env, fs, process |
@@ -197,7 +197,7 @@ Hermit kernel features (each adds kernel code to the image): acpi, dhcpv4, dns, 
 | subtle | 2.6.1 | crates.io | 931 | unsafe | - |
 | thread_local | 1.1.10 | crates.io | 1,034 | not checked by cackle | - |
 | tinyvec | 1.13.3 | crates.io | 5,790 |  | - |
-| tokio | 1.54.1 | path | 93,459 | unsafe | - |
+| tokio | 1.54.1 | path | 93,524 | unsafe | - |
 | tokio-postgres | 0.7.18 | crates.io | 7,871 |  | - |
 | tokio-postgres-rustls | 0.14.0 | crates.io | 367 |  | - |
 | tokio-rustls | 0.26.6 | crates.io | 2,033 |  | - |

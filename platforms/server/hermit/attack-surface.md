@@ -187,7 +187,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 | build time | version | from | lines | may use |
 |---|---|---|--:|---|
-| array-const-fn-init | 0.1.1 | crates.io | 77 |  |
+| array-const-fn-init | 0.1.1 | crates.io | 77 | proc macro |
 | async-trait | 0.1.92 | crates.io | 1,124 | unsafe, proc macro |
 | autocfg | 1.5.1 | crates.io | 830 |  |
 | cc | 1.11.3 | crates.io | 10,700 | unsafe |

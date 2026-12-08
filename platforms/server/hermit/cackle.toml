@@ -575,3 +575,7 @@ allow_unsafe = true
 [pkg.zerovec-derive]
 allow_proc_macro = true
 allow_unsafe = true
+
+# Compile-time array initialization used by prefix-trie through Hickory.
+[pkg.array-const-fn-init]
+allow_proc_macro = true

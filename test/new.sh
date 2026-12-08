@@ -537,6 +537,28 @@ PY
         exit 1
     fi
     test ! -e src/schema.sql
+    # Fail a late replacement after several host files have changed.
+    cp -R .punk "$work/add-db-original"
+    cp punk.toml "$work/add-db-manifest"
+    mkdir "$work/add-db-failure-bin"
+    real_mv=$(command -v mv)
+    export real_mv
+    cat > "$work/add-db-failure-bin/mv" <<'EOF'
+#!/bin/sh
+for arg; do destination=$arg; done
+[ "$destination" != src/schema.sql ] || exit 1
+exec "$real_mv" "$@"
+EOF
+    chmod +x "$work/add-db-failure-bin/mv"
+    if PATH="$work/add-db-failure-bin:$PATH" "$punk" add db postgres --yes > "$work/add-db-rollback" 2>&1; then
+        echo "punk add db ignored the write failure" >&2
+        exit 1
+    fi
+    grep -q 'could not apply src/schema.sql' "$work/add-db-rollback"
+    diff -r "$work/add-db-original" .punk
+    cmp "$work/add-db-manifest" punk.toml
+    test ! -e src/schema.sql
+
     "$punk" build
     test -f .punk/host/Cargo.lock
     printf '{}\n' > src/capabilities.json
@@ -546,8 +568,22 @@ PY
     cmp src/Main.punk "$work/add-db-main"
     grep -q '^\[capabilities.postgres\]' punk.toml
     test -f src/schema.sql
+    "$punk" test
 )
 check_scaffold_lock add-db-http
+
+"$punk" new server add-db-mongo
+(
+    cd add-db-mongo
+    cp src/Main.punk "$work/add-db-mongo-main"
+    "$punk" add db mongo --yes > "$work/add-db-mongo-apply"
+    grep -q '^\[capabilities.mongo\]' punk.toml
+    test -f src/mongo.json
+    test ! -e .punk/host/unikernel.sh
+    cmp "$work/add-db-mongo-main" src/Main.punk
+    "$punk" test
+)
+check_scaffold_lock add-db-mongo
 
 "$punk" new server --db postgres my-notes
 check_scaffold_lock my-notes

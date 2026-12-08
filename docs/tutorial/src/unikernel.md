@@ -91,15 +91,27 @@ with `std::env::var`, as `main.rs` does. A value there can't contain a space. Se
 `DATABASE_URL` and `DATABASE_OWNER_URL` yourself for another database:
 
 ```sh
-DATABASE_OWNER_URL='postgres://notes_owner:...@203.0.113.7/notes' \
-DATABASE_URL='postgres://notes_app:...@203.0.113.7/notes' \
-    sh unikernel.sh
+DATABASE_OWNER_URL='postgres://notes_owner:...@db.example.com/notes' \
+DATABASE_URL='postgres://notes_app:...@db.example.com/notes' \
+    sh .punk/host/unikernel.sh
 ```
 
-TLS works as in the container, with one difference: a unikernel has no files,
-so `sslrootcert=<file>` can't be used, and the database's certificate has to
-be signed by an authority browsers trust. Give an IP address in the URL for
-now: names of hosts go through Hermit's DNS, which isn't tested yet.
+TLS and DNS work as in the container, with one difference: a unikernel has no
+files, so `sslrootcert=<file>` can't be used. By default the server verifies
+the database's certificate against Mozilla's bundled root authorities. For a
+database with a private or cloud-specific certificate authority, pass the PEM
+certificate(s) base64-encoded in `DATABASE_CA` (this works on Linux too):
+
+```sh
+DATABASE_CA="$(base64 < ca.pem | tr -d '\n')" \
+DATABASE_OWNER_URL='postgres://notes_owner:...@db.example.com/notes?sslmode=verify-full' \
+DATABASE_URL='postgres://notes_app:...@db.example.com/notes?sslmode=verify-full' \
+    sh .punk/host/unikernel.sh
+```
+
+When `DATABASE_CA` is set it replaces the bundled root authorities (it does not
+add to them), and setting both `sslrootcert` and `DATABASE_CA` is a startup
+error.
 
 ## What is different from the container
 

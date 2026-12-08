@@ -13,8 +13,11 @@
 //! In each mode with TLS the server's certificate must be valid for its host name and signed by
 //! a certificate authority punk trusts, also with `require` (where libpq checks nothing). Those
 //! are the authorities of Mozilla's list (`webpki-roots`, built in, so an image without
-//! `/etc/ssl` works), or the ones in the PEM file `sslrootcert=<file>` names (a cloud's own
-//! authority, or yours), and then only those.
+//! `/etc/ssl` works), the ones in the PEM file `sslrootcert=<file>` names (a cloud's own
+//! authority, or yours), or the PEM certificate(s) in `DATABASE_CA` (base64-encoded, for
+//! environments without a filesystem such as Hermit, or Linux). When `sslrootcert` or
+//! `DATABASE_CA` is set it replaces Mozilla's list rather than adding to it; setting both is an
+//! error at startup.
 
 use std::sync::Arc;
 
@@ -34,7 +37,19 @@ pub(crate) struct Settings {
 
 /// Reads `url` (`postgres://...` or `host=... user=...`), with the TLS settings above.
 pub(crate) fn settings(url: &str) -> Result<Settings, DbError> {
+    settings_with_ca(url, None)
+}
+
+/// Reads `url` together with an optional `DATABASE_CA` value (base64-encoded PEM certificates).
+/// Setting both `sslrootcert` in `url` and `ca_b64` is an error.
+pub(crate) fn settings_with_ca(url: &str, ca_b64: Option<&str>) -> Result<Settings, DbError> {
     let (url, mode, root_cert) = take_tls_options(url)?;
+    if root_cert.is_some() && ca_b64.is_some() {
+        return Err(DbError::new(
+            "08000",
+            "both sslrootcert and DATABASE_CA are set: use one or the other",
+        ));
+    }
     let mut config: postgres::Config = url.parse().map_err(|e: postgres::Error| {
         DbError::new("08000", format!("bad connection string: {e}"))
     })?;
@@ -52,16 +67,69 @@ pub(crate) fn settings(url: &str) -> Result<Settings, DbError> {
             ));
         }
     };
-    let tls = connector(root_cert.as_deref())?;
+    let tls = connector_with_ca(root_cert.as_deref(), ca_b64)?;
     Ok(Settings { config, tls })
 }
 
 /// A connector that checks certificates against `root_cert` (a PEM file), or Mozilla's list.
 pub(crate) fn connector(root_cert: Option<&str>) -> Result<MakeRustlsConnect, DbError> {
+    connector_with_ca(root_cert, None)
+}
+
+/// A connector that checks certificates against `root_cert` (a PEM file), `ca_b64` (base64-encoded
+/// PEM from `DATABASE_CA`), or Mozilla's list. Setting both `root_cert` and `ca_b64` is an error.
+pub(crate) fn connector_with_ca(
+    root_cert: Option<&str>,
+    ca_b64: Option<&str>,
+) -> Result<MakeRustlsConnect, DbError> {
+    let roots = root_store_with_ca(root_cert, ca_b64)?;
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| DbError::new("08000", format!("TLS: {e}")))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(MakeRustlsConnect::new(config))
+}
+
+fn root_store_with_ca(
+    root_cert: Option<&str>,
+    ca_b64: Option<&str>,
+) -> Result<RootCertStore, DbError> {
     let mut roots = RootCertStore::empty();
-    match root_cert {
-        None | Some("system") => roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()),
-        Some(file) => {
+    match (root_cert, ca_b64) {
+        (Some(_), Some(_)) => {
+            return Err(DbError::new(
+                "08000",
+                "both sslrootcert and DATABASE_CA are set: use one or the other",
+            ));
+        }
+        (None, Some(b64)) => {
+            let pem = decode_base64_ca(b64)?;
+            let certs = CertificateDer::pem_slice_iter(&pem)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| {
+                    DbError::new(
+                        "08000",
+                        "DATABASE_CA: could not parse PEM certificate(s) from decoded value",
+                    )
+                })?;
+            if certs.is_empty() {
+                return Err(DbError::new(
+                    "08000",
+                    "DATABASE_CA: no PEM certificate found in decoded value",
+                ));
+            }
+            for cert in certs {
+                roots
+                    .add(cert)
+                    .map_err(|e| DbError::new("08000", format!("DATABASE_CA: {e}")))?;
+            }
+        }
+        (None | Some("system"), None) => {
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        }
+        (Some(file), None) => {
             let bad = |e: &dyn std::fmt::Display| {
                 DbError::new("08000", format!("sslrootcert={file}: {e}"))
             };
@@ -77,13 +145,64 @@ pub(crate) fn connector(root_cert: Option<&str>) -> Result<MakeRustlsConnect, Db
             }
         }
     }
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(|e| DbError::new("08000", format!("TLS: {e}")))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Ok(MakeRustlsConnect::new(config))
+    Ok(roots)
+}
+
+/// Decodes standard RFC 4648 base64 (ignoring ASCII whitespace) without echoing the input in
+/// errors so certificate material is never logged.
+fn decode_base64_ca(input: &str) -> Result<Vec<u8>, DbError> {
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if clean.is_empty() {
+        return Err(DbError::new("08000", "DATABASE_CA is empty"));
+    }
+    if !clean.len().is_multiple_of(4) {
+        return Err(DbError::new("08000", "DATABASE_CA: invalid base64"));
+    }
+    let val = |b: u8| -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity(clean.len() / 4 * 3);
+    for (idx, chunk) in clean.chunks_exact(4).enumerate() {
+        let is_last = idx + 1 == clean.len() / 4;
+        let a =
+            val(chunk[0]).ok_or_else(|| DbError::new("08000", "DATABASE_CA: invalid base64"))?;
+        let b =
+            val(chunk[1]).ok_or_else(|| DbError::new("08000", "DATABASE_CA: invalid base64"))?;
+        match (chunk[2], chunk[3]) {
+            (b'=', b'=') if is_last => {
+                if (b & 0x0f) != 0 {
+                    return Err(DbError::new("08000", "DATABASE_CA: invalid base64"));
+                }
+                out.push((a << 2) | (b >> 4));
+            }
+            (c_byte, b'=') if is_last => {
+                let c = val(c_byte)
+                    .ok_or_else(|| DbError::new("08000", "DATABASE_CA: invalid base64"))?;
+                if (c & 0x03) != 0 {
+                    return Err(DbError::new("08000", "DATABASE_CA: invalid base64"));
+                }
+                out.push((a << 2) | (b >> 4));
+                out.push((b << 4) | (c >> 2));
+            }
+            (c_byte, d_byte) => {
+                let c = val(c_byte)
+                    .ok_or_else(|| DbError::new("08000", "DATABASE_CA: invalid base64"))?;
+                let d = val(d_byte)
+                    .ok_or_else(|| DbError::new("08000", "DATABASE_CA: invalid base64"))?;
+                out.push((a << 2) | (b >> 4));
+                out.push((b << 4) | (c >> 2));
+                out.push((c << 6) | d);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Whether each host of the connection string is this machine.
@@ -239,5 +358,96 @@ mod tests {
             "{}",
             e.message
         );
+    }
+
+    #[test]
+    fn both_sslrootcert_and_database_ca_is_an_error() {
+        for url in [
+            "postgres://app@db/notes?sslrootcert=/ca.pem",
+            "postgres://app@db/notes?sslrootcert=system",
+            "postgres://app@db/notes?sslmode=disable&sslrootcert=/ca.pem",
+        ] {
+            let Err(e) = settings_with_ca(url, Some("AAAA")) else {
+                panic!("expected an error for {url}");
+            };
+            assert_eq!(e.code, "08000");
+            assert!(
+                e.message.contains("sslrootcert") && e.message.contains("DATABASE_CA"),
+                "{}",
+                e.message
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_database_ca_fails_without_echoing_input() {
+        let secret_marker = "TOP_SECRET_CA_PAYLOAD_12345";
+        let Err(e) = settings_with_ca("postgres://app@db/notes", Some(secret_marker)) else {
+            panic!("expected invalid base64 error");
+        };
+        assert_eq!(e.code, "08000");
+        assert!(e.message.contains("DATABASE_CA"), "{}", e.message);
+        assert!(!e.message.contains(secret_marker), "{}", e.message);
+
+        let Err(empty) = settings_with_ca("postgres://app@db/notes", Some("   \n\t ")) else {
+            panic!("expected empty DATABASE_CA error");
+        };
+        assert!(empty.message.contains("DATABASE_CA is empty"));
+
+        // Valid base64 ("hello world") that contains no PEM certificate.
+        let Err(no_pem) = settings_with_ca("postgres://app@db/notes", Some("aGVsbG8gd29ybGQ="))
+        else {
+            panic!("expected missing PEM error");
+        };
+        assert!(
+            no_pem.message.contains("no PEM certificate"),
+            "{}",
+            no_pem.message
+        );
+    }
+
+    #[test]
+    fn base64_decoder_handles_padding_and_whitespace() {
+        assert_eq!(decode_base64_ca("Zg==").unwrap(), b"f");
+        assert_eq!(decode_base64_ca("Zm8=").unwrap(), b"fo");
+        assert_eq!(decode_base64_ca("Zm9v").unwrap(), b"foo");
+        assert_eq!(decode_base64_ca("  Zm9v\nYmFy \r\n").unwrap(), b"foobar");
+        // Reject non-canonical padding bits and misplaced padding.
+        assert!(decode_base64_ca("Zh==").is_err());
+        assert!(decode_base64_ca("Zm9=").is_err());
+        assert!(decode_base64_ca("Zg==Zm9v").is_err());
+        assert!(decode_base64_ca("abc").is_err());
+    }
+
+    #[test]
+    fn database_ca_replaces_bundled_roots() {
+        // Throwaway public self-signed test CA certificate (no private key exists anywhere).
+        const TEST_CA_B64: &str = concat!(
+            "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJqakNDQVRPZ0F3SUJBZ0lVRnhSVXNKTEJ5TjdQVzhyeENuSlBjaWZjQmtrd0NnWUlLb1pJemowRUF3SXcK",
+            "SERFYU1CZ0dBMVVFQXd3UmNIVnVheTExYm1sMExYUmxjM1F0WTJFd0hoY05Nall4TWpBNE1UQXhPVEUxV2hjTgpNell4TWpBMU1UQXhPVEUxV2pBY01Sb3dHQVlE",
+            "VlFRRERCRndkVzVyTFhWdWFYUXRkR1Z6ZEMxallUQlpNQk1HCkJ5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEEwSUFCT29tdWdKS1FzcXdnaVp2Ymtvek5uOHMxVm9m",
+            "Wlgxam9GdUUKbERtMkJQYU53dlpQcXRMVVYwSjJKQzdnd29YdzM0THpUOGd3VmdHV05Pck5xZE1VU1g2alV6QlJNQjBHQTFVZApEZ1FXQkJSMFlLd0dkeXFSYTNl",
+            "M0dKUHZnazVXOGk2bkhqQWZCZ05WSFNNRUdEQVdnQlIwWUt3R2R5cVJhM2UzCkdKUHZnazVXOGk2bkhqQVBCZ05WSFJNQkFmOEVCVEFEQVFIL01Bb0dDQ3FHU000",
+            "OUJBTUNBMGtBTUVZQ0lRQ1kKV1loRlhEY25Xc3ExSWxQNmpPZjI2M0h0eWRxSkZYbnRJb1lpR01yNTJ3SWhBUHlGbUVFa21NUDd1OWFuL1cwNgpWdTFrK2dST1RR",
+            "S215cXo1NTJJaVlYUm4KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=",
+        );
+
+        let bundled = root_store_with_ca(None, None).unwrap();
+        assert!(bundled.len() > 100);
+
+        let custom = root_store_with_ca(None, Some(TEST_CA_B64)).unwrap();
+        assert_eq!(custom.len(), 1);
+
+        // Whitespace-wrapped base64 and full settings_with_ca path work.
+        let wrapped = format!("  {}\n  {}\r\n", &TEST_CA_B64[..40], &TEST_CA_B64[40..]);
+        assert!(settings_with_ca("postgres://app@db.example.com/notes", Some(&wrapped)).is_ok());
+
+        // Multi-certificate PEM bundle loads every certificate and still replaces bundled roots.
+        let pem = decode_base64_ca(TEST_CA_B64).unwrap();
+        let mut two_pems = pem.clone();
+        two_pems.extend_from_slice(&pem);
+        let two_b64 = crate::tests::encode_base64(&two_pems);
+        let custom_two = root_store_with_ca(None, Some(&two_b64)).unwrap();
+        assert_eq!(custom_two.len(), 2);
     }
 }

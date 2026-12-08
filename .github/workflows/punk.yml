@@ -405,7 +405,10 @@ jobs:
           scope: hermit
           key-hash: ${{ hashFiles('examples/tutorial/notes/server/rust-toolchain.toml', 'examples/tutorial/notes/server/Cargo.lock', 'examples/tutorial/notes/server/unikernel.sh') }}
       - name: Install QEMU
-        run: sudo apt-get update -q && sudo apt-get install -y -q qemu-system-x86
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q qemu-system-x86
+          # Ubuntu 24.04 restricts unprivileged user namespaces, which test/hermit.sh uses for isolated DNS.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: The notes API as a Hermit unikernel
         run: sh test/hermit.sh
 

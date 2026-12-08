@@ -68,8 +68,9 @@ docker run --rm -p 8080:8080 \
 
 A database that isn't on the same computer gets TLS, and its certificate is checked against
 the authorities browsers trust. Add `sslrootcert=/certs/ca.pem` to the URLs (and
-`-v "$PWD/certs:/certs:ro"`) for a database with a certificate authority of its own, or
-`sslmode=disable` for one on a private network without TLS.
+`-v "$PWD/certs:/certs:ro"`) or pass `DATABASE_CA` (base64-encoded PEM, replacing the bundled
+roots) for a database with a certificate authority of its own, or `sslmode=disable` for one
+on a private network without TLS.
 
 ## As a unikernel
 
@@ -85,7 +86,8 @@ sh .punk/host/unikernel.sh
 It builds the image (the first time it also adds Rust's standard library for
 Hermit) and boots it, on http://localhost:8080 as before. Without settings it
 uses Postgres on this computer, which the VM reaches at 10.0.2.2; elsewhere,
-set `DATABASE_URL` and `DATABASE_OWNER_URL`.
+set `DATABASE_URL` and `DATABASE_OWNER_URL` (and `DATABASE_CA`, base64-encoded
+PEM, if the database uses a custom certificate authority).
 
 ## Change it
 

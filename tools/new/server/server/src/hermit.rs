@@ -36,6 +36,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let url = needed("DATABASE_URL")?;
     let owner_url = needed("DATABASE_OWNER_URL")?;
+    let ca = match std::env::var("DATABASE_CA") {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => return Err("DATABASE_CA: not valid UTF-8".into()),
+    };
     let port: u16 = std::env::var("PORT")
         .unwrap_or("8080".to_owned())
         .parse()
@@ -46,13 +51,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         threads: 4,
         queue: 64,
     };
-    let database = Postgres::new(&url, listen.threads).map_err(|e| format!("DATABASE_URL: {e}"))?;
+    let database = Postgres::new_with_ca(&url, listen.threads, ca.as_deref())
+        .map_err(|e| format!("DATABASE_URL: {e}"))?;
     let app_role = database
         .user()
         .ok_or("DATABASE_URL names no user")?
         .to_owned();
 
-    let owner = Owner::connect(&owner_url)
+    let owner = Owner::connect_with_ca(&owner_url, ca.as_deref())
         .map_err(|e| format!("DATABASE_OWNER_URL (the role that owns the tables): {e}"))?;
     let applied = owner.migrate(@crate@::SCHEMA)?;
     for version in applied {

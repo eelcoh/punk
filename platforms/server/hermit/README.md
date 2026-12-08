@@ -45,9 +45,12 @@ leaves `vendor/`.
 
 ## What doesn't work yet on Hermit
 
-- `sslrootcert`: a unikernel has no files, so a database's certificate has to
-  be signed by an authority of Mozilla's list (`webpki-roots`), or the
-  connection has no TLS (`sslmode=disable`, on a private network).
-- Names of hosts are resolved with Hermit's DNS (the `dns` feature of the
-  kernel), which isn't tested yet: an IP address in the URL always works.
+- `sslrootcert=<file>`: a unikernel has no files, so pass custom CA PEM
+  certificate(s) base64-encoded in `DATABASE_CA` instead (which replaces the
+  bundled `webpki-roots`; setting both `sslrootcert` and `DATABASE_CA` is a
+  startup error). Without `DATABASE_CA`, TLS verifies against Mozilla's
+  bundled roots (`webpki-roots`), and host names are resolved through Hermit's
+  DNS (`dns` kernel feature, covered with TLS verification in `test/hermit.sh`).
+- Postgres client certificates (mTLS): tracked in
+  [#162](https://github.com/eelcoh/punk/issues/162).
 - Mongo: its driver needs more of tokio than this.

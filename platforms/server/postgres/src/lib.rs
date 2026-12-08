@@ -81,7 +81,14 @@ impl Postgres {
     /// the first query comes, so it can be made while the database is still starting. TLS as
     /// [`tls`] says: `sslmode` and `sslrootcert` in `url`.
     pub fn new(url: &str, max: usize) -> Result<Self, DbError> {
-        let settings = tls::settings(url)?;
+        Self::new_with_ca(url, max, None)
+    }
+
+    /// Like [`Postgres::new`], with an optional base64-encoded PEM CA bundle (`DATABASE_CA`) that
+    /// replaces the bundled trust roots. Setting both `sslrootcert` in `url` and `ca_b64` is an
+    /// error.
+    pub fn new_with_ca(url: &str, max: usize, ca_b64: Option<&str>) -> Result<Self, DbError> {
+        let settings = tls::settings_with_ca(url, ca_b64)?;
         Ok(Self::with_tls(settings.config, settings.tls, max))
     }
 
@@ -470,7 +477,14 @@ pub struct Owner {
 impl Owner {
     /// Connects to the database at `url`, with TLS as for [`Postgres::new`].
     pub fn connect(url: &str) -> Result<Self, DbError> {
-        let tls::Settings { mut config, tls } = tls::settings(url)?;
+        Self::connect_with_ca(url, None)
+    }
+
+    /// Connects as the tables' owner with an optional base64-encoded PEM CA bundle (`DATABASE_CA`)
+    /// that replaces the bundled trust roots. Setting both `sslrootcert` in `url` and `ca_b64` is
+    /// an error.
+    pub fn connect_with_ca(url: &str, ca_b64: Option<&str>) -> Result<Self, DbError> {
+        let tls::Settings { mut config, tls } = tls::settings_with_ca(url, ca_b64)?;
         if config.get_connect_timeout().is_none() {
             config.connect_timeout(Duration::from_secs(5));
         }
@@ -1582,7 +1596,7 @@ fn db_error(e: postgres::Error) -> DbError {
                 );
             } else if message.contains("UnknownIssuer") {
                 message.push_str(
-                    " (punk checks the server's certificate: give the authority that signed it with sslrootcert=<file.pem>)",
+                    " (punk checks the server's certificate: give the authority that signed it with sslrootcert=<file.pem> or DATABASE_CA)",
                 );
             }
             DbError::new(e.code().map(|c| c.code()).unwrap_or("08000"), message)

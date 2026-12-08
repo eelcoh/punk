@@ -361,8 +361,13 @@ Unix socket) is `disable` (nothing crosses a network), and any other is
 always checked, for its host name, also with `require` (where libpq checks
 nothing): against Mozilla's list of authorities (built in, so it works in an
 image without `/etc/ssl`), or only the authorities in the PEM file
-`sslrootcert=<file>` names (a cloud's own, or yours). The file is read when
-the pool is made, before the lockdown.
+`sslrootcert=<file>` names (a cloud's own, or yours), or only the
+base64-encoded PEM certificate(s) in `DATABASE_CA` (works on both Linux and
+Hermit, where there is no filesystem; pass it via
+`Postgres::new_with_ca` / `Owner::connect_with_ca`). Setting `sslrootcert`
+or `DATABASE_CA` replaces the bundled roots rather than adding to them, and
+setting both is a startup error. `sslrootcert` is read when the pool is
+made, before the lockdown.
 
 It is a pool of at most `max` connections: a query takes a free one, or
 opens one, or waits up to 5 seconds (then `PgErr { code = "53300" }`). A
@@ -752,10 +757,12 @@ deployment. [ADR 0010](../../docs/adr/0010-incoming-request-timeout.md)
 
 ## Not there yet
 
-- **Postgres TLS and Hermit.** Custom CA files through `sslrootcert` are
-  available on file-backed hosts. Hermit uses bundled roots. DNS coverage
-  on Hermit and Postgres client certificates are tracked in
-  [#162](https://github.com/eelcoh/punk/issues/162). See [Hermit notes](hermit/README.md).
+- **Postgres TLS and Hermit.** Custom CA certificates work through
+  `sslrootcert=<file>` (file-backed hosts) or `DATABASE_CA` (base64-encoded
+  PEM, Linux and Hermit, replacing bundled roots); Hermit DNS + TLS
+  verification is covered in `test/hermit.sh`. Postgres client certificates
+  (mTLS) are tracked in [#162](https://github.com/eelcoh/punk/issues/162).
+  See [Hermit notes](hermit/README.md).
 - **Mongo aggregation and schemas.** `Mongo.group` groups on one field.
   Index and validator declarations belong to the app entry point (P304).
   Composite or computed group keys, additional stages such as `$unwind`,

@@ -565,16 +565,73 @@ fn tls_checks_the_servers_certificate() {
         assert_eq!(got.unwrap(), Value::Bool(true), "sslmode={mode}");
     }
 
+    // The same authority passed as base64-encoded PEM in DATABASE_CA replaces Mozilla's list.
+    let ca_pem = std::fs::read(&ca).unwrap();
+    let ca_b64 = encode_base64(&ca_pem);
+    let ssl_with_ca = |options: &str| {
+        let tls::Settings { mut config, tls } =
+            tls::settings_with_ca(&with(options), Some(&ca_b64))?;
+        if config.get_dbname().is_none() {
+            let dbname = config.get_user().unwrap_or("postgres").to_owned();
+            config.dbname(&dbname);
+        }
+        config.user(testing::APP_ROLE).password("punk");
+        let db = Postgres::with_tls(config, tls, 1);
+        let rows = db.run(
+            "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()",
+            &[],
+        )?;
+        Ok::<_, DbError>(rows.rows[0][0].clone())
+    };
+    for mode in ["require", "verify-ca", "verify-full", "prefer"] {
+        let got = ssl_with_ca(&format!("sslmode={mode}"));
+        assert_eq!(
+            got.unwrap(),
+            Value::Bool(true),
+            "DATABASE_CA sslmode={mode}"
+        );
+    }
+    assert!(Owner::connect_with_ca(&with("sslmode=verify-full"), Some(&ca_b64)).is_ok());
+    let both = Owner::connect_with_ca(&with(&format!("sslrootcert={ca}")), Some(&ca_b64))
+        .err()
+        .unwrap();
+    assert!(both.message.contains("sslrootcert") && both.message.contains("DATABASE_CA"));
+
     // With Mozilla's list the test authority is unknown: no connection, and the error says why.
     for mode in ["require", "prefer"] {
         let e = ssl(&format!("sslmode={mode}")).unwrap_err();
         assert_eq!(e.code, "08000");
         assert!(e.message.contains("sslrootcert"), "{}", e.message);
+        assert!(e.message.contains("DATABASE_CA"), "{}", e.message);
         assert!(Owner::connect(&with(&format!("sslmode={mode}"))).is_err());
     }
 
     // Without TLS when the connection string says so.
     assert_eq!(ssl("sslmode=disable").unwrap(), Value::Bool(false));
+}
+
+pub(crate) fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 #[test]

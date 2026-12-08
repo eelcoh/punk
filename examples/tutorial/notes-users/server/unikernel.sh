@@ -26,6 +26,10 @@ owner_url=${DATABASE_OWNER_URL:-postgres://$(id -un)@10.0.2.2/notes?sslmode=disa
 # The app's settings that are set here, as `env=NAME=value` for the kernel's
 # command line (so a value can't have spaces).
 settings=""
+if [ -n "${DATABASE_CA:-}" ]; then
+    ca=$(printf '%s' "$DATABASE_CA" | tr -d ' \t\r\n')
+    settings="$settings env=DATABASE_CA=$ca"
+fi
 names=$(tr '\n' ' ' < src/lib.rs | sed -n 's/.*pub const SETTINGS: &\[&str\] = &\[\([^]]*\)\];.*/\1/p' | tr -d '",')
 for name in $names; do
     if value=$(printenv "$name"); then settings="$settings env=$name=$value"; fi

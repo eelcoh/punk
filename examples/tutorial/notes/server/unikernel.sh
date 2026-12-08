@@ -33,6 +33,10 @@ owner_url=${DATABASE_OWNER_URL:-postgres://$(id -un)@10.0.2.2/notes?sslmode=disa
 # The app's settings that are set here, as `env=NAME=value` for the kernel's
 # command line (so a value can't have spaces).
 settings=""
+if [ -n "${DATABASE_CA:-}" ]; then
+    ca=$(printf '%s' "$DATABASE_CA" | tr -d ' \t\r\n')
+    settings="$settings env=DATABASE_CA=$ca"
+fi
 names=$(tr '\n' ' ' < src/lib.rs | sed -n 's/.*pub const SETTINGS: &\[&str\] = &\[\([^]]*\)\];.*/\1/p' | tr -d '",')
 for name in $names; do
     if value=$(printenv "$name"); then settings="$settings env=$name=$value"; fi
@@ -43,24 +47,26 @@ command -v qemu-system-x86_64 > /dev/null || {
     exit 1
 }
 
-rustup toolchain list | grep -q "^$rust-" || rustup toolchain install "$rust" --profile minimal
-sysroot=$(rustup run "$rust" rustc --print sysroot)
-if [ ! -d "$sysroot/lib/rustlib/$target" ]; then
-    echo "Adding Rust's standard library for Hermit to Rust $rust ..."
-    std=rust-std-$rust-$target
-    tmp=$(mktemp -d)
-    curl -sSfL -o "$tmp/$std.tar.gz" \
-        "https://github.com/hermit-os/rust-std-hermit/releases/download/$rust/$std.tar.gz"
-    tar xzf "$tmp/$std.tar.gz" -C "$tmp"
-    (cd "$tmp" && rustup run "$rust" "./$std/install.sh" > /dev/null)
-    rm -rf "$tmp"
-fi
-
-CARGO_TARGET_DIR="$target_dir" cargo build --release --target "$target"
-
 loader="$target_dir/hermit-loader-x86_64-$loader_version"
-[ -f "$loader" ] || curl -sSfL -o "$loader" \
-    "https://github.com/hermit-os/loader/releases/download/$loader_version/hermit-loader-x86_64"
+if [ "${HERMIT_SKIP_BUILD:-0}" != 1 ]; then
+    rustup toolchain list | grep -q "^$rust-" || rustup toolchain install "$rust" --profile minimal
+    sysroot=$(rustup run "$rust" rustc --print sysroot)
+    if [ ! -d "$sysroot/lib/rustlib/$target" ]; then
+        echo "Adding Rust's standard library for Hermit to Rust $rust ..."
+        std=rust-std-$rust-$target
+        tmp=$(mktemp -d)
+        curl -sSfL -o "$tmp/$std.tar.gz" \
+            "https://github.com/hermit-os/rust-std-hermit/releases/download/$rust/$std.tar.gz"
+        tar xzf "$tmp/$std.tar.gz" -C "$tmp"
+        (cd "$tmp" && rustup run "$rust" "./$std/install.sh" > /dev/null)
+        rm -rf "$tmp"
+    fi
+
+    CARGO_TARGET_DIR="$target_dir" cargo build --release --target "$target"
+
+    [ -f "$loader" ] || curl -sSfL -o "$loader" \
+        "https://github.com/hermit-os/loader/releases/download/$loader_version/hermit-loader-x86_64"
+fi
 
 # Linux with KVM runs the VM at full speed; elsewhere QEMU emulates x86-64,
 # which is slower but works the same (also on a Mac with Apple silicon).

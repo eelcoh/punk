@@ -2,3 +2,7 @@
 url=${DATABASE_URL:-postgres://@crate@_app@10.0.2.2/@app@?sslmode=disable}
 owner_url=${DATABASE_OWNER_URL:-postgres://$(id -un)@10.0.2.2/@app@?sslmode=disable}
 settings="$settings env=DATABASE_URL=$url env=DATABASE_OWNER_URL=$owner_url"
+if [ -n "${DATABASE_CA:-}" ]; then
+    ca=$(printf '%s' "$DATABASE_CA" | tr -d ' \t\r\n')
+    settings="$settings env=DATABASE_CA=$ca"
+fi

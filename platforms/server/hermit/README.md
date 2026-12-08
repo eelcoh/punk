@@ -23,7 +23,7 @@ whoami = { path = ".../platforms/server/hermit/vendor/whoami" }
 |---------|---------|-------------------------|
 | ring    | 0.17.14 | `build.rs`: x86-64 Hermit gets the ELF assembly, as Linux (same ABI); its C is built without `-fstack-protector` (Hermit has no `__stack_chk_fail`) |
 | socket2 | 0.6.5   | Hermit is built like WASI preview 2: the `sys/unix.rs` code on Hermit's `libc`, without the options Hermit doesn't have; the types and constants its `libc` lacks are defined in `sys/unix.rs` (the kernel answers them with EINVAL); `fcntl` with its third argument |
-| tokio   | 1.54.1  | the `std::os::fd` traits for `TcpStream`, `TcpListener` and `TcpSocket` on Hermit; `libc` on Hermit; a connect checks the peer instead of `SO_ERROR`, which Hermit's kernel doesn't have. The experimental `hermit-nonblocking-poll` feature samples readiness without blocking in Hermit’s poll syscall and sleeps briefly between empty polls. Only the Mongo shortener enables this feature |
+| tokio   | 1.54.1  | the `std::os::fd` traits for `TcpStream`, `TcpListener` and `TcpSocket` on Hermit; `libc` on Hermit; a connect checks the peer instead of `SO_ERROR`, which Hermit's kernel doesn't have; `lookup_host` queries `AF_INET` directly (Hermit 0.13.2 has no IPv6 and its `getaddrinfo(AF_UNSPEC)` aborts before querying `A` when `AAAA` returns NODATA). The `hermit-nonblocking-poll` feature samples readiness without blocking in Hermit’s poll syscall and sleeps briefly between empty polls. Only the Mongo shortener enables this feature |
 | whoami  | 2.1.3   | `OsStringExt` from `std::os::hermit` |
 
 Besides these, `punk-server-postgres` turns TCP keepalive off on Hermit:
@@ -45,11 +45,15 @@ leaves `vendor/`.
 
 ## What doesn't work yet on Hermit
 
-- `sslrootcert`: a unikernel has no files, so a database's certificate has to
-  be signed by an authority of Mozilla's list (`webpki-roots`), or the
-  connection has no TLS (`sslmode=disable`, on a private network).
-- Names of hosts are resolved with Hermit's DNS (the `dns` feature of the
-  kernel), which isn't tested yet: an IP address in the URL always works.
+- `sslrootcert=<file>`: a unikernel has no files, so embed custom CA PEM
+  certificate(s) into the image at build time via `ca.pem` next to `punk.toml`
+  or `DATABASE_CA` (base64-encoded PEM), which replaces the bundled
+  `webpki-roots` ([ADR 0019](../../../docs/adr/0019-hermit-database-ca.md)).
+  Without a custom CA, TLS verifies against Mozilla's bundled roots
+  (`webpki-roots`), and host names are resolved through Hermit's DNS (`dns`
+  kernel feature, covered with TLS verification in `test/hermit.sh`).
+- Postgres client certificates (mTLS): tracked in
+  [#162](https://github.com/eelcoh/punk/issues/162).
 
 ## MongoDB on Hermit
 

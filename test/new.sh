@@ -398,7 +398,37 @@ EOF
 grep -q '^Magnitude: MAJOR$' "$work/nested-major"
 grep -qF 'Domain.Greeting' "$work/nested-major"
 
+check_scaffold_lock() (
+    cd "$1"
+    sed -n '1p' .punk/scaffold.lock | grep -q '^version [^ ]'
+    grep -q '  \.punk/host/Cargo.toml$' .punk/scaffold.lock
+    grep -qF "  .punk/host/build.rs" .punk/scaffold.lock
+    if grep -Eq '  (src/(schema.sql|mongo.json|capabilities.json)|\.punk/host/Cargo.lock)$' .punk/scaffold.lock; then
+        echo "scaffold.lock lists a file that can be regenerated" >&2
+        exit 1
+    fi
+    if command -v sha256sum > /dev/null 2>&1; then
+        tail -n +2 .punk/scaffold.lock | sha256sum -c -
+    else
+        tail -n +2 .punk/scaffold.lock | shasum -a 256 -c -
+    fi
+)
+
 "$punk" new server hello-http
+check_scaffold_lock hello-http
+(
+    cd hello-http
+    "$punk" add db postgres --dry-run > "$work/add-postgres.diff"
+    grep -qF '+[capabilities.postgres]' "$work/add-postgres.diff"
+    "$punk" add db mongo --dry-run > "$work/add-mongo.diff"
+    grep -qF '+[capabilities.mongo]' "$work/add-mongo.diff"
+    test ! -e src/schema.sql
+    test ! -e src/mongo.json
+    if grep -Eq '^\[capabilities\.(postgres|mongo)\]' punk.toml; then
+        echo "punk add db --dry-run edited punk.toml" >&2
+        exit 1
+    fi
+)
 (
     cd hello-http
     test ! -e server
@@ -499,7 +529,65 @@ with subprocess.Popen(command, env=env) as server:
 PY
 )
 
+"$punk" new server add-db-http
+(
+    cd add-db-http
+    cp src/Main.punk "$work/add-db-main"
+    if "$punk" add db postgres </dev/null > "$work/add-db-no-confirm" 2>&1; then
+        echo "punk add db applied without confirmation" >&2
+        exit 1
+    fi
+    test ! -e src/schema.sql
+    # Fail a late replacement after several host files have changed.
+    cp -R .punk "$work/add-db-original"
+    cp punk.toml "$work/add-db-manifest"
+    mkdir "$work/add-db-failure-bin"
+    real_mv=$(command -v mv)
+    export real_mv
+    cat > "$work/add-db-failure-bin/mv" <<'EOF'
+#!/bin/sh
+for arg; do destination=$arg; done
+[ "$destination" != src/schema.sql ] || exit 1
+exec "$real_mv" "$@"
+EOF
+    chmod +x "$work/add-db-failure-bin/mv"
+    if PATH="$work/add-db-failure-bin:$PATH" "$punk" add db postgres --yes > "$work/add-db-rollback" 2>&1; then
+        echo "punk add db ignored the write failure" >&2
+        exit 1
+    fi
+    grep -q 'could not apply src/schema.sql' "$work/add-db-rollback"
+    diff -r "$work/add-db-original" .punk
+    cmp "$work/add-db-manifest" punk.toml
+    test ! -e src/schema.sql
+
+    "$punk" build
+    test -f .punk/host/Cargo.lock
+    printf '{}\n' > src/capabilities.json
+    "$punk" add db postgres --yes > "$work/add-db-apply"
+    grep -q '^name = "punk-server-postgres"$' .punk/host/Cargo.lock
+    grep -q '"platform": "server"' src/capabilities.json
+    cmp src/Main.punk "$work/add-db-main"
+    grep -q '^\[capabilities.postgres\]' punk.toml
+    test -f src/schema.sql
+    "$punk" test
+)
+check_scaffold_lock add-db-http
+
+"$punk" new server add-db-mongo
+(
+    cd add-db-mongo
+    cp src/Main.punk "$work/add-db-mongo-main"
+    "$punk" add db mongo --yes > "$work/add-db-mongo-apply"
+    grep -q '^\[capabilities.mongo\]' punk.toml
+    test -f src/mongo.json
+    test ! -e .punk/host/unikernel.sh
+    cmp "$work/add-db-mongo-main" src/Main.punk
+    "$punk" test
+)
+check_scaffold_lock add-db-mongo
+
 "$punk" new server --db postgres my-notes
+check_scaffold_lock my-notes
 "$punk" fmt --check my-notes/src/Main.punk
 "$punk" check my-notes/src/Main.punk
 "$punk" check --schema my-notes/src/Main.punk | grep -q 'src/capabilities.json is up to date'
@@ -534,6 +622,7 @@ test -f my-notes/src/capabilities.json
 )
 
 "$punk" new server --db mongo my-links
+check_scaffold_lock my-links
 "$punk" fmt --check my-links/src/Main.punk
 "$punk" check my-links/src/Main.punk
 "$punk" check --schema my-links/src/Main.punk | grep -q 'src/capabilities.json is up to date'

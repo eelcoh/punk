@@ -19,6 +19,9 @@ use ambit_server_hermit::{HermitRandom, Listen, StdClock};
 use punk_server::Settings;
 use punk_server_postgres::{Owner, Postgres};
 
+/// Optional custom CA PEM bundle embedded at build time from `DATABASE_CA` or `ca.pem`.
+const EMBEDDED_CA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/database-ca.pem"));
+
 pub fn main() -> ExitCode {
     ambit_server_hermit::init_tracing();
     match run() {
@@ -36,6 +39,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let url = needed("DATABASE_URL")?;
     let owner_url = needed("DATABASE_OWNER_URL")?;
+    let runtime_ca = match std::env::var("DATABASE_CA") {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => return Err("DATABASE_CA: not valid UTF-8".into()),
+    };
+    if !EMBEDDED_CA.is_empty() && runtime_ca.is_some() {
+        return Err(
+            "DATABASE_CA is both embedded at build time and set at runtime: use one or the other"
+                .into(),
+        );
+    }
     let port: u16 = std::env::var("PORT")
         .unwrap_or("8080".to_owned())
         .parse()
@@ -46,14 +60,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         threads: 4,
         queue: 64,
     };
-    let database = Postgres::new(&url, listen.threads).map_err(|e| format!("DATABASE_URL: {e}"))?;
+    let database = if !EMBEDDED_CA.is_empty() {
+        Postgres::new_with_ca_pem(&url, listen.threads, Some(EMBEDDED_CA))
+    } else {
+        Postgres::new_with_ca(&url, listen.threads, runtime_ca.as_deref())
+    }
+    .map_err(|e| format!("DATABASE_URL: {e}"))?;
     let app_role = database
         .user()
         .ok_or("DATABASE_URL names no user")?
         .to_owned();
 
-    let owner = Owner::connect(&owner_url)
-        .map_err(|e| format!("DATABASE_OWNER_URL (the role that owns the tables): {e}"))?;
+    let owner = if !EMBEDDED_CA.is_empty() {
+        Owner::connect_with_ca_pem(&owner_url, Some(EMBEDDED_CA))
+    } else {
+        Owner::connect_with_ca(&owner_url, runtime_ca.as_deref())
+    }
+    .map_err(|e| format!("DATABASE_OWNER_URL (the role that owns the tables): {e}"))?;
     let applied = owner.migrate(@crate@::SCHEMA)?;
     for version in applied {
         tracing::info!("applied version {version} of schema.sql");

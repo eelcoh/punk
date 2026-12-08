@@ -5,7 +5,7 @@ const capabilities = @import("capabilities.zig");
 const project_run = @import("roc/project_run.zig");
 const toml = @import("toml.zig");
 
-const Command = enum { run, build, @"test" };
+const Command = enum { run, build, @"test", @"scaffold-name" };
 const Host = enum { server, tui };
 
 pub fn main(init: std.process.Init) void {
@@ -33,6 +33,19 @@ fn run(init: std.process.Init) !void {
         error.Invalid => fail("{s}:{d}: {s}", .{ capabilities.file_name, problem.line, problem.message }),
         else => return err,
     };
+    if (command == .@"scaffold-name") {
+        if (!std.mem.eql(u8, manifest.platform orelse "", "server"))
+            fail("punk add db requires a server project", .{});
+        if (manifest.postgres != null or manifest.mongo != null)
+            fail("this project already declares a database capability", .{});
+        if (!std.mem.eql(u8, manifest.main orelse "", "src/Main.punk"))
+            fail("punk add db expects the scaffold entry src/Main.punk; see the manual database setup guide", .{});
+        const name = manifest.name orelse fail("set [app].name in punk.toml", .{});
+        var buffer: [256]u8 = undefined;
+        var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
+        try stdout.interface.print("{s}\n", .{name});
+        return stdout.interface.flush();
+    }
     const main_file = manifest.main orelse fail("set [app].main in {s} to the app's .punk file", .{capabilities.file_name});
     cwd.access(io, main_file, .{}) catch |err| fail("{s}: {s}", .{ main_file, @errorName(err) });
     const platform = manifest.platform.?;

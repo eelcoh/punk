@@ -49,6 +49,14 @@ EOF
             shift
             exec sh "$prefix/../tools/new/new.sh" "$@"
         fi ;;
+    add)
+        shift
+        if [ -f "$prefix/share/punk/new/add-db.sh" ]; then
+            exec sh "$prefix/share/punk/new/add-db.sh" "$prefix/libexec/punk-project" "$compiler" "$@"
+        fi
+        if [ -f "$prefix/../tools/new/add-db.sh" ]; then
+            exec sh "$prefix/../tools/new/add-db.sh" "$prefix/libexec/punk-project" "$compiler" "$@"
+        fi ;;
     run)
         case "$#:${2:-}" in
             1:) exec "$prefix/libexec/punk-project" "$compiler" run ;;

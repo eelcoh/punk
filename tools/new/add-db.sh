@@ -34,7 +34,7 @@ check_paths() {
         [ -d "$path" ] && [ ! -L "$path" ] || die "$path must be a real directory"
     done
     for path in punk.toml .punk/scaffold.lock .punk/host/Cargo.lock \
-        $host_files src/schema.sql src/mongo.json; do
+        $host_files src/Main.punk src/schema.sql src/mongo.json src/capabilities.json; do
         [ ! -L "$path" ] || die "$path is a symlink"
         [ ! -e "$path" ] || [ -f "$path" ] || die "$path is not a regular file"
     done
@@ -96,6 +96,7 @@ save_original() {
 save_original punk.toml
 save_original .punk/scaffold.lock
 save_original .punk/host/Cargo.lock
+save_original src/capabilities.json
 show_diff punk.toml "$tmp/original/punk.toml" "$tmp/updated/punk.toml"
 edited=no
 changes=
@@ -140,7 +141,21 @@ fi
 
 cp -p "$tmp/backup/punk.toml" "$tmp/updated/punk.toml"
 cat "$here/server/$database.toml" >> "$tmp/updated/punk.toml"
-changes="$changes $schema .punk/scaffold.lock punk.toml"
+changes="$changes $schema src/capabilities.json .punk/scaffold.lock punk.toml"
+
+# Generate metadata against the real source and the staged manifest. Keep
+# the compiler's writes in a scratch project until all checks pass.
+cp "$tmp/updated/$schema" "$tmp/initial-schema"
+special=$(find src ! -type d ! -type f -print)
+[ -z "$special" ] || die "src contains a symlink or a special file; see the manual database setup guide"
+cp -RP src "$tmp/source-original"
+rm -r "$tmp/updated/src"
+cp -RP "$tmp/source-original" "$tmp/updated/src"
+cp "$tmp/initial-schema" "$tmp/updated/$schema"
+(cd "$tmp/updated" && "$compiler" check --schema src/Main.punk) ||
+    die "the compiler could not regenerate the database metadata"
+[ -f "$tmp/updated/src/capabilities.json" ] ||
+    die "the compiler did not produce a capability report"
 
 # Resolve the existing lock against the staged host before editing the project.
 # Keep existing compatible dependency versions where Cargo can reuse them.
@@ -155,6 +170,10 @@ fi
 
 # Check again after the prompt. Refuse a plan that changed before any write.
 check_paths
+for path in src/schema.sql src/mongo.json; do
+    [ ! -e "$path" ] || die "$path appeared while planning"
+done
+diff -qr src "$tmp/source-original" >/dev/null || die "project sources changed while planning"
 for path in $changes; do
     if [ -f "$tmp/backup/$path" ]; then
         cmp -s "$tmp/backup/$path" "$path" || die "$path changed while planning"
@@ -190,7 +209,7 @@ for path in $changes; do
         die "could not apply $path"
     fi
 done
-printf 'Added %s wiring. Review the generated files and run punk check --schema.\n' "$database"
+printf 'Added %s wiring and regenerated the project metadata. Review the generated files.\n' "$database"
 if [ "$database" = mongo ] && [ -f "$tmp/backup/.punk/host/unikernel.sh" ] &&
     [ ! -f "$tmp/updated/.punk/host/unikernel.sh" ]; then
     printf '%s\n' 'The Mongo scaffold has no Hermit wiring yet. Removed .punk/host/unikernel.sh.'

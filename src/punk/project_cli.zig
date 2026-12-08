@@ -38,6 +38,8 @@ fn run(init: std.process.Init) !void {
             fail("punk add db requires a server project", .{});
         if (manifest.postgres != null or manifest.mongo != null)
             fail("this project already declares a database capability", .{});
+        if (!std.mem.eql(u8, manifest.main orelse "", "src/Main.punk"))
+            fail("punk add db expects the scaffold entry src/Main.punk; see the manual database setup guide", .{});
         const name = manifest.name orelse fail("set [app].name in punk.toml", .{});
         var buffer: [256]u8 = undefined;
         var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);

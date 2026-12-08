@@ -539,8 +539,10 @@ PY
     test ! -e src/schema.sql
     "$punk" build
     test -f .punk/host/Cargo.lock
+    printf '{}\n' > src/capabilities.json
     "$punk" add db postgres --yes > "$work/add-db-apply"
     grep -q '^name = "punk-server-postgres"$' .punk/host/Cargo.lock
+    grep -q '"platform": "server"' src/capabilities.json
     cmp src/Main.punk "$work/add-db-main"
     grep -q '^\[capabilities.postgres\]' punk.toml
     test -f src/schema.sql

@@ -1,6 +1,6 @@
 # ADR 0019: Custom Postgres CA Certificates on Hermit
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-08)
 - **Context**: [#186](https://github.com/eelcoh/punk/issues/186), [#162](https://github.com/eelcoh/punk/issues/162), PR [#187](https://github.com/eelcoh/punk/pull/187)
 
 ## Context

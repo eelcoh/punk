@@ -184,7 +184,11 @@ impl Pool {
                 let mut config_override = None;
                 if let Some(rem) = conn_remaining {
                     let capped = rem.max(Duration::from_millis(1));
-                    if self.config.get_connect_timeout().is_none_or(|t| capped < *t) {
+                    if self
+                        .config
+                        .get_connect_timeout()
+                        .is_none_or(|t| capped < *t)
+                    {
                         let mut cfg = self.config.clone();
                         cfg.connect_timeout(capped);
                         config_override = Some(cfg);
@@ -628,7 +632,9 @@ fn grant_sql_from_capabilities(
                 other => {
                     return Err(DbError::new(
                         "P0502",
-                        format!("capabilities.json has unknown postgres operation {other:?} on table {table:?}"),
+                        format!(
+                            "capabilities.json has unknown postgres operation {other:?} on table {table:?}"
+                        ),
                     ));
                 }
             };

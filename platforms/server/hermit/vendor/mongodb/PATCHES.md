@@ -8,6 +8,7 @@ commit [2bde36d](https://github.com/mongodb/mongo-rust-driver/tree/2bde36dba3e8e
 - `src/runtime/stream.rs` skips TCP keepalive on Hermit. Hermit's socket
   API rejects the option, which otherwise causes Mongo connections to fail.
 
-When updating this vendored crate, reapply any patch still needed and run
+Dependabot does not update the vendored driver. Bump it manually,
+reapply any patch still needed and run
 the Hermit Mongo replica-set test in QEMU. Remove the patches when an
 upstream release supports the equivalent behavior.

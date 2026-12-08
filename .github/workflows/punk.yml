@@ -7,6 +7,8 @@
 # - compiler / hosts / examples / new / hermit: parallel test stages using the
 #   compiler artifact and a shared Cargo target cache, starting Postgres and
 #   Mongo only in the jobs that need them.
+# - ambit: runs `cargo ambit check` (fmt, clippy, tests, cackle.toml, and
+#   attack-surface.md) on host crates under platforms/ (no compiler build or DB).
 # - ci-ok: always-reporting gate job (fails if any needed job fails or is
 #   cancelled; succeeds when jobs are skipped by the path filter).
 # - upstream: on the 1st and 15th of each month (and by hand), merge
@@ -48,6 +50,7 @@ jobs:
       examples: ${{ steps.plan.outputs.examples }}
       new: ${{ steps.plan.outputs.new }}
       hermit: ${{ steps.plan.outputs.hermit }}
+      ambit: ${{ steps.plan.outputs.ambit }}
     steps:
       - name: Detect changed paths
         if: github.event_name == 'pull_request'
@@ -71,6 +74,9 @@ jobs:
             hosts:
               - 'platforms/**'
               - 'test/server-abi/**'
+            ambit:
+              - 'platforms/**'
+              - 'test/ambit.sh'
             examples:
               - 'examples/**'
               - 'bench/**'
@@ -99,22 +105,32 @@ jobs:
           F_COMPILER: ${{ steps.filter.outputs.compiler || 'false' }}
           F_GOLDEN: ${{ steps.filter.outputs.golden || 'false' }}
           F_HOSTS: ${{ steps.filter.outputs.hosts || 'false' }}
+          F_AMBIT: ${{ steps.filter.outputs.ambit || 'false' }}
           F_EXAMPLES: ${{ steps.filter.outputs.examples || 'false' }}
           F_NEW: ${{ steps.filter.outputs.new || 'false' }}
           F_HERMIT: ${{ steps.filter.outputs.hermit || 'false' }}
         run: |
-          if [ "$EVENT_NAME" != "pull_request" ] || [ "$F_CI" = "true" ] || [ "$F_COMPILER" = "true" ]; then
+          if [ "$EVENT_NAME" != "pull_request" ] || [ "$F_CI" = "true" ]; then
             compiler=true
             hosts=true
             examples=true
             new=true
             hermit=true
+            ambit=true
+          elif [ "$F_COMPILER" = "true" ]; then
+            compiler=true
+            hosts=true
+            examples=true
+            new=true
+            hermit=true
+            ambit=$F_AMBIT
           else
             compiler=false
             hosts=false
             examples=false
             new=false
             hermit=false
+            ambit=false
             if [ "$F_GOLDEN" = "true" ] || [ "$F_HOSTS" = "true" ] || [ "$F_EXAMPLES" = "true" ]; then
               compiler=true
             fi
@@ -122,6 +138,9 @@ jobs:
               hosts=true
               examples=true
               new=true
+            fi
+            if [ "$F_AMBIT" = "true" ]; then
+              ambit=true
             fi
             if [ "$F_EXAMPLES" = "true" ]; then
               examples=true
@@ -144,8 +163,9 @@ jobs:
             echo "examples=$examples"
             echo "new=$new"
             echo "hermit=$hermit"
+            echo "ambit=$ambit"
           } >> "$GITHUB_OUTPUT"
-          echo "Plan: build=$build compiler=$compiler hosts=$hosts examples=$examples new=$new hermit=$hermit"
+          echo "Plan: build=$build compiler=$compiler hosts=$hosts examples=$examples new=$new hermit=$hermit ambit=$ambit"
 
   build:
     needs: changes
@@ -381,9 +401,58 @@ jobs:
           done
           sh test/hermit-mongo.sh
 
+  ambit:
+    needs: changes
+    if: needs.changes.outputs.ambit == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # ratchet:actions/checkout@v6.0.2
+      - name: Read pinned ambit commit
+        id: ambit-pin
+        run: |
+          rev=$(sed -n 's/^ambit-caps = .*rev = "\([0-9a-f]*\)".*/\1/p' platforms/server/host/Cargo.toml)
+          test -n "$rev"
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain
+        run: (cd platforms/server/host && rustc --version && cargo --version)
+      - name: Setup Rust cache for ambit checks
+        uses: ./.github/actions/setup-rust-cache
+        with:
+          scope: ambit
+          key-hash: ${{ hashFiles('platforms/**/rust-toolchain.toml', 'platforms/**/Cargo.lock') }}
+      - name: Cache cargo-ambit and cargo-acl binaries
+        id: ambit-tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # ratchet:actions/cache@v6.1.0
+        with:
+          path: ~/.local/ambit-tools
+          key: ambit-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.ambit-pin.outputs.rev }}-acl-0.9.0
+      - name: Install Bubblewrap, cargo-ambit, and cargo-acl
+        env:
+          AMBIT_REV: ${{ steps.ambit-pin.outputs.rev }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          # Ubuntu 24.04 restricts unprivileged user namespaces, which Bubblewrap needs.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          tools_root="$HOME/.local/ambit-tools"
+          if [ ! -x "$tools_root/bin/cargo-ambit" ]; then
+            (cd platforms/server/host && cargo install --locked --root "$tools_root" \
+              --git https://github.com/eelcoh/ambit --rev "$AMBIT_REV" cargo-ambit)
+          fi
+          if [ ! -x "$tools_root/bin/cargo-acl" ]; then
+            (cd platforms/server/host && cargo install --locked --root "$tools_root" \
+              cargo-acl --version 0.9.0)
+          fi
+          echo "$tools_root/bin" >> "$GITHUB_PATH"
+      - name: Run cargo ambit check on host crates
+        run: sh test/ambit.sh
+
   ci-ok:
     if: always()
-    needs: [changes, build, compiler, hosts, examples, new, hermit]
+    needs: [changes, build, compiler, hosts, examples, new, hermit, ambit]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

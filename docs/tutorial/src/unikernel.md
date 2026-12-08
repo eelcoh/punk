@@ -123,7 +123,6 @@ the same as on crates.io.
 
 Next: [users with tokens](users.md).
 
-
 ## A MongoDB example
 
 The repository's Mongo shortener runs in the same QEMU setup. From a

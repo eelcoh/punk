@@ -1,0 +1,41 @@
+#!/bin/sh
+# Runs `cargo ambit check` on every punk host workspace, plus verifies the
+# Hermit CLI spike's `attack-surface.md` (whose build.rs needs PUNK_APP_OBJECTS).
+#
+# Needs `cargo-ambit` (from the pinned eelcoh/ambit commit) and `cargo-acl`
+# (0.9.0, with Bubblewrap on Linux) on PATH.
+set -eu
+
+root=$(pwd)
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/ambit}"
+case "$CARGO_TARGET_DIR" in
+    /*) ;;
+    *) CARGO_TARGET_DIR="$root/$CARGO_TARGET_DIR" ;;
+esac
+
+for dir in \
+    platforms/roc-abi \
+    platforms/cli/host \
+    platforms/server/host \
+    platforms/server/http \
+    platforms/server/postgres \
+    platforms/server/mongo \
+    platforms/server/hermit \
+    platforms/tui/host; do
+    echo "=== cargo ambit check: $dir ==="
+    (cd "$dir" && cargo ambit check)
+done
+
+# platforms/cli/hermit is a Hermit spike whose build.rs requires PUNK_APP_OBJECTS
+# from a compiled Roc app; verify its attack-surface report directly.
+echo "=== cargo ambit report check: platforms/cli/hermit ==="
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+cp platforms/cli/hermit/attack-surface.md "$tmp"
+(cd platforms/cli/hermit && cargo ambit report)
+if ! cmp -s "$tmp" platforms/cli/hermit/attack-surface.md; then
+    mv "$tmp" platforms/cli/hermit/attack-surface.md
+    echo "platforms/cli/hermit/attack-surface.md is out of date; run 'cargo ambit report' and commit it" >&2
+    exit 1
+fi
+echo "attack surface: platforms/cli/hermit/attack-surface.md is up to date"

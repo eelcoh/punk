@@ -1,0 +1,194 @@
+# Level 2 enforcement: which crate may use which API, checked by cackle (`cargo acl`) on the
+# compiled code of every crate, dependencies included.
+#
+# Outbound HTTP client for punk's server platform (`punk-server-http`). Only `punk-server-http`
+# itself may use `net` (DNS lookup and TCP connections after SSRF IP filtering, plus local
+# loopback listeners in unit tests); TLS (`rustls` + `ring`) and all dependencies have no OS
+# network, filesystem, or process access at runtime.
+
+[common]
+version = 2
+import_std = ["fs", "net", "process", "env", "terminate"]
+
+[sandbox]
+kind = "Bubblewrap"
+
+[api.net]
+include = [
+    "cap-primitives::net",
+    "cap-std::net",
+    "mio::net",
+]
+# landlock's own `net` module describes rules for the kernel; it opens nothing.
+no_auto_detect = ["landlock"]
+
+[api.fs]
+include = [
+    "cap-primitives::fs",
+    "cap-std::fs",
+    "rustix::fs",
+]
+# A path is a name, not access: building, joining or printing one needs no permission.
+exclude = [
+    "std::path",
+]
+# landlock's own `fs` module describes rules for the kernel.
+no_auto_detect = ["landlock"]
+
+[api.path_fs]
+include = [
+    "std::path::Path::exists",
+    "std::path::Path::try_exists",
+    "std::path::Path::is_file",
+    "std::path::Path::is_dir",
+    "std::path::Path::is_symlink",
+    "std::path::Path::metadata",
+    "std::path::Path::symlink_metadata",
+    "std::path::Path::canonicalize",
+    "std::path::Path::read_link",
+    "std::path::Path::read_dir",
+    "std::path::absolute",
+]
+
+[api.process]
+include = [
+    "rustix::process",
+]
+
+# --- Punk outbound HTTP client, server host, and Roc ABI ----------------------------------------
+
+# Resolves allowed origins, checks resolved IPs against SSRF rules, and connects over TCP.
+[pkg.punk-server-http]
+allow_apis = ["net"]
+
+# Server host trait/capability bridge (exports Roc C ABI glue and request isolation).
+[pkg.punk-server]
+allow_unsafe = true
+
+# Roc ABI memory layouts and refcounting.
+[pkg.punk-roc-abi]
+allow_unsafe = true
+
+# --- TLS and cryptography (rustls + ring, no OS APIs at runtime) --------------------------------
+
+# BoringSSL C/asm crypto primitives; build.rs compiles static C/asm objects via `cc`.
+[pkg.ring]
+allow_unsafe = true
+build.allow_apis = ["env", "fs", "process"]
+build.allow_build_instructions = [
+    "cargo:rustc-link-lib=static=ring_core_*",
+    "cargo:rustc-link-search=native=*",
+]
+
+# Constant-time primitives, SIMD feature detection, DER/PKI types, entropy, and SHA-256.
+[pkg.block-buffer]
+allow_unsafe = true
+
+[pkg.cmov]
+allow_unsafe = true
+
+[pkg.const-oid]
+allow_unsafe = true
+
+[pkg.cpufeatures]
+allow_unsafe = true
+
+[pkg.getrandom]
+allow_unsafe = true
+
+[pkg.hybrid-array]
+allow_unsafe = true
+
+[pkg.rustls-pki-types]
+allow_unsafe = true
+
+[pkg.sha2]
+allow_unsafe = true
+
+[pkg.subtle]
+allow_unsafe = true
+
+[pkg.zeroize]
+allow_unsafe = true
+
+# --- HTTP framing, buffers, and structured logging (no OS APIs) ---------------------------------
+
+[pkg.bytes]
+allow_unsafe = true
+
+[pkg.http]
+allow_unsafe = true
+
+[pkg.itoa]
+allow_unsafe = true
+
+[pkg.log]
+allow_unsafe = true
+
+[pkg.once_cell]
+allow_unsafe = true
+
+[pkg.pin-project-lite]
+allow_unsafe = true
+
+[pkg.tracing]
+allow_unsafe = true
+
+[pkg.tracing-core]
+allow_unsafe = true
+
+# --- Linux lockdown types (via punk-server -> ambit-lockdown) -----------------------------------
+
+[pkg.enumflags2]
+allow_unsafe = true
+
+[pkg.enumflags2_derive]
+allow_proc_macro = true
+allow_unsafe = true
+
+[pkg.landlock]
+allow_unsafe = true
+
+[pkg.libc]
+allow_unsafe = true
+build.allow_apis = ["env", "process"]
+
+[pkg.seccompiler]
+allow_unsafe = true
+
+# --- C compiler driver and proc-macro toolchain (build time only) -------------------------------
+
+# Used by `ring`'s build.rs to invoke the C compiler and assembler.
+[pkg.cc]
+allow_unsafe = true
+from.build.allow_apis = ["env", "fs", "path_fs", "process", "terminate"]
+
+[pkg.find-msvc-tools]
+allow_unsafe = true
+from.build.allow_apis = ["env", "path_fs"]
+
+[pkg.shlex]
+allow_unsafe = true
+
+# Compile-time derive and attribute macros.
+[pkg.proc-macro2]
+allow_unsafe = true
+build.allow_apis = ["env", "fs", "process", "terminate"]
+
+[pkg.quote]
+build.allow_apis = ["env", "process"]
+
+[pkg.syn]
+allow_unsafe = true
+
+[pkg.thiserror]
+build.allow_apis = ["env", "fs", "process", "terminate"]
+
+[pkg.thiserror-impl]
+allow_proc_macro = true
+
+[pkg.tracing-attributes]
+allow_proc_macro = true
+
+[pkg.unicode-ident]
+allow_unsafe = true

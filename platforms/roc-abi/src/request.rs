@@ -587,7 +587,10 @@ mod tests {
     use super::*;
     use crate::{RocList, RocStr, allocate, deallocate, thread_live_bytes};
 
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
     #[test]
     fn call_on_owned_stack_restores_the_original_stack() {
         #[repr(align(16))]
@@ -621,9 +624,8 @@ mod tests {
                 escape,
             };
             // SAFETY: the stack is aligned, writable and alive for the entire call.
-            let result = unsafe {
-                punk_try_call(registers, callback, (&raw mut call).cast(), bounds.end)
-            };
+            let result =
+                unsafe { punk_try_call(registers, callback, (&raw mut call).cast(), bounds.end) };
             assert_eq!(result, i32::from(escape));
             assert!((bounds.start as usize..bounds.end as usize).contains(&call.address));
         }
@@ -802,7 +804,9 @@ mod tests {
         let result = guarded(None, || crash_first());
         assert_eq!(
             result,
-            Err(Trap::Crashed(String::from("Integer multiplication overflowed!")))
+            Err(Trap::Crashed(String::from(
+                "Integer multiplication overflowed!"
+            )))
         );
         assert_eq!(thread_live_bytes(), before);
     }
@@ -812,11 +816,13 @@ mod tests {
         let before = thread_live_bytes();
         let limit = Duration::from_millis(20);
         let at = Instant::now() + limit;
-        let result = guarded_with_deadline(None, Some((limit, at)), || loop {
-            let p = allocate(64, 8);
-            // Keep one allocation live across iterations while freeing the previous,
-            // staying tiny in memory so only the deadline stops the loop.
-            unsafe { deallocate(p, 8) };
+        let result = guarded_with_deadline(None, Some((limit, at)), || {
+            loop {
+                let p = allocate(64, 8);
+                // Keep one allocation live across iterations while freeing the previous,
+                // staying tiny in memory so only the deadline stops the loop.
+                unsafe { deallocate(p, 8) };
+            }
         });
         assert_eq!(result, Err(Trap::Timeout(limit)));
         assert_eq!(thread_live_bytes(), before);

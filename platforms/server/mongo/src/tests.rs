@@ -461,7 +461,9 @@ fn lookups_and_groups() {
     };
     let mut search = every();
     search.sort = vec![("visits".into(), Order::Descending)];
-    let groups = db.aggregate("links", &search, &[by_owner.clone()]).unwrap();
+    let groups = db
+        .aggregate("links", &search, std::slice::from_ref(&by_owner))
+        .unwrap();
     assert_eq!(
         groups,
         vec![
@@ -500,7 +502,9 @@ fn lookups_and_groups() {
         filter: equals("_id", text("c")),
         ..every()
     };
-    let found = db.aggregate("links", &search, &[lookup.clone()]).unwrap();
+    let found = db
+        .aggregate("links", &search, std::slice::from_ref(&lookup))
+        .unwrap();
     assert_eq!(
         found,
         vec![object(&[
@@ -603,13 +607,15 @@ fn request_deadline_cancels_slow_mongo_operation_rolls_back_and_keeps_others_run
 
     // Pre-create `items` before starting a transaction and seed `slow` with enough matching rows
     // that a self-$lookup takes several seconds on Mongo unless cancelled by max_time / timeout.
-    db.block_on(db.database().create_collection("items")).unwrap();
+    db.block_on(db.database().create_collection("items"))
+        .unwrap();
     db.insert("fast", &object(&[("_id", text("ok"))])).unwrap();
     let pad = "x".repeat(200);
     let seed: Vec<Document> = (0..3000)
         .map(|i| doc! { "_id": i, "k": 1, "pad": &pad })
         .collect();
-    db.block_on(db.collection("slow").insert_many(seed)).unwrap();
+    db.block_on(db.collection("slow").insert_many(seed))
+        .unwrap();
 
     let slow_lookup = Stage::Lookup {
         from: "slow".into(),

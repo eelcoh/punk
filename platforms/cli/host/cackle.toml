@@ -1,0 +1,150 @@
+# Level 2 enforcement: which crate may use which API, checked by cackle (`cargo acl`) on the
+# compiled code of every crate, dependencies included.
+#
+# Host of punk's CLI platform (`punk-cli-host`, a staticlib linked by Roc with the compiled app).
+# Because a staticlib has no linked runtime binary of its own, cackle checks every crate's unsafe
+# code, proc macros, build scripts, and what the host's unit tests link.
+
+[common]
+version = 2
+import_std = ["fs", "net", "process", "env", "terminate"]
+
+[sandbox]
+kind = "Bubblewrap"
+
+[api.net]
+include = [
+    "cap-primitives::net",
+    "cap-std::net",
+    "mio::net",
+]
+# landlock's own `net` module describes rules for the kernel; it opens nothing.
+no_auto_detect = ["landlock"]
+
+[api.fs]
+include = [
+    "cap-primitives::fs",
+    "cap-std::fs",
+    "rustix::fs",
+]
+# A path is a name, not access: building, joining or printing one needs no permission.
+exclude = [
+    "std::path",
+]
+# landlock's own `fs` module describes rules for the kernel.
+no_auto_detect = ["landlock"]
+
+[api.path_fs]
+include = [
+    "std::path::Path::exists",
+    "std::path::Path::try_exists",
+    "std::path::Path::is_file",
+    "std::path::Path::is_dir",
+    "std::path::Path::is_symlink",
+    "std::path::Path::metadata",
+    "std::path::Path::symlink_metadata",
+    "std::path::Path::canonicalize",
+    "std::path::Path::read_link",
+    "std::path::Path::read_dir",
+    "std::path::absolute",
+]
+
+[api.process]
+include = [
+    "rustix::process",
+]
+
+# --- Punk CLI host and Roc ABI ------------------------------------------------------------------
+
+# Exports Roc's C ABI symbols (`roc_alloc`, `roc_stdout_line`, ...) and calls `roc_main`.
+[pkg.punk-cli-host]
+allow_unsafe = true
+
+# Roc ABI memory layouts and refcounting.
+[pkg.punk-roc-abi]
+allow_unsafe = true
+
+# --- Directory capability, OS syscalls, and Linux lockdown (from ambit-cli-native) --------------
+
+# Scoped directory handles (ambit-caps-dir-native -> cap-std -> rustix).
+[pkg.cap-primitives]
+allow_unsafe = true
+build.allow_apis = ["env", "process"]
+
+[pkg.cap-std]
+allow_unsafe = true
+build.allow_apis = ["env", "process"]
+
+[pkg.fs-set-times]
+allow_unsafe = true
+
+[pkg.io-extras]
+allow_unsafe = true
+build.allow_apis = ["env", "process"]
+
+[pkg.io-lifetimes]
+allow_unsafe = true
+build.allow_apis = ["env", "process"]
+
+[pkg.rustix]
+allow_unsafe = true
+build.allow_apis = ["env", "fs", "process"]
+
+[pkg.rustix-linux-procfs]
+allow_unsafe = true
+
+# Linux Landlock + seccomp sandbox crates (ambit-lockdown).
+[pkg.bitflags]
+allow_unsafe = true
+
+[pkg.enumflags2]
+allow_unsafe = true
+
+[pkg.enumflags2_derive]
+allow_proc_macro = true
+allow_unsafe = true
+
+[pkg.errno]
+allow_unsafe = true
+
+[pkg.landlock]
+allow_unsafe = true
+
+[pkg.seccompiler]
+allow_unsafe = true
+
+# OS bindings and entropy (libc, linux-raw-sys, getrandom).
+[pkg.getrandom]
+allow_unsafe = true
+build.allow_apis = ["env", "process"]
+
+[pkg.libc]
+allow_unsafe = true
+build.allow_apis = ["env", "process"]
+
+[pkg.linux-raw-sys]
+allow_unsafe = true
+
+[pkg.once_cell]
+allow_unsafe = true
+
+# --- Error/proc-macro toolchain (build time only) -----------------------------------------------
+
+[pkg.proc-macro2]
+allow_unsafe = true
+build.allow_apis = ["env", "fs", "process", "terminate"]
+
+[pkg.quote]
+build.allow_apis = ["env", "process"]
+
+[pkg.syn]
+allow_unsafe = true
+
+[pkg.thiserror]
+build.allow_apis = ["env", "fs", "process", "terminate"]
+
+[pkg.thiserror-impl]
+allow_proc_macro = true
+
+[pkg.unicode-ident]
+allow_unsafe = true

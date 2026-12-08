@@ -250,7 +250,11 @@ impl Mongo {
                 }
             }
             let mut validators: HashMap<String, Option<Document>> = HashMap::new();
-            let mut specs = self.database.list_collections().await.map_err(mongo_error)?;
+            let mut specs = self
+                .database
+                .list_collections()
+                .await
+                .map_err(mongo_error)?;
             while specs.advance().await.map_err(mongo_error)? {
                 let spec = specs.deserialize_current().map_err(mongo_error)?;
                 validators.insert(spec.name, spec.options.validator);
@@ -368,9 +372,7 @@ impl Mongo {
         let filter = filter_doc(&search.filter)?;
         let sort = (!search.sort.is_empty()).then(|| sort_doc(&search.sort));
         let skip = search.skip;
-        let limit = search
-            .limit
-            .map(|l| i64::try_from(l).unwrap_or(i64::MAX));
+        let limit = search.limit.map(|l| i64::try_from(l).unwrap_or(i64::MAX));
         run_with_deadline(|max_time| async move {
             let mut find = coll.find(filter).skip(skip);
             if let Some(sort) = sort {
@@ -708,7 +710,10 @@ struct MongoTransaction {
 }
 
 impl MongoTransaction {
-    fn with<R>(&self, f: impl FnOnce(&mut ClientSession) -> Result<R, DbError>) -> Result<R, DbError> {
+    fn with<R>(
+        &self,
+        f: impl FnOnce(&mut ClientSession) -> Result<R, DbError>,
+    ) -> Result<R, DbError> {
         let mut guard = self
             .session
             .lock()

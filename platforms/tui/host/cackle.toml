@@ -1,0 +1,159 @@
+# Level 2 enforcement: which crate may use which API, checked by cackle (`cargo acl`) on the
+# compiled code of every crate, dependencies included.
+#
+# Host library for punk's TUI platform (`punk-tui`). Terminal I/O is abstracted behind the
+# ratatui backend and ambit's TUI capabilities; the host library itself does not open raw
+# sockets, files, or child processes.
+
+[common]
+version = 2
+import_std = ["fs", "net", "process", "env", "terminate"]
+
+[sandbox]
+kind = "Bubblewrap"
+
+[api.net]
+include = [
+    "cap-primitives::net",
+    "cap-std::net",
+    "mio::net",
+]
+
+[api.fs]
+include = [
+    "cap-primitives::fs",
+    "cap-std::fs",
+    "rustix::fs",
+]
+# A path is a name, not access: building, joining or printing one needs no permission.
+exclude = [
+    "std::path",
+]
+
+[api.path_fs]
+include = [
+    "std::path::Path::exists",
+    "std::path::Path::try_exists",
+    "std::path::Path::is_file",
+    "std::path::Path::is_dir",
+    "std::path::Path::is_symlink",
+    "std::path::Path::metadata",
+    "std::path::Path::symlink_metadata",
+    "std::path::Path::canonicalize",
+    "std::path::Path::read_link",
+    "std::path::Path::read_dir",
+    "std::path::absolute",
+]
+
+[api.process]
+include = [
+    "rustix::process",
+]
+
+# --- Punk TUI host and Roc ABI ------------------------------------------------------------------
+
+# Bridges Roc's C ABI for TUI model/view/update cycles and renders frames via ratatui.
+[pkg.punk-tui]
+allow_unsafe = true
+
+# Roc ABI memory layouts and refcounting.
+[pkg.punk-roc-abi]
+allow_unsafe = true
+
+# --- Ratatui layout, collections, and formatting internals (no OS APIs) -------------------------
+
+# Low-level data structures, hashing, layout cache, and number formatting used by ratatui.
+[pkg.allocator-api2]
+allow_unsafe = true
+
+[pkg.bitflags]
+allow_unsafe = true
+
+[pkg.castaway]
+allow_unsafe = true
+
+[pkg.compact_str]
+allow_unsafe = true
+
+[pkg.either]
+allow_unsafe = true
+
+[pkg.foldhash]
+allow_unsafe = true
+
+[pkg.hashbrown]
+allow_unsafe = true
+
+[pkg.itertools]
+allow_unsafe = true
+
+[pkg.itoa]
+allow_unsafe = true
+
+[pkg.lru]
+allow_unsafe = true
+
+[pkg.once_cell]
+allow_unsafe = true
+
+[pkg.pin-project-lite]
+allow_unsafe = true
+
+[pkg.ryu]
+allow_unsafe = true
+
+[pkg.static_assertions]
+allow_unsafe = true
+
+# --- Structured logging (no OS APIs) ------------------------------------------------------------
+
+[pkg.tracing]
+allow_unsafe = true
+
+[pkg.tracing-attributes]
+allow_proc_macro = true
+
+[pkg.tracing-core]
+allow_unsafe = true
+
+# --- Proc-macro and build-time toolchain --------------------------------------------------------
+
+# Compile-time derive and attribute macros used by ratatui, strum, and thiserror.
+[pkg.darling_macro]
+allow_proc_macro = true
+
+[pkg.indoc]
+allow_proc_macro = true
+
+[pkg.instability]
+allow_proc_macro = true
+
+[pkg.proc-macro2]
+allow_unsafe = true
+build.allow_apis = ["env", "fs", "process", "terminate"]
+
+[pkg.quote]
+build.allow_apis = ["env", "process"]
+
+# Queries rustc version at build time to gate conditional attributes.
+[pkg.rustversion]
+allow_proc_macro = true
+allow_apis = ["env"]
+build.allow_apis = ["fs", "process", "terminate"]
+
+# Reads Cargo/rustc env vars during derive macro expansion.
+[pkg.strum_macros]
+allow_proc_macro = true
+allow_apis = ["env"]
+
+[pkg.syn]
+allow_unsafe = true
+
+[pkg.thiserror]
+build.allow_apis = ["env", "fs", "process", "terminate"]
+
+[pkg.thiserror-impl]
+allow_proc_macro = true
+
+[pkg.unicode-ident]
+allow_unsafe = true

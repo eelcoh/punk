@@ -762,7 +762,6 @@ deployment. [ADR 0010](../../docs/adr/0010-incoming-request-timeout.md)
   and declarations in imported modules are tracked in
   [#162](https://github.com/eelcoh/punk/issues/162).
 
-  [#151](https://github.com/eelcoh/punk/issues/151)
 - **Key-value storage.** `Kv` exposes get, put, and delete. The Hermit
   example uses an in-memory store. Scans and persistent storage on Hermit
   are tracked in [#162](https://github.com/eelcoh/punk/issues/162).

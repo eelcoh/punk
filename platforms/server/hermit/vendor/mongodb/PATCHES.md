@@ -12,3 +12,5 @@ Dependabot does not update the vendored driver. Bump it manually,
 reapply any patch still needed and run
 the Hermit Mongo replica-set test in QEMU. Remove the patches when an
 upstream release supports the equivalent behavior.
+
+Upstream issues have yet to be filed for either patch.

@@ -4,9 +4,9 @@
 #   `main` and scheduled/manual runs always run everything.
 # - build: builds the compiler (Roc, pinned in build.zig.zon, with punk's seam)
 #   once with a shared Zig build cache and uploads zig-out/ as an artifact.
-# - compiler / hosts / examples / new / hermit: parallel test stages using the
-#   compiler artifact and a shared Cargo target cache, starting Postgres and
-#   Mongo only in the jobs that need them.
+# - compiler / hosts / examples / new / hermit / container: parallel test stages
+#   using the compiler artifact and a shared Cargo target cache, starting
+#   Postgres and Mongo only in the jobs that need them.
 # - ambit: runs `cargo ambit check` (fmt, clippy, tests, cackle.toml, and
 #   attack-surface.md) on host crates under platforms/ (no compiler build or DB).
 # - ci-ok: always-reporting gate job (fails if any needed job fails or is
@@ -50,6 +50,7 @@ jobs:
       examples: ${{ steps.plan.outputs.examples }}
       new: ${{ steps.plan.outputs.new }}
       hermit: ${{ steps.plan.outputs.hermit }}
+      container: ${{ steps.plan.outputs.container }}
       ambit: ${{ steps.plan.outputs.ambit }}
     steps:
       - name: Detect changed paths
@@ -95,6 +96,19 @@ jobs:
               - 'build.zig.zon'
               - 'tools/release/punk.sh'
               - 'packages/**'
+            container:
+              - 'platforms/server/**'
+              - 'platforms/roc-abi/**'
+              - 'tools/new/**'
+              - 'templates/server/**'
+              - 'tools/release/package.sh'
+              - 'install.sh'
+              - 'test/container.sh'
+              - 'src/**'
+              - 'build.zig'
+              - 'build.zig.zon'
+              - 'tools/release/punk.sh'
+              - 'packages/**'
       - name: Plan jobs
         id: plan
         env:
@@ -107,6 +121,7 @@ jobs:
           F_EXAMPLES: ${{ steps.filter.outputs.examples || 'false' }}
           F_NEW: ${{ steps.filter.outputs.new || 'false' }}
           F_HERMIT: ${{ steps.filter.outputs.hermit || 'false' }}
+          F_CONTAINER: ${{ steps.filter.outputs.container || 'false' }}
         run: |
           if [ "$EVENT_NAME" != "pull_request" ] || [ "$F_CI" = "true" ]; then
             compiler=true
@@ -114,6 +129,7 @@ jobs:
             examples=true
             new=true
             hermit=true
+            container=true
             ambit=true
           elif [ "$F_COMPILER" = "true" ]; then
             compiler=true
@@ -121,6 +137,7 @@ jobs:
             examples=true
             new=true
             hermit=true
+            container=true
             ambit=$F_AMBIT
           else
             compiler=false
@@ -128,6 +145,7 @@ jobs:
             examples=false
             new=false
             hermit=false
+            container=false
             ambit=false
             if [ "$F_GOLDEN" = "true" ] || [ "$F_HOSTS" = "true" ] || [ "$F_EXAMPLES" = "true" ]; then
               compiler=true
@@ -149,9 +167,12 @@ jobs:
             if [ "$F_HERMIT" = "true" ]; then
               hermit=true
             fi
+            if [ "$F_CONTAINER" = "true" ]; then
+              container=true
+            fi
           fi
           build=false
-          if [ "$compiler" = "true" ] || [ "$hosts" = "true" ] || [ "$examples" = "true" ] || [ "$new" = "true" ] || [ "$hermit" = "true" ]; then
+          if [ "$compiler" = "true" ] || [ "$hosts" = "true" ] || [ "$examples" = "true" ] || [ "$new" = "true" ] || [ "$hermit" = "true" ] || [ "$container" = "true" ]; then
             build=true
           fi
           {
@@ -161,9 +182,10 @@ jobs:
             echo "examples=$examples"
             echo "new=$new"
             echo "hermit=$hermit"
+            echo "container=$container"
             echo "ambit=$ambit"
           } >> "$GITHUB_OUTPUT"
-          echo "Plan: build=$build compiler=$compiler hosts=$hosts examples=$examples new=$new hermit=$hermit ambit=$ambit"
+          echo "Plan: build=$build compiler=$compiler hosts=$hosts examples=$examples new=$new hermit=$hermit container=$container ambit=$ambit"
 
   build:
     needs: changes
@@ -333,8 +355,11 @@ jobs:
     env:
       PUNK_TEST_POSTGRES: postgres://postgres:punk@localhost:5432/postgres
       PUNK_REQUIRE_POSTGRES: "1"
+      PUNK_TEST_MONGO: mongodb://localhost:27017/?replicaSet=rs0
+      PUNK_REQUIRE_MONGO: "1"
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # ratchet:actions/checkout@v6.0.2
+      - *start_mongo
       - name: Download compiler artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # ratchet:actions/download-artifact@v8.0.2
         with:
@@ -350,7 +375,7 @@ jobs:
         uses: ./.github/actions/setup-rust-cache
         with:
           scope: new
-          key-hash: ${{ hashFiles('platforms/cli/host/rust-toolchain.toml', 'platforms/cli/host/Cargo.lock', 'platforms/server/host/Cargo.lock', 'platforms/server/postgres/Cargo.lock', 'platforms/tui/host/Cargo.lock', 'tools/new/**') }}
+          key-hash: ${{ hashFiles('platforms/cli/host/rust-toolchain.toml', 'platforms/cli/host/Cargo.lock', 'platforms/server/host/Cargo.lock', 'platforms/server/postgres/Cargo.lock', 'platforms/server/mongo/Cargo.lock', 'platforms/tui/host/Cargo.lock', 'tools/new/**') }}
       - name: Run punk new tests
         run: PUNK_SKIP_BUILD=1 sh test/ci.sh new
 
@@ -383,6 +408,39 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q qemu-system-x86
       - name: The notes API as a Hermit unikernel
         run: sh test/hermit.sh
+
+  container:
+    needs: [changes, build]
+    if: needs.changes.outputs.container == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # ratchet:actions/checkout@v6.0.2
+        with:
+          # `punk new` uses `git describe --tags --abbrev=0` for PUNK_VERSION and PUNK_INSTALL_SHA256.
+          fetch-depth: 0
+      - name: Download compiler artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # ratchet:actions/download-artifact@v8.0.2
+        with:
+          name: zig-out
+          path: ${{ runner.temp }}
+      - name: Unpack zig-out
+        run: tar -I zstd -xf "$RUNNER_TEMP/zig-out.tar.zst"
+      - name: Setup Zig
+        uses: ./.github/actions/setup-zig
+        with:
+          use-cache: 'false'
+      - name: Setup Rust cache for CLI host
+        uses: ./.github/actions/setup-rust-cache
+        with:
+          scope: cli-host
+          key-hash: ${{ hashFiles('platforms/cli/host/rust-toolchain.toml', 'platforms/cli/host/Cargo.lock') }}
+      - name: Build CLI host for release archive
+        run: sh test/setup.sh
+      - name: Build and smoke-test generated Postgres and Mongo containers
+        run: sh test/container.sh
 
   ambit:
     needs: changes
@@ -435,7 +493,7 @@ jobs:
 
   ci-ok:
     if: always()
-    needs: [changes, build, compiler, hosts, examples, new, hermit, ambit]
+    needs: [changes, build, compiler, hosts, examples, new, hermit, container, ambit]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

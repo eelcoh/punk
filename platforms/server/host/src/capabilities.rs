@@ -246,6 +246,37 @@ pub fn postgres_tables(capabilities_json: &str) -> Result<Vec<(String, Vec<Strin
     Ok(out)
 }
 
+/// The collections of `"capabilities"."mongo"."collections"`, in the order of the file. Empty when
+/// the program doesn't use Mongo.
+pub fn mongo_collections(capabilities_json: &str) -> Result<Vec<String>, String> {
+    let doc = Json::parse(capabilities_json)?;
+    let Some(mongo) = doc.get("capabilities").and_then(|c| c.get("mongo")) else {
+        return Ok(Vec::new());
+    };
+    let Json::Object(_) = mongo else {
+        return Err("capabilities.json: \"capabilities\".\"mongo\" must be an object".to_owned());
+    };
+    let Some(collections) = mongo.get("collections") else {
+        return Ok(Vec::new());
+    };
+    let Json::Array(items) = collections else {
+        return Err(
+            "capabilities.json: \"capabilities\".\"mongo\".\"collections\" must be a list"
+                .to_owned(),
+        );
+    };
+    items
+        .iter()
+        .map(|item| match item {
+            Json::String(s) => Ok(s.clone()),
+            _ => Err(
+                "capabilities.json: an entry in \"capabilities\".\"mongo\".\"collections\" is not text"
+                    .to_owned(),
+            ),
+        })
+        .collect()
+}
+
 /// The origins of `"capabilities"."http"."allow"`, in the order of the file. Empty when the
 /// program doesn't use outbound HTTP.
 pub fn http_allowed_origins(capabilities_json: &str) -> Result<Vec<String>, String> {
@@ -319,6 +350,7 @@ mod tests {
                 ("café".to_owned(), vec!["insert".to_owned()]),
             ]
         );
+        assert_eq!(mongo_collections(json).unwrap(), vec!["limits".to_owned()]);
         assert_eq!(
             http_allowed_origins(json).unwrap(),
             vec![
@@ -334,6 +366,7 @@ mod tests {
         let none =
             r#"{"platform":"server","capabilities":{"postgres":{"limits":["read"]}},"uses":[]}"#;
         assert!(limits(none).unwrap().is_empty());
+        assert!(mongo_collections(none).unwrap().is_empty());
         assert!(http_allowed_origins(none).unwrap().is_empty());
         assert!(
             postgres_tables(r#"{"capabilities":{}}"#)
@@ -349,6 +382,9 @@ mod tests {
         assert!(Json::parse("\"unterminated").is_err());
         assert!(Json::parse(&"[".repeat(100)).is_err());
         assert!(postgres_tables(r#"{"capabilities":{"postgres":{"t":"read"}}}"#).is_err());
+        assert!(
+            mongo_collections(r#"{"capabilities":{"mongo":{"collections":"links"}}}"#).is_err()
+        );
         assert!(
             http_allowed_origins(r#"{"capabilities":{"http":{"allow":"https://a.test"}}}"#)
                 .is_err()

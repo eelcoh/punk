@@ -114,6 +114,10 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
   - `new` (`test/ci.sh new`): `test/new.sh` (Postgres).
   - `hermit` (`test/hermit.sh`): notes API as a Hermit unikernel in QEMU
     (Postgres).
+  - `container` (`test/container.sh`): builds the generated `Dockerfile` from
+    `punk new server --db postgres` and `--db mongo`, checks non-root, no
+    shell, and image size, and runs HTTP smoke tests against Postgres and
+    Mongo containers.
   - `ambit` (`test/ambit.sh`): runs `cargo ambit check` (fmt, clippy, tests,
     `cackle.toml` via `cargo acl` in Bubblewrap, and committed
     `attack-surface.md` reports) on all host crates under `platforms/` (no DB
@@ -132,9 +136,9 @@ Path filters on PRs:
 - `examples/**`, `bench/**`: `build` + `compiler` + `examples` (+ `hermit` for
   `examples/tutorial/notes/**`).
 - `tools/new/**`, `templates/**`: `build` + `new` (+ `hermit` for server
-  templates).
+  templates, + `container` for `tools/new/**` and `templates/server/**`).
 - `platforms/**`, `test/server-abi/**`: `build` + `compiler` + `hosts` +
-  `examples` + `new` (+ `hermit` for `platforms/server/**` and
+  `examples` + `new` (+ `hermit` and `container` for `platforms/server/**` and
   `platforms/roc-abi/**`, + `ambit` for `platforms/**` and `test/ambit.sh`).
 - `src/**`, `build.zig*`, `tools/release/punk.sh`, `packages/**`: all jobs
   except `ambit` (unless `platforms/**` also changed).

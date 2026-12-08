@@ -72,6 +72,13 @@ fn main() {
         std::fs::copy(&schema, out.join("schema.sql"))
             .unwrap_or_else(|e| panic!("could not copy {}: {e}", schema.display()));
     }
+    if @mongo@ {
+        let schema = source_dir.join("mongo.json");
+        println!("cargo:rerun-if-changed={}", schema.display());
+        let json = std::fs::read_to_string(&schema)
+            .unwrap_or_else(|_| "{\"collections\":[]}".to_owned());
+        std::fs::write(out.join("mongo.json"), json).unwrap();
+    }
     let capabilities = source_dir.join("capabilities.json");
     println!("cargo:rerun-if-changed={}", capabilities.display());
     let json = std::fs::read_to_string(&capabilities).unwrap_or_else(|_| "{}".to_owned());

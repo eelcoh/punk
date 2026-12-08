@@ -157,6 +157,62 @@ impl sealed::ToSocketAddrsPriv for &[SocketAddr] {
 }
 
 cfg_net! {
+    #[cfg(target_os = "hermit")]
+    fn hermit_lookup_host(host: &str, port: u16) -> io::Result<std::vec::IntoIter<SocketAddr>> {
+        // Hermit 0.13.2 has no IPv6, yet its `getaddrinfo(AF_UNSPEC)` (called by std's
+        // `ToSocketAddrs`) queries AAAA first and aborts with EAI_SYSTEM when an IPv4-only host
+        // has no AAAA record before issuing the A query. Query AF_INET directly so IPv4-only DNS
+        // names resolve reliably.
+        let c_host = std::ffi::CString::new(host)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "host contains NUL byte"))?;
+        let mut hints: libc::addrinfo = unsafe { std::mem::zeroed() };
+        hints.ai_family = libc::AF_INET;
+        hints.ai_socktype = libc::SOCK_STREAM;
+
+        let mut res: *mut libc::addrinfo = std::ptr::null_mut();
+        let rc = unsafe {
+            libc::getaddrinfo(c_host.as_ptr(), std::ptr::null(), &hints, &mut res)
+        };
+        if rc != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::Other,
+                format!("failed to lookup address information: {rc}"),
+            ));
+        }
+
+        struct Guard(*mut libc::addrinfo);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    unsafe { libc::freeaddrinfo(self.0) };
+                }
+            }
+        }
+        let _guard = Guard(res);
+
+        let mut addrs = Vec::new();
+        let mut cur = res;
+        while !cur.is_null() {
+            let ai = unsafe { &*cur };
+            if ai.ai_family == libc::AF_INET
+                && !ai.ai_addr.is_null()
+                && (ai.ai_addrlen as usize) >= std::mem::size_of::<libc::sockaddr_in>()
+            {
+                let sa = unsafe { &*(ai.ai_addr as *const libc::sockaddr_in) };
+                let ip = Ipv4Addr::from(sa.sin_addr.s_addr.to_ne_bytes());
+                addrs.push(SocketAddr::V4(SocketAddrV4::new(ip, port)));
+            }
+            cur = ai.ai_next;
+        }
+        if addrs.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::Other,
+                "failed to lookup address information: no IPv4 addresses returned",
+            ));
+        }
+        Ok(addrs.into_iter())
+    }
+
     // ===== impl str =====
 
     impl ToSocketAddrs for str {}
@@ -180,6 +236,12 @@ cfg_net! {
             let s = self.to_owned();
 
             MaybeReady(sealed::State::Blocking(spawn_blocking(move || {
+                #[cfg(target_os = "hermit")]
+                if let Some((host, port_str)) = s.rsplit_once(':') {
+                    if let Ok(port) = port_str.parse::<u16>() {
+                        return hermit_lookup_host(host, port);
+                    }
+                }
                 std::net::ToSocketAddrs::to_socket_addrs(&s)
             })))
         }
@@ -217,7 +279,14 @@ cfg_net! {
             let host = host.to_owned();
 
             MaybeReady(sealed::State::Blocking(spawn_blocking(move || {
-                std::net::ToSocketAddrs::to_socket_addrs(&(&host[..], port))
+                #[cfg(target_os = "hermit")]
+                {
+                    hermit_lookup_host(&host, port)
+                }
+                #[cfg(not(target_os = "hermit"))]
+                {
+                    std::net::ToSocketAddrs::to_socket_addrs(&(&host[..], port))
+                }
             })))
         }
     }

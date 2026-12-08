@@ -1,6 +1,6 @@
 # ADR 0013: Add a Database Capability to an Existing Server
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-07)
 - **Context**: [#128](https://github.com/eelcoh/punk/issues/128), robust JSON API priority #19, server scaffolding #127.
 
 ## Context
@@ -25,6 +25,12 @@ Never modify user `.punk` source files. Preserve existing settings, limits, unre
 Read the manifest to identify the server platform and its database configuration. Reject already configured, partially configured or ambiguous database setups with manual upgrade instructions.
 
 New projects record the punk version and SHA-256 hashes of scaffold-owned files in `.punk/scaffold.lock`. Verify affected scaffold-owned files against their recorded hashes before replacing them. If a project predates the lock, render the current database-free scaffold with the project's app name and compare the affected files byte for byte. Continue when they match. For mismatches or unverifiable lock entries, show the diff and direct the user to the manual guide. Check newly generated paths for collisions and write or update the lock after a successful upgrade.
+
+The lock records scaffold-owned templates. Compiler-produced schema and
+capability reports can change after a normal `punk check --schema`, and
+Cargo can refresh its lockfile. Exclude those artifacts from scaffold
+verification. Plan their regeneration separately, preserving existing
+migrations and re-resolving any existing Cargo lockfile for the new dependencies.
 
 The planned file inventory is:
 

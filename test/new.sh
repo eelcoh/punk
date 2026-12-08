@@ -398,17 +398,23 @@ EOF
 grep -q '^Magnitude: MAJOR$' "$work/nested-major"
 grep -qF 'Domain.Greeting' "$work/nested-major"
 
-"$punk" new server hello-http
-(
-    cd hello-http
+check_scaffold_lock() (
+    cd "$1"
     sed -n '1p' .punk/scaffold.lock | grep -q '^version [^ ]'
     grep -q '  \.punk/host/Cargo.toml$' .punk/scaffold.lock
+    if grep -Eq '  (src/(schema.sql|mongo.json|capabilities.json)|\.punk/host/Cargo.lock)$' .punk/scaffold.lock; then
+        echo "scaffold.lock lists a file that can be regenerated" >&2
+        exit 1
+    fi
     if command -v sha256sum > /dev/null 2>&1; then
         tail -n +2 .punk/scaffold.lock | sha256sum -c -
     else
         tail -n +2 .punk/scaffold.lock | shasum -a 256 -c -
     fi
 )
+
+"$punk" new server hello-http
+check_scaffold_lock hello-http
 (
     cd hello-http
     test ! -e server
@@ -510,6 +516,7 @@ PY
 )
 
 "$punk" new server --db postgres my-notes
+check_scaffold_lock my-notes
 "$punk" fmt --check my-notes/src/Main.punk
 "$punk" check my-notes/src/Main.punk
 "$punk" check --schema my-notes/src/Main.punk | grep -q 'src/capabilities.json is up to date'
@@ -544,6 +551,7 @@ test -f my-notes/src/capabilities.json
 )
 
 "$punk" new server --db mongo my-links
+check_scaffold_lock my-links
 "$punk" fmt --check my-links/src/Main.punk
 "$punk" check my-links/src/Main.punk
 "$punk" check --schema my-links/src/Main.punk | grep -q 'src/capabilities.json is up to date'

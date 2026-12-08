@@ -250,10 +250,9 @@ if [ "$kind" = server ]; then
     (
         cd "$folder"
         printf 'version %s\n' "$version"
-        for path in README.md .punk/host/Cargo.toml .punk/host/Cargo.lock \
+        for path in README.md .punk/host/Cargo.toml \
             .punk/host/src/lib.rs .punk/host/src/main.rs .punk/host/src/hermit.rs \
-            .punk/host/tests/punk.rs .punk/host/unikernel.sh \
-            src/schema.sql src/mongo.json src/capabilities.json; do
+            .punk/host/tests/punk.rs .punk/host/unikernel.sh; do
             [ -f "$path" ] || continue
             digest=$(hash_stream < "$path") || exit 1
             printf '%s  %s\n' "$digest" "$path"

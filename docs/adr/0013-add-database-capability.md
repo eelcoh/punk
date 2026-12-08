@@ -24,7 +24,7 @@ Never modify user `.punk` source files. Preserve existing settings, limits, unre
 
 Read the manifest to identify the server platform and its database configuration. Reject already configured, partially configured or ambiguous database setups with manual upgrade instructions.
 
-New projects record the punk version and SHA-256 hashes of scaffold-owned files in `.punk/scaffold.lock`. Verify affected scaffold-owned files against their recorded hashes before replacing them. If a project predates the lock, render the current database-free scaffold with the project's app name and compare the affected files byte for byte. Continue when they match. For mismatches or unverifiable lock entries, show the diff and direct the user to the manual guide. Check newly generated paths for collisions and write or update the lock after a successful upgrade.
+New projects record the punk version and SHA-256 hashes of scaffold-owned files in `.punk/scaffold.lock`. Require the recorded version to match the running generator and verify affected scaffold-owned files against their recorded hashes before replacing them. For older generator versions, report the recorded version and direct the user to the manual guide. If a project predates the lock, render the current database-free scaffold with the project's app name and compare the affected files byte for byte. Continue when they match. For mismatches or unverifiable lock entries, show the diff and direct the user to the manual guide. Check newly generated paths for collisions and write or update the lock after a successful upgrade.
 
 The lock records scaffold-owned templates. Compiler-produced schema and
 capability reports can change after a normal `punk check --schema`, and
@@ -39,7 +39,7 @@ The planned file inventory is:
 - `.punk/host/src/{lib,main,hermit}.rs`, for connection and capability wiring on supported targets.
 - `.punk/host/tests/punk.rs`, for the database-backed test runner.
 - `src/schema.sql` for Postgres or `src/mongo.json` for Mongo, and `src/capabilities.json`, using the compiler's schema generation and capability reporting. Preserve existing migrations and refuse collisions.
-- The database setup sections of `README.md`, preserving custom text elsewhere.
+- Preserve `README.md` and print where to find the database setup instructions.
 - `.punk/host/unikernel.sh` for the Postgres settings. Mongo gets Hermit wiring only after #151 is verified.
 - `.punk/scaffold.lock`, with hashes for the resulting scaffold-owned files.
 

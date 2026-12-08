@@ -236,7 +236,11 @@ if [ "$kind" = server ] || [ "$kind" = tui ]; then
     cp "$toolchain" "$crate_dir/rust-toolchain.toml"
     # The names change the length of lines: let rustfmt lay them out.
     if command -v cargo > /dev/null; then
-        (cd "$crate_dir" && cargo fmt > /dev/null 2>&1) || true
+        if [ "${PUNK_SCAFFOLD_PREVIEW:-}" = 1 ]; then
+            (cd "$crate_dir" && RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo fmt > /dev/null 2>&1) || true
+        else
+            (cd "$crate_dir" && cargo fmt > /dev/null 2>&1) || true
+        fi
     fi
 fi
 mkdir -p "$folder/.claude/skills"
@@ -250,7 +254,7 @@ if [ "$kind" = server ]; then
     (
         cd "$folder"
         printf 'version %s\n' "$version"
-        for path in README.md .punk/host/Cargo.toml \
+        for path in .punk/host/Cargo.toml \
             .punk/host/src/lib.rs .punk/host/src/main.rs .punk/host/src/hermit.rs \
             .punk/host/tests/punk.rs .punk/host/unikernel.sh; do
             [ -f "$path" ] || continue
@@ -266,7 +270,7 @@ if [ "$kind" != package ]; then
     printf '/build/\n' >> "$folder/.gitignore"
 fi
 
-if command -v git > /dev/null && ! (cd "$folder" && git rev-parse --is-inside-work-tree > /dev/null 2>&1); then
+if [ "${PUNK_SCAFFOLD_PREVIEW:-}" != 1 ] && command -v git > /dev/null && ! (cd "$folder" && git rev-parse --is-inside-work-tree > /dev/null 2>&1); then
     (cd "$folder" && git init -q && git add -A)
     made_git=" (a git repository, files added)"
 else

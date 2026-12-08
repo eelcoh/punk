@@ -22,7 +22,7 @@ esac
 
 # Only read fixed scaffold paths, and refuse symlinked components before
 # inspecting any project file.
-for path in punk.toml README.md src .punk .punk/scaffold.lock .punk/host \
+for path in punk.toml src .punk .punk/scaffold.lock .punk/host \
     .punk/host/src .punk/host/tests .punk/host/Cargo.toml .punk/host/src/lib.rs \
     .punk/host/src/main.rs .punk/host/src/hermit.rs .punk/host/tests/punk.rs \
     .punk/host/unikernel.sh src/schema.sql src/mongo.json; do
@@ -36,8 +36,17 @@ done
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-sh "$here/new.sh" server "$app" "$tmp/original" >/dev/null
-sh "$here/new.sh" server --db "$database" "$app" "$tmp/updated" >/dev/null
+PUNK_SCAFFOLD_PREVIEW=1 sh "$here/new.sh" server "$app" "$tmp/original" >/dev/null
+PUNK_SCAFFOLD_PREVIEW=1 sh "$here/new.sh" server --db "$database" "$app" "$tmp/updated" >/dev/null
+
+# A matching generator version is required to plan changes using its templates.
+if [ -e .punk/scaffold.lock ]; then
+    [ -f .punk/scaffold.lock ] || die ".punk/scaffold.lock is not a regular file"
+    recorded=$(sed -n '1p' .punk/scaffold.lock)
+    current=$(sed -n '1p' "$tmp/original/.punk/scaffold.lock")
+    [ "$recorded" = "$current" ] ||
+        die "scaffold records ${recorded:-no version}, generator uses $current. See the manual database setup guide."
+fi
 
 # Present only generated templates. The real manifest may contain custom
 # settings, so preview the exact lines to be appended without reading them
@@ -66,19 +75,21 @@ matches_scaffold() {
 
 show_diff punk.toml "$tmp/original/punk.toml" "$tmp/updated/punk.toml"
 edited=no
-for path in README.md .punk/host/Cargo.toml .punk/host/src/lib.rs .punk/host/src/main.rs \
+for path in .punk/host/Cargo.toml .punk/host/src/lib.rs .punk/host/src/main.rs \
     .punk/host/src/hermit.rs .punk/host/tests/punk.rs .punk/host/unikernel.sh; do
     before=$tmp/original/$path
     after=$tmp/updated/$path
     [ -f "$before" ] || before=/dev/null
     [ -f "$after" ] || after=/dev/null
     cmp -s "$before" "$after" && continue
-    show_diff "$path" "$before" "$after"
     if [ "$before" = /dev/null ]; then
         [ ! -e "$path" ] || edited=yes
+    elif matches_scaffold "$path" "$before"; then
+        before=$path
     else
-        matches_scaffold "$path" "$before" || edited=yes
+        edited=yes
     fi
+    show_diff "$path" "$before" "$after"
 done
 
 case "$database" in
@@ -87,3 +98,4 @@ case "$database" in
 esac
 show_diff "$schema" /dev/null "$tmp/updated/$schema"
 [ "$edited" = no ] || die "the local scaffold differs from this version. See the manual database setup guide."
+printf '%s\n' "Database setup instructions: see the punk server guide for $database. README.md is preserved." >&2

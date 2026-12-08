@@ -417,6 +417,19 @@ check_scaffold_lock() (
 check_scaffold_lock hello-http
 (
     cd hello-http
+    "$punk" add db postgres --dry-run > "$work/add-postgres.diff"
+    grep -qF '+[capabilities.postgres]' "$work/add-postgres.diff"
+    "$punk" add db mongo --dry-run > "$work/add-mongo.diff"
+    grep -qF '+[capabilities.mongo]' "$work/add-mongo.diff"
+    test ! -e src/schema.sql
+    test ! -e src/mongo.json
+    if grep -Eq '^\[capabilities\.(postgres|mongo)\]' punk.toml; then
+        echo "punk add db --dry-run edited punk.toml" >&2
+        exit 1
+    fi
+)
+(
+    cd hello-http
     test ! -e server
     test -f .punk/host/Cargo.toml
     test -f src/capabilities.json

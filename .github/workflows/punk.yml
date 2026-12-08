@@ -366,10 +366,8 @@ jobs:
       - name: The notes API as a Hermit unikernel
         run: sh test/hermit.sh
       - name: The Mongo shortener as a Hermit unikernel
-        # Exercise periodic polling in QEMU while diagnosing the stalls seen
-        # with the driver's default streaming monitor.
         env:
-          MONGO_URL: mongodb://10.0.2.2:27017/?replicaSet=rs0&directConnection=true&tls=false&serverMonitoringMode=poll&heartbeatFrequencyMS=500
+          MONGO_URL: mongodb://10.0.2.2:27017/?replicaSet=rs0&directConnection=true&tls=false
         run: |
           docker run -d --name hermit-mongo -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all
           for i in $(seq 60); do

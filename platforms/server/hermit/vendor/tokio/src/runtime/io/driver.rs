@@ -183,6 +183,16 @@ impl Driver {
     }
 
     fn turn(&mut self, handle: &Handle, max_wait: Option<Duration>) {
+        // Hermit 0.13.2 can miss eventfd readiness between checking the counter
+        // and registering a reader in its poll implementation. Recheck the
+        // descriptors periodically so a lost notification cannot park the
+        // reactor until an unrelated socket event or timer.
+        #[cfg(target_os = "hermit")]
+        let max_wait = Some(
+            max_wait
+                .unwrap_or(Duration::MAX)
+                .min(Duration::from_millis(25)),
+        );
         debug_assert!(!handle.registrations.is_shutdown(&handle.synced.lock()));
 
         handle.release_pending_registrations();

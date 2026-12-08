@@ -16,6 +16,10 @@ punk="$root/zig-out/bin/punk"
 test -x "$punk" || { echo "container.sh: run 'zig build' first" >&2; exit 1; }
 command -v docker > /dev/null 2>&1 || { echo "container.sh: docker is required" >&2; exit 1; }
 command -v curl > /dev/null 2>&1 || { echo "container.sh: curl is required" >&2; exit 1; }
+git -C "$root" describe --tags --abbrev=0 > /dev/null 2>&1 || {
+    echo "container.sh: git tag history is required (run 'git fetch --tags --unshallow' on shallow clones)" >&2
+    exit 1
+}
 
 # Pin Postgres by digest (same image as .github/workflows/punk.yml).
 POSTGRES_IMAGE="postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"

@@ -8,7 +8,7 @@ tuple: x 1
 sortWith: [3.0, 2.0, 1.0]
 length: -2
 toInt: -1
-words: een|twee|drie
+words: one|two|three
 toInt: Just 42 Nothing
 default: 9
 exit 0

@@ -6,7 +6,7 @@
 [app]
 name = "shortener-mongo"
 platform = "server"
-main = "Shortener.punk"
+main = "src/Main.punk"
 
 [capabilities]
 clock = true

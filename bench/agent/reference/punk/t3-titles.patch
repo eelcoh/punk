@@ -1,7 +1,7 @@
-diff --git a/Notes.punk b/Notes.punk
+diff --git a/src/Main.punk b/src/Main.punk
 index 00abd50..b69a601 100644
---- a/Notes.punk
-+++ b/Notes.punk
+--- a/src/Main.punk
++++ b/src/Main.punk
 @@ -22,6 +22,8 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
 
  - `GET /notes`: all notes, as a JSON array, newest first.

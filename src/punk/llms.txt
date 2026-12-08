@@ -1583,10 +1583,8 @@ remainderBy : Int -> Int -> Int
 ### Read a file given on the command line, solve, print
 
 The shape of an Advent of Code solution: the example input in the file, the
-real input from a file argument. (The cookbook files live in
-`examples/aoc2024/`, hence their longer platform path; some use the
-`test/fx/platform` test platform, which has `Stdout` too. Use
-`platforms/cli` for your own programs.)
+real input from a file argument. (These standalone scripts live in
+`examples/aoc2024/` and use the built-in `cli` platform.)
 
 ```punk
 app [main!] { Platform: platform "cli" }
@@ -1597,7 +1595,7 @@ import Platform.File
 
 {-| Advent of Code 2024, day 1: Historian Hysteria.
 
-Without arguments it solves the example; `roc Day01.punk input.txt` solves
+Without arguments it solves the example; `punk run Day01.punk input.txt` solves
 your own puzzle input.
 -}
 
@@ -1687,7 +1685,7 @@ import Platform.File
 
 {-| Advent of Code 2024, day 10: Hoof It.
 
-Without arguments it solves the example; `roc Day10.punk input.txt` solves
+Without arguments it solves the example; `punk run Day10.punk input.txt` solves
 your own puzzle input.
 -}
 
@@ -1810,27 +1808,27 @@ main! _ =
     numbers =
         [3, 9, 4, 9, 1]
 
-    Stdout.line! "som: ${U64.toStr (som numbers)}"
-    Stdout.line! "som (blok): ${U64.toStr (somBlok numbers)}"
+    Stdout.line! "sum: ${U64.toStr (sum numbers)}"
+    Stdout.line! "sum (block): ${U64.toStr (sumBlock numbers)}"
     best =
         maxIndex numbers
 
-    Stdout.line! "max: ${U64.toStr best.bestX} op index ${U64.toStr best.bestI}"
+    Stdout.line! "max: ${U64.toStr best.bestX} at index ${U64.toStr best.bestI}"
     instrs =
         [Mul 2 4, Dont, Mul 5 5, Mul 11 8, Do, Mul 8 5]
 
-    Stdout.line! "aan/uit: ${U64.toStr (run instrs)}"
-    Stdout.line! "met step: ${U64.toStr (runStep instrs)}"
-    Stdout.line! "gemiddelde: ${U64.toStr (gemiddelde numbers)}"
+    Stdout.line! "on/off: ${U64.toStr (run instrs)}"
+    Stdout.line! "with step: ${U64.toStr (runStep instrs)}"
+    Stdout.line! "average: ${U64.toStr (average numbers)}"
 
 
-som : List U64 -> U64
-som xs =
+sum : List U64 -> U64
+sum xs =
     fold xs into 0 with fn x total = total + x
 
 
-somBlok : List U64 -> U64
-somBlok xs =
+sumBlock : List U64 -> U64
+sumBlock xs =
     fold x in xs into total = 0
         total + x
 
@@ -1891,8 +1889,8 @@ step instr s =
                 s
 
 
-gemiddelde : List U64 -> U64
-gemiddelde xs =
+average : List U64 -> U64
+average xs =
     s =
         fold x in xs into total = 0, count = 0
             { total = total + x, count = count + 1 }
@@ -1921,7 +1919,7 @@ main! _ =
     Stdout.line! "sortWith: ${Str.inspect (List.sortWith (fn a b = compare b a) [2, 3, 1])}"
     Stdout.line! "length: ${String.fromInt (List.length [1, 2, 3] - 5)}"
     Stdout.line! "toInt: ${String.fromInt (toInt (List.len [1, 2]) - 3)}"
-    Stdout.line! "words: ${String.join "|" (String.words "  een twee  drie ")}"
+    Stdout.line! "words: ${String.join "|" (String.words "  one two  three ")}"
     Stdout.line! "toInt: ${showMaybe (String.toInt "42")} ${showMaybe (String.toInt "x")}"
     Stdout.line! "default: ${String.fromInt (Maybe.withDefault 0 (List.maximum [4, 9, 2]))}"
 
@@ -1973,7 +1971,7 @@ report! name text =
 ### JSON decoders and encoders
 
 ```punk
-app [main!] { Platform: platform "cli", Json: "json" }
+module Main exposing (main!)
 
 import Platform.Stdout
 import Json.Value
@@ -2599,7 +2597,7 @@ unique items =
 ### The same shortener with its links in Postgres
 
 ```punk
-module Shortener exposing (Settings, main)
+module Main exposing (Settings, main)
 
 import Platform.Http exposing [Request, Response]
 import Platform.Clock
@@ -2875,7 +2873,7 @@ withHeader name value response =
 
 ### A terminal app
 
-The smallest one; `examples/library/Library.punk` is crossload's
+The smallest one; `examples/library/src/Main.punk` is crossload's
 library view (sorting, marking, searching), with its tests on ambit's sim.
 
 ```punk

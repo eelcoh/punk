@@ -756,7 +756,7 @@ fn request_deadline_cancels_slow_query_rolls_back_and_does_not_leak_session_time
 fn grant_sql_from_capabilities_grants_only_declared_operations() {
     let caps = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../examples/notes/capabilities.json"
+        "/../../../examples/notes/src/capabilities.json"
     ))
     .unwrap();
     let sql = grant_sql_from_capabilities("\"public\"", "notes_app", &caps).unwrap();

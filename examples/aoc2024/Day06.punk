@@ -31,8 +31,12 @@ type Outcome
 
 
 main! _ =
+    solve! example
+
+
+solve! input =
     grid =
-        Grid.parse example
+        Grid.parse input
 
     case Grid.find '^' grid of
         Ok start ->

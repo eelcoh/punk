@@ -10,7 +10,7 @@ writes the next version of `schema.sql`. The server applies it when it
 starts.
 
 The app after this page and the next is
-[`examples/tutorial/notes/Notes.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/Notes.punk).
+[`examples/tutorial/notes/src/Main.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/src/Main.punk).
 
 ## Change the table
 
@@ -18,7 +18,7 @@ Add `created` to the row: a `Posix`, a moment in time, as in Elm's `Time`.
 Postgres stores it as `timestamptz`:
 
 ```punk
-{{#include ../../../examples/tutorial/notes/Notes.punk:table}}
+{{#include ../../../examples/tutorial/notes/src/Main.punk:table}}
 ```
 
 `punk check src/Main.punk` now finds every place that has to change with it.
@@ -169,9 +169,9 @@ punk too, in `src/Main.punk`: an `expect!` (with `!`, as a function with
 effects) has a name, and below it what it does:
 
 ```punk
-{{#include ../../../examples/tutorial/notes/Notes.punk:test-settings}}
+{{#include ../../../examples/tutorial/notes/src/Main.punk:test-settings}}
 
-{{#include ../../../examples/tutorial/notes/Notes.punk:expect-read-back}}
+{{#include ../../../examples/tutorial/notes/src/Main.punk:expect-read-back}}
 ```
 
 - `Sim.request! req` gives the request to the app, as one from the network,
@@ -194,11 +194,11 @@ table, past its policies), and the first request brings the database to the
 last version, as the server does when it starts:
 
 ```punk
-{{#include ../../../examples/tutorial/notes/Notes.punk:expect-migration}}
+{{#include ../../../examples/tutorial/notes/src/Main.punk:expect-migration}}
 ```
 
 The tutorial's
-[`Notes.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/Notes.punk)
+[`src/Main.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/src/Main.punk)
 has a test for each route. `punk test` runs them
 (`.punk/host/tests/punk.rs` wires them up). `PUNK_ONLY=migration punk test` runs tests with `migration` in their name. A failure says
 which test, and what it saw:

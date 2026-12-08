@@ -20,7 +20,7 @@ simulation hands it simulated ones (ambit's `sim` capabilities), and the app
 can't tell the difference.
 
 The app after this page is
-[`examples/tutorial/notes/Notes.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/Notes.punk),
+[`examples/tutorial/notes/src/Main.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/src/Main.punk),
 the notes API of the pages before [Users with tokens](users.md).
 
 ## The simulations
@@ -32,7 +32,7 @@ import Platform.Sim exposing [Simulation]
 ```
 
 ```punk
-{{#include ../../../examples/tutorial/notes/Notes.punk:simulations}}
+{{#include ../../../examples/tutorial/notes/src/Main.punk:simulations}}
 ```
 
 `simulations` is a list: each has a name, the settings the app gets (here
@@ -58,7 +58,7 @@ of the `expect!` tests; the others are new:
 wiring, `.punk/host/tests/punk.rs`:
 
 ```rust
-{{#include ../../../examples/tutorial/notes/server/tests/punk.rs:runner}}
+{{#include ../../../examples/tutorial/notes/.punk/host/tests/punk.rs:runner}}
 ```
 
 and in `.punk/host/Cargo.toml` the tests turn on the `sim` feature of the

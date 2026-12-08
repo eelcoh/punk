@@ -67,7 +67,7 @@ run_notes_http_checks() {
     return "$failures"
 }
 
-cd examples/tutorial/notes/server
+cd examples/tutorial/notes/.punk/host
 hermit_target_dir="$PWD/target"
 if [ -n "${CARGO_TARGET_DIR:-}" ]; then
     case "$CARGO_TARGET_DIR" in

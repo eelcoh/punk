@@ -1,0 +1,10 @@
+{
+  "platform": "tui",
+  "capabilities": {
+    "files": "read"
+  },
+  "uses": [
+    { "capability": "files read", "code": "File.read", "file": "Main.punk", "line": 75 },
+    { "capability": "files read", "code": "File.read", "file": "Main.punk", "line": 150 }
+  ]
+}

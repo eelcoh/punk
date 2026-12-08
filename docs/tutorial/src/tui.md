@@ -16,7 +16,7 @@ repository with `AGENTS.md` and the skills. You write `src/Main.punk`.
 The generated Rust host lives in `.punk/host/`.
 
 The whole app of this page is
-[`examples/tutorial/shopping/Shopping.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/shopping/Shopping.punk).
+[`examples/tutorial/shopping/src/Main.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/shopping/src/Main.punk).
 Keep `module Main exposing (Model, Msg, main)` from the scaffold and copy
 its four `Platform` imports from the shopping example. Set `clock = false`
 in `punk.toml` because the list has no timer. Replace the counter's
@@ -40,7 +40,7 @@ changes the model, so the screen is always the view of the current model.
 ## The model
 
 ```punk
-{{#include ../../../examples/tutorial/shopping/Shopping.punk:model}}
+{{#include ../../../examples/tutorial/shopping/src/Main.punk:model}}
 ```
 
 The module exposes `Model`, `Msg` and `main` for the TUI host. `main`
@@ -55,7 +55,7 @@ as `Char "a"`, or a key such as `Enter`, `Esc`, `Up`.
 ## Update
 
 ```punk
-{{#include ../../../examples/tutorial/shopping/Shopping.punk:update}}
+{{#include ../../../examples/tutorial/shopping/src/Main.punk:update}}
 ```
 
 `update` first asks which mode the app is in, and gives the key to
@@ -69,7 +69,7 @@ Each branch returns the next model and a command. `Cmd.none` does nothing;
 ## Changing the list
 
 ```punk
-{{#include ../../../examples/tutorial/shopping/Shopping.punk:changes}}
+{{#include ../../../examples/tutorial/shopping/src/Main.punk:changes}}
 ```
 
 These are plain functions from a model to a model: no effects, so easy to
@@ -80,7 +80,7 @@ other items, as in Elm. `select` keeps the selection inside the list, so
 ## The view
 
 ```punk
-{{#include ../../../examples/tutorial/shopping/Shopping.punk:view}}
+{{#include ../../../examples/tutorial/shopping/src/Main.punk:view}}
 ```
 
 A view is a value: text, a list with one line highlighted, a frame with a
@@ -109,7 +109,7 @@ The functions that change the list are pure, so they are tested right next
 to them:
 
 ```punk
-{{#include ../../../examples/tutorial/shopping/Shopping.punk:tests}}
+{{#include ../../../examples/tutorial/shopping/src/Main.punk:tests}}
 ```
 
 ```sh
@@ -119,7 +119,7 @@ punk test src/Main.punk
 `empty` is the model `init` starts with. The keys and the screen are tested
 by `.punk/host/tests/sim.rs`, which sends keys to the app on a simulated
 terminal and checks the screen text. The tutorial's
-[tests](https://github.com/eelcoh/punk/blob/main/examples/tutorial/shopping/tui/tests/sim.rs)
+[tests](https://github.com/eelcoh/punk/blob/main/examples/tutorial/shopping/.punk/host/tests/sim.rs)
 add items, tick them off and delete them, for example:
 
 ```rust

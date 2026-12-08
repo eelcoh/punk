@@ -15,11 +15,11 @@ Client → Rust HTTP host → Punk route and decoder
 
 | File | What to look for |
 |---|---|
-| [Notes.punk](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/Notes.punk) | Routes, settings, request decoding, table policy, queries, and response encoding |
+| [src/Main.punk](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/src/Main.punk) | Routes, settings, request decoding, table policy, queries, and response encoding |
 | [punk.toml](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/punk.toml) | Entry point, dependencies, and allowed capabilities |
-| [schema.sql](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/schema.sql) | Recorded Postgres schema changes |
-| [Rust startup](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/server/src/main.rs) | How the host starts and connects to Postgres |
-| [Postgres test runner](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/server/tests/punk.rs) | How `expect!` requests reach the app against an isolated Postgres schema |
+| [src/schema.sql](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/src/schema.sql) | Recorded Postgres schema changes |
+| [Rust startup](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/.punk/host/src/main.rs) | How the host starts and connects to Postgres |
+| [Postgres test runner](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/.punk/host/tests/punk.rs) | How `expect!` requests reach the app against an isolated Postgres schema |
 
 ## Route and validate
 
@@ -28,11 +28,11 @@ The Rust host passes the request to `handle!`. The router selects
 The decoder requires a string for each of the two input fields.
 
 ```punk
-{{#include ../../../examples/tutorial/notes/Notes.punk:routes}}
+{{#include ../../../examples/tutorial/notes/src/Main.punk:routes}}
 ```
 
 ```punk
-{{#include ../../../examples/tutorial/notes/Notes.punk:json}}
+{{#include ../../../examples/tutorial/notes/src/Main.punk:json}}
 ```
 
 ## Insert and respond
@@ -44,7 +44,7 @@ calls `Db.run!`. Postgres applies the table policy. The handler encodes the
 note only after the insert succeeds.
 
 ```punk
-{{#include ../../../examples/tutorial/notes/Notes.punk:create-note}}
+{{#include ../../../examples/tutorial/notes/src/Main.punk:create-note}}
 ```
 
 | Field | Request JSON | Punk | Postgres | Response JSON |
@@ -60,14 +60,14 @@ The read-back spec checks the 201 status, the exact JSON with the generated
 UUID, the simulated timestamp, and a 200 response when it reads the row back.
 
 ```punk
-{{#include ../../../examples/tutorial/notes/Notes.punk:expect-read-back}}
+{{#include ../../../examples/tutorial/notes/src/Main.punk:expect-read-back}}
 ```
 
 The bad-body spec sends only `title`. It checks for 400 and a JSON error
 object. The decoder explains which field is missing.
 
 ```punk
-{{#include ../../../examples/tutorial/notes/Notes.punk:expect-bad-body}}
+{{#include ../../../examples/tutorial/notes/src/Main.punk:expect-bad-body}}
 ```
 
 ## Edit the request body
@@ -82,7 +82,7 @@ the server decoder and database behavior.
 </div>
 <script type="module" src="browser/editor.mjs"></script>
 
-Run the test from the example's `server/` directory with a Postgres test
+Run the test from the example's `.punk/host/` directory with a Postgres test
 connection in `PUNK_TEST_POSTGRES` and `PUNK_REQUIRE_POSTGRES=1` to require it. The command is
 `cargo test --locked --test punk`.
 Set `PUNK_ONLY` to a test name to run a single case.

@@ -10,7 +10,7 @@ A server app has one entry point, `handle! : Settings -> Request => Response`
 usually calls a `route! : Request => Result Response _` that does a `case`
 on `toRoute req`: the app's own `type Route`, one tag per endpoint, read
 from `(Http.method req, Http.segments req)`. Models to copy from are
-`examples/todos/Todos.punk` (a JSON API) and `examples/notes/Notes.punk`
+`examples/todos/src/Main.punk` (a JSON API) and `examples/notes/src/Main.punk`
 (users, policies, transactions).
 
 ## Steps

@@ -1,0 +1,7 @@
+[app]
+name = "equality"
+platform = "cli"
+main = "src/Main.punk"
+
+[packages]
+Json = "json"

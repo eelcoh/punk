@@ -1,0 +1,711 @@
+module Main exposing (Settings, main)
+
+import Platform.Http exposing [Request, Response]
+import Platform.Config
+import Platform.Db
+import Platform.Uuid
+import Platform.Time exposing [Posix]
+import Platform.Log
+import Platform.Secret
+import Platform.Sim
+import Json.Decode as D
+import Json.Encode as E
+import Json.Value
+import Tokens.Jwt
+
+
+{-| Notes: a JSON API in punk-lang, with its notes in Postgres. This is the
+app of the tutorial "From zero to a JSON API" (docs/tutorial), after its
+chapter on users: each note has an owner, the user who wrote it. A user is
+who a JSON Web Token says (its `sub`), signed with the server's key.
+../notes is the app before that chapter, with one API key.
+
+- `GET /notes`: all notes, as a JSON array, newest first.
+- `POST /notes` with `{"title": "...", "body": "..."}`: a new note, 201 with the note.
+- `GET /notes/<id>`: one note, 404 if there is none.
+- `DELETE /notes/<id>`: removes it, 204.
+
+`POST` and `DELETE` need the header `Authorization: Bearer <token>`, a
+valid token; without one they are a 401. A user removes only their own
+notes: someone else's is a 404, as if it weren't there.
+-}
+
+-- ANCHOR: settings
+main =
+    { settings = settings, handle! = handle! }
+
+
+-- What the app needs from the server's settings: the key that signs the
+-- tokens, and who issues them and for whom.
+type alias Settings =
+    { jwtKey : Secret
+    , policy : Jwt.Policy
+    }
+
+
+settings : Config.Decoder Settings
+settings =
+    Config.map3
+        (fn jwtKey issuer audience =
+            { jwtKey = jwtKey
+            , policy =
+                { issuer = issuer, audience = audience, tokenType = "JWT" }
+            }
+        )
+        (Config.signingKey "JWT_KEY")
+        (Config.text "JWT_ISSUER")
+        (Config.text "JWT_AUDIENCE")
+
+
+-- ANCHOR_END: settings
+
+-- ANCHOR: table
+type alias Note =
+    { id : Uuid
+    , title : Str
+    , body : Str
+    , created : Posix
+    , owner : Str
+    }
+
+
+-- The notes, one row each. Everyone reads them; a user writes, changes
+-- and removes only their own. The database keeps to this: each query runs
+-- as the user of the request (`Db.runAs!`).
+table notes : Note
+    key id
+    read everyone
+    insert fn user note = note.owner == user.id
+    update fn user note = note.owner == user.id
+    delete fn user note = note.owner == user.id
+
+
+-- In version 3 of schema.sql notes got an owner. Its migration was
+-- `fn old = { old | owner = "" }`: the notes from before belong to nobody.
+
+-- ANCHOR_END: table
+
+-- ANCHOR: queries
+allNotes : Db.Query (List Note)
+allNotes =
+    notes
+        |> Db.sortByDescending (fn note = note.created)
+        |> Db.all
+
+
+findNote : Uuid -> Db.Query (Maybe Note)
+findNote id =
+    notes
+        |> Db.filter (fn note = note.id == id)
+        |> Db.first
+
+
+removeNote : Uuid -> Db.Query Int
+removeNote id =
+    notes
+        |> Db.filter (fn note = note.id == id)
+        |> Db.delete
+
+
+-- ANCHOR_END: queries
+
+-- ANCHOR: json
+-- JSON in: what a client sends for a new note.
+type alias NewNote =
+    { title : Str
+    , body : Str
+    }
+
+
+newNote : D.Decoder NewNote
+newNote =
+    D.map2 (fn title body = { title, body })
+        (D.field "title" D.string)
+        (D.field "body" D.string)
+
+
+-- JSON out: what a client gets.
+encodeNote : Note -> Value
+encodeNote note =
+    E.object
+        [ ("id", E.string (Uuid.toString note.id))
+        , ("title", E.string note.title)
+        , ("body", E.string note.body)
+        , ("created", E.string (Time.toIso8601 note.created))
+        , ("owner", E.string note.owner)
+        ]
+
+
+-- ANCHOR_END: json
+
+-- ANCHOR: route-type
+-- What a request can ask for: one tag per route, with the parts of the
+-- path it needs.
+type Route
+    = AllNotes
+    | CreateNote
+    | ShowNote Uuid
+    | RemoveNote Uuid
+
+
+-- The route of a request, from its method and the parts of its path;
+-- `Nothing` when the API has no such route.
+toRoute : Request -> Maybe Route
+toRoute req =
+    case (Http.method req, Http.segments req) of
+        (Get, ["notes"]) ->
+            Just AllNotes
+
+        (Post, ["notes"]) ->
+            Just CreateNote
+
+        (Get, ["notes", id]) ->
+            Maybe.map ShowNote (Uuid.fromString id)
+
+        (Delete, ["notes", id]) ->
+            Maybe.map RemoveNote (Uuid.fromString id)
+
+        _ ->
+            Nothing
+
+
+expect toRoute (Http.request Get "/notes") == Just AllNotes
+
+
+expect toRoute (Http.request Post "/notes/") == Just CreateNote
+
+
+expect
+    toRoute (Http.request Get "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a")
+        == Maybe.map ShowNote (Uuid.fromString "0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a")
+
+
+expect
+    toRoute (Http.request Delete "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a")
+        == Maybe.map RemoveNote (Uuid.fromString "0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a")
+
+
+expect toRoute (Http.request Get "/notes/n12") == Nothing
+
+
+expect toRoute (Http.request Put "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a") == Nothing
+
+
+expect toRoute (Http.request Get "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a/comments") == Nothing
+
+
+-- ANCHOR_END: route-type
+
+-- ANCHOR: routes
+handle! : Settings -> Request => Response
+handle! config req =
+    case route! config req of
+        Ok response ->
+            response
+
+        Err (PgErr problem) ->
+            Log.error! "storage failed (${problem.code}): ${problem.message}"
+            problemJson 503 "storage unavailable"
+
+        Err (RowErr problem) ->
+            Log.error! "a stored note doesn't fit: ${problem}"
+            problemJson 500 "internal error"
+
+
+route! : Settings -> Request => Result Response _
+route! config req =
+    case toRoute req of
+        Just AllNotes ->
+            list! ()
+
+        Just CreateNote ->
+            case user! config req of
+                Ok user ->
+                    create! user req.body
+
+                Err problem ->
+                    Ok (unauthorized! problem)
+
+        Just (ShowNote id) ->
+            show! id
+
+        Just (RemoveNote id) ->
+            case user! config req of
+                Ok user ->
+                    remove! user id
+
+                Err problem ->
+                    Ok (unauthorized! problem)
+
+        Nothing ->
+            Ok (problemJson 404 "not found")
+
+
+-- ANCHOR_END: routes
+
+-- ANCHOR: user
+-- A user of the API: who their token says they are.
+type alias User =
+    { id : Str
+    }
+
+
+-- The user of the request: the `sub` of the token in
+-- `Authorization: Bearer <token>`, once its signature, issuer, audience
+-- and time check out. The platform checks the signature with the key, so
+-- the key never reaches this code.
+user! : Settings -> Request => Result User Jwt.Error
+user! config req =
+    token =
+        bearer req |> Maybe.withDefault ""
+
+    unchecked =
+        try Jwt.prepare token
+
+    { signingInput, mac } =
+        Jwt.macInput unchecked
+
+    verified =
+        Secret.verifyHmacSha256! signingInput mac config.jwtKey
+
+    now =
+        Time.posixToMillis (Time.now! ()) // 1000
+
+    identity =
+        try Jwt.finish config.policy now verified unchecked
+
+    Ok { id = identity.subject }
+
+
+-- The token of `Authorization: Bearer <token>`.
+bearer : Request -> Maybe Str
+bearer req =
+    case Http.header "authorization" req of
+        Just value ->
+            if String.startsWith "Bearer " value then
+                Just (Str.dropPrefix "Bearer " value)
+
+            else
+                Nothing
+
+        Nothing ->
+            Nothing
+
+
+expect
+    bearer
+        { method = "POST"
+        , path = "/notes"
+        , query = ""
+        , headers = [("authorization", "Bearer abc.def.ghi")]
+        , body = []
+        }
+        == Just "abc.def.ghi"
+
+
+expect
+    bearer
+        { method = "POST"
+        , path = "/notes"
+        , query = ""
+        , headers = [("authorization", "abc.def.ghi")]
+        , body = []
+        }
+        == Nothing
+
+
+expect bearer (Http.request Post "/notes") == Nothing
+
+
+-- A 401 that doesn't say what was wrong with the token: that is for the
+-- log, not for whoever sent it.
+unauthorized! : Jwt.Error => Response
+unauthorized! problem =
+    Log.info! "refused a token: ${tokenProblem problem}"
+    problemJson 401 "this needs a valid token"
+
+
+tokenProblem : Jwt.Error -> Str
+tokenProblem problem =
+    case problem of
+        MalformedToken ->
+            "malformed"
+
+        InvalidMac ->
+            "wrong signature"
+
+        InvalidHeader ->
+            "wrong header"
+
+        InvalidClaims ->
+            "wrong claims"
+
+        WrongIssuer ->
+            "wrong issuer"
+
+        WrongAudience ->
+            "wrong audience"
+
+        Expired ->
+            "expired"
+
+        NotYetValid ->
+            "not yet valid"
+
+
+expect
+    Config.decode settings
+        [ ("JWT_KEY", "too short")
+        , ("JWT_ISSUER", "me")
+        , ("JWT_AUDIENCE", "notes")
+        ]
+        |> Result.isErr
+
+
+-- ANCHOR_END: user
+
+-- ANCHOR: handlers
+list! : () => Result Response _
+list! () =
+    found =
+        try Db.run! allNotes
+
+    Ok (json 200 (E.list encodeNote found))
+
+
+create! : User -> List U8 => Result Response _
+create! user body =
+    case decodeBody newNote body of
+        Err problem ->
+            Ok (problemJson 400 problem)
+
+        Ok new ->
+            note =
+                { id = Uuid.generate! ()
+                , title = new.title
+                , body = new.body
+                , created = Time.now! ()
+                , owner = user.id
+                }
+
+            _ =
+                try Db.runAs! user (Db.insert note notes)
+
+            Ok (json 201 (encodeNote note))
+
+
+show! : Uuid => Result Response _
+show! id =
+    case try Db.run! (findNote id) of
+        Nothing ->
+            Ok (problemJson 404 "no note ${Uuid.toString id}")
+
+        Just note ->
+            Ok (json 200 (encodeNote note))
+
+
+remove! : User -> Uuid => Result Response _
+remove! user id =
+    count =
+        try Db.runAs! user (removeNote id)
+
+    if count == 0 then
+        Ok (problemJson 404 "no note ${Uuid.toString id}")
+
+    else
+        Ok { status = 204, headers = [], body = [] }
+
+
+-- ANCHOR_END: handlers
+
+-- ANCHOR: helpers
+-- The body as JSON, decoded; the error says what was wrong.
+decodeBody : D.Decoder a -> List U8 -> Result a Str
+decodeBody decoder body =
+    case Str.fromUtf8 body of
+        Err _ ->
+            Err "the body is not UTF-8"
+
+        Ok text ->
+            D.decodeString decoder text
+                |> Result.mapError D.errorToString
+
+
+json : U16 -> Value -> Response
+json status value =
+    { status
+    , headers = [("content-type", "application/json")]
+    , body = Str.toUtf8 (E.encode 0 value)
+    }
+
+
+problemJson : U16 -> Str -> Response
+problemJson status message =
+    json status (E.object [("error", E.string message)])
+
+
+-- ANCHOR_END: helpers
+
+-- ANCHOR: tests
+-- Tests next to the code: `punk test Notes.punk` runs them.
+expect
+    decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\", \"body\": \"2 litres\"}")
+        == Ok { title = "Milk", body = "2 litres" }
+
+
+expect
+    decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\"}")
+        == Err "the value: Expecting an OBJECT with a field named `body`, but got {\"title\":\"Milk\"}"
+
+
+-- A note for the tests: its id is a UUID, read from its text, and it was
+-- made at 2026-11-24 12:00 UTC.
+milk : Maybe Note
+milk =
+    Uuid.fromString "0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a"
+        |> Maybe.map
+            (fn id =
+                { id
+                , title = "Milk"
+                , body = "2 litres"
+                , created = Time.millisToPosix 1795521600000
+                , owner = "ada"
+                }
+            )
+
+
+expect
+    Maybe.map (fn note = E.encode 0 (encodeNote note)) milk
+        == Just "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Milk\",\"body\":\"2 litres\",\"created\":\"2026-11-24T12:00:00.000Z\",\"owner\":\"ada\"}"
+
+
+-- ANCHOR_END: tests
+
+-- ANCHOR: expects
+-- Tests with effects: each sends requests to the app, on a database of its
+-- own, with the settings in `testSettings`. `cargo test` in `server/` runs
+-- them. The tests sign their own tokens, with the key the app gets.
+testSettings : List (Str, Str)
+testSettings =
+    [ ("JWT_KEY", testKey)
+    , ("JWT_ISSUER", "https://auth.example")
+    , ("JWT_AUDIENCE", "notes")
+    ]
+
+
+testKey : Str
+testKey =
+    "a test key of at least thirty-two bytes, never a real one"
+
+
+expect! "a new note can be read back"
+    created =
+        Sim.request!
+            (as! "ada" "POST" "/notes" (noteJson "Shopping" "milk, bread"))
+
+    Sim.equal! 201 created.status
+    id =
+        idOf created
+
+    Sim.equal!
+        "{\"id\":\"${id}\",\"title\":\"Shopping\",\"body\":\"milk, bread\",\"created\":\"2023-11-14T22:13:20.000Z\",\"owner\":\"ada\"}"
+        (bodyText created)
+    Sim.check! "the id is a UUID" (Uuid.fromString id != Nothing)
+    shown =
+        Sim.request! (Http.request Get "/notes/${id}")
+
+    Sim.equal! (200, bodyText created) (shown.status, bodyText shown)
+
+
+expect! "the list is newest first"
+    Sim.equal! "[]" (bodyText (Sim.request! (Http.request Get "/notes")))
+    old =
+        Sim.request! (as! "ada" "POST" "/notes" (noteJson "Old" "first"))
+
+    Sim.advance! 60000
+    new =
+        Sim.request! (as! "ada" "POST" "/notes" (noteJson "New" "second"))
+
+    list =
+        Sim.request! (Http.request Get "/notes")
+
+    Sim.equal! "[${bodyText new},${bodyText old}]" (bodyText list)
+
+
+expect! "a note can be deleted once"
+    path =
+        "/notes/${idOf (Sim.request! (as! "ada" "POST" "/notes" (noteJson "Gone" "soon")))}"
+
+    Sim.equal! 204 (Sim.request! (as! "ada" "DELETE" path "")).status
+    Sim.equal! 404 (Sim.request! (Http.request Get path)).status
+    Sim.equal! 404 (Sim.request! (as! "ada" "DELETE" path "")).status
+    -- An id that isn't a UUID is no note either.
+    Sim.equal! 404 (Sim.request! (Http.request Get "/notes/n1")).status
+
+
+expect! "a bad body is a 400 that says why"
+    answer =
+        Sim.request! (as! "ada" "POST" "/notes" "{\"title\": \"no body\"}")
+
+    Sim.equal! 400 answer.status
+    Sim.check! "the answer is an error" (String.startsWith "{\"error\":" (bodyText answer))
+
+
+-- ANCHOR: expect-token
+expect! "writing needs a valid token"
+    good =
+        claims "https://auth.example" "notes" (testNow + 3600)
+
+    wrongKey =
+        Sim.signedToken! "another key of at least thirty-two bytes, not the server's" good
+
+    expired =
+        Sim.signedToken! testKey (claims "https://auth.example" "notes" (testNow - 1))
+
+    otherIssuer =
+        Sim.signedToken! testKey (claims "https://evil.example" "notes" (testNow + 3600))
+
+    otherAudience =
+        Sim.signedToken! testKey (claims "https://auth.example" "billing" (testNow + 3600))
+
+    -- The same claims, with the header `{"alg":"none","typ":"JWT"}` and no
+    -- signature.
+    unsigned =
+        case String.split "." (Sim.signedToken! testKey good) of
+            [_, payload, _] ->
+                "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.${payload}."
+
+            _ ->
+                "no token"
+
+    refused! "" "no header"
+    refused! "Bearer " "no token"
+    refused! "Bearer not.a.token" "not a token"
+    refused! (Sim.signedToken! testKey good) "no Bearer"
+    refused! "Bearer ${wrongKey}" "another key"
+    refused! "Bearer ${expired}" "expired"
+    refused! "Bearer ${otherIssuer}" "another issuer"
+    refused! "Bearer ${otherAudience}" "another audience"
+    refused! "Bearer ${unsigned}" "not signed"
+    -- Reading needs no token, and nothing was written.
+    Sim.equal! "[]" (bodyText (Sim.request! (Http.request Get "/notes")))
+
+
+-- ANCHOR_END: expect-token
+
+expect! "a user removes only their own notes"
+    path =
+        "/notes/${idOf (Sim.request! (as! "ada" "POST" "/notes" (noteJson "Ada's" "mine")))}"
+
+    -- Bob reads it, but can't remove it: for him there is no such note.
+    Sim.equal! 200 (Sim.request! (as! "bob" "GET" path "")).status
+    Sim.equal! 404 (Sim.request! (as! "bob" "DELETE" path "")).status
+    Sim.equal! 401 (Sim.request! (withHeader "" "DELETE" path "")).status
+    Sim.equal! 200 (Sim.request! (Http.request Get path)).status
+    -- Ada can.
+    Sim.equal! 204 (Sim.request! (as! "ada" "DELETE" path "")).status
+    Sim.equal! 404 (Sim.request! (Http.request Get path)).status
+
+
+-- The migration of the chapter on users: notes made before version 3 of
+-- `schema.sql` get the owner "", nobody: everyone reads them, and no user
+-- can remove them.
+expect! "the migration gives old notes no owner"
+    Sim.migrate! 2
+    Sim.sql! "INSERT INTO notes (id, title, body, created) VALUES ('0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a', 'Before', 'version 2', to_timestamp(0))"
+    path =
+        "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a"
+
+    Sim.equal!
+        "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Before\",\"body\":\"version 2\",\"created\":\"1970-01-01T00:00:00.000Z\",\"owner\":\"\"}"
+        (bodyText (Sim.request! (Http.request Get path)))
+    Sim.equal! 404 (Sim.request! (as! "ada" "DELETE" path "")).status
+
+
+expect
+    case Config.decode settings [] of
+        Ok _ ->
+            False
+
+        Err problems ->
+            problems == "JWT_KEY is missing\nJWT_ISSUER is missing\nJWT_AUDIENCE is missing"
+
+
+-- The time the tests start at, in seconds: 2023-11-14 22:13:20 UTC.
+testNow : Int
+testNow =
+    1700000000
+
+
+-- The claims of a token of `eve`, from this issuer, for this audience,
+-- until this time (in seconds).
+claims : Str -> Str -> Int -> Str
+claims issuer audience expires =
+    "{\"iss\":\"${issuer}\",\"aud\":\"${audience}\",\"sub\":\"eve\",\"exp\":${String.fromInt expires}}"
+
+
+-- `POST /notes` with this `Authorization` header is a 401, and nothing else
+-- happens. `why` says which header it was, when it isn't.
+refused! : Str -> Str => {}
+refused! authorization why =
+    answer =
+        Sim.request!
+            (withHeader
+                authorization
+                "POST"
+                "/notes"
+                (noteJson "Secret plan" "none")
+            )
+
+    Sim.equal! (why, 401, "{\"error\":\"this needs a valid token\"}") (why, answer.status, bodyText answer)
+
+
+-- ANCHOR: as-user
+-- A request as the user `sub`, with a token for an hour.
+as! : Str -> Str -> Str -> Str => Request
+as! sub method path body =
+    claimsOf =
+        "{\"iss\":\"https://auth.example\",\"aud\":\"notes\",\"sub\":\"${sub}\",\"exp\":${String.fromInt (testNow + 3600)}}"
+
+    withHeader "Bearer ${Sim.signedToken! testKey claimsOf}" method path body
+
+
+-- ANCHOR_END: as-user
+
+-- A note as JSON, as a client sends it.
+noteJson : Str -> Str -> Str
+noteJson noteTitle noteBody =
+    "{\"title\": \"${noteTitle}\", \"body\": \"${noteBody}\"}"
+
+
+-- A request with a body, with this `Authorization` header (none when it is
+-- empty).
+withHeader : Str -> Str -> Str -> Str -> Request
+withHeader authorization method path body =
+    { method
+    , path
+    , query = ""
+    , headers =
+        if authorization == "" then
+            []
+
+        else
+            [("authorization", authorization)]
+    , body = Str.toUtf8 body
+    }
+
+
+-- The body of a response, as text.
+bodyText : Response -> Str
+bodyText response =
+    Str.fromUtf8 response.body
+        |> Result.withDefault "(not UTF-8)"
+
+
+-- The id of the note in a response.
+idOf : Response -> Str
+idOf response =
+    decodeBody (D.field "id" D.string) response.body
+        |> Result.withDefault "no id"
+
+-- ANCHOR_END: expects

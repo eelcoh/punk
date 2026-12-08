@@ -1,7 +1,7 @@
-som: 26
-som (blok): 26
-max: 9 op index 1
-aan/uit: 48
-met step: 48
-gemiddelde: 5
+sum: 26
+sum (block): 26
+max: 9 at index 1
+on/off: 48
+with step: 48
+average: 5
 exit 0

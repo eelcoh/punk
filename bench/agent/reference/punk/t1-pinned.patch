@@ -1,7 +1,7 @@
-diff --git a/Notes.punk b/Notes.punk
+diff --git a/src/Main.punk b/src/Main.punk
 index 00abd50..b537af3 100644
---- a/Notes.punk
-+++ b/Notes.punk
+--- a/src/Main.punk
++++ b/src/Main.punk
 @@ -24,10 +24,14 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
  - `POST /notes` with `{"title": "...", "body": "..."}`: a new note, 201 with the note.
  - `GET /notes/<id>`: one note, 404 if there is none.
@@ -316,10 +316,10 @@ index 59a0b41..7eed006 100644
  
  # Limits: the server applies request-memory and request-body, the deploy
  # memory and request-timeout.
-diff --git a/schema.sql b/schema.sql
+diff --git a/src/schema.sql b/src/schema.sql
 index ba7f752..e8f81e7 100644
---- a/schema.sql
-+++ b/schema.sql
+--- a/src/schema.sql
++++ b/src/schema.sql
 @@ -60,3 +60,23 @@ CREATE POLICY notes_read ON notes FOR SELECT USING (true);
  CREATE POLICY notes_insert ON notes FOR INSERT WITH CHECK (owner = NULLIF(current_setting('punk.user_id', true), ''));
  CREATE POLICY notes_update ON notes FOR UPDATE USING (owner = NULLIF(current_setting('punk.user_id', true), '')) WITH CHECK (owner = NULLIF(current_setting('punk.user_id', true), ''));

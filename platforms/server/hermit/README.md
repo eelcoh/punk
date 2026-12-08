@@ -48,4 +48,18 @@ upstream; once a crate supports Hermit there, it leaves `vendor/`.
   connection has no TLS (`sslmode=disable`, on a private network).
 - Names of hosts are resolved with Hermit's DNS (the `dns` feature of the
   kernel), which isn't tested yet: an IP address in the URL always works.
-- Mongo: its driver needs more of tokio than this.
+
+
+## MongoDB on Hermit
+
+The [Mongo shortener](../../../examples/shortener-mongo/) builds with
+`sh examples/shortener-mongo/server/unikernel.sh`. Set `MONGO_URL` to a
+`mongodb://` replica-set URI reachable from the guest and set
+`MONGO_DATABASE` if the default `shortener` database is unsuitable.
+Use TLS in deployment. QEMU CI uses `tls=false` for its private test
+replica set. Hermit rejects `mongodb+srv://` at startup.
+
+The example adds the vendored [MongoDB 3.10.2 patches](vendor/mongodb/PATCHES.md)
+and enables the Hermit-only Tokio I/O feature described above. The Hermit
+CI job exercises schema setup, link creation, redirect and transactional
+removal against a MongoDB replica set.

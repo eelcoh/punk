@@ -11,7 +11,7 @@ PORT=$port BASE_URL=$base MONGO_DATABASE=${MONGO_DATABASE:-shortener_hermit} \
 pid=$!
 cleanup() {
     result=$?
-    kill "$pid" 2>/dev/null || true
+    if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
     if [ "$result" -ne 0 ]; then tail -n 100 "$tmp/log"; fi
     rm -rf "$tmp"
 }
@@ -49,3 +49,15 @@ tr -d '\r' < "$tmp/headers" | grep -iFx "location: $url"
 check remove 200 -X DELETE "$short"
 check missing 404 "$short"
 echo "Hermit shortener created, resolved, and removed a Mongo link"
+
+kill "$pid"
+wait "$pid" 2>/dev/null || true
+pid=
+echo "Checking that Hermit rejects MongoDB SRV at startup"
+if PORT=$port MONGO_URL=mongodb+srv://unused.invalid/ \
+    timeout 90 sh examples/shortener-mongo/server/unikernel.sh > "$tmp/log" 2>&1
+then
+    echo "Expected an SRV startup failure"
+    exit 1
+fi
+grep -F "SRV isn't supported on Hermit; list the replica-set hosts" "$tmp/log"

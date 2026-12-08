@@ -122,3 +122,18 @@ and `.punk/host/Cargo.toml` uses them (`[patch.crates-io]`). Elsewhere they are
 the same as on crates.io.
 
 Next: [users with tokens](users.md).
+
+
+## A MongoDB example
+
+The repository's Mongo shortener runs in the same QEMU setup. From a
+checkout with a built compiler, run
+`sh examples/shortener-mongo/server/unikernel.sh` with `MONGO_URL`
+pointing to a reachable MongoDB replica set. The host is available to
+the guest at `10.0.2.2`. Use a `mongodb://` URI with explicit replica-set
+addresses and TLS for a deployment. Hermit does not support
+`mongodb+srv://`.
+
+The shortener creates and redirects links over HTTP. Removing a link
+uses a MongoDB transaction, so it requires a replica set even for a
+single-node test.

@@ -761,7 +761,7 @@ deployment. [ADR 0010](../../docs/adr/0010-incoming-request-timeout.md)
   Composite or computed group keys, additional stages such as `$unwind`,
   and declarations in imported modules are tracked in
   [#162](https://github.com/eelcoh/punk/issues/162).
-- **Mongo on Hermit.** The driver needs additional Tokio support on Hermit.
+
   [#151](https://github.com/eelcoh/punk/issues/151)
 - **Key-value storage.** `Kv` exposes get, put, and delete. The Hermit
   example uses an in-memory store. Scans and persistent storage on Hermit

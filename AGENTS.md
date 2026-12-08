@@ -114,6 +114,10 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
   - `new` (`test/ci.sh new`): `test/new.sh` (Postgres).
   - `hermit` (`test/hermit.sh`): notes API as a Hermit unikernel in QEMU
     (Postgres).
+  - `ambit` (`test/ambit.sh`): runs `cargo ambit check` (fmt, clippy, tests,
+    `cackle.toml` via `cargo acl` in Bubblewrap, and committed
+    `attack-surface.md` reports) on all host crates under `platforms/` (no DB
+    services or Zig build needed).
 - `ci-ok`: always-reporting gate job (`if: always()`). Fails if any needed job
   failed or was cancelled, and succeeds when jobs are skipped by the filter.
   Branch protection should require only `ci-ok`.
@@ -131,6 +135,7 @@ Path filters on PRs:
   templates).
 - `platforms/**`, `test/server-abi/**`: `build` + `compiler` + `hosts` +
   `examples` + `new` (+ `hermit` for `platforms/server/**` and
-  `platforms/roc-abi/**`).
-- `src/**`, `build.zig*`, `tools/release/punk.sh`, `packages/**`,
-  `.github/workflows/punk.yml`, `.github/actions/**`, `test/*.sh`: all jobs.
+  `platforms/roc-abi/**`, + `ambit` for `platforms/**` and `test/ambit.sh`).
+- `src/**`, `build.zig*`, `tools/release/punk.sh`, `packages/**`: all jobs
+  except `ambit` (unless `platforms/**` also changed).
+- `.github/workflows/punk.yml`, `.github/actions/**`, `test/*.sh`: all jobs.

@@ -22,4 +22,8 @@ webpki-roots = "1.0.12"
 
 # Locking a process down is for Linux and macOS: a Hermit unikernel is the whole machine.
 [target.'cfg(not(target_os = "hermit"))'.dependencies]
-ambit-lockdown = { git = "https://github.com/eelcoh/ambit", rev = "d039ab5afb81fe81faa5ce00c41e937e4879ea85" }
+ambit-lockdown = { git = "https://github.com/eelcoh/ambit", rev = "9f177cebfafab044173218e27967ebe55dc7dde6" }
+
+[package.metadata.ambit]
+report = true
+targets = ["x86_64-unknown-linux-gnu", "x86_64-unknown-hermit"]

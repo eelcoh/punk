@@ -579,8 +579,12 @@ fn tls_checks_the_servers_certificate() {
 
 #[test]
 fn a_schema_without_tables_has_no_versions() {
-    let new_app = include_str!("../../../../tools/new/server/schema.sql");
-    assert_eq!(versions(new_app).unwrap(), vec![]);
+    let new_app = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tools/new/server/schema.sql"
+    ))
+    .unwrap();
+    assert_eq!(versions(&new_app).unwrap(), vec![]);
     assert_eq!(
         versions("CREATE TABLE t (x int);").unwrap_err().code,
         "P0405"
@@ -665,13 +669,19 @@ fn request_deadline_cancels_slow_query_rolls_back_and_does_not_leak_session_time
     let started = Instant::now();
     let tx_err = punk_server::with_request_deadline(Duration::from_millis(100), || {
         let mut tx = db.begin(&[])?;
-        tx.run("INSERT INTO items (name) VALUES ($1)", &[Value::Text("temp".into())])?;
+        tx.run(
+            "INSERT INTO items (name) VALUES ($1)",
+            &[Value::Text("temp".into())],
+        )?;
         tx.run("SELECT pg_sleep(5)::text", &[])?;
         tx.commit()
     })
     .unwrap_err();
     let elapsed = started.elapsed();
-    assert_eq!(tx_err.code, "57014", "expected query_canceled, got: {tx_err:?}");
+    assert_eq!(
+        tx_err.code, "57014",
+        "expected query_canceled, got: {tx_err:?}"
+    );
     assert!(
         elapsed < Duration::from_secs(2),
         "transactional slow query overran request deadline: {elapsed:?}"
@@ -687,11 +697,21 @@ fn request_deadline_cancels_slow_query_rolls_back_and_does_not_leak_session_time
 
 #[test]
 fn grant_sql_from_capabilities_grants_only_declared_operations() {
-    let caps = include_str!("../../../../examples/notes/capabilities.json");
-    let sql = grant_sql_from_capabilities("\"public\"", "notes_app", caps).unwrap();
+    let caps = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../examples/notes/capabilities.json"
+    ))
+    .unwrap();
+    let sql = grant_sql_from_capabilities("\"public\"", "notes_app", &caps).unwrap();
     assert!(sql.contains("REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA \"public\" FROM \"notes_app\";"));
-    assert!(sql.contains("GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE \"public\".\"notes\" TO \"notes_app\";"));
-    assert!(sql.contains("GRANT SELECT, INSERT, UPDATE ON TABLE \"public\".\"people\" TO \"notes_app\";"));
+    assert!(sql.contains(
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE \"public\".\"notes\" TO \"notes_app\";"
+    ));
+    assert!(
+        sql.contains(
+            "GRANT SELECT, INSERT, UPDATE ON TABLE \"public\".\"people\" TO \"notes_app\";"
+        )
+    );
     assert!(!sql.contains("DELETE ON TABLE \"public\".\"people\""));
     assert!(sql.contains("ALTER DEFAULT PRIVILEGES IN SCHEMA \"public\" REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM \"notes_app\";"));
 
@@ -702,7 +722,8 @@ fn grant_sql_from_capabilities_grants_only_declared_operations() {
     assert!(sql.contains("GRANT SELECT, DELETE ON TABLE \"public\".\"jobs\" TO \"app\";"));
     assert!(sql.contains("GRANT SELECT, UPDATE, INSERT ON TABLE \"public\".\"tags\" TO \"app\";"));
 
-    let bad = r#"{"platform":"server","capabilities":{"postgres":{"notes":["truncate"]}},"uses":[]}"#;
+    let bad =
+        r#"{"platform":"server","capabilities":{"postgres":{"notes":["truncate"]}},"uses":[]}"#;
     assert_eq!(
         grant_sql_from_capabilities("\"public\"", "notes_app", bad)
             .unwrap_err()
@@ -765,7 +786,9 @@ fn grant_from_capabilities_lets_a_filtered_delete_run_and_no_later_table_in() {
     let err = db.run("INSERT INTO jobs VALUES ('j3')", &[]).unwrap_err();
     assert_eq!(err.code, "42501");
     // The default privileges of `grant` are gone: a table made now is closed to the app.
-    owner.batch("CREATE TABLE later (id text PRIMARY KEY)").unwrap();
+    owner
+        .batch("CREATE TABLE later (id text PRIMARY KEY)")
+        .unwrap();
     let err = db.run("SELECT id FROM later", &[]).unwrap_err();
     assert_eq!(err.code, "42501");
 }

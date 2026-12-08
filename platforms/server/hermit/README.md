@@ -37,9 +37,11 @@ crates.io (`~/.cargo/registry/src/*/<crate>-<version>`).
 
 When the lock file of an app wants a newer version of one of these, copy the
 new version from crates.io over the old one and apply the same changes; then
-`sh test/hermit.sh` (the tutorial's notes API, booted in QEMU against
-Postgres) and the server tests. Each change is small enough to offer
-upstream; once a crate supports Hermit there, it leaves `vendor/`.
+run `cargo ambit report` and `cargo ambit check` in this directory (to update
+`cackle.toml` and `attack-surface.md`), `sh test/hermit.sh` (the tutorial's
+notes API, booted in QEMU against Postgres), and the server tests. Each change
+is small enough to offer upstream; once a crate supports Hermit there, it
+leaves `vendor/`.
 
 ## What doesn't work yet on Hermit
 

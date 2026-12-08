@@ -1,0 +1,310 @@
+# Level 2 enforcement: which crate may use which API, checked by cackle (`cargo acl`) on the
+# compiled code of every crate, dependencies included.
+#
+# Postgres host for punk's server platform (`punk-server-postgres`). Library code links `postgres`
+# / `tokio-postgres` / `rustls` / `ring`; OS API grants (`net`, `fs`, `env`, `terminate`) are
+# scoped strictly to `test` / `from.test` (unit tests and integration test harness) or build
+# scripts (`build` / `from.build`).
+
+[common]
+version = 2
+import_std = ["fs", "net", "process", "env", "terminate"]
+
+[sandbox]
+kind = "Bubblewrap"
+
+[api.net]
+include = [
+    "cap-primitives::net",
+    "cap-std::net",
+    "mio::net",
+    "tokio::net",
+]
+# landlock's own `net` module describes rules for the kernel; it opens nothing.
+no_auto_detect = ["landlock"]
+
+[api.fs]
+include = [
+    "cap-primitives::fs",
+    "cap-std::fs",
+    "rustix::fs",
+]
+# A path is a name, not access: building, joining or printing one needs no permission.
+exclude = [
+    "std::path",
+]
+# landlock's own `fs` module describes rules for the kernel.
+no_auto_detect = ["landlock"]
+
+[api.path_fs]
+include = [
+    "std::path::Path::exists",
+    "std::path::Path::try_exists",
+    "std::path::Path::is_file",
+    "std::path::Path::is_dir",
+    "std::path::Path::is_symlink",
+    "std::path::Path::metadata",
+    "std::path::Path::symlink_metadata",
+    "std::path::Path::canonicalize",
+    "std::path::Path::read_link",
+    "std::path::Path::read_dir",
+    "std::path::absolute",
+]
+
+[api.process]
+include = [
+    "rustix::process",
+]
+
+# --- Punk Postgres host, server host, and Roc ABI -----------------------------------------------
+
+# Unit tests read PUNK_TEST_POSTGRES and repo fixtures (schema.sql, capabilities.json).
+[pkg.punk-server-postgres]
+test.allow_apis = ["env", "fs"]
+
+# Server host trait/capability bridge (exports Roc C ABI glue and request isolation).
+[pkg.punk-server]
+allow_unsafe = true
+
+# Roc ABI memory layouts and refcounting.
+[pkg.punk-roc-abi]
+allow_unsafe = true
+
+# --- Postgres driver and async runtime (tokio + mio + socket2) ----------------------------------
+
+[pkg.postgres]
+allow_unsafe = true
+
+# Opens TCP connections to Postgres when exercised by tests.
+[pkg.tokio-postgres]
+from.test.allow_apis = ["net"]
+
+[pkg.tokio]
+allow_unsafe = true
+from.test.allow_apis = ["env", "terminate"]
+
+[pkg.tokio-util]
+allow_unsafe = true
+
+# Async I/O reactor (epoll/eventfd descriptors in tests).
+[pkg.mio]
+allow_unsafe = true
+from.test.allow_apis = ["fs"]
+
+[pkg.socket2]
+allow_unsafe = true
+
+# Low-level async futures, synchronization, and OS user lookup (whoami for default PG user).
+[pkg.futures-channel]
+allow_unsafe = true
+
+[pkg.futures-core]
+allow_unsafe = true
+
+[pkg.futures-sink]
+allow_unsafe = true
+
+[pkg.futures-task]
+allow_unsafe = true
+
+[pkg.futures-util]
+allow_unsafe = true
+
+[pkg.lock_api]
+allow_unsafe = true
+
+[pkg.parking_lot]
+allow_unsafe = true
+
+[pkg.parking_lot_core]
+allow_unsafe = true
+build.allow_apis = ["env"]
+
+[pkg.pin-project-lite]
+allow_unsafe = true
+
+[pkg.scopeguard]
+allow_unsafe = true
+
+[pkg.whoami]
+allow_unsafe = true
+
+# --- TLS, X.509, and cryptography (rustls + ring + SCRAM) ---------------------------------------
+
+# BoringSSL C/asm crypto primitives; build.rs compiles static C/asm objects via `cc`.
+[pkg.ring]
+allow_unsafe = true
+build.allow_apis = ["env", "fs", "process"]
+build.allow_build_instructions = [
+    "cargo:rustc-link-lib=static=ring_core_*",
+    "cargo:rustc-link-search=native=*",
+]
+
+# PEM file loading for sslrootcert in TLS unit tests.
+[pkg.rustls-pki-types]
+allow_unsafe = true
+from.test.allow_apis = ["fs"]
+
+# Crypto, hashing, DER/ASN.1, entropy, and constant-time primitives.
+[pkg.block-buffer]
+allow_unsafe = true
+
+[pkg.chacha20]
+allow_unsafe = true
+
+[pkg.cmov]
+allow_unsafe = true
+
+[pkg.const-oid]
+allow_unsafe = true
+
+[pkg.cpufeatures]
+allow_unsafe = true
+
+[pkg.flagset]
+allow_unsafe = true
+
+[pkg.getrandom]
+allow_unsafe = true
+build.allow_apis = ["env"]
+
+[pkg.hybrid-array]
+allow_unsafe = true
+
+[pkg.rand]
+allow_unsafe = true
+
+[pkg.sha2]
+allow_unsafe = true
+
+[pkg.siphasher]
+allow_unsafe = true
+
+[pkg.subtle]
+allow_unsafe = true
+
+[pkg.zeroize]
+allow_unsafe = true
+
+# --- Buffers, encoding, stringprep, and structured logging (no OS APIs) -------------------------
+
+[pkg.byteorder]
+allow_unsafe = true
+
+# `bytes::abort` calls `std::process::abort` on refcount overflow (linked into tests).
+[pkg.bytes]
+allow_unsafe = true
+from.test.allow_apis = ["terminate"]
+
+[pkg.http]
+allow_unsafe = true
+
+[pkg.itoa]
+allow_unsafe = true
+
+[pkg.log]
+allow_unsafe = true
+
+[pkg.memchr]
+allow_unsafe = true
+
+[pkg.once_cell]
+allow_unsafe = true
+
+[pkg.percent-encoding]
+allow_unsafe = true
+
+[pkg.smallvec]
+allow_unsafe = true
+
+[pkg.tracing]
+allow_unsafe = true
+
+[pkg.tracing-core]
+allow_unsafe = true
+
+[pkg.unicode-bidi]
+allow_unsafe = true
+
+[pkg.unicode-normalization]
+allow_unsafe = true
+
+# --- Linux lockdown types (via punk-server -> ambit-lockdown) -----------------------------------
+
+[pkg.enumflags2]
+allow_unsafe = true
+
+[pkg.enumflags2_derive]
+allow_proc_macro = true
+allow_unsafe = true
+
+[pkg.landlock]
+allow_unsafe = true
+
+[pkg.libc]
+allow_unsafe = true
+build.allow_apis = ["env", "process"]
+
+[pkg.seccompiler]
+allow_unsafe = true
+
+# --- C compiler driver and proc-macro toolchain (build time only) -------------------------------
+
+# Used by `ring`'s build.rs to invoke the C compiler and assembler.
+[pkg.cc]
+allow_unsafe = true
+from.build.allow_apis = ["env", "fs", "path_fs", "process", "terminate"]
+
+[pkg.find-msvc-tools]
+allow_unsafe = true
+from.build.allow_apis = ["env", "path_fs"]
+
+[pkg.shlex]
+allow_unsafe = true
+
+# Compile-time derive and attribute macros.
+[pkg.async-trait]
+allow_proc_macro = true
+allow_unsafe = true
+
+[pkg.der_derive]
+allow_proc_macro = true
+
+[pkg.proc-macro2]
+allow_unsafe = true
+build.allow_apis = ["env", "fs", "process", "terminate"]
+
+[pkg.quote]
+build.allow_apis = ["env", "process"]
+
+[pkg.syn]
+allow_unsafe = true
+
+[pkg.thiserror]
+build.allow_apis = ["env", "fs", "process", "terminate"]
+
+[pkg.thiserror-impl]
+allow_proc_macro = true
+
+[pkg.tracing-attributes]
+allow_proc_macro = true
+
+[pkg.unicode-ident]
+allow_unsafe = true
+
+# Proc-macro crates present in Cargo.lock for optional or non-Linux targets (checked by cackle
+# against Cargo metadata even when not compiled on Linux).
+[pkg.rustversion]
+allow_proc_macro = true
+
+[pkg.serde_derive]
+allow_proc_macro = true
+
+[pkg.tls_codec_derive]
+allow_proc_macro = true
+
+[pkg.wasm-bindgen-macro]
+allow_proc_macro = true
+
+[pkg.zeroize_derive]
+allow_proc_macro = true

@@ -19,17 +19,17 @@ dependencies = [
 [[package]]
 name = "ambit-caps"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=d039ab5afb81fe81faa5ce00c41e937e4879ea85#d039ab5afb81fe81faa5ce00c41e937e4879ea85"
+source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
 
 [[package]]
 name = "ambit-caps-dir"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=d039ab5afb81fe81faa5ce00c41e937e4879ea85#d039ab5afb81fe81faa5ce00c41e937e4879ea85"
+source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
 
 [[package]]
 name = "ambit-caps-net"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=d039ab5afb81fe81faa5ce00c41e937e4879ea85#d039ab5afb81fe81faa5ce00c41e937e4879ea85"
+source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
 dependencies = [
  "http",
 ]
@@ -37,7 +37,7 @@ dependencies = [
 [[package]]
 name = "ambit-caps-sim"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=d039ab5afb81fe81faa5ce00c41e937e4879ea85#d039ab5afb81fe81faa5ce00c41e937e4879ea85"
+source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
 dependencies = [
  "ambit-caps",
  "ambit-caps-dir",
@@ -48,7 +48,7 @@ dependencies = [
 [[package]]
 name = "ambit-caps-std"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=d039ab5afb81fe81faa5ce00c41e937e4879ea85#d039ab5afb81fe81faa5ce00c41e937e4879ea85"
+source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
 dependencies = [
  "ambit-caps",
 ]
@@ -56,7 +56,7 @@ dependencies = [
 [[package]]
 name = "ambit-lockdown"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=d039ab5afb81fe81faa5ce00c41e937e4879ea85#d039ab5afb81fe81faa5ce00c41e937e4879ea85"
+source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
 dependencies = [
  "ambit-caps-dir",
  "landlock",
@@ -67,7 +67,7 @@ dependencies = [
 [[package]]
 name = "ambit-server"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=d039ab5afb81fe81faa5ce00c41e937e4879ea85#d039ab5afb81fe81faa5ce00c41e937e4879ea85"
+source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
 dependencies = [
  "http",
 ]
@@ -75,7 +75,7 @@ dependencies = [
 [[package]]
 name = "ambit-server-sim"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=d039ab5afb81fe81faa5ce00c41e937e4879ea85#d039ab5afb81fe81faa5ce00c41e937e4879ea85"
+source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
 dependencies = [
  "ambit-caps-sim",
  "ambit-server",

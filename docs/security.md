@@ -354,6 +354,14 @@ A dependency, the compiler or the toolchain is replaced or changes under us.
     `PUNK_INSTALL_SHA256` (verifying `install.sh` by SHA-256 before running
     it, failing closed if unset), and `install.sh` checks the release archive
     against `SHA256SUMS`.
+  - punk's host crates (`platforms/roc-abi`, `platforms/cli/host`,
+    `platforms/server/{host,http,postgres,mongo,hermit}`, `platforms/tui/host`,
+    and `platforms/cli/hermit`'s report) run `cargo ambit check` (from the
+    pinned `eelcoh/ambit` commit) in CI (`sh test/ambit.sh`): `cackle.toml`
+    enforces per-crate `unsafe` and std API permissions inside Bubblewrap, and
+    committed `attack-surface.md` reports cover Linux and Hermit targets
+    (including the four vendored crates under `platforms/server/hermit/vendor`),
+    failing CI on any new or changed direct or transitive dependency.
   - GitHub Actions across `.github/workflows/`, `.github/actions/`, and the
     package release template (`tools/new/package/release.yml`) are pinned by
     full commit SHA, and the CI Postgres service image in `punk.yml` is pinned
@@ -365,14 +373,16 @@ A dependency, the compiler or the toolchain is replaced or changes under us.
     is pinned by SHA-256 in the `Dockerfile`).
   - OS packages installed with `apt-get` in the `Dockerfile` build stage and
     `@vscode/vsce@3` in `release.yml` are not pinned by hash.
-  - The punk hosts lack the dependency allowlist, cackle checks, and
-    attack-surface reports from `cargo ambit check`.
-    [#153](https://github.com/eelcoh/punk/issues/153)
+  - `cackle` analyses the Linux host build; Hermit-only crates (such as the
+    `hermit` kernel crate itself) are listed in `attack-surface.md` as not
+    checked by cackle.
   - The compiler accepts package URLs pinned by hash. A trusted package
     allowlist is tracked in [#112](https://github.com/eelcoh/punk/issues/112).
-- **Evidence.** CI builds with `--locked`; `test/new.sh` and `tools/release/try.sh`
-  check the pinned `Dockerfile` digests and `PUNK_INSTALL_SHA256`; the package
-  hash check in the bundle loader.
+- **Evidence.** CI builds with `--locked`; `sh test/ambit.sh` runs
+  `cargo ambit check` (`cargo acl` + `attack-surface.md`) across all host
+  crates; `test/new.sh` and `tools/release/try.sh` check the pinned
+  `Dockerfile` digests and `PUNK_INSTALL_SHA256`; the package hash check in
+  the bundle loader.
 
 ## Per deployment target
 

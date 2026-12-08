@@ -349,7 +349,10 @@ mod tests {
         assert!(Json::parse("\"unterminated").is_err());
         assert!(Json::parse(&"[".repeat(100)).is_err());
         assert!(postgres_tables(r#"{"capabilities":{"postgres":{"t":"read"}}}"#).is_err());
-        assert!(http_allowed_origins(r#"{"capabilities":{"http":{"allow":"https://a.test"}}}"#).is_err());
+        assert!(
+            http_allowed_origins(r#"{"capabilities":{"http":{"allow":"https://a.test"}}}"#)
+                .is_err()
+        );
         assert!(limits(r#"{"limits":["memory"]}"#).is_err());
     }
 }

@@ -285,9 +285,9 @@ impl App {
     }
 
     fn effective_request_timeout(&self) -> Option<Duration> {
-        self.limits
-            .request_timeout
-            .or(self.default_request_timeout.then_some(DEFAULT_REQUEST_TIMEOUT))
+        self.limits.request_timeout.or(self
+            .default_request_timeout
+            .then_some(DEFAULT_REQUEST_TIMEOUT))
     }
 }
 
@@ -580,7 +580,9 @@ impl Limits {
                 "request-timeout" => {
                     let timeout = parse_duration(val)?;
                     if timeout.is_zero() {
-                        return Err(format!("request-timeout must be greater than zero: {val:?}"));
+                        return Err(format!(
+                            "request-timeout must be greater than zero: {val:?}"
+                        ));
                     }
                     limits.request_timeout = Some(timeout);
                 }

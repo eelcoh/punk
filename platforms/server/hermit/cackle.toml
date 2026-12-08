@@ -86,7 +86,6 @@ allow_unsafe = true
 # Vendored `tokio` (`vendor/tokio`): Hermit fd traits and peer connect check.
 [pkg.tokio]
 allow_unsafe = true
-from.test.allow_apis = ["env", "net", "terminate"]
 
 # Vendored `whoami` (`vendor/whoami`): `OsStringExt` from `std::os::hermit`.
 [pkg.whoami]
@@ -99,7 +98,6 @@ allow_unsafe = true
 
 [pkg.mio]
 allow_unsafe = true
-from.test.allow_apis = ["fs", "net"]
 
 [pkg.tokio-util]
 allow_unsafe = true
@@ -167,7 +165,6 @@ allow_unsafe = true
 
 [pkg.rustls-pki-types]
 allow_unsafe = true
-from.test.allow_apis = ["fs"]
 
 [pkg.sha2]
 allow_unsafe = true
@@ -326,7 +323,6 @@ allow_unsafe = true
 
 [pkg.crossbeam-channel]
 allow_unsafe = true
-from.test.allow_apis = ["terminate"]
 
 [pkg.crossbeam-epoch]
 allow_unsafe = true
@@ -364,9 +360,6 @@ allow_proc_macro = true
 [pkg.either]
 allow_unsafe = true
 
-[pkg.errno]
-allow_unsafe = true
-
 [pkg.form_urlencoded]
 allow_unsafe = true
 
@@ -376,12 +369,6 @@ allow_unsafe = true
 
 [pkg.hashbrown]
 allow_unsafe = true
-
-[pkg.hickory-net]
-from.test.allow_apis = ["net"]
-
-[pkg.hickory-resolver]
-from.test.allow_apis = ["fs", "net"]
 
 [pkg.icu_collections]
 allow_unsafe = true
@@ -423,10 +410,6 @@ allow_proc_macro = true
 
 [pkg.moka]
 allow_unsafe = true
-from.test.allow_apis = ["terminate"]
-
-[pkg.mongodb]
-from.test.allow_apis = ["env", "fs", "net", "path_fs"]
 
 [pkg.mongodb-internal-macros]
 allow_proc_macro = true
@@ -449,9 +432,6 @@ allow_unsafe = true
 
 [pkg.prefix-trie]
 allow_unsafe = true
-
-[pkg.punk-server-mongo]
-test.allow_apis = ["env", "net"]
 
 [pkg.radium]
 build.allow_apis = ["env"]
@@ -487,9 +467,6 @@ allow_proc_macro = true
 [pkg.sha1]
 allow_unsafe = true
 
-[pkg.signal-hook-registry]
-allow_unsafe = true
-
 [pkg.simdutf8]
 allow_unsafe = true
 
@@ -507,7 +484,6 @@ allow_unsafe = true
 
 [pkg.take_mut]
 allow_unsafe = true
-from.test.allow_apis = ["terminate"]
 
 [pkg.time]
 allow_unsafe = true

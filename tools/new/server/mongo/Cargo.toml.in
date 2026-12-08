@@ -1,0 +1,34 @@
+[package]
+name = "@app@"
+description = "The server of @app@, on punk's server platform, with MongoDB."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# `build.rs` compiles src/Main.punk with `punk build`.
+[lib]
+name = "@crate@"
+path = "src/lib.rs"
+
+[[bin]]
+name = "@app@"
+path = "src/main.rs"
+
+# punk's server platform, and ambit at the commit that platform uses.
+[dependencies]
+ambit-caps = { @ambit@ }
+ambit-lockdown = { @ambit@ }
+ambit-server = { @ambit@ }
+ambit-server-native = { @ambit@ }
+punk-server = { @punk:platforms/server/host@ }
+punk-server-mongo = { @punk:platforms/server/mongo@ }
+tracing = "0.1"
+
+[dev-dependencies]
+# The app's tests in punk (`expect!` and `simulations` in src/Main.punk): tests/punk.rs.
+punk-server = { @punk:platforms/server/host@, features = ["sim"] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true

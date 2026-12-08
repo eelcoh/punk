@@ -184,6 +184,18 @@ impl Mongo {
         self
     }
 
+    /// Lets the app read and write the collections declared in `capabilities.json`
+    /// (`"capabilities"."mongo"."collections"`).
+    pub fn allow_from_capabilities(mut self, capabilities_json: &str) -> Result<Self, DbError> {
+        let collections = punk_server::capabilities::mongo_collections(capabilities_json)
+            .map_err(|e| DbError::new("2", e))?;
+        for collection in collections {
+            punk_server::documents::check_collection(&collection)?;
+            self = self.allow(&collection, Access::ReadWrite);
+        }
+        Ok(self)
+    }
+
     /// The collection as the driver gives it, for the wiring and for tests (indexes, setup,
     /// checks): not limited to what the app may do.
     pub fn collection(&self, name: &str) -> Collection<Document> {
@@ -993,6 +1005,20 @@ pub mod testing {
         for (collection, access) in collections {
             mongo = mongo.allow(collection, *access);
         }
+        Some(mongo)
+    }
+
+    /// A fresh, empty database `name` of the test server with the collections declared in
+    /// `capabilities_json` allowed and `mongo_json` applied. `None` when there is no test server,
+    /// unless `PUNK_REQUIRE_MONGO` is set.
+    pub fn database_with_capabilities(
+        name: &str,
+        mongo_json: &str,
+        capabilities_json: &str,
+    ) -> Option<Mongo> {
+        let mongo = database(name, &[])?;
+        let mongo = mongo.allow_from_capabilities(capabilities_json).unwrap();
+        mongo.apply(mongo_json).unwrap();
         Some(mongo)
     }
 }

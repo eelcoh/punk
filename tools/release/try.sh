@@ -61,6 +61,13 @@ grep -q '^FROM rust:[0-9.]*-slim-trixie@sha256:[0-9a-f]\{64\} AS build$' my-note
 grep -q '^FROM gcr\.io/distroless/static-debian12:nonroot@sha256:[0-9a-f]\{64\}$' my-notes/Dockerfile ||
     { echo "try.sh: the Dockerfile distroless base image isn't pinned by digest:"; grep '^FROM ' my-notes/Dockerfile; exit 1; }
 
+"$punk" new server --db mongo my-links
+"$punk" check my-links/src/Main.punk
+test -f my-links/src/mongo.json
+test -f my-links/src/capabilities.json
+grep -qF 'punk-server-mongo = { git = "https://github.com/eelcoh/punk", tag = "' my-links/.punk/host/Cargo.toml ||
+    { echo "try.sh: the mongo server crate doesn't use the release's tag:"; grep punk-server-mongo my-links/.punk/host/Cargo.toml; exit 1; }
+
 "$punk" new tui counter
 test -f counter/.punk/host/Cargo.toml
 "$punk" check counter/src/Main.punk

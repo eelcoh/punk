@@ -664,3 +664,32 @@ fn request_deadline_cancels_slow_mongo_operation_rolls_back_and_keeps_others_run
     // The insert before the slow lookup must have been rolled back.
     assert_eq!(db.count("items", &every()).unwrap(), 0);
 }
+
+#[test]
+fn allow_from_capabilities_grants_only_declared_collections() {
+    let caps =
+        r#"{"platform":"server","capabilities":{"mongo":{"collections":["links","items"]}}}"#;
+    let db = Mongo::connect("mongodb://localhost:27017", "punk_mongo_caps")
+        .unwrap()
+        .allow_from_capabilities(caps)
+        .unwrap();
+    assert_eq!(db.allowed.get("links"), Some(&Access::ReadWrite));
+    assert_eq!(db.allowed.get("items"), Some(&Access::ReadWrite));
+    assert!(!db.allowed.contains_key("secrets"));
+    assert_eq!(db.find("secrets", &every()).unwrap_err().code, "13");
+
+    // Rejects invalid collection names and malformed JSON.
+    let bad_name = r#"{"capabilities":{"mongo":{"collections":["system.users"]}}}"#;
+    assert!(
+        Mongo::connect("mongodb://localhost:27017", "punk_mongo_caps")
+            .unwrap()
+            .allow_from_capabilities(bad_name)
+            .is_err()
+    );
+    assert!(
+        Mongo::connect("mongodb://localhost:27017", "punk_mongo_caps")
+            .unwrap()
+            .allow_from_capabilities("{")
+            .is_err()
+    );
+}

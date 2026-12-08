@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-postgres`, for x86_64-unknown-linux-gnu
 
-84 crates ship: 0 from this workspace, 84 from outside it with 613,745 lines of Rust. 13 more run at build time.
+84 crates ship: 0 from this workspace, 84 from outside it with 613,780 lines of Rust. 13 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -62,7 +62,7 @@ What each program built here contains, and what runs while it's built. Generated
 | postgres-protocol | 0.6.12 | crates.io | 3,018 |  | - |
 | postgres-types | 0.2.14 | crates.io | 3,751 |  | - |
 | punk-roc-abi | 0.1.0 | path | 1,571 | unsafe | - |
-| punk-server | 0.1.0 | path | 4,184 | unsafe | - |
+| punk-server | 0.1.0 | path | 4,219 | unsafe | - |
 | rand | 0.10.4 | crates.io | 9,528 | unsafe | - |
 | rand_core | 0.10.1 | crates.io | 992 |  | - |
 | ring | 0.17.14 | crates.io | 22,730 | unsafe | env, fs, process |
@@ -115,7 +115,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-postgres`, for x86_64-unknown-hermit
 
-78 crates ship: 0 from this workspace, 78 from outside it with 600,676 lines of Rust. 11 more run at build time.
+78 crates ship: 0 from this workspace, 78 from outside it with 600,711 lines of Rust. 11 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -165,7 +165,7 @@ What each program built here contains, and what runs while it's built. Generated
 | postgres-protocol | 0.6.12 | crates.io | 3,018 |  | - |
 | postgres-types | 0.2.14 | crates.io | 3,751 |  | - |
 | punk-roc-abi | 0.1.0 | path | 1,571 | unsafe | - |
-| punk-server | 0.1.0 | path | 4,184 | unsafe | - |
+| punk-server | 0.1.0 | path | 4,219 | unsafe | - |
 | rand | 0.10.4 | crates.io | 9,528 | unsafe | - |
 | rand_core | 0.10.1 | crates.io | 992 |  | - |
 | ring | 0.17.14 | crates.io | 22,730 | unsafe | env, fs, process |

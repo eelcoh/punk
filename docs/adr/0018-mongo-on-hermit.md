@@ -1,6 +1,6 @@
 # ADR 0018: MongoDB on the Hermit Server
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-07)
 - **Context**: [#151](https://github.com/eelcoh/punk/issues/151), the Hermit
   server and the Mongo-backed shortener
 
@@ -96,8 +96,26 @@ The private, unencrypted QEMU test replica set explicitly uses
 `tls=false`. Deployment examples use TLS. Test TLS and hostname resolution
 separately from basic replica-set access.
 
+### Hermit Tokio reactor amendment (accepted)
+
+Enable the vendored Tokio `hermit-nonblocking-poll` feature in the Mongo
+Hermit example. Its reactor polls readiness with a zero timeout, then
+sleeps up to 10 ms when there are no events. The QEMU runs stalled during
+Mongo schema setup or document reads with blocking polls, even when the
+driver monitored the replica set in polling mode. The Mongo driver runs
+monitoring, connection-pool and timer tasks alongside database requests.
+Hermit tracks a matching timed-wait symptom in [kernel #2639](https://github.com/hermit-os/kernel/issues/2639). The exact interaction with the Mongo workload is still unverified.
+
+The Postgres notes API already passes with the existing reactor, and
+enabling the workaround for Postgres caused its QEMU startup to stall.
+Leave the option off for Postgres. Remove the workaround when the
+Mongo and Postgres QEMU tests pass reliably with blocking polls.
+
 ## Consequences
 
+- An idle Mongo reactor can wake about 100 times per second. A task
+  woken from another thread can wait for the current sleep to end,
+  adding up to about 10 ms of scheduling latency.
 - On Hermit the driver relies on its server-monitoring heartbeat
   (10 seconds by default) and operation timeouts to detect a peer
   that stops responding, without TCP keepalive.

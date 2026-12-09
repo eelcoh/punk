@@ -41,6 +41,7 @@ fn main() {
         "aarch64-unknown-linux-musl" => "arm64musl",
         "x86_64-apple-darwin" => "x64mac",
         "aarch64-apple-darwin" => "arm64mac",
+        "x86_64-unknown-hermit" => "x64v1elf",
         other => panic!("punk's server platform has no target for {other} yet"),
     };
     let archive = out.join("libapp.a");

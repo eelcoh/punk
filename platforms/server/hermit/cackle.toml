@@ -2,8 +2,8 @@
 # compiled code of every crate, dependencies included.
 #
 # Hermit unikernel server stack (`punk-server-hermit`). Pulls together `punk-server`,
-# `punk-server-http`, `punk-server-postgres`, and the four `[patch.crates-io]` vendored crates
-# under `vendor/` (`ring`, `socket2`, `tokio`, `whoami`) so cackle audits the vendored code
+# `punk-server-http`, `punk-server-postgres`, `punk-server-mongo`, and the five `[patch.crates-io]` vendored crates
+# under `vendor/` (`mongodb`, `ring`, `socket2`, `tokio`, `whoami`) so cackle audits the vendored code
 # directly and `attack-surface.md` tracks both Linux and Hermit (`x86_64-unknown-hermit`) builds.
 
 [common]
@@ -18,6 +18,7 @@ include = [
     "cap-primitives::net",
     "cap-std::net",
     "mio::net",
+    "tokio::net",
 ]
 # landlock's own `net` module describes rules for the kernel; it opens nothing.
 no_auto_detect = ["landlock"]
@@ -27,6 +28,7 @@ include = [
     "cap-primitives::fs",
     "cap-std::fs",
     "rustix::fs",
+    "tokio::fs",
 ]
 # A path is a name, not access: building, joining or printing one needs no permission.
 exclude = [
@@ -53,6 +55,7 @@ include = [
 [api.process]
 include = [
     "rustix::process",
+    "tokio::process",
 ]
 
 # --- Punk server crates and Roc ABI -------------------------------------------------------------
@@ -152,7 +155,7 @@ allow_unsafe = true
 
 [pkg.getrandom]
 allow_unsafe = true
-build.allow_apis = ["env"]
+build.allow_apis = ["env", "process"]
 
 [pkg.hybrid-array]
 allow_unsafe = true
@@ -294,4 +297,261 @@ allow_proc_macro = true
 allow_proc_macro = true
 
 [pkg.zeroize_derive]
+allow_proc_macro = true
+
+[pkg.ahash]
+allow_unsafe = true
+build.allow_apis = ["env"]
+
+[pkg.autocfg]
+from.build.allow_apis = ["env", "fs", "process"]
+
+[pkg.bitflags]
+allow_unsafe = true
+
+[pkg.bitvec]
+allow_unsafe = true
+
+[pkg.bson]
+allow_unsafe = true
+
+[pkg.const-random-macro]
+allow_proc_macro = true
+
+[pkg.critical-section]
+allow_unsafe = true
+
+[pkg.crossbeam-channel]
+allow_unsafe = true
+
+[pkg.crossbeam-epoch]
+allow_unsafe = true
+build.allow_apis = ["env"]
+
+[pkg.crossbeam-utils]
+allow_unsafe = true
+build.allow_apis = ["env"]
+
+[pkg.crunchy]
+build.allow_apis = ["env", "fs"]
+build.allow_build_instructions = [
+    "cargo:rustc-env=CRUNCHY_LIB_SUFFIX=/lib.rs",
+]
+
+[pkg.darling_macro]
+allow_proc_macro = true
+
+[pkg.data-encoding]
+allow_unsafe = true
+
+[pkg.deranged]
+allow_unsafe = true
+
+[pkg.derive-syn-parse]
+allow_proc_macro = true
+
+[pkg.derive-where]
+allow_proc_macro = true
+allow_unsafe = true
+
+[pkg.displaydoc]
+allow_proc_macro = true
+
+[pkg.either]
+allow_unsafe = true
+
+[pkg.form_urlencoded]
+allow_unsafe = true
+
+[pkg.futures-macro]
+allow_proc_macro = true
+allow_unsafe = true
+
+[pkg.hashbrown]
+allow_unsafe = true
+
+[pkg.icu_collections]
+allow_unsafe = true
+
+[pkg.icu_locale_core]
+allow_unsafe = true
+
+[pkg.icu_normalizer]
+allow_unsafe = true
+
+[pkg.icu_normalizer_data]
+allow_unsafe = true
+build.allow_apis = ["env"]
+
+[pkg.icu_properties_data]
+allow_unsafe = true
+build.allow_apis = ["env"]
+
+[pkg.icu_provider]
+allow_unsafe = true
+
+[pkg.idna]
+allow_unsafe = true
+
+[pkg.indexmap]
+allow_unsafe = true
+
+[pkg.jni-macros]
+allow_proc_macro = true
+
+[pkg.jni-sys-macros]
+allow_proc_macro = true
+
+[pkg.macro_magic_core_macros]
+allow_proc_macro = true
+
+[pkg.macro_magic_macros]
+allow_proc_macro = true
+
+[pkg.moka]
+allow_unsafe = true
+
+[pkg.mongodb-internal-macros]
+allow_proc_macro = true
+
+[pkg.num-traits]
+allow_unsafe = true
+
+[pkg.portable-atomic]
+allow_unsafe = true
+build.allow_apis = ["env", "process"]
+
+[pkg.potential_utf]
+allow_unsafe = true
+
+[pkg.powerfmt]
+allow_unsafe = true
+
+[pkg.ppv-lite86]
+allow_unsafe = true
+
+[pkg.prefix-trie]
+allow_unsafe = true
+
+[pkg.radium]
+build.allow_apis = ["env"]
+
+[pkg.resolv-conf]
+allow_unsafe = true
+
+[pkg.rustc_version]
+from.build.allow_apis = ["env", "process"]
+
+[pkg.rustc_version_runtime]
+build.allow_apis = ["env", "fs"]
+
+[pkg.semver]
+allow_unsafe = true
+
+[pkg.serde]
+build.allow_apis = ["env", "fs", "process"]
+
+[pkg.serde_bytes]
+allow_unsafe = true
+
+[pkg.serde_core]
+allow_unsafe = true
+build.allow_apis = ["env", "fs", "process"]
+
+[pkg.serde_with]
+allow_unsafe = true
+
+[pkg.serde_with_macros]
+allow_proc_macro = true
+
+[pkg.sha1]
+allow_unsafe = true
+
+[pkg.simdutf8]
+allow_unsafe = true
+
+[pkg.slab]
+allow_unsafe = true
+
+[pkg.stable_deref_trait]
+allow_unsafe = true
+
+[pkg.synstructure]
+allow_unsafe = true
+
+[pkg.tagptr]
+allow_unsafe = true
+
+[pkg.take_mut]
+allow_unsafe = true
+
+[pkg.time]
+allow_unsafe = true
+
+[pkg.time-macros]
+allow_proc_macro = true
+allow_unsafe = true
+
+[pkg.tiny-keccak]
+allow_unsafe = true
+
+[pkg.tinystr]
+allow_unsafe = true
+
+[pkg.tokio-macros]
+allow_proc_macro = true
+
+[pkg.typed-builder-macro]
+allow_proc_macro = true
+
+[pkg.url]
+allow_unsafe = true
+
+[pkg.utf8_iter]
+allow_unsafe = true
+
+[pkg.utf_types]
+allow_unsafe = true
+
+[pkg.uuid]
+allow_unsafe = true
+
+[pkg.version_check]
+from.build.allow_apis = ["env", "process"]
+
+[pkg.writeable]
+allow_unsafe = true
+
+[pkg.wyz]
+allow_unsafe = true
+
+[pkg.yoke]
+allow_unsafe = true
+
+[pkg.yoke-derive]
+allow_proc_macro = true
+allow_unsafe = true
+
+[pkg.zerocopy]
+allow_unsafe = true
+build.allow_apis = ["env", "fs", "process"]
+
+[pkg.zerocopy-derive]
+allow_proc_macro = true
+
+[pkg.zerofrom-derive]
+allow_proc_macro = true
+
+[pkg.zerotrie]
+allow_unsafe = true
+
+[pkg.zerovec]
+allow_unsafe = true
+
+[pkg.zerovec-derive]
+allow_proc_macro = true
+allow_unsafe = true
+
+# Compile-time array initialization used by prefix-trie through Hickory.
+[pkg.array-const-fn-init]
 allow_proc_macro = true

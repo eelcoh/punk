@@ -88,6 +88,8 @@ jobs:
               - 'platforms/server/**'
               - 'platforms/roc-abi/**'
               - 'test/hermit.sh'
+              - 'test/hermit-mongo.sh'
+              - 'examples/shortener-mongo/**'
               - 'examples/tutorial/notes/**'
               - 'tools/new/server/**'
               - 'templates/server/**'
@@ -403,7 +405,7 @@ jobs:
         uses: ./.github/actions/setup-rust-cache
         with:
           scope: hermit
-          key-hash: ${{ hashFiles('examples/tutorial/notes/.punk/host/rust-toolchain.toml', 'examples/tutorial/notes/.punk/host/Cargo.lock', 'examples/tutorial/notes/.punk/host/unikernel.sh') }}
+          key-hash: ${{ hashFiles('examples/tutorial/notes/.punk/host/rust-toolchain.toml', 'examples/tutorial/notes/.punk/host/Cargo.lock', 'examples/tutorial/notes/.punk/host/unikernel.sh', 'examples/shortener-mongo/.punk/host/Cargo.lock', 'examples/shortener-mongo/.punk/host/unikernel.sh') }}
       - name: Install QEMU
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q qemu-system-x86
@@ -411,6 +413,21 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: The notes API as a Hermit unikernel
         run: sh test/hermit.sh
+      - name: The Mongo shortener as a Hermit unikernel
+        env:
+          MONGO_URL: mongodb://10.0.2.2:27017/?replicaSet=rs0&directConnection=true&tls=false
+        run: |
+          docker run -d --name hermit-mongo -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          for i in $(seq 60); do
+            docker exec hermit-mongo mongosh --quiet --eval 'db.runCommand({ping:1}).ok' >/dev/null 2>&1 && break
+            sleep 1
+          done
+          docker exec hermit-mongo mongosh --quiet --eval 'rs.initiate({_id: "rs0", members: [{_id: 0, host: "localhost:27017"}]})'
+          for i in $(seq 60); do
+            docker exec hermit-mongo mongosh --quiet --eval 'quit(db.hello().isWritablePrimary ? 0 : 1)' && break
+            sleep 1
+          done
+          sh test/hermit-mongo.sh
 
   container:
     needs: [changes, build]

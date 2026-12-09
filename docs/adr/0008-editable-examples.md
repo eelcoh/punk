@@ -1,6 +1,6 @@
 # ADR 0008: Editable Examples for punk-lang
 
-**Status** — Proposed
+**Status** — Accepted (2026-12-09)
 
 ## Context
 

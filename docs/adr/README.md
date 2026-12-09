@@ -15,7 +15,7 @@ sequentially, following the format of [ADR 0009](0009-request-isolation.md).
 | [0005](0005-outbound-http-capability.md) | Capability-Gated Outbound HTTP Client (`[capabilities.http]`) | Proposed | [#104](https://github.com/eelcoh/punk/issues/104) |
 | [0006](0006-startup-arguments.md) | Pass startup arguments as a list of strings | Accepted | [#134](https://github.com/eelcoh/punk/issues/134) |
 | [0007](0007-browser-webassembly.md) | WebAssembly as the punk-lang Browser Target | Spike | — |
-| [0008](0008-editable-examples.md) | Editable Examples for punk-lang | Proposed | [#129](https://github.com/eelcoh/punk/issues/129), [#121](https://github.com/eelcoh/punk/issues/121), [#120](https://github.com/eelcoh/punk/issues/120) |
+| [0008](0008-editable-examples.md) | Editable Examples for punk-lang | Accepted (2026-12-09) | [#129](https://github.com/eelcoh/punk/issues/129), [#121](https://github.com/eelcoh/punk/issues/121), [#120](https://github.com/eelcoh/punk/issues/120) |
 | [0009](0009-request-isolation.md) | One Bad Request Ends Only That Request | Accepted | [#45](https://github.com/eelcoh/punk/issues/45), [#53](https://github.com/eelcoh/punk/issues/53) |
 | [0010](0010-incoming-request-timeout.md) | Incoming Request Timeouts | Accepted (2026-12-06) | [#156](https://github.com/eelcoh/punk/issues/156) |
 | [0011](0011-linux-request-stack-overflow.md) | Isolate Request Stack Overflow on Linux | Accepted (2026-12-06) | [#157](https://github.com/eelcoh/punk/issues/157) |

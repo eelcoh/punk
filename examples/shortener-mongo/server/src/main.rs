@@ -5,12 +5,23 @@
 //! the collections `links` and `removed`. On Linux the server is locked to its port and the database's port:
 //! no files, no other connections, no other programs.
 
+#[cfg(target_os = "hermit")]
+mod hermit;
+
+#[cfg(target_os = "hermit")]
+use hermit::main;
+
+#[cfg(not(target_os = "hermit"))]
 use std::time::Duration;
 
+#[cfg(not(target_os = "hermit"))]
 use ambit_lockdown::{Grant, Lockdown};
+#[cfg(not(target_os = "hermit"))]
 use ambit_server_native::{Listen, OsRandom, StdClock};
+#[cfg(not(target_os = "hermit"))]
 use punk_server_mongo::{Access, Mongo};
 
+#[cfg(not(target_os = "hermit"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     ambit_server_native::init_tracing();
 

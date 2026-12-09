@@ -67,6 +67,7 @@ allowed_external_types = [
 ]
 
 [features]
+hermit-nonblocking-poll = []
 default = []
 fs = []
 full = [

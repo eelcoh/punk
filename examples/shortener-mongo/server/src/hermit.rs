@@ -1,0 +1,39 @@
+use std::time::Duration;
+
+use ::hermit as _;
+use ambit_server_hermit::{HermitRandom, Listen, StdClock};
+use punk_server_mongo::{Access, Mongo};
+
+pub fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ambit_server_hermit::init_tracing();
+    let url = std::env::var("MONGO_URL").map_err(|_| "set MONGO_URL to the Mongo server")?;
+    let database = std::env::var("MONGO_DATABASE").unwrap_or_else(|_| "shortener".into());
+    let port = std::env::var("PORT")
+        .unwrap_or_else(|_| "8080".into())
+        .parse()?;
+    let base_url = std::env::var("BASE_URL").unwrap_or_else(|_| format!("http://localhost:{port}"));
+
+    let mongo = Mongo::connect(&url, &database)?
+        .allow(shortener::COLLECTION, Access::ReadWrite)
+        .allow(shortener::REMOVED, Access::ReadWrite);
+    mongo.apply(shortener::MONGO_SCHEMA)?;
+
+    let app = shortener::init(
+        StdClock::new(),
+        HermitRandom::new()?,
+        mongo,
+        shortener::Config {
+            base_url,
+            ttl: Duration::from_secs(7 * 24 * 3600),
+        },
+    );
+    ambit_server_hermit::serve(
+        app,
+        Listen {
+            addr: ([0, 0, 0, 0], port).into(),
+            threads: 4,
+            queue: 64,
+        },
+    )?;
+    Ok(())
+}

@@ -12,6 +12,7 @@ path = "src/lib.rs"
 punk-server = { path = "../host" }
 punk-server-http = { path = "../http" }
 punk-server-postgres = { path = "../postgres" }
+punk-server-mongo = { path = "../mongo" }
 
 [target.'cfg(target_os = "hermit")'.dependencies]
 ambit-server-hermit = { git = "https://github.com/eelcoh/ambit", rev = "9f177cebfafab044173218e27967ebe55dc7dde6" }
@@ -20,6 +21,7 @@ hermit = { git = "https://github.com/hermit-os/hermit-rs.git", tag = "hermit-0.1
 # Same patched crates as generated server apps (see README.md). Checked by cackle
 # and accounted for in attack-surface.md here without polluting library manifests.
 [patch.crates-io]
+mongodb = { path = "vendor/mongodb" }
 ring = { path = "vendor/ring" }
 socket2 = { path = "vendor/socket2" }
 tokio = { path = "vendor/tokio" }

@@ -137,6 +137,13 @@ impl Mongo {
     /// (`mongodb://app:password@localhost:27017`). The app may use no collection until
     /// [`Mongo::allow`] says so. Connecting doesn't wait for the server: an operation does.
     pub fn connect(uri: &str, database: &str) -> Result<Self, DbError> {
+        #[cfg(target_os = "hermit")]
+        if uri.starts_with("mongodb+srv://") {
+            return Err(DbError::new(
+                "2",
+                "SRV isn't supported on Hermit; list the replica-set hosts",
+            ));
+        }
         let mut options = RUNTIME
             .block_on(async { ClientOptions::parse(uri).await })
             .map_err(|e| DbError::new("2", format!("bad connection string: {e}")))?;

@@ -15,6 +15,8 @@
 //!   annotation and its definition;
 //! - indented definition bodies, type declarations and branches, with a
 //!   blank line between case branches, before else and after local bindings;
+//!   when an `if` condition spans more than one line, `then` goes on its own
+//!   line aligned with the `if`;
 //! - no trailing spaces, and one newline at the end of the file.
 //!
 //! Other line breaks are the author's unless a line longer than
@@ -69,9 +71,15 @@ pub fn formatWith(a: Allocator, src: []const u8, diag: *Diagnostic, resolver: ?t
 }
 
 fn formatLayout(a: Allocator, text: []const u8, diag: *Diagnostic, roc: []const u8, resolver: ?translate.Resolver) Error![]const u8 {
-    const laid_out = try relayout(a, text, diag);
-    const expanded = try expandBodies(a, laid_out, diag, roc, resolver);
-    return breakLongLines(a, expanded, roc, resolver);
+    var cur = try relayout(a, text, diag);
+    var round: usize = 0;
+    while (round < 10) : (round += 1) {
+        const expanded = try expandBodies(a, cur, diag, roc, resolver);
+        const broken = try breakLongLines(a, expanded, roc, resolver);
+        if (std.mem.eql(u8, broken, cur)) return broken;
+        cur = broken;
+    }
+    return cur;
 }
 
 /// Rewrites functions to the Elm-style syntax (punk#79): `fn a, b -> body`
@@ -320,6 +328,14 @@ const Renderer = struct {
                 prev_end = r.toks[j].end;
                 i = j + 1;
                 continue;
+            }
+            if (t.tag == .kw_if) {
+                const after_prefix = moved_comma or (!t.first_on_line and prev != null and prev.?.first_on_line and
+                    std.mem.trim(u8, gap, " \r").len == 0 and
+                    (prev.?.tag == .comma or ((prev.?.tag == .lbrack or prev.?.tag == .lparen) and r.spans_lines[i - 1])));
+                if (after_prefix and t.col > r.stack.items[r.stack.items.len - 1].orig) {
+                    try r.stack.append(r.a, .{ .orig = t.col, .new = r.new_indent + 2 });
+                }
             }
             if (isOpen(t.tag)) {
                 try brackets.append(r.a, .{ .tag = t.tag, .comma_col = if (t.first_on_line and !moved_comma) r.new_indent else null });
@@ -781,21 +797,19 @@ fn splitLine(a: Allocator, text: []const u8, toks: []const Token, end: usize) Er
 
     // 3. `if c then a else b`: the branches on lines of their own.
     if (toks[s].tag == .kw_if) if (try ifParts(toks, s)) |parts| {
+        const if_col = if (s == 1 and toks[0].tag != .kw_else) toks[s].col else col0;
+        const body_col = if_col + indent_width;
         try l.line(col0);
         try l.span(toks, 0, parts.then_);
-        try l.line(deeper);
+        try l.line(body_col);
         try l.span(toks, parts.then_ + 1, parts.else_ - 1);
-        try l.line(col0);
-        if (s == 1 and toks[0].tag != .kw_else) {
-            // `, if ...`: the `else` lines up with the `if`.
-            l.out.items.len -= 1;
-            try l.line(toks[s].col);
-        }
+        try l.s("\n");
+        try l.line(if_col);
         if (parts.else_ + 1 <= last and toks[parts.else_ + 1].tag == .kw_if) {
             try l.span(toks, parts.else_, last);
         } else {
             try l.s("else");
-            try l.line(deeper);
+            try l.line(body_col);
             try l.span(toks, parts.else_ + 1, last);
         }
         try l.s(trailing);

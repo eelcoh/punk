@@ -2111,8 +2111,16 @@ pub const Parser = struct {
         _ = p.advance(); // if
         const cond = try p.parseExpr();
         if (!p.atLoose(.kw_then, min_col)) return p.errAt(p.tok(), "expected 'then' but found '{s}'", .{describe(p.tok())});
-        _ = p.advance();
-        const then = if (at_line_start) try p.parseIndentedBody(min_col) else try p.parseBody();
+        const then_pos = p.pos;
+        const then_tok = p.advance();
+        const multiline_cond = then_tok.line > if_tok.line;
+        if (multiline_cond and !then_tok.first_on_line) {
+            if (p.layout) |hints| {
+                hints[then_pos].line_break = .{ .col = min_col, .end = then_pos + 1, .indent = false };
+            }
+        }
+        const expand_branches = at_line_start or multiline_cond;
+        const then = if (expand_branches) try p.parseIndentedBody(min_col) else try p.parseBody();
         if (!p.atLoose(.kw_else, min_col)) {
             // Roc allows an `if` without `else` as a statement (its value is {}).
             return p.new(Expr, .{ .if_ = .{ .cond = cond, .then = then, .else_ = null } });
@@ -2124,11 +2132,13 @@ pub const Parser = struct {
             const nested = try p.parseIfFrom(min_col);
             else_ = try p.new(Block, .{ .stmts = &.{}, .result = nested });
         } else {
-            else_ = if (at_line_start) try p.parseIndentedBody(min_col) else try p.parseBody();
+            else_ = if (expand_branches) try p.parseIndentedBody(min_col) else try p.parseBody();
         }
-        if (at_line_start) {
+        if (expand_branches) {
             if (p.layout) |hints| hints[else_start].blank_before = true;
             p.markLineBreak(else_start, min_col, false);
+        } else if (p.toks[else_start].first_on_line) {
+            if (p.layout) |hints| hints[else_start].blank_before = true;
         }
         return p.new(Expr, .{ .if_ = .{ .cond = cond, .then = then, .else_ = else_ } });
     }

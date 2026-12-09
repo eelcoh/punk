@@ -1,7 +1,7 @@
-diff --git a/Notes.punk b/Notes.punk
+diff --git a/src/Main.punk b/src/Main.punk
 index 00abd50..2278cab 100644
---- a/Notes.punk
-+++ b/Notes.punk
+--- a/src/Main.punk
++++ b/src/Main.punk
 @@ -26,7 +26,9 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
  - `DELETE /notes/<id>`: removes it, 204.
 
@@ -247,10 +247,10 @@ index 00abd50..2278cab 100644
          (bodyText (Sim.request! (Http.request Get path)))
      Sim.equal! 404 (Sim.request! (as! "ada" "DELETE" path "")).status
 
-diff --git a/schema.sql b/schema.sql
+diff --git a/src/schema.sql b/src/schema.sql
 index ba7f752..5e18a3a 100644
---- a/schema.sql
-+++ b/schema.sql
+--- a/src/schema.sql
++++ b/src/schema.sql
 @@ -60,3 +60,23 @@ CREATE POLICY notes_read ON notes FOR SELECT USING (true);
  CREATE POLICY notes_insert ON notes FOR INSERT WITH CHECK (owner = NULLIF(current_setting('punk.user_id', true), ''));
  CREATE POLICY notes_update ON notes FOR UPDATE USING (owner = NULLIF(current_setting('punk.user_id', true), '')) WITH CHECK (owner = NULLIF(current_setting('punk.user_id', true), ''));

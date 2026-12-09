@@ -15,7 +15,7 @@ and every error is `{"error": "what went wrong"}`.
 
 Replace everything in `src/Main.punk` with the parts below, in order. The whole
 file is
-[`examples/tutorial/notes-v1/Notes.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes-v1/Notes.punk),
+[`examples/tutorial/notes-v1/src/Main.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes-v1/src/Main.punk),
 if you'd like to copy it at once. Keep `module Main` as the module header
 when copying it into `src/Main.punk`.
 
@@ -56,13 +56,13 @@ After the comment that says what the app does comes `main`, as in the hello
 world: no settings yet.
 
 ```punk
-{{#include ../../../examples/tutorial/notes-v1/Notes.punk:main}}
+{{#include ../../../examples/tutorial/notes-v1/src/Main.punk:main}}
 ```
 
 ## The table
 
 ```punk
-{{#include ../../../examples/tutorial/notes-v1/Notes.punk:table}}
+{{#include ../../../examples/tutorial/notes-v1/src/Main.punk:table}}
 ```
 
 A `table` says what a row is (a record type) and which field is the key.
@@ -112,7 +112,7 @@ starts.
 ## Queries
 
 ```punk
-{{#include ../../../examples/tutorial/notes-v1/Notes.punk:queries}}
+{{#include ../../../examples/tutorial/notes-v1/src/Main.punk:queries}}
 ```
 
 A query is a pipeline that starts at a table, like a list pipeline in Elm:
@@ -130,7 +130,7 @@ A query is a value of type `Db.Query a`. Nothing happens until it runs, with
 ## JSON
 
 ```punk
-{{#include ../../../examples/tutorial/notes-v1/Notes.punk:json}}
+{{#include ../../../examples/tutorial/notes-v1/src/Main.punk:json}}
 ```
 
 JSON in and out is written by hand, as in Elm. A decoder says which fields it
@@ -143,7 +143,7 @@ changing the type cannot change it by accident.
 ## Routes
 
 ```punk
-{{#include ../../../examples/tutorial/notes-v1/Notes.punk:route-type}}
+{{#include ../../../examples/tutorial/notes-v1/src/Main.punk:route-type}}
 ```
 
 A `Route` is what a client can ask for, one tag per row of the table above.
@@ -162,7 +162,7 @@ punk test src/Main.punk
 ```
 
 ```punk
-{{#include ../../../examples/tutorial/notes-v1/Notes.punk:routes}}
+{{#include ../../../examples/tutorial/notes-v1/src/Main.punk:routes}}
 ```
 
 `route!` does a `case` on the route, and gives a `Result`: the response, or
@@ -176,7 +176,7 @@ them is a compile error too.
 ## Handlers
 
 ```punk
-{{#include ../../../examples/tutorial/notes-v1/Notes.punk:handlers}}
+{{#include ../../../examples/tutorial/notes-v1/src/Main.punk:handlers}}
 ```
 
 `try` runs an effect that returns a `Result`, and returns early with the
@@ -186,13 +186,13 @@ of notes, or `route!` stops there with the database's error.
 ## Helpers
 
 ```punk
-{{#include ../../../examples/tutorial/notes-v1/Notes.punk:helpers}}
+{{#include ../../../examples/tutorial/notes-v1/src/Main.punk:helpers}}
 ```
 
 ## Tests next to the code
 
 ```punk
-{{#include ../../../examples/tutorial/notes-v1/Notes.punk:tests}}
+{{#include ../../../examples/tutorial/notes-v1/src/Main.punk:tests}}
 ```
 
 An `expect` at the top level of the file is a test, next to the code it

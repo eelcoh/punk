@@ -11,7 +11,7 @@ container, a unikernel) can have a key of its own. And it is a **secret**: it
 must never end up in a log, an error message or a response.
 
 The app after this page is
-[`examples/tutorial/notes/Notes.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/Notes.punk).
+[`examples/tutorial/notes/src/Main.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes/src/Main.punk).
 
 ## The settings
 
@@ -23,7 +23,7 @@ import Platform.Secret
 ```
 
 ```punk
-{{#include ../../../examples/tutorial/notes/Notes.punk:settings}}
+{{#include ../../../examples/tutorial/notes/src/Main.punk:settings}}
 ```
 
 `Settings` is the type of the app's settings, and `settings` is a decoder
@@ -83,14 +83,14 @@ a value with it.
 ask first:
 
 ```punk
-{{#include ../../../examples/tutorial/notes/Notes.punk:routes}}
+{{#include ../../../examples/tutorial/notes/src/Main.punk:routes}}
 ```
 
 `hasKey` reads the header with `Http.header`, and `Secret.matches` compares
 the rest with the key:
 
 ```punk
-{{#include ../../../examples/tutorial/notes/Notes.punk:has-key}}
+{{#include ../../../examples/tutorial/notes/src/Main.punk:has-key}}
 ```
 
 `Secret.matches` looks at every byte, also after the first one that differs,
@@ -164,9 +164,9 @@ a wrong one or with the key but without `Bearer` is a `401` and changes
 nothing.
 
 ```punk
-{{#include ../../../examples/tutorial/notes/Notes.punk:test-settings}}
+{{#include ../../../examples/tutorial/notes/src/Main.punk:test-settings}}
 
-{{#include ../../../examples/tutorial/notes/Notes.punk:expect-key}}
+{{#include ../../../examples/tutorial/notes/src/Main.punk:expect-key}}
 ```
 
 That the app doesn't start without `API_KEY` is pure: `Config.decode`

@@ -6,7 +6,7 @@
 [app]
 name = "notes-users"
 platform = "server"
-main = "Notes.punk"
+main = "src/Main.punk"
 
 [packages]
 Json = "json"

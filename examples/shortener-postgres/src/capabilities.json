@@ -1,0 +1,23 @@
+{
+  "platform": "server",
+  "capabilities": {
+    "clock": true,
+    "random": true,
+    "log": true,
+    "postgres": {
+      "links": ["read", "insert"]
+    }
+  },
+  "uses": [
+    { "capability": "postgres links read", "code": "Db.first", "file": "Main.punk", "line": 74 },
+    { "capability": "postgres links insert", "code": "Db.insertIfNew", "file": "Main.punk", "line": 80 },
+    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 119 },
+    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 123 },
+    { "capability": "log", "code": "Log.info!", "file": "Main.punk", "line": 139 },
+    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 148 },
+    { "capability": "clock", "code": "Clock.now!", "file": "Main.punk", "line": 153 },
+    { "capability": "random", "code": "Random.u64!", "file": "Main.punk", "line": 169 },
+    { "capability": "clock", "code": "Clock.now!", "file": "Main.punk", "line": 172 },
+    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 175 }
+  ]
+}

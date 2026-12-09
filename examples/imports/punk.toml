@@ -1,0 +1,7 @@
+[app]
+name = "imports"
+platform = "cli"
+main = "src/Main.punk"
+
+[packages]
+Strings = "strings/main.roc"

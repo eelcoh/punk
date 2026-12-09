@@ -1,0 +1,26 @@
+{
+  "platform": "server",
+  "capabilities": {
+    "clock": true,
+    "random": true,
+    "log": true,
+    "postgres": {
+      "notes": ["read", "insert", "delete"]
+    }
+  },
+  "uses": [
+    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 93 },
+    { "capability": "postgres notes read", "code": "Db.first", "file": "Main.punk", "line": 100 },
+    { "capability": "postgres notes delete", "code": "Db.delete", "file": "Main.punk", "line": 107 },
+    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 207 },
+    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 211 },
+    { "capability": "log", "code": "Log.info!", "file": "Main.punk", "line": 324 },
+    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 371 },
+    { "capability": "clock", "code": "Uuid.generate!", "file": "Main.punk", "line": 384 },
+    { "capability": "random", "code": "Uuid.generate!", "file": "Main.punk", "line": 384 },
+    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 392 },
+    { "capability": "postgres notes insert", "code": "Db.insert", "file": "Main.punk", "line": 392 },
+    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 399 },
+    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 410 }
+  ]
+}

@@ -1413,10 +1413,8 @@ application.
 ### Read a file given on the command line, solve, print
 
 The shape of an Advent of Code solution: the example input in the file, the
-real input from a file argument. (The cookbook files live in
-`examples/aoc2024/`, hence their longer platform path; some use the
-`test/fx/platform` test platform, which has `Stdout` too. Use
-`platforms/cli` for your own programs.)
+real input from a file argument. (These standalone scripts live in
+`examples/aoc2024/` and use the built-in `cli` platform.)
 
 @@example aoc2024/Day01.punk@@
 
@@ -1440,7 +1438,7 @@ Written by an agent that had only this file, on the first try.
 
 ### JSON decoders and encoders
 
-@@example json/json.punk@@
+@@example json/src/Main.punk@@
 
 ### A server: ambit's link shortener
 
@@ -1448,11 +1446,11 @@ Written by an agent that had only this file, on the first try.
 
 ### The same shortener with its links in Postgres
 
-@@example shortener-postgres/Shortener.punk@@
+@@example shortener-postgres/src/Main.punk@@
 
 ### A terminal app
 
-The smallest one; `examples/library/Library.punk` is crossload's
+The smallest one; `examples/library/src/Main.punk` is crossload's
 library view (sorting, marking, searching), with its tests on ambit's sim.
 
 @@example counter/src/Main.punk@@

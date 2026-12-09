@@ -405,7 +405,7 @@ jobs:
         uses: ./.github/actions/setup-rust-cache
         with:
           scope: hermit
-          key-hash: ${{ hashFiles('examples/tutorial/notes/server/rust-toolchain.toml', 'examples/tutorial/notes/server/Cargo.lock', 'examples/tutorial/notes/server/unikernel.sh', 'examples/shortener-mongo/server/Cargo.lock', 'examples/shortener-mongo/server/unikernel.sh') }}
+          key-hash: ${{ hashFiles('examples/tutorial/notes/.punk/host/rust-toolchain.toml', 'examples/tutorial/notes/.punk/host/Cargo.lock', 'examples/tutorial/notes/.punk/host/unikernel.sh', 'examples/shortener-mongo/.punk/host/Cargo.lock', 'examples/shortener-mongo/.punk/host/unikernel.sh') }}
       - name: Install QEMU
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q qemu-system-x86

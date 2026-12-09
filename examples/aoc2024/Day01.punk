@@ -6,7 +6,7 @@ import Platform.File
 
 {-| Advent of Code 2024, day 1: Historian Hysteria.
 
-Without arguments it solves the example; `roc Day01.punk input.txt` solves
+Without arguments it solves the example; `punk run Day01.punk input.txt` solves
 your own puzzle input.
 -}
 

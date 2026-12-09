@@ -28,9 +28,9 @@ elm                     elm.punk
 hello                   hello/src/Main.punk
 hello-name              hello/src/Main.punk - --name Ada
 fold                    fold.punk
-imports/app             imports/app.punk
-equality                equality/equality.punk
-json                    json/json.punk
+imports/app             imports/src/Main.punk
+equality                equality/src/Main.punk
+json                    json/src/Main.punk
 numbers                 numbers.punk
 checked-int             checked-int.punk
 activity-codec          activity-codec/src/Main.punk     activity.json

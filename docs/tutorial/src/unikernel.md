@@ -144,7 +144,7 @@ Next: [users with tokens](users.md).
 
 The repository's Mongo shortener runs in the same QEMU setup. From a
 checkout with a built compiler, run
-`sh examples/shortener-mongo/server/unikernel.sh` with `MONGO_URL`
+`sh examples/shortener-mongo/.punk/host/unikernel.sh` with `MONGO_URL`
 pointing to a reachable MongoDB replica set. The host is available to
 the guest at `10.0.2.2`. Use a `mongodb://` URI with explicit replica-set
 addresses and TLS for a deployment. Hermit does not support

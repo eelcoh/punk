@@ -1,0 +1,33 @@
+# Documented single-file CLI examples under examples/ that intentionally use
+# an inline `app [main!] { ... }` header rather than a `punk.toml` project.
+#
+# Every other example must use `punk.toml` (`[app]`, `main = "src/Main.punk"`)
+# and `module Main exposing (...)`. CI (`test/golden.sh`) fails if any other
+# file under examples/ uses an `app [...]` header, or if an entry here is stale.
+
+# Standalone language & stdlib scripts
+aoc_day2_functional.punk
+checked-int.punk
+currying.punk
+elm.punk
+fold.punk
+numbers.punk
+
+# Advent of Code 2024: nine single-file puzzle scripts sharing Grid.punk
+aoc2024/Day01.punk
+aoc2024/Day02.punk
+aoc2024/Day03.punk
+aoc2024/Day04.punk
+aoc2024/Day05.punk
+aoc2024/Day06.punk
+aoc2024/Day07.punk
+aoc2024/Day10.punk
+aoc2024/Day11.punk
+
+# Standalone CLI platform capability scripts
+platform/caps.punk
+platform/io.punk
+platform/lines.punk
+
+# Standalone Hermit CLI unikernel script (`platforms/cli/hermit/run.sh`)
+hermit/hello.punk

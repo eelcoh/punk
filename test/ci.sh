@@ -83,15 +83,15 @@ run_examples() {
     # store, on Postgres and on Mongo, and the notes kept apart by row-level
     # security.
     (cd examples/shortener/.punk/host && cargo test --locked)
-    (cd examples/shortener-postgres/server && cargo test --locked)
-    (cd examples/shortener-mongo/server && cargo test --locked)
-    (cd examples/notes/server && cargo test --locked)
-    (cd examples/todos/server && cargo test --locked)
+    (cd examples/shortener-postgres/.punk/host && cargo test --locked)
+    (cd examples/shortener-mongo/.punk/host && cargo test --locked)
+    (cd examples/notes/.punk/host && cargo test --locked)
+    (cd examples/todos/.punk/host && cargo test --locked)
     # The notes API of the tutorial (docs/tutorial), before and after its migration.
-    zig-out/bin/punk check examples/tutorial/notes-v1/Notes.punk
-    (cd examples/tutorial/notes/server && PUNK="$PWD/../../../../zig-out/bin/punk" cargo test --locked)
+    zig-out/bin/punk check examples/tutorial/notes-v1/src/Main.punk
+    (cd examples/tutorial/notes/.punk/host && PUNK="$root/zig-out/bin/punk" cargo test --locked)
     # The same API with users, signed in with JSON Web Tokens (punk-jwt, by URL).
-    (cd examples/tutorial/notes-users/server && PUNK="$PWD/../../../../zig-out/bin/punk" cargo test --locked)
+    (cd examples/tutorial/notes-users/.punk/host && PUNK="$root/zig-out/bin/punk" cargo test --locked)
     # The agent benchmark (bench/agent) starts from that app: its reference
     # solutions must still apply to it (the full check is bench.py selftest).
     for patch in bench/agent/reference/punk/*.patch; do
@@ -100,9 +100,9 @@ run_examples() {
     # The terminal apps, on ambit's sim terminal: the counter and crossload's
     # library view.
     (cd examples/counter/.punk/host && cargo test --locked)
-    (cd examples/library/tui && cargo test --locked)
+    (cd examples/library/.punk/host && cargo test --locked)
     # The shopping list of the tutorial's terminal app.
-    (cd examples/tutorial/shopping/tui && PUNK="$PWD/../../../../zig-out/bin/punk" cargo test --locked)
+    (cd examples/tutorial/shopping/.punk/host && PUNK="$root/zig-out/bin/punk" cargo test --locked)
 }
 
 run_new() {

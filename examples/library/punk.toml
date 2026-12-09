@@ -6,7 +6,7 @@
 [app]
 name = "library"
 platform = "tui"
-main = "Library.punk"
+main = "src/Main.punk"
 
 [packages]
 Json = "json"

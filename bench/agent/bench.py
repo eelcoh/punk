@@ -80,14 +80,14 @@ LANGS = {
         skip=("target",),
         setup="",
         # cargo's output only when the build fails: the vendored crates have many warnings.
-        check="punk check Notes.punk && punk test Notes.punk && cd server"
+        check="punk check src/Main.punk && punk test src/Main.punk && cd .punk/host"
               " && { out=$(cargo build --release --quiet 2>&1) || { echo \"$out\"; exit 1; }; }",
-        build="cd server && { out=$(cargo build --release --quiet 2>&1) || { echo \"$out\"; exit 1; }; }",
+        build="cd .punk/host && { out=$(cargo build --release --quiet 2>&1) || { echo \"$out\"; exit 1; }; }",
         serve=[str(CARGO_TARGET / "release/notes")],
         binary=str(CARGO_TARGET / "release/notes"),
         two_roles=True,
-        generated=("schema.sql", "server/Cargo.lock"),
-        tests=("server/tests/",),
+        generated=("src/schema.sql", ".punk/host/Cargo.lock"),
+        tests=(".punk/host/tests/",),
         code=(".punk",),
         # The tests are in the app: `expect` and `expect!`, and the helpers between
         # `-- ANCHOR: expects` and `-- ANCHOR_END: expects`. Rust tests still count.
@@ -176,8 +176,8 @@ def prepare(lang: Lang, task: str | None, app: Path, log_dir: Path) -> None:
     overlay = BENCH / "apps" / lang.name
     if lang.name == "punk":
         # The tutorial app refers to the platform with a relative path: make it absolute.
-        cargo = app / "server/Cargo.toml"
-        cargo.write_text(cargo.read_text().replace('path = "../../../../platforms/',
+        cargo = app / ".punk/host/Cargo.toml"
+        cargo.write_text(cargo.read_text().replace('path = "../../../../../platforms/',
                                                    f'path = "{REPO}/platforms/'))
         shutil.copy(overlay / "AGENTS.md", app / "AGENTS.md")
     if task is not None:

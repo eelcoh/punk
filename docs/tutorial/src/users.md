@@ -18,7 +18,7 @@ The server checks three things about a token:
 A token that passes is a user: its `sub` (subject) is the user's id.
 
 The app after this page is
-[`examples/tutorial/notes-users/Notes.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes-users/Notes.punk).
+[`examples/tutorial/notes-users/src/Main.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes-users/src/Main.punk).
 
 ## A package
 
@@ -49,7 +49,7 @@ import Tokens.Jwt
 The API key goes, and three settings come in its place:
 
 ```punk
-{{#include ../../../examples/tutorial/notes-users/Notes.punk:settings}}
+{{#include ../../../examples/tutorial/notes-users/src/Main.punk:settings}}
 ```
 
 `Config.signingKey` reads a `Secret`, as `Config.secret` does, but it also
@@ -69,7 +69,7 @@ pub const SETTINGS: &[&str] = &["JWT_KEY", "JWT_ISSUER", "JWT_AUDIENCE"];
 Add `owner` to the note, and make the policies functions of the user:
 
 ```punk
-{{#include ../../../examples/tutorial/notes-users/Notes.punk:table}}
+{{#include ../../../examples/tutorial/notes-users/src/Main.punk:table}}
 ```
 
 `insert fn user note = note.owner == user.id` means a user can only
@@ -101,7 +101,7 @@ punk check --schema src/Main.punk
 token:
 
 ```punk
-{{#include ../../../examples/tutorial/notes-users/Notes.punk:user}}
+{{#include ../../../examples/tutorial/notes-users/src/Main.punk:user}}
 ```
 
 The steps:
@@ -124,13 +124,13 @@ the log does.
 The routes that write ask for the user first:
 
 ```punk
-{{#include ../../../examples/tutorial/notes-users/Notes.punk:routes}}
+{{#include ../../../examples/tutorial/notes-users/src/Main.punk:routes}}
 ```
 
 and run their queries with `Db.runAs! user` instead of `Db.run!`:
 
 ```punk
-{{#include ../../../examples/tutorial/notes-users/Notes.punk:handlers}}
+{{#include ../../../examples/tutorial/notes-users/src/Main.punk:handlers}}
 ```
 
 Postgres now knows the user of each query. When Bob deletes Ada's note,
@@ -181,10 +181,10 @@ claims` makes an HS256 token of the claims. A request as a user is then one
 line in a test:
 
 ```punk
-{{#include ../../../examples/tutorial/notes-users/Notes.punk:as-user}}
+{{#include ../../../examples/tutorial/notes-users/src/Main.punk:as-user}}
 ```
 
-[`Notes.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes-users/Notes.punk)
+[`src/Main.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/notes-users/src/Main.punk)
 checks these cases:
 
 - a missing, malformed, unsigned, expired, wrongly signed token, or one for
@@ -195,7 +195,7 @@ checks these cases:
 - the migration gives the old notes no owner.
 
 ```punk
-{{#include ../../../examples/tutorial/notes-users/Notes.punk:expect-token}}
+{{#include ../../../examples/tutorial/notes-users/src/Main.punk:expect-token}}
 ```
 
 ```sh

@@ -43,7 +43,11 @@ type alias Rules =
 
 
 main! _ =
-    case parse example of
+    solve! example
+
+
+solve! input =
+    case parse input of
         Ok { rules, updates } ->
             Stdout.line! "Part 1: ${U64.toStr (part1 rules updates)}"
             Stdout.line! "Part 2: ${U64.toStr (part2 rules updates)}"

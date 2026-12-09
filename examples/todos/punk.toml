@@ -6,7 +6,7 @@
 [app]
 name = "todos"
 platform = "server"
-main = "Todos.punk"
+main = "src/Main.punk"
 
 [packages]
 Json = "json"

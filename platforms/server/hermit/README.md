@@ -58,7 +58,7 @@ leaves `vendor/`.
 ## MongoDB on Hermit
 
 The [Mongo shortener](../../../examples/shortener-mongo/) builds with
-`sh examples/shortener-mongo/server/unikernel.sh`. Set `MONGO_URL` to a
+`sh examples/shortener-mongo/.punk/host/unikernel.sh`. Set `MONGO_URL` to a
 `mongodb://` replica-set URI reachable from the guest and set
 `MONGO_DATABASE` if the default `shortener` database is unsuitable.
 Use TLS in deployment. QEMU CI uses `tls=false` for its private test

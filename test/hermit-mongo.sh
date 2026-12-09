@@ -7,7 +7,7 @@ port=${PORT:-8090}
 base=http://localhost:$port
 tmp=$(mktemp -d)
 PORT=$port BASE_URL=$base MONGO_DATABASE=${MONGO_DATABASE:-shortener_hermit} \
-    sh examples/shortener-mongo/server/unikernel.sh > "$tmp/log" 2>&1 &
+    sh examples/shortener-mongo/.punk/host/unikernel.sh > "$tmp/log" 2>&1 &
 pid=$!
 cleanup() {
     result=$?
@@ -55,7 +55,7 @@ wait "$pid" 2>/dev/null || true
 pid=
 echo "Checking that Hermit rejects MongoDB SRV at startup"
 if PORT=$port MONGO_URL=mongodb+srv://unused.invalid/ \
-    timeout 90 sh examples/shortener-mongo/server/unikernel.sh > "$tmp/log" 2>&1
+    timeout 90 sh examples/shortener-mongo/.punk/host/unikernel.sh > "$tmp/log" 2>&1
 then
     echo "Expected an SRV startup failure"
     exit 1

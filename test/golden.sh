@@ -130,26 +130,32 @@ app_in() {
 # that can say which file is the app.
 check_schema() {
     schema=$1
-    dir=$(dirname "$schema")
-    app=$(app_in "$dir")
-    [ -z "$app" ] && app=$(grep -l '^table ' "$dir"/*.punk 2>/dev/null | head -n 1)
-    copy="$work/schema/$dir"
+    project=$(dirname "$schema")
+    while [ "$project" != examples ] && [ "$project" != . ] && [ "$project" != / ] && [ ! -f "$project/punk.toml" ]; do
+        project=$(dirname "$project")
+    done
+    if [ ! -f "$project/punk.toml" ]; then
+        project=$(dirname "$schema")
+    fi
+    app=$(app_in "$project")
+    [ -z "$app" ] && app=$(grep -l '^table ' "$project"/*.punk 2>/dev/null | head -n 1)
+    copy="$work/schema/$project"
     if [ -z "$app" ]; then
         echo "FAIL $schema: no .punk file next to it declares an app or table"
         failed=$((failed + 1))
-    elif ! mkdir -p "$copy" || ! cp "$schema" "$copy/" ||
-        ! find "$dir" \( -name target -o -name .git \) -prune -o \
-            -type f \( -name '*.punk' -o -name '*.roc' -o -name punk.toml \) -exec sh -c '
+    elif ! mkdir -p "$copy" ||
+        ! find "$project" \( -name target -o -name .git \) -prune -o \
+            -type f \( -name '*.punk' -o -name '*.roc' -o -name '*.sql' -o -name punk.toml \) -exec sh -c '
                 source_dir=$1 dest=$2
                 shift 2
                 for file do
                     target="$dest/${file#"$source_dir"/}"
                     mkdir -p "$(dirname "$target")" && cp "$file" "$target" || exit 1
                 done
-            ' sh "$dir" "$copy" {} +; then
+            ' sh "$project" "$copy" {} +; then
         echo "FAIL $schema: could not copy its source tree"
         failed=$((failed + 1))
-    elif "$roc" check --schema "$copy/$(basename "$app")" > "$work/schema.out" 2>&1 && grep -q 'is up to date' "$work/schema.out"; then
+    elif "$roc" check --schema "$copy/${app#"$project"/}" > "$work/schema.out" 2>&1 && grep -q 'is up to date' "$work/schema.out"; then
         echo "ok   schema $schema"
         passed=$((passed + 1))
     else
@@ -371,13 +377,64 @@ else
     passed=$((passed + 1))
 fi
 
-# Every other app in examples/ needs at least one case.
-for f in $(cd examples && grep -l '^app' $(find . -type f -name '*.punk') | sed 's|^\./||' | grep -vxF "$server_apps" | sort); do
+# Every other app in examples/ (single-file or punk.toml CLI) needs at least
+# one case in test/golden/cases.txt and must pass `punk check`.
+cli_apps=$( (cd examples &&
+    grep -lE '^app[[:space:]]*\[' $(find . -type f -name '*.punk')
+    for t in $(find . -name punk.toml); do
+        grep -qE '^platform = "cli"' "$t" &&
+            echo "$(dirname "$t")/$(sed -n 's/^main = "\(.*\)"/\1/p' "$t")"
+    done) | sed 's|^\./||' | grep -vxF "$server_apps" | sort -u)
+for f in $cli_apps; do
     if ! awk '{print $2}' "$work/cases" | grep -qxF "$f"; then
         echo "FAIL examples/$f has no case in test/golden/cases.txt"
         failed=$((failed + 1))
     fi
+    if "$roc" check "examples/$f" > "$work/check" 2>&1; then
+        echo "ok   check $f"
+        passed=$((passed + 1))
+    else
+        echo "FAIL check $f"
+        sed 's/^/     /' "$work/check" | tail -n 30
+        failed=$((failed + 1))
+    fi
 done
+
+# Only documented single-file CLI examples listed in test/golden/single-file-apps.txt
+# may use the inline `app [...]` header; every other example uses `punk.toml` + `src/`.
+grep -v '^\s*#' "$golden/single-file-apps.txt" | grep -v '^\s*$' | sort > "$work/allowed-headers"
+(cd examples && grep -lE '^app[[:space:]]*\[' $(find . -type f -name '*.punk') | sed 's|^\./||' | sort) > "$work/actual-headers"
+if diff -u "$work/allowed-headers" "$work/actual-headers" > "$work/headers.diff"; then
+    echo "ok   example app headers match single-file-apps.txt"
+    passed=$((passed + 1))
+else
+    echo "FAIL example app headers differ from test/golden/single-file-apps.txt:"
+    echo "     use punk.toml + src/Main.punk for projects, or document single-file CLI scripts in single-file-apps.txt"
+    sed 's/^/     /' "$work/headers.diff"
+    failed=$((failed + 1))
+fi
+
+# Every punk.toml project in examples/ uses `main = "src/Main.punk"` and puts
+# any Rust host crate under `.punk/host/` (not legacy `server/` or `tui/`).
+layout_ok=yes
+for t in $(find examples -name punk.toml | sort); do
+    dir=$(dirname "$t")
+    main=$(sed -n 's/^main = "\(.*\)"/\1/p' "$t")
+    if [ "$main" != "src/Main.punk" ]; then
+        echo "FAIL layout $t: expected main = \"src/Main.punk\", got \"$main\""
+        layout_ok=no
+    fi
+    if [ -d "$dir/server" ] || [ -d "$dir/tui" ]; then
+        echo "FAIL layout $dir: legacy server/ or tui/ directory; move host crate to .punk/host/"
+        layout_ok=no
+    fi
+done
+if [ "$layout_ok" = yes ]; then
+    echo "ok   example project layout (src/Main.punk and .punk/host/)"
+    passed=$((passed + 1))
+else
+    failed=$((failed + 1))
+fi
 
 # Every .punk file in examples/ is formatted as `punk fmt` lays it out.
 unformatted=$("$roc" fmt --check $(find examples -type f -name '*.punk' | sort) 2>&1)

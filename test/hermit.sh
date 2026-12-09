@@ -19,8 +19,23 @@ set -eu
 root=$(pwd)
 punk="$root/zig-out/bin/punk"
 : "${PUNK_TEST_POSTGRES:?set PUNK_TEST_POSTGRES to a Postgres superuser URL on this computer}"
-# The same Postgres as the VM sees it: this computer is 10.0.2.2 in QEMU's network.
-vm_url=$(printf '%s' "$PUNK_TEST_POSTGRES" | sed 's#@localhost#@10.0.2.2#; s#@127\.0\.0\.1#@10.0.2.2#')
+# Parse host and port from PUNK_TEST_POSTGRES for both the plaintext VM and TLS proxy.
+pg_host=$(python3 - "$PUNK_TEST_POSTGRES" <<'PY'
+import sys, urllib.parse
+u = urllib.parse.urlparse(sys.argv[1])
+print(u.hostname or "127.0.0.1")
+PY
+)
+pg_port=$(python3 - "$PUNK_TEST_POSTGRES" <<'PY'
+import sys, urllib.parse
+u = urllib.parse.urlparse(sys.argv[1])
+print(u.port or 5432)
+PY
+)
+app_pw="app-secret"
+owner_pw="owner-secret-7b31"
+api_key="hermit-key"
+owner_auth="notes_hermit_owner:$owner_pw"
 port=8089
 tls_port=8090
 work=$(mktemp -d)
@@ -37,11 +52,30 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+psql -q "$PUNK_TEST_POSTGRES" -c "DO \$\$ BEGIN CREATE ROLE notes_hermit_app LOGIN PASSWORD '$app_pw';
+    EXCEPTION WHEN duplicate_object THEN ALTER ROLE notes_hermit_app LOGIN PASSWORD '$app_pw'; END \$\$"
+psql -q "$PUNK_TEST_POSTGRES" -c "DO \$\$ BEGIN CREATE ROLE notes_hermit_owner LOGIN PASSWORD '$owner_pw';
+    EXCEPTION WHEN duplicate_object THEN ALTER ROLE notes_hermit_owner LOGIN PASSWORD '$owner_pw'; END \$\$"
 PGOPTIONS=--client-min-messages=warning psql -q "$PUNK_TEST_POSTGRES" \
-    -c "DROP DATABASE IF EXISTS notes_hermit" -c "CREATE DATABASE notes_hermit" \
-    -c "DROP DATABASE IF EXISTS notes_hermit_tls" -c "CREATE DATABASE notes_hermit_tls"
-psql -q "$PUNK_TEST_POSTGRES" -c "DO \$\$ BEGIN CREATE ROLE notes_hermit_app LOGIN PASSWORD 'app-secret';
-    EXCEPTION WHEN duplicate_object THEN NULL; END \$\$"
+    -c "DROP DATABASE IF EXISTS notes_hermit" \
+    -c "CREATE DATABASE notes_hermit OWNER notes_hermit_owner" \
+    -c "DROP DATABASE IF EXISTS notes_hermit_tls" \
+    -c "CREATE DATABASE notes_hermit_tls OWNER notes_hermit_owner"
+for db in notes_hermit notes_hermit_tls; do
+    db_url="${PUNK_TEST_POSTGRES%/*}/$db"
+    psql -q "$db_url" -c "ALTER SCHEMA public OWNER TO notes_hermit_owner"
+done
+
+assert_no_secrets_leaked() {
+    logfile=$1
+    for secret in "$app_pw" "$owner_pw" "$api_key" "bootargs =" "boot_info ="; do
+        if grep -Fq "$secret" "$logfile"; then
+            echo "hermit: FAIL: secret or bootarg line ($secret) leaked into $logfile" >&2
+            exit 1
+        fi
+    done
+    echo "ok   [no-secret-leak] $(basename "$logfile") contains no passwords, API key, bootargs, or boot_info"
+}
 
 run_notes_http_checks() {
     base=$1
@@ -52,7 +86,7 @@ run_notes_http_checks() {
     }
     status() { curl -s -o /dev/null -w '%{http_code}' "$@" || true; }
 
-    key="Authorization: Bearer hermit-key"
+    key="Authorization: Bearer $api_key"
     check "the tables are made" 200 "$(status "$base/notes")"
     check "writing needs the key" 401 "$(status -X POST "$base/notes" -d '{"title": "Milk", "body": "2 litres"}')"
     created=$(curl -s -X POST -H "$key" "$base/notes" -d '{"title": "Milk", "body": "2 litres"}' || true)
@@ -79,9 +113,9 @@ fi
 echo "=== 1. Plaintext Hermit unikernel smoke test (10.0.2.2, sslmode=disable) ==="
 (
     unset DATABASE_CA
-    PUNK="$punk" PORT=$port API_KEY=hermit-key \
-        DATABASE_URL="postgres://notes_hermit_app:app-secret@10.0.2.2/notes_hermit?sslmode=disable" \
-        DATABASE_OWNER_URL="${vm_url%/*}/notes_hermit?sslmode=disable" \
+    PUNK="$punk" PORT=$port API_KEY="$api_key" \
+        DATABASE_URL="postgres://notes_hermit_app:$app_pw@10.0.2.2:$pg_port/notes_hermit?sslmode=disable" \
+        DATABASE_OWNER_URL="postgres://$owner_auth@10.0.2.2:$pg_port/notes_hermit?sslmode=disable" \
         sh unikernel.sh
 ) > "$log" 2>&1 &
 pid=$!
@@ -105,6 +139,7 @@ kill "$pid" 2>/dev/null || true
 pkill -f "hostfwd=tcp::$port-" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
 pid=""
+assert_no_secrets_leaked "$log"
 
 cp "$hermit_target_dir/x86_64-unknown-hermit/release/notes" "$work/notes-no-ca"
 
@@ -133,31 +168,9 @@ printf 'nameserver 127.0.0.55\n' > "$work/resolv.conf"
 
 echo "=== 2b. Building Hermit image with embedded DATABASE_CA ==="
 PUNK="$punk" DATABASE_CA="$ca_b64" CARGO_TARGET_DIR="$hermit_target_dir" \
+    HERMIT_LOG_LEVEL_FILTER=Warn \
     cargo build --release --target x86_64-unknown-hermit
 cp "$hermit_target_dir/x86_64-unknown-hermit/release/notes" "$work/notes-with-ca"
-
-# Parse host, port, and userinfo from PUNK_TEST_POSTGRES for the TLS proxy and owner URL.
-pg_host=$(python3 - "$PUNK_TEST_POSTGRES" <<'PY'
-import sys, urllib.parse
-u = urllib.parse.urlparse(sys.argv[1])
-print(u.hostname or "127.0.0.1")
-PY
-)
-pg_port=$(python3 - "$PUNK_TEST_POSTGRES" <<'PY'
-import sys, urllib.parse
-u = urllib.parse.urlparse(sys.argv[1])
-print(u.port or 5432)
-PY
-)
-owner_auth=$(python3 - "$PUNK_TEST_POSTGRES" <<'PY'
-import sys, urllib.parse
-u = urllib.parse.urlparse(sys.argv[1])
-auth = u.username or "postgres"
-if u.password is not None:
-    auth = f"{auth}:{u.password}"
-print(auth)
-PY
-)
 
 # Host-side Unix-socket-to-Postgres relay so the isolated DNS/TLS netns can reach PUNK_TEST_POSTGRES.
 cat > "$work/host_relay.py" <<'PY'
@@ -386,9 +399,20 @@ assert_no_ca_leaked() {
     fi
 }
 
+assert_no_secrets_leaked() {
+    logfile=$1
+    for secret in "$APP_PW" "$OWNER_PW" "$API_KEY" "bootargs =" "boot_info ="; do
+        if grep -Fq "$secret" "$logfile"; then
+            echo "hermit: FAIL: secret or bootarg line ($secret) leaked into $logfile" >&2
+            exit 1
+        fi
+    done
+    echo "ok   [no-secret-leak] $(basename "$logfile") contains no passwords, API key, bootargs, or boot_info"
+}
+
 echo "=== 3. Positive TLS + DNS test (pg.test, embedded RSA-2048 CA, sslmode=verify-full) ==="
-HERMIT_SKIP_BUILD=1 HERMIT_BINARY="$WORK/notes-with-ca" PUNK="$PUNK" PORT="$TLS_PORT" API_KEY=hermit-key \
-    DATABASE_URL="postgres://notes_hermit_app:app-secret@pg.test:15432/notes_hermit_tls?sslmode=verify-full" \
+HERMIT_SKIP_BUILD=1 HERMIT_BINARY="$WORK/notes-with-ca" PUNK="$PUNK" PORT="$TLS_PORT" API_KEY="$API_KEY" \
+    DATABASE_URL="postgres://notes_hermit_app:$APP_PW@pg.test:15432/notes_hermit_tls?sslmode=verify-full" \
     DATABASE_OWNER_URL="postgres://$OWNER_AUTH@pg.test:15432/notes_hermit_tls?sslmode=verify-full" \
     sh unikernel.sh > "$WORK/tls-ok.log" 2>&1 &
 vm_pid=$!
@@ -413,7 +437,7 @@ check() {
     if [ "$2" = "$3" ]; then echo "ok   [tls-positive] $1"; else echo "FAIL [tls-positive] $1: expected '$2', got '$3'" >&2; failures=$((failures + 1)); fi
 }
 status() { curl -s -o /dev/null -w '%{http_code}' "$@" || true; }
-key="Authorization: Bearer hermit-key"
+key="Authorization: Bearer $API_KEY"
 check "the tables are made over TLS" 200 "$(status "$base/notes")"
 check "writing needs the key" 401 "$(status -X POST "$base/notes" -d '{"title": "TLS", "body": "ok"}')"
 created=$(curl -s -X POST -H "$key" "$base/notes" -d '{"title": "TLS", "body": "verified"}' || true)
@@ -431,6 +455,7 @@ pkill -f "hostfwd=tcp::$TLS_PORT-" 2>/dev/null || true
 wait "$vm_pid" 2>/dev/null || true
 vm_pid=""
 assert_no_ca_leaked "$WORK/tls-ok.log"
+assert_no_secrets_leaked "$WORK/tls-ok.log"
 if [ "$failures" -gt 0 ]; then
     echo "hermit: TLS positive test had $failures failure(s)" >&2
     tail -n 60 "$WORK/tls-ok.log" >&2 || true
@@ -444,8 +469,8 @@ run_negative_tls_test() {
     binary=$4
     target_port=$5
 
-    HERMIT_SKIP_BUILD=1 HERMIT_BINARY="$binary" PUNK="$PUNK" PORT="$TLS_PORT" API_KEY=hermit-key \
-        DATABASE_URL="postgres://notes_hermit_app:app-secret@pg.test:$target_port/notes_hermit_tls?sslmode=verify-full" \
+    HERMIT_SKIP_BUILD=1 HERMIT_BINARY="$binary" PUNK="$PUNK" PORT="$TLS_PORT" API_KEY="$API_KEY" \
+        DATABASE_URL="postgres://notes_hermit_app:$APP_PW@pg.test:$target_port/notes_hermit_tls?sslmode=verify-full" \
         DATABASE_OWNER_URL="postgres://$OWNER_AUTH@pg.test:$target_port/notes_hermit_tls?sslmode=verify-full" \
         sh unikernel.sh > "$logfile" 2>&1 &
     vm_pid=$!
@@ -471,6 +496,7 @@ run_negative_tls_test() {
     wait "$vm_pid" || rc=$?
     vm_pid=""
     assert_no_ca_leaked "$logfile"
+    assert_no_secrets_leaked "$logfile"
     if [ "$rc" -eq 0 ]; then
         echo "FAIL [$label] unikernel exited 0 unexpectedly" >&2
         tail -n 60 "$logfile" >&2 || true
@@ -503,7 +529,8 @@ run_negative_tls_test \
 echo "hermit: DNS + TLS positive and negative tests passed"
 EOF
 
-WORK="$work" PUNK="$punk" TLS_PORT="$tls_port" CA_B64="$ca_b64" OWNER_AUTH="$owner_auth" \
+WORK="$work" PUNK="$punk" TLS_PORT="$tls_port" CA_B64="$ca_b64" \
+    OWNER_AUTH="$owner_auth" APP_PW="$app_pw" OWNER_PW="$owner_pw" API_KEY="$api_key" \
     unshare -U -r -m -n sh "$work/run_tls_tests.sh"
 
 echo "hermit: the notes API runs as a unikernel (plaintext and TLS over DNS)"

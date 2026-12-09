@@ -53,11 +53,25 @@ echo "Hermit shortener created, resolved, and removed a Mongo link"
 kill "$pid"
 wait "$pid" 2>/dev/null || true
 pid=
-echo "Checking that Hermit rejects MongoDB SRV at startup"
-if PORT=$port MONGO_URL=mongodb+srv://unused.invalid/ \
+for leaked in "bootargs =" "boot_info ="; do
+    if grep -Fq "$leaked" "$tmp/log"; then
+        echo "hermit-mongo: FAIL: '$leaked' leaked into VM log" >&2
+        exit 1
+    fi
+done
+
+echo "Checking that Hermit rejects MongoDB SRV at startup without logging credentials"
+srv_pw="mongo-srv-secret-4d8a"
+if PORT=$port MONGO_URL="mongodb+srv://mongo_user:$srv_pw@unused.invalid/" \
     timeout 90 sh examples/shortener-mongo/.punk/host/unikernel.sh > "$tmp/log" 2>&1
 then
     echo "Expected an SRV startup failure"
     exit 1
 fi
 grep -F "SRV isn't supported on Hermit; list the replica-set hosts" "$tmp/log"
+for leaked in "$srv_pw" "bootargs =" "boot_info ="; do
+    if grep -Fq "$leaked" "$tmp/log"; then
+        echo "hermit-mongo: FAIL: '$leaked' leaked into SRV failure VM log" >&2
+        exit 1
+    fi
+done

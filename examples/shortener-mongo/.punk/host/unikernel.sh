@@ -1,6 +1,11 @@
 #!/bin/sh
 # Build the Mongo shortener as a Hermit unikernel and boot it in QEMU.
 # MONGO_URL must be reachable from the VM. Its host is at 10.0.2.2.
+#
+# Kernel and loader logs default to Warn so bootargs / boot_info (which carry
+# MONGO_URL credentials on QEMU's -append line) are not written to the serial
+# console. Set HERMIT_LOG_LEVEL_FILTER=Info (or Debug/Trace) to restore verbose
+# kernel and loader logs while debugging (this prints -append values).
 set -eu
 target_dir=target
 if [ -n "${CARGO_TARGET_DIR:-}" ]; then
@@ -18,6 +23,17 @@ port=${PORT:-8080}
 url=${MONGO_URL:?set MONGO_URL to the Mongo replica set as seen from QEMU}
 database=${MONGO_DATABASE:-shortener}
 base_url=${BASE_URL:-http://localhost:$port}
+
+log_level=${HERMIT_LOG_LEVEL_FILTER:-Warn}
+log_level_lower=$(printf '%s' "$log_level" | tr '[:upper:]' '[:lower:]')
+case "$log_level_lower" in
+    off) loader_log=error ;;
+    error|warn|info|debug|trace) loader_log=$log_level_lower ;;
+    *)
+        echo "unikernel.sh: invalid HERMIT_LOG_LEVEL_FILTER '$log_level' (expected Off, Error, Warn, Info, Debug, or Trace)" >&2
+        exit 1
+        ;;
+esac
 
 command -v qemu-system-x86_64 > /dev/null || {
     echo "unikernel.sh: QEMU is not installed (on a Mac: brew install qemu)" >&2
@@ -37,11 +53,36 @@ if [ ! -d "$sysroot/lib/rustlib/$target" ]; then
     rm -rf "$tmp"
 fi
 
-CARGO_TARGET_DIR="$target_dir" cargo build --locked --release --target "$target"
+CARGO_TARGET_DIR="$target_dir" HERMIT_LOG_LEVEL_FILTER="$log_level" \
+    cargo build --locked --release --target "$target"
 
-loader="$target_dir/hermit-loader-x86_64-$loader_version"
-[ -f "$loader" ] || curl -sSfL -o "$loader" \
-    "https://github.com/hermit-os/loader/releases/download/$loader_version/hermit-loader-x86_64"
+# Build hermit-loader from the tagged source with LOADER_LOG=$loader_log: the
+# prebuilt release binary uses LOADER_LOG=Info, which dumps Multiboot
+# command_line (including -append secrets) to the serial console.
+loader="$target_dir/hermit-loader-x86_64-$loader_version-$loader_log"
+if [ ! -f "$loader" ]; then
+    echo "Building hermit-loader $loader_version (LOADER_LOG=$loader_log) ..."
+    rustup target list --toolchain "$rust" --installed | grep -qx x86_64-unknown-none \
+        || rustup target add --toolchain "$rust" x86_64-unknown-none
+    host_triple=$(rustup run "$rust" rustc -vV | sed -n 's/^host: //p')
+    objcopy="$sysroot/lib/rustlib/$host_triple/bin/llvm-objcopy"
+    [ -x "$objcopy" ] || rustup component add --toolchain "$rust" llvm-tools-preview
+    tmp=$(mktemp -d)
+    curl -sSfL -o "$tmp/loader.tar.gz" \
+        "https://github.com/hermit-os/loader/archive/refs/tags/$loader_version.tar.gz"
+    tar xzf "$tmp/loader.tar.gz" -C "$tmp"
+    (
+        cd "$tmp/loader-${loader_version#v}"
+        LOADER_LOG="$loader_log" CARGO_TARGET_DIR="$tmp/target" \
+            RUSTFLAGS="-Clink-arg=-Tsrc/arch/x86_64/link.ld -Crelocation-model=static" \
+            rustup run "$rust" cargo build --locked --release --target x86_64-unknown-none
+    )
+    "$objcopy" --output-target elf32-i386 \
+        "$tmp/target/x86_64-unknown-none/release/hermit-loader" "$tmp/hermit-loader"
+    mkdir -p "$(dirname "$loader")"
+    mv "$tmp/hermit-loader" "$loader"
+    rm -rf "$tmp"
+fi
 
 # Linux with KVM runs the VM at full speed; elsewhere QEMU emulates x86-64,
 # which is slower but works the same (also on a Mac with Apple silicon).

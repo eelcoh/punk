@@ -21,9 +21,9 @@ git -C "$root" describe --tags --abbrev=0 > /dev/null 2>&1 || {
     exit 1
 }
 
-# Pin Postgres by digest (same image as .github/workflows/punk.yml).
+# Pin Postgres and Mongo by multi-arch OCI index digest (same images as .github/workflows/punk.yml).
 POSTGRES_IMAGE="postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"
-MONGO_IMAGE="mongo:7"
+MONGO_IMAGE="mongo:7@sha256:9cd8fe3671ece58fce719a18daf16aab516a971f5f5ba59bed330ae10778c20f" # mongo:7 (7.0.50-jammy)
 
 run_id="$$"
 net="punk-container-$run_id"

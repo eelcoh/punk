@@ -410,7 +410,8 @@ parseNumber bytes start =
             Err (unexpected bytes afterFrac)
 
         else if afterExp /= afterFrac
-            && not (isDigit (at bytes (afterExp - 1))) then
+            && not (isDigit (at bytes (afterExp - 1)))
+        then
             Err (unexpected bytes afterExp)
 
         else

@@ -446,7 +446,11 @@ bookLine model b =
     titleWidth =
         max 10 (room * 55 // 100)
 
-    [ if List.member b.id model.marked then View.span [View.fg Green] "✓" else View.plain " "
+    [ if List.member b.id model.marked then
+          View.span [View.fg Green] "✓"
+
+      else
+          View.plain " "
     , View.plain " "
     , presence b.local
     , View.plain " "

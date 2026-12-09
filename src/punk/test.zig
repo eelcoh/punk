@@ -2299,6 +2299,193 @@ test "fmt: short branches, nested bodies and comments get Elm-style spacing" {
     );
 }
 
+test "fmt: then on its own line after a multi-line if condition (#192)" {
+    // Parser accepts `then` on its own line with identical Roc output.
+    try checkSame(
+        \\validate a b =
+        \\    if a
+        \\        && b then
+        \\        1
+        \\
+        \\    else
+        \\        0
+        \\
+    ,
+        \\validate a b =
+        \\    if a
+        \\        && b
+        \\    then
+        \\        1
+        \\
+        \\    else
+        \\        0
+        \\
+    );
+
+    // Eelco's example from #192, plus a single-line `if` that keeps `then` on the `if` line.
+    try checkFormat(
+        \\validate seed start length largestStart =
+        \\    case seed of
+        \\        _ ->
+        \\            if List.length seed >= 2
+        \\                && List.all (fn byte = byte >= 97 && byte <= 122) seed
+        \\                && start > 0 && length > 0 && start <= largestStart
+        \\                && length - 1 <= largestStart - start then
+        \\                Ok { seed, start, length }
+        \\
+        \\            else
+        \\                Err InvalidInput
+        \\
+        \\simple x =
+        \\    if x > 0 then
+        \\        x
+        \\
+        \\    else
+        \\        0
+        \\
+        \\kept x =
+        \\    if x > 0
+        \\    then
+        \\        x
+        \\
+        \\    else
+        \\        0
+        \\
+    ,
+        \\validate seed start length largestStart =
+        \\    case seed of
+        \\        _ ->
+        \\            if List.length seed >= 2
+        \\                && List.all (fn byte = byte >= 97 && byte <= 122) seed
+        \\                && start > 0 && length > 0 && start <= largestStart
+        \\                && length - 1 <= largestStart - start
+        \\            then
+        \\                Ok { seed, start, length }
+        \\
+        \\            else
+        \\                Err InvalidInput
+        \\
+        \\
+        \\simple x =
+        \\    if x > 0 then
+        \\        x
+        \\
+        \\    else
+        \\        0
+        \\
+        \\
+        \\kept x =
+        \\    if x > 0
+        \\    then
+        \\        x
+        \\
+        \\    else
+        \\        0
+        \\
+    );
+
+    // Long condition split by breakLongLines, `else if` with multi-line condition,
+    // and an `if` inside a local binding.
+    try checkFormat(
+        \\classify a b c d =
+        \\    ok =
+        \\        if a > 0
+        \\            && b > 0 then
+        \\            True
+        \\
+        \\        else
+        \\            False
+        \\
+        \\    if someLongCheckFunction a && anotherLongCheckFunction b && thirdLongCheckFunction c then
+        \\        1
+        \\
+        \\    else if ok
+        \\        && d > 0 then
+        \\        2
+        \\
+        \\    else if someLongElseIfCheck a && anotherLongElseIfCheck b && thirdLongElseIfCheck c then
+        \\        3
+        \\
+        \\    else
+        \\        4
+        \\
+    ,
+        \\classify a b c d =
+        \\    ok =
+        \\        if a > 0
+        \\            && b > 0
+        \\        then
+        \\            True
+        \\
+        \\        else
+        \\            False
+        \\
+        \\    if someLongCheckFunction a
+        \\        && anotherLongCheckFunction b
+        \\        && thirdLongCheckFunction c
+        \\    then
+        \\        1
+        \\
+        \\    else if ok
+        \\        && d > 0
+        \\    then
+        \\        2
+        \\
+        \\    else if someLongElseIfCheck a
+        \\        && anotherLongElseIfCheck b
+        \\        && thirdLongElseIfCheck c
+        \\    then
+        \\        3
+        \\
+        \\    else
+        \\        4
+        \\
+    );
+
+    // The `, if` case: `then` and `else` line up with `if`, bodies stay one level deeper.
+    try checkFormat(
+        \\items a b c =
+        \\    [ "first"
+        \\    , if a then "short" else "other"
+        \\    , if a
+        \\        && b then
+        \\        "multi"
+        \\
+        \\      else
+        \\        "none"
+        \\    , if veryLongConditionOne a && veryLongConditionTwo b && veryLongConditionThree c then "yes" else "no"
+        \\    , if isVeryLongConditionFunction a b then someLongThenBranchValue else someLongElseBranchValue
+        \\    ]
+        \\
+    ,
+        \\items a b c =
+        \\    [ "first"
+        \\    , if a then "short" else "other"
+        \\    , if a
+        \\          && b
+        \\      then
+        \\          "multi"
+        \\
+        \\      else
+        \\          "none"
+        \\    , if veryLongConditionOne a
+        \\          && veryLongConditionTwo b
+        \\          && veryLongConditionThree c
+        \\      then
+        \\          "yes"
+        \\
+        \\      else
+        \\          "no"
+        \\    , if isVeryLongConditionFunction a b then
+        \\          someLongThenBranchValue
+        \\
+        \\      else
+        \\          someLongElseBranchValue
+        \\    ]
+        \\
+    );
+}
+
 test "fmt: a syntax error leaves the file alone" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

@@ -288,7 +288,7 @@ jobs:
         # service can't be started with `--replSet`.
         name: Start Mongo (a replica set of one)
         run: |
-          docker run -d --name mongo -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          docker run -d --name mongo -p 27017:27017 mongo:7@sha256:9cd8fe3671ece58fce719a18daf16aab516a971f5f5ba59bed330ae10778c20f --replSet rs0 --bind_ip_all # mongo:7 (7.0.50-jammy)
           for i in $(seq 60); do
             docker exec mongo mongosh --quiet --eval 'db.runCommand({ping:1}).ok' >/dev/null 2>&1 && break
             sleep 1
@@ -417,7 +417,7 @@ jobs:
         env:
           MONGO_URL: mongodb://10.0.2.2:27017/?replicaSet=rs0&directConnection=true&tls=false
         run: |
-          docker run -d --name hermit-mongo -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          docker run -d --name hermit-mongo -p 27017:27017 mongo:7@sha256:9cd8fe3671ece58fce719a18daf16aab516a971f5f5ba59bed330ae10778c20f --replSet rs0 --bind_ip_all # mongo:7 (7.0.50-jammy)
           for i in $(seq 60); do
             docker exec hermit-mongo mongosh --quiet --eval 'db.runCommand({ping:1}).ok' >/dev/null 2>&1 && break
             sleep 1

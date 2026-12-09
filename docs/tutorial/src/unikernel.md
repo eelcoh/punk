@@ -96,6 +96,24 @@ DATABASE_URL='postgres://notes_app:...@db.example.com/notes' \
     sh .punk/host/unikernel.sh
 ```
 
+By default `unikernel.sh` builds both the Hermit kernel (`HERMIT_LOG_LEVEL_FILTER=Warn`)
+and `hermit-loader` (`LOADER_LOG=warn`) at `Warn` so the kernel command line
+(which includes database passwords and `Secret` values) is not printed to the
+serial console. To turn verbose kernel and loader boot logs back on while
+debugging, run:
+
+```sh
+HERMIT_LOG_LEVEL_FILTER=Info sh .punk/host/unikernel.sh
+```
+
+Note that `Info` (or `Debug`/`Trace`) prints the `-append` arguments on the
+serial console, so only use it during local debugging without production
+credentials. Even at `Warn`, the kernel command line is still visible to
+whoever controls the VM host (QEMU/Firecracker configuration and the host's
+process list, e.g. `ps`), so treat the VM host as trusted (passing secrets off
+the kernel command line is tracked in
+[#194](https://github.com/eelcoh/punk/issues/194)).
+
 TLS and DNS work as in the container, with one difference: a unikernel has no
 files, so `sslrootcert=<file>` can't be used. By default the server verifies
 the database's certificate against Mozilla's bundled root authorities. For a

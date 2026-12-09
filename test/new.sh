@@ -615,6 +615,8 @@ test -f my-notes/src/capabilities.json
     grep -qF 'simulation_with_capabilities' .punk/host/tests/punk.rs
     grep -qF 'release/my-notes"' .punk/host/unikernel.sh
     grep -qF 'my_notes_app@10.0.2.2/my-notes' .punk/host/unikernel.sh
+    grep -qF 'HERMIT_LOG_LEVEL_FILTER:-Warn' .punk/host/unikernel.sh
+    grep -qF 'LOADER_LOG="$loader_log"' .punk/host/unikernel.sh
     grep -qF 'pub const SETTINGS: &[&str] = &[];' .punk/host/src/lib.rs
     "$punk" test
     "$punk" build

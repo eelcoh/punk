@@ -13,6 +13,11 @@
 # 10.0.2.2. The app's own settings (SETTINGS in src/lib.rs, API_KEY) go to
 # the VM as they are set here. The server is on http://localhost:$PORT
 # (8080). Ctrl-C stops it.
+#
+# Kernel and loader logs default to Warn so bootargs / boot_info (which carry
+# database passwords and secrets on QEMU's -append line) are not written to the
+# serial console. Set HERMIT_LOG_LEVEL_FILTER=Info (or Debug/Trace) to restore
+# verbose kernel and loader logs while debugging (this prints -append values).
 set -eu
 target_dir=target
 if [ -n "${CARGO_TARGET_DIR:-}" ]; then
@@ -30,6 +35,17 @@ port=${PORT:-8080}
 url=${DATABASE_URL:-postgres://notes_app@10.0.2.2/notes?sslmode=disable}
 owner_url=${DATABASE_OWNER_URL:-postgres://$(id -un)@10.0.2.2/notes?sslmode=disable}
 
+log_level=${HERMIT_LOG_LEVEL_FILTER:-Warn}
+log_level_lower=$(printf '%s' "$log_level" | tr '[:upper:]' '[:lower:]')
+case "$log_level_lower" in
+    off) loader_log=error ;;
+    error|warn|info|debug|trace) loader_log=$log_level_lower ;;
+    *)
+        echo "unikernel.sh: invalid HERMIT_LOG_LEVEL_FILTER '$log_level' (expected Off, Error, Warn, Info, Debug, or Trace)" >&2
+        exit 1
+        ;;
+esac
+
 # The app's settings that are set here, as `env=NAME=value` for the kernel's
 # command line (so a value can't have spaces). Custom CA certificates
 # (DATABASE_CA or ca.pem) are embedded at build time by build.rs instead, since
@@ -45,7 +61,7 @@ command -v qemu-system-x86_64 > /dev/null || {
     exit 1
 }
 
-loader="$target_dir/hermit-loader-x86_64-$loader_version"
+loader="$target_dir/hermit-loader-x86_64-$loader_version-$loader_log"
 binary="${HERMIT_BINARY:-$target_dir/$target/release/notes}"
 if [ "${HERMIT_SKIP_BUILD:-0}" != 1 ]; then
     rustup toolchain list | grep -q "^$rust-" || rustup toolchain install "$rust" --profile minimal
@@ -61,10 +77,35 @@ if [ "${HERMIT_SKIP_BUILD:-0}" != 1 ]; then
         rm -rf "$tmp"
     fi
 
-    CARGO_TARGET_DIR="$target_dir" cargo build --release --target "$target"
+    CARGO_TARGET_DIR="$target_dir" HERMIT_LOG_LEVEL_FILTER="$log_level" \
+        cargo build --release --target "$target"
 
-    [ -f "$loader" ] || curl -sSfL -o "$loader" \
-        "https://github.com/hermit-os/loader/releases/download/$loader_version/hermit-loader-x86_64"
+    # Build hermit-loader from the tagged source with LOADER_LOG=$loader_log:
+    # the prebuilt release binary uses LOADER_LOG=Info, which dumps Multiboot
+    # command_line (including -append secrets) to the serial console.
+    if [ ! -f "$loader" ]; then
+        echo "Building hermit-loader $loader_version (LOADER_LOG=$loader_log) ..."
+        rustup target list --toolchain "$rust" --installed | grep -qx x86_64-unknown-none \
+            || rustup target add --toolchain "$rust" x86_64-unknown-none
+        host_triple=$(rustup run "$rust" rustc -vV | sed -n 's/^host: //p')
+        objcopy="$sysroot/lib/rustlib/$host_triple/bin/llvm-objcopy"
+        [ -x "$objcopy" ] || rustup component add --toolchain "$rust" llvm-tools-preview
+        tmp=$(mktemp -d)
+        curl -sSfL -o "$tmp/loader.tar.gz" \
+            "https://github.com/hermit-os/loader/archive/refs/tags/$loader_version.tar.gz"
+        tar xzf "$tmp/loader.tar.gz" -C "$tmp"
+        (
+            cd "$tmp/loader-${loader_version#v}"
+            LOADER_LOG="$loader_log" CARGO_TARGET_DIR="$tmp/target" \
+                RUSTFLAGS="-Clink-arg=-Tsrc/arch/x86_64/link.ld -Crelocation-model=static" \
+                rustup run "$rust" cargo build --locked --release --target x86_64-unknown-none
+        )
+        "$objcopy" --output-target elf32-i386 \
+            "$tmp/target/x86_64-unknown-none/release/hermit-loader" "$tmp/hermit-loader"
+        mkdir -p "$(dirname "$loader")"
+        mv "$tmp/hermit-loader" "$loader"
+        rm -rf "$tmp"
+    fi
 fi
 
 # Linux with KVM runs the VM at full speed; elsewhere QEMU emulates x86-64,

@@ -88,7 +88,11 @@ Hermit) and boots it, on http://localhost:8080 as before. Without settings it
 uses Postgres on this computer, which the VM reaches at 10.0.2.2; elsewhere,
 set `DATABASE_URL` and `DATABASE_OWNER_URL` (and place `ca.pem` next to
 `punk.toml` or set `DATABASE_CA` at build time if the database uses a custom
-certificate authority).
+certificate authority). Kernel and loader logs default to `Warn` so secrets on
+`-append` are not printed to the serial console; set
+`HERMIT_LOG_LEVEL_FILTER=Info` to turn verbose boot logs back on for local
+debugging. The kernel command line remains visible on the VM host (process list
+and VM configuration), so treat the host as trusted.
 
 ## Change it
 

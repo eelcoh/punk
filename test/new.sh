@@ -6,6 +6,7 @@
 set -eu
 
 root=$(pwd)
+sh "$root/test/hermit-downloads.sh"
 punk="$root/zig-out/bin/punk"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT INT TERM

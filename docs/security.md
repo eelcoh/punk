@@ -355,6 +355,9 @@ A dependency, the compiler or the toolchain is replaced or changes under us.
   - Roc: a commit of eelcoh/roc and its Zig package hash (`build.zig.zon`).
   - ambit: a commit (`rev =` in each `Cargo.toml`).
   - Rust crates: `Cargo.lock`; the container build uses `--locked`.
+  - The Hermit server launcher verifies SHA-256 for the loader source archive
+    (downloaded by commit) and the versioned Hermit Rust standard library
+    before extracting either archive.
   - The four crates patched for Hermit are vendored in the repository
     (`platforms/server/hermit/vendor`), with what changed listed.
   - punk packages: by URL with the BLAKE3 hash of the bundle in the URL; the

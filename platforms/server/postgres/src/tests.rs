@@ -610,6 +610,69 @@ fn tls_checks_the_servers_certificate() {
     assert_eq!(ssl("sslmode=disable").unwrap(), Value::Bool(false));
 }
 
+/// The fixture uses a Postgres database with `hostssl ... cert`, named
+/// smoke_owner and smoke_app roles, and trusted and untrusted client identities.
+#[test]
+#[cfg(not(target_os = "hermit"))]
+fn mutual_tls_authenticates_the_owner_and_the_app() {
+    let (Ok(endpoint), Ok(cert_dir)) = (
+        std::env::var("PUNK_TEST_POSTGRES_MTLS"),
+        std::env::var("PUNK_TEST_POSTGRES_MTLS_CERTS"),
+    ) else {
+        eprintln!("no PUNK_TEST_POSTGRES_MTLS fixture: skipping mutual TLS integration test");
+        return;
+    };
+    let owner = format!("postgres://smoke_owner@{endpoint}?sslmode=verify-full");
+    let app = format!("postgres://smoke_app@{endpoint}?sslmode=verify-full");
+    let files = format!(
+        "sslrootcert={cert_dir}/ca.pem&sslcert={cert_dir}/client.pem&sslkey={cert_dir}/client.key"
+    );
+    Owner::connect(&format!("{owner}&{files}"))
+        .unwrap()
+        .batch("SELECT 1")
+        .unwrap();
+    let pool = Postgres::new(&format!("{app}&{files}"), 1).unwrap();
+    assert_eq!(
+        pool.run("SELECT 1::bigint", &[]).unwrap().rows,
+        [[Value::Int(1)]]
+    );
+
+    let read = |file| encode_base64(&std::fs::read(format!("{cert_dir}/{file}")).unwrap());
+    let ca = read("ca.pem");
+    let certificate = read("client.pem");
+    let key = read("client.key");
+    let identity = ClientIdentity {
+        certificate: Some(&certificate),
+        private_key: Some(&key),
+    };
+    Owner::connect_with_client_identity(&owner, Some(&ca), identity).unwrap();
+    let pool = Postgres::new_with_client_identity(&app, 1, Some(&ca), identity).unwrap();
+    assert_eq!(
+        pool.run("SELECT 1::bigint", &[]).unwrap().rows,
+        [[Value::Int(1)]]
+    );
+
+    let bad_cert = read("wrong.pem");
+    let bad_key = read("wrong.key");
+    let wrong = ClientIdentity {
+        certificate: Some(&bad_cert),
+        private_key: Some(&bad_key),
+    };
+    for identity in [ClientIdentity::default(), wrong] {
+        let error = Owner::connect_with_client_identity(&owner, Some(&ca), identity)
+            .err()
+            .expect("owner connected without an authorized client certificate");
+        assert!(
+            error.message.to_lowercase().contains("certificate")
+                || error.message.to_lowercase().contains("unknownca"),
+            "{}",
+            error.message
+        );
+        let pool = Postgres::new_with_client_identity(&app, 1, Some(&ca), identity).unwrap();
+        assert!(pool.run("SELECT 1", &[]).is_err());
+    }
+}
+
 pub(crate) fn encode_base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);

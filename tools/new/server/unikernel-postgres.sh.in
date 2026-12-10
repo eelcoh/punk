@@ -1,3 +1,7 @@
+if [ "${DATABASE_CLIENT_CERT+x}${DATABASE_CLIENT_KEY+x}" != "" ]; then
+    echo "client certificates on Hermit wait for the secret channel (see #194)" >&2
+    exit 1
+fi
 # QEMU reaches Postgres on the host at 10.0.2.2 by default.
 # Custom CA certificates (DATABASE_CA or ca.pem) are embedded at build time by build.rs
 # rather than passed on -append (hermit-loader's 4 KiB allocator caps the command line).

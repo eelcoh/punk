@@ -24,9 +24,11 @@ use std::sync::Arc;
 use postgres::config::{Host, SslMode};
 use punk_server::DbError;
 use rustls::RootCertStore;
-use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tokio_postgres_rustls::MakeRustlsConnect;
+
+use crate::ClientIdentity;
 
 /// A connection string read for a pool or an owner: the settings `postgres` knows, and what
 /// TLS needs.
@@ -45,23 +47,42 @@ pub(crate) enum CustomCa<'a> {
 
 /// Reads `url` (`postgres://...` or `host=... user=...`), with the TLS settings above.
 pub(crate) fn settings(url: &str) -> Result<Settings, DbError> {
-    settings_with_custom_ca(url, None)
+    settings_with_identity(url, None, ClientIdentity::default())
 }
 
 /// Reads `url` together with an optional `DATABASE_CA` value (base64-encoded PEM certificates).
 /// Setting both `sslrootcert` in `url` and `ca_b64` is an error.
 pub(crate) fn settings_with_ca(url: &str, ca_b64: Option<&str>) -> Result<Settings, DbError> {
-    settings_with_custom_ca(url, ca_b64.map(CustomCa::Base64Pem))
+    settings_with_ca_and_identity(url, ca_b64, ClientIdentity::default())
 }
 
 /// Reads `url` together with optional plain PEM certificate(s) (for example embedded in a Hermit
 /// unikernel image at build time). Setting both `sslrootcert` in `url` and `ca_pem` is an error.
 pub(crate) fn settings_with_ca_pem(url: &str, ca_pem: Option<&[u8]>) -> Result<Settings, DbError> {
-    settings_with_custom_ca(url, ca_pem.map(CustomCa::Pem))
+    settings_with_identity(url, ca_pem.map(CustomCa::Pem), ClientIdentity::default())
 }
 
-fn settings_with_custom_ca(url: &str, custom: Option<CustomCa<'_>>) -> Result<Settings, DbError> {
-    let (url, mode, root_cert) = take_tls_options(url)?;
+pub(crate) fn settings_with_ca_and_identity(
+    url: &str,
+    ca_b64: Option<&str>,
+    identity: ClientIdentity<'_>,
+) -> Result<Settings, DbError> {
+    settings_with_identity(url, ca_b64.map(CustomCa::Base64Pem), identity)
+}
+
+fn settings_with_identity(
+    url: &str,
+    custom: Option<CustomCa<'_>>,
+    identity: ClientIdentity<'_>,
+) -> Result<Settings, DbError> {
+    let (url, options) = take_tls_options(url);
+    let TlsOptions {
+        mode,
+        root_cert,
+        client_cert,
+        client_key,
+    } = options;
+    let identity = ClientSources::new(client_cert.as_deref(), client_key.as_deref(), identity)?;
     if root_cert.is_some() && custom.is_some() {
         return Err(DbError::new(
             "08000",
@@ -72,7 +93,7 @@ fn settings_with_custom_ca(url: &str, custom: Option<CustomCa<'_>>) -> Result<Se
         DbError::new("08000", format!("bad connection string: {e}"))
     })?;
     match mode.as_deref() {
-        None if is_local(&config) => config.ssl_mode(SslMode::Disable),
+        None if identity.is_none() && is_local(&config) => config.ssl_mode(SslMode::Disable),
         None | Some("require" | "verify-ca" | "verify-full") => config.ssl_mode(SslMode::Require),
         Some("prefer") => config.ssl_mode(SslMode::Prefer),
         Some("disable") => config.ssl_mode(SslMode::Disable),
@@ -85,27 +106,146 @@ fn settings_with_custom_ca(url: &str, custom: Option<CustomCa<'_>>) -> Result<Se
             ));
         }
     };
-    let tls = connector_with_custom_ca(root_cert.as_deref(), custom)?;
+    if identity.is_some() && config.get_ssl_mode() != SslMode::Require {
+        return Err(DbError::new(
+            "08000",
+            "client certificates require sslmode=require, verify-ca or verify-full",
+        ));
+    }
+    let tls = connector_with_identity(root_cert.as_deref(), custom, identity)?;
     Ok(Settings { config, tls })
 }
 
 /// A connector that checks certificates against `root_cert` (a PEM file), or Mozilla's list.
 pub(crate) fn connector(root_cert: Option<&str>) -> Result<MakeRustlsConnect, DbError> {
-    connector_with_custom_ca(root_cert, None)
+    connector_with_identity(root_cert, None, None)
 }
 
-fn connector_with_custom_ca(
+fn connector_with_identity(
     root_cert: Option<&str>,
     custom: Option<CustomCa<'_>>,
+    identity: Option<ClientSources<'_>>,
 ) -> Result<MakeRustlsConnect, DbError> {
     let roots = root_store_with_custom_ca(root_cert, custom)?;
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| DbError::new("08000", format!("TLS: {e}")))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+        .with_root_certificates(roots);
+    let config = match identity {
+        None => config.with_no_client_auth(),
+        Some(identity) => {
+            let (certs, key) = identity.load()?;
+            config.with_client_auth_cert(certs, key).map_err(|_| {
+                DbError::new(
+                    "08000",
+                    "TLS: invalid client certificate chain or private key",
+                )
+            })?
+        }
+    };
     Ok(MakeRustlsConnect::new(config))
+}
+
+enum PemSource<'a> {
+    File(&'a str),
+    Base64(&'a str),
+}
+
+struct ClientSources<'a> {
+    cert: PemSource<'a>,
+    key: PemSource<'a>,
+}
+
+impl<'a> ClientSources<'a> {
+    fn new(
+        cert_file: Option<&'a str>,
+        key_file: Option<&'a str>,
+        env: ClientIdentity<'a>,
+    ) -> Result<Option<Self>, DbError> {
+        fn source<'a>(
+            file: Option<&'a str>,
+            value: Option<&'a str>,
+            option: &str,
+            variable: &str,
+        ) -> Result<Option<PemSource<'a>>, DbError> {
+            match (file, value) {
+                (Some(_), Some(_)) => Err(DbError::new(
+                    "08000",
+                    format!("both {option} and {variable} are set: use one or the other"),
+                )),
+                (Some(path), None) => Ok(Some(PemSource::File(path))),
+                (None, Some(value)) => Ok(Some(PemSource::Base64(value))),
+                (None, None) => Ok(None),
+            }
+        }
+
+        if cfg!(target_os = "hermit")
+            && (cert_file.is_some()
+                || key_file.is_some()
+                || env.certificate.is_some()
+                || env.private_key.is_some())
+        {
+            return Err(DbError::new(
+                "08000",
+                "client certificates on Hermit wait for the secret channel (see #194)",
+            ));
+        }
+        let cert = source(
+            cert_file,
+            env.certificate,
+            "sslcert",
+            "DATABASE_CLIENT_CERT",
+        )?;
+        let key = source(key_file, env.private_key, "sslkey", "DATABASE_CLIENT_KEY")?;
+        match (cert, key) {
+            (None, None) => Ok(None),
+            (Some(cert), Some(key)) => Ok(Some(Self { cert, key })),
+            _ => Err(DbError::new(
+                "08000",
+                "TLS client authentication requires both a certificate chain and a private key",
+            )),
+        }
+    }
+
+    fn load(self) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), DbError> {
+        let bad_cert = |_| {
+            DbError::new(
+                "08000",
+                "TLS: could not read or parse client certificate PEM",
+            )
+        };
+        let certs = match self.cert {
+            PemSource::File(path) => CertificateDer::pem_file_iter(path)
+                .map_err(bad_cert)?
+                .collect::<Result<Vec<_>, _>>(),
+            PemSource::Base64(value) => {
+                let pem = decode_base64(value, "DATABASE_CLIENT_CERT")?;
+                CertificateDer::pem_slice_iter(&pem).collect()
+            }
+        }
+        .map_err(bad_cert)?;
+        if certs.is_empty() {
+            return Err(DbError::new(
+                "08000",
+                "TLS: no certificate in the client certificate PEM",
+            ));
+        }
+        let key = match self.key {
+            PemSource::File(path) => PrivateKeyDer::from_pem_file(path),
+            PemSource::Base64(value) => {
+                let pem = decode_base64(value, "DATABASE_CLIENT_KEY")?;
+                PrivateKeyDer::from_pem_slice(&pem)
+            }
+        }
+        .map_err(|_| {
+            DbError::new(
+                "08000",
+                "TLS: could not read or parse client private key PEM",
+            )
+        })?;
+        Ok((certs, key))
+    }
 }
 
 fn root_store_with_custom_ca(
@@ -170,12 +310,17 @@ fn load_pem_certs(pem: &[u8], roots: &mut RootCertStore) -> Result<(), DbError> 
 /// Decodes standard RFC 4648 base64 (ignoring ASCII whitespace) without echoing the input in
 /// errors so certificate material is never logged.
 fn decode_base64_ca(input: &str) -> Result<Vec<u8>, DbError> {
+    decode_base64(input, "DATABASE_CA")
+}
+
+fn decode_base64(input: &str, setting: &str) -> Result<Vec<u8>, DbError> {
+    let invalid = || DbError::new("08000", format!("{setting}: invalid base64"));
     let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if clean.is_empty() {
-        return Err(DbError::new("08000", "DATABASE_CA is empty"));
+        return Err(DbError::new("08000", format!("{setting} is empty")));
     }
     if !clean.len().is_multiple_of(4) {
-        return Err(DbError::new("08000", "DATABASE_CA: invalid base64"));
+        return Err(invalid());
     }
     let val = |b: u8| -> Option<u8> {
         match b {
@@ -190,31 +335,26 @@ fn decode_base64_ca(input: &str) -> Result<Vec<u8>, DbError> {
     let mut out = Vec::with_capacity(clean.len() / 4 * 3);
     for (idx, chunk) in clean.chunks_exact(4).enumerate() {
         let is_last = idx + 1 == clean.len() / 4;
-        let a =
-            val(chunk[0]).ok_or_else(|| DbError::new("08000", "DATABASE_CA: invalid base64"))?;
-        let b =
-            val(chunk[1]).ok_or_else(|| DbError::new("08000", "DATABASE_CA: invalid base64"))?;
+        let a = val(chunk[0]).ok_or_else(invalid)?;
+        let b = val(chunk[1]).ok_or_else(invalid)?;
         match (chunk[2], chunk[3]) {
             (b'=', b'=') if is_last => {
                 if (b & 0x0f) != 0 {
-                    return Err(DbError::new("08000", "DATABASE_CA: invalid base64"));
+                    return Err(invalid());
                 }
                 out.push((a << 2) | (b >> 4));
             }
             (c_byte, b'=') if is_last => {
-                let c = val(c_byte)
-                    .ok_or_else(|| DbError::new("08000", "DATABASE_CA: invalid base64"))?;
+                let c = val(c_byte).ok_or_else(invalid)?;
                 if (c & 0x03) != 0 {
-                    return Err(DbError::new("08000", "DATABASE_CA: invalid base64"));
+                    return Err(invalid());
                 }
                 out.push((a << 2) | (b >> 4));
                 out.push((b << 4) | (c >> 2));
             }
             (c_byte, d_byte) => {
-                let c = val(c_byte)
-                    .ok_or_else(|| DbError::new("08000", "DATABASE_CA: invalid base64"))?;
-                let d = val(d_byte)
-                    .ok_or_else(|| DbError::new("08000", "DATABASE_CA: invalid base64"))?;
+                let c = val(c_byte).ok_or_else(invalid)?;
+                let d = val(d_byte).ok_or_else(invalid)?;
                 out.push((a << 2) | (b >> 4));
                 out.push((b << 4) | (c >> 2));
                 out.push((c << 6) | d);
@@ -240,21 +380,27 @@ fn is_local(config: &postgres::Config) -> bool {
     })
 }
 
-/// `url` without `sslmode` and `sslrootcert` (the `postgres` crate doesn't know `verify-ca`,
-/// `verify-full` or `sslrootcert`), and their values.
-fn take_tls_options(url: &str) -> Result<(String, Option<String>, Option<String>), DbError> {
-    let mut mode = None;
-    let mut root_cert = None;
-    let mut take = |key: &str, value: String| match key {
-        "sslmode" => {
-            mode = Some(value);
-            true
-        }
-        "sslrootcert" => {
-            root_cert = Some(value);
-            true
-        }
-        _ => false,
+#[derive(Default)]
+struct TlsOptions {
+    mode: Option<String>,
+    root_cert: Option<String>,
+    client_cert: Option<String>,
+    client_key: Option<String>,
+}
+
+/// Extracts the TLS options supplied by punk rather than the postgres crate.
+fn take_tls_options(url: &str) -> (String, TlsOptions) {
+    let mut options = TlsOptions::default();
+    let mut take = |key: &str, value: String| {
+        let option = match key {
+            "sslmode" => &mut options.mode,
+            "sslrootcert" => &mut options.root_cert,
+            "sslcert" => &mut options.client_cert,
+            "sslkey" => &mut options.client_key,
+            _ => return false,
+        };
+        *option = Some(value);
+        true
     };
     let rest = if url.contains("://") {
         // postgres://user@host/db?sslmode=require&sslrootcert=/ca.pem
@@ -265,7 +411,7 @@ fn take_tls_options(url: &str) -> Result<(String, Option<String>, Option<String>
                     .split('&')
                     .filter(|pair| {
                         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-                        !take(key, percent_decode(value))
+                        !take(&percent_decode(key), percent_decode(value))
                     })
                     .collect();
                 if kept.is_empty() {
@@ -286,7 +432,7 @@ fn take_tls_options(url: &str) -> Result<(String, Option<String>, Option<String>
         }
         kept.join(" ")
     };
-    Ok((rest, mode, root_cert))
+    (rest, options)
 }
 
 /// `%2F` and the like as the bytes they stand for (a file name in a URL).
@@ -356,13 +502,12 @@ mod tests {
 
     #[test]
     fn the_other_options_stay() {
-        let (url, mode, root) = take_tls_options(
+        let (url, options) = take_tls_options(
             "postgres://app@db/notes?sslmode=verify-full&sslrootcert=%2Fca.pem&application_name=x",
-        )
-        .unwrap();
+        );
         assert_eq!(url, "postgres://app@db/notes?application_name=x");
-        assert_eq!(mode.as_deref(), Some("verify-full"));
-        assert_eq!(root.as_deref(), Some("/ca.pem"));
+        assert_eq!(options.mode.as_deref(), Some("verify-full"));
+        assert_eq!(options.root_cert.as_deref(), Some("/ca.pem"));
         let config: postgres::Config = url.parse().unwrap();
         assert_eq!(config.get_application_name(), Some("x"));
     }
@@ -436,6 +581,65 @@ mod tests {
         assert!(decode_base64_ca("Zm9=").is_err());
         assert!(decode_base64_ca("Zg==Zm9v").is_err());
         assert!(decode_base64_ca("abc").is_err());
+    }
+
+    #[test]
+    fn client_identity_options_do_not_reach_postgres_config() {
+        let (url, options) = take_tls_options(
+            "postgres://app@db/notes?sslcert=%2Fcerts%2Fclient.pem&sslkey=%2Fcerts%2Fclient.key&application_name=test",
+        );
+        assert_eq!(options.client_cert.as_deref(), Some("/certs/client.pem"));
+        assert_eq!(options.client_key.as_deref(), Some("/certs/client.key"));
+        let config: postgres::Config = url.parse().unwrap();
+        assert_eq!(config.get_application_name(), Some("test"));
+    }
+
+    #[cfg(not(target_os = "hermit"))]
+    #[test]
+    fn client_identity_rejects_conflicts_and_incomplete_pairs_before_reading_files() {
+        const URL: &str = "postgres://app@localhost/notes";
+        let cases = [
+            (
+                "sslcert=/missing",
+                ClientIdentity {
+                    certificate: Some("fixture"),
+                    private_key: None,
+                },
+                "both sslcert and DATABASE_CLIENT_CERT",
+            ),
+            (
+                "sslkey=/missing",
+                ClientIdentity {
+                    certificate: None,
+                    private_key: Some("fixture"),
+                },
+                "both sslkey and DATABASE_CLIENT_KEY",
+            ),
+            (
+                "sslcert=/missing",
+                ClientIdentity::default(),
+                "both a certificate chain and a private key",
+            ),
+            (
+                "sslmode=prefer&sslcert=/missing&sslkey=/missing",
+                ClientIdentity::default(),
+                "client certificates require sslmode",
+            ),
+        ];
+        for (options, identity, expected) in cases {
+            let error = settings_with_ca_and_identity(&format!("{URL}?{options}"), None, identity)
+                .err()
+                .expect("invalid client identity configuration succeeded");
+            assert!(error.message.contains(expected), "{}", error.message);
+        }
+    }
+
+    #[test]
+    fn invalid_client_key_input_is_not_in_the_error() {
+        const INPUT: &str = "fixture_key_input!";
+        let error = decode_base64(INPUT, "DATABASE_CLIENT_KEY").unwrap_err();
+        assert!(error.message.contains("DATABASE_CLIENT_KEY"));
+        assert!(!error.message.contains(INPUT));
     }
 
     #[test]

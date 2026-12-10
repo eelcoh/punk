@@ -75,6 +75,13 @@ struct Connection {
     statements: HashMap<String, Statement>,
 }
 
+/// Optional base64-encoded PEM values for Postgres mutual TLS.
+#[derive(Clone, Copy, Default)]
+pub struct ClientIdentity<'a> {
+    pub certificate: Option<&'a str>,
+    pub private_key: Option<&'a str>,
+}
+
 impl Postgres {
     /// A pool for the database at `url` (`postgres://user:password@localhost/db`, or
     /// `host=localhost user=app dbname=links`), with at most `max` connections. It connects when
@@ -89,6 +96,17 @@ impl Postgres {
     /// error.
     pub fn new_with_ca(url: &str, max: usize, ca_b64: Option<&str>) -> Result<Self, DbError> {
         let settings = tls::settings_with_ca(url, ca_b64)?;
+        Ok(Self::with_tls(settings.config, settings.tls, max))
+    }
+
+    /// Configures client TLS authentication alongside the optional custom root CA.
+    pub fn new_with_client_identity(
+        url: &str,
+        max: usize,
+        ca_b64: Option<&str>,
+        identity: ClientIdentity<'_>,
+    ) -> Result<Self, DbError> {
+        let settings = tls::settings_with_ca_and_identity(url, ca_b64, identity)?;
         Ok(Self::with_tls(settings.config, settings.tls, max))
     }
 
@@ -493,6 +511,15 @@ impl Owner {
     /// an error.
     pub fn connect_with_ca(url: &str, ca_b64: Option<&str>) -> Result<Self, DbError> {
         Self::connect_settings(tls::settings_with_ca(url, ca_b64)?)
+    }
+
+    /// Configures client TLS authentication alongside the optional custom root CA.
+    pub fn connect_with_client_identity(
+        url: &str,
+        ca_b64: Option<&str>,
+        identity: ClientIdentity<'_>,
+    ) -> Result<Self, DbError> {
+        Self::connect_settings(tls::settings_with_ca_and_identity(url, ca_b64, identity)?)
     }
 
     /// Connects as the tables' owner with optional plain PEM CA certificate(s) (for example

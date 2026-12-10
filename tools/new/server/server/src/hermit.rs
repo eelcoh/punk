@@ -39,6 +39,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let url = needed("DATABASE_URL")?;
     let owner_url = needed("DATABASE_OWNER_URL")?;
+    if std::env::var_os("DATABASE_CLIENT_KEY").is_some()
+        || std::env::var_os("DATABASE_CLIENT_CERT").is_some()
+    {
+        return Err("client certificates on Hermit wait for the secret channel (see #194)".into());
+    }
     let runtime_ca = match std::env::var("DATABASE_CA") {
         Ok(value) => Some(value),
         Err(std::env::VarError::NotPresent) => None,

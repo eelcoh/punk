@@ -20,7 +20,26 @@ cd "$(dirname "$0")"
 
 target=x86_64-unknown-hermit
 rust=@rust@
-loader_version=v0.5.6 # the loader for kernel 0.13.2 (v0.5.7 isn't)
+# Hermit download pins (kept in sync by test/new.sh).
+loader_version=v0.5.6 # compatible with kernel 0.13.2
+loader_commit=f9ae41b253ab3418ae0080bdf5276cbdff9492ac
+loader_sha256=bd90ae8efc2a0c9ddea735e5ae778ea870da9f4dde798e290c4bc039351b1379
+std_rust=1.97.1
+std_sha256=afcb01b0218fd2555585e87df3d3fb31f02bf127913811e50d24cdcd6d778e20
+
+download_verified() {
+    curl -sSfL -o "$1" "$2" || return 1
+    if command -v sha256sum > /dev/null 2>&1; then
+        digest=$(sha256sum < "$1") || return 1
+    else
+        digest=$(shasum -a 256 < "$1") || return 1
+    fi
+    if [ "${digest%% *}" != "$3" ]; then
+        echo "unikernel.sh: SHA-256 mismatch for $2" >&2
+        return 1
+    fi
+}
+# End Hermit download pins.
 port=${PORT:-8080}
 
 log_level=${HERMIT_LOG_LEVEL_FILTER:-Warn}
@@ -53,20 +72,25 @@ sysroot=$(rustup run "$rust" rustc --print sysroot)
 if [ ! -d "$sysroot/lib/rustlib/$target" ]; then
     echo "Adding Rust's standard library for Hermit to Rust $rust ..."
     std=rust-std-$rust-$target
-    tmp=$(mktemp -d)
-    curl -sSfL -o "$tmp/$std.tar.gz" \
-        "https://github.com/hermit-os/rust-std-hermit/releases/download/$rust/$std.tar.gz"
-    tar xzf "$tmp/$std.tar.gz" -C "$tmp"
-    (cd "$tmp" && rustup run "$rust" "./$std/install.sh" > /dev/null)
-    rm -rf "$tmp"
+    if [ "$rust" != "$std_rust" ]; then
+        echo "unikernel.sh: no pinned Hermit standard library for Rust $rust" >&2
+        exit 1
+    fi
+    (
+        tmp=$(mktemp -d)
+        trap 'rm -rf "$tmp"' EXIT
+        download_verified "$tmp/$std.tar.gz" \
+            "https://github.com/hermit-os/rust-std-hermit/releases/download/$std_rust/$std.tar.gz" "$std_sha256"
+        tar xzf "$tmp/$std.tar.gz" -C "$tmp"
+        cd "$tmp"
+        rustup run "$rust" "./$std/install.sh" > /dev/null
+    )
 fi
 
-HERMIT_LOG_LEVEL_FILTER="$log_level" cargo build --release --target "$target"
-
-# Build hermit-loader from the tagged source with LOADER_LOG=$loader_log: the
+# Build hermit-loader from the pinned source with LOADER_LOG=$loader_log: the
 # prebuilt release binary uses LOADER_LOG=Info, which dumps Multiboot
 # command_line (including -append secrets) to the serial console.
-loader="target/hermit-loader-x86_64-$loader_version-$loader_log"
+loader="target/hermit-loader-x86_64-$loader_commit-$loader_log"
 if [ ! -f "$loader" ]; then
     echo "Building hermit-loader $loader_version (LOADER_LOG=$loader_log) ..."
     rustup target list --toolchain "$rust" --installed | grep -qx x86_64-unknown-none \
@@ -74,22 +98,26 @@ if [ ! -f "$loader" ]; then
     host_triple=$(rustup run "$rust" rustc -vV | sed -n 's/^host: //p')
     objcopy="$sysroot/lib/rustlib/$host_triple/bin/llvm-objcopy"
     [ -x "$objcopy" ] || rustup component add --toolchain "$rust" llvm-tools-preview
-    tmp=$(mktemp -d)
-    curl -sSfL -o "$tmp/loader.tar.gz" \
-        "https://github.com/hermit-os/loader/archive/refs/tags/$loader_version.tar.gz"
-    tar xzf "$tmp/loader.tar.gz" -C "$tmp"
     (
-        cd "$tmp/loader-${loader_version#v}"
-        LOADER_LOG="$loader_log" CARGO_TARGET_DIR="$tmp/target" \
-            RUSTFLAGS="-Clink-arg=-Tsrc/arch/x86_64/link.ld -Crelocation-model=static" \
-            rustup run "$rust" cargo build --locked --release --target x86_64-unknown-none
+        tmp=$(mktemp -d)
+        trap 'rm -rf "$tmp"' EXIT
+        download_verified "$tmp/loader.tar.gz" \
+            "https://github.com/hermit-os/loader/archive/$loader_commit.tar.gz" "$loader_sha256"
+        tar xzf "$tmp/loader.tar.gz" -C "$tmp"
+        (
+            cd "$tmp/loader-$loader_commit"
+            LOADER_LOG="$loader_log" CARGO_TARGET_DIR="$tmp/target" \
+                RUSTFLAGS="-Clink-arg=-Tsrc/arch/x86_64/link.ld -Crelocation-model=static" \
+                rustup run "$rust" cargo build --locked --release --target x86_64-unknown-none
+        )
+        "$objcopy" --output-target elf32-i386 \
+            "$tmp/target/x86_64-unknown-none/release/hermit-loader" "$tmp/hermit-loader"
+        mkdir -p "$(dirname "$loader")"
+        mv "$tmp/hermit-loader" "$loader"
     )
-    "$objcopy" --output-target elf32-i386 \
-        "$tmp/target/x86_64-unknown-none/release/hermit-loader" "$tmp/hermit-loader"
-    mkdir -p "$(dirname "$loader")"
-    mv "$tmp/hermit-loader" "$loader"
-    rm -rf "$tmp"
 fi
+
+HERMIT_LOG_LEVEL_FILTER="$log_level" cargo build --release --target "$target"
 
 # Linux with KVM runs the VM at full speed; elsewhere QEMU emulates x86-64,
 # which is slower but works the same (also on a Mac with Apple silicon).

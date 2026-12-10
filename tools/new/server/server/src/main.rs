@@ -27,7 +27,7 @@ use ambit_server_native::{Listen, OsRandom, StdClock};
 #[cfg(not(target_os = "hermit"))]
 use punk_server::Settings;
 #[cfg(not(target_os = "hermit"))]
-use punk_server_postgres::{Owner, Postgres};
+use punk_server_postgres::{ClientIdentity, Owner, Postgres};
 
 /// The settings without `DATABASE_URL` and `DATABASE_OWNER_URL`: Postgres on this computer.
 #[cfg(not(target_os = "hermit"))]
@@ -52,10 +52,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let setting = |name: &str, default: &str| std::env::var(name).unwrap_or(default.to_owned());
     let url = setting("DATABASE_URL", APP_URL);
     let owner_url = setting("DATABASE_OWNER_URL", OWNER_URL);
-    let ca = match std::env::var("DATABASE_CA") {
-        Ok(value) => Some(value),
-        Err(std::env::VarError::NotPresent) => None,
-        Err(std::env::VarError::NotUnicode(_)) => return Err("DATABASE_CA: not valid UTF-8".into()),
+    fn optional_setting(name: &str) -> Result<Option<String>, String> {
+        match std::env::var(name) {
+            Ok(value) => Ok(Some(value)),
+            Err(std::env::VarError::NotPresent) => Ok(None),
+            Err(std::env::VarError::NotUnicode(_)) => Err(format!("{name}: not valid UTF-8")),
+        }
+    }
+    let ca = optional_setting("DATABASE_CA")?;
+    let certificate = optional_setting("DATABASE_CLIENT_CERT")?;
+    let private_key = optional_setting("DATABASE_CLIENT_KEY")?;
+    let identity = ClientIdentity {
+        certificate: certificate.as_deref(),
+        private_key: private_key.as_deref(),
     };
     let host: std::net::IpAddr = setting("HOST", "127.0.0.1")
         .parse()
@@ -69,14 +78,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         threads: 8,
         queue: 256,
     };
-    let database = Postgres::new_with_ca(&url, listen.threads, ca.as_deref())
-        .map_err(|e| format!("DATABASE_URL: {e}"))?;
+    let database =
+        Postgres::new_with_client_identity(&url, listen.threads, ca.as_deref(), identity)
+            .map_err(|e| format!("DATABASE_URL: {e}"))?;
     let app_role = database
         .user()
         .ok_or("DATABASE_URL names no user")?
         .to_owned();
 
-    let owner = Owner::connect_with_ca(&owner_url, ca.as_deref())
+    let owner = Owner::connect_with_client_identity(&owner_url, ca.as_deref(), identity)
         .map_err(|e| format!("DATABASE_OWNER_URL (the role that owns the tables): {e}"))?;
     let applied = owner.migrate(@crate@::SCHEMA)?;
     for version in applied {

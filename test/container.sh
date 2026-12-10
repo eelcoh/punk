@@ -8,7 +8,7 @@
 # Docker network.
 #
 # Run from the repo root after `zig build` and `sh test/setup.sh`. Needs docker
-# and curl.
+# curl, and openssl.
 set -eu
 
 root=$(pwd)
@@ -16,6 +16,7 @@ punk="$root/zig-out/bin/punk"
 test -x "$punk" || { echo "container.sh: run 'zig build' first" >&2; exit 1; }
 command -v docker > /dev/null 2>&1 || { echo "container.sh: docker is required" >&2; exit 1; }
 command -v curl > /dev/null 2>&1 || { echo "container.sh: curl is required" >&2; exit 1; }
+command -v openssl > /dev/null 2>&1 || { echo "container.sh: openssl is required" >&2; exit 1; }
 git -C "$root" describe --tags --abbrev=0 > /dev/null 2>&1 || {
     echo "container.sh: git tag history is required (run 'git fetch --tags --unshallow' on shallow clones)" >&2
     exit 1
@@ -400,7 +401,7 @@ EOF
 check_image "$pg_image" postgres
 
 echo "=== Starting Postgres container and pg-smoke ==="
-docker run -d --name "$pg_db" --network "$net" \
+docker run -d --name "$pg_db" --network "$net" -p 127.0.0.1:0:5432 \
     -e POSTGRES_USER=smoke_owner \
     -e POSTGRES_PASSWORD=owner-secret \
     -e POSTGRES_DB=smoke \
@@ -430,7 +431,142 @@ pg_port=$(docker port "$pg_app" 8080/tcp | head -n 1 | awk -F: '{ print $NF }')
 wait_for_http "$pg_app" "http://127.0.0.1:$pg_port/health" postgres
 check_running_nonroot "$pg_app" postgres
 run_http_smoke "http://127.0.0.1:$pg_port" postgres
-docker rm -f "$pg_app" "$pg_db" > /dev/null
+docker rm -f "$pg_app" > /dev/null
+
+echo "=== Requiring client certificates for the Postgres smoke database ==="
+certs="$work/postgres-certs"
+mkdir -p "$certs/app" "$certs/server"
+# One trusted CA and an independent issuer for the negative case. All keys are
+# throwaway. Only the server and client directories go into the containers.
+for issuer in trusted other; do
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc \
+        -days 2 -subj "/CN=$issuer smoke CA" \
+        -keyout "$certs/$issuer.key" -out "$certs/$issuer.pem" 2>/dev/null
+done
+issue_cert() {
+    prefix=$1
+    issuer=$2
+    common_name=$3
+    extensions=$4
+    printf '%s\n' "$extensions" > "$prefix.ext"
+    openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc \
+        -subj "/CN=$common_name" -keyout "$prefix.key" -out "$prefix.csr" 2>/dev/null
+    openssl x509 -req -in "$prefix.csr" -CA "$certs/$issuer.pem" \
+        -CAkey "$certs/$issuer.key" -CAcreateserial -days 2 -extfile "$prefix.ext" \
+        -out "$prefix.pem" 2>/dev/null
+    rm "$prefix.csr" "$prefix.ext"
+}
+issue_cert "$certs/server/server" trusted "$pg_db" "$(printf 'subjectAltName=DNS:%s,IP:127.0.0.1\nextendedKeyUsage=serverAuth' "$pg_db")"
+issue_cert "$certs/app/client" trusted smoke-client "extendedKeyUsage=clientAuth"
+issue_cert "$certs/app/wrong" other smoke-client "extendedKeyUsage=clientAuth"
+cp "$certs/trusted.pem" "$certs/server/ca.pem"
+cp "$certs/trusted.pem" "$certs/app/ca.pem"
+# The generated image runs as a non-root UID. The mount contains only fixture material.
+chmod 755 "$certs/app"
+chmod 644 "$certs/app/"*.key
+
+docker cp "$certs/server" "$pg_db:/tmp/smoke-tls"
+docker exec -u 0 "$pg_db" sh -eu -c '
+    mv /tmp/smoke-tls "$PGDATA/smoke-tls"
+    chown -R postgres:postgres "$PGDATA/smoke-tls"
+    chmod 600 "$PGDATA/smoke-tls/server.key"
+    {
+        echo "hostssl smoke all all cert map=smoke_client"
+        echo "hostnossl smoke all all reject"
+        cat "$PGDATA/pg_hba.conf"
+    } > "$PGDATA/pg_hba.conf.new"
+    mv "$PGDATA/pg_hba.conf.new" "$PGDATA/pg_hba.conf"
+    printf "%s\n" "smoke_client smoke-client smoke_owner" "smoke_client smoke-client smoke_app" >> "$PGDATA/pg_ident.conf"
+'
+pg_sql() { docker exec "$pg_db" psql -v ON_ERROR_STOP=1 -U smoke_owner -d smoke "$@"; }
+pg_sql -c "ALTER SYSTEM SET ssl_ca_file = 'smoke-tls/ca.pem'" \
+    -c "ALTER SYSTEM SET ssl_cert_file = 'smoke-tls/server.pem'" \
+    -c "ALTER SYSTEM SET ssl_key_file = 'smoke-tls/server.key'" \
+    -c "ALTER SYSTEM SET ssl = on" -c "SELECT pg_reload_conf()" > /dev/null
+for _ in $(seq 30); do
+    [ "$(pg_sql -Atc 'SHOW ssl')" = on ] && break
+    sleep 1
+done
+[ "$(pg_sql -Atc 'SHOW ssl')" = on ]
+[ "$(pg_sql -Atc 'SELECT count(*) FROM pg_hba_file_rules WHERE error IS NOT NULL')" = 0 ]
+
+pg_mtls_port=$(docker port "$pg_db" 5432/tcp | head -n 1 | awk -F: '{ print $NF }')
+(
+    cd "$root/platforms/server/postgres"
+    PUNK_TEST_POSTGRES_MTLS="127.0.0.1:$pg_mtls_port/smoke" \
+        PUNK_TEST_POSTGRES_MTLS_CERTS="$certs/app" \
+        cargo test --locked mutual_tls_authenticates_the_owner_and_the_app
+)
+
+app_url="postgres://smoke_app@$pg_db/smoke?sslmode=verify-full"
+owner_url="postgres://smoke_owner@$pg_db/smoke?sslmode=verify-full"
+DATABASE_CA=$(openssl base64 -A -in "$certs/trusted.pem")
+DATABASE_CLIENT_CERT=$(openssl base64 -A -in "$certs/app/client.pem")
+DATABASE_CLIENT_KEY=$(openssl base64 -A -in "$certs/app/client.key")
+export DATABASE_CA DATABASE_CLIENT_CERT DATABASE_CLIENT_KEY
+{
+    sed '/^-----/d' "$certs/app/client.key" "$certs/app/wrong.key"
+    printf '%s\n' "$DATABASE_CLIENT_KEY"
+    openssl base64 -A -in "$certs/app/wrong.key"
+    printf '\n'
+} > "$certs/private-key-body"
+
+check_mtls_logs() {
+    docker logs "$pg_app" > "$certs/punk.log" 2>&1
+    if grep -Fqf "$certs/private-key-body" "$certs/punk.log"; then
+        echo "container.sh: Postgres client key appeared in the application log" >&2
+        exit 1
+    fi
+}
+
+run_mtls_smoke() {
+    mtls_label=$1
+    shift
+    pg_sql -c 'TRUNCATE items' > /dev/null
+    docker run -d --name "$pg_app" --network "$net" -p 127.0.0.1:0:8080 \
+        "$@" "$pg_image" > /dev/null
+    mtls_port=$(docker port "$pg_app" 8080/tcp | head -n 1 | awk -F: '{ print $NF }')
+    wait_for_http "$pg_app" "http://127.0.0.1:$mtls_port/health" "$mtls_label"
+    run_http_smoke "http://127.0.0.1:$mtls_port" "$mtls_label"
+    check_mtls_logs
+    docker rm -f "$pg_app" > /dev/null
+}
+
+file_options='sslrootcert=/certs/ca.pem&sslcert=/certs/client.pem&sslkey=/certs/client.key'
+run_mtls_smoke "Postgres mTLS (PEM files)" \
+    --mount "type=bind,source=$certs/app,target=/certs,readonly" \
+    -e "DATABASE_OWNER_URL=$owner_url&$file_options" -e "DATABASE_URL=$app_url&$file_options"
+run_mtls_smoke "Postgres mTLS (environment)" \
+    -e DATABASE_CA -e DATABASE_CLIENT_CERT -e DATABASE_CLIENT_KEY \
+    -e "DATABASE_OWNER_URL=$owner_url" -e "DATABASE_URL=$app_url"
+
+reject_mtls() {
+    expected=$1
+    shift
+    docker run -d --name "$pg_app" --network "$net" -e DATABASE_CA \
+        -e "DATABASE_OWNER_URL=$owner_url" -e "DATABASE_URL=$app_url" \
+        "$@" "$pg_image" > /dev/null
+    code=$(timeout 30 docker wait "$pg_app")
+    check_mtls_logs
+    if [ "$code" != 1 ] || ! grep -Eiq "$expected" "$certs/punk.log"; then
+        echo "container.sh: expected Postgres mTLS startup error matching $expected (exit $code)" >&2
+        cat "$certs/punk.log" >&2
+        exit 1
+    fi
+    docker rm -f "$pg_app" > /dev/null
+}
+reject_mtls "client certificate" # No client identity.
+(
+    DATABASE_CLIENT_CERT=$(openssl base64 -A -in "$certs/app/wrong.pem")
+    DATABASE_CLIENT_KEY=$(openssl base64 -A -in "$certs/app/wrong.key")
+    reject_mtls "unknown[ _]?ca|certificate|TLS handshake" -e DATABASE_CLIENT_CERT -e DATABASE_CLIENT_KEY
+)
+(
+    app_url="$app_url&sslkey=/certs/client.key"
+    reject_mtls "both sslkey and DATABASE_CLIENT_KEY" -e DATABASE_CLIENT_CERT -e DATABASE_CLIENT_KEY
+)
+unset DATABASE_CA DATABASE_CLIENT_CERT DATABASE_CLIENT_KEY
+docker rm -f "$pg_db" > /dev/null
 
 # ==============================================================================
 # 2. MongoDB container smoke test (`punk new server --db mongo`)

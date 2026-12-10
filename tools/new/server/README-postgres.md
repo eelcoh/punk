@@ -72,6 +72,14 @@ the authorities browsers trust. Add `sslrootcert=/certs/ca.pem` to the URLs (and
 roots) for a database with a certificate authority of its own, or `sslmode=disable` for one
 on a private network without TLS.
 
+For Postgres client-certificate authentication, set `sslcert=/certs/client.pem`
+and `sslkey=/certs/client.key` in each connection URL and mount the files
+read-only. Alternatively set `DATABASE_CLIENT_CERT` and `DATABASE_CLIENT_KEY`
+to base64-encoded PEM. The environment values apply to both connections, so
+authorize the shared certificate for both roles in Postgres. Use URL parameters
+when the roles need different identities. TLS is required when you supply
+a client identity. Hermit support depends on its runtime secret channel.
+
 ## As a unikernel
 
 The same server runs as a [Hermit](https://hermit-os.org) unikernel: the app,

@@ -371,6 +371,20 @@ Setting `sslrootcert` or a custom CA replaces the bundled roots rather than
 adding to them, and setting both is a startup error. `sslrootcert` is read
 when the pool is made, before the lockdown.
 
+**Client certificates (mTLS).** On Linux and in containers, configure a PEM
+certificate chain and private key for both `DATABASE_URL` (app role) and
+`DATABASE_OWNER_URL` (owner role). Set `sslcert=<file>&sslkey=<file>` in
+each URL to use separate files per role, or set `DATABASE_CLIENT_CERT` and
+`DATABASE_CLIENT_KEY` to base64-encoded PEM to share an identity. A shared
+certificate must be authorized for both roles by Postgres. Mount file-based
+credentials read-only in a container. Supplying an environment value and a
+URL parameter for the same credential, or supplying only half of a pair,
+fails at startup. The credentials are read before lockdown. With an identity
+configured, TLS is required even for loopback connections. Set `sslmode`
+to `require`, `verify-ca` or `verify-full`, or leave it unset. Configure
+the server CA independently when needed. Hermit rejects client credentials
+at startup pending its runtime secret channel ([#194](https://github.com/eelcoh/punk/issues/194)).
+
 It is a pool of at most `max` connections: a query takes a free one, or
 opens one, or waits up to 5 seconds (then `PgErr { code = "53300" }`). A
 broken connection is dropped and the next query opens a new one, so the app

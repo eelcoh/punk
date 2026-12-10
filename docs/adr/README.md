@@ -25,3 +25,4 @@ sequentially, following the format of [ADR 0009](0009-request-isolation.md).
 | [0016](0016-package-source-directory.md) | Package Source Directory (`src/` and `[package] source-dir`) | Accepted (2026-12-04) | [#126](https://github.com/eelcoh/punk/pull/126), [#117](https://github.com/eelcoh/punk/pull/117) |
 | [0017](0017-migration-history-and-schema-version-guard.md) | Migration Source History and Newer-Schema Startup Guard | Accepted (2026-12-05) | [#141](https://github.com/eelcoh/punk/issues/141), [#145](https://github.com/eelcoh/punk/pull/145) |
 | [0019](0019-hermit-database-ca.md) | Custom Postgres CA Certificates on Hermit | Accepted | [#186](https://github.com/eelcoh/punk/issues/186), [#187](https://github.com/eelcoh/punk/pull/187) |
+| [0020](0020-microvm-deployment.md) | MicroVM Deployment for punk-lang Servers | Spike draft | [#8](https://github.com/eelcoh/punk/issues/8) |

@@ -25,3 +25,7 @@ sequentially, following the format of [ADR 0009](0009-request-isolation.md).
 | [0016](0016-package-source-directory.md) | Package Source Directory (`src/` and `[package] source-dir`) | Accepted (2026-12-04) | [#126](https://github.com/eelcoh/punk/pull/126), [#117](https://github.com/eelcoh/punk/pull/117) |
 | [0017](0017-migration-history-and-schema-version-guard.md) | Migration Source History and Newer-Schema Startup Guard | Accepted (2026-12-05) | [#141](https://github.com/eelcoh/punk/issues/141), [#145](https://github.com/eelcoh/punk/pull/145) |
 | [0019](0019-hermit-database-ca.md) | Custom Postgres CA Certificates on Hermit | Accepted | [#186](https://github.com/eelcoh/punk/issues/186), [#187](https://github.com/eelcoh/punk/pull/187) |
+| [0021](0021-keep-roc-as-backend.md) | Keep Roc as punk-lang's Long-Term Compiler Backend | Proposed | Roadmap L, [#50](https://github.com/eelcoh/punk/issues/50) |
+| [0022](0022-toolchain-simplification.md) | A Simpler Toolchain While Keeping Roc | Proposed | Roadmap G, [ADR 0015](0015-project-layout-and-commands.md) |
+| [0023](0023-ambit-roc-platforms.md) | ambit as the Foundation for Roc Platforms | Proposed | [#8](https://github.com/eelcoh/punk/issues/8) |
+| [0024](0024-query-ir-rendered-by-platform.md) | Query Pipelines as Typed Data, Rendered by the Platform | Proposed | [#19](https://github.com/eelcoh/punk/issues/19) |

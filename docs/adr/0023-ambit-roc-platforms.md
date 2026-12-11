@@ -26,7 +26,12 @@ punk keeps everything Roc-specific in its own `platforms/` directory:
 | Hermit server stack | `platforms/server/hermit` (vendored patched crates) | no | no |
 | tui host | `platforms/tui/host` (`punk-tui`) | yes | no |
 
-All hosts depend on ambit by git rev. Eelco's question: should ambit move
+All hosts depend on ambit by git rev, **in every deployment**: a server in a
+Docker container or on a plain Linux/macOS machine runs on ambit's `native`
+backend (`ambit-server`, locked down by `ambit-lockdown` in the generated
+`src/main.rs`); the Hermit unikernel uses ambit's `hermit` wiring; a microVM
+(#8) would be another backend of the same platform. ambit is not only for
+unikernels. Eelco's question: should ambit move
 towards Roc, with "a Roc platform for unikernels and microVMs" as one of its
 goals, and a separate TUI platform next to it? A side benefit: plain Roc users
 could use those platforms too.
@@ -124,11 +129,20 @@ path; no core crate depends on it. It contains:
    deliberately, like the core. Its Roc ABI follows the Roc commit that punk
    pins; each `ambit-roc` release names that commit, so plain Roc users know
    which compiler to use (pre-1.0 caveat).
-7. **Platform goals of `ambit-roc`:** `server` as the main platform with three
+7. **Plain Roc apps.** The `ambit-roc` platforms work for plain Roc apps,
+   without punk. Such apps get only what the host enforces at runtime
+   (capabilities the wiring grants, the request boundary and limits,
+   parameterized SQL, the session-setting guard, Mongo operators only as
+   data). They do **not** get punk's compile-time guarantees: literal SQL only
+   (P301/P303), table and RLS rules (P401–P405), the capability manifest
+   (P501/P502, `capabilities.json`) and the query IR of
+   [ADR 0024](0024-query-ir-rendered-by-platform.md). `ambit-roc`'s
+   documentation says so plainly; punk's guarantees apply to punk apps only.
+8. **Platform goals of `ambit-roc`:** `server` as the main platform with three
    deployment targets (container, Hermit unikernel, microVM per #8 and the
    ADR 0020 spike), and separately `tui` and `cli`. Each backend implements the
    full platform contract, as ambit already requires.
-8. **Migration in steps,** each a separate PR pair with punk CI green and the
+9. **Migration in steps,** each a separate PR pair with punk CI green and the
    golden tests unchanged:
    1. move `roc-abi` (no behaviour change; punk pins `ambit-roc` by rev);
    2. move the server host and its capability crates;

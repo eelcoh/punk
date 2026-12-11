@@ -96,8 +96,11 @@ Adopt **option C**, in two stages, **after** the current robust-API items.
   numbered parameter slot with its column type; the host binds them as
   parameters (`$1`, ...). There is no way to put a value into SQL text.
 - **Identifiers are checked twice.** The compiler only emits tables and columns
-  the app declares; the host also checks every identifier against the compiled
-  schema in `capabilities.json` and quotes it when rendering. An IR that names
+  the app declares; the host also checks every identifier against the
+  declared schema and quotes it when rendering. `capabilities.json` does not
+  contain the schema today, so the compiler adds the declared tables and
+  columns (and the query list below) to it; the host does not parse
+  `schema.sql`. An IR that names
   anything else is refused (defense in depth: the IR is not attacker
   controlled, but it crosses a boundary).
 - The IR has no raw-SQL node. The raw-SQL escape hatch (`Sql.query`, P303)
@@ -106,11 +109,17 @@ Adopt **option C**, in two stages, **after** the current robust-API items.
   by the compiler, and `Db.runAs!` still sets the user fields as transaction
   settings.
 
-### Rendering and caching
+### Validation, rendering and caching
 
-- The host parses and renders each IR string once per process (keyed by its
-  content hash) and reuses the existing per-connection prepared-statement
-  cache. The steady-state cost per request is a hash lookup.
+- The compiler lists every query IR of the app in `capabilities.json`. At
+  startup, the host parses, validates against the schema and renders all of
+  them, and refuses to start on any failure, like a migration error. A bad or
+  unsupported IR never waits for the first matching request in production.
+  The same list gives auditing the full set of queries the binary can run,
+  which supports ADR 0004's capability-derived grants.
+- Rendered SQL is cached by IR content hash and reuses the existing
+  per-connection prepared-statement cache. The cost per request is a hash
+  lookup.
 - The renderer lives in the Postgres capability crate (in `ambit-roc` per
   ADR 0023). A small `punk-render-query` entry point (or a test helper) prints
   the SQL for an IR, so golden tests and `punk review` can still show it.
@@ -120,7 +129,9 @@ Adopt **option C**, in two stages, **after** the current robust-API items.
 - The translator emits IR; the Rust renderer must produce **byte-identical
   SQL** to today's translator for every query in the golden tests, examples
   and benchmark apps. During this stage the translator emits both (option D)
-  and CI compares them. When they agree on the whole corpus, SQL emission is
+  and CI compares them. The corpus also runs through the other hosts that
+  run queries: the `expect!` test host (`punk test`) and the K5 simulation
+  backend render or interpret the same IR. When they agree on the whole corpus, SQL emission is
   removed from `query.zig`.
 - The IR parser and renderer are fuzzed (`test/fuzz/`), like the SQL guard.
 
@@ -133,7 +144,8 @@ Adopt **option C**, in two stages, **after** the current robust-API items.
   rule code, not a runtime surprise.
 - Mongo has no row-level security. Enforcing table policies on Mongo means the
   host adds the policy predicate to every filter. That is new
-  security-critical code and gets its own ADR before stage 2 starts.
+  security-critical code and gets its own ADR before stage 2 starts. That
+  ADR is a hard gate: no Mongo rendering of the pipeline DSL is merged without it.
 
 ## Consequences
 

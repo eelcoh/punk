@@ -2,6 +2,7 @@
 
 - **Status**: Proposed
 - **Context**: Roadmap goal L ("After Roc", 2026-11-24, design in `stap10-na-roc.md`), [#50](https://github.com/eelcoh/punk/issues/50) and its work streams [#43](https://github.com/eelcoh/punk/issues/43)–[#49](https://github.com/eelcoh/punk/issues/49), robust JSON API priority [#19](https://github.com/eelcoh/punk/issues/19)
+- **Supersedes**: the 2026-11-24 choice of end state N2 (own Rust compiler via Punk Core), recorded only in `stap10-na-roc.md` and roadmap goal L, never as an ADR
 - **Related**: [ADR 0022](0022-toolchain-simplification.md) (toolchain), [ADR 0023](0023-ambit-roc-platforms.md) (ambit as Roc platform foundation), [ADR 0024](0024-query-ir-rendered-by-platform.md) (query DSL as data)
 
 ## Context
@@ -107,8 +108,8 @@ Rust + ambit as the host foundation. All of these hold with Roc as backend.
 | --- | --- |
 | Pre-1.0 language that moves every few weeks | Accept. The compiler is pinned to one commit of `eelcoh/roc` and the upstream merge runs on the 1st and 15th behind the golden tests (`.github/workflows/punk.yml`, job `upstream`). |
 | Integer overflow in `+ - *` traps | Mitigated: servers end only that request ([ADR 0009](0009-request-isolation.md)); CLI/TUI programs stop. Checked operations as a library ([#53](https://github.com/eelcoh/punk/issues/53)). Elm's wrapping semantics stay out of reach ([ADR 0001](0001-integer-overflow.md)). |
-| Stack overflow on deep recursion | Mitigated on Linux ([ADR 0011](0011-linux-request-stack-overflow.md)); on Hermit it still stops the unikernel. Accept for now. |
-| No ordering on `Str` | Work around in punk's standard library (compare by UTF-8 bytes), so `compare` on text works without upstream changes. |
+| Stack overflow on deep recursion | Mitigated on Linux ([ADR 0011](0011-linux-request-stack-overflow.md)). On Hermit, the strategic target, one deep recursion still stops the whole server; with Roc kept long term that would be permanent, so it is **not** accepted: [#157](https://github.com/eelcoh/punk/issues/157) gets a Hermit follow-up (a guard page plus trap on Hermit, or a recursion-depth limit for request handlers), and it is a reopen criterion below. |
+| No ordering on `Str` | Not done yet. Plan: a `compare` on text in punk's standard library that compares UTF-8 bytes, without upstream changes ([#207](https://github.com/eelcoh/punk/issues/207)). |
 | `==` on recursive types | Worked around in the translation ([#5](https://github.com/eelcoh/punk/issues/5)); upstream issue draft only. |
 | Error messages in Roc terms | Keep translating them back ([#6](https://github.com/eelcoh/punk/issues/6)) and keep moving checks into punk's own rules, so most mistakes are reported before Roc sees the code. |
 | No currying in Roc | Keep emulating it by arity in the translator; partial application across module boundaries remains a known gap. |
@@ -123,6 +124,8 @@ Reopen L2–L6 (and this ADR) when one of these becomes true:
   freestanding `x64v1elf` target used for Hermit, or the musl targets.
 - The agent benchmark (K3) shows Roc-originated error messages as a main cost
   for agents, after back-translation.
+- The L7 footprint benchmark shows Roc's runtime or code generation as the main reason punk loses to hardened Rust or Go on footprint, which would undercut "security by reduction".
+- Stack overflow on Hermit can't be contained with Roc as backend (#157).
 - A language feature that matters to Eelco (for example refinement types,
   #44, or real currying) can't be done on top of Roc.
 

@@ -108,16 +108,27 @@ path; no core crate depends on it. It contains:
    - thin punk host crates that combine `ambit-roc` hosts with those features
      (limits from `capabilities.json`, test and simulation hooks, the migration
      history guard), plus `punk new` templates.
-4. **Versioning.** `ambit-roc` has two public surfaces: its Rust crate API and
+4. **punk's security guarantees stay punk's.** The raw-SQL session guard,
+   the `punk.*` setting protection, RLS enforcement and the migration
+   history guard remain part of punk's security model wherever their code
+   lives. `docs/security.md` keeps describing them as punk's guarantees, and
+   punk CI keeps running the security tests (guard fuzzing, RLS tests,
+   session-setting tests) against the pinned `ambit-roc` rev on every pin
+   bump.
+5. **One ambit commit.** punk pins ambit core and `ambit-roc`; both pins
+   must resolve to the same ambit commit, so one build never holds two copies
+   of ambit core. `test/ambit.sh` checks that all ambit revs in punk are
+   equal (useful already today, with several host crates pinning ambit).
+6. **Versioning.** `ambit-roc` has two public surfaces: its Rust crate API and
    its `.roc` platform API. Both follow semver from `roc-v0.1.0` and change
    deliberately, like the core. Its Roc ABI follows the Roc commit that punk
    pins; each `ambit-roc` release names that commit, so plain Roc users know
    which compiler to use (pre-1.0 caveat).
-5. **Platform goals of `ambit-roc`:** `server` as the main platform with three
+7. **Platform goals of `ambit-roc`:** `server` as the main platform with three
    deployment targets (container, Hermit unikernel, microVM per #8 and the
    ADR 0020 spike), and separately `tui` and `cli`. Each backend implements the
    full platform contract, as ambit already requires.
-6. **Migration in steps,** each a separate PR pair with punk CI green and the
+8. **Migration in steps,** each a separate PR pair with punk CI green and the
    golden tests unchanged:
    1. move `roc-abi` (no behaviour change; punk pins `ambit-roc` by rev);
    2. move the server host and its capability crates;

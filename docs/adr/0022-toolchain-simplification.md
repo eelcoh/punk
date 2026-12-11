@@ -69,9 +69,21 @@ Ways to handle that:
 - **Per-app data goes in as data**, not as compiled Rust: `punk build` emits a
   small object with `schema.sql`, `capabilities.json` and the CA bundle as
   constant symbols that the host reads at startup.
-- **Hermit**: the unikernel needs the Hermit kernel linked in. Ship
-  `libhermit.a` with the host variant and let `punk build --target=x64v1elf`
-  link the image with the bundled linker; QEMU stays a runtime requirement.
+- **Hermit**: the unikernel needs the Hermit kernel linked in. Roc's own
+  linker does not produce Hermit images; linking `libhermit.a` + host + app
+  for `x86_64-unknown-hermit` needs an ELF linker (in practice `rust-lld`).
+  Shipping that linker is a small part of option D, so it is a second step
+  with its own measurement (size added to the release, provenance), not part
+  of the first spike. QEMU stays a runtime requirement.
+
+**Trade-off with the capability-derived footprint.** Today a server binary
+contains only what the app uses: no Postgres driver without Postgres, no
+outbound HTTP client without `[capabilities.http]`. With fixed variants,
+everything in a variant ships even when it is off at runtime. Staying
+minimal for HTTP × Postgres × Mongo already means 8 variants per target.
+The spike must show how much a coarser matrix costs in shipped code, and
+the matrix may grow (or keep per-app builds for some combinations) if the
+cost is too high.
 
 - *Pros*: `punk` is the only toolchain for every app kind; first builds take
   seconds; the release controls exactly which host binaries run (built once
@@ -98,17 +110,22 @@ Do **B now and C as a spike**, then make C the default if the spike passes.
    missing or mismatched tools (Rust toolchain, Hermit std, QEMU, Docker) with
    the command to fix each; `punk setup` runs those commands after showing
    them. The release vendors the host crates and their dependencies, and the
-   generated `.punk/host/` builds with `--offline`. No new network access at
-   build time, and the dependency set is the one CI tested.
-3. **Prebuilt-host spike (C).** On the server platform, with the variant
-   matrix and the data object above. It passes when, on a clean Linux and a
-   clean macOS machine without Rust:
+   generated `.punk/host/` builds with `--offline`. The vendored set is
+   exactly the CI-tested `Cargo.lock`, verified by checksum like the Hermit
+   downloads in [#202](https://github.com/eelcoh/punk/pull/202). The release
+   notes state the added size (measured in the first PR). No new network
+   access at build time.
+3. **Prebuilt-host spike (C), Linux and macOS first.** On the server
+   platform, with the variant matrix and the data object above. Hermit is a
+   second step once the linker question is answered. It passes when, on a
+   clean Linux and a clean macOS machine without Rust:
    - `punk new server --db postgres x && cd x && punk test && punk build`
      works and the binary passes the existing container smoke test;
-   - the same app builds as a Hermit image without cargo and passes
-     `test/hermit.sh`;
-   - binary size and the attack-surface report per variant are no worse than
-     today's per-app build by more than an agreed margin (proposed: 10%).
+   - binary size **and** the attack-surface report (number of crates and
+     lines shipped) per variant are each no worse than today's per-app build
+     of the same app by more than an agreed margin (proposed: 10%).
+   - Second step: the same app builds as a Hermit image without cargo and
+     passes `test/hermit.sh`, with the linker and its release cost named.
 4. **If the spike passes,** prebuilt hosts become the default for `server`
    and `tui`. The cargo path stays as `punk eject host`: it writes today's
    `.punk/host/` for apps that need custom Rust, and `punk run/build/test`

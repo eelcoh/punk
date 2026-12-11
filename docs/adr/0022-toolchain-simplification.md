@@ -1,6 +1,6 @@
 # ADR 0022: A Simpler Toolchain While Keeping Roc
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-11): B now; the prebuilt-host spike (C) on Linux and macOS first, Hermit as second step
 - **Context**: Tooling (roadmap G), [ADR 0015](0015-project-layout-and-commands.md) (project layout and commands), [ADR 0021](0021-keep-roc-as-backend.md) (Roc stays the backend)
 - **Related**: [ADR 0023](0023-ambit-roc-platforms.md) (where prebuilt hosts are built), [ADR 0020 draft, #204](https://github.com/eelcoh/punk/pull/204) (microVM deployment)
 

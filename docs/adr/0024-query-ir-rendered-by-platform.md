@@ -1,6 +1,6 @@
 # ADR 0024: Query Pipelines as Typed Data, Rendered by the Platform
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-11): direction fixed; work starts after the robust-API items
 - **Context**: Query language (roadmap B, `src/punk/query.zig`), robust JSON API on Postgres **and** Mongo ([#19](https://github.com/eelcoh/punk/issues/19)), security model (`docs/security.md`, rules P303/P401–P405)
 - **Related**: [ADR 0023](0023-ambit-roc-platforms.md) (where the database capabilities live), [ADR 0017](0017-migration-history-and-schema-version-guard.md) (migrations), [ADR 0004](0004-deploy-capability-grants.md) (capability-derived grants)
 

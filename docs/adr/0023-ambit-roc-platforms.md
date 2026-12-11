@@ -1,6 +1,6 @@
 # ADR 0023: ambit as the Foundation for Roc Platforms
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-11): option C, a `roc/` directory in the ambit repository
 - **Context**: [ADR 0021](0021-keep-roc-as-backend.md) (Roc stays the backend), ambit's role (Rust host foundation; ambit does not depend on punk; deliberate API changes only), unikernel strategy ([#8](https://github.com/eelcoh/punk/issues/8), [ADR 0020 draft, #204](https://github.com/eelcoh/punk/pull/204))
 - **Related**: [ADR 0022](0022-toolchain-simplification.md) (prebuilt hosts), [ADR 0009](0009-request-isolation.md) (request boundary), [ADR 0011](0011-linux-request-stack-overflow.md)
 

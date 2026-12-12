@@ -106,7 +106,8 @@ jobs:
           curl -fsSL https://github.com/hermit-os/loader/releases/download/v0.5.6/hermit-loader-x86_64-fc -o "$loader"
           printf '%s  %s\n' "$HERMIT_LOADER_SHA256" "$loader" | sha256sum --check
 
-      - name: Boot the minimal Hermit guest without a network device
+      - name: Boot the minimal Hermit guest under Firecracker
+        id: firecracker-probe
         if: inputs.guest == 'minimal'
         shell: bash
         run: |
@@ -138,6 +139,34 @@ jobs:
           timeout 20s "$fc" --no-api --config-file "$config" > "$log" 2>&1 || status=$?
           tail -n 50 "$log"
           echo "Firecracker exit status: $status"
+          grep -Fxq 'punk-hermit-ready' < <(tr -d '\r' < "$log")
+
+      - name: Boot the same minimal guest under QEMU/KVM
+        if: ${{ !cancelled() && inputs.guest == 'minimal' && steps.firecracker-probe.outcome != 'skipped' }}
+        shell: bash
+        env:
+          QEMU_LOADER_SHA256: 185f7ec843a18484aa72182eca77ff3e070c041a8ea35f2b1b415308d673d549
+        run: |
+          if ! grep -Fxq 'KVM available: API version 12' "$RUNNER_TEMP/microvm-results/kvm.txt"; then
+              echo 'Skipping the QEMU guest because KVM is unavailable.'
+              exit 0
+          fi
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-system-x86
+          qemu-system-x86_64 --version
+          loader="$RUNNER_TEMP/hermit-loader-x86_64"
+          curl -fsSL https://github.com/hermit-os/loader/releases/download/v0.5.6/hermit-loader-x86_64 -o "$loader"
+          printf '%s  %s\n' "$QEMU_LOADER_SHA256" "$loader" | sha256sum --check
+          log="$RUNNER_TEMP/microvm-results/hermit-minimal-qemu.log"
+          status=0
+          timeout 20s qemu-system-x86_64 -enable-kvm \
+              -cpu qemu64,apic,fsgsbase,fxsr,rdrand,rdseed,rdtscp,xsave,xsaveopt \
+              -smp 1 -m 256M -display none -serial stdio -monitor none -nic none \
+              -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+              -kernel "$loader" -initrd "$RUNNER_TEMP/hermit-target/x86_64-unknown-hermit/release/boot_probe" \
+              > "$log" 2>&1 || status=$?
+          tail -n 50 "$log"
+          echo "QEMU exit status: $status"
           grep -Fxq 'punk-hermit-ready' < <(tr -d '\r' < "$log")
 
       - name: Measure the Hermit Mongo shortener under Firecracker

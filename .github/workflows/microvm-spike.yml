@@ -14,11 +14,11 @@ jobs:
     env:
       FIRECRACKER_VERSION: v1.18.0
       FIRECRACKER_SHA256: 1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd
-      RESULTS_DIR: ${{ runner.temp }}/microvm-results
     steps:
       - name: Record host and verify the Firecracker release
         shell: bash
         run: |
+          RESULTS_DIR="$RUNNER_TEMP/microvm-results"
           mkdir -p "$RESULTS_DIR"
           {
               printf 'commit=%s\nrunner=%s\n' "$GITHUB_SHA" "$RUNNER_OS"
@@ -39,6 +39,7 @@ jobs:
       - name: Check that the runner user can access KVM
         shell: bash
         run: |
+          RESULTS_DIR="$RUNNER_TEMP/microvm-results"
           if [ ! -c /dev/kvm ]; then
               echo 'KVM unavailable: /dev/kvm is absent.' | tee "$RESULTS_DIR/kvm.txt"
               exit 0
@@ -66,5 +67,5 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # ratchet:actions/upload-artifact@v7.0.2
         with:
           name: microvm-runner
-          path: ${{ env.RESULTS_DIR }}
+          path: ${{ runner.temp }}/microvm-results
           if-no-files-found: error

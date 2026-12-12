@@ -536,20 +536,29 @@ WORK="$work" PUNK="$punk" TLS_PORT="$tls_port" CA_B64="$ca_b64" \
 echo "hermit: the notes API runs as a unikernel (plaintext and TLS over DNS)"
 
 echo "=== Notes with JWT settings as a Hermit unikernel ==="
+# Keep the fixture's boot arguments short for the loader's 4 KiB allocator
+# (ADR 0019). These are throwaway roles in the CI Postgres service.
+jwt_app_pw=app7e9d
+jwt_owner_pw=own4c2f
+psql -v ON_ERROR_STOP=1 -q "$PUNK_TEST_POSTGRES" \
+    -c "DO \$\$ BEGIN CREATE ROLE nu LOGIN PASSWORD '$jwt_app_pw';
+        EXCEPTION WHEN duplicate_object THEN ALTER ROLE nu LOGIN PASSWORD '$jwt_app_pw'; END \$\$" \
+    -c "DO \$\$ BEGIN CREATE ROLE nuo LOGIN PASSWORD '$jwt_owner_pw';
+        EXCEPTION WHEN duplicate_object THEN ALTER ROLE nuo LOGIN PASSWORD '$jwt_owner_pw'; END \$\$"
 PGOPTIONS=--client-min-messages=warning psql -v ON_ERROR_STOP=1 -q "$PUNK_TEST_POSTGRES" \
-    -c "DROP DATABASE IF EXISTS notes_users_hermit" \
-    -c "CREATE DATABASE notes_users_hermit OWNER notes_hermit_owner"
-psql -v ON_ERROR_STOP=1 -q "${PUNK_TEST_POSTGRES%/*}/notes_users_hermit" \
-    -c "ALTER SCHEMA public OWNER TO notes_hermit_owner"
+    -c "DROP DATABASE IF EXISTS nu" \
+    -c "CREATE DATABASE nu OWNER nuo"
+psql -v ON_ERROR_STOP=1 -q "${PUNK_TEST_POSTGRES%/*}/nu" \
+    -c "ALTER SCHEMA public OWNER TO no"
 
-jwt_key=notes-users-hermit-test-key-0123456789
+jwt_key=notes-users-test-key-012345678901
 log="$work/notes-users.log"
 (
     cd "$root/examples/tutorial/notes-users/.punk/host"
     unset DATABASE_CA
-    PUNK="$punk" PORT=$port JWT_KEY="$jwt_key" JWT_ISSUER=hermit-test JWT_AUDIENCE=notes \
-        DATABASE_URL="postgres://notes_hermit_app:$app_pw@10.0.2.2:$pg_port/notes_users_hermit?sslmode=disable" \
-        DATABASE_OWNER_URL="postgres://$owner_auth@10.0.2.2:$pg_port/notes_users_hermit?sslmode=disable" \
+    PUNK="$punk" PORT=$port JWT_KEY="$jwt_key" JWT_ISSUER=t JWT_AUDIENCE=n \
+        DATABASE_URL="postgres://nu:$jwt_app_pw@10.0.2.2:$pg_port/nu?sslmode=disable" \
+        DATABASE_OWNER_URL="postgres://nuo:$jwt_owner_pw@10.0.2.2:$pg_port/nu?sslmode=disable" \
         sh unikernel.sh
 ) > "$log" 2>&1 &
 pid=$!
@@ -557,13 +566,14 @@ pid=$!
 for _ in $(seq 900); do
     if body=$(curl -fsS -m 1 "http://localhost:$port/notes" 2>/dev/null) && [ "$body" = '[]' ]; then
         assert_no_secrets_leaked "$log"
-        if grep -Fq "$jwt_key" "$log"; then
-            echo "hermit: FAIL: JWT signing key leaked into the notes-users log" >&2
+        if grep -Fq -e "$jwt_key" -e "$jwt_app_pw" -e "$jwt_owner_pw" "$log"; then
+            echo "hermit: FAIL: a notes-users credential leaked into the guest log" >&2
             exit 1
         fi
         echo "ok   [notes-users] GET /notes returned an empty list"
         exit 0
     fi
+    if grep -Fq '[LOADER] panicked' "$log"; then break; fi
     kill -0 "$pid" 2>/dev/null || break
     sleep 1
 done

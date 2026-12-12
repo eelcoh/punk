@@ -90,7 +90,10 @@ before allowing them to configure a VM.
   out of VM arguments, images and logs.
 - For the containerd proof, establish that `ctr` can start the app through
   the existing shim, route a request to it, capture its logs, stop it and
-  remove its task and VM resources. Record separately whether CRI can select
-  the same path via RuntimeClass.
+  remove its task and VM resources. Verify that the OCI `create --pid-file`
+  names the VMM process supervised by the shim. Check that the app's exit
+  status reaches the shim through that process and that SIGTERM requests
+  orderly guest shutdown. Record separately whether CRI can select the
+  same path via RuntimeClass.
 - The Firecracker and libkrun measurements and the containerd proof remain
   pending. Eelco's acceptance is required before implementation.

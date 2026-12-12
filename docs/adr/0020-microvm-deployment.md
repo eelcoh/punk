@@ -27,7 +27,7 @@ selected by RuntimeClass. [OCI Image Specification](https://github.com/openconta
 
 | Option | App artifact and isolation | TLS, DNS and secrets | OCI and Kubernetes | License, maturity and ambit impact | Shortener boot and memory |
 | --- | --- | --- | --- | --- | --- |
-| Hermit + Firecracker | Rebuild for Hermit and link the app with the kernel. Firecracker would supply the KVM boundary. Use the current Hermit boot path as the baseline. If Firecracker needs an adapter, use hermit-loader or Hermit’s Firecracker support and identify the adapter in the results. | Hermit already exercises Postgres TLS with DNS and custom roots in QEMU. Verify device and DNS behavior again under Firecracker. Firecracker’s MMDS is a candidate for the out-of-band secret channel in #194. | Firecracker starts VMs through its API. A containerd shim or VM runtime integration would still need to translate image and task lifecycle into VM lifecycle. | Hermit loader MIT or Apache-2.0, Firecracker Apache-2.0. punk maintains a working QEMU path. The Firecracker boot path is verified with the v0.5.8 loader. The ambit adapter is still proposed. | 10 successful boots on GitHub Actions KVM. Median 2,456.44 ms to HTTP 200 on `/stats`, peak VMM RSS 39,924–40,256 KiB. |
+| Hermit + Firecracker | Rebuild for Hermit and link the app with the kernel. Firecracker would supply the KVM boundary. Use the current Hermit boot path as the baseline. If Firecracker needs an adapter, use hermit-loader or Hermit’s Firecracker support and identify the adapter in the results. | Hermit already exercises Postgres TLS with DNS and custom roots in QEMU. Verify device and DNS behavior again under Firecracker. Firecracker’s MMDS is a candidate for the out-of-band secret channel in #194. | Firecracker starts VMs through its API. A containerd shim or VM runtime integration would still need to translate image and task lifecycle into VM lifecycle. | Hermit loader MIT or Apache-2.0, Firecracker Apache-2.0. punk maintains a working QEMU path. The Firecracker boot path is verified with the v0.5.8 loader. The ambit adapter is still proposed. | 10 successful boots on GitHub Actions KVM. Median 1,110.24 ms to HTTP 200 on `/stats`, peak VMM RSS 39,932–40,020 KiB. |
 | libkrun + crun | Use the Linux executable and its root filesystem in a Linux guest. libkrun supplies the VMM and crun the OCI runtime layer. | Reuses the Linux host's TLS configuration. Verify DNS, endpoint reachability, and credential injection through the chosen backend. Keep private keys out of the image and runtime command line. | crun supports the krun backend. Verify the combination with the installed containerd shim and CRI handler before exposing a RuntimeClass. | libkrun Apache-2.0. Existing crun and Podman integration is a starting point. The spike can use the current ambit Linux host API. | Pending. Compare on the same KVM host as Firecracker. |
 | Unikraft | KraftKit packages applications for a configurable Unikraft guest. Binary compatibility depends on the Linux syscall surface and guest configuration. Verify the current static executable, including startup and allocator behavior. | Verify Linux-compatible socket and resolver behavior. Test the identical Rust TLS workload and identify a runtime credential input supported by the selected backend. | KraftKit offers OCI packaging. Confirm which runtime consumes the resulting artifact and how its networking, logs and probes map to Kubernetes. | BSD-3-Clause core with per-library licenses, BSD-3-Clause KraftKit. Existing tooling, with additional guest configuration and a compatibility audit for the ambit Linux host. | Unmeasured. |
 | Nanos | OPS packages a Linux ELF with a Nanos kernel. Verify unsupported syscalls and original host security controls against this guest. Use a VM boundary. | Verify the actual static binary against a DNS name and custom CA. Test a runtime secret source and inspect the resulting image and VM configuration for copied values. | OPS builds VM images. OCI distribution and a containerd or CRI runtime path are separate integration work for this spike. | Nanos Apache-2.0, OPS MIT. Existing ELF packaging and VM tooling. Any incompatibility in the Linux host requires evidence before proposing ambit changes. | Unmeasured. Use as the second measurement candidate if libkrun is unsuitable. |
@@ -73,16 +73,20 @@ require separately validating the scaffold's source build and pins.
 
 The Mongo shortener returned HTTP 200 on `/stats` in all ten fresh
 Firecracker v1.18.0 boots with Hermit loader v0.5.8, one vCPU, 256 MiB
-assigned to the guest and the virtio-MMIO network profile. Time from
-VMM launch to the response ranged from 1,099.62 to 2,466.23 ms, with a
-median of 2,456.44 ms. This interval includes guest startup, DHCP and
-connecting to Mongo. The first boot took 1,099.62 ms. The nine later boots
-took 2,453–2,467 ms with the same MAC and IP. Treat these as measurements
-of that harness until a fresh DHCP reservation and address per boot
-can show whether the delay carries over. Peak VMM RSS sampled at the response ranged from
-39,924 to 40,256 KiB. The runner restores KVM access when it is lost
-between launches, before the next timer starts.
-[Benchmark run](https://github.com/eelcoh/punk/actions/runs/49025065108) · [Raw samples](https://github.com/eelcoh/punk/actions/runs/49025065108/artifacts/16638572607)
+assigned to the guest and the virtio-MMIO network profile. Each boot
+used a fresh MAC and IP with a static DHCP reservation. The time from VMM
+launch to the first successful response includes guest startup, DHCP and
+connecting to Mongo. It ranged from 1,108.49 to 1,111.62 ms, with a median
+of 1,110.24 ms. Peak VMM RSS sampled at the response ranged from 39,932
+to 40,020 KiB. The runner restores KVM access when it is lost between
+launches, before the next timer starts.
+[Controlled benchmark run](https://github.com/eelcoh/punk/actions/runs/49035618237) · [Raw samples](https://github.com/eelcoh/punk/actions/runs/49035618237/artifacts/16642749499)
+
+The earlier run reused the MAC and IP. Its first start took 1,099.62 ms
+and the following nine took 2,453–2,467 ms. The delay disappeared with
+fresh network identities and explicit DHCP reservations. The comparison
+does not isolate DHCP lease reuse from other reused network state.
+[Original benchmark run](https://github.com/eelcoh/punk/actions/runs/49025065108)
 
 ## Proposed decision
 

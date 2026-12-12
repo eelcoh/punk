@@ -2,6 +2,14 @@ name: MicroVM deployment spike
 
 on:
   workflow_dispatch:
+    inputs:
+      guest:
+        description: Hermit guest to boot
+        type: choice
+        options:
+          - shortener
+          - minimal
+        default: shortener
 
 permissions:
   contents: read
@@ -10,14 +18,15 @@ jobs:
   runner:
     name: Verify the Firecracker runner
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     env:
-      FIRECRACKER_VERSION: v1.18.0
-      FIRECRACKER_SHA256: 1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd
+      HERMIT_LOADER_SHA256: 56d1395067c076f97a03f384811eb7c6cf9092dff622a72677e5799bfcf88262
     steps:
       - name: Record host and verify the Firecracker release
         shell: bash
         run: |
+          version=v1.18.0
+          sha256=1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd
           RESULTS_DIR="$RUNNER_TEMP/microvm-results"
           mkdir -p "$RESULTS_DIR"
           {
@@ -26,15 +35,16 @@ jobs:
               lscpu
           } > "$RESULTS_DIR/host.txt"
 
-          asset="firecracker-$FIRECRACKER_VERSION-x86_64.tgz"
+          asset="firecracker-$version-x86_64.tgz"
           archive="$RUNNER_TEMP/$asset"
           curl --fail --silent --show-error --location \
-              "https://github.com/firecracker-microvm/firecracker/releases/download/$FIRECRACKER_VERSION/$asset" \
+              "https://github.com/firecracker-microvm/firecracker/releases/download/$version/$asset" \
               --output "$archive"
-          printf '%s  %s\n' "$FIRECRACKER_SHA256" "$archive" | sha256sum --check
-          member="release-$FIRECRACKER_VERSION-x86_64/firecracker-$FIRECRACKER_VERSION-x86_64"
+          printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check
+          member="release-$version-x86_64/firecracker-$version-x86_64"
           tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP" "$member"
           "$RUNNER_TEMP/$member" --version | tee "$RESULTS_DIR/firecracker.txt"
+          printf 'FIRECRACKER_BIN=%s\n' "$RUNNER_TEMP/$member" >> "$GITHUB_ENV"
 
       - name: Check that the runner user can access KVM
         shell: bash
@@ -61,6 +71,162 @@ jobs:
               raise SystemExit(f"Unexpected KVM API version: {version}")
           print(f"KVM available: API version {version}")
           PY
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+      - uses: ./.github/actions/setup-zig
+        with:
+          cache-outputs: 'true'
+      - name: Build the compiler and selected Hermit guest
+        env:
+          GUEST: ${{ inputs.guest }}
+        shell: bash
+        run: |
+          host=examples/shortener-mongo/.punk/host
+          rust=$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' "$host/rust-toolchain.toml")
+          sh tools/new/server/unikernel.sh --install-std "$rust"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/hermit-target"
+          export HERMIT_LOG_LEVEL_FILTER=Info
+          if [ "$GUEST" = minimal ]; then
+              cargo +"$rust" build --manifest-path test/hermit-boot-probe/Cargo.toml \
+                  --locked --release --target x86_64-unknown-hermit
+              exit 0
+          fi
+          zig build
+          export PUNK="$PWD/zig-out/bin/punk"
+          cd "$host"
+          # The QEMU example selects the PCI driver at compile time. Use the
+          # upstream Firecracker-style MMIO transport for this comparison.
+          sed -i 's/"acpi", "pci", "tcp"/"tcp"/' Cargo.toml
+          grep -E '^hermit = .*features = \["tcp", "dhcpv4", "dns", "virtio-net"\]' Cargo.toml
+          cargo build --locked --release --target x86_64-unknown-hermit
+
+      - name: Verify the Hermit Firecracker loader
+        shell: bash
+        run: |
+          loader="$RUNNER_TEMP/hermit-loader-x86_64-linux"
+          curl -fsSL https://github.com/hermit-os/loader/releases/download/v0.5.8/hermit-loader-x86_64-linux -o "$loader"
+          printf '%s  %s\n' "$HERMIT_LOADER_SHA256" "$loader" | sha256sum --check
+
+      - name: Boot the minimal Hermit guest under Firecracker
+        id: firecracker-probe
+        if: inputs.guest == 'minimal'
+        shell: bash
+        run: |
+          if ! grep -Fxq 'KVM available: API version 12' "$RUNNER_TEMP/microvm-results/kvm.txt"; then
+              echo 'Skipping the Firecracker guest because KVM is unavailable.'
+              exit 0
+          fi
+          config="$RUNNER_TEMP/hermit-minimal.json"
+          python3 - "$config" "$RUNNER_TEMP" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          config, temp = map(Path, sys.argv[1:])
+          machine = {
+              "boot-source": {
+                  "kernel_image_path": str(temp / "hermit-loader-x86_64-linux"),
+                  "initrd_path": str(temp / "hermit-target/x86_64-unknown-hermit/release/boot_probe"),
+                  "boot_args": "",
+              },
+              "machine-config": {"vcpu_count": 1, "mem_size_mib": 256},
+              "drives": [],
+          }
+          config.write_text(json.dumps(machine))
+          PY
+          log="$RUNNER_TEMP/microvm-results/hermit-minimal.log"
+          status=0
+          timeout 20s "$FIRECRACKER_BIN" --no-api --config-file "$config" > "$log" 2>&1 || status=$?
+          tail -n 50 "$log"
+          echo "Firecracker exit status: $status"
+          grep -Fxq 'punk-hermit-ready' < <(tr -d '\r' < "$log")
+
+      - name: Boot the same minimal guest under QEMU/KVM
+        if: ${{ !cancelled() && inputs.guest == 'minimal' && steps.firecracker-probe.outcome != 'skipped' }}
+        shell: bash
+        env:
+          QEMU_LOADER_SHA256: 185f7ec843a18484aa72182eca77ff3e070c041a8ea35f2b1b415308d673d549
+        run: |
+          if ! grep -Fxq 'KVM available: API version 12' "$RUNNER_TEMP/microvm-results/kvm.txt"; then
+              echo 'Skipping the QEMU guest because KVM is unavailable.'
+              exit 0
+          fi
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86
+          # Installing QEMU can change the KVM device permissions.
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          qemu-system-x86_64 --version
+          loader="$RUNNER_TEMP/hermit-loader-x86_64"
+          curl -fsSL https://github.com/hermit-os/loader/releases/download/v0.5.6/hermit-loader-x86_64 -o "$loader"
+          printf '%s  %s\n' "$QEMU_LOADER_SHA256" "$loader" | sha256sum --check
+          log="$RUNNER_TEMP/microvm-results/hermit-minimal-qemu.log"
+          status=0
+          timeout 20s qemu-system-x86_64 -enable-kvm \
+              -cpu qemu64,apic,fsgsbase,fxsr,rdrand,rdseed,rdtscp,xsave,xsaveopt \
+              -smp 1 -m 256M -display none -serial stdio -monitor none -nic none \
+              -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+              -kernel "$loader" -initrd "$RUNNER_TEMP/hermit-target/x86_64-unknown-hermit/release/boot_probe" \
+              > "$log" 2>&1 || status=$?
+          tail -n 50 "$log"
+          echo "QEMU exit status: $status"
+          grep -Fxq 'punk-hermit-ready' < <(tr -d '\r' < "$log")
+
+      - name: Measure the Hermit Mongo shortener under Firecracker
+        if: inputs.guest == 'shortener'
+        shell: bash
+        run: |
+          if ! grep -Fxq 'KVM available: API version 12' "$RUNNER_TEMP/microvm-results/kvm.txt"; then
+              echo 'Skipping the Firecracker guest because KVM is unavailable.'
+              exit 0
+          fi
+          loader="$RUNNER_TEMP/hermit-loader-x86_64-linux"
+
+          sudo apt-get update -q
+          sudo apt-get install -y -q dnsmasq-base
+          cleanup() {
+              docker rm -f punk-fc-mongo >/dev/null 2>&1 || true
+              if [ -f "$RUNNER_TEMP/punk-fc-dnsmasq.pid" ]; then
+                  sudo kill "$(cat "$RUNNER_TEMP/punk-fc-dnsmasq.pid")" || true
+              fi
+              if sudo test -f "$RUNNER_TEMP/punk-fc-dhcp.log"; then
+                  sudo cat "$RUNNER_TEMP/punk-fc-dhcp.log" > "$RUNNER_TEMP/microvm-results/dhcp.log"
+              fi
+              ip neigh show dev punkfc0 || true
+              sudo ip link delete punkfc0 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          sudo ip tuntap add dev punkfc0 mode tap user "$(id -un)"
+          sudo ip addr add 172.31.42.1/24 dev punkfc0
+          sudo ip link set punkfc0 up
+          reservations=()
+          for address in $(seq 2 11); do
+              printf -v reservation -- '--dhcp-host=02:00:00:00:42:%02x,172.31.42.%d' "$address" "$address"
+              reservations+=("$reservation")
+          done
+          sudo dnsmasq --conf-file=/dev/null --interface=punkfc0 --bind-interfaces \
+              --port=0 --dhcp-range=172.31.42.2,static,255.255.255.0,1h \
+              "${reservations[@]}" --log-dhcp \
+              --dhcp-leasefile="$RUNNER_TEMP/punk-fc-dhcp.leases" \
+              --pid-file="$RUNNER_TEMP/punk-fc-dnsmasq.pid" \
+              --log-facility="$RUNNER_TEMP/punk-fc-dhcp.log"
+
+          docker run -d --name punk-fc-mongo -p 172.31.42.1:27017:27017 \
+              mongo:7@sha256:9cd8fe3671ece58fce719a18daf16aab516a971f5f5ba59bed330ae10778c20f \
+              --replSet rs0 --bind_ip_all
+          for i in $(seq 60); do
+              docker exec punk-fc-mongo mongosh --quiet --eval 'db.runCommand({ping:1}).ok' >/dev/null 2>&1 && break
+              sleep 1
+          done
+          docker exec punk-fc-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0", members:[{_id:0,host:"localhost:27017"}]})'
+          for i in $(seq 60); do
+              docker exec punk-fc-mongo mongosh --quiet --eval 'quit(db.hello().isWritablePrimary ? 0 : 1)' && break
+              sleep 1
+          done
+          docker exec punk-fc-mongo mongosh --quiet --eval 'quit(db.hello().isWritablePrimary ? 0 : 1)'
+          python3 test/firecracker-hermit.py \
+              "$FIRECRACKER_BIN" \
+              "$loader" "$RUNNER_TEMP/hermit-target/x86_64-unknown-hermit/release/punk-shortener-mongo" \
+              "$RUNNER_TEMP/microvm-results"
 
       - name: Upload runner evidence
         if: always()

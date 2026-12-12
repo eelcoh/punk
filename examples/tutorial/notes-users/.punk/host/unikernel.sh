@@ -54,6 +54,17 @@ port=${PORT:-8080}
 url=${DATABASE_URL:-postgres://notes_app@10.0.2.2/notes?sslmode=disable}
 owner_url=${DATABASE_OWNER_URL:-postgres://$(id -un)@10.0.2.2/notes?sslmode=disable}
 
+log_level=${HERMIT_LOG_LEVEL_FILTER:-Warn}
+log_level_lower=$(printf '%s' "$log_level" | tr '[:upper:]' '[:lower:]')
+case "$log_level_lower" in
+    off) loader_log=error ;;
+    error|warn|info|debug|trace) loader_log=$log_level_lower ;;
+    *)
+        echo "unikernel.sh: invalid HERMIT_LOG_LEVEL_FILTER '$log_level' (expected Off, Error, Warn, Info, Debug, or Trace)" >&2
+        exit 1
+        ;;
+esac
+
 # The app's settings that are set here, as `env=NAME=value` for the kernel's
 # command line (so a value can't have spaces). Custom CA certificates
 # (DATABASE_CA or ca.pem) are embedded at build time by build.rs instead.

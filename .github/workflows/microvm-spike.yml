@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      HERMIT_LOADER_SHA256: b90118227521ada67e7eb5b38f3be946d3625da4f667c30a2a17e889521f7e58
+      HERMIT_LOADER_SHA256: 56d1395067c076f97a03f384811eb7c6cf9092dff622a72677e5799bfcf88262
     steps:
       - name: Record host and verify the Firecracker release
         shell: bash
@@ -110,8 +110,8 @@ jobs:
       - name: Verify the Hermit Firecracker loader
         shell: bash
         run: |
-          loader="$RUNNER_TEMP/hermit-loader-x86_64-fc"
-          curl -fsSL https://github.com/hermit-os/loader/releases/download/v0.5.6/hermit-loader-x86_64-fc -o "$loader"
+          loader="$RUNNER_TEMP/hermit-loader-x86_64-linux"
+          curl -fsSL https://github.com/hermit-os/loader/releases/download/v0.5.8/hermit-loader-x86_64-linux -o "$loader"
           printf '%s  %s\n' "$HERMIT_LOADER_SHA256" "$loader" | sha256sum --check
 
       - name: Boot the minimal Hermit guest under Firecracker
@@ -132,7 +132,7 @@ jobs:
           config, temp = map(Path, sys.argv[1:])
           machine = {
               "boot-source": {
-                  "kernel_image_path": str(temp / "hermit-loader-x86_64-fc"),
+                  "kernel_image_path": str(temp / "hermit-loader-x86_64-linux"),
                   "initrd_path": str(temp / "hermit-target/x86_64-unknown-hermit/release/boot_probe"),
                   "boot_args": "",
               },
@@ -184,7 +184,7 @@ jobs:
               echo 'Skipping the Firecracker guest because KVM is unavailable.'
               exit 0
           fi
-          loader="$RUNNER_TEMP/hermit-loader-x86_64-fc"
+          loader="$RUNNER_TEMP/hermit-loader-x86_64-linux"
 
           sudo apt-get update -q
           sudo apt-get install -y -q dnsmasq-base

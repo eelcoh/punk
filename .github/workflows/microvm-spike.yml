@@ -9,6 +9,7 @@ on:
         options:
           - shortener
           - minimal
+          - minimal-firecracker-1.15
         default: shortener
 
 permissions:
@@ -21,12 +22,18 @@ jobs:
     timeout-minutes: 30
     env:
       HERMIT_LOADER_SHA256: b90118227521ada67e7eb5b38f3be946d3625da4f667c30a2a17e889521f7e58
-      FIRECRACKER_VERSION: v1.18.0
-      FIRECRACKER_SHA256: 1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd
     steps:
       - name: Record host and verify the Firecracker release
         shell: bash
+        env:
+          GUEST: ${{ inputs.guest }}
         run: |
+          version=v1.18.0
+          sha256=1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd
+          if [ "$GUEST" = minimal-firecracker-1.15 ]; then
+              version=v1.15.0
+              sha256=00cadf7f21e709e939dc0c8d16e2d2ce7b975a62bec6c50f74b421cc8ab3cab4
+          fi
           RESULTS_DIR="$RUNNER_TEMP/microvm-results"
           mkdir -p "$RESULTS_DIR"
           {
@@ -35,15 +42,16 @@ jobs:
               lscpu
           } > "$RESULTS_DIR/host.txt"
 
-          asset="firecracker-$FIRECRACKER_VERSION-x86_64.tgz"
+          asset="firecracker-$version-x86_64.tgz"
           archive="$RUNNER_TEMP/$asset"
           curl --fail --silent --show-error --location \
-              "https://github.com/firecracker-microvm/firecracker/releases/download/$FIRECRACKER_VERSION/$asset" \
+              "https://github.com/firecracker-microvm/firecracker/releases/download/$version/$asset" \
               --output "$archive"
-          printf '%s  %s\n' "$FIRECRACKER_SHA256" "$archive" | sha256sum --check
-          member="release-$FIRECRACKER_VERSION-x86_64/firecracker-$FIRECRACKER_VERSION-x86_64"
+          printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check
+          member="release-$version-x86_64/firecracker-$version-x86_64"
           tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP" "$member"
           "$RUNNER_TEMP/$member" --version | tee "$RESULTS_DIR/firecracker.txt"
+          printf 'FIRECRACKER_BIN=%s\n' "$RUNNER_TEMP/$member" >> "$GITHUB_ENV"
 
       - name: Check that the runner user can access KVM
         shell: bash
@@ -85,7 +93,7 @@ jobs:
           sh tools/new/server/unikernel.sh --install-std "$rust"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/hermit-target"
           export HERMIT_LOG_LEVEL_FILTER=Warn
-          if [ "$GUEST" = minimal ]; then
+          if [ "$GUEST" != shortener ]; then
               cargo +"$rust" build --manifest-path test/hermit-boot-probe/Cargo.toml \
                   --locked --release --target x86_64-unknown-hermit
               exit 0
@@ -108,7 +116,7 @@ jobs:
 
       - name: Boot the minimal Hermit guest under Firecracker
         id: firecracker-probe
-        if: inputs.guest == 'minimal'
+        if: inputs.guest != 'shortener'
         shell: bash
         run: |
           if ! grep -Fxq 'KVM available: API version 12' "$RUNNER_TEMP/microvm-results/kvm.txt"; then
@@ -133,10 +141,9 @@ jobs:
           }
           config.write_text(json.dumps(machine))
           PY
-          fc="$RUNNER_TEMP/release-$FIRECRACKER_VERSION-x86_64/firecracker-$FIRECRACKER_VERSION-x86_64"
           log="$RUNNER_TEMP/microvm-results/hermit-minimal.log"
           status=0
-          timeout 20s "$fc" --no-api --config-file "$config" > "$log" 2>&1 || status=$?
+          timeout 20s "$FIRECRACKER_BIN" --no-api --config-file "$config" > "$log" 2>&1 || status=$?
           tail -n 50 "$log"
           echo "Firecracker exit status: $status"
           grep -Fxq 'punk-hermit-ready' < <(tr -d '\r' < "$log")
@@ -211,7 +218,7 @@ jobs:
           done
           docker exec punk-fc-mongo mongosh --quiet --eval 'quit(db.hello().isWritablePrimary ? 0 : 1)'
           python3 test/firecracker-hermit.py \
-              "$RUNNER_TEMP/release-$FIRECRACKER_VERSION-x86_64/firecracker-$FIRECRACKER_VERSION-x86_64" \
+              "$FIRECRACKER_BIN" \
               "$loader" "$RUNNER_TEMP/hermit-target/x86_64-unknown-hermit/release/punk-shortener-mongo" \
               "$RUNNER_TEMP/microvm-results"
 

@@ -1,0 +1,103 @@
+"""Measure fresh Firecracker boots of the Hermit Mongo shortener."""
+
+import hashlib
+import json
+import statistics
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+
+def metadata(path):
+    with path.open("rb") as stream:
+        return {"bytes": path.stat().st_size, "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
+
+
+def peak_rss(pid):
+    for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+        if line.startswith("VmHWM:"):
+            return int(line.split()[1])
+    raise RuntimeError(f"Firecracker PID {pid} has no VmHWM")
+
+
+def boot(firecracker, config, results, index):
+    http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with (results / f"firecracker-serial-{index}.log").open("wb") as serial:
+        start = time.monotonic()
+        vm = subprocess.Popen(
+            [firecracker, "--enable-pci", "--no-api", "--config-file", str(config)],
+            stdout=serial,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            while time.monotonic() - start < 90:
+                if vm.poll() is not None:
+                    raise RuntimeError(f"Firecracker exited with status {vm.returncode}")
+                try:
+                    with http.open("http://172.31.42.2:8080/stats", timeout=1) as response:
+                        if response.status == 200 and response.read():
+                            return {
+                                "boot_to_response_ms": round((time.monotonic() - start) * 1000, 2),
+                                "peak_vmm_rss_kib": peak_rss(vm.pid),
+                            }
+                except (urllib.error.URLError, TimeoutError, ConnectionError):
+                    pass
+                time.sleep(0.05)
+            raise RuntimeError("The Hermit shortener did not return HTTP 200 on /stats")
+        finally:
+            if vm.poll() is None:
+                vm.terminate()
+                try:
+                    vm.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    vm.kill()
+                    vm.wait()
+
+
+def main():
+    firecracker, loader, guest, results = map(lambda value: Path(value).resolve(), sys.argv[1:])
+    config = results / "firecracker-hermit.json"
+    config.write_text(json.dumps({
+        "boot-source": {
+            "kernel_image_path": str(loader),
+            "initrd_path": str(guest),
+            # The disposable Mongo on the isolated tap has no credentials.
+            "boot_args": (
+                "env=MONGO_URL=mongodb://172.31.42.1:27017/?replicaSet=rs0&directConnection=true&tls=false "
+                "env=MONGO_DATABASE=firecracker_spike env=PORT=8080 env=BASE_URL=http://172.31.42.2:8080"
+            ),
+        },
+        "drives": [],
+        "machine-config": {"vcpu_count": 1, "mem_size_mib": 256, "smt": False},
+        "network-interfaces": [{
+            "iface_id": "eth0", "host_dev_name": "punkfc0", "guest_mac": "02:00:00:00:42:02"
+        }],
+    }, indent=2) + "\n")
+    runs = []
+    report = {
+        "backend": "Firecracker KVM with the Hermit Firecracker loader",
+        "vcpu_count": 1,
+        "guest_memory_mib": 256,
+        "guest_elf": metadata(guest),
+        "loader": metadata(loader),
+        "runs": runs,
+    }
+    # Record artifact metadata even when the guest does not complete boot.
+    report_file = results / "firecracker-hermit-results.json"
+    report_file.write_text(json.dumps(report, indent=2) + "\n")
+    for index in range(1, 11):
+        result = boot(firecracker, config, results, index)
+        runs.append(result)
+        print(f"Boot {index}: {result}", flush=True)
+        report_file.write_text(json.dumps(report, indent=2) + "\n")
+    samples = [run["boot_to_response_ms"] for run in runs]
+    report["median_boot_to_response_ms"] = statistics.median(samples)
+    report["max_boot_to_response_ms"] = max(samples)
+    report_file.write_text(json.dumps(report, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

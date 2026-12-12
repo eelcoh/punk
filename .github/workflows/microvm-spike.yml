@@ -10,7 +10,7 @@ jobs:
   runner:
     name: Verify the Firecracker runner
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     env:
       FIRECRACKER_VERSION: v1.18.0
       FIRECRACKER_SHA256: 1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd
@@ -61,6 +61,72 @@ jobs:
               raise SystemExit(f"Unexpected KVM API version: {version}")
           print(f"KVM available: API version {version}")
           PY
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+      - uses: ./.github/actions/setup-zig
+        with:
+          cache-outputs: 'true'
+      - name: Build the compiler and Hermit Mongo shortener
+        shell: bash
+        run: |
+          zig build
+          host=examples/shortener-mongo/.punk/host
+          rust=$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' "$host/rust-toolchain.toml")
+          sh tools/new/server/unikernel.sh --install-std "$rust"
+          export PUNK="$PWD/zig-out/bin/punk"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/hermit-target"
+          export HERMIT_LOG_LEVEL_FILTER=Warn
+          cd "$host"
+          cargo build --locked --release --target x86_64-unknown-hermit
+
+      - name: Measure the Hermit Mongo shortener under Firecracker
+        shell: bash
+        env:
+          HERMIT_LOADER_SHA256: b90118227521ada67e7eb5b38f3be946d3625da4f667c30a2a17e889521f7e58
+        run: |
+          if ! grep -Fxq 'KVM available: API version 12' "$RUNNER_TEMP/microvm-results/kvm.txt"; then
+              echo 'Skipping the Firecracker guest because KVM is unavailable.'
+              exit 0
+          fi
+          loader="$RUNNER_TEMP/hermit-loader-x86_64-fc"
+          curl -fsSL https://github.com/hermit-os/loader/releases/download/v0.5.6/hermit-loader-x86_64-fc -o "$loader"
+          printf '%s  %s\n' "$HERMIT_LOADER_SHA256" "$loader" | sha256sum --check
+
+          sudo apt-get update -q
+          sudo apt-get install -y -q dnsmasq-base
+          cleanup() {
+              docker rm -f punk-fc-mongo >/dev/null 2>&1 || true
+              if [ -f "$RUNNER_TEMP/punk-fc-dnsmasq.pid" ]; then
+                  sudo kill "$(cat "$RUNNER_TEMP/punk-fc-dnsmasq.pid")" || true
+              fi
+              sudo ip link delete punkfc0 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          sudo ip tuntap add dev punkfc0 mode tap user "$(id -un)"
+          sudo ip addr add 172.31.42.1/24 dev punkfc0
+          sudo ip link set punkfc0 up
+          sudo dnsmasq --conf-file=/dev/null --interface=punkfc0 --bind-interfaces \
+              --port=0 --dhcp-range=172.31.42.2,172.31.42.2,255.255.255.0,1h \
+              --dhcp-host=02:00:00:00:42:02,172.31.42.2 \
+              --pid-file="$RUNNER_TEMP/punk-fc-dnsmasq.pid"
+
+          docker run -d --name punk-fc-mongo -p 172.31.42.1:27017:27017 \
+              mongo:7@sha256:9cd8fe3671ece58fce719a18daf16aab516a971f5f5ba59bed330ae10778c20f \
+              --replSet rs0 --bind_ip_all
+          for i in $(seq 60); do
+              docker exec punk-fc-mongo mongosh --quiet --eval 'db.runCommand({ping:1}).ok' >/dev/null 2>&1 && break
+              sleep 1
+          done
+          docker exec punk-fc-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0", members:[{_id:0,host:"localhost:27017"}]})'
+          for i in $(seq 60); do
+              docker exec punk-fc-mongo mongosh --quiet --eval 'quit(db.hello().isWritablePrimary ? 0 : 1)' && break
+              sleep 1
+          done
+          docker exec punk-fc-mongo mongosh --quiet --eval 'quit(db.hello().isWritablePrimary ? 0 : 1)'
+          python3 test/firecracker-hermit.py \
+              "$RUNNER_TEMP/release-$FIRECRACKER_VERSION-x86_64/firecracker-$FIRECRACKER_VERSION-x86_64" \
+              "$loader" "$RUNNER_TEMP/hermit-target/x86_64-unknown-hermit/release/punk-shortener-mongo" \
+              "$RUNNER_TEMP/microvm-results"
 
       - name: Upload runner evidence
         if: always()

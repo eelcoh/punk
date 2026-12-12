@@ -29,4 +29,4 @@ sequentially, following the format of [ADR 0009](0009-request-isolation.md).
 | [0022](0022-toolchain-simplification.md) | A Simpler Toolchain While Keeping Roc | Accepted (2026-12-11) | Roadmap G, [ADR 0015](0015-project-layout-and-commands.md) |
 | [0023](0023-ambit-roc-platforms.md) | ambit as the Foundation for Roc Platforms | Accepted (2026-12-11) | [#8](https://github.com/eelcoh/punk/issues/8) |
 | [0024](0024-query-ir-rendered-by-platform.md) | Query Pipelines as Typed Data, Rendered by the Platform | Accepted (2026-12-11) | [#19](https://github.com/eelcoh/punk/issues/19) |
-| [0025](0025-request-needs-and-middleware.md) | Request Needs, Wrapper Middleware and One Error Boundary for JSON APIs | Proposed | [#57](https://github.com/eelcoh/punk/issues/57), [#215](https://github.com/eelcoh/punk/issues/215) |
+| [0025](0025-request-needs-and-middleware.md) | Request Needs, Wrapper Middleware and One Error Boundary for JSON APIs | Accepted (2026-12-12) | [#57](https://github.com/eelcoh/punk/issues/57), [#215](https://github.com/eelcoh/punk/issues/215) |

@@ -1,6 +1,6 @@
 # ADR 0025: Request Needs, Wrapper Middleware and One Error Boundary for JSON APIs
 
-- **Status**: Proposed (2026-12-12)
+- **Status**: Accepted (2026-12-12)
 - **Context**: Research issue [#57](https://github.com/eelcoh/punk/issues/57) (Elm-style request lifecycle for the JSON API), robust JSON API priority [#19](https://github.com/eelcoh/punk/issues/19), typed routing ([#26](https://github.com/eelcoh/punk/issues/26), PR #32), JWT tutorial chapter (PR #73)
 - **Related**: [ADR 0009](0009-request-isolation.md) (request boundary), [ADR 0021](0021-keep-roc-as-backend.md) (Roc stays the engine: fixed-arity functions), [ADR 0024](0024-query-ir-rendered-by-platform.md) (queries as data), [#215](https://github.com/eelcoh/punk/issues/215) (curried function values)
 

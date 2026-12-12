@@ -34,15 +34,21 @@ selected by RuntimeClass. [OCI Image Specification](https://github.com/openconta
 
 Sources for the runtime and license comparison. [Hermit loader](https://github.com/hermit-os/loader/tree/v0.5.6) · [Firecracker host requirements](https://github.com/firecracker-microvm/firecracker/blob/main/docs/getting-started.md) · [Firecracker MMDS](https://github.com/firecracker-microvm/firecracker/blob/main/docs/mmds/mmds-user-guide.md) · [libkrun](https://github.com/containers/libkrun) · [crun krun backend](https://github.com/containers/crun/blob/main/krun.1.md) · [Unikraft license](https://github.com/unikraft/unikraft/blob/staging/COPYING.md) · [KraftKit](https://github.com/unikraft/kraftkit) · [Nanos](https://github.com/nanovms/nanos) · [OPS](https://github.com/nanovms/ops)
 
-## First boot attempt
+## Firecracker boot attempts
 
 The runner verified KVM API version 12. The pinned Firecracker loader
 parsed and loaded the existing shortener ELF and entered the Hermit kernel.
 With the QEMU guest profile (ACPI and PCI) and Firecracker's PCI option,
 the VMM then reported an unexpected vCPU shutdown before the first HTTP
 response. The comparison build keeps the same app and uses Hermit's
-virtio-MMIO driver with ACPI and PCI disabled. Its result is pending.
-[First boot run](https://github.com/eelcoh/punk/actions/runs/49003606091) · [Serial log artifact](https://github.com/eelcoh/punk/actions/runs/49003606091/artifacts/16628888899)
+virtio-MMIO driver with ACPI and PCI disabled. Firecracker exposed the
+network device over virtio-MMIO, and the loader again entered the Hermit
+kernel. The VMM reported the same vCPU shutdown before any kernel console
+output or HTTP response. Both attempts ended before a boot-to-response or
+steady-state memory measurement could be taken. A minimal Hermit guest
+without a network device would help isolate the failure from the
+shortener and its network setup.
+[First boot run](https://github.com/eelcoh/punk/actions/runs/49003606091) · [Serial log artifact](https://github.com/eelcoh/punk/actions/runs/49003606091/artifacts/16628888899) · [MMIO boot run](https://github.com/eelcoh/punk/actions/runs/49016554410)
 
 ## Proposed decision
 

@@ -45,9 +45,14 @@ virtio-MMIO driver with ACPI and PCI disabled. Firecracker exposed the
 network device over virtio-MMIO, and the loader again entered the Hermit
 kernel. The VMM reported the same vCPU shutdown before any kernel console
 output or HTTP response. Both attempts ended before a boot-to-response or
-steady-state memory measurement could be taken. A minimal Hermit guest
-without a network device would help isolate the failure from the
-shortener and its network setup.
+steady-state memory measurement could be taken.
+
+A standalone Hermit 0.13.2 guest with no application dependencies or
+virtual network device built successfully and reproduced the same vCPU
+shutdown before it printed its readiness marker. The shortener and its
+network setup are therefore unnecessary to reproduce the symptom. The
+cause of the shutdown is still open.
+[Minimal guest run](https://github.com/eelcoh/punk/actions/runs/49021379283)
 [First boot run](https://github.com/eelcoh/punk/actions/runs/49003606091) · [Serial log artifact](https://github.com/eelcoh/punk/actions/runs/49003606091/artifacts/16628888899) · [MMIO boot run](https://github.com/eelcoh/punk/actions/runs/49016554410)
 
 ## Proposed decision

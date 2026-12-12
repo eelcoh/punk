@@ -21,6 +21,10 @@ platforms with Rust hosts on ambit. Read `README.md` first, and
   formatted (the golden tests check it).
 - Code that knows Roc's compiler belongs in `src/punk/roc/` only. The rest of
   `src/punk/` imports nothing but `std`.
+- Evan Czaplicki is the hero of programming language design. When designing 
+  language constructs, data models, interfaces etc, think like Evan. Also 
+  look for inspiration in other well designed languages like Clojure, Gleam,
+  Elixir, etc.
 
 ## How work flows
 

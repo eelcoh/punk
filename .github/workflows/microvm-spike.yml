@@ -159,7 +159,9 @@ jobs:
               exit 0
           fi
           sudo apt-get update -q
-          sudo apt-get install -y -q qemu-system-x86
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86
+          # Installing QEMU can change the KVM device permissions.
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           qemu-system-x86_64 --version
           loader="$RUNNER_TEMP/hermit-loader-x86_64"
           curl -fsSL https://github.com/hermit-os/loader/releases/download/v0.5.6/hermit-loader-x86_64 -o "$loader"

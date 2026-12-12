@@ -1,0 +1,71 @@
+name: MicroVM deployment spike
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runner:
+    name: Verify the Firecracker runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FIRECRACKER_VERSION: v1.18.0
+      FIRECRACKER_SHA256: 1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd
+    steps:
+      - name: Record host and verify the Firecracker release
+        shell: bash
+        run: |
+          RESULTS_DIR="$RUNNER_TEMP/microvm-results"
+          mkdir -p "$RESULTS_DIR"
+          {
+              printf 'commit=%s\nrunner=%s\n' "$GITHUB_SHA" "$RUNNER_OS"
+              uname -a
+              lscpu
+          } > "$RESULTS_DIR/host.txt"
+
+          asset="firecracker-$FIRECRACKER_VERSION-x86_64.tgz"
+          archive="$RUNNER_TEMP/$asset"
+          curl --fail --silent --show-error --location \
+              "https://github.com/firecracker-microvm/firecracker/releases/download/$FIRECRACKER_VERSION/$asset" \
+              --output "$archive"
+          printf '%s  %s\n' "$FIRECRACKER_SHA256" "$archive" | sha256sum --check
+          member="release-$FIRECRACKER_VERSION-x86_64/firecracker-$FIRECRACKER_VERSION-x86_64"
+          tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP" "$member"
+          "$RUNNER_TEMP/$member" --version | tee "$RESULTS_DIR/firecracker.txt"
+
+      - name: Check that the runner user can access KVM
+        shell: bash
+        run: |
+          RESULTS_DIR="$RUNNER_TEMP/microvm-results"
+          if [ ! -c /dev/kvm ]; then
+              echo 'KVM unavailable: /dev/kvm is absent.' | tee "$RESULTS_DIR/kvm.txt"
+              exit 0
+          fi
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+              sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          python3 - <<'PY' | tee "$RESULTS_DIR/kvm.txt"
+          import fcntl
+          import os
+
+          # KVM_GET_API_VERSION on the x86-64 Linux runner.
+          device = os.open("/dev/kvm", os.O_RDWR | os.O_CLOEXEC)
+          try:
+              version = fcntl.ioctl(device, 0xAE00)
+          finally:
+              os.close(device)
+          if version != 12:
+              raise SystemExit(f"Unexpected KVM API version: {version}")
+          print(f"KVM available: API version {version}")
+          PY
+
+      - name: Upload runner evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # ratchet:actions/upload-artifact@v7.0.2
+        with:
+          name: microvm-runner
+          path: ${{ runner.temp }}/microvm-results
+          if-no-files-found: error

@@ -66,7 +66,7 @@ jobs:
       - uses: ./.github/actions/setup-zig
         with:
           cache-outputs: 'true'
-      - name: Build the compiler and Hermit Mongo shortener
+      - name: Build the compiler and Hermit Mongo shortener (MMIO)
         shell: bash
         run: |
           zig build
@@ -77,6 +77,10 @@ jobs:
           export CARGO_TARGET_DIR="$RUNNER_TEMP/hermit-target"
           export HERMIT_LOG_LEVEL_FILTER=Warn
           cd "$host"
+          # The QEMU example selects the PCI driver at compile time. Use the
+          # upstream Firecracker-style MMIO transport for this comparison.
+          sed -i 's/"acpi", "pci", "tcp"/"tcp"/' Cargo.toml
+          grep -E '^hermit = .*features = \["tcp", "dhcpv4", "dns", "virtio-net"\]' Cargo.toml
           cargo build --locked --release --target x86_64-unknown-hermit
 
       - name: Measure the Hermit Mongo shortener under Firecracker

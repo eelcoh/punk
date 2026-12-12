@@ -24,11 +24,12 @@ def peak_rss(pid):
 
 
 def boot(firecracker, config, results, index):
+    serial_path = results / f"firecracker-serial-{index}.log"
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with (results / f"firecracker-serial-{index}.log").open("wb") as serial:
+    with serial_path.open("wb") as serial:
         start = time.monotonic()
         vm = subprocess.Popen(
-            [firecracker, "--enable-pci", "--no-api", "--config-file", str(config)],
+            [firecracker, "--no-api", "--config-file", str(config)],
             stdout=serial,
             stderr=subprocess.STDOUT,
         )
@@ -79,6 +80,7 @@ def main():
     runs = []
     report = {
         "backend": "Firecracker KVM with the Hermit Firecracker loader",
+        "guest_profile": "virtio-mmio without pci or acpi",
         "vcpu_count": 1,
         "guest_memory_mib": 256,
         "guest_elf": metadata(guest),
@@ -89,7 +91,14 @@ def main():
     report_file = results / "firecracker-hermit-results.json"
     report_file.write_text(json.dumps(report, indent=2) + "\n")
     for index in range(1, 11):
-        result = boot(firecracker, config, results, index)
+        try:
+            result = boot(firecracker, config, results, index)
+        except RuntimeError as error:
+            serial = results / f"firecracker-serial-{index}.log"
+            print("\n".join(serial.read_text(errors="replace").splitlines()[-50:]), flush=True)
+            runs.append({"error": str(error)})
+            report_file.write_text(json.dumps(report, indent=2) + "\n")
+            raise
         runs.append(result)
         print(f"Boot {index}: {result}", flush=True)
         report_file.write_text(json.dumps(report, indent=2) + "\n")

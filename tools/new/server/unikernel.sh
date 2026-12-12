@@ -18,8 +18,17 @@
 set -eu
 cd "$(dirname "$0")"
 
+install_std_only=false
+case "$#:${1:-}" in
+    0:) ;;
+    1:--install-std | 2:--install-std) install_std_only=true ;;
+    *)
+        echo "Usage: sh unikernel.sh [--install-std [RUST_CHANNEL]]" >&2
+        exit 2 ;;
+esac
+
 target=x86_64-unknown-hermit
-rust=@rust@
+rust=${2:-@rust@}
 # Hermit download pins (kept in sync by test/new.sh).
 loader_version=v0.5.6 # compatible with kernel 0.13.2
 loader_commit=f9ae41b253ab3418ae0080bdf5276cbdff9492ac
@@ -41,6 +50,37 @@ download_verified() {
 }
 # End Hermit download pins.
 port=${PORT:-8080}
+
+install_hermit_std() {
+    if [ "$install_std_only" = true ] && [ "$rust" != "$std_rust" ]; then
+        echo "unikernel.sh: no pinned Hermit standard library for Rust $rust" >&2
+        exit 1
+    fi
+    rustup toolchain list | grep -q "^$rust-" || rustup toolchain install "$rust" --profile minimal
+    sysroot=$(rustup run "$rust" rustc --print sysroot)
+    if [ ! -d "$sysroot/lib/rustlib/$target" ]; then
+        echo "Adding Rust's standard library for Hermit to Rust $rust ..."
+        std=rust-std-$rust-$target
+        if [ "$rust" != "$std_rust" ]; then
+            echo "unikernel.sh: no pinned Hermit standard library for Rust $rust" >&2
+            exit 1
+        fi
+        (
+            tmp=$(mktemp -d)
+            trap 'rm -rf "$tmp"' EXIT
+            download_verified "$tmp/$std.tar.gz" \
+                "https://github.com/hermit-os/rust-std-hermit/releases/download/$std_rust/$std.tar.gz" "$std_sha256"
+            tar xzf "$tmp/$std.tar.gz" -C "$tmp"
+            cd "$tmp"
+            rustup run "$rust" "./$std/install.sh" > /dev/null
+        )
+    fi
+}
+
+if [ "$install_std_only" = true ]; then
+    install_hermit_std
+    exit 0
+fi
 
 log_level=${HERMIT_LOG_LEVEL_FILTER:-Warn}
 log_level_lower=$(printf '%s' "$log_level" | tr '[:upper:]' '[:lower:]')
@@ -67,25 +107,7 @@ command -v qemu-system-x86_64 > /dev/null || {
     exit 1
 }
 
-rustup toolchain list | grep -q "^$rust-" || rustup toolchain install "$rust" --profile minimal
-sysroot=$(rustup run "$rust" rustc --print sysroot)
-if [ ! -d "$sysroot/lib/rustlib/$target" ]; then
-    echo "Adding Rust's standard library for Hermit to Rust $rust ..."
-    std=rust-std-$rust-$target
-    if [ "$rust" != "$std_rust" ]; then
-        echo "unikernel.sh: no pinned Hermit standard library for Rust $rust" >&2
-        exit 1
-    fi
-    (
-        tmp=$(mktemp -d)
-        trap 'rm -rf "$tmp"' EXIT
-        download_verified "$tmp/$std.tar.gz" \
-            "https://github.com/hermit-os/rust-std-hermit/releases/download/$std_rust/$std.tar.gz" "$std_sha256"
-        tar xzf "$tmp/$std.tar.gz" -C "$tmp"
-        cd "$tmp"
-        rustup run "$rust" "./$std/install.sh" > /dev/null
-    )
-fi
+install_hermit_std
 
 # Build hermit-loader from the pinned source with LOADER_LOG=$loader_log: the
 # prebuilt release binary uses LOADER_LOG=Info, which dumps Multiboot

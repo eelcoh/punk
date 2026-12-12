@@ -4,15 +4,6 @@ You need a terminal (Terminal.app is fine) and an internet connection. These
 steps are for macOS on Apple silicon or Intel. On Linux, use your package
 manager instead of Homebrew; the rest is the same.
 
-## The developer tools
-
-Rust needs Apple's linker. If you have never installed Xcode or its
-command-line tools:
-
-```sh
-xcode-select --install
-```
-
 ## punk
 
 ```sh
@@ -58,18 +49,27 @@ code --install-extension ~/Downloads/punk-lang-*.vsix
 (Once the extension is on the Marketplace, searching for **punk-lang** in
 the Extensions view does the same.)
 
-## Rust
+## Choose the tools for your project
 
-A punk server runs on a small Rust program, which `cargo` builds for you.
-Install Rust with rustup:
+CLI apps and packages use the punk release. Server and TUI apps also use
+the Rust toolchain pinned in the generated `.punk/host/rust-toolchain.toml`.
+On macOS, those hosts need Apple's linker. If it is missing, run
+`xcode-select --install`.
+
+From the project directory:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-source ~/.cargo/env
+punk doctor
+punk setup
 ```
 
-The first build of an app downloads the exact Rust version the platform
-uses, so you don't have to pick one.
+`doctor` reports missing tools and their fixes. `setup` shows the commands
+and asks before running them. For deployment, add `--hermit` to check
+Hermit Rust std and QEMU or `--docker` to check Docker.
+
+Contributors building the compiler need Zig 0.17.1. For host-only changes,
+use Rust and set `PUNK=/absolute/path/to/punk` when running Cargo in the
+host directory to use an installed punk release.
 
 ## Postgres
 

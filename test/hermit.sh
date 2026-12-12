@@ -549,7 +549,7 @@ PGOPTIONS=--client-min-messages=warning psql -v ON_ERROR_STOP=1 -q "$PUNK_TEST_P
     -c "DROP DATABASE IF EXISTS nu" \
     -c "CREATE DATABASE nu OWNER nuo"
 psql -v ON_ERROR_STOP=1 -q "${PUNK_TEST_POSTGRES%/*}/nu" \
-    -c "ALTER SCHEMA public OWNER TO no"
+    -c "ALTER SCHEMA public OWNER TO nuo"
 
 jwt_key=notes-users-test-key-012345678901
 log="$work/notes-users.log"

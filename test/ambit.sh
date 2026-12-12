@@ -7,6 +7,10 @@
 set -eu
 
 root=$(pwd)
+python3 test/ambit-pins.py "$(sh tools/new/ambit-rev.sh "$root")"
+if [ "${1:-}" = --pins-only ]; then
+    exit 0
+fi
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/ambit}"
 case "$CARGO_TARGET_DIR" in
     /*) ;;

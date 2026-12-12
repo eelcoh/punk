@@ -120,7 +120,7 @@ if [ -f "$here/../../build.zig" ]; then
     # The punk repository.
     root=$(cd "$here/../.." && pwd)
     share=$root
-    ambit_rev=$(sed -n 's/^ambit-caps = .*rev = "\([0-9a-f]*\)".*/\1/p' "$root/platforms/server/host/Cargo.toml")
+    ambit_rev=$(sh "$here/ambit-rev.sh" "$root")
     toolchain="$root/platforms/server/host/rust-toolchain.toml"
     punk_dep() { printf 'path = "%s/%s"' "$root" "$1"; }
     # The crate's path dependencies aren't in a container's build: its
@@ -236,11 +236,7 @@ if [ "$kind" = server ] || [ "$kind" = tui ]; then
     cp "$toolchain" "$crate_dir/rust-toolchain.toml"
     # The names change the length of lines: let rustfmt lay them out.
     if command -v cargo > /dev/null; then
-        if [ "${PUNK_SCAFFOLD_PREVIEW:-}" = 1 ]; then
-            (cd "$crate_dir" && RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo fmt > /dev/null 2>&1) || true
-        else
-            (cd "$crate_dir" && cargo fmt > /dev/null 2>&1) || true
-        fi
+        (cd "$crate_dir" && RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo fmt > /dev/null 2>&1) || true
     fi
 fi
 mkdir -p "$folder/.claude/skills"

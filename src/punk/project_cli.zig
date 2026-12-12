@@ -5,7 +5,7 @@ const capabilities = @import("capabilities.zig");
 const project_run = @import("roc/project_run.zig");
 const toml = @import("toml.zig");
 
-const Command = enum { run, build, @"test", @"scaffold-name" };
+const Command = enum { run, build, @"test", @"scaffold-name", @"platform-name" };
 const Host = enum { server, tui };
 
 pub fn main(init: std.process.Init) void {
@@ -33,6 +33,12 @@ fn run(init: std.process.Init) !void {
         error.Invalid => fail("{s}:{d}: {s}", .{ capabilities.file_name, problem.line, problem.message }),
         else => return err,
     };
+    if (command == .@"platform-name") {
+        var buffer: [64]u8 = undefined;
+        var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
+        try stdout.interface.print("{s}\n", .{manifest.platform orelse "package"});
+        return stdout.interface.flush();
+    }
     if (command == .@"scaffold-name") {
         if (!std.mem.eql(u8, manifest.platform orelse "", "server"))
             fail("punk add db requires a server project", .{});

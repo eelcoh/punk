@@ -15,9 +15,13 @@ cd "$work"
 # Roc compares the cached package's path with the filesystem's spelling.
 work=$(pwd -P)
 "$punk" --help | grep -q '^Usage: punk <command>'
+help=$("$punk" --help)
+printf '%s\n' "$help" | grep -q '^  doctor '
+printf '%s\n' "$help" | grep -q '^  setup '
 "$punk" new cli hello
 (
     cd hello
+    "$punk" doctor | grep -F 'CLI projects need only punk.' -i
     test -f punk.toml
     "$punk" fmt --check src/Main.punk
     "$punk" check --json src/Main.punk
@@ -415,8 +419,45 @@ check_scaffold_lock() (
     fi
 )
 
+# Exercise toolchain reporting and consent without downloading a toolchain.
+mkdir "$work/doctor-bin"
+cat > "$work/doctor-bin/rustup" <<'EOF'
+#!/bin/sh
+case "$1" in
+    run) exit 1 ;;
+    toolchain)
+        [ "$2" = install ] || exit 99
+        printf '%s\n' "$3" > "$DOCTOR_INSTALL_LOG" ;;
+    *) exit 99 ;;
+esac
+EOF
+chmod +x "$work/doctor-bin/rustup"
+
+doctor_reports_rust() (
+    cd "$1"
+    export PATH="$work/doctor-bin:$PATH"
+    export DOCTOR_INSTALL_LOG="$work/doctor-install.log"
+    channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' .punk/host/rust-toolchain.toml)
+    if "$punk" doctor > "$work/doctor.out"; then
+        echo "doctor did not report missing Rust in $1" >&2
+        exit 1
+    fi
+    grep -qF "Rust $channel (pinned in .punk/host/rust-toolchain.toml)" "$work/doctor.out"
+    grep -qF "rustup toolchain install $channel" "$work/doctor.out"
+    if printf 'n\n' | "$punk" setup > "$work/setup.out"; then
+        echo "setup should report that Rust is still missing after declining" >&2
+        exit 1
+    fi
+    test ! -e "$DOCTOR_INSTALL_LOG"
+    grep -qF 'No changes made.' "$work/setup.out"
+    "$punk" setup --yes > "$work/setup.out"
+    test "$(cat "$DOCTOR_INSTALL_LOG")" = "$channel"
+    rm "$DOCTOR_INSTALL_LOG"
+)
+
 "$punk" new server hello-http
 check_scaffold_lock hello-http
+doctor_reports_rust hello-http
 (
     cd hello-http
     "$punk" add db postgres --dry-run > "$work/add-postgres.diff"
@@ -589,6 +630,7 @@ check_scaffold_lock add-db-mongo
 
 "$punk" new server --db postgres my-notes
 check_scaffold_lock my-notes
+doctor_reports_rust my-notes
 "$punk" fmt --check my-notes/src/Main.punk
 "$punk" check my-notes/src/Main.punk
 "$punk" check --schema my-notes/src/Main.punk | grep -q 'src/capabilities.json is up to date'

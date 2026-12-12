@@ -52,14 +52,16 @@ the same shim. A later option is to implement Runtime v2 directly, which
 would remove the runc-style shim process and give the binary direct control
 over log delivery and exit status.
 
-A provisional ambit API would accept OCI CLI arguments and a backend that
-can create, start, inspect, signal and delete a VM-backed task. Caller code
+The provisional adapter belongs in `ambit-roc`, as the microVM backend of
+the ambit server platform described in [ADR 0023](0023-ambit-roc-platforms.md).
+It would accept OCI CLI arguments and a backend that can create, start,
+inspect, signal and delete a VM-backed task. Caller code
 would supply the app artifact and explicitly authorized guest configuration.
 The backend would persist task state across CLI invocations and clean up
 resources after exit or failed startup. Verify an HTTP request, exit status,
 log delivery and orderly shutdown through the existing shim before
-expanding the interface. Any new ambit crate or API requires a separate
-ambit issue and Eelco's approval.
+expanding the interface. Changes to `ambit-roc` require a separate ambit
+issue and Eelco's approval. Ambit core keeps its existing API.
 
 If both proofs succeed, settle the build command in the accepted ADR.
 `punk build --target firecracker` could produce a boot artifact and VM
@@ -70,10 +72,11 @@ before allowing them to configure a VM.
 
 ## Consequences
 
-- Add a `workflow_dispatch`-only GitHub Actions workflow on `ubuntu-latest`.
-  Check for a usable `/dev/kvm`, install a pinned Firecracker release after
-  checking its SHA-256, boot both variants and upload the measurements as an
-  artifact. If the runner lacks KVM, record QEMU/TCG measurements as a
+- Register a `workflow_dispatch`-only GitHub Actions workflow on
+  `ubuntu-latest`. The [runner check](https://github.com/eelcoh/punk/pull/229)
+  verifies the pinned Firecracker release and records whether `/dev/kvm`
+  is usable. Extend it to boot both variants and upload the measurements
+  as an artifact. If the runner lacks KVM, record QEMU/TCG measurements as a
   relative comparison only and label them as unrepresentative of KVM.
 - Record the host CPU, guest memory allocation, vCPU count, runtime versions,
   artifact digest and database placement. Hold these constant across runs

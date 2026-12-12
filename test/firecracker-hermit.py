@@ -1,6 +1,7 @@
 """Measure fresh Firecracker boots of the Hermit Mongo shortener."""
 
 import hashlib
+import os
 import json
 import statistics
 import subprocess
@@ -92,10 +93,18 @@ def main():
     report_file.write_text(json.dumps(report, indent=2) + "\n")
     for index in range(1, 11):
         try:
+            # The runner can reset the KVM device ACL between fresh VMMs.
+            # Keep Firecracker itself under the unprivileged runner account.
+            if not os.access("/dev/kvm", os.R_OK | os.W_OK):
+                subprocess.run(
+                    ["sudo", "setfacl", "-m", f"u:{os.getuid()}:rw", "/dev/kvm"],
+                    check=True,
+                )
             result = boot(firecracker, config, results, index)
-        except RuntimeError as error:
+        except (RuntimeError, subprocess.CalledProcessError) as error:
             serial = results / f"firecracker-serial-{index}.log"
-            print("\n".join(serial.read_text(errors="replace").splitlines()[-50:]), flush=True)
+            if serial.is_file():
+                print("\n".join(serial.read_text(errors="replace").splitlines()[-50:]), flush=True)
             runs.append({"error": str(error)})
             report_file.write_text(json.dumps(report, indent=2) + "\n")
             raise

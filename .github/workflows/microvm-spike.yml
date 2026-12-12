@@ -2,6 +2,14 @@ name: MicroVM deployment spike
 
 on:
   workflow_dispatch:
+    inputs:
+      guest:
+        description: Hermit guest to boot
+        type: choice
+        options:
+          - shortener
+          - minimal
+        default: shortener
 
 permissions:
   contents: read
@@ -12,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
+      HERMIT_LOADER_SHA256: b90118227521ada67e7eb5b38f3be946d3625da4f667c30a2a17e889521f7e58
       FIRECRACKER_VERSION: v1.18.0
       FIRECRACKER_SHA256: 1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd
     steps:
@@ -66,16 +75,23 @@ jobs:
       - uses: ./.github/actions/setup-zig
         with:
           cache-outputs: 'true'
-      - name: Build the compiler and Hermit Mongo shortener (MMIO)
+      - name: Build the compiler and selected Hermit guest
+        env:
+          GUEST: ${{ inputs.guest }}
         shell: bash
         run: |
-          zig build
           host=examples/shortener-mongo/.punk/host
           rust=$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' "$host/rust-toolchain.toml")
           sh tools/new/server/unikernel.sh --install-std "$rust"
-          export PUNK="$PWD/zig-out/bin/punk"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/hermit-target"
           export HERMIT_LOG_LEVEL_FILTER=Warn
+          if [ "$GUEST" = minimal ]; then
+              cargo +"$rust" build --manifest-path test/hermit-boot-probe/Cargo.toml \
+                  --locked --release --target x86_64-unknown-hermit
+              exit 0
+          fi
+          zig build
+          export PUNK="$PWD/zig-out/bin/punk"
           cd "$host"
           # The QEMU example selects the PCI driver at compile time. Use the
           # upstream Firecracker-style MMIO transport for this comparison.
@@ -83,18 +99,56 @@ jobs:
           grep -E '^hermit = .*features = \["tcp", "dhcpv4", "dns", "virtio-net"\]' Cargo.toml
           cargo build --locked --release --target x86_64-unknown-hermit
 
-      - name: Measure the Hermit Mongo shortener under Firecracker
+      - name: Verify the Hermit Firecracker loader
         shell: bash
-        env:
-          HERMIT_LOADER_SHA256: b90118227521ada67e7eb5b38f3be946d3625da4f667c30a2a17e889521f7e58
+        run: |
+          loader="$RUNNER_TEMP/hermit-loader-x86_64-fc"
+          curl -fsSL https://github.com/hermit-os/loader/releases/download/v0.5.6/hermit-loader-x86_64-fc -o "$loader"
+          printf '%s  %s\n' "$HERMIT_LOADER_SHA256" "$loader" | sha256sum --check
+
+      - name: Boot the minimal Hermit guest without a network device
+        if: inputs.guest == 'minimal'
+        shell: bash
+        run: |
+          if ! grep -Fxq 'KVM available: API version 12' "$RUNNER_TEMP/microvm-results/kvm.txt"; then
+              echo 'Skipping the Firecracker guest because KVM is unavailable.'
+              exit 0
+          fi
+          config="$RUNNER_TEMP/hermit-minimal.json"
+          python3 - "$config" "$RUNNER_TEMP" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          config, temp = map(Path, sys.argv[1:])
+          machine = {
+              "boot-source": {
+                  "kernel_image_path": str(temp / "hermit-loader-x86_64-fc"),
+                  "initrd_path": str(temp / "hermit-target/x86_64-unknown-hermit/release/boot_probe"),
+                  "boot_args": "",
+              },
+              "machine-config": {"vcpu_count": 1, "mem_size_mib": 256},
+              "drives": [],
+          }
+          config.write_text(json.dumps(machine))
+          PY
+          fc="$RUNNER_TEMP/release-$FIRECRACKER_VERSION-x86_64/firecracker-$FIRECRACKER_VERSION-x86_64"
+          log="$RUNNER_TEMP/microvm-results/hermit-minimal.log"
+          status=0
+          timeout 20s "$fc" --no-api --config-file "$config" > "$log" 2>&1 || status=$?
+          tail -n 50 "$log"
+          echo "Firecracker exit status: $status"
+          grep -Fxq 'punk-hermit-ready' < <(tr -d '\r' < "$log")
+
+      - name: Measure the Hermit Mongo shortener under Firecracker
+        if: inputs.guest == 'shortener'
+        shell: bash
         run: |
           if ! grep -Fxq 'KVM available: API version 12' "$RUNNER_TEMP/microvm-results/kvm.txt"; then
               echo 'Skipping the Firecracker guest because KVM is unavailable.'
               exit 0
           fi
           loader="$RUNNER_TEMP/hermit-loader-x86_64-fc"
-          curl -fsSL https://github.com/hermit-os/loader/releases/download/v0.5.6/hermit-loader-x86_64-fc -o "$loader"
-          printf '%s  %s\n' "$HERMIT_LOADER_SHA256" "$loader" | sha256sum --check
 
           sudo apt-get update -q
           sudo apt-get install -y -q dnsmasq-base

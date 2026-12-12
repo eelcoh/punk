@@ -194,10 +194,15 @@ jobs:
           sudo ip tuntap add dev punkfc0 mode tap user "$(id -un)"
           sudo ip addr add 172.31.42.1/24 dev punkfc0
           sudo ip link set punkfc0 up
+          reservations="$RUNNER_TEMP/punk-fc-dhcp.hosts"
+          for address in $(seq 2 11); do
+              printf '02:00:00:00:42:%02x,172.31.42.%d\n' "$address" "$address"
+          done > "$reservations"
           sudo dnsmasq --conf-file=/dev/null --interface=punkfc0 --bind-interfaces \
-              --port=0 --dhcp-range=172.31.42.2,172.31.42.2,255.255.255.0,1h \
-              --dhcp-host=02:00:00:00:42:02,172.31.42.2 \
-              --pid-file="$RUNNER_TEMP/punk-fc-dnsmasq.pid"
+              --port=0 --dhcp-range=172.31.42.2,172.31.42.11,255.255.255.0,1h \
+              --dhcp-hostsfile="$reservations" --log-dhcp \
+              --pid-file="$RUNNER_TEMP/punk-fc-dnsmasq.pid" \
+              --log-facility="$RUNNER_TEMP/microvm-results/dhcp.log"
 
           docker run -d --name punk-fc-mongo -p 172.31.42.1:27017:27017 \
               mongo:7@sha256:9cd8fe3671ece58fce719a18daf16aab516a971f5f5ba59bed330ae10778c20f \

@@ -24,7 +24,7 @@ def peak_rss(pid):
     raise RuntimeError(f"Firecracker PID {pid} has no VmHWM")
 
 
-def boot(firecracker, config, results, index):
+def boot(firecracker, config, results, index, guest_ip):
     serial_path = results / f"firecracker-serial-{index}.log"
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with serial_path.open("wb") as serial:
@@ -39,7 +39,7 @@ def boot(firecracker, config, results, index):
                 if vm.poll() is not None:
                     raise RuntimeError(f"Firecracker exited with status {vm.returncode}")
                 try:
-                    with http.open("http://172.31.42.2:8080/stats", timeout=1) as response:
+                    with http.open(f"http://{guest_ip}:8080/stats", timeout=1) as response:
                         if response.status == 200 and response.read():
                             return {
                                 "boot_to_response_ms": round((time.monotonic() - start) * 1000, 2),
@@ -61,23 +61,23 @@ def boot(firecracker, config, results, index):
 
 def main():
     firecracker, loader, guest, results = map(lambda value: Path(value).resolve(), sys.argv[1:])
-    config = results / "firecracker-hermit.json"
-    config.write_text(json.dumps({
+    machine = {
         "boot-source": {
             "kernel_image_path": str(loader),
             "initrd_path": str(guest),
             # The disposable Mongo on the isolated tap has no credentials.
             "boot_args": (
                 "env=MONGO_URL=mongodb://172.31.42.1:27017/?replicaSet=rs0&directConnection=true&tls=false "
-                "env=MONGO_DATABASE=firecracker_spike env=PORT=8080 env=BASE_URL=http://172.31.42.2:8080"
+                "env=MONGO_DATABASE=firecracker_spike env=PORT=8080"
             ),
         },
         "drives": [],
         "machine-config": {"vcpu_count": 1, "mem_size_mib": 256, "smt": False},
         "network-interfaces": [{
-            "iface_id": "eth0", "host_dev_name": "punkfc0", "guest_mac": "02:00:00:00:42:02"
+            "iface_id": "eth0", "host_dev_name": "punkfc0"
         }],
-    }, indent=2) + "\n")
+    }
+    boot_args = machine["boot-source"]["boot_args"]
     runs = []
     report = {
         "backend": "Firecracker KVM with the Hermit Firecracker loader",
@@ -100,7 +100,17 @@ def main():
                     ["sudo", "setfacl", "-m", f"u:{os.getuid()}:rw", "/dev/kvm"],
                     check=True,
                 )
-            result = boot(firecracker, config, results, index)
+            # A fresh DHCP reservation also avoids reusing the host's ARP entry.
+            address = index + 1
+            guest_ip = f"172.31.42.{address}"
+            guest_mac = f"02:00:00:00:42:{address:02x}"
+            machine["network-interfaces"][0]["guest_mac"] = guest_mac
+            machine["boot-source"]["boot_args"] = (
+                f"{boot_args} env=BASE_URL=http://{guest_ip}:8080"
+            )
+            config = results / f"firecracker-hermit-{index}.json"
+            config.write_text(json.dumps(machine, indent=2) + "\n")
+            result = boot(firecracker, config, results, index, guest_ip)
         except (RuntimeError, subprocess.CalledProcessError) as error:
             serial = results / f"firecracker-serial-{index}.log"
             if serial.is_file():
@@ -108,6 +118,7 @@ def main():
             runs.append({"error": str(error)})
             report_file.write_text(json.dumps(report, indent=2) + "\n")
             raise
+        result.update(guest_ip=guest_ip, guest_mac=guest_mac)
         runs.append(result)
         print(f"Boot {index}: {result}", flush=True)
         report_file.write_text(json.dumps(report, indent=2) + "\n")

@@ -61,6 +61,9 @@ its readiness marker and reported guest exit status 0. Firecracker
 itself returned 1 when the guest shut down, a separate behavior also
 observed by the upstream loader fix. The same guest ELF also printed
 its marker under QEMU/KVM using the v0.5.6 Multiboot loader.
+QEMU keeps its verified Multiboot path. The v0.5.8 fix applies to
+Firecracker's Linux boot path, and updating the QEMU loader would
+require separately validating the scaffold's source build and pins.
 [Firecracker and QEMU comparison](https://github.com/eelcoh/punk/actions/runs/49024101068)
 [Loader fix](https://github.com/hermit-os/loader/pull/650) · [Firecracker v1.15 test](https://github.com/eelcoh/punk/actions/runs/49023902558) · [Fixed-loader run](https://github.com/eelcoh/punk/actions/runs/49024004825)
 [Minimal guest run](https://github.com/eelcoh/punk/actions/runs/49021379283)
@@ -72,15 +75,20 @@ The Mongo shortener returned HTTP 200 on `/stats` in all ten fresh
 Firecracker v1.18.0 boots with Hermit loader v0.5.8, one vCPU, 256 MiB
 assigned to the guest and the virtio-MMIO network profile. Time from
 VMM launch to the response ranged from 1,099.62 to 2,466.23 ms, with a
-median of 2,456.44 ms. Peak VMM RSS sampled at the response ranged from
+median of 2,456.44 ms. This interval includes guest startup, DHCP and
+connecting to Mongo. The first boot took 1,099.62 ms. The nine later boots
+took 2,453–2,467 ms with the same MAC and IP. Treat these as measurements
+of that harness until a fresh DHCP reservation and address per boot
+can show whether the delay carries over. Peak VMM RSS sampled at the response ranged from
 39,924 to 40,256 KiB. The runner restores KVM access when it is lost
 between launches, before the next timer starts.
 [Benchmark run](https://github.com/eelcoh/punk/actions/runs/49025065108) · [Raw samples](https://github.com/eelcoh/punk/actions/runs/49025065108/artifacts/16638572607)
 
 ## Proposed decision
 
-Evaluate Hermit + Firecracker as the primary deployment candidate and
-libkrun + crun as the Linux-guest comparison baseline. Hermit links the
+Evaluate Hermit + Firecracker as the primary deployment candidate,
+pending a measured libkrun + crun baseline. This proposal selects a
+candidate to evaluate and leaves the deployment default open. Hermit links the
 application into a smaller guest with a reduced kernel surface. Libkrun
 reuses the existing Linux executable and OCI packaging and brings a Linux
 guest kernel. Keep the existing QEMU deployment available. Select a default
@@ -103,7 +111,10 @@ would supply the app artifact and explicitly authorized guest configuration.
 The backend would persist task state across CLI invocations and clean up
 resources after exit or failed startup. Verify an HTTP request, exit status,
 log delivery and orderly shutdown through the existing shim before
-expanding the interface. Changes to `ambit-roc` require a separate ambit
+expanding the interface. Firecracker v1.18 reports exit 1 even when
+the minimal guest reports exit 0. The adapter needs a verified way to
+distinguish a clean guest exit from VMM failure and carry the guest's
+status through the shim. Changes to `ambit-roc` require a separate ambit
 issue and Eelco's approval. Ambit core keeps its existing API.
 
 If both proofs succeed, settle the build command in the accepted ADR.

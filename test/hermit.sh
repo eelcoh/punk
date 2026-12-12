@@ -534,3 +534,39 @@ WORK="$work" PUNK="$punk" TLS_PORT="$tls_port" CA_B64="$ca_b64" \
     unshare -U -r -m -n sh "$work/run_tls_tests.sh"
 
 echo "hermit: the notes API runs as a unikernel (plaintext and TLS over DNS)"
+
+echo "=== Notes with JWT settings as a Hermit unikernel ==="
+PGOPTIONS=--client-min-messages=warning psql -v ON_ERROR_STOP=1 -q "$PUNK_TEST_POSTGRES" \
+    -c "DROP DATABASE IF EXISTS notes_users_hermit" \
+    -c "CREATE DATABASE notes_users_hermit OWNER notes_hermit_owner"
+psql -v ON_ERROR_STOP=1 -q "${PUNK_TEST_POSTGRES%/*}/notes_users_hermit" \
+    -c "ALTER SCHEMA public OWNER TO notes_hermit_owner"
+
+jwt_key=notes-users-hermit-test-key-0123456789
+log="$work/notes-users.log"
+(
+    cd "$root/examples/tutorial/notes-users/.punk/host"
+    unset DATABASE_CA
+    PUNK="$punk" PORT=$port JWT_KEY="$jwt_key" JWT_ISSUER=hermit-test JWT_AUDIENCE=notes \
+        DATABASE_URL="postgres://notes_hermit_app:$app_pw@10.0.2.2:$pg_port/notes_users_hermit?sslmode=disable" \
+        DATABASE_OWNER_URL="postgres://$owner_auth@10.0.2.2:$pg_port/notes_users_hermit?sslmode=disable" \
+        sh unikernel.sh
+) > "$log" 2>&1 &
+pid=$!
+
+for _ in $(seq 900); do
+    if body=$(curl -fsS -m 1 "http://localhost:$port/notes" 2>/dev/null) && [ "$body" = '[]' ]; then
+        assert_no_secrets_leaked "$log"
+        if grep -Fq "$jwt_key" "$log"; then
+            echo "hermit: FAIL: JWT signing key leaked into the notes-users log" >&2
+            exit 1
+        fi
+        echo "ok   [notes-users] GET /notes returned an empty list"
+        exit 0
+    fi
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 1
+done
+echo "hermit: the notes-users API did not return an empty list" >&2
+tail -n 80 "$log" >&2
+exit 1

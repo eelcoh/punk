@@ -10,12 +10,22 @@ pins "$template" > "$work/pins"
 test -s "$work/pins"
 rust=$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' platforms/server/host/rust-toolchain.toml)
 test "$rust" = "$(sed -n 's/^std_rust=//p' "$work/pins")"
-for example in examples/tutorial/notes examples/shortener-mongo; do
-    script=$example/.punk/host/unikernel.sh
+check_no_unverified_curl() {
+    if sed '/^# Hermit download pins/,/^# End Hermit download pins/d' "$1" |
+        grep -En '(^|[^[:alnum:]_])curl([^[:alnum:]_]|$)'; then
+        echo "hermit-downloads.sh: unverified curl in $1" >&2
+        exit 1
+    fi
+}
+check_no_unverified_curl "$template"
+find examples -type f -path '*/.punk/host/unikernel.sh' > "$work/launchers"
+test -s "$work/launchers"
+while IFS= read -r script; do
     pins "$script" > "$work/example-pins"
     diff -u "$work/pins" "$work/example-pins"
     [ "$(sed -n 's/^rust=//p' "$script")" = "$(sed -n 's/^std_rust=//p' "$script")" ]
-done
+    check_no_unverified_curl "$script"
+done < "$work/launchers"
 
 mkdir -p "$work/bin" "$work/src"
 touch "$work/src/lib.rs"

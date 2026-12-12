@@ -200,7 +200,7 @@ jobs:
           sudo ip link set punkfc0 up
           reservations=()
           for address in $(seq 2 11); do
-              printf -v reservation '--dhcp-host=02:00:00:00:42:%02x,172.31.42.%d' "$address" "$address"
+              printf -v reservation -- '--dhcp-host=02:00:00:00:42:%02x,172.31.42.%d' "$address" "$address"
               reservations+=("$reservation")
           done
           sudo dnsmasq --conf-file=/dev/null --interface=punkfc0 --bind-interfaces \

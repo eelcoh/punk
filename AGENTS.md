@@ -31,7 +31,8 @@ platforms with Rust hosts on ambit. Read `README.md` first, and
 The roadmap lives as issues in this repository, shown on the project board
 "punk roadmap" (columns Backlog, Todo, In progress, In review, Done). The
 `status: ...` label on an issue is the source of truth; a workflow
-(`.github/workflows/project.yml`) moves the card.
+(`.github/workflows/project.yml`) moves the card. A closed issue gets
+`status: done` in place of its other status label.
 
 - **Pick up work only from `status: todo`, top to bottom.** Take the first
   issue in the "Todo order" list of the roadmap issue #159 that is in Todo

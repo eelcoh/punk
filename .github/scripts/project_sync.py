@@ -5,8 +5,11 @@ Rules (see AGENTS.md, "How work flows"):
 - A pull request (not a draft) whose body says `Closes #N` / `Fixes #N` /
   `Resolves #N` moves issue N to `status: in review`. A draft PR, or a PR
   closed without merging, moves it back to `status: in progress`.
-- A closed issue goes to Done on the board.
-- An open issue without a status label gets `status: backlog`.
+- A closed issue that was on the board (it has a status label) gets
+  `status: done` instead, and goes to Done, whether it was completed or not
+  planned. Closed issues without a status label stay off the board.
+- An open issue without a status label gets `status: backlog`; so does a
+  reopened issue that still has `status: done`.
 - The board column is the label's name (case and spaces ignored).
 - The board is sorted by the "## Todo order" list in the roadmap issue
   (ORDER_ISSUE), re-applied whenever that issue is edited.
@@ -23,7 +26,7 @@ import urllib.request
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "eelcoh/punk")
 API = "https://api.github.com"
-STATUSES = ["backlog", "todo", "in progress", "in review"]
+STATUSES = ["backlog", "todo", "in progress", "in review", "done"]
 PREFIX = "status: "
 ORDER_ISSUE = int(os.environ.get("ORDER_ISSUE", "159"))  # "Roadmap: Todo order"
 CLOSING = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b", re.I)
@@ -132,10 +135,7 @@ def set_status(number, status):
 
 def column_of(issue):
     if issue["state"] == "closed":
-        # Only issues that were on the board go to Done; old ones stay off it.
-        if not status_labels(issue) or issue.get("state_reason") == "not_planned":
-            return None
-        return "done"
+        return "done" if status_labels(issue) else None
     names = [n.lower()[len(PREFIX):] for n in status_labels(issue)]
     for status in reversed(STATUSES):  # the most advanced one wins
         if status in names:
@@ -146,7 +146,12 @@ def column_of(issue):
 def sync(board, issue):
     if issue.get("pull_request") or issue["number"] == ORDER_ISSUE:
         return
-    if issue["state"] == "open" and not status_labels(issue):
+    labels = [n.lower() for n in status_labels(issue)]
+    if issue["state"] == "closed":
+        # Only issues that were on the board go to Done; old ones stay off it.
+        if labels and labels != [PREFIX + "done"]:
+            issue = set_status(issue["number"], "done")
+    elif not labels:
         # New or unplanned issues start in Backlog.
         issue = set_status(issue["number"], "backlog")
     column = column_of(issue)
@@ -194,6 +199,9 @@ def main():
         label = (event.get("label") or {}).get("name", "")
         if event["action"] == "labeled" and label.lower().startswith(PREFIX):
             issue = set_status(issue["number"], label.lower()[len(PREFIX):])
+        elif event["action"] == "reopened" and any(
+                n.lower() == PREFIX + "done" for n in status_labels(issue)):
+            issue = set_status(issue["number"], "backlog")
         sync(board, issue)
 
     elif event_name in ("pull_request", "pull_request_target"):

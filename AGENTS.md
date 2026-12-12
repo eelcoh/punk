@@ -123,8 +123,8 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
     shell, and image size, and runs HTTP smoke tests against Postgres and
     Mongo containers.
   - `ambit` (`test/ambit.sh`): first
-    checks that platform manifests, rendered scaffold manifests, and the
-    release's `ambit-rev` use the same full ambit commit
+    checks that platform and example hosts, the server ABI test host, rendered
+    scaffold manifests and the release's `ambit-rev` use the same full ambit commit
     (`sh test/ambit.sh --pins-only`). It then runs `cargo ambit check` (fmt,
     clippy, tests,
     `cackle.toml` via `cargo acl` in Bubblewrap, and committed

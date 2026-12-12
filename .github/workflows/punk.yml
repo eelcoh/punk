@@ -79,6 +79,8 @@ jobs:
               - 'platforms/**'
               - 'test/ambit.sh'
               - 'test/ambit-pins.py'
+              - 'examples/**/.punk/host/Cargo.toml'
+              - 'test/server-abi/Cargo.toml'
               - 'tools/new/ambit-rev.sh'
             examples:
               - 'examples/**'

@@ -1,6 +1,6 @@
 # ADR 0020: MicroVM Deployment for punk-lang Servers
 
-- **Status**: Spike draft. Deployment decision pending boot measurements and Eelco's acceptance.
+- **Status**: Accepted (2026-12-12). Hermit + Firecracker is the primary candidate; the deployment default stays open until the libkrun + crun baseline is measured.
 - **Context**: [#8](https://github.com/eelcoh/punk/issues/8), [Postgres and Mongo container smoke tests](../../test/container.sh), [Hermit Mongo smoke test](../../test/hermit-mongo.sh), [Hermit secret channel](https://github.com/eelcoh/punk/issues/194)
 
 ## Context

@@ -85,7 +85,7 @@ jobs:
           rust=$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' "$host/rust-toolchain.toml")
           sh tools/new/server/unikernel.sh --install-std "$rust"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/hermit-target"
-          export HERMIT_LOG_LEVEL_FILTER=Warn
+          export HERMIT_LOG_LEVEL_FILTER=Info
           if [ "$GUEST" = minimal ]; then
               cargo +"$rust" build --manifest-path test/hermit-boot-probe/Cargo.toml \
                   --locked --release --target x86_64-unknown-hermit
@@ -188,21 +188,27 @@ jobs:
               if [ -f "$RUNNER_TEMP/punk-fc-dnsmasq.pid" ]; then
                   sudo kill "$(cat "$RUNNER_TEMP/punk-fc-dnsmasq.pid")" || true
               fi
+              if sudo test -f "$RUNNER_TEMP/punk-fc-dhcp.log"; then
+                  sudo cat "$RUNNER_TEMP/punk-fc-dhcp.log" > "$RUNNER_TEMP/microvm-results/dhcp.log"
+              fi
+              ip neigh show dev punkfc0 || true
               sudo ip link delete punkfc0 2>/dev/null || true
           }
           trap cleanup EXIT
           sudo ip tuntap add dev punkfc0 mode tap user "$(id -un)"
           sudo ip addr add 172.31.42.1/24 dev punkfc0
           sudo ip link set punkfc0 up
-          reservations="$RUNNER_TEMP/punk-fc-dhcp.hosts"
+          reservations=()
           for address in $(seq 2 11); do
-              printf '02:00:00:00:42:%02x,172.31.42.%d\n' "$address" "$address"
-          done > "$reservations"
+              printf -v reservation '--dhcp-host=02:00:00:00:42:%02x,172.31.42.%d' "$address" "$address"
+              reservations+=("$reservation")
+          done
           sudo dnsmasq --conf-file=/dev/null --interface=punkfc0 --bind-interfaces \
-              --port=0 --dhcp-range=172.31.42.2,172.31.42.11,255.255.255.0,1h \
-              --dhcp-hostsfile="$reservations" --log-dhcp \
+              --port=0 --dhcp-range=172.31.42.2,static,255.255.255.0,1h \
+              "${reservations[@]}" --log-dhcp \
+              --dhcp-leasefile="$RUNNER_TEMP/punk-fc-dhcp.leases" \
               --pid-file="$RUNNER_TEMP/punk-fc-dnsmasq.pid" \
-              --log-facility="$RUNNER_TEMP/microvm-results/dhcp.log"
+              --log-facility="$RUNNER_TEMP/punk-fc-dhcp.log"
 
           docker run -d --name punk-fc-mongo -p 172.31.42.1:27017:27017 \
               mongo:7@sha256:9cd8fe3671ece58fce719a18daf16aab516a971f5f5ba59bed330ae10778c20f \

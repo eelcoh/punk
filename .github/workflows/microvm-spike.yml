@@ -9,7 +9,6 @@ on:
         options:
           - shortener
           - minimal
-          - minimal-firecracker-1.15
         default: shortener
 
 permissions:
@@ -25,15 +24,9 @@ jobs:
     steps:
       - name: Record host and verify the Firecracker release
         shell: bash
-        env:
-          GUEST: ${{ inputs.guest }}
         run: |
           version=v1.18.0
           sha256=1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd
-          if [ "$GUEST" = minimal-firecracker-1.15 ]; then
-              version=v1.15.0
-              sha256=00cadf7f21e709e939dc0c8d16e2d2ce7b975a62bec6c50f74b421cc8ab3cab4
-          fi
           RESULTS_DIR="$RUNNER_TEMP/microvm-results"
           mkdir -p "$RESULTS_DIR"
           {
@@ -93,7 +86,7 @@ jobs:
           sh tools/new/server/unikernel.sh --install-std "$rust"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/hermit-target"
           export HERMIT_LOG_LEVEL_FILTER=Warn
-          if [ "$GUEST" != shortener ]; then
+          if [ "$GUEST" = minimal ]; then
               cargo +"$rust" build --manifest-path test/hermit-boot-probe/Cargo.toml \
                   --locked --release --target x86_64-unknown-hermit
               exit 0
@@ -116,7 +109,7 @@ jobs:
 
       - name: Boot the minimal Hermit guest under Firecracker
         id: firecracker-probe
-        if: inputs.guest != 'shortener'
+        if: inputs.guest == 'minimal'
         shell: bash
         run: |
           if ! grep -Fxq 'KVM available: API version 12' "$RUNNER_TEMP/microvm-results/kvm.txt"; then

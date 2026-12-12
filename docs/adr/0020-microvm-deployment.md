@@ -36,7 +36,7 @@ Sources for the runtime and license comparison. [Hermit loader](https://github.c
 
 ## Firecracker boot attempts
 
-The runner verified KVM API version 12. The pinned Firecracker loader
+The runner verified KVM API version 12. Hermit loader v0.5.6
 parsed and loaded the existing shortener ELF and entered the Hermit kernel.
 With the QEMU guest profile (ACPI and PCI) and Firecracker's PCI option,
 the VMM then reported an unexpected vCPU shutdown before the first HTTP
@@ -45,13 +45,24 @@ virtio-MMIO driver with ACPI and PCI disabled. Firecracker exposed the
 network device over virtio-MMIO, and the loader again entered the Hermit
 kernel. The VMM reported the same vCPU shutdown before any kernel console
 output or HTTP response. Both attempts ended before a boot-to-response or
-steady-state memory measurement could be taken.
+peak VMM RSS measurement could be taken.
 
 A standalone Hermit 0.13.2 guest with no application dependencies or
 virtual network device built successfully and reproduced the same vCPU
 shutdown before it printed its readiness marker. The shortener and its
-network setup are therefore unnecessary to reproduce the symptom. The
-cause of the shutdown is still open.
+network setup are therefore unnecessary to reproduce the symptom.
+Firecracker v1.15.0 reproduced the shutdown with the same loader.
+
+The v0.5.6 console showed reserved E820 memory in the range passed to
+the kernel as available. Hermit loader v0.5.8 corrects the Linux boot
+path's memory map and reserves the loader's own pages. With the new
+loader and Firecracker v1.18.0, the unchanged minimal guest printed
+its readiness marker and reported guest exit status 0. Firecracker
+itself returned 1 when the guest shut down, a separate behavior also
+observed by the upstream loader fix. The same guest ELF also printed
+its marker under QEMU/KVM using the v0.5.6 Multiboot loader.
+[Firecracker and QEMU comparison](https://github.com/eelcoh/punk/actions/runs/49024101068)
+[Loader fix](https://github.com/hermit-os/loader/pull/650) · [Firecracker v1.15 test](https://github.com/eelcoh/punk/actions/runs/49023902558) · [Fixed-loader run](https://github.com/eelcoh/punk/actions/runs/49024004825)
 [Minimal guest run](https://github.com/eelcoh/punk/actions/runs/49021379283)
 [First boot run](https://github.com/eelcoh/punk/actions/runs/49003606091) · [Serial log artifact](https://github.com/eelcoh/punk/actions/runs/49003606091/artifacts/16628888899) · [MMIO boot run](https://github.com/eelcoh/punk/actions/runs/49016554410)
 

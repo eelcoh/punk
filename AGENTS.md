@@ -122,7 +122,11 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
     `punk new server --db postgres` and `--db mongo`, checks non-root, no
     shell, and image size, and runs HTTP smoke tests against Postgres and
     Mongo containers.
-  - `ambit` (`test/ambit.sh`): runs `cargo ambit check` (fmt, clippy, tests,
+  - `ambit` (`test/ambit.sh`): first
+    checks that platform manifests, rendered scaffold manifests, and the
+    release's `ambit-rev` use the same full ambit commit
+    (`sh test/ambit.sh --pins-only`). It then runs `cargo ambit check` (fmt,
+    clippy, tests,
     `cackle.toml` via `cargo acl` in Bubblewrap, and committed
     `attack-surface.md` reports) on all host crates under `platforms/` (no DB
     services or Zig build needed).

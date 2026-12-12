@@ -78,6 +78,8 @@ jobs:
             ambit:
               - 'platforms/**'
               - 'test/ambit.sh'
+              - 'test/ambit-pins.py'
+              - 'tools/new/ambit-rev.sh'
             examples:
               - 'examples/**'
               - 'bench/**'
@@ -474,7 +476,7 @@ jobs:
       - name: Read pinned ambit commit
         id: ambit-pin
         run: |
-          rev=$(sed -n 's/^ambit-caps = .*rev = "\([0-9a-f]*\)".*/\1/p' platforms/server/host/Cargo.toml)
+          rev=$(sh tools/new/ambit-rev.sh "$PWD")
           test -n "$rev"
           echo "rev=$rev" >> "$GITHUB_OUTPUT"
       - name: Install Rust toolchain

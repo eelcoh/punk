@@ -120,7 +120,7 @@ if [ -f "$here/../../build.zig" ]; then
     # The punk repository.
     root=$(cd "$here/../.." && pwd)
     share=$root
-    ambit_rev=$(sed -n 's/^ambit-caps = .*rev = "\([0-9a-f]*\)".*/\1/p' "$root/platforms/server/host/Cargo.toml")
+    ambit_rev=$(sh "$here/ambit-rev.sh" "$root")
     toolchain="$root/platforms/server/host/rust-toolchain.toml"
     punk_dep() { printf 'path = "%s/%s"' "$root" "$1"; }
     # The crate's path dependencies aren't in a container's build: its

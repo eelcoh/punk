@@ -10,7 +10,9 @@ punk=$(command -v "${PUNK:-punk}") || {
     exit 1
 }
 punk=$(cd "$(dirname "$punk")" && pwd -P)/$(basename "$punk")
-node docs/tutorial/browser/check.mjs "${PUNK_PARITY:-$punk}"
+if [ "${PUNK_SKIP_BROWSER:-0}" != "1" ]; then
+    node docs/tutorial/browser/check.mjs "${PUNK_PARITY:-$punk}"
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -81,7 +83,9 @@ book=docs/tutorial/book
 # Register Punk before mdBook highlights its language-tagged blocks.
 printf '\n' >> "$book/highlight.js"
 cat docs/site/punk-highlight.js >> "$book/highlight.js"
-sh docs/tutorial/browser/install.sh "$book"
+if [ "${PUNK_SKIP_BROWSER:-0}" != "1" ]; then
+    sh docs/tutorial/browser/install.sh "$book"
+fi
 cp "$work/index.html" "$book/index.html"
 cp docs/site/site.css docs/site/site.js src/punk/llms.txt "$book/"
 cmp src/punk/llms.txt "$book/llms.txt"

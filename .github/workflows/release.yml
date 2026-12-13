@@ -13,19 +13,71 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      runners:
+        description: 'Runners to build (all, or comma-separated subset of ubuntu-24.04,ubuntu-24.04-arm,macos-15,macos-15-intel)'
+        required: false
+        default: all
+        type: string
 
 permissions: {}
 
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      runners: ${{ steps.select.outputs.runners }}
+    steps:
+      - name: Select runners
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RUNNERS: ${{ inputs.runners || '' }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+
+          all_runners = [
+              "ubuntu-24.04",
+              "ubuntu-24.04-arm",
+              "macos-15",
+              "macos-15-intel",
+          ]
+          event = os.environ.get("EVENT_NAME", "")
+          raw = os.environ.get("RUNNERS", "").strip()
+          if event != "workflow_dispatch" or not raw or raw == "all":
+              selected = list(all_runners)
+          else:
+              tokens = [t for t in re.split(r"[\s,]+", raw) if t]
+              if not tokens:
+                  print("runners input must not be empty", file=sys.stderr)
+                  sys.exit(1)
+              unknown = [t for t in tokens if t not in all_runners]
+              if unknown:
+                  print(
+                      f"unknown runner(s): {', '.join(unknown)}; valid: {', '.join(all_runners)}",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+              selected = [r for r in all_runners if r in tokens]
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"runners={json.dumps(selected)}\n")
+          print("Selected runners:", ", ".join(selected))
+          PY
+
   build:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-24.04        # linux-x86_64
-          - runner: ubuntu-24.04-arm    # linux-aarch64
-          - runner: macos-15            # macos-aarch64
-          - runner: macos-15-intel      # macos-x86_64
+        runner: ${{ fromJSON(needs.plan.outputs.runners) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:

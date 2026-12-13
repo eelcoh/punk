@@ -1,6 +1,6 @@
 # ADR 0026: Pass Secrets to Hermit Unikernels Without the Kernel Command Line
 
-- **Status**: Proposed (2026-12-13)
+- **Status**: Accepted (2026-12-13)
 - **Context**: [#194](https://github.com/eelcoh/punk/issues/194), [#189](https://github.com/eelcoh/punk/issues/189), [#195](https://github.com/eelcoh/punk/issues/195), [ADR 0019](0019-hermit-database-ca.md), [ADR 0020](0020-microvm-deployment.md)
 
 ## Context

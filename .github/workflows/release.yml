@@ -52,7 +52,9 @@ jobs:
       - name: Pack
         run: sh tools/release/package.sh "${{ steps.version.outputs.version }}"
       - name: Install it and make an app per platform
-        run: sh tools/release/try.sh dist/punk-*.tar.gz
+        run: |
+          set -- dist/punk-*.tar.gz
+          PUNK_TEST_RELEASE_ARCHIVE="$1" sh test/new.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # ratchet:actions/upload-artifact@v7.0.2
         with:
           name: punk-${{ matrix.runner }}

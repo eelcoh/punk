@@ -47,6 +47,10 @@ test -f my-library/.claude/skills/punk-check-loop/SKILL.md
     # A clean Cargo cache and offline flags ensure the archive provides
     # everything needed by the first build. The Rust toolchain is installed.
     export CARGO_HOME="$work/empty-cargo"
+    # Refuse GitHub fetches independently of Cargo's offline setting.
+    export GIT_CONFIG_COUNT=1
+    export GIT_CONFIG_KEY_0=url.file:///nonexistent/punk-offline/.insteadOf
+    export GIT_CONFIG_VALUE_0=https://github.com/
     # Recreate the untracked link as the launcher does for a fresh clone.
     rm .punk/host/vendor
     "$punk" build

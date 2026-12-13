@@ -8,16 +8,15 @@
 # Needs QEMU (on a Mac: brew install qemu). The first time it adds Rust's
 # standard library for Hermit to the Rust of rust-toolchain.toml.
 #
-# The database: DATABASE_URL and DATABASE_OWNER_URL, as for `cargo run`.
-# Without them it is Postgres on this computer, which the VM reaches at
-# 10.0.2.2. The app's own settings (SETTINGS in src/lib.rs, API_KEY) go to
-# the VM as they are set here. The server is on http://localhost:$PORT
-# (8080). Ctrl-C stops it.
+# Non-secret settings go on the kernel command line; database credentials and
+# the app's settings (SETTINGS in src/lib.rs, API_KEY) are delivered once at
+# startup via libexec/punk-secrets (`PUNK_SECRETS_URL=http://10.0.2.100/secrets`)
+# over QEMU user-mode `guestfwd` backed by a 0600 Unix domain socket (never in
+# argv or ps). Without DATABASE_URL/DATABASE_OWNER_URL it uses local Postgres at
+# 10.0.2.2. The server is on http://localhost:$PORT (8080). Ctrl-C stops it.
 #
-# Kernel and loader logs default to Warn so bootargs / boot_info (which carry
-# database passwords and secrets on QEMU's -append line) are not written to the
-# serial console. Set HERMIT_LOG_LEVEL_FILTER=Info (or Debug/Trace) to restore
-# verbose kernel and loader logs while debugging (this prints -append values).
+# Kernel and loader logs default to Warn. Set HERMIT_LOG_LEVEL_FILTER=Info (or
+# Debug/Trace) to restore verbose kernel and loader boot logs while debugging.
 set -eu
 target_dir=target
 if [ -n "${CARGO_TARGET_DIR:-}" ]; then
@@ -26,6 +25,14 @@ if [ -n "${CARGO_TARGET_DIR:-}" ]; then
         *) target_dir="$PWD/$CARGO_TARGET_DIR" ;;
     esac
 fi
+case "${PUNK:-}" in
+    "" | /*) ;;
+    */*)
+        if resolved_dir=$(cd "$(dirname "$PUNK")" 2>/dev/null && pwd -P); then
+            PUNK="$resolved_dir/$(basename "$PUNK")"
+        fi
+        ;;
+esac
 cd "$(dirname "$0")"
 
 target=x86_64-unknown-hermit
@@ -65,15 +72,24 @@ case "$log_level_lower" in
         ;;
 esac
 
-# The app's settings that are set here, as `env=NAME=value` for the kernel's
-# command line (so a value can't have spaces). Custom CA certificates
-# (DATABASE_CA or ca.pem) are embedded at build time by build.rs instead, since
-# hermit-loader's 4 KiB bootstrap allocator caps `-append` below typical CA sizes.
-settings=""
-names=$(tr '\n' ' ' < src/lib.rs | sed -n 's/.*pub const SETTINGS: &\[&str\] = &\[\([^]]*\)\];.*/\1/p' | tr -d '",')
-for name in $names; do
-    if value=$(printenv "$name"); then settings="$settings env=$name=$value"; fi
-done
+emit_kv() {
+    printf '%s=%s\000' "$1" "$2"
+}
+
+emit_env_var() {
+    var_name=$1
+    case "$var_name" in
+        '' | [0-9]* | *[!A-Za-z0-9_]*)
+            echo "unikernel.sh: invalid environment variable name '$var_name'" >&2
+            return 1 ;;
+    esac
+    eval "is_set=\${$var_name+yes}"
+    if [ "$is_set" = yes ]; then
+        eval "emit_kv \"\$var_name\" \"\$$var_name\""
+    fi
+}
+
+settings_names=$(tr '\n' ' ' < src/lib.rs | sed -n 's/.*pub const SETTINGS: &\[&str\] = &\[\([^]]*\)\];.*/\1/p' | tr -d '",')
 
 command -v qemu-system-x86_64 > /dev/null || {
     echo "unikernel.sh: QEMU is not installed (on a Mac: brew install qemu)" >&2
@@ -105,7 +121,7 @@ if [ "${HERMIT_SKIP_BUILD:-0}" != 1 ]; then
 
     # Build hermit-loader from the pinned source with LOADER_LOG=$loader_log: the
     # prebuilt release binary uses LOADER_LOG=Info, which dumps Multiboot
-    # command_line (including -append secrets) to the serial console.
+    # command_line to the serial console.
     if [ ! -f "$loader" ]; then
         echo "Building hermit-loader $loader_version (LOADER_LOG=$loader_log) ..."
         rustup target list --toolchain "$rust" --installed | grep -qx x86_64-unknown-none \
@@ -141,13 +157,156 @@ fi
 accel=""
 [ -w /dev/kvm ] && accel="-enable-kvm"
 
+find_punk_secrets() {
+    if [ -n "${PUNK_SECRETS:-}" ] && [ -x "$PUNK_SECRETS" ]; then
+        printf '%s\n' "$PUNK_SECRETS"
+        return 0
+    fi
+    punk_bin=${PUNK:-}
+    if [ -z "$punk_bin" ]; then
+        punk_bin=$(command -v punk 2>/dev/null || true)
+    fi
+    if [ -n "$punk_bin" ]; then
+        case "$punk_bin" in
+            */*)
+                while [ -L "$punk_bin" ]; do
+                    link=$(readlink "$punk_bin")
+                    case "$link" in
+                        /*) punk_bin=$link ;;
+                        *) punk_bin=$(dirname "$punk_bin")/$link ;;
+                    esac
+                done
+                punk_dir=$(cd "$(dirname "$punk_bin")" && pwd -P)
+                if [ -x "$punk_dir/../libexec/punk-secrets" ]; then
+                    printf '%s\n' "$punk_dir/../libexec/punk-secrets"
+                    return 0
+                fi
+                if [ -x "$punk_dir/punk-secrets" ]; then
+                    printf '%s\n' "$punk_dir/punk-secrets"
+                    return 0
+                fi
+                ;;
+        esac
+    fi
+    for candidate in \
+        "../../../../zig-out/libexec/punk-secrets" \
+        "../../../../../zig-out/libexec/punk-secrets"
+    do
+        if [ -x "$candidate" ]; then
+            printf '%s/%s\n' "$(cd "$(dirname "$candidate")" && pwd -P)" "$(basename "$candidate")"
+            return 0
+        fi
+    done
+    return 1
+}
+
+punk_secrets=$(find_punk_secrets) || {
+    echo "unikernel.sh: could not find libexec/punk-secrets (install punk-lang, build it with 'zig build', or set PUNK_SECRETS)" >&2
+    exit 1
+}
+
+make_secret_dir() {
+    base=/tmp
+    case "${TMPDIR:-}" in
+        /*)
+            trimmed=${TMPDIR%/}
+            if [ "${#trimmed}" -le 70 ] && [ -d "$trimmed" ] && [ -w "$trimmed" ]; then
+                case "$trimmed" in
+                    *[!A-Za-z0-9_./-]*) ;;
+                    *) base=$trimmed ;;
+                esac
+            fi
+            ;;
+    esac
+    old_umask=$(umask)
+    umask 077
+    dir=$(mktemp -d "$base/punk-sec.XXXXXX")
+    umask "$old_umask"
+    chmod 700 "$dir"
+    printf '%s\n' "$dir"
+}
+
+sh_quote() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+emit_secrets() {
+    emit_kv DATABASE_URL "$url"
+    emit_kv DATABASE_OWNER_URL "$owner_url"
+    for name in $settings_names; do
+        emit_env_var "$name"
+    done
+}
+
+qemu_pid=""
+secrets_pid=""
+secret_dir=""
+cleanup() {
+    if [ -n "$qemu_pid" ]; then
+        kill "$qemu_pid" 2>/dev/null || true
+        wait "$qemu_pid" 2>/dev/null || true
+        qemu_pid=""
+    fi
+    if [ -n "$secrets_pid" ]; then
+        kill "$secrets_pid" 2>/dev/null || true
+        wait "$secrets_pid" 2>/dev/null || true
+        secrets_pid=""
+    fi
+    if [ -n "$secret_dir" ]; then
+        rm -rf "$secret_dir"
+        secret_dir=""
+    fi
+}
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+
+secret_dir=$(make_secret_dir)
+secret_sock="$secret_dir/s.sock"
+ready_flag="$secret_dir/ready"
+
+(
+    emit_secrets | exec "$punk_secrets" serve --ready-file "$ready_flag" "$secret_sock"
+) &
+secrets_pid=$!
+
+tries=0
+ready=no
+while [ "$tries" -lt 200 ]; do
+    if [ -f "$ready_flag" ]; then
+        ready=yes
+        break
+    fi
+    if ! kill -0 "$secrets_pid" 2>/dev/null; then
+        break
+    fi
+    tries=$((tries + 1))
+    sleep 0.05
+done
+if [ "$ready" != yes ]; then
+    echo "unikernel.sh: failed to start Hermit secret channel" >&2
+    exit 1
+fi
+secrets_pid=$(cat "$ready_flag")
+
+cat > "$secret_dir/bridge" <<EOF
+#!/bin/sh
+exec $(sh_quote "$punk_secrets") bridge $(sh_quote "$secret_sock")
+EOF
+chmod 700 "$secret_dir/bridge"
+
 echo "notes as a unikernel: http://localhost:$port (Ctrl-C stops it)"
 # shellcheck disable=SC2086 # $accel is one option or none
-exec qemu-system-x86_64 $accel \
+qemu-system-x86_64 $accel \
     -cpu qemu64,apic,fsgsbase,fxsr,rdrand,rdseed,rdtscp,xsave,xsaveopt \
     -smp 1 -m 256M -display none -serial stdio \
     -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
     -kernel "$loader" -initrd "$binary" \
-    -append "env=DATABASE_URL=$url env=DATABASE_OWNER_URL=$owner_url env=PORT=$port$settings" \
-    -netdev "user,id=net0,hostfwd=tcp::$port-:$port" \
-    -device virtio-net-pci,netdev=net0,disable-legacy=on
+    -append "env=PORT=$port env=PUNK_SECRETS_URL=http://10.0.2.100/secrets" \
+    -netdev "user,id=net0,hostfwd=tcp::$port-:$port,guestfwd=tcp:10.0.2.100:80-cmd:$secret_dir/bridge" \
+    -device virtio-net-pci,netdev=net0,disable-legacy=on &
+qemu_pid=$!
+rc=0
+wait "$qemu_pid" || rc=$?
+qemu_pid=""
+exit "$rc"

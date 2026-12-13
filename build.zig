@@ -60,6 +60,13 @@ pub fn build(b: *std.Build) void {
     }) });
     b.getInstallStep().dependOn(&b.addInstallArtifact(project_cli, .{ .dest_dir = .{ .override = libexec } }).step);
 
+    const secrets_cli = b.addExecutable(.{ .name = "punk-secrets", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/punk/secrets_cli.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    b.getInstallStep().dependOn(&b.addInstallArtifact(secrets_cli, .{ .dest_dir = .{ .override = libexec } }).step);
+
     // Roc's builtins, which src/punk/gen_llms.py and gen_stdlib.py read.
     const builtins = b.addInstallFile(roc.path("src/build/roc/Builtin.roc"), "share/roc/Builtin.roc");
     b.getInstallStep().dependOn(&builtins.step);
@@ -105,8 +112,14 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     }) });
+    const secrets_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/punk/secrets_cli.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
     const test_step = b.step("test", "Run the translator's unit tests");
     test_step.dependOn(&b.addRunArtifact(tests).step);
+    test_step.dependOn(&b.addRunArtifact(secrets_tests).step);
 }
 
 fn addBrowserRunner(b: *std.Build, roc: *std.Build.Dependency) void {

@@ -11,6 +11,7 @@
 #   libexec/punk                the compiler
 #   libexec/punk-fmt            the formatter for editor buffers
 #   libexec/punk-project        project run and build commands
+#   libexec/punk-secrets        one-shot QEMU secret channel for Hermit
 #   libexec/punk-docs           package API documentation
 #   libexec/punk-pkg            package version checks and API diffs
 #   platforms/cli/              the cli platform: its API and its prebuilt host
@@ -49,7 +50,8 @@ mkdir -p "$stage/bin" "$stage/libexec" "$stage/share/punk" "$stage/platforms" "$
 
 cp zig-out/bin/punk "$stage/bin/punk"
 cp zig-out/libexec/punk zig-out/libexec/punk-fmt zig-out/libexec/punk-review \
-    zig-out/libexec/punk-project zig-out/libexec/punk-docs zig-out/libexec/punk-pkg "$stage/libexec/"
+    zig-out/libexec/punk-project zig-out/libexec/punk-secrets \
+    zig-out/libexec/punk-docs zig-out/libexec/punk-pkg "$stage/libexec/"
 cp -R tools/new "$stage/share/punk/new"
 sh tools/new/ambit-rev.sh "$PWD" > "$stage/share/punk/new/ambit-rev"
 test -s "$stage/share/punk/new/ambit-rev" || { echo "package.sh: no ambit rev in platforms/server/host/Cargo.toml"; exit 1; }

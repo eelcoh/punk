@@ -42,6 +42,16 @@ test -f my-library/.claude/skills/punk-check-loop/SKILL.md
 
 "$punk" new server hello-http
 "$punk" check hello-http/src/Main.punk
+(
+    cd hello-http
+    # A clean Cargo cache and offline flags ensure the archive provides
+    # everything needed by the first build. The Rust toolchain is installed.
+    export CARGO_HOME="$work/empty-cargo"
+    # Recreate the untracked link as the launcher does for a fresh clone.
+    rm .punk/host/vendor
+    "$punk" build
+    "$punk" test
+)
 test ! -e hello-http/src/schema.sql
 test -f hello-http/.punk/host/Cargo.toml
 
@@ -49,8 +59,8 @@ test -f hello-http/.punk/host/Cargo.toml
 "$punk" check my-notes/src/Main.punk
 test -f my-notes/src/schema.sql
 test -f my-notes/src/capabilities.json
-grep -qF 'punk-server = { git = "https://github.com/eelcoh/punk", tag = "' my-notes/.punk/host/Cargo.toml ||
-    { echo "try.sh: the server crate doesn't use the release's tag:"; grep punk-server my-notes/.punk/host/Cargo.toml; exit 1; }
+grep -qF 'punk-server = { path = "vendor/platforms/server/host" }' my-notes/.punk/host/Cargo.toml ||
+    { echo "try.sh: the server crate doesn't use the release's vendored source:"; grep punk-server my-notes/.punk/host/Cargo.toml; exit 1; }
 for f in AGENTS.md .claude/skills/punk-check-loop/SKILL.md; do
     test -f "my-notes/$f" || { echo "try.sh: punk new made no $f:"; find my-notes -not -path '*/.git/*'; exit 1; }
 done
@@ -65,8 +75,8 @@ grep -q '^FROM gcr\.io/distroless/static-debian12:nonroot@sha256:[0-9a-f]\{64\}$
 "$punk" check my-links/src/Main.punk
 test -f my-links/src/mongo.json
 test -f my-links/src/capabilities.json
-grep -qF 'punk-server-mongo = { git = "https://github.com/eelcoh/punk", tag = "' my-links/.punk/host/Cargo.toml ||
-    { echo "try.sh: the mongo server crate doesn't use the release's tag:"; grep punk-server-mongo my-links/.punk/host/Cargo.toml; exit 1; }
+grep -qF 'punk-server-mongo = { path = "vendor/platforms/server/mongo" }' my-links/.punk/host/Cargo.toml ||
+    { echo "try.sh: the mongo server crate doesn't use the release's vendored source:"; grep punk-server-mongo my-links/.punk/host/Cargo.toml; exit 1; }
 
 "$punk" new tui counter
 test -f counter/.punk/host/Cargo.toml

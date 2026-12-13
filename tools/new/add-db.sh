@@ -124,7 +124,7 @@ esac
 show_diff "$schema" /dev/null "$tmp/updated/$schema"
 [ "$edited" = no ] || die "the local scaffold differs from this version. See the manual database setup guide."
 printf '%s\n' "Database setup instructions: see the punk server guide for $database. README.md is preserved." >&2
-if [ -f "$tmp/backup/.punk/host/Cargo.lock" ]; then
+if [ -f "$tmp/backup/.punk/host/Cargo.lock" ] && [ ! -f .punk/host/.cargo/punk-vendor-version ]; then
     printf '%s\n' "Cargo will re-resolve .punk/host/Cargo.lock with the new host dependencies." >&2
 fi
 [ "$mode" != --dry-run ] || exit 0
@@ -158,7 +158,11 @@ cp "$tmp/initial-schema" "$tmp/updated/$schema"
 
 # Resolve the existing lock against the staged host before editing the project.
 # Keep existing compatible dependency versions where Cargo can reuse them.
-if [ -f "$tmp/backup/.punk/host/Cargo.lock" ]; then
+if [ -f .punk/host/.cargo/punk-vendor-version ]; then
+    (cd "$tmp/updated/.punk/host" && cargo metadata --locked --offline --format-version 1 >/dev/null) ||
+        die "Cargo could not verify the new offline host dependencies"
+    changes="$changes .punk/host/Cargo.lock"
+elif [ -f "$tmp/backup/.punk/host/Cargo.lock" ]; then
     cp -p "$tmp/backup/.punk/host/Cargo.lock" "$tmp/updated/.punk/host/Cargo.lock"
     (cd "$tmp/updated/.punk/host" && cargo update --workspace) ||
         die "Cargo could not resolve the new host dependencies"

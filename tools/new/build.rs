@@ -90,6 +90,8 @@ fn main() {
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=app");
     if platform == "server" && target == "arm64glibc" {
+        // Rust uses GNU ld on Linux ARM64. The x86-64 Linux default is
+        // rust-lld, and macOS uses ld64, which can revisit earlier archives.
         // GNU ld scans archives in order. The server test harness reaches the
         // Roc entries through punk-server, after it scans the app crate.
         // List the archive again at the end of the integration test link.

@@ -6,6 +6,9 @@
 set -eu
 
 root=$(pwd)
+if [ -n "${PUNK_TEST_RELEASE_ARCHIVE:-}" ]; then
+    exec sh "$root/tools/release/try.sh" "$PUNK_TEST_RELEASE_ARCHIVE"
+fi
 sh "$root/test/hermit-downloads.sh"
 punk="$root/zig-out/bin/punk"
 work=$(mktemp -d)

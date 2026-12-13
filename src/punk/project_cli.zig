@@ -97,6 +97,11 @@ fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manif
     const cwd = std.Io.Dir.cwd();
     const host_manifest = try findHostManifest(arena, io, host);
     const host_dir = std.fs.path.dirname(host_manifest).?;
+    const vendor_marker = try std.fs.path.join(arena, &.{ host_dir, ".cargo/punk-vendor-version" });
+    const offline = if (cwd.access(io, vendor_marker, .{})) |_| true else |err| switch (err) {
+        error.FileNotFound => false,
+        else => return err,
+    };
     const project_dir = try std.process.currentPathAlloc(io, arena);
     const entry = try std.fs.path.join(arena, &.{ project_dir, manifest.main.? });
     const env = init.environ_map;
@@ -113,10 +118,11 @@ fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manif
     if (command == .@"test") {
         // Zig 0.17.1's process replacement honors its cwd option on Darwin only.
         try std.process.setCurrentPath(io, host_dir);
-        return std.process.replace(io, .{ .argv = &.{ "cargo", "test" }, .environ_map = env });
+        const argv: []const []const u8 = if (offline) &.{ "cargo", "test", "--locked", "--offline" } else &.{ "cargo", "test" };
+        return std.process.replace(io, .{ .argv = argv, .environ_map = env });
     }
     const path = if (command == .build) try outputPath(arena, manifest) else null;
-    const executable = try buildHost(init, host_manifest, host_dir);
+    const executable = try buildHost(init, host_manifest, host_dir, offline);
     if (path) |output| {
         try cwd.copyFile(executable, cwd, output, io, .{ .make_path = true });
         std.debug.print("Built {s}\n", .{output});
@@ -135,11 +141,15 @@ const CargoMessage = struct {
     target: ?struct { kind: []const []const u8 } = null,
 };
 
-fn buildHost(init: std.process.Init, host_manifest: []const u8, host_dir: []const u8) ![]const u8 {
+fn buildHost(init: std.process.Init, host_manifest: []const u8, host_dir: []const u8, offline: bool) ![]const u8 {
     const arena = init.arena.allocator();
     const io = init.io;
+    const argv: []const []const u8 = if (offline)
+        &.{ "cargo", "build", "--locked", "--offline", "--message-format=json-render-diagnostics" }
+    else
+        &.{ "cargo", "build", "--message-format=json-render-diagnostics" };
     var cargo = std.process.spawn(io, .{
-        .argv = &.{ "cargo", "build", "--message-format=json-render-diagnostics" },
+        .argv = argv,
         .cwd = .{ .path = host_dir },
         .environ_map = init.environ_map,
         .stdout = .pipe,

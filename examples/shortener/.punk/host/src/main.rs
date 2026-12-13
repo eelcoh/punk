@@ -39,6 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .apply_or_warn("punk-shortener")?;
 
     let app = shortener::init(StdClock::new(), OsRandom, kv, config);
+    punk_server::install_request_stacks(listen.threads)?;
     ambit_server_native::serve(app, listen)?;
     Ok(())
 }

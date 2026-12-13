@@ -1,6 +1,7 @@
 # ADR 0011: Isolate Request Stack Overflow on Linux
 
 - **Status**: Accepted (2026-12-06)
+- **Implemented**: in [#245](https://github.com/eelcoh/punk/pull/245) (2026-12-13)
 - **Context**: [ADR 0009](0009-request-isolation.md), availability threat T4, [#157](https://github.com/eelcoh/punk/issues/157)
 
 ## Context
@@ -28,42 +29,73 @@ Use Linux guard-page recovery for the native server. Keep the platform
 code in the server host and its Roc ABI support. Use the existing
 request boundary and keep ambit's public API.
 
-1. Run Roc on a host-owned worker stack: allocate a page-aligned mapping
-   with `mmap`, protect the lower guard with `PROT_NONE`, and record its
-   exact bounds before entering Roc. Do not infer the guard from pthread
-   attributes. Use a fixed 2 MiB usable stack per worker,
-   excluding guard and alternate signal stack; validate this budget on
-   glibc and musl. No new `punk.toml` key is introduced.
-   Fail startup if required stack provisioning fails. Keep mappings alive until execution has left them. Provide a
-   separate thread-local alternate signal stack of sufficient size.
+1. Run Roc on a host-owned worker stack: at startup, in punk's wiring
+   before `ambit_server_native::serve`, `punk_server::install_request_stacks`
+   preallocates `listen.threads` page-aligned mappings with `mmap` (each a
+   fixed 2 MiB usable stack plus a `PROT_NONE` lower guard of at least
+   64 KiB) and as many alternate signal stacks (at least 64 KiB each). Do
+   not infer the guard from pthread attributes. No new `punk.toml` key is
+   introduced. Fail startup if provisioning or signal installation fails,
+   and keep the mappings alive for the life of the process.
+   On its first request, each worker thread claims one slot from the pool,
+   calls `sigaltstack` on itself, and records the exact guard bounds in
+   preinitialised ELF TLS (`.tbss`). A thread-local destructor clears the
+   `.tbss` bounds, detaches `sigaltstack` (`SS_DISABLE`), and releases the
+   slot back to the pool when a worker thread exits (so any future worker
+   replacement reclaims the slot, in addition to `ambit-server-std`
+   currently using a fixed non-respawning worker pool in
+   `platforms/server/std/src/serve.rs`). If a worker cannot claim a slot or
+   `sigaltstack` fails, that request returns 500, logs one error line, and
+   Roc never runs unprotected.
    Ambit retains ownership of its worker threads. The `punk_try_call`
    assembly trampoline saves the original stack pointer, switches to the
-   aligned top of the owned mapping before entering Roc, and restores
-   the original stack on normal return or escape. The live jump target
-   resides on the original stack. No new worker threads or ambit API
+   16-byte-aligned top of the owned mapping before entering Roc, and
+   restores the original stack on normal return or escape. The live jump
+   target resides on the original stack. No new worker threads or ambit API
    changes are required.
    Validate stack alignment, guard coverage and stack-probing assumptions;
    faults that bypass the guard are not recoverable.
 2. Install a process-wide SIGSEGV handler with `SA_SIGINFO` and
-   `SA_ONSTACK`. Recover only from a synchronous memory fault in the
-   current worker's guard range with a live escape target while Roc is
-   executing. A hosted function, startup, an unregistered thread, and
-   any other fault take the fatal signal path. Preserve the previous
-   signal disposition for faults the host does not handle.
-3. The escape may cross only Roc-generated frames and a minimal C/assembly
-   entry trampoline. Use the live `punk_try_call` save point and
-   `punk_escape` from ADR 0009. Keep Rust ownership, locks and pending
-   `Drop` outside the jump interval.
-   Disable recovery before entering any hosted function and restore it
-   only after normal return. A hosted-call overflow must be fatal.
-   Audit the complete call path, including callbacks; a test alone does
-   not prove the absence of undefined behaviour.
-4. Keep the handler path async-signal-safe. Read only preinitialised
-   thread state, clear the recovery target before escaping, record the
-   cause without allocation, and restore the interrupted signal mask
-   before the jump. A subsequent overflow must still reach the handler.
+   `SA_ONSTACK`. Recover only from a synchronous memory fault
+   (`SEGV_MAPERR` / `SEGV_ACCERR`) in the current worker's guard range with
+   a live escape target while recovery is armed, not disarmed by a host
+   entry shim, and not interrupted inside a shim. A hosted function,
+   runtime allocator/panic hook, startup, an unregistered thread, and any
+   other fault take the fatal signal path. Preserve and chain to the
+   previous signal disposition for faults the host does not handle.
+3. Use one escape boundary: the live `punk_try_call` save point and
+   `punk_escape` from ADR 0009 (no separate `sigsetjmp`/`siglongjmp`
+   boundary). The escape may cross only Roc-generated frames and a minimal
+   assembly entry trampoline; keep Rust ownership, locks and pending `Drop`
+   outside the jump interval.
+   Every host entry point callable from Roc (`roc_alloc`, `roc_dealloc`,
+   `roc_realloc`, `roc_dbg`, `roc_expect_failed`, `roc_crashed`, and every
+   `roc_*` hosted function) enters through a small assembly shim generated
+   from one authoritative list (`punk_roc_abi::host_entry_shims!`). The
+   shim increments the `.tbss` disarm counter before any stack access in
+   host code, redirects return to `punk_shim_return`, and tail-jumps to
+   the Rust implementation (`__punk_host_<symbol>`) without altering stack
+   alignment or register/stack arguments. Recovery re-arms only after the
+   Rust implementation has returned. An overflow in host code (including a
+   function prologue or `roc_alloc`) is therefore fatal; an overflow in
+   Roc's own frames (including Roc's `call` into a shim) escapes to a 500.
+   The per-thread shim return-address stack has a fixed nesting cap
+   (`RET_STACK_CAP = 16`): in production server requests no hosted function
+   or runtime hook calls back into Roc (and host allocations call
+   `punk_roc_abi::allocate` directly rather than the shimmed `roc_alloc`
+   symbol), so nesting depth is at most 1 in production and at most 2 in
+   `Sim` tests (`roc_sim_request`); depth 16 is unreachable in practice and
+   traps (`ud2`/`brk`) fail-closed if ever exceeded.
+   `hosted()` remains the Rust-side guard for request-memory marking;
+   callbacks invoked from inside a hosted function keep stack recovery
+   disarmed.
+4. Keep the handler path async-signal-safe. Read only preinitialised ELF
+   TLS (`.tbss`), clear the recovery target and record the overflow flag
+   without allocation, and restore the interrupted signal mask from
+   `ucontext.uc_sigmask` before jumping to `punk_escape`. A subsequent
+   overflow still reaches the handler on the reused alternate signal stack.
    Logging, allocation cleanup, and transaction rollback run after the
-   jump on the normal stack. The response is 500.
+   jump on the normal host stack. The response is 500.
 
 Hermit x86-64 kernel 0.13.2 handles page faults in its exception handler
 and calls `scheduler::abort()`. Even if a guard catches the overflow,
@@ -86,6 +118,18 @@ goal L), with coverage of every stack-growing path.
   terminate rather than recover. Test repeated recovery, signal mask and
   alternate-stack reuse, transaction rollback, and both libc targets.
   Verify the CI build passes before merging.
+- **Return-address rewriting trade-offs**: replacing `[rsp]`/`x30` with
+  `punk_shim_return` prevents debuggers and profilers from unwinding
+  cleanly across shimmed host frames (there is no CFI for
+  `punk_shim_return`) and is incompatible with x86 CET shadow stacks
+  (`SHSTK`) if a binary is ever built or run with them enabled.
+- **Stack probes and frame sizes**: Roc's LLVM backend does not emit stack
+  probes (`probe-stack` / `__rust_probestack`); across 15 compiled test
+  and example `libapp.a` archives (`test/server-abi` and `examples/*`),
+  the largest x86-64 frame is 4,096 B (`Roundtrip.punk`; 2,536 B in
+  `examples/library`), 16× smaller than the 64 KiB `PROT_NONE` guard. Any
+  frame larger than the guard that skips it faults outside the guard and
+  stays fatal by design.
 - Update security model T4 in this PR, distinguishing the proposed Linux
   recovery from verified behaviour. Hermit and faults outside the owned
   guard retain the process-wide exhaustion limitation.

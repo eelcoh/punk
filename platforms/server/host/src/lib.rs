@@ -65,6 +65,69 @@ pub fn mark_request_timeout() {
     punk_roc_abi::request::mark_timeout();
 }
 
+// One authoritative list of every host C ABI symbol callable by a compiled Roc server app:
+// runtime hooks (alloc/dealloc/realloc/dbg/expect_failed/crashed), server effects, and sim
+// effects. On Linux x86-64/AArch64 each symbol is exported as a tiny assembly shim that disarms
+// guard-page stack recovery before any stack access in host code and tail-jumps to
+// `__punk_host_<symbol>` (ADR 0011).
+punk_roc_abi::host_entry_shims!(
+    HOST_ENTRY_SYMBOLS,
+    register_host_shims,
+    punk_server_shims_start,
+    punk_server_shims_end,
+    [
+        roc_alloc,
+        roc_dealloc,
+        roc_realloc,
+        roc_dbg,
+        roc_expect_failed,
+        roc_crashed,
+        roc_clock_now,
+        roc_random_u64,
+        roc_secret_verify_hmac_sha256,
+        roc_config_settings,
+        roc_kv_get,
+        roc_kv_put,
+        roc_kv_delete,
+        roc_log_info,
+        roc_log_warn,
+        roc_log_error,
+        roc_http_send,
+        roc_pg_run,
+        roc_pg_begin,
+        roc_pg_commit,
+        roc_pg_rollback,
+        roc_mongo_begin,
+        roc_mongo_commit,
+        roc_mongo_rollback,
+        roc_mongo_run,
+        roc_sim_request,
+        roc_sim_together,
+        roc_sim_advance,
+        roc_sim_down,
+        roc_sim_up,
+        roc_sim_http_reply,
+        roc_sim_failed,
+        roc_sim_seed,
+        roc_sim_migrate,
+        roc_sim_sql,
+        roc_sim_signed_token,
+    ]
+);
+
+/// Preallocates per-worker 2 MiB owned request stacks (with `PROT_NONE` guards) and alternate
+/// signal stacks and installs the Linux `SIGSEGV` handler (ADR 0011). Call once at startup before
+/// `ambit_server_native::serve`; no-op outside Linux.
+pub fn install_request_stacks(threads: usize) -> Result<(), String> {
+    register_host_shims();
+    punk_roc_abi::request::install_request_stacks(threads)
+}
+
+/// Every host C ABI symbol exported behind an entry shim on Linux.
+pub fn host_entry_symbols() -> &'static [&'static str] {
+    HOST_ENTRY_SYMBOLS
+}
+
 /// The app's result: `Http.Response` of `platforms/server/Http.roc`. Fields of the same alignment
 /// are in alphabetical order, the `U16` comes last.
 #[repr(C)]
@@ -363,28 +426,12 @@ impl Handler for App {
                     }
                     to_http(&response)
                 }
-                Err(Trap::Timeout(limit)) => {
-                    let elapsed = start.elapsed();
-                    tracing::error!(
-                        method = req.method().as_str(),
-                        path = %sanitize_log(req.uri().path()),
-                        timeout_ms = limit.as_millis() as u64,
-                        elapsed_ms = elapsed.as_millis() as u64,
-                        "the request timed out (limit {} ms, elapsed {} ms)",
-                        limit.as_millis(),
-                        elapsed.as_millis()
-                    );
-                    gateway_timeout()
-                }
-                Err(trap) => {
-                    tracing::error!(
-                        method = req.method().as_str(),
-                        path = %sanitize_log(req.uri().path()),
-                        "{}",
-                        sanitize_log(&trap.to_string())
-                    );
-                    internal_error()
-                }
+                Err(trap) => trap_response(
+                    req.method().as_str(),
+                    req.uri().path(),
+                    start.elapsed(),
+                    trap,
+                ),
             }
         });
         let leaked = thread_live_bytes() - before;
@@ -395,6 +442,32 @@ impl Handler for App {
             );
         }
         response
+    }
+}
+
+fn trap_response(method: &str, path: &str, elapsed: Duration, trap: Trap) -> Response {
+    match trap {
+        Trap::Timeout(limit) => {
+            tracing::error!(
+                method,
+                path = %sanitize_log(path),
+                timeout_ms = limit.as_millis() as u64,
+                elapsed_ms = elapsed.as_millis() as u64,
+                "the request timed out (limit {} ms, elapsed {} ms)",
+                limit.as_millis(),
+                elapsed.as_millis()
+            );
+            gateway_timeout()
+        }
+        other => {
+            tracing::error!(
+                method,
+                path = %sanitize_log(path),
+                "{}",
+                sanitize_log(&other.to_string())
+            );
+            internal_error()
+        }
     }
 }
 
@@ -690,14 +763,40 @@ fn app<R>(f: impl FnOnce(&App) -> R) -> R {
 
 // --- The runtime: memory and crashes ------------------------------------------------------------
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_alloc")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_alloc(length: usize, alignment: usize) -> *mut u8 {
     punk_roc_abi::allocate(length, alignment)
 }
 
 /// # Safety
 /// `ptr` came from `roc_alloc` or `roc_realloc` with this alignment.
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_dealloc")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub unsafe extern "C" fn roc_dealloc(ptr: *mut u8, alignment: usize) {
     // SAFETY: by the caller's promise.
     unsafe { punk_roc_abi::deallocate(ptr, alignment) }
@@ -705,7 +804,20 @@ pub unsafe extern "C" fn roc_dealloc(ptr: *mut u8, alignment: usize) {
 
 /// # Safety
 /// `ptr` came from `roc_alloc` or `roc_realloc` with this alignment.
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_realloc")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub unsafe extern "C" fn roc_realloc(ptr: *mut u8, new_length: usize, alignment: usize) -> *mut u8 {
     // SAFETY: by the caller's promise.
     unsafe { punk_roc_abi::reallocate(ptr, new_length, alignment) }
@@ -720,7 +832,20 @@ unsafe fn text<'a>(bytes: *const u8, len: usize) -> std::borrow::Cow<'a, str> {
 
 /// # Safety
 /// `bytes` points at `len` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_dbg")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub unsafe extern "C" fn roc_dbg(bytes: *const u8, len: usize) {
     // SAFETY: by the caller's promise.
     let message = unsafe { text(bytes, len) };
@@ -729,7 +854,20 @@ pub unsafe extern "C" fn roc_dbg(bytes: *const u8, len: usize) {
 
 /// # Safety
 /// `bytes` points at `len` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_expect_failed")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub unsafe extern "C" fn roc_expect_failed(bytes: *const u8, len: usize) {
     // SAFETY: by the caller's promise.
     let message = unsafe { text(bytes, len) };
@@ -743,7 +881,20 @@ pub unsafe extern "C" fn roc_expect_failed(bytes: *const u8, len: usize) {
 ///
 /// # Safety
 /// `bytes` points at `len` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_crashed")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub unsafe extern "C" fn roc_crashed(bytes: *const u8, len: usize) {
     // SAFETY: by the caller's promise.
     // Escapes to the request's boundary, if there is one (which logs the trap). Nothing here
@@ -761,7 +912,20 @@ pub unsafe extern "C" fn roc_crashed(bytes: *const u8, len: usize) {
 // Each takes its arguments with Roc's C ABI. A `RocStr` argument is owned: it is freed (its
 // reference given back) when it goes out of scope here.
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_clock_now")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_clock_now() -> i64 {
     let _hosted = punk_roc_abi::request::hosted();
     app(|app| match app.clock.now().duration_since(UNIX_EPOCH) {
@@ -770,7 +934,20 @@ pub extern "C" fn roc_clock_now() -> i64 {
     })
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_random_u64")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_random_u64() -> u64 {
     let _hosted = punk_roc_abi::request::hosted();
     app(|app| app.random.u64())
@@ -779,7 +956,20 @@ pub extern "C" fn roc_random_u64() -> u64 {
 /// `Secret.verify_hmac_sha256_host!`: 1 when `mac` is the HMAC-SHA256 of `input` with `key`,
 /// 0 otherwise. The comparison takes the same time wherever the bytes differ. A key shorter than
 /// 32 bytes never verifies (RFC 7518, section 3.2); `Config.signingKey` refuses one at start.
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_secret_verify_hmac_sha256")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_secret_verify_hmac_sha256(
     key: RocStr,
     input: RocList<u8>,
@@ -809,7 +999,20 @@ fn verify_hmac_sha256(key: &[u8], input: &[u8], mac: &[u8]) -> bool {
     check.verify_slice(mac).is_ok()
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_config_settings")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_config_settings() -> RocList<RocPair> {
     let _hosted = punk_roc_abi::request::hosted();
     app(|app| {
@@ -847,7 +1050,20 @@ fn request_timed_out() -> bool {
     }
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_kv_get")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_kv_get(key: RocStr) -> RocFound {
     let _hosted = punk_roc_abi::request::hosted();
     if request_timed_out() {
@@ -879,7 +1095,20 @@ pub extern "C" fn roc_kv_get(key: RocStr) -> RocFound {
 }
 
 /// `Kv.put!`: the value comes first in Roc, so that punk writes `Kv.put! key value`.
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_kv_put")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_kv_put(value: RocStr, key: RocStr) -> RocTry {
     let _hosted = punk_roc_abi::request::hosted();
     if request_timed_out() {
@@ -891,7 +1120,20 @@ pub extern "C" fn roc_kv_put(value: RocStr, key: RocStr) -> RocTry {
     })
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_kv_delete")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_kv_delete(key: RocStr) -> RocTry {
     let _hosted = punk_roc_abi::request::hosted();
     if request_timed_out() {
@@ -903,25 +1145,77 @@ pub extern "C" fn roc_kv_delete(key: RocStr) -> RocTry {
     })
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_log_info")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_log_info(message: RocStr) {
     let _hosted = punk_roc_abi::request::hosted();
     tracing::info!("{}", sanitize_log(message.as_str()));
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_log_warn")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_log_warn(message: RocStr) {
     let _hosted = punk_roc_abi::request::hosted();
     tracing::warn!("{}", sanitize_log(message.as_str()));
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_log_error")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_log_error(message: RocStr) {
     let _hosted = punk_roc_abi::request::hosted();
     tracing::error!("{}", sanitize_log(message.as_str()));
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_http_send")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_http_send(
     method: RocStr,
     url: RocStr,
@@ -985,7 +1279,20 @@ pub extern "C" fn roc_http_send(
 /// `Postgres.run_host!`: runs one query on the app's database, with the settings of its
 /// transaction (from `Db.runAs!`; none for other queries). The arguments come in the order of
 /// `Postgres.roc`.
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_pg_run")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_pg_run(
     settings: RocList<RocPair>,
     params: RocList<RocCell>,
@@ -1058,7 +1365,20 @@ pub extern "C" fn roc_pg_run(
 
 /// `Postgres.begin_host!`: begins the transaction of `Db.transaction!` or `Db.transactionAs!`,
 /// with these settings. The queries of the app run in it until it ends. Transactions don't nest.
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_pg_begin")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_pg_begin(settings: RocList<RocPair>) -> RocDone {
     let _hosted = punk_roc_abi::request::hosted();
     if request_timed_out() {
@@ -1091,7 +1411,20 @@ pub extern "C" fn roc_pg_begin(settings: RocList<RocPair>) -> RocDone {
 }
 
 /// `Postgres.commit_host!`: ends the open transaction, its changes hold.
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_pg_commit")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_pg_commit() -> RocDone {
     let _hosted = punk_roc_abi::request::hosted();
     if request_timed_out() {
@@ -1108,7 +1441,20 @@ pub extern "C" fn roc_pg_commit() -> RocDone {
 }
 
 /// `Postgres.rollback_host!`: ends the open transaction, its changes go.
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_pg_rollback")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_pg_rollback() -> RocDone {
     let _hosted = punk_roc_abi::request::hosted();
     RocDone::of(match OPEN.with(|open| open.borrow_mut().take()) {
@@ -1122,7 +1468,20 @@ pub extern "C" fn roc_pg_rollback() -> RocDone {
 
 /// `Mongo.begin_host!`: begins the transaction of `Mongo.transaction!`. The operations of the
 /// app run in it until it ends. Transactions don't nest.
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_mongo_begin")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_mongo_begin() -> RocDone {
     let _hosted = punk_roc_abi::request::hosted();
     if request_timed_out() {
@@ -1146,7 +1505,20 @@ pub extern "C" fn roc_mongo_begin() -> RocDone {
 }
 
 /// `Mongo.commit_host!`: ends the open transaction, its changes hold.
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_mongo_commit")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_mongo_commit() -> RocDone {
     let _hosted = punk_roc_abi::request::hosted();
     if request_timed_out() {
@@ -1163,7 +1535,20 @@ pub extern "C" fn roc_mongo_commit() -> RocDone {
 }
 
 /// `Mongo.rollback_host!`: ends the open transaction, its changes go.
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_mongo_rollback")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_mongo_rollback() -> RocDone {
     let _hosted = punk_roc_abi::request::hosted();
     RocDone::of(match OPEN_DOCUMENTS.with(|open| open.borrow_mut().take()) {
@@ -1222,7 +1607,20 @@ enum MongoDone {
 /// `Mongo.run_host!`: one operation on the app's document database. `op` is 1 find, 2 count,
 /// 3 insert, 4 insert if new, 5 update, 6 delete, 7 aggregate (the stages in `document`), 8 count
 /// of an aggregation; the arguments come in the order of `Mongo.roc`.
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_mongo_run")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_mongo_run(
     op: u8,
     collection: RocStr,
@@ -1524,6 +1922,79 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
         assert_eq!(resp.body(), b"payload too large\n");
     }
+
+    #[test]
+    fn stack_setup_and_overflow_traps_answer_500_and_log_one_error() {
+        use std::sync::{Arc, Mutex};
+        use tracing::field::{Field, Visit};
+        use tracing::span::{Attributes, Id, Record};
+        use tracing::{Event, Level, Metadata, Subscriber};
+
+        use super::{Duration, StatusCode, Trap, trap_response};
+
+        struct Capture(Arc<Mutex<Vec<(Level, String)>>>);
+        struct Msg(String);
+        impl Visit for Msg {
+            fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "message" {
+                    self.0 = format!("{value:?}");
+                }
+            }
+        }
+        impl Subscriber for Capture {
+            fn enabled(&self, _: &Metadata<'_>) -> bool {
+                true
+            }
+            fn new_span(&self, _: &Attributes<'_>) -> Id {
+                Id::from_u64(1)
+            }
+            fn record(&self, _: &Id, _: &Record<'_>) {}
+            fn record_follows_from(&self, _: &Id, _: &Id) {}
+            fn event(&self, event: &Event<'_>) {
+                let mut msg = Msg(String::new());
+                event.record(&mut msg);
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((*event.metadata().level(), msg.0));
+            }
+            fn enter(&self, _: &Id) {}
+            fn exit(&self, _: &Id) {}
+        }
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = Capture(Arc::clone(&events));
+        tracing::subscriber::with_default(subscriber, || {
+            let setup = trap_response(
+                "GET",
+                "/health",
+                Duration::from_millis(1),
+                Trap::StackSetup("no request stack slot available for worker thread"),
+            );
+            assert_eq!(setup.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(setup.body(), b"internal error\n");
+
+            let overflow = trap_response(
+                "POST",
+                "/recurse",
+                Duration::from_millis(2),
+                Trap::StackOverflow,
+            );
+            assert_eq!(overflow.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(overflow.body(), b"internal error\n");
+        });
+
+        let logged = events.lock().unwrap();
+        assert_eq!(
+            logged.len(),
+            2,
+            "expected one error log per trap: {logged:?}"
+        );
+        assert_eq!(logged[0].0, Level::ERROR);
+        assert!(logged[0].1.contains("no request stack slot available"));
+        assert_eq!(logged[1].0, Level::ERROR);
+        assert!(logged[1].1.contains("overflowed its stack"));
+    }
 }
 
 #[cfg(test)]
@@ -1563,5 +2034,56 @@ mod hosted_guard_tests {
                 rest = body;
             }
         }
+    }
+
+    /// Every `roc_*` C ABI entry point in the server host (runtime hooks and hosted effects
+    /// alike) must appear in `HOST_ENTRY_SYMBOLS` and export its Rust implementation under
+    /// `__punk_host_<name>` on Linux so Roc always enters through the disarming assembly shim
+    /// (ADR 0011).
+    #[test]
+    fn every_roc_entry_point_is_shimmed() {
+        use std::collections::BTreeSet;
+
+        let needle = concat!("extern \"C\" fn ", "roc_");
+        let mut found = BTreeSet::new();
+        for (file, source) in [
+            ("lib.rs", include_str!("lib.rs")),
+            ("sim.rs", include_str!("sim.rs")),
+        ] {
+            let mut rest = source;
+            while let Some(at) = rest.find(needle) {
+                let prefix = &rest[..at];
+                let after = &rest[at + "extern \"C\" fn ".len()..];
+                let name: String = after
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                if name == "roc_" {
+                    rest = after;
+                    continue;
+                }
+                let want_attr = format!("unsafe(export_name = \"__punk_host_{name}\")");
+                let recent = &prefix[prefix.len().saturating_sub(320)..];
+                assert!(
+                    recent.contains(&want_attr),
+                    "{file}: {name} must export `{want_attr}` on Linux behind an assembly shim"
+                );
+                assert!(found.insert(name.clone()), "duplicate entry point {name}");
+                rest = &after[after.find('{').unwrap() + 1..];
+            }
+        }
+        let shimmed: BTreeSet<String> = super::host_entry_symbols()
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        assert_eq!(
+            shimmed.len(),
+            super::host_entry_symbols().len(),
+            "HOST_ENTRY_SYMBOLS contains duplicates"
+        );
+        assert_eq!(
+            found, shimmed,
+            "every roc_* entry point must match HOST_ENTRY_SYMBOLS 1-to-1"
+        );
     }
 }

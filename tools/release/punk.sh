@@ -13,6 +13,31 @@ while [ -L "$self" ]; do
 done
 prefix=$(cd "$(dirname "$self")/.." && pwd)
 compiler=$prefix/libexec/punk
+run_project() {
+    host=.punk/host
+    if [ -f "$host/.cargo/punk-vendor-version" ] && [ ! -e "$host/vendor" ]; then
+        version=$(cat "$host/.cargo/punk-vendor-version")
+        case "$version" in
+            '' | . | .. | *[!a-zA-Z0-9._-]*) echo "punk: invalid host vendor version" >&2; exit 1 ;;
+        esac
+        release=$prefix
+        if [ "$(cat "$prefix/VERSION" 2>/dev/null || true)" != "$version" ]; then
+            release="$(cd "$prefix/.." && pwd -P)/$version"
+        fi
+        vendor="$release/share/punk/vendor"
+        if [ ! -f "$vendor/sources.toml.in" ]; then
+            echo "punk: install release $version to restore the offline host dependencies" >&2
+            exit 1
+        fi
+        # Publish an absolute symlink to the versioned install, outside git.
+        # Retry safely if another project command created it first.
+        if [ -L "$host/vendor" ] && [ ! -e "$host/vendor" ]; then
+            rm "$host/vendor"
+        fi
+        ln -s "$(cd "$vendor" && pwd -P)" "$host/vendor" || [ -d "$host/vendor" ]
+    fi
+    exec "$prefix/libexec/punk-project" "$compiler" "$@"
+}
 case "${1:-}" in
     -h | --help | help)
         if [ "$#" -eq 1 ]; then
@@ -72,10 +97,10 @@ EOF
         fi ;;
     run)
         case "$#:${2:-}" in
-            1:) exec "$prefix/libexec/punk-project" "$compiler" run ;;
+            1:) run_project run ;;
             *:--)
                 shift 2
-                exec "$prefix/libexec/punk-project" "$compiler" run "$@" ;;
+                run_project run "$@" ;;
             2:-h | 2:--help)
                 cat <<'EOF'
 Usage: punk run [-- ARGS...]    Run the app from punk.toml
@@ -85,7 +110,7 @@ EOF
         esac ;;
     build)
         case "$#:${2:-}" in
-            1:) exec "$prefix/libexec/punk-project" "$compiler" build ;;
+            1:) run_project build ;;
             2:-h | 2:--help)
                 cat <<'EOF'
 Usage: punk build               Build the app into build/<app-name>
@@ -95,7 +120,7 @@ EOF
         esac ;;
     test)
         if [ "$#" -eq 1 ]; then
-            exec "$prefix/libexec/punk-project" "$compiler" test
+            run_project test
         fi ;;
     version | --version)
         if [ -f "$prefix/VERSION" ]; then

@@ -49,10 +49,23 @@ jobs:
         run: sh test/setup.sh
       - name: Golden tests
         run: sh test/golden.sh
+      - name: Test the fresh HTTP server scaffold on Linux ARM64
+        if: matrix.runner == 'ubuntu-24.04-arm'
+        shell: bash
+        run: |
+          compiler="$PWD/zig-out/bin/punk"
+          "$compiler" new server arm-server "$RUNNER_TEMP/arm-server"
+          cd "$RUNNER_TEMP/arm-server"
+          "$compiler" build
+          find .punk/host/target/debug/build -name libapp.a -exec nm -g --defined-only {} + |
+            grep -E 'roc_(check_settings|simulate|simulations|expect|expects)$'
+          "$compiler" test
       - name: Pack
         run: sh tools/release/package.sh "${{ steps.version.outputs.version }}"
       - name: Install it and make an app per platform
-        run: sh tools/release/try.sh dist/punk-*.tar.gz
+        run: |
+          set -- dist/punk-*.tar.gz
+          PUNK_TEST_RELEASE_ARCHIVE="$1" sh test/new.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # ratchet:actions/upload-artifact@v7.0.2
         with:
           name: punk-${{ matrix.runner }}

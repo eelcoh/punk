@@ -93,6 +93,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("notes listens on http://{}", listen.addr);
     let settings = Settings::from_env(notes::SETTINGS);
     let app = notes::init(StdClock::new(), OsRandom, database, settings)?;
+    punk_server::install_request_stacks(listen.threads)?;
     ambit_server_native::serve(app, listen)?;
     Ok(())
 }

@@ -27,6 +27,7 @@ const SEAMLESS_SLICE_TAG: usize = 1;
 const REFCOUNT_STATIC_DATA: isize = 0;
 
 pub mod request;
+mod stack;
 
 const _: () = assert!(WORD == 8 && cfg!(target_endian = "little"));
 

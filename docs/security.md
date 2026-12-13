@@ -196,8 +196,9 @@ A key, password or token ends up in a log, an error message or a response.
   debugging, which prints `-append` values). Secrets are still passed on the
   kernel command line (`-append`), so they remain visible to whoever controls
   the VM host (QEMU/Firecracker configuration, host process list); treat the
-  host as trusted. Passing secrets without the kernel command line is tracked in
-  [#194](https://github.com/eelcoh/punk/issues/194).
+  host as trusted. Passing secrets without the kernel command line is proposed
+  in [ADR 0026](adr/0026-hermit-secret-channel.md)
+  ([#194](https://github.com/eelcoh/punk/issues/194)).
   Rust's memory is not zeroed after use.
 - **Evidence.** Accessing the field of a `Secret` from punk is a type error
   ("This is not a record"), checked while writing this document. `test/hermit.sh`
@@ -307,6 +308,13 @@ program, exfiltrate data.
     warns and runs), and inside a container it depends on the container's own
     seccomp profile allowing Landlock's syscalls.
   - Landlock limits TCP by port, not by host; UDP is not limited.
+  - Enabling `allow_private_ips(true)` on `punk-server-http` currently bypasses
+    `is_blocked_ip` altogether, including link-local / metadata addresses such
+    as `169.254.169.254`. [ADR 0026](adr/0026-hermit-secret-channel.md)
+    requires keeping link-local metadata and VMM secret-channel addresses
+    (`169.254.0.0/16` and its IPv4-mapped/NAT64 equivalents, plus `10.0.2.100`)
+    blocked even when `allow_private_ips(true)` is set, and clearing
+    Firecracker MMDS after startup.
 - **Evidence.** ambit's lockdown tests (locked children that try what they
   mustn't), `Seccomp: 2` in the server's `/proc` status in ambit's
   acceptance run, and `punk-server-http` SSRF/redirect/allow-list tests.
@@ -408,9 +416,9 @@ The same app runs in three ways. What the platform around it adds:
 | What else is reachable | what the OS user can reach, minus the lock | what the OS user can reach | only what's in the image (the binary and CA certificates) | only what's compiled in: TCP and the network driver; no file system, no shell, no other programs |
 | Isolation from the host | the kernel | the kernel | the kernel + namespaces | the VMM (QEMU, uhyve, Firecracker); QEMU is a lot of device-emulation code, so uhyve or Firecracker is part of the claim |
 | Memory protection between app and kernel | yes | yes | yes | no: a memory error in the app can reach the unikernel's kernel (but not outside the VM) |
-| Secrets | environment variables | environment variables | environment variables (`docker run -e`) | the kernel's command line (`env=NAME=value`); kernel (`HERMIT_LOG_LEVEL_FILTER=Warn`) and loader (`LOADER_LOG=warn`) suppress serial logging of bootargs by default, but the command line stays visible to whoever controls the VM host (QEMU/Firecracker config, host process list); treat the host as trusted ([#194](https://github.com/eelcoh/punk/issues/194)) |
+| Secrets | environment variables | environment variables | environment variables (`docker run -e`) | the kernel's command line (`env=NAME=value`); kernel (`HERMIT_LOG_LEVEL_FILTER=Warn`) and loader (`LOADER_LOG=warn`) suppress serial logging of bootargs by default, but the command line stays visible to whoever controls the VM host (QEMU/Firecracker config, host process list); treat the host as trusted ([ADR 0026](adr/0026-hermit-secret-channel.md), [#194](https://github.com/eelcoh/punk/issues/194)) |
 | Database TLS | rustls, required by default for a remote database. TLS connections verify the certificate against bundled roots, or exclusively `sslrootcert=<file>` or `DATABASE_CA` (base64 PEM, replaces bundled roots; setting both is a startup error). | same | same | same, using bundled trust roots or a custom CA embedded at build time from `ca.pem` or `DATABASE_CA` (replaces bundled roots; [ADR 0019](adr/0019-hermit-database-ca.md)). |
-| Postgres client authentication | Optional mTLS for app and owner connections via `sslcert` and `sslkey` PEM paths or base64 PEM in `DATABASE_CLIENT_CERT` and `DATABASE_CLIENT_KEY`. TLS is required with an identity, and startup diagnostics omit key material. | same | same | Rejects client credentials at startup pending the [runtime secret channel](https://github.com/eelcoh/punk/issues/194). |
+| Postgres client authentication | Optional mTLS for app and owner connections via `sslcert` and `sslkey` PEM paths or base64 PEM in `DATABASE_CLIENT_CERT` and `DATABASE_CLIENT_KEY`. TLS is required with an identity, and startup diagnostics omit key material. | same | same | Rejects client credentials at startup pending the [runtime secret channel](adr/0026-hermit-secret-channel.md) ([#194](https://github.com/eelcoh/punk/issues/194)). |
 | Entropy | OS | OS | OS | RDSEED; the image refuses to run without it |
 | Mongo | yes | yes | yes | [#151](https://github.com/eelcoh/punk/issues/151) |
 | Restart after a crash | whatever runs it (systemd) | whatever runs it | the orchestrator | whatever starts the VM |

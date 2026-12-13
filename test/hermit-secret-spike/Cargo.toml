@@ -1,0 +1,17 @@
+[package]
+name = "hermit-secret-spike"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "hermit_secret_spike"
+path = "main.rs"
+
+[dependencies]
+hermit = { git = "https://github.com/hermit-os/hermit-rs.git", tag = "hermit-0.13.2", default-features = false, features = ["acpi", "pci", "tcp", "dhcpv4", "dns", "virtio-net"] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true

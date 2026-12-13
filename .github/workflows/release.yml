@@ -13,11 +13,6 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
-    inputs:
-      arm-main-control:
-        description: Run the Linux ARM server test on main as a diagnostic
-        type: boolean
-        default: false
 
 permissions: {}
 
@@ -54,20 +49,6 @@ jobs:
         run: sh test/setup.sh
       - name: Golden tests
         run: sh test/golden.sh
-      - name: Check whether main reproduces the ARM test failure
-        if: matrix.runner == 'ubuntu-24.04-arm' && inputs.arm-main-control
-        shell: bash
-        run: |
-          git fetch --depth=1 origin main
-          git worktree add --detach "$RUNNER_TEMP/punk-main" FETCH_HEAD
-          cd "$RUNNER_TEMP/punk-main"
-          zig build -Doptimize=ReleaseSafe -Dcpu=baseline
-          compiler="$PWD/zig-out/bin/punk"
-          sh tools/new/new.sh server main-control "$RUNNER_TEMP/main-control"
-          cd "$RUNNER_TEMP/main-control"
-          "$compiler" build
-          "$compiler" test
-
       - name: Pack
         run: sh tools/release/package.sh "${{ steps.version.outputs.version }}"
       - name: Install it and make an app per platform

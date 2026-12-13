@@ -61,6 +61,7 @@ platform ""
     }
 
 import Http
+import Need
 import HttpClient
 import Clock
 import Config

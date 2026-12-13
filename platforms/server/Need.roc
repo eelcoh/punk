@@ -18,7 +18,7 @@ Need(a) :: { run : HttpCore.Request => Try(a, HttpCore.Response) }.{
         },
     }
 
-    ## Evaluate a need. Used by Http.with, Http.with2, and Http.with3.
+    ## Evaluate a need. Used by Http.with!, Http.with2!, and Http.with3!.
     run! : Need(a), HttpCore.Request => Try(a, HttpCore.Response)
     run! = |need, req| (need.run)(req)
 }

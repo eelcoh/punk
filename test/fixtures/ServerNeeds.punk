@@ -17,7 +17,7 @@ main =
 
 handle! : Settings -> Request => Response
 handle! _ req =
-    Http.recover failure! route! req
+    Http.recover! failure! route! req
 
 
 failure! : Str => Response
@@ -27,7 +27,11 @@ failure! message =
 
 route! : Request => Result Response Str
 route! req =
-    req |> Http.with2 (Need.custom authorize!) (Need.body (D.parse D.string)) answer!
+    req
+        |> Http.with2!
+            (Need.custom authorize!)
+            (Need.body (D.parse D.string))
+            answer!
 
 
 authorize! : Request => Result Str Response
@@ -44,6 +48,7 @@ answer! : Str -> Str => Result Response Str
 answer! _ body =
     if body == "reject" then
         Err "Rejected"
+
     else
         Ok Http.noContent
 
@@ -70,7 +75,11 @@ expect! "recover maps an error from the typed handler"
         Http.request Post "/"
 
     response =
-        Sim.request! { req | headers = [("authorization", "test")], body = Str.toUtf8 "\"reject\"" }
+        Sim.request!
+            { req
+                | headers = [("authorization", "test")]
+                , body = Str.toUtf8 "\"reject\""
+            }
 
     Sim.equal! 422 response.status
 
@@ -80,7 +89,11 @@ expect! "the partially applied pipeline succeeds with both typed inputs"
         Http.request Post "/"
 
     response =
-        Sim.request! { req | headers = [("authorization", "test")], body = Str.toUtf8 "\"hello\"" }
+        Sim.request!
+            { req
+                | headers = [("authorization", "test")]
+                , body = Str.toUtf8 "\"hello\""
+            }
 
     Sim.equal! 204 response.status
 
@@ -105,5 +118,5 @@ problemResponse =
 expect
     (problemResponse.headers, Str.fromUtf8 problemResponse.body)
         == ( [("content-type", "application/problem+json")]
-           , Ok "{\"title\":\"quote \\\" slash \\\\ newline \\u000a\",\"status\":400}"
-           )
+            , Ok "{\"title\":\"quote \\\" slash \\\\ newline \\u000a\",\"status\":400}"
+            )

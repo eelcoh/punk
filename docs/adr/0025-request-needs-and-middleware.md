@@ -1,6 +1,7 @@
 # ADR 0025: Request Needs, Wrapper Middleware and One Error Boundary for JSON APIs
 
 - **Status**: Accepted (2026-12-12)
+- The effectful HTTP helper names gained their `!` suffix during implementation ([#221](https://github.com/eelcoh/punk/issues/221)).
 - **Context**: Research issue [#57](https://github.com/eelcoh/punk/issues/57) (Elm-style request lifecycle for the JSON API), robust JSON API priority [#19](https://github.com/eelcoh/punk/issues/19), typed routing ([#26](https://github.com/eelcoh/punk/issues/26), PR #32), JWT tutorial chapter (PR #73)
 - **Related**: [ADR 0009](0009-request-isolation.md) (request boundary), [ADR 0021](0021-keep-roc-as-backend.md) (Roc stays the engine: fixed-arity functions), [ADR 0024](0024-query-ir-rendered-by-platform.md) (queries as data), [#215](https://github.com/eelcoh/punk/issues/215) (curried function values)
 
@@ -88,12 +89,12 @@ Need a                                                      -- opaque
 Need.custom : (Request => Result a Response) -> Need a      -- an app's own need
 Need.body   : (Str -> Result a Str) -> Need a               -- UTF-8 body, parsed; else 400 problem
 
-Http.with  : Need a -> (a => Result Response e) -> Request => Result Response e
-Http.with2 : Need a -> Need b -> (a -> b => Result Response e) -> Request => Result Response e
-Http.with3 : Need a -> Need b -> Need c -> (a -> b -> c => Result Response e) -> Request => Result Response e
+Http.with!  : Need a -> (a => Result Response e) -> Request => Result Response e
+Http.with2! : Need a -> Need b -> (a -> b => Result Response e) -> Request => Result Response e
+Http.with3! : Need a -> Need b -> Need c -> (a -> b -> c => Result Response e) -> Request => Result Response e
 ```
 
-- **Needs first, handler last.** `Http.with2 (signedIn config) (Need.body (D.parse newNote)) create! req`
+- **Needs first, handler last.** `Http.with2! (signedIn config) (Need.body (D.parse newNote)) create! req`
   reads as "with a signed-in user and a body, do `create!`", and lists the
   checks in the order they run. This differs from Elm's `map2` (function
   first) on purpose; chosen by Eelco 2026-12-11.
@@ -104,7 +105,7 @@ Http.with3 : Need a -> Need b -> Need c -> (a -> b -> c => Result Response e) ->
 - **`Request` is the last argument** of `Http.with*`, so a route calls it in
   full and a pipeline can apply it partially (partial application, no
   currying needed).
-- `Http.with4` is added only when a real endpoint needs it.
+- `Http.with4!` is added only when a real endpoint needs it.
 
 ### Wrapper middleware: around the whole request
 
@@ -127,11 +128,11 @@ one.
 
 ### One error boundary
 
-Handlers return `Result Response e` so `try` works. `Http.recover` turns `e`
+Handlers return `Result Response e` so `try` works. `Http.recover!` turns `e`
 into a response once, for the whole app:
 
 ```
-Http.recover : (e => Response) -> (Request => Result Response e) -> Request => Response
+Http.recover! : (e => Response) -> (Request => Result Response e) -> Request => Response
 ```
 
 Response builders in the platform: `Http.json : U16 -> Str -> Response`
@@ -153,22 +154,22 @@ and `Http.json 201 (E.encode 0 (encodeNote note))`.
 handle! : Settings -> Request => Response
 handle! config req =
     app =
-        route config
-            |> Http.recover failure!
+        route! config
+            |> Http.recover! failure!
             |> withRequestId
             |> withLog
 
     app req
 
 
-route : Settings -> Request => Result Response _
-route config req =
+route! : Settings -> Request => Result Response _
+route! config req =
     case toRoute req of
         Just CreateNote ->
-            Http.with2 (signedIn config) (Need.body (D.parse newNote)) create! req
+            Http.with2! (signedIn config) (Need.body (D.parse newNote)) create! req
 
         Just (PinNote id) ->
-            Http.with (signedIn config) (pin! id) req
+            Http.with! (signedIn config) (pin! id) req
 
         Nothing ->
             Ok (Http.problem 404 "not found")
@@ -215,7 +216,7 @@ arity.
 - Two kinds of middleware to learn, but each is a plain function type; no
   framework, no new syntax, no host interface change (the host still calls
   `handle!`).
-- `Http.with`..`with3` is arity-bound like `map2`..`mapN`; #215 may later
+- `Http.with!`..`with3!` is arity-bound like `map2`..`mapN`; #215 may later
   allow an `andMap`-style form.
 - The examples (`examples/notes`, `examples/tutorial/notes-users`), the
   `punk new` server template, `llms.txt` and `platforms/server/README.md`

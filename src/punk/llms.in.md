@@ -742,10 +742,10 @@ Http.header : Str -> Request -> Maybe Str -- a header, the name in any case: Htt
 Http.request : Http.Method -> Str -> Request -- a request to test a router on: Http.request Get "/notes?all=1"
 Need.custom : (Request => Result a Response) -> Need a
 Need.body : (Str -> Result a Str) -> Need a -- UTF-8 and parse errors become HTTP 400
-Http.with : Need a -> (a => Result Response e) -> Request => Result Response e
-Http.with2 : Need a -> Need b -> (a -> b => Result Response e) -> Request => Result Response e
-Http.with3 : Need a -> Need b -> Need c -> (a -> b -> c => Result Response e) -> Request => Result Response e
-Http.recover : (e => Response) -> (Request => Result Response e) -> Request => Response
+Http.with! : Need a -> (a => Result Response e) -> Request => Result Response e
+Http.with2! : Need a -> Need b -> (a -> b => Result Response e) -> Request => Result Response e
+Http.with3! : Need a -> Need b -> Need c -> (a -> b -> c => Result Response e) -> Request => Result Response e
+Http.recover! : (e => Response) -> (Request => Result Response e) -> Request => Response
 Http.json : U16 -> Str -> Response -- already-encoded JSON
 Http.problem : U16 -> Str -> Response -- RFC 9457 title and status
 Http.noContent : Response
@@ -765,7 +765,7 @@ Log.info! : Str => {} -- also Log.warn!, Log.error!
 ```
 
 Header names in a request are lower case. `Http.with*` answers with the
-first failed need's response. `Http.recover` maps the handler's error.
+first failed need's response. `Http.recover!` maps the handler's error.
 Use `Decode.parse : Decoder a -> Str -> Result a Str` with `Need.body` to
 decode JSON.
 

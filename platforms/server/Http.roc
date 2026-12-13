@@ -14,33 +14,34 @@ Http := [].{
     Response : HttpCore.Response
 
     ## Encoded JSON and its HTTP status.
-    json : U16, Str -> Response
-    json = HttpCore.json
+    json : Str, U16 -> Response
+    json = |text, status| HttpCore.json(status, text)
 
     ## An RFC 9457 problem response with a title and status.
-    problem : U16, Str -> Response
-    problem = HttpCore.problem
+    problem : Str, U16 -> Response
+    problem = |text, status| HttpCore.problem(status, text)
 
     ## A 204 response with an empty body.
     no_content : Response
     no_content = { status: 204, headers: [], body: [] }
 
     ## Translate a route error into a response at the request boundary.
-    recover : (e => Response), (Request => Try(Response, e)), Request => Response
-    recover = |failure, route, req| match route(req) {
+    recover! : Request, (e => Response), (Request => Try(Response, e)) => Response
+    recover! = |req, failure, route| match route(req) {
         Ok(response) => response
         Err(error) => failure(error)
     }
 
-    ## Run needs in order and pass the typed values to the handler.
-    with : Need(a), (a => Try(Response, e)), Request => Try(Response, e)
-    with = |need_a, handler, req| match Need.run!(need_a, req) {
+    ## Run needs in order and pass the typed values to the handler. Roc takes
+    ## the request first, which exposes it as the final argument in punk.
+    with! : Request, Need(a), (a => Try(Response, e)) => Try(Response, e)
+    with! = |req, need_a, handler| match Need.run!(need_a, req) {
         Err(response) => Ok(response)
         Ok(a) => handler(a)
     }
 
-    with2 : Need(a), Need(b), (a, b => Try(Response, e)), Request => Try(Response, e)
-    with2 = |need_a, need_b, handler, req| match Need.run!(need_a, req) {
+    with2! : Request, Need(a), Need(b), (a, b => Try(Response, e)) => Try(Response, e)
+    with2! = |req, need_a, need_b, handler| match Need.run!(need_a, req) {
         Err(response) => Ok(response)
         Ok(a) => match Need.run!(need_b, req) {
             Err(response) => Ok(response)
@@ -48,8 +49,8 @@ Http := [].{
         }
     }
 
-    with3 : Need(a), Need(b), Need(c), (a, b, c => Try(Response, e)), Request => Try(Response, e)
-    with3 = |need_a, need_b, need_c, handler, req| match Need.run!(need_a, req) {
+    with3! : Request, Need(a), Need(b), Need(c), (a, b, c => Try(Response, e)) => Try(Response, e)
+    with3! = |req, need_a, need_b, need_c, handler| match Need.run!(need_a, req) {
         Err(response) => Ok(response)
         Ok(a) => match Need.run!(need_b, req) {
             Err(response) => Ok(response)

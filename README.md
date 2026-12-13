@@ -44,7 +44,8 @@ main! _ =
 
 ## Install
 
-On macOS or Linux, without Zig or Rust:
+Prebuilt releases are published for **Linux (x86-64 and arm64)** and **macOS on
+Apple silicon**, without Zig or Rust:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/eelcoh/punk/main/install.sh | sh
@@ -52,7 +53,9 @@ curl -fsSL https://raw.githubusercontent.com/eelcoh/punk/main/install.sh | sh
 
 This installs the latest release in `~/.punk` (the compiler, the platforms,
 the packages and `llms.txt`), links `punk` into `~/.local/bin`, and checks
-the download against the release's `SHA256SUMS` first. `PUNK_VERSION`,
+the download against the release's `SHA256SUMS` first. On an Intel Mac,
+[build from source](#build-the-compiler-from-source) with Zig 0.17.1 and Rust
+(no prebuilt `macos-x86_64` release archive is published). `PUNK_VERSION`,
 `PUNK_HOME` and `PUNK_BIN_DIR` change what and where (see `install.sh`).
 Releases are made by `.github/workflows/release.yml` on a `v*` tag.
 

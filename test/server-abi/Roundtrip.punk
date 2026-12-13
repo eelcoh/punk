@@ -94,6 +94,12 @@ handle! settings req =
         "/spin" ->
             text 200 (String.fromInt (spin (number req.query) 0))
 
+        "/recurse" ->
+            text 200 (String.fromInt (recurse (List.length req.body)))
+
+        "/sql/tx-recurse" ->
+            sqlResponse (sqlTxRecurse! (List.length req.body))
+
         _ ->
             text 404 "unknown path"
 
@@ -105,6 +111,21 @@ number query =
     String.toInt query |> Maybe.withDefault 0
 
 
+{-| Non-tail recursion that keeps a freshly allocated string live across the recursive call so
+every level consumes native stack and allocates Roc memory (ADR 0011).
+-}
+recurse : Int -> Int
+recurse depth =
+    if depth <= 0 then
+        0
+
+    else
+        label =
+            String.fromInt depth
+
+        recurse (depth - 1) + String.length label
+
+
 {-| Allocates in a loop while keeping live memory tiny, to test cooperative
 request-timeout cancellation without hitting request-memory.
 -}
@@ -114,7 +135,9 @@ spin remaining acc =
         acc
 
     else
-        spin (remaining - 1) (acc + String.length (String.repeat 32 (String.fromInt remaining)))
+        spin
+            (remaining - 1)
+            (acc + String.length (String.repeat 32 (String.fromInt remaining)))
 
 
 type alias Item =
@@ -174,6 +197,19 @@ sqlTxTwoBody! label =
         try Postgres.rows! row (sql label)
 
     Ok (String.join "|" rows)
+
+
+sqlTxRecurse! : Int => Result Str _
+sqlTxRecurse! depth =
+    Db.transaction! (fn _ = sqlTxRecurseBody! depth)
+
+
+sqlTxRecurseBody! : Int => Result Str _
+sqlTxRecurseBody! depth =
+    _ =
+        try Postgres.execute! (sql "tx-recurse")
+
+    Ok (String.fromInt (recurse depth))
 
 
 sqlPgTxSleep! : Str => Result Str _

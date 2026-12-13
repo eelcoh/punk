@@ -18,7 +18,7 @@ sequentially, following the format of [ADR 0009](0009-request-isolation.md).
 | [0008](0008-editable-examples.md) | Editable Examples for punk-lang | Accepted (2026-12-09) | [#129](https://github.com/eelcoh/punk/issues/129), [#121](https://github.com/eelcoh/punk/issues/121), [#120](https://github.com/eelcoh/punk/issues/120) |
 | [0009](0009-request-isolation.md) | One Bad Request Ends Only That Request | Accepted | [#45](https://github.com/eelcoh/punk/issues/45), [#53](https://github.com/eelcoh/punk/issues/53) |
 | [0010](0010-incoming-request-timeout.md) | Incoming Request Timeouts | Accepted (2026-12-06) | [#156](https://github.com/eelcoh/punk/issues/156) |
-| [0011](0011-linux-request-stack-overflow.md) | Isolate Request Stack Overflow on Linux | Accepted (2026-12-06) | [#157](https://github.com/eelcoh/punk/issues/157) |
+| [0011](0011-linux-request-stack-overflow.md) | Isolate Request Stack Overflow on Linux | Implemented (2026-12-13) | [#157](https://github.com/eelcoh/punk/issues/157) |
 | [0012](0012-missing-punk-toml.md) | Require `punk.toml` for Server Apps | Accepted (2026-12-06) | [#158](https://github.com/eelcoh/punk/issues/158) |
 | [0014](0014-nested-public-modules.md) | Nested Public Modules in punk-lang Packages | Accepted (2026-12-07) | [#150](https://github.com/eelcoh/punk/issues/150) |
 | [0015](0015-project-layout-and-commands.md) | Project Layout, Hidden Rust Hosts, and Project Commands | Accepted (2026-12-03 – 2026-12-04) | [#123](https://github.com/eelcoh/punk/issues/123), [#124](https://github.com/eelcoh/punk/pull/124), [#125](https://github.com/eelcoh/punk/pull/125), [#127](https://github.com/eelcoh/punk/pull/127) |

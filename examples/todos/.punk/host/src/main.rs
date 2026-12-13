@@ -41,6 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let settings = Settings::from_env(todos::SETTINGS);
     let app = todos::init(StdClock::new(), OsRandom, database, settings)?;
+    punk_server::install_request_stacks(listen.threads)?;
     ambit_server_native::serve(app, listen)?;
     Ok(())
 }

@@ -218,8 +218,9 @@ A client makes the server slow, or stops it.
   connect timeout), Mongo (`max_time` and client-side `tokio::time::timeout`),
   outbound HTTP (sharing one request budget across calls), and cooperative
   checks in Roc heap allocations.
-- **Request isolation.** An integer overflow, a Roc trap, or exceeding
-  `request-memory` ends the affected request with a 500; being cut off at
+- **Request isolation.** An integer overflow, a Roc trap, exceeding
+  `request-memory`, or exhausting a worker's owned 2 MiB stack in Roc code on
+  Linux ends the affected request with a 500; being cut off at
   `request-timeout` ends it with a 504 (`Gateway Timeout`). The host logs the
   failure, frees the request's remaining Roc allocations, and rolls back
   any open Postgres or Mongo transaction. Other requests continue. A hosted
@@ -228,7 +229,8 @@ A client makes the server slow, or stops it.
   handler returns, while a handler that completes past `request-timeout`
   without hitting a cutoff delivers its finished response and logs a warning.
   [ADR 0009](adr/0009-request-isolation.md) ·
-  [ADR 0010](adr/0010-incoming-request-timeout.md)
+  [ADR 0010](adr/0010-incoming-request-timeout.md) ·
+  [ADR 0011](adr/0011-linux-request-stack-overflow.md)
 - **Bounded operations.** JSON nesting is capped at 128 levels. Integer
   `+`, `-` and `*` trap on overflow. `Int.checkedAdd` and related functions
   return errors the app can handle. Division and remainder by zero return
@@ -237,22 +239,26 @@ A client makes the server slow, or stops it.
   and empty text for `String.repeat`.
   [JSON nesting #74](https://github.com/eelcoh/punk/issues/74) ·
   [Arithmetic and counts #100](https://github.com/eelcoh/punk/issues/100)
-- **Limits.** Stack overflow still stops the process. Accepted
-  [ADR 0011](adr/0011-linux-request-stack-overflow.md) addresses Linux
-  request stack exhaustion only; it is not implemented yet, so recovery is
-  not a verified guarantee. On Hermit, stack overflow remains process-fatal.
-  The intended fix is compiler-inserted stack checks in Punk Core / Rust
-  backend (roadmap goal L). A trap during startup or a host allocation
-  failure also stops it. A pure non-allocating CPU loop in Roc code does not
-  cross a hosted call or allocation check, so it holds its worker until it
-  finishes or traps. Rate limiting per client belongs at a proxy or other
-  deployment boundary.
+- **Limits.** On Linux x86-64 and AArch64, native servers preallocate a 2 MiB
+  owned stack with a `PROT_NONE` guard per worker and guard every Roc-to-host
+  entry point behind a disarming assembly shim: Roc stack exhaustion recovers
+  to a 500, while faults inside hosted functions or `roc_alloc`, faults
+  outside the worker guard, and non-request overflows remain fatal
+  ([ADR 0011](adr/0011-linux-request-stack-overflow.md)). On macOS and Hermit,
+  stack overflow remains process-fatal (Hermit follow-up:
+  [#214](https://github.com/eelcoh/punk/issues/214)). A trap during startup or
+  a host allocation failure also stops the process. A pure non-allocating CPU
+  loop in Roc code does not cross a hosted call or allocation check, so it
+  holds its worker until it finishes or traps. Rate limiting per client
+  belongs at a proxy or other deployment boundary.
   [Stack overflow #157](https://github.com/eelcoh/punk/issues/157)
 - **Evidence.** ambit's `limits_and_rejections` and Hermit acceptance tests,
-  the server host's request-body and timeout tests, the Postgres, Mongo, and
-  outbound HTTP deadline tests, and `test/server-abi` for overflow, memory
-  limits, request timeouts (CPU loops, Postgres and Mongo cancellation with
-  rollback), concurrent requests, and allocation cleanup.
+  the server host's request-body, timeout, and entry-shim completeness tests,
+  `punk-roc-abi`'s guard-page recovery and fatal-signal subprocess tests, the
+  Postgres, Mongo, and outbound HTTP deadline tests, and `test/server-abi` for
+  overflow, stack exhaustion with transaction rollback, memory limits, request
+  timeouts (CPU loops, Postgres and Mongo cancellation with rollback),
+  concurrent requests, and allocation cleanup.
 
 ### T5. Malicious or compromised app code
 

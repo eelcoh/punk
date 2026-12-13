@@ -59,6 +59,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("@app@ listens on http://{}", listen.addr);
     let settings = Settings::from_process(@crate@::SETTINGS)?;
     let app = @crate@::init(StdClock::new(), OsRandom, mongo, settings)?;
+    punk_server::install_request_stacks(listen.threads)?;
     ambit_server_native::serve(app, listen)?;
     Ok(())
 }

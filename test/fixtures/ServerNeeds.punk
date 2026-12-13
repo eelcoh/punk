@@ -120,3 +120,16 @@ expect
         == ( [("content-type", "application/problem+json")]
             , Ok "{\"title\":\"quote \\\" slash \\\\ newline \\u000a\",\"status\":400}"
             )
+
+
+longProblem =
+    Http.problem 400 (String.repeat 196 "a" ++ "é" ++ String.repeat 10 "b")
+
+
+expect
+    case Str.fromUtf8 longProblem.body of
+        Ok text ->
+            D.parse (D.field "title" D.string) text == Ok (String.repeat 196 "a" ++ "…")
+
+        Err _ ->
+            False

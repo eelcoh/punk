@@ -29,7 +29,7 @@ HttpCore := [].{
 
     problem : U16, Str -> Response
     problem = |status, title| {
-        encoded = List.fold(Str.to_utf8(title), [], escape_byte)
+        encoded = List.fold(title_bytes(title), [], escape_byte)
         body = List.concat(Str.to_utf8("{\"title\":\""), encoded)
         suffix = Str.concat("\",\"status\":", Str.concat(status.to_str(), "}"))
         {
@@ -37,6 +37,26 @@ HttpCore := [].{
             headers: [("content-type", "application/problem+json")],
             body: List.concat(body, Str.to_utf8(suffix)),
         }
+    }
+
+    ## Bound decoded problem titles, including the three-byte ellipsis.
+    title_bytes : Str -> List(U8)
+    title_bytes = |title| {
+        bytes = Str.to_utf8(title)
+        if List.len(bytes) <= 200 {
+            bytes
+        } else {
+            prefix = valid_utf8_prefix(List.take_first(bytes, 197))
+            List.concat(prefix, Str.to_utf8("…"))
+        }
+    }
+
+    ## The input is a prefix of valid UTF-8. At most three trailing bytes
+    ## belong to an incomplete code point.
+    valid_utf8_prefix : List(U8) -> List(U8)
+    valid_utf8_prefix = |bytes| match Str.from_utf8(bytes) {
+        Ok(_) => bytes
+        Err(_) => valid_utf8_prefix(List.drop_last(bytes, 1))
     }
 
     escape_byte : List(U8), U8 -> List(U8)

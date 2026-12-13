@@ -80,6 +80,8 @@ copy_api platforms/server
 copy_api platforms/tui
 copy_api packages/json
 
+sh tools/release/vendor-hosts.sh "$stage/share/punk/vendor"
+
 tar -C dist -czf "dist/$name.tar.gz" "$name"
 rm -rf "$stage"
 echo "dist/$name.tar.gz"

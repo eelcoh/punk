@@ -31,6 +31,7 @@ RUN if [ -n "$PUNK_ARCHIVE" ]; then export PUNK_ARCHIVE="/app/$PUNK_ARCHIVE"; fi
 RUN target="$(uname -m)-unknown-linux-musl" host=.punk/host \
     && { [ -f "$host/Cargo.toml" ] || host=server; } \
     && cd "$host" \
+    && { [ ! -f .cargo/punk-vendor-version ] || ln -s /opt/punk/current/share/punk/vendor vendor; } \
     && rustup target add "$target" \
     && cargo build --release --locked --target "$target" \
     && cp "target/$target/release/@app@" /@app@

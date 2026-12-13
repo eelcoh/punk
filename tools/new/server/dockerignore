@@ -2,3 +2,4 @@
 .punk/host/target
 server/target
 build/
+.punk/host/vendor

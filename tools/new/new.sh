@@ -116,6 +116,7 @@ hash_stream() {
 }
 
 here=$(cd "$(dirname "$0")" && pwd)
+vendor=
 if [ -f "$here/../../build.zig" ]; then
     # The punk repository.
     root=$(cd "$here/../.." && pwd)
@@ -138,7 +139,12 @@ else
     if [ -z "$install_sha256" ]; then
         echo "punk new: warning: $here/install-sha256 is missing; set PUNK_INSTALL_SHA256 before building Dockerfile" >&2
     fi
-    punk_dep() { printf 'git = "https://github.com/eelcoh/punk", tag = "%s"' "$version"; }
+    if [ -f "$share/vendor/sources.toml.in" ]; then
+        vendor=$(cd "$share/vendor" && pwd -P)
+        punk_dep() { printf 'path = "vendor/%s"' "$1"; }
+    else
+        punk_dep() { printf 'git = "https://github.com/eelcoh/punk", tag = "%s"' "$version"; }
+    fi
 fi
 [ -n "$ambit_rev" ] || die "can't tell which ambit the platforms use"
 rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$toolchain")
@@ -230,9 +236,21 @@ if [ "$kind" = server ] || [ "$kind" = tui ]; then
     # Cargo.toml.in: a template named Cargo.toml would be read by cargo as a
     # package when an app depends on this repository.
     (cd "$host_template" && find . -type f) | while read -r f; do
+        if [ "$f" = ./Cargo.lock.in ] && [ -z "$vendor" ] && [ -z "${root:-}" ]; then
+            continue
+        fi
         fill "$host_template/$f" "$crate_dir/${f%.in}"
     done
     fill "$here/build.rs" "$crate_dir/build.rs"
+    if [ -n "$vendor" ]; then
+        mkdir -p "$crate_dir/.cargo"
+        {
+            printf '[net]\noffline = true\n\n'
+            sed 's|@vendor-crates@|vendor/crates|' "$vendor/sources.toml.in"
+        } > "$crate_dir/.cargo/config.toml"
+        printf '%s\n' "$version" > "$crate_dir/.cargo/punk-vendor-version"
+        ln -s "$vendor" "$crate_dir/vendor"
+    fi
     cp "$toolchain" "$crate_dir/rust-toolchain.toml"
     # The names change the length of lines: let rustfmt lay them out.
     if command -v cargo > /dev/null; then
@@ -263,6 +281,9 @@ target/
 EOF
 if [ "$kind" != package ]; then
     printf '/build/\n' >> "$folder/.gitignore"
+fi
+if [ -n "$vendor" ] && { [ "$kind" = server ] || [ "$kind" = tui ]; }; then
+    printf '/.punk/host/vendor\n' >> "$folder/.gitignore"
 fi
 
 if [ "${PUNK_SCAFFOLD_PREVIEW:-}" != 1 ] && command -v git > /dev/null && ! (cd "$folder" && git rev-parse --is-inside-work-tree > /dev/null 2>&1); then

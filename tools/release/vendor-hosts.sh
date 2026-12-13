@@ -9,10 +9,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
-sh tools/new/new.sh server vendor-http "$work/http"
-sh tools/new/new.sh server --db postgres vendor-postgres "$work/postgres"
-sh tools/new/new.sh server --db mongo vendor-mongo "$work/mongo"
-sh tools/new/new.sh tui vendor-tui "$work/tui"
+sh tools/new/new.sh server vendor-http "$work/http" >&2
+sh tools/new/new.sh server --db postgres vendor-postgres "$work/postgres" >&2
+sh tools/new/new.sh server --db mongo vendor-mongo "$work/mongo" >&2
+sh tools/new/new.sh tui vendor-tui "$work/tui" >&2
 
 # Preserve the relative paths between punk's own crates, while excluding
 # build outputs and local test data from the archive.

@@ -159,6 +159,7 @@ cp "$tmp/initial-schema" "$tmp/updated/$schema"
 # Resolve the existing lock against the staged host before editing the project.
 # Keep existing compatible dependency versions where Cargo can reuse them.
 if [ -f .punk/host/.cargo/punk-vendor-version ]; then
+    # The release vendors the destination scaffold lock as well as its sources.
     (cd "$tmp/updated/.punk/host" && cargo metadata --locked --offline --format-version 1 >/dev/null) ||
         die "Cargo could not verify the new offline host dependencies"
     changes="$changes .punk/host/Cargo.lock"

@@ -1,6 +1,7 @@
 # ADR 0011: Isolate Request Stack Overflow on Linux
 
-- **Status**: Implemented (accepted 2026-12-06; implemented 2026-12-13)
+- **Status**: Accepted (2026-12-06)
+- **Implemented**: in [#245](https://github.com/eelcoh/punk/pull/245) (2026-12-13)
 - **Context**: [ADR 0009](0009-request-isolation.md), availability threat T4, [#157](https://github.com/eelcoh/punk/issues/157)
 
 ## Context
@@ -38,7 +39,12 @@ request boundary and keep ambit's public API.
    and keep the mappings alive for the life of the process.
    On its first request, each worker thread claims one slot from the pool,
    calls `sigaltstack` on itself, and records the exact guard bounds in
-   preinitialised ELF TLS (`.tbss`). If a worker cannot claim a slot or
+   preinitialised ELF TLS (`.tbss`). A thread-local destructor clears the
+   `.tbss` bounds, detaches `sigaltstack` (`SS_DISABLE`), and releases the
+   slot back to the pool when a worker thread exits (so any future worker
+   replacement reclaims the slot, in addition to `ambit-server-std`
+   currently using a fixed non-respawning worker pool in
+   `platforms/server/std/src/serve.rs`). If a worker cannot claim a slot or
    `sigaltstack` fails, that request returns 500, logs one error line, and
    Roc never runs unprotected.
    Ambit retains ownership of its worker threads. The `punk_try_call`
@@ -67,12 +73,19 @@ request boundary and keep ambit's public API.
    `roc_*` hosted function) enters through a small assembly shim generated
    from one authoritative list (`punk_roc_abi::host_entry_shims!`). The
    shim increments the `.tbss` disarm counter before any stack access in
-   host code, redirects return to `punk_shim_return`, and tail-jumps to the
-   Rust implementation (`__punk_host_<symbol>`) without altering stack
+   host code, redirects return to `punk_shim_return`, and tail-jumps to
+   the Rust implementation (`__punk_host_<symbol>`) without altering stack
    alignment or register/stack arguments. Recovery re-arms only after the
    Rust implementation has returned. An overflow in host code (including a
    function prologue or `roc_alloc`) is therefore fatal; an overflow in
    Roc's own frames (including Roc's `call` into a shim) escapes to a 500.
+   The per-thread shim return-address stack has a fixed nesting cap
+   (`RET_STACK_CAP = 16`): in production server requests no hosted function
+   or runtime hook calls back into Roc (and host allocations call
+   `punk_roc_abi::allocate` directly rather than the shimmed `roc_alloc`
+   symbol), so nesting depth is at most 1 in production and at most 2 in
+   `Sim` tests (`roc_sim_request`); depth 16 is unreachable in practice and
+   traps (`ud2`/`brk`) fail-closed if ever exceeded.
    `hosted()` remains the Rust-side guard for request-memory marking;
    callbacks invoked from inside a hosted function keep stack recovery
    disarmed.
@@ -105,6 +118,18 @@ goal L), with coverage of every stack-growing path.
   terminate rather than recover. Test repeated recovery, signal mask and
   alternate-stack reuse, transaction rollback, and both libc targets.
   Verify the CI build passes before merging.
+- **Return-address rewriting trade-offs**: replacing `[rsp]`/`x30` with
+  `punk_shim_return` prevents debuggers and profilers from unwinding
+  cleanly across shimmed host frames (there is no CFI for
+  `punk_shim_return`) and is incompatible with x86 CET shadow stacks
+  (`SHSTK`) if a binary is ever built or run with them enabled.
+- **Stack probes and frame sizes**: Roc's LLVM backend does not emit stack
+  probes (`probe-stack` / `__rust_probestack`); across 15 compiled test
+  and example `libapp.a` archives (`test/server-abi` and `examples/*`),
+  the largest x86-64 frame is 4,096 B (`Roundtrip.punk`; 2,536 B in
+  `examples/library`), 16× smaller than the 64 KiB `PROT_NONE` guard. Any
+  frame larger than the guard that skips it faults outside the guard and
+  stays fatal by design.
 - Update security model T4 in this PR, distinguishing the proposed Linux
   recovery from verified behaviour. Hermit and faults outside the owned
   guard retain the process-wide exhaustion limitation.

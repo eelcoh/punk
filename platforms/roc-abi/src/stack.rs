@@ -21,7 +21,7 @@
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 mod linux {
-    use std::cell::UnsafeCell;
+    use std::cell::{Cell, UnsafeCell};
     use std::ffi::c_void;
     use std::mem::{offset_of, size_of};
     use std::ptr;
@@ -47,6 +47,7 @@ mod linux {
     const SA_SIGINFO: i32 = 0x4;
     const SA_ONSTACK: i32 = 0x0800_0000;
     const SA_RESETHAND: i32 = i32::MIN; // 0x8000_0000
+    const SS_DISABLE: i32 = 2;
     const SIG_SETMASK: i32 = 2;
     const SIG_UNBLOCK: i32 = 1;
     const SEGV_MAPERR: i32 = 1;
@@ -361,16 +362,16 @@ mod linux {
         stack_top: usize,
         alt_base: *mut c_void,
         alt_len: usize,
+        in_use: AtomicBool,
     }
 
     // SAFETY: mappings are allocated once at startup and each slot is claimed by at most one
-    // worker thread for the lifetime of the process.
+    // worker thread at a time (`in_use` flag + TLS destructor on thread exit).
     unsafe impl Send for Slot {}
     unsafe impl Sync for Slot {}
 
     struct StackPool {
         slots: Box<[Slot]>,
-        next: AtomicUsize,
     }
 
     struct OldActionCell(UnsafeCell<SigAction>);
@@ -466,6 +467,7 @@ mod linux {
             stack_top,
             alt_base,
             alt_len,
+            in_use: AtomicBool::new(false),
         })
     }
 
@@ -516,12 +518,45 @@ mod linux {
 
         let pool = StackPool {
             slots: slots.into_boxed_slice(),
-            next: AtomicUsize::new(0),
         };
         if POOL.set(pool).is_err() {
             return Err("request stacks were installed concurrently".into());
         }
         Ok(())
+    }
+
+    struct SlotRelease(usize);
+
+    impl Drop for SlotRelease {
+        fn drop(&mut self) {
+            let state = tls();
+            if state.armed.load(Ordering::Relaxed) != 0 {
+                // Never release a slot if recovery is still armed.
+                return;
+            }
+            state.guard_start.store(0, Ordering::Relaxed);
+            state.guard_end.store(0, Ordering::Relaxed);
+            state.stack_top.store(0, Ordering::Relaxed);
+            compiler_fence(Ordering::SeqCst);
+            let disable = StackT {
+                ss_sp: ptr::null_mut(),
+                ss_flags: SS_DISABLE,
+                _pad: 0,
+                ss_size: 0,
+            };
+            // SAFETY: `SS_DISABLE` detaches the alternate signal stack from this exiting thread.
+            if unsafe { sigaltstack(&raw const disable, ptr::null_mut()) } != 0 {
+                // Keep the slot reserved rather than risking another thread reusing an active altstack.
+                return;
+            }
+            if let Some(pool) = POOL.get() {
+                pool.slots[self.0].in_use.store(false, Ordering::Release);
+            }
+        }
+    }
+
+    thread_local! {
+        static SLOT_RELEASE: Cell<Option<SlotRelease>> = const { Cell::new(None) };
     }
 
     /// Claims a stack slot for the current worker thread on its first request and installs its
@@ -539,13 +574,13 @@ mod linux {
         if existing != 0 {
             return Ok(Some(state.stack_top.load(Ordering::Relaxed) as *mut u8));
         }
-        let idx = pool
-            .next
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                (n < pool.slots.len()).then_some(n + 1)
-            })
-            .map_err(|_| "no request stack slot available for worker thread")?;
-        let slot = &pool.slots[idx];
+        let Some((idx, slot)) = pool.slots.iter().enumerate().find(|(_, slot)| {
+            slot.in_use
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        }) else {
+            return Err("no request stack slot available for worker thread");
+        };
         let alt = StackT {
             ss_sp: slot.alt_base,
             ss_flags: 0,
@@ -554,12 +589,33 @@ mod linux {
         };
         // SAFETY: `alt` points at this slot's live alternate signal stack mapping.
         if unsafe { sigaltstack(&raw const alt, ptr::null_mut()) } != 0 {
+            slot.in_use.store(false, Ordering::Release);
             return Err("sigaltstack failed for worker thread");
         }
         state.guard_start.store(slot.guard_start, Ordering::Relaxed);
         state.guard_end.store(slot.guard_end, Ordering::Relaxed);
         state.stack_top.store(slot.stack_top, Ordering::Relaxed);
         compiler_fence(Ordering::SeqCst);
+        if SLOT_RELEASE
+            .try_with(|cell| cell.set(Some(SlotRelease(idx))))
+            .is_err()
+        {
+            state.guard_start.store(0, Ordering::Relaxed);
+            state.guard_end.store(0, Ordering::Relaxed);
+            state.stack_top.store(0, Ordering::Relaxed);
+            compiler_fence(Ordering::SeqCst);
+            let disable = StackT {
+                ss_sp: ptr::null_mut(),
+                ss_flags: SS_DISABLE,
+                _pad: 0,
+                ss_size: 0,
+            };
+            // SAFETY: `SS_DISABLE` detaches the alternate signal stack before releasing the slot.
+            if unsafe { sigaltstack(&raw const disable, ptr::null_mut()) } == 0 {
+                slot.in_use.store(false, Ordering::Release);
+            }
+            return Err("worker thread is exiting");
+        }
         Ok(Some(slot.stack_top as *mut u8))
     }
 
@@ -876,6 +932,10 @@ mod tests {
 
     const SIGSEGV: i32 = 11;
     const SIGABRT: i32 = 6;
+    #[cfg(target_arch = "x86_64")]
+    const SIGILL: i32 = 4;
+    #[cfg(target_arch = "aarch64")]
+    const SIGTRAP: i32 = 5;
     const CHILD_ENV: &str = "PUNK_STACK_TEST_CASE";
 
     // Generate real assembly entry shims in this test module to exercise the exact same
@@ -891,6 +951,7 @@ mod tests {
             punk_test_crash_host,
             punk_test_abi_args_host,
             punk_test_callback_host,
+            punk_test_nest_host,
         ]
     );
 
@@ -965,6 +1026,15 @@ mod tests {
         7
     }
 
+    #[unsafe(export_name = "__punk_host_punk_test_nest_host")]
+    extern "C" fn punk_test_nest_host_impl(remaining: usize) -> usize {
+        if remaining == 0 {
+            disarm_depth() as usize
+        } else {
+            unsafe { punk_test_nest_host(remaining - 1) }
+        }
+    }
+
     unsafe extern "C" {
         fn punk_test_big_frame_host(seed: u64) -> u64;
         fn punk_test_alloc_host(len: usize, align: usize) -> *mut u8;
@@ -981,6 +1051,7 @@ mod tests {
             s3: BigArg,
         ) -> BigArg;
         fn punk_test_callback_host() -> usize;
+        fn punk_test_nest_host(remaining: usize) -> usize;
     }
 
     /// Non-tail recursion that touches 4 KiB per frame; allocates Roc memory on early frames
@@ -1165,13 +1236,33 @@ mod tests {
                 });
                 assert_eq!(res, Ok(7));
             }
+            "shim_nest_cap_fatal" => {
+                let _ = unsafe { punk_test_nest_host(16) };
+                panic!("expected fatal trap when exceeding RET_STACK_CAP");
+            }
+            "slot_recycled_on_thread_exit" => {
+                install_request_stacks(1).expect("install stacks");
+                for _ in 0..3 {
+                    std::thread::spawn(|| {
+                        let before = thread_live_bytes();
+                        assert_eq!(
+                            guarded(None, || recurse_stack(2000)),
+                            Err(Trap::StackOverflow)
+                        );
+                        assert_eq!(thread_live_bytes(), before);
+                        assert!(guarded(None, || recurse_stack(4)).is_ok());
+                    })
+                    .join()
+                    .expect("worker thread");
+                }
+            }
             other => panic!("unknown child case: {other}"),
         }
     }
 
     #[test]
     fn shim_preserves_register_and_stack_arguments() {
-        assert_eq!(TEST_SHIM_NAMES.len(), 5);
+        assert_eq!(TEST_SHIM_NAMES.len(), 6);
         let got = unsafe {
             punk_test_abi_args_host(
                 1,
@@ -1294,6 +1385,40 @@ mod tests {
     #[test]
     fn nested_hosted_callback_stays_disarmed() {
         let out = run_child("nested_hosted_stays_disarmed");
+        assert!(
+            out.status.success(),
+            "status={:?}\nstdout={}\nstderr={}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+    }
+
+    #[test]
+    fn shim_nesting_succeeds_up_to_cap_of_16() {
+        assert_eq!(unsafe { punk_test_nest_host(15) }, 16);
+        assert_eq!(disarm_depth(), 0);
+    }
+
+    #[test]
+    fn shim_nesting_beyond_cap_traps_fatally() {
+        let out = run_child("shim_nest_cap_fatal");
+        #[cfg(target_arch = "x86_64")]
+        let expected = SIGILL;
+        #[cfg(target_arch = "aarch64")]
+        let expected = SIGTRAP;
+        assert_eq!(
+            out.status.signal(),
+            Some(expected),
+            "expected signal {expected}, got {:?}\nstderr={}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr),
+        );
+    }
+
+    #[test]
+    fn slot_is_released_when_worker_thread_exits() {
+        let out = run_child("slot_recycled_on_thread_exit");
         assert!(
             out.status.success(),
             "status={:?}\nstdout={}\nstderr={}",

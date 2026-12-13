@@ -740,6 +740,15 @@ Http.method : Request -> Http.Method -- Get | Head | Post | Put | Patch | Delete
 Http.segments : Request -> List Str -- "/notes/n1/" is ["notes", "n1"], each part percent-decoded
 Http.header : Str -> Request -> Maybe Str -- a header, the name in any case: Http.header "authorization" req
 Http.request : Http.Method -> Str -> Request -- a request to test a router on: Http.request Get "/notes?all=1"
+Need.custom : (Request => Result a Response) -> Need a
+Need.body : (Str -> Result a Str) -> Need a -- UTF-8 and parse errors become HTTP 400
+Http.with : Need a -> (a => Result Response e) -> Request => Result Response e
+Http.with2 : Need a -> Need b -> (a -> b => Result Response e) -> Request => Result Response e
+Http.with3 : Need a -> Need b -> Need c -> (a -> b -> c => Result Response e) -> Request => Result Response e
+Http.recover : (e => Response) -> (Request => Result Response e) -> Request => Response
+Http.json : U16 -> Str -> Response -- already-encoded JSON
+Http.problem : U16 -> Str -> Response -- RFC 9457 title and status
+Http.noContent : Response
 Kv.get! : Str => Result (Maybe Str) [KvErr Str]
 Kv.put! : Str -> Str => Result {} [KvErr Str] -- key, value
 Kv.delete! : Str => Result {} [KvErr Str]
@@ -755,7 +764,10 @@ Random.u64! : () => U64
 Log.info! : Str => {} -- also Log.warn!, Log.error!
 ```
 
-Header names in a request are lower case.
+Header names in a request are lower case. `Http.with*` answers with the
+first failed need's response. `Http.recover` maps the handler's error.
+Use `Decode.parse : Decoder a -> Str -> Result a Str` with `Need.body` to
+decode JSON.
 
 For a server project, use `punk run -- "Ada Lovelace"` to give the app
 startup arguments. Include `Config.arguments` in the settings decoder.

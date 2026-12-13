@@ -1,23 +1,63 @@
+import HttpCore
+import Need
+
 ## Requests and responses.
 Http := [].{
     ## A request, as the platform received it. `path` starts with `/`
     ## (`/links`), `query` is the text after `?` (empty when there is none),
     ## header names are lower case, and `body` holds its bytes (at most 1 MiB).
-    Request : {
-        method : Str,
-        path : Str,
-        query : Str,
-        headers : List((Str, Str)),
-        body : List(U8),
-    }
+    Request : HttpCore.Request
 
     ## A response. A header name or value the platform can't send (a line
     ## break in it, for instance) or a status outside 100 to 999 turns the
     ## whole response into a 500, so a request can never inject a header.
-    Response : {
-        status : U16,
-        headers : List((Str, Str)),
-        body : List(U8),
+    Response : HttpCore.Response
+
+    ## Encoded JSON and its HTTP status.
+    json : U16, Str -> Response
+    json = HttpCore.json
+
+    ## An RFC 9457 problem response with a title and status.
+    problem : U16, Str -> Response
+    problem = HttpCore.problem
+
+    ## A 204 response with an empty body.
+    no_content : Response
+    no_content = { status: 204, headers: [], body: [] }
+
+    ## Translate a route error into a response at the request boundary.
+    recover : (e => Response), (Request => Try(Response, e)), Request => Response
+    recover = |failure, route, req| match route(req) {
+        Ok(response) => response
+        Err(error) => failure(error)
+    }
+
+    ## Run needs in order and pass the typed values to the handler.
+    with : Need(a), (a => Try(Response, e)), Request => Try(Response, e)
+    with = |need_a, handler, req| match Need.run!(need_a, req) {
+        Err(response) => Ok(response)
+        Ok(a) => handler(a)
+    }
+
+    with2 : Need(a), Need(b), (a, b => Try(Response, e)), Request => Try(Response, e)
+    with2 = |need_a, need_b, handler, req| match Need.run!(need_a, req) {
+        Err(response) => Ok(response)
+        Ok(a) => match Need.run!(need_b, req) {
+            Err(response) => Ok(response)
+            Ok(b) => handler(a, b)
+        }
+    }
+
+    with3 : Need(a), Need(b), Need(c), (a, b, c => Try(Response, e)), Request => Try(Response, e)
+    with3 = |need_a, need_b, need_c, handler, req| match Need.run!(need_a, req) {
+        Err(response) => Ok(response)
+        Ok(a) => match Need.run!(need_b, req) {
+            Err(response) => Ok(response)
+            Ok(b) => match Need.run!(need_c, req) {
+                Err(response) => Ok(response)
+                Ok(c) => handler(a, b, c)
+            }
+        }
     }
 
     ## The method of a request, as a tag, so that a `case` on it can't

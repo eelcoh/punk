@@ -43,6 +43,8 @@ expect toRoute (Http.request Get "/hello") == Just Hello
 | Module | Functions |
 |--------|-----------|
 | `Http` | the types `Request` (`method`, `path`, `query`, `headers`, `body : List U8`) and `Response` (`status : U16`, `headers`, `body : List U8`); for routing `method : Request -> Method` (`Get`, `Head`, `Post`, `Put`, `Patch`, `Delete`, `Options`, `Other Str`), `segments : Request -> List Str` (the parts of the path, percent-decoded), `header : Str -> Request -> Maybe Str` (a header, the name in any case), and `request : Method -> Str -> Request` for tests |
+| `Need` | opaque request requirements. `custom` wraps a request check and `body` reads UTF-8 and parses it, replying with a 400 problem on failure |
+| `Http` response helpers | `with`, `with2`, `with3` run needs in order, then pass typed values to the handler. `recover` maps handler errors at the request boundary. `json`, `problem` and `noContent` construct responses |
 | `Kv` | `get! : Str => Result (Maybe Str) [KvErr Str]`, `put! key value`, `delete! key` (both `Result {} [KvErr Str]`) |
 | `Clock` | `now! : () => I64` (milliseconds since 1970) |
 | `Time` | as Elm's `Time`: the type `Posix` (a moment, in milliseconds since 1970 UTC), `now! : () => Posix`, `posixToMillis`, `millisToPosix`, `toIso8601 : Posix -> Str` (`"2026-11-24T12:14:20.123Z"`) and `fromIso8601 : Str -> Maybe Posix` (`Z` or an offset) |

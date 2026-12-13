@@ -487,6 +487,9 @@ doctor_reports_rust hello-http
     test ! -e src/schema.sql
     "$punk" test
 
+    cp "$root/test/fixtures/ServerNeeds.punk" src/Main.punk
+    "$punk" test
+
     # Give the app a startup argument and an allowlisted environment setting.
     sed -i.bak '/^pub const SETTINGS:/s/\[\];$/["GREETING"];/' .punk/host/src/lib.rs
     cat > src/Main.punk <<'EOF'

@@ -7,7 +7,7 @@ platform ""
         simulations : List(Sim.Simulation),
         punk_expects : List(Sim.Simulation),
     }
-    exposes [Http, HttpClient, Clock, Random, Kv, Config, Secret, Time, Uuid, Log, Postgres, Sql, Row, Db, Mongo, Bson, Doc, Filter, Update, Sim]
+    exposes [Http, Need, HttpClient, Clock, Random, Kv, Config, Secret, Time, Uuid, Log, Postgres, Sql, Row, Db, Mongo, Bson, Doc, Filter, Update, Sim]
     packages {}
     provides {
         "roc_check_settings": check_settings_for_host!,

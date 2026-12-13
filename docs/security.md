@@ -189,21 +189,28 @@ A key, password or token ends up in a log, an error message or a response.
 - **Not covered.** A token the *client* sends (a bearer token) is a plain
   `Str` and can be logged by mistake. The process environment holds the
   secrets in clear text, readable by the same OS user (`/proc/<pid>/environ`).
-  On Hermit, `unikernel.sh` builds both the kernel (`HERMIT_LOG_LEVEL_FILTER=Warn`)
-  and `hermit-loader` (`LOADER_LOG=warn`) at `Warn` by default so boot arguments
-  (`bootargs` / `boot_info`) are not written to the serial console (passing
-  `HERMIT_LOG_LEVEL_FILTER=Info` re-enables verbose kernel and loader logs for
-  debugging, which prints `-append` values). Secrets are still passed on the
-  kernel command line (`-append`), so they remain visible to whoever controls
-  the VM host (QEMU/Firecracker configuration, host process list); treat the
-  host as trusted. Passing secrets without the kernel command line is proposed
-  in [ADR 0026](adr/0026-hermit-secret-channel.md)
-  ([#194](https://github.com/eelcoh/punk/issues/194)).
-  Rust's memory is not zeroed after use.
+  On Hermit, database credentials (`DATABASE_URL`, `DATABASE_OWNER_URL`,
+  `MONGO_URL`) and `SETTINGS` are no longer accepted on the kernel command line
+  (`-append` secrets fail closed at startup): `unikernel.sh` delivers them
+  once at startup via `libexec/punk-secrets` (`PUNK_SECRETS_URL=http://10.0.2.100/secrets`)
+  over QEMU `guestfwd` backed by a `0600` Unix domain socket (returning
+  `410 Gone` after the first fetch, with `HERMIT_LOG_LEVEL_FILTER=Warn` and
+  `LOADER_LOG=warn` still the default). The loader also implements
+  Firecracker's MMDS v2 session-token exchange (`169.254.169.254`); live
+  Firecracker MMDS clearing (`#233`) and keeping `10.0.2.100` /
+  `169.254.0.0/16` blocked when `allow_private_ips(true)` is enabled (`#241`)
+  remain separate follow-ups. Secrets still live in the VMM host user's
+  memory during launch, so treat the host user as trusted. Rust's memory is not
+  zeroed after use (aside from `libexec/punk-secrets` zeroing its input and
+  JSON buffers).
 - **Evidence.** Accessing the field of a `Secret` from punk is a type error
-  ("This is not a record"), checked while writing this document. `test/hermit.sh`
-  and `test/hermit-mongo.sh` check that database passwords, `API_KEY`, `bootargs =`
-  and `boot_info =` do not appear in the Hermit VM serial logs.
+  ("This is not a record"), checked while writing this document. Unit tests in
+  `platforms/server/host/src/hermit_secrets.rs` and `src/punk/secrets_cli.zig`,
+  plus `test/hermit.sh` and `test/hermit-mongo.sh`, verify that `/proc/<pid>/cmdline`
+  and VM serial logs contain no passwords or keys, that `-append` secrets,
+  missing `PUNK_SECRETS_URL`, missing required bundle keys, and revoked
+  channels (`410 Gone`) fail closed, and that the `0600` Unix socket unlinks on
+  first fetch.
 
 ### T4. Exhaustion and crashes (availability)
 
@@ -422,9 +429,9 @@ The same app runs in three ways. What the platform around it adds:
 | What else is reachable | what the OS user can reach, minus the lock | what the OS user can reach | only what's in the image (the binary and CA certificates) | only what's compiled in: TCP and the network driver; no file system, no shell, no other programs |
 | Isolation from the host | the kernel | the kernel | the kernel + namespaces | the VMM (QEMU, uhyve, Firecracker); QEMU is a lot of device-emulation code, so uhyve or Firecracker is part of the claim |
 | Memory protection between app and kernel | yes | yes | yes | no: a memory error in the app can reach the unikernel's kernel (but not outside the VM) |
-| Secrets | environment variables | environment variables | environment variables (`docker run -e`) | the kernel's command line (`env=NAME=value`); kernel (`HERMIT_LOG_LEVEL_FILTER=Warn`) and loader (`LOADER_LOG=warn`) suppress serial logging of bootargs by default, but the command line stays visible to whoever controls the VM host (QEMU/Firecracker config, host process list); treat the host as trusted ([ADR 0026](adr/0026-hermit-secret-channel.md), [#194](https://github.com/eelcoh/punk/issues/194)) |
+| Secrets | environment variables | environment variables | environment variables (`docker run -e`) | delivered once at startup over HTTP from `PUNK_SECRETS_URL` (`libexec/punk-secrets` `0600` Unix socket + QEMU `guestfwd` revoked on first fetch, `410 Gone` after, or Firecracker MMDS v2 `169.254.169.254`); `-append` secrets fail closed with no fallback; secrets remain in the VMM host user's memory during launch ([ADR 0026](adr/0026-hermit-secret-channel.md), [#243](https://github.com/eelcoh/punk/issues/243)) |
 | Database TLS | rustls, required by default for a remote database. TLS connections verify the certificate against bundled roots, or exclusively `sslrootcert=<file>` or `DATABASE_CA` (base64 PEM, replaces bundled roots; setting both is a startup error). | same | same | same, using bundled trust roots or a custom CA embedded at build time from `ca.pem` or `DATABASE_CA` (replaces bundled roots; [ADR 0019](adr/0019-hermit-database-ca.md)). |
-| Postgres client authentication | Optional mTLS for app and owner connections via `sslcert` and `sslkey` PEM paths or base64 PEM in `DATABASE_CLIENT_CERT` and `DATABASE_CLIENT_KEY`. TLS is required with an identity, and startup diagnostics omit key material. | same | same | Rejects client credentials at startup pending the [runtime secret channel](adr/0026-hermit-secret-channel.md) ([#194](https://github.com/eelcoh/punk/issues/194)). |
+| Postgres client authentication | Optional mTLS for app and owner connections via `sslcert` and `sslkey` PEM paths or base64 PEM in `DATABASE_CLIENT_CERT` and `DATABASE_CLIENT_KEY`. TLS is required with an identity, and startup diagnostics omit key material. | same | same | Rejects client credentials at startup pending Postgres mTLS wiring on top of the secret channel ([#195](https://github.com/eelcoh/punk/issues/195)). |
 | Entropy | OS | OS | OS | RDSEED; the image refuses to run without it |
 | Mongo | yes | yes | yes | [#151](https://github.com/eelcoh/punk/issues/151) |
 | Restart after a crash | whatever runs it (systemd) | whatever runs it | the orchestrator | whatever starts the VM |

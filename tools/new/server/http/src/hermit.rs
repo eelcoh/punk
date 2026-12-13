@@ -2,7 +2,7 @@ use std::process::ExitCode;
 
 use ambit_server_hermit::{HermitRandom, Listen, StdClock};
 use hermit as _;
-use punk_server::Settings;
+use punk_server::hermit_secrets::HermitSecrets;
 
 pub fn main() -> ExitCode {
     ambit_server_hermit::init_tracing();
@@ -16,6 +16,7 @@ pub fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let secrets = HermitSecrets::load(false, @crate@::SETTINGS)?;
     let port: u16 = std::env::var("PORT")
         .unwrap_or_else(|_| "8080".into())
         .parse()
@@ -27,7 +28,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     tracing::info!("@app@ listens on http://{}", listen.addr);
-    let settings = Settings::from_process(@crate@::SETTINGS)?;
+    let settings = secrets.settings(@crate@::SETTINGS)?;
     let app = @crate@::init(StdClock::new(), HermitRandom::new()?, settings)?;
     ambit_server_hermit::serve(app, listen)?;
     Ok(())

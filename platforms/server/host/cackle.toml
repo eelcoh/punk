@@ -57,8 +57,10 @@ allow_unsafe = true
 allow_apis = ["terminate"]
 
 # Calls into compiled Roc app symbols (`roc_handle`, `roc_settings`) and bridges hosted FFI calls.
+# Unit tests exercise the Hermit startup secret channel over a local TCP listener.
 [pkg.punk-server]
 allow_unsafe = true
+test.allow_apis = ["net"]
 
 # --- HTTP types and buffers (from ambit-server) -------------------------------------------------
 

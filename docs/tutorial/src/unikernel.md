@@ -42,8 +42,9 @@ folder of the server:
 sh .punk/host/unikernel.sh
 ```
 
-(with `API_KEY` still set from [Settings and a secret](settings.md): the
-script gives the app the settings named in `SETTINGS` in `.punk/host/src/lib.rs`).
+(with `API_KEY` still set from [Settings and a secret](settings.md):
+`unikernel.sh` passes the settings named in `SETTINGS` in `.punk/host/src/lib.rs`
+through the startup secret channel).
 The first build takes a few minutes: it also compiles the kernel. Then QEMU
 starts, the loader and the kernel say a few things, and then the app:
 
@@ -85,10 +86,15 @@ not `localhost` to the server, so without it the server would ask for TLS
 Mac anyway.
 
 A unikernel has no environment variables of its own, so `unikernel.sh`
-passes them on the kernel's command line (`env=DATABASE_URL=...`, and
-`env=API_KEY=...` for the app's own settings), and `src/hermit.rs` reads them
-with `std::env::var`, as `main.rs` does. A value there can't contain a space. Set
-`DATABASE_URL` and `DATABASE_OWNER_URL` yourself for another database:
+delivers secrets (`DATABASE_URL`, `DATABASE_OWNER_URL`, `MONGO_URL`, and the
+app's `SETTINGS`) once at startup over HTTP from `libexec/punk-secrets`
+(`PUNK_SECRETS_URL=http://10.0.2.100/secrets`, forwarded over QEMU user-mode
+networking to a `0600` Unix domain socket and revoked immediately after the first
+fetch, with `410 Gone` on any retry). Nothing secret appears in `ps` or QEMU's
+command line, values may include spaces or newlines, and `src/hermit.rs` turns
+them into `Settings` so `.punk` app code stays unchanged. Non-secret settings
+(`PORT`, optional `DATABASE_CA`) still go on `-append`. Set `DATABASE_URL` and
+`DATABASE_OWNER_URL` yourself for another database:
 
 ```sh
 DATABASE_OWNER_URL='postgres://notes_owner:...@db.example.com/notes' \
@@ -96,23 +102,20 @@ DATABASE_URL='postgres://notes_app:...@db.example.com/notes' \
     sh .punk/host/unikernel.sh
 ```
 
+**Custom launchers (breaking change).** Hermit images refuse secrets passed on
+the kernel command line (`-append env=DATABASE_URL=...`, `DATABASE_OWNER_URL`,
+`DATABASE_CLIENT_KEY`, `MONGO_URL`, or any `SETTINGS` key), with no fallback.
+Boot through `.punk/host/unikernel.sh`, or deliver the JSON secret bundle at
+startup via `PUNK_SECRETS_URL` (`http://10.0.2.100/...` via `punk-secrets` on
+QEMU, or `http://169.254.169.254/...` via MMDS v2 on Firecracker).
+
 By default `unikernel.sh` builds both the Hermit kernel (`HERMIT_LOG_LEVEL_FILTER=Warn`)
-and `hermit-loader` (`LOADER_LOG=warn`) at `Warn` so the kernel command line
-(which includes database passwords and `Secret` values) is not printed to the
-serial console. To turn verbose kernel and loader boot logs back on while
-debugging, run:
+and `hermit-loader` (`LOADER_LOG=warn`) at `Warn`. To turn verbose kernel and
+loader boot logs back on while debugging, run:
 
 ```sh
 HERMIT_LOG_LEVEL_FILTER=Info sh .punk/host/unikernel.sh
 ```
-
-Note that `Info` (or `Debug`/`Trace`) prints the `-append` arguments on the
-serial console, so only use it during local debugging without production
-credentials. Even at `Warn`, the kernel command line is still visible to
-whoever controls the VM host (QEMU/Firecracker configuration and the host's
-process list, e.g. `ps`), so treat the VM host as trusted (passing secrets off
-the kernel command line is tracked in
-[#194](https://github.com/eelcoh/punk/issues/194)).
 
 TLS and DNS work as in the container, with one difference: a unikernel has no
 files, so `sslrootcert=<file>` can't be used. By default the server verifies

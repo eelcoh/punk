@@ -15,6 +15,8 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 pub mod capabilities;
 mod database;
+#[cfg(any(target_os = "hermit", test))]
+pub mod hermit_secrets;
 pub use database::{
     Database, DbError, Rows, Transaction, Value, is_decimal, parse_uuid, uuid_text,
 };
@@ -581,16 +583,23 @@ impl Settings {
 
     /// Settings from the named environment variables and the arguments after the program name.
     pub fn from_process(names: &[&str]) -> std::io::Result<Self> {
-        let mut settings = Self::from_env(names);
-        for (index, arg) in std::env::args_os().enumerate().skip(1) {
-            settings.args.push(arg.into_string().map_err(|_| {
+        Self::from_env(names).with_args(std::env::args_os().skip(1))
+    }
+
+    /// Appends UTF-8 command-line arguments (numbered from 1, matching argv after argv[0]).
+    pub(crate) fn with_args(
+        mut self,
+        args: impl IntoIterator<Item = std::ffi::OsString>,
+    ) -> std::io::Result<Self> {
+        for (index, arg) in args.into_iter().enumerate() {
+            self.args.push(arg.into_string().map_err(|_| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    format!("argument {index} is not valid UTF-8"),
+                    format!("argument {} is not valid UTF-8", index + 1),
                 )
             })?);
         }
-        Ok(settings)
+        Ok(self)
     }
 
     /// The names of the settings, in order.

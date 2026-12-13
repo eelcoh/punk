@@ -77,6 +77,46 @@ assert_no_secrets_leaked() {
     echo "ok   [no-secret-leak] $(basename "$logfile") contains no passwords, API key, bootargs, or boot_info"
 }
 
+assert_qemu_cmdline_clean() {
+    target_port=$1
+    shift
+    python3 - "$target_port" "$@" <<'PY'
+import os
+import pathlib
+import sys
+
+target_port = sys.argv[1]
+forbidden = sys.argv[2:]
+matched = []
+for p in pathlib.Path("/proc").iterdir():
+    if not p.name.isdigit():
+        continue
+    try:
+        raw = (p / "cmdline").read_bytes()
+    except OSError:
+        continue
+    if not raw:
+        continue
+    args = [a.decode("utf-8", errors="replace") for a in raw.split(b"\x00") if a]
+    if not args or os.path.basename(args[0]) != "qemu-system-x86_64":
+        continue
+    joined = " ".join(args)
+    if f"hostfwd=tcp::{target_port}-" not in joined:
+        continue
+    matched.append(joined)
+
+assert matched, f"no live qemu-system-x86_64 process found for port {target_port}"
+for cmdline in matched:
+    assert "env=PUNK_SECRETS_URL=http://10.0.2.100/secrets" in cmdline, (
+        f"missing PUNK_SECRETS_URL in QEMU cmdline: {cmdline}"
+    )
+    for needle in forbidden:
+        assert needle not in cmdline, f"secret needle {needle!r} leaked into /proc/<pid>/cmdline"
+
+print(f"ok   [qemu-cmdline] port {target_port}: PUNK_SECRETS_URL set, 0 secret needles in /proc/<pid>/cmdline")
+PY
+}
+
 run_notes_http_checks() {
     base=$1
     label=$2
@@ -116,7 +156,7 @@ echo "=== 1. Plaintext Hermit unikernel smoke test (10.0.2.2, sslmode=disable) =
     PUNK="$punk" PORT=$port API_KEY="$api_key" \
         DATABASE_URL="postgres://notes_hermit_app:$app_pw@10.0.2.2:$pg_port/notes_hermit?sslmode=disable" \
         DATABASE_OWNER_URL="postgres://$owner_auth@10.0.2.2:$pg_port/notes_hermit?sslmode=disable" \
-        sh unikernel.sh
+        exec sh unikernel.sh
 ) > "$log" 2>&1 &
 pid=$!
 
@@ -131,6 +171,8 @@ done
 if [ "$up" = no ]; then
     echo "hermit: the notes API did not come up"; echo "--- log"; tail -n 80 "$log"; exit 1
 fi
+
+assert_qemu_cmdline_clean "$port" "$app_pw" "$owner_pw" "$api_key" "DATABASE_URL=" "DATABASE_OWNER_URL=" "API_KEY="
 
 if ! run_notes_http_checks "$base" plain; then
     echo "hermit: plaintext checks failed"; echo "--- log"; tail -n 60 "$log"; exit 1
@@ -410,6 +452,46 @@ assert_no_secrets_leaked() {
     echo "ok   [no-secret-leak] $(basename "$logfile") contains no passwords, API key, bootargs, or boot_info"
 }
 
+assert_ns_cmdline_clean() {
+    target_port=$1
+    shift
+    python3 - "$target_port" "$@" <<'PY'
+import os
+import pathlib
+import sys
+
+target_port = sys.argv[1]
+forbidden = sys.argv[2:]
+matched = []
+for p in pathlib.Path("/proc").iterdir():
+    if not p.name.isdigit():
+        continue
+    try:
+        raw = (p / "cmdline").read_bytes()
+    except OSError:
+        continue
+    if not raw:
+        continue
+    args = [a.decode("utf-8", errors="replace") for a in raw.split(b"\x00") if a]
+    if not args or os.path.basename(args[0]) != "qemu-system-x86_64":
+        continue
+    joined = " ".join(args)
+    if f"hostfwd=tcp::{target_port}-" not in joined:
+        continue
+    matched.append(joined)
+
+assert matched, f"no live qemu-system-x86_64 process found for port {target_port}"
+for cmdline in matched:
+    assert "env=PUNK_SECRETS_URL=http://10.0.2.100/secrets" in cmdline, (
+        f"missing PUNK_SECRETS_URL in QEMU cmdline: {cmdline}"
+    )
+    for needle in forbidden:
+        assert needle not in cmdline, f"secret needle {needle!r} leaked into /proc/<pid>/cmdline"
+
+print(f"ok   [qemu-cmdline] port {target_port}: PUNK_SECRETS_URL set, 0 secret needles in /proc/<pid>/cmdline")
+PY
+}
+
 echo "=== 3. Positive TLS + DNS test (pg.test, embedded RSA-2048 CA, sslmode=verify-full) ==="
 HERMIT_SKIP_BUILD=1 HERMIT_BINARY="$WORK/notes-with-ca" PUNK="$PUNK" PORT="$TLS_PORT" API_KEY="$API_KEY" \
     DATABASE_URL="postgres://notes_hermit_app:$APP_PW@pg.test:15432/notes_hermit_tls?sslmode=verify-full" \
@@ -431,6 +513,8 @@ if [ "$up" = no ]; then
     echo "--- vm log ---"; tail -n 80 "$WORK/tls-ok.log" >&2 || true
     exit 1
 fi
+
+assert_ns_cmdline_clean "$TLS_PORT" "$APP_PW" "$OWNER_PW" "$API_KEY" "DATABASE_URL=" "DATABASE_OWNER_URL=" "API_KEY="
 
 failures=0
 check() {
@@ -533,11 +617,117 @@ WORK="$work" PUNK="$punk" TLS_PORT="$tls_port" CA_B64="$ca_b64" \
     OWNER_AUTH="$owner_auth" APP_PW="$app_pw" OWNER_PW="$owner_pw" API_KEY="$api_key" \
     unshare -U -r -m -n sh "$work/run_tls_tests.sh"
 
+echo "=== 6. Secret channel negative and one-shot revocation checks ==="
+loader_bin="$hermit_target_dir/hermit-loader-x86_64-f9ae41b253ab3418ae0080bdf5276cbdff9492ac-warn"
+secrets_bin="$root/zig-out/libexec/punk-secrets"
+test -f "$loader_bin"
+test -x "$secrets_bin"
+accel=""
+[ -w /dev/kvm ] && accel="-enable-kvm"
+
+run_secret_failure_vm() {
+    label=$1
+    expected_text=$2
+    append_args=$3
+    netdev_args=$4
+    logfile="$work/neg-$label.log"
+    # shellcheck disable=SC2086
+    if timeout 60 qemu-system-x86_64 $accel \
+        -cpu qemu64,apic,fsgsbase,fxsr,rdrand,rdseed,rdtscp,xsave,xsaveopt \
+        -smp 1 -m 256M -display none -serial stdio \
+        -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+        -kernel "$loader_bin" -initrd "$work/notes-no-ca" \
+        -append "$append_args" \
+        -netdev "$netdev_args" \
+        -device virtio-net-pci,netdev=net0,disable-legacy=on > "$logfile" 2>&1
+    then
+        echo "FAIL [$label] expected VM startup failure" >&2
+        tail -n 60 "$logfile" >&2 || true
+        exit 1
+    fi
+    assert_no_secrets_leaked "$logfile"
+    if ! grep -Fq "$expected_text" "$logfile"; then
+        echo "FAIL [$label] expected '$expected_text' in $logfile" >&2
+        tail -n 60 "$logfile" >&2 || true
+        exit 1
+    fi
+    echo "ok   [$label] failed closed without leaking secrets"
+}
+
+run_secret_failure_vm \
+    "append-rejected" \
+    "DATABASE_URL must not be passed on Hermit's kernel command line" \
+    "env=DATABASE_URL=postgres://notes_hermit_app:$app_pw@10.0.2.2:$pg_port/notes_hermit?sslmode=disable env=PORT=$port" \
+    "user,id=net0"
+
+run_secret_failure_vm \
+    "missing-channel-url" \
+    "PUNK_SECRETS_URL is not set" \
+    "env=PORT=$port" \
+    "user,id=net0"
+
+# One-shot socket permissions (0600), 200 OK on first fetch, unlink on accept, 410 Gone on retry,
+# and fail-closed startup when booted against a revoked secret channel.
+sec_dir="$work/sec"
+mkdir -p "$sec_dir"
+chmod 700 "$sec_dir"
+(
+    printf 'DATABASE_URL=postgres://notes_hermit_app:%s@10.0.2.2:%s/notes_hermit?sslmode=disable\000DATABASE_OWNER_URL=postgres://%s@10.0.2.2:%s/notes_hermit?sslmode=disable\000API_KEY=%s\000' \
+        "$app_pw" "$pg_port" "$owner_auth" "$pg_port" "$api_key" |
+        exec "$secrets_bin" serve --ready-file "$sec_dir/ready" "$sec_dir/s.sock"
+) &
+sec_pid=$!
+for _ in $(seq 100); do
+    [ -f "$sec_dir/ready" ] && break
+    sleep 0.05
+done
+test -f "$sec_dir/ready"
+sec_pid=$(cat "$sec_dir/ready")
+[ "$(stat -c '%a' "$sec_dir/s.sock")" = 600 ]
+echo "ok   [secret-socket] created with 0600 permissions inside 0700 dir"
+
+first_resp=$(printf 'GET /secrets HTTP/1.1\r\nHost: 10.0.2.100\r\nConnection: close\r\n\r\n' | "$secrets_bin" bridge "$sec_dir/s.sock")
+printf '%s' "$first_resp" | grep -Fq "HTTP/1.1 200 OK"
+printf '%s' "$first_resp" | grep -Fq "$app_pw"
+wait "$sec_pid" 2>/dev/null || true
+test ! -e "$sec_dir/s.sock"
+echo "ok   [secret-revocation] socket unlinked immediately after first fetch"
+
+second_resp=$(printf 'GET /secrets HTTP/1.1\r\nHost: 10.0.2.100\r\nConnection: close\r\n\r\n' | "$secrets_bin" bridge "$sec_dir/s.sock")
+printf '%s' "$second_resp" | grep -Fq "HTTP/1.1 410 Gone"
+echo "ok   [secret-revocation] second fetch returned HTTP 410 Gone"
+
+cat > "$sec_dir/bridge" <<EOF
+#!/bin/sh
+exec '$secrets_bin' bridge '$sec_dir/s.sock'
+EOF
+chmod 700 "$sec_dir/bridge"
+
+run_secret_failure_vm \
+    "revoked-bundle-410" \
+    "HTTP status 410" \
+    "env=PORT=$port env=PUNK_SECRETS_URL=http://10.0.2.100/secrets" \
+    "user,id=net0,guestfwd=tcp:10.0.2.100:80-cmd:$sec_dir/bridge"
+
+rm -f "$sec_dir/ready"
+(exec "$secrets_bin" serve --ready-file "$sec_dir/ready" "$sec_dir/s.sock" < /dev/null) &
+sec_pid=$!
+for _ in $(seq 100); do
+    [ -f "$sec_dir/ready" ] && break
+    sleep 0.05
+done
+test -f "$sec_dir/ready"
+run_secret_failure_vm \
+    "missing-required-key" \
+    "DATABASE_URL is missing from the secret bundle" \
+    "env=PORT=$port env=PUNK_SECRETS_URL=http://10.0.2.100/secrets" \
+    "user,id=net0,guestfwd=tcp:10.0.2.100:80-cmd:$sec_dir/bridge"
+kill "$(cat "$sec_dir/ready")" 2>/dev/null || true
+rm -rf "$sec_dir"
+
 echo "hermit: the notes API runs as a unikernel (plaintext and TLS over DNS)"
 
 echo "=== Notes with JWT settings as a Hermit unikernel ==="
-# Keep the fixture's boot arguments short for the loader's 4 KiB allocator
-# (ADR 0019). These are throwaway roles in the CI Postgres service.
 jwt_app_pw=app7e9d
 jwt_owner_pw=own4c2f
 psql -v ON_ERROR_STOP=1 -q "$PUNK_TEST_POSTGRES" \
@@ -559,12 +749,13 @@ log="$work/notes-users.log"
     PUNK="$punk" PORT=$port JWT_KEY="$jwt_key" JWT_ISSUER=t JWT_AUDIENCE=n \
         DATABASE_URL="postgres://nu:$jwt_app_pw@10.0.2.2:$pg_port/nu?sslmode=disable" \
         DATABASE_OWNER_URL="postgres://nuo:$jwt_owner_pw@10.0.2.2:$pg_port/nu?sslmode=disable" \
-        sh unikernel.sh
+        exec sh unikernel.sh
 ) > "$log" 2>&1 &
 pid=$!
 
 for _ in $(seq 900); do
     if body=$(curl -fsS -m 1 "http://localhost:$port/notes" 2>/dev/null) && [ "$body" = '[]' ]; then
+        assert_qemu_cmdline_clean "$port" "$jwt_key" "$jwt_app_pw" "$jwt_owner_pw" "JWT_KEY=" "DATABASE_URL=" "DATABASE_OWNER_URL="
         assert_no_secrets_leaked "$log"
         if grep -Fq -e "$jwt_key" -e "$jwt_app_pw" -e "$jwt_owner_pw" "$log"; then
             echo "hermit: FAIL: a notes-users credential leaked into the guest log" >&2

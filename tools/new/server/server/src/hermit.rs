@@ -2,13 +2,12 @@
 //! backend.
 //!
 //! The image is the whole machine: no other files or programs exist in it, so there is nothing
-//! to lock down. The settings come from the kernel's command line (`env=NAME=value`, QEMU's
-//! `-append`): `DATABASE_URL` and `DATABASE_OWNER_URL` as in `main.rs`, but without defaults,
-//! because the unikernel has no Postgres of its own and no user name to take. QEMU's own
-//! network reaches the computer it runs on at 10.0.2.2. The server listens on port `PORT`
-//! (8080) of every address of the VM.
-//!
-//! The app's own settings (`SETTINGS` in `lib.rs`) come from the command line too.
+//! to lock down. Non-secret config (`PORT`, optional `DATABASE_CA`, and `PUNK_SECRETS_URL`) comes
+//! from the kernel command line (`env=NAME=value`, QEMU's `-append`); secrets (`DATABASE_URL`,
+//! `DATABASE_OWNER_URL`, and the app's `SETTINGS` in `lib.rs`) are fetched once at startup from
+//! `PUNK_SECRETS_URL` (`libexec/punk-secrets` in `unikernel.sh`). QEMU's own network reaches the
+//! computer it runs on at 10.0.2.2. The server listens on port `PORT` (8080) of every address of
+//! the VM.
 
 use std::process::ExitCode;
 
@@ -16,7 +15,7 @@ use std::process::ExitCode;
 use hermit as _;
 
 use ambit_server_hermit::{HermitRandom, Listen, StdClock};
-use punk_server::Settings;
+use punk_server::hermit_secrets::HermitSecrets;
 use punk_server_postgres::{Owner, Postgres};
 
 /// Optional custom CA PEM bundle embedded at build time from `DATABASE_CA` or `ca.pem`.
@@ -34,16 +33,15 @@ pub fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let needed = |name: &str| {
-        std::env::var(name).map_err(|_| format!("{name} is not set: give it as env={name}=..."))
-    };
-    let url = needed("DATABASE_URL")?;
-    let owner_url = needed("DATABASE_OWNER_URL")?;
-    if std::env::var_os("DATABASE_CLIENT_KEY").is_some()
-        || std::env::var_os("DATABASE_CLIENT_CERT").is_some()
+    let secrets = HermitSecrets::load(true, @crate@::SETTINGS)?;
+    if std::env::var_os("DATABASE_CLIENT_CERT").is_some()
+        || secrets.contains("DATABASE_CLIENT_CERT")
+        || secrets.contains("DATABASE_CLIENT_KEY")
     {
-        return Err("client certificates on Hermit wait for the secret channel (see #194)".into());
+        return Err("client certificates on Hermit are not wired yet (see #195)".into());
     }
+    let url = secrets.require("DATABASE_URL")?;
+    let owner_url = secrets.require("DATABASE_OWNER_URL")?;
     let runtime_ca = match std::env::var("DATABASE_CA") {
         Ok(value) => Some(value),
         Err(std::env::VarError::NotPresent) => None,
@@ -66,9 +64,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         queue: 64,
     };
     let database = if !EMBEDDED_CA.is_empty() {
-        Postgres::new_with_ca_pem(&url, listen.threads, Some(EMBEDDED_CA))
+        Postgres::new_with_ca_pem(url, listen.threads, Some(EMBEDDED_CA))
     } else {
-        Postgres::new_with_ca(&url, listen.threads, runtime_ca.as_deref())
+        Postgres::new_with_ca(url, listen.threads, runtime_ca.as_deref())
     }
     .map_err(|e| format!("DATABASE_URL: {e}"))?;
     let app_role = database
@@ -77,9 +75,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .to_owned();
 
     let owner = if !EMBEDDED_CA.is_empty() {
-        Owner::connect_with_ca_pem(&owner_url, Some(EMBEDDED_CA))
+        Owner::connect_with_ca_pem(owner_url, Some(EMBEDDED_CA))
     } else {
-        Owner::connect_with_ca(&owner_url, runtime_ca.as_deref())
+        Owner::connect_with_ca(owner_url, runtime_ca.as_deref())
     }
     .map_err(|e| format!("DATABASE_OWNER_URL (the role that owns the tables): {e}"))?;
     let applied = owner.migrate(@crate@::SCHEMA)?;
@@ -90,7 +88,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     drop(owner);
 
     tracing::info!("@app@ listens on http://{}", listen.addr);
-    let settings = Settings::from_process(@crate@::SETTINGS)?;
+    let settings = secrets.settings(@crate@::SETTINGS)?;
     let app = @crate@::init(StdClock::new(), HermitRandom::new()?, database, settings)?;
     ambit_server_hermit::serve(app, listen)?;
     Ok(())

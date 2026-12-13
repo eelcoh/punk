@@ -1,5 +1,5 @@
 if [ "${DATABASE_CLIENT_CERT+x}${DATABASE_CLIENT_KEY+x}" != "" ]; then
-    echo "client certificates on Hermit wait for the secret channel (see #194)" >&2
+    echo "client certificates on Hermit are not wired yet (see #195)" >&2
     exit 1
 fi
 # QEMU reaches Postgres on the host at 10.0.2.2 by default.
@@ -7,4 +7,8 @@ fi
 # rather than passed on -append (hermit-loader's 4 KiB allocator caps the command line).
 url=${DATABASE_URL:-postgres://@crate@_app@10.0.2.2/@app@?sslmode=disable}
 owner_url=${DATABASE_OWNER_URL:-postgres://$(id -un)@10.0.2.2/@app@?sslmode=disable}
-settings="$settings env=DATABASE_URL=$url env=DATABASE_OWNER_URL=$owner_url"
+needs_secret_channel=true
+emit_db_secrets() {
+    emit_kv DATABASE_URL "$url"
+    emit_kv DATABASE_OWNER_URL "$owner_url"
+}

@@ -1,0 +1,17 @@
+[package]
+name = "hermit-boot-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "boot_probe"
+path = "main.rs"
+
+[dependencies]
+hermit = { git = "https://github.com/hermit-os/hermit-rs.git", tag = "hermit-0.13.2", default-features = false }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true

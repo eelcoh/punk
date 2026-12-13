@@ -1,0 +1,160 @@
+# ADR 0020: MicroVM Deployment for punk-lang Servers
+
+- **Status**: Accepted (2026-12-12). Hermit + Firecracker is the primary candidate; the deployment default stays open until the libkrun + crun baseline is measured.
+- **Context**: [#8](https://github.com/eelcoh/punk/issues/8), [Postgres and Mongo container smoke tests](../../test/container.sh), [Hermit Mongo smoke test](../../test/hermit-mongo.sh), [Hermit secret channel](https://github.com/eelcoh/punk/issues/194)
+
+## Context
+
+The same shortener runs on Linux as a static executable and on Hermit as a
+separately built unikernel. The current Hermit launcher gives QEMU the loader
+as its kernel and the app as its initrd. The Linux build already ships in
+an OCI image based on distroless static. The open question is which runtime
+can provide VM isolation for an OCI deployment and whether the app executable
+can also serve as its own runtime entry point.
+
+The OCI Image Specification defines the manifest, configuration and layers
+a registry serves. A registry still needs those objects when the app is the
+only file in a layer. The OCI Runtime Specification defines a bundle and
+container lifecycle. Containerd Runtime v2 adds a separate shim protocol
+for task creation, I/O, signals, exit status and cleanup. An absolute path in
+`ctr run --runtime` names a shim executable. The existing `containerd-shim-runc-v2` can
+delegate the OCI runtime CLI to an executable configured as its
+`BinaryName`. In that setup the app binary implements the CLI and the
+shim speaks Runtime v2. Kubernetes reaches a configured runtime through a CRI handler
+selected by RuntimeClass. [OCI Image Specification](https://github.com/opencontainers/image-spec) · [OCI Runtime Specification](https://github.com/opencontainers/runtime-spec) · [containerd Runtime v2](https://github.com/containerd/containerd/blob/main/docs/runtime-v2.md) · [Kubernetes RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/)
+
+## Options considered
+
+| Option | App artifact and isolation | TLS, DNS and secrets | OCI and Kubernetes | License, maturity and ambit impact | Shortener boot and memory |
+| --- | --- | --- | --- | --- | --- |
+| Hermit + Firecracker | Rebuild for Hermit and link the app with the kernel. Firecracker would supply the KVM boundary. Use the current Hermit boot path as the baseline. If Firecracker needs an adapter, use hermit-loader or Hermit’s Firecracker support and identify the adapter in the results. | Hermit already exercises Postgres TLS with DNS and custom roots in QEMU. Verify device and DNS behavior again under Firecracker. Firecracker’s MMDS is a candidate for the out-of-band secret channel in #194. | Firecracker starts VMs through its API. A containerd shim or VM runtime integration would still need to translate image and task lifecycle into VM lifecycle. | Hermit loader MIT or Apache-2.0, Firecracker Apache-2.0. punk maintains a working QEMU path. The Firecracker boot path is verified with the v0.5.8 loader. The ambit adapter is still proposed. | 10 successful boots on GitHub Actions KVM. Median 1,110.24 ms to HTTP 200 on `/stats`, peak VMM RSS 39,932–40,020 KiB. |
+| libkrun + crun | Use the Linux executable and its root filesystem in a Linux guest. libkrun supplies the VMM and crun the OCI runtime layer. | Reuses the Linux host's TLS configuration. Verify DNS, endpoint reachability, and credential injection through the chosen backend. Keep private keys out of the image and runtime command line. | crun supports the krun backend. Verify the combination with the installed containerd shim and CRI handler before exposing a RuntimeClass. | libkrun Apache-2.0. Existing crun and Podman integration is a starting point. The spike can use the current ambit Linux host API. | Pending. Compare on the same KVM host as Firecracker. |
+| Unikraft | KraftKit packages applications for a configurable Unikraft guest. Binary compatibility depends on the Linux syscall surface and guest configuration. Verify the current static executable, including startup and allocator behavior. | Verify Linux-compatible socket and resolver behavior. Test the identical Rust TLS workload and identify a runtime credential input supported by the selected backend. | KraftKit offers OCI packaging. Confirm which runtime consumes the resulting artifact and how its networking, logs and probes map to Kubernetes. | BSD-3-Clause core with per-library licenses, BSD-3-Clause KraftKit. Existing tooling, with additional guest configuration and a compatibility audit for the ambit Linux host. | Unmeasured. |
+| Nanos | OPS packages a Linux ELF with a Nanos kernel. Verify unsupported syscalls and original host security controls against this guest. Use a VM boundary. | Verify the actual static binary against a DNS name and custom CA. Test a runtime secret source and inspect the resulting image and VM configuration for copied values. | OPS builds VM images. OCI distribution and a containerd or CRI runtime path are separate integration work for this spike. | Nanos Apache-2.0, OPS MIT. Existing ELF packaging and VM tooling. Any incompatibility in the Linux host requires evidence before proposing ambit changes. | Unmeasured. Use as the second measurement candidate if libkrun is unsuitable. |
+
+Sources for the runtime and license comparison. [Hermit loader](https://github.com/hermit-os/loader/tree/v0.5.8) · [Firecracker host requirements](https://github.com/firecracker-microvm/firecracker/blob/main/docs/getting-started.md) · [Firecracker MMDS](https://github.com/firecracker-microvm/firecracker/blob/main/docs/mmds/mmds-user-guide.md) · [libkrun](https://github.com/containers/libkrun) · [crun krun backend](https://github.com/containers/crun/blob/main/krun.1.md) · [Unikraft license](https://github.com/unikraft/unikraft/blob/staging/COPYING.md) · [KraftKit](https://github.com/unikraft/kraftkit) · [Nanos](https://github.com/nanovms/nanos) · [OPS](https://github.com/nanovms/ops)
+
+## Firecracker boot attempts
+
+The runner verified KVM API version 12. Hermit loader v0.5.6
+parsed and loaded the existing shortener ELF and entered the Hermit kernel.
+With the QEMU guest profile (ACPI and PCI) and Firecracker's PCI option,
+the VMM then reported an unexpected vCPU shutdown before the first HTTP
+response. The comparison build keeps the same app and uses Hermit's
+virtio-MMIO driver with ACPI and PCI disabled. Firecracker exposed the
+network device over virtio-MMIO, and the loader again entered the Hermit
+kernel. The VMM reported the same vCPU shutdown before any kernel console
+output or HTTP response. Both attempts ended before a boot-to-response or
+peak VMM RSS measurement could be taken.
+
+A standalone Hermit 0.13.2 guest with no application dependencies or
+virtual network device built successfully and reproduced the same vCPU
+shutdown before it printed its readiness marker. The shortener and its
+network setup are therefore unnecessary to reproduce the symptom.
+Firecracker v1.15.0 reproduced the shutdown with the same loader.
+
+The v0.5.6 console showed reserved E820 memory in the range passed to
+the kernel as available. Hermit loader v0.5.8 corrects the Linux boot
+path's memory map and reserves the loader's own pages. With the new
+loader and Firecracker v1.18.0, the unchanged minimal guest printed
+its readiness marker and reported guest exit status 0. Firecracker
+itself returned 1 when the guest shut down, a separate behavior also
+observed by the upstream loader fix. The same guest ELF also printed
+its marker under QEMU/KVM using the v0.5.6 Multiboot loader.
+QEMU keeps its verified Multiboot path. The v0.5.8 fix applies to
+Firecracker's Linux boot path, and updating the QEMU loader would
+require separately validating the scaffold's source build and pins.
+[Firecracker and QEMU comparison](https://github.com/eelcoh/punk/actions/runs/49024101068)
+[Loader fix](https://github.com/hermit-os/loader/pull/650) · [Firecracker v1.15 test](https://github.com/eelcoh/punk/actions/runs/49023902558) · [Fixed-loader run](https://github.com/eelcoh/punk/actions/runs/49024004825)
+[Minimal guest run](https://github.com/eelcoh/punk/actions/runs/49021379283)
+[First boot run](https://github.com/eelcoh/punk/actions/runs/49003606091) · [Serial log artifact](https://github.com/eelcoh/punk/actions/runs/49003606091/artifacts/16628888899) · [MMIO boot run](https://github.com/eelcoh/punk/actions/runs/49016554410)
+
+## Shortener measurement
+
+The Mongo shortener returned HTTP 200 on `/stats` in all ten fresh
+Firecracker v1.18.0 boots with Hermit loader v0.5.8, one vCPU, 256 MiB
+assigned to the guest and the virtio-MMIO network profile. Each boot
+used a fresh MAC and IP with a static DHCP reservation. The time from VMM
+launch to the first successful response includes guest startup, DHCP and
+connecting to Mongo. It ranged from 1,108.49 to 1,111.62 ms, with a median
+of 1,110.24 ms. Peak VMM RSS sampled at the response ranged from 39,932
+to 40,020 KiB. The runner restores KVM access when it is lost between
+launches, before the next timer starts.
+[Controlled benchmark run](https://github.com/eelcoh/punk/actions/runs/49035618237) · [Raw samples](https://github.com/eelcoh/punk/actions/runs/49035618237/artifacts/16642749499)
+
+The earlier run reused the MAC and IP. Its first start took 1,099.62 ms
+and the following nine took 2,453–2,467 ms. The delay disappeared with
+fresh network identities and explicit DHCP reservations. The comparison
+does not isolate DHCP lease reuse from other reused network state.
+[Original benchmark run](https://github.com/eelcoh/punk/actions/runs/49025065108)
+
+## Proposed decision
+
+Evaluate Hermit + Firecracker as the primary deployment candidate,
+pending a measured libkrun + crun baseline. This proposal selects a
+candidate to evaluate and leaves the deployment default open. Hermit links the
+application into a smaller guest with a reduced kernel surface. Libkrun
+reuses the existing Linux executable and OCI packaging and brings a Linux
+guest kernel. Keep the existing QEMU deployment available. Select a default
+after measuring both candidates and verifying their database and lifecycle
+behavior. Eelco decides at ADR acceptance.
+
+For the one-binary proof, use `containerd-shim-runc-v2` with its
+`BinaryName` pointing to the app executable. The executable dispatches
+between app mode and the OCI runtime CLI commands `create`, `start`,
+`state`, `kill` and `delete`. Compare with libkrun-enabled crun behind
+the same shim. A later option is to implement Runtime v2 directly, which
+would remove the runc-style shim process and give the binary direct control
+over log delivery and exit status.
+
+The provisional adapter belongs in `ambit-roc`, as the microVM backend of
+the ambit server platform described in [ADR 0023](0023-ambit-roc-platforms.md).
+It would accept OCI CLI arguments and a backend that can create, start,
+inspect, signal and delete a VM-backed task. Caller code
+would supply the app artifact and explicitly authorized guest configuration.
+The backend would persist task state across CLI invocations and clean up
+resources after exit or failed startup. Verify an HTTP request, exit status,
+log delivery and orderly shutdown through the existing shim before
+expanding the interface. Firecracker v1.18 reports exit 1 even when
+the minimal guest reports exit 0. The adapter needs a verified way to
+distinguish a clean guest exit from VMM failure and carry the guest's
+status through the shim. Changes to `ambit-roc` require a separate ambit
+issue and Eelco's approval. Ambit core keeps its existing API.
+
+If both proofs succeed, settle the build command in the accepted ADR.
+`punk build --target firecracker` could produce a boot artifact and VM
+configuration. OCI packaging can continue to build the Linux application image
+while the node's runtime handler provides VM isolation. Review generated
+network and storage settings against `punk.toml` and `capabilities.json`
+before allowing them to configure a VM.
+
+## Consequences
+
+- Register a `workflow_dispatch`-only GitHub Actions workflow on
+  `ubuntu-latest`. The [runner check](https://github.com/eelcoh/punk/pull/229)
+  verifies the pinned Firecracker release and records whether `/dev/kvm`
+  is usable. Extend it to boot both variants and upload the measurements
+  as an artifact. If the runner lacks KVM, record QEMU/TCG measurements as a
+  relative comparison only and label them as unrepresentative of KVM.
+- Record the host CPU, guest memory allocation, vCPU count, runtime versions,
+  artifact digest and database placement. Hold these constant across runs
+  where possible. Measure ten fresh starts from runtime launch to the first
+  successful `GET /stats` against the same Mongo replica set. Record median
+  and maximum startup latency, peak host RSS of the VMM and helpers,
+  configured guest memory, deployment artifact size and guest kernel size.
+  If a Hermit boot adapter is needed, identify it and record its size and
+  boot-time contribution where measurable. Direct boot remains open if the
+  adapter is required.
+- Exercise a write and redirect via `POST /links` and the resulting short
+  URL. Repeat against a DNS name and a database TLS certificate issued by a
+  test CA. Check startup error handling and that the credential value stays
+  out of VM arguments, images and logs.
+- For the containerd proof, establish that `ctr` can start the app through
+  the existing shim, route a request to it, capture its logs, stop it and
+  remove its task and VM resources. Verify that the OCI `create --pid-file`
+  names the VMM process supervised by the shim. Check that the app's exit
+  status reaches the shim through that process and that SIGTERM requests
+  orderly guest shutdown. Record separately whether CRI can select the
+  same path via RuntimeClass.
+- The Firecracker and libkrun measurements and the containerd proof remain
+  pending. Eelco's acceptance is required before implementation.

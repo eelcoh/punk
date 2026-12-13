@@ -308,6 +308,13 @@ program, exfiltrate data.
     warns and runs), and inside a container it depends on the container's own
     seccomp profile allowing Landlock's syscalls.
   - Landlock limits TCP by port, not by host; UDP is not limited.
+  - Enabling `allow_private_ips(true)` on `punk-server-http` currently bypasses
+    `is_blocked_ip` altogether, including link-local / metadata addresses such
+    as `169.254.169.254`. [ADR 0026](adr/0026-hermit-secret-channel.md)
+    requires keeping link-local metadata and VMM secret-channel addresses
+    (`169.254.0.0/16` and its IPv4-mapped/NAT64 equivalents, plus `10.0.2.100`)
+    blocked even when `allow_private_ips(true)` is set, and clearing
+    Firecracker MMDS after startup.
 - **Evidence.** ambit's lockdown tests (locked children that try what they
   mustn't), `Seccomp: 2` in the server's `/proc` status in ambit's
   acceptance run, and `punk-server-http` SSRF/redirect/allow-list tests.

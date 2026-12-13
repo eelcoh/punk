@@ -19,13 +19,16 @@ use std::ffi::c_void;
 use std::ptr;
 use std::time::{Duration, Instant};
 
+use crate::stack;
 use crate::{Node, free_node, with_thread_limit};
+
+pub use crate::stack::{REQUEST_STACK_SIZE, install_request_stacks, register_shim_range};
 
 /// The registers a call must preserve, the stack pointer and the return address. Not the
 /// floating-point control registers (MXCSR and the x87 control word on x86-64, FPCR on
 /// AArch64): Roc code doesn't change them, so an escape finds them as the call left them.
 #[repr(C, align(16))]
-struct Registers([u64; 24]);
+pub(crate) struct Registers([u64; 24]);
 
 #[cfg(all(
     target_arch = "x86_64",
@@ -205,7 +208,7 @@ unsafe extern "C" {
         ctx: *mut c_void,
         stack_top: *mut u8,
     ) -> i32;
-    fn punk_escape(registers: *const Registers) -> !;
+    pub(crate) fn punk_escape(registers: *const Registers) -> !;
 }
 
 #[cfg(any(
@@ -240,7 +243,7 @@ unsafe fn punk_try_call(
     all(target_arch = "x86_64", not(target_os = "windows")),
     all(target_arch = "aarch64", not(target_os = "windows"))
 )))]
-unsafe fn punk_escape(_: *const Registers) -> ! {
+pub(crate) unsafe fn punk_escape(_: *const Registers) -> ! {
     std::process::abort()
 }
 
@@ -253,6 +256,10 @@ pub enum Trap {
     MemoryLimit(usize),
     /// The request exceeded its incoming request timeout (ADR 0010).
     Timeout(Duration),
+    /// The request exhausted its owned native stack on Linux (ADR 0011).
+    StackOverflow,
+    /// The worker thread could not claim a request stack slot or install `sigaltstack` (ADR 0011).
+    StackSetup(&'static str),
 }
 
 impl std::fmt::Display for Trap {
@@ -264,6 +271,10 @@ impl std::fmt::Display for Trap {
             }
             Trap::Timeout(limit) => {
                 write!(f, "the request timed out ({} ms)", limit.as_millis())
+            }
+            Trap::StackOverflow => write!(f, "the request overflowed its stack"),
+            Trap::StackSetup(reason) => {
+                write!(f, "the request stack could not be set up: {reason}")
             }
         }
     }
@@ -445,14 +456,19 @@ extern "C" fn run<F: FnOnce() -> R, R>(ctx: *mut c_void) {
     }
 }
 
-fn try_call<F: FnOnce() -> R, R>(registers: &mut Registers, call: &mut Call<F, R>) -> bool {
-    // SAFETY: both values live until the trampoline returns, and `run` matches `call`.
+fn try_call<F: FnOnce() -> R, R>(
+    registers: &mut Registers,
+    call: &mut Call<F, R>,
+    stack_top: *mut u8,
+) -> bool {
+    // SAFETY: both values live until the trampoline returns, `run` matches `call`, and any
+    // non-null `stack_top` comes from the process-wide pool kept alive for the whole process.
     unsafe {
         punk_try_call(
             registers,
             run::<F, R>,
             (call as *mut Call<F, R>).cast(),
-            ptr::null_mut(),
+            stack_top,
         ) != 0
     }
 }
@@ -492,6 +508,27 @@ pub fn guarded_with_args<A, R>(
     prepare: impl FnOnce() -> A,
     invoke: impl FnOnce(A) -> R,
 ) -> Result<R, Trap> {
+    let outer_boundary = BOUNDARY.with(Cell::get);
+    let outer_hosted = HOSTED.with(Cell::get);
+    let outer_disarm = stack::disarm_depth();
+    let nested_hosted = outer_hosted > 0 || outer_disarm > 0;
+    if nested_hosted {
+        // ADR 0011: callbacks invoked from inside a hosted function must never re-arm
+        // stack-overflow recovery.
+        debug_assert!(
+            !stack::is_recovery_armed(),
+            "stack recovery must remain disarmed inside a hosted callback"
+        );
+    }
+    let owned_stack_top = if !nested_hosted && outer_boundary.is_null() {
+        match stack::ensure_worker_stack() {
+            Ok(top) => top,
+            Err(reason) => return Err(Trap::StackSetup(reason)),
+        }
+    } else {
+        None
+    };
+
     with_thread_limit(limit, || {
         let mut node = Box::new(Node::sentinel());
         let node_ptr: *mut Node = &mut *node;
@@ -510,6 +547,7 @@ pub fn guarded_with_args<A, R>(
             node: *mut Node,
             trap: Option<Trap>,
             hosted: usize,
+            disarm_depth: u32,
             deadline: Option<(Duration, Instant)>,
             alloc_counter: u32,
         }
@@ -521,6 +559,7 @@ pub fn guarded_with_args<A, R>(
                 RING.with(|r| r.set(self.ring));
                 TRAP.with(|t| t.set(self.trap.take()));
                 HOSTED.with(|h| h.set(self.hosted));
+                stack::set_disarm_depth(self.disarm_depth);
                 DEADLINE.with(|d| d.set(self.deadline));
                 ALLOC_CHECK_COUNTER.with(|c| c.set(self.alloc_counter));
             }
@@ -531,6 +570,7 @@ pub fn guarded_with_args<A, R>(
             node: node_ptr,
             trap: TRAP.with(Cell::take),
             hosted: HOSTED.with(|h| h.replace(0)),
+            disarm_depth: outer_disarm,
             deadline: DEADLINE.with(|d| d.replace(timeout)),
             alloc_counter: ALLOC_CHECK_COUNTER.with(|c| c.replace(ALLOC_CHECK_INTERVAL)),
         };
@@ -543,14 +583,26 @@ pub fn guarded_with_args<A, R>(
             f: Some(move || invoke(args)),
             result: None,
         };
-        let escaped = try_call(&mut registers, &mut call);
-        // Whatever the app's code did, it is no longer running on this thread.
+        let (escaped, stack_overflowed) = if let Some(stack_top) = owned_stack_top {
+            stack::arm(&registers);
+            let escaped = try_call(&mut registers, &mut call, stack_top);
+            let overflowed = stack::disarm_and_take_overflow();
+            (escaped, overflowed)
+        } else {
+            (try_call(&mut registers, &mut call, ptr::null_mut()), false)
+        };
+        // Whatever the app's code did, it is no longer running on this thread; restore the
+        // shim disarm depth in case `punk_escape` jumped out of `roc_crashed` or `roc_alloc`.
         HOSTED.with(|h| h.set(0));
+        stack::set_disarm_depth(outer_disarm);
         let trap = TRAP.with(Cell::take);
         if escaped {
             // The app's frames are gone; what this call allocated and didn't free is garbage.
             // SAFETY: every node on the ring is a live allocation of this boundary's.
             unsafe { free_ring(node_ptr) };
+            if stack_overflowed {
+                return Err(Trap::StackOverflow);
+            }
             return Err(trap.unwrap_or(Trap::Crashed(String::from("unknown"))));
         }
         let result = call

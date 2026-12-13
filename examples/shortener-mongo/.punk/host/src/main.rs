@@ -48,6 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ttl: Duration::from_secs(7 * 24 * 3600),
     };
     let app = shortener::init(StdClock::new(), OsRandom, mongo, config);
+    punk_server::install_request_stacks(listen.threads)?;
     ambit_server_native::serve(app, listen)?;
     Ok(())
 }

@@ -507,7 +507,10 @@ fn slow_transaction_rolls_back_and_answers_504() {
                 });
             }
             std::thread::sleep(std::time::Duration::from_millis(80));
-            Err(DbError::new("57014", "canceling statement due to statement timeout"))
+            Err(DbError::new(
+                "57014",
+                "canceling statement due to statement timeout",
+            ))
         }
 
         fn commit(mut self: Box<Self>) -> Result<(), DbError> {
@@ -671,7 +674,8 @@ fn real_mongo_request_timeout_cancels_slow_query_rolls_back_and_keeps_others_run
     let seed: Vec<Document> = (0..3000)
         .map(|i| doc! { "_id": i, "k": 1, "pad": &pad })
         .collect();
-    db.block_on(db.collection("slow").insert_many(seed)).unwrap();
+    db.block_on(db.collection("slow").insert_many(seed))
+        .unwrap();
 
     let app = Arc::new(
         app()
@@ -711,4 +715,236 @@ fn real_mongo_request_timeout_cancels_slow_query_rolls_back_and_keeps_others_run
         .block_on(db.collection("timeout_items").count_documents(doc! {}))
         .unwrap();
     assert_eq!(count, 0);
+}
+
+#[test]
+fn compiled_app_imports_only_shimmed_host_symbols() {
+    use std::collections::BTreeSet;
+    use std::process::Command;
+
+    let archive = env!("PUNK_APP_ARCHIVE");
+    let output = Command::new("nm")
+        .arg("-u")
+        .arg(archive)
+        .output()
+        .expect("run nm -u on compiled libapp.a");
+    assert!(
+        output.status.success(),
+        "nm -u failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let shimmed: BTreeSet<&str> = punk_server::host_entry_symbols().iter().copied().collect();
+    let stdout = String::from_utf8(output.stdout).expect("nm utf8");
+    let mut imported = BTreeSet::new();
+    for line in stdout.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(kind) = parts.next() else {
+            continue;
+        };
+        let Some(sym) = parts.next() else {
+            continue;
+        };
+        if !matches!(kind, "U" | "w") {
+            continue;
+        }
+        // Internal Roc cross-object symbols (`roc__...`) live inside `libapp.a`'s static-data
+        // object and are not host calls.
+        let sym = sym.strip_prefix('_').unwrap_or(sym);
+        if sym.starts_with("roc__") {
+            continue;
+        }
+        imported.insert(sym.to_owned());
+        assert!(
+            shimmed.contains(sym),
+            "compiled Roc app imports host symbol `{sym}` which is missing from HOST_ENTRY_SYMBOLS"
+        );
+    }
+    assert!(
+        imported.contains("roc_alloc") && imported.contains("roc_crashed"),
+        "expected standard runtime imports in libapp.a, found: {imported:?}"
+    );
+}
+
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+mod stack_overflow_tests {
+    use super::*;
+    use std::process::Command;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const CHILD_ENV: &str = "PUNK_SERVER_ABI_STACK_CASE";
+
+    struct TxProbeState {
+        committed: AtomicBool,
+        rolled_back: AtomicBool,
+    }
+    struct TxProbeDb(Arc<TxProbeState>);
+    struct TxProbe {
+        state: Arc<TxProbeState>,
+        finished: bool,
+    }
+    impl punk_server::Transaction for TxProbe {
+        fn run(&mut self, _sql: &str, _params: &[Value]) -> Result<Rows, DbError> {
+            Ok(Rows {
+                columns: Vec::new(),
+                rows: Vec::new(),
+                affected: 1,
+            })
+        }
+        fn commit(mut self: Box<Self>) -> Result<(), DbError> {
+            self.finished = true;
+            self.state.committed.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+    impl Drop for TxProbe {
+        fn drop(&mut self) {
+            if !self.finished {
+                self.state.rolled_back.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+    impl Database for TxProbeDb {
+        fn run(&self, _sql: &str, _params: &[Value]) -> Result<Rows, DbError> {
+            Err(DbError::new("0A000", "expected transaction"))
+        }
+        fn begin(
+            &self,
+            _settings: &[(String, String)],
+        ) -> Result<Box<dyn punk_server::Transaction>, DbError> {
+            Ok(Box::new(TxProbe {
+                state: Arc::clone(&self.0),
+                finished: false,
+            }))
+        }
+    }
+
+    fn run_child(case: &str) -> std::process::Output {
+        let exe = std::env::current_exe().expect("current_exe");
+        Command::new(exe)
+            .arg("--exact")
+            .arg("stack_overflow_tests::stack_abi_child")
+            .arg("--nocapture")
+            .env(CHILD_ENV, case)
+            .output()
+            .expect("spawn stack ABI child")
+    }
+
+    #[test]
+    fn stack_abi_child() {
+        let Ok(case) = std::env::var(CHILD_ENV) else {
+            return;
+        };
+        match case.as_str() {
+            "recover_twice_serve_and_rollback" => {
+                punk_server::install_request_stacks(1).expect("install 1-slot stack pool");
+                let tx_state = Arc::new(TxProbeState {
+                    committed: AtomicBool::new(false),
+                    rolled_back: AtomicBool::new(false),
+                });
+                let app = app().with_database(TxProbeDb(Arc::clone(&tx_state)));
+                let deep_body = vec![b'x'; 80_000];
+                let shallow_body = vec![b'x'; 10];
+
+                // On one worker, two deep non-tail-recursive requests each return 500 and free
+                // all Roc allocations (proving signal mask restoration and altstack reuse).
+                for attempt in 1..=2 {
+                    let before = thread_live_bytes();
+                    let resp = app.handle(post("/recurse", deep_body.clone()));
+                    assert_eq!(
+                        resp.status().as_u16(),
+                        500,
+                        "deep /recurse attempt {attempt}: {resp:?}"
+                    );
+                    assert_eq!(
+                        thread_live_bytes(),
+                        before,
+                        "leaked allocations after deep /recurse attempt {attempt}"
+                    );
+                }
+
+                // A following shallow request succeeds on the same worker.
+                let before = thread_live_bytes();
+                let ok = app.handle(post("/recurse", shallow_body.clone()));
+                assert_eq!(ok.status().as_u16(), 200, "{ok:?}");
+                assert_eq!(ok.into_body(), b"11");
+                assert_eq!(thread_live_bytes(), before);
+
+                // A stack overflow inside an open database transaction returns 500, rolls back
+                // the transaction, and frees all Roc allocations.
+                let before = thread_live_bytes();
+                let resp = app.handle(post("/sql/tx-recurse", deep_body));
+                assert_eq!(resp.status().as_u16(), 500, "{resp:?}");
+                assert_eq!(thread_live_bytes(), before);
+                assert!(!tx_state.committed.load(Ordering::SeqCst));
+                assert!(tx_state.rolled_back.load(Ordering::SeqCst));
+
+                // Subsequent shallow transaction succeeds and commits on the same worker.
+                tx_state.committed.store(false, Ordering::SeqCst);
+                tx_state.rolled_back.store(false, Ordering::SeqCst);
+                let before = thread_live_bytes();
+                let ok_tx = app.handle(post("/sql/tx-recurse", shallow_body));
+                assert_eq!(ok_tx.status().as_u16(), 200, "{ok_tx:?}");
+                assert_eq!(ok_tx.into_body(), b"11");
+                assert_eq!(thread_live_bytes(), before);
+                assert!(tx_state.committed.load(Ordering::SeqCst));
+                assert!(!tx_state.rolled_back.load(Ordering::SeqCst));
+            }
+            "pool_one_slot_short" => {
+                punk_server::install_request_stacks(1).expect("install 1-slot stack pool");
+                let calls = Arc::new(Mutex::new(Vec::new()));
+                struct RecordingDb(Arc<Mutex<Vec<String>>>);
+                impl Database for RecordingDb {
+                    fn run(&self, sql: &str, _params: &[Value]) -> Result<Rows, DbError> {
+                        self.0.lock().unwrap().push(sql.to_owned());
+                        Ok(Rows {
+                            columns: vec!["label".into(), "amount".into()],
+                            rows: vec![vec![Value::Text("ok".into()), Value::Int(1)]],
+                            affected: 0,
+                        })
+                    }
+                }
+                let app = Arc::new(app().with_database(RecordingDb(Arc::clone(&calls))));
+                // Worker 1 claims the sole slot and serves normally.
+                assert_response(&app, "/clock", 200, "0");
+                // Worker 2 has no slot: gets 500 and Roc never runs.
+                let app2 = Arc::clone(&app);
+                let resp = std::thread::spawn(move || app2.handle(get("/sql/rows?blocked")))
+                    .join()
+                    .unwrap();
+                assert_eq!(resp.status().as_u16(), 500, "{resp:?}");
+                assert!(
+                    calls.lock().unwrap().is_empty(),
+                    "Roc handler must not run when worker has no request stack slot"
+                );
+            }
+            other => panic!("unknown stack ABI child case: {other}"),
+        }
+    }
+
+    #[test]
+    fn compiled_app_stack_overflow_recovers_twice_serves_and_rolls_back_tx() {
+        let out = run_child("recover_twice_serve_and_rollback");
+        assert!(
+            out.status.success(),
+            "status={:?}\nstdout={}\nstderr={}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+    }
+
+    #[test]
+    fn pool_one_slot_short_returns_500_without_running_app() {
+        let out = run_child("pool_one_slot_short");
+        assert!(
+            out.status.success(),
+            "status={:?}\nstdout={}\nstderr={}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+    }
 }

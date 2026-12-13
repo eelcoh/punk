@@ -48,6 +48,7 @@ fn main() {
         });
     assert!(status.success(), "punk build failed for {}", app.display());
 
+    println!("cargo:rustc-env=PUNK_APP_ARCHIVE={}", archive.display());
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=app");
 }

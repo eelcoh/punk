@@ -192,7 +192,20 @@ fn not_simulated() -> RocResponse {
     }
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_sim_request")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_sim_request(
     method: RocStr,
     path: RocStr,
@@ -209,7 +222,20 @@ pub extern "C" fn roc_sim_request(
     not_simulated()
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_sim_together")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_sim_together(requests: RocList<RocRequest>) -> RocList<RocResponse> {
     let _hosted = punk_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
@@ -225,7 +251,20 @@ pub extern "C" fn roc_sim_together(requests: RocList<RocRequest>) -> RocList<Roc
     )
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_sim_advance")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_sim_advance(milliseconds: i64) {
     let _hosted = punk_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
@@ -233,7 +272,20 @@ pub extern "C" fn roc_sim_advance(milliseconds: i64) {
     let _ = milliseconds;
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_sim_down")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_sim_down(part: u8) {
     let _hosted = punk_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
@@ -241,7 +293,20 @@ pub extern "C" fn roc_sim_down(part: u8) {
     let _ = part;
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_sim_up")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_sim_up(part: u8) {
     let _hosted = punk_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
@@ -249,7 +314,20 @@ pub extern "C" fn roc_sim_up(part: u8) {
     let _ = part;
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_sim_http_reply")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_sim_http_reply(
     method: RocStr,
     url: RocStr,
@@ -269,7 +347,20 @@ pub extern "C" fn roc_sim_http_reply(
     let _ = (method, url, status, headers, body);
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_sim_failed")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_sim_failed(message: RocStr) {
     let _hosted = punk_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
@@ -277,7 +368,20 @@ pub extern "C" fn roc_sim_failed(message: RocStr) {
     let _ = message;
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_sim_seed")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_sim_seed() -> u64 {
     let _hosted = punk_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
@@ -287,7 +391,20 @@ pub extern "C" fn roc_sim_seed() -> u64 {
     0
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_sim_migrate")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_sim_migrate(version: i64) {
     let _hosted = punk_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
@@ -295,7 +412,20 @@ pub extern "C" fn roc_sim_migrate(version: i64) {
     let _ = version;
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_sim_sql")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_sim_sql(sql: RocStr) {
     let _hosted = punk_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
@@ -304,7 +434,20 @@ pub extern "C" fn roc_sim_sql(sql: RocStr) {
 }
 
 /// `Sim.signed_token!`: the arguments in Roc's order, the claims first.
-#[unsafe(no_mangle)]
+#[cfg_attr(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    unsafe(export_name = "__punk_host_roc_sim_signed_token")
+)]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    unsafe(no_mangle)
+)]
 pub extern "C" fn roc_sim_signed_token(claims: RocStr, key: RocStr) -> RocStr {
     let _hosted = punk_roc_abi::request::hosted();
     RocStr::new(&signed_token(key.as_str(), claims.as_str()))

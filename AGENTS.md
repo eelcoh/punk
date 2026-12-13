@@ -116,10 +116,12 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
     (Postgres + Mongo).
   - `examples` (`test/ci.sh examples`): server and TUI example suites +
     benchmark patch check (Postgres + Mongo).
-  - `new` (`test/ci.sh new`): `test/new.sh` (Postgres).
-  - `hermit` (`test/hermit.sh`): notes API as a Hermit unikernel in QEMU
-    (Postgres).
-  - `container` (`test/container.sh`): builds the generated `Dockerfile` from
+  - `new` (`test/ci.sh new`): `test/new.sh` (Postgres + Mongo).
+  - `hermit` (`test/hermit.sh` and `test/hermit-mongo.sh`, 10-minute step
+    timeouts): notes API + Mongo shortener as Hermit unikernels in QEMU
+    (Postgres + Mongo).
+  - `container` (`test/container.sh`, 10-minute CLI build / 15-minute smoke
+    test step timeouts): builds the generated `Dockerfile` from
     `punk new server --db postgres` and `--db mongo`, checks non-root, no
     shell, and image size, and runs HTTP smoke tests against Postgres and
     Mongo containers.
@@ -131,6 +133,10 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
     `cackle.toml` via `cargo acl` in Bubblewrap, and committed
     `attack-surface.md` reports) on all host crates under `platforms/` (no DB
     services or Zig build needed).
+  - `linux-arm` (on `ubuntu-24.04-arm`, own `linux-arm` Zig/Rust cache scopes):
+    Debug `zig build`, CLI host setup (`test/setup.sh`), `test/golden.sh`, and
+    fresh `punk new server` build + `nm` symbol check + `punk test`. Runs
+    whenever `compiler`, `hosts`, or `new` runs and on `main`/schedule.
 - `ci-ok`: always-reporting gate job (`if: always()`). Fails if any needed job
   failed or was cancelled, and succeeds when jobs are skipped by the filter.
   Branch protection should require only `ci-ok`.
@@ -141,14 +147,30 @@ Path filters on PRs:
 
 - Docs, ADRs, `*.md`, `skills/**`, `editors/**`, other workflows: no build;
   `ci-ok` turns green after `changes`.
-- `test/golden/**`, `test/fuzz/**`: `build` + `compiler`.
-- `examples/**`, `bench/**`: `build` + `compiler` + `examples` (+ `hermit` for
-  `examples/tutorial/notes/**`).
-- `tools/new/**`, `templates/**`: `build` + `new` (+ `hermit` for server
-  templates, + `container` for `tools/new/**` and `templates/server/**`).
+- `test/golden/**`, `test/fuzz/**`: `build` + `compiler` + `linux-arm`.
+- `examples/**`, `bench/**`: `build` + `compiler` + `examples` + `linux-arm` (+
+  `hermit` for `examples/tutorial/notes/**` and `examples/shortener-mongo/**`).
+- `tools/new/**`, `templates/**`: `build` + `new` + `linux-arm` (+ `hermit` for
+  server templates, + `container` for `tools/new/**` and `templates/server/**`).
 - `platforms/**`, `test/server-abi/**`: `build` + `compiler` + `hosts` +
-  `examples` + `new` (+ `hermit` and `container` for `platforms/server/**` and
-  `platforms/roc-abi/**`, + `ambit` for `platforms/**` and `test/ambit.sh`).
+  `examples` + `new` + `linux-arm` (+ `hermit` and `container` for
+  `platforms/server/**` and `platforms/roc-abi/**`, + `ambit` for
+  `platforms/**` and `test/ambit.sh`).
 - `src/**`, `build.zig*`, `tools/release/punk.sh`, `packages/**`: all jobs
   except `ambit` (unless `platforms/**` also changed).
 - `.github/workflows/punk.yml`, `.github/actions/**`, `test/*.sh`: all jobs.
+
+Other workflows:
+
+- `.github/workflows/docs.yml`: ignores `docs/adr/**`, `docs/security.md`, and
+  `docs/notebook-roadmap.md`. On `pull_request`, builds the native compiler in
+  Debug (not ReleaseSafe) only when browser/compiler inputs change, restores
+  pre-built browser wasm from `main`'s cache unless `src/punk/**`,
+  `platforms/browser/**`, `packages/json/**`, or `build.zig*` changed, and runs
+  with `PUNK_SKIP_BROWSER=1` when only prose/tutorial/example files changed.
+  Pushes to `main` keep the full ReleaseSafe build and Pages deploy.
+- `.github/workflows/release.yml` is not a test tool for PRs (use `punk.yml`,
+  including `linux-arm`, to test changes). Manual `workflow_dispatch` runs
+  are for release trials (with an optional `runners` filter and dispatch-only
+  concurrency cancellation); tag pushes (`v*`) always run the full uncached
+  4-runner ReleaseSafe release matrix and never cancel.

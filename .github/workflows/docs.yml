@@ -8,6 +8,9 @@ on:
     branches: [main]
     paths: &website_inputs
       - 'docs/**'
+      - '!docs/adr/**'
+      - '!docs/security.md'
+      - '!docs/notebook-roadmap.md'
       - 'examples/**'
       - 'packages/json/**'
       - 'platforms/browser/**'
@@ -45,8 +48,63 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+      - name: Detect changed paths
+        if: github.event_name == 'pull_request'
+        id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # ratchet:dorny/paths-filter@v4.0.3
+        with:
+          filters: |
+            wasm:
+              - 'src/punk/**'
+              - 'platforms/browser/**'
+              - 'packages/json/**'
+              - 'build.zig'
+              - 'build.zig.zon'
+              - '.github/actions/setup-zig/**'
+              - '.github/workflows/docs.yml'
+            browser_check:
+              - 'docs/tutorial/browser/**'
+              - 'docs/tutorial/src/first-notebook.md'
+              - 'docs/site/index.html'
+              - 'docs/site/build.sh'
+              - 'platforms/cli/**'
+              - 'platforms/roc-abi/**'
+              - 'test/setup.sh'
+              - 'tools/release/punk.sh'
+              - '.github/actions/setup-rust-cache/**'
+      - name: Plan docs build
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          F_WASM: ${{ steps.filter.outputs.wasm || 'false' }}
+          F_BROWSER_CHECK: ${{ steps.filter.outputs.browser_check || 'false' }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            run_browser=true
+            rebuild_wasm=true
+            native_optimize=ReleaseSafe
+          elif [ "$F_WASM" = "true" ]; then
+            run_browser=true
+            rebuild_wasm=true
+            native_optimize=Debug
+          elif [ "$F_BROWSER_CHECK" = "true" ]; then
+            run_browser=true
+            rebuild_wasm=false
+            native_optimize=Debug
+          else
+            run_browser=false
+            rebuild_wasm=false
+            native_optimize=none
+          fi
+          {
+            echo "run_browser=$run_browser"
+            echo "rebuild_wasm=$rebuild_wasm"
+            echo "native_optimize=$native_optimize"
+          } >> "$GITHUB_OUTPUT"
+          echo "Plan: run_browser=$run_browser rebuild_wasm=$rebuild_wasm native_optimize=$native_optimize"
       - name: Install mdBook
         run: |
           mkdir -p "$RUNNER_TEMP/mdbook"
@@ -55,11 +113,13 @@ jobs:
           echo "$RUNNER_TEMP/mdbook" >> "$GITHUB_PATH"
       - name: Setup Zig and build cache
         id: zig
+        if: steps.plan.outputs.run_browser == 'true'
         uses: ./.github/actions/setup-zig
         with:
-          scope: docs
+          scope: ${{ github.event_name == 'pull_request' && 'docs-pr' || 'docs' }}
           extra-key: -${{ hashFiles('packages/json/**', 'platforms/browser/**') }}-${{ env.BROWSER_JSON_VERSION }}
       - name: Setup Rust cache for CLI host
+        if: steps.plan.outputs.run_browser == 'true'
         uses: ./.github/actions/setup-rust-cache
         with:
           scope: cli-host
@@ -75,26 +135,81 @@ jobs:
             json_source="$RUNNER_TEMP/punk-json/versions/$BROWSER_JSON_VERSION/packages/json"
           fi
           echo "BROWSER_JSON_SOURCE=$json_source" >> "$GITHUB_ENV"
+      - name: Cache browser previews on main
+        id: browser-cache-main
+        if: github.event_name != 'pull_request'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # ratchet:actions/cache@v6.1.0
+        with:
+          path: |
+            zig-out/browser
+            zig-out/browser-counter
+          key: browser-wasm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.zig', 'build.zig.zon', 'src/punk/**', 'platforms/browser/**', 'packages/json/**') }}-${{ env.BROWSER_JSON_VERSION }}
+      - name: Clear stale browser previews before restoring from main
+        if: github.event_name == 'pull_request' && steps.plan.outputs.run_browser == 'true' && steps.plan.outputs.rebuild_wasm == 'false' && steps.zig.outputs.cache-hit != 'true'
+        run: rm -rf zig-out/browser zig-out/browser-counter
+      - name: Restore browser previews from main
+        id: browser-cache-pr
+        if: github.event_name == 'pull_request' && steps.plan.outputs.run_browser == 'true' && steps.plan.outputs.rebuild_wasm == 'false' && steps.zig.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # ratchet:actions/cache/restore@v6.1.0
+        with:
+          path: |
+            zig-out/browser
+            zig-out/browser-counter
+          key: browser-wasm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.zig', 'build.zig.zon', 'src/punk/**', 'platforms/browser/**', 'packages/json/**') }}-${{ env.BROWSER_JSON_VERSION }}
       - name: Build the browser previews and the native compiler
+        if: steps.plan.outputs.run_browser == 'true'
+        timeout-minutes: 45
         env:
           ZIG_CACHE_HIT: ${{ steps.zig.outputs.cache-hit }}
+          BROWSER_CACHE_HIT: ${{ steps.browser-cache-main.outputs.cache-hit == 'true' || steps.browser-cache-pr.outputs.cache-hit == 'true' }}
+          NATIVE_OPTIMIZE: ${{ steps.plan.outputs.native_optimize }}
         run: |
+          has_native=false
           if [ "$ZIG_CACHE_HIT" = "true" ] &&
             [ -x zig-out/bin/punk ] &&
-            [ -x zig-out/libexec/punk ] &&
+            [ -x zig-out/libexec/punk ]; then
+            has_native=true
+          fi
+          has_browser=false
+          if { [ "$ZIG_CACHE_HIT" = "true" ] || [ "$BROWSER_CACHE_HIT" = "true" ]; } &&
             [ -f zig-out/browser/repl.wasm ] &&
             [ -f zig-out/browser/punk-translate.wasm ] &&
-            [ -f zig-out/browser-counter/counter.wasm ]; then
-            echo "Browser previews and native compiler restored from exact Zig build cache."
-          else
+            [ -f zig-out/browser/Encode.punk ] &&
+            [ -f zig-out/browser/Value.punk ] &&
+            [ -f zig-out/browser-counter/counter.wasm ] &&
+            [ -f zig-out/browser-counter/platform/main.roc ] &&
+            [ -f zig-out/browser-counter/platform/targets/wasm32/host.wasm ]; then
+            has_browser=true
+          fi
+          if [ "$has_native" = "true" ] && [ "$has_browser" = "true" ]; then
+            echo "Browser previews and native compiler restored from cache."
+            exit 0
+          fi
+          set -- -Dcpu=baseline
+          if [ "$NATIVE_OPTIMIZE" = "ReleaseSafe" ]; then
+            set -- -Doptimize=ReleaseSafe "$@"
+          fi
+          if [ "$has_browser" != "true" ]; then
             zig build browser-runner -Doptimize=ReleaseSmall \
               -Dbrowser-json-source="$BROWSER_JSON_SOURCE"
-            zig build install browser-counter -Doptimize=ReleaseSafe -Dcpu=baseline
+            zig build install browser-counter "$@"
+          else
+            zig build install "$@"
           fi
       - name: Build the native CLI host for parity checks
+        if: steps.plan.outputs.run_browser == 'true'
+        timeout-minutes: 10
         run: sh test/setup.sh
       - name: Build the homepage and tutorial
-        run: PUNK_PARITY="$PWD/zig-out/bin/punk" sh docs/site/build.sh
+        timeout-minutes: 10
+        env:
+          PUNK_SKIP_BROWSER: ${{ steps.plan.outputs.run_browser == 'true' && '0' || '1' }}
+        run: |
+          if [ "$PUNK_SKIP_BROWSER" = "1" ]; then
+            sh docs/site/build.sh
+          else
+            PUNK_PARITY="$PWD/zig-out/bin/punk" sh docs/site/build.sh
+          fi
       # An {{#include file:anchor}} whose anchor is gone gives an empty code
       # block, and mdBook only warns; check that each one is there.
       - name: Every include finds its code

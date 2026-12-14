@@ -2,7 +2,7 @@
 
 import time
 
-from client import Client, check, is_error, signed, test, ISSUER, AUDIENCE
+from client import Client, check, error_message, is_error, signed, test, ISSUER, AUDIENCE
 
 
 @test("functional")
@@ -78,7 +78,7 @@ def a_bad_token_is_a_401_also_when_reading(c: Client, seed):
     for header in ["Bearer not.a.token", f"Bearer {expired}", f"Bearer {other_key}"]:
         for path in ["/notes", f"/notes/{note['id']}"]:
             res = c.send("GET", path, authorization=header)
-            check(res.status == 401 and res.json == {"error": "this needs a valid token"},
+            check(res.status == 401 and error_message(res) == "this needs a valid token",
                   f"GET {path} with {header[:30]!r}: {res}")
 
 

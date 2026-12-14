@@ -1,8 +1,8 @@
 diff --git a/src/Main.punk b/src/Main.punk
-index 00abd50..b69a601 100644
+index 56191a0..6917097 100644
 --- a/src/Main.punk
 +++ b/src/Main.punk
-@@ -22,6 +22,8 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
+@@ -23,6 +23,8 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
 
  - `GET /notes`: all notes, as a JSON array, newest first.
  - `POST /notes` with `{"title": "...", "body": "..."}`: a new note, 201 with the note.
@@ -11,10 +11,10 @@ index 00abd50..b69a601 100644
  - `GET /notes/<id>`: one note, 404 if there is none.
  - `DELETE /notes/<id>`: removes it, 204.
 
-@@ -100,6 +102,14 @@ findNote id =
+@@ -101,6 +103,14 @@ findNote id =
          |> Db.first
 
- 
+
 +-- The note of the owner with this title, if they have one.
 +withTitle : Str -> Str -> Db.Query (Maybe Note)
 +withTitle owner title =
@@ -26,7 +26,7 @@ index 00abd50..b69a601 100644
  removeNote : Uuid -> Db.Query Int
  removeNote id =
      notes
-@@ -120,10 +130,31 @@ type alias NewNote =
+@@ -121,10 +131,31 @@ type alias NewNote =
  newNote : D.Decoder NewNote
  newNote =
      D.map2 (fn title body = { title, body })
@@ -34,7 +34,7 @@ index 00abd50..b69a601 100644
 +        (D.field "title" (D.string |> D.andThen title))
          (D.field "body" D.string)
 
- 
+
 +-- A title: without the whitespace around it, 1 to 100 characters.
 +title : Str -> D.Decoder Str
 +title text =
@@ -59,11 +59,13 @@ index 00abd50..b69a601 100644
  -- JSON out: what a client gets.
  encodeNote : Note -> Value
  encodeNote note =
-@@ -388,6 +419,17 @@ create! user body =
-                 , owner = user.id
-                 }
+@@ -391,10 +422,21 @@ create! user new =
+         , owner = user.id
+         }
 
-+            Db.transactionAs! user (fn _ = insertNew! user note)
+-    _ =
+-        try Db.runAs! user (Db.insert note notes)
++    Db.transactionAs! user (fn _ = insertNew! user note)
 +
 +
 +-- Stores the note, unless the user has a note with its title already.
@@ -71,33 +73,38 @@ index 00abd50..b69a601 100644
 +insertNew! user note =
 +    case try Db.runAs! user (withTitle user.id note.title) of
 +        Just _ ->
-+            Ok (problemJson 409 "you have a note with this title already")
++            Ok (Http.problem 409 "you have a note with this title already")
 +
 +        Nothing ->
-             _ =
-                 try Db.runAs! user (Db.insert note notes)
++            _ =
++                try Db.runAs! user (Db.insert note notes)
 
-@@ -453,6 +495,16 @@ expect
+-    Ok (Http.json 201 (E.encode 0 (encodeNote note)))
++            Ok (Http.json 201 (E.encode 0 (encodeNote note)))
+
+
+ show! : Uuid => Result Response _
+@@ -428,6 +470,16 @@ expect
          == Ok { title = "Milk", body = "2 litres" }
 
- 
+
 +expect
-+    decodeBody newNote (Str.toUtf8 "{\"title\": \" Milk\\t\", \"body\": \"x\"}")
++    D.parse newNote "{\"title\": \" Milk\\t\", \"body\": \"x\"}"
 +        == Ok { title = "Milk", body = "x" }
 +
 +
 +expect
-+    decodeBody newNote (Str.toUtf8 "{\"title\": \"  \", \"body\": \"x\"}")
++    D.parse newNote "{\"title\": \"  \", \"body\": \"x\"}"
 +        |> Result.isErr
 +
 +
  expect
-     decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\"}")
+     D.parse newNote "{\"title\": \"Milk\"}"
          == Err "the value: Expecting an OBJECT with a field named `body`, but got {\"title\":\"Milk\"}"
-@@ -607,6 +659,27 @@ expect! "a user removes only their own notes"
+@@ -582,6 +634,27 @@ expect! "a user removes only their own notes"
      Sim.equal! 404 (Sim.request! (Http.request Get path)).status
 
- 
+
 +expect! "titles are trimmed, not empty and one per user"
 +    first =
 +        Sim.request! (as! "ada" "POST" "/notes" (noteJson "  Milk " "2 litres"))
@@ -122,3 +129,42 @@ index 00abd50..b69a601 100644
  -- The migration of the chapter on users: notes made before version 3 of
  -- `schema.sql` get the owner "", nobody: everyone reads them, and no user
  -- can remove them.
+diff --git a/src/capabilities.json b/src/capabilities.json
+index 6699fa2..e5fe082 100644
+--- a/src/capabilities.json
++++ b/src/capabilities.json
+@@ -9,18 +9,21 @@
+     }
+   },
+   "uses": [
+-    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 94 },
+-    { "capability": "postgres notes read", "code": "Db.first", "file": "Main.punk", "line": 101 },
+-    { "capability": "postgres notes delete", "code": "Db.delete", "file": "Main.punk", "line": 108 },
+-    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 209 },
+-    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 213 },
+-    { "capability": "log", "code": "Log.info!", "file": "Main.punk", "line": 332 },
+-    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 379 },
+-    { "capability": "clock", "code": "Uuid.generate!", "file": "Main.punk", "line": 387 },
+-    { "capability": "random", "code": "Uuid.generate!", "file": "Main.punk", "line": 387 },
+-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 395 },
+-    { "capability": "postgres notes insert", "code": "Db.insert", "file": "Main.punk", "line": 395 },
+-    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 402 },
+-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 413 }
++    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 96 },
++    { "capability": "postgres notes read", "code": "Db.first", "file": "Main.punk", "line": 103 },
++    { "capability": "postgres notes read", "code": "Db.first", "file": "Main.punk", "line": 111 },
++    { "capability": "postgres notes delete", "code": "Db.delete", "file": "Main.punk", "line": 118 },
++    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 240 },
++    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 244 },
++    { "capability": "log", "code": "Log.info!", "file": "Main.punk", "line": 363 },
++    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 410 },
++    { "capability": "clock", "code": "Uuid.generate!", "file": "Main.punk", "line": 418 },
++    { "capability": "random", "code": "Uuid.generate!", "file": "Main.punk", "line": 418 },
++    { "capability": "postgres", "code": "Db.transactionAs!", "file": "Main.punk", "line": 425 },
++    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 431 },
++    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 437 },
++    { "capability": "postgres notes insert", "code": "Db.insert", "file": "Main.punk", "line": 437 },
++    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 444 },
++    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 455 }
+   ]
+ }

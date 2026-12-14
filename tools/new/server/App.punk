@@ -5,7 +5,6 @@ import Platform.Config
 import Platform.Log
 import Platform.Sim exposing [Simulation]
 import Json.Encode as E
-import Json.Value
 
 
 {-| @App@: a JSON API in punk-lang. Run it with `punk run`.
@@ -24,13 +23,23 @@ type alias Settings =
 
 handle! : Settings -> Request => Response
 handle! _ req =
+    withLog! respond! req
+
+
+withLog! : (Request => Response) -> Request => Response
+withLog! next! req =
     Log.info! "${req.method} ${req.path}"
+    next! req
+
+
+respond! : Request => Response
+respond! req =
     case toRoute req of
         Just Hello ->
-            json 200 (E.object [("hello", E.string "world")])
+            Http.json 200 (E.encode 0 (E.object [("hello", E.string "world")]))
 
         Nothing ->
-            problemJson 404 "not found"
+            Http.problem 404 "not found"
 
 
 -- What a request can ask for, one tag per route.
@@ -55,20 +64,6 @@ expect toRoute (Http.request Get "/hello") == Just Hello
 expect toRoute (Http.request Post "/hello") == Nothing
 
 
--- The value as a JSON response.
-json : U16 -> Value -> Response
-json status value =
-    { status
-    , headers = [("content-type", "application/json")]
-    , body = Str.toUtf8 (E.encode 0 value)
-    }
-
-
-problemJson : U16 -> Str -> Response
-problemJson status message =
-    json status (E.object [("error", E.string message)])
-
-
 -- Tests with effects send requests to the app. Run them with `punk test`.
 testSettings : List (Str, Str)
 testSettings =
@@ -87,7 +82,7 @@ expect! "an unknown path is not found"
     answer =
         Sim.request! (Http.request Get "/nothing")
 
-    Sim.equal! (404, "{\"error\":\"not found\"}") (answer.status, bodyText answer)
+    Sim.equal! (404, "{\"title\":\"not found\",\"status\":404}") (answer.status, bodyText answer)
 
 
 -- The body of a response, as text.

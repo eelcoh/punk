@@ -5,6 +5,7 @@ import Platform.Config
 import Platform.Db
 import Platform.Random
 import Platform.Log
+import Platform.Need
 import Tables exposing (UserId(..), Note, Person, notes, people)
 
 
@@ -159,24 +160,25 @@ handle! _ req =
     user =
         { id = UserId (header "x-user" req) }
 
-    case route! user req of
-        Ok response ->
-            response
+    Http.recover! failure! (route! user) req
 
-        Err (PgErr problem) ->
+
+failure! problem =
+    case problem of
+        PgErr details ->
             -- 42501: a policy refused the row.
-            if problem.code == "42501" then
+            if details.code == "42501" then
                 text 403 "not allowed\n"
 
             else
-                Log.error! "storage failed (${problem.code}): ${problem.message}"
+                Log.error! "storage failed (${details.code}): ${details.message}"
                 text 503 "storage unavailable\n"
 
-        Err (RowErr problem) ->
-            Log.error! "a stored note doesn't fit: ${problem}"
+        RowErr details ->
+            Log.error! "a stored note doesn't fit: ${details}"
             text 500 "internal error\n"
 
-        Err NotFound ->
+        NotFound ->
             text 404 "not found\n"
 
 
@@ -184,7 +186,7 @@ route! : User -> Request => Result Response _
 route! user req =
     case toRoute req of
         Just AddNote ->
-            add! user req.body
+            Http.with! (plainBody "a note is text\n") (add! user) req
 
         Just MyNotes ->
             list! user
@@ -199,7 +201,7 @@ route! user req =
             changed (try Db.runAs! user (remove id))
 
         Just SetName ->
-            setName! user req.body
+            Http.with! (plainBody "a name is text\n") (setName! user) req
 
         Just PublicNotes ->
             listPublic! user
@@ -278,28 +280,35 @@ expect toRoute (Http.request Get "/public/all") == Just AllPublicNotes
 expect toRoute (Http.request Get "/notes/n1/pin") == Nothing
 
 
-add! : User -> List U8 => Result Response _
-add! user body =
-    case Str.fromUtf8 body of
-        Err _ ->
-            Ok (text 400 "a note is text\n")
+plainBody message =
+    Need.custom
+        (fn req =
+            case Str.fromUtf8 req.body of
+                Ok body ->
+                    Ok body
 
-        Ok noteText ->
-            id =
-                "n${U64.toStr (Random.u64! ())}"
+                Err _ ->
+                    Err (text 400 message)
+        )
 
-            note =
-                { id
-                , owner = user.id
-                , body = noteText
-                , public = False
-                , pinned = False
-                }
 
-            _ =
-                try Db.runAs! user (Db.insert note notes)
+add! : User -> Str => Result Response _
+add! user noteText =
+    id =
+        "n${U64.toStr (Random.u64! ())}"
 
-            Ok (text 201 "${id}\n")
+    note =
+        { id
+        , owner = user.id
+        , body = noteText
+        , public = False
+        , pinned = False
+        }
+
+    _ =
+        try Db.runAs! user (Db.insert note notes)
+
+    Ok (text 201 "${id}\n")
 
 
 list! : User => Result Response _
@@ -332,14 +341,9 @@ pinOnly! user id =
         Ok (text 200 "ok\n")
 
 
-setName! : User -> List U8 => Result Response _
-setName! user body =
-    case Str.fromUtf8 body of
-        Err _ ->
-            Ok (text 400 "a name is text\n")
-
-        Ok newName ->
-            Db.transactionAs! user (fn _ = saveName! user newName)
+setName! : User -> Str => Result Response _
+setName! user newName =
+    Db.transactionAs! user (fn _ = saveName! user newName)
 
 
 -- A new name, or a change of the name, in one transaction. Two requests at

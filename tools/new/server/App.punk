@@ -64,7 +64,6 @@ expect toRoute (Http.request Get "/hello") == Just Hello
 expect toRoute (Http.request Post "/hello") == Nothing
 
 
--- The value as a JSON response.
 -- Tests with effects send requests to the app. Run them with `punk test`.
 testSettings : List (Str, Str)
 testSettings =

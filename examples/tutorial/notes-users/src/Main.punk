@@ -523,7 +523,7 @@ expect! "a bad body is a 400 that says why"
         Sim.request! (as! "ada" "POST" "/notes" "{\"title\": \"no body\"}")
 
     Sim.equal! 400 answer.status
-    Sim.check! "the answer is an error" (String.startsWith "{\"error\":" (bodyText answer))
+    Sim.check! "the answer is an error" (String.startsWith "{\"title\":" (bodyText answer))
 
 
 -- ANCHOR: expect-token

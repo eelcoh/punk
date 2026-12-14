@@ -2,6 +2,7 @@ module Decode exposing
     ( Decoder
     , Error(..)
     , decodeString
+    , parse
     , decodeValue
     , errorToString
     , string
@@ -76,6 +77,17 @@ decodeString decoder text =
 
         Err message ->
             Err (BadJson message)
+
+
+{-| Parses and decodes JSON, returning readable text on error. -}
+parse : Decoder a -> Str -> Result a Str
+parse decoder text =
+    case decodeString decoder text of
+        Ok decoded ->
+            Ok decoded
+
+        Err error ->
+            Err (errorToString error)
 
 
 decodeValue : Decoder a -> Value -> Result a Error

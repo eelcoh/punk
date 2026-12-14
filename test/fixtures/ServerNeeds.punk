@@ -1,0 +1,135 @@
+module Main exposing (Settings, main)
+
+import Json.Decode as D
+import Platform.Config
+import Platform.Http exposing [Request, Response]
+import Platform.Need
+import Platform.Sim
+
+
+type alias Settings =
+    {}
+
+
+main =
+    { settings = Config.succeed {}, handle! = handle! }
+
+
+handle! : Settings -> Request => Response
+handle! _ req =
+    Http.recover! failure! route! req
+
+
+failure! : Str => Response
+failure! message =
+    Http.problem 422 message
+
+
+route! : Request => Result Response Str
+route! req =
+    req
+        |> Http.with2!
+            (Need.custom authorize!)
+            (Need.body (D.parse D.string))
+            answer!
+
+
+authorize! : Request => Result Str Response
+authorize! req =
+    case Http.header "authorization" req of
+        Just token ->
+            Ok token
+
+        Nothing ->
+            Err (Http.problem 401 "Missing authorization")
+
+
+answer! : Str -> Str => Result Response Str
+answer! _ body =
+    if body == "reject" then
+        Err "Rejected"
+
+    else
+        Ok Http.noContent
+
+
+expect! "a failed authorization wins before an invalid body"
+    response =
+        Sim.request! (Http.request Post "/")
+
+    Sim.equal! 401 response.status
+
+
+expect! "a failed body need stops before the successful handler"
+    req =
+        Http.request Post "/"
+
+    response =
+        Sim.request! { req | headers = [("authorization", "test")] }
+
+    Sim.equal! 400 response.status
+
+
+expect! "recover maps an error from the typed handler"
+    req =
+        Http.request Post "/"
+
+    response =
+        Sim.request!
+            { req
+                | headers = [("authorization", "test")]
+                , body = Str.toUtf8 "\"reject\""
+            }
+
+    Sim.equal! 422 response.status
+
+
+expect! "the partially applied pipeline succeeds with both typed inputs"
+    req =
+        Http.request Post "/"
+
+    response =
+        Sim.request!
+            { req
+                | headers = [("authorization", "test")]
+                , body = Str.toUtf8 "\"hello\""
+            }
+
+    Sim.equal! 204 response.status
+
+
+expect
+    D.parse D.string "\"hello\"" == Ok "hello"
+
+
+expect
+    case D.parse D.string "123" of
+        Err message ->
+            message /= ""
+
+        Ok _ ->
+            False
+
+
+problemResponse =
+    Http.problem 400 "quote \" slash \\ newline \n"
+
+
+expect
+    (problemResponse.headers, Str.fromUtf8 problemResponse.body)
+        == ( [("content-type", "application/problem+json")]
+            , Ok "{\"title\":\"quote \\\" slash \\\\ newline \\u000a\",\"status\":400}"
+            )
+
+
+longProblem =
+    Http.problem 400 (String.repeat 196 "a" ++ "é" ++ String.repeat 10 "b")
+
+
+expect
+    case Str.fromUtf8 longProblem.body of
+        Ok text ->
+            D.parse (D.field "title" D.string) text == Ok (String.repeat 196 "a" ++ "…")
+
+        Err _ ->
+            False

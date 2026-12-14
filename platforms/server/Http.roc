@@ -1,23 +1,64 @@
+import HttpCore
+import Need
+
 ## Requests and responses.
 Http := [].{
     ## A request, as the platform received it. `path` starts with `/`
     ## (`/links`), `query` is the text after `?` (empty when there is none),
     ## header names are lower case, and `body` holds its bytes (at most 1 MiB).
-    Request : {
-        method : Str,
-        path : Str,
-        query : Str,
-        headers : List((Str, Str)),
-        body : List(U8),
-    }
+    Request : HttpCore.Request
 
     ## A response. A header name or value the platform can't send (a line
     ## break in it, for instance) or a status outside 100 to 999 turns the
     ## whole response into a 500, so a request can never inject a header.
-    Response : {
-        status : U16,
-        headers : List((Str, Str)),
-        body : List(U8),
+    Response : HttpCore.Response
+
+    ## Encoded JSON and its HTTP status.
+    json : Str, U16 -> Response
+    json = |text, status| HttpCore.json(status, text)
+
+    ## An RFC 9457 problem response with a title and status.
+    problem : Str, U16 -> Response
+    problem = |text, status| HttpCore.problem(status, text)
+
+    ## A 204 response with an empty body.
+    no_content : Response
+    no_content = { status: 204, headers: [], body: [] }
+
+    ## Translate a route error into a response at the request boundary.
+    recover! : Request, (e => Response), (Request => Try(Response, e)) => Response
+    recover! = |req, failure, route| match route(req) {
+        Ok(response) => response
+        Err(error) => failure(error)
+    }
+
+    ## Run needs in order and pass the typed values to the handler. Roc takes
+    ## the request first, which exposes it as the final argument in punk.
+    with! : Request, Need(a), (a => Try(Response, e)) => Try(Response, e)
+    with! = |req, need_a, handler| match Need.run!(need_a, req) {
+        Err(response) => Ok(response)
+        Ok(a) => handler(a)
+    }
+
+    with2! : Request, Need(a), Need(b), (a, b => Try(Response, e)) => Try(Response, e)
+    with2! = |req, need_a, need_b, handler| match Need.run!(need_a, req) {
+        Err(response) => Ok(response)
+        Ok(a) => match Need.run!(need_b, req) {
+            Err(response) => Ok(response)
+            Ok(b) => handler(a, b)
+        }
+    }
+
+    with3! : Request, Need(a), Need(b), Need(c), (a, b, c => Try(Response, e)) => Try(Response, e)
+    with3! = |req, need_a, need_b, need_c, handler| match Need.run!(need_a, req) {
+        Err(response) => Ok(response)
+        Ok(a) => match Need.run!(need_b, req) {
+            Err(response) => Ok(response)
+            Ok(b) => match Need.run!(need_c, req) {
+                Err(response) => Ok(response)
+                Ok(c) => handler(a, b, c)
+            }
+        }
     }
 
     ## The method of a request, as a tag, so that a `case` on it can't

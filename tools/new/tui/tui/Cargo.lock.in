@@ -11,17 +11,17 @@ checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 [[package]]
 name = "ambit-caps"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
+source = "git+https://github.com/eelcoh/ambit?rev=8554c0082fd1c136010512a237a0aa0e61aef28a#8554c0082fd1c136010512a237a0aa0e61aef28a"
 
 [[package]]
 name = "ambit-caps-dir"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
+source = "git+https://github.com/eelcoh/ambit?rev=8554c0082fd1c136010512a237a0aa0e61aef28a#8554c0082fd1c136010512a237a0aa0e61aef28a"
 
 [[package]]
 name = "ambit-caps-native"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
+source = "git+https://github.com/eelcoh/ambit?rev=8554c0082fd1c136010512a237a0aa0e61aef28a#8554c0082fd1c136010512a237a0aa0e61aef28a"
 dependencies = [
  "ambit-caps",
  "ambit-caps-std",
@@ -31,7 +31,7 @@ dependencies = [
 [[package]]
 name = "ambit-caps-net"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
+source = "git+https://github.com/eelcoh/ambit?rev=8554c0082fd1c136010512a237a0aa0e61aef28a#8554c0082fd1c136010512a237a0aa0e61aef28a"
 dependencies = [
  "http",
 ]
@@ -39,7 +39,7 @@ dependencies = [
 [[package]]
 name = "ambit-caps-sim"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
+source = "git+https://github.com/eelcoh/ambit?rev=8554c0082fd1c136010512a237a0aa0e61aef28a#8554c0082fd1c136010512a237a0aa0e61aef28a"
 dependencies = [
  "ambit-caps",
  "ambit-caps-dir",
@@ -50,15 +50,20 @@ dependencies = [
 [[package]]
 name = "ambit-caps-std"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
+source = "git+https://github.com/eelcoh/ambit?rev=8554c0082fd1c136010512a237a0aa0e61aef28a#8554c0082fd1c136010512a237a0aa0e61aef28a"
 dependencies = [
  "ambit-caps",
 ]
 
 [[package]]
+name = "ambit-roc-abi"
+version = "0.1.0"
+source = "git+https://github.com/eelcoh/ambit?rev=8554c0082fd1c136010512a237a0aa0e61aef28a#8554c0082fd1c136010512a237a0aa0e61aef28a"
+
+[[package]]
 name = "ambit-tui"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
+source = "git+https://github.com/eelcoh/ambit?rev=8554c0082fd1c136010512a237a0aa0e61aef28a#8554c0082fd1c136010512a237a0aa0e61aef28a"
 dependencies = [
  "ratatui-core",
 ]
@@ -66,7 +71,7 @@ dependencies = [
 [[package]]
 name = "ambit-tui-native"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
+source = "git+https://github.com/eelcoh/ambit?rev=8554c0082fd1c136010512a237a0aa0e61aef28a#8554c0082fd1c136010512a237a0aa0e61aef28a"
 dependencies = [
  "ambit-caps-native",
  "ambit-tui",
@@ -78,7 +83,7 @@ dependencies = [
 [[package]]
 name = "ambit-tui-sim"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
+source = "git+https://github.com/eelcoh/ambit?rev=8554c0082fd1c136010512a237a0aa0e61aef28a#8554c0082fd1c136010512a237a0aa0e61aef28a"
 dependencies = [
  "ambit-caps-sim",
  "ambit-tui",
@@ -469,8 +474,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "punk-roc-abi"
+name = "@app@"
 version = "0.1.0"
+dependencies = [
+ "ambit-caps",
+ "ambit-caps-native",
+ "ambit-caps-sim",
+ "ambit-tui",
+ "ambit-tui-native",
+ "ambit-tui-sim",
+ "punk-tui",
+]
 
 [[package]]
 name = "punk-tui"
@@ -478,8 +492,8 @@ version = "0.1.0"
 dependencies = [
  "ambit-caps",
  "ambit-caps-dir",
+ "ambit-roc-abi",
  "ambit-tui",
- "punk-roc-abi",
  "ratatui-widgets",
  "tracing",
 ]
@@ -824,19 +838,6 @@ name = "valuable"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
-
-[[package]]
-name = "@app@"
-version = "0.1.0"
-dependencies = [
- "ambit-caps",
- "ambit-caps-native",
- "ambit-caps-sim",
- "ambit-tui",
- "ambit-tui-native",
- "ambit-tui-sim",
- "punk-tui",
-]
 
 [[package]]
 name = "wasi"

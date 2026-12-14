@@ -21,9 +21,9 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use ambit_caps::Clock;
 use ambit_caps_dir::{Dir, DirError, DirErrorKind, RelPath};
+use ambit_roc_abi::{RocStr, sanitize_log};
+pub use ambit_roc_abi::{live_bytes, thread_live_bytes};
 use ambit_tui::{Buffer, Cmd, Event, Key, KeyCode, Rect};
-use punk_roc_abi::{RocStr, sanitize_log};
-pub use punk_roc_abi::{live_bytes, thread_live_bytes};
 
 mod view;
 pub use view::View;
@@ -369,7 +369,7 @@ fn list(folder: &dyn Dir, arg: &str) -> Result<String, String> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_alloc(length: usize, alignment: usize) -> *mut u8 {
-    punk_roc_abi::allocate(length, alignment)
+    ambit_roc_abi::allocate(length, alignment)
 }
 
 /// # Safety
@@ -377,7 +377,7 @@ pub extern "C" fn roc_alloc(length: usize, alignment: usize) -> *mut u8 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn roc_dealloc(ptr: *mut u8, alignment: usize) {
     // SAFETY: by the caller's promise.
-    unsafe { punk_roc_abi::deallocate(ptr, alignment) }
+    unsafe { ambit_roc_abi::deallocate(ptr, alignment) }
 }
 
 /// # Safety
@@ -385,7 +385,7 @@ pub unsafe extern "C" fn roc_dealloc(ptr: *mut u8, alignment: usize) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn roc_realloc(ptr: *mut u8, new_length: usize, alignment: usize) -> *mut u8 {
     // SAFETY: by the caller's promise.
-    unsafe { punk_roc_abi::reallocate(ptr, new_length, alignment) }
+    unsafe { ambit_roc_abi::reallocate(ptr, new_length, alignment) }
 }
 
 /// # Safety

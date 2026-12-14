@@ -5,7 +5,7 @@
 //! `main` calls the app's `roc_main`. Behind those functions is ambit's cli platform: the app is
 //! an `ambit_cli::App`, run by ambit's native backend, with ambit's capabilities.
 //!
-//! - `punk-roc-abi` (`platforms/roc-abi`): Roc's values and memory, the only raw-memory code,
+//! - `ambit-roc-abi` (`eelcoh/ambit` `roc/abi`): Roc's values and memory, the only raw-memory code,
 //!   shared with the server platform.
 //! - `platform.rs`: what each effect does, safe Rust on ambit's capabilities.
 //! - this file: the exported symbols, and the wiring.
@@ -18,8 +18,8 @@ use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_int};
 
 use ambit_cli::{App, Args, Exit, Io};
+use ambit_roc_abi as roc;
 use platform::Caps;
-use punk_roc_abi as roc;
 use roc::{RocList, RocStr, RocTry};
 
 #[cfg(not(test))]

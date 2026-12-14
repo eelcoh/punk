@@ -750,8 +750,8 @@ punk that isn't released (from `tools/release/package.sh`).
 - `host/src/lib.rs`: `App`, the punk app as an ambit `Handler`; the exported
   runtime functions and effects. Each request runs on one thread from start to
   end; the effects find the request's capabilities in a thread-local.
-- `../roc-abi`: Roc's `Str`, `List` and `Try`, and the allocator, shared with
-  the cli platform.
+- `ambit-roc-abi` (`eelcoh/ambit` `roc/abi`): Roc's `Str`, `List` and `Try`, and the
+  allocator, shared with the cli and tui platforms.
 
 The host reads the app's `[limits]` from `capabilities.json`. `request-body`
 can lower ambit's 1 MiB body limit. The host answers 413 before calling the

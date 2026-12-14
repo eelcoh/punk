@@ -8,13 +8,14 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-postgres`, for x86_64-unknown-linux-gnu
 
-84 crates ship: 0 from this workspace, 84 from outside it with 616,714 lines of Rust. 13 more run at build time.
+84 crates ship: 0 from this workspace, 84 from outside it with 616,715 lines of Rust. 13 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
 | ambit-caps | 0.1.0 | git github.com/eelcoh/ambit | 73 |  | - |
 | ambit-caps-dir | 0.1.0 | git github.com/eelcoh/ambit | 285 |  | - |
 | ambit-lockdown | 0.1.0 | git github.com/eelcoh/ambit | 438 |  | - |
+| ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 2,949 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
 | base64 | 0.22.1 | crates.io | 5,994 |  | - |
 | block-buffer | 0.12.1 | crates.io | 656 | unsafe | - |
@@ -61,7 +62,6 @@ What each program built here contains, and what runs while it's built. Generated
 | postgres | 0.19.14 | crates.io | 2,766 | unsafe | - |
 | postgres-protocol | 0.6.12 | crates.io | 3,018 |  | - |
 | postgres-types | 0.2.14 | crates.io | 3,751 |  | - |
-| punk-roc-abi | 0.1.0 | path | 2,948 | unsafe | - |
 | punk-server | 0.1.0 | path | 5,776 | unsafe | - |
 | rand | 0.10.4 | crates.io | 9,528 | unsafe | - |
 | rand_core | 0.10.1 | crates.io | 992 |  | - |
@@ -115,11 +115,12 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-postgres`, for x86_64-unknown-hermit
 
-78 crates ship: 0 from this workspace, 78 from outside it with 603,645 lines of Rust. 11 more run at build time.
+78 crates ship: 0 from this workspace, 78 from outside it with 603,646 lines of Rust. 11 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
 | ambit-caps | 0.1.0 | git github.com/eelcoh/ambit | 73 |  | - |
+| ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 2,949 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
 | base64 | 0.22.1 | crates.io | 5,994 |  | - |
 | block-buffer | 0.12.1 | crates.io | 656 | unsafe | - |
@@ -164,7 +165,6 @@ What each program built here contains, and what runs while it's built. Generated
 | postgres | 0.19.14 | crates.io | 2,766 | unsafe | - |
 | postgres-protocol | 0.6.12 | crates.io | 3,018 |  | - |
 | postgres-types | 0.2.14 | crates.io | 3,751 |  | - |
-| punk-roc-abi | 0.1.0 | path | 2,948 | unsafe | - |
 | punk-server | 0.1.0 | path | 5,776 | unsafe | - |
 | rand | 0.10.4 | crates.io | 9,528 | unsafe | - |
 | rand_core | 0.10.1 | crates.io | 992 |  | - |

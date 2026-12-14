@@ -67,7 +67,7 @@ test.allow_apis = ["env", "fs"]
 allow_unsafe = true
 
 # Roc ABI memory layouts and refcounting.
-[pkg.punk-roc-abi]
+[pkg.ambit-roc-abi]
 allow_unsafe = true
 
 # --- Postgres driver and async runtime (tokio + mio + socket2) ----------------------------------

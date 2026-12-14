@@ -219,9 +219,17 @@ The Postgres host also linked as a separate GNU static archive. A 1,416-byte
 object supplied the app's schema and capability report as read-only data.
 The host archive was 18,460,158 bytes. With the same executable strip policy,
 the prebuilt variant was 3,091,336 bytes and the per-app build was 3,109,016
-bytes. This verifies symbol resolution and measures the executable. It
-does not exercise the database connection or the migrations. The probe
-uses the existing native TLS configuration and does not embed credentials.
+bytes. The host uses the existing native TLS configuration and does not
+embed credentials.
+
+A second GNU executable linked the Postgres fixture from `test/container.sh`
+with its generated schema and capability report. Against local Postgres
+17.12 it applied schema version 1 with the owner connection and served
+requests with a separate app role. `GET /items` started empty, `POST /items`
+returned 201, and `GET /items/{id}` and a direct SQL query both confirmed
+the inserted row. This run used loopback with TLS disabled. The runner
+reported seccomp active and Landlock unavailable. The generated-image
+smoke test and the full confinement check remain pending.
 
 ### Linux x86-64 musl HTTP link probe
 

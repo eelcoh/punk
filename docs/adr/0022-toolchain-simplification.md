@@ -200,3 +200,23 @@ the prebuilt variant was 3,091,336 bytes and the per-app build was 3,109,016
 bytes. This verifies symbol resolution and measures the executable. It
 does not exercise the database connection or the migrations. The probe
 uses the existing native TLS configuration and does not embed credentials.
+
+### Linux x86-64 musl HTTP link probe
+
+Rust 1.97.1 built the Cargo baseline and the separate HTTP host archive for
+`x86_64-unknown-linux-musl`. Punk built the app archive with
+`--target=x64musl`. Zig CC linked the archives statically, grouping the
+host, app, and Rust toolchain's self-contained `libunwind.a` and collecting
+unused sections. Both stripped executables returned HTTP 200 with
+`{"hello":"world"}` from `/hello` on loopback.
+
+| Linux x86-64 musl HTTP artifact | Bytes after strip |
+| --- | ---: |
+| Per-app Cargo executable | 952,864 |
+| Separately linked executable | 900,456 |
+
+The separately linked binary was 5.5% smaller. Cargo produced a static PIE
+and the separate link produced a non-PIE executable, so the table compares
+the two build outputs and does not isolate the effect of prebuilding the
+host. This manual link leaves the CLI release linker and the Linux musl
+Postgres variant to be verified.

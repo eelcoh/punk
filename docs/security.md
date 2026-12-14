@@ -197,12 +197,10 @@ A key, password or token ends up in a log, an error message or a response.
   `410 Gone` after the first fetch, with `HERMIT_LOG_LEVEL_FILTER=Warn` and
   `LOADER_LOG=warn` still the default). The loader also implements
   Firecracker's MMDS v2 session-token exchange (`169.254.169.254`); live
-  Firecracker MMDS clearing (`#233`) and keeping `10.0.2.100` /
-  `169.254.0.0/16` blocked when `allow_private_ips(true)` is enabled (`#241`)
-  remain separate follow-ups. Secrets still live in the VMM host user's
-  memory during launch, so treat the host user as trusted. Rust's memory is not
-  zeroed after use (aside from `libexec/punk-secrets` zeroing its input and
-  JSON buffers).
+  Firecracker MMDS clearing (`#233`) remains a separate follow-up. Secrets
+  still live in the VMM host user's memory during launch, so treat the host
+  user as trusted. Rust's memory is not zeroed after use (aside from
+  `libexec/punk-secrets` zeroing its input and JSON buffers).
 - **Evidence.** Accessing the field of a `Secret` from punk is a type error
   ("This is not a record"), checked while writing this document. Unit tests in
   `platforms/server/host/src/hermit_secrets.rs` and `src/punk/secrets_cli.zig`,
@@ -277,9 +275,12 @@ program, exfiltrate data.
   unrestricted network access on the server platform, and no FFI from punk.
   Outbound HTTP (`Platform.HttpClient`, ADR 0005) is disabled by default
   (`NoHttpClient`) and gated by `[capabilities.http]` exact-origin allow-lists
-  (`punk-server-http` resolves DNS once, rejects private/loopback/link-local/
-  metadata IPs by default, refuses automatic redirects, and caps timeouts and
-  response sizes). On Linux the wiring also locks the process (ambit's
+  (`punk-server-http` resolves DNS once, rejects private/loopback IPs by
+  default, unconditionally blocks link-local/metadata ranges including
+  `169.254.0.0/16`, `fe80::/10`, their IPv4-mapped/NAT64 equivalents, and
+  `10.0.2.100` even when `allow_private_ips(true)` is set, refuses automatic
+  redirects, and caps timeouts and response sizes). On Linux the wiring also
+  locks the process (ambit's
   `Lockdown`): Landlock allows only the files and ports granted (the
   database's port, allowed outbound HTTP ports, the listening port), seccomp
   forbids `execve`, ptrace, mount, namespaces, bpf and io_uring. So even code
@@ -321,16 +322,13 @@ program, exfiltrate data.
     warns and runs), and inside a container it depends on the container's own
     seccomp profile allowing Landlock's syscalls.
   - Landlock limits TCP by port, not by host; UDP is not limited.
-  - Enabling `allow_private_ips(true)` on `punk-server-http` currently bypasses
-    `is_blocked_ip` altogether, including link-local / metadata addresses such
-    as `169.254.169.254`. [ADR 0026](adr/0026-hermit-secret-channel.md)
-    requires keeping link-local metadata and VMM secret-channel addresses
-    (`169.254.0.0/16` and its IPv4-mapped/NAT64 equivalents, plus `10.0.2.100`)
-    blocked even when `allow_private_ips(true)` is set, and clearing
-    Firecracker MMDS after startup.
+  - Firecracker MMDS clearing after startup remains to be wired with the
+    Firecracker launcher (`#233`; [ADR 0026](adr/0026-hermit-secret-channel.md)).
 - **Evidence.** ambit's lockdown tests (locked children that try what they
   mustn't), `Seccomp: 2` in the server's `/proc` status in ambit's
-  acceptance run, and `punk-server-http` SSRF/redirect/allow-list tests.
+  acceptance run, and `punk-server-http` SSRF/redirect/allow-list tests
+  (including `allow_private_ips(true)` blocks on metadata, link-local, and
+  `10.0.2.100`).
 
 ### T6. Compiler and ABI faults
 

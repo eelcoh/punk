@@ -9,18 +9,18 @@
     }
   },
   "uses": [
-    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 93 },
-    { "capability": "postgres notes read", "code": "Db.first", "file": "Main.punk", "line": 100 },
-    { "capability": "postgres notes delete", "code": "Db.delete", "file": "Main.punk", "line": 107 },
-    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 207 },
-    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 211 },
-    { "capability": "log", "code": "Log.info!", "file": "Main.punk", "line": 324 },
-    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 371 },
-    { "capability": "clock", "code": "Uuid.generate!", "file": "Main.punk", "line": 384 },
-    { "capability": "random", "code": "Uuid.generate!", "file": "Main.punk", "line": 384 },
-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 392 },
-    { "capability": "postgres notes insert", "code": "Db.insert", "file": "Main.punk", "line": 392 },
-    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 399 },
-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 410 }
+    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 94 },
+    { "capability": "postgres notes read", "code": "Db.first", "file": "Main.punk", "line": 101 },
+    { "capability": "postgres notes delete", "code": "Db.delete", "file": "Main.punk", "line": 108 },
+    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 209 },
+    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 213 },
+    { "capability": "log", "code": "Log.info!", "file": "Main.punk", "line": 332 },
+    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 379 },
+    { "capability": "clock", "code": "Uuid.generate!", "file": "Main.punk", "line": 387 },
+    { "capability": "random", "code": "Uuid.generate!", "file": "Main.punk", "line": 387 },
+    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 395 },
+    { "capability": "postgres notes insert", "code": "Db.insert", "file": "Main.punk", "line": 395 },
+    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 402 },
+    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 413 }
   ]
 }

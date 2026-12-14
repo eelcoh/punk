@@ -2,7 +2,7 @@
 
 import time
 
-from client import Client, check, is_error, test
+from client import Client, check, error_message, is_error, test
 
 
 def by_id(c: Client, user=None) -> dict:
@@ -83,7 +83,7 @@ def only_the_owner_pins(c: Client, seed):
     note = c.create("Ada's pin", "mine")
     uri = f"/notes/{note['id']}/pin"
     res = c.send("PUT", uri)
-    check(res.status == 401 and res.json == {"error": "this needs a valid token"},
+    check(res.status == 401 and error_message(res) == "this needs a valid token",
           f"no token: {res}")
     check(c.send("PUT", uri, authorization="Bearer not.a.token").status == 401, "bad token")
     check(c.send("PUT", uri, user="bob").status == 404, "Bob: a 404")

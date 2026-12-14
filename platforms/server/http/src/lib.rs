@@ -5,10 +5,13 @@
 //!   `capabilities.json` (`"capabilities"."http"."allow"`) are permitted.
 //! - **SSRF & DNS-rebinding defense**: DNS is resolved once per request; if any resolved address
 //!   is loopback, private (RFC 1918 / RFC 4193), link-local/metadata (`169.254.0.0/16`,
-//!   `fe80::/10`), CGNAT (`100.64.0.0/10`), unspecified, multicast, or an IPv4-mapped IPv6
-//!   equivalent, the request is rejected (`code = "ssrf"`). The TCP socket connects directly to
-//!   the validated IP address, with TLS SNI and certificate verification pinned to the allowed
-//!   hostname via `rustls` + `webpki-roots`.
+//!   `fe80::/10`), CGNAT (`100.64.0.0/10`), unspecified, multicast, or an IPv4-mapped/NAT64
+//!   equivalent, the request is rejected (`code = "ssrf"`). Link-local/metadata addresses
+//!   (`169.254.0.0/16`, `fe80::/10`, their IPv4-mapped/NAT64/embedded forms) and QEMU's
+//!   secret-channel address (`10.0.2.100`, ADR 0026) remain unconditionally blocked even when
+//!   `allow_private_ips(true)` is set. The TCP socket connects directly to the validated IP
+//!   address, with TLS SNI and certificate verification pinned to the allowed hostname via `rustls`
+//!   + `webpki-roots`.
 //! - **No automatic redirects**: `3xx` responses are returned directly to the app so a remote
 //!   server cannot redirect requests to disallowed hosts or internal IPs.
 //! - **Strict bounds**: connect, write, and read timeouts plus hard header (64 KiB) and response
@@ -113,10 +116,12 @@ impl Client {
         self
     }
 
-    /// Allows connections to private, loopback, and link-local IP addresses.
+    /// Allows connections to private and loopback IP addresses.
     ///
     /// Disabled by default (`false`) to prevent SSRF; intended only for local development or
-    /// localhost integration tests.
+    /// localhost integration tests. Link-local/metadata ranges (`169.254.0.0/16`, `fe80::/10`,
+    /// their IPv4-mapped/NAT64 forms) and QEMU's secret-channel address (`10.0.2.100`) remain
+    /// unconditionally blocked even when `allow_private_ips(true)` is enabled.
     pub fn allow_private_ips(mut self, allow: bool) -> Self {
         self.allow_private_ips = allow;
         self
@@ -164,21 +169,34 @@ impl Client {
                 format!("DNS lookup returned no addresses for {}", origin.host),
             ));
         }
-        if !self.allow_private_ips {
-            for addr in &addrs {
-                if is_blocked_ip(addr.ip()) {
-                    return Err(HttpError::new(
-                        "ssrf",
-                        format!(
-                            "refused connection to non-public address {} for {}",
-                            addr.ip(),
-                            origin.canonical()
-                        ),
-                    ));
-                }
+        self.validate_addrs(origin, &addrs)?;
+        Ok(addrs)
+    }
+
+    fn validate_addrs(&self, origin: &Origin, addrs: &[SocketAddr]) -> Result<(), HttpError> {
+        for addr in addrs {
+            if is_always_blocked_ip(addr.ip()) {
+                return Err(HttpError::new(
+                    "ssrf",
+                    format!(
+                        "refused connection to metadata/link-local address {} for {}",
+                        addr.ip(),
+                        origin.canonical()
+                    ),
+                ));
+            }
+            if !self.allow_private_ips && is_blocked_ip(addr.ip()) {
+                return Err(HttpError::new(
+                    "ssrf",
+                    format!(
+                        "refused connection to non-public address {} for {}",
+                        addr.ip(),
+                        origin.canonical()
+                    ),
+                ));
             }
         }
-        Ok(addrs)
+        Ok(())
     }
 }
 
@@ -360,17 +378,75 @@ fn default_tls_config() -> Arc<ClientConfig> {
     Arc::new(config)
 }
 
+const QEMU_SECRET_CHANNEL_V4: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 100);
+
+/// True when `ip` is a link-local/metadata address (`169.254.0.0/16`, `fe80::/10`), any of
+/// their IPv4-mapped/NAT64/embedded IPv6 forms, or QEMU's secret-channel endpoint (`10.0.2.100`).
+///
+/// These addresses are blocked unconditionally even when [`Client::allow_private_ips`] is enabled.
+pub fn is_always_blocked_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_always_blocked_v4(v4),
+        IpAddr::V6(v6) => is_always_blocked_v6(v6),
+    }
+}
+
+fn is_always_blocked_v4(ip: Ipv4Addr) -> bool {
+    ip.is_link_local() || ip == QEMU_SECRET_CHANNEL_V4
+}
+
+fn v4_from_u16s(hi: u16, lo: u16) -> Ipv4Addr {
+    Ipv4Addr::new(
+        (hi >> 8) as u8,
+        (hi & 0xff) as u8,
+        (lo >> 8) as u8,
+        (lo & 0xff) as u8,
+    )
+}
+
+fn nat64_well_known_v4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
+    let segs = ip.segments();
+    if segs[..6] == [0x0064, 0xff9b, 0, 0, 0, 0] {
+        Some(v4_from_u16s(segs[6], segs[7]))
+    } else {
+        None
+    }
+}
+
+fn is_always_blocked_v6(ip: Ipv6Addr) -> bool {
+    // IPv4-mapped addresses (::ffff:0:0/96): cover ::ffff:169.254.0.0/112 and ::ffff:10.0.2.100.
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_always_blocked_v4(v4);
+    }
+    // Well-known NAT64 prefix (64:ff9b::/96): cover 64:ff9b::169.254.0.0/112 and 64:ff9b::10.0.2.100.
+    if let Some(v4) = nat64_well_known_v4(ip) {
+        return is_always_blocked_v4(v4);
+    }
+    let segs = ip.segments();
+    // IPv6 link-local (fe80::/10)
+    (segs[0] & 0xffc0) == 0xfe80
+        // Local-use NAT64 /96 (64:ff9b:1::/96)
+        || (segs[..6] == [0x0064, 0xff9b, 0x0001, 0, 0, 0]
+            && is_always_blocked_v4(v4_from_u16s(segs[6], segs[7])))
+        // IPv4-translated (::ffff:0:0:0/96) and IPv4-compatible (::/96)
+        || ((segs[..6] == [0, 0, 0, 0, 0xffff, 0] || segs[..6] == [0, 0, 0, 0, 0, 0])
+            && is_always_blocked_v4(v4_from_u16s(segs[6], segs[7])))
+        // Deprecated 6to4 (2002::/16) carrying embedded IPv4
+        || (segs[0] == 0x2002 && is_always_blocked_v4(v4_from_u16s(segs[1], segs[2])))
+}
+
 /// True when `ip` is a loopback, private, link-local (including cloud metadata `169.254.169.254`),
 /// CGNAT (`100.64.0.0/10`), unspecified, broadcast, multicast, reserved, or IPv4-mapped IPv6
 /// equivalent address.
 pub fn is_blocked_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => is_blocked_v4(v4),
-        IpAddr::V6(v6) => is_blocked_v6(v6),
-    }
+    is_always_blocked_ip(ip)
+        || match ip {
+            IpAddr::V4(v4) => is_private_or_special_v4(v4),
+            IpAddr::V6(v6) => is_private_or_special_v6(v6),
+        }
 }
 
-fn is_blocked_v4(ip: Ipv4Addr) -> bool {
+fn is_private_or_special_v4(ip: Ipv4Addr) -> bool {
     let [a, b, c, _] = ip.octets();
     ip.is_private()
         || ip.is_loopback()
@@ -387,31 +463,19 @@ fn is_blocked_v4(ip: Ipv4Addr) -> bool {
         || a >= 240 // 240.0.0.0/4 reserved
 }
 
-fn is_blocked_v6(ip: Ipv6Addr) -> bool {
+fn is_private_or_special_v6(ip: Ipv6Addr) -> bool {
     // IPv4-mapped addresses (::ffff:0:0/96): validate the embedded IPv4 address.
     if let Some(v4) = ip.to_ipv4_mapped() {
-        return is_blocked_v4(v4);
+        return is_private_or_special_v4(v4);
     }
-    let segs = ip.segments();
     // Well-known NAT64 / DNS64 prefix (64:ff9b::/96, RFC 6052): validate the embedded IPv4
     // address so public APIs remain reachable on IPv6-only networks while internal IPv4
     // destinations stay blocked. Local-use NAT64 (64:ff9b:1::/48) falls outside 2000::/3 and
     // stays blocked below.
-    if segs[0] == 0x0064
-        && segs[1] == 0xff9b
-        && segs[2] == 0
-        && segs[3] == 0
-        && segs[4] == 0
-        && segs[5] == 0
-    {
-        let embedded = Ipv4Addr::new(
-            (segs[6] >> 8) as u8,
-            (segs[6] & 0xff) as u8,
-            (segs[7] >> 8) as u8,
-            (segs[7] & 0xff) as u8,
-        );
-        return is_blocked_v4(embedded);
+    if let Some(v4) = nat64_well_known_v4(ip) {
+        return is_private_or_special_v4(v4);
     }
+    let segs = ip.segments();
     // Fail-closed allow-list: only Global Unicast (2000::/3) is permitted. This automatically
     // blocks unspecified (::), loopback (::1), IPv4-compatible (::/96), IPv4-translated
     // (::ffff:0:0:0/96), discard-only (100::/64), local-use NAT64 (64:ff9b:1::/48), unique-local
@@ -1185,5 +1249,257 @@ mod tests {
             elapsed < Duration::from_millis(400),
             "second outbound call overran incoming request deadline: {elapsed:?}"
         );
+    }
+
+    fn spawn_redirect(location: &str) -> u16 {
+        let reply =
+            format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\n\r\n");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut req_buf = [0u8; 4096];
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = stream.read(&mut req_buf);
+                let _ = stream.write_all(reply.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn always_blocked_ip_covers_metadata_link_local_and_qemu_secret_channel() {
+        for blocked in [
+            "169.254.169.254",
+            "169.254.0.1",
+            "169.254.255.254",
+            "::ffff:169.254.169.254",
+            "::ffff:169.254.0.1",
+            "::ffff:10.0.2.100",
+            "64:ff9b::169.254.169.254",
+            "64:ff9b::169.254.0.1",
+            "64:ff9b::10.0.2.100",
+            "64:ff9b:1::169.254.169.254",
+            "64:ff9b:1::10.0.2.100",
+            "::ffff:0:169.254.169.254",
+            "::169.254.169.254",
+            "2002:a9fe:a9fe::",
+            "::ffff:0:10.0.2.100",
+            "::10.0.2.100",
+            "2002:0a00:0264::",
+            "fe80::1",
+            "febf:ffff::1",
+            "10.0.2.100",
+        ] {
+            let ip: IpAddr = blocked.parse().unwrap();
+            assert!(
+                is_always_blocked_ip(ip),
+                "expected {blocked} to be always blocked"
+            );
+            assert!(is_blocked_ip(ip), "expected {blocked} to be blocked");
+        }
+
+        for private_or_loopback in [
+            "127.0.0.1",
+            "::1",
+            "10.1.2.3",
+            "10.0.2.2",
+            "10.0.2.99",
+            "10.0.2.101",
+            "172.16.0.1",
+            "192.168.1.1",
+            "::ffff:10.1.2.3",
+            "::ffff:192.168.1.1",
+            "64:ff9b::10.1.2.3",
+            "fc00::1",
+            "fd12:3456::1",
+        ] {
+            let ip: IpAddr = private_or_loopback.parse().unwrap();
+            assert!(
+                !is_always_blocked_ip(ip),
+                "expected {private_or_loopback} not to be always blocked"
+            );
+            assert!(
+                is_blocked_ip(ip),
+                "expected {private_or_loopback} to remain blocked by default"
+            );
+        }
+    }
+
+    #[test]
+    fn allow_private_ips_still_blocks_metadata_link_local_and_qemu_secret_channel() {
+        let dns_origin = parse_origin("http://internal.example").unwrap();
+        let private_ip: IpAddr = "10.1.2.3".parse().unwrap();
+
+        for (raw_origin, raw_ip) in [
+            ("http://169.254.169.254", "169.254.169.254"),
+            ("http://169.254.0.1", "169.254.0.1"),
+            ("http://[::ffff:169.254.169.254]", "::ffff:169.254.169.254"),
+            ("http://[::ffff:10.0.2.100]", "::ffff:10.0.2.100"),
+            (
+                "http://[64:ff9b::169.254.169.254]",
+                "64:ff9b::169.254.169.254",
+            ),
+            ("http://[64:ff9b::10.0.2.100]", "64:ff9b::10.0.2.100"),
+            ("http://[fe80::1]", "fe80::1"),
+            ("http://10.0.2.100", "10.0.2.100"),
+        ] {
+            let client = Client::new(&[raw_origin]).unwrap().allow_private_ips(true);
+            let err = client
+                .send(&OutboundRequest {
+                    method: "GET".into(),
+                    url: format!("{raw_origin}/latest/meta-data/"),
+                    headers: vec![],
+                    body: vec![],
+                })
+                .unwrap_err();
+            assert_eq!(err.code, "ssrf", "expected ssrf for {raw_origin}: {err:?}");
+
+            // Mixed DNS resolution containing both a private IP and a metadata/link-local IP
+            // must also fail closed when allow_private_ips(true) is set.
+            let blocked_ip: IpAddr = raw_ip.parse().unwrap();
+            let dns_err = client
+                .validate_addrs(
+                    &dns_origin,
+                    &[
+                        SocketAddr::new(private_ip, 80),
+                        SocketAddr::new(blocked_ip, 80),
+                    ],
+                )
+                .unwrap_err();
+            assert_eq!(
+                dns_err.code, "ssrf",
+                "expected ssrf for mixed DNS containing {raw_ip}: {dns_err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn allow_private_ips_blocks_redirects_into_metadata_link_local_and_qemu_secret_channel() {
+        for (target_origin, location) in [
+            (
+                "http://169.254.169.254",
+                "http://169.254.169.254/latest/meta-data/",
+            ),
+            (
+                "http://[::ffff:169.254.169.254]",
+                "http://[::ffff:169.254.169.254]/latest/meta-data/",
+            ),
+            (
+                "http://[64:ff9b::169.254.169.254]",
+                "http://[64:ff9b::169.254.169.254]/latest/meta-data/",
+            ),
+            ("http://[fe80::1]", "http://[fe80::1]/"),
+            ("http://10.0.2.100", "http://10.0.2.100/secrets"),
+            (
+                "http://[::ffff:10.0.2.100]",
+                "http://[::ffff:10.0.2.100]/secrets",
+            ),
+            (
+                "http://[64:ff9b::10.0.2.100]",
+                "http://[64:ff9b::10.0.2.100]/secrets",
+            ),
+        ] {
+            let rport = spawn_redirect(location);
+            let rorigin = format!("http://127.0.0.1:{rport}");
+            let client = Client::new(&[&rorigin, target_origin])
+                .unwrap()
+                .allow_private_ips(true);
+
+            // Hop 1: 302 redirect is returned verbatim (not followed automatically).
+            let rresp = client
+                .send(&OutboundRequest {
+                    method: "GET".into(),
+                    url: format!("{rorigin}/redir"),
+                    headers: vec![],
+                    body: vec![],
+                })
+                .unwrap();
+            assert_eq!(rresp.status, 302);
+            let redirect_url = rresp
+                .headers
+                .iter()
+                .find(|(k, _)| k == "location")
+                .map(|(_, v)| v.as_str())
+                .unwrap();
+            assert_eq!(redirect_url, location);
+
+            // Hop 2: even with both origins explicitly allowed and allow_private_ips(true),
+            // following the redirect target fails with `ssrf`.
+            let err = client
+                .send(&OutboundRequest {
+                    method: "GET".into(),
+                    url: redirect_url.to_owned(),
+                    headers: vec![],
+                    body: vec![],
+                })
+                .unwrap_err();
+            assert_eq!(
+                err.code, "ssrf",
+                "expected ssrf following redirect to {location}: {err:?}"
+            );
+        }
+
+        // Redirect into an allowed private/loopback target still works when allow_private_ips(true).
+        let ok_port = spawn_once(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", None);
+        let ok_origin = format!("http://127.0.0.1:{ok_port}");
+        let ok_location = format!("{ok_origin}/done");
+        let rport = spawn_redirect(&ok_location);
+        let rorigin = format!("http://127.0.0.1:{rport}");
+        let client = Client::new(&[&rorigin, &ok_origin])
+            .unwrap()
+            .allow_private_ips(true);
+        let rresp = client
+            .send(&OutboundRequest {
+                method: "GET".into(),
+                url: format!("{rorigin}/redir"),
+                headers: vec![],
+                body: vec![],
+            })
+            .unwrap();
+        assert_eq!(rresp.status, 302);
+        let follow_resp = client
+            .send(&OutboundRequest {
+                method: "GET".into(),
+                url: ok_location,
+                headers: vec![],
+                body: vec![],
+            })
+            .unwrap();
+        assert_eq!(follow_resp.status, 200);
+        assert_eq!(follow_resp.body, b"ok");
+    }
+
+    #[test]
+    fn allow_private_ips_allows_other_private_addresses() {
+        let origin = parse_origin("https://internal.example").unwrap();
+        let permissive = Client::new(&["https://internal.example"])
+            .unwrap()
+            .allow_private_ips(true);
+        let strict = Client::new(&["https://internal.example"]).unwrap();
+
+        for raw_ip in [
+            "10.1.2.3",
+            "10.0.2.2",
+            "192.168.1.42",
+            "172.16.0.10",
+            "127.0.0.1",
+            "::1",
+            "fd12:3456::1",
+        ] {
+            let ip: IpAddr = raw_ip.parse().unwrap();
+            let addrs = [SocketAddr::new(ip, 443)];
+            permissive
+                .validate_addrs(&origin, &addrs)
+                .unwrap_or_else(|e| {
+                    panic!("expected {raw_ip} with allow_private_ips(true): {e:?}")
+                });
+            let err = strict.validate_addrs(&origin, &addrs).unwrap_err();
+            assert_eq!(
+                err.code, "ssrf",
+                "expected strict client to reject {raw_ip}: {err:?}"
+            );
+        }
     }
 }

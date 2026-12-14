@@ -94,10 +94,18 @@ def check(condition, message: str):
         raise Failed(message)
 
 
+def error_message(res: Response) -> str | None:
+    """Read the error text from either benchmark response format."""
+    if not isinstance(res.json, dict):
+        return None
+    if res.json.get("status") == res.status and isinstance(res.json.get("title"), str):
+        return res.json["title"]
+    error = res.json.get("error")
+    return error if isinstance(error, str) else None
+
+
 def is_error(res: Response, status: int) -> bool:
-    """The response has this status and a JSON body `{"error": "..."}`."""
-    return (res.status == status and isinstance(res.json, dict)
-            and isinstance(res.json.get("error"), str))
+    return res.status == status and error_message(res) is not None
 
 
 # The tests of a suite: functions registered with @test, each with a category.

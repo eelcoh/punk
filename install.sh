@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs punk-lang (the `punk` command) on macOS or Linux, from a release of
+# Installs punk-lang (the `punk` command) on macOS (Apple silicon) or Linux, from a release of
 # github.com/eelcoh/punk. No Zig, Rust or zvm needed.
 #
 #     curl -fsSL https://raw.githubusercontent.com/eelcoh/punk/main/install.sh | sh
@@ -38,8 +38,12 @@ case "$(uname -m)" in
     *) die "there are no releases for $(uname -m) (only x86_64 and aarch64)" ;;
 esac
 # A shell under Rosetta reports x86_64 on an Apple silicon Mac.
-if [ "$os-$arch" = "macos-x86_64" ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = "1" ]; then
-    arch=aarch64
+if [ "$os-$arch" = "macos-x86_64" ]; then
+    if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = "1" ]; then
+        arch=aarch64
+    elif [ -z "${PUNK_ARCHIVE:-}" ]; then
+        die "there are no prebuilt releases for macOS on Intel (x86_64); prebuilt releases are published for Linux (x86_64, aarch64) and macOS on Apple silicon. Build from source with Zig 0.17.1 and Rust: https://github.com/$repo#build-the-compiler-from-source"
+    fi
 fi
 
 download() {

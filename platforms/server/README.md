@@ -25,8 +25,8 @@ settings =
 handle! : Settings -> Request => Response
 handle! _ req =
     case toRoute req of
-        Just Hello -> { status = 200, headers = [], body = Str.toUtf8 "hello\n" }
-        Nothing -> { status = 404, headers = [], body = [] }
+        Just Hello -> Http.json 200 "\"hello\""
+        Nothing -> Http.problem 404 "not found"
 
 type Route
     = Hello

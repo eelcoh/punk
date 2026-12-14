@@ -3,7 +3,7 @@ run these (`./test`); after the change they must all still pass."""
 
 import time
 
-from client import Client, check, is_error, signed, test, token, ISSUER, AUDIENCE, KEY
+from client import Client, check, error_message, is_error, signed, test, token, ISSUER, AUDIENCE, KEY
 
 UUID_LEN = 36
 
@@ -80,7 +80,7 @@ def writing_needs_a_valid_token(c: Client, seed: dict):
         res = c.send("POST", "/notes", {"title": "Secret plan", "body": "none"},
                      authorization=header)
         check(res.status == 401, f"{header!r}: {res}")
-        check(res.json == {"error": "this needs a valid token"}, f"{header!r}: {res}")
+        check(error_message(res) == "this needs a valid token", f"{header!r}: {res}")
     res = c.send("GET", "/notes")
     check(res.status == 200, f"reading needs no token: {res}")
     check(all(n.get("title") != "Secret plan" for n in res.json), "nothing was written")

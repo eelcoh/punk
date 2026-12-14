@@ -121,7 +121,12 @@ the log does.
 
 ## Run the queries as the user
 
-The routes that write ask for the user first:
+The routes that write ask for the user first. `signedIn` turns token
+validation into a request need. The create route then decodes its body with
+`Need.body (D.parse newNote)`. If both checks fail, the response is a 401
+because authorization runs first. Each handler receives typed values.
+`Http.recover!` maps storage failures at the request boundary. Error
+responses use `application/problem+json` with a title and status.
 
 ```punk
 {{#include ../../../examples/tutorial/notes-users/src/Main.punk:routes}}

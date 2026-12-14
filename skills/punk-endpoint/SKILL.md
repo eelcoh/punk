@@ -23,21 +23,19 @@ from `(Http.method req, Http.segments req)`. Models to copy from are
    `expect` next to `toRoute`:
    `expect toRoute (Http.request Post "/todos/t1/done") == Just (MarkDone "t1")`,
    and run `punk test App.punk`.
-2. **Input.** For a JSON body, write a decoder next to the others, in Elm
-   style (`D.field "title" D.string`, `D.map2 ...`). Decode with
-   `D.decodeString decoder text`, and answer `400` with the decoder's error
-   (`D.errorToString`) when it fails. Never trust a field you didn't decode.
+2. **Input.** Define a JSON decoder next to the others. Use
+   `Need.body (D.parse decoder)` and pass it to `Http.with!` in the route.
+   If a route requires authorization, put that need first in `Http.with2!`.
+   The handler receives the typed values and leaves request parsing to the needs.
 3. **Database.** Write the query as a top-level `Db.Query` value or function
    (a pipeline from the table), and run it in the handler with
    `try Db.run! query`, or `try Db.runAs! user query` when the table's
    policies look at the user. Changes give the number of rows: `0` usually
    means `404`.
-4. **Output.** Build the JSON with an encoder (`E.object [...]`) and a
-   response record:
-   `{ status = 200, headers = [("content-type", "application/json")], body = Str.toUtf8 (E.encode 0 value) }`.
-   Use the app's existing helpers when it has them.
-5. **Errors.** Database errors go up as the `Err` of `route!`, and `handle!`
-   turns them into a 5xx. Don't catch them in the handler.
+4. **Output.** Use `Http.json 200 (E.encode 0 value)`, `Http.problem` for
+   problem responses, or `Http.noContent` for a 204.
+5. **Errors.** Return database errors from the handler and use
+   `Http.recover!` in `handle!` to map them to responses.
 6. **Check.** Run the skill `punk-check-loop` until it is clean.
 7. **Test.** Add an `expect!` test to the app, in punk, next to the others:
    `expect! "what it shows"`, then on the lines below `Sim.request!` to send

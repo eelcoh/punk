@@ -146,3 +146,51 @@ Do **B now and C as a spike**, then make C the default if the spike passes.
   accepted.
 - No change to ambit's API is needed for B. C needs the host crates to expose
   a stable entry that reads per-app data at startup; that is part of ADR 0023.
+
+## Prebuilt server host spike (#211, draft measurements)
+
+The starting point is the locked per-app Cargo build of a fresh server
+scaffold. On Linux x86-64 GNU with Rust 1.97.1, the default release profile
+produced the following executable sizes. The dependency counts are distinct
+packages in the normal target graph from `cargo tree --edges normal`,
+including the generated app crate. They describe the resolved graph.
+The shipped-code comparison will use the repository's attack-surface reports.
+
+| Scaffold | Executable bytes | Packages in the normal graph |
+| --- | ---: | ---: |
+| HTTP | 1,035,600 | 53 |
+| Postgres | 3,544,968 | 108 |
+
+These are native GNU baseline measurements. The spike still needs equivalent
+Linux musl and macOS baselines, prebuilt host results, and the no-Rust build,
+test and container checks.
+
+### Linux GNU link probe
+
+A scratch HTTP scaffold compiled its native host as a Rust static library
+with a C `main` entry. The host build used an empty capability manifest and
+did not compile a Punk app. A separate Punk build produced the app archive.
+The system linker combined the two archives in a group with section
+collection enabled. The resulting executable returned HTTP 200 on
+`/hello` on a loopback socket.
+
+| Linux x86-64 GNU HTTP artifact | Bytes before strip | Bytes after strip |
+| --- | ---: | ---: |
+| Per-app Cargo executable | 1,035,600 | 849,680 |
+| Separately linked executable | 2,834,568 | 842,544 |
+
+The host archive itself was 9,432,046 bytes before strip. The stripped
+executables are within 1% of each other in this probe. The probe used the
+system linker directly and did not exercise the release linker path,
+per-app capability data, or Postgres. The loopback runner also lacked
+Landlock, so the probe cannot validate filesystem and TCP confinement.
+
+### Postgres app-data link probe
+
+The Postgres host also linked as a separate GNU static archive. A 1,416-byte
+object supplied the app's schema and capability report as read-only data.
+The host archive was 18,460,158 bytes. With the same executable strip policy,
+the prebuilt variant was 3,091,336 bytes and the per-app build was 3,109,016
+bytes. This verifies symbol resolution and measures the executable. It
+does not exercise the database connection or the migrations. The probe
+uses the existing native TLS configuration and does not embed credentials.

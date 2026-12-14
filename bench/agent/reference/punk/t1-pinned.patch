@@ -1,8 +1,21 @@
+diff --git a/punk.toml b/punk.toml
+index fa2e477..ff45404 100644
+--- a/punk.toml
++++ b/punk.toml
+@@ -20,7 +20,7 @@ kv = false
+ files = "none"
+
+ [capabilities.postgres]
+-notes = ["read", "insert", "delete"]
++notes = ["read", "insert", "update", "delete"]
+
+ # Limits: the server applies request-memory and request-body, the deploy
+ # memory and request-timeout.
 diff --git a/src/Main.punk b/src/Main.punk
-index 00abd50..b537af3 100644
+index 56191a0..7c503a5 100644
 --- a/src/Main.punk
 +++ b/src/Main.punk
-@@ -24,10 +24,14 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
+@@ -25,10 +25,14 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
  - `POST /notes` with `{"title": "...", "body": "..."}`: a new note, 201 with the note.
  - `GET /notes/<id>`: one note, 404 if there is none.
  - `DELETE /notes/<id>`: removes it, 204.
@@ -20,15 +33,15 @@ index 00abd50..b537af3 100644
  -}
 
  -- ANCHOR: settings
-@@ -66,6 +70,7 @@ type alias Note =
+@@ -67,6 +71,7 @@ type alias Note =
      , body : Str
      , created : Posix
      , owner : Str
 +    , pinned : Bool
      }
 
- 
-@@ -82,13 +87,17 @@ table notes : Note
+
+@@ -83,13 +88,17 @@ table notes : Note
 
  -- In version 3 of schema.sql notes got an owner. Its migration was
  -- `fn old = { old | owner = "" }`: the notes from before belong to nobody.
@@ -48,10 +61,10 @@ index 00abd50..b537af3 100644
          |> Db.sortByDescending (fn note = note.created)
          |> Db.all
 
-@@ -100,6 +109,13 @@ findNote id =
+@@ -101,6 +110,13 @@ findNote id =
          |> Db.first
 
- 
+
 +setPinned : Uuid -> Bool -> Db.Query Int
 +setPinned id pinned =
 +    notes
@@ -62,14 +75,14 @@ index 00abd50..b537af3 100644
  removeNote : Uuid -> Db.Query Int
  removeNote id =
      notes
-@@ -114,14 +130,32 @@ removeNote id =
+@@ -115,14 +131,32 @@ removeNote id =
  type alias NewNote =
      { title : Str
      , body : Str
 +    , pinned : Bool
      }
 
- 
+
  newNote : D.Decoder NewNote
  newNote =
 -    D.map2 (fn title body = { title, body })
@@ -94,25 +107,25 @@ index 00abd50..b537af3 100644
 +                        D.field name D.bool
 +            )
 
- 
+
  -- JSON out: what a client gets.
-@@ -133,6 +167,7 @@ encodeNote note =
+@@ -134,6 +168,7 @@ encodeNote note =
          , ("body", E.string note.body)
          , ("created", E.string (Time.toIso8601 note.created))
          , ("owner", E.string note.owner)
 +        , ("pinned", E.bool note.pinned)
          ]
 
- 
-@@ -146,6 +181,7 @@ type Route
+
+@@ -147,6 +182,7 @@ type Route
      | CreateNote
      | ShowNote Uuid
      | RemoveNote Uuid
 +    | PinNote Uuid Bool
 
- 
+
  -- The route of a request, from its method and the parts of its path;
-@@ -165,6 +201,12 @@ toRoute req =
+@@ -166,6 +202,12 @@ toRoute req =
          (Delete, ["notes", id]) ->
              Maybe.map RemoveNote (Uuid.fromString id)
 
@@ -125,10 +138,10 @@ index 00abd50..b537af3 100644
          _ ->
              Nothing
 
-@@ -194,6 +236,11 @@ expect toRoute (Http.request Put "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a")
+@@ -195,6 +237,11 @@ expect toRoute (Http.request Put "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a")
  expect toRoute (Http.request Get "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a/comments") == Nothing
 
- 
+
 +expect
 +    toRoute (Http.request Put "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a/pin")
 +        == Maybe.map (fn id = PinNote id True) (Uuid.fromString "0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a")
@@ -137,22 +150,17 @@ index 00abd50..b537af3 100644
  -- ANCHOR_END: route-type
 
  -- ANCHOR: routes
-@@ -237,6 +284,14 @@ route! config req =
-                 Err problem ->
-                     Ok (unauthorized! problem)
+@@ -233,6 +280,9 @@ route! config req =
+         Just (RemoveNote id) ->
+             Http.with! (signedIn config) (fn user = remove! user id) req
 
 +        Just (PinNote id pinned) ->
-+            case user! config req of
-+                Ok user ->
-+                    pin! user id pinned
-+
-+                Err problem ->
-+                    Ok (unauthorized! problem)
++            Http.with! (signedIn config) (fn user = pin! user id pinned) req
 +
          Nothing ->
-             Ok (problemJson 404 "not found")
+             Ok (Http.problem 404 "not found")
 
-@@ -367,10 +422,13 @@ expect
+@@ -375,10 +425,13 @@ expect
  -- ANCHOR: handlers
  list! : () => Result Response _
  list! () =
@@ -164,23 +172,23 @@ index 00abd50..b537af3 100644
 +    others =
 +        try Db.run! (notesPinned False)
 
--    Ok (json 200 (E.list encodeNote found))
-+    Ok (json 200 (E.list encodeNote (pinned ++ others)))
+-    Ok (Http.json 200 (E.encode 0 (E.list encodeNote found)))
++    Ok (Http.json 200 (E.encode 0 (E.list encodeNote (pinned ++ others))))
 
- 
- create! : User -> List U8 => Result Response _
-@@ -386,6 +444,7 @@ create! user body =
-                 , body = new.body
-                 , created = Time.now! ()
-                 , owner = user.id
-+                , pinned = new.pinned
-                 }
 
-             _ =
-@@ -416,6 +475,20 @@ remove! user id =
-         Ok { status = 204, headers = [], body = [] }
+ create! : User -> NewNote => Result Response _
+@@ -389,6 +442,7 @@ create! user new =
+         , body = new.body
+         , created = Time.now! ()
+         , owner = user.id
++        , pinned = new.pinned
+         }
 
- 
+     _ =
+@@ -419,13 +473,37 @@ remove! user id =
+         Ok Http.noContent
+
+
 +-- Pins or unpins a note of the user; the policy leaves out the notes of
 +-- others, so for them it is a 404.
 +pin! : User -> Uuid -> Bool => Result Response _
@@ -189,7 +197,7 @@ index 00abd50..b537af3 100644
 +        try Db.runAs! user (setPinned id pinned)
 +
 +    if count == 0 then
-+        Ok (problemJson 404 "no note ${Uuid.toString id}")
++        Ok (Http.problem 404 "no note ${Uuid.toString id}")
 +
 +    else
 +        show! id
@@ -197,27 +205,26 @@ index 00abd50..b537af3 100644
 +
  -- ANCHOR_END: handlers
 
- -- ANCHOR: helpers
-@@ -450,7 +523,17 @@ problemJson status message =
+ -- ANCHOR: tests
  -- Tests next to the code: `punk test Notes.punk` runs them.
  expect
-     decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\", \"body\": \"2 litres\"}")
+     D.parse newNote "{\"title\": \"Milk\", \"body\": \"2 litres\"}"
 -        == Ok { title = "Milk", body = "2 litres" }
 +        == Ok { title = "Milk", body = "2 litres", pinned = False }
 +
 +
 +expect
-+    decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\", \"body\": \"2 litres\", \"pinned\": true}")
++    D.parse newNote "{\"title\": \"Milk\", \"body\": \"2 litres\", \"pinned\": true}"
 +        == Ok { title = "Milk", body = "2 litres", pinned = True }
 +
 +
 +expect
-+    decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\", \"body\": \"2 litres\", \"pinned\": \"yes\"}")
++    D.parse newNote "{\"title\": \"Milk\", \"body\": \"2 litres\", \"pinned\": \"yes\"}"
 +        |> Result.isErr
 
- 
+
  expect
-@@ -470,13 +553,14 @@ milk =
+@@ -445,13 +523,14 @@ milk =
                  , body = "2 litres"
                  , created = Time.millisToPosix 1795521600000
                  , owner = "ada"
@@ -225,15 +232,15 @@ index 00abd50..b537af3 100644
                  }
              )
 
- 
+
  expect
      Maybe.map (fn note = E.encode 0 (encodeNote note)) milk
 -        == Just "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Milk\",\"body\":\"2 litres\",\"created\":\"2026-11-24T12:00:00.000Z\",\"owner\":\"ada\"}"
 +        == Just "{\"id\":\"0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a\",\"title\":\"Milk\",\"body\":\"2 litres\",\"created\":\"2026-11-24T12:00:00.000Z\",\"owner\":\"ada\",\"pinned\":false}"
 
- 
+
  -- ANCHOR_END: tests
-@@ -508,7 +592,7 @@ expect! "a new note can be read back"
+@@ -483,7 +562,7 @@ expect! "a new note can be read back"
          idOf created
 
      Sim.equal!
@@ -242,10 +249,10 @@ index 00abd50..b537af3 100644
          (bodyText created)
      Sim.check! "the id is a UUID" (Uuid.fromString id != Nothing)
      shown =
-@@ -607,6 +691,51 @@ expect! "a user removes only their own notes"
+@@ -582,6 +661,51 @@ expect! "a user removes only their own notes"
      Sim.equal! 404 (Sim.request! (Http.request Get path)).status
 
- 
+
 +expect! "pinned notes come first, and only their owner pins them"
 +    old =
 +        Sim.request! (as! "ada" "POST" "/notes" (noteJson "Old" "first"))
@@ -287,14 +294,14 @@ index 00abd50..b537af3 100644
 +-- The ids of the notes in a list.
 +idsOf : Response -> List Str
 +idsOf response =
-+    decodeBody (D.list (D.field "id" D.string)) response.body
++    D.parse (D.list (D.field "id" D.string)) (bodyText response)
 +        |> Result.withDefault []
 +
 +
  -- The migration of the chapter on users: notes made before version 3 of
  -- `schema.sql` get the owner "", nobody: everyone reads them, and no user
  -- can remove them.
-@@ -617,7 +746,7 @@ expect! "the migration gives old notes no owner"
+@@ -592,7 +716,7 @@ expect! "the migration gives old notes no owner"
          "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a"
 
      Sim.equal!
@@ -303,19 +310,50 @@ index 00abd50..b537af3 100644
          (bodyText (Sim.request! (Http.request Get path)))
      Sim.equal! 404 (Sim.request! (as! "ada" "DELETE" path "")).status
 
-diff --git a/punk.toml b/punk.toml
-index 59a0b41..7eed006 100644
---- a/punk.toml
-+++ b/punk.toml
-@@ -20,7 +20,7 @@ kv = false
- files = "none"
- 
- [capabilities.postgres]
--notes = ["read", "insert", "delete"]
-+notes = ["read", "insert", "update", "delete"]
- 
- # Limits: the server applies request-memory and request-body, the deploy
- # memory and request-timeout.
+diff --git a/src/capabilities.json b/src/capabilities.json
+index 6699fa2..92ff647 100644
+--- a/src/capabilities.json
++++ b/src/capabilities.json
+@@ -5,22 +5,25 @@
+     "random": true,
+     "log": true,
+     "postgres": {
+-      "notes": ["read", "insert", "delete"]
++      "notes": ["read", "insert", "update", "delete"]
+     }
+   },
+   "uses": [
+-    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 94 },
+-    { "capability": "postgres notes read", "code": "Db.first", "file": "Main.punk", "line": 101 },
+-    { "capability": "postgres notes delete", "code": "Db.delete", "file": "Main.punk", "line": 108 },
+-    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 209 },
+-    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 213 },
+-    { "capability": "log", "code": "Log.info!", "file": "Main.punk", "line": 332 },
+-    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 379 },
+-    { "capability": "clock", "code": "Uuid.generate!", "file": "Main.punk", "line": 387 },
+-    { "capability": "random", "code": "Uuid.generate!", "file": "Main.punk", "line": 387 },
+-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 395 },
+-    { "capability": "postgres notes insert", "code": "Db.insert", "file": "Main.punk", "line": 395 },
+-    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 402 },
+-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 413 }
++    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 103 },
++    { "capability": "postgres notes read", "code": "Db.first", "file": "Main.punk", "line": 110 },
++    { "capability": "postgres notes update", "code": "Db.update", "file": "Main.punk", "line": 117 },
++    { "capability": "postgres notes delete", "code": "Db.delete", "file": "Main.punk", "line": 124 },
++    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 256 },
++    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 260 },
++    { "capability": "log", "code": "Log.info!", "file": "Main.punk", "line": 382 },
++    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 429 },
++    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 432 },
++    { "capability": "clock", "code": "Uuid.generate!", "file": "Main.punk", "line": 440 },
++    { "capability": "random", "code": "Uuid.generate!", "file": "Main.punk", "line": 440 },
++    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 449 },
++    { "capability": "postgres notes insert", "code": "Db.insert", "file": "Main.punk", "line": 449 },
++    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 456 },
++    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 467 },
++    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 481 }
+   ]
+ }
 diff --git a/src/schema.sql b/src/schema.sql
 index ba7f752..e8f81e7 100644
 --- a/src/schema.sql

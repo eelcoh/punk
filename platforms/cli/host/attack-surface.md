@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-cli-host`, for x86_64-unknown-linux-gnu
 
-30 crates ship: 0 from this workspace, 30 from outside it with 719,748 lines of Rust. 7 more run at build time.
+30 crates ship: 0 from this workspace, 30 from outside it with 719,749 lines of Rust. 7 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -21,6 +21,7 @@ What each program built here contains, and what runs while it's built. Generated
 | ambit-cli | 0.1.0 | git github.com/eelcoh/ambit | 236 |  | - |
 | ambit-cli-native | 0.1.0 | git github.com/eelcoh/ambit | 53 |  | - |
 | ambit-lockdown | 0.1.0 | git github.com/eelcoh/ambit | 438 |  | - |
+| ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 2,949 | unsafe | - |
 | bitflags | 2.13.2 | crates.io | 3,131 | unsafe | - |
 | cap-primitives | 4.0.3 | crates.io | 10,312 | unsafe | env, process |
 | cap-std | 4.0.3 | crates.io | 5,125 | unsafe | env, process |
@@ -37,7 +38,6 @@ What each program built here contains, and what runs while it's built. Generated
 | linux-raw-sys | 0.12.1 | crates.io | 479,351 | unsafe | - |
 | maybe-owned | 0.3.4 | crates.io | 927 |  | - |
 | once_cell | 1.21.4 | crates.io | 2,381 | unsafe | - |
-| punk-roc-abi | 0.1.0 | path | 2,948 | unsafe | - |
 | rustix | 1.1.6 | crates.io | 66,459 | unsafe | env, fs, process |
 | rustix-linux-procfs | 0.1.1 | crates.io | 442 | unsafe | - |
 | seccompiler | 0.5.0 | crates.io | 3,549 | unsafe | - |

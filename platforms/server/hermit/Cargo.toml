@@ -15,7 +15,7 @@ punk-server-postgres = { path = "../postgres" }
 punk-server-mongo = { path = "../mongo" }
 
 [target.'cfg(target_os = "hermit")'.dependencies]
-ambit-server-hermit = { git = "https://github.com/eelcoh/ambit", rev = "9f177cebfafab044173218e27967ebe55dc7dde6" }
+ambit-server-hermit = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
 hermit = { git = "https://github.com/hermit-os/hermit-rs.git", tag = "hermit-0.13.2", default-features = false, features = ["acpi", "pci", "tcp", "dhcpv4", "dns", "virtio-net"] }
 
 # Same patched crates as generated server apps (see README.md). Checked by cackle

@@ -2,7 +2,7 @@
 //!
 //! The same C ABI as `platforms/cli/host`: the app calls `roc_alloc`, `roc_stdout_line`, ...
 //! and this program's `main` calls the app's `roc_main`. Memory and Roc's values come from
-//! `platforms/roc-abi`, as for the other hosts. The effects are plain std here, not ambit: ambit's cli platform runs
+//! `ambit-roc-abi`, as for the other hosts. The effects are plain std here, not ambit: ambit's cli platform runs
 //! on cap-std (rustix), which doesn't build for Hermit. A real unikernel platform would sit on
 //! ambit's hermit backend (`ambit-server-hermit`) instead.
 //!
@@ -16,7 +16,7 @@ use std::io::Write;
 use std::sync::OnceLock;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use punk_roc_abi as roc;
+use ambit_roc_abi as roc;
 use roc::{RocList, RocStr, RocTry};
 
 unsafe extern "C" {

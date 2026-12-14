@@ -33,30 +33,30 @@ pub use http_client::{
 };
 
 use ambit_caps::{Clock, Kv, Random};
+use ambit_roc_abi::request::Trap;
+use ambit_roc_abi::{RocList, RocPair, RocStr, RocTry, sanitize_log};
+pub use ambit_roc_abi::{live_bytes, thread_live_bytes};
 use ambit_server::http::{HeaderName, HeaderValue, StatusCode, header};
 pub use ambit_server::{Handler, Request, Response};
-use punk_roc_abi::request::Trap;
-use punk_roc_abi::{RocList, RocPair, RocStr, RocTry, sanitize_log};
-pub use punk_roc_abi::{live_bytes, thread_live_bytes};
 
 /// Default incoming request timeout when `[limits] request-timeout` is not declared (ADR 0010).
 pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The monotonic deadline of the incoming request running on this thread, if any (ADR 0010).
 pub fn request_deadline() -> Option<Instant> {
-    punk_roc_abi::request::deadline()
+    ambit_roc_abi::request::deadline()
 }
 
 /// Time remaining until the incoming request's deadline, if any (zero once elapsed).
 pub fn remaining_timeout() -> Option<Duration> {
-    punk_roc_abi::request::remaining()
+    ambit_roc_abi::request::remaining()
 }
 
 /// Runs `f` with a thread-local incoming request deadline (`Instant::now() + timeout`) active.
 /// Intended for tests of backend crates (`punk-server-postgres`, `punk-server-mongo`,
 /// `punk-server-http`) that read [`request_deadline`] / [`remaining_timeout`].
 pub fn with_request_deadline<R>(timeout: Duration, f: impl FnOnce() -> R) -> R {
-    punk_roc_abi::request::with_deadline(timeout, Instant::now() + timeout, f)
+    ambit_roc_abi::request::with_deadline(timeout, Instant::now() + timeout, f)
 }
 
 /// Marks the active request on this thread as timed out (ADR 0010). Capability crates call this
@@ -64,15 +64,15 @@ pub fn with_request_deadline<R>(timeout: Duration, f: impl FnOnce() -> R) -> R {
 /// Postgres `SET LOCAL statement_timeout` or an outbound HTTP deadline whose timer fired a
 /// fraction of a millisecond before `Instant::now()` crossed the host's deadline).
 pub fn mark_request_timeout() {
-    punk_roc_abi::request::mark_timeout();
+    ambit_roc_abi::request::mark_timeout();
 }
 
 // One authoritative list of every host C ABI symbol callable by a compiled Roc server app:
 // runtime hooks (alloc/dealloc/realloc/dbg/expect_failed/crashed), server effects, and sim
 // effects. On Linux x86-64/AArch64 each symbol is exported as a tiny assembly shim that disarms
 // guard-page stack recovery before any stack access in host code and tail-jumps to
-// `__punk_host_<symbol>` (ADR 0011).
-punk_roc_abi::host_entry_shims!(
+// `__ambit_roc_host_<symbol>` (ADR 0011).
+ambit_roc_abi::host_entry_shims!(
     HOST_ENTRY_SYMBOLS,
     register_host_shims,
     punk_server_shims_start,
@@ -122,7 +122,7 @@ punk_roc_abi::host_entry_shims!(
 /// `ambit_server_native::serve`; no-op outside Linux.
 pub fn install_request_stacks(threads: usize) -> Result<(), String> {
     register_host_shims();
-    punk_roc_abi::request::install_request_stacks(threads)
+    ambit_roc_abi::request::install_request_stacks(threads)
 }
 
 /// Every host C ABI symbol exported behind an entry shim on Linux.
@@ -154,7 +154,7 @@ pub struct RocCell {
 }
 
 // SAFETY: it holds a `Str`.
-unsafe impl punk_roc_abi::Element for RocCell {
+unsafe impl ambit_roc_abi::Element for RocCell {
     const REFCOUNTED: bool = true;
 }
 
@@ -181,7 +181,7 @@ pub struct RocNode {
 }
 
 // SAFETY: it holds two `Str`s.
-unsafe impl punk_roc_abi::Element for RocNode {
+unsafe impl ambit_roc_abi::Element for RocNode {
     const REFCOUNTED: bool = true;
 }
 
@@ -384,7 +384,7 @@ impl Handler for App {
             // Arguments are prepared on the host stack while allocations belong to the
             // request. Roc takes ownership once invoked, and the boundary frees the
             // remaining request allocations if Roc traps.
-            let answer = punk_roc_abi::request::guarded_with_args(
+            let answer = ambit_roc_abi::request::guarded_with_args(
                 memory_limit,
                 deadline,
                 || {
@@ -777,7 +777,7 @@ fn app<R>(f: impl FnOnce(&App) -> R) -> R {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_alloc")
+    unsafe(export_name = "__ambit_roc_host_roc_alloc")
 )]
 #[cfg_attr(
     not(all(
@@ -787,7 +787,7 @@ fn app<R>(f: impl FnOnce(&App) -> R) -> R {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_alloc(length: usize, alignment: usize) -> *mut u8 {
-    punk_roc_abi::allocate(length, alignment)
+    ambit_roc_abi::allocate(length, alignment)
 }
 
 /// # Safety
@@ -797,7 +797,7 @@ pub extern "C" fn roc_alloc(length: usize, alignment: usize) -> *mut u8 {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_dealloc")
+    unsafe(export_name = "__ambit_roc_host_roc_dealloc")
 )]
 #[cfg_attr(
     not(all(
@@ -808,7 +808,7 @@ pub extern "C" fn roc_alloc(length: usize, alignment: usize) -> *mut u8 {
 )]
 pub unsafe extern "C" fn roc_dealloc(ptr: *mut u8, alignment: usize) {
     // SAFETY: by the caller's promise.
-    unsafe { punk_roc_abi::deallocate(ptr, alignment) }
+    unsafe { ambit_roc_abi::deallocate(ptr, alignment) }
 }
 
 /// # Safety
@@ -818,7 +818,7 @@ pub unsafe extern "C" fn roc_dealloc(ptr: *mut u8, alignment: usize) {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_realloc")
+    unsafe(export_name = "__ambit_roc_host_roc_realloc")
 )]
 #[cfg_attr(
     not(all(
@@ -829,7 +829,7 @@ pub unsafe extern "C" fn roc_dealloc(ptr: *mut u8, alignment: usize) {
 )]
 pub unsafe extern "C" fn roc_realloc(ptr: *mut u8, new_length: usize, alignment: usize) -> *mut u8 {
     // SAFETY: by the caller's promise.
-    unsafe { punk_roc_abi::reallocate(ptr, new_length, alignment) }
+    unsafe { ambit_roc_abi::reallocate(ptr, new_length, alignment) }
 }
 
 /// # Safety
@@ -846,7 +846,7 @@ unsafe fn text<'a>(bytes: *const u8, len: usize) -> std::borrow::Cow<'a, str> {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_dbg")
+    unsafe(export_name = "__ambit_roc_host_roc_dbg")
 )]
 #[cfg_attr(
     not(all(
@@ -868,7 +868,7 @@ pub unsafe extern "C" fn roc_dbg(bytes: *const u8, len: usize) {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_expect_failed")
+    unsafe(export_name = "__ambit_roc_host_roc_expect_failed")
 )]
 #[cfg_attr(
     not(all(
@@ -884,7 +884,7 @@ pub unsafe extern "C" fn roc_expect_failed(bytes: *const u8, len: usize) {
 }
 
 /// A crash (an integer overflow, `crash`, another trap) can't unwind through the app. Inside a
-/// request it ends that request with a 500 (ADR 0009): `punk_roc_abi::request` jumps back to
+/// request it ends that request with a 500 (ADR 0009): `ambit_roc_abi::request` jumps back to
 /// where the host called the app and frees what the request allocated. Outside a request
 /// (startup) the server stops; whatever runs it starts it again.
 ///
@@ -895,7 +895,7 @@ pub unsafe extern "C" fn roc_expect_failed(bytes: *const u8, len: usize) {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_crashed")
+    unsafe(export_name = "__ambit_roc_host_roc_crashed")
 )]
 #[cfg_attr(
     not(all(
@@ -908,7 +908,7 @@ pub unsafe extern "C" fn roc_crashed(bytes: *const u8, len: usize) {
     // SAFETY: by the caller's promise.
     // Escapes to the request's boundary, if there is one (which logs the trap). Nothing here
     // needs dropping before that.
-    punk_roc_abi::request::crashed(unsafe { std::slice::from_raw_parts(bytes, len) });
+    ambit_roc_abi::request::crashed(unsafe { std::slice::from_raw_parts(bytes, len) });
     let message = unsafe { text(bytes, len) };
     let message = sanitize_log(&message);
     tracing::error!("the app crashed: {message}");
@@ -926,7 +926,7 @@ pub unsafe extern "C" fn roc_crashed(bytes: *const u8, len: usize) {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_clock_now")
+    unsafe(export_name = "__ambit_roc_host_roc_clock_now")
 )]
 #[cfg_attr(
     not(all(
@@ -936,7 +936,7 @@ pub unsafe extern "C" fn roc_crashed(bytes: *const u8, len: usize) {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_clock_now() -> i64 {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     app(|app| match app.clock.now().duration_since(UNIX_EPOCH) {
         Ok(since) => since.as_millis() as i64,
         Err(before) => -(before.duration().as_millis() as i64),
@@ -948,7 +948,7 @@ pub extern "C" fn roc_clock_now() -> i64 {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_random_u64")
+    unsafe(export_name = "__ambit_roc_host_roc_random_u64")
 )]
 #[cfg_attr(
     not(all(
@@ -958,7 +958,7 @@ pub extern "C" fn roc_clock_now() -> i64 {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_random_u64() -> u64 {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     app(|app| app.random.u64())
 }
 
@@ -970,7 +970,7 @@ pub extern "C" fn roc_random_u64() -> u64 {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_secret_verify_hmac_sha256")
+    unsafe(export_name = "__ambit_roc_host_roc_secret_verify_hmac_sha256")
 )]
 #[cfg_attr(
     not(all(
@@ -984,7 +984,7 @@ pub extern "C" fn roc_secret_verify_hmac_sha256(
     input: RocList<u8>,
     mac: RocList<u8>,
 ) -> u8 {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     u8::from(verify_hmac_sha256(
         key.as_bytes(),
         input.as_slice(),
@@ -1013,7 +1013,7 @@ fn verify_hmac_sha256(key: &[u8], input: &[u8], mac: &[u8]) -> bool {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_config_settings")
+    unsafe(export_name = "__ambit_roc_host_roc_config_settings")
 )]
 #[cfg_attr(
     not(all(
@@ -1023,7 +1023,7 @@ fn verify_hmac_sha256(key: &[u8], input: &[u8], mac: &[u8]) -> bool {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_config_settings() -> RocList<RocPair> {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     app(|app| {
         RocList::from_vec(
             app.settings
@@ -1051,8 +1051,8 @@ pub extern "C" fn roc_config_settings() -> RocList<RocPair> {
 /// at the deadline" rule (whereas a call that succeeds past the deadline still lets the handler
 /// deliver its finished response with a warning log).
 fn request_timed_out() -> bool {
-    if punk_roc_abi::request::deadline_elapsed() {
-        punk_roc_abi::request::mark_timeout();
+    if ambit_roc_abi::request::deadline_elapsed() {
+        ambit_roc_abi::request::mark_timeout();
         true
     } else {
         false
@@ -1064,7 +1064,7 @@ fn request_timed_out() -> bool {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_kv_get")
+    unsafe(export_name = "__ambit_roc_host_roc_kv_get")
 )]
 #[cfg_attr(
     not(all(
@@ -1074,7 +1074,7 @@ fn request_timed_out() -> bool {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_kv_get(key: RocStr) -> RocFound {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     if request_timed_out() {
         return RocFound {
             text: RocStr::new("request timed out"),
@@ -1109,7 +1109,7 @@ pub extern "C" fn roc_kv_get(key: RocStr) -> RocFound {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_kv_put")
+    unsafe(export_name = "__ambit_roc_host_roc_kv_put")
 )]
 #[cfg_attr(
     not(all(
@@ -1119,7 +1119,7 @@ pub extern "C" fn roc_kv_get(key: RocStr) -> RocFound {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_kv_put(value: RocStr, key: RocStr) -> RocTry {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     if request_timed_out() {
         return RocTry::err(RocStr::new("request timed out"));
     }
@@ -1134,7 +1134,7 @@ pub extern "C" fn roc_kv_put(value: RocStr, key: RocStr) -> RocTry {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_kv_delete")
+    unsafe(export_name = "__ambit_roc_host_roc_kv_delete")
 )]
 #[cfg_attr(
     not(all(
@@ -1144,7 +1144,7 @@ pub extern "C" fn roc_kv_put(value: RocStr, key: RocStr) -> RocTry {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_kv_delete(key: RocStr) -> RocTry {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     if request_timed_out() {
         return RocTry::err(RocStr::new("request timed out"));
     }
@@ -1159,7 +1159,7 @@ pub extern "C" fn roc_kv_delete(key: RocStr) -> RocTry {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_log_info")
+    unsafe(export_name = "__ambit_roc_host_roc_log_info")
 )]
 #[cfg_attr(
     not(all(
@@ -1169,7 +1169,7 @@ pub extern "C" fn roc_kv_delete(key: RocStr) -> RocTry {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_log_info(message: RocStr) {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     tracing::info!("{}", sanitize_log(message.as_str()));
 }
 
@@ -1178,7 +1178,7 @@ pub extern "C" fn roc_log_info(message: RocStr) {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_log_warn")
+    unsafe(export_name = "__ambit_roc_host_roc_log_warn")
 )]
 #[cfg_attr(
     not(all(
@@ -1188,7 +1188,7 @@ pub extern "C" fn roc_log_info(message: RocStr) {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_log_warn(message: RocStr) {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     tracing::warn!("{}", sanitize_log(message.as_str()));
 }
 
@@ -1197,7 +1197,7 @@ pub extern "C" fn roc_log_warn(message: RocStr) {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_log_error")
+    unsafe(export_name = "__ambit_roc_host_roc_log_error")
 )]
 #[cfg_attr(
     not(all(
@@ -1207,7 +1207,7 @@ pub extern "C" fn roc_log_warn(message: RocStr) {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_log_error(message: RocStr) {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     tracing::error!("{}", sanitize_log(message.as_str()));
 }
 
@@ -1216,7 +1216,7 @@ pub extern "C" fn roc_log_error(message: RocStr) {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_http_send")
+    unsafe(export_name = "__ambit_roc_host_roc_http_send")
 )]
 #[cfg_attr(
     not(all(
@@ -1231,7 +1231,7 @@ pub extern "C" fn roc_http_send(
     headers: RocList<RocPair>,
     body: RocList<u8>,
 ) -> RocHttpResult {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     if request_timed_out() {
         return RocHttpResult {
             body: RocList::empty(),
@@ -1270,8 +1270,8 @@ pub extern "C" fn roc_http_send(
             ok: true,
         },
         Err(err) => {
-            if punk_roc_abi::request::deadline_elapsed() {
-                punk_roc_abi::request::mark_timeout();
+            if ambit_roc_abi::request::deadline_elapsed() {
+                ambit_roc_abi::request::mark_timeout();
             }
             RocHttpResult {
                 body: RocList::empty(),
@@ -1293,7 +1293,7 @@ pub extern "C" fn roc_http_send(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_pg_run")
+    unsafe(export_name = "__ambit_roc_host_roc_pg_run")
 )]
 #[cfg_attr(
     not(all(
@@ -1307,7 +1307,7 @@ pub extern "C" fn roc_pg_run(
     params: RocList<RocCell>,
     sql: RocStr,
 ) -> RocRun {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     if request_timed_out() {
         return run_failed(&DbError::new("57014", "request timed out"));
     }
@@ -1363,8 +1363,8 @@ pub extern "C" fn roc_pg_run(
             ok: true,
         },
         Err(e) => {
-            if punk_roc_abi::request::deadline_elapsed() {
-                punk_roc_abi::request::mark_timeout();
+            if ambit_roc_abi::request::deadline_elapsed() {
+                ambit_roc_abi::request::mark_timeout();
             }
             tracing::warn!(code = e.code.as_str(), "query failed: {}", e.message);
             run_failed(&e)
@@ -1379,7 +1379,7 @@ pub extern "C" fn roc_pg_run(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_pg_begin")
+    unsafe(export_name = "__ambit_roc_host_roc_pg_begin")
 )]
 #[cfg_attr(
     not(all(
@@ -1389,7 +1389,7 @@ pub extern "C" fn roc_pg_run(
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_pg_begin(settings: RocList<RocPair>) -> RocDone {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     if request_timed_out() {
         return RocDone::of(Err(DbError::new("57014", "request timed out")));
     }
@@ -1413,8 +1413,8 @@ pub extern "C" fn roc_pg_begin(settings: RocList<RocPair>) -> RocDone {
         });
         Ok(())
     });
-    if result.is_err() && punk_roc_abi::request::deadline_elapsed() {
-        punk_roc_abi::request::mark_timeout();
+    if result.is_err() && ambit_roc_abi::request::deadline_elapsed() {
+        ambit_roc_abi::request::mark_timeout();
     }
     RocDone::of(result)
 }
@@ -1425,7 +1425,7 @@ pub extern "C" fn roc_pg_begin(settings: RocList<RocPair>) -> RocDone {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_pg_commit")
+    unsafe(export_name = "__ambit_roc_host_roc_pg_commit")
 )]
 #[cfg_attr(
     not(all(
@@ -1435,7 +1435,7 @@ pub extern "C" fn roc_pg_begin(settings: RocList<RocPair>) -> RocDone {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_pg_commit() -> RocDone {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     if request_timed_out() {
         return RocDone::of(Err(DbError::new("57014", "request timed out")));
     }
@@ -1443,8 +1443,8 @@ pub extern "C" fn roc_pg_commit() -> RocDone {
         Some(open) => open.transaction.commit(),
         None => Err(DbError::new("25000", "no transaction is open")),
     };
-    if result.is_err() && punk_roc_abi::request::deadline_elapsed() {
-        punk_roc_abi::request::mark_timeout();
+    if result.is_err() && ambit_roc_abi::request::deadline_elapsed() {
+        ambit_roc_abi::request::mark_timeout();
     }
     RocDone::of(result)
 }
@@ -1455,7 +1455,7 @@ pub extern "C" fn roc_pg_commit() -> RocDone {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_pg_rollback")
+    unsafe(export_name = "__ambit_roc_host_roc_pg_rollback")
 )]
 #[cfg_attr(
     not(all(
@@ -1465,7 +1465,7 @@ pub extern "C" fn roc_pg_commit() -> RocDone {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_pg_rollback() -> RocDone {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     RocDone::of(match OPEN.with(|open| open.borrow_mut().take()) {
         Some(open) => {
             drop(open);
@@ -1482,7 +1482,7 @@ pub extern "C" fn roc_pg_rollback() -> RocDone {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_mongo_begin")
+    unsafe(export_name = "__ambit_roc_host_roc_mongo_begin")
 )]
 #[cfg_attr(
     not(all(
@@ -1492,7 +1492,7 @@ pub extern "C" fn roc_pg_rollback() -> RocDone {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_mongo_begin() -> RocDone {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     if request_timed_out() {
         return RocDone::of(Err(DbError::new("50", "request timed out")));
     }
@@ -1507,8 +1507,8 @@ pub extern "C" fn roc_mongo_begin() -> RocDone {
         *open = Some(app(|app| app.documents.begin())?);
         Ok(())
     });
-    if result.is_err() && punk_roc_abi::request::deadline_elapsed() {
-        punk_roc_abi::request::mark_timeout();
+    if result.is_err() && ambit_roc_abi::request::deadline_elapsed() {
+        ambit_roc_abi::request::mark_timeout();
     }
     RocDone::of(result)
 }
@@ -1519,7 +1519,7 @@ pub extern "C" fn roc_mongo_begin() -> RocDone {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_mongo_commit")
+    unsafe(export_name = "__ambit_roc_host_roc_mongo_commit")
 )]
 #[cfg_attr(
     not(all(
@@ -1529,7 +1529,7 @@ pub extern "C" fn roc_mongo_begin() -> RocDone {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_mongo_commit() -> RocDone {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     if request_timed_out() {
         return RocDone::of(Err(DbError::new("50", "request timed out")));
     }
@@ -1537,8 +1537,8 @@ pub extern "C" fn roc_mongo_commit() -> RocDone {
         Some(open) => open.commit(),
         None => Err(DbError::new("20", "no Mongo transaction is open")),
     };
-    if result.is_err() && punk_roc_abi::request::deadline_elapsed() {
-        punk_roc_abi::request::mark_timeout();
+    if result.is_err() && ambit_roc_abi::request::deadline_elapsed() {
+        ambit_roc_abi::request::mark_timeout();
     }
     RocDone::of(result)
 }
@@ -1549,7 +1549,7 @@ pub extern "C" fn roc_mongo_commit() -> RocDone {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_mongo_rollback")
+    unsafe(export_name = "__ambit_roc_host_roc_mongo_rollback")
 )]
 #[cfg_attr(
     not(all(
@@ -1559,7 +1559,7 @@ pub extern "C" fn roc_mongo_commit() -> RocDone {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_mongo_rollback() -> RocDone {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     RocDone::of(match OPEN_DOCUMENTS.with(|open| open.borrow_mut().take()) {
         Some(open) => open.rollback(),
         None => Err(DbError::new("20", "no Mongo transaction is open")),
@@ -1621,7 +1621,7 @@ enum MongoDone {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_mongo_run")
+    unsafe(export_name = "__ambit_roc_host_roc_mongo_run")
 )]
 #[cfg_attr(
     not(all(
@@ -1639,7 +1639,7 @@ pub extern "C" fn roc_mongo_run(
     skip: u64,
     limit: u64,
 ) -> RocMongo {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     if request_timed_out() {
         return RocMongo {
             count: 0,
@@ -1732,8 +1732,8 @@ pub extern "C" fn roc_mongo_run(
             ok: true,
         },
         Err(e) => {
-            if punk_roc_abi::request::deadline_elapsed() {
-                punk_roc_abi::request::mark_timeout();
+            if ambit_roc_abi::request::deadline_elapsed() {
+                ambit_roc_abi::request::mark_timeout();
             }
             tracing::warn!(
                 code = e.code.as_str(),
@@ -2008,7 +2008,7 @@ mod tests {
 
 #[cfg(test)]
 mod hosted_guard_tests {
-    /// Every hosted function holds `punk_roc_abi::request::hosted()` for its whole body: a trap
+    /// Every hosted function holds `ambit_roc_abi::request::hosted()` for its whole body: a trap
     /// must never jump over a hosted function's frame (ADR 0009). The runtime functions
     /// (`roc_alloc`, `roc_crashed`, ...) are not hosted functions.
     #[test]
@@ -2036,7 +2036,7 @@ mod hosted_guard_tests {
                 let first = body.trim_start().lines().next().unwrap_or("");
                 if !RUNTIME.contains(&name.as_str()) {
                     assert_eq!(
-                        first, "let _hosted = punk_roc_abi::request::hosted();",
+                        first, "let _hosted = ambit_roc_abi::request::hosted();",
                         "{file}: {name} must start with the hosted guard"
                     );
                 }
@@ -2047,7 +2047,7 @@ mod hosted_guard_tests {
 
     /// Every `roc_*` C ABI entry point in the server host (runtime hooks and hosted effects
     /// alike) must appear in `HOST_ENTRY_SYMBOLS` and export its Rust implementation under
-    /// `__punk_host_<name>` on Linux so Roc always enters through the disarming assembly shim
+    /// `__ambit_roc_host_<name>` on Linux so Roc always enters through the disarming assembly shim
     /// (ADR 0011).
     #[test]
     fn every_roc_entry_point_is_shimmed() {
@@ -2071,7 +2071,7 @@ mod hosted_guard_tests {
                     rest = after;
                     continue;
                 }
-                let want_attr = format!("unsafe(export_name = \"__punk_host_{name}\")");
+                let want_attr = format!("unsafe(export_name = \"__ambit_roc_host_{name}\")");
                 let recent = &prefix[prefix.len().saturating_sub(320)..];
                 assert!(
                     recent.contains(&want_attr),

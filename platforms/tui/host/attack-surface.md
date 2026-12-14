@@ -8,13 +8,14 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-tui`, for x86_64-unknown-linux-gnu
 
-31 crates ship: 0 from this workspace, 31 from outside it with 171,861 lines of Rust. 17 more run at build time.
+31 crates ship: 0 from this workspace, 31 from outside it with 171,862 lines of Rust. 17 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
 | allocator-api2 | 0.2.21 | crates.io | 7,466 | unsafe | - |
 | ambit-caps | 0.1.0 | git github.com/eelcoh/ambit | 73 |  | - |
 | ambit-caps-dir | 0.1.0 | git github.com/eelcoh/ambit | 285 |  | - |
+| ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 2,949 | unsafe | - |
 | ambit-tui | 0.1.0 | git github.com/eelcoh/ambit | 158 |  | - |
 | bitflags | 2.13.2 | crates.io | 3,131 | unsafe | - |
 | castaway | 0.2.4 | crates.io | 881 | unsafe | - |
@@ -31,7 +32,6 @@ What each program built here contains, and what runs while it's built. Generated
 | lru | 0.18.5 | crates.io | 2,940 | unsafe | - |
 | once_cell | 1.21.4 | crates.io | 2,381 | unsafe | - |
 | pin-project-lite | 0.2.18 | crates.io | 1,686 | unsafe | - |
-| punk-roc-abi | 0.1.0 | path | 2,948 | unsafe | - |
 | ratatui-core | 0.1.2 | crates.io | 23,757 |  | - |
 | ratatui-widgets | 0.3.2 | crates.io | 27,867 |  | - |
 | ryu | 1.0.23 | crates.io | 2,620 | unsafe | - |

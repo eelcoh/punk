@@ -91,7 +91,6 @@ jobs:
               - 'templates/**'
             hermit:
               - 'platforms/server/**'
-              - 'platforms/roc-abi/**'
               - 'test/hermit.sh'
               - 'test/hermit-mongo.sh'
               - 'examples/shortener-mongo/**'
@@ -105,7 +104,6 @@ jobs:
               - 'packages/**'
             container:
               - 'platforms/server/**'
-              - 'platforms/roc-abi/**'
               - 'tools/new/**'
               - 'templates/server/**'
               - 'tools/release/package.sh'

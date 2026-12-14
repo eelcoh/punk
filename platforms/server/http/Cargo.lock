@@ -5,17 +5,17 @@ version = 4
 [[package]]
 name = "ambit-caps"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
+source = "git+https://github.com/eelcoh/ambit?rev=8554c0082fd1c136010512a237a0aa0e61aef28a#8554c0082fd1c136010512a237a0aa0e61aef28a"
 
 [[package]]
 name = "ambit-caps-dir"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
+source = "git+https://github.com/eelcoh/ambit?rev=8554c0082fd1c136010512a237a0aa0e61aef28a#8554c0082fd1c136010512a237a0aa0e61aef28a"
 
 [[package]]
 name = "ambit-lockdown"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
+source = "git+https://github.com/eelcoh/ambit?rev=8554c0082fd1c136010512a237a0aa0e61aef28a#8554c0082fd1c136010512a237a0aa0e61aef28a"
 dependencies = [
  "ambit-caps-dir",
  "landlock",
@@ -24,9 +24,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ambit-roc-abi"
+version = "0.1.0"
+source = "git+https://github.com/eelcoh/ambit?rev=8554c0082fd1c136010512a237a0aa0e61aef28a#8554c0082fd1c136010512a237a0aa0e61aef28a"
+
+[[package]]
 name = "ambit-server"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=9f177cebfafab044173218e27967ebe55dc7dde6#9f177cebfafab044173218e27967ebe55dc7dde6"
+source = "git+https://github.com/eelcoh/ambit?rev=8554c0082fd1c136010512a237a0aa0e61aef28a#8554c0082fd1c136010512a237a0aa0e61aef28a"
 dependencies = [
  "http",
 ]
@@ -229,17 +234,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "punk-roc-abi"
-version = "0.1.0"
-
-[[package]]
 name = "punk-server"
 version = "0.1.0"
 dependencies = [
  "ambit-caps",
+ "ambit-roc-abi",
  "ambit-server",
  "hmac",
- "punk-roc-abi",
  "sha2",
  "tracing",
 ]

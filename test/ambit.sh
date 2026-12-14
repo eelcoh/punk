@@ -18,7 +18,6 @@ case "$CARGO_TARGET_DIR" in
 esac
 
 for dir in \
-    platforms/roc-abi \
     platforms/cli/host \
     platforms/server/host \
     platforms/server/http \

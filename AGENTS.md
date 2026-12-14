@@ -112,7 +112,7 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
   - `compiler` (`test/ci.sh compiler`): translator tests, CLI host setup,
     golden, migration history, fuzz (no DB services; 50k fuzz cases on
     `schedule`).
-  - `hosts` (`test/ci.sh hosts`): the 7 platform host crates + `test/server-abi`
+  - `hosts` (`test/ci.sh hosts`): the 6 platform host crates + `test/server-abi`
     (Postgres + Mongo).
   - `examples` (`test/ci.sh examples`): server and TUI example suites +
     benchmark patch check (Postgres + Mongo).
@@ -154,8 +154,7 @@ Path filters on PRs:
   server templates, + `container` for `tools/new/**` and `templates/server/**`).
 - `platforms/**`, `test/server-abi/**`: `build` + `compiler` + `hosts` +
   `examples` + `new` + `linux-arm` (+ `hermit` and `container` for
-  `platforms/server/**` and `platforms/roc-abi/**`, + `ambit` for
-  `platforms/**` and `test/ambit.sh`).
+  `platforms/server/**`, + `ambit` for `platforms/**` and `test/ambit.sh`).
 - `src/**`, `build.zig*`, `tools/release/punk.sh`, `packages/**`: all jobs
   except `ambit` (unless `platforms/**` also changed).
 - `.github/workflows/punk.yml`, `.github/actions/**`, `test/*.sh`: all jobs.

@@ -65,7 +65,7 @@ include = [
 allow_unsafe = true
 
 # Roc ABI memory layouts and refcounting.
-[pkg.punk-roc-abi]
+[pkg.ambit-roc-abi]
 allow_unsafe = true
 
 # --- Vendored Hermit patches (`platforms/server/hermit/vendor/*`) -------------------------------

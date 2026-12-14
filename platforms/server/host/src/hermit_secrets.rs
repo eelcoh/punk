@@ -531,13 +531,13 @@ fn parse_bundle(bytes: &[u8]) -> Result<BTreeMap<String, String>, String> {
         let Json::String(s) = value else {
             return Err(format!(
                 "secret channel: value for '{}' must be a string",
-                punk_roc_abi::sanitize_log(&key)
+                ambit_roc_abi::sanitize_log(&key)
             ));
         };
         if map.insert(key.clone(), s).is_some() {
             return Err(format!(
                 "secret channel: duplicate key '{}'",
-                punk_roc_abi::sanitize_log(&key)
+                ambit_roc_abi::sanitize_log(&key)
             ));
         }
     }

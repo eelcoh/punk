@@ -6,6 +6,7 @@ import Platform.Db
 import Platform.Uuid
 import Platform.Time exposing [Posix]
 import Platform.Log
+import Platform.Need
 import Platform.Secret
 import Platform.Sim
 import Json.Decode as D
@@ -199,17 +200,18 @@ expect toRoute (Http.request Get "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a/co
 -- ANCHOR: routes
 handle! : Settings -> Request => Response
 handle! config req =
-    case route! config req of
-        Ok response ->
-            response
+    Http.recover! storageFailure! (route! config) req
 
-        Err (PgErr problem) ->
-            Log.error! "storage failed (${problem.code}): ${problem.message}"
-            problemJson 503 "storage unavailable"
 
-        Err (RowErr problem) ->
-            Log.error! "a stored note doesn't fit: ${problem}"
-            problemJson 500 "internal error"
+storageFailure! problem =
+    case problem of
+        PgErr details ->
+            Log.error! "storage failed (${details.code}): ${details.message}"
+            Http.problem 503 "storage unavailable"
+
+        RowErr details ->
+            Log.error! "a stored note doesn't fit: ${details}"
+            Http.problem 500 "internal error"
 
 
 route! : Settings -> Request => Result Response _
@@ -219,26 +221,20 @@ route! config req =
             list! ()
 
         Just CreateNote ->
-            case user! config req of
-                Ok user ->
-                    create! user req.body
-
-                Err problem ->
-                    Ok (unauthorized! problem)
+            Http.with2!
+                (signedIn config)
+                (Need.body (D.parse newNote))
+                create!
+                req
 
         Just (ShowNote id) ->
             show! id
 
         Just (RemoveNote id) ->
-            case user! config req of
-                Ok user ->
-                    remove! user id
-
-                Err problem ->
-                    Ok (unauthorized! problem)
+            Http.with! (signedIn config) (fn user = remove! user id) req
 
         Nothing ->
-            Ok (problemJson 404 "not found")
+            Ok (Http.problem 404 "not found")
 
 
 -- ANCHOR_END: routes
@@ -319,10 +315,22 @@ expect bearer (Http.request Post "/notes") == Nothing
 
 -- A 401 that doesn't say what was wrong with the token: that is for the
 -- log, not for whoever sent it.
+signedIn config =
+    Need.custom
+        (fn req =
+            case user! config req of
+                Ok user ->
+                    Ok user
+
+                Err problem ->
+                    Err (unauthorized! problem)
+        )
+
+
 unauthorized! : Jwt.Error => Response
 unauthorized! problem =
     Log.info! "refused a token: ${tokenProblem problem}"
-    problemJson 401 "this needs a valid token"
+    Http.problem 401 "this needs a valid token"
 
 
 tokenProblem : Jwt.Error -> Str
@@ -370,38 +378,33 @@ list! () =
     found =
         try Db.run! allNotes
 
-    Ok (json 200 (E.list encodeNote found))
+    Ok (Http.json 200 (E.encode 0 (E.list encodeNote found)))
 
 
-create! : User -> List U8 => Result Response _
-create! user body =
-    case decodeBody newNote body of
-        Err problem ->
-            Ok (problemJson 400 problem)
+create! : User -> NewNote => Result Response _
+create! user new =
+    note =
+        { id = Uuid.generate! ()
+        , title = new.title
+        , body = new.body
+        , created = Time.now! ()
+        , owner = user.id
+        }
 
-        Ok new ->
-            note =
-                { id = Uuid.generate! ()
-                , title = new.title
-                , body = new.body
-                , created = Time.now! ()
-                , owner = user.id
-                }
+    _ =
+        try Db.runAs! user (Db.insert note notes)
 
-            _ =
-                try Db.runAs! user (Db.insert note notes)
-
-            Ok (json 201 (encodeNote note))
+    Ok (Http.json 201 (E.encode 0 (encodeNote note)))
 
 
 show! : Uuid => Result Response _
 show! id =
     case try Db.run! (findNote id) of
         Nothing ->
-            Ok (problemJson 404 "no note ${Uuid.toString id}")
+            Ok (Http.problem 404 "no note ${Uuid.toString id}")
 
         Just note ->
-            Ok (json 200 (encodeNote note))
+            Ok (Http.json 200 (E.encode 0 (encodeNote note)))
 
 
 remove! : User -> Uuid => Result Response _
@@ -410,51 +413,23 @@ remove! user id =
         try Db.runAs! user (removeNote id)
 
     if count == 0 then
-        Ok (problemJson 404 "no note ${Uuid.toString id}")
+        Ok (Http.problem 404 "no note ${Uuid.toString id}")
 
     else
-        Ok { status = 204, headers = [], body = [] }
+        Ok Http.noContent
 
 
 -- ANCHOR_END: handlers
 
--- ANCHOR: helpers
--- The body as JSON, decoded; the error says what was wrong.
-decodeBody : D.Decoder a -> List U8 -> Result a Str
-decodeBody decoder body =
-    case Str.fromUtf8 body of
-        Err _ ->
-            Err "the body is not UTF-8"
-
-        Ok text ->
-            D.decodeString decoder text
-                |> Result.mapError D.errorToString
-
-
-json : U16 -> Value -> Response
-json status value =
-    { status
-    , headers = [("content-type", "application/json")]
-    , body = Str.toUtf8 (E.encode 0 value)
-    }
-
-
-problemJson : U16 -> Str -> Response
-problemJson status message =
-    json status (E.object [("error", E.string message)])
-
-
--- ANCHOR_END: helpers
-
 -- ANCHOR: tests
 -- Tests next to the code: `punk test Notes.punk` runs them.
 expect
-    decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\", \"body\": \"2 litres\"}")
+    D.parse newNote "{\"title\": \"Milk\", \"body\": \"2 litres\"}"
         == Ok { title = "Milk", body = "2 litres" }
 
 
 expect
-    decodeBody newNote (Str.toUtf8 "{\"title\": \"Milk\"}")
+    D.parse newNote "{\"title\": \"Milk\"}"
         == Err "the value: Expecting an OBJECT with a field named `body`, but got {\"title\":\"Milk\"}"
 
 
@@ -657,7 +632,7 @@ refused! authorization why =
                 (noteJson "Secret plan" "none")
             )
 
-    Sim.equal! (why, 401, "{\"error\":\"this needs a valid token\"}") (why, answer.status, bodyText answer)
+    Sim.equal! (why, 401, "{\"title\":\"this needs a valid token\",\"status\":401}") (why, answer.status, bodyText answer)
 
 
 -- ANCHOR: as-user
@@ -705,7 +680,7 @@ bodyText response =
 -- The id of the note in a response.
 idOf : Response -> Str
 idOf response =
-    decodeBody (D.field "id" D.string) response.body
+    D.parse (D.field "id" D.string) (bodyText response)
         |> Result.withDefault "no id"
 
 -- ANCHOR_END: expects

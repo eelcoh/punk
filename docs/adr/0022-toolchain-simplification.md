@@ -255,3 +255,22 @@ unused sections. Both stripped executables returned HTTP 200 with
 Cargo produced a static PIE and the separate link produced a non-PIE
 executable. This manual link leaves the CLI release linker and the Linux
 musl Postgres variant to be verified.
+
+### Linux x86-64 musl Postgres link probe
+
+The same static link procedure also linked the Postgres host with a
+`punk build --target=x64musl` app archive and a separately compiled app-data
+object. Rust 1.97.1 built both host variants. For ring's C code, the build
+used Zig CC with the musl target, `CRATE_CC_NO_DEFAULTS=1`, and explicit
+`-O3 -fPIC -fno-sanitize=all` release flags. This kept the C objects
+compatible with the Cargo baseline's static PIE link.
+
+| Linux x86-64 musl Postgres artifact | Bytes after strip |
+| --- | ---: |
+| Per-app Cargo executable (static PIE) | 3,173,016 |
+| Separately linked executable (static non-PIE) | 3,071,656 |
+
+The separately linked musl host also ran the shared Postgres container
+fixture against local Postgres 17.12 on loopback with TLS disabled. It
+applied schema version 1, returned 201 for an insert, and returned the
+row on read. A direct SQL query confirmed persistence.

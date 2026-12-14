@@ -22,16 +22,27 @@ mkdir -p "$CARGO_TARGET_DIR"
 CARGO_TARGET_DIR=$(cd "$CARGO_TARGET_DIR" && pwd -P)
 export CARGO_TARGET_DIR
 
+elapsed() {
+    printf '%s: %s ms\n' "$1" "$(( ($(date +%s%N) - $2) / 1000000 ))"
+}
+
 for variant in http postgres; do
     app="$work/$variant"
     host="$work/host-$variant"
     set -- server
     if [ "$variant" = postgres ]; then set -- "$@" --db postgres; fi
     sh tools/new/new.sh "$@" "probe-$variant" "$app"
+    start=$(date +%s%N)
     (cd "$app" && "$compiler" check --schema src/Main.punk)
     (cd "$app/.punk/host" && cargo build --release --locked)
+    elapsed "$variant Cargo application build" "$start"
     python3 bench/server-host/prepare.py "$variant" "$app" "$host"
+    start=$(date +%s%N)
     (cd "$host" && cargo build --release --locked --lib)
+    elapsed "$variant reusable host build" "$start"
+    start=$(date +%s%N)
+    (cd "$app" && "$compiler" check --schema src/Main.punk)
+    python3 bench/server-host/prepare.py --app-data-only "$variant" "$app" "$host"
     (cd "$app" && "$compiler" build --target=x64glibc --output="$host/libapp.a" src/Main.punk)
 
     cc -c "$host/app-data.c" -o "$host/app-data.o"
@@ -40,6 +51,17 @@ for variant in http postgres; do
     binary="$work/prebuilt-$variant"
     cc -Wl,--gc-sections -o "$binary" "$host/app-data.o" -Wl,--start-group \
         "$archive" "$host/libapp.a" -Wl,--end-group -ldl -lpthread -lm
+    elapsed "$variant application build with reusable host" "$start"
+    if cc -Wl,--gc-sections -o "$binary.missing-data" -Wl,--start-group \
+        "$archive" "$host/libapp.a" -Wl,--end-group -ldl -lpthread -lm \
+        2>"$host/missing-data.log"; then
+        echo "$variant linked without mandatory app data" >&2
+        exit 1
+    fi
+    rg 'undefined reference to .*punk_app_capabilities' "$host/missing-data.log"
+    if [ "$variant" = postgres ]; then
+        rg 'undefined reference to .*punk_app_schema' "$host/missing-data.log"
+    fi
     strip -o "$work/cargo-$variant.stripped" "$baseline"
     strip -o "$binary.stripped" "$binary"
     wc -c "$archive" "$host/app-data.o" "$work/cargo-$variant.stripped" "$binary.stripped"

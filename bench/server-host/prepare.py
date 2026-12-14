@@ -12,7 +12,25 @@ def replace_once(text: str, old: str, new: str) -> str:
     return text.replace(old, new)
 
 
-def prepare(app: Path, output: Path, variant: str) -> None:
+def write_app_data(app: Path, output: Path, data: dict[str, str]) -> None:
+    with (output / "app-data.c").open("w") as obj:
+        for symbol, filename in data.items():
+            raw = (app / "src" / filename).read_bytes()
+            if not raw.strip() or b"\0" in raw:
+                raise ValueError(f"{filename} must contain nonempty NUL-free app data")
+            obj.write(f"const char punk_app_{symbol}[] = {{")
+            obj.write(",".join(str(byte) for byte in raw + b"\0"))
+            obj.write("};\n")
+
+
+def prepare(app: Path, output: Path, variant: str, app_data_only: bool) -> None:
+    data = {"capabilities": "capabilities.json"}
+    if variant == "postgres":
+        data["schema"] = "schema.sql"
+    if app_data_only:
+        write_app_data(app, output, data)
+        return
+
     host = app / ".punk" / "host"
     shutil.copytree(host, output, ignore=shutil.ignore_patterns("target", "vendor"))
     (output / "build.rs").unlink()
@@ -27,28 +45,17 @@ def prepare(app: Path, output: Path, variant: str) -> None:
 
     library = output / "src" / "lib.rs"
     source = library.read_text()
-    data = {"capabilities": "capabilities.json"}
-    if variant == "postgres":
-        data["schema"] = "schema.sql"
-
     declarations = []
-    with (output / "app-data.c").open("w") as obj:
-        for symbol, filename in data.items():
-            name = f"punk_app_{symbol}"
-            raw = (app / "src" / filename).read_bytes()
-            if b"\0" in raw:
-                raise ValueError(f"{filename} contains a NUL byte")
-            obj.write(f"const char {name}[] = {{")
-            obj.write(",".join(str(byte) for byte in raw + b"\0"))
-            obj.write("};\n")
-            const = symbol.upper()
-            source = replace_once(
-                source,
-                f'pub const {const}: &str = include_str!(concat!(env!("OUT_DIR"), "/{filename}"));',
-                f"pub fn {symbol}() -> &'static str {{ app_text(core::ptr::addr_of!({name})) }}",
-            )
-            source = re.sub(rf"\b{const}\b", f"{symbol}()", source)
-            declarations.append(f"    static {name}: core::ffi::c_char;")
+    for symbol, filename in data.items():
+        name = f"punk_app_{symbol}"
+        const = symbol.upper()
+        source = replace_once(
+            source,
+            f'pub const {const}: &str = include_str!(concat!(env!("OUT_DIR"), "/{filename}"));',
+            f"pub fn {symbol}() -> &'static str {{ app_text(core::ptr::addr_of!({name})) }}",
+        )
+        source = re.sub(rf"\b{const}\b", f"{symbol}()", source)
+        declarations.append(f"    static {name}: core::ffi::c_char;")
 
     main = output / "src" / "main.rs"
     native = output / "src" / "native.rs"
@@ -90,5 +97,6 @@ if __name__ == "__main__":
     parser.add_argument("variant", choices=("http", "postgres"))
     parser.add_argument("app", type=Path, help="fresh project generated from the checkout")
     parser.add_argument("output", type=Path, help="new directory for the probe crate")
+    parser.add_argument("--app-data-only", action="store_true")
     args = parser.parse_args()
-    prepare(args.app, args.output, args.variant)
+    prepare(args.app, args.output, args.variant, args.app_data_only)

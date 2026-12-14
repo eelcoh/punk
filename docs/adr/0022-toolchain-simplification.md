@@ -168,10 +168,32 @@ test and container checks.
 Reproduce the native Linux GNU comparison from the repository root with
 `sh bench/server-host/linux-gnu.sh NEW_OUTPUT_DIRECTORY`. The script builds
 the two checkout scaffolds in a scratch directory, prepares separate host
-and app-data objects, and prints the sizes before any runtime checks.
+and app-data objects, measures wall time and size, and checks that omitting
+the app-data object fails to link with the expected undefined symbols.
 Set `PUNK` to an absolute compiler path if the checkout binary is elsewhere.
 
+One run with a warm shared dependency cache and fresh app directories gave
+the following times from scaffold to executable, excluding scaffolding and
+stripping. Both app timings include schema and capability checks. The
+reusable host build is measured separately and excludes probe source preparation.
+
+| GNU scaffold | Cargo app build | Reusable host build | App build with existing host |
+| --- | ---: | ---: | ---: |
+| HTTP | 12.21 s | 8.68 s | 1.67 s |
+| Postgres | 24.54 s | 21.52 s | 1.57 s |
+
 ### Linux GNU link probe
+
+For the release path, `punk build` would derive the capability report and
+schema from the same checked app inputs used to compile the Punk archive.
+It would enforce that derived capabilities are a subset of those declared
+in `punk.toml` before emitting the app-data object. The linker would require
+the app-data symbols, and the stable host startup entry would verify the
+payload before starting the listener. Missing or invalid metadata would
+fail the build or startup. Startup would apply Landlock and seccomp using
+the validated policy before accepting requests. The release host would use
+the stable crate entry described in ADR 0023. The probe rewrites the
+scaffold with regular expressions to exercise the link on today's crate.
 
 A scratch HTTP scaffold compiled its native host as a Rust static library
 with a C `main` entry. The host build used an empty capability manifest and
@@ -215,8 +237,6 @@ unused sections. Both stripped executables returned HTTP 200 with
 | Per-app Cargo executable | 952,864 |
 | Separately linked executable | 900,456 |
 
-The separately linked binary was 5.5% smaller. Cargo produced a static PIE
-and the separate link produced a non-PIE executable, so the table compares
-the two build outputs and does not isolate the effect of prebuilding the
-host. This manual link leaves the CLI release linker and the Linux musl
-Postgres variant to be verified.
+Cargo produced a static PIE and the separate link produced a non-PIE
+executable. This manual link leaves the CLI release linker and the Linux
+musl Postgres variant to be verified.

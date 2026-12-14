@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "ambit-roc-abi"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=c1eb2274b6f1d237614fd70a98140d18e7e8357f#c1eb2274b6f1d237614fd70a98140d18e7e8357f"
+source = "git+https://github.com/eelcoh/ambit?rev=8554c0082fd1c136010512a237a0aa0e61aef28a#8554c0082fd1c136010512a237a0aa0e61aef28a"
 
 [[package]]
 name = "cc"

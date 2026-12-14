@@ -1,8 +1,13 @@
 # Install punk on a Mac
 
-You need a terminal (Terminal.app is fine) and an internet connection. These
-steps are for macOS on Apple silicon or Intel. On Linux, use your package
-manager instead of Homebrew; the rest is the same.
+You need a terminal (Terminal.app is fine) and an internet connection. Prebuilt
+releases support **macOS on Apple silicon** and **Linux (x86-64 and arm64)**. On
+Linux, use your package manager instead of Homebrew; the rest is the same.
+
+Prebuilt releases are not published for Intel Macs (`macos-x86_64`), and Apple
+silicon builds cannot run on Intel hardware. On an Intel Mac, build punk from
+source using Zig 0.17.1 and Rust (`zig build` and `sh test/setup.sh`); see
+[Build the compiler from source](https://github.com/eelcoh/punk#build-the-compiler-from-source).
 
 ## punk
 

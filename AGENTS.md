@@ -173,4 +173,4 @@ Other workflows:
   including `linux-arm`, to test changes). Manual `workflow_dispatch` runs
   are for release trials (with an optional `runners` filter and dispatch-only
   concurrency cancellation); tag pushes (`v*`) always run the full uncached
-  4-runner ReleaseSafe release matrix and never cancel.
+  3-runner ReleaseSafe release matrix and never cancel.

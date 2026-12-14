@@ -66,7 +66,7 @@ allow_apis = ["net"]
 allow_unsafe = true
 
 # Roc ABI memory layouts and refcounting.
-[pkg.punk-roc-abi]
+[pkg.ambit-roc-abi]
 allow_unsafe = true
 
 # --- TLS and cryptography (rustls + ring, no OS APIs at runtime) --------------------------------

@@ -57,7 +57,7 @@ include = [
 allow_unsafe = true
 
 # Roc ABI memory layouts and refcounting.
-[pkg.punk-roc-abi]
+[pkg.ambit-roc-abi]
 allow_unsafe = true
 
 # --- Ratatui layout, collections, and formatting internals (no OS APIs) -------------------------

@@ -52,7 +52,7 @@ include = [
 
 # Roc ABI memory layouts, allocation tracking, and inline-assembly request crash boundaries.
 # `terminate`: exits on OOM or memory-limit overflow outside a request boundary.
-[pkg.punk-roc-abi]
+[pkg.ambit-roc-abi]
 allow_unsafe = true
 allow_apis = ["terminate"]
 

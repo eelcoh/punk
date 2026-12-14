@@ -61,7 +61,6 @@ stage_platforms_in_context() {
     kind=$2
     dest="$app_dir/.punk/platforms"
     mkdir -p "$dest/server"
-    cp -R "$root/platforms/roc-abi" "$dest/roc-abi"
     cp -R "$root/platforms/server/host" "$dest/server/host"
     if [ "$kind" = postgres ]; then
         cp -R "$root/platforms/server/postgres" "$dest/server/postgres"

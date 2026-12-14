@@ -65,7 +65,6 @@ run_compiler() {
 }
 
 run_hosts() {
-    (cd platforms/roc-abi && cargo test --locked)
     (cd platforms/cli/host && cargo test --locked)
     (cd platforms/server/host && cargo test --locked)
     (cd platforms/server/http && cargo test --locked)

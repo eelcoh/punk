@@ -54,7 +54,7 @@ about productivity, measured in K3, not a security promise.
                                   │   │                                              │
                                   │   ▼  ②                                           │
                                   │ punk host (Rust, platforms/server/host):         │
-                                  │ Request/Response as Roc values (roc-abi),        │
+                                  │ Request/Response as Roc values (`ambit-roc-abi`),│
                                   │ checks the response, hosted effects              │
                                   └───┬─────────────────────────────────▲────────────┘
                                       │ ③ the app's entry point         │ hosted functions:
@@ -97,7 +97,7 @@ anything wrong. They are the parts to review, test and keep small.
 |-----------|-------|-------------------|------------|
 | punk translator and checks | `src/punk/` (`translate.zig`, `rules.zig`, `query.zig`, `rawsql.zig`, `migrate.zig`) | the design rules, the SQL the query language generates, the RLS policies | Zig, ~15k lines |
 | Roc compiler, at a pinned commit | eelcoh/roc `punkroc` | type checking, code generation, the builtins (`Str`, `List`, numbers) | large; upstream moves fast |
-| Roc ABI | `platforms/roc-abi` | Roc layouts, refcounts, allocation accounting and request isolation | Rust and assembly |
+| Roc ABI | `ambit-roc-abi` (`eelcoh/ambit` `roc/abi` at the pinned commit) | Roc layouts, refcounts, allocation accounting and request isolation | Rust and assembly |
 | Platform hosts | `platforms/*/host`, `platforms/server/{postgres,mongo}` | every effect, the RLS settings, the response checks, the secret | Rust |
 | Platform modules | `platforms/*/*.roc` | the types the app sees (`Secret` is opaque, `Sql.Query` only from a literal) | Roc |
 | ambit | eelcoh/ambit at a pinned commit | HTTP server and its limits, capabilities, `Lockdown` | Rust; its own `attack-surface.md` |
@@ -259,7 +259,7 @@ A client makes the server slow, or stops it.
   [Stack overflow #157](https://github.com/eelcoh/punk/issues/157)
 - **Evidence.** ambit's `limits_and_rejections` and Hermit acceptance tests,
   the server host's request-body, timeout, and entry-shim completeness tests,
-  `punk-roc-abi`'s guard-page recovery and fatal-signal subprocess tests, the
+  `ambit-roc-abi`'s guard-page recovery and fatal-signal subprocess tests, the
   Postgres, Mongo, and outbound HTTP deadline tests, and `test/server-abi` for
   overflow, stack exhaustion with transaction rollback, memory limits, request
   timeouts (CPU loops, Postgres and Mongo cancellation with rollback),
@@ -338,7 +338,7 @@ wrong layout.
 
 - **Promise.** None beyond "we test it". This is the TCB.
 - **How it is contained.** All raw memory access is in one crate
-  (`platforms/roc-abi`), which mirrors Roc's `str.zig`/`list.zig` and asserts
+  (`ambit-roc-abi` in `eelcoh/ambit` `roc/abi`), which mirrors Roc's `str.zig`/`list.zig` and asserts
   64-bit little-endian. A server checks that each request frees what it
   allocated (`thread_live_bytes`). Upstream Roc is merged only behind the
   golden tests and the server spec. The sandbox (T5) limits what a memory
@@ -348,7 +348,7 @@ wrong layout.
   [#48](https://github.com/eelcoh/punk/issues/48)
 - **Evidence.** Golden and translator unit tests. `test/fuzz.sh` exercises
   translation, formatting, `punk check --json` fixes, generated and raw SQL,
-  and JSON. `punk-roc-abi` unit tests exercise randomized allocation and
+  and JSON. `ambit-roc-abi` unit tests exercise randomized allocation and
   Roc value round trips with leak checks.
   [Fuzz coverage #93](https://github.com/eelcoh/punk/issues/93)
 
@@ -387,10 +387,11 @@ A dependency, the compiler or the toolchain is replaced or changes under us.
     `PUNK_INSTALL_SHA256` (verifying `install.sh` by SHA-256 before running
     it, failing closed if unset), and `install.sh` checks the release archive
     against `SHA256SUMS`.
-  - punk's host crates (`platforms/roc-abi`, `platforms/cli/host`,
+  - punk's host crates (`platforms/cli/host`,
     `platforms/server/{host,http,postgres,mongo,hermit}`, `platforms/tui/host`,
     and `platforms/cli/hermit`'s report) run `cargo ambit check` (from the
-    pinned `eelcoh/ambit` commit) in CI (`sh test/ambit.sh`): `cackle.toml`
+    pinned `eelcoh/ambit` commit) in CI (`sh test/ambit.sh`), and `ambit-roc-abi`
+    runs the same checks in `eelcoh/ambit`'s `roc/` workspace: `cackle.toml`
     enforces per-crate `unsafe` and std API permissions inside Bubblewrap, and
     committed `attack-surface.md` reports cover Linux and Hermit targets
     (including the four vendored crates under `platforms/server/hermit/vendor`),
@@ -485,7 +486,7 @@ continue to write program output as supplied.
 - **The sandbox**: ambit's lockdown tests and acceptance runs.
 - **Fuzzing**: `test/fuzz.sh` for the translator, formatter, fixes, SQL
   checks and JSON. The SQL property tests verify that generated queries
-  keep values in parameters. `cargo test` in `platforms/roc-abi` covers the
+  keep values in parameters. `cargo test` in `ambit-roc-abi` covers the
   allocator and Roc value handling.
 - **Simulations**: `expect!` tests and `Sim.together!` deterministic
   simulations on ambit's `sim` backend (K5).

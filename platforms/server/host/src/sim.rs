@@ -28,7 +28,7 @@
 use std::cell::RefCell;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use punk_roc_abi::{RocList, RocPair, RocStr};
+use ambit_roc_abi::{RocList, RocPair, RocStr};
 
 use crate::{DbError, OPEN, OPEN_DOCUMENTS, RocResponse};
 
@@ -56,12 +56,12 @@ pub struct RocRequest {
 }
 
 // SAFETY: it holds lists and `Str`s.
-unsafe impl punk_roc_abi::Element for RocRequest {
+unsafe impl ambit_roc_abi::Element for RocRequest {
     const REFCOUNTED: bool = true;
 }
 
 // SAFETY: it holds two lists.
-unsafe impl punk_roc_abi::Element for RocResponse {
+unsafe impl ambit_roc_abi::Element for RocResponse {
     const REFCOUNTED: bool = true;
 }
 
@@ -197,7 +197,7 @@ fn not_simulated() -> RocResponse {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_sim_request")
+    unsafe(export_name = "__ambit_roc_host_roc_sim_request")
 )]
 #[cfg_attr(
     not(all(
@@ -213,7 +213,7 @@ pub extern "C" fn roc_sim_request(
     headers: RocList<RocPair>,
     body: RocList<u8>,
 ) -> RocResponse {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     if let Some(response) = world::request(&method, &path, &query, &headers, &body) {
         return response;
@@ -227,7 +227,7 @@ pub extern "C" fn roc_sim_request(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_sim_together")
+    unsafe(export_name = "__ambit_roc_host_roc_sim_together")
 )]
 #[cfg_attr(
     not(all(
@@ -237,7 +237,7 @@ pub extern "C" fn roc_sim_request(
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_sim_together(requests: RocList<RocRequest>) -> RocList<RocResponse> {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     if let Some(responses) = world::together(requests.as_slice()) {
         return responses;
@@ -256,7 +256,7 @@ pub extern "C" fn roc_sim_together(requests: RocList<RocRequest>) -> RocList<Roc
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_sim_advance")
+    unsafe(export_name = "__ambit_roc_host_roc_sim_advance")
 )]
 #[cfg_attr(
     not(all(
@@ -266,7 +266,7 @@ pub extern "C" fn roc_sim_together(requests: RocList<RocRequest>) -> RocList<Roc
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_sim_advance(milliseconds: i64) {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     world::advance(milliseconds);
     let _ = milliseconds;
@@ -277,7 +277,7 @@ pub extern "C" fn roc_sim_advance(milliseconds: i64) {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_sim_down")
+    unsafe(export_name = "__ambit_roc_host_roc_sim_down")
 )]
 #[cfg_attr(
     not(all(
@@ -287,7 +287,7 @@ pub extern "C" fn roc_sim_advance(milliseconds: i64) {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_sim_down(part: u8) {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     world::set(part, true);
     let _ = part;
@@ -298,7 +298,7 @@ pub extern "C" fn roc_sim_down(part: u8) {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_sim_up")
+    unsafe(export_name = "__ambit_roc_host_roc_sim_up")
 )]
 #[cfg_attr(
     not(all(
@@ -308,7 +308,7 @@ pub extern "C" fn roc_sim_down(part: u8) {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_sim_up(part: u8) {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     world::set(part, false);
     let _ = part;
@@ -319,7 +319,7 @@ pub extern "C" fn roc_sim_up(part: u8) {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_sim_http_reply")
+    unsafe(export_name = "__ambit_roc_host_roc_sim_http_reply")
 )]
 #[cfg_attr(
     not(all(
@@ -335,7 +335,7 @@ pub extern "C" fn roc_sim_http_reply(
     headers: RocList<RocPair>,
     body: RocList<u8>,
 ) {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     world::http_reply(
         method.as_str(),
@@ -352,7 +352,7 @@ pub extern "C" fn roc_sim_http_reply(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_sim_failed")
+    unsafe(export_name = "__ambit_roc_host_roc_sim_failed")
 )]
 #[cfg_attr(
     not(all(
@@ -362,7 +362,7 @@ pub extern "C" fn roc_sim_http_reply(
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_sim_failed(message: RocStr) {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     world::failed(message.as_str());
     let _ = message;
@@ -373,7 +373,7 @@ pub extern "C" fn roc_sim_failed(message: RocStr) {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_sim_seed")
+    unsafe(export_name = "__ambit_roc_host_roc_sim_seed")
 )]
 #[cfg_attr(
     not(all(
@@ -383,7 +383,7 @@ pub extern "C" fn roc_sim_failed(message: RocStr) {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_sim_seed() -> u64 {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     if let Some(seed) = world::seed() {
         return seed;
@@ -396,7 +396,7 @@ pub extern "C" fn roc_sim_seed() -> u64 {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_sim_migrate")
+    unsafe(export_name = "__ambit_roc_host_roc_sim_migrate")
 )]
 #[cfg_attr(
     not(all(
@@ -406,7 +406,7 @@ pub extern "C" fn roc_sim_seed() -> u64 {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_sim_migrate(version: i64) {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     world::migrate(version);
     let _ = version;
@@ -417,7 +417,7 @@ pub extern "C" fn roc_sim_migrate(version: i64) {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_sim_sql")
+    unsafe(export_name = "__ambit_roc_host_roc_sim_sql")
 )]
 #[cfg_attr(
     not(all(
@@ -427,7 +427,7 @@ pub extern "C" fn roc_sim_migrate(version: i64) {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_sim_sql(sql: RocStr) {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     #[cfg(feature = "sim")]
     world::sql(sql.as_str());
     let _ = sql;
@@ -439,7 +439,7 @@ pub extern "C" fn roc_sim_sql(sql: RocStr) {
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    unsafe(export_name = "__punk_host_roc_sim_signed_token")
+    unsafe(export_name = "__ambit_roc_host_roc_sim_signed_token")
 )]
 #[cfg_attr(
     not(all(
@@ -449,7 +449,7 @@ pub extern "C" fn roc_sim_sql(sql: RocStr) {
     unsafe(no_mangle)
 )]
 pub extern "C" fn roc_sim_signed_token(claims: RocStr, key: RocStr) -> RocStr {
-    let _hosted = punk_roc_abi::request::hosted();
+    let _hosted = ambit_roc_abi::request::hosted();
     RocStr::new(&signed_token(key.as_str(), claims.as_str()))
 }
 
@@ -493,8 +493,8 @@ mod world {
     use std::time::{Duration, UNIX_EPOCH};
 
     use ambit_caps_sim::{Faults, MemKv, SeededRandom, SimClock};
+    use ambit_roc_abi::{RocList, RocPair, RocStr};
     use ambit_server::http;
-    use punk_roc_abi::{RocList, RocPair, RocStr};
 
     use super::{RocRequest, Scheduler, set_turn};
     use crate::documents::{Change, Doc, Documents, DocumentsTransaction, Filter, Search, Stage};
@@ -534,7 +534,7 @@ mod world {
     }
 
     // SAFETY: it holds a `Str` and a list.
-    unsafe impl punk_roc_abi::Element for RocSimulation {
+    unsafe impl ambit_roc_abi::Element for RocSimulation {
         const REFCOUNTED: bool = true;
     }
 

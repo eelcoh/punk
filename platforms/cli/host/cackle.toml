@@ -61,7 +61,7 @@ include = [
 allow_unsafe = true
 
 # Roc ABI memory layouts and refcounting.
-[pkg.punk-roc-abi]
+[pkg.ambit-roc-abi]
 allow_unsafe = true
 
 # --- Directory capability, OS syscalls, and Linux lockdown (from ambit-cli-native) --------------

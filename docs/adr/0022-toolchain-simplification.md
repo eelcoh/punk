@@ -165,6 +165,12 @@ These are native GNU baseline measurements. The spike still needs equivalent
 Linux musl and macOS baselines, prebuilt host results, and the no-Rust build,
 test and container checks.
 
+Reproduce the native Linux GNU comparison from the repository root with
+`sh bench/server-host/linux-gnu.sh NEW_OUTPUT_DIRECTORY`. The script builds
+the two checkout scaffolds in a scratch directory, prepares separate host
+and app-data objects, and prints the sizes before any runtime checks.
+Set `PUNK` to an absolute compiler path if the checkout binary is elsewhere.
+
 ### Linux GNU link probe
 
 A scratch HTTP scaffold compiled its native host as a Rust static library

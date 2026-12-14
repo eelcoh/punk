@@ -1,0 +1,94 @@
+"""Turn a generated checkout scaffold into a native static host for the #211 probe."""
+
+import argparse
+import re
+import shutil
+from pathlib import Path
+
+
+def replace_once(text: str, old: str, new: str) -> str:
+    if text.count(old) != 1:
+        raise ValueError(f"expected one scaffold occurrence of {old!r}")
+    return text.replace(old, new)
+
+
+def prepare(app: Path, output: Path, variant: str) -> None:
+    host = app / ".punk" / "host"
+    shutil.copytree(host, output, ignore=shutil.ignore_patterns("target", "vendor"))
+    (output / "build.rs").unlink()
+
+    manifest = output / "Cargo.toml"
+    source = replace_once(manifest.read_text(), "[lib]\n", '[lib]\ncrate-type = ["staticlib"]\n')
+    package = re.search(r'^name = "([a-zA-Z0-9_-]+)"$', source, re.MULTILINE)
+    if package is None:
+        raise ValueError("could not find the scaffold's crate name")
+    crate = package[1].replace("-", "_")
+    manifest.write_text(re.sub(r"(?m)^\[\[bin\]\]\n(?:(?!\[).*\n)*", "", source))
+
+    library = output / "src" / "lib.rs"
+    source = library.read_text()
+    data = {"capabilities": "capabilities.json"}
+    if variant == "postgres":
+        data["schema"] = "schema.sql"
+
+    declarations = []
+    with (output / "app-data.c").open("w") as obj:
+        for symbol, filename in data.items():
+            name = f"punk_app_{symbol}"
+            raw = (app / "src" / filename).read_bytes()
+            if b"\0" in raw:
+                raise ValueError(f"{filename} contains a NUL byte")
+            obj.write(f"const char {name}[] = {{")
+            obj.write(",".join(str(byte) for byte in raw + b"\0"))
+            obj.write("};\n")
+            const = symbol.upper()
+            source = replace_once(
+                source,
+                f'pub const {const}: &str = include_str!(concat!(env!("OUT_DIR"), "/{filename}"));',
+                f"pub fn {symbol}() -> &'static str {{ app_text(core::ptr::addr_of!({name})) }}",
+            )
+            source = re.sub(rf"\b{const}\b", f"{symbol}()", source)
+            declarations.append(f"    static {name}: core::ffi::c_char;")
+
+    main = output / "src" / "main.rs"
+    native = output / "src" / "native.rs"
+    if variant == "postgres":
+        main.replace(native)
+    else:
+        main.unlink()
+    wiring = native.read_text()
+    wiring = wiring.replace("use std::process::ExitCode;\n", "")
+    wiring = re.sub(r"(?m)^(pub )?fn main\(\) -> (std::process::)?ExitCode", "pub fn main() -> i32", wiring)
+    wiring = re.sub(r"(std::process::)?ExitCode::SUCCESS", "0", wiring)
+    wiring = re.sub(r"(std::process::)?ExitCode::FAILURE", "1", wiring)
+    for symbol in data:
+        wiring = wiring.replace(f"{crate}::{symbol.upper()}", f"crate::{symbol}()")
+    native.write_text(wiring.replace(f"{crate}::", "crate::"))
+
+    library.write_text(
+        source
+        + '\nunsafe extern "C" {\n' + "\n".join(declarations) + "\n}\n"
+        + """
+
+fn app_text(ptr: *const core::ffi::c_char) -> &'static str {
+    // The probe's generated C object supplies immutable, NUL-terminated UTF-8.
+    unsafe { std::ffi::CStr::from_ptr(ptr) }.to_str().expect("invalid app data")
+}
+
+mod native;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn main() -> i32 {
+    native::main()
+}
+"""
+    )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("variant", choices=("http", "postgres"))
+    parser.add_argument("app", type=Path, help="fresh project generated from the checkout")
+    parser.add_argument("output", type=Path, help="new directory for the probe crate")
+    args = parser.parse_args()
+    prepare(args.app, args.output, args.variant)

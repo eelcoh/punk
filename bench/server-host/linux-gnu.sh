@@ -58,9 +58,9 @@ for variant in http postgres; do
         echo "$variant linked without mandatory app data" >&2
         exit 1
     fi
-    rg 'undefined reference to .*punk_app_capabilities' "$host/missing-data.log"
+    grep -E 'undefined reference to .*punk_app_capabilities' "$host/missing-data.log"
     if [ "$variant" = postgres ]; then
-        rg 'undefined reference to .*punk_app_schema' "$host/missing-data.log"
+        grep -E 'undefined reference to .*punk_app_schema' "$host/missing-data.log"
     fi
     strip -o "$work/cargo-$variant.stripped" "$baseline"
     strip -o "$binary.stripped" "$binary"

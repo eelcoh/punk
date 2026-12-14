@@ -231,6 +231,13 @@ the inserted row. This run used loopback with TLS disabled. The runner
 reported seccomp active and Landlock unavailable. The generated-image
 smoke test and the full confinement check remain pending.
 
+To repeat the database smoke test, run `sh bench/server-host/postgres-smoke.sh
+GNU_PROBE_DIRECTORY` after the GNU comparison. Set `DATABASE_OWNER_URL` and
+`DATABASE_URL` for an empty disposable database with a separate app role.
+Use the same `PUNK` and `CARGO_TARGET_DIR` as the comparison and have `psql`
+on `PATH`. The smoke script reuses the existing host archive and the same
+fixture as the container test.
+
 ### Linux x86-64 musl HTTP link probe
 
 Rust 1.97.1 built the Cargo baseline and the separate HTTP host archive for

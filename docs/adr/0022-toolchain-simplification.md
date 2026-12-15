@@ -150,7 +150,11 @@ Do **B now and C as a spike**, then make C the default if the spike passes.
 ## Prebuilt server host spike (#211, draft measurements)
 
 The prebuilt server release targets are Linux x86-64 and arm64 (musl) and
-macOS arm64. Following #247, macOS x86-64 remains a source-build target
+macOS arm64. The proposed Linux prebuilt archives are musl-only so the
+resulting static server executable can run across Linux distributions.
+The GNU probes measure the link approach against the existing GNU build.
+The current release archives and Cargo source build still use their
+existing toolchains. Following #247, macOS x86-64 remains a source-build target
 with Rust. The release linker should detect the missing Intel macOS
 prebuilt host before linking and direct users to the Cargo-backed source
 build and `punk doctor`. The existing `Darwin-x86_64` case in
@@ -313,3 +317,22 @@ toolchain, and verified migration and write/read against a fresh database.
 This covers the manual app build using a prebuilt host. The generated
 scaffold's regular `punk test` and release executable link still need
 verification without Rust.
+
+### Linux arm64 musl Postgres link probe
+
+Rust 1.97.1 cross-compiled the Cargo baseline and host archive for
+`aarch64-unknown-linux-musl`. The baseline used Rust's bundled LLD.
+Zig CC compiled ring with the same explicit C flags as the x86-64 probe,
+then linked the host, the `--target=arm64musl` app archive, app data, and
+the Rust toolchain's `libunwind.a`. Both outputs were static AArch64
+executables and were stripped with the same GNU AArch64 strip tool.
+
+| Linux arm64 musl Postgres artifact | Bytes after strip |
+| --- | ---: |
+| Per-app Cargo executable | 2,683,320 |
+| Separately linked executable | 2,684,472 |
+
+The linked shared fixture applied schema version 1 against local Postgres
+under QEMU user-mode emulation. QEMU returned ENOSYS for seccomp, and the
+server stopped before listening. The HTTP smoke and confinement checks
+still need a native ARM Linux runner.

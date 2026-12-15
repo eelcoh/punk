@@ -149,6 +149,14 @@ Do **B now and C as a spike**, then make C the default if the spike passes.
 
 ## Prebuilt server host spike (#211, draft measurements)
 
+The prebuilt server release targets are Linux x86-64 and arm64 (musl) and
+macOS arm64. Following #247, macOS x86-64 remains a source-build target
+with Rust. The release linker should detect the missing Intel macOS
+prebuilt host before linking and direct users to the Cargo-backed source
+build and `punk doctor`. The existing `Darwin-x86_64` case in
+`test/setup.sh` still selects `x64mac` and `x86_64-apple-darwin` for source
+builds.
+
 The starting point is the locked per-app Cargo build of a fresh server
 scaffold. On Linux x86-64 GNU with Rust 1.97.1, the default release profile
 produced the following executable sizes. The dependency counts are distinct

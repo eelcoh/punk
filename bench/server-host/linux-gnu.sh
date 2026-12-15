@@ -62,6 +62,23 @@ for variant in http postgres; do
     if [ "$variant" = postgres ]; then
         grep -E 'undefined reference to .*punk_app_schema' "$host/missing-data.log"
     fi
+    for symbol in capabilities schema; do
+        if [ "$symbol" = schema ] && [ "$variant" != postgres ]; then continue; fi
+        sed "s/^const char punk_app_${symbol}\[\] = .*/const char punk_app_${symbol}[] = {0};/" \
+            "$host/app-data.c" >"$host/empty-$symbol.c"
+        cc -c "$host/empty-$symbol.c" -o "$host/empty-$symbol.o"
+        cc -Wl,--gc-sections -o "$binary.empty-$symbol" "$host/empty-$symbol.o" -Wl,--start-group \
+            "$archive" "$host/libapp.a" -Wl,--end-group -ldl -lpthread -lm
+        if timeout 5 "$binary.empty-$symbol" 2>"$host/empty-$symbol.log"; then
+            echo "$variant started with empty $symbol data" >&2
+            exit 1
+        fi
+        case "$symbol" in
+            capabilities) filename=capabilities.json ;;
+            schema) filename=schema.sql ;;
+        esac
+        grep -Fx "missing linked app data: $filename" "$host/empty-$symbol.log"
+    done
     strip -o "$work/cargo-$variant.stripped" "$baseline"
     strip -o "$binary.stripped" "$binary"
     wc -c "$archive" "$host/app-data.o" "$work/cargo-$variant.stripped" "$binary.stripped"

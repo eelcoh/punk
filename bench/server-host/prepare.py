@@ -46,6 +46,7 @@ def prepare(app: Path, output: Path, variant: str, app_data_only: bool) -> None:
     library = output / "src" / "lib.rs"
     source = library.read_text()
     declarations = []
+    checks = []
     for symbol, filename in data.items():
         name = f"punk_app_{symbol}"
         const = symbol.upper()
@@ -56,6 +57,12 @@ def prepare(app: Path, output: Path, variant: str, app_data_only: bool) -> None:
         )
         source = re.sub(rf"\b{const}\b", f"{symbol}()", source)
         declarations.append(f"    static {name}: core::ffi::c_char;")
+        checks.append(
+            f'    if {symbol}().trim().is_empty() {{\n'
+            f'        eprintln!("missing linked app data: {filename}");\n'
+            '        return 1;\n'
+            '    }\n'
+        )
 
     main = output / "src" / "main.rs"
     native = output / "src" / "native.rs"
@@ -86,7 +93,9 @@ mod native;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn main() -> i32 {
-    native::main()
+"""
+        + "".join(checks)
+        + """    native::main()
 }
 """
     )

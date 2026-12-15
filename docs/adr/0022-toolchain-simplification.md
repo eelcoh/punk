@@ -182,6 +182,8 @@ Reproduce the native Linux GNU comparison from the repository root with
 the two checkout scaffolds in a scratch directory, prepares separate host
 and app-data objects, measures wall time and size, and checks that omitting
 the app-data object fails to link with the expected undefined symbols.
+It also links a separate executable with each required payload empty and
+checks that startup rejects it before entering the native server code.
 Set `PUNK` to an absolute compiler path if the checkout binary is elsewhere.
 
 One run with a warm shared dependency cache and fresh app directories gave

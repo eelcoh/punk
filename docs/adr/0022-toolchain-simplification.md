@@ -361,7 +361,16 @@ Both sides used the same `strip -x` policy.
 | HTTP | 587,888 | 586,488 |
 | Postgres | 2,310,536 | 2,307,752 |
 
-The first run measured size only. The probe now also prints the three
-build durations with scaffolding and stripping excluded. The Postgres
-variant has linked successfully. Running its database smoke on macOS and
-repeating the missing-symbol and empty-payload checks on macOS remain open.
+The timed run on macOS 15
+([GitHub Actions](https://github.com/eelcoh/punk/actions/runs/49652165656/job/152963233266))
+excluded scaffolding and stripping. Both app timings include schema and
+capability checks. The reusable host build excludes probe source preparation.
+
+| macOS arm64 variant | Cargo app build | Reusable host build | App build with existing host |
+| --- | ---: | ---: | ---: |
+| HTTP | 24.366 s | 7.303 s | 2.676 s |
+| Postgres | 35.813 s | 15.677 s | 1.859 s |
+
+The Postgres variant has linked successfully. Running its database smoke
+on macOS and repeating the missing-symbol and empty-payload checks on
+macOS remain open.

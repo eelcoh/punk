@@ -463,6 +463,7 @@ use the bundle's URL.
 | `port`, `Task` | effects are `!` functions |
 | `type alias Model = {...}` | same |
 | `/=` | same (`!=` works too; write `/=`) |
+| `compare "a" "b"`, `"a" < "b"` | `String.compare "a" "b"` (`compare`, `<`, `>`, `min`, `max` are for numbers; `String.compare` uses UTF-8 byte order — not locale collation: `"é"` sorts after `"z"`, uppercase before lowercase) |
 | a module per file, `exposing` | same; the file name is the module name |
 
 ## Differences from Roc
@@ -1410,8 +1411,9 @@ terminal's size and timers come only through `subscriptions`: a key nothing
 listens to doesn't reach `update`. Like a server, a
 terminal app is not run with `punk app.punk`: a small Rust crate links it
 and tests it on ambit's sim (see `platforms/tui/README.md` and
-`examples/library/`). `compare` does not take `Str` (Roc's strings have
-no order): compare `Str.toUtf8` bytes.
+`examples/library/`). `compare` does not take `Str`; use `String.compare`
+(UTF-8 byte / Unicode code-point order, not locale collation: `"é"` sorts
+after `"z"`, uppercase before lowercase).
 
 ## Standard library
 
@@ -1476,6 +1478,7 @@ String.trim : Str -> Str
 String.trimLeft : Str -> Str
 String.trimRight : Str -> Str
 String.length : Str -> Int
+String.compare : Str -> Str -> Order
 String.isEmpty : Str -> Bool
 String.contains : Str -> Str -> Bool
 String.startsWith : Str -> Str -> Bool
@@ -1929,6 +1932,7 @@ main! _ =
     Stdout.line! "foldr: ${String.fromInt (List.foldr (fn x acc = acc * 10 + x) 0 [1, 2, 3])}"
     Stdout.line! "tuple: ${Tuple.first ("x", 1)} ${String.fromInt (Tuple.second ("x", 1))}"
     Stdout.line! "sortWith: ${Str.inspect (List.sortWith (fn a b = compare b a) [2, 3, 1])}"
+    Stdout.line! "sortNames: ${Str.inspect (List.sortWith (fn a b = String.compare a b) ["charlie", "alice", "bob"])}"
     Stdout.line! "length: ${String.fromInt (List.length [1, 2, 3] - 5)}"
     Stdout.line! "toInt: ${String.fromInt (toInt (List.len [1, 2]) - 3)}"
     Stdout.line! "words: ${String.join "|" (String.words "  one two  three ")}"
@@ -1944,6 +1948,47 @@ showMaybe m =
 
         Nothing ->
             "Nothing"
+
+
+expect String.compare "abc" "abc" == EQ
+
+
+expect String.compare "ab" "abc" == LT
+
+
+expect String.compare "abc" "ab" == GT
+
+
+expect String.compare "apple" "banana" == LT
+
+
+expect String.compare "banana" "apple" == GT
+
+
+expect String.compare "" "" == EQ
+
+
+expect String.compare "" "a" == LT
+
+
+expect String.compare "a" "" == GT
+
+
+expect String.compare "é" "z" == GT
+
+
+expect String.compare "z" "é" == LT
+
+
+expect String.compare "Z" "a" == LT
+
+
+expect String.compare "a" "Z" == GT
+
+
+expect
+    List.sortWith (fn a b = String.compare a b) ["Cara", "ada", "Ada", "bob"]
+        == ["Ada", "Cara", "ada", "bob"]
 ```
 
 ### Standard input and files

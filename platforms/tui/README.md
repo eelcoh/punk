@@ -146,5 +146,3 @@ the length is gone; a timer that was stopped and started again begins anew.
   text, scrolling a paragraph, colours beyond the sixteen.
 - Writing files, the network, `Cmd.serial` (ambit has it), progress from a
   running task.
-- `compare` on `Str` (Roc's strings have no order; the library example has
-  its own `compareText`).

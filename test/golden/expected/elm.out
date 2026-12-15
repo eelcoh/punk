@@ -6,6 +6,7 @@ foldl: 123
 foldr: 321
 tuple: x 1
 sortWith: [3.0, 2.0, 1.0]
+sortNames: ["alice", "bob", "charlie"]
 length: -2
 toInt: -1
 words: one|two|three

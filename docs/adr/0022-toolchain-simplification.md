@@ -348,3 +348,20 @@ Landlock V8. CI explicitly allows that reported degradation for the HTTP
 smoke. Full Landlock V9 confinement from linked app data remains unverified
 on any runner. A native smoke without the CI opt-in still requires full
 lockdown and needs a runner with Landlock V9.
+
+### Apple Silicon macOS link probe
+
+On the native macOS 15 runner, the probe built both variants with the
+Xcode linker, using the system libraries and frameworks reported by Rust.
+The separately linked HTTP executable returned HTTP 200 from `/hello`.
+Both sides used the same `strip -x` policy.
+
+| macOS arm64 variant | Per-app Cargo bytes | Separately linked bytes |
+| --- | ---: | ---: |
+| HTTP | 587,888 | 586,488 |
+| Postgres | 2,310,536 | 2,307,752 |
+
+The first run measured size only. The probe now also prints the three
+build durations with scaffolding and stripping excluded. The Postgres
+variant has linked successfully. Running its database smoke on macOS and
+repeating the missing-symbol and empty-payload checks on macOS remain open.

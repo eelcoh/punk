@@ -10,6 +10,7 @@ the checks that show the task is done.
 | [`punk-check-loop`](punk-check-loop/SKILL.md) | writing or changing any `.punk` file: fmt, check, fix, repeat |
 | [`punk-endpoint`](punk-endpoint/SKILL.md) | adding an HTTP endpoint to a server app |
 | [`punk-migration`](punk-migration/SKILL.md) | changing a `table`: columns, renames, policies |
+| [`punk-port-api`](punk-port-api/SKILL.md) | porting an HTTP JSON API from Go, Node, Flask, Rust, Gleam, or Roc to punk |
 | [`punk-tui-screen`](punk-tui-screen/SKILL.md) | adding a screen or a key to a terminal app |
 
 To use them in a project, copy (or link) the folders into the agent's skill

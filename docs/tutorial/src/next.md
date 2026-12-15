@@ -14,5 +14,8 @@ Some things to try next:
 - **The language.** `~/.punk/current/share/punk/llms.txt` is the whole
   reference: syntax, the standard library, the platforms, the query
   language, and what each error code means.
+- **Port an existing API.** [Coming from another language](porting.md) maps
+  Go, Node/TypeScript, Flask, Rust, Gleam, and Roc APIs onto punk, and pairs
+  with the `punk-port-api` agent skill.
 
 Next in this tutorial: [a terminal app](tui.md) on the `tui` platform.

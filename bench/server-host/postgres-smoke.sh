@@ -1,17 +1,27 @@
 #!/bin/sh
-# Run from the repository root after linux-gnu.sh. Use an empty disposable database
+# Run from the repository root. With PUNK_SMOKE_MUSL=1, build the native ARM64
+# host archive first. Otherwise reuse the archive from linux-gnu.sh. Use an empty database
 # and a separate existing app role. The server migrates the database and writes a row.
 set -eu
 
-work=$(cd "${1:?usage: sh bench/server-host/postgres-smoke.sh GNU_PROBE_DIRECTORY}" && pwd -P)
+work=$(cd "${1:?usage: sh bench/server-host/postgres-smoke.sh OUTPUT_DIRECTORY}" && pwd -P)
 : "${DATABASE_OWNER_URL:?Set the disposable database owner URL}"
 : "${DATABASE_URL:?Set the app role URL for the same disposable database}"
 export DATABASE_OWNER_URL DATABASE_URL
 root=$(pwd -P)
 compiler=${PUNK:-"$root/zig-out/bin/punk"}
 target=${CARGO_TARGET_DIR:-"$work/target"}
-archive="$target/release/libprobe_postgres.a"
-test -f "$archive"
+mkdir -p "$target"
+CARGO_TARGET_DIR=$(cd "$target" && pwd -P)
+export CARGO_TARGET_DIR
+archive="$CARGO_TARGET_DIR/release/libprobe_postgres.a"
+app_target=x64glibc
+if [ "${PUNK_SMOKE_MUSL:-0}" = 1 ]; then
+    test "$(uname -s):$(uname -m)" = Linux:aarch64
+    triple=aarch64-unknown-linux-musl
+    app_target=arm64musl
+    archive="$CARGO_TARGET_DIR/$triple/release/libpg_smoke.a"
+fi
 
 smoke=$(mktemp -d "$work/postgres-smoke.XXXXXX")
 export PUNK="$compiler"
@@ -21,19 +31,47 @@ cp test/fixtures/postgres-smoke/src/Main.punk "$smoke/app/src/Main.punk"
 (
     cd "$smoke/app"
     "$compiler" check --schema src/Main.punk
-    "$compiler" build --target=x64glibc --output="$smoke/libapp.a" src/Main.punk
+    "$compiler" build --target="$app_target" --output="$smoke/libapp.a" src/Main.punk
 )
+if [ "$app_target" = arm64musl ]; then
+    python3 bench/server-host/prepare.py postgres "$smoke/app" "$smoke/host"
+    zig=$(command -v zig)
+    cat >"$smoke/musl-cc" <<EOF
+#!/bin/sh
+exec "$zig" cc -target aarch64-linux-musl "\$@"
+EOF
+    chmod +x "$smoke/musl-cc"
+    (
+        cd "$smoke/host"
+        rustup target add "$triple"
+        CC_aarch64_unknown_linux_musl="$smoke/musl-cc" CRATE_CC_NO_DEFAULTS=1 \
+            CFLAGS_aarch64_unknown_linux_musl='-O3 -fPIC -fno-sanitize=all' \
+            cargo build --release --locked --target "$triple" --lib
+        rustc --print sysroot >"$smoke/sysroot"
+    )
+    unwind="$(cat "$smoke/sysroot")/lib/rustlib/$triple/lib/self-contained/libunwind.a"
+    set -- "$smoke/musl-cc" -static
+    set -- "$@" -Wl,--gc-sections -o "$smoke/server" "$smoke/app-data.o" -Wl,--start-group \
+        "$archive" "$smoke/libapp.a" "$unwind" -Wl,--end-group
+else
+    test -f "$archive"
+    set -- cc -Wl,--gc-sections -o "$smoke/server" "$smoke/app-data.o" -Wl,--start-group \
+        "$archive" "$smoke/libapp.a" -Wl,--end-group -ldl -lpthread -lm
+fi
 python3 bench/server-host/prepare.py --app-data-only postgres "$smoke/app" "$smoke"
-cc -c "$smoke/app-data.c" -o "$smoke/app-data.o"
-cc -Wl,--gc-sections -o "$smoke/server" "$smoke/app-data.o" -Wl,--start-group \
-    "$archive" "$smoke/libapp.a" -Wl,--end-group -ldl -lpthread -lm
+"$1" -c "$smoke/app-data.c" -o "$smoke/app-data.o"
+"$@"
 
 port=${PORT:-48133}
 HOST=127.0.0.1 PORT="$port" "$smoke/server" >"$smoke/server.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
 base="http://127.0.0.1:$port"
-curl --retry 5 --retry-connrefused -fsS "$base/health"
+curl --retry 5 --retry-connrefused -fsS "$base/health" || { cat "$smoke/server.log" >&2; exit 1; }
+if [ "$app_target" = arm64musl ] && grep -F 'lockdown:' "$smoke/server.log"; then
+    echo "The native ARM smoke requires full lockdown." >&2
+    exit 1
+fi
 grep -F 'applied version 1 of schema.sql' "$smoke/server.log"
 test "$(curl -fsS "$base/items")" = '[]'
 status=$(curl -fsS -o "$smoke/created.json" -w '%{http_code}' \
@@ -42,4 +80,6 @@ test "$status" = 201
 id=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])' <"$smoke/created.json")
 curl -fsS "$base/items/$id" | python3 -c 'import json, sys; assert json.load(sys.stdin)["name"] == "first"'
 test "$(psql -X -v ON_ERROR_STOP=1 -At "$DATABASE_OWNER_URL" -c 'SELECT name FROM items')" = first
+test "$(psql -X -v ON_ERROR_STOP=1 -At "$DATABASE_URL" -c \
+    "SELECT has_table_privilege(current_user, 'items', 'DELETE')")" = f
 echo "Postgres migration and HTTP insert/read passed. Server log: $smoke/server.log"

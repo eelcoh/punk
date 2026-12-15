@@ -336,3 +336,9 @@ The linked shared fixture applied schema version 1 against local Postgres
 under QEMU user-mode emulation. QEMU returned ENOSYS for seccomp, and the
 server stopped before listening. The HTTP smoke and confinement checks
 still need a native ARM Linux runner.
+
+For native ARM verification, `PUNK_SMOKE_MUSL=1` runs the shared smoke
+script with an arm64 musl host. The spike's Linux ARM CI step supplies a
+disposable Postgres instance. The test requires startup without a
+lockdown degradation warning and checks that the linked app policy
+permits inserts and reads while leaving DELETE ungranted.

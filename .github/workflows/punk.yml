@@ -578,6 +578,27 @@ jobs:
           done
           "$compiler" test
 
+      - name: Smoke-test the prebuilt Postgres host on native ARM64
+        if: github.head_ref == 'codex/211-prebuilt-server-hosts'
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=$(docker run --detach --rm --publish 127.0.0.1::5432 \
+            --env POSTGRES_PASSWORD=punk \
+            postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a)
+          trap 'docker stop "$container" >/dev/null' EXIT
+          for attempt in $(seq 30); do
+            if docker exec "$container" pg_isready -h 127.0.0.1; then break; fi
+            sleep 1
+          done
+          docker exec "$container" psql -X -v ON_ERROR_STOP=1 -U postgres \
+            -c "CREATE ROLE smoke_app LOGIN PASSWORD 'smoke'" -c 'CREATE DATABASE smoke'
+          port=$(docker port "$container" 5432/tcp | awk -F: '{ print $NF }')
+          export DATABASE_OWNER_URL="postgres://postgres:punk@127.0.0.1:$port/smoke?sslmode=disable"
+          export DATABASE_URL="postgres://smoke_app:smoke@127.0.0.1:$port/smoke?sslmode=disable"
+          PUNK_SMOKE_MUSL=1 sh bench/server-host/postgres-smoke.sh "$RUNNER_TEMP"
+
   ci-ok:
     if: always()
     needs: [changes, build, compiler, hosts, examples, new, hermit, container, ambit, linux-arm]

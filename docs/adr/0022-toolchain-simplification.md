@@ -274,3 +274,26 @@ The separately linked musl host also ran the shared Postgres container
 fixture against local Postgres 17.12 on loopback with TLS disabled. It
 applied schema version 1, returned 201 for an insert, and returned the
 row on read. A direct SQL query confirmed persistence.
+
+### Rust dependency footprint
+
+For Linux x86-64 GNU, `cargo ambit report` produced identical shipping
+tables for the per-app build and the prebuilt probe within each variant.
+Ambit reports executable targets, so a scratch copy of each staticlib
+manifest declared an empty reporting-only binary with the same dependencies,
+features and lockfile. The binary was never built. Ambit's counts are
+package-level estimates and do not measure which functions survive linking.
+
+| GNU variant | Reported shipping crates (Cargo / prebuilt) | Reported external Rust lines (Cargo / prebuilt) |
+| --- | ---: | ---: |
+| HTTP | 44 / 44 | 269,133 / 269,133 |
+| Postgres | 97 / 97 | 657,404 / 657,404 |
+
+The complete Cargo normal dependency lists also matched per variant on
+both Linux x86-64 targets, at 52 dependencies for HTTP and 107 for Postgres.
+Keeping two archives per target preserves the narrower dependency set for
+HTTP while allowing a Postgres host to ship its driver and TLS code. The
+Postgres report exceeds the HTTP report's 10% margin on both measures, so
+the probe does not use the broader archive for HTTP. Whether a shared
+archive would retain comparable linked code after section collection has
+not been measured.

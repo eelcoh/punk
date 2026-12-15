@@ -1542,6 +1542,59 @@ test "Elm names: the file's own definitions win" {
     );
 }
 
+test "String.compare translates to byte-wise UTF-8 comparison helper" {
+    try check(
+        \\cmp = String.compare "a" "b"
+        \\less = String.compare "a"
+        \\sorted = List.sortWith String.compare ["b", "a"]
+    ,
+        \\cmp = punk_string_compare("a", "b")
+        \\less = |punk_a1| punk_string_compare("a", punk_a1)
+        \\sorted = punk_list_sort_with(punk_string_compare, ["b", "a"])
+        \\
+        \\punk_string_compare = |a, b| punk_string_compare_bytes(Str.to_utf8(a), Str.to_utf8(b), 0)
+        \\
+        \\punk_string_compare_bytes = |a, b, i| match (List.get(a, i), List.get(b, i)) { (Ok(x), Ok(y)) => if x < y { LT } else if x > y { GT } else { punk_string_compare_bytes(a, b, i + 1) }, (Err(_), Ok(_)) => LT, (Ok(_), Err(_)) => GT, (Err(_), Err(_)) => EQ }
+        \\
+        \\punk_list_sort_with = |f, xs| List.sort_with(xs, |a, b| match f(a, b) { LT => Before, EQ => Same, GT => After })
+        \\
+    );
+}
+
+test "string literal ordering hints at String.compare" {
+    try checkError("x = compare \"a\" \"b\"\n", 1, "Use 'String.compare' for text");
+    try checkError("x = compare \"a\" y\n", 1, "Use 'String.compare' for text");
+    try checkError("x = compare y \"b\"\n", 1, "Use 'String.compare' for text");
+    try checkError("x = \"b\" |> compare \"a\"\n", 1, "Use 'String.compare' for text");
+    try checkError("x = \"a\" < \"b\"\n", 1, "'<' works on numbers, not strings. Use 'String.compare' for text, for example 'String.compare a b == LT'.");
+    try checkError("x = y <= \"b\"\n", 1, "'<=' works on numbers, not strings. Use 'String.compare' for text, for example 'String.compare a b /= GT'.");
+    try checkError("x = \"a\" > y\n", 1, "'>' works on numbers, not strings. Use 'String.compare' for text, for example 'String.compare a b == GT'.");
+    try checkError("x = (\"a\") >= \"b\"\n", 1, "'>=' works on numbers, not strings. Use 'String.compare' for text, for example 'String.compare a b /= LT'.");
+    try checkError("x = min \"a\" \"b\"\n", 1, "'min' works on numbers, not strings. Use 'String.compare' for text");
+    try checkError("x = max y \"b\"\n", 1, "'max' works on numbers, not strings. Use 'String.compare' for text");
+
+    try checkFix("x = compare \"a\" \"b\"\n", "Use String.compare", "x = String.compare \"a\" \"b\"\n");
+    try checkFix("x = \"b\" |> compare \"a\"\n", "Use String.compare", "x = \"b\" |> String.compare \"a\"\n");
+
+    // Equality, local `compare` shadowing, and DB queries remain untouched.
+    try translateOk("eq = \"a\" == \"b\"\nneq = \"a\" /= \"b\"\n");
+    try translateOk("compare a b = a\nx = compare \"a\" \"b\"\n");
+    try translateOk(
+        \\app [Settings, main] { Platform: platform "../pf/main.roc" }
+        \\import Platform.Db
+        \\type alias Link = { id : Str, url : Str }
+        \\table links : Link
+        \\    key id
+        \\    read everyone
+        \\    insert everyone
+        \\    update nobody
+        \\    delete nobody
+        \\type alias Settings = {}
+        \\main = { settings = {}, handle! = fn _ _ = { status = 200, headers = [], body = [] } }
+        \\q = links |> Db.filter (fn l = l.url > "https://") |> Db.all
+    );
+}
+
 fn checkRule(src: []const u8, line: u32, col: u32, rule: punk.Rule) error{ TestExpectedEqual, TestUnexpectedResult }!void {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

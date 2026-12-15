@@ -47,8 +47,8 @@ STDLIB = {
     ],
     "String": [
         "split", "join", "lines", "words", "trim", "trimLeft", "trimRight",
-        "length", "isEmpty", "contains", "startsWith", "endsWith", "replace",
-        "toUpper", "toLower", "repeat", "append", "concat", "toInt",
+        "length", "compare", "isEmpty", "contains", "startsWith", "endsWith",
+        "replace", "toUpper", "toLower", "repeat", "append", "concat", "toInt",
         "fromInt",
     ],
     "Str": ["splitOn", "joinWith", "toUtf8", "fromUtf8", "dropPrefix", "dropSuffix", "splitFirst"],
@@ -94,6 +94,7 @@ HELPERS = {
     "Result.to_maybe": "Result a e -> Maybe a",
     "Result.from_maybe": "e -> Maybe a -> Result a e",
     "String.length": "Str -> Int",
+    "String.compare": "Str -> Str -> Order",
     "String.lines": "Str -> List Str",
     "String.words": "Str -> List Str",
     "String.to_int": "Str -> Maybe Int",

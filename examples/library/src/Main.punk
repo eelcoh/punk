@@ -501,32 +501,10 @@ book =
 
 -- TEXT
 
-{-| Text in alphabetical order, letter case aside. (`compare` doesn't take
-`Str` in punk yet: Roc's strings have no order.)
--}
+{-| Text in alphabetical order, ASCII letter case aside (UTF-8 byte order). -}
 compareText : Str -> Str -> Order
 compareText a b =
-    compareBytes (Str.toUtf8 (String.toLower a)) (Str.toUtf8 (String.toLower b))
-
-
-compareBytes : List U8 -> List U8 -> Order
-compareBytes a b =
-    case (a, b) of
-        ([], []) ->
-            EQ
-
-        ([], _) ->
-            LT
-
-        (_, []) ->
-            GT
-
-        ([x, ..xs], [y, ..ys]) ->
-            if x == y then
-                compareBytes xs ys
-
-            else
-                compare x y
+    String.compare (String.toLower a) (String.toLower b)
 
 
 {-| The text in exactly this many columns: cut with `…`, or padded. -}

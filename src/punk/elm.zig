@@ -38,6 +38,7 @@ pub fn helper(snake_name: []const u8) ?Helper {
 /// The helper called `name` (`punk_list_head`).
 pub fn helperByName(name: []const u8) ?Helper {
     for (helpers.values()) |h| if (std.mem.eql(u8, h.name, name)) return h;
+    if (std.mem.eql(u8, string_compare_bytes.name, name)) return string_compare_bytes;
     return numbers.helperByName(name);
 }
 
@@ -116,6 +117,7 @@ const helpers = std.StaticStringMap(Helper).initComptime(.{
     .{ "Result.from_maybe", Helper{ .name = "punk_result_from_maybe", .arity = 2, .def = "punk_result_from_maybe = |e, m| match m { Just(x) => Ok(x), Nothing => Err(e) }" } },
     // String
     .{ "String.length", Helper{ .name = "punk_string_length", .arity = 1, .def = "punk_string_length = |s| Str.count_utf8_bytes(s).to_i64_wrap()" } },
+    .{ "String.compare", Helper{ .name = "punk_string_compare", .arity = 2, .def = "punk_string_compare = |a, b| punk_string_compare_bytes(Str.to_utf8(a), Str.to_utf8(b), 0)", .uses = &.{"punk_string_compare_bytes"} } },
     .{ "String.lines", Helper{ .name = "punk_string_lines", .arity = 1, .def = "punk_string_lines = |s| Str.split_on(s, \"\\n\")" } },
     .{ "String.words", Helper{ .name = "punk_string_words", .arity = 1, .def = "punk_string_words = |s| List.drop_if(Str.split_on(s, \" \"), Str.is_empty)" } },
     .{ "String.to_int", Helper{ .name = "punk_string_to_int", .arity = 1, .def = "punk_string_to_int = |s| match I64.from_str(s) { Ok(n) => Just(n), Err(_) => Nothing }" } },
@@ -132,3 +134,9 @@ const helpers = std.StaticStringMap(Helper).initComptime(.{
     .{ "max", Helper{ .name = "punk_max", .arity = 2, .def = "punk_max = |a, b| if a > b { a } else { b }" } },
     .{ "identity", Helper{ .name = "punk_identity", .arity = 1, .def = "punk_identity = |x| x" } },
 });
+
+const string_compare_bytes: Helper = .{
+    .name = "punk_string_compare_bytes",
+    .arity = 3,
+    .def = "punk_string_compare_bytes = |a, b, i| match (List.get(a, i), List.get(b, i)) { (Ok(x), Ok(y)) => if x < y { LT } else if x > y { GT } else { punk_string_compare_bytes(a, b, i + 1) }, (Err(_), Ok(_)) => LT, (Ok(_), Err(_)) => GT, (Err(_), Err(_)) => EQ }",
+};

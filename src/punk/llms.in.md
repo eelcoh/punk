@@ -462,6 +462,7 @@ use the bundle's URL.
 | `port`, `Task` | effects are `!` functions |
 | `type alias Model = {...}` | same |
 | `/=` | same (`!=` works too; write `/=`) |
+| `compare "a" "b"`, `"a" < "b"` | `String.compare "a" "b"` (`compare`, `<`, `>`, `min`, `max` are for numbers; `String.compare` uses UTF-8 byte order — not locale collation: `"é"` sorts after `"z"`, uppercase before lowercase) |
 | a module per file, `exposing` | same; the file name is the module name |
 
 ## Differences from Roc
@@ -1409,8 +1410,9 @@ terminal's size and timers come only through `subscriptions`: a key nothing
 listens to doesn't reach `update`. Like a server, a
 terminal app is not run with `punk app.punk`: a small Rust crate links it
 and tests it on ambit's sim (see `platforms/tui/README.md` and
-`examples/library/`). `compare` does not take `Str` (Roc's strings have
-no order): compare `Str.toUtf8` bytes.
+`examples/library/`). `compare` does not take `Str`; use `String.compare`
+(UTF-8 byte / Unicode code-point order, not locale collation: `"é"` sorts
+after `"z"`, uppercase before lowercase).
 
 ## Standard library
 

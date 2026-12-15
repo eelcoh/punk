@@ -207,7 +207,7 @@ jobs:
             echo "linux-arm=$linux_arm"
             echo "prebuilt-server=$prebuilt_server"
           } >> "$GITHUB_OUTPUT"
-          echo "Plan: build=$build compiler=$compiler hosts=$hosts examples=$examples new=$new hermit=$hermit container=$container ambit=$ambit linux-arm=$linux_arm"
+          echo "Plan: build=$build compiler=$compiler hosts=$hosts examples=$examples new=$new hermit=$hermit container=$container ambit=$ambit linux-arm=$linux_arm prebuilt-server=$prebuilt_server"
 
   build:
     needs: changes

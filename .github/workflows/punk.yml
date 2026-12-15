@@ -53,6 +53,7 @@ jobs:
       container: ${{ steps.plan.outputs.container }}
       ambit: ${{ steps.plan.outputs.ambit }}
       linux-arm: ${{ steps.plan.outputs.linux-arm }}
+      prebuilt-server: ${{ steps.plan.outputs.prebuilt-server }}
     steps:
       - name: Detect changed paths
         if: github.event_name == 'pull_request'
@@ -102,7 +103,12 @@ jobs:
               - 'build.zig.zon'
               - 'tools/release/punk.sh'
               - 'packages/**'
+            prebuilt-server:
+              - 'bench/server-host/**'
+              - 'test/fixtures/postgres-smoke/**'
+              - 'tools/release/punk.sh'
             container:
+              - 'test/fixtures/postgres-smoke/**'
               - 'platforms/server/**'
               - 'tools/new/**'
               - 'templates/server/**'
@@ -126,6 +132,7 @@ jobs:
           F_EXAMPLES: ${{ steps.filter.outputs.examples || 'false' }}
           F_NEW: ${{ steps.filter.outputs.new || 'false' }}
           F_HERMIT: ${{ steps.filter.outputs.hermit || 'false' }}
+          F_PREBUILT_SERVER: ${{ steps.filter.outputs.prebuilt-server || 'false' }}
           F_CONTAINER: ${{ steps.filter.outputs.container || 'false' }}
         run: |
           if [ "$EVENT_NAME" != "pull_request" ] || [ "$F_CI" = "true" ]; then
@@ -180,8 +187,12 @@ jobs:
           if [ "$compiler" = "true" ] || [ "$hosts" = "true" ] || [ "$examples" = "true" ] || [ "$new" = "true" ] || [ "$hermit" = "true" ] || [ "$container" = "true" ]; then
             build=true
           fi
+          prebuilt_server=$F_PREBUILT_SERVER
+          if [ "$F_CI" = "true" ] || [ "$EVENT_NAME" = "schedule" ]; then
+            prebuilt_server=true
+          fi
           linux_arm=false
-          if [ "$compiler" = "true" ] || [ "$hosts" = "true" ] || [ "$new" = "true" ]; then
+          if [ "$compiler" = "true" ] || [ "$hosts" = "true" ] || [ "$new" = "true" ] || [ "$prebuilt_server" = "true" ]; then
             linux_arm=true
           fi
           {
@@ -194,6 +205,7 @@ jobs:
             echo "container=$container"
             echo "ambit=$ambit"
             echo "linux-arm=$linux_arm"
+            echo "prebuilt-server=$prebuilt_server"
           } >> "$GITHUB_OUTPUT"
           echo "Plan: build=$build compiler=$compiler hosts=$hosts examples=$examples new=$new hermit=$hermit container=$container ambit=$ambit linux-arm=$linux_arm"
 
@@ -579,7 +591,7 @@ jobs:
           "$compiler" test
 
       - name: Smoke-test the prebuilt Postgres host on native ARM64
-        if: github.head_ref == 'codex/211-prebuilt-server-hosts'
+        if: needs.changes.outputs.prebuilt-server == 'true'
         timeout-minutes: 10
         shell: bash
         run: |

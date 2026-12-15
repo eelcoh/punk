@@ -14,6 +14,13 @@
 - [Users with tokens](users.md)
 - [Simulations](simulations.md)
 - [Follow a request through the notes app](notes-walkthrough.md)
+- [Coming from another language](porting.md)
+    - [Go](porting-go.md)
+    - [Node / TypeScript](porting-node.md)
+    - [Flask (Python)](porting-flask.md)
+    - [Rust](porting-rust.md)
+    - [Gleam](porting-gleam.md)
+    - [Roc](porting-roc.md)
 - [Next steps](next.md)
 
 # About punk-lang

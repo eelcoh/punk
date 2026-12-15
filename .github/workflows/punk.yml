@@ -612,9 +612,32 @@ jobs:
           PUNK_SMOKE_MUSL=1 PUNK_SMOKE_ALLOW_LANDLOCK_V8=1 \
             sh bench/server-host/postgres-smoke.sh "$RUNNER_TEMP"
 
+  prebuilt-macos:
+    needs: changes
+    if: needs.changes.outputs.prebuilt-server == 'true'
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+      - name: Setup Zig and build cache
+        uses: ./.github/actions/setup-zig
+        with:
+          scope: prebuilt-macos
+      - name: Build the compiler
+        run: sh test/ci.sh build
+      - name: Setup Rust cache for Apple Silicon
+        uses: ./.github/actions/setup-rust-cache
+        with:
+          scope: prebuilt-macos
+          key-hash: ${{ hashFiles('tools/new/**', 'platforms/server/**/Cargo.lock') }}
+      - name: Link and smoke-test the prebuilt host on Apple Silicon
+        run: sh bench/server-host/macos.sh "$RUNNER_TEMP/prebuilt-macos"
+
   ci-ok:
     if: always()
-    needs: [changes, build, compiler, hosts, examples, new, hermit, container, ambit, linux-arm]
+    needs: [changes, build, compiler, hosts, examples, new, hermit, container, ambit, linux-arm, prebuilt-macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

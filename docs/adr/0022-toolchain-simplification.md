@@ -339,6 +339,9 @@ still need a native ARM Linux runner.
 
 For native ARM verification, `PUNK_SMOKE_MUSL=1` runs the shared smoke
 script with an arm64 musl host. The spike's Linux ARM CI step supplies a
-disposable Postgres instance. The test requires startup without a
-lockdown degradation warning and checks that the linked app policy
-permits inserts and reads while leaving DELETE ungranted.
+disposable Postgres instance. The test checks that the linked app policy
+permits inserts and reads while leaving DELETE ungranted. The native
+GitHub ARM runner reached HTTP health with seccomp active but reported
+Landlock V8. CI explicitly allows that reported degradation for the HTTP
+smoke; an unqualified native smoke still requires full lockdown, which
+needs a runner with Landlock V9.

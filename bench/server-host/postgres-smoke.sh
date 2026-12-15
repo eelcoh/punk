@@ -69,8 +69,12 @@ trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
 base="http://127.0.0.1:$port"
 curl --retry 5 --retry-connrefused -fsS "$base/health" || { cat "$smoke/server.log" >&2; exit 1; }
 if [ "$app_target" = arm64musl ] && grep -F 'lockdown:' "$smoke/server.log"; then
-    echo "The native ARM smoke requires full lockdown." >&2
-    exit 1
+    if [ "${PUNK_SMOKE_ALLOW_LANDLOCK_V8:-0}" != 1 ] ||
+        ! grep -F 'effective_abi: V8, kernel_abi: None }) is older than V9; system calls are locked' "$smoke/server.log"; then
+        echo "The native ARM smoke requires full lockdown." >&2
+        exit 1
+    fi
+    echo "Landlock V9 is unavailable on this runner; full lockdown remains unverified." >&2
 fi
 grep -F 'applied version 1 of schema.sql' "$smoke/server.log"
 test "$(curl -fsS "$base/items")" = '[]'

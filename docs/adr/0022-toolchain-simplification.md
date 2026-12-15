@@ -297,3 +297,11 @@ Postgres report exceeds the HTTP report's 10% margin on both measures, so
 the probe does not use the broader archive for HTTP. Whether a shared
 archive would retain comparable linked code after section collection has
 not been measured.
+
+The GNU Postgres smoke script also passed with `cargo`, `rustc` and
+`rustup` absent from `PATH`. Given the previously built host archive, the
+script generated the app, built its Punk archive, linked with the system C
+toolchain, and verified migration and write/read against a fresh database.
+This covers the manual app build using a prebuilt host. The generated
+scaffold's regular `punk test` and release executable link still need
+verification without Rust.

@@ -50,7 +50,9 @@ if [ -n "${HERMIT_LOADER:-}" ]; then
     mkdir -p "$app/.punk/host/target"
     cp "$HERMIT_LOADER" "$app/.punk/host/target/"
 fi
-(PORT=$port exec sh "$app/.punk/host/unikernel.sh") > "$log" 2>&1 &
+# The generated unikernel.sh builds and boots from its own target/ (it does not
+# follow CARGO_TARGET_DIR), so the app gets a fresh target dir of its own.
+(unset CARGO_TARGET_DIR; PORT=$port exec sh "$app/.punk/host/unikernel.sh") > "$log" 2>&1 &
 pid=$!
 i=0
 until curl -fsS -m 2 "$base/hello" > /dev/null 2>&1; do
@@ -101,11 +103,6 @@ pid=""
 
 # --- 2. Faults outside a request stay fatal ---------------------------------
 app_target="$app/.punk/host/target"
-case "${CARGO_TARGET_DIR:-}" in
-    "") ;;
-    /*) app_target="$CARGO_TARGET_DIR" ;;
-    *) app_target="$app/.punk/host/$CARGO_TARGET_DIR" ;;
-esac
 loader=$(find "$app_target" -maxdepth 1 -name 'hermit-loader-x86_64-*' | head -1)
 [ -n "$loader" ] || fail "no hermit-loader next to the app"
 rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$app/.punk/host/rust-toolchain.toml")

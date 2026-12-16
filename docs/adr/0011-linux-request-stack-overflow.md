@@ -2,7 +2,7 @@
 
 - **Status**: Accepted (2026-12-06)
 - **Implemented**: in [#245](https://github.com/eelcoh/punk/pull/245) (2026-12-13)
-- **Amended**: Hermit x86-64 (proposed 2026-12-16, [#214](https://github.com/eelcoh/punk/issues/214)), see [Amendment: Hermit x86-64](#amendment-hermit-x86-64)
+- **Amended**: Hermit x86-64 (accepted 2026-12-16, [#214](https://github.com/eelcoh/punk/issues/214)), see [Amendment: Hermit x86-64](#amendment-hermit-x86-64)
 - **Context**: [ADR 0009](0009-request-isolation.md), availability threat T4, [#157](https://github.com/eelcoh/punk/issues/157)
 
 ## Context
@@ -137,7 +137,7 @@ goal L), with coverage of every stack-growing path.
 
 ## Amendment: Hermit x86-64
 
-- **Status**: Proposed (2026-12-16)
+- **Status**: Accepted (2026-12-16)
 - **Context**: [#214](https://github.com/eelcoh/punk/issues/214),
   [ADR 0021](0021-keep-roc-as-backend.md) (Hermit stack overflow is a
   reopen criterion), [ADR 0020](0020-microvm-deployment.md) (Hermit on QEMU

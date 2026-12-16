@@ -231,6 +231,13 @@ the fatal behaviour.
      `rip`/`rsp` into the interrupt frame and returns with `iretq`;
      otherwise it logs and aborts as today. The hook runs on the task's
      IST1 with interrupts off, so it must not take locks, allocate or log.
+     It reads only memory that is always mapped (the per-task `.tbss`
+     bounds and the stack pool table): a second `#PF` inside the hook would
+     restart at the top of the same IST1 and overwrite the outer frame.
+   - The default (non-`common-os`) handler takes the interrupt frame by
+     value. The patch takes it as `mut stack_frame` and writes through
+     `as_mut().update(...)`, as the `common-os` variant already does, and
+     consults the hook only when `cs` is the kernel code selector.
    Nothing else in the kernel changes: no new task state, no scheduler
    change. Both additions are generic enough to offer upstream to Hermit
    later (Eelco decides).
@@ -265,7 +272,11 @@ the fatal behaviour.
   on one worker: two deep requests each answer 500 and a following shallow
   request succeeds. A deep request inside a transaction rolls back. A fault
   outside the guard and an overflow inside a hosted function still stop
-  the VM (checked by the boot log), so the fatal paths stay covered.
+  the VM (checked by the boot log), so the fatal paths stay covered. A
+  fault in host code with recovery disarmed must abort cleanly, not
+  triple-fault.
+- The implementation PR confirms that the patched kernel boots with
+  hermit-loader v0.5.8, the loader ADR 0020's Firecracker path needs.
 - The same image runs on QEMU and Firecracker, so both deploy paths of
   ADR 0020 are covered by one kernel patch; the Firecracker job reuses the
   test where it already boots the shortener.
@@ -274,7 +285,9 @@ the fatal behaviour.
   crate dependencies are still fetched by Cargo; offline builds (#235)
   have to include them.
 - Request stacks on Hermit take 2 MiB of RAM per worker (8 MiB for the
-  default 4 workers), on top of ambit's 256 KiB worker stacks.
+  default 4 workers), on top of ambit's 256 KiB worker stacks. Hermit maps
+  them eagerly, so this is committed RAM; the deploy docs mention it next
+  to ADR 0020's ~40 MiB Firecracker footprint.
 - Frames larger than 64 KiB that skip the guard still corrupt memory or
   stay fatal, as on Linux.
 - The kernel's per-task user-stack guard stays one page. Code that runs on

@@ -1,0 +1,8 @@
+f args =
+    case args of
+        ["--name", 
+name] ->
+            nameimport 
+
+        _ ->
+            x

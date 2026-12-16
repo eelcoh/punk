@@ -289,9 +289,16 @@ const Renderer = struct {
                         break :blk col;
                     }
                     break :blk try r.indentFor(t.col);
+                } else if (t.tag == .comma and t.col == 1 and brackets.items.len > 0 and brackets.items[brackets.items.len - 1].comma_col != null) blk: {
+                    // A leading comma at column 1 lines up with its bracket (punk#261).
+                    const col = brackets.items[brackets.items.len - 1].comma_col.?;
+                    while (r.stack.items.len > 1 and r.stack.items[r.stack.items.len - 1].new > col) r.stack.items.len -= 1;
+                    break :blk col;
                 } else try r.indentFor(t.col);
                 var blank_lines: ?u32 = if (r.layout[i].blank_before) 1 else null;
-                if (t.col == 1) {
+                // A line at column 1 inside brackets continues the bracket's
+                // items; it is not a new top-level item (punk#261).
+                if (t.col == 1 and brackets.items.len == 0) {
                     if (item_first) |f| blank_lines = declarationSpacing(f, item_second, t, r.toks[i + 1]);
                     item_first = t;
                     item_second = if (i + 1 < r.toks.len) r.toks[i + 1] else null;

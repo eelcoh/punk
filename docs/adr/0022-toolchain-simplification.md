@@ -374,5 +374,8 @@ capability checks. The reusable host build excludes probe source preparation.
 The Apple Silicon job also verified that linking fails when an app-data
 symbol is missing and that startup rejects empty capabilities and schema
 payloads. The shared Postgres fixture is linked with the same host archive
-and the macOS smoke can run it against a temporary server from
-`PUNK_MACOS_POSTGRES_BIN`. Its database smoke result is pending.
+and runs against a temporary Postgres 16 server from
+`PUNK_MACOS_POSTGRES_BIN`. On the native macOS runner, the server applied
+schema version 1, served requests with a separate app role, and passed
+the HTTP insert/read and direct SQL persistence checks
+([GitHub Actions](https://github.com/eelcoh/punk/actions/runs/49710561803/job/153129889263)).

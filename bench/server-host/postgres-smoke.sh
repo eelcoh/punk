@@ -28,11 +28,6 @@ export PUNK="$compiler"
 sh tools/new/new.sh server --db postgres pg-smoke "$smoke/app"
 cp test/fixtures/postgres-smoke/punk.toml "$smoke/app/punk.toml"
 cp test/fixtures/postgres-smoke/src/Main.punk "$smoke/app/src/Main.punk"
-(
-    cd "$smoke/app"
-    "$compiler" check --schema src/Main.punk
-    "$compiler" build --target="$app_target" --output="$smoke/libapp.a" src/Main.punk
-)
 if [ "$app_target" = arm64musl ]; then
     python3 bench/server-host/prepare.py postgres "$smoke/app" "$smoke/host"
     zig=$(command -v zig)
@@ -50,17 +45,43 @@ EOF
         rustc --print sysroot >"$smoke/sysroot"
     )
     unwind="$(cat "$smoke/sysroot")/lib/rustlib/$triple/lib/self-contained/libunwind.a"
-    set -- "$smoke/musl-cc" -static
-    set -- "$@" -Wl,--gc-sections -o "$smoke/server" "$smoke/app-data.o" -Wl,--start-group \
-        "$archive" "$smoke/libapp.a" "$unwind" -Wl,--end-group
+    export PUNK_PREBUILT_SERVER_HOSTS="$smoke/bundle"
+    bundle="$PUNK_PREBUILT_SERVER_HOSTS/arm64musl/postgres"
+    mkdir -p "$bundle"
+    cp "$archive" "$bundle/build.a"
+    cp "$unwind" "$bundle/libunwind.a"
+
+    test_app="$smoke/test-app"
+    sh tools/new/new.sh server --db postgres pg-smoke "$test_app"
+    python3 bench/server-host/prepare.py --test-host postgres "$test_app" "$smoke/test-host"
+    test_target="$CARGO_TARGET_DIR/prebuilt-server-tests"
+    (
+        cd "$smoke/test-host"
+        CARGO_TARGET_DIR="$test_target" CC_aarch64_unknown_linux_musl="$smoke/musl-cc" \
+            CRATE_CC_NO_DEFAULTS=1 CFLAGS_aarch64_unknown_linux_musl='-O3 -fPIC -fno-sanitize=all' \
+            cargo build --release --locked --target "$triple" --lib --features punk-server/sim
+    )
+    cp "$test_target/$triple/release/libpg_smoke.a" "$bundle/test.a"
+    (
+        cd "$test_app"
+        PATH="$(dirname "$zig"):/usr/bin:/bin" PUNK_TEST_POSTGRES="$DATABASE_OWNER_URL" \
+            PUNK_REQUIRE_POSTGRES=1 "$compiler" test
+    )
+    (cd "$smoke/app" && PATH="$(dirname "$zig"):/usr/bin:/bin" "$compiler" build)
+    cp "$smoke/app/build/pg-smoke" "$smoke/server"
 else
+    (
+        cd "$smoke/app"
+        "$compiler" check --schema src/Main.punk
+        "$compiler" build --target="$app_target" --output="$smoke/libapp.a" src/Main.punk
+    )
     test -f "$archive"
     set -- cc -Wl,--gc-sections -o "$smoke/server" "$smoke/app-data.o" -Wl,--start-group \
         "$archive" "$smoke/libapp.a" -Wl,--end-group -ldl -lpthread -lm
+    python3 bench/server-host/prepare.py --app-data-only postgres "$smoke/app" "$smoke"
+    "$1" -c "$smoke/app-data.c" -o "$smoke/app-data.o"
+    "$@"
 fi
-python3 bench/server-host/prepare.py --app-data-only postgres "$smoke/app" "$smoke"
-"$1" -c "$smoke/app-data.c" -o "$smoke/app-data.o"
-"$@"
 
 port=${PORT:-48133}
 if [ "${PUNK_SMOKE_IMAGE:-0}" = 1 ]; then

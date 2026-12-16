@@ -104,6 +104,8 @@ jobs:
               - 'tools/release/punk.sh'
               - 'packages/**'
             prebuilt-server:
+              - 'src/punk/project_cli.zig'
+              - 'tools/new/prebuilt-server.sh'
               - 'bench/server-host/**'
               - 'test/fixtures/postgres-smoke/**'
               - 'tools/release/punk.sh'

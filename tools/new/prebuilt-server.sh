@@ -23,6 +23,17 @@ if [ ! -f "$archive" ]; then
     exit 1
 fi
 
+if [ "$target" != arm64mac ]; then
+    if ! command -v zig >/dev/null 2>&1; then
+        echo 'punk: linking a prebuilt Linux server requires Zig on PATH. Install Zig or unset PUNK_PREBUILT_SERVER_HOSTS to use Cargo.' >&2
+        exit 1
+    fi
+    if [ ! -f "$bundle/libunwind.a" ]; then
+        echo "punk: the prebuilt $target bundle is missing libunwind.a: $bundle" >&2
+        exit 1
+    fi
+fi
+
 if [ "$command" = build ]; then
     mkdir -p "$(dirname "$output")"
     temp=$(mktemp -d "$(dirname "$output")/.punk-prebuilt.XXXXXX")

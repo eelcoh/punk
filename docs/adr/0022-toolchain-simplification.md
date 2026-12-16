@@ -406,3 +406,17 @@ and links the matching native host using the target C toolchain. The
 ordinary project commands continue to use Cargo by default. The Apple
 Silicon job prepares both archive kinds and exercises the project
 commands with Cargo and Rust outside `PATH`.
+
+The opt-in currently takes its archives from a developer-supplied bundle.
+A distributed bundle must be authenticated as part of the verified release
+archive or against a release checksum list or signature before linking.
+On Linux the probe uses external Zig as the C linker and requires the
+bundle's musl unwind archive. Shipping Zig with punk-lang is outside this
+spike. A Rust-free Linux distribution of this path would depend on
+separately installed Zig unless a future release bundles its linker.
+`punk run` uses Cargo even when the opt-in variable is set.
+
+On Apple Silicon, the normal `punk test` (HTTP and Postgres) and
+`punk build` (Postgres) passed with only system directories on `PATH`.
+The built Postgres app also passed its database smoke
+([GitHub Actions](https://github.com/eelcoh/punk/actions/runs/49860062264/job/153680126048)).

@@ -10,6 +10,7 @@ fi
 work=${1:?usage: sh bench/server-host/macos.sh NEW_OUTPUT_DIRECTORY}
 mkdir "$work"
 work=$(cd "$work" && pwd -P)
+export PUNK_PREBUILT_SERVER_HOSTS="$work/hosts"
 export PUNK=${PUNK:-"$PWD/zig-out/bin/punk"}
 target=${CARGO_TARGET_DIR:-"$work/target"}
 mkdir -p "$target"
@@ -85,6 +86,10 @@ for variant in http postgres; do
         grep -Fx "missing linked app data: $filename" "$host/empty-$symbol.log"
     done
 
+    bundle="$PUNK_PREBUILT_SERVER_HOSTS/arm64mac/$variant"
+    mkdir -p "$bundle"
+    cp "$archive" "$bundle/build.a"
+    printf '%s\n' "$libs" >"$bundle/build.libs"
     test_host="$work/test-host-$variant"
     python3 bench/server-host/prepare.py --test-host "$variant" "$app" "$test_host"
     if ! (cd "$test_host" &&
@@ -96,29 +101,18 @@ for variant in http postgres; do
     fi
     test_libs=$(sed -n 's/^note: native-static-libs: //p' "$test_host/rustc.log")
     test -n "$test_libs"
-    (
-        set -f
-        set -- $test_libs
-        cc -Wl,-dead_strip -o "$work/test-$variant" "$host/app-data.o" \
-            "$work/test-target/release/libprobe_$variant.a" "$host/libapp.a" "$@"
-    )
+    cp "$work/test-target/release/libprobe_$variant.a" "$bundle/test.a"
+    printf '%s\n' "$test_libs" >"$bundle/test.libs"
     if [ "$variant" = http ]; then
-        PATH=/usr/bin:/bin "$work/test-http"
-        echo "Apple Silicon HTTP Punk tests passed with a prebuilt test host."
+        (cd "$app" && PATH=/usr/bin:/bin "$PUNK" test)
+        echo "Apple Silicon HTTP punk test passed with a prebuilt test host."
     fi
 
     if [ "$variant" = postgres ] && [ -n "${PUNK_MACOS_POSTGRES_BIN:-}" ]; then
         cp test/fixtures/postgres-smoke/punk.toml "$app/punk.toml"
         cp test/fixtures/postgres-smoke/src/Main.punk "$app/src/Main.punk"
-        (
-            cd "$app"
-            "$PUNK" check --schema src/Main.punk
-            "$PUNK" build --target=arm64mac --output="$host/libsmoke.a" src/Main.punk
-        )
-        python3 bench/server-host/prepare.py --app-data-only postgres "$app" "$host"
-        cc -c "$host/app-data.c" -o "$host/app-data.o"
-        cc -Wl,-dead_strip -o "$work/postgres-smoke" "$host/app-data.o" \
-            "$archive" "$host/libsmoke.a" "$@"
+        (cd "$app" && PATH=/usr/bin:/bin "$PUNK" build)
+        cp "$app/build/pg-smoke" "$work/postgres-smoke"
     fi
 
 done
@@ -146,7 +140,11 @@ if [ -n "${PUNK_MACOS_POSTGRES_BIN:-}" ]; then
         -c 'CREATE ROLE smoke_app LOGIN' -c 'CREATE DATABASE smoke'
     owner_url="postgres://smoke_owner@127.0.0.1:$db_port/smoke?sslmode=disable"
     app_url="postgres://smoke_app@127.0.0.1:$db_port/smoke?sslmode=disable"
-    PATH=/usr/bin:/bin PUNK_TEST_POSTGRES="$owner_url" PUNK_REQUIRE_POSTGRES=1 "$work/test-postgres"
+    # Restore the default scaffold app with its Punk tests and simulations.
+    test_app="$work/postgres-test-app"
+    sh tools/new/new.sh server --db postgres probe-postgres "$test_app"
+    (cd "$test_app" &&
+        PATH=/usr/bin:/bin PUNK_TEST_POSTGRES="$owner_url" PUNK_REQUIRE_POSTGRES=1 "$PUNK" test)
     echo "Apple Silicon Postgres Punk tests passed with a prebuilt test host."
     smoke_port=$((port + 1))
     HOST=127.0.0.1 PORT="$smoke_port" DATABASE_OWNER_URL="$owner_url" DATABASE_URL="$app_url" \

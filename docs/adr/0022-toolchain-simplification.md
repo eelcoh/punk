@@ -395,3 +395,14 @@ links the tests against the checked Punk app archive and runs them with
 only the system directories on `PATH`. The Postgres test run requires
 the disposable database. These checks exercise the test executable
 directly. Project-level `punk test` integration still needs verification.
+
+### Opt-in project linker
+
+The spike selects a bundle when `PUNK_PREBUILT_SERVER_HOSTS` is set to
+its root. The project CLI selects the HTTP or Postgres variant from
+`punk.toml`. Each target and variant has separate build and test archives.
+The linker regenerates and checks app metadata, builds the Punk archive,
+and links the matching native host using the target C toolchain. The
+ordinary project commands continue to use Cargo by default. The Apple
+Silicon job prepares both archive kinds and exercises the project
+commands with Cargo and Rust outside `PATH`.

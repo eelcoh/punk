@@ -55,6 +55,24 @@ fn run(init: std.process.Init) !void {
     const main_file = manifest.main orelse fail("set [app].main in {s} to the app's .punk file", .{capabilities.file_name});
     cwd.access(io, main_file, .{}) catch |err| fail("{s}: {s}", .{ main_file, @errorName(err) });
     const platform = manifest.platform.?;
+    if (std.mem.eql(u8, platform, "server") and
+        (command == .build or command == .@"test") and
+        init.environ_map.contains("PUNK_PREBUILT_SERVER_HOSTS"))
+    {
+        if (manifest.mongo != null) fail("the experimental prebuilt linker supports HTTP and Postgres servers", .{});
+        const variant = if (manifest.postgres != null) "postgres" else "http";
+        const path = if (command == .build) try outputPath(arena, manifest) else "";
+        const entry = try std.fmt.allocPrint(arena, "./{s}", .{main_file});
+        const prefix = std.fs.path.dirname(std.fs.path.dirname(compiler) orelse
+            fail("expected an installed Punk compiler path", .{})) orelse
+            fail("expected an installed Punk compiler path", .{});
+        var linker = try std.fs.path.join(arena, &.{ prefix, "share/punk/new/prebuilt-server.sh" });
+        cwd.access(io, linker, .{}) catch |err| switch (err) {
+            error.FileNotFound => linker = try std.fs.path.join(arena, &.{ prefix, "../tools/new/prebuilt-server.sh" }),
+            else => return err,
+        };
+        return std.process.replace(io, .{ .argv = &.{ "sh", linker, compiler, command_name, entry, path, variant } });
+    }
     if (std.meta.stringToEnum(Host, platform)) |host| return runHost(init, compiler, command, manifest, host, app_args);
     if (!std.mem.eql(u8, platform, "cli")) fail("the {s} platform uses its host to {s} the app", .{ platform, command_name });
 

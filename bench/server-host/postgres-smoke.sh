@@ -52,7 +52,7 @@ EOF
     cp "$unwind" "$bundle/libunwind.a"
 
     test_app="$smoke/test-app"
-    sh tools/new/new.sh server --db postgres pg-smoke "$test_app"
+    sh tools/new/new.sh server --db postgres probe-postgres "$test_app"
     python3 bench/server-host/prepare.py --test-host postgres "$test_app" "$smoke/test-host"
     test_target="$CARGO_TARGET_DIR/prebuilt-server-tests"
     (
@@ -61,7 +61,7 @@ EOF
             CRATE_CC_NO_DEFAULTS=1 CFLAGS_aarch64_unknown_linux_musl='-O3 -fPIC -fno-sanitize=all' \
             cargo build --release --locked --target "$triple" --lib --features punk-server/sim
     )
-    cp "$test_target/$triple/release/libpg_smoke.a" "$bundle/test.a"
+    cp "$test_target/$triple/release/libprobe_postgres.a" "$bundle/test.a"
     (
         cd "$test_app"
         PATH="$(dirname "$zig"):/usr/bin:/bin" PUNK_TEST_POSTGRES="$DATABASE_OWNER_URL" \

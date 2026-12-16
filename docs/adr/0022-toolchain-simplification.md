@@ -386,3 +386,12 @@ and runs against a temporary Postgres 16 server from
 schema version 1, served requests with a separate app role, and passed
 the HTTP insert/read and direct SQL persistence checks
 ([GitHub Actions](https://github.com/eelcoh/punk/actions/runs/49710561803/job/153129889263)).
+
+The Apple Silicon probe also builds separate test-host archives from the
+existing scaffold simulation harnesses. The test archives enable the
+`sim` feature and enter the harness directly after checking the linked
+app data. The runtime archives use their existing features. The probe
+links the tests against the checked Punk app archive and runs them with
+only the system directories on `PATH`. The Postgres test run requires
+the disposable database. These checks exercise the test executable
+directly. Project-level `punk test` integration still needs verification.

@@ -23,7 +23,7 @@ def write_app_data(app: Path, output: Path, data: dict[str, str]) -> None:
             obj.write("};\n")
 
 
-def prepare(app: Path, output: Path, variant: str, app_data_only: bool) -> None:
+def prepare(app: Path, output: Path, variant: str, app_data_only: bool, test_host: bool) -> None:
     data = {"capabilities": "capabilities.json"}
     if variant == "postgres":
         data["schema"] = "schema.sql"
@@ -64,20 +64,33 @@ def prepare(app: Path, output: Path, variant: str, app_data_only: bool) -> None:
             '    }\n'
         )
 
-    main = output / "src" / "main.rs"
-    native = output / "src" / "native.rs"
-    if variant == "postgres":
-        main.replace(native)
+    if test_host:
+        tests = (output / "tests" / "punk.rs").read_text()
+        tests = tests.replace(f"use {crate} as _;\n", "")
+        tests = replace_once(tests, "#[test]\nfn punk() {", "pub fn main() {")
+        for symbol in data:
+            tests = tests.replace(f"{crate}::{symbol.upper()}", f"crate::{symbol}()")
+        (output / "src" / "test_runner.rs").write_text(tests)
+        entry_module = "test_runner"
+        entry_body = "    test_runner::main();\n    0\n"
     else:
-        main.unlink()
-    wiring = native.read_text()
-    wiring = wiring.replace("use std::process::ExitCode;\n", "")
-    wiring = re.sub(r"(?m)^(pub )?fn main\(\) -> (std::process::)?ExitCode", "pub fn main() -> i32", wiring)
-    wiring = re.sub(r"(std::process::)?ExitCode::SUCCESS", "0", wiring)
-    wiring = re.sub(r"(std::process::)?ExitCode::FAILURE", "1", wiring)
-    for symbol in data:
-        wiring = wiring.replace(f"{crate}::{symbol.upper()}", f"crate::{symbol}()")
-    native.write_text(wiring.replace(f"{crate}::", "crate::"))
+        main = output / "src" / "main.rs"
+        native = output / "src" / "native.rs"
+        if variant == "postgres":
+            main.replace(native)
+        else:
+            main.unlink()
+        wiring = native.read_text()
+        wiring = wiring.replace("use std::process::ExitCode;\n", "")
+        wiring = re.sub(r"(?m)^(pub )?fn main\(\) -> (std::process::)?ExitCode", "pub fn main() -> i32", wiring)
+        wiring = re.sub(r"(std::process::)?ExitCode::SUCCESS", "0", wiring)
+        wiring = re.sub(r"(std::process::)?ExitCode::FAILURE", "1", wiring)
+        for symbol in data:
+            wiring = wiring.replace(f"{crate}::{symbol.upper()}", f"crate::{symbol}()")
+        native.write_text(wiring.replace(f"{crate}::", "crate::"))
+
+        entry_module = "native"
+        entry_body = "    native::main()\n"
 
     library.write_text(
         source
@@ -89,14 +102,14 @@ fn app_text(ptr: *const core::ffi::c_char) -> &'static str {
     unsafe { std::ffi::CStr::from_ptr(ptr) }.to_str().expect("invalid app data")
 }
 
-mod native;
-
-#[unsafe(no_mangle)]
+"""
+        + f"mod {entry_module};\n\n"
+        + """#[unsafe(no_mangle)]
 pub extern "C" fn main() -> i32 {
 """
         + "".join(checks)
-        + """    native::main()
-}
+        + entry_body
+        + """}
 """
     )
 
@@ -107,5 +120,6 @@ if __name__ == "__main__":
     parser.add_argument("app", type=Path, help="fresh project generated from the checkout")
     parser.add_argument("output", type=Path, help="new directory for the probe crate")
     parser.add_argument("--app-data-only", action="store_true")
+    parser.add_argument("--test-host", action="store_true")
     args = parser.parse_args()
-    prepare(args.app, args.output, args.variant, args.app_data_only)
+    prepare(args.app, args.output, args.variant, args.app_data_only, args.test_host)

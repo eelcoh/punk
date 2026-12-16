@@ -371,6 +371,8 @@ capability checks. The reusable host build excludes probe source preparation.
 | HTTP | 24.366 s | 7.303 s | 2.676 s |
 | Postgres | 35.813 s | 15.677 s | 1.859 s |
 
-The Postgres variant has linked successfully. Running its database smoke
-on macOS and repeating the missing-symbol and empty-payload checks on
-macOS remain open.
+The Apple Silicon job also verified that linking fails when an app-data
+symbol is missing and that startup rejects empty capabilities and schema
+payloads. The shared Postgres fixture is linked with the same host archive
+and the macOS smoke can run it against a temporary server from
+`PUNK_MACOS_POSTGRES_BIN`. Its database smoke result is pending.

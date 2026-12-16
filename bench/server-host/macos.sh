@@ -84,6 +84,21 @@ for variant in http postgres; do
         esac
         grep -Fx "missing linked app data: $filename" "$host/empty-$symbol.log"
     done
+
+    if [ "$variant" = postgres ] && [ -n "${PUNK_MACOS_POSTGRES_BIN:-}" ]; then
+        cp test/fixtures/postgres-smoke/punk.toml "$app/punk.toml"
+        cp test/fixtures/postgres-smoke/src/Main.punk "$app/src/Main.punk"
+        (
+            cd "$app"
+            "$PUNK" check --schema src/Main.punk
+            "$PUNK" build --target=arm64mac --output="$host/libsmoke.a" src/Main.punk
+        )
+        python3 bench/server-host/prepare.py --app-data-only postgres "$app" "$host"
+        cc -c "$host/app-data.c" -o "$host/app-data.o"
+        cc -Wl,-dead_strip -o "$work/postgres-smoke" "$host/app-data.o" \
+            "$archive" "$host/libsmoke.a" "$@"
+    fi
+
 done
 
 port=${PORT:-48133}
@@ -94,3 +109,36 @@ body=$(curl --retry 5 --retry-connrefused -fsS "http://127.0.0.1:$port/hello") |
     { cat "$work/http.log" >&2; exit 1; }
 test "$body" = '{"hello":"world"}'
 echo "Apple Silicon HTTP smoke passed."
+
+if [ -n "${PUNK_MACOS_POSTGRES_BIN:-}" ]; then
+    pg="$PUNK_MACOS_POSTGRES_BIN"
+    db_port=${PUNK_MACOS_POSTGRES_PORT:-48132}
+    "$pg/initdb" -D "$work/db" -U smoke_owner -A trust --no-locale -E UTF8
+    "$pg/pg_ctl" -D "$work/db" -l "$work/db.log" \
+        -o "-h 127.0.0.1 -p $db_port -k /tmp" -w start
+    stop_postgres() {
+        "$pg/pg_ctl" -D "$work/db" -m fast -w stop >/dev/null
+    }
+    trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; stop_postgres' EXIT
+    "$pg/psql" -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$db_port" -U smoke_owner -d postgres \
+        -c 'CREATE ROLE smoke_app LOGIN' -c 'CREATE DATABASE smoke'
+    owner_url="postgres://smoke_owner@127.0.0.1:$db_port/smoke?sslmode=disable"
+    app_url="postgres://smoke_app@127.0.0.1:$db_port/smoke?sslmode=disable"
+    smoke_port=$((port + 1))
+    HOST=127.0.0.1 PORT="$smoke_port" DATABASE_OWNER_URL="$owner_url" DATABASE_URL="$app_url" \
+        "$work/postgres-smoke" >"$work/postgres.log" 2>&1 &
+    postgres_pid=$!
+    trap 'kill "$pid" "$postgres_pid" 2>/dev/null || true; wait "$pid" "$postgres_pid" 2>/dev/null || true; stop_postgres' EXIT
+    base="http://127.0.0.1:$smoke_port"
+    curl --retry 5 --retry-connrefused -fsS "$base/health" ||
+        { cat "$work/postgres.log" >&2; exit 1; }
+    grep -F 'applied version 1 of schema.sql' "$work/postgres.log"
+    test "$(curl -fsS "$base/items")" = '[]'
+    status=$(curl -fsS -o "$work/item.json" -w '%{http_code}' \
+        -X POST "$base/items" -d '{"name":"first"}')
+    test "$status" = 201
+    id=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])' <"$work/item.json")
+    curl -fsS "$base/items/$id" | python3 -c 'import json, sys; assert json.load(sys.stdin)["name"] == "first"'
+    test "$("$pg/psql" -X -v ON_ERROR_STOP=1 -At "$owner_url" -c 'SELECT name FROM items')" = first
+    echo "Apple Silicon Postgres migration and HTTP insert/read passed."
+fi

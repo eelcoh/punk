@@ -633,7 +633,10 @@ jobs:
           scope: prebuilt-macos
           key-hash: ${{ hashFiles('tools/new/**', 'platforms/server/**/Cargo.lock') }}
       - name: Link and smoke-test the prebuilt host on Apple Silicon
-        run: sh bench/server-host/macos.sh "$RUNNER_TEMP/prebuilt-macos"
+        run: |
+          brew install postgresql@16
+          PUNK_MACOS_POSTGRES_BIN="$(brew --prefix postgresql@16)/bin" \
+            sh bench/server-host/macos.sh "$RUNNER_TEMP/prebuilt-macos"
 
   ci-ok:
     if: always()

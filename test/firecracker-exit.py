@@ -14,7 +14,7 @@ The guest's status counts only when all of these hold (fail closed):
   - the serial console has exactly one line that is `exit status N`;
   - that line is the console's last non-empty line.
 Anything else is a failure: `guest-failed` when the guest wrote to the
-console, `vmm-failed` when it did not.
+console or its vCPU shut down, `vmm-failed` when neither happened.
 
   firecracker-exit.py run FIRECRACKER LOADER GUEST OUT_DIR NAME [BOOT_ARGS]
       boots GUEST once, writes OUT_DIR/NAME.{serial,firecracker.log,stderr,json}
@@ -43,8 +43,9 @@ def classify(serial: str, firecracker_log: str) -> dict:
         guest = int(REPORT.fullmatch(reports[0]).group(1))
         # As a process exit status: exit(-1) from an abort reads as 255.
         return {"kind": "exit", "guest_status": guest, "status": guest % 256}
-    if nonempty:
+    if nonempty or shutdown:
         reason = (
+            "the guest stopped without writing anything" if not nonempty else
             "no vCPU shutdown in the Firecracker log" if not shutdown
             else "no exit report" if not reports
             else "more than one exit report" if len(reports) > 1
@@ -119,6 +120,8 @@ def selftest():
         ("kernel panic", "[0][PANIC] panicked at src/mm/mod.rs\n" + TAIL + "exit status 1\n",
          FC_GUEST_EXIT, {"kind": "exit", "status": 1}),
         ("bad kernel path", "", FC_BAD_KERNEL, {"kind": "vmm-failed", "status": 1}),
+        ("the guest shut down before writing anything", "", FC_GUEST_EXIT,
+         {"kind": "guest-failed", "status": 1}),
         ("guest died without a report", "punk-hermit-ready\n", FC_GUEST_EXIT,
          {"kind": "guest-failed", "status": 1}),
         ("report without a vCPU shutdown", "exit status 0\n", FC_BAD_KERNEL,

@@ -185,7 +185,8 @@ cannot read the app's exit status from the VMM process's status.
 **Decision.** Use (a), with the report that Hermit's kernel already writes.
 On every exit path, Hermit 0.13.2's shutdown prints `exit status N` on the
 serial console directly, not through the logger, and then stops the vCPU with
-a triple fault. That covers a return from `main`, `exit(N)`, a Rust panic
+a triple fault. Upstream marks that line as "a stable message used for
+detecting exit codes for different hypervisors". That covers a return from `main`, `exit(N)`, a Rust panic
 (which aborts, N = -1) and a kernel panic (N = 1). No Hermit, loader or
 Firecracker change is needed.
 
@@ -199,7 +200,7 @@ anything else as a failure (fail closed):
 
 The status then becomes `N mod 256`, as for a process, so an abort reads as
 255. Without a valid report the verdict is `guest-failed` if the guest wrote
-anything to the console, otherwise `vmm-failed`. Both report status 1 and the
+anything to the console or its vCPU shut down, otherwise `vmm-failed`. Both report status 1 and the
 reason, so a crash never looks like a clean stop. A guest that hangs is a
 timeout for the adapter, not an exit.
 
@@ -222,5 +223,9 @@ exited 1 in all four cases, and the classifier reported 0, 3, 255 and
 **Consequences.** The containerd adapter (#233) takes the app's exit status
 from this verdict, not from Firecracker's exit status, and ports the
 classifier next to the VMM supervision in `ambit-roc`. If a Hermit upgrade
-changes the shutdown message, the check above fails rather than reporting
-success. Re-run the `exit-status` guest after any Hermit or Firecracker bump.
+changes the shutdown message, or a Firecracker upgrade changes the log line
+for a vCPU `Shutdown` (matched as logged by the pinned v1.18.0), the check
+above fails rather than reporting success. Re-run the `exit-status` guest after
+any Hermit or Firecracker bump. The proof boots one vCPU. With more, another
+core's output can follow the report and give a false failure, so #233 runs the
+exit cases with the vCPU count a real server gets.

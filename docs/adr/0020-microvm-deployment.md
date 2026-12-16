@@ -1,6 +1,7 @@
 # ADR 0020: MicroVM Deployment for punk-lang Servers
 
 - **Status**: Accepted (2026-12-12). Hermit + Firecracker is the primary candidate; the deployment default stays open until the libkrun + crun baseline is measured.
+- **Amended**: Guest exit status under Firecracker (proposed, [#234](https://github.com/eelcoh/punk/issues/234)), see [Amendment: guest exit status](#amendment-guest-exit-status)
 - **Context**: [#8](https://github.com/eelcoh/punk/issues/8), [Postgres and Mongo container smoke tests](../../test/container.sh), [Hermit Mongo smoke test](../../test/hermit-mongo.sh), [Hermit secret channel](https://github.com/eelcoh/punk/issues/194)
 
 ## Context
@@ -158,3 +159,68 @@ before allowing them to configure a VM.
   same path via RuntimeClass.
 - The Firecracker and libkrun measurements and the containerd proof remain
   pending. Eelco's acceptance is required before implementation.
+
+## Amendment: guest exit status
+
+**Problem.** Firecracker v1.18 exits 1 when a Hermit guest shuts down,
+whatever status the guest exited with, and also exits 1 when the VMM itself
+fails, for example on a kernel path it cannot open. The adapter and the shim
+cannot read the app's exit status from the VMM process's status.
+
+**Options** (from #234):
+
+- (a) A serial-console exit report that the host parses.
+- (b) vsock: the guest sends its status to a host socket before it stops.
+  This needs a vsock device, a host listener and code in the guest's exit
+  path, and an abrupt death sends nothing, so it still needs (a)'s
+  fail-closed rule.
+- (c) Firecracker's metrics or API. Neither carries a guest status. The log
+  only says that the vCPU stopped with exit reason `Shutdown`.
+- (d) A kernel exit path that Firecracker reports, such as a write to an
+  I/O port. Hermit already writes QEMU's `isa-debug-exit` port, but
+  Firecracker has no device there and only logs a failed I/O write at debug
+  level. Carrying the status that way needs a patched Firecracker or a Hermit
+  kernel change.
+
+**Decision.** Use (a), with the report that Hermit's kernel already writes.
+On every exit path, Hermit 0.13.2's shutdown prints `exit status N` on the
+serial console directly, not through the logger, and then stops the vCPU with
+a triple fault. That covers a return from `main`, `exit(N)`, a Rust panic
+(which aborts, N = -1) and a kernel panic (N = 1). No Hermit, loader or
+Firecracker change is needed.
+
+The host counts the guest's status only when all of these hold, and treats
+anything else as a failure (fail closed):
+
+1. Firecracker's log, written to its own file with `--log-path` and never read
+   from the console, says that the vCPU stopped with exit reason `Shutdown`.
+2. The serial console has exactly one line that is exactly `exit status N`.
+3. That line is the console's last non-empty line.
+
+The status then becomes `N mod 256`, as for a process, so an abort reads as
+255. Without a valid report the verdict is `guest-failed` if the guest wrote
+anything to the console, otherwise `vmm-failed`. Both report status 1 and the
+reason, so a crash never looks like a clean stop. A guest that hangs is a
+timeout for the adapter, not an exit.
+
+Only a whole console line counts. A punk server's own output goes through
+`Log`, which prefixes a timestamp and escapes newlines, so an app cannot
+print a bare `exit status 0`. A forged line followed by a real exit gives two
+reports, which fails. Rule 3 also fails closed when more vCPUs interleave
+output after the report. That costs a false failure, never a false success.
+
+**Proof.** [`test/firecracker-exit.py`](../../test/firecracker-exit.py) holds
+the classifier and its self-test, which runs on recorded console and log text.
+The microVM spike workflow's `exit-status` guest boots
+[`test/hermit-boot-probe`](../../test/hermit-boot-probe/main.rs) under
+Firecracker v1.18.0 with Hermit loader v0.5.8 and checks four cases: exit 0,
+`exit(3)`, a Rust panic (255) and a missing kernel (`vmm-failed`).
+In the [exit-status run](https://github.com/eelcoh/punk/actions/runs/49915686709), Firecracker
+exited 1 in all four cases, and the classifier reported 0, 3, 255 and
+`vmm-failed`.
+
+**Consequences.** The containerd adapter (#233) takes the app's exit status
+from this verdict, not from Firecracker's exit status, and ports the
+classifier next to the VMM supervision in `ambit-roc`. If a Hermit upgrade
+changes the shutdown message, the check above fails rather than reporting
+success. Re-run the `exit-status` guest after any Hermit or Firecracker bump.

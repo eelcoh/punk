@@ -2539,6 +2539,49 @@ test "fmt: then on its own line after a multi-line if condition (#192)" {
     );
 }
 
+test "fmt: a bracket continued at column 1 gets no blank lines (#261)" {
+    // List pattern, found by the translator fuzzer (seed 426); note the
+    // trailing space after the comma.
+    try checkFormat(
+        "f args =\n    case args of\n        [\"--name\", \nname] ->\n            nameimport \n\n        _ ->\n            x\n",
+        \\f args =
+        \\    case args of
+        \\        [ "--name"
+        \\        , name] ->
+        \\            nameimport
+        \\
+        \\        _ ->
+        \\            x
+        \\
+    );
+    // Tuple pattern of the same shape.
+    try checkFormat(
+        "f args =\n    case args of\n        (\"--name\", \nname) ->\n            n\n\n        _ ->\n            x\n",
+        \\f args =
+        \\    case args of
+        \\        ( "--name"
+        \\        , name) ->
+        \\            n
+        \\
+        \\        _ ->
+        \\            x
+        \\
+    );
+    // List expression, with the comma trailing or leading at column 1.
+    try checkFormat("f =\n    [\"--name\", \nname]\n",
+        \\f =
+        \\    [ "--name"
+        \\    , name]
+        \\
+    );
+    try checkFormat("f =\n    [\"--name\"\n, name]\n",
+        \\f =
+        \\    [ "--name"
+        \\    , name]
+        \\
+    );
+}
+
 test "fmt: a syntax error leaves the file alone" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

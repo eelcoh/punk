@@ -122,7 +122,8 @@ fn headerRange(src: []const u8) ?[2]usize {
         const line_end = std.mem.indexOfScalarPos(u8, src, i, '\n') orelse src.len;
         const line = std.mem.trim(u8, src[i..line_end], " \t\r");
         if (line.len == 0 or std.mem.startsWith(u8, line, "--")) {
-            i = line_end + 1;
+            // The last line may have no newline: stop at the end, not past it.
+            i = @min(line_end + 1, src.len);
             continue;
         }
         break;
@@ -196,6 +197,12 @@ test "platform names" {
     try std.testing.expect(!isName("https://example.com/p.tar.zst"));
     try std.testing.expect(!isName("Cli"));
     try std.testing.expect(!isName(""));
+}
+
+test "a source of only comments and blank lines is not an app" {
+    for ([_][]const u8{ "", "-- c", "\n\n", "-- c\n-- d", "-- c\n", "  \t", "\n-- c" }) |src|
+        try std.testing.expect(headerRange(src) == null);
+    try std.testing.expectEqual([2]usize{ 5, 8 }, headerRange("-- c\napp").?);
 }
 
 fn fakeFind(_: ?*anyopaque, arena: Allocator, app_path: []const u8, kind: Kind, name: []const u8) ?[]const u8 {

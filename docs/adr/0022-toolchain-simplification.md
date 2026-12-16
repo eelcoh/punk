@@ -242,8 +242,15 @@ with its generated schema and capability report. Against local Postgres
 requests with a separate app role. `GET /items` started empty, `POST /items`
 returned 201, and `GET /items/{id}` and a direct SQL query both confirmed
 the inserted row. This run used loopback with TLS disabled. The runner
-reported seccomp active and Landlock unavailable. The generated-image
-smoke test and the full confinement check remain pending.
+reported seccomp active and Landlock unavailable.
+
+The Linux arm64 musl image smoke passed on the native ARM runner
+([GitHub Actions](https://github.com/eelcoh/punk/actions/runs/49744350904/job/153262597846)).
+The probe supplied the separately linked executable to the generated
+Dockerfile's runtime stage and checked the nonroot image user, migration,
+HTTP insert/read, and SQL persistence. This image run covers arm64 only.
+The build stage still needs verification via the release CLI without
+Rust. The container runner reported Landlock V8.
 
 To repeat the database smoke test, run `sh bench/server-host/postgres-smoke.sh
 GNU_PROBE_DIRECTORY` after the GNU comparison. Set `DATABASE_OWNER_URL` and

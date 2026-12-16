@@ -609,7 +609,7 @@ jobs:
           port=$(docker port "$container" 5432/tcp | awk -F: '{ print $NF }')
           export DATABASE_OWNER_URL="postgres://postgres:punk@127.0.0.1:$port/smoke?sslmode=disable"
           export DATABASE_URL="postgres://smoke_app:smoke@127.0.0.1:$port/smoke?sslmode=disable"
-          PUNK_SMOKE_MUSL=1 PUNK_SMOKE_ALLOW_LANDLOCK_V8=1 \
+          PUNK_SMOKE_MUSL=1 PUNK_SMOKE_ALLOW_LANDLOCK_V8=1 PUNK_SMOKE_IMAGE=1 \
             sh bench/server-host/postgres-smoke.sh "$RUNNER_TEMP"
 
   prebuilt-macos:

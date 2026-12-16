@@ -63,11 +63,36 @@ python3 bench/server-host/prepare.py --app-data-only postgres "$smoke/app" "$smo
 "$@"
 
 port=${PORT:-48133}
-HOST=127.0.0.1 PORT="$port" "$smoke/server" >"$smoke/server.log" 2>&1 &
-pid=$!
-trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+if [ "${PUNK_SMOKE_IMAGE:-0}" = 1 ]; then
+    test "$app_target" = arm64musl
+    # Keep the generated runtime stage and supply the executable from this probe.
+    # Its original build stage is the Cargo baseline.
+    mkdir "$smoke/image"
+    cp "$smoke/server" "$smoke/image/pg-smoke"
+    awk '/^FROM .*distroless/ { runtime = 1 } runtime { print }' "$smoke/app/Dockerfile" |
+        sed 's/^COPY --from=build \/pg-smoke /COPY pg-smoke /' >"$smoke/image/Dockerfile"
+    docker build --iidfile "$smoke/image-id" "$smoke/image"
+    image=$(cat "$smoke/image-id")
+    test "$(docker image inspect --format '{{.Config.User}}' "$image")" = nonroot
+    # Linux host networking keeps the disposable database and HTTP on loopback.
+    container=$(docker run --detach --network host -e HOST=127.0.0.1 -e PORT="$port" \
+        -e DATABASE_OWNER_URL -e DATABASE_URL "$image")
+    trap 'docker rm -f "$container" >/dev/null' EXIT
+else
+    HOST=127.0.0.1 PORT="$port" "$smoke/server" >"$smoke/server.log" 2>&1 &
+    pid=$!
+    trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+fi
 base="http://127.0.0.1:$port"
-curl --retry 5 --retry-connrefused -fsS "$base/health" || { cat "$smoke/server.log" >&2; exit 1; }
+health_status=0
+curl --retry 5 --retry-connrefused -fsS "$base/health" || health_status=$?
+if [ "${PUNK_SMOKE_IMAGE:-0}" = 1 ]; then
+    docker logs "$container" >"$smoke/server.log" 2>&1
+fi
+if [ "$health_status" -ne 0 ]; then
+    cat "$smoke/server.log" >&2
+    exit "$health_status"
+fi
 if [ "$app_target" = arm64musl ] && grep -F 'lockdown:' "$smoke/server.log"; then
     if [ "${PUNK_SMOKE_ALLOW_LANDLOCK_V8:-0}" != 1 ] ||
         ! grep -F 'effective_abi: V8, kernel_abi: None }) is older than V9; system calls are locked' "$smoke/server.log"; then

@@ -3729,6 +3729,45 @@ pub const Emitter = struct {
         }
     }
 
+    fn isStringLiteral(x: *const Expr) bool {
+        var cur = x;
+        while (cur.* == .paren) cur = cur.paren;
+        return cur.* == .string;
+    }
+
+    fn checkStringOrderOp(e: *Emitter, op: []const u8, lhs: *const Expr, rhs: *const Expr) Error!void {
+        const example: []const u8 = if (std.mem.eql(u8, op, "<"))
+            "String.compare a b == LT"
+        else if (std.mem.eql(u8, op, "<="))
+            "String.compare a b /= GT"
+        else if (std.mem.eql(u8, op, ">"))
+            "String.compare a b == GT"
+        else if (std.mem.eql(u8, op, ">="))
+            "String.compare a b /= LT"
+        else
+            return;
+        if (!isStringLiteral(lhs) and !isStringLiteral(rhs)) return;
+        return e.errAtText(op, try std.fmt.allocPrint(e.a, "'{s}' works on numbers, not strings. Use 'String.compare' for text, for example '{s}'.", .{ op, example }));
+    }
+
+    fn checkStringOrderCall(e: *Emitter, name: []const u8, args: []*Expr) Error!void {
+        const h = (try e.helperFor(name)) orelse return;
+        const is_compare = std.mem.eql(u8, h.name, "punk_compare");
+        const is_minmax = std.mem.eql(u8, h.name, "punk_min") or std.mem.eql(u8, h.name, "punk_max");
+        if (!is_compare and !is_minmax) return;
+        var has_str = false;
+        for (args) |arg| if (isStringLiteral(arg)) {
+            has_str = true;
+            break;
+        };
+        if (!has_str) return;
+        if (is_compare) {
+            const err = e.errAtText(name, "'compare' works on numbers, not strings. Use 'String.compare' for text (UTF-8 byte order: returns LT, EQ, or GT).");
+            return e.withFixAt(err, name, "Use String.compare", "String.compare");
+        }
+        return e.errAtText(name, try std.fmt.allocPrint(e.a, "'{s}' works on numbers, not strings. Use 'String.compare' for text (UTF-8 byte order: returns LT, EQ, or GT).", .{name}));
+    }
+
     fn mongoName(e: *Emitter, name: []const u8) ?MongoName {
         for (e.mongo_names.items) |n| if (std.mem.eql(u8, n.name, name)) return n;
         return null;
@@ -4078,6 +4117,7 @@ pub const Emitter = struct {
             return e.errAtRule(f_ident.ident, .mongo_schema, try std.fmt.allocPrint(e.a, "'{s}' belongs to the declaration of a collection, at the top of the app: links = Mongo.collection \"links\" |> {s} {s}", .{ f_ident.ident, f_ident.ident, example }));
         };
         if (f_ident.* == .ident) if (query.member(e, f_ident.ident)) |m| return query.emit(e, f_ident.ident, m, args);
+        if (f_ident.* == .ident) try e.checkStringOrderCall(f_ident.ident, args);
         if (f_ident.* == .ident) if (try e.helperFor(f_ident.ident)) |h| if (h.tmpl) |tmpl| if (args.len == h.arity) {
             try e.markAt(f_ident.ident, 0);
             return e.emitTemplate(tmpl, args);
@@ -4346,6 +4386,7 @@ pub const Emitter = struct {
             },
             .app => |app| try e.emitCall(app.func, app.args),
             .binop => |b| {
+                try e.checkStringOrderOp(b.op, b.lhs, b.rhs);
                 const info = Parser.opInfo(b.op).?;
                 // `a // b` is `punk_int_div(a, b)` (see numbers.zig).
                 if (numbers.operator(b.op)) |h| {

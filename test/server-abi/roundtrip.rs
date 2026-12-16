@@ -589,16 +589,129 @@ fn timed_out_requests_on_many_threads_leave_others_alone() {
     }
 }
 
+/// One fast request of [`FastWorker`]: its index in the loop, when it started and ended, and
+/// its status (and body, when that was not the expected one).
+struct FastSample {
+    index: usize,
+    start: std::time::Instant,
+    end: std::time::Instant,
+    status: u16,
+    body: Option<String>,
+}
+
+/// Sends fast requests in a loop on its own thread until it is stopped, recording each one.
+///
+/// The fast requests go to their own `App` with a generous request timeout over the same
+/// database as the slow request, so a slow CI runner can't turn a fast request into a 504 by
+/// itself. Isolation is checked by [`FastWorker::assert_not_blocked`]: fast requests must
+/// complete while the slow request is still pending (ADR 0010).
+struct FastWorker {
+    done: Arc<std::sync::atomic::AtomicBool>,
+    thread: std::thread::JoinHandle<Vec<FastSample>>,
+}
+
+impl FastWorker {
+    fn start(app: Arc<App>, path: &'static str, body: &'static str) -> Self {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let done = Arc::new(AtomicBool::new(false));
+        let worker_done = Arc::clone(&done);
+        let thread = std::thread::spawn(move || {
+            let mut samples = Vec::new();
+            while !worker_done.load(Ordering::Relaxed) || samples.len() < 5 {
+                let start = std::time::Instant::now();
+                let response = app.handle(get(path));
+                let end = std::time::Instant::now();
+                let status = response.status().as_u16();
+                let got = response.into_body();
+                samples.push(FastSample {
+                    index: samples.len(),
+                    start,
+                    end,
+                    status,
+                    body: (got != body.as_bytes()).then(|| String::from_utf8_lossy(&got).into()),
+                });
+            }
+            samples
+        });
+        FastWorker { done, thread }
+    }
+
+    /// Stops the worker and checks that every fast request succeeded, and that at least one
+    /// started and finished while the slow request (`slow_start`..`slow_end`) was pending. A
+    /// fast request that waits for the slow one (a shared connection, lock or worker) only
+    /// finishes after the slow request has timed out, so it doesn't count.
+    fn assert_not_blocked(self, slow_start: std::time::Instant, slow_end: std::time::Instant) {
+        self.done.store(true, std::sync::atomic::Ordering::Relaxed);
+        let samples = self.thread.join().unwrap();
+        let timeline = || {
+            samples
+                .iter()
+                .map(|s| {
+                    let at = |t: std::time::Instant| {
+                        if t >= slow_start {
+                            format!("+{:?}", t - slow_start)
+                        } else {
+                            format!("-{:?}", slow_start - t)
+                        }
+                    };
+                    format!(
+                        "#{} {} {}..{} ({:?}){}",
+                        s.index,
+                        s.status,
+                        at(s.start),
+                        at(s.end),
+                        s.end - s.start,
+                        s.body
+                            .as_deref()
+                            .map(|b| format!(" body {b:?}"))
+                            .unwrap_or_default()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let slow = slow_end - slow_start;
+        assert!(
+            samples.iter().all(|s| s.status == 200 && s.body.is_none()),
+            "every fast request must succeed (times relative to the slow request's start, \
+             which took {slow:?}):\n{}",
+            timeline()
+        );
+        assert!(
+            samples
+                .iter()
+                .any(|s| s.start >= slow_start && s.end <= slow_end),
+            "no fast request completed while the slow request was pending ({slow:?}): they \
+             waited for it:\n{}",
+            timeline()
+        );
+    }
+}
+
 #[test]
 fn real_postgres_request_timeout_cancels_slow_query_rolls_back_and_keeps_others_running() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-
     let Some((_owner, db)) =
         punk_server_postgres::testing::database("punk_abi_timeout", include_str!("schema.sql"))
     else {
         return;
     };
     let db = Arc::new(db);
+    // Open both connections of the pool (it has two) before the slow request starts, so no
+    // request pays for connecting while the other one holds a connection.
+    {
+        let first = db.begin(&[]).unwrap();
+        let second = db.begin(&[]).unwrap();
+        drop((first, second));
+    }
+    let fast_app = Arc::new(
+        app()
+            .with_database(Arc::clone(&db))
+            .with_capabilities_json(
+                r#"{"platform":"server","capabilities":{},"limits":{"request-timeout":"5s"},"uses":[]}"#,
+            )
+            .unwrap(),
+    );
     let app = Arc::new(
         app()
             .with_database(Arc::clone(&db))
@@ -607,30 +720,17 @@ fn real_postgres_request_timeout_cancels_slow_query_rolls_back_and_keeps_others_
             )
             .unwrap(),
     );
-
-    let done = Arc::new(AtomicBool::new(false));
-    let worker_done = Arc::clone(&done);
-    let worker_app = Arc::clone(&app);
-    let worker = std::thread::spawn(move || {
-        let mut served = 0usize;
-        while !worker_done.load(Ordering::Relaxed) || served < 5 {
-            assert_response(&worker_app, "/sql/rows?fast", 200, "fast:-4294967297");
-            served += 1;
-        }
-        served
-    });
+    let worker = FastWorker::start(fast_app, "/sql/rows?fast", "fast:-4294967297");
 
     let started = std::time::Instant::now();
     assert_timed_out(&app, "/sql/pg-tx-sleep?rolled-back");
-    let elapsed = started.elapsed();
+    let ended = std::time::Instant::now();
+    let elapsed = ended - started;
     assert!(
         elapsed < std::time::Duration::from_secs(2),
         "slow Postgres transaction should cancel near 150ms, took {elapsed:?}"
     );
-
-    done.store(true, Ordering::Relaxed);
-    let served = worker.join().unwrap();
-    assert!(served >= 5, "concurrent fast requests must succeed");
+    worker.assert_not_blocked(started, ended);
 
     // The INSERT before pg_sleep(5) must have been rolled back.
     let count = db.run("SELECT COUNT(*) FROM items", &[]).unwrap();
@@ -643,8 +743,6 @@ fn real_postgres_request_timeout_cancels_slow_query_rolls_back_and_keeps_others_
 
 #[test]
 fn real_mongo_request_timeout_cancels_slow_query_rolls_back_and_keeps_others_running() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-
     use punk_server_mongo::bson::{Document, doc};
     use punk_server_mongo::{Access, testing};
 
@@ -677,6 +775,14 @@ fn real_mongo_request_timeout_cancels_slow_query_rolls_back_and_keeps_others_run
     db.block_on(db.collection("slow").insert_many(seed))
         .unwrap();
 
+    let fast_app = Arc::new(
+        app()
+            .with_documents(Arc::clone(&db))
+            .with_capabilities_json(
+                r#"{"platform":"server","capabilities":{},"limits":{"request-timeout":"5s"},"uses":[]}"#,
+            )
+            .unwrap(),
+    );
     let app = Arc::new(
         app()
             .with_documents(Arc::clone(&db))
@@ -685,30 +791,19 @@ fn real_mongo_request_timeout_cancels_slow_query_rolls_back_and_keeps_others_run
             )
             .unwrap(),
     );
-
-    let done = Arc::new(AtomicBool::new(false));
-    let worker_done = Arc::clone(&done);
-    let worker_app = Arc::clone(&app);
-    let worker = std::thread::spawn(move || {
-        let mut served = 0usize;
-        while !worker_done.load(Ordering::Relaxed) || served < 5 {
-            assert_response(&worker_app, "/mongo/count?fast", 200, "1");
-            served += 1;
-        }
-        served
-    });
+    // One fast request first, so the driver has connected before the slow request starts.
+    assert_response(&fast_app, "/mongo/count?fast", 200, "1");
+    let worker = FastWorker::start(fast_app, "/mongo/count?fast", "1");
 
     let started = std::time::Instant::now();
     assert_timed_out(&app, "/mongo/tx-slow?rolled-back");
-    let elapsed = started.elapsed();
+    let ended = std::time::Instant::now();
+    let elapsed = ended - started;
     assert!(
         elapsed < std::time::Duration::from_secs(3),
         "slow Mongo transaction should cancel near 150ms, took {elapsed:?}"
     );
-
-    done.store(true, Ordering::Relaxed);
-    let served = worker.join().unwrap();
-    assert!(served >= 5, "concurrent fast Mongo requests must succeed");
+    worker.assert_not_blocked(started, ended);
 
     // The insert before the slow lookup must have been rolled back.
     let count = db

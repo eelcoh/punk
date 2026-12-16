@@ -93,6 +93,9 @@ jobs:
               - 'platforms/server/**'
               - 'test/hermit.sh'
               - 'test/hermit-mongo.sh'
+              - 'test/hermit-stack.sh'
+              - 'test/hermit-stack/**'
+              - 'test/hermit-stack-probe/**'
               - 'examples/shortener-mongo/**'
               - 'examples/tutorial/notes/**'
               - 'tools/new/server/**'
@@ -422,6 +425,9 @@ jobs:
       - name: The notes API as a Hermit unikernel
         timeout-minutes: 10
         run: sh test/hermit.sh
+      - name: A request stack overflow ends only that request on Hermit
+        timeout-minutes: 15
+        run: sh test/hermit-stack.sh
       - name: The Mongo shortener as a Hermit unikernel
         timeout-minutes: 10
         env:

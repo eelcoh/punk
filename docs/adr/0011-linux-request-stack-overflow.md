@@ -138,6 +138,8 @@ goal L), with coverage of every stack-growing path.
 ## Amendment: Hermit x86-64
 
 - **Status**: Accepted (2026-12-16)
+- **Implemented**: for #214 (vendored kernel patch, ambit-roc `roc/abi`,
+  `test/hermit-stack.sh`)
 - **Context**: [#214](https://github.com/eelcoh/punk/issues/214),
   [ADR 0021](0021-keep-roc-as-backend.md) (Hermit stack overflow is a
   reopen criterion), [ADR 0020](0020-microvm-deployment.md) (Hermit on QEMU

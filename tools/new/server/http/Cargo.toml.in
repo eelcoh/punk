@@ -29,3 +29,8 @@ punk-server = { @punk:platforms/server/host@, features = ["sim"] }
 panic = "abort"
 codegen-units = 1
 lto = true
+
+# The Hermit kernel with punk's patch for request stack overflow (ADR 0011,
+# Hermit amendment; platforms/server/hermit/README.md).
+[patch."https://github.com/hermit-os/hermit-rs.git"]
+hermit = { @punk:platforms/server/hermit/vendor/hermit-rs/hermit@ }

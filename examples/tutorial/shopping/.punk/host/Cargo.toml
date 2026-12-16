@@ -16,15 +16,15 @@ path = "src/main.rs"
 
 # punk's tui platform, and ambit at the commit that platform uses.
 [dependencies]
-ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
-ambit-caps-native = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
-ambit-tui-native = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
+ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
+ambit-caps-native = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
+ambit-tui-native = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
 punk-tui = { path = "../../../../../platforms/tui/host" }
 
 [dev-dependencies]
-ambit-caps-sim = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
-ambit-tui = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
-ambit-tui-sim = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
+ambit-caps-sim = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
+ambit-tui = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
+ambit-tui-sim = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
 
 [profile.release]
 panic = "abort"

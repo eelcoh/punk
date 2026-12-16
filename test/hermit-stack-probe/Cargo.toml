@@ -1,0 +1,23 @@
+[package]
+name = "hermit-stack-probe"
+description = "Checks that stack faults outside a request still stop a Hermit task cleanly with punk's kernel patch (test/hermit-stack.sh, ADR 0011)."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "stack_probe"
+path = "main.rs"
+
+[dependencies]
+ambit-roc-abi = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
+hermit = { git = "https://github.com/hermit-os/hermit-rs.git", tag = "hermit-0.13.2", default-features = false }
+
+[patch."https://github.com/hermit-os/hermit-rs.git"]
+hermit = { path = "../../platforms/server/hermit/vendor/hermit-rs/hermit" }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+

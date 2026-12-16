@@ -21,13 +21,13 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let kv = EphemeralKv::new();
     let app = shortener::init(StdClock::new(), HermitRandom::new()?, kv, config);
 
-    ambit_server_hermit::serve(
-        app,
-        Listen {
-            addr: ([0, 0, 0, 0], 8080).into(),
-            threads: 4,
-            queue: 64,
-        },
-    )?;
+    let listen = Listen {
+        addr: ([0, 0, 0, 0], 8080).into(),
+        threads: 4,
+        queue: 64,
+    };
+    // Request stacks with a guard: a stack overflow ends only its request (ADR 0011).
+    punk_server::install_request_stacks(listen.threads)?;
+    ambit_server_hermit::serve(app, listen)?;
     Ok(())
 }

@@ -277,9 +277,30 @@ where
 
 #[cfg(not(feature = "common-os"))]
 pub(crate) extern "x86-interrupt" fn page_fault_handler(
-	stack_frame: ExceptionStackFrame,
+	mut stack_frame: ExceptionStackFrame,
 	error_code: PageFaultErrorCode,
 ) {
+	// punk patch (ADR 0011, Hermit amendment): a registered stack-fault hook
+	// may resume the task elsewhere. Only for faults in kernel-mode code
+	// (Hermit apps run in ring 0); the hook reads only always-mapped memory.
+	if let Some(hook) = crate::syscalls::stack_guard::stack_fault_hook()
+		&& stack_frame.code_segment == x86_64::structures::gdt::SegmentSelector(0x08)
+	{
+		let fault_address = Cr2::read_raw() as usize;
+		let mut rip = stack_frame.instruction_pointer.as_u64();
+		let mut rsp = stack_frame.stack_pointer.as_u64();
+		// SAFETY: the hook was registered through `sys_set_stack_fault_hook`.
+		if unsafe { hook(fault_address, error_code.bits(), &mut rip, &mut rsp) } {
+			// SAFETY: the hook vouches for the new instruction and stack pointer.
+			unsafe {
+				stack_frame.as_mut().update(|frame| {
+					frame.instruction_pointer = x86_64::VirtAddr::new(rip);
+					frame.stack_pointer = x86_64::VirtAddr::new(rsp);
+				});
+			}
+			return;
+		}
+	}
 	error!("Page fault (#PF)!");
 	error!("page_fault_linear_address = {:p}", Cr2::read().unwrap());
 	error!("error_code = {error_code:?}");

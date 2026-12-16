@@ -46,6 +46,8 @@ mod semaphore;
 #[cfg(any(feature = "net", feature = "virtio-vsock"))]
 pub mod socket;
 mod spinlock;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod stack_guard;
 mod system;
 #[cfg(feature = "common-os")]
 pub(crate) mod table;

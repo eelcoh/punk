@@ -16,22 +16,22 @@ path = "src/main.rs"
 
 # ambit, pinned to the same commit as platforms/server/host.
 [dependencies]
-ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
-ambit-server = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
+ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
+ambit-server = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
 punk-server = { path = "../../../../platforms/server/host" }
 punk-server-mongo = { path = "../../../../platforms/server/mongo" }
 
 [target.'cfg(not(target_os = "hermit"))'.dependencies]
-ambit-lockdown = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
-ambit-server-native = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
+ambit-lockdown = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
+ambit-server-native = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
 
 [target.'cfg(target_os = "hermit")'.dependencies]
 tokio = { version = "1", features = ["hermit-nonblocking-poll"] }
-ambit-server-hermit = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
+ambit-server-hermit = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
 hermit = { git = "https://github.com/hermit-os/hermit-rs.git", tag = "hermit-0.13.2", default-features = false, features = ["acpi", "pci", "tcp", "dhcpv4", "dns", "virtio-net"] }
 
 [dev-dependencies]
-ambit-server-sim = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
+ambit-server-sim = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
 
 [profile.release]
 panic = "abort"
@@ -43,3 +43,8 @@ ring = { path = "../../../../platforms/server/hermit/vendor/ring" }
 socket2 = { path = "../../../../platforms/server/hermit/vendor/socket2" }
 tokio = { path = "../../../../platforms/server/hermit/vendor/tokio" }
 mongodb = { path = "../../../../platforms/server/hermit/vendor/mongodb" }
+
+# The Hermit kernel with punk's patch for request stack overflow (ADR 0011,
+# Hermit amendment; platforms/server/hermit/README.md).
+[patch."https://github.com/hermit-os/hermit-rs.git"]
+hermit = { path = "../../../../platforms/server/hermit/vendor/hermit-rs/hermit" }

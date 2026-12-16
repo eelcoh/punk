@@ -249,9 +249,12 @@ A client makes the server slow, or stops it.
   entry point behind a disarming assembly shim: Roc stack exhaustion recovers
   to a 500, while faults inside hosted functions or `roc_alloc`, faults
   outside the worker guard, and non-request overflows remain fatal
-  ([ADR 0011](adr/0011-linux-request-stack-overflow.md)). On macOS and Hermit,
-  stack overflow remains process-fatal (Hermit follow-up:
-  [#214](https://github.com/eelcoh/punk/issues/214)). A trap during startup or
+  ([ADR 0011](adr/0011-linux-request-stack-overflow.md)). Hermit x86-64 does the
+  same with a patched kernel (a guarded-stack call and a `#PF` hook,
+  `platforms/server/hermit/vendor/hermit-rs`): an overflow in Roc frames answers
+  500, any other page fault still stops the task
+  ([ADR 0011, Hermit amendment](adr/0011-linux-request-stack-overflow.md#amendment-hermit-x86-64),
+  `test/hermit-stack.sh`). On macOS, stack overflow remains process-fatal. A trap during startup or
   a host allocation failure also stops the process. A pure non-allocating CPU
   loop in Roc code does not cross a hosted call or allocation check, so it
   holds its worker until it finishes or traps. Rate limiting per client
@@ -377,8 +380,11 @@ A dependency, the compiler or the toolchain is replaced or changes under us.
   - The Hermit server launcher verifies SHA-256 for the loader source archive
     (downloaded by commit) and the versioned Hermit Rust standard library
     before extracting either archive.
-  - The four crates patched for Hermit are vendored in the repository
-    (`platforms/server/hermit/vendor`), with what changed listed.
+  - The crates patched for Hermit, and the Hermit kernel itself
+    (`hermit-rs` 0.13.2 with punk's stack-guard patch), are vendored in the
+    repository (`platforms/server/hermit/vendor`), with what changed listed.
+    The kernel's own crate dependencies are still fetched by Cargo when it
+    is built.
   - punk packages: by URL with the BLAKE3 hash of the bundle in the URL; the
     download is checked against it.
   - punk itself: the `Dockerfile` written by `punk new server` pins both its

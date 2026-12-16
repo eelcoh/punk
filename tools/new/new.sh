@@ -188,6 +188,7 @@ fill() {
         -e "s|@punk:platforms/server/hermit/vendor/socket2@|$(punk_dep platforms/server/hermit/vendor/socket2)|g" \
         -e "s|@punk:platforms/server/hermit/vendor/tokio@|$(punk_dep platforms/server/hermit/vendor/tokio)|g" \
         -e "s|@punk:platforms/server/hermit/vendor/whoami@|$(punk_dep platforms/server/hermit/vendor/whoami)|g" \
+        -e "s|@punk:platforms/server/hermit/vendor/hermit-rs/hermit@|$(punk_dep platforms/server/hermit/vendor/hermit-rs/hermit)|g" \
         -e "s|@platform@|$kind|g" \
         -e "s|@postgres@|$postgres|g" \
         -e "s|@mongo@|$mongo|g" \

@@ -10,7 +10,7 @@ path = "roundtrip.rs"
 
 [dependencies]
 punk-server = { path = "../../platforms/server/host", features = ["sim"] }
-ambit-server-sim = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
+ambit-server-sim = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
 
 [dev-dependencies]
 punk-server-postgres = { path = "../../platforms/server/postgres" }

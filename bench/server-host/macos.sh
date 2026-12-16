@@ -58,6 +58,32 @@ for variant in http postgres; do
     strip -x -o "$work/cargo-$variant.stripped" "$CARGO_TARGET_DIR/release/probe-$variant"
     strip -x -o "$binary.stripped" "$binary"
     wc -c "$work/cargo-$variant.stripped" "$binary.stripped"
+
+    archive="$CARGO_TARGET_DIR/release/libprobe_$variant.a"
+    if cc -Wl,-dead_strip -o "$binary.missing-data" "$archive" "$host/libapp.a" "$@" \
+        2>"$host/missing-data.log"; then
+        echo "$variant linked without mandatory app data" >&2
+        exit 1
+    fi
+    for symbol in capabilities schema; do
+        case "$variant:$symbol" in
+            http:schema) continue ;;
+        esac
+        grep -F "_punk_app_$symbol" "$host/missing-data.log"
+        sed "s/^const char punk_app_${symbol}\[\] = .*/const char punk_app_${symbol}[] = {0};/" \
+            "$host/app-data.c" >"$host/empty-$symbol.c"
+        cc -c "$host/empty-$symbol.c" -o "$host/empty-$symbol.o"
+        cc -Wl,-dead_strip -o "$binary.empty-$symbol" "$host/empty-$symbol.o" \
+            "$archive" "$host/libapp.a" "$@"
+        status=0
+        "$binary.empty-$symbol" 2>"$host/empty-$symbol.log" || status=$?
+        test "$status" -eq 1
+        case "$symbol" in
+            capabilities) filename=capabilities.json ;;
+            schema) filename=schema.sql ;;
+        esac
+        grep -Fx "missing linked app data: $filename" "$host/empty-$symbol.log"
+    done
 done
 
 port=${PORT:-48133}

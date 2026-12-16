@@ -186,6 +186,8 @@ jobs:
           out="$RUNNER_TEMP/microvm-results/exit-status"
           check() {
               name=$1 want_kind=$2 want_status=$3 kernel=$4 args=$5
+              # The runner can reset the KVM device ACL between fresh VMMs.
+              [ -r /dev/kvm ] && [ -w /dev/kvm ] || sudo setfacl -m "u:$(id -un):rw" /dev/kvm
               verdict=$(python3 test/firecracker-exit.py run "$FIRECRACKER_BIN" "$kernel" "$probe" "$out" "$name" "$args")
               echo "$verdict"
               python3 -c 'import json,sys; v=json.loads(sys.argv[1]); sys.exit(0 if (v["kind"], v["status"]) == (sys.argv[2], int(sys.argv[3])) else 1)' \

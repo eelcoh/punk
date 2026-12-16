@@ -59,8 +59,7 @@ for variant in http postgres; do
     strip -x -o "$binary.stripped" "$binary"
     wc -c "$work/cargo-$variant.stripped" "$binary.stripped"
 
-    archive="$host/libhost.a"
-    cp "$CARGO_TARGET_DIR/release/libprobe_$variant.a" "$archive"
+    archive="$CARGO_TARGET_DIR/release/libprobe_$variant.a"
     if cc -Wl,-dead_strip -o "$binary.missing-data" "$archive" "$host/libapp.a" "$@" \
         2>"$host/missing-data.log"; then
         echo "$variant linked without mandatory app data" >&2
@@ -89,25 +88,25 @@ for variant in http postgres; do
     test_host="$work/test-host-$variant"
     python3 bench/server-host/prepare.py --test-host "$variant" "$app" "$test_host"
     if ! (cd "$test_host" &&
-        cargo rustc --release --locked --lib --features punk-server/sim -- --print native-static-libs) \
+        CARGO_TARGET_DIR="$work/test-target" \
+            cargo rustc --release --locked --lib --features punk-server/sim -- --print native-static-libs) \
         >"$test_host/rustc.log" 2>&1; then
         cat "$test_host/rustc.log" >&2
         exit 1
     fi
     test_libs=$(sed -n 's/^note: native-static-libs: //p' "$test_host/rustc.log")
     test -n "$test_libs"
-    set -f
-    set -- $test_libs
-    set +f
-    cc -Wl,-dead_strip -o "$work/test-$variant" "$host/app-data.o" \
-        "$CARGO_TARGET_DIR/release/libprobe_$variant.a" "$host/libapp.a" "$@"
+    (
+        set -f
+        set -- $test_libs
+        cc -Wl,-dead_strip -o "$work/test-$variant" "$host/app-data.o" \
+            "$work/test-target/release/libprobe_$variant.a" "$host/libapp.a" "$@"
+    )
     if [ "$variant" = http ]; then
         PATH=/usr/bin:/bin "$work/test-http"
         echo "Apple Silicon HTTP Punk tests passed with a prebuilt test host."
     fi
 
-    # The test archive uses the same Cargo crate name as the runtime archive.
-    # Relink the runtime fixture from the saved runtime archive.
     if [ "$variant" = postgres ] && [ -n "${PUNK_MACOS_POSTGRES_BIN:-}" ]; then
         cp test/fixtures/postgres-smoke/punk.toml "$app/punk.toml"
         cp test/fixtures/postgres-smoke/src/Main.punk "$app/src/Main.punk"
@@ -118,9 +117,6 @@ for variant in http postgres; do
         )
         python3 bench/server-host/prepare.py --app-data-only postgres "$app" "$host"
         cc -c "$host/app-data.c" -o "$host/app-data.o"
-        set -f
-        set -- $libs
-        set +f
         cc -Wl,-dead_strip -o "$work/postgres-smoke" "$host/app-data.o" \
             "$archive" "$host/libsmoke.a" "$@"
     fi

@@ -49,3 +49,8 @@ ring = { @punk:platforms/server/hermit/vendor/ring@ }
 socket2 = { @punk:platforms/server/hermit/vendor/socket2@ }
 tokio = { @punk:platforms/server/hermit/vendor/tokio@ }
 whoami = { @punk:platforms/server/hermit/vendor/whoami@ }
+
+# The Hermit kernel with punk's patch for request stack overflow (ADR 0011,
+# Hermit amendment; platforms/server/hermit/README.md).
+[patch."https://github.com/hermit-os/hermit-rs.git"]
+hermit = { @punk:platforms/server/hermit/vendor/hermit-rs/hermit@ }

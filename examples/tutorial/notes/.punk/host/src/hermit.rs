@@ -89,6 +89,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("notes listens on http://{}", listen.addr);
     let settings = secrets.settings(notes::SETTINGS)?;
     let app = notes::init(StdClock::new(), HermitRandom::new()?, database, settings)?;
+    // Request stacks with a guard: a stack overflow ends only its request (ADR 0011).
+    punk_server::install_request_stacks(listen.threads)?;
     ambit_server_hermit::serve(app, listen)?;
     Ok(())
 }

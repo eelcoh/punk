@@ -193,16 +193,22 @@ fn not_simulated() -> RocResponse {
 }
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_sim_request")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -223,16 +229,22 @@ pub extern "C" fn roc_sim_request(
 }
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_sim_together")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -252,16 +264,22 @@ pub extern "C" fn roc_sim_together(requests: RocList<RocRequest>) -> RocList<Roc
 }
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_sim_advance")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -273,16 +291,22 @@ pub extern "C" fn roc_sim_advance(milliseconds: i64) {
 }
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_sim_down")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -294,16 +318,22 @@ pub extern "C" fn roc_sim_down(part: u8) {
 }
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_sim_up")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -315,16 +345,22 @@ pub extern "C" fn roc_sim_up(part: u8) {
 }
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_sim_http_reply")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -348,16 +384,22 @@ pub extern "C" fn roc_sim_http_reply(
 }
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_sim_failed")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -369,16 +411,22 @@ pub extern "C" fn roc_sim_failed(message: RocStr) {
 }
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_sim_seed")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -392,16 +440,22 @@ pub extern "C" fn roc_sim_seed() -> u64 {
 }
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_sim_migrate")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -413,16 +467,22 @@ pub extern "C" fn roc_sim_migrate(version: i64) {
 }
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_sim_sql")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -435,16 +495,22 @@ pub extern "C" fn roc_sim_sql(sql: RocStr) {
 
 /// `Sim.signed_token!`: the arguments in Roc's order, the claims first.
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_sim_signed_token")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]

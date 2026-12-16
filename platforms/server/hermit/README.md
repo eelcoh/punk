@@ -43,6 +43,38 @@ notes API, booted in QEMU against Postgres), and the server tests. Each change
 is small enough to offer upstream; once a crate supports Hermit there, it
 leaves `vendor/`.
 
+## The Hermit kernel (`vendor/hermit-rs`)
+
+`vendor/hermit-rs` is `hermit-rs` at tag `hermit-0.13.2`: the `hermit` crate
+and its `kernel` (commit `f510614`), as on GitHub, plus one patch so a stack
+overflow in a request ends only that request
+([ADR 0011, Hermit amendment](../../../docs/adr/0011-linux-request-stack-overflow.md#amendment-hermit-x86-64)).
+Apps use it with a second patch section (`punk new server` writes it):
+
+```toml
+[patch."https://github.com/hermit-os/hermit-rs.git"]
+hermit = { path = ".../platforms/server/hermit/vendor/hermit-rs/hermit" }
+```
+
+The `hermit` crate's `build.rs` builds the kernel from the `kernel` directory
+next to it, so no environment variable is needed. The patch (x86-64 only):
+
+- `kernel/src/syscalls/stack_guard.rs` (new): `sys_alloc_guarded_stack` maps
+  a stack with reserved, never-mapped address space below it, and
+  `sys_set_stack_fault_hook` registers one hook for page faults.
+- `kernel/src/syscalls/mod.rs`: the module.
+- `kernel/src/arch/x86_64/mm/paging.rs`: the `#PF` handler asks the hook
+  first, for faults in ring-0 code, and resumes the task at the `rip`/`rsp`
+  the hook returns. Otherwise it logs and aborts the task, as before.
+
+ambit-roc (`roc/abi` in eelcoh/ambit) uses both for the request stacks.
+`test/hermit-stack.sh` checks the result in QEMU. To see the patch, diff
+`kernel/` against `hermit-os/kernel` at `f510614`. When moving to a newer
+Hermit, copy its `hermit` and `kernel` over these, re-apply the patch, and
+run `sh test/hermit-stack.sh` and `sh test/hermit.sh`. Also check in the new
+`paging.rs` that the `#PF` handler still calls the hook before anything that
+can switch tasks: the hook reads the interrupted task's TLS (`fs`).
+
 ## What doesn't work yet on Hermit
 
 - `sslrootcert=<file>`: a unikernel has no files, so embed custom CA PEM

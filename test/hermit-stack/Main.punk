@@ -1,0 +1,45 @@
+module Main exposing (Settings, main)
+
+import Platform.Http exposing [Request, Response]
+import Platform.Config
+
+
+{-| The app of test/hermit-stack.sh (ADR 0011, Hermit amendment): `GET /recurse/N`
+recurses N levels deep without a tail call, so a large N runs out of stack.
+`GET /hello` answers 200.
+-}
+
+main =
+    { settings = Config.succeed {}, handle! = handle! }
+
+
+type alias Settings =
+    {}
+
+
+handle! : Settings -> Request => Response
+handle! _ req =
+    case Http.segments req of
+        ["hello"] ->
+            Http.json 200 "\"hello\""
+
+        ["recurse", n] ->
+            Http.json 200 (String.fromInt (recurse (String.toInt n |> Maybe.withDefault 0)))
+
+        _ ->
+            Http.problem 404 "not found"
+
+
+{-| Non-tail recursion that keeps a freshly allocated string live across the recursive
+call, so every level uses native stack and Roc memory (as in test/server-abi).
+-}
+recurse : Int -> Int
+recurse depth =
+    if depth <= 0 then
+        0
+
+    else
+        label =
+            String.fromInt depth
+
+        recurse (depth - 1) + String.length label

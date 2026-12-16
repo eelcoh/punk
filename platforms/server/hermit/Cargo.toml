@@ -15,7 +15,7 @@ punk-server-postgres = { path = "../postgres" }
 punk-server-mongo = { path = "../mongo" }
 
 [target.'cfg(target_os = "hermit")'.dependencies]
-ambit-server-hermit = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
+ambit-server-hermit = { git = "https://github.com/eelcoh/ambit", rev = "64ec22f1b3c665e4f405bed919521b70e79e92a4" }
 hermit = { git = "https://github.com/hermit-os/hermit-rs.git", tag = "hermit-0.13.2", default-features = false, features = ["acpi", "pci", "tcp", "dhcpv4", "dns", "virtio-net"] }
 
 # Same patched crates as generated server apps (see README.md). Checked by cackle
@@ -30,3 +30,8 @@ whoami = { path = "vendor/whoami" }
 [package.metadata.ambit]
 report = true
 targets = ["x86_64-unknown-linux-gnu", "x86_64-unknown-hermit"]
+
+# The Hermit kernel with punk's patch for request stack overflow (ADR 0011,
+# Hermit amendment; platforms/server/hermit/README.md).
+[patch."https://github.com/hermit-os/hermit-rs.git"]
+hermit = { path = "vendor/hermit-rs/hermit" }

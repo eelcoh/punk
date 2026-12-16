@@ -13,7 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 getrandom = "0.3"
-ambit-roc-abi = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
+ambit-roc-abi = { git = "https://github.com/eelcoh/ambit", rev = "64ec22f1b3c665e4f405bed919521b70e79e92a4" }
 
 # The kernel, built from source by the hermit crate. Same tag as ambit.
 # Deployment profile: qemu (ACPI, PCI). No network, no file system.

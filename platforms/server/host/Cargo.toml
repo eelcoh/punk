@@ -13,11 +13,11 @@ path = "src/lib.rs"
 
 # ambit is used as a library, pinned to one commit, as in platforms/cli/host.
 [dependencies]
-ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
-ambit-server = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
-ambit-roc-abi = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a" }
+ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "64ec22f1b3c665e4f405bed919521b70e79e92a4" }
+ambit-server = { git = "https://github.com/eelcoh/ambit", rev = "64ec22f1b3c665e4f405bed919521b70e79e92a4" }
+ambit-roc-abi = { git = "https://github.com/eelcoh/ambit", rev = "64ec22f1b3c665e4f405bed919521b70e79e92a4" }
 # The simulated world of `punk_server::sim` (feature `sim`): only tests turn it on.
-ambit-caps-sim = { git = "https://github.com/eelcoh/ambit", rev = "8554c0082fd1c136010512a237a0aa0e61aef28a", optional = true }
+ambit-caps-sim = { git = "https://github.com/eelcoh/ambit", rev = "64ec22f1b3c665e4f405bed919521b70e79e92a4", optional = true }
 # HMAC-SHA256 for `Secret.verifyHmacSha256!` (HS256 JSON Web Tokens): pure Rust, the versions
 # the Postgres and Mongo drivers already use for SCRAM, so apps on them get no new crates.
 hmac = "0.13.0"

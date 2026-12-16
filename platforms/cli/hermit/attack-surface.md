@@ -8,13 +8,13 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-cli-hermit`, for x86_64-unknown-hermit
 
-4 crates ship: 0 from this workspace, 4 from outside it with 6,397 lines of Rust. 4 more run at build time.
+4 crates ship: 0 from this workspace, 4 from outside it with 6,576 lines of Rust. 4 more run at build time.
 
 Hermit kernel features (each adds kernel code to the image): acpi, pci. The kernel itself is built by `hermit`'s build script and isn't counted here.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
-| ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 2,949 |  | - |
+| ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 |  | - |
 | cfg-if | 1.0.5 | crates.io | 201 |  | - |
 | getrandom | 0.3.4 | crates.io | 2,261 |  | nothing |
 | hermit | 0.13.2 | git github.com/hermit-os/hermit-rs | 986 | not checked by cackle | not checked by cackle |

@@ -117,9 +117,10 @@ ambit_roc_abi::host_entry_shims!(
     ]
 );
 
-/// Preallocates per-worker 2 MiB owned request stacks (with `PROT_NONE` guards) and alternate
-/// signal stacks and installs the Linux `SIGSEGV` handler (ADR 0011). Call once at startup before
-/// `ambit_server_native::serve`; no-op outside Linux.
+/// Preallocates per-worker 2 MiB owned request stacks with guards and installs the stack-fault
+/// handler (ADR 0011): on Linux alternate signal stacks and a `SIGSEGV` handler, on Hermit x86-64
+/// the patched kernel's guarded stacks and `#PF` hook. Call once at startup before `serve`;
+/// no-op elsewhere.
 pub fn install_request_stacks(threads: usize) -> Result<(), String> {
     register_host_shims();
     ambit_roc_abi::request::install_request_stacks(threads)
@@ -773,16 +774,22 @@ fn app<R>(f: impl FnOnce(&App) -> R) -> R {
 // --- The runtime: memory and crashes ------------------------------------------------------------
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_alloc")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -793,16 +800,22 @@ pub extern "C" fn roc_alloc(length: usize, alignment: usize) -> *mut u8 {
 /// # Safety
 /// `ptr` came from `roc_alloc` or `roc_realloc` with this alignment.
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_dealloc")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -814,16 +827,22 @@ pub unsafe extern "C" fn roc_dealloc(ptr: *mut u8, alignment: usize) {
 /// # Safety
 /// `ptr` came from `roc_alloc` or `roc_realloc` with this alignment.
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_realloc")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -842,16 +861,22 @@ unsafe fn text<'a>(bytes: *const u8, len: usize) -> std::borrow::Cow<'a, str> {
 /// # Safety
 /// `bytes` points at `len` bytes.
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_dbg")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -864,16 +889,22 @@ pub unsafe extern "C" fn roc_dbg(bytes: *const u8, len: usize) {
 /// # Safety
 /// `bytes` points at `len` bytes.
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_expect_failed")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -891,16 +922,22 @@ pub unsafe extern "C" fn roc_expect_failed(bytes: *const u8, len: usize) {
 /// # Safety
 /// `bytes` points at `len` bytes.
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_crashed")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -922,16 +959,22 @@ pub unsafe extern "C" fn roc_crashed(bytes: *const u8, len: usize) {
 // reference given back) when it goes out of scope here.
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_clock_now")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -944,16 +987,22 @@ pub extern "C" fn roc_clock_now() -> i64 {
 }
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_random_u64")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -966,16 +1015,22 @@ pub extern "C" fn roc_random_u64() -> u64 {
 /// 0 otherwise. The comparison takes the same time wherever the bytes differ. A key shorter than
 /// 32 bytes never verifies (RFC 7518, section 3.2); `Config.signingKey` refuses one at start.
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_secret_verify_hmac_sha256")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -1009,16 +1064,22 @@ fn verify_hmac_sha256(key: &[u8], input: &[u8], mac: &[u8]) -> bool {
 }
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_config_settings")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -1060,16 +1121,22 @@ fn request_timed_out() -> bool {
 }
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_kv_get")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -1105,16 +1172,22 @@ pub extern "C" fn roc_kv_get(key: RocStr) -> RocFound {
 
 /// `Kv.put!`: the value comes first in Roc, so that punk writes `Kv.put! key value`.
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_kv_put")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -1130,16 +1203,22 @@ pub extern "C" fn roc_kv_put(value: RocStr, key: RocStr) -> RocTry {
 }
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_kv_delete")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -1155,16 +1234,22 @@ pub extern "C" fn roc_kv_delete(key: RocStr) -> RocTry {
 }
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_log_info")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -1174,16 +1259,22 @@ pub extern "C" fn roc_log_info(message: RocStr) {
 }
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_log_warn")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -1193,16 +1284,22 @@ pub extern "C" fn roc_log_warn(message: RocStr) {
 }
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_log_error")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -1212,16 +1309,22 @@ pub extern "C" fn roc_log_error(message: RocStr) {
 }
 
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_http_send")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -1289,16 +1392,22 @@ pub extern "C" fn roc_http_send(
 /// transaction (from `Db.runAs!`; none for other queries). The arguments come in the order of
 /// `Postgres.roc`.
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_pg_run")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -1375,16 +1484,22 @@ pub extern "C" fn roc_pg_run(
 /// `Postgres.begin_host!`: begins the transaction of `Db.transaction!` or `Db.transactionAs!`,
 /// with these settings. The queries of the app run in it until it ends. Transactions don't nest.
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_pg_begin")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -1421,16 +1536,22 @@ pub extern "C" fn roc_pg_begin(settings: RocList<RocPair>) -> RocDone {
 
 /// `Postgres.commit_host!`: ends the open transaction, its changes hold.
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_pg_commit")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -1451,16 +1572,22 @@ pub extern "C" fn roc_pg_commit() -> RocDone {
 
 /// `Postgres.rollback_host!`: ends the open transaction, its changes go.
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_pg_rollback")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -1478,16 +1605,22 @@ pub extern "C" fn roc_pg_rollback() -> RocDone {
 /// `Mongo.begin_host!`: begins the transaction of `Mongo.transaction!`. The operations of the
 /// app run in it until it ends. Transactions don't nest.
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_mongo_begin")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -1515,16 +1648,22 @@ pub extern "C" fn roc_mongo_begin() -> RocDone {
 
 /// `Mongo.commit_host!`: ends the open transaction, its changes hold.
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_mongo_commit")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -1545,16 +1684,22 @@ pub extern "C" fn roc_mongo_commit() -> RocDone {
 
 /// `Mongo.rollback_host!`: ends the open transaction, its changes go.
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_mongo_rollback")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]
@@ -1617,16 +1762,22 @@ enum MongoDone {
 /// 3 insert, 4 insert if new, 5 update, 6 delete, 7 aggregate (the stages in `document`), 8 count
 /// of an aggregation; the arguments come in the order of `Mongo.roc`.
 #[cfg_attr(
-    all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     ),
     unsafe(export_name = "__ambit_roc_host_roc_mongo_run")
 )]
 #[cfg_attr(
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
     )),
     unsafe(no_mangle)
 )]

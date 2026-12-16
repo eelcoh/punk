@@ -71,7 +71,9 @@ ambit-roc (`roc/abi` in eelcoh/ambit) uses both for the request stacks.
 `test/hermit-stack.sh` checks the result in QEMU. To see the patch, diff
 `kernel/` against `hermit-os/kernel` at `f510614`. When moving to a newer
 Hermit, copy its `hermit` and `kernel` over these, re-apply the patch, and
-run `sh test/hermit-stack.sh` and `sh test/hermit.sh`.
+run `sh test/hermit-stack.sh` and `sh test/hermit.sh`. Also check in the new
+`paging.rs` that the `#PF` handler still calls the hook before anything that
+can switch tasks: the hook reads the interrupted task's TLS (`fs`).
 
 ## What doesn't work yet on Hermit
 

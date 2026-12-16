@@ -10,7 +10,7 @@ name = "stack_probe"
 path = "main.rs"
 
 [dependencies]
-ambit-roc-abi = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
+ambit-roc-abi = { git = "https://github.com/eelcoh/ambit", rev = "64ec22f1b3c665e4f405bed919521b70e79e92a4" }
 hermit = { git = "https://github.com/hermit-os/hermit-rs.git", tag = "hermit-0.13.2", default-features = false }
 
 [patch."https://github.com/hermit-os/hermit-rs.git"]

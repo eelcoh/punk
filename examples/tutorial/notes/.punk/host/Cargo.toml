@@ -16,21 +16,21 @@ path = "src/main.rs"
 
 # punk's server platform, and ambit at the commit that platform uses.
 [dependencies]
-ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
-ambit-server = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
+ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "64ec22f1b3c665e4f405bed919521b70e79e92a4" }
+ambit-server = { git = "https://github.com/eelcoh/ambit", rev = "64ec22f1b3c665e4f405bed919521b70e79e92a4" }
 punk-server = { path = "../../../../../platforms/server/host" }
 punk-server-postgres = { path = "../../../../../platforms/server/postgres" }
 tracing = "0.1"
 
 # The wiring on Linux and macOS (src/main.rs): ambit's native backend, locked down.
 [target.'cfg(not(target_os = "hermit"))'.dependencies]
-ambit-lockdown = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
-ambit-server-native = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
+ambit-lockdown = { git = "https://github.com/eelcoh/ambit", rev = "64ec22f1b3c665e4f405bed919521b70e79e92a4" }
+ambit-server-native = { git = "https://github.com/eelcoh/ambit", rev = "64ec22f1b3c665e4f405bed919521b70e79e92a4" }
 
 # The wiring as a Hermit unikernel (src/hermit.rs): ambit's hermit backend, and the kernel with
 # the deployment profile of ambit's run-hermit (QEMU: virtio-net over PCI, ACPI, DHCP).
 [target.'cfg(target_os = "hermit")'.dependencies]
-ambit-server-hermit = { git = "https://github.com/eelcoh/ambit", rev = "5f1117114c77a6887ba6e99f045fe59af51d56dd" }
+ambit-server-hermit = { git = "https://github.com/eelcoh/ambit", rev = "64ec22f1b3c665e4f405bed919521b70e79e92a4" }
 hermit = { git = "https://github.com/hermit-os/hermit-rs.git", tag = "hermit-0.13.2", default-features = false, features = ["acpi", "pci", "tcp", "dhcpv4", "dns", "virtio-net"] }
 
 [dev-dependencies]

@@ -3900,6 +3900,23 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
     // What the program uses, put together from its modules.
     var file: []const u8 = "";
     const found = try mod.capabilitiesAt(a, "app/main.punk", app, null, &diag, &file, reader);
+    const reads =
+        \\allNotes = notes |> Db.all
+        \\firstNote = notes |> Db.first
+        \\
+    ;
+    const project_files = Files{ .entries = &.{
+        .{ "app/Notes.punk", notes ++ reads },
+        .{ "app/main.punk", app },
+    } };
+    const project = try mod.capabilitiesAt(a, "app/main.punk", app, null, &diag, &file, .{ .ctx = @ptrCast(@constCast(&project_files)), .read = Files.read });
+    try std.testing.expectEqual(@as(usize, 2), project.query_ir.len);
+    try std.testing.expectEqualStrings(
+        \\{"version":1,"operation":"select","table":"notes","columns":["id","title"],"first":false}
+    , project.query_ir[0]);
+    try std.testing.expectEqualStrings(
+        \\{"version":1,"operation":"select","table":"notes","columns":["id","title"],"first":true}
+    , project.query_ir[1]);
     try std.testing.expectEqualStrings(
         \\{
         \\  "platform": "p.roc",

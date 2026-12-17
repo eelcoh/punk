@@ -48,7 +48,9 @@ For direct reads, the compiler collects an object with `version: 1`,
 `columns` SQL names and a Boolean `first`. When true, `first` represents
 the implicit `LIMIT 1` of `Db.first`. This initial compiler path
 collects reads with no pipeline steps and carries no program literals.
-The collected objects are available in the compiler output for testing.
+The compiler gathers these objects from the app and its imported program
+modules. The project collection deduplicates exact IR strings and retains
+the order of first discovery.
 Manifest emission and host consumption are subsequent steps.
 
 Canonical direct-read JSON is compact UTF-8 with the keys in this order:

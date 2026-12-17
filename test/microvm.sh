@@ -19,7 +19,7 @@
 #   - shutdown: `ctr task kill` (SIGTERM) drains the guest, which exits 0, so ctr exits 0;
 #     a guest that ignores it stops on a second SIGTERM (143);
 #   - the guest's exit status reaches ctr: 0, 3 and 255 (a panic);
-#   - refusals: an unknown contract version and a task without its own network namespace;
+#   - refusals: an unknown contract version and host networking;
 #   - delete: task, container, runtime state and Firecracker are gone after each run;
 # and writes the runtime calls the shim made to OUT_DIR/calls.log.
 set -euo pipefail
@@ -199,7 +199,7 @@ refused() {
     echo "ok   [refuse] $name: $want"
 }
 refused future 'contract version 2' "$runtime_node/punk-microvm" future future --cni
-refused no-netns 'network namespace must exist' "$runtime_node/punk-microvm" no-netns probe-exit-0
+refused host-net 'host networking is not supported' "$runtime_node/punk-microvm" host-net probe-exit-0 --net-host
 
 cleanup
 trap - EXIT

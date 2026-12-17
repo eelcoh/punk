@@ -18,17 +18,17 @@ dependencies = [
 [[package]]
 name = "ambit-caps"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=83d5bca122102dff16259b66263bf8ba2c188617#83d5bca122102dff16259b66263bf8ba2c188617"
+source = "git+https://github.com/eelcoh/ambit?rev=a9c815f9ffd6affe956db51fe76a44bc38b1a58f#a9c815f9ffd6affe956db51fe76a44bc38b1a58f"
 
 [[package]]
 name = "ambit-caps-dir"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=83d5bca122102dff16259b66263bf8ba2c188617#83d5bca122102dff16259b66263bf8ba2c188617"
+source = "git+https://github.com/eelcoh/ambit?rev=a9c815f9ffd6affe956db51fe76a44bc38b1a58f#a9c815f9ffd6affe956db51fe76a44bc38b1a58f"
 
 [[package]]
 name = "ambit-lockdown"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=83d5bca122102dff16259b66263bf8ba2c188617#83d5bca122102dff16259b66263bf8ba2c188617"
+source = "git+https://github.com/eelcoh/ambit?rev=a9c815f9ffd6affe956db51fe76a44bc38b1a58f#a9c815f9ffd6affe956db51fe76a44bc38b1a58f"
 dependencies = [
  "ambit-caps-dir",
  "landlock",
@@ -39,12 +39,12 @@ dependencies = [
 [[package]]
 name = "ambit-roc-abi"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=83d5bca122102dff16259b66263bf8ba2c188617#83d5bca122102dff16259b66263bf8ba2c188617"
+source = "git+https://github.com/eelcoh/ambit?rev=a9c815f9ffd6affe956db51fe76a44bc38b1a58f#a9c815f9ffd6affe956db51fe76a44bc38b1a58f"
 
 [[package]]
 name = "ambit-roc-microvm"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=83d5bca122102dff16259b66263bf8ba2c188617#83d5bca122102dff16259b66263bf8ba2c188617"
+source = "git+https://github.com/eelcoh/ambit?rev=a9c815f9ffd6affe956db51fe76a44bc38b1a58f#a9c815f9ffd6affe956db51fe76a44bc38b1a58f"
 dependencies = [
  "ambit-server",
  "libc",
@@ -54,7 +54,7 @@ dependencies = [
 [[package]]
 name = "ambit-server"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=83d5bca122102dff16259b66263bf8ba2c188617#83d5bca122102dff16259b66263bf8ba2c188617"
+source = "git+https://github.com/eelcoh/ambit?rev=a9c815f9ffd6affe956db51fe76a44bc38b1a58f#a9c815f9ffd6affe956db51fe76a44bc38b1a58f"
 dependencies = [
  "http",
 ]

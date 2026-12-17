@@ -634,6 +634,11 @@ check_scaffold_lock add-db-http
 )
 check_scaffold_lock add-db-mongo
 
+# A project name starting with pg- gives test schemas outside Postgres's reserved
+# pg_ namespace (#265).
+"$punk" new server --db postgres pg-smoke
+(cd pg-smoke && "$punk" test)
+
 "$punk" new server --db postgres my-notes
 check_scaffold_lock my-notes
 doctor_reports_rust my-notes

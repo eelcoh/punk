@@ -37,6 +37,8 @@ const OWNER_URL: &str = "postgres://localhost/@app@";
 
 #[cfg(not(target_os = "hermit"))]
 fn main() -> std::process::ExitCode {
+    // containerd's shim may run this binary as its microVM runtime (ADR 0020).
+    punk_server::microvm::exit_if_runtime_call();
     ambit_server_native::init_tracing();
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,

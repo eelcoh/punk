@@ -23,6 +23,8 @@ use punk_server_mongo::{Access, Mongo};
 
 #[cfg(not(target_os = "hermit"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // containerd's shim may run this binary as its microVM runtime (ADR 0020).
+    punk_server::microvm::exit_if_runtime_call();
     ambit_server_native::init_tracing();
 
     let url = std::env::var("MONGO_URL").map_err(|_| "set MONGO_URL to the Mongo server")?;

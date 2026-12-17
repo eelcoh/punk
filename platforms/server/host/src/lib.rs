@@ -17,6 +17,7 @@ pub mod capabilities;
 mod database;
 #[cfg(any(target_os = "hermit", test))]
 pub mod hermit_secrets;
+pub mod microvm;
 pub use database::{
     Database, DbError, Rows, Transaction, Value, is_decimal, parse_uuid, uuid_text,
 };

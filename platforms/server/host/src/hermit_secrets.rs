@@ -59,8 +59,15 @@ impl HermitSecrets {
     ///
     /// When `require_channel` is `false` and `setting_names` is empty (an HTTP-only server with
     /// no declared `SETTINGS`), an unset `PUNK_SECRETS_URL` yields an empty bundle cleanly.
+    ///
+    /// After a fetch it prints the microVM contract's "secrets loaded" line, so the runtime
+    /// clears MMDS right away (ADR 0020, amendment "one runtime in the app binary").
     pub fn load(require_channel: bool, setting_names: &[&str]) -> Result<Self, String> {
-        load_with_env(require_channel, setting_names, read_process_env, fetch_url)
+        let secrets = load_with_env(require_channel, setting_names, read_process_env, fetch_url)?;
+        if read_process_env(SECRETS_URL_ENV).is_some() {
+            crate::microvm::guest::secrets_loaded();
+        }
+        Ok(secrets)
     }
 
     /// Returns a required secret value or an error naming only the missing key.

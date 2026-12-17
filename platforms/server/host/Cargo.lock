@@ -5,17 +5,17 @@ version = 4
 [[package]]
 name = "ambit-caps"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=a9c815f9ffd6affe956db51fe76a44bc38b1a58f#a9c815f9ffd6affe956db51fe76a44bc38b1a58f"
+source = "git+https://github.com/eelcoh/ambit?rev=92fb234ebd784b311ce9e58b4c62cd89b6fc0112#92fb234ebd784b311ce9e58b4c62cd89b6fc0112"
 
 [[package]]
 name = "ambit-caps-dir"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=a9c815f9ffd6affe956db51fe76a44bc38b1a58f#a9c815f9ffd6affe956db51fe76a44bc38b1a58f"
+source = "git+https://github.com/eelcoh/ambit?rev=92fb234ebd784b311ce9e58b4c62cd89b6fc0112#92fb234ebd784b311ce9e58b4c62cd89b6fc0112"
 
 [[package]]
 name = "ambit-caps-net"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=a9c815f9ffd6affe956db51fe76a44bc38b1a58f#a9c815f9ffd6affe956db51fe76a44bc38b1a58f"
+source = "git+https://github.com/eelcoh/ambit?rev=92fb234ebd784b311ce9e58b4c62cd89b6fc0112#92fb234ebd784b311ce9e58b4c62cd89b6fc0112"
 dependencies = [
  "http",
 ]
@@ -23,7 +23,7 @@ dependencies = [
 [[package]]
 name = "ambit-caps-sim"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=a9c815f9ffd6affe956db51fe76a44bc38b1a58f#a9c815f9ffd6affe956db51fe76a44bc38b1a58f"
+source = "git+https://github.com/eelcoh/ambit?rev=92fb234ebd784b311ce9e58b4c62cd89b6fc0112#92fb234ebd784b311ce9e58b4c62cd89b6fc0112"
 dependencies = [
  "ambit-caps",
  "ambit-caps-dir",
@@ -34,7 +34,7 @@ dependencies = [
 [[package]]
 name = "ambit-caps-std"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=a9c815f9ffd6affe956db51fe76a44bc38b1a58f#a9c815f9ffd6affe956db51fe76a44bc38b1a58f"
+source = "git+https://github.com/eelcoh/ambit?rev=92fb234ebd784b311ce9e58b4c62cd89b6fc0112#92fb234ebd784b311ce9e58b4c62cd89b6fc0112"
 dependencies = [
  "ambit-caps",
 ]
@@ -42,12 +42,12 @@ dependencies = [
 [[package]]
 name = "ambit-roc-abi"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=a9c815f9ffd6affe956db51fe76a44bc38b1a58f#a9c815f9ffd6affe956db51fe76a44bc38b1a58f"
+source = "git+https://github.com/eelcoh/ambit?rev=92fb234ebd784b311ce9e58b4c62cd89b6fc0112#92fb234ebd784b311ce9e58b4c62cd89b6fc0112"
 
 [[package]]
 name = "ambit-roc-microvm"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=a9c815f9ffd6affe956db51fe76a44bc38b1a58f#a9c815f9ffd6affe956db51fe76a44bc38b1a58f"
+source = "git+https://github.com/eelcoh/ambit?rev=92fb234ebd784b311ce9e58b4c62cd89b6fc0112#92fb234ebd784b311ce9e58b4c62cd89b6fc0112"
 dependencies = [
  "ambit-server",
  "libc",
@@ -57,7 +57,7 @@ dependencies = [
 [[package]]
 name = "ambit-server"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=a9c815f9ffd6affe956db51fe76a44bc38b1a58f#a9c815f9ffd6affe956db51fe76a44bc38b1a58f"
+source = "git+https://github.com/eelcoh/ambit?rev=92fb234ebd784b311ce9e58b4c62cd89b6fc0112#92fb234ebd784b311ce9e58b4c62cd89b6fc0112"
 dependencies = [
  "http",
 ]

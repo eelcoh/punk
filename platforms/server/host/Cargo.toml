@@ -13,13 +13,13 @@ path = "src/lib.rs"
 
 # ambit is used as a library, pinned to one commit, as in platforms/cli/host.
 [dependencies]
-ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "a9c815f9ffd6affe956db51fe76a44bc38b1a58f" }
-ambit-server = { git = "https://github.com/eelcoh/ambit", rev = "a9c815f9ffd6affe956db51fe76a44bc38b1a58f" }
-ambit-roc-abi = { git = "https://github.com/eelcoh/ambit", rev = "a9c815f9ffd6affe956db51fe76a44bc38b1a58f" }
+ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112" }
+ambit-server = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112" }
+ambit-roc-abi = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112" }
 # The microVM runtime in the app binary and its guest side (ADR 0020, `punk_server::microvm`).
-ambit-roc-microvm = { git = "https://github.com/eelcoh/ambit", rev = "a9c815f9ffd6affe956db51fe76a44bc38b1a58f" }
+ambit-roc-microvm = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112" }
 # The simulated world of `punk_server::sim` (feature `sim`): only tests turn it on.
-ambit-caps-sim = { git = "https://github.com/eelcoh/ambit", rev = "a9c815f9ffd6affe956db51fe76a44bc38b1a58f", optional = true }
+ambit-caps-sim = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112", optional = true }
 # HMAC-SHA256 for `Secret.verifyHmacSha256!` (HS256 JSON Web Tokens): pure Rust, the versions
 # the Postgres and Mongo drivers already use for SCRAM, so apps on them get no new crates.
 hmac = "0.13.0"

@@ -16,17 +16,17 @@ path = "src/main.rs"
 
 # ambit, pinned to the same commit as platforms/tui/host.
 [dependencies]
-ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "a9c815f9ffd6affe956db51fe76a44bc38b1a58f" }
-ambit-caps-dir = { git = "https://github.com/eelcoh/ambit", rev = "a9c815f9ffd6affe956db51fe76a44bc38b1a58f" }
-ambit-caps-dir-native = { git = "https://github.com/eelcoh/ambit", rev = "a9c815f9ffd6affe956db51fe76a44bc38b1a58f" }
-ambit-caps-native = { git = "https://github.com/eelcoh/ambit", rev = "a9c815f9ffd6affe956db51fe76a44bc38b1a58f" }
-ambit-tui-native = { git = "https://github.com/eelcoh/ambit", rev = "a9c815f9ffd6affe956db51fe76a44bc38b1a58f" }
+ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112" }
+ambit-caps-dir = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112" }
+ambit-caps-dir-native = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112" }
+ambit-caps-native = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112" }
+ambit-tui-native = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112" }
 punk-tui = { path = "../../../../platforms/tui/host" }
 
 [dev-dependencies]
-ambit-caps-sim = { git = "https://github.com/eelcoh/ambit", rev = "a9c815f9ffd6affe956db51fe76a44bc38b1a58f" }
-ambit-tui = { git = "https://github.com/eelcoh/ambit", rev = "a9c815f9ffd6affe956db51fe76a44bc38b1a58f" }
-ambit-tui-sim = { git = "https://github.com/eelcoh/ambit", rev = "a9c815f9ffd6affe956db51fe76a44bc38b1a58f" }
+ambit-caps-sim = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112" }
+ambit-tui = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112" }
+ambit-tui-sim = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112" }
 
 [profile.release]
 panic = "abort"

@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-postgres`, for x86_64-unknown-linux-gnu
 
-88 crates ship: 0 from this workspace, 88 from outside it with 648,604 lines of Rust. 13 more run at build time.
+88 crates ship: 0 from this workspace, 88 from outside it with 648,637 lines of Rust. 13 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -16,7 +16,7 @@ What each program built here contains, and what runs while it's built. Generated
 | ambit-caps-dir | 0.1.0 | git github.com/eelcoh/ambit | 285 |  | - |
 | ambit-lockdown | 0.1.0 | git github.com/eelcoh/ambit | 438 |  | - |
 | ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 | unsafe | - |
-| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,836 | unsafe | - |
+| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,869 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
 | base64 | 0.22.1 | crates.io | 5,994 |  | - |
 | block-buffer | 0.12.1 | crates.io | 656 | unsafe | - |
@@ -119,13 +119,13 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-postgres`, for x86_64-unknown-hermit
 
-79 crates ship: 0 from this workspace, 79 from outside it with 605,916 lines of Rust. 11 more run at build time.
+79 crates ship: 0 from this workspace, 79 from outside it with 605,949 lines of Rust. 11 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
 | ambit-caps | 0.1.0 | git github.com/eelcoh/ambit | 73 |  | - |
 | ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 | unsafe | - |
-| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,836 | unsafe | - |
+| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,869 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
 | base64 | 0.22.1 | crates.io | 5,994 |  | - |
 | block-buffer | 0.12.1 | crates.io | 656 | unsafe | - |

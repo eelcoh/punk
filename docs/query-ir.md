@@ -51,6 +51,16 @@ collects reads with no pipeline steps and carries no program literals.
 The collected objects are available in the compiler output for testing.
 Manifest emission and host consumption are subsequent steps.
 
+Canonical direct-read JSON is compact UTF-8 with the keys in this order:
+`version`, `operation`, `table`, `columns`, `first`. Every key is present,
+including `first` when false. There is no whitespace outside strings, no
+byte order mark, and no trailing newline. Escape double quotes and
+backslashes, and use the JSON short escapes for backspace, form feed,
+newline, carriage return, and tab. Encode the remaining U+0000–U+001F
+characters as `\u00xx` with lowercase hex digits. Emit all other characters
+as UTF-8, including forward slashes. The hash and equality check both use
+these exact bytes.
+
 Insert queries carry an ordered list of columns and parameter slots.
 Update queries carry ordered assignments and their predicates. Delete
 queries carry their predicates. The renderer uses the operation to select
@@ -93,7 +103,9 @@ checks and `punk review`.
 
 For each query in the golden cases, examples, and benchmark apps, CI
 compares the Postgres render with the existing compiler SQL byte for
-byte. The parity corpus also exercises the query representation in
+byte. Keep the direct-read fixture with the `user` column in this corpus
+to verify that the renderer quotes the PostgreSQL keyword as `"user"`.
+The parity corpus also exercises the query representation in
 the real database and simulation test hosts. Invalid versions, unknown
 operations, undeclared identifiers, and inconsistent parameter slots
 fail startup with a diagnostic. Parser and renderer fuzzing exercise

@@ -3827,6 +3827,13 @@ test "query IR: direct reads keep ordered SQL names and the first flag" {
     try std.testing.expectEqualStrings(
         \\{"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":true}
     , result.query_ir[1]);
+    const out = try punk.translate(arena.allocator(), source, &diag);
+    try std.testing.expect(std.mem.find(u8, out,
+        \\"SELECT note_id, \"user\" FROM notes"
+    ) != null);
+    try std.testing.expect(std.mem.find(u8, out,
+        \\"SELECT note_id, \"user\" FROM notes LIMIT 1"
+    ) != null);
 }
 
 // K6: punk.toml (capabilities.zig)

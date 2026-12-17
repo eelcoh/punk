@@ -8,6 +8,7 @@ const interface = @import("interface.zig");
 const platforms = @import("platforms.zig");
 const capabilities = @import("capabilities.zig");
 const toml = @import("toml.zig");
+const query = @import("query.zig");
 pub const package_modules = @import("package_modules.zig");
 
 pub const Interface = interface.Interface;
@@ -745,6 +746,7 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
     const src_in = try appSourceOrFail(arena, path, src_raw, diag, reader);
     const platform_name = platformName(src_in);
     var summary: capabilities.Summary = .{};
+    var tables: std.StringArrayHashMapUnmanaged(*const query.Table) = .empty;
     var located: std.ArrayList(capabilities.Located) = .empty;
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     var queue: std.ArrayList(struct { file: []const u8, path: []const u8, src: []const u8 }) = .empty;
@@ -762,6 +764,10 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
         for (result.uses) |u| {
             try summary.add(arena, u);
             try located.append(arena, .{ .use = u, .file = m.file, .line = lineOf(src, u.at) });
+        }
+        for (result.tables) |entry| {
+            const slot = try tables.getOrPut(arena, entry.table.plain());
+            if (!slot.found_existing) slot.value_ptr.* = entry.table;
         }
         // The modules of the program it imports, next to the app.
         for (result.imports) |module| {
@@ -782,15 +788,15 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
             error.OutOfMemory => return error.OutOfMemory,
             // The build reports it (P502).
             error.Invalid => return .{
-                .json = try capabilities.json(arena, platform_name, summary, located.items, &.{}, null),
+                .json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), &.{}, null),
                 .starter = null,
                 .unused = &.{},
             },
         };
-        const json = try capabilities.json(arena, platform_name, summary, located.items, parsed.limits, parsed.http);
+        const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), parsed.limits, parsed.http);
         return .{ .json = json, .starter = null, .unused = try capabilities.unused(arena, parsed, summary) };
     }
-    const json = try capabilities.json(arena, platform_name, summary, located.items, &.{}, null);
+    const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), &.{}, null);
     const stem = std.fs.path.stem(std.fs.path.basename(dir));
     return .{ .json = json, .starter = try capabilities.starter(arena, if (stem.len > 0 and !std.mem.eql(u8, stem, ".")) stem else "app", summary), .unused = &.{} };
 }

@@ -3872,6 +3872,9 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
         \\      "notes": ["read", "insert", "delete"]
         \\    }
         \\  },
+        \\  "postgres_schema": {
+        \\    "notes": {"id": { "type": "str", "nullable": false }, "title": { "type": "str", "nullable": false }}
+        \\  },
         \\  "uses": [
         \\    { "capability": "clock", "code": "Clock.now!", "file": "main.punk", "line": 11 },
         \\    { "capability": "postgres notes read", "code": "Db.all", "file": "main.punk", "line": 13 },

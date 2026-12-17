@@ -10,7 +10,13 @@ The compiler resolves the pipeline, verifies its columns and types, and
 checks the table's policies before it emits a query. It records the
 declared schema and all emitted queries in `capabilities.json`. The
 Postgres host validates the queries against that schema and renders them
-before serving requests. At each query site the compiler embeds the same
+before serving requests. The `postgres_schema` field maps unquoted SQL
+table names to maps of unquoted SQL column names. Column entries contain
+a storage `type` (`str`, `int`, `float`, `bool`, `posix`, `uuid`, `dec`,
+or `json`) and a `nullable` boolean. The compiler omits the field when
+there are no declared Postgres tables.
+
+At each query site the compiler embeds the same
 canonical IR string as in the startup list. The host indexes the rendered
 queries by content hash and confirms exact IR equality on lookup. An
 absent entry is an internal error. The request path never parses or

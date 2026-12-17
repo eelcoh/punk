@@ -292,7 +292,11 @@ fn checkManifest(e: *Emitter, items: []const Item, r: Resolver) Error!void {
 /// What the module at `src` does that a manifest has to allow (K6,
 /// capabilities.zig), and the modules of the program it imports (`Notes`,
 /// `Domain.Activity`), to find theirs.
-pub const Uses = struct { uses: []const capabilities.Use, imports: []const []const u8 };
+pub const Uses = struct {
+    uses: []const capabilities.Use,
+    imports: []const []const u8,
+    tables: []const Emitter.ProgramTable,
+};
 
 pub fn usesWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: ?Resolver) Error!Uses {
     const toks = try lex(arena, src, diag);
@@ -309,7 +313,7 @@ pub fn usesWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: 
         const imp = Emitter.parseImport(item.kind.raw) orelse continue;
         if (imp.package == null) try imports.append(arena, imp.module);
     }
-    return .{ .uses = capabilities.inSourceOrder(e.uses.items), .imports = imports.items };
+    return .{ .uses = capabilities.inSourceOrder(e.uses.items), .imports = imports.items, .tables = e.program_tables.items };
 }
 
 /// Checks that two different imports in the same module do not bind the same

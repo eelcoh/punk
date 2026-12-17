@@ -10,6 +10,7 @@ on:
           - shortener
           - minimal
           - exit-status
+          - oci
         default: shortener
 
 permissions:
@@ -87,13 +88,19 @@ jobs:
           sh tools/new/server/unikernel.sh --install-std "$rust"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/hermit-target"
           export HERMIT_LOG_LEVEL_FILTER=Info
-          if [ "$GUEST" = minimal ] || [ "$GUEST" = exit-status ]; then
+          if [ "$GUEST" = minimal ] || [ "$GUEST" = exit-status ] || [ "$GUEST" = oci ]; then
               cargo +"$rust" build --manifest-path test/hermit-boot-probe/Cargo.toml \
                   --locked --release --target x86_64-unknown-hermit
-              exit 0
+              [ "$GUEST" = oci ] || exit 0
           fi
           zig build
           export PUNK="$PWD/zig-out/bin/punk"
+          if [ "$GUEST" = oci ]; then
+              # test/hermit-stack's app (GET /hello) as a fresh `punk new server`.
+              (cd "$RUNNER_TEMP" && "$PUNK" new server oci-app > /dev/null)
+              cp test/hermit-stack/Main.punk "$RUNNER_TEMP/oci-app/src/Main.punk"
+              host="$RUNNER_TEMP/oci-app/.punk/host"
+          fi
           cd "$host"
           # The QEMU example selects the PCI driver at compile time. Use the
           # upstream Firecracker-style MMIO transport for this comparison.
@@ -203,6 +210,23 @@ jobs:
           check panic exit 255 "$loader" 'env=PROBE=panic'
           grep -Fxq 'boot-probe: mode=panic' < <(tr -d '\r' < "$out/panic.serial")
           check bad-kernel vmm-failed 1 "$RUNNER_TEMP/no-such-kernel" ''
+
+      - name: Run the Hermit guest through containerd's runc-v2 shim
+        if: inputs.guest == 'oci'
+        shell: bash
+        run: |
+          if ! grep -Fxq 'KVM available: API version 12' "$RUNNER_TEMP/microvm-results/kvm.txt"; then
+              echo 'KVM is unavailable: the containerd proof needs a booting guest.'
+              exit 1
+          fi
+          sudo apt-get update -q
+          sudo apt-get install -y -q dnsmasq-base
+          ctr --version
+          containerd-shim-runc-v2 -v || true
+          bash test/firecracker-oci.sh "$FIRECRACKER_BIN" "$RUNNER_TEMP/hermit-loader-x86_64-linux" \
+              "$RUNNER_TEMP/hermit-target/x86_64-unknown-hermit/release/oci-app" \
+              "$RUNNER_TEMP/hermit-target/x86_64-unknown-hermit/release/boot_probe" \
+              "$RUNNER_TEMP/microvm-results/oci"
 
       - name: Measure the Hermit Mongo shortener under Firecracker
         if: inputs.guest == 'shortener'

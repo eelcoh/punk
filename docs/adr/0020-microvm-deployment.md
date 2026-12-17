@@ -229,3 +229,84 @@ above fails rather than reporting success. Re-run the `exit-status` guest after
 any Hermit or Firecracker bump. The proof boots one vCPU. With more, another
 core's output can follow the report and give a false failure, so #233 runs the
 exit cases with the vCPU count a real server gets.
+
+## containerd proof (#233)
+
+A spike runtime, [`test/firecracker-oci`](../../test/firecracker-oci/main.rs),
+runs a Hermit guest under Firecracker through the unchanged
+`containerd-shim-runc-v2`, with its `BinaryName` (`ctr run --runc-binary`)
+pointing at the spike. The spike is a separate binary. ADR 0023 puts the
+adapter in `ambit-roc`, linked into the app binary. The spike already
+dispatches on the runtime verbs, but its app mode only reports that it isn't
+implemented. It implements the runc CLI subset that the shim calls and
+refuses everything else, logging it.
+
+- **Task process.** `create` starts a supervisor and writes its pid to
+  `--pid-file`. The shim, a subreaper, adopts it. The supervisor waits on a
+  FIFO until `start` and then runs Firecracker. It copies the guest console to
+  its stdout, which is the task's log, and exits with the guest's status
+  under the rule in the amendment above. Firecracker's own exit status is
+  never used.
+- **Signals.** `kill` signals the supervisor. The supervisor stops
+  Firecracker (SIGTERM, then SIGKILL after 5 s) and exits 128 + signal when the
+  guest reported no status. Firecracker dies with the supervisor
+  (`PR_SET_PDEATHSIG`).
+- **Settings.** Host settings, meaning the tap device and the guest MAC, come
+  from a file next to the runtime, never from the image. Firecracker is the
+  file next to the runtime. From the bundle the spike takes only the guest
+  (`process.args[0]`) and the loader (`/hermit-loader`), both of which must
+  resolve inside the rootfs, plus `process.env` as Hermit `env=` boot
+  arguments. A terminal, `--console-socket` and `--preserve-fds` are refused.
+
+The [containerd run](https://github.com/eelcoh/punk/actions/runs/50000788782)
+used containerd and the runc-v2 shim v2.4.2, Firecracker v1.18.0 and Hermit
+loader v0.5.8 on the KVM runner. It checked the following:
+
+- `GET /hello` on the guest (`test/hermit-stack/Main.punk` as a fresh
+  `punk new server`) answered 200 over a tap with DHCP.
+- The guest console, including the app's `listens on` line, reached `ctr`'s
+  stdout through the shim.
+- `ctr task kill` (SIGTERM) stopped the task, and `ctr run` exited 143.
+- Afterwards the task, the container, the runtime state and the Firecracker
+  process were all gone.
+- The probe guest's own status reached `ctr run`: 0, 3 for `exit(3)`, and 255
+  for a Rust panic.
+
+The shim called only these runtime verbs:
+
+| verb | flags |
+|---|---|
+| global | `--root`, `--log`, `--log-format json` |
+| `create` | `--bundle`, `--pid-file` |
+| `start` | none |
+| `kill` | the signal as a number (`15`) |
+| `delete` | none, then again with `--force` |
+
+The second `delete --force` comes after the state is already gone. It gets
+runc's "does not exist" error, which the shim accepts. The shim never called
+`state`.
+
+**Open points for the `ambit-roc` adapter**
+
+1. Link it into the app binary as the one-binary design says. This needs an
+   ambit issue and Eelco's approval.
+2. Graceful guest shutdown. SIGTERM stops the VMM at once, so the app gets
+   no chance to drain requests. The Firecracker build of the guest has no
+   `acpi` feature, and Firecracker's `SendCtrlAltDel` (an i8042 key press,
+   API mode only) reaches no handler in Hermit that we know of. Options are
+   a shutdown request over the network or vsock, ACPI in the guest, or a
+   Hermit change. Check each before choosing.
+3. Network setup per task. The spike uses one fixed tap and MAC from the
+   host file. A real runtime takes the task's network namespace (CNI) and
+   creates its tap there.
+4. CRI. Whether a Kubernetes RuntimeClass can select the same path is still
+   unchecked.
+5. Environment. The spike passes `process.env` as `env=` boot arguments,
+   which end up in Firecracker's config file and can show up in the guest
+   kernel's log. The adapter must pass only non-secret settings that way.
+   Secrets go through MMDS v2 as [ADR 0026](0026-hermit-secret-channel.md)
+   decides, cleared after startup. It is still open which env entries count
+   as secrets: all of them, or a marked set.
+6. Rootfs. The spike follows `root.path` from `config.json`, which containerd
+   writes. Like runc, the adapter should require the rootfs to be inside the
+   bundle.

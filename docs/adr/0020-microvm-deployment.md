@@ -354,8 +354,29 @@ runc's "does not exist" error, which the shim accepts. The shim never called
      *is* the runtime, but the node needs one copy per punk release, not per
      app.
    
+   Under B the node binary is a release artifact, `libexec/punk-microvm`,
+   built from the same `ambit-roc` runtime code as every app binary but with
+   no app and no Roc in it. It runs as root on the node, so the smaller
+   trusted base matters. With A, and for local `ctr` runs, the app's own
+   binary is the runtime.
+   
    This amendment proceeds with B unless Eelco picks A. Nothing else in it
    changes with the choice.
+3a. **A versioned contract between runtime and image.** Under B, a runtime
+   from one punk release serves images built with other releases. Everything
+   the runtime reads from the image is a contract with a version:
+   - the guest and loader paths;
+   - the settings list;
+   - the "secrets loaded" line;
+   - the exit report;
+   - the shutdown line;
+   - the network boot arguments.
+   
+   The image carries that version, for example as a field next to the
+   settings list. At `create`, the runtime refuses an image whose contract
+   version it doesn't know, with an error naming both versions. It never
+   guesses, so an upgrade on either side can't silently reclassify a secret
+   as "other env".
 4. **Graceful shutdown.** A `kill` with SIGTERM no longer stops Firecracker
    at once. The supervisor writes a shutdown line to Firecracker's stdin,
    which Firecracker feeds to the guest's serial port. Hermit already reads
@@ -372,7 +393,12 @@ runc's "does not exist" error, which the shim accepts. The shim never called
      orchestrator's.
    - A second SIGTERM, or SIGINT, stops Firecracker at once as the spike
      does.
-   - The implementation PR proves the path: the server drains, exits 0, and
+   - When the guest exits by itself after the shutdown line, the supervisor
+     still reads its exit report, so the task status is the drain result
+     (0), not 143.
+   - Serial input only works while Firecracker runs in the foreground with
+     its stdin piped from the supervisor (no `--daemonize`). The
+     implementation PR proves the path: the server drains, exits 0, and
      `ctr` reports 0. If Firecracker's stdin does not reach the guest in API
      mode, the fallback is virtio-vsock. Hermit supports it only over PCI, so
      that also needs Firecracker's `--enable-pci`. In that case the
@@ -386,7 +412,15 @@ runc's "does not exist" error, which the shim accepts. The shim never called
    - starts Firecracker inside that namespace.
    
    The guest takes the pod interface's IP, prefix, gateway and MAC from
-   non-secret boot arguments, with a static configuration and no DHCP. Each
+   non-secret boot arguments, with a static configuration and no DHCP. The
+   vendored Hermit 0.13.2 kernel already reads them at boot time:
+   - `-ip`, `-mask` and `-gateway` on its command line;
+   - `HERMIT_DNS1` and `HERMIT_DNS2` as `env=` arguments;
+   - the MAC from Firecracker's `guest_mac`.
+   
+   This only works for a kernel built **without** the `dhcpv4` feature (with
+   it, the kernel ignores `-ip`). So the Firecracker build drops `dhcpv4` as
+   well as `acpi` and `pci`. That is a feature choice, not a kernel patch. Each
    namespace gets its own tap, so two tasks can't share one. A bundle without
    its own network namespace (host networking) is refused. The fixed
    tap/MAC host file of the spike goes away.
@@ -405,7 +439,10 @@ runc's "does not exist" error, which the shim accepts. The shim never called
    The supervisor drives Firecracker through its API socket, not
    `--config-file`. It configures the VM, puts the MMDS data, starts the
    instance, and clears MMDS (`PUT /mmds {}`) once the guest prints its
-   "secrets loaded" console line or after a startup timeout. That is the
+   "secrets loaded" console line or after a startup timeout. That line is
+   guest-controlled and is not a trust signal. An app that prints it early
+   only clears its own MMDS early, which harms only itself, and the timeout
+   bounds the window either way. That is the
    open MMDS-clearing item of ADR 0026. No secret value is written to disk,
    to the runtime's state or logs, to the Firecracker command line or to its
    configuration. A test greps all of those for a marker secret.

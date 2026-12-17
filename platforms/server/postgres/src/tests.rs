@@ -912,3 +912,57 @@ fn grant_from_capabilities_lets_a_filtered_delete_run_and_no_later_table_in() {
     let err = db.run("SELECT id FROM later", &[]).unwrap_err();
     assert_eq!(err.code, "42501");
 }
+
+#[test]
+fn test_schema_names_stay_out_of_pg_and_within_63_bytes() {
+    let long = "a".repeat(70);
+    let longer = format!("{long}b");
+    let names = [
+        testing::schema_name("pg_smoke_e0"),
+        testing::schema_name("PG_x"),
+        testing::schema_name(&long),
+        testing::schema_name(&longer),
+        testing::schema_name("notes_e1"),
+    ];
+    assert_eq!(names[0], "punk_t_pg_smoke_e0");
+    assert_eq!(names[1], "punk_t_pg_x");
+    assert_eq!(names[4], "punk_t_notes_e1");
+    for name in &names {
+        assert!(name.starts_with(testing::SCHEMA_PREFIX), "{name}");
+        assert!(name.len() <= 63, "{name}");
+        assert!(
+            name.bytes()
+                .all(|b| b == b'_' || b.is_ascii_lowercase() || b.is_ascii_digit()),
+            "{name}"
+        );
+    }
+    assert_eq!(names[2].len(), 63);
+    let mut unique = names.to_vec();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), names.len(), "{names:?}");
+    assert_eq!(testing::schema_name(&long), names[2], "stable");
+}
+
+#[test]
+#[should_panic(expected = "test schema \"pg-smoke\"")]
+fn a_test_schema_name_with_a_dash_is_refused_by_name() {
+    testing::schema_name("pg-smoke");
+}
+
+#[test]
+fn a_pg_prefixed_test_schema_works() {
+    let Some((_, db)) = testing::database(
+        "pg_smoke_e0",
+        "CREATE TABLE things (id text PRIMARY KEY); INSERT INTO things VALUES ('a');",
+    ) else {
+        return;
+    };
+    let schema = db.run("SELECT current_schema()::text", &[]).unwrap();
+    assert_eq!(
+        schema.rows,
+        vec![vec![Value::Text("punk_t_pg_smoke_e0".into())]]
+    );
+    let rows = db.run("SELECT id FROM things", &[]).unwrap();
+    assert_eq!(rows.rows, vec![vec![Value::Text("a".into())]]);
+}

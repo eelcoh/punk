@@ -1,6 +1,7 @@
 # ADR 0020: MicroVM Deployment for punk-lang Servers
 
 - **Status**: Accepted (2026-12-12). Hermit + Firecracker is the primary candidate; the deployment default stays open until the libkrun + crun baseline is measured.
+- **Amended**: One runtime in the app binary (proposed, [#274](https://github.com/eelcoh/punk/issues/274)), see [Amendment: one runtime in the app binary](#amendment-one-runtime-in-the-app-binary)
 - **Amended**: Guest exit status under Firecracker (accepted 2026-12-17, [#234](https://github.com/eelcoh/punk/issues/234)), see [Amendment: guest exit status](#amendment-guest-exit-status)
 - **Context**: [#8](https://github.com/eelcoh/punk/issues/8), [Postgres and Mongo container smoke tests](../../test/container.sh), [Hermit Mongo smoke test](../../test/hermit-mongo.sh), [Hermit secret channel](https://github.com/eelcoh/punk/issues/194)
 
@@ -310,3 +311,122 @@ runc's "does not exist" error, which the shim accepts. The shim never called
 6. Rootfs. The spike follows `root.path` from `config.json`, which containerd
    writes. Like runc, the adapter should require the rootfs to be inside the
    bundle.
+
+## Amendment: one runtime in the app binary
+
+- **Status**: Proposed (#274). Eelco chose the direction on 2026-12-17: the
+  runtime moves into the app binary through `ambit-roc`. This amendment
+  records the details and answers the open points of the containerd proof.
+- **Context**: [#274](https://github.com/eelcoh/punk/issues/274), the
+  containerd proof above (#233), [ADR 0023](0023-ambit-roc-platforms.md)
+  (`ambit-roc`), [ADR 0026](0026-hermit-secret-channel.md) (secrets on
+  Firecracker through MMDS v2)
+
+### Decision
+
+1. **Where it lives.** The OCI runtime becomes a module of `ambit-roc`'s
+   server platform (the microVM backend of ADR 0023, decision 8). It holds the
+   runc CLI subset, the task state, the supervisor and Firecracker control. It
+   uses ambit core only through its existing API. If it needs anything new
+   from ambit core, the work stops and that goes to Eelco first.
+2. **One binary.** Every punk server's Linux host build carries the runtime.
+   When the runc-v2 shim calls it with runc's global flags and one of
+   `create`, `start`, `state`, `kill` or `delete`, it acts as the runtime.
+   Called any other way, it is the app, as today. The spike's trust boundary
+   carries over unchanged:
+   - host settings and the Firecracker binary come from the node, never from
+     the image;
+   - the guest and loader must resolve inside the rootfs, and the rootfs
+     inside the bundle;
+   - unknown verbs and flags are logged and refused;
+   - a terminal and `--preserve-fds` are refused.
+3. **How the node finds it (choice for Eelco).** The shim's `BinaryName` is
+   a path on the node, set in containerd's runtime configuration. Kubernetes
+   selects it through a `RuntimeClass`.
+   - **A, one RuntimeClass per app.** Each app's own Linux binary is installed
+     on the node and named in its own runtime entry. The runtime then is
+     literally the app's binary. The cost: node configuration changes with
+     every app and every app version.
+   - **B, one `punk` RuntimeClass (recommended).** The node installs one punk
+     server binary, any app's, of a punk release, and every punk app's pod
+     uses that runtime. The runtime code is the same in every app binary, and
+     it takes everything app-specific from the image (see 6). The app binary
+     *is* the runtime, but the node needs one copy per punk release, not per
+     app.
+   
+   This amendment proceeds with B unless Eelco picks A. Nothing else in it
+   changes with the choice.
+4. **Graceful shutdown.** A `kill` with SIGTERM no longer stops Firecracker
+   at once. The supervisor writes a shutdown line to Firecracker's stdin,
+   which Firecracker feeds to the guest's serial port. Hermit already reads
+   serial input as `stdin` (a COM1 interrupt handler with a buffer).
+   `ambit-roc`'s Hermit backend reads `stdin` in a thread. On that line it
+   stops accepting connections, lets running requests finish, and exits 0.
+   The guest's exit report then gives the task status as before.
+   - Only the supervisor writes the guest's stdin, and the line carries no
+     data.
+   - Under Kubernetes, the kubelet sends SIGTERM, waits
+     `terminationGracePeriodSeconds`, then sends SIGKILL. SIGKILL ends the
+     supervisor, and Firecracker dies with it (`PR_SET_PDEATHSIG`). The
+     supervisor adds no timer of its own: the grace period is the
+     orchestrator's.
+   - A second SIGTERM, or SIGINT, stops Firecracker at once as the spike
+     does.
+   - The implementation PR proves the path: the server drains, exits 0, and
+     `ctr` reports 0. If Firecracker's stdin does not reach the guest in API
+     mode, the fallback is virtio-vsock. Hermit supports it only over PCI, so
+     that also needs Firecracker's `--enable-pci`. In that case the
+     implementation comes back here before choosing.
+5. **Networking per task.** The runtime joins the task's network namespace
+   from the bundle (`linux.namespaces`, type `network`, created by CNI under
+   Kubernetes). In it, the runtime:
+   - creates a tap;
+   - redirects traffic between the pod's interface and the tap with `tc`
+     mirred, as firecracker-containerd and Kata do;
+   - starts Firecracker inside that namespace.
+   
+   The guest takes the pod interface's IP, prefix, gateway and MAC from
+   non-secret boot arguments, with a static configuration and no DHCP. Each
+   namespace gets its own tap, so two tasks can't share one. A bundle without
+   its own network namespace (host networking) is refused. The fixed
+   tap/MAC host file of the spike goes away.
+6. **Settings and secrets.** Nothing from `process.env` becomes a boot
+   argument except a fixed list that the runtime owns: `PORT` and the
+   network settings of 5. Each entry of `process.env` is handled like this:
+   - **A setting the app declares, or a database URL.** It goes into MMDS v2
+     as ADR 0026 decides. The runtime finds these names in the image (the
+     app's `capabilities.json` / settings list next to the guest), since with
+     B the runtime binary may belong to another app. The image only decides
+     which of its own pod's variables it receives, never what lands in boot
+     arguments or logs.
+   - **Anything else.** It is dropped. It is not passed, and only its name is
+     logged.
+   
+   The supervisor drives Firecracker through its API socket, not
+   `--config-file`. It configures the VM, puts the MMDS data, starts the
+   instance, and clears MMDS (`PUT /mmds {}`) once the guest prints its
+   "secrets loaded" console line or after a startup timeout. That is the
+   open MMDS-clearing item of ADR 0026. No secret value is written to disk,
+   to the runtime's state or logs, to the Firecracker command line or to its
+   configuration. A test greps all of those for a marker secret.
+7. **Exit status.** It stays as in the amendment "guest exit status". The
+   console rule moves from the spike into the runtime unchanged.
+
+### Split out
+
+- **Kubernetes / CRI.** Proving the same path through a `RuntimeClass` on a
+  small cluster (k3s or kind with KVM on the runner) is a follow-up issue
+  after the implementation. The implementation PR keeps the `ctr` proof.
+
+### Implementation steps
+
+1. An `ambit-roc` PR adds the runtime module, its tests, and the Hermit
+   backend's stdin shutdown. ambit core is unchanged. It merges first.
+2. A punk PR re-pins ambit and makes the server host dispatch to the runtime.
+   It switches `test/firecracker-oci.sh` and the `microvm-spike` containerd run
+   to the app binary, and adds:
+   - per-task networking under `ctr run --cni`;
+   - the graceful-shutdown and secret-leak checks.
+   
+   It then deletes `test/firecracker-oci/`. The proof run covers HTTP, kill,
+   logs, delete and exit statuses 0, 3 and panic, as in #272.

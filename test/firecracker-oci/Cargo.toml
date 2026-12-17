@@ -1,0 +1,17 @@
+[package]
+name = "punk-microvm-runtime"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "SPIKE (#233, ADR 0020): an OCI runtime CLI for containerd-shim-runc-v2's BinaryName that boots a Hermit guest under Firecracker"
+
+[[bin]]
+name = "punk-microvm"
+path = "main.rs"
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"
+
+[profile.release]
+panic = "abort"

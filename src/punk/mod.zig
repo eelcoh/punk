@@ -747,6 +747,7 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
     const platform_name = platformName(src_in);
     var summary: capabilities.Summary = .{};
     var tables: std.StringArrayHashMapUnmanaged(*const query.Table) = .empty;
+    var table_files: std.ArrayList([]const u8) = .empty;
     var located: std.ArrayList(capabilities.Located) = .empty;
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     var queue: std.ArrayList(struct { file: []const u8, path: []const u8, src: []const u8 }) = .empty;
@@ -769,12 +770,13 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
             const slot = try tables.getOrPut(arena, entry.table.plain());
             if (!slot.found_existing) {
                 slot.value_ptr.* = entry.table;
+                try table_files.append(arena, m.file);
             } else if (!slot.value_ptr.*.sameStorageColumns(entry.table)) {
                 diag.* = .{
                     .line = lineOf(src, entry.at),
                     .col = 1,
                     .code = "P401",
-                    .message = try std.fmt.allocPrint(arena, "conflicting columns for Postgres table '{s}'", .{entry.table.plain()}),
+                    .message = try std.fmt.allocPrint(arena, "conflicting columns for Postgres table '{s}' seen in {s} and {s}", .{ entry.table.plain(), table_files.items[slot.index], m.file }),
                 };
                 return error.ParseError;
             }

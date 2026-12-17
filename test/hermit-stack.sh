@@ -14,20 +14,38 @@
 #
 # Run from the repo root after `zig build`; needs QEMU and rustup. Set
 # HERMIT_LOADER to a hermit-loader built before to skip building it.
+#
+# HERMIT_STACK_VMM=firecracker runs the same checks under Firecracker with
+# Hermit's Linux-boot loader (ADR 0020, #267) instead of QEMU: set FIRECRACKER
+# to the Firecracker binary and FIRECRACKER_LOADER to hermit-loader-x86_64-linux
+# (v0.5.8). It needs KVM, sudo and dnsmasq; the app is built for virtio-MMIO
+# and reached on a tap device (172.31.42.2) instead of QEMU's port forward.
 set -eu
 
 root=$(pwd)
 punk="$root/zig-out/bin/punk"
 export PUNK="$punk"
+vmm=${HERMIT_STACK_VMM:-qemu}
 port=${PORT:-8093}
 base=http://localhost:$port
 work=$(mktemp -d)
 log="$work/app.log"
 pid=""
+guest_ip=172.31.42.2
+guest_mac=02:00:00:00:42:02
+if [ "$vmm" = firecracker ]; then
+    : "${FIRECRACKER:?set FIRECRACKER to the Firecracker binary}"
+    : "${FIRECRACKER_LOADER:?set FIRECRACKER_LOADER to hermit-loader-x86_64-linux}"
+    base=http://$guest_ip:$port
+fi
 
 cleanup() {
     if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
     pkill -f "hostfwd=tcp::$port-" 2>/dev/null || true
+    if [ "$vmm" = firecracker ]; then
+        if [ -f "$work/dnsmasq.pid" ]; then sudo kill "$(cat "$work/dnsmasq.pid")" 2>/dev/null || true; fi
+        sudo ip link delete punkstk0 2>/dev/null || true
+    fi
     rm -rf "$work"
 }
 trap cleanup EXIT INT TERM
@@ -37,6 +55,26 @@ fail() {
     echo "--- VM log (last 40 lines)" >&2
     tail -40 "$log" >&2 || true
     exit 1
+}
+
+kvm_access() {
+    # The runner can reset the KVM device ACL between fresh VMMs.
+    [ -r /dev/kvm ] && [ -w /dev/kvm ] || sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+}
+
+# Boots a Hermit image under Firecracker: firecracker_boot IMAGE BOOT_ARGS NET (yes|no).
+# The console goes to stdout; Firecracker's own log to $work/firecracker.log.
+firecracker_boot() {
+    net=""
+    if [ "$3" = yes ]; then
+        net=', "network-interfaces": [{"iface_id": "eth0", "host_dev_name": "punkstk0", "guest_mac": "'$guest_mac'"}]'
+    fi
+    printf '{"boot-source": {"kernel_image_path": "%s", "initrd_path": "%s", "boot_args": "%s"}, "drives": [], "machine-config": {"vcpu_count": 1, "mem_size_mib": 256, "smt": false}%s}\n' \
+        "$FIRECRACKER_LOADER" "$1" "$2" "$net" > "$work/firecracker.json"
+    : > "$work/firecracker.log"
+    kvm_access
+    exec "$FIRECRACKER" --no-api --config-file "$work/firecracker.json" \
+        --log-path "$work/firecracker.log" --level Info
 }
 
 # --- 1. The server ---------------------------------------------------------
@@ -52,13 +90,32 @@ if [ -n "${HERMIT_LOADER:-}" ]; then
 fi
 # The generated unikernel.sh builds and boots from its own target/ (it does not
 # follow CARGO_TARGET_DIR), so the app gets a fresh target dir of its own.
-(unset CARGO_TARGET_DIR; PORT=$port exec sh "$app/.punk/host/unikernel.sh") > "$log" 2>&1 &
-pid=$!
+if [ "$vmm" = firecracker ]; then
+    # Firecracker has virtio-MMIO, not PCI: the app's kernel drops acpi and pci.
+    host="$app/.punk/host"
+    sed -i.bak 's/"acpi", "pci", "tcp"/"tcp"/' "$host/Cargo.toml" && rm -f "$host/Cargo.toml.bak"
+    grep -q '^hermit = .*features = \["tcp", "dhcpv4", "dns", "virtio-net"\]' "$host/Cargo.toml" \
+        || fail "could not select the MMIO kernel features"
+    rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$host/rust-toolchain.toml")
+    (cd "$host" && unset CARGO_TARGET_DIR && rustup run "$rust" cargo build --quiet --locked \
+        --release --target x86_64-unknown-hermit)
+    sudo ip tuntap add dev punkstk0 mode tap user "$(id -un)"
+    sudo ip addr add 172.31.42.1/24 dev punkstk0
+    sudo ip link set punkstk0 up
+    sudo dnsmasq --conf-file=/dev/null --interface=punkstk0 --bind-interfaces --port=0 \
+        --dhcp-range=$guest_ip,static,255.255.255.0,1h --dhcp-host="$guest_mac,$guest_ip" \
+        --dhcp-leasefile="$work/dhcp.leases" --pid-file="$work/dnsmasq.pid"
+    (firecracker_boot "$host/target/x86_64-unknown-hermit/release/stack-app" "env=PORT=$port" yes) > "$log" 2>&1 &
+    pid=$!
+else
+    (unset CARGO_TARGET_DIR; PORT=$port exec sh "$app/.punk/host/unikernel.sh") > "$log" 2>&1 &
+    pid=$!
+fi
 i=0
 until curl -fsS -m 2 "$base/hello" > /dev/null 2>&1; do
     i=$((i + 1))
     [ "$i" -lt 600 ] || fail "the server did not answer within 10 minutes"
-    kill -0 "$pid" 2>/dev/null || fail "unikernel.sh stopped"
+    kill -0 "$pid" 2>/dev/null || fail "the VM stopped"
     sleep 1
 done
 echo "ok   [boot] the unikernel answers"
@@ -102,9 +159,12 @@ wait "$pid" 2>/dev/null || true
 pid=""
 
 # --- 2. Faults outside a request stay fatal ---------------------------------
-app_target="$app/.punk/host/target"
-loader=$(find "$app_target" -maxdepth 1 -name 'hermit-loader-x86_64-*' | head -1)
-[ -n "$loader" ] || fail "no hermit-loader next to the app"
+if [ "$vmm" = firecracker ]; then
+    loader=$FIRECRACKER_LOADER
+else
+    loader=$(find "$app/.punk/host/target" -maxdepth 1 -name 'hermit-loader-x86_64-*' | head -1)
+    [ -n "$loader" ] || fail "no hermit-loader next to the app"
+fi
 rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$app/.punk/host/rust-toolchain.toml")
 probe_target="$work/probe-target"
 rustup run "$rust" cargo build --quiet --release --target x86_64-unknown-hermit \
@@ -115,12 +175,20 @@ accel=""
 for mode in unmapped overflow; do
     log="$work/probe-$mode.log"
     # The task stops and the machine idles, so the timeout ends the VM.
-    # shellcheck disable=SC2086
-    timeout 30 qemu-system-x86_64 $accel \
-        -cpu qemu64,apic,fsgsbase,fxsr,rdrand,rdseed,rdtscp,xsave,xsaveopt \
-        -smp 1 -m 256M -display none -serial stdio \
-        -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
-        -kernel "$loader" -initrd "$probe" -append "env=PROBE=$mode" > "$log" 2>&1 || true
+    if [ "$vmm" = firecracker ]; then
+        (firecracker_boot "$probe" "env=PROBE=$mode" no) > "$log" 2>&1 &
+        probe_pid=$!
+        sleep 30
+        kill "$probe_pid" 2>/dev/null || true
+        wait "$probe_pid" 2>/dev/null || true
+    else
+        # shellcheck disable=SC2086
+        timeout 30 qemu-system-x86_64 $accel \
+            -cpu qemu64,apic,fsgsbase,fxsr,rdrand,rdseed,rdtscp,xsave,xsaveopt \
+            -smp 1 -m 256M -display none -serial stdio \
+            -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+            -kernel "$loader" -initrd "$probe" -append "env=PROBE=$mode" > "$log" 2>&1 || true
+    fi
     grep -q "stack-probe: hook installed, mode=$mode" "$log" || fail "probe $mode did not start"
     if grep -q "stack-probe: survived" "$log"; then fail "probe $mode recovered from a fault outside a request"; fi
     [ "$(grep -c "page_fault_linear_address" "$log")" = 1 ] || fail "probe $mode: expected exactly one page fault"
@@ -128,4 +196,4 @@ for mode in unmapped overflow; do
     echo "ok   [fatal] probe $mode: one page fault, the kernel stopped the task"
 done
 
-echo "hermit-stack: all checks passed"
+echo "hermit-stack: all checks passed ($vmm)"

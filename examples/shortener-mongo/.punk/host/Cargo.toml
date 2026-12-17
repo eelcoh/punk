@@ -16,22 +16,22 @@ path = "src/main.rs"
 
 # ambit, pinned to the same commit as platforms/server/host.
 [dependencies]
-ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112" }
-ambit-server = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112" }
+ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859" }
+ambit-server = { git = "https://github.com/eelcoh/ambit", rev = "5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859" }
 punk-server = { path = "../../../../platforms/server/host" }
 punk-server-mongo = { path = "../../../../platforms/server/mongo" }
 
 [target.'cfg(not(target_os = "hermit"))'.dependencies]
-ambit-lockdown = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112" }
-ambit-server-native = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112" }
+ambit-lockdown = { git = "https://github.com/eelcoh/ambit", rev = "5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859" }
+ambit-server-native = { git = "https://github.com/eelcoh/ambit", rev = "5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859" }
 
 [target.'cfg(target_os = "hermit")'.dependencies]
 tokio = { version = "1", features = ["hermit-nonblocking-poll"] }
-ambit-server-hermit = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112" }
+ambit-server-hermit = { git = "https://github.com/eelcoh/ambit", rev = "5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859" }
 hermit = { git = "https://github.com/hermit-os/hermit-rs.git", tag = "hermit-0.13.2", default-features = false, features = ["acpi", "pci", "tcp", "dhcpv4", "dns", "virtio-net"] }
 
 [dev-dependencies]
-ambit-server-sim = { git = "https://github.com/eelcoh/ambit", rev = "92fb234ebd784b311ce9e58b4c62cd89b6fc0112" }
+ambit-server-sim = { git = "https://github.com/eelcoh/ambit", rev = "5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859" }
 
 [profile.release]
 panic = "abort"

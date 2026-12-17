@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-hermit`, for x86_64-unknown-linux-gnu
 
-175 crates ship: 0 from this workspace, 175 from outside it with 1,272,950 lines of Rust. 35 more run at build time.
+175 crates ship: 0 from this workspace, 175 from outside it with 1,273,044 lines of Rust. 35 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -17,7 +17,7 @@ What each program built here contains, and what runs while it's built. Generated
 | ambit-caps-dir | 0.1.0 | git github.com/eelcoh/ambit | 285 |  | - |
 | ambit-lockdown | 0.1.0 | git github.com/eelcoh/ambit | 438 |  | - |
 | ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 | unsafe | - |
-| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,869 | unsafe | - |
+| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,942 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
 | base64 | 0.22.1 | crates.io | 5,994 |  | - |
 | bitflags | 2.13.2 | crates.io | 3,131 | unsafe | - |
@@ -110,7 +110,7 @@ What each program built here contains, and what runs while it's built. Generated
 | ppv-lite86 | 0.2.21 | crates.io | 3,642 | unsafe | - |
 | prefix-trie | 0.10.2 | crates.io | 29,309 | unsafe | - |
 | proc-macro2 | 1.0.107 | crates.io | 5,596 | unsafe | env, fs, process, terminate |
-| punk-server | 0.1.0 | path | 6,031 | unsafe | - |
+| punk-server | 0.1.0 | path | 6,052 | unsafe | - |
 | punk-server-http | 0.1.0 | path | 1,412 |  | - |
 | punk-server-mongo | 0.1.0 | path | 1,881 |  | - |
 | punk-server-postgres | 0.1.0 | path | 3,149 |  | - |
@@ -228,7 +228,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-hermit`, for x86_64-unknown-hermit
 
-143 crates ship: 0 from this workspace, 143 from outside it with 1,004,511 lines of Rust. 28 more run at build time.
+143 crates ship: 0 from this workspace, 143 from outside it with 1,004,605 lines of Rust. 28 more run at build time.
 
 Hermit kernel features (each adds kernel code to the image): acpi, dhcpv4, dns, pci, tcp, virtio-net. The kernel itself is built by `hermit`'s build script and isn't counted here.
 
@@ -240,7 +240,7 @@ Hermit kernel features (each adds kernel code to the image): acpi, dhcpv4, dns, 
 | ambit-caps-std | 0.1.0 | git github.com/eelcoh/ambit | 73 | not checked by cackle | - |
 | ambit-lockdown | 0.1.0 | git github.com/eelcoh/ambit | 438 |  | - |
 | ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 | unsafe | - |
-| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,869 | unsafe | - |
+| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,942 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
 | ambit-server-hermit | 0.1.0 | git github.com/eelcoh/ambit | 91 | not checked by cackle | - |
 | ambit-server-std | 0.1.0 | git github.com/eelcoh/ambit | 371 | not checked by cackle | - |
@@ -311,7 +311,7 @@ Hermit kernel features (each adds kernel code to the image): acpi, dhcpv4, dns, 
 | powerfmt | 0.2.1 | crates.io | 1,145 | unsafe | - |
 | ppv-lite86 | 0.2.21 | crates.io | 3,642 | unsafe | - |
 | proc-macro2 | 1.0.107 | crates.io | 5,596 | unsafe | env, fs, process, terminate |
-| punk-server | 0.1.0 | path | 6,031 | unsafe | - |
+| punk-server | 0.1.0 | path | 6,052 | unsafe | - |
 | punk-server-http | 0.1.0 | path | 1,412 |  | - |
 | punk-server-mongo | 0.1.0 | path | 1,881 |  | - |
 | punk-server-postgres | 0.1.0 | path | 3,149 |  | - |

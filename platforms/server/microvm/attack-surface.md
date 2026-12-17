@@ -8,11 +8,11 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-microvm`, for x86_64-unknown-linux-gnu
 
-10 crates ship: 0 from this workspace, 10 from outside it with 189,407 lines of Rust. 0 more run at build time.
+10 crates ship: 0 from this workspace, 10 from outside it with 189,480 lines of Rust. 0 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
-| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,869 | unsafe, env, fs, path_fs, process | - |
+| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,942 | unsafe, env, fs, path_fs, process | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
 | bytes | 1.12.2 | crates.io | 9,076 | unsafe | - |
 | http | 1.6.0 | crates.io | 13,342 | unsafe | - |

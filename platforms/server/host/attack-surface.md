@@ -8,13 +8,13 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server`, for x86_64-unknown-linux-gnu
 
-28 crates ship: 0 from this workspace, 28 from outside it with 249,003 lines of Rust. 5 more run at build time.
+28 crates ship: 0 from this workspace, 28 from outside it with 249,076 lines of Rust. 5 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
 | ambit-caps | 0.1.0 | git github.com/eelcoh/ambit | 73 |  | - |
 | ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 | unsafe, terminate | - |
-| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,869 | unsafe | - |
+| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,942 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
 | block-buffer | 0.12.1 | crates.io | 656 | unsafe | - |
 | bytes | 1.12.2 | crates.io | 9,076 | unsafe, terminate | - |
@@ -51,13 +51,13 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server`, for x86_64-unknown-hermit
 
-23 crates ship: 0 from this workspace, 23 from outside it with 84,104 lines of Rust. 5 more run at build time.
+23 crates ship: 0 from this workspace, 23 from outside it with 84,177 lines of Rust. 5 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
 | ambit-caps | 0.1.0 | git github.com/eelcoh/ambit | 73 |  | - |
 | ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 | unsafe, terminate | - |
-| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,869 | unsafe | - |
+| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,942 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
 | block-buffer | 0.12.1 | crates.io | 656 | unsafe | - |
 | bytes | 1.12.2 | crates.io | 9,076 | unsafe, terminate | - |

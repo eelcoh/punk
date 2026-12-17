@@ -13,6 +13,7 @@ fn main() {
     println!("punk-hermit-ready");
     match mode.as_str() {
         "" => {}
+        "exit-0" => println!("boot-probe: mode=exit-0"),
         "exit-3" => {
             println!("boot-probe: mode=exit-3");
             std::process::exit(3);

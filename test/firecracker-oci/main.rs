@@ -291,6 +291,9 @@ fn machine_config(bundle: &Path) -> Result<Value, String> {
     let guest_path = process["args"][0].as_str().ok_or("process.args is empty")?;
     let guest = in_rootfs(&rootfs, guest_path)?;
     let loader = in_rootfs(&rootfs, "/hermit-loader")?;
+    // SPIKE: every env entry becomes a Hermit `env=` boot argument, which lands in
+    // firecracker.json and can reach the guest kernel's log. Fine for the test guests; the
+    // adapter must send secrets through MMDS v2 instead (ADR 0026; ADR 0020, open point 5).
     let mut boot_args = Vec::new();
     for entry in process["env"].as_array().into_iter().flatten() {
         let entry = entry.as_str().unwrap_or_default();
@@ -430,6 +433,7 @@ fn signal_number(name: &str) -> Result<i32, String> {
 }
 
 fn kill(global: &Global, args: &[String]) -> Result<(), String> {
+    // `--all` is the same as a plain kill: the task has one process, the supervisor.
     let (_, positional) = parse(args, &[], &["--all", "-a"])?;
     let id = one_id(&positional, "kill")?;
     let signal = signal_number(positional.get(1).copied().unwrap_or("SIGTERM"))?;

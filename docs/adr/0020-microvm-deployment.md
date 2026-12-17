@@ -301,3 +301,12 @@ runc's "does not exist" error, which the shim accepts. The shim never called
    creates its tap there.
 4. CRI. Whether a Kubernetes RuntimeClass can select the same path is still
    unchecked.
+5. Environment. The spike passes `process.env` as `env=` boot arguments,
+   which end up in Firecracker's config file and can show up in the guest
+   kernel's log. The adapter must pass only non-secret settings that way.
+   Secrets go through MMDS v2 as [ADR 0026](0026-hermit-secret-channel.md)
+   decides, cleared after startup. It is still open which env entries count
+   as secrets: all of them, or a marked set.
+6. Rootfs. The spike follows `root.path` from `config.json`, which containerd
+   writes. Like runc, the adapter should require the rootfs to be inside the
+   bundle.

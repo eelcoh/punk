@@ -340,7 +340,7 @@ runc's "does not exist" error, which the shim accepts. The shim never called
      inside the bundle;
    - unknown verbs and flags are logged and refused;
    - a terminal and `--preserve-fds` are refused.
-3. **How the node finds it (choice for Eelco).** The shim's `BinaryName` is
+3. **How the node finds it.** The shim's `BinaryName` is
    a path on the node, set in containerd's runtime configuration. Kubernetes
    selects it through a `RuntimeClass`.
    - **A, one RuntimeClass per app.** Each app's own Linux binary is installed
@@ -360,8 +360,29 @@ runc's "does not exist" error, which the shim accepts. The shim never called
    trusted base matters. With A, and for local `ctr` runs, the app's own
    binary is the runtime.
    
-   This amendment proceeds with B unless Eelco picks A. Nothing else in it
-   changes with the choice.
+   Eelco chose B on 2026-12-17.
+3b. **Installing on a node.** Under B, a node can run punk apps once it has:
+   - `libexec/punk-microvm`, the Firecracker binary and the runtime's host
+     file at fixed paths;
+   - a containerd runtime entry (`runtime_type = "io.containerd.runc.v2"`
+     with `BinaryName` set to the `punk-microvm` path), followed by a
+     containerd reload;
+   - access to `/dev/kvm`;
+   - a `RuntimeClass` named `punk` whose node selector matches a label on
+     the KVM nodes.
+   
+   A privileged `punk-deploy` DaemonSet does this, as `kata-deploy` does for
+   Kata: it copies the binaries from a punk release image, patches the
+   containerd configuration, reloads containerd and labels the node. That
+   needs root on the node, given through the DaemonSet's privileged pod, so
+   installing it needs cluster-admin. It needs no SSH and no per-node root
+   login. Without Kubernetes, the same steps are a script run as root.
+   - Only nodes with KVM qualify: bare metal, nested virtualization, or a
+     managed node pool that offers it.
+   - An upgrade is a new DaemonSet image from a new release. Images built
+     with older releases keep running as long as the new runtime knows
+     their contract version (3a).
+   - The manifests belong with the Kubernetes follow-up (see "Split out").
 3a. **A versioned contract between runtime and image.** Under B, a runtime
    from one punk release serves images built with other releases. Everything
    the runtime reads from the image is a contract with a version:
@@ -453,7 +474,8 @@ runc's "does not exist" error, which the shim accepts. The shim never called
 
 - **Kubernetes / CRI.** Proving the same path through a `RuntimeClass` on a
   small cluster (k3s or kind with KVM on the runner) is a follow-up issue
-  after the implementation. The implementation PR keeps the `ctr` proof.
+  after the implementation. The same issue adds the `punk-deploy`
+  DaemonSet and `RuntimeClass` manifests of 3b. The implementation PR keeps the `ctr` proof.
 
 ### Implementation steps
 

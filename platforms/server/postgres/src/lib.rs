@@ -723,7 +723,41 @@ pub mod testing {
     /// The role the app connects as in tests: it keeps to row-level security.
     pub const APP_ROLE: &str = "punk_test_app";
 
-    /// A fresh, empty schema `schema` of the test database, with its owner (who has applied
+    /// Every test schema starts with this, so the requested name never lands in Postgres's
+    /// reserved `pg_` namespace (SQLSTATE 42939, #265) and test schemas are easy to spot.
+    pub const SCHEMA_PREFIX: &str = "punk_t_";
+
+    /// The schema the testing functions make for the requested name: lowercased, behind
+    /// [`SCHEMA_PREFIX`], and within Postgres's 63-byte identifier limit (a longer name keeps its
+    /// start and gets a hash of the whole name, so distinct names stay distinct). Panics, naming
+    /// the schema, when the name isn't `[a-z_][a-z0-9_]*` after lowercasing.
+    pub fn schema_name(requested: &str) -> String {
+        const MAX: usize = 63;
+        let lower = requested.to_ascii_lowercase();
+        let valid = lower
+            .chars()
+            .next()
+            .is_some_and(|c| c == '_' || c.is_ascii_lowercase())
+            && lower
+                .chars()
+                .all(|c| c == '_' || c.is_ascii_lowercase() || c.is_ascii_digit());
+        assert!(
+            valid,
+            "test schema {requested:?}: a schema name must match [a-z_][a-z0-9_]* (after lowercasing)"
+        );
+        let name = format!("{SCHEMA_PREFIX}{lower}");
+        if name.len() <= MAX {
+            return name;
+        }
+        // FNV-1a: stable across Rust versions, unlike the std hasher.
+        let hash = lower.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+        let hash = format!("_{:08x}", hash as u32);
+        format!("{}{hash}", &name[..MAX - hash.len()])
+    }
+
+    /// A fresh, empty schema for `schema` ([`schema_name`]) of the test database, with its owner (who has applied
     /// `schema_sql`: migrated when it is a `schema.sql` of punk, else run as it is) and a pool for the app, as [`APP_ROLE`]. `None` when there is no test
     /// database, unless `PUNK_REQUIRE_POSTGRES` is set (as in CI): then it panics.
     pub fn database(schema: &str, schema_sql: &str) -> Option<(Owner, Postgres)> {
@@ -746,6 +780,7 @@ pub mod testing {
         schema_sql: &str,
         capabilities_json: Option<&str>,
     ) -> Option<(Owner, Postgres)> {
+        let schema = &schema_name(schema);
         let Ok(url) = std::env::var("PUNK_TEST_POSTGRES") else {
             assert!(
                 std::env::var_os("PUNK_REQUIRE_POSTGRES").is_none(),

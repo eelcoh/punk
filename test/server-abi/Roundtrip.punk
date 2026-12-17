@@ -31,10 +31,10 @@ main =
 
 
 handle! : Settings -> Request => Response
-handle! settings req =
+handle! config req =
     case req.path of
         "/hmac" ->
-            hmac! settings.jwtKey req.query
+            hmac! config.jwtKey req.query
 
         "/sql/rows" ->
             sqlResponse (sqlRows! req.query)
@@ -242,8 +242,8 @@ sqlPgTxSleepBody! label =
 sqlResponse : Result Str _ -> Response
 sqlResponse result =
     case result of
-        Ok body ->
-            text 200 body
+        Ok result ->
+            text 200 result
 
         Err (PgErr problem) ->
             text 503 "${problem.code}:${problem.message}"
@@ -319,8 +319,8 @@ mongoTxSlowBody! label =
 mongoResponse : Result Str _ -> Response
 mongoResponse result =
     case result of
-        Ok body ->
-            text 200 body
+        Ok result ->
+            text 200 result
 
         Err (MongoErr problem) ->
             text 503 "${problem.code}:${problem.message}"
@@ -357,10 +357,10 @@ hmac! key which =
 
 
 text : U16 -> Str -> Response
-text status body =
+text status content =
     { status = status
     , headers = [("x-abi", "a heap-allocated response header value"), ("content-type", "text/plain")]
-    , body = Str.toUtf8 body
+    , body = Str.toUtf8 content
     }
 
 

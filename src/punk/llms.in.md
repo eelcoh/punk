@@ -145,6 +145,11 @@ distance a b =
     F64.sqrt (dx * dx + dy * dy)
 ```
 
+Names cannot be shadowed. A local binding or parameter cannot reuse a
+name already in scope, including a top-level name. For example, if a
+module defines `message = "outer"`, then `render message = message`
+reports `duplicate definition` at the parameter in the `.punk` file.
+
 Pipelines go line by line. `x |> f a` is `f a x`: the value goes last.
 
 ```punk

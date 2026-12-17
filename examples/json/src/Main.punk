@@ -151,7 +151,10 @@ main! _ =
         )
     Stdout.line!
         (show
-            (D.decodeString (D.field "counts" (D.keyValuePairs D.int)) nestedJson)
+            (D.decodeString
+                (D.field "counts" (D.keyValuePairs D.int))
+                nestedJson
+            )
             (fn kvs = kvs |> List.map (fn (k, v) = "${k}=${String.fromInt v}") |> Str.joinWith ",")
         )
     Stdout.line!

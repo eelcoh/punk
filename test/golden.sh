@@ -389,17 +389,37 @@ main! _ =
     message = "inner"
     Stdout.line! message
 EOF
-if "$roc" check "$work/shadowing.punk" >"$work/shadowing.out" 2>&1 ||
-    ! grep -qiF 'duplicate definition' "$work/shadowing.out" ||
-    ! grep -qF 'shadowing.punk:8:5' "$work/shadowing.out" ||
-    ! grep -qF 'message = "inner"' "$work/shadowing.out"; then
-    echo "FAIL shadowing diagnostic points at the Punk binding"
-    cat "$work/shadowing.out"
-    failed=$((failed + 1))
-else
-    echo "ok   shadowing diagnostic points at the Punk binding"
-    passed=$((passed + 1))
-fi
+cat >"$work/parameter-shadowing.punk" <<'EOF'
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout
+
+message = "outer"
+
+render message =
+    message
+
+main! _ =
+    Stdout.line! (render message)
+EOF
+check_shadowing() {
+    name=$1
+    location=$2
+    source_line=$3
+    if "$roc" check "$work/$name.punk" >"$work/$name.out" 2>&1 ||
+        ! grep -qiF 'duplicate definition' "$work/$name.out" ||
+        ! grep -qF "$name.punk:$location" "$work/$name.out" ||
+        ! grep -qF "$source_line" "$work/$name.out"; then
+        echo "FAIL $name diagnostic points at the Punk binding"
+        cat "$work/$name.out"
+        failed=$((failed + 1))
+    else
+        echo "ok   $name diagnostic points at the Punk binding"
+        passed=$((passed + 1))
+    fi
+}
+check_shadowing shadowing 8:5 'message = "inner"'
+check_shadowing parameter-shadowing 7:8 'render message ='
 
 # Every other app in examples/ (single-file or punk.toml CLI) needs at least
 # one case in test/golden/cases.txt and must pass `punk check`.

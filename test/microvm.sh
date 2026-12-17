@@ -117,6 +117,9 @@ serve() {
 stop() {
     local id=$1 want=$2 status=0
     sudo ctr -n "$ns" task kill "$id"
+    # Fail with the console instead of hanging until the job times out.
+    for _ in $(seq 60); do kill -0 "$ctr_pid" 2>/dev/null || break; sleep 0.5; done
+    kill -0 "$ctr_pid" 2>/dev/null && { cat "$out/$id.console"; fail "$id: still running 30 s after SIGTERM"; }
     wait "$ctr_pid" || status=$?
     [ "$status" = "$want" ] || { cat "$out/$id.console"; fail "$id: ctr exited $status after SIGTERM, expected $want"; }
 }

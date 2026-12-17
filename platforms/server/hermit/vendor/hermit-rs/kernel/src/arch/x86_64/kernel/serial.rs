@@ -3,13 +3,10 @@ use alloc::collections::VecDeque;
 use embedded_io::{ErrorType, Read, ReadReady, Write};
 use hermit_sync::{InterruptTicketMutex, Lazy};
 
-#[cfg(feature = "pci")]
 use crate::arch::x86_64::kernel::interrupts;
-#[cfg(feature = "pci")]
 use crate::drivers::InterruptLine;
 use crate::errno::Errno;
 
-#[cfg(feature = "pci")]
 const SERIAL_IRQ: u8 = 4;
 
 static UART_DEVICE: Lazy<InterruptTicketMutex<UartDevice>> =
@@ -77,7 +74,8 @@ impl Write for SerialDevice {
 	}
 }
 
-#[cfg(feature = "pci")]
+// punk: also used by the MMIO (non-PCI) interrupt table, so the guest can read
+// COM1 input under Firecracker.
 pub(crate) fn get_serial_handler() -> (InterruptLine, fn()) {
 	fn serial_handler() {
 		let mut guard = UART_DEVICE.lock();

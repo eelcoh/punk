@@ -735,7 +735,6 @@ pub const CapabilitiesResult = struct {
     json: []const u8,
     starter: ?[]const u8,
     unused: []const []const u8,
-    query_ir: []const []const u8,
 };
 
 /// Reads the app at `path` and the modules of the program it imports, and
@@ -803,18 +802,17 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
             error.OutOfMemory => return error.OutOfMemory,
             // The build reports it (P502).
             error.Invalid => return .{
-                .json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), &.{}, null),
+                .json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), &.{}, null),
                 .starter = null,
                 .unused = &.{},
-                .query_ir = query_ir.keys(),
             },
         };
-        const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), parsed.limits, parsed.http);
-        return .{ .json = json, .starter = null, .unused = try capabilities.unused(arena, parsed, summary), .query_ir = query_ir.keys() };
+        const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), parsed.limits, parsed.http);
+        return .{ .json = json, .starter = null, .unused = try capabilities.unused(arena, parsed, summary) };
     }
-    const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), &.{}, null);
+    const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), &.{}, null);
     const stem = std.fs.path.stem(std.fs.path.basename(dir));
-    return .{ .json = json, .starter = try capabilities.starter(arena, if (stem.len > 0 and !std.mem.eql(u8, stem, ".")) stem else "app", summary), .unused = &.{}, .query_ir = query_ir.keys() };
+    return .{ .json = json, .starter = try capabilities.starter(arena, if (stem.len > 0 and !std.mem.eql(u8, stem, ".")) stem else "app", summary), .unused = &.{} };
 }
 
 /// The name of the platform in the app header (`platform "server"`), or

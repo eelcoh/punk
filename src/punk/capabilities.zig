@@ -860,6 +860,7 @@ pub fn json(
     summary: Summary,
     located: []const Located,
     tables: []const *const query.Table,
+    query_ir: []const []const u8,
     limit_list: []const Limit,
     manifest_http: ?[]const []const u8,
 ) Allocator.Error![]const u8 {
@@ -940,6 +941,14 @@ pub fn json(
             try out.appendSlice(a, "}");
         }
         try out.appendSlice(a, "\n  },\n");
+    }
+    if (query_ir.len > 0) {
+        try out.appendSlice(a, "  \"postgres_query_ir\": [");
+        for (query_ir, 0..) |encoded, i| {
+            try out.appendSlice(a, if (i == 0) "\n    " else ",\n    ");
+            try jsonString(a, &out, encoded);
+        }
+        try out.appendSlice(a, "\n  ],\n");
     }
     try out.appendSlice(a, "  \"uses\": [");
     for (located, 0..) |l, i| {

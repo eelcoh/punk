@@ -3910,13 +3910,15 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
         .{ "app/main.punk", app },
     } };
     const project = try mod.capabilitiesAt(a, "app/main.punk", app, null, &diag, &file, .{ .ctx = @ptrCast(@constCast(&project_files)), .read = Files.read });
-    try std.testing.expectEqual(@as(usize, 2), project.query_ir.len);
+    const parsed = try std.json.parseFromSlice(std.json.Value, a, project.json, .{});
+    const encoded = parsed.value.object.get("postgres_query_ir").?.array.items;
+    try std.testing.expectEqual(@as(usize, 2), encoded.len);
     try std.testing.expectEqualStrings(
         \\{"version":1,"operation":"select","table":"notes","columns":["id","title"],"first":false}
-    , project.query_ir[0]);
+    , encoded[0].string);
     try std.testing.expectEqualStrings(
         \\{"version":1,"operation":"select","table":"notes","columns":["id","title"],"first":true}
-    , project.query_ir[1]);
+    , encoded[1].string);
     try std.testing.expectEqualStrings(
         \\{
         \\  "platform": "p.roc",
@@ -3931,6 +3933,9 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
         \\  "postgres_schema": {
         \\    "notes": {"id": { "type": "str", "nullable": false }, "title": { "type": "str", "nullable": false }}
         \\  },
+        \\  "postgres_query_ir": [
+        \\    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\"],\"first\":false}"
+        \\  ],
         \\  "uses": [
         \\    { "capability": "clock", "code": "Clock.now!", "file": "main.punk", "line": 11 },
         \\    { "capability": "postgres notes read", "code": "Db.all", "file": "main.punk", "line": 13 },

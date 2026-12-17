@@ -51,7 +51,10 @@ collects reads with no pipeline steps and carries no program literals.
 The compiler gathers these objects from the app and its imported program
 modules. The project collection deduplicates exact IR strings and retains
 the order of first discovery.
-Manifest emission and host consumption are subsequent steps.
+The manifest stores the collected objects as canonical JSON strings in
+`postgres_query_ir`. Using strings preserves the bytes after the outer
+JSON is decoded. The compiler omits the field when no encodings were
+collected. Host consumption is a subsequent step.
 
 Canonical direct-read JSON is compact UTF-8 with the keys in this order:
 `version`, `operation`, `table`, `columns`, `first`. Every key is present,

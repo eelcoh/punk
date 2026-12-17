@@ -7,6 +7,10 @@
       "people": ["read", "insert", "update"]
     }
   },
+  "postgres_schema": {
+    "notes": {"id": { "type": "str", "nullable": false }, "owner": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "public": { "type": "bool", "nullable": false }, "pinned": { "type": "bool", "nullable": false }},
+    "people": {"id": { "type": "str", "nullable": false }, "name": { "type": "str", "nullable": false }}
+  },
   "uses": [
     { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 62 },
     { "capability": "postgres notes update", "code": "Db.update", "file": "Main.punk", "line": 69 },

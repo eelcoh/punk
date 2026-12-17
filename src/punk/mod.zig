@@ -767,7 +767,17 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
         }
         for (result.tables) |entry| {
             const slot = try tables.getOrPut(arena, entry.table.plain());
-            if (!slot.found_existing) slot.value_ptr.* = entry.table;
+            if (!slot.found_existing) {
+                slot.value_ptr.* = entry.table;
+            } else if (!slot.value_ptr.*.sameStorageColumns(entry.table)) {
+                diag.* = .{
+                    .line = lineOf(src, entry.at),
+                    .col = 1,
+                    .code = "P401",
+                    .message = try std.fmt.allocPrint(arena, "conflicting columns for Postgres table '{s}'", .{entry.table.plain()}),
+                };
+                return error.ParseError;
+            }
         }
         // The modules of the program it imports, next to the app.
         for (result.imports) |module| {

@@ -340,6 +340,7 @@ mod tests {
             "mongo": { "collections": ["limits"] },
             "http": { "allow": ["https://api.example.com", "https://hooks.example.com:8443"] }
           },
+          "postgres_schema": { "limits": { "id": { "type": "int", "nullable": false } } },
           "limits": { "memory": "128Mi" },
           "uses": [ { "capability": "postgres limits read", "code": "Db.all", "file": "A.punk", "line": 3 } ]
         }"#;

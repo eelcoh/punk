@@ -8,6 +8,9 @@
       "links": ["read", "insert"]
     }
   },
+  "postgres_schema": {
+    "links": {"id": { "type": "str", "nullable": false }, "url": { "type": "str", "nullable": false }, "created": { "type": "int", "nullable": false }}
+  },
   "uses": [
     { "capability": "postgres links read", "code": "Db.first", "file": "Main.punk", "line": 74 },
     { "capability": "postgres links insert", "code": "Db.insertIfNew", "file": "Main.punk", "line": 80 },

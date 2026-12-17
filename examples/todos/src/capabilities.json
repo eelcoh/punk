@@ -6,6 +6,9 @@
       "todos": ["read", "insert", "update", "delete"]
     }
   },
+  "postgres_schema": {
+    "todos": {"id": { "type": "str", "nullable": false }, "title": { "type": "str", "nullable": false }, "done": { "type": "bool", "nullable": false }, "estimate": { "type": "dec", "nullable": true }, "details": { "type": "json", "nullable": true }}
+  },
   "uses": [
     { "capability": "postgres todos read", "code": "Db.all", "file": "Main.punk", "line": 67 },
     { "capability": "postgres todos read", "code": "Db.first", "file": "Main.punk", "line": 74 },

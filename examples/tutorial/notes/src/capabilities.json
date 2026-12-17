@@ -8,6 +8,9 @@
       "notes": ["read", "insert", "delete"]
     }
   },
+  "postgres_schema": {
+    "notes": {"id": { "type": "uuid", "nullable": false }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }}
+  },
   "uses": [
     { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 75 },
     { "capability": "postgres notes read", "code": "Db.first", "file": "Main.punk", "line": 82 },

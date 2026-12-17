@@ -11,7 +11,9 @@ checks the table's policies before it emits a query. It records the
 declared schema and all emitted queries in `capabilities.json`. The
 Postgres host validates the queries against that schema and renders them
 before serving requests. The `postgres_schema` field maps unquoted SQL
-table names to maps of unquoted SQL column names. Column entries contain
+table names to maps of unquoted SQL column names. These names are the
+compiler's lower snake-case SQL names before keyword quoting. The host
+compares them exactly and performs no further case-folding. Column entries contain
 a storage `type` (`str`, `int`, `float`, `bool`, `posix`, `uuid`, `dec`,
 or `json`) and a `nullable` boolean. The compiler omits the field when
 there are no declared Postgres tables.

@@ -154,6 +154,15 @@ pub const Table = struct {
         return if (t.sql[0] == '"') t.sql[1 .. t.sql.len - 1] else t.sql;
     }
 
+    pub fn sameStorageColumns(t: *const Table, other: *const Table) bool {
+        if (t.columns.len != other.columns.len) return false;
+        for (t.columns, other.columns) |left, right| {
+            if (!std.mem.eql(u8, left.plain, right.plain) or
+                !left.ty.storage().eql(right.ty.storage())) return false;
+        }
+        return true;
+    }
+
     pub fn column(t: *const Table, name: []const u8) ?*const Column {
         for (t.columns) |*c| if (std.mem.eql(u8, c.name, name)) return c;
         return null;

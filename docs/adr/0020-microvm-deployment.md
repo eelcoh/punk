@@ -290,11 +290,12 @@ runc's "does not exist" error, which the shim accepts. The shim never called
 
 1. Link it into the app binary as the one-binary design says. This needs an
    ambit issue and Eelco's approval.
-2. Graceful guest shutdown. SIGTERM stops the VMM at once: Hermit has no
-   shutdown path that Firecracker can trigger (no ACPI power button on
-   virtio-MMIO, no i8042 handler), so the app gets no chance to drain
-   requests. Options are a shutdown request over the network or vsock, or a
-   Hermit change.
+2. Graceful guest shutdown. SIGTERM stops the VMM at once, so the app gets
+   no chance to drain requests. The Firecracker build of the guest has no
+   `acpi` feature, and Firecracker's `SendCtrlAltDel` (an i8042 key press,
+   API mode only) reaches no handler in Hermit that we know of. Options are
+   a shutdown request over the network or vsock, ACPI in the guest, or a
+   Hermit change. Check each before choosing.
 3. Network setup per task. The spike uses one fixed tap and MAC from the
    host file. A real runtime takes the task's network namespace (CNI) and
    creates its tap there.

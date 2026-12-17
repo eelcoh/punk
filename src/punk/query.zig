@@ -593,6 +593,24 @@ const Step = struct {
     }
 };
 
+/// The v1 wire shape for a direct read. More pipeline clauses will extend
+/// this model as their checked expressions are captured by the emitter.
+const DirectReadIr = struct {
+    version: u8 = 1,
+    operation: enum { select } = .select,
+    table: []const u8,
+    columns: []const []const u8,
+    first: bool,
+};
+
+fn collectDirectRead(e: *Emitter, table: *const Table, first: bool) Allocator.Error!void {
+    const columns = try e.a.alloc([]const u8, table.columns.len);
+    for (columns, table.columns) |*name, column| name.* = column.plain;
+    const value = DirectReadIr{ .table = table.plain(), .columns = columns, .first = first };
+    const encoded = try std.json.Stringify.valueAlloc(e.a, value, .{});
+    try e.query_ir.?.append(e.a, encoded);
+}
+
 /// Writes the Roc for a query whose last step is `name` (`Db.all`), with
 /// the arguments it got (the pipeline before it is the last argument).
 pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void {
@@ -838,6 +856,10 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         try countParam(e, s, &sql, params);
     }
     if (m == .first) try sql.appendSlice(a, " LIMIT 1");
+
+    if (e.query_ir != null and steps.items.len == 0 and (m == .all or m == .first)) {
+        try collectDirectRead(e, table, m == .first);
+    }
 
     // The Roc: `Db.all_rows([params], "SQL", decoder)`.
     try e.markAt(name, 0);

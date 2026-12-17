@@ -3797,6 +3797,38 @@ test "fixes: the cases fuzzing found are translated or refused, and formatted" {
     }
 }
 
+test "query IR: direct reads keep ordered SQL names and the first flag" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var diag: punk.Diagnostic = .{};
+    const source =
+        \\module Queries exposing (Note)
+        \\
+        \\import Platform.Db
+        \\
+        \\type alias Note =
+        \\    { noteId : Str, user : Str }
+        \\
+        \\table notes : Note
+        \\    key noteId
+        \\    read everyone
+        \\    insert nobody
+        \\    update nobody
+        \\    delete nobody
+        \\
+        \\allNotes = notes |> Db.all
+        \\firstNote = notes |> Db.first
+    ;
+    const result = try punk.usesWith(arena.allocator(), source, &diag, null);
+    try std.testing.expectEqual(@as(usize, 2), result.query_ir.len);
+    try std.testing.expectEqualStrings(
+        \\{"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false}
+    , result.query_ir[0]);
+    try std.testing.expectEqualStrings(
+        \\{"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":true}
+    , result.query_ir[1]);
+}
+
 // K6: punk.toml (capabilities.zig)
 
 test "capabilities: punk.toml is what the program may do (P501, P502)" {

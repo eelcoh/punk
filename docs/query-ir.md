@@ -43,6 +43,14 @@ reference consists of a source number and a column name. A left join
 makes the joined row optional. The compiler keeps the projection order
 used by the row decoder.
 
+For direct reads, the compiler collects an object with `version: 1`,
+`operation: "select"`, the resolved `table` SQL name, ordered
+`columns` SQL names and a Boolean `first`. When true, `first` represents
+the implicit `LIMIT 1` of `Db.first`. This initial compiler path
+collects reads with no pipeline steps and carries no program literals.
+The collected objects are available in the compiler output for testing.
+Manifest emission and host consumption are subsequent steps.
+
 Insert queries carry an ordered list of columns and parameter slots.
 Update queries carry ordered assignments and their predicates. Delete
 queries carry their predicates. The renderer uses the operation to select

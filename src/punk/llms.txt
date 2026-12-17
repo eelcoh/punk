@@ -2168,32 +2168,32 @@ main! _ =
         |> List.forEach! Stdout.line!
 
     Stdout.line! "-- at, index, keyValuePairs, nullable"
-    nested =
+    nestedJson =
         "{\"user\": {\"names\": [\"first\", \"second\"]}, \"counts\": {\"a\": 1, \"b\": 2}, \"x\": null}"
 
     Stdout.line!
         (show
             (D.decodeString
                 (D.at ["user", "names"] (D.index 1 D.string))
-                nested
+                nestedJson
             )
             (fn s = s)
         )
     Stdout.line!
         (show
-            (D.decodeString (D.field "counts" (D.keyValuePairs D.int)) nested)
+            (D.decodeString (D.field "counts" (D.keyValuePairs D.int)) nestedJson)
             (fn kvs = kvs |> List.map (fn (k, v) = "${k}=${String.fromInt v}") |> Str.joinWith ",")
         )
     Stdout.line!
         (show
-            (D.decodeString (D.field "x" (D.nullable D.int)) nested)
+            (D.decodeString (D.field "x" (D.nullable D.int)) nestedJson)
             (fn m = Maybe.withDefault "null" (Maybe.map String.fromInt m))
         )
     Stdout.line!
         (show
             (D.decodeString
                 (D.at ["user", "names"] (D.index 5 D.string))
-                nested
+                nestedJson
             )
             (fn s = s)
         )

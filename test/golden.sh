@@ -377,6 +377,30 @@ else
     passed=$((passed + 1))
 fi
 
+# Upstream Roc rejects shadowing. Keep the diagnostic on the original Punk line.
+cat >"$work/shadowing.punk" <<'EOF'
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout
+
+message = "outer"
+
+main! _ =
+    message = "inner"
+    Stdout.line! message
+EOF
+if "$roc" check "$work/shadowing.punk" >"$work/shadowing.out" 2>&1 ||
+    ! grep -qiF 'duplicate definition' "$work/shadowing.out" ||
+    ! grep -qF 'shadowing.punk:8:5' "$work/shadowing.out" ||
+    ! grep -qF 'message = "inner"' "$work/shadowing.out"; then
+    echo "FAIL shadowing diagnostic points at the Punk binding"
+    cat "$work/shadowing.out"
+    failed=$((failed + 1))
+else
+    echo "ok   shadowing diagnostic points at the Punk binding"
+    passed=$((passed + 1))
+fi
+
 # Every other app in examples/ (single-file or punk.toml CLI) needs at least
 # one case in test/golden/cases.txt and must pass `punk check`.
 cli_apps=$( (cd examples &&

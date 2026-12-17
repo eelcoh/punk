@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-hermit`, for x86_64-unknown-linux-gnu
 
-175 crates ship: 0 from this workspace, 175 from outside it with 1,272,904 lines of Rust. 35 more run at build time.
+175 crates ship: 0 from this workspace, 175 from outside it with 1,272,917 lines of Rust. 35 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -17,7 +17,7 @@ What each program built here contains, and what runs while it's built. Generated
 | ambit-caps-dir | 0.1.0 | git github.com/eelcoh/ambit | 285 |  | - |
 | ambit-lockdown | 0.1.0 | git github.com/eelcoh/ambit | 438 |  | - |
 | ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 | unsafe | - |
-| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,823 | unsafe | - |
+| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,836 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
 | base64 | 0.22.1 | crates.io | 5,994 |  | - |
 | bitflags | 2.13.2 | crates.io | 3,131 | unsafe | - |
@@ -228,7 +228,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-hermit`, for x86_64-unknown-hermit
 
-143 crates ship: 0 from this workspace, 143 from outside it with 1,004,465 lines of Rust. 28 more run at build time.
+143 crates ship: 0 from this workspace, 143 from outside it with 1,004,478 lines of Rust. 28 more run at build time.
 
 Hermit kernel features (each adds kernel code to the image): acpi, dhcpv4, dns, pci, tcp, virtio-net. The kernel itself is built by `hermit`'s build script and isn't counted here.
 
@@ -240,7 +240,7 @@ Hermit kernel features (each adds kernel code to the image): acpi, dhcpv4, dns, 
 | ambit-caps-std | 0.1.0 | git github.com/eelcoh/ambit | 73 | not checked by cackle | - |
 | ambit-lockdown | 0.1.0 | git github.com/eelcoh/ambit | 438 |  | - |
 | ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 | unsafe | - |
-| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,823 | unsafe | - |
+| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,836 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
 | ambit-server-hermit | 0.1.0 | git github.com/eelcoh/ambit | 91 | not checked by cackle | - |
 | ambit-server-std | 0.1.0 | git github.com/eelcoh/ambit | 371 | not checked by cackle | - |

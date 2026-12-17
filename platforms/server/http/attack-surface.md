@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-http`, for x86_64-unknown-linux-gnu
 
-45 crates ship: 0 from this workspace, 45 from outside it with 361,253 lines of Rust. 11 more run at build time.
+45 crates ship: 0 from this workspace, 45 from outside it with 361,266 lines of Rust. 11 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -16,7 +16,7 @@ What each program built here contains, and what runs while it's built. Generated
 | ambit-caps-dir | 0.1.0 | git github.com/eelcoh/ambit | 285 |  | - |
 | ambit-lockdown | 0.1.0 | git github.com/eelcoh/ambit | 438 |  | - |
 | ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 | unsafe | - |
-| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,823 | unsafe | - |
+| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,836 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
 | block-buffer | 0.12.1 | crates.io | 656 | unsafe | - |
 | bytes | 1.12.2 | crates.io | 9,076 | unsafe | - |
@@ -74,13 +74,13 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-http`, for x86_64-unknown-hermit
 
-34 crates ship: 0 from this workspace, 34 from outside it with 183,285 lines of Rust. 8 more run at build time.
+34 crates ship: 0 from this workspace, 34 from outside it with 183,298 lines of Rust. 8 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
 | ambit-caps | 0.1.0 | git github.com/eelcoh/ambit | 73 |  | - |
 | ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 | unsafe | - |
-| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,823 | unsafe | - |
+| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,836 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
 | block-buffer | 0.12.1 | crates.io | 656 | unsafe | - |
 | bytes | 1.12.2 | crates.io | 9,076 | unsafe | - |

@@ -10,7 +10,11 @@ The compiler resolves the pipeline, verifies its columns and types, and
 checks the table's policies before it emits a query. It records the
 declared schema and all emitted queries in `capabilities.json`. The
 Postgres host validates the queries against that schema and renders them
-before serving requests.
+before serving requests. At each query site the compiler embeds the same
+canonical IR string as in the startup list. The host indexes the rendered
+queries by content hash and confirms exact IR equality on lookup. An
+absent entry is an internal error. The request path never parses or
+renders an unlisted query.
 
 Query operands derived from program values are typed parameter slots.
 Their values travel through the existing parameter list. The IR carries
@@ -22,7 +26,9 @@ remain in `schema.sql`.
 
 ## Version 1 model
 
-A query has a version and an operation. Read queries identify their
+A query has a version and an operation. The v1 host rejects unsupported
+versions during startup and identifies the received and supported
+versions in its diagnostic. Read queries identify their
 source table, joins, predicates, grouping, ordering, offset, limit,
 and projection. Each join introduces a numbered source. A column
 reference consists of a source number and a column name. A left join
@@ -40,9 +46,34 @@ the checked unary and binary operations, null tests, and grouped
 aggregates. Operator and aggregate names denote fixed variants selected
 by the compiler. A parameter slot has a one-based index and the column
 type inferred by the query checker. The host validates the slots and
-uses their indices to render PostgreSQL placeholders.
+uses their indices to render PostgreSQL placeholders. The renderer
+selects any required conversions from fixed rules for the slot type and
+expression context. The IR provides no cast text. The current ordinary
+slot renders as `$n`. Casts used in RLS policy generation, including
+`::uuid`, `::numeric`, and `::jsonb` for session settings, remain in
+`schema.sql`. The parity renderer also preserves fixed casts used in
+query expression lowering, such as aggregate result conversions.
+
+| Form | Accepted variants |
+| --- | --- |
+| Comparison | Equal, not equal, less than, less than or equal, greater than, greater than or equal |
+| Boolean | And, or, not, true, false |
+| Arithmetic | Add, subtract, multiply, unary negation |
+| Text | Concatenation |
+| Null tests | Is null, is not null |
+| Aggregates | Count rows, sum, min, max, average |
+| Joins | Inner join, left join |
+| Ordering | Ascending, descending. PostgreSQL provides the default null ordering for each direction. |
+
+Type checks apply within each form. The host rejects unknown variants.
+The renderer keeps the existing order of sort keys, which gives the last
+pipeline sort first priority.
 
 ## Parity and execution
+
+The renderer belongs to the Postgres capability crate in `ambit-roc`.
+The `punk-render-query` helper exposes the same renderer for the golden
+checks and `punk review`.
 
 For each query in the golden cases, examples, and benchmark apps, CI
 compares the Postgres render with the existing compiler SQL byte for

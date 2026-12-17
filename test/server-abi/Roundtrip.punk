@@ -242,8 +242,8 @@ sqlPgTxSleepBody! label =
 sqlResponse : Result Str _ -> Response
 sqlResponse result =
     case result of
-        Ok result ->
-            text 200 result
+        Ok responseText ->
+            text 200 responseText
 
         Err (PgErr problem) ->
             text 503 "${problem.code}:${problem.message}"
@@ -319,8 +319,8 @@ mongoTxSlowBody! label =
 mongoResponse : Result Str _ -> Response
 mongoResponse result =
     case result of
-        Ok result ->
-            text 200 result
+        Ok responseText ->
+            text 200 responseText
 
         Err (MongoErr problem) ->
             text 503 "${problem.code}:${problem.message}"

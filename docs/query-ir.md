@@ -54,7 +54,8 @@ the order of first discovery.
 The manifest stores the collected objects as canonical JSON strings in
 `postgres_query_ir`. Using strings preserves the bytes after the outer
 JSON is decoded. The compiler omits the field when no encodings were
-collected. Host consumption is a subsequent step.
+collected. The Postgres capability can validate and render this direct-read
+list. Server startup and query execution do not yet call the renderer.
 
 Canonical direct-read JSON is compact UTF-8 with the keys in this order:
 `version`, `operation`, `table`, `columns`, `first`. Every key is present,

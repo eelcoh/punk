@@ -77,7 +77,9 @@ guest to stop by writing a line to its serial input
 ([ADR 0020, one runtime](../../../docs/adr/0020-microvm-deployment.md)), so:
 
 - `kernel/src/arch/x86_64/kernel/serial.rs`: `get_serial_handler` no longer
-  needs `pci`.
+  needs `pci`, and its handler reads every byte the UART holds. Firecracker's
+  UART raises the interrupt once per chunk of input and clears it on the first
+  read, so upstream's one byte per interrupt lost the rest of the line.
 - `kernel/src/drivers/mmio.rs`: the MMIO interrupt table registers it too.
 `test/hermit-stack.sh` checks the result in QEMU (CI) and, with
 `HERMIT_STACK_VMM=firecracker`, under Firecracker with loader v0.5.8 (the

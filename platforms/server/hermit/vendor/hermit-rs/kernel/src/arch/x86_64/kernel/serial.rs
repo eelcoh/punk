@@ -79,7 +79,10 @@ impl Write for SerialDevice {
 pub(crate) fn get_serial_handler() -> (InterruptLine, fn()) {
 	fn serial_handler() {
 		let mut guard = UART_DEVICE.lock();
-		if let Ok(c) = guard.uart.try_receive() {
+		// punk: read every byte the UART holds. Firecracker's UART raises the
+		// interrupt once per chunk of input and clears it on the first read, so
+		// reading one byte per interrupt lost the rest of the line.
+		while let Ok(c) = guard.uart.try_receive() {
 			guard.buffer.push_back(c);
 		}
 

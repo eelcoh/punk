@@ -1,7 +1,7 @@
 # ADR 0020: MicroVM Deployment for punk-lang Servers
 
 - **Status**: Accepted (2026-12-12). Hermit + Firecracker is the primary candidate; the deployment default stays open until the libkrun + crun baseline is measured.
-- **Amended**: One runtime in the app binary (proposed, [#274](https://github.com/eelcoh/punk/issues/274)), see [Amendment: one runtime in the app binary](#amendment-one-runtime-in-the-app-binary)
+- **Amended**: One runtime in the app binary (accepted 2026-12-17, [#274](https://github.com/eelcoh/punk/issues/274)), see [Amendment: one runtime in the app binary](#amendment-one-runtime-in-the-app-binary)
 - **Amended**: Guest exit status under Firecracker (accepted 2026-12-17, [#234](https://github.com/eelcoh/punk/issues/234)), see [Amendment: guest exit status](#amendment-guest-exit-status)
 - **Context**: [#8](https://github.com/eelcoh/punk/issues/8), [Postgres and Mongo container smoke tests](../../test/container.sh), [Hermit Mongo smoke test](../../test/hermit-mongo.sh), [Hermit secret channel](https://github.com/eelcoh/punk/issues/194)
 
@@ -314,7 +314,7 @@ runc's "does not exist" error, which the shim accepts. The shim never called
 
 ## Amendment: one runtime in the app binary
 
-- **Status**: Proposed (#274). Eelco chose the direction on 2026-12-17: the
+- **Status**: Accepted (2026-12-17, #274, option B). Eelco chose the direction on 2026-12-17: the
   runtime moves into the app binary through `ambit-roc`. This amendment
   records the details and answers the open points of the containerd proof.
 - **Context**: [#274](https://github.com/eelcoh/punk/issues/274), the

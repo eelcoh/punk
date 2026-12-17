@@ -9,6 +9,7 @@ on:
         options:
           - shortener
           - minimal
+          - exit-status
         default: shortener
 
 permissions:
@@ -86,7 +87,7 @@ jobs:
           sh tools/new/server/unikernel.sh --install-std "$rust"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/hermit-target"
           export HERMIT_LOG_LEVEL_FILTER=Info
-          if [ "$GUEST" = minimal ]; then
+          if [ "$GUEST" = minimal ] || [ "$GUEST" = exit-status ]; then
               cargo +"$rust" build --manifest-path test/hermit-boot-probe/Cargo.toml \
                   --locked --release --target x86_64-unknown-hermit
               exit 0
@@ -170,6 +171,38 @@ jobs:
           tail -n 50 "$log"
           echo "QEMU exit status: $status"
           grep -Fxq 'punk-hermit-ready' < <(tr -d '\r' < "$log")
+
+      - name: Tell the guest's exit status from a VMM failure under Firecracker
+        if: inputs.guest == 'exit-status'
+        shell: bash
+        run: |
+          if ! grep -Fxq 'KVM available: API version 12' "$RUNNER_TEMP/microvm-results/kvm.txt"; then
+              echo 'KVM is unavailable: the exit-status check needs a booting guest.'
+              exit 1
+          fi
+          python3 test/firecracker-exit.py selftest
+          loader="$RUNNER_TEMP/hermit-loader-x86_64-linux"
+          probe="$RUNNER_TEMP/hermit-target/x86_64-unknown-hermit/release/boot_probe"
+          out="$RUNNER_TEMP/microvm-results/exit-status"
+          check() {
+              name=$1 want_kind=$2 want_status=$3 kernel=$4 args=$5
+              # The runner can reset the KVM device ACL between fresh VMMs.
+              [ -r /dev/kvm ] && [ -w /dev/kvm ] || sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+              verdict=$(python3 test/firecracker-exit.py run "$FIRECRACKER_BIN" "$kernel" "$probe" "$out" "$name" "$args")
+              echo "$verdict"
+              python3 -c 'import json,sys; v=json.loads(sys.argv[1]); sys.exit(0 if (v["kind"], v["status"]) == (sys.argv[2], int(sys.argv[3])) else 1)' \
+                  "$verdict" "$want_kind" "$want_status" || {
+                  echo "::error::$name: expected $want_kind $want_status"
+                  tail -n 30 "$out/$name.serial" "$out/$name.firecracker.log" "$out/$name.stderr"
+                  return 1
+              }
+          }
+          check exit-0 exit 0 "$loader" ''
+          check exit-3 exit 3 "$loader" 'env=PROBE=exit-3'
+          grep -Fxq 'boot-probe: mode=exit-3' < <(tr -d '\r' < "$out/exit-3.serial")
+          check panic exit 255 "$loader" 'env=PROBE=panic'
+          grep -Fxq 'boot-probe: mode=panic' < <(tr -d '\r' < "$out/panic.serial")
+          check bad-kernel vmm-failed 1 "$RUNNER_TEMP/no-such-kernel" ''
 
       - name: Measure the Hermit Mongo shortener under Firecracker
         if: inputs.guest == 'shortener'

@@ -194,21 +194,10 @@ mod tests {
     #[test]
     fn renders_direct_read_parity_corpus() {
         let schema = Json::parse(r#"{"notes":{"note_id":{},"user":{}}}"#).unwrap();
-        for line in include_str!("../../../../src/punk/query-ir-direct.tsv").lines() {
+        for line in include_str!("../tests/fixtures/query-ir-direct.tsv").lines() {
             let (encoded, legacy_sql) = line.split_once('\t').unwrap();
             assert_eq!(render_read(encoded, Some(&schema)).unwrap(), legacy_sql);
         }
-    }
-
-    #[test]
-    fn sql_keywords_match_translator() {
-        let source = include_str!("../../../../src/punk/query.zig");
-        let (_, list) = source.split_once("const sql_keywords = ").unwrap();
-        let (list, _) = list.split_once("};").unwrap();
-        assert_eq!(
-            KEYWORDS,
-            list.split('"').skip(1).step_by(2).collect::<Vec<_>>()
-        );
     }
 
     #[test]

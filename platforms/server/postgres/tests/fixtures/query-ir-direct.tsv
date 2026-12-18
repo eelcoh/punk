@@ -1,0 +1,2 @@
+{"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false}	SELECT note_id, "user" FROM notes
+{"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":true}	SELECT note_id, "user" FROM notes LIMIT 1

@@ -42,6 +42,7 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 pub use postgres::Config;
 use punk_server::{Database, DbError, Rows, Transaction, Value};
 
+pub mod query_ir;
 pub mod tls;
 
 /// How many prepared statements a connection keeps; past that it starts again.

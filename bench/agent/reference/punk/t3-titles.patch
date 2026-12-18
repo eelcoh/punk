@@ -130,11 +130,10 @@ index 56191a0..6917097 100644
  -- `schema.sql` get the owner "", nobody: everyone reads them, and no user
  -- can remove them.
 diff --git a/src/capabilities.json b/src/capabilities.json
-index 6699fa2..e5fe082 100644
 --- a/src/capabilities.json
 +++ b/src/capabilities.json
-@@ -9,18 +9,21 @@
-     }
+@@ -12,18 +12,21 @@
+     "notes": {"id": { "type": "uuid", "nullable": false }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }, "owner": { "type": "str", "nullable": false }}
    },
    "uses": [
 -    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 94 },

@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-http`, for x86_64-unknown-linux-gnu
 
-45 crates ship: 0 from this workspace, 45 from outside it with 361,393 lines of Rust. 11 more run at build time.
+45 crates ship: 0 from this workspace, 45 from outside it with 361,394 lines of Rust. 11 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -39,7 +39,7 @@ What each program built here contains, and what runs while it's built. Generated
 | memchr | 2.8.4 | crates.io | 13,468 | unsafe | - |
 | once_cell | 1.21.4 | crates.io | 2,381 | unsafe | - |
 | pin-project-lite | 0.2.18 | crates.io | 1,686 | unsafe | - |
-| punk-server | 0.1.0 | path | 6,052 | unsafe | - |
+| punk-server | 0.1.0 | path | 6,053 | unsafe | - |
 | ring | 0.17.14 | crates.io | 22,730 | unsafe | env, fs, process |
 | rustls | 0.23.46 | crates.io | 43,737 |  | nothing |
 | rustls-pki-types | 1.16.0 | crates.io | 3,760 | unsafe | - |
@@ -74,7 +74,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-http`, for x86_64-unknown-hermit
 
-34 crates ship: 0 from this workspace, 34 from outside it with 183,425 lines of Rust. 8 more run at build time.
+34 crates ship: 0 from this workspace, 34 from outside it with 183,426 lines of Rust. 8 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -99,7 +99,7 @@ What each program built here contains, and what runs while it's built. Generated
 | log | 0.4.35 | crates.io | 5,137 | unsafe | - |
 | once_cell | 1.21.4 | crates.io | 2,381 | unsafe | - |
 | pin-project-lite | 0.2.18 | crates.io | 1,686 | unsafe | - |
-| punk-server | 0.1.0 | path | 6,052 | unsafe | - |
+| punk-server | 0.1.0 | path | 6,053 | unsafe | - |
 | ring | 0.17.14 | crates.io | 22,730 | unsafe | env, fs, process |
 | rustls | 0.23.46 | crates.io | 43,737 |  | nothing |
 | rustls-pki-types | 1.16.0 | crates.io | 3,760 | unsafe | - |

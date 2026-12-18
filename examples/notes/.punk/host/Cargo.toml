@@ -16,15 +16,15 @@ path = "src/main.rs"
 
 # ambit, pinned to the same commit as platforms/server/host.
 [dependencies]
-ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859" }
-ambit-lockdown = { git = "https://github.com/eelcoh/ambit", rev = "5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859" }
-ambit-server = { git = "https://github.com/eelcoh/ambit", rev = "5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859" }
-ambit-server-native = { git = "https://github.com/eelcoh/ambit", rev = "5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859" }
+ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c5edb238f2a4adab3ba299969502" }
+ambit-lockdown = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c5edb238f2a4adab3ba299969502" }
+ambit-server = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c5edb238f2a4adab3ba299969502" }
+ambit-server-native = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c5edb238f2a4adab3ba299969502" }
 punk-server = { path = "../../../../platforms/server/host" }
 punk-server-postgres = { path = "../../../../platforms/server/postgres" }
 
 [dev-dependencies]
-ambit-server-sim = { git = "https://github.com/eelcoh/ambit", rev = "5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859" }
+ambit-server-sim = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c5edb238f2a4adab3ba299969502" }
 
 [profile.release]
 panic = "abort"

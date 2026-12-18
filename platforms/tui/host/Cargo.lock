@@ -11,22 +11,22 @@ checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 [[package]]
 name = "ambit-caps"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859#5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859"
+source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
 
 [[package]]
 name = "ambit-caps-dir"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859#5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859"
+source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
 
 [[package]]
 name = "ambit-roc-abi"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859#5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859"
+source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
 
 [[package]]
 name = "ambit-tui"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859#5b75e38f00c4f1b46e5e4e6cb2b81412c1b7a859"
+source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
 dependencies = [
  "ratatui-core",
 ]

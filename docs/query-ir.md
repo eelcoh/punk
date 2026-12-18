@@ -55,7 +55,9 @@ The manifest stores the collected objects as canonical JSON strings in
 `postgres_query_ir`. Using strings preserves the bytes after the outer
 JSON is decoded. The compiler omits the field when no encodings were
 collected. The Postgres capability can validate and render this direct-read
-list. Server startup and query execution do not yet call the renderer.
+list. The startup path that applies manifest-based Postgres grants rejects
+invalid entries, and simulation setup checks the list before creating its
+database. Query execution still uses the compiler SQL.
 
 Canonical direct-read JSON is compact UTF-8 with the keys in this order:
 `version`, `operation`, `table`, `columns`, `first`. Every key is present,

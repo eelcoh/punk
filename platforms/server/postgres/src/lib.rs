@@ -670,6 +670,7 @@ fn grant_sql_from_capabilities(
             ));
         }
     }
+    query_ir::render_manifest(capabilities_json).map_err(|e| DbError::new("P0502", e))?;
     let tables = punk_server::capabilities::postgres_tables(capabilities_json)
         .map_err(|e| DbError::new("P0502", e))?;
     let role = quote_ident(role);
@@ -846,6 +847,7 @@ pub mod testing {
         schema_sql: &str,
         capabilities_json: &str,
     ) -> Option<(Tables, Postgres)> {
+        query_ir::render_manifest(capabilities_json).unwrap_or_else(|e| panic!("P0502: {e}"));
         let (owner, db) = database(schema, "")?;
         Some((
             Tables {

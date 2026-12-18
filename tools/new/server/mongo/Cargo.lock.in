@@ -19,17 +19,17 @@ dependencies = [
 [[package]]
 name = "ambit-caps"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=64ec22f1b3c665e4f405bed919521b70e79e92a4#64ec22f1b3c665e4f405bed919521b70e79e92a4"
+source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
 
 [[package]]
 name = "ambit-caps-dir"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=64ec22f1b3c665e4f405bed919521b70e79e92a4#64ec22f1b3c665e4f405bed919521b70e79e92a4"
+source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
 
 [[package]]
 name = "ambit-caps-native"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=64ec22f1b3c665e4f405bed919521b70e79e92a4#64ec22f1b3c665e4f405bed919521b70e79e92a4"
+source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
 dependencies = [
  "ambit-caps",
  "ambit-caps-std",
@@ -39,7 +39,7 @@ dependencies = [
 [[package]]
 name = "ambit-caps-net"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=64ec22f1b3c665e4f405bed919521b70e79e92a4#64ec22f1b3c665e4f405bed919521b70e79e92a4"
+source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
 dependencies = [
  "http",
 ]
@@ -47,7 +47,7 @@ dependencies = [
 [[package]]
 name = "ambit-caps-sim"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=64ec22f1b3c665e4f405bed919521b70e79e92a4#64ec22f1b3c665e4f405bed919521b70e79e92a4"
+source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
 dependencies = [
  "ambit-caps",
  "ambit-caps-dir",
@@ -58,7 +58,7 @@ dependencies = [
 [[package]]
 name = "ambit-caps-std"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=64ec22f1b3c665e4f405bed919521b70e79e92a4#64ec22f1b3c665e4f405bed919521b70e79e92a4"
+source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
 dependencies = [
  "ambit-caps",
 ]
@@ -66,7 +66,7 @@ dependencies = [
 [[package]]
 name = "ambit-lockdown"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=64ec22f1b3c665e4f405bed919521b70e79e92a4#64ec22f1b3c665e4f405bed919521b70e79e92a4"
+source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
 dependencies = [
  "ambit-caps-dir",
  "landlock",
@@ -77,12 +77,22 @@ dependencies = [
 [[package]]
 name = "ambit-roc-abi"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=64ec22f1b3c665e4f405bed919521b70e79e92a4#64ec22f1b3c665e4f405bed919521b70e79e92a4"
+source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
+
+[[package]]
+name = "ambit-roc-microvm"
+version = "0.1.0"
+source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
+dependencies = [
+ "ambit-server",
+ "libc",
+ "serde_json",
+]
 
 [[package]]
 name = "ambit-server"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=64ec22f1b3c665e4f405bed919521b70e79e92a4#64ec22f1b3c665e4f405bed919521b70e79e92a4"
+source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
 dependencies = [
  "http",
 ]
@@ -90,7 +100,7 @@ dependencies = [
 [[package]]
 name = "ambit-server-native"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=64ec22f1b3c665e4f405bed919521b70e79e92a4#64ec22f1b3c665e4f405bed919521b70e79e92a4"
+source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
 dependencies = [
  "ambit-caps-native",
  "ambit-server-std",
@@ -100,7 +110,7 @@ dependencies = [
 [[package]]
 name = "ambit-server-std"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=64ec22f1b3c665e4f405bed919521b70e79e92a4#64ec22f1b3c665e4f405bed919521b70e79e92a4"
+source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
 dependencies = [
  "ambit-caps-std",
  "ambit-server",
@@ -514,7 +524,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1324,25 +1334,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "@app@"
-version = "0.1.0"
-dependencies = [
- "ambit-caps",
- "ambit-lockdown",
- "ambit-server",
- "ambit-server-native",
- "punk-server",
- "punk-server-mongo",
- "tracing",
-]
-
-[[package]]
 name = "punk-server"
 version = "0.1.0"
 dependencies = [
  "ambit-caps",
  "ambit-caps-sim",
  "ambit-roc-abi",
+ "ambit-roc-microvm",
  "ambit-server",
  "hmac",
  "sha2",
@@ -1357,6 +1355,19 @@ dependencies = [
  "mongodb",
  "punk-server",
  "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "@app@"
+version = "0.1.0"
+dependencies = [
+ "ambit-caps",
+ "ambit-lockdown",
+ "ambit-server",
+ "ambit-server-native",
+ "punk-server",
+ "punk-server-mongo",
  "tracing",
 ]
 
@@ -1591,6 +1602,19 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "serde_json"
+version = "1.0.157"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+dependencies = [
+ "itoa",
+ "memchr",
+ "serde",
+ "serde_core",
+ "zmij",
 ]
 
 [[package]]
@@ -2193,7 +2217,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2436,3 +2460,9 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "zmij"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"

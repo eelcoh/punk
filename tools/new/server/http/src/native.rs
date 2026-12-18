@@ -6,6 +6,8 @@ use ambit_server_native::{Listen, OsRandom, StdClock};
 use punk_server::Settings;
 
 pub fn main() -> ExitCode {
+    // containerd's shim may run this binary as its microVM runtime (ADR 0020).
+    punk_server::microvm::exit_if_runtime_call();
     ambit_server_native::init_tracing();
     match run() {
         Ok(()) => ExitCode::SUCCESS,

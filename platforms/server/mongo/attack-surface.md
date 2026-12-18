@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-mongo`, for x86_64-unknown-linux-gnu
 
-155 crates ship: 0 from this workspace, 155 from outside it with 1,173,518 lines of Rust. 33 more run at build time.
+158 crates ship: 0 from this workspace, 158 from outside it with 1,194,144 lines of Rust. 33 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -17,6 +17,7 @@ What each program built here contains, and what runs while it's built. Generated
 | ambit-caps-dir | 0.1.0 | git github.com/eelcoh/ambit | 285 |  | - |
 | ambit-lockdown | 0.1.0 | git github.com/eelcoh/ambit | 438 |  | - |
 | ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 | unsafe | - |
+| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,942 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
 | base64 | 0.22.1 | crates.io | 5,994 |  | - |
 | bitflags | 2.13.2 | crates.io | 3,131 | unsafe | - |
@@ -100,7 +101,7 @@ What each program built here contains, and what runs while it's built. Generated
 | ppv-lite86 | 0.2.21 | crates.io | 3,642 | unsafe | - |
 | prefix-trie | 0.8.4 | crates.io | 11,805 | unsafe | - |
 | proc-macro2 | 1.0.107 | crates.io | 5,596 | unsafe | env, fs, process, terminate |
-| punk-server | 0.1.0 | path | 5,994 | unsafe | - |
+| punk-server | 0.1.0 | path | 6,053 | unsafe | - |
 | quote | 1.0.47 | crates.io | 2,439 |  | env, process |
 | radium | 0.7.0 | crates.io | 1,156 |  | env |
 | rand | 0.10.4 | crates.io | 9,528 | unsafe | - |
@@ -121,6 +122,7 @@ What each program built here contains, and what runs while it's built. Generated
 | serde | 1.0.229 | crates.io | 15,575 |  | env, fs, process |
 | serde_bytes | 0.11.19 | crates.io | 1,093 | unsafe | - |
 | serde_core | 1.0.229 | crates.io | 10,994 | unsafe | env, fs, process |
+| serde_json | 1.0.157 | crates.io | 16,740 | unsafe | env, fs |
 | serde_with | 3.25.0 | crates.io | 20,636 | unsafe | - |
 | sha1 | 0.11.0 | crates.io | 856 | unsafe | - |
 | sha2 | 0.11.1 | crates.io | 2,610 | unsafe | - |
@@ -167,6 +169,7 @@ What each program built here contains, and what runs while it's built. Generated
 | zeroize | 1.9.2 | crates.io | 1,039 | unsafe | - |
 | zerotrie | 0.2.5 | crates.io | 6,406 | unsafe | - |
 | zerovec | 0.11.9 | crates.io | 14,704 | unsafe | - |
+| zmij | 1.0.23 | crates.io | 1,885 | unsafe | env, process, terminate |
 
 | build time | version | from | lines | may use |
 |---|---|---|--:|---|

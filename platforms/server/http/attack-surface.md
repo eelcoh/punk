@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-http`, for x86_64-unknown-linux-gnu
 
-40 crates ship: 0 from this workspace, 40 from outside it with 316,365 lines of Rust. 11 more run at build time.
+45 crates ship: 0 from this workspace, 45 from outside it with 361,394 lines of Rust. 11 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -16,6 +16,7 @@ What each program built here contains, and what runs while it's built. Generated
 | ambit-caps-dir | 0.1.0 | git github.com/eelcoh/ambit | 285 |  | - |
 | ambit-lockdown | 0.1.0 | git github.com/eelcoh/ambit | 438 |  | - |
 | ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 | unsafe | - |
+| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,942 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
 | block-buffer | 0.12.1 | crates.io | 656 | unsafe | - |
 | bytes | 1.12.2 | crates.io | 9,076 | unsafe | - |
@@ -35,14 +36,17 @@ What each program built here contains, and what runs while it's built. Generated
 | landlock | 0.4.8 | crates.io | 6,704 | unsafe | - |
 | libc | 0.2.191 | crates.io | 121,871 | unsafe | env, process |
 | log | 0.4.35 | crates.io | 5,137 | unsafe | - |
+| memchr | 2.8.4 | crates.io | 13,468 | unsafe | - |
 | once_cell | 1.21.4 | crates.io | 2,381 | unsafe | - |
 | pin-project-lite | 0.2.18 | crates.io | 1,686 | unsafe | - |
-| punk-server | 0.1.0 | path | 5,994 | unsafe | - |
+| punk-server | 0.1.0 | path | 6,053 | unsafe | - |
 | ring | 0.17.14 | crates.io | 22,730 | unsafe | env, fs, process |
 | rustls | 0.23.46 | crates.io | 43,737 |  | nothing |
 | rustls-pki-types | 1.16.0 | crates.io | 3,760 | unsafe | - |
 | rustls-webpki | 0.103.17 | crates.io | 9,455 |  | - |
 | seccompiler | 0.5.0 | crates.io | 3,549 | unsafe | - |
+| serde_core | 1.0.230 | crates.io | 10,935 | unsafe | env, fs, process |
+| serde_json | 1.0.157 | crates.io | 16,740 | unsafe | env, fs |
 | sha2 | 0.11.3 | crates.io | 2,952 | unsafe | - |
 | subtle | 2.6.1 | crates.io | 931 | unsafe | - |
 | thiserror | 2.0.21 | crates.io | 629 |  | env, fs, process, terminate |
@@ -52,6 +56,7 @@ What each program built here contains, and what runs while it's built. Generated
 | untrusted | 0.9.0 | crates.io | 367 |  | - |
 | webpki-roots | 1.0.12 | crates.io | 4,129 |  | - |
 | zeroize | 1.9.2 | crates.io | 1,039 | unsafe | - |
+| zmij | 1.0.23 | crates.io | 1,885 | unsafe | env, process, terminate |
 
 | build time | version | from | lines | may use |
 |---|---|---|--:|---|
@@ -69,12 +74,13 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-http`, for x86_64-unknown-hermit
 
-33 crates ship: 0 from this workspace, 33 from outside it with 181,425 lines of Rust. 8 more run at build time.
+34 crates ship: 0 from this workspace, 34 from outside it with 183,426 lines of Rust. 8 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
 | ambit-caps | 0.1.0 | git github.com/eelcoh/ambit | 73 |  | - |
 | ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 | unsafe | - |
+| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,942 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
 | block-buffer | 0.12.1 | crates.io | 656 | unsafe | - |
 | bytes | 1.12.2 | crates.io | 9,076 | unsafe | - |
@@ -93,7 +99,7 @@ What each program built here contains, and what runs while it's built. Generated
 | log | 0.4.35 | crates.io | 5,137 | unsafe | - |
 | once_cell | 1.21.4 | crates.io | 2,381 | unsafe | - |
 | pin-project-lite | 0.2.18 | crates.io | 1,686 | unsafe | - |
-| punk-server | 0.1.0 | path | 5,994 | unsafe | - |
+| punk-server | 0.1.0 | path | 6,053 | unsafe | - |
 | ring | 0.17.14 | crates.io | 22,730 | unsafe | env, fs, process |
 | rustls | 0.23.46 | crates.io | 43,737 |  | nothing |
 | rustls-pki-types | 1.16.0 | crates.io | 3,760 | unsafe | - |

@@ -558,3 +558,28 @@ allow_proc_macro = true
 
 [pkg.zerocopy-derive]
 allow_proc_macro = true
+
+# ambit-roc-microvm (the microVM runtime in the app binary, ADR 0020) and its
+# dependencies, as in ambit's roc/cackle.toml.
+[pkg.ambit-roc-microvm]
+# Its runtime uses env, fs, path_fs and process, but only when a binary calls it: the
+# library's tests don't, so cackle sees none here.
+allow_unsafe = true
+
+# Dependencies of ambit-roc-microvm, as in the root workspace's cackle.toml: the server
+# contract (`ambit-server`, `http`) and, for the Linux runtime only, `libc` and `serde_json`.
+
+[pkg.serde_json]
+build.allow_apis = [
+    "env",
+    "fs",
+]
+allow_unsafe = true
+
+[pkg.zmij]
+build.allow_apis = [
+    "env",
+    "process",
+    "terminate",
+]
+allow_unsafe = true

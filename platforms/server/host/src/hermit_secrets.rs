@@ -59,8 +59,15 @@ impl HermitSecrets {
     ///
     /// When `require_channel` is `false` and `setting_names` is empty (an HTTP-only server with
     /// no declared `SETTINGS`), an unset `PUNK_SECRETS_URL` yields an empty bundle cleanly.
+    ///
+    /// After a fetch it prints the microVM contract's "secrets loaded" line, so the runtime
+    /// clears MMDS right away (ADR 0020, amendment "one runtime in the app binary").
     pub fn load(require_channel: bool, setting_names: &[&str]) -> Result<Self, String> {
-        load_with_env(require_channel, setting_names, read_process_env, fetch_url)
+        let secrets = load_with_env(require_channel, setting_names, read_process_env, fetch_url)?;
+        if read_process_env(SECRETS_URL_ENV).is_some() {
+            crate::microvm::guest::secrets_loaded();
+        }
+        Ok(secrets)
     }
 
     /// Returns a required secret value or an error naming only the missing key.
@@ -264,7 +271,13 @@ fn fetch_target_with_timeout(
                 "GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
                 target.path, target.host_header
             );
-            http_request(connect_addr, req.as_bytes(), MAX_BODY_BYTES, deadline)?
+            http_request(
+                connect_addr,
+                req.as_bytes(),
+                MAX_BODY_BYTES,
+                deadline,
+                PeerClose::Wait,
+            )?
         }
         ChannelMode::MmdsV2 => {
             let token_req = format!(
@@ -276,6 +289,7 @@ fn fetch_target_with_timeout(
                 token_req.as_bytes(),
                 MAX_TOKEN_BYTES,
                 deadline,
+                PeerClose::DontWait,
             )?;
             let token = validate_mmds_token(&token_bytes)?;
             let secrets_req = format!(
@@ -287,6 +301,7 @@ fn fetch_target_with_timeout(
                 secrets_req.as_bytes(),
                 MAX_BODY_BYTES,
                 deadline,
+                PeerClose::DontWait,
             )?
         }
     };
@@ -403,11 +418,21 @@ fn parse_status_code(status_line: &str) -> Result<u16, String> {
         .map_err(|_| "secret channel: invalid HTTP status line".to_owned())
 }
 
+/// Whether to wait for the server to close the connection after the body.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PeerClose {
+    /// QEMU's one-shot helper closes; waiting avoids a SLIRP teardown race on Hermit 0.13.2.
+    Wait,
+    /// Firecracker's MMDS keeps the connection open: waiting would only time out.
+    DontWait,
+}
+
 fn http_request(
     addr: SocketAddr,
     request_bytes: &[u8],
     max_body_bytes: usize,
     deadline: Instant,
+    peer_close: PeerClose,
 ) -> Result<Vec<u8>, String> {
     let mut stream = connect_deadline(addr, deadline)?;
     write_all_deadline(&mut stream, request_bytes, deadline)?;
@@ -507,8 +532,10 @@ fn http_request(
     }
 
     // Wait for peer EOF (`Ok(0)`) before dropping `TcpStream` so Hermit 0.13.2's `sys_close()`
-    // does not race QEMU SLIRP teardown waiting for TCP close.
-    if read_chunk_deadline(&mut stream, &mut body_buf, deadline)? != 0 {
+    // does not race QEMU SLIRP teardown waiting for TCP close. MMDS never closes.
+    if peer_close == PeerClose::Wait
+        && read_chunk_deadline(&mut stream, &mut body_buf, deadline)? != 0
+    {
         return Err("secret channel: unexpected trailing bytes after Content-Length".into());
     }
 
@@ -646,7 +673,8 @@ mod tests {
             );
             s1.write_all(r1.as_bytes()).unwrap();
             s1.write_all(tok).unwrap();
-            drop(s1);
+            // Firecracker's MMDS keeps both connections open: the client must not wait
+            // for EOF (held until the fetch is done).
 
             let (mut s2, _) = listener.accept().unwrap();
             let req2 = read_http_req(&mut s2);
@@ -659,6 +687,7 @@ mod tests {
             );
             s2.write_all(r2.as_bytes()).unwrap();
             s2.write_all(body).unwrap();
+            (s1, s2)
         });
 
         let target = parse_secrets_url("http://169.254.169.254:8081/latest/meta-data/punk-secrets")
@@ -670,7 +699,7 @@ mod tests {
             map.get("MONGO_URL").map(String::as_str),
             Some("mongodb://10.0.2.2:27017/")
         );
-        srv.join().unwrap();
+        drop(srv.join().unwrap());
     }
 
     #[test]

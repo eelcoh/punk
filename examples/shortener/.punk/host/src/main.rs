@@ -14,6 +14,8 @@ use hermit::main;
 
 #[cfg(not(target_os = "hermit"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // containerd's shim may run this binary as its microVM runtime (ADR 0020).
+    punk_server::microvm::exit_if_runtime_call();
     use std::time::Duration;
 
     use ambit_caps_kv_native::NativeKv;

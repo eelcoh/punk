@@ -3816,8 +3816,20 @@ test "query IR: direct reads keep ordered SQL names and the first flag" {
         \\    update nobody
         \\    delete nobody
         \\
+        \\type alias Order =
+        \\    { orderId : Str }
+        \\
+        \\table order : Order
+        \\    key orderId
+        \\    read everyone
+        \\    insert nobody
+        \\    update nobody
+        \\    delete nobody
+        \\
         \\allNotes = notes |> Db.all
         \\firstNote = notes |> Db.first
+        \\allOrders = order |> Db.all
+        \\firstOrder = order |> Db.first
     ;
     const result = try punk.usesWith(arena.allocator(), source, &diag, null);
     const out = try punk.translate(arena.allocator(), source, &diag);

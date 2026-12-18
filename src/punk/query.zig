@@ -603,12 +603,18 @@ const DirectReadIr = struct {
     first: bool,
 };
 
-fn collectDirectRead(e: *Emitter, table: *const Table, first: bool) Allocator.Error!void {
+/// One compiler emission, before the legacy SQL is escaped for Roc.
+pub const EmittedIr = struct {
+    encoded: []const u8,
+    sql: []const u8,
+};
+
+fn collectDirectRead(e: *Emitter, table: *const Table, first: bool, sql: []const u8) Allocator.Error!void {
     const columns = try e.a.alloc([]const u8, table.columns.len);
     for (columns, table.columns) |*name, column| name.* = column.plain;
     const value = DirectReadIr{ .table = table.plain(), .columns = columns, .first = first };
     const encoded = try std.json.Stringify.valueAlloc(e.a, value, .{});
-    try e.query_ir.?.append(e.a, encoded);
+    try e.query_ir.?.append(e.a, .{ .encoded = encoded, .sql = try e.a.dupe(u8, sql) });
 }
 
 /// Writes the Roc for a query whose last step is `name` (`Db.all`), with
@@ -858,7 +864,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     if (m == .first) try sql.appendSlice(a, " LIMIT 1");
 
     if (e.query_ir != null and steps.items.len == 0 and (m == .all or m == .first)) {
-        try collectDirectRead(e, table, m == .first);
+        try collectDirectRead(e, table, m == .first, sql.items);
     }
 
     // The Roc: `Db.all_rows([params], "SQL", decoder)`.

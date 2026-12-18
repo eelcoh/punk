@@ -763,7 +763,7 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
         ctx.* = .{ .reader = reader, .dir = dir };
         file.* = m.file;
         const result = try translate_mod.usesWith(arena, src, diag, .{ .ctx = ctx, .load = load, .resolve_package_module = resolvePackageModule });
-        for (result.query_ir) |encoded| try query_ir.put(arena, encoded, {});
+        for (result.query_ir) |entry| try query_ir.put(arena, entry.encoded, {});
         for (result.uses) |u| {
             try summary.add(arena, u);
             try located.append(arena, .{ .use = u, .file = m.file, .line = lineOf(src, u.at) });

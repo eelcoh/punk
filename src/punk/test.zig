@@ -3832,15 +3832,14 @@ test "query IR: direct reads keep ordered SQL names and the first flag" {
         \\firstOrder = order |> Db.first
     ;
     const result = try punk.usesWith(arena.allocator(), source, &diag, null);
-    const out = try punk.translate(arena.allocator(), source, &diag);
     var cases = std.mem.tokenizeScalar(u8, @embedFile("query-ir-direct.tsv"), '\n');
     var index: usize = 0;
     while (cases.next()) |line| : (index += 1) {
         const separator = std.mem.indexOfScalar(u8, line, '\t').?;
         try std.testing.expect(index < result.query_ir.len);
-        try std.testing.expectEqualStrings(line[0..separator], result.query_ir[index]);
-        const sql_literal = try std.json.Stringify.valueAlloc(arena.allocator(), line[separator + 1 ..], .{});
-        try std.testing.expect(std.mem.find(u8, out, sql_literal) != null);
+        const emitted = result.query_ir[index];
+        try std.testing.expectEqualStrings(line[0..separator], emitted.encoded);
+        try std.testing.expectEqualStrings(line[separator + 1 ..], emitted.sql);
     }
     try std.testing.expectEqual(index, result.query_ir.len);
     const a = arena.allocator();

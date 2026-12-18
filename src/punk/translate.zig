@@ -296,7 +296,7 @@ pub const Uses = struct {
     uses: []const capabilities.Use,
     imports: []const []const u8,
     tables: []const Emitter.ProgramTable,
-    query_ir: []const []const u8,
+    query_ir: []const query.EmittedIr,
 };
 
 pub fn usesWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: ?Resolver) Error!Uses {
@@ -305,7 +305,7 @@ pub fn usesWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: 
     const items = try p.parseModule();
     try checkImportAliases(arena, src, items, diag);
     try renamePackages(arena, items, resolver);
-    var ir: std.ArrayList([]const u8) = .empty;
+    var ir: std.ArrayList(query.EmittedIr) = .empty;
     var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver, .query_ir = &ir };
     try e.emitModule(items);
     try capabilities.collect(&e, items);
@@ -2597,7 +2597,7 @@ pub const Emitter = struct {
     /// `schema.sql` holds them (migrate.zig).
     program_tables: std.ArrayListUnmanaged(ProgramTable) = .empty,
     /// Collect checked query encodings during program capability analysis.
-    query_ir: ?*std.ArrayList([]const u8) = null,
+    query_ir: ?*std.ArrayList(query.EmittedIr) = null,
     /// The migrations of the tables of imported modules.
     imported_migrations: std.ArrayListUnmanaged(migrate.MigrateDecl) = .empty,
     /// Where an error points when its text is in another module (a table

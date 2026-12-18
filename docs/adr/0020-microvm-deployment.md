@@ -233,7 +233,7 @@ exit cases with the vCPU count a real server gets.
 
 ## containerd proof (#233)
 
-A spike runtime, [`test/firecracker-oci`](../../test/firecracker-oci/main.rs),
+A spike runtime, [`test/firecracker-oci`](https://github.com/eelcoh/punk/blob/b48c7cc1c47c9484cbeb5a36e8452d51a0ae27c9/test/firecracker-oci/main.rs) (removed by #274),
 runs a Hermit guest under Firecracker through the unchanged
 `containerd-shim-runc-v2`, with its `BinaryName` (`ctr run --runc-binary`)
 pointing at the spike. The spike is a separate binary. ADR 0023 puts the

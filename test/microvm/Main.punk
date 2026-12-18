@@ -1,0 +1,33 @@
+module Main exposing (Settings, main)
+
+import Platform.Http exposing [Request, Response]
+import Platform.Config
+
+
+{-| The app of test/microvm.sh (ADR 0020, amendment "one runtime in the app binary").
+`MARKER` is a declared setting, so the runtime delivers it through MMDS, never on the
+kernel command line. `GET /hello` answers 200 with the setting's length, so the check sees
+it arrived without the value showing up anywhere.
+-}
+
+main =
+    { settings = settings, handle! = handle! }
+
+
+type alias Settings =
+    { marker : Str }
+
+
+settings : Config.Decoder Settings
+settings =
+    Config.map (fn marker = { marker = marker }) (Config.text "MARKER")
+
+
+handle! : Settings -> Request => Response
+handle! config req =
+    case Http.segments req of
+        ["hello"] ->
+            Http.json 200 (String.fromInt (String.length config.marker))
+
+        _ ->
+            Http.problem 404 "not found"

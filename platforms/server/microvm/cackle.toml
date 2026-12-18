@@ -1,0 +1,125 @@
+# Level 2 enforcement: which crate may use which API, checked by cackle (`cargo acl`) on the
+# compiled code of every crate, dependencies included.
+#
+# punk-microvm: the node runtime (ADR 0020). It runs as root, so only the runtime crate itself may
+# use unsafe code and the OS APIs it needs.
+
+[common]
+version = 2
+import_std = ["fs", "net", "process", "env", "terminate"]
+
+[sandbox]
+kind = "Bubblewrap"
+
+# What counts as which API, beyond cackle's built-in names.
+
+[api.fs]
+include = [
+    "cap-primitives::fs",
+    "cap-std::fs",
+    "rustix::fs",
+]
+exclude = [
+    "std::path",
+]
+
+[api.path_fs]
+include = [
+    "std::path::Path::exists",
+    "std::path::Path::try_exists",
+    "std::path::Path::is_file",
+    "std::path::Path::is_dir",
+    "std::path::Path::is_symlink",
+    "std::path::Path::metadata",
+    "std::path::Path::symlink_metadata",
+    "std::path::Path::canonicalize",
+    "std::path::Path::read_link",
+    "std::path::Path::read_dir",
+    "std::path::absolute",
+]
+
+[api.net]
+include = [
+    "cap-primitives::net",
+    "cap-std::net",
+    "mio::net",
+]
+
+[api.process]
+include = [
+    "rustix::process",
+]
+
+# The binary itself only returns the runtime's exit status (`ExitCode`).
+[pkg.punk-microvm]
+allow_apis = [
+    "process",
+]
+
+# The runtime: `unsafe` for setns, mkfifo, kill, signal handlers and PR_SET_PDEATHSIG; `fs` for
+# the bundle, the state directory and the Firecracker log; `process` for the supervisor,
+# Firecracker, `ip` and `tc`; `env` for its own path and arguments.
+[pkg.ambit-roc-microvm]
+allow_unsafe = true
+allow_apis = [
+    "env",
+    "fs",
+    "path_fs",
+    "process",
+]
+
+# Its dependencies, as in ambit's roc/cackle.toml.
+[pkg.unicode-ident]
+allow_unsafe = true
+
+[pkg.itoa]
+allow_unsafe = true
+
+[pkg.proc-macro2]
+allow_unsafe = true
+
+[pkg.quote]
+
+[pkg.bytes]
+allow_unsafe = true
+
+[pkg.libc]
+build.allow_apis = [
+    "env",
+    "process",
+]
+allow_unsafe = true
+
+[pkg.http]
+allow_unsafe = true
+
+[pkg.syn]
+allow_unsafe = true
+
+[pkg.serde_derive]
+allow_proc_macro = true
+
+[pkg.serde_core]
+build.allow_apis = [
+    "env",
+    "fs",
+    "process",
+]
+allow_unsafe = true
+
+[pkg.zmij]
+build.allow_apis = [
+    "env",
+    "process",
+    "terminate",
+]
+allow_unsafe = true
+
+[pkg.serde_json]
+build.allow_apis = [
+    "env",
+]
+allow_unsafe = true
+
+[pkg.memchr]
+allow_unsafe = true

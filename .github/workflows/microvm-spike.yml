@@ -92,27 +92,52 @@ jobs:
           sh tools/new/server/unikernel.sh --install-std "$rust"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/hermit-target"
           export HERMIT_LOG_LEVEL_FILTER=Info
-          if [ "$GUEST" = minimal ] || [ "$GUEST" = exit-status ] || [ "$GUEST" = oci ]; then
+          if [ "$GUEST" = minimal ] || [ "$GUEST" = exit-status ]; then
               cargo +"$rust" build --manifest-path test/hermit-boot-probe/Cargo.toml \
                   --locked --release --target x86_64-unknown-hermit
-              [ "$GUEST" = oci ] || exit 0
+              exit 0
+          fi
+          if [ "$GUEST" = oci ]; then
+              # The microVM runtime passes no PROBE variable: one probe per mode.
+              mkdir -p "$RUNNER_TEMP/probes"
+              for mode in exit-0 exit-3 panic wait; do
+                  PROBE_MODE=$mode cargo +"$rust" build --manifest-path test/hermit-boot-probe/Cargo.toml \
+                      --locked --release --target x86_64-unknown-hermit
+                  cp "$CARGO_TARGET_DIR/x86_64-unknown-hermit/release/boot_probe" \
+                      "$RUNNER_TEMP/probes/boot_probe-$mode"
+              done
+              # The node's runtime (libexec/punk-microvm).
+              cargo +"$rust" build --locked --release --manifest-path platforms/server/microvm/Cargo.toml
           fi
           zig build
           export PUNK="$PWD/zig-out/bin/punk"
           # test/hermit-stack.sh builds its app and probe itself.
           [ "$GUEST" != hermit-stack ] || exit 0
           if [ "$GUEST" = oci ]; then
-              # test/hermit-stack's app (GET /hello) as a fresh `punk new server`.
+              # test/microvm's app (GET /hello, one declared setting) as a fresh `punk new server`.
               (cd "$RUNNER_TEMP" && "$PUNK" new server oci-app > /dev/null)
-              cp test/hermit-stack/Main.punk "$RUNNER_TEMP/oci-app/src/Main.punk"
+              cp test/microvm/Main.punk "$RUNNER_TEMP/oci-app/src/Main.punk"
               host="$RUNNER_TEMP/oci-app/.punk/host"
+              sed -i 's/^pub const SETTINGS: &\[&str\] = &\[\];$/pub const SETTINGS: \&[\&str] = \&["MARKER"];/' "$host/src/lib.rs"
+              grep -Fx 'pub const SETTINGS: &[&str] = &["MARKER"];' "$host/src/lib.rs"
           fi
           cd "$host"
           # The QEMU example selects the PCI driver at compile time. Use the
           # upstream Firecracker-style MMIO transport for this comparison.
           sed -i 's/"acpi", "pci", "tcp"/"tcp"/' Cargo.toml
-          grep -E '^hermit = .*features = \["tcp", "dhcpv4", "dns", "virtio-net"\]' Cargo.toml
+          if [ "$GUEST" = oci ]; then
+              # The microVM runtime gives the guest the pod's address as boot arguments,
+              # which the kernel only reads without DHCP (ADR 0020, decision 5).
+              sed -i 's/"tcp", "dhcpv4", "dns"/"tcp", "dns"/' Cargo.toml
+              grep -E '^hermit = .*features = \["tcp", "dns", "virtio-net"\]' Cargo.toml
+          else
+              grep -E '^hermit = .*features = \["tcp", "dhcpv4", "dns", "virtio-net"\]' Cargo.toml
+          fi
           cargo build --locked --release --target x86_64-unknown-hermit
+          if [ "$GUEST" = oci ]; then
+              # The same app for Linux: its binary is also its own runtime.
+              cargo build --locked --release
+          fi
 
       - name: Verify the Hermit Firecracker loader
         shell: bash
@@ -217,7 +242,7 @@ jobs:
           grep -Fxq 'boot-probe: mode=panic' < <(tr -d '\r' < "$out/panic.serial")
           check bad-kernel vmm-failed 1 "$RUNNER_TEMP/no-such-kernel" ''
 
-      - name: Run the Hermit guest through containerd's runc-v2 shim
+      - name: Run punk images as microVMs through containerd, the app binary as runtime
         if: env.GUEST == 'oci'
         shell: bash
         run: |
@@ -225,13 +250,22 @@ jobs:
               echo 'KVM is unavailable: the containerd proof needs a booting guest.'
               exit 1
           fi
-          sudo apt-get update -q
-          sudo apt-get install -y -q dnsmasq-base
           ctr --version
           containerd-shim-runc-v2 -v || true
-          bash test/firecracker-oci.sh "$FIRECRACKER_BIN" "$RUNNER_TEMP/hermit-loader-x86_64-linux" \
-              "$RUNNER_TEMP/hermit-target/x86_64-unknown-hermit/release/oci-app" \
-              "$RUNNER_TEMP/hermit-target/x86_64-unknown-hermit/release/boot_probe" \
+          # CNI plugins for `ctr run --cni`: a bridge with host-local addresses.
+          version=v1.10.0
+          sha256=ce8603d6a1bd448efba5bd6dc44f38dce349f821aa57e1bb354b52628ebf1853
+          archive="$RUNNER_TEMP/cni-plugins-$version.tgz"
+          curl -fsSL "https://github.com/containernetworking/plugins/releases/download/$version/cni-plugins-linux-amd64-$version.tgz" -o "$archive"
+          printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check
+          sudo mkdir -p /opt/cni/bin /etc/cni/net.d
+          sudo tar -xzf "$archive" -C /opt/cni/bin ./bridge ./host-local ./loopback
+          printf '%s\n' '{"cniVersion": "1.0.0", "name": "punk-microvm", "plugins": [{"type": "bridge", "bridge": "punkcni0", "isGateway": true, "ipMasq": false, "ipam": {"type": "host-local", "ranges": [[{"subnet": "10.89.0.0/24"}]], "routes": [{"dst": "0.0.0.0/0"}]}}]}' |
+              sudo tee /etc/cni/net.d/10-punk-microvm.conflist > /dev/null
+          target="$RUNNER_TEMP/hermit-target"
+          bash test/microvm.sh "$FIRECRACKER_BIN" "$RUNNER_TEMP/hermit-loader-x86_64-linux" \
+              "$target/x86_64-unknown-hermit/release/oci-app" "$target/release/oci-app" \
+              "$target/release/punk-microvm" "$RUNNER_TEMP/probes" \
               "$RUNNER_TEMP/microvm-results/oci"
 
       - name: A request stack overflow ends only that request on Hermit under Firecracker

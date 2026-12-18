@@ -24,6 +24,7 @@ for dir in \
     platforms/server/postgres \
     platforms/server/mongo \
     platforms/server/hermit \
+    platforms/server/microvm \
     platforms/tui/host; do
     echo "=== cargo ambit check: $dir ==="
     (cd "$dir" && cargo ambit check)

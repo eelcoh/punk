@@ -614,7 +614,7 @@ fn collectDirectRead(e: *Emitter, table: *const Table, first: bool, sql: []const
     for (columns, table.columns) |*name, column| name.* = column.plain;
     const value = DirectReadIr{ .table = table.plain(), .columns = columns, .first = first };
     const encoded = try std.json.Stringify.valueAlloc(e.a, value, .{});
-    try e.query_ir.?.append(e.a, .{ .encoded = encoded, .sql = sql });
+    try e.query_ir.?.append(e.a, .{ .encoded = encoded, .sql = try e.a.dupe(u8, sql) });
 }
 
 /// Writes the Roc for a query whose last step is `name` (`Db.all`), with

@@ -1,0 +1,18 @@
+{
+  "notes": {
+    "note_id": {
+      "type": "str",
+      "nullable": false
+    },
+    "user": {
+      "type": "str",
+      "nullable": false
+    }
+  },
+  "order": {
+    "order_id": {
+      "type": "str",
+      "nullable": false
+    }
+  }
+}

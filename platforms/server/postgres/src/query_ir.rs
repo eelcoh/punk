@@ -70,9 +70,20 @@ fn render_read(encoded: &str, schema: Option<&Json>) -> Result<String, String> {
         .map(|(name, _)| identifier(name))
         .collect::<Result<Vec<_>, _>>()?
         .join(", ");
-    let table = identifier(table)?;
+    let sql_table = identifier(table)?;
+    let canonical_columns = declared
+        .iter()
+        .map(|(name, _)| format!(r#""{name}""#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let canonical = format!(
+        r#"{{"version":1,"operation":"select","table":"{table}","columns":[{canonical_columns}],"first":{first}}}"#
+    );
+    if canonical != encoded {
+        return Err("query IR is not in canonical form".into());
+    }
     let limit = if *first { " LIMIT 1" } else { "" };
-    Ok(format!("SELECT {rendered_columns} FROM {table}{limit}"))
+    Ok(format!("SELECT {rendered_columns} FROM {sql_table}{limit}"))
 }
 
 fn text(value: Option<&Json>) -> Option<&str> {
@@ -89,85 +100,6 @@ fn identifier(name: &str) -> Result<String, String> {
     {
         return Err(format!("invalid SQL identifier {name:?}"));
     }
-    // Keep the spelling in sync with sql_keywords in src/punk/query.zig.
-    const KEYWORDS: &[&str] = &[
-        "all",
-        "analyse",
-        "analyze",
-        "and",
-        "any",
-        "array",
-        "as",
-        "asc",
-        "asymmetric",
-        "both",
-        "case",
-        "cast",
-        "check",
-        "collate",
-        "column",
-        "constraint",
-        "create",
-        "current_date",
-        "current_role",
-        "current_time",
-        "current_timestamp",
-        "current_user",
-        "default",
-        "deferrable",
-        "desc",
-        "distinct",
-        "do",
-        "else",
-        "end",
-        "except",
-        "false",
-        "fetch",
-        "for",
-        "foreign",
-        "from",
-        "grant",
-        "group",
-        "having",
-        "in",
-        "initially",
-        "intersect",
-        "into",
-        "lateral",
-        "leading",
-        "limit",
-        "localtime",
-        "localtimestamp",
-        "not",
-        "null",
-        "offset",
-        "on",
-        "only",
-        "or",
-        "order",
-        "placing",
-        "primary",
-        "references",
-        "returning",
-        "select",
-        "session_user",
-        "some",
-        "symmetric",
-        "table",
-        "then",
-        "to",
-        "trailing",
-        "true",
-        "union",
-        "unique",
-        "user",
-        "using",
-        "variadic",
-        "when",
-        "where",
-        "window",
-        "with",
-    ];
     Ok(if KEYWORDS.contains(&name) {
         format!(r#""{name}""#)
     } else {
@@ -175,9 +107,122 @@ fn identifier(name: &str) -> Result<String, String> {
     })
 }
 
+// Keep the spelling in sync with sql_keywords in src/punk/query.zig.
+const KEYWORDS: &[&str] = &[
+    "all",
+    "analyse",
+    "analyze",
+    "and",
+    "any",
+    "array",
+    "as",
+    "asc",
+    "asymmetric",
+    "both",
+    "case",
+    "cast",
+    "check",
+    "collate",
+    "column",
+    "constraint",
+    "create",
+    "current_date",
+    "current_role",
+    "current_time",
+    "current_timestamp",
+    "current_user",
+    "default",
+    "deferrable",
+    "desc",
+    "distinct",
+    "do",
+    "else",
+    "end",
+    "except",
+    "false",
+    "fetch",
+    "for",
+    "foreign",
+    "from",
+    "grant",
+    "group",
+    "having",
+    "in",
+    "initially",
+    "intersect",
+    "into",
+    "lateral",
+    "leading",
+    "limit",
+    "localtime",
+    "localtimestamp",
+    "not",
+    "null",
+    "offset",
+    "on",
+    "only",
+    "or",
+    "order",
+    "placing",
+    "primary",
+    "references",
+    "returning",
+    "select",
+    "session_user",
+    "some",
+    "symmetric",
+    "table",
+    "then",
+    "to",
+    "trailing",
+    "true",
+    "union",
+    "unique",
+    "user",
+    "using",
+    "variadic",
+    "when",
+    "where",
+    "window",
+    "with",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renders_direct_read_parity_corpus() {
+        let schema = Json::parse(r#"{"notes":{"note_id":{},"user":{}}}"#).unwrap();
+        for line in include_str!("../../../../src/punk/query-ir-direct.tsv").lines() {
+            let (encoded, legacy_sql) = line.split_once('\t').unwrap();
+            assert_eq!(render_read(encoded, Some(&schema)).unwrap(), legacy_sql);
+        }
+    }
+
+    #[test]
+    fn sql_keywords_match_translator() {
+        let source = include_str!("../../../../src/punk/query.zig");
+        let (_, list) = source.split_once("const sql_keywords = ").unwrap();
+        let (list, _) = list.split_once("};").unwrap();
+        assert_eq!(
+            KEYWORDS,
+            list.split('"').skip(1).step_by(2).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn rejects_noncanonical_bytes() {
+        let schema = Json::parse(r#"{"notes":{"id":{}}}"#).unwrap();
+        let ir =
+            r#"{ "version":1,"operation":"select","table":"notes","columns":["id"],"first":false}"#;
+        assert_eq!(
+            render_read(ir, Some(&schema)).unwrap_err(),
+            "query IR is not in canonical form"
+        );
+        let duplicate = ir.replace(r#""first":false"#, r#""table":"notes","first":false"#);
+        assert!(render_read(&duplicate, Some(&schema)).is_err());
+    }
 
     #[test]
     fn renders_the_manifest_read_with_keyword_quoting() {

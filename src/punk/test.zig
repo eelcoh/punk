@@ -3820,20 +3820,17 @@ test "query IR: direct reads keep ordered SQL names and the first flag" {
         \\firstNote = notes |> Db.first
     ;
     const result = try punk.usesWith(arena.allocator(), source, &diag, null);
-    try std.testing.expectEqual(@as(usize, 2), result.query_ir.len);
-    try std.testing.expectEqualStrings(
-        \\{"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false}
-    , result.query_ir[0]);
-    try std.testing.expectEqualStrings(
-        \\{"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":true}
-    , result.query_ir[1]);
     const out = try punk.translate(arena.allocator(), source, &diag);
-    try std.testing.expect(std.mem.find(u8, out,
-        \\"SELECT note_id, \"user\" FROM notes"
-    ) != null);
-    try std.testing.expect(std.mem.find(u8, out,
-        \\"SELECT note_id, \"user\" FROM notes LIMIT 1"
-    ) != null);
+    var cases = std.mem.tokenizeScalar(u8, @embedFile("query-ir-direct.tsv"), '\n');
+    var index: usize = 0;
+    while (cases.next()) |line| : (index += 1) {
+        const separator = std.mem.indexOfScalar(u8, line, '\t').?;
+        try std.testing.expect(index < result.query_ir.len);
+        try std.testing.expectEqualStrings(line[0..separator], result.query_ir[index]);
+        const sql_literal = try std.json.Stringify.valueAlloc(arena.allocator(), line[separator + 1 ..], .{});
+        try std.testing.expect(std.mem.find(u8, out, sql_literal) != null);
+    }
+    try std.testing.expectEqual(index, result.query_ir.len);
 }
 
 // K6: punk.toml (capabilities.zig)

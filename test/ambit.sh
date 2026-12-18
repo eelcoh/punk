@@ -14,6 +14,7 @@ fi
 # Cackle builds the Postgres crate in isolation. Check compiler and renderer
 # fixture and keyword consistency before entering that sandbox.
 cmp src/punk/query-ir-direct.tsv platforms/server/postgres/tests/fixtures/query-ir-direct.tsv
+cmp src/punk/query-ir-direct-schema.json platforms/server/postgres/tests/fixtures/query-ir-direct-schema.json
 python3 - <<'CHECK_QUERY_IR'
 import re
 from pathlib import Path

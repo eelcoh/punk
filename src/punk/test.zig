@@ -3816,8 +3816,20 @@ test "query IR: direct reads keep ordered SQL names and the first flag" {
         \\    update nobody
         \\    delete nobody
         \\
+        \\type alias Order =
+        \\    { orderId : Str }
+        \\
+        \\table order : Order
+        \\    key orderId
+        \\    read everyone
+        \\    insert nobody
+        \\    update nobody
+        \\    delete nobody
+        \\
         \\allNotes = notes |> Db.all
         \\firstNote = notes |> Db.first
+        \\allOrders = order |> Db.all
+        \\firstOrder = order |> Db.first
     ;
     const result = try punk.usesWith(arena.allocator(), source, &diag, null);
     const out = try punk.translate(arena.allocator(), source, &diag);
@@ -3831,6 +3843,20 @@ test "query IR: direct reads keep ordered SQL names and the first flag" {
         try std.testing.expect(std.mem.find(u8, out, sql_literal) != null);
     }
     try std.testing.expectEqual(index, result.query_ir.len);
+    const a = arena.allocator();
+    const app = try std.mem.concat(a, u8, &.{
+        "app [main] { Platform: platform \"p.roc\" }",
+        source["module Queries exposing (Note)".len..],
+    });
+    const app_files = Files{ .entries = &.{} };
+    var file: []const u8 = "";
+    const manifest = try mod.capabilitiesAt(a, "Main.punk", app, null, &diag, &file, .{ .ctx = @ptrCast(@constCast(&app_files)), .read = Files.read });
+    const actual = try std.json.parseFromSlice(std.json.Value, a, manifest.json, .{});
+    const expected = try std.json.parseFromSlice(std.json.Value, a, @embedFile("query-ir-direct-schema.json"), .{});
+    try std.testing.expectEqualStrings(
+        try std.json.Stringify.valueAlloc(a, expected.value, .{}),
+        try std.json.Stringify.valueAlloc(a, actual.value.object.get("postgres_schema").?, .{}),
+    );
 }
 
 // K6: punk.toml (capabilities.zig)

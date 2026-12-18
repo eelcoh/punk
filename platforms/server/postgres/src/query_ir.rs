@@ -193,7 +193,10 @@ mod tests {
 
     #[test]
     fn renders_direct_read_parity_corpus() {
-        let schema = Json::parse(r#"{"notes":{"note_id":{},"user":{}}}"#).unwrap();
+        let schema = Json::parse(include_str!(
+            "../tests/fixtures/query-ir-direct-schema.json"
+        ))
+        .unwrap();
         for line in include_str!("../tests/fixtures/query-ir-direct.tsv").lines() {
             let (encoded, legacy_sql) = line.split_once('\t').unwrap();
             assert_eq!(render_read(encoded, Some(&schema)).unwrap(), legacy_sql);

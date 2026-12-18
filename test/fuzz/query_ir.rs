@@ -8,7 +8,8 @@ pub mod query_ir;
 
 #[test]
 fn fuzz_direct_read_encodings() {
-    let schema = r#"{"notes":{"note_id":{},"user":{}}}"#;
+    let schema =
+        include_str!("../../platforms/server/postgres/tests/fixtures/query-ir-direct-schema.json");
     let mut state = 0x6817_395a_u32;
     let corpus = include_str!("../../src/punk/query-ir-direct.tsv");
     let render = |ir: &str| {

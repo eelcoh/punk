@@ -65,6 +65,9 @@ run_compiler() {
 }
 
 run_hosts() {
+    mkdir -p "$CARGO_TARGET_DIR"
+    rustc --edition 2024 --test test/fuzz/query_ir.rs -o "$CARGO_TARGET_DIR/query-ir-fuzz"
+    "$CARGO_TARGET_DIR/query-ir-fuzz"
     (cd platforms/cli/host && cargo test --locked)
     (cd platforms/server/host && cargo test --locked)
     (cd platforms/server/http && cargo test --locked)

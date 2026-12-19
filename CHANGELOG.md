@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.9 (2026-12-19)
 
 The Server API release. Since v0.1.8 the server platform got a request
 lifecycle (typed request needs, wrappers, one error boundary), a request

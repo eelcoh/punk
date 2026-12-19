@@ -1,6 +1,6 @@
 # ADR 0027: One elm-ui-Style UI Layer (`Element` + TEA) for the TUI and the Web
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Context**: [#293](https://github.com/eelcoh/punk/issues/293) (this ADR), the TUI round ([#226](https://github.com/eelcoh/punk/issues/226)), the web platform ([#287](https://github.com/eelcoh/punk/issues/287), web renderer [#297](https://github.com/eelcoh/punk/issues/297)), [ADR 0007](0007-browser-webassembly.md) (WebAssembly in the browser), [ADR 0023](0023-ambit-roc-platforms.md) (ambit as the base of the platforms)
 
 ## Context
@@ -213,7 +213,7 @@ be an additive ambit change, and needs its own decision. Until then
 ### Wire format
 
 A view crosses the host boundary as typed data, not text. It is one frame
-record (`{ version, nodes, handlers }`) of Roc values that the host reads
+record (`{ frame, version, nodes, handlers }`) of Roc values that the host reads
 through the existing ABI, as the server host reads `Request` and `Response`:
 
 - `frame`: a counter that grows with every frame the app sends.

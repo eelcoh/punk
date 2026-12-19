@@ -73,7 +73,8 @@ run_hosts() {
     (cd platforms/server/http && cargo test --locked)
     (cd platforms/server/postgres && cargo test --locked)
     (cd platforms/server/postgres && cargo build --locked --bin punk-render-query)
-    python3 - "$CARGO_TARGET_DIR/debug/punk-render-query" <<'PY_RENDER_QUERY'
+    zig build-exe -O ReleaseSmall src/punk/query_parity.zig -femit-bin="$CARGO_TARGET_DIR/query-parity"
+    python3 - "$CARGO_TARGET_DIR/debug/punk-render-query" "$CARGO_TARGET_DIR/query-parity" <<'PY_RENDER_QUERY'
 import json
 from pathlib import Path
 import subprocess
@@ -93,6 +94,23 @@ manifest["postgres_query_ir"].append('{"version":2}')
 invalid = subprocess.run(command, input=json.dumps(manifest).encode(), capture_output=True)
 if invalid.returncode == 0 or invalid.stdout or b"unsupported query IR version 2" not in invalid.stderr:
     raise SystemExit(f"expected version error without output: {invalid}")
+count = 0
+for declared in sorted(Path("examples").rglob("capabilities.json")):
+    app = declared.with_name("Main.punk")
+    record = json.loads(subprocess.check_output([sys.argv[2], app]))
+    expected = "".join(
+        f"{ir}\t{sql}\n" for ir, sql in zip(record["encodings"], record["sql"], strict=True)
+    ).encode()
+    actual = subprocess.run(
+        command, input=record["manifest"].encode(), capture_output=True, check=True
+    )
+    if actual.stdout != expected:
+        raise SystemExit(f"{app}: SQL parity mismatch\nexpected {expected!r}\nactual {actual.stdout!r}")
+    count += len(record["sql"])
+if not count:
+    raise SystemExit("no example queries were checked")
+print(f"Query IR parity: {count} example queries")
+
 PY_RENDER_QUERY
     (cd platforms/server/mongo && cargo test --locked)
     (cd platforms/tui/host && cargo test --locked)

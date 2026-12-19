@@ -42,9 +42,6 @@ fn render_read(encoded: &str, schema: Option<&Json>) -> Result<String, String> {
     if text(query.get("operation")) != Some("select") {
         return Err("unsupported query IR operation; expected select".into());
     }
-    if !matches!(&query, Json::Object(fields) if fields.len() == 5) {
-        return Err("expected exactly version, operation, table, columns and first".into());
-    }
     let table = text(query.get("table")).ok_or("table must be a string")?;
     let Some(Json::Object(declared)) = schema.and_then(|schema| schema.get(table)) else {
         return Err(format!("undeclared table {table:?}"));
@@ -76,14 +73,31 @@ fn render_read(encoded: &str, schema: Option<&Json>) -> Result<String, String> {
         .map(|(name, _)| format!(r#""{name}""#))
         .collect::<Vec<_>>()
         .join(",");
+    let mut order_ir = String::new();
+    let mut order_sql = String::new();
+    if let Some(order) = query.get("order") {
+        let column = text(order.get("column")).ok_or("order column must be a string")?;
+        if !declared.iter().any(|(name, _)| name == column) {
+            return Err(format!("undeclared order column {column:?}"));
+        }
+        let Some(Json::Bool(descending)) = order.get("descending") else {
+            return Err("order descending must be a boolean".into());
+        };
+        let sql_column = identifier(column)?;
+        let direction = if *descending { "DESC" } else { "ASC" };
+        order_ir = format!(r#","order":{{"column":"{column}","descending":{descending}}}"#);
+        order_sql = format!(" ORDER BY {sql_column} {direction}");
+    }
     let canonical = format!(
-        r#"{{"version":1,"operation":"select","table":"{table}","columns":[{canonical_columns}],"first":{first}}}"#
+        r#"{{"version":1,"operation":"select","table":"{table}","columns":[{canonical_columns}],"first":{first}{order_ir}}}"#
     );
     if canonical != encoded {
         return Err("query IR is not in canonical form".into());
     }
     let limit = if *first { " LIMIT 1" } else { "" };
-    Ok(format!("SELECT {rendered_columns} FROM {sql_table}{limit}"))
+    Ok(format!(
+        "SELECT {rendered_columns} FROM {sql_table}{order_sql}{limit}"
+    ))
 }
 
 fn text(value: Option<&Json>) -> Option<&str> {

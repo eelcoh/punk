@@ -3830,6 +3830,7 @@ test "query IR: direct reads keep ordered SQL names and the first flag" {
         \\firstNote = notes |> Db.first
         \\allOrders = order |> Db.all
         \\firstOrder = order |> Db.first
+        \\sortedNotes = notes |> Db.sortByDescending (fn note = note.user) |> Db.all
     ;
     const result = try punk.usesWith(arena.allocator(), source, &diag, null);
     var cases = std.mem.tokenizeScalar(u8, @embedFile("query-ir-direct.tsv"), '\n');

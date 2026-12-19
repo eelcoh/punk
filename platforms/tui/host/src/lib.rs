@@ -21,21 +21,30 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use ambit_caps::Clock;
 use ambit_caps_dir::{Dir, DirError, DirErrorKind, RelPath};
-use ambit_roc_abi::{RocStr, sanitize_log};
+use ambit_roc_abi::{RocList, RocStr, sanitize_log};
 pub use ambit_roc_abi::{live_bytes, thread_live_bytes};
 use ambit_tui::{Buffer, Cmd, Event, Key, KeyCode, Rect};
 
-mod view;
-pub use view::View;
+pub mod frame;
+mod render;
+pub use frame::Frame;
+
+use frame::{FocusKey, Index, Kind, RocAttr, RocNode, tag};
+use render::Focus;
 
 /// What every entry point of `platforms/tui/main.roc` gives back (`Step`): the work to do, the
-/// app's new state and the screen. Fields of the same alignment are in alphabetical order.
+/// app's new state, the screen as a frame, and whether a key was used. Roc orders fields by
+/// alignment class (8-byte numbers, then pointers such as `Str`, `List` and `Box`, then bytes),
+/// and within a class alphabetically.
 #[repr(C)]
 struct RocStep {
+    frame: u64,
+    attrs: RocList<RocAttr>,
     cmds: RocStr,
+    nodes: RocList<RocNode>,
     state: *mut c_void,
     subs: RocStr,
-    view: RocStr,
+    used: bool,
 }
 
 unsafe extern "C" {
@@ -48,6 +57,16 @@ unsafe extern "C" {
         mods: u8,
         width: u16,
         height: u16,
+        frame: u64,
+        keys: RocList<Index>,
+        focus_takes: bool,
+    ) -> RocStep;
+    fn roc_tui_event(
+        state: *mut c_void,
+        frame: u64,
+        handler: u64,
+        text: RocStr,
+        checked: bool,
     ) -> RocStep;
     fn roc_tui_reply(state: *mut c_void, id: u64, ok: bool, text: RocStr) -> RocStep;
     fn roc_tui_tick(state: *mut c_void, ms: i64, now: i64) -> RocStep;
@@ -97,7 +116,12 @@ pub struct App {
     clock: Arc<dyn Clock>,
     /// The app's state, owned here between calls. Null only before `start`.
     state: *mut c_void,
-    view: View,
+    frame: Frame,
+    /// The element with focus in `frame`, its text cursor, and how to find it again.
+    focus: Focus,
+    focus_key: Option<FocusKey>,
+    /// Scroll offsets of `scrollbarY` elements between frames.
+    scroll: std::cell::RefCell<punk_ui_layout::Scroll>,
     /// The timers of the app's subscriptions that run now: their length, and which run it is.
     timers: BTreeMap<i64, u64>,
     runs: u64,
@@ -111,15 +135,23 @@ impl App {
             folder: Arc::new(folder),
             clock: Arc::new(clock),
             state: std::ptr::null_mut(),
-            view: View::default(),
+            frame: Frame::default(),
+            focus: Focus::default(),
+            focus_key: None,
+            scroll: std::cell::RefCell::new(punk_ui_layout::Scroll::new()),
             timers: BTreeMap::new(),
             runs: 0,
         }
     }
 
     /// The screen as the app last described it.
-    pub fn view_tree(&self) -> &View {
-        &self.view
+    pub fn frame(&self) -> &Frame {
+        &self.frame
+    }
+
+    /// The `id` (or else the place in the tree) of the element with focus.
+    pub fn focused(&self) -> Option<&FocusKey> {
+        self.focus_key.as_ref()
     }
 
     fn take(&mut self) -> *mut c_void {
@@ -130,7 +162,9 @@ impl App {
 
     fn step(&mut self, step: RocStep) -> Cmd<Reply> {
         self.state = step.state;
-        self.view = View::parse(step.view.as_str());
+        let old = std::mem::take(&mut self.frame);
+        self.frame = Frame::read(step.frame, &step.nodes, &step.attrs);
+        self.refocus(&old);
         let mut cmds: Vec<Cmd<Reply>> = step
             .cmds
             .as_str()
@@ -168,10 +202,21 @@ impl App {
         }
     }
 
-    /// One line of `Cmd.to_host`: `quit`, or `<id>\t<kind>\t<arg>`.
-    fn command(&self, line: &str) -> Cmd<Reply> {
+    /// One line of `Cmd.to_host`: `quit`, `blur`, `focus\t<id>`, or `<id>\t<kind>\t<arg>`.
+    fn command(&mut self, line: &str) -> Cmd<Reply> {
         if line == "quit" {
             return Cmd::Quit;
+        }
+        if line == "blur" {
+            self.set_focus(None);
+            return Cmd::None;
+        }
+        if let Some(id) = line.strip_prefix("focus\t") {
+            let key = FocusKey::Id(unescape(id));
+            if let Some(at) = self.frame.find(&key) {
+                self.set_focus(Some(at));
+            }
+            return Cmd::None;
         }
         let mut parts = line.splitn(3, '\t');
         let (Some(id), Some(kind), Some(arg)) = (parts.next(), parts.next(), parts.next()) else {
@@ -232,6 +277,14 @@ impl ambit_tui::App for App {
     }
 
     fn update(&mut self, event: Event<Reply>) -> Cmd<Reply> {
+        let event = match event {
+            Event::Key(key) => return self.on_key(key),
+            Event::Paste(text) => match self.paste(&text) {
+                Some(cmd) => return cmd,
+                None => Event::Paste(text),
+            },
+            other => other,
+        };
         let event_tick = match &event {
             Event::Msg(Reply::Tick { ms, run }) => Some((*ms, *run)),
             _ => None,
@@ -248,14 +301,31 @@ impl ambit_tui::App for App {
         // owns it from now on, with the other arguments), and it gives a new step, which we own.
         let step = unsafe {
             match event {
-                Event::Key(key) => {
-                    let (text, code, mods) = key_to_host(key);
-                    roc_tui_update(state, 0, RocStr::new(&text), code, mods, 0, 0)
-                }
-                Event::Paste(text) => roc_tui_update(state, 1, RocStr::new(&text), 0, 0, 0, 0),
-                Event::Resize(width, height) => {
-                    roc_tui_update(state, 2, RocStr::empty(), 0, 0, width, height)
-                }
+                Event::Key(_) => unreachable!("keys are handled by on_key"),
+                Event::Paste(text) => roc_tui_update(
+                    state,
+                    1,
+                    RocStr::new(&text),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    RocList::empty(),
+                    false,
+                ),
+                Event::Resize(width, height) => roc_tui_update(
+                    state,
+                    2,
+                    RocStr::empty(),
+                    0,
+                    0,
+                    width,
+                    height,
+                    0,
+                    RocList::empty(),
+                    false,
+                ),
                 Event::Msg(Reply::Work { id, ok, text }) => {
                     roc_tui_reply(state, id, ok, RocStr::new(&text))
                 }
@@ -273,8 +343,225 @@ impl ambit_tui::App for App {
     }
 
     fn view(&self, area: Rect, buf: &mut Buffer) {
-        self.view.render(area, buf);
+        render::draw(
+            &self.frame,
+            self.focus,
+            area,
+            buf,
+            &mut self.scroll.borrow_mut(),
+        );
     }
+}
+
+// --- Focus and keys (ADR 0027) ------------------------------------------------------------------
+
+impl App {
+    /// A key: first the focused input (text editing; Enter or Space on a button; Space on a
+    /// checkbox), then the `Events.onKey` handlers of the focused element and its ancestors, then
+    /// the app's `Sub.onKey`. Tab and BackTab move focus unless a handler uses them.
+    fn on_key(&mut self, key: Key) -> Cmd<Reply> {
+        if let Some(at) = self.focus.node
+            && let Some(cmd) = self.input_key(at, key)
+        {
+            return cmd;
+        }
+        let keys: Vec<Index> = match self.focus.node {
+            Some(at) => self
+                .frame
+                .ancestry(at)
+                .into_iter()
+                .filter_map(|i| self.frame.nodes[i].handler(tag::ON_KEY))
+                .map(Index)
+                .collect(),
+            None => Vec::new(),
+        };
+        let tab = matches!(key.code, KeyCode::Tab | KeyCode::BackTab);
+        let focus_takes = tab && !self.frame.focusables().is_empty();
+        let (text, code, mods) = key_to_host(key);
+        let number = self.frame.number;
+        let state = self.take();
+        // SAFETY: as in `update`: the app takes back its box and the arguments, and gives a step.
+        let step = unsafe {
+            roc_tui_update(
+                state,
+                0,
+                RocStr::new(&text),
+                code,
+                mods,
+                0,
+                0,
+                number,
+                RocList::from_vec(keys),
+                focus_takes,
+            )
+        };
+        let used = step.used;
+        let cmd = self.step(step);
+        if !used && focus_takes {
+            let more = self.move_focus(key.code == KeyCode::Tab);
+            return Cmd::Batch(vec![cmd, more]);
+        }
+        cmd
+    }
+
+    /// What the focused element itself does with a key, if anything.
+    fn input_key(&mut self, at: usize, key: Key) -> Option<Cmd<Reply>> {
+        let node = self.frame.nodes.get(at)?;
+        let plain = !key.mods.ctrl && !key.mods.alt;
+        let press = plain && matches!(key.code, KeyCode::Enter | KeyCode::Char(' '));
+        match node.kind {
+            Kind::TextInput => {
+                if !plain {
+                    return None;
+                }
+                let (text, cursor) = edit(&node.text, self.focus.cursor, key.code)?;
+                self.focus.cursor = cursor;
+                if text == node.text {
+                    return Some(Cmd::None);
+                }
+                let handler = node.handler(tag::ON_CHANGE)?;
+                Some(self.event(handler, &text, false))
+            }
+            Kind::Checkbox if plain && key.code == KeyCode::Char(' ') => {
+                let checked = node.attr(tag::CHECKED).is_some_and(|a| a.a == 1);
+                let handler = node.handler(tag::ON_TOGGLE)?;
+                Some(self.event(handler, "", !checked))
+            }
+            _ if press => {
+                let handler = node.handler(tag::ON_CLICK)?;
+                Some(self.event(handler, "", false))
+            }
+            _ => None,
+        }
+    }
+
+    /// A paste into the focused text input, if there is one.
+    fn paste(&mut self, pasted: &str) -> Option<Cmd<Reply>> {
+        let at = self.focus.node?;
+        let node = self.frame.nodes.get(at)?;
+        if node.kind != Kind::TextInput {
+            return None;
+        }
+        let pasted: String = pasted
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let mut chars: Vec<char> = node.text.chars().collect();
+        let cursor = self.focus.cursor.min(chars.len());
+        let added: Vec<char> = pasted.chars().collect();
+        chars.splice(cursor..cursor, added.iter().copied());
+        self.focus.cursor = cursor + added.len();
+        let handler = node.handler(tag::ON_CHANGE)?;
+        let text: String = chars.into_iter().collect();
+        Some(self.event(handler, &text, false))
+    }
+
+    /// The handler `handler` of the frame on the screen, with its payload.
+    fn event(&mut self, handler: u64, text: &str, checked: bool) -> Cmd<Reply> {
+        let number = self.frame.number;
+        let state = self.take();
+        // SAFETY: as in `update`.
+        let step = unsafe { roc_tui_event(state, number, handler, RocStr::new(text), checked) };
+        self.step(step)
+    }
+
+    /// Tab (forward) or BackTab: the next focusable element, round the end.
+    fn move_focus(&mut self, forward: bool) -> Cmd<Reply> {
+        let all = self.frame.focusables();
+        if all.is_empty() {
+            return Cmd::None;
+        }
+        let place = self
+            .focus
+            .node
+            .and_then(|at| all.iter().position(|&i| i == at));
+        let next = match (place, forward) {
+            (None, true) => 0,
+            (None, false) => all.len() - 1,
+            (Some(p), true) => (p + 1) % all.len(),
+            (Some(p), false) => (p + all.len() - 1) % all.len(),
+        };
+        let target = self.frame.key(all[next]);
+        let mut cmds = Vec::new();
+        if let Some(at) = self.focus.node
+            && let Some(h) = self.frame.nodes[at].handler(tag::ON_LOSE_FOCUS)
+        {
+            cmds.push(self.event(h, "", false));
+        }
+        if let Some(at) = self.frame.find(&target) {
+            self.set_focus(Some(at));
+            if let Some(h) = self.frame.nodes[at].handler(tag::ON_FOCUS) {
+                cmds.push(self.event(h, "", false));
+            }
+        }
+        Cmd::Batch(cmds)
+    }
+
+    fn set_focus(&mut self, at: Option<usize>) {
+        self.focus = Focus {
+            node: at,
+            cursor: at.map_or(0, |i| self.frame.nodes[i].text.chars().count()),
+        };
+        self.focus_key = at.map(|i| self.frame.key(i));
+    }
+
+    /// After a new frame: the element with focus is found again by its id or place; if it is
+    /// gone, focus moves to the nearest focusable element before it.
+    fn refocus(&mut self, old: &Frame) {
+        if self.frame.error.is_some() {
+            self.focus.node = None;
+            return;
+        }
+        let Some(key) = self.focus_key.clone() else {
+            self.focus.node = None;
+            return;
+        };
+        if let Some(at) = self.frame.find(&key) {
+            let len = self.frame.nodes[at].text.chars().count();
+            self.focus.node = Some(at);
+            self.focus.cursor = self.focus.cursor.min(len);
+            self.focus_key = Some(self.frame.key(at));
+            return;
+        }
+        let before = old
+            .find(&key)
+            .map_or(0, |at| old.focusables().iter().filter(|&&i| i < at).count());
+        let all = self.frame.focusables();
+        let at = match before {
+            0 => all.first().copied(),
+            n => all.get(n - 1).or(all.last()).copied(),
+        };
+        self.set_focus(at);
+    }
+}
+
+/// A key on a text input: the new text and cursor, or `None` for a key it doesn't use.
+fn edit(text: &str, cursor: usize, code: KeyCode) -> Option<(String, usize)> {
+    let mut chars: Vec<char> = text.chars().collect();
+    let cursor = cursor.min(chars.len());
+    let cursor = match code {
+        KeyCode::Char(c) if !c.is_control() => {
+            chars.insert(cursor, c);
+            cursor + 1
+        }
+        KeyCode::Backspace if cursor > 0 => {
+            chars.remove(cursor - 1);
+            cursor - 1
+        }
+        KeyCode::Backspace => 0,
+        KeyCode::Delete => {
+            if cursor < chars.len() {
+                chars.remove(cursor);
+            }
+            cursor
+        }
+        KeyCode::Left => cursor.saturating_sub(1),
+        KeyCode::Right => (cursor + 1).min(chars.len()),
+        KeyCode::Home => 0,
+        KeyCode::End => chars.len(),
+        _ => return None,
+    };
+    Some((chars.into_iter().collect(), cursor))
 }
 
 /// The timer of a subscription: `ms` from now, the app hears of it.

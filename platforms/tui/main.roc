@@ -3,17 +3,18 @@ platform ""
         [Model : model, Msg : msg] for main : {
             init : (model, Cmd(msg)),
             update : msg, model -> (model, Cmd(msg)),
-            view : model -> View,
+            view : model -> Element(msg),
             subscriptions : model -> Sub(msg),
         }
     }
-    exposes [Tui, Cmd, Sub, View, File, Clock]
+    exposes [Tui, Cmd, Sub, View, File, Clock, Element, Font, Background, Border, Events, Input]
     packages {}
     provides {
         "roc_tui_init": init_for_host,
         "roc_tui_update": update_for_host,
         "roc_tui_reply": reply_for_host,
         "roc_tui_tick": tick_for_host,
+        "roc_tui_event": event_for_host,
     }
     hosted {}
     targets: {
@@ -32,40 +33,89 @@ import Sub
 import View
 import File
 import Clock
+import Element
+import Font
+import Background
+import Border
+import Events
+import Input
 
-## The app as the host holds it: its model, and the messages still to come
-## for work the host is doing, under the ids the host was given.
+## The app as the host holds it: its model, the messages still to come
+## for work the host is doing, under the ids the host was given, and the
+## handlers of the frame on the screen (ADR 0027): the host names them by
+## their index in that frame.
 State : {
+    frame : U64,
+    handlers : List(Element.Handler(Msg)),
     model : Model,
-    waiting : List({ id : U64, reply : Cmd.Reply -> Msg }),
     next : U64,
+    waiting : List({ id : U64, reply : Cmd.Reply -> Msg }),
 }
 
 ## What the host gets back after each step: the work to do (one line each,
-## see `Cmd.to_host`), the new state, the timers to run (see `Sub.to_host`)
-## and the screen (see `View.to_host`).
-Step : { cmds : Str, state : Box(State), subs : Str, view : Str }
+## see `Cmd.to_host`), the new state, the timers to run (see `Sub.to_host`),
+## the screen as a frame (see `Element.frame`), and whether a key was used
+## (see `update_for_host`).
+Step : {
+    attrs : List({ a : I64, b : I64, tag : U8, text : Str }),
+    cmds : Str,
+    frame : U64,
+    nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }),
+    state : Box(State),
+    subs : Str,
+    used : Bool,
+}
 
 init_for_host : {} -> Step
 init_for_host = |{}| {
     (model, cmd) = main.init
-    step({ model, waiting: [], next: 0 }, cmd)
+    step({ frame: 0, handlers: [], model, next: 0, waiting: [] }, cmd)
 }
 
-## A key, a paste or a resize (see `Tui.event_from_host`), for what the
-## app's `subscriptions` listen to.
-update_for_host : Box(State), U8, Str, U32, U8, U16, U16 -> Step
-update_for_host = |boxed, kind, text, code, mods, width, height| {
+## A key, a paste or a resize (see `Tui.event_from_host`). A key goes first
+## to the `Events.onKey` handlers in `keys` (the focused element's and its
+## ancestors', nearest first, in the frame `frame`), then, when none uses
+## it, to what the app's `subscriptions` listen to; but when `focus_takes`
+## (Tab with something to focus), it goes back unused, for the host to move
+## the focus.
+update_for_host : Box(State), U8, Str, U32, U8, U16, U16, U64, List(U64), Bool -> Step
+update_for_host = |boxed, kind, text, code, mods, width, height, frame, keys, focus_takes| {
     state = Box.unbox(boxed)
     subs = (main.subscriptions)(state.model)
-    msgs = match kind {
-        1 => Sub.paste_msgs(subs, text)
-        2 => Sub.resize_msgs(subs, width.to_i64(), height.to_i64())
-        _ => Sub.key_msgs(subs, Tui.key_from_host(text, code, mods))
+    match kind {
+        1 => update_all(state, Sub.paste_msgs(subs, text))
+        2 => update_all(state, Sub.resize_msgs(subs, width.to_i64(), height.to_i64()))
+        _ => {
+            key = Tui.key_from_host(text, code, mods)
+            handled = if frame == state.frame List.fold_until(keys, Nothing, |_, index| match List.get(state.handlers, index) {
+                Ok(Key(f)) => match f(key) {
+                    Just(msg) => Break(Just(msg))
+                    Nothing => Continue(Nothing)
+                }
+                _ => Continue(Nothing)
+            }) else Nothing
+            match handled {
+                Just(msg) => update_all(state, [msg])
+                Nothing => if focus_takes { ..step(state, Cmd.none()), used: False } else update_all(state, Sub.key_msgs(subs, key))
+            }
+        }
+    }
+}
+
+## An event on the screen: the handler `handler` of frame `frame`, with the
+## new text of an input or the new state of a checkbox. An event of an
+## older frame, or a handler that isn't there, changes nothing.
+event_for_host : Box(State), U64, U64, Str, Bool -> Step
+event_for_host = |boxed, frame, handler, text, checked| {
+    state = Box.unbox(boxed)
+    msgs = if frame != state.frame [] else match List.get(state.handlers, handler) {
+        Ok(Msg(msg)) => [msg]
+        Ok(Change(f)) => [f(text)]
+        Ok(Toggle(f)) => [f(checked)]
+        _ => []
     }
     update_all(state, msgs)
 }
-
 ## The timer of `ms` milliseconds went off at `now` (milliseconds since 1970).
 tick_for_host : Box(State), I64, I64 -> Step
 tick_for_host = |boxed, ms, now| {
@@ -104,10 +154,15 @@ update_all = |state, msgs| {
 step : State, Cmd(Msg) -> Step
 step = |state, cmd| {
     sent = Cmd.to_host(cmd, state.next)
+    frame = state.frame + 1
+    shown = Element.frame((main.view)(state.model))
     {
+        attrs: shown.attrs,
         cmds: Str.join_with(sent.lines, "\n"),
-        state: Box.box({ ..state, waiting: List.concat(state.waiting, sent.waiting), next: sent.next }),
+        frame,
+        nodes: shown.nodes,
+        state: Box.box({ ..state, frame, handlers: shown.handlers, waiting: List.concat(state.waiting, sent.waiting), next: sent.next }),
         subs: Sub.to_host((main.subscriptions)(state.model)),
-        view: View.to_host((main.view)(state.model)),
+        used: True,
     }
 }

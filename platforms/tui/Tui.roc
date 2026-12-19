@@ -1,3 +1,5 @@
+import Element
+
 ## The keys of a terminal: what `Sub.onKey` gives the app.
 ##
 ##     subscriptions _ = Sub.onKey Pressed
@@ -8,30 +10,8 @@
 ##             Pressed (Ctrl "c") -> (model, Cmd.quit)
 ##             _ -> (model, Cmd.none)
 Tui := [].{
-    ## A key. `Char "a"` is a character with shift already applied (`"A"`,
-    ## not `"a"` and shift), `Ctrl "c"` and `Alt "x"` a character with that
-    ## modifier held.
-    Key : [
-        Char(Str),
-        Ctrl(Str),
-        Alt(Str),
-        Enter,
-        Esc,
-        Backspace,
-        Delete,
-        Tab,
-        BackTab,
-        Up,
-        Down,
-        Left,
-        Right,
-        Home,
-        End,
-        PageUp,
-        PageDown,
-        Insert,
-        F(I64),
-    ]
+    ## A key (`Element.Key`, shared with the browser).
+    Key : Element.Key
 
     ## The key the host describes with these numbers (see `key_to_host` in
     ## `host/src/lib.rs`): `code` 0 is a character in `text`, the others the

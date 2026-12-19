@@ -1,0 +1,293 @@
+## What the screen shows, as elm-ui's `Element` (ADR 0027): elements with
+## attributes, laid out by the same rules in the terminal and in the browser.
+##
+##     view : Model -> Element Msg
+##     view model =
+##         Element.column [ Element.width Element.fill, Element.spacing 16 ]
+##             [ Element.el [ Font.bold ] (Element.text "Counter")
+##             , Input.button [ Border.width 1 ]
+##                 { onPress = Just Increment, label = Element.text "+" }
+##             ]
+##
+## Lengths are pixels. The terminal draws 8 px as one column and 16 px as one
+## row (half up, at least 1 when not 0).
+##
+## (In this file the arguments are in Roc's order: punk passes the value a
+## function works on last, so `Element.el attrs child` is `el(child, attrs)`
+## here, and `Element.paddingXY 8 0` is `padding_xy(0, 8)`.)
+##
+## This file is shared by the UI platforms: the copy in each platform must
+## match `platforms/ui/element/` (see `test/ui/sync.sh`).
+Element(msg) := [
+    None,
+    Text(Str),
+    Node(U8, List(Element.Attribute(msg)), List(Element(msg)), Str),
+].{
+
+    ## Something about an element: its size, its look, or what it does.
+    Attribute(msg) : [Plain(U8, I64, I64, Str), Event(U8, Element.Handler(msg))]
+
+    ## What an event attribute turns into a message: plain (a click), the new
+    ## text of an input, the new state of a checkbox, or a key it may use.
+    Handler(msg) : [
+        Msg(msg),
+        Change(Str -> msg),
+        Toggle(Bool -> msg),
+        Key(Element.Key -> [Just(msg), Nothing]),
+    ]
+
+    ## A length: `fill`, `shrink`, `px n` or `fillPortion n`, maybe with a
+    ## `minimum` and a `maximum` (in pixels; 0 is none).
+    Length : { kind : I64, max : I64, min : I64, value : I64 }
+
+    ## A colour, as `rgb255 r g b`.
+    Color : { blue : I64, green : I64, red : I64 }
+
+    ## A key. `Char "a"` is a character with shift already applied (`"A"`,
+    ## not `"a"` and shift), `Ctrl "c"` and `Alt "x"` a character with that
+    ## modifier held.
+    Key : [
+        Char(Str),
+        Ctrl(Str),
+        Alt(Str),
+        Enter,
+        Esc,
+        Backspace,
+        Delete,
+        Tab,
+        BackTab,
+        Up,
+        Down,
+        Left,
+        Right,
+        Home,
+        End,
+        PageUp,
+        PageDown,
+        Insert,
+        F(I64),
+    ]
+
+    # --- Elements ---------------------------------------------------------
+
+    ## Nothing. (A function here, so that it can be an element of any
+    ## message: punk writes `Element.none`.)
+    none : () -> Element(msg)
+    none = || None
+
+    ## Text. In a `fill` parent it wraps at the parent's width; elsewhere it
+    ## is cut with `…`.
+    text : Str -> Element(msg)
+    text = |t| Text(t)
+
+    ## One element with attributes.
+    el : Element(msg), List(Element.Attribute(msg)) -> Element(msg)
+    el = |child, attrs| Node(1, attrs, [child], "")
+
+    ## Elements beside each other.
+    row : List(Element(msg)), List(Element.Attribute(msg)) -> Element(msg)
+    row = |children, attrs| Node(2, attrs, children, "")
+
+    ## Elements above each other.
+    column : List(Element(msg)), List(Element.Attribute(msg)) -> Element(msg)
+    column = |children, attrs| Node(3, attrs, children, "")
+
+    ## Pieces of text that wrap as one flow.
+    paragraph : List(Element(msg)), List(Element.Attribute(msg)) -> Element(msg)
+    paragraph = |children, attrs| Node(4, attrs, children, "")
+
+    ## The same element, its messages wrapped: for a part of the app with its
+    ## own messages, as Elm's `Element.map`.
+    map : Element(a), (a -> b) -> Element(b)
+    map = |element, f| match element {
+        None => None
+        Text(t) => Text(t)
+        Node(kind, attrs, children, t) => Node(kind, List.map(attrs, |a| map_attribute(a, f)), List.map(children, |c| map(c, f)), t)
+    }
+
+    map_attribute : Element.Attribute(a), (a -> b) -> Element.Attribute(b)
+    map_attribute = |attr, f| match attr {
+        Plain(tag, a, b, t) => Plain(tag, a, b, t)
+        Event(tag, h) => Event(tag, map_handler(h, f))
+    }
+
+    map_handler : Element.Handler(a), (a -> b) -> Element.Handler(b)
+    map_handler = |handler, f| match handler {
+        Msg(m) => Msg(f(m))
+        Change(g) => Change(|t| f(g(t)))
+        Toggle(g) => Toggle(|b| f(g(b)))
+        Key(g) => Key(|k| match g(k) {
+            Just(m) => Just(f(m))
+            Nothing => Nothing
+        })
+    }
+
+    # --- Size -------------------------------------------------------------
+
+    width : Element.Length -> Element.Attribute(msg)
+    width = |length| Plain(1, length.kind, length.value, sizes(length))
+
+    height : Element.Length -> Element.Attribute(msg)
+    height = |length| Plain(2, length.kind, length.value, sizes(length))
+
+    ## The minimum and maximum travel with the length, as `min,max` text.
+    sizes : Element.Length -> Str
+    sizes = |length| "${length.min.to_str()},${length.max.to_str()}"
+
+    ## As small as the content.
+    shrink : Element.Length
+    shrink = { kind: 0, value: 0, min: 0, max: 0 }
+
+    ## What is left, shared with the other `fill` children.
+    fill : Element.Length
+    fill = { kind: 1, value: 1, min: 0, max: 0 }
+
+    ## What is left, shared in proportion: `fillPortion 2` gets twice as much
+    ## as `fill`.
+    fill_portion : I64 -> Element.Length
+    fill_portion = |n| { kind: 1, value: clamp(n, 1, 65535), min: 0, max: 0 }
+
+    ## Exactly this many pixels.
+    px : I64 -> Element.Length
+    px = |n| { kind: 2, value: clamp(n, 0, 1048576), min: 0, max: 0 }
+
+    ## At least this many pixels.
+    minimum : Element.Length, I64 -> Element.Length
+    minimum = |length, n| { ..length, min: clamp(n, 0, 1048576) }
+
+    ## At most this many pixels.
+    maximum : Element.Length, I64 -> Element.Length
+    maximum = |length, n| { ..length, max: clamp(n, 0, 1048576) }
+
+    # --- Space ------------------------------------------------------------
+
+    padding : I64 -> Element.Attribute(msg)
+    padding = |n| padding_each({ top: n, right: n, bottom: n, left: n })
+
+    padding_xy : I64, I64 -> Element.Attribute(msg)
+    padding_xy = |y, x| padding_each({ top: y, right: x, bottom: y, left: x })
+
+    ## Padding per side; the wire packs top and right in one number, and
+    ## bottom and left in the other.
+    padding_each : { bottom : I64, left : I64, right : I64, top : I64 } -> Element.Attribute(msg)
+    padding_each = |p| Plain(
+        7,
+        clamp(p.top, 0, 1048576) * 2097152 + clamp(p.right, 0, 1048576),
+        clamp(p.bottom, 0, 1048576) * 2097152 + clamp(p.left, 0, 1048576),
+        "",
+    )
+
+    ## Space between children.
+    spacing : I64 -> Element.Attribute(msg)
+    spacing = |n| spacing_xy(n, n)
+
+    spacing_xy : I64, I64 -> Element.Attribute(msg)
+    spacing_xy = |y, x| Plain(8, clamp(x, 0, 1048576), clamp(y, 0, 1048576), "")
+
+    # --- Alignment --------------------------------------------------------
+
+    align_left : () -> Element.Attribute(msg)
+    align_left = || Plain(9, 0, 0, "")
+
+    center_x : () -> Element.Attribute(msg)
+    center_x = || Plain(9, 1, 0, "")
+
+    align_right : () -> Element.Attribute(msg)
+    align_right = || Plain(9, 2, 0, "")
+
+    align_top : () -> Element.Attribute(msg)
+    align_top = || Plain(10, 0, 0, "")
+
+    center_y : () -> Element.Attribute(msg)
+    center_y = || Plain(10, 1, 0, "")
+
+    align_bottom : () -> Element.Attribute(msg)
+    align_bottom = || Plain(10, 2, 0, "")
+
+    # --- Scrolling, identity ----------------------------------------------
+
+    ## The children scroll up and down when they don't fit; the one marked
+    ## `inView` stays in sight.
+    scrollbar_y : () -> Element.Attribute(msg)
+    scrollbar_y = || Plain(11, 0, 0, "")
+
+    ## The element its nearest `scrollbarY` ancestor keeps in sight.
+    in_view : () -> Element.Attribute(msg)
+    in_view = || Plain(12, 0, 0, "")
+
+    ## A name for the element, for `Cmd.focus` and for keeping focus.
+    id : Str -> Element.Attribute(msg)
+    id = |name| Plain(13, 0, 0, name)
+
+    # --- Colours ----------------------------------------------------------
+
+    ## A colour from three numbers from 0 to 255.
+    rgb255 : I64, I64, I64 -> Element.Color
+    rgb255 = |blue, red, green| { red: clamp(red, 0, 255), green: clamp(green, 0, 255), blue: clamp(blue, 0, 255) }
+
+    ## A colour from three numbers from 0 to 1.
+    rgb : F64, F64, F64 -> Element.Color
+    rgb = |blue, red, green| rgb255(unit(blue), unit(red), unit(green))
+
+    unit : F64 -> I64
+    unit = |x| if x <= 0.0 0 else if x >= 1.0 255 else match (x * 255.0).round_to_i64_try() {
+        Ok(n) => n
+        Err(_) => 0
+    }
+
+    ## The colour as one number, `0xRRGGBB`.
+    color_value : Element.Color -> I64
+    color_value = |c| c.red * 65536 + c.green * 256 + c.blue
+
+    # --- For the other modules of the layer ---------------------------------
+
+    ## An attribute with plain values (see the tags in `frame`).
+    attribute : U8, I64, I64, Str -> Element.Attribute(msg)
+    attribute = |tag, a, b, t| Plain(tag, a, b, t)
+
+    ## An event attribute.
+    event : U8, Element.Handler(msg) -> Element.Attribute(msg)
+    event = |tag, handler| Event(tag, handler)
+
+    ## An element of a kind the other modules make (a button, an input).
+    node : U8, List(Element.Attribute(msg)), List(Element(msg)), Str -> Element(msg)
+    node = |kind, attrs, children, t| Node(kind, attrs, children, t)
+
+    clamp : I64, I64, I64 -> I64
+    clamp = |n, low, high| if n < low low else if n > high high else n
+
+    # --- The frame --------------------------------------------------------
+
+    ## The element as the host reads it: the nodes in tree order (each with
+    ## its kind, its number of children, its number of attributes and its
+    ## text), the attributes of all nodes in the same order, and the handlers
+    ## that event attributes point to by index. The format is version 1 of
+    ## ADR 0027:
+    ##
+    ## - kinds: 0 none, 1 el, 2 row, 3 column, 4 paragraph, 5 text,
+    ##   6 button, 7 text input, 8 checkbox;
+    ## - attribute tags: see `platforms/tui/host/src/frame.rs`.
+    frame : Element(msg) -> { attrs : List({ a : I64, b : I64, tag : U8, text : Str }), handlers : List(Element.Handler(msg)), nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }) }
+    frame = |element| encode(element, { attrs: [], handlers: [], nodes: [] })
+
+    encode : Element(msg), { attrs : List({ a : I64, b : I64, tag : U8, text : Str }), handlers : List(Element.Handler(msg)), nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }) } -> { attrs : List({ a : I64, b : I64, tag : U8, text : Str }), handlers : List(Element.Handler(msg)), nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }) }
+    encode = |element, acc| match element {
+        None => { ..acc, nodes: List.append(acc.nodes, { attrs: 0, kind: 0, size: 0, text: "" }) }
+        Text(t) => { ..acc, nodes: List.append(acc.nodes, { attrs: 0, kind: 5, size: 0, text: t }) }
+        Node(kind, attrs, children, t) => {
+            with_attrs = List.fold(
+                attrs,
+                { ..acc, nodes: List.append(acc.nodes, { attrs: List.len(attrs), kind, size: List.len(children), text: t }) },
+                |a, attr| match attr {
+                    Plain(tag, x, y, s) => { ..a, attrs: List.append(a.attrs, { a: x, b: y, tag, text: s }) }
+                    Event(tag, handler) => {
+                        attrs: List.append(a.attrs, { a: List.len(a.handlers).to_i64_wrap(), b: 0, tag, text: "" }),
+                        handlers: List.append(a.handlers, handler),
+                        nodes: a.nodes,
+                    }
+                },
+            )
+            List.fold(children, with_attrs, |a, child| encode(child, a))
+        }
+    }
+}

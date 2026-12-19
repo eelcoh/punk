@@ -2,9 +2,50 @@
 
 ## Unreleased
 
+The Server API release. Since v0.1.8 the server platform got a request
+lifecycle (typed request needs, wrappers, one error boundary), a request
+timeout, and per-request isolation: an overflow, a crash, the request memory
+limit, a timeout or a stack overflow now ends only the request that caused it,
+on Linux and on Hermit. The same server binary runs as a plain process, in a
+container, as a Hermit unikernel, and as a Firecracker microVM.
+
 ### Breaking changes
 
 - **Shadowing is rejected ([#258](https://github.com/eelcoh/punk/issues/258)).** A local binding, pattern variable, or parameter may no longer reuse an in-scope name, including a top-level definition. Rename the inner binding when upgrading an affected app.
-
+- **Server apps need a `punk.toml` ([ADR 0012](docs/adr/0012-missing-punk-toml.md), [#176](https://github.com/eelcoh/punk/pull/176)).** A server app with only an inline `app [...]` header is rejected with `P503`. `punk check --json` offers a fix that creates an empty (zero-capability) `punk.toml` next to the app; widen it line by line from the `P501` errors that follow. Single-file `cli` and `tui` programs keep working without one.
+- **Requests time out after 30 seconds by default ([ADR 0010](docs/adr/0010-incoming-request-timeout.md), [#171](https://github.com/eelcoh/punk/pull/171), [#172](https://github.com/eelcoh/punk/pull/172)).** A handler that runs past the deadline gets `504 Gateway Timeout`; Postgres, Mongo and outbound HTTP calls share the same budget and are cancelled or rolled back. Set `[limits] request-timeout` in `punk.toml` to change it (zero is rejected).
+- **The Postgres host refuses a database schema newer than the app ([ADR 0017](docs/adr/0017-migration-history-and-schema-version-guard.md), [#145](https://github.com/eelcoh/punk/pull/145)).** Rolling back an app binary no longer runs it against a schema it doesn't know: startup stops with `P0405`. `punk check --schema` now also records each `migrate` / `remove table` directive in `migrations/NNNN.punk`; commit those files. The tutorial's migration chapter explains how to recover a database separately from rolling back the app.
 - **No prebuilt macOS Intel releases ([#247](https://github.com/eelcoh/punk/issues/247)):** Prebuilt release archives for macOS Intel (`macos-x86_64`) are no longer published. Published releases cover Linux (`x86_64`, `aarch64`) and macOS Apple silicon (`aarch64`). On an Intel Mac, build from source (`zig build` and `sh test/setup.sh` with Zig 0.17.1 and Rust); `install.sh` continues to detect Rosetta shells on Apple silicon and fetch the `aarch64` build.
 - **Hermit unikernel secret delivery ([ADR 0026](docs/adr/0026-hermit-secret-channel.md), [#243](https://github.com/eelcoh/punk/issues/243)):** Hermit servers now refuse secrets passed on the kernel command line (`-append` / `boot_args`: `DATABASE_URL`, `DATABASE_OWNER_URL`, `DATABASE_CLIENT_KEY`, `MONGO_URL`, or declared `SETTINGS` keys) and fail closed with no fallback. Use the updated `.punk/host/unikernel.sh` (backed by the new `libexec/punk-secrets` helper) or provide the JSON secret bundle once at startup via `PUNK_SECRETS_URL` (`http://10.0.2.100/...` on QEMU or `http://169.254.169.254/...` via Firecracker MMDS v2).
+- **A server's first command-line argument can't be a runc verb ([#280](https://github.com/eelcoh/punk/pull/280)).** Every server binary now checks at startup whether containerd called it as a runtime (see below). A call counts as a runtime call only when known runc global flags are followed by a runc verb, or for a lone `--version` / `-v`. An app that reads its own arguments must not take such a verb as its first argument, or a lone `-v`.
+- **Platform hosts use `ambit-roc-abi` ([ADR 0023](docs/adr/0023-ambit-roc-platforms.md), [#254](https://github.com/eelcoh/punk/pull/254)).** The Roc ABI crate moved from `platforms/roc-abi` to `roc/abi` in eelcoh/ambit. Projects created with `punk new` pick this up through their generated host; a host crate that you wrote yourself against `punk-roc-abi` must switch to `ambit-roc-abi`.
+
+### Server API
+
+- **Request lifecycle ([ADR 0025](docs/adr/0025-request-needs-and-middleware.md), [#244](https://github.com/eelcoh/punk/pull/244), [#252](https://github.com/eelcoh/punk/pull/252)).** Declare what a handler needs before it runs: `Http.with!`, `Http.with2!` and `Http.with3!` take `Need` values (`Need.body`, `Need.custom`, ...) and answer with the first failed need's response. `Http.recover!` maps a handler's error to one response, the response builders `Http.json`, `Http.problem` and `Http.noContent` cover the common answers, and `Decode.parse` turns a JSON decoder into a `Need.body` parser (bad bodies become HTTP 400). The examples, the tutorial and the HTTP scaffold use it; the JSON tutorial answers errors as RFC 9457 problem responses. A plain `handle! : Request => Response` still works unchanged.
+- **One bad request no longer stops the server ([ADR 0009](docs/adr/0009-request-isolation.md), [ADR 0011](docs/adr/0011-linux-request-stack-overflow.md)).** An integer overflow, a crash, or the request memory limit ends only that request with HTTP 500 ([#149](https://github.com/eelcoh/punk/pull/149)). A stack overflow does the same on Linux x86-64 and AArch64 ([#245](https://github.com/eelcoh/punk/pull/245)) and on Hermit x86-64, under QEMU and Firecracker ([#266](https://github.com/eelcoh/punk/pull/266), [#275](https://github.com/eelcoh/punk/pull/275)).
+- **`String.compare` ([#257](https://github.com/eelcoh/punk/pull/257)).** Orders text by UTF-8 bytes (Unicode code points, not locale collation). `compare`, `<`, `>`, `min` and `max` on text now report a `punk check` error that points to it.
+- **Postgres client certificates ([#201](https://github.com/eelcoh/punk/pull/201)).** Mutual TLS for the app pool and the migration owner on Linux and in containers, from PEM files or base64 PEM settings. On Hermit, Postgres over TLS with `DATABASE_CA` and DNS names works ([#187](https://github.com/eelcoh/punk/pull/187)); client certificates there are not supported yet ([#195](https://github.com/eelcoh/punk/issues/195)).
+- **Query IR, stage 1 ([ADR 0024](docs/adr/0024-query-ir-rendered-by-platform.md), [#277](https://github.com/eelcoh/punk/pull/277), [#283](https://github.com/eelcoh/punk/pull/283)-[#286](https://github.com/eelcoh/punk/pull/286), [#290](https://github.com/eelcoh/punk/pull/290)).** The compiler now also emits Postgres queries as typed query data in `capabilities.json`, and the host checks it at startup. Queries still run on the compiler's SQL while the host's renderer is proven byte-identical (parity tests and fuzzing). Nothing changes for apps.
+- **Outbound HTTP keeps cloud metadata and the Hermit secret-channel addresses blocked**, also with `allow_private_ips` ([#251](https://github.com/eelcoh/punk/pull/251)).
+
+### Deployment
+
+- **A server binary is its own microVM runtime ([ADR 0020](docs/adr/0020-microvm-deployment.md), [#280](https://github.com/eelcoh/punk/pull/280)).** When containerd's runc shim calls a punk server binary with runc's arguments, it boots its own Hermit guest under Firecracker, passes declared settings through MMDS (cleared right after "secrets loaded"), stops gracefully on SIGTERM (new requests get 503, running ones finish), and reports the guest's exit status ([#268](https://github.com/eelcoh/punk/pull/268)). Linux release archives include `libexec/punk-microvm`, the same runtime without an app, for one generic `punk` RuntimeClass per node. A `punk` command to build microVM images and the Kubernetes manifests follow later.
+- **MongoDB on Hermit ([ADR 0018](docs/adr/0018-mongo-on-hermit.md), [#182](https://github.com/eelcoh/punk/pull/182)).** The Mongo shortener runs as a unikernel. SRV (`mongodb+srv://`) URLs are rejected on Hermit.
+- **Hermit hardening:** launcher downloads are pinned and verified ([#202](https://github.com/eelcoh/punk/pull/202), [#216](https://github.com/eelcoh/punk/pull/216)); boot arguments are no longer logged by default ([#197](https://github.com/eelcoh/punk/pull/197)).
+- **Containers:** Dockerfile base images are pinned by digest ([#180](https://github.com/eelcoh/punk/pull/180)), and CI builds and runs the Postgres and Mongo scaffolds' images ([#184](https://github.com/eelcoh/punk/pull/184)).
+
+### Toolchain
+
+- **`punk doctor` and `punk setup` ([ADR 0022](docs/adr/0022-toolchain-simplification.md), [#227](https://github.com/eelcoh/punk/pull/227)).** `punk doctor` checks the tools a project needs (`--hermit`, `--docker` for deployment tools) and prints exact fixes; `punk setup` applies them after confirmation (`--yes` for CI).
+- **Offline host builds ([#235](https://github.com/eelcoh/punk/pull/235)).** Release archives carry the locked Rust crates of the server and TUI hosts, so `punk new` projects build without downloading crates.
+- **Packages:** `punk diff` and `punk bump` enforce semantic versioning from the public API ([ADR 0003](docs/adr/0003-package-versions.md), [#117](https://github.com/eelcoh/punk/pull/117)); packages can expose nested modules such as `Domain.Greeting` ([ADR 0014](docs/adr/0014-nested-public-modules.md), [#178](https://github.com/eelcoh/punk/pull/178)).
+- **`punk fmt`:** `then` on its own line after a multi-line `if` condition ([#199](https://github.com/eelcoh/punk/pull/199)), and no blank lines when a bracket continues at column 1 ([#263](https://github.com/eelcoh/punk/pull/263)).
+- **Roc** is synced to upstream through the last compatible revision ([#271](https://github.com/eelcoh/punk/pull/271)).
+- **Docs:** a porting tutorial and the `punk-port-api` skill for moving an API from Node, Go, Rust, Flask, Gleam or Roc ([#255](https://github.com/eelcoh/punk/pull/255)), and WebAssembly browser examples with a notebook prototype ([#144](https://github.com/eelcoh/punk/pull/144)).
+
+### Known issues
+
+- The Hermit log test is flaky: it sometimes misses a log line, not a request ([#281](https://github.com/eelcoh/punk/issues/281)).
+- A Postgres client certificate (`DATABASE_CLIENT_KEY`) is not supported on Hermit yet ([#195](https://github.com/eelcoh/punk/issues/195)).

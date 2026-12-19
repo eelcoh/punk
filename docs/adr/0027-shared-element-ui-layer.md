@@ -122,6 +122,13 @@ There are two punk additions to elm-ui, and both render on both screens:
   selection, and the view highlights that row and marks it `inView`. On the
   web this is `scrollIntoView({block: "nearest"})`.
 
+There is one deliberate deviation from elm-ui. A plain `text` inside a `fill`
+parent wraps at the parent's width. In elm-ui only `paragraph` wraps, and a
+long `text` overflows. A terminal is narrow and has no horizontal scrolling,
+so overflow there means lost text. Porters from Elm should know this:
+`paragraph` still wraps several pieces of text as one flow, and a `text` in a
+`shrink` parent is still cut with `…`.
+
 `Element` has no terminal or browser type in it. Colours are `rgb`. Keys are
 one platform-neutral `Key` type (today's `Tui.Key`, moved into `Element`).
 
@@ -209,21 +216,73 @@ A view crosses the host boundary as typed data, not text. It is one frame
 record (`{ version, nodes, handlers }`) of Roc values that the host reads
 through the existing ABI, as the server host reads `Request` and `Response`:
 
+- `frame`: a counter that grows with every frame the app sends.
 - `version`: the format's major version, so a host refuses a frame it
   doesn't know instead of misdrawing it (it then shows an error line in the
   TUI and an error box on the web).
 - `nodes`: a flat list in tree order. Each node has a kind, a child count,
   its attributes (tagged values) and its text.
 - `handlers`: event attributes don't send the `msg` itself. Each one has an
-  index into a handler table that stays on the app side. The host reports
-  `(handler index, payload)`, for example the new text of an `Input.text`,
-  and the platform turns that into a `Msg` with the table of the frame it
-  belongs to. An event for an older frame is dropped.
+  index into a handler table. The host reports `(frame, handler index,
+  payload)`, for example the new text of an `Input.text`.
+
+The handler table lives in the platform's own TEA state on the Roc side,
+next to the model. Today's TUI `main.roc` already keeps its state that way:
+the host holds it as an opaque `Box(State)` and passes it back with every
+call, and the list of `Cmd`s waiting for an answer is kept there too. Every
+step stores the new frame's counter and its table (a list of
+`payload -> Msg` functions) in that state. An `event_for_host(state, frame,
+handler, payload)` call looks the handler up only when `frame` equals the
+stored counter. An event for an older frame, or with an index outside the
+table, changes nothing. So the host never holds a `Msg`, and the frame
+itself carries only data.
+
+**Frame size bound.** A frame has at most 65,536 nodes. Every attribute list
+and text has a bound too: 64 attributes per node and 64 KiB per text. A host
+that receives a frame over a bound doesn't draw it. It shows the error line
+(TUI) or the error box (web) that it uses for an unknown version, and it
+keeps the app running. So a runaway `view` can't stall or exhaust the host.
+The limits are constants of the format version.
 
 Every update sends a whole frame. The TUI redraws it. The web shim diffs it
 against the previous frame and changes only the DOM nodes that differ. A
 wasm-side diff can come later without changing apps. `View.to_host` and the
 text format go away.
+
+### No injection on the web
+
+With no `Html` escape hatch, a `view` must not be able to inject markup or
+script. The shim follows these rules, and the conformance suite checks them
+with hostile fixtures (`<script>`, `"><img onerror=...>`, `javascript:`,
+CSS escapes, ids like `shim-root`):
+
+- Text goes into the DOM only through `textContent` (and `value` for
+  `Input.text`). The shim never uses `innerHTML`, `outerHTML`,
+  `insertAdjacentHTML` or `document.write`.
+- Attributes come from a closed set of typed values: numbers, colours as
+  `rgb` numbers, booleans and enums. The shim writes them with
+  `element.style.setProperty` or typed DOM properties, never by building
+  strings of HTML or CSS. `Font.family` names are written as quoted CSS
+  strings with CSS escaping, and the generic families are enums.
+- v1 has no URLs at all: no links and no images. When they come, they get
+  their own scheme allowlist and a decision.
+- `Element.id name` becomes a prefixed DOM id (`punk-app-<name>`, with the
+  name restricted to `[A-Za-z0-9_-]`). So an app id can't collide with the
+  shim's own elements.
+- Event handlers are attached by the shim with `addEventListener`, never
+  as inline `on...` attributes. That also keeps ADR 0007's CSP without
+  `unsafe-inline`.
+
+### Accessibility
+
+On the web, inputs are real form elements: `Input.button` is a `<button>`,
+`Input.text` an `<input>`, and `Input.checkbox` an
+`<input type="checkbox">`. Every `Input` label becomes a real `<label for>`.
+`labelHidden "Search"` becomes an `aria-label`, which is why it exists. Focus
+is the browser's real focus, so screen readers and the keyboard behave as
+usual. In the TUI, labels are drawn as text next to the input.
+elm-ui's `Element.Region` (headings, navigation, main, landmarks) is not in
+v1. It is a follow-up.
 
 ### Migration from `View`
 
@@ -321,5 +380,7 @@ buttons 8 px apart and a checkbox, all laid out by flexbox.
   wasm app and DOM shim per this ADR.
 - **TUI capabilities** [#226](https://github.com/eelcoh/punk/issues/226):
   typed application commands and streaming work build on this TEA shape.
+- **Accessibility regions**: elm-ui's `Element.Region` (headings, nav,
+  main, aside, footer) on the web, drawn as plain elements in the TUI.
 - **Mouse in the TUI**: an additive `Mouse` event in ambit's tui API. Needs
   Eelco's OK, because it is an ambit API change.

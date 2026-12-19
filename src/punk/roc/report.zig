@@ -74,7 +74,7 @@ pub fn syntaxReport(gpa: Allocator, path: []const u8) Allocator.Error!?Report {
     const missing_manifest = std.mem.startsWith(u8, message, "P503:");
     const title = if (capability_error) "Capability Denied" else if (missing_manifest) "Missing Manifest" else "Syntax Error";
     const explanation = if (capability_error) "The project restricts an operation in " else if (missing_manifest) "A server app requires a punk.toml next to " else "There is a syntax error in ";
-    var report = try Report.initWithPath(gpa, title, explanation, path, ".", .fatal, if (missing_manifest) .build else .source);
+    var report = try Report.initWithPath(gpa, title, explanation, path, ".", .fatal);
     errdefer report.deinit();
     try report.document.addReflowingText(message);
     // A report with a source region gets its filename from that region.

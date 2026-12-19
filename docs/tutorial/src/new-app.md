@@ -143,7 +143,7 @@ it from another terminal:
 curl localhost:8080/hello
 # {"hello":"world"}
 curl localhost:8080/bye
-# {"error":"not found"}
+# {"title":"not found","status":404}
 ```
 
 Stop the server with Ctrl-C.

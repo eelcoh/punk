@@ -173,7 +173,7 @@ TOKEN="$header.$claims.$signature"
 
 ```sh
 curl -s localhost:8080/notes -d '{"title": "No token", "body": "..."}'
-# {"error":"this needs a valid token"}
+# {"title":"this needs a valid token","status":401}
 curl -s localhost:8080/notes -H "Authorization: Bearer $TOKEN" \
     -d '{"title": "Mine", "body": "from ada"}'
 # {"id":"...","title":"Mine","body":"from ada","created":"...","owner":"ada"}

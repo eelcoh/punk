@@ -3935,6 +3935,9 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
     const parsed = try std.json.parseFromSlice(std.json.Value, a, project.json, .{});
     const encoded = parsed.value.object.get("postgres_query_ir").?.array.items;
     try std.testing.expectEqual(@as(usize, 2), encoded.len);
+    try std.testing.expectEqual(encoded.len, project.query_sql.count());
+    try std.testing.expectEqualStrings("SELECT id, title FROM notes", project.query_sql.get(encoded[0].string).?);
+    try std.testing.expectEqualStrings("SELECT id, title FROM notes LIMIT 1", project.query_sql.get(encoded[1].string).?);
     try std.testing.expectEqualStrings(
         \\{"version":1,"operation":"select","table":"notes","columns":["id","title"],"first":false}
     , encoded[0].string);

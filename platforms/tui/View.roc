@@ -1,6 +1,15 @@
-## What the screen shows: a value the app's `view` gives, which the platform
-## draws with ratatui. A view is text, a list with a highlighted line, a
-## frame with a title around a view, or views above or beside each other:
+import Element
+import Font
+import Background
+import Border
+
+## Deprecated: use `Element` (ADR 0027). `View` stays for one release as a
+## thin layer that builds an `Element`, so a view written with it keeps
+## drawing the same; `view : Model -> View` reads as
+## `view : Model -> Element msg`.
+##
+## What the screen shows: text, a list with a highlighted line, a frame with
+## a title around a view, or views above or beside each other:
 ##
 ##     view : Model -> View
 ##     view model =
@@ -16,15 +25,10 @@
 ## (In this file the arguments are in Roc's order: the view a function works
 ## on comes first. punk passes it last, so `View.block "Books" v` is
 ## `block(v, "Books")` here.)
-View := [
-    Empty,
-    Paragraph(List(View.Line)),
-    Pick(I64, List(View.Line)),
-    Column(List(View)),
-    Row(List(View)),
-    Sized(I64, View),
-    Block(Str, View),
-].{
+View := [].{
+    ## What punk's `View` stands for: an element without events, of any
+    ## message.
+    Of(msg) : Element(msg)
 
     ## A line of text: spans, each with its own style.
     Line : List(Span)
@@ -56,42 +60,47 @@ View := [
     ]
 
     ## Nothing.
-    empty : View
-    empty = Empty
+    empty : () -> Element(msg)
+    empty = || Element.none()
 
     ## Plain text, one line per line of the text.
-    text : Str -> View
-    text = |t| Paragraph(List.map(Str.split_on(t, "\n"), |l| [plain(l)]))
+    text : Str -> Element(msg)
+    text = |t| paragraph(List.map(Str.split_on(t, "\n"), |l| [plain(l)]))
 
-    ## Lines of styled spans.
-    paragraph : List(Line) -> View
-    paragraph = |lines| Paragraph(lines)
+    ## Lines of styled spans, cut where they don't fit.
+    paragraph : List(Line) -> Element(msg)
+    paragraph = |lines| Element.column(List.map(lines, line), [Element.width(Element.fill), Element.height(Element.fill)])
 
-    ## A list of lines with one highlighted (shown reversed), scrolled so that
-    ## it is in sight. The first line is 0; a number outside the list
-    ## highlights nothing.
-    list : List(Line), I64 -> View
-    list = |lines, selected| Pick(selected, lines)
+    ## A list of lines with one highlighted, scrolled so that it is in sight.
+    ## The first line is 0; a number outside the list highlights nothing.
+    list : List(Line), I64 -> Element(msg)
+    list = |lines, selected| Element.column(
+        List.map_with_index(
+            lines,
+            |l, i| if i.to_i64_wrap() == selected Element.el(line(l), [Element.width(Element.fill), Element.in_view(), Background.color({ red: 255, green: 255, blue: 255 }), Font.color({ red: 0, green: 0, blue: 0 })]) else line(l),
+        ),
+        [Element.width(Element.fill), Element.height(Element.fill), Element.scrollbar_y()],
+    )
 
-    ## These views above each other, as Elm's `column`.
-    column : List(View) -> View
-    column = |views| Column(views)
+    ## These views above each other.
+    column : List(Element(msg)) -> Element(msg)
+    column = |views| Element.column(views, [Element.width(Element.fill), Element.height(Element.fill)])
 
-    ## These views beside each other, as Elm's `row`.
-    row : List(View) -> View
-    row = |views| Row(views)
+    ## These views beside each other.
+    row : List(Element(msg)) -> Element(msg)
+    row = |views| Element.row(views, [Element.width(Element.fill), Element.height(Element.fill)])
 
     ## This many rows high, in a `column`.
-    height : View, I64 -> View
-    height = |view, n| Sized(if n < 0 0 else n, view)
+    height : Element(msg), I64 -> Element(msg)
+    height = |view, n| Element.el(view, [Element.width(Element.fill), Element.height(Element.px(Element.clamp(n, 0, 65536) * 16))])
 
     ## This many columns wide, in a `row`.
-    width : View, I64 -> View
-    width = |view, n| Sized(if n < 0 0 else n, view)
+    width : Element(msg), I64 -> Element(msg)
+    width = |view, n| Element.el(view, [Element.height(Element.fill), Element.width(Element.px(Element.clamp(n, 0, 131072) * 8))])
 
     ## A frame with a title around the view.
-    block : View, Str -> View
-    block = |view, title| Block(title, view)
+    block : Element(msg), Str -> Element(msg)
+    block = |view, title| Element.el(view, [Element.width(Element.fill), Element.height(Element.fill), Border.width(1), Border.title(title)])
 
     ## A span: `View.span [View.bold, View.fg Yellow] "text"` in punk.
     span : Str, List(Attr) -> Span
@@ -124,63 +133,41 @@ View := [
     bg : Color -> Attr
     bg = |c| Bg(c)
 
-    ## The view as the host reads it: one node per line, children after
-    ## their parent (see `host/src/view.rs`).
-    to_host : View -> Str
-    to_host = |view| Str.join_with(encode(view, []), "\n")
+    line : Line -> Element(msg)
+    line = |spans| Element.row(List.map(spans, span_element), [])
 
-    encode : View, List(Str) -> List(Str)
-    encode = |view, out| match view {
-        Empty => List.append(out, "E")
-        Paragraph(lines) => encode_lines(lines, List.append(out, "P${List.len(lines).to_str()}"))
-        Pick(selected, lines) => encode_lines(lines, List.append(out, "I${List.len(lines).to_str()} ${selected.to_str()}"))
-        Column(views) => List.fold(views, List.append(out, "C${List.len(views).to_str()}"), |acc, v| encode(v, acc))
-        Row(views) => List.fold(views, List.append(out, "R${List.len(views).to_str()}"), |acc, v| encode(v, acc))
-        Sized(n, v) => encode(v, List.append(out, "Z${n.to_str()}"))
-        Block(title, v) => encode(v, List.append(out, "B${one_line(title)}"))
+    span_element : Span -> Element(msg)
+    span_element = |s| Element.el(Element.text(s.text), List.join_map(s.attrs, attribute))
+
+    attribute : Attr -> List(Element.Attribute(msg))
+    attribute = |attr| match attr {
+        Bold => [Font.bold()]
+        Dim => [Font.color({ red: 128, green: 128, blue: 128 })]
+        Italic => [Font.italic()]
+        Underline => [Font.underline()]
+        Reversed => [Background.color({ red: 255, green: 255, blue: 255 }), Font.color({ red: 0, green: 0, blue: 0 })]
+        Fg(c) => [Font.color(rgb(c))]
+        Bg(c) => [Background.color(rgb(c))]
     }
 
-    encode_lines : List(Line), List(Str) -> List(Str)
-    encode_lines = |lines, out| List.fold(
-        lines,
-        out,
-        |acc, l| List.fold(l, List.append(acc, "L${List.len(l).to_str()}"), |a, s| List.append(a, "S${attrs_to_host(s.attrs)}\t${one_line(s.text)}")),
-    )
-
-    one_line : Str -> Str
-    one_line = |t| t.replace_each("\n", " ").replace_each("\r", " ")
-
-    attrs_to_host : List(Attr) -> Str
-    attrs_to_host = |attrs| Str.join_with(List.map(attrs, attr_to_host), ",")
-
-    attr_to_host : Attr -> Str
-    attr_to_host = |attr| match attr {
-        Bold => "b"
-        Dim => "d"
-        Italic => "i"
-        Underline => "u"
-        Reversed => "r"
-        Fg(c) => "f${color_to_host(c)}"
-        Bg(c) => "g${color_to_host(c)}"
-    }
-
-    color_to_host : Color -> Str
-    color_to_host = |c| match c {
-        Black => "0"
-        Red => "1"
-        Green => "2"
-        Yellow => "3"
-        Blue => "4"
-        Magenta => "5"
-        Cyan => "6"
-        Gray => "7"
-        DarkGray => "8"
-        LightRed => "9"
-        LightGreen => "10"
-        LightYellow => "11"
-        LightBlue => "12"
-        LightMagenta => "13"
-        LightCyan => "14"
-        White => "15"
+    ## The terminal's sixteen colours, as xterm draws them.
+    rgb : Color -> Element.Color
+    rgb = |c| match c {
+        Black => { red: 0, green: 0, blue: 0 }
+        Red => { red: 205, green: 0, blue: 0 }
+        Green => { red: 0, green: 205, blue: 0 }
+        Yellow => { red: 205, green: 205, blue: 0 }
+        Blue => { red: 0, green: 0, blue: 238 }
+        Magenta => { red: 205, green: 0, blue: 205 }
+        Cyan => { red: 0, green: 205, blue: 205 }
+        Gray => { red: 229, green: 229, blue: 229 }
+        DarkGray => { red: 127, green: 127, blue: 127 }
+        LightRed => { red: 255, green: 0, blue: 0 }
+        LightGreen => { red: 0, green: 255, blue: 0 }
+        LightYellow => { red: 255, green: 255, blue: 0 }
+        LightBlue => { red: 92, green: 92, blue: 255 }
+        LightMagenta => { red: 255, green: 0, blue: 255 }
+        LightCyan => { red: 0, green: 255, blue: 255 }
+        White => { red: 255, green: 255, blue: 255 }
     }
 }

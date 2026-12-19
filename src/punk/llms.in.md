@@ -1329,7 +1329,8 @@ module Main exposing (Model, Msg, main)
 import Platform.Tui
 import Platform.Cmd
 import Platform.Sub
-import Platform.View
+import Platform.Element
+import Platform.Font
 import Platform.File
 
 
@@ -1369,9 +1370,10 @@ subscriptions _ =
     Sub.onKey Pressed
 
 
-view : Model -> View
+view : Model -> Element Msg
 view model =
-    View.column (List.map View.text model.books)
+    Element.column [Element.width Element.fill]
+        ([Element.el [Font.bold] (Element.text "Books")] ++ List.map Element.text model.books)
 ```
 
 `init` is a value. The platform asks for `subscriptions` again after each update.
@@ -1393,26 +1395,57 @@ File.read : Str -> (Result Str Str -> msg) -> Cmd msg -- only in the app's folde
 File.list : Str -> (Result (List Str) Str -> msg) -> Cmd msg -- "" is the folder; folders end in /
 Clock.now : (Int -> msg) -> Cmd msg -- milliseconds since 1970
 Clock.every : Int -> (Int -> msg) -> Sub msg -- every this many milliseconds, with the time
-View.text : Str -> View -- lines of plain text
-View.paragraph : List View.Line -> View -- View.Line = List View.Span
-View.list : Int -> List View.Line -> View -- the line at this index highlighted, kept in sight
-View.column, View.row : List View -> View -- above / beside each other, sharing the room
-View.height, View.width : Int -> View -> View -- this many rows (in a column) / columns (in a row)
-View.block : Str -> View -> View -- a frame with a title
-View.empty : View
-View.span : List View.Attr -> Str -> View.Span -- View.span [View.bold, View.fg Yellow] "text"
-View.plain : Str -> View.Span
-View.bold, View.dim, View.italic, View.underline, View.reversed : View.Attr
--- Black Red Green Yellow Blue Magenta Cyan Gray DarkGray
--- LightRed ... LightCyan White
-View.fg, View.bg : View.Color -> View.Attr
+Cmd.focus : Str -> Cmd msg -- focus the element with this Element.id
+Cmd.blur : Cmd msg
+-- Element (elm-ui's API, ADR 0027): the same view draws in the terminal and the browser.
+-- Lengths are pixels: the terminal draws 8 px as a column and 16 px as a row.
+Element.el : List (Element.Attribute msg) -> Element msg -> Element msg
+Element.row, Element.column, Element.paragraph : List (Element.Attribute msg) -> List (Element msg) -> Element msg
+Element.text : Str -> Element msg -- wraps in a fill parent, else is cut with …
+Element.none : Element msg
+Element.map : (a -> b) -> Element a -> Element b
+Element.width, Element.height : Element.Length -> Element.Attribute msg
+Element.fill, Element.shrink : Element.Length
+Element.px, Element.fillPortion : Int -> Element.Length
+Element.minimum, Element.maximum : Int -> Element.Length -> Element.Length
+Element.padding, Element.spacing : Int -> Element.Attribute msg
+Element.paddingXY, Element.spacingXY : Int -> Int -> Element.Attribute msg
+Element.paddingEach : { top : Int, right : Int, bottom : Int, left : Int } -> Element.Attribute msg
+Element.alignLeft, Element.centerX, Element.alignRight, Element.alignTop, Element.centerY, Element.alignBottom : Element.Attribute msg
+Element.scrollbarY : Element.Attribute msg -- its children scroll; the inView one stays in sight
+Element.inView : Element.Attribute msg
+Element.id : Str -> Element.Attribute msg -- for Cmd.focus, and to keep focus
+Element.rgb255 : Int -> Int -> Int -> Element.Color
+Element.rgb : Float -> Float -> Float -> Element.Color -- 0 to 1
+Font.bold, Font.italic, Font.underline, Font.strike : Element.Attribute msg
+Font.color : Element.Color -> Element.Attribute msg
+Font.size : Int -> Element.Attribute msg -- the browser only
+Font.alignLeft, Font.center, Font.alignRight : Element.Attribute msg
+Background.color : Element.Color -> Element.Attribute msg
+Border.width, Border.rounded : Int -> Element.Attribute msg
+Border.color : Element.Color -> Element.Attribute msg
+Border.title : Str -> Element.Attribute msg -- a title in the top of the frame
+Events.onClick, Events.onFocus, Events.onLoseFocus : msg -> Element.Attribute msg
+Events.onKey : (Tui.Key -> Maybe msg) -> Element.Attribute msg -- Nothing passes the key on
+Input.button : List (Element.Attribute msg) -> { onPress : Maybe msg, label : Element msg } -> Element msg
+Input.text : List (Element.Attribute msg) -> { onChange : Str -> msg, text : Str, placeholder : Maybe (Input.Placeholder msg), label : Input.Label msg } -> Element msg
+Input.checkbox : List (Element.Attribute msg) -> { onChange : Bool -> msg, icon : Bool -> Element msg, checked : Bool, label : Input.Label msg } -> Element msg
+Input.defaultCheckbox : Bool -> Element msg
+Input.placeholder : List (Element.Attribute msg) -> Element msg -> Input.Placeholder msg
+Input.labelLeft, Input.labelRight, Input.labelAbove : List (Element.Attribute msg) -> Element msg -> Input.Label msg
+Input.labelHidden : Str -> Input.Label msg
 ```
 
 A tag with arguments is a function, as in Elm: `File.read path Loaded`.
 Effects are commands: the app has no `!` functions; the platform does the
 work off the screen's thread and answers with a `Msg`. Keys, pastes, the
-terminal's size and timers come only through `subscriptions`: a key nothing
-listens to doesn't reach `update`. Like a server, a
+terminal's size and timers come only through `subscriptions`, and events of
+the view through its attributes. Focus belongs to the platform: Tab moves it
+through inputs and elements with `onClick` or `onKey`, Enter or Space presses
+a button, and a text input is edited where it is. A key goes to the focused
+input, then to `Events.onKey` of the focused element and its ancestors, then
+to `Sub.onKey`; a key nothing uses doesn't reach `update`. The old `View`
+module is deprecated and goes away in the next release. Like a server, a
 terminal app is not run with `punk app.punk`: a small Rust crate links it
 and tests it on ambit's sim (see `platforms/tui/README.md` and
 `examples/library/`). `compare` does not take `Str`; use `String.compare`

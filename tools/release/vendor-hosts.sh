@@ -16,7 +16,7 @@ sh tools/new/new.sh tui vendor-tui "$work/tui" >&2
 
 # Preserve the relative paths between punk's own crates, while excluding
 # build outputs and local test data from the archive.
-git archive --format=tar HEAD platforms/server platforms/tui > "$work/platforms.tar"
+git archive --format=tar HEAD platforms/server platforms/tui platforms/ui > "$work/platforms.tar"
 tar -xf "$work/platforms.tar" -C "$vendor"
 
 cd "$work/http/.punk/host"

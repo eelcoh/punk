@@ -114,6 +114,10 @@ print(f"Query IR parity: {count} example queries")
 PY_RENDER_QUERY
     (cd platforms/server/mongo && cargo test --locked)
     (cd platforms/tui/host && cargo test --locked)
+    # The Element layer (ADR 0027): its layout rules, and the copies of its
+    # modules in each UI platform.
+    (cd platforms/ui/layout && cargo test --locked)
+    sh test/ui/sync.sh
     ensure_compiler
     (cd test/server-abi && cargo test --locked)
 }
@@ -143,6 +147,8 @@ run_examples() {
     # library view.
     (cd examples/counter/.punk/host && cargo test --locked)
     (cd examples/library/.punk/host && cargo test --locked)
+    # The Element conformance fixtures (test/ui), on the sim terminal.
+    (cd test/ui/inputs/.punk/host && cargo test --locked)
     # The shopping list of the tutorial's terminal app.
     (cd examples/tutorial/shopping/.punk/host && PUNK="$root/zig-out/bin/punk" cargo test --locked)
 }

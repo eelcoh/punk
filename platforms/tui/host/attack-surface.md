@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-tui`, for x86_64-unknown-linux-gnu
 
-31 crates ship: 0 from this workspace, 31 from outside it with 172,041 lines of Rust. 17 more run at build time.
+30 crates ship: 0 from this workspace, 30 from outside it with 144,448 lines of Rust. 10 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -28,12 +28,11 @@ What each program built here contains, and what runs while it's built. Generated
 | itertools | 0.14.0 | crates.io | 13,422 | unsafe | - |
 | itoa | 1.0.19 | crates.io | 439 | unsafe | - |
 | kasuari | 0.4.13 | crates.io | 2,739 |  | - |
-| line-clipping | 0.3.8 | crates.io | 820 |  | - |
 | lru | 0.18.5 | crates.io | 2,940 | unsafe | - |
 | once_cell | 1.21.4 | crates.io | 2,381 | unsafe | - |
 | pin-project-lite | 0.2.18 | crates.io | 1,686 | unsafe | - |
+| punk-ui-layout | 0.1.0 | path | 1,094 |  | - |
 | ratatui-core | 0.1.2 | crates.io | 23,757 |  | - |
-| ratatui-widgets | 0.3.2 | crates.io | 27,867 |  | - |
 | ryu | 1.0.23 | crates.io | 2,620 | unsafe | - |
 | static_assertions | 1.1.0 | crates.io | 1,095 | unsafe | - |
 | strum | 0.28.0 | crates.io | 337 |  | - |
@@ -46,17 +45,10 @@ What each program built here contains, and what runs while it's built. Generated
 
 | build time | version | from | lines | may use |
 |---|---|---|--:|---|
-| darling | 0.24.1 | crates.io | 215 |  |
-| darling_core | 0.24.1 | crates.io | 10,142 |  |
-| darling_macro | 0.24.1 | crates.io | 33 | proc macro |
 | heck | 0.5.0 | crates.io | 769 |  |
-| ident_case | 1.0.1 | crates.io | 154 |  |
-| indoc | 2.0.8 | crates.io | 703 | proc macro |
-| instability | 0.3.14 | crates.io | 1,026 | proc macro |
 | proc-macro2 | 1.0.107 | crates.io | 5,596 | unsafe, env, fs, process, terminate |
 | quote | 1.0.47 | crates.io | 2,439 | env, process |
 | rustversion | 1.0.23 | crates.io | 1,134 | proc macro, env, fs, process, terminate |
-| strsim | 0.11.1 | crates.io | 1,109 |  |
 | strum_macros | 0.28.0 | crates.io | 3,590 | proc macro, env |
 | syn | 2.0.119 | crates.io | 47,885 | unsafe |
 | syn | 3.0.10 | crates.io | 49,524 | unsafe |

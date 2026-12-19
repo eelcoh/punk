@@ -3,7 +3,10 @@ module Main exposing (Model, Msg, main)
 import Platform.Tui
 import Platform.Cmd
 import Platform.Sub
-import Platform.View
+import Platform.Element
+import Platform.Font
+import Platform.Background
+import Platform.Border
 import Platform.File
 import Json.Decode as D
 
@@ -375,7 +378,7 @@ sortLabel sort =
 
 -- VIEW
 
-view : Model -> View
+view : Model -> Element Msg
 view model =
     books =
         shown model
@@ -386,30 +389,42 @@ view model =
     count =
         List.length books
 
-    View.column
-        [ View.height
-            1
-            (View.paragraph
-                [[View.span [View.bold] "Crossload", View.plain " · Books"]]
+    Element.column [Element.width Element.fill, Element.height Element.fill]
+        [ Element.row []
+            [ Element.el [Font.bold] (Element.text "Crossload")
+            , Element.text " · Books"
+            ]
+        , infoLine model count total
+        , Element.el
+            [ Element.width Element.fill
+            , Element.height Element.fill
+            , Border.width 1
+            , Border.title (libraryTitle count total)
+            ]
+            (Element.column
+                [ Element.width Element.fill
+                , Element.height Element.fill
+                , Element.scrollbarY
+                ]
+                (List.indexedMap (bookLine model) books)
             )
-        , View.height 1 (View.paragraph [infoLine model count total])
-        , View.block
-            (libraryTitle count total)
-            (View.list model.selected (List.map (bookLine model) books))
-        , View.height
-            1
-            (View.paragraph [[View.span [View.fg Yellow] model.status]])
-        , View.height 1 (View.paragraph [[View.span [View.dim] "↑↓ move · Space mark · a all · s sort · / search · q quit"]])
+        , Element.el
+            [ Element.height (Element.px 16)
+            , Font.color yellow
+            ]
+            (Element.text model.status)
+        , Element.el [Font.color gray] (Element.text "↑↓ move · Space mark · a all · s sort · / search · q quit")
         ]
 
 
-infoLine : Model -> Int -> Int -> View.Line
+infoLine : Model -> Int -> Int -> Element Msg
 infoLine model count total =
     if model.searching then
-        [ View.span [View.fg Cyan] "/"
-        , View.plain model.query
-        , View.span [View.fg Cyan] "▏"
-        ]
+        Element.row []
+            [ Element.el [Font.color cyan] (Element.text "/")
+            , Element.text model.query
+            , Element.el [Font.color cyan] (Element.text "▏")
+            ]
 
     else
         matching =
@@ -422,10 +437,12 @@ infoLine model count total =
         marked =
             List.length model.marked
 
-        [ View.span [View.bold] "All books"
-        , View.plain "${matching}  ${String.fromInt count} of ${String.fromInt total} · ${sortLabel model.sort}"
-        ]
-            ++ (if marked > 0 then [View.span [View.fg Green] "  ✓ ${String.fromInt marked} marked"] else [])
+        Element.row []
+            ([ Element.el [Font.bold] (Element.text "All books")
+            , Element.text "${matching}  ${String.fromInt count} of ${String.fromInt total} · ${sortLabel model.sort}"
+            ]
+                ++ (if marked > 0 then [Element.el [Font.color green] (Element.text "  ✓ ${String.fromInt marked} marked")] else [])
+            )
 
 
 libraryTitle : Int -> Int -> Str
@@ -437,8 +454,11 @@ libraryTitle count total =
         " Library · ${String.fromInt count} of ${String.fromInt total} "
 
 
-bookLine : Model -> Book -> View.Line
-bookLine model b =
+{-| One book on one line. The highlighted one has the selection's colours,
+and its list keeps it in sight.
+-}
+bookLine : Model -> Int -> Book -> Element Msg
+bookLine model index b =
     -- The frame takes two columns, the mark and the places eight.
     room =
         model.width - 10
@@ -446,31 +466,75 @@ bookLine model b =
     titleWidth =
         max 10 (room * 55 // 100)
 
-    [ if List.member b.id model.marked then
-          View.span [View.fg Green] "✓"
+    highlight =
+        if index == model.selected then
+            [ Element.width Element.fill
+            , Element.inView
+            , Background.color selection
+            , Font.color white
+            ]
 
-      else
-          View.plain " "
-    , View.plain " "
-    , presence b.local
-    , View.plain " "
-    , presence b.kobo
-    , View.plain " "
-    , presence b.crossPoint
-    , View.plain " "
-    , View.plain (fit (titleWidth - 1) b.title)
-    , View.plain " "
-    , View.span [View.dim] (fit (room - titleWidth) b.author)
-    ]
+        else
+            [Element.width Element.fill]
+
+    Element.row highlight
+        [ if List.member b.id model.marked then
+              Element.el [Font.color green] (Element.text "✓")
+
+          else
+              Element.text " "
+        , Element.text " "
+        , presence b.local
+        , Element.text " "
+        , presence b.kobo
+        , Element.text " "
+        , presence b.crossPoint
+        , Element.text " "
+        , Element.text (fit (titleWidth - 1) b.title)
+        , Element.text " "
+        , Element.el
+            [Font.color gray]
+            (Element.text (fit (room - titleWidth) b.author))
+        ]
 
 
-presence : Bool -> View.Span
+presence : Bool -> Element Msg
 presence here =
     if here then
-        View.span [View.fg Green] "●"
+        Element.el [Font.color green] (Element.text "●")
 
     else
-        View.plain "·"
+        Element.text "·"
+
+
+green : Element.Color
+green =
+    Element.rgb255 0 205 0
+
+
+yellow : Element.Color
+yellow =
+    Element.rgb255 205 205 0
+
+
+cyan : Element.Color
+cyan =
+    Element.rgb255 0 205 205
+
+
+gray : Element.Color
+gray =
+    Element.rgb255 127 127 127
+
+
+white : Element.Color
+white =
+    Element.rgb255 255 255 255
+
+
+selection : Element.Color
+selection =
+    Element.rgb255 0 95 135
 
 
 -- DECODING

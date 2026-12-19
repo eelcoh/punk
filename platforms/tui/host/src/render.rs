@@ -50,12 +50,16 @@ fn convert(frame: &Frame, at: usize, roles: &mut Vec<Role>) -> layout::Node {
             let label = node.attr(tag::LABEL).map_or(3, |a| a.a);
             if label == 3 {
                 roles.push(role(Part::Field));
-                let mut field = field_node(node, true);
+                let mut field = field_node(node, false);
                 styled(&mut field, node);
                 return field;
             }
             roles.push(role(Part::Wrapper));
             let mut wrapper = wrapper_node(node, label);
+            // As in elm-ui, a text input fills the width unless it is given one.
+            if !node.has(tag::WIDTH) {
+                wrapper.width = layout::Size::new(layout::Length::Fill(1));
+            }
             let mut label_node = node.children.first().map(|&c| convert(frame, c, roles));
             roles.push(role(Part::Field));
             let mut field = field_node(node, wrapper.width.length == layout::Length::Shrink);
@@ -158,7 +162,7 @@ fn wrapper_node(node: &Node, label: i64) -> layout::Node {
 }
 
 /// The line of a text input: one row, as wide as the space it gets (20 columns when it is
-/// asked to shrink).
+/// asked to shrink; without a width it fills, as in elm-ui).
 fn field_node(node: &Node, shrink: bool) -> layout::Node {
     let mut field = layout::Node::new(layout::Kind::El, Vec::new());
     field.width = layout::Size::new(if shrink {

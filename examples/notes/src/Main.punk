@@ -47,8 +47,8 @@ type alias Settings =
 -- The tables, and the types of their rows, are in `Tables.punk`.
 
 userIdText : UserId -> Str
-userIdText (UserId text) =
-    text
+userIdText (UserId id) =
+    id
 
 
 type alias User =

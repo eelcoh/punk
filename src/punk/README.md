@@ -277,6 +277,11 @@ are: one line per `!` call.
 
 ## Roc compatibility (step 4)
 
+Like Elm, punk rejects shadowing. A parameter, pattern variable, or local
+binding cannot reuse an in-scope name, including a module-level definition.
+If a module defines `message = "outer"`, `render message = message` reports
+`duplicate definition` at the parameter in the `.punk` source.
+
 punk and Roc modules can use each other. When a `.punk` file imports a
 module, the translator reads that module first (`Foo.punk` next to the file;
 `Platform.Stdout` in the directory of the platform the app header names, and

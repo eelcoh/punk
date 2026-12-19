@@ -8,12 +8,13 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server`, for x86_64-unknown-linux-gnu
 
-22 crates ship: 0 from this workspace, 22 from outside it with 82,235 lines of Rust. 5 more run at build time.
+28 crates ship: 0 from this workspace, 28 from outside it with 249,076 lines of Rust. 5 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
 | ambit-caps | 0.1.0 | git github.com/eelcoh/ambit | 73 |  | - |
 | ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 | unsafe, terminate | - |
+| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,942 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
 | block-buffer | 0.12.1 | crates.io | 656 | unsafe | - |
 | bytes | 1.12.2 | crates.io | 9,076 | unsafe, terminate | - |
@@ -28,12 +29,17 @@ What each program built here contains, and what runs while it's built. Generated
 | http | 1.5.0 | crates.io | 13,051 | unsafe | - |
 | hybrid-array | 0.4.15 | crates.io | 2,978 | unsafe | - |
 | itoa | 1.0.19 | crates.io | 439 | unsafe | - |
+| libc | 0.2.191 | crates.io | 121,871 | unsafe | env, process |
+| memchr | 2.8.4 | crates.io | 13,468 | unsafe | - |
 | once_cell | 1.21.4 | crates.io | 2,381 | unsafe | - |
 | pin-project-lite | 0.2.18 | crates.io | 1,686 | unsafe | - |
+| serde_core | 1.0.230 | crates.io | 10,935 | unsafe | env, fs, process |
+| serde_json | 1.0.157 | crates.io | 16,740 | unsafe | env, fs |
 | sha2 | 0.11.2 | crates.io | 2,946 | unsafe | - |
 | tracing | 0.1.44 | crates.io | 6,832 | unsafe | - |
 | tracing-core | 0.1.36 | crates.io | 5,617 | unsafe | - |
 | typenum | 1.20.1 | crates.io | 17,271 |  | - |
+| zmij | 1.0.23 | crates.io | 1,885 | unsafe | env, process, terminate |
 
 | build time | version | from | lines | may use |
 |---|---|---|--:|---|
@@ -45,12 +51,13 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server`, for x86_64-unknown-hermit
 
-22 crates ship: 0 from this workspace, 22 from outside it with 82,235 lines of Rust. 5 more run at build time.
+23 crates ship: 0 from this workspace, 23 from outside it with 84,177 lines of Rust. 5 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
 | ambit-caps | 0.1.0 | git github.com/eelcoh/ambit | 73 |  | - |
 | ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 | unsafe, terminate | - |
+| ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,942 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
 | block-buffer | 0.12.1 | crates.io | 656 | unsafe | - |
 | bytes | 1.12.2 | crates.io | 9,076 | unsafe, terminate | - |

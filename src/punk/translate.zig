@@ -292,7 +292,12 @@ fn checkManifest(e: *Emitter, items: []const Item, r: Resolver) Error!void {
 /// What the module at `src` does that a manifest has to allow (K6,
 /// capabilities.zig), and the modules of the program it imports (`Notes`,
 /// `Domain.Activity`), to find theirs.
-pub const Uses = struct { uses: []const capabilities.Use, imports: []const []const u8 };
+pub const Uses = struct {
+    uses: []const capabilities.Use,
+    imports: []const []const u8,
+    tables: []const Emitter.ProgramTable,
+    query_ir: []const query.EmittedIr,
+};
 
 pub fn usesWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: ?Resolver) Error!Uses {
     const toks = try lex(arena, src, diag);
@@ -300,7 +305,8 @@ pub fn usesWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: 
     const items = try p.parseModule();
     try checkImportAliases(arena, src, items, diag);
     try renamePackages(arena, items, resolver);
-    var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
+    var ir: std.ArrayList(query.EmittedIr) = .empty;
+    var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver, .query_ir = &ir };
     try e.emitModule(items);
     try capabilities.collect(&e, items);
     var imports: std.ArrayList([]const u8) = .empty;
@@ -309,7 +315,7 @@ pub fn usesWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: 
         const imp = Emitter.parseImport(item.kind.raw) orelse continue;
         if (imp.package == null) try imports.append(arena, imp.module);
     }
-    return .{ .uses = capabilities.inSourceOrder(e.uses.items), .imports = imports.items };
+    return .{ .uses = capabilities.inSourceOrder(e.uses.items), .imports = imports.items, .tables = e.program_tables.items, .query_ir = ir.items };
 }
 
 /// Checks that two different imports in the same module do not bind the same
@@ -2590,6 +2596,8 @@ pub const Emitter = struct {
     /// the modules it imports (at any depth), once each. The app's
     /// `schema.sql` holds them (migrate.zig).
     program_tables: std.ArrayListUnmanaged(ProgramTable) = .empty,
+    /// Collect checked query encodings during program capability analysis.
+    query_ir: ?*std.ArrayList(query.EmittedIr) = null,
     /// The migrations of the tables of imported modules.
     imported_migrations: std.ArrayListUnmanaged(migrate.MigrateDecl) = .empty,
     /// Where an error points when its text is in another module (a table
@@ -2611,7 +2619,7 @@ pub const Emitter = struct {
     /// before imported ones so `schema.sql` order stays stable.
     pub fn addProgramTable(e: *Emitter, t: *const query.Table, at: []const u8, own: bool) Error!void {
         for (e.program_tables.items) |p| if (std.mem.eql(u8, p.table.plain(), t.plain())) {
-            if (own or p.own) return e.errAtRule(at, .table_decl, try std.fmt.allocPrint(e.a, "there is already a table '{s}' in this program", .{t.decl.name}));
+            if (own or p.own or !p.table.sameStorageColumns(t)) return e.errAtRule(at, .table_decl, try std.fmt.allocPrint(e.a, "there is already a table '{s}' in this program", .{t.decl.name}));
             return;
         };
         const entry: ProgramTable = .{ .table = t, .at = at, .own = own };

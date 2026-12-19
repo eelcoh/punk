@@ -1,0 +1,17 @@
+[app]
+name = "pg-smoke"
+platform = "server"
+main = "src/Main.punk"
+
+[packages]
+Json = "json"
+
+[capabilities]
+clock = true
+random = true
+log = true
+kv = false
+files = "none"
+
+[capabilities.postgres]
+items = ["read", "insert"]

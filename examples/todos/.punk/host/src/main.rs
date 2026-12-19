@@ -11,6 +11,8 @@ use punk_server::Settings;
 use punk_server_postgres::{Config, Owner, Postgres};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // containerd's shim may run this binary as its microVM runtime (ADR 0020).
+    punk_server::microvm::exit_if_runtime_call();
     ambit_server_native::init_tracing();
 
     let url =

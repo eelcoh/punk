@@ -25,6 +25,17 @@ pub(crate) fn get_interrupt_handlers() -> HashMap<InterruptLine, InterruptHandle
 	let mut handlers: HashMap<InterruptLine, InterruptHandlerQueue, RandomState> =
 		HashMap::with_hasher(RandomState::with_seeds(0, 0, 0, 0));
 
+	// punk: COM1 input (IRQ 4) for the guest's stdin. Upstream registers it only
+	// in the PCI interrupt table, so without `pci` (Firecracker) stdin never
+	// received anything.
+	#[cfg(target_arch = "x86_64")]
+	{
+		use crate::kernel::serial::get_serial_handler;
+		let (irq_number, handler) = get_serial_handler();
+
+		handlers.entry(irq_number).or_default().push_back(handler);
+	}
+
 	#[cfg(any(
 		all(target_arch = "riscv64", feature = "gem-net", not(feature = "pci")),
 		feature = "virtio-net",

@@ -250,11 +250,14 @@ index 56191a0..8d35d4d 100644
      Sim.equal! 404 (Sim.request! (as! "ada" "DELETE" path "")).status
 
 diff --git a/src/capabilities.json b/src/capabilities.json
-index 6699fa2..68fe83f 100644
 --- a/src/capabilities.json
 +++ b/src/capabilities.json
-@@ -9,18 +9,18 @@
+@@ -9,21 +9,21 @@
      }
+   },
+   "postgres_schema": {
+-    "notes": {"id": { "type": "uuid", "nullable": false }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }, "owner": { "type": "str", "nullable": false }}
++    "notes": {"id": { "type": "uuid", "nullable": false }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }, "owner": { "type": "str", "nullable": false }, "private": { "type": "bool", "nullable": false }}
    },
    "uses": [
 -    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 94 },

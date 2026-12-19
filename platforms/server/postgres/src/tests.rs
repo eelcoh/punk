@@ -851,6 +851,15 @@ fn grant_sql_from_capabilities_grants_only_declared_operations() {
         "P0502"
     );
 
+    let bad_ir = r#"{"platform":"server","capabilities":{"postgres":{"notes":["read"]}},"postgres_query_ir":["{\"version\":2}"]}"#;
+    let error = grant_sql_from_capabilities("\"public\"", "notes_app", bad_ir).unwrap_err();
+    assert_eq!(error.code, "P0502");
+    assert!(
+        error
+            .to_string()
+            .contains("postgres_query_ir[0]: unsupported query IR version 2")
+    );
+
     // An empty `{}` (written by build.rs when capabilities.json is missing) is refused instead
     // of silently revoking every table privilege.
     assert_eq!(

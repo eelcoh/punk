@@ -14,6 +14,10 @@ done
 prefix=$(cd "$(dirname "$self")/.." && pwd)
 compiler=$prefix/libexec/punk
 run_project() {
+    if [ -n "${PUNK_PREBUILT_SERVER_HOSTS:-}" ] && [ "$1" != run ] &&
+        [ "$("$prefix/libexec/punk-project" "$compiler" platform-name)" = server ]; then
+        exec "$prefix/libexec/punk-project" "$compiler" "$@"
+    fi
     host=.punk/host
     if [ -f "$host/.cargo/punk-vendor-version" ] && [ ! -e "$host/vendor" ]; then
         version=$(cat "$host/.cargo/punk-vendor-version")

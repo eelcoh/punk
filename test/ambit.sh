@@ -11,6 +11,19 @@ python3 test/ambit-pins.py "$(sh tools/new/ambit-rev.sh "$root")"
 if [ "${1:-}" = --pins-only ]; then
     exit 0
 fi
+# Cackle builds the Postgres crate in isolation. Check compiler and renderer
+# fixture and keyword consistency before entering that sandbox.
+cmp src/punk/query-ir-direct.tsv platforms/server/postgres/tests/fixtures/query-ir-direct.tsv
+cmp src/punk/query-ir-direct-schema.json platforms/server/postgres/tests/fixtures/query-ir-direct-schema.json
+python3 - <<'CHECK_QUERY_IR'
+import re
+from pathlib import Path
+
+zig = Path("src/punk/query.zig").read_text().split("const sql_keywords = ", 1)[1].split("};", 1)[0]
+rust = Path("platforms/server/postgres/src/query_ir.rs").read_text().split("const KEYWORDS:", 1)[1].split("];", 1)[0]
+if re.findall(r'"([^"]+)"', zig) != re.findall(r'"([^"]+)"', rust):
+    raise SystemExit("The query IR renderer's SQL keywords differ from the compiler's")
+CHECK_QUERY_IR
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/ambit}"
 case "$CARGO_TARGET_DIR" in
     /*) ;;
@@ -24,6 +37,7 @@ for dir in \
     platforms/server/postgres \
     platforms/server/mongo \
     platforms/server/hermit \
+    platforms/server/microvm \
     platforms/tui/host; do
     echo "=== cargo ambit check: $dir ==="
     (cd "$dir" && cargo ambit check)

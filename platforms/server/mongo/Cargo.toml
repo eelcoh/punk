@@ -11,7 +11,7 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
-ambit-lockdown = { git = "https://github.com/eelcoh/ambit", rev = "64ec22f1b3c665e4f405bed919521b70e79e92a4" }
+ambit-lockdown = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c5edb238f2a4adab3ba299969502" }
 mongodb = { version = "3", default-features = false, features = ["rustls-tls", "compat-3-3-0", "bson-3"] }
 punk-server = { path = "../host" }
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }

@@ -1,6 +1,9 @@
 name: MicroVM deployment spike
 
 on:
+  # Weekly: the Hermit stack-overflow checks under Firecracker (#267).
+  schedule:
+    - cron: '23 4 * * 1'
   workflow_dispatch:
     inputs:
       guest:
@@ -10,6 +13,8 @@ on:
           - shortener
           - minimal
           - exit-status
+          - oci
+          - hermit-stack
         default: shortener
 
 permissions:
@@ -21,6 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
+      # A scheduled run has no inputs: it runs the hermit-stack checks.
+      GUEST: ${{ inputs.guest || 'hermit-stack' }}
       HERMIT_LOADER_SHA256: 56d1395067c076f97a03f384811eb7c6cf9092dff622a72677e5799bfcf88262
     steps:
       - name: Record host and verify the Firecracker release
@@ -78,8 +85,6 @@ jobs:
         with:
           cache-outputs: 'true'
       - name: Build the compiler and selected Hermit guest
-        env:
-          GUEST: ${{ inputs.guest }}
         shell: bash
         run: |
           host=examples/shortener-mongo/.punk/host
@@ -92,14 +97,47 @@ jobs:
                   --locked --release --target x86_64-unknown-hermit
               exit 0
           fi
+          if [ "$GUEST" = oci ]; then
+              # The microVM runtime passes no PROBE variable: one probe per mode.
+              mkdir -p "$RUNNER_TEMP/probes"
+              for mode in exit-0 exit-3 panic wait; do
+                  PROBE_MODE=$mode cargo +"$rust" build --manifest-path test/hermit-boot-probe/Cargo.toml \
+                      --locked --release --target x86_64-unknown-hermit
+                  cp "$CARGO_TARGET_DIR/x86_64-unknown-hermit/release/boot_probe" \
+                      "$RUNNER_TEMP/probes/boot_probe-$mode"
+              done
+              # The node's runtime (libexec/punk-microvm).
+              cargo +"$rust" build --locked --release --manifest-path platforms/server/microvm/Cargo.toml
+          fi
           zig build
           export PUNK="$PWD/zig-out/bin/punk"
+          # test/hermit-stack.sh builds its app and probe itself.
+          [ "$GUEST" != hermit-stack ] || exit 0
+          if [ "$GUEST" = oci ]; then
+              # test/microvm's app (GET /hello, one declared setting) as a fresh `punk new server`.
+              (cd "$RUNNER_TEMP" && "$PUNK" new server oci-app > /dev/null)
+              cp test/microvm/Main.punk "$RUNNER_TEMP/oci-app/src/Main.punk"
+              host="$RUNNER_TEMP/oci-app/.punk/host"
+              sed -i 's/^pub const SETTINGS: &\[&str\] = &\[\];$/pub const SETTINGS: \&[\&str] = \&["MARKER"];/' "$host/src/lib.rs"
+              grep -Fx 'pub const SETTINGS: &[&str] = &["MARKER"];' "$host/src/lib.rs"
+          fi
           cd "$host"
           # The QEMU example selects the PCI driver at compile time. Use the
           # upstream Firecracker-style MMIO transport for this comparison.
           sed -i 's/"acpi", "pci", "tcp"/"tcp"/' Cargo.toml
-          grep -E '^hermit = .*features = \["tcp", "dhcpv4", "dns", "virtio-net"\]' Cargo.toml
+          if [ "$GUEST" = oci ]; then
+              # The microVM runtime gives the guest the pod's address as boot arguments,
+              # which the kernel only reads without DHCP (ADR 0020, decision 5).
+              sed -i 's/"tcp", "dhcpv4", "dns"/"tcp", "dns"/' Cargo.toml
+              grep -E '^hermit = .*features = \["tcp", "dns", "virtio-net"\]' Cargo.toml
+          else
+              grep -E '^hermit = .*features = \["tcp", "dhcpv4", "dns", "virtio-net"\]' Cargo.toml
+          fi
           cargo build --locked --release --target x86_64-unknown-hermit
+          if [ "$GUEST" = oci ]; then
+              # The same app for Linux: its binary is also its own runtime.
+              cargo build --locked --release
+          fi
 
       - name: Verify the Hermit Firecracker loader
         shell: bash
@@ -110,7 +148,7 @@ jobs:
 
       - name: Boot the minimal Hermit guest under Firecracker
         id: firecracker-probe
-        if: inputs.guest == 'minimal'
+        if: env.GUEST == 'minimal'
         shell: bash
         run: |
           if ! grep -Fxq 'KVM available: API version 12' "$RUNNER_TEMP/microvm-results/kvm.txt"; then
@@ -143,7 +181,7 @@ jobs:
           grep -Fxq 'punk-hermit-ready' < <(tr -d '\r' < "$log")
 
       - name: Boot the same minimal guest under QEMU/KVM
-        if: ${{ !cancelled() && inputs.guest == 'minimal' && steps.firecracker-probe.outcome != 'skipped' }}
+        if: ${{ !cancelled() && env.GUEST == 'minimal' && steps.firecracker-probe.outcome != 'skipped' }}
         shell: bash
         env:
           QEMU_LOADER_SHA256: 185f7ec843a18484aa72182eca77ff3e070c041a8ea35f2b1b415308d673d549
@@ -173,7 +211,7 @@ jobs:
           grep -Fxq 'punk-hermit-ready' < <(tr -d '\r' < "$log")
 
       - name: Tell the guest's exit status from a VMM failure under Firecracker
-        if: inputs.guest == 'exit-status'
+        if: env.GUEST == 'exit-status'
         shell: bash
         run: |
           if ! grep -Fxq 'KVM available: API version 12' "$RUNNER_TEMP/microvm-results/kvm.txt"; then
@@ -204,8 +242,48 @@ jobs:
           grep -Fxq 'boot-probe: mode=panic' < <(tr -d '\r' < "$out/panic.serial")
           check bad-kernel vmm-failed 1 "$RUNNER_TEMP/no-such-kernel" ''
 
+      - name: Run punk images as microVMs through containerd, the app binary as runtime
+        if: env.GUEST == 'oci'
+        shell: bash
+        run: |
+          if ! grep -Fxq 'KVM available: API version 12' "$RUNNER_TEMP/microvm-results/kvm.txt"; then
+              echo 'KVM is unavailable: the containerd proof needs a booting guest.'
+              exit 1
+          fi
+          ctr --version
+          containerd-shim-runc-v2 -v || true
+          # CNI plugins for `ctr run --cni`: a bridge with host-local addresses.
+          version=v1.10.0
+          sha256=ce8603d6a1bd448efba5bd6dc44f38dce349f821aa57e1bb354b52628ebf1853
+          archive="$RUNNER_TEMP/cni-plugins-$version.tgz"
+          curl -fsSL "https://github.com/containernetworking/plugins/releases/download/$version/cni-plugins-linux-amd64-$version.tgz" -o "$archive"
+          printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check
+          sudo mkdir -p /opt/cni/bin /etc/cni/net.d
+          sudo tar -xzf "$archive" -C /opt/cni/bin ./bridge ./host-local ./loopback
+          printf '%s\n' '{"cniVersion": "1.0.0", "name": "punk-microvm", "plugins": [{"type": "bridge", "bridge": "punkcni0", "isGateway": true, "ipMasq": false, "ipam": {"type": "host-local", "ranges": [[{"subnet": "10.89.0.0/24"}]], "routes": [{"dst": "0.0.0.0/0"}]}}]}' |
+              sudo tee /etc/cni/net.d/10-punk-microvm.conflist > /dev/null
+          target="$RUNNER_TEMP/hermit-target"
+          bash test/microvm.sh "$FIRECRACKER_BIN" "$RUNNER_TEMP/hermit-loader-x86_64-linux" \
+              "$target/x86_64-unknown-hermit/release/oci-app" "$target/release/oci-app" \
+              "$target/release/punk-microvm" "$RUNNER_TEMP/probes" \
+              "$RUNNER_TEMP/microvm-results/oci"
+
+      - name: A request stack overflow ends only that request on Hermit under Firecracker
+        if: env.GUEST == 'hermit-stack'
+        shell: bash
+        run: |
+          if ! grep -Fxq 'KVM available: API version 12' "$RUNNER_TEMP/microvm-results/kvm.txt"; then
+              echo 'KVM is unavailable: the Firecracker stack checks need a booting guest.'
+              exit 1
+          fi
+          sudo apt-get update -q
+          sudo apt-get install -y -q dnsmasq-base
+          HERMIT_STACK_VMM=firecracker FIRECRACKER="$FIRECRACKER_BIN" \
+              FIRECRACKER_LOADER="$RUNNER_TEMP/hermit-loader-x86_64-linux" PORT=8080 \
+              sh test/hermit-stack.sh 2>&1 | tee "$RUNNER_TEMP/microvm-results/hermit-stack.txt"
+
       - name: Measure the Hermit Mongo shortener under Firecracker
-        if: inputs.guest == 'shortener'
+        if: env.GUEST == 'shortener'
         shell: bash
         run: |
           if ! grep -Fxq 'KVM available: API version 12' "$RUNNER_TEMP/microvm-results/kvm.txt"; then

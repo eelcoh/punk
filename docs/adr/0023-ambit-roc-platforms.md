@@ -141,7 +141,9 @@ path; no core crate depends on it. It contains:
 8. **Platform goals of `ambit-roc`:** `server` as the main platform with three
    deployment targets (container, Hermit unikernel, microVM per #8 and the
    ADR 0020 spike), and separately `tui` and `cli`. Each backend implements the
-   full platform contract, as ambit already requires.
+   full platform contract, as ambit already requires. The microVM backend
+   includes the OCI runtime that containerd's runc-v2 shim calls; every server
+   binary carries it ([ADR 0020, one runtime in the app binary](0020-microvm-deployment.md#amendment-one-runtime-in-the-app-binary)).
 9. **Migration in steps,** each a separate PR pair with punk CI green and the
    golden tests unchanged:
    1. move `roc-abi` (no behaviour change; punk pins `ambit-roc` by rev);

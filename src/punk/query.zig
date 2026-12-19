@@ -154,6 +154,15 @@ pub const Table = struct {
         return if (t.sql[0] == '"') t.sql[1 .. t.sql.len - 1] else t.sql;
     }
 
+    pub fn sameStorageColumns(t: *const Table, other: *const Table) bool {
+        if (t.columns.len != other.columns.len) return false;
+        for (t.columns, other.columns) |left, right| {
+            if (!std.mem.eql(u8, left.plain, right.plain) or
+                !left.ty.storage().eql(right.ty.storage())) return false;
+        }
+        return true;
+    }
+
     pub fn column(t: *const Table, name: []const u8) ?*const Column {
         for (t.columns) |*c| if (std.mem.eql(u8, c.name, name)) return c;
         return null;
@@ -584,6 +593,30 @@ const Step = struct {
     }
 };
 
+/// The v1 wire shape for a direct read. More pipeline clauses will extend
+/// this model as their checked expressions are captured by the emitter.
+const DirectReadIr = struct {
+    version: u8 = 1,
+    operation: enum { select } = .select,
+    table: []const u8,
+    columns: []const []const u8,
+    first: bool,
+};
+
+/// One compiler emission, before the legacy SQL is escaped for Roc.
+pub const EmittedIr = struct {
+    encoded: []const u8,
+    sql: []const u8,
+};
+
+fn collectDirectRead(e: *Emitter, table: *const Table, first: bool, sql: []const u8) Allocator.Error!void {
+    const columns = try e.a.alloc([]const u8, table.columns.len);
+    for (columns, table.columns) |*name, column| name.* = column.plain;
+    const value = DirectReadIr{ .table = table.plain(), .columns = columns, .first = first };
+    const encoded = try std.json.Stringify.valueAlloc(e.a, value, .{});
+    try e.query_ir.?.append(e.a, .{ .encoded = encoded, .sql = try e.a.dupe(u8, sql) });
+}
+
 /// Writes the Roc for a query whose last step is `name` (`Db.all`), with
 /// the arguments it got (the pipeline before it is the last argument).
 pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void {
@@ -829,6 +862,10 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         try countParam(e, s, &sql, params);
     }
     if (m == .first) try sql.appendSlice(a, " LIMIT 1");
+
+    if (e.query_ir != null and steps.items.len == 0 and (m == .all or m == .first)) {
+        try collectDirectRead(e, table, m == .first, sql.items);
+    }
 
     // The Roc: `Db.all_rows([params], "SQL", decoder)`.
     try e.markAt(name, 0);

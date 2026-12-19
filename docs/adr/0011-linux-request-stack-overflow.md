@@ -139,7 +139,12 @@ goal L), with coverage of every stack-growing path.
 
 - **Status**: Accepted (2026-12-16)
 - **Implemented**: for #214 (vendored kernel patch, ambit-roc `roc/abi`,
-  `test/hermit-stack.sh`)
+  `test/hermit-stack.sh`). Verified on Firecracker v1.18.0 with
+  hermit-loader v0.5.8 in
+  [#267](https://github.com/eelcoh/punk/issues/267)
+  ([run](https://github.com/eelcoh/punk/actions/runs/50038889649)): the same
+  checks pass unchanged, with no change to the hook or the kernel patch.
+  The `hermit-stack` guest of the microVM workflow repeats this weekly.
 - **Context**: [#214](https://github.com/eelcoh/punk/issues/214),
   [ADR 0021](0021-keep-roc-as-backend.md) (Hermit stack overflow is a
   reopen criterion), [ADR 0020](0020-microvm-deployment.md) (Hermit on QEMU

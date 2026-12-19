@@ -20,6 +20,8 @@ const DEFAULT_URL: &str = "mongodb://localhost:27017";
 const DEFAULT_DATABASE: &str = "@app@";
 
 fn main() -> std::process::ExitCode {
+    // containerd's shim may run this binary as its microVM runtime (ADR 0020).
+    punk_server::microvm::exit_if_runtime_call();
     ambit_server_native::init_tracing();
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,

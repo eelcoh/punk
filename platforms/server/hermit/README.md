@@ -46,9 +46,10 @@ leaves `vendor/`.
 ## The Hermit kernel (`vendor/hermit-rs`)
 
 `vendor/hermit-rs` is `hermit-rs` at tag `hermit-0.13.2`: the `hermit` crate
-and its `kernel` (commit `f510614`), as on GitHub, plus one patch so a stack
-overflow in a request ends only that request
-([ADR 0011, Hermit amendment](../../../docs/adr/0011-linux-request-stack-overflow.md#amendment-hermit-x86-64)).
+and its `kernel` (commit `f510614`), as on GitHub, plus two patches: one so a
+stack overflow in a request ends only that request
+([ADR 0011, Hermit amendment](../../../docs/adr/0011-linux-request-stack-overflow.md#amendment-hermit-x86-64)),
+and one so the guest can read its serial console without PCI (see below).
 Apps use it with a second patch section (`punk new server` writes it):
 
 ```toml
@@ -68,10 +69,25 @@ next to it, so no environment variable is needed. The patch (x86-64 only):
   the hook returns. Otherwise it logs and aborts the task, as before.
 
 ambit-roc (`roc/abi` in eelcoh/ambit) uses both for the request stacks.
-`test/hermit-stack.sh` checks the result in QEMU. To see the patch, diff
+
+The serial-input patch (x86-64): upstream installs the COM1 interrupt handler
+(IRQ 4) only in the PCI interrupt table, so a kernel built without `pci`, as
+for Firecracker, never fills the stdin buffer. The microVM runtime asks the
+guest to stop by writing a line to its serial input
+([ADR 0020, one runtime](../../../docs/adr/0020-microvm-deployment.md)), so:
+
+- `kernel/src/arch/x86_64/kernel/serial.rs`: `get_serial_handler` no longer
+  needs `pci`, and its handler reads every byte the UART holds. Firecracker's
+  UART raises the interrupt once per chunk of input and clears it on the first
+  read, so upstream's one byte per interrupt lost the rest of the line.
+- `kernel/src/drivers/mmio.rs`: the MMIO interrupt table registers it too.
+`test/hermit-stack.sh` checks the result in QEMU (CI) and, with
+`HERMIT_STACK_VMM=firecracker`, under Firecracker with loader v0.5.8 (the
+weekly `hermit-stack` guest of `microvm-spike.yml`). To see the patch, diff
 `kernel/` against `hermit-os/kernel` at `f510614`. When moving to a newer
-Hermit, copy its `hermit` and `kernel` over these, re-apply the patch, and
-run `sh test/hermit-stack.sh` and `sh test/hermit.sh`. Also check in the new
+Hermit, copy its `hermit` and `kernel` over these, re-apply both patches, and
+run `sh test/hermit-stack.sh` and `sh test/hermit.sh`, and the `hermit-stack`
+guest of the microVM workflow. Also check in the new
 `paging.rs` that the `#PF` handler still calls the hook before anything that
 can switch tasks: the hook reads the interrupted task's TLS (`fs`).
 

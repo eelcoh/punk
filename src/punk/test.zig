@@ -3797,6 +3797,67 @@ test "fixes: the cases fuzzing found are translated or refused, and formatted" {
     }
 }
 
+test "query IR: direct reads keep ordered SQL names and the first flag" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var diag: punk.Diagnostic = .{};
+    const source =
+        \\module Queries exposing (Note)
+        \\
+        \\import Platform.Db
+        \\
+        \\type alias Note =
+        \\    { noteId : Str, user : Str }
+        \\
+        \\table notes : Note
+        \\    key noteId
+        \\    read everyone
+        \\    insert nobody
+        \\    update nobody
+        \\    delete nobody
+        \\
+        \\type alias Order =
+        \\    { orderId : Str }
+        \\
+        \\table order : Order
+        \\    key orderId
+        \\    read everyone
+        \\    insert nobody
+        \\    update nobody
+        \\    delete nobody
+        \\
+        \\allNotes = notes |> Db.all
+        \\firstNote = notes |> Db.first
+        \\allOrders = order |> Db.all
+        \\firstOrder = order |> Db.first
+    ;
+    const result = try punk.usesWith(arena.allocator(), source, &diag, null);
+    var cases = std.mem.tokenizeScalar(u8, @embedFile("query-ir-direct.tsv"), '\n');
+    var index: usize = 0;
+    while (cases.next()) |line| : (index += 1) {
+        const separator = std.mem.indexOfScalar(u8, line, '\t').?;
+        try std.testing.expect(index < result.query_ir.len);
+        const emitted = result.query_ir[index];
+        try std.testing.expectEqualStrings(line[0..separator], emitted.encoded);
+        try std.testing.expectEqualStrings(line[separator + 1 ..], emitted.sql);
+    }
+    try std.testing.expectEqual(index, result.query_ir.len);
+    const a = arena.allocator();
+    const app = try std.mem.concat(a, u8, &.{
+        "app [main] { Platform: platform \"p.roc\" }",
+        source["module Queries exposing (Note)".len..],
+    });
+    const app_files = Files{ .entries = &.{} };
+    var file: []const u8 = "";
+    const manifest = try mod.capabilitiesAt(a, "Main.punk", app, null, &diag, &file, .{ .ctx = @ptrCast(@constCast(&app_files)), .read = Files.read });
+    const actual = try std.json.parseFromSlice(std.json.Value, a, manifest.json, .{});
+    const expected = try std.json.parseFromSlice(std.json.Value, a, @embedFile("query-ir-direct-schema.json"), .{});
+    try std.testing.expectEqualStrings(
+        try std.json.Stringify.valueAlloc(a, expected.value, .{}),
+        try std.json.Stringify.valueAlloc(a, actual.value.object.get("postgres_schema").?, .{}),
+    );
+}
+
 // K6: punk.toml (capabilities.zig)
 
 test "capabilities: punk.toml is what the program may do (P501, P502)" {
@@ -3861,6 +3922,25 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
     // What the program uses, put together from its modules.
     var file: []const u8 = "";
     const found = try mod.capabilitiesAt(a, "app/main.punk", app, null, &diag, &file, reader);
+    const reads =
+        \\allNotes = notes |> Db.all
+        \\firstNote = notes |> Db.first
+        \\
+    ;
+    const project_files = Files{ .entries = &.{
+        .{ "app/Notes.punk", notes ++ reads },
+        .{ "app/main.punk", app },
+    } };
+    const project = try mod.capabilitiesAt(a, "app/main.punk", app, null, &diag, &file, .{ .ctx = @ptrCast(@constCast(&project_files)), .read = Files.read });
+    const parsed = try std.json.parseFromSlice(std.json.Value, a, project.json, .{});
+    const encoded = parsed.value.object.get("postgres_query_ir").?.array.items;
+    try std.testing.expectEqual(@as(usize, 2), encoded.len);
+    try std.testing.expectEqualStrings(
+        \\{"version":1,"operation":"select","table":"notes","columns":["id","title"],"first":false}
+    , encoded[0].string);
+    try std.testing.expectEqualStrings(
+        \\{"version":1,"operation":"select","table":"notes","columns":["id","title"],"first":true}
+    , encoded[1].string);
     try std.testing.expectEqualStrings(
         \\{
         \\  "platform": "p.roc",
@@ -3872,6 +3952,12 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
         \\      "notes": ["read", "insert", "delete"]
         \\    }
         \\  },
+        \\  "postgres_schema": {
+        \\    "notes": {"id": { "type": "str", "nullable": false }, "title": { "type": "str", "nullable": false }}
+        \\  },
+        \\  "postgres_query_ir": [
+        \\    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\"],\"first\":false}"
+        \\  ],
         \\  "uses": [
         \\    { "capability": "clock", "code": "Clock.now!", "file": "main.punk", "line": 11 },
         \\    { "capability": "postgres notes read", "code": "Db.all", "file": "main.punk", "line": 13 },

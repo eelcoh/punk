@@ -53,6 +53,7 @@ jobs:
       container: ${{ steps.plan.outputs.container }}
       ambit: ${{ steps.plan.outputs.ambit }}
       linux-arm: ${{ steps.plan.outputs.linux-arm }}
+      prebuilt-server: ${{ steps.plan.outputs.prebuilt-server }}
     steps:
       - name: Detect changed paths
         if: github.event_name == 'pull_request'
@@ -105,7 +106,14 @@ jobs:
               - 'build.zig.zon'
               - 'tools/release/punk.sh'
               - 'packages/**'
+            prebuilt-server:
+              - 'src/punk/project_cli.zig'
+              - 'tools/new/prebuilt-server.sh'
+              - 'bench/server-host/**'
+              - 'test/fixtures/postgres-smoke/**'
+              - 'tools/release/punk.sh'
             container:
+              - 'test/fixtures/postgres-smoke/**'
               - 'platforms/server/**'
               - 'tools/new/**'
               - 'templates/server/**'
@@ -129,6 +137,7 @@ jobs:
           F_EXAMPLES: ${{ steps.filter.outputs.examples || 'false' }}
           F_NEW: ${{ steps.filter.outputs.new || 'false' }}
           F_HERMIT: ${{ steps.filter.outputs.hermit || 'false' }}
+          F_PREBUILT_SERVER: ${{ steps.filter.outputs.prebuilt-server || 'false' }}
           F_CONTAINER: ${{ steps.filter.outputs.container || 'false' }}
         run: |
           if [ "$EVENT_NAME" != "pull_request" ] || [ "$F_CI" = "true" ]; then
@@ -183,8 +192,12 @@ jobs:
           if [ "$compiler" = "true" ] || [ "$hosts" = "true" ] || [ "$examples" = "true" ] || [ "$new" = "true" ] || [ "$hermit" = "true" ] || [ "$container" = "true" ]; then
             build=true
           fi
+          prebuilt_server=$F_PREBUILT_SERVER
+          if [ "$F_CI" = "true" ] || [ "$EVENT_NAME" = "schedule" ]; then
+            prebuilt_server=true
+          fi
           linux_arm=false
-          if [ "$compiler" = "true" ] || [ "$hosts" = "true" ] || [ "$new" = "true" ]; then
+          if [ "$compiler" = "true" ] || [ "$hosts" = "true" ] || [ "$new" = "true" ] || [ "$prebuilt_server" = "true" ]; then
             linux_arm=true
           fi
           {
@@ -197,8 +210,9 @@ jobs:
             echo "container=$container"
             echo "ambit=$ambit"
             echo "linux-arm=$linux_arm"
+            echo "prebuilt-server=$prebuilt_server"
           } >> "$GITHUB_OUTPUT"
-          echo "Plan: build=$build compiler=$compiler hosts=$hosts examples=$examples new=$new hermit=$hermit container=$container ambit=$ambit linux-arm=$linux_arm"
+          echo "Plan: build=$build compiler=$compiler hosts=$hosts examples=$examples new=$new hermit=$hermit container=$container ambit=$ambit linux-arm=$linux_arm prebuilt-server=$prebuilt_server"
 
   build:
     needs: changes
@@ -584,9 +598,57 @@ jobs:
           done
           "$compiler" test
 
+      - name: Smoke-test the prebuilt Postgres host on native ARM64
+        if: needs.changes.outputs.prebuilt-server == 'true'
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=$(docker run --detach --rm --publish 127.0.0.1::5432 \
+            --env POSTGRES_PASSWORD=punk \
+            postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a)
+          trap 'docker stop "$container" >/dev/null' EXIT
+          for attempt in $(seq 30); do
+            if docker exec "$container" pg_isready -h 127.0.0.1; then break; fi
+            sleep 1
+          done
+          docker exec "$container" psql -X -v ON_ERROR_STOP=1 -U postgres \
+            -c "CREATE ROLE smoke_app LOGIN PASSWORD 'smoke'" -c 'CREATE DATABASE smoke'
+          port=$(docker port "$container" 5432/tcp | awk -F: '{ print $NF }')
+          export DATABASE_OWNER_URL="postgres://postgres:punk@127.0.0.1:$port/smoke?sslmode=disable"
+          export DATABASE_URL="postgres://smoke_app:smoke@127.0.0.1:$port/smoke?sslmode=disable"
+          PUNK_SMOKE_MUSL=1 PUNK_SMOKE_ALLOW_LANDLOCK_V8=1 PUNK_SMOKE_IMAGE=1 \
+            sh bench/server-host/postgres-smoke.sh "$RUNNER_TEMP"
+
+  prebuilt-macos:
+    needs: changes
+    if: needs.changes.outputs.prebuilt-server == 'true'
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+      - name: Setup Zig and build cache
+        uses: ./.github/actions/setup-zig
+        with:
+          scope: prebuilt-macos
+      - name: Build the compiler
+        run: sh test/ci.sh build
+      - name: Setup Rust cache for Apple Silicon
+        uses: ./.github/actions/setup-rust-cache
+        with:
+          scope: prebuilt-macos
+          key-hash: ${{ hashFiles('tools/new/**', 'platforms/server/**/Cargo.lock') }}
+      - name: Link and smoke-test the prebuilt host on Apple Silicon
+        run: |
+          brew install postgresql@16
+          PUNK_MACOS_POSTGRES_BIN="$(brew --prefix postgresql@16)/bin" \
+            sh bench/server-host/macos.sh "$RUNNER_TEMP/prebuilt-macos"
+
   ci-ok:
     if: always()
-    needs: [changes, build, compiler, hosts, examples, new, hermit, container, ambit, linux-arm]
+    needs: [changes, build, compiler, hosts, examples, new, hermit, container, ambit, linux-arm, prebuilt-macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

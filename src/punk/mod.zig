@@ -735,6 +735,8 @@ pub const CapabilitiesResult = struct {
     json: []const u8,
     starter: ?[]const u8,
     unused: []const []const u8,
+    /// Legacy SQL indexed by canonical IR, in manifest order.
+    query_sql: std.StringArrayHashMapUnmanaged([]const u8),
 };
 
 /// Reads the app at `path` and the modules of the program it imports, and
@@ -748,7 +750,7 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
     var summary: capabilities.Summary = .{};
     var tables: std.StringArrayHashMapUnmanaged(*const query.Table) = .empty;
     var table_files: std.ArrayList([]const u8) = .empty;
-    var query_ir: std.StringArrayHashMapUnmanaged(void) = .empty;
+    var query_ir: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
     var located: std.ArrayList(capabilities.Located) = .empty;
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     var queue: std.ArrayList(struct { file: []const u8, path: []const u8, src: []const u8 }) = .empty;
@@ -763,7 +765,10 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
         ctx.* = .{ .reader = reader, .dir = dir };
         file.* = m.file;
         const result = try translate_mod.usesWith(arena, src, diag, .{ .ctx = ctx, .load = load, .resolve_package_module = resolvePackageModule });
-        for (result.query_ir) |entry| try query_ir.put(arena, entry.encoded, {});
+        for (result.query_ir) |entry| {
+            const slot = try query_ir.getOrPut(arena, entry.encoded);
+            if (!slot.found_existing) slot.value_ptr.* = entry.sql;
+        }
         for (result.uses) |u| {
             try summary.add(arena, u);
             try located.append(arena, .{ .use = u, .file = m.file, .line = lineOf(src, u.at) });
@@ -805,14 +810,15 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
                 .json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), &.{}, null),
                 .starter = null,
                 .unused = &.{},
+                .query_sql = query_ir,
             },
         };
         const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), parsed.limits, parsed.http);
-        return .{ .json = json, .starter = null, .unused = try capabilities.unused(arena, parsed, summary) };
+        return .{ .json = json, .starter = null, .unused = try capabilities.unused(arena, parsed, summary), .query_sql = query_ir };
     }
     const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), &.{}, null);
     const stem = std.fs.path.stem(std.fs.path.basename(dir));
-    return .{ .json = json, .starter = try capabilities.starter(arena, if (stem.len > 0 and !std.mem.eql(u8, stem, ".")) stem else "app", summary), .unused = &.{} };
+    return .{ .json = json, .starter = try capabilities.starter(arena, if (stem.len > 0 and !std.mem.eql(u8, stem, ".")) stem else "app", summary), .unused = &.{}, .query_sql = query_ir };
 }
 
 /// The name of the platform in the app header (`platform "server"`), or

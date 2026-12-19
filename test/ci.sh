@@ -72,6 +72,28 @@ run_hosts() {
     (cd platforms/server/host && cargo test --locked)
     (cd platforms/server/http && cargo test --locked)
     (cd platforms/server/postgres && cargo test --locked)
+    (cd platforms/server/postgres && cargo build --locked --bin punk-render-query)
+    python3 - "$CARGO_TARGET_DIR/debug/punk-render-query" <<'PY_RENDER_QUERY'
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+fixtures = Path("platforms/server/postgres/tests/fixtures")
+expected = (fixtures / "query-ir-direct.tsv").read_bytes()
+manifest = {
+    "postgres_schema": json.loads((fixtures / "query-ir-direct-schema.json").read_bytes()),
+    "postgres_query_ir": [line.split(b"\t", 1)[0].decode() for line in expected.splitlines()],
+}
+command = [sys.argv[1]]
+actual = subprocess.run(command, input=json.dumps(manifest).encode(), capture_output=True, check=True)
+if actual.stdout != expected:
+    raise SystemExit(f"unexpected rendered query output: {actual.stdout!r}")
+manifest["postgres_query_ir"].append('{"version":2}')
+invalid = subprocess.run(command, input=json.dumps(manifest).encode(), capture_output=True)
+if invalid.returncode == 0 or invalid.stdout or b"unsupported query IR version 2" not in invalid.stderr:
+    raise SystemExit(f"expected version error without output: {invalid}")
+PY_RENDER_QUERY
     (cd platforms/server/mongo && cargo test --locked)
     (cd platforms/tui/host && cargo test --locked)
     ensure_compiler

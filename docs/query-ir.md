@@ -107,7 +107,10 @@ pipeline sort first priority.
 
 The renderer belongs to the Postgres capability crate in `ambit-roc`.
 The `punk-render-query` helper exposes the same renderer for the golden
-checks and `punk review`.
+checks and `punk review`. It reads a capabilities manifest from stdin
+and writes one tab-separated pair per query in manifest order. Each pair
+contains the canonical IR string and the rendered SQL. If validation fails,
+the helper exits with an error before writing any pairs.
 
 For each query in the golden cases, examples, and benchmark apps, CI
 compares the Postgres render with the existing compiler SQL byte for

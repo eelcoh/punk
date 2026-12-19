@@ -6,7 +6,7 @@ What each program built here contains, and what runs while it's built. Generated
 - **lines**: non-blank lines of Rust, without tests and examples. Code from this workspace isn't counted: it's reviewed here. A crate's whole package is counted, including code for other platforms that isn't compiled in (`libc` and `linux-raw-sys` hold bindings for every platform), so read the numbers as a size class, and their changes as the signal.
 - **may use**: what `cackle.toml` lets the crate's own code do (`unsafe`, or APIs such as `net` and `fs`). Empty means nothing beyond computing.
 
-## `punk-server-postgres`, for x86_64-unknown-linux-gnu
+## `punk-render-query` (punk-server-postgres, for x86_64-unknown-linux-gnu)
 
 88 crates ship: 0 from this workspace, 88 from outside it with 648,732 lines of Rust. 13 more run at build time.
 
@@ -117,7 +117,7 @@ What each program built here contains, and what runs while it's built. Generated
 | tracing-attributes | 0.1.31 | crates.io | 1,960 | proc macro |
 | unicode-ident | 1.0.27 | crates.io | 962 | unsafe |
 
-## `punk-server-postgres`, for x86_64-unknown-hermit
+## `punk-render-query` (punk-server-postgres, for x86_64-unknown-hermit)
 
 79 crates ship: 0 from this workspace, 79 from outside it with 606,044 lines of Rust. 11 more run at build time.
 

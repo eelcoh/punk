@@ -213,7 +213,7 @@ be an additive ambit change, and needs its own decision. Until then
 ### Wire format
 
 A view crosses the host boundary as typed data, not text. It is one frame
-record (`{ version, nodes, handlers }`) of Roc values that the host reads
+record (`{ frame, version, nodes, handlers }`) of Roc values that the host reads
 through the existing ABI, as the server host reads `Request` and `Response`:
 
 - `frame`: a counter that grows with every frame the app sends.

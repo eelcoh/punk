@@ -1489,7 +1489,11 @@ The name is written in quotes right after `Command.define` or `Command.job`;
 `Command.job` if and only if `progress = true`. Starting a key again
 supersedes its run. The program that runs the app implements the generated
 Rust trait `Commands` (one method per name, `.` becomes `_`) and wires it
-with `.with_commands(...)` (see `examples/library/`). The old `View`
+with `.with_commands(...)` (see `examples/library/`). To stream results,
+don't use progress (the app sees only the newest while it is busy): run a
+command per page and ask for the next page when one arrives, as
+`examples/catalog/` does. A failed command is a message like any other:
+show why and let the user try again; the app keeps running. The old `View`
 module is deprecated (warning P601) and goes away in the next release. Like a server, a
 terminal app is not run with `punk app.punk`: a small Rust crate links it
 and tests it on ambit's sim (see `platforms/tui/README.md` and

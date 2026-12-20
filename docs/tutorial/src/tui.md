@@ -18,7 +18,7 @@ The generated Rust host lives in `.punk/host/`.
 The whole app of this page is
 [`examples/tutorial/shopping/src/Main.punk`](https://github.com/eelcoh/punk/blob/main/examples/tutorial/shopping/src/Main.punk).
 Keep `module Main exposing (Model, Msg, main)` from the scaffold and copy
-its four `Platform` imports from the shopping example. Set `clock = false`
+its `Platform` imports from the shopping example. Set `clock = false`
 in `punk.toml` because the list has no timer. Replace the counter's
 definitions with the parts below, in order.
 
@@ -49,8 +49,13 @@ collects the four parts of the app in a record.
 `Mode` is a custom type: either the app is browsing the list, or the user
 is typing the name of a new item, and then the model holds what they typed
 so far. There is no separate "is adding" flag that could disagree with the
-name. The only message is a key press, `Pressed Tui.Key`: a character such
-as `Char "a"`, or a key such as `Enter`, `Esc`, `Up`.
+name.
+
+The messages are what can happen: a key press, `Pressed Tui.Key` (a
+character such as `Char "a"`, or a key such as `Enter`, `Esc`, `Up`), and
+three that come from the text input the name is typed in: `Typed` with
+the text so far, `Added` when Enter is pressed in it, and `StoppedAdding`
+for Esc.
 
 ## Update
 
@@ -58,13 +63,19 @@ as `Char "a"`, or a key such as `Enter`, `Esc`, `Up`.
 {{#include ../../../examples/tutorial/shopping/src/Main.punk:update}}
 ```
 
-`update` first asks which mode the app is in, and gives the key to
-`browse` or to `edit`. That is why `q` quits while browsing, but is just a
-letter in the name while adding. `case` must cover every case: leave out
-`_ -> (model, Cmd.none)` and the compiler says which keys are missing.
+`update` asks which mode the app is in. While browsing, a key goes to
+`browse`: `a` switches to adding and returns the command
+`Cmd.focus "new-item"`, which puts the keyboard in the text input. While
+adding, the input has the keys: it edits the text (letters, Backspace,
+Left and Right) and reports it as `Typed name`, and `inputKey` turns Enter
+and Esc into `Added` and `StoppedAdding`. That is why `q` quits while
+browsing, but is just a letter in the name while adding. `case` must cover
+every case: leave out `_ -> (model, Cmd.none)` and the compiler says which
+keys are missing.
 
 Each branch returns the next model and a command. `Cmd.none` does nothing;
-`Cmd.quit` ends the app and gives the terminal back.
+`Cmd.quit` ends the app and gives the terminal back; `Cmd.blur` takes the
+keyboard out of the input again.
 
 ## Changing the list
 
@@ -96,8 +107,11 @@ Text in an element that fills its parent wraps like a paragraph, so spaces
 at its start go; the item lines put their indent in an `Element.row`.
 
 The title of the frame counts what is left to get, and the bottom line
-shows either the keys or what you are typing. Both come from the model, so
-they can't go stale.
+shows either the keys or the text input. `Input.text` is elm-ui's: it shows
+`text` and reports a change with `onChange`; `Element.id "new-item"` is the
+name `Cmd.focus` uses, and `Events.onKey inputKey` gets the keys that are
+not text. Everything on the screen comes from the model, so it can't go
+stale.
 
 ## Run it
 
@@ -151,6 +165,9 @@ git commit -m "A shopping list"
 
 ## Next
 
+- **Ask the host.** [The next page](tui-commands.md) builds an app whose
+  slow work (reading a catalog, copying files) is done by the program that
+  runs it, with progress and a way to stop it.
 - **Keep the list.** The platform can read and write files in one folder
   that the Rust program gives the app (`File` in the platform, and the
   folder in `.punk/host/src/lib.rs`). [`examples/library`](https://github.com/eelcoh/punk/tree/main/examples/library)

@@ -1,0 +1,33 @@
+[package]
+name = "punk-catalog"
+description = "A catalog of files and copying them, written in punk (../../src/Main.punk), on punk's tui platform."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# `build.rs` compiles src/Main.punk with `punk build`; the library is the app
+# with its capabilities (`init`), the program its wiring.
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "punk-catalog"
+path = "src/main.rs"
+
+# ambit, pinned to the same commit as platforms/tui/host.
+[dependencies]
+ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c5edb238f2a4adab3ba299969502" }
+ambit-caps-native = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c5edb238f2a4adab3ba299969502" }
+ambit-tui-native = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c5edb238f2a4adab3ba299969502" }
+punk-tui = { path = "../../../../platforms/tui/host" }
+# The host commands (src/main.rs) read and write the app's JSON with serde.
+serde_json = "1"
+
+[dev-dependencies]
+ambit-tui = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c5edb238f2a4adab3ba299969502" }
+ambit-tui-sim = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c5edb238f2a4adab3ba299969502" }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true

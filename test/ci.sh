@@ -160,10 +160,12 @@ run_examples() {
     for patch in bench/agent/reference/punk/*.patch; do
         git apply --check --directory=examples/tutorial/notes-users "$patch"
     done
-    # The terminal apps, on ambit's sim terminal: the counter and crossload's
-    # library view.
+    # The terminal apps, on ambit's sim terminal: the counter, crossload's
+    # library view and the catalog.
     (cd examples/counter/.punk/host && cargo test --locked)
     (cd examples/library/.punk/host && cargo test --locked)
+    # A catalog that the program running it lists and copies (host commands).
+    (cd examples/catalog/.punk/host && cargo test --locked)
     # The Element conformance fixtures (test/ui), on the sim terminal.
     (cd test/ui/inputs/.punk/host && cargo test --locked)
     (cd test/ui/layout/.punk/host && cargo test --locked)

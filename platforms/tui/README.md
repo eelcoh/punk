@@ -181,6 +181,9 @@ Examples:
 
 - `examples/counter/`: the counter above, with `src/Main.punk` and
   `.punk/host/`. Run `punk test` from its project directory.
+- `examples/catalog/`: the tutorial's "Ask the host": a folder listed a
+  page at a time by a host command, the marked files copied by a serial
+  job with progress and stop, and a failed page shown and read again.
 - `examples/library/`: the library view of
   [crossload](https://github.com/eelcoh/crossload) (sorting, marking,
   searching, and copying the marked books to the Kobo as a host job with

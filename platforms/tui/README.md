@@ -188,6 +188,11 @@ Examples:
   [crossload](https://github.com/eelcoh/crossload) (sorting, marking,
   searching, and copying the marked books to the Kobo as a host job with
   progress), with its tests on the sim. Its `main.rs` implements the job.
+- `examples/embed/`: an existing Rust binary that owns `main`, parses CLI
+  flags, runs first-run setup, saves settings through a host command, restarts
+  the embedded punk TUI app (`ui/`), verifies PTY terminal restoration (normal
+  quit, restart, and handler panic), and builds with `--offline` from the
+  vendored host crates.
 - `test/ui/`: the conformance fixtures of the `Element` layer: `inputs`
   (buttons, checkboxes, text inputs, focus), `commands` (host commands and
   jobs against fake handlers: round trip, bad replies, coalesced progress,
@@ -202,6 +207,36 @@ cd examples/library/.punk/host
 cargo test                     # on ambit's sim
 cargo run -- .. /media/KOBOeReader  # on your terminal: the books of ../library.json
 ```
+
+## Embedding a punk app in your Rust program
+
+When an existing Rust program owns `main` (CLI flags, settings validation,
+first-run setup, native handles), keep the punk TUI app in a subfolder (for
+example `ui/`) with its own `punk.toml` and `src/Main.punk`, and depend on its
+generated `.punk/host` crate as a path dependency (library only, no `[[bin]]`).
+[`examples/embed/`](../../examples/embed/) is the complete working model.
+
+1. **Depend on the app crate.** In the embedder's `Cargo.toml`, add
+   `my-ui = { path = "ui/.punk/host" }` along with `ambit-caps`,
+   `ambit-caps-native`, `ambit-tui-native`, and `punk-tui` pinned to the same
+   ambit commit.
+2. **Build and pin the compiler.** Keep the app crate's `build.rs` invoking
+   `punk build --target=<target> --output=$OUT_DIR/libapp.a src/Main.punk` and
+   `punk-project <punk> tui-commands $OUT_DIR/commands.rs` (or run `punk build`
+   before Cargo if you build in two steps). Check `punk --version` in `build.rs`
+   against a pinned release version and panic with a clear message on mismatch.
+   `src/lib.rs` exposes `init(clock)` and `include!(concat!(env!("OUT_DIR"), "/commands.rs"))`.
+3. **Restart without a new quit API.** Run `ambit_tui_native::run(app, Default::default())`
+   in a loop in `main`. Before returning `Cmd.quit` from your `settings.save`
+   reply branch, let the Rust `settings_save` handler write the settings file
+   atomically and set a host `Arc<AtomicBool>` restart flag. When `run` returns,
+   the terminal has already been restored (and is also restored on panic); check
+   the flag to either reload settings/capabilities and loop, or exit with your
+   own `ExitCode`.
+4. **Offline, self-contained builds.** If the embedder only depends on crates
+   in the vendored host graph (`tools/release/vendor-hosts.sh`),
+   `cargo build --locked --offline` succeeds using the vendored crates directory
+   and the compiled binary needs no punk installation at runtime.
 
 ## How the host and the app talk
 

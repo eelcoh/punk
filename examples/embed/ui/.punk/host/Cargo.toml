@@ -1,0 +1,15 @@
+[package]
+name = "embed-ui"
+description = "Compiled punk TUI library (../../src/Main.punk) for embedding in an existing Rust program."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Library only: the embedding Rust program owns `main`.
+[lib]
+path = "src/lib.rs"
+
+# ambit, pinned to the same commit as platforms/tui/host.
+[dependencies]
+ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c5edb238f2a4adab3ba299969502" }
+punk-tui = { path = "../../../../../platforms/tui/host" }

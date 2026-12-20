@@ -1500,7 +1500,10 @@ show why and let the user try again; the app keeps running. The old `View`
 module is deprecated (warning P601) and goes away in the next release. Like a server, a
 terminal app is not run with `punk app.punk`: a small Rust crate links it
 and tests it on ambit's sim (see `platforms/tui/README.md` and
-`examples/library/`). `compare` does not take `Str`; use `String.compare`
+`examples/library/`). To embed a punk TUI app inside an existing Rust binary
+(own `main`, restart loop after saving settings, offline build), see
+"Embedding a punk app in your Rust program" in `platforms/tui/README.md` and
+`examples/embed/`. `compare` does not take `Str`; use `String.compare`
 (UTF-8 byte / Unicode code-point order, not locale collation: `"é"` sorts
 after `"z"`, uppercase before lowercase).
 

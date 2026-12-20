@@ -11,17 +11,19 @@ import Cmd
 File := [].{
     ## The file's text (it must be UTF-8).
     read : (Try(Str, Str) -> msg), Str -> Cmd(msg)
-    read = |to_msg, path| Cmd.work("read", path, |reply| to_msg(result(reply)))
+    read = |to_msg, path| Cmd.work(":read", path, "", |phase, text| answer(phase, text, |r| to_msg(r)))
 
     ## The names in a folder (`""` is the app's folder itself), sorted.
     ## Folders end in `/`.
     list : (Try(List(Str), Str) -> msg), Str -> Cmd(msg)
     list = |to_msg, path| Cmd.work(
-        "list",
+        ":list",
         path,
-        |reply| to_msg(Try.map_ok(result(reply), |text| if text == "" [] else Str.split_on(text, "\n"))),
+        "",
+        |phase, text| answer(phase, text, |r| to_msg(Try.map_ok(r, |names| if names == "" [] else Str.split_on(names, "\n")))),
     )
 
-    result : Cmd.Reply -> Try(Str, Str)
-    result = |reply| if reply.ok Ok(reply.text) else Err(reply.text)
+    ## The message for an answer: the text, or why it failed.
+    answer : U8, Str, (Try(Str, Str) -> msg) -> [Msg(msg), Skip]
+    answer = |phase, text, to_msg| if phase == Cmd.phase_done Msg(to_msg(Ok(text))) else if phase == Cmd.phase_progress Skip else Msg(to_msg(Err(text)))
 }

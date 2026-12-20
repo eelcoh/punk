@@ -9,13 +9,16 @@ import Sub
 Clock := [].{
     now : (I64 -> msg) -> Cmd(msg)
     now = |to_msg| Cmd.work(
-        "now",
+        ":now",
         "",
-        |reply| to_msg(
-            match I64.from_str(reply.text) {
-                Ok(ms) => ms
-                Err(_) => 0
-            },
+        "",
+        |phase, text| if phase == Cmd.phase_progress Skip else Msg(
+            to_msg(
+                match I64.from_str(text) {
+                    Ok(ms) => ms
+                    Err(_) => 0
+                },
+            ),
         ),
     )
 

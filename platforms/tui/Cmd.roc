@@ -9,20 +9,21 @@
 ## (In this file the arguments are in Roc's order: punk passes the command a
 ## function works on last, so `Cmd.map Page cmd` is `map(cmd, Page)` here.)
 ##
-## Work is done off the screen's thread: `kind` names it, `arg` is what it
-## works on, and `reply` turns the host's answer into the app's message.
-Cmd(msg) := [None, Quit, Focus(Str), Blur, Batch(List(Cmd(msg))), Work({ kind : Str, arg : Str, reply : Cmd.Reply -> msg })].{
-
-    ## The host's answer to a piece of work: `ok`, and the result or why it
-    ## failed in `text`.
-    Reply : { ok : Bool, text : Str }
+## Work is done off the screen's thread. A piece of work is a host command
+## (ADR 0028): `name` says which (the platform's own start with `:`, such as
+## `:read`; the app's are the names of its `punk.toml`), `arg` is what it
+## works on, `key` names a job the app can cancel or supersede (empty for
+## other work), and `reply` turns each answer into the app's message, or
+## into nothing (a progress message that doesn't decode).
+Cmd(msg) := [None, Quit, Focus(Str), Blur, Batch(List(Cmd(msg))), Work({ name : Str, arg : Str, key : Str, reply : U8, Str -> [Msg(msg), Skip] }), Cancel(Str)].{
 
     ## Nothing to do. (A function here, so that it can be a `Cmd` of any
     ## message: punk writes `Cmd.none`.)
     none : () -> Cmd(msg)
     none = || None
 
-    ## End the program. The platform restores the terminal.
+    ## End the program. The platform restores the terminal; running jobs are
+    ## told to stop, and not waited for.
     quit : () -> Cmd(msg)
     quit = || Quit
 
@@ -42,7 +43,7 @@ Cmd(msg) := [None, Quit, Focus(Str), Blur, Batch(List(Cmd(msg))), Work({ kind : 
 
     ## The message, this many milliseconds from now, on the platform's clock.
     after : msg, I64 -> Cmd(msg)
-    after = |msg, ms| Work({ kind: "after", arg: if ms < 0 "0" else ms.to_str(), reply: |_| msg })
+    after = |msg, ms| Work({ name: ":after", arg: if ms < 0 "0" else ms.to_str(), key: "", reply: |phase, _| if phase == phase_progress Skip else Msg(msg) })
 
     ## The same work, its message wrapped: for a part of the app with its
     ## own messages, as Elm's `Cmd.map`.
@@ -53,38 +54,91 @@ Cmd(msg) := [None, Quit, Focus(Str), Blur, Batch(List(Cmd(msg))), Work({ kind : 
         Focus(id) => Focus(id)
         Blur => Blur
         Batch(cmds) => Batch(List.map(cmds, |c| map(c, f)))
-        Work(w) => Work({ kind: w.kind, arg: w.arg, reply: |r| f((w.reply)(r)) })
+        Work(w) => Work({ name: w.name, arg: w.arg, key: w.key, reply: |phase, text| match (w.reply)(phase, text) {
+            Msg(m) => Msg(f(m))
+            Skip => Skip
+        } })
+        Cancel(key) => Cancel(key)
     }
 
-    ## Work of a kind the host knows (`read`, `list`, `now`, ...), for the
-    ## platform's own modules.
-    work : Str, Str, (Cmd.Reply -> msg) -> Cmd(msg)
-    work = |kind, arg, reply| Work({ kind, arg, reply })
+    ## A host command, for the platform's own modules (`File`, `Clock`,
+    ## `Command`): `reply` gets the phase of each answer (see below) and its
+    ## text.
+    work : Str, Str, Str, (U8, Str -> [Msg(msg), Skip]) -> Cmd(msg)
+    work = |name, arg, key, reply| Work({ name, arg, key, reply })
 
-    ## The command as the host reads it, one line per piece of work
-    ## (`quit`, `blur`, `focus\t<id>`, or `<id>\t<kind>\t<arg>`, the arg with `\\`, `\n` and `\t`
-    ## escaped), with the replies still to come under their ids. Ids count on
-    ## from `next`.
-    to_host : Cmd(msg), U64 -> { lines : List(Str), waiting : List({ id : U64, reply : Cmd.Reply -> msg }), next : U64 }
-    to_host = |cmd, next| collect(cmd, { lines: [], waiting: [], next })
+    ## Stop the job with this key (see `Command.cancel`).
+    cancel : Str -> Cmd(msg)
+    cancel = |key| Cancel(key)
 
-    collect : Cmd(msg), { lines : List(Str), waiting : List({ id : U64, reply : Cmd.Reply -> msg }), next : U64 } -> { lines : List(Str), waiting : List({ id : U64, reply : Cmd.Reply -> msg }), next : U64 }
+    ## The phases of an answer: a progress message, the result, the reason
+    ## the work failed, and (made by the platform, never sent by the host)
+    ## cancelled.
+    phase_progress : U8
+    phase_progress = 0
+
+    phase_done : U8
+    phase_done = 1
+
+    phase_failed : U8
+    phase_failed = 2
+
+    phase_cancelled : U8
+    phase_cancelled = 3
+
+    ## What the host is told to do, one record each: `kind` 0 runs the
+    ## command `name` with `arg` under the id `id` (a job when `key` isn't
+    ## empty), 1 stops the run `id`, 2 quits, 3 focuses the element `arg`,
+    ## 4 takes the focus away.
+    Host : { arg : Str, id : U64, key : Str, kind : U8, name : Str }
+
+    ## A piece of work the app waits for the answers to.
+    Waiting(msg) : { id : U64, key : Str, reply : U8, Str -> [Msg(msg), Skip] }
+
+    ## The command as the host reads it, with the work still waiting for
+    ## answers (`waiting`, ids from `next` on) and the messages the app gets
+    ## at once (a job's `Done (Err Cancelled)`). Starting a job under a key
+    ## that runs already stops the old run: its answers are never awaited
+    ## again.
+    to_host : Cmd(msg), List(Cmd.Waiting(msg)), U64 -> { host : List(Cmd.Host), waiting : List(Cmd.Waiting(msg)), next : U64, now : List(msg) }
+    to_host = |cmd, waiting, next| collect(cmd, { host: [], waiting, next, now: [] })
+
+    collect : Cmd(msg), { host : List(Cmd.Host), waiting : List(Cmd.Waiting(msg)), next : U64, now : List(msg) } -> { host : List(Cmd.Host), waiting : List(Cmd.Waiting(msg)), next : U64, now : List(msg) }
     collect = |cmd, acc| match cmd {
         None => acc
-        Quit => { ..acc, lines: List.append(acc.lines, "quit") }
-        Focus(id) => { ..acc, lines: List.append(acc.lines, "focus\t${escape(id)}") }
-        Blur => { ..acc, lines: List.append(acc.lines, "blur") }
+        Quit => { ..acc, host: List.append(acc.host, { arg: "", id: 0, key: "", kind: 2, name: "" }) }
+        Focus(id) => { ..acc, host: List.append(acc.host, { arg: id, id: 0, key: "", kind: 3, name: "" }) }
+        Blur => { ..acc, host: List.append(acc.host, { arg: "", id: 0, key: "", kind: 4, name: "" }) }
         Batch(cmds) => List.fold(cmds, acc, |a, c| collect(c, a))
         Work(w) => {
-            lines: List.append(acc.lines, "${acc.next.to_str()}\t${w.kind}\t${escape(w.arg)}"),
-            waiting: List.append(acc.waiting, { id: acc.next, reply: w.reply }),
-            next: acc.next + 1,
+            stopped = if w.key == "" acc else stop(acc, w.key)
+            {
+                ..stopped,
+                host: List.append(stopped.host, { arg: w.arg, id: stopped.next, key: w.key, kind: 0, name: w.name }),
+                waiting: List.append(stopped.waiting, { id: stopped.next, key: w.key, reply: w.reply }),
+                next: stopped.next + 1,
+            }
+        }
+        Cancel(key) => {
+            cancelled = List.keep_if(acc.waiting, |w| key != "" and w.key == key)
+            stopped = stop(acc, key)
+            now = List.fold(cancelled, stopped.now, |msgs, w| match (w.reply)(phase_cancelled, "") {
+                Msg(m) => List.append(msgs, m)
+                Skip => msgs
+            })
+            { ..stopped, now }
         }
     }
 
-    escape : Str -> Str
-    escape = |text| text
-        .replace_each("\\", "\\\\")
-        .replace_each("\n", "\\n")
-        .replace_each("\t", "\\t")
+    ## The host stops the runs of the job `key`, and their answers are no
+    ## longer awaited.
+    stop : { host : List(Cmd.Host), waiting : List(Cmd.Waiting(msg)), next : U64, now : List(msg) }, Str -> { host : List(Cmd.Host), waiting : List(Cmd.Waiting(msg)), next : U64, now : List(msg) }
+    stop = |acc, key| {
+        runs = List.keep_if(acc.waiting, |w| key != "" and w.key == key)
+        {
+            ..acc,
+            host: List.concat(acc.host, List.map(runs, |w| { arg: "", id: w.id, key, kind: 1, name: "" })),
+            waiting: List.drop_if(acc.waiting, |w| key != "" and w.key == key),
+        }
+    }
 }

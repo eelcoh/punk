@@ -1,0 +1,363 @@
+module Main exposing (Model, Msg, main)
+
+import Platform.Tui
+import Platform.Cmd
+import Platform.Sub
+import Platform.Command
+import Platform.Element
+import Platform.Input
+import Platform.Font
+import Platform.Background
+import Platform.Border
+import Json.Decode as D
+import Json.Encode as E
+
+
+{-| A minimal terminal app embedded inside an existing Rust program
+(`examples/embed/`). The Rust binary owns `main`, parses CLI flags, reads and
+saves settings, opens the workspace directory, and restarts this app after
+settings are saved.
+
+Commands (in `punk.toml`):
+
+- `settings.read`: returns the effective settings, whether this is the first
+  run, and whether a CLI flag overrode the settings file.
+- `settings.save`: writes the settings file atomically and asks the host to
+  restart the app.
+- `workspace.status`: counts the entries in the configured workspace folder.
+
+Keys: on the main screen, `r` checks the workspace again, `s` opens settings,
+and `q` (or Ctrl+C) quits. On the settings screen, type to edit the greeting,
+press Enter to save and restart, or press Esc to go back.
+-}
+
+type Screen
+    = MainScreen
+    | SettingsScreen
+
+
+type WorkspaceState
+    = Loading
+    | Ready Int
+    | Unavailable Str
+
+
+type alias SettingsInfo =
+    { greeting : Str
+    , workspace : Str
+    , firstRun : Bool
+    , cliOverride : Bool
+    }
+
+
+type alias SaveRequest =
+    { greeting : Str
+    , workspace : Str
+    }
+
+
+type alias Model =
+    { screen : Screen
+    , greeting : Str
+    , workspace : Str
+    , draftGreeting : Str
+    , firstRun : Bool
+    , cliOverride : Bool
+    , workspaceState : WorkspaceState
+    , status : Str
+    }
+
+
+type Msg
+    = Pressed Tui.Key
+    | GotSettings (Result SettingsInfo Command.Error)
+    | GotWorkspace (Result Int Command.Error)
+    | GreetingChanged Str
+    | SavedSettings (Result Bool Command.Error)
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ( empty
+    , Cmd.batch
+        [ Command.run readSettings () GotSettings
+        , Command.run checkWorkspace () GotWorkspace
+        ]
+    )
+
+
+empty : Model
+empty =
+    { screen = MainScreen
+    , greeting = ""
+    , workspace = ""
+    , draftGreeting = ""
+    , firstRun = False
+    , cliOverride = False
+    , workspaceState = Loading
+    , status = ""
+    }
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.onKey Pressed
+
+
+readSettings : Command () SettingsInfo
+readSettings =
+    Command.define
+        "settings.read"
+        (fn _ = "{}")
+        (D.parse
+            (D.map4
+                (fn greeting workspace firstRun cliOverride =
+                    { greeting, workspace, firstRun, cliOverride }
+                )
+                (D.field "greeting" D.string)
+                (D.field "workspace" D.string)
+                (D.field "firstRun" D.bool)
+                (D.field "cliOverride" D.bool)
+            )
+        )
+
+
+saveSettings : Command SaveRequest Bool
+saveSettings =
+    Command.define
+        "settings.save"
+        (fn req =
+            E.encode
+                0
+                (E.object
+                    [ ("greeting", E.string req.greeting)
+                    , ("workspace", E.string req.workspace)
+                    ]
+                )
+        )
+        (D.parse (D.field "saved" D.bool))
+
+
+checkWorkspace : Command () Int
+checkWorkspace =
+    Command.define
+        "workspace.status"
+        (fn _ = "{}")
+        (D.parse (D.field "files" D.int))
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        GotSettings (Ok info) ->
+            next =
+                { model
+                    | greeting = info.greeting
+                    , workspace = info.workspace
+                    , draftGreeting = info.greeting
+                    , firstRun = info.firstRun
+                    , cliOverride = info.cliOverride
+                }
+
+            if info.firstRun then
+                ( { next
+                    | screen = SettingsScreen
+                    , status = "First run: review settings and press Enter to save"
+                    }
+                , Cmd.focus "greeting"
+                )
+
+            else
+                ({ next | status = "" }, Cmd.none)
+
+        GotSettings (Err err) ->
+            ({ model | status = "Could not read settings: ${errorText err}" }, Cmd.none)
+
+        GotWorkspace (Ok count) ->
+            ({ model | workspaceState = Ready count }, Cmd.none)
+
+        GotWorkspace (Err err) ->
+            ({ model | workspaceState = Unavailable (errorText err) }, Cmd.none)
+
+        GreetingChanged text ->
+            ({ model | draftGreeting = text }, Cmd.none)
+
+        SavedSettings (Ok _) ->
+            ({ model | status = "Saved. Restarting..." }, Cmd.quit)
+
+        SavedSettings (Err err) ->
+            ({ model | status = "Could not save settings: ${errorText err}" }, Cmd.none)
+
+        Pressed key ->
+            onKey key model
+
+
+onKey : Tui.Key -> Model -> (Model, Cmd Msg)
+onKey key model =
+    case (model.screen, key) of
+        (_, Ctrl "c") ->
+            (model, Cmd.quit)
+
+        (MainScreen, Char "q") ->
+            (model, Cmd.quit)
+
+        (MainScreen, Char "r") ->
+            ( { model | workspaceState = Loading, status = "Checking workspace..." }
+            , Command.run checkWorkspace () GotWorkspace
+            )
+
+        (MainScreen, Char "s") ->
+            ( { model
+                | screen = SettingsScreen
+                , draftGreeting = model.greeting
+                , status = "Edit greeting and press Enter to save and restart"
+                }
+            , Cmd.focus "greeting"
+            )
+
+        (SettingsScreen, Enter) ->
+            ( { model | status = "Saving settings..." }
+            , Command.run
+                saveSettings
+                { greeting = model.draftGreeting
+                , workspace = model.workspace
+                }
+                SavedSettings
+            )
+
+        (SettingsScreen, Esc) ->
+            ({ model | screen = MainScreen, status = "" }, Cmd.blur)
+
+        _ ->
+            (model, Cmd.none)
+
+
+errorText : Command.Error -> Str
+errorText err =
+    case err of
+        Failed why ->
+            why
+
+        BadReply why ->
+            why
+
+        Cancelled ->
+            "cancelled"
+
+
+view : Model -> Element Msg
+view model =
+    content =
+        case model.screen of
+            MainScreen ->
+                mainView model
+
+            SettingsScreen ->
+                settingsView model
+
+    Element.column
+        [ Element.width Element.fill
+        , Element.height Element.fill
+        , Element.padding 1
+        ]
+        [ headerView model
+        , Element.el
+            [ Element.width Element.fill
+            , Element.height Element.fill
+            , Border.width 1
+            , Border.color muted
+            , Element.padding 1
+            ]
+            content
+        , footerView model
+        ]
+
+
+headerView : Model -> Element Msg
+headerView model =
+    title =
+        case model.screen of
+            MainScreen ->
+                "Embedded App"
+
+            SettingsScreen ->
+                "Settings"
+
+    overrideNote =
+        if model.cliOverride then
+            " (CLI override)"
+
+        else
+            ""
+
+    Element.text "${title}${overrideNote}"
+
+
+mainView : Model -> Element Msg
+mainView model =
+    workspaceLine =
+        case model.workspaceState of
+            Loading ->
+                "Workspace: checking..."
+
+            Ready count ->
+                "Workspace: Ready: ${String.fromInt count} files"
+
+            Unavailable why ->
+                "Workspace: ${why}"
+
+    Element.column
+        [Element.width Element.fill, Element.spacing 1]
+        [ Element.text "Greeting: ${model.greeting}"
+        , Element.text "Path: ${model.workspace}"
+        , Element.text workspaceLine
+        ]
+
+
+settingsView : Model -> Element Msg
+settingsView model =
+    hint =
+        if model.firstRun then
+            "First run: configure your greeting"
+
+        else
+            "Update your greeting"
+
+    Element.column
+        [Element.width Element.fill, Element.spacing 1]
+        [ Element.text hint
+        , Input.text
+            [Element.id "greeting", Element.width Element.fill]
+            { onChange = GreetingChanged
+            , text = model.draftGreeting
+            , placeholder =
+                Just (Input.placeholder [] (Element.text "Greeting"))
+            , label = Input.labelLeft [] (Element.text "Greeting: ")
+            }
+        ]
+
+
+footerView : Model -> Element Msg
+footerView model =
+    keys =
+        case model.screen of
+            MainScreen ->
+                "r check  s settings  q quit"
+
+            SettingsScreen ->
+                "Enter save & restart  Esc back"
+
+    Element.column
+        [Element.width Element.fill]
+        [ Element.text model.status
+        , Element.el [Font.color muted] (Element.text keys)
+        ]
+
+
+muted : Element.Color
+muted =
+    Element.rgb 0.6 0.6 0.6

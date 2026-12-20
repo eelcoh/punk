@@ -8,3 +8,4 @@
 {"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false,"offset":1}	SELECT note_id, "user" FROM notes OFFSET $1
 {"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":true,"offset":1}	SELECT note_id, "user" FROM notes OFFSET $1 LIMIT 1
 {"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false,"order":{"column":"user","descending":true},"limit":1,"offset":2}	SELECT note_id, "user" FROM notes ORDER BY "user" DESC LIMIT $1 OFFSET $2
+{"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false,"orders":[{"column":"user","descending":true},{"column":"note_id","descending":false}]}	SELECT note_id, "user" FROM notes ORDER BY "user" DESC, note_id ASC

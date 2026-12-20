@@ -73,9 +73,15 @@ fn render_read(encoded: &str, schema: Option<&Json>) -> Result<String, String> {
         .map(|(name, _)| format!(r#""{name}""#))
         .collect::<Vec<_>>()
         .join(",");
-    let mut order_ir = String::new();
-    let mut order_sql = String::new();
-    if let Some(order) = query.get("order") {
+    let orders = match (query.get("order"), query.get("orders")) {
+        (None, None) => &[][..],
+        (Some(order), None) => std::slice::from_ref(order),
+        (None, Some(Json::Array(orders))) if orders.len() > 1 => orders,
+        _ => return Err("expected one order object or a list of multiple orders".into()),
+    };
+    let mut order_tokens = Vec::new();
+    let mut order_terms = Vec::new();
+    for order in orders {
         let column = text(order.get("column")).ok_or("order column must be a string")?;
         if !declared.iter().any(|(name, _)| name == column) {
             return Err(format!("undeclared order column {column:?}"));
@@ -85,9 +91,21 @@ fn render_read(encoded: &str, schema: Option<&Json>) -> Result<String, String> {
         };
         let sql_column = identifier(column)?;
         let direction = if *descending { "DESC" } else { "ASC" };
-        order_ir = format!(r#","order":{{"column":"{column}","descending":{descending}}}"#);
-        order_sql = format!(" ORDER BY {sql_column} {direction}");
+        order_tokens.push(format!(
+            r#"{{"column":"{column}","descending":{descending}}}"#
+        ));
+        order_terms.push(format!("{sql_column} {direction}"));
     }
+    let order_ir = match order_tokens.as_slice() {
+        [] => String::new(),
+        [order] => format!(r#","order":{order}"#),
+        orders => format!(r#","orders":[{}]"#, orders.join(",")),
+    };
+    let order_sql = if order_terms.is_empty() {
+        String::new()
+    } else {
+        format!(" ORDER BY {}", order_terms.join(", "))
+    };
     let (limit_ir, limit_sql) = match query.get("limit") {
         None => ("", ""),
         Some(Json::Number(slot)) if slot == "1" && !*first => (r#","limit":1"#, " LIMIT $1"),

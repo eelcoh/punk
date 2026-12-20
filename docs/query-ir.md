@@ -58,6 +58,11 @@ Boolean `descending`, in that order. Unsorted reads omit `order`. The
 renderer validates the column against the table and applies the same
 identifier quoting as for projection columns.
 
+With two or more column sorts, the read uses `orders` in the same position
+in place of `order`. The array contains the same column and direction
+objects in SQL priority order, so the last pipeline sort appears first.
+An encoding contains at most one of `order` and `orders`.
+
 An all-rows read with `Db.take` appends `limit` after `order` when a
 sort is present, or after `first` otherwise. Its value is the one-based
 index of the existing integer parameter, currently always 1 for the

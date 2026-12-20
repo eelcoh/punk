@@ -68,8 +68,8 @@ database. Query execution still uses the compiler SQL.
 
 Canonical direct-read JSON is compact UTF-8 with the keys in this order:
 `version`, `operation`, `table`, `columns`, `first`. Every key is present,
-including `first` when false. Sorted reads append `order`. There is no whitespace outside strings, no
-byte order mark, and no trailing newline. Escape double quotes and
+including `first` when false. Sorted reads append `order`. There is no
+whitespace outside strings, no byte order mark, and no trailing newline. Escape double quotes and
 backslashes, and use the JSON short escapes for backspace, form feed,
 newline, carriage return, and tab. Encode the remaining U+0000–U+001F
 characters as `\u00xx` with lowercase hex digits. Emit all other characters

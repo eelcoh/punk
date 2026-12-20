@@ -218,6 +218,27 @@ mod tests {
     }
 
     #[test]
+    fn rejects_invalid_order_encoding() {
+        let schema = Json::parse(r#"{"notes":{"id":{}}}"#).unwrap();
+        let head = r#"{"version":1,"operation":"select","table":"notes","columns":["id"]"#;
+        for suffix in [
+            r#","first":false,"order":{"column":"id"}}"#,
+            r#","first":false,"order":{"column":"id","descending":"false"}}"#,
+        ] {
+            assert_eq!(
+                render_read(&format!("{head}{suffix}"), Some(&schema)).unwrap_err(),
+                "order descending must be a boolean"
+            );
+        }
+        let misplaced =
+            format!(r#"{head},"order":{{"column":"id","descending":false}},"first":false}}"#);
+        assert_eq!(
+            render_read(&misplaced, Some(&schema)).unwrap_err(),
+            "query IR is not in canonical form"
+        );
+    }
+
+    #[test]
     fn rejects_noncanonical_bytes() {
         let schema = Json::parse(r#"{"notes":{"id":{}}}"#).unwrap();
         let ir =

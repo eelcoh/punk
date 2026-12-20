@@ -82,3 +82,7 @@ and `.punk/host/tests/sim.rs` are the models.
 - An older host crate (from an earlier `punk new tui`) gets the trait by
   adding the `include!` line of a new `src/lib.rs` and the `tui-commands`
   step of a new `build.rs`.
+- To embed the punk app inside an existing Rust binary that owns `main`
+  (CLI overrides, restart loop after saving settings, offline builds), see
+  "Embedding a punk app in your Rust program" in `platforms/tui/README.md`
+  and `examples/embed/`.

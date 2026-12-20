@@ -166,6 +166,17 @@ run_examples() {
     (cd examples/library/.punk/host && cargo test --locked)
     # A catalog that the program running it lists and copies (host commands).
     (cd examples/catalog/.punk/host && cargo test --locked)
+    # An existing Rust binary embedding a punk TUI app (restart loop + PTY restore + offline build).
+    embed_pin=$("$root/zig-out/bin/punk" --version | head -n 1)
+    (cd examples/embed && PUNK="$root/zig-out/bin/punk" PUNK_VERSION_PIN="$embed_pin" cargo test --locked)
+    embed_vendor=$(mktemp -d)
+    embed_cargo_home=$(mktemp -d)
+    sh tools/release/vendor-hosts.sh "$embed_vendor"
+    embed_config=$(mktemp)
+    sed "s|@vendor-crates@|$embed_vendor/crates|g" "$embed_vendor/sources.toml.in" > "$embed_config"
+    (cd examples/embed && CARGO_HOME="$embed_cargo_home" PUNK="$root/zig-out/bin/punk" \
+        PUNK_VERSION_PIN="$embed_pin" cargo build --locked --offline --config "$embed_config")
+    rm -rf "$embed_vendor" "$embed_cargo_home" "$embed_config"
     # The Element conformance fixtures (test/ui), on the sim terminal.
     (cd test/ui/inputs/.punk/host && cargo test --locked)
     (cd test/ui/layout/.punk/host && cargo test --locked)

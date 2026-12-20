@@ -75,6 +75,7 @@ asks again after every update, so the model decides what the app listens to.
 | `Tui` | `Tui.Key`: `Char "a"` (shift applied: `"A"`), `Ctrl "c"`, `Alt "x"`, `Enter`, `Esc`, `Backspace`, `Delete`, `Tab`, `BackTab`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `F Int` |
 | `Cmd` | `Cmd.none`, `Cmd.quit`, `Cmd.batch [..]`, `Cmd.after ms msg`, `Cmd.map f cmd`, `Cmd.focus id`, `Cmd.blur` |
 | `File` | `File.read path toMsg` (`Result Str Str`), `File.list path toMsg` (`Result (List Str) Str`, folders end in `/`) |
+| `Command` | host commands of the embedding program ([ADR 0028](../../docs/adr/0028-tui-host-commands-and-jobs.md)): `Command.define name encode decode`, `Command.run command arg toMsg` (`Result reply Command.Error`); jobs with `Command.job name encode progress done`, `Command.start key job arg toMsg` (`Progress p` any number of times, then one `Done (Result done Command.Error)`) and `Command.cancel key`; `Command.Error` is `Failed why`, `BadReply why` or `Cancelled` |
 | `Clock` | `Clock.now toMsg` (a `Cmd`: milliseconds since 1970), `Clock.every ms toMsg` (a `Sub`: the time, every `ms` milliseconds) |
 | `Element`, `Font`, `Background`, `Border`, `Events`, `Input` | elm-ui's API ([ADR 0027](../../docs/adr/0027-shared-element-ui-layer.md)): `el`, `row`, `column`, `paragraph`, `text`, `none`, `map`; `width`/`height` with `fill`, `shrink`, `px`, `fillPortion`, `minimum`, `maximum`; `padding`, `spacing`, alignment, `scrollbarY` and `inView`, `id`, `rgb255`; `Font.bold`, `Font.color`, ...; `Background.color`; `Border.width`, `Border.rounded`, `Border.title`; `Events.onClick`, `Events.onKey`, `Events.onFocus`, `Events.onLoseFocus`; `Input.button`, `Input.text`, `Input.checkbox` with labels and placeholders |
 | `View` | Deprecated, gone in the next release: the old view functions, now built on `Element` |
@@ -102,8 +103,20 @@ so the screen keeps responding; the punk app itself only ever runs on the
 screen's thread, one event at a time.
 
 The app reads files only in the folder its wiring gives it (ambit's `Dir`,
-read-only, no `..`, no symlinks out). A path outside it, or any other effect,
-isn't there to ask for.
+read-only, no `..`, no symlinks out). A path outside it isn't there to ask
+for.
+
+Other effects belong to the program that embeds the app: it implements them
+as host commands ([ADR 0028](../../docs/adr/0028-tui-host-commands-and-jobs.md))
+and hands them over with `App::with_commands`. The app defines each command
+with an encoder and a decoder (JSON text both ways) and runs it with
+`Command.run`; a job (`Command.job`) reports progress, runs under a key the
+app picks, and is cancelled with `Command.cancel` or by starting the key
+again. The app sees only the newest progress while it is busy, exactly one
+`Done` per run, and nothing from a run it cancelled or superseded. A
+cancelled run is told so (`cancelled()`, checked between items), and a queued
+serial run that was cancelled never starts. Replies and progress messages are
+at most 64 KiB.
 
 ## How an app is built and run
 
@@ -137,7 +150,9 @@ Examples:
   [crossload](https://github.com/eelcoh/crossload) (sorting, marking,
   searching), with its tests on the sim.
 - `test/ui/`: the conformance fixtures of the `Element` layer: `inputs`
-  (buttons, checkboxes, text inputs, focus) and `layout` (fill, portions,
+  (buttons, checkboxes, text inputs, focus), `commands` (host commands and
+  jobs against fake handlers: round trip, bad replies, coalesced progress,
+  cancel, supersede, serial) and `layout` (fill, portions,
   spacing, padding, alignment, minimum and maximum, wrapping). The layout
   tests check relations between the boxes of elements with an `Element.id`
   (`App::rect_of`), not pixel values, so the web renderer can check the same.
@@ -154,10 +169,10 @@ cargo run -- ..                # on your terminal: the books of ../library.json
 `main.roc` keeps the app's model in a `Box`, together with the replies it
 still waits for and the event handlers of the frame on the screen. Each entry
 point (`roc_tui_init`, `roc_tui_update` for a key, paste or resize,
-`roc_tui_event` for an event of the view, `roc_tui_reply` for the answer to a
-command, `roc_tui_tick` for a timer) gives the host back: the commands as text
-(one line each, `quit`, `blur`, `focus\t<id>` or `<id>\t<kind>\t<arg>`, see
-`Cmd.to_host`), the new box, the timers the subscriptions ask for (one length
+`roc_tui_event` for an event of the view, `roc_tui_reply` for an answer to a
+command (progress, its result, or why it failed), `roc_tui_tick` for a timer) gives the host back: the commands as typed
+records (`{ id, name, arg, key, kind }`: run a command, stop a run, quit,
+focus, blur; see `Cmd.to_host`), the new box, the timers the subscriptions ask for (one length
 in milliseconds per line, see `Sub.to_host`), and the screen as a frame of
 typed values (ADR 0027, see `Element.frame` and `host/src/frame.rs`). The
 frame holds only data: an event attribute holds the index of its handler, and
@@ -175,5 +190,5 @@ the length is gone; a timer that was stopped and started again begins anew.
 
 - Tables with columns (the app pads its lines), mouse input (needs an
   additive ambit change), `Element.Region`.
-- Writing files, the network, `Cmd.serial` (ambit has it), progress from a
-  running task.
+- Writing files and the network as built-in commands (an embedding program
+  can offer them as host commands).

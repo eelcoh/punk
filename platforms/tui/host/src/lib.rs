@@ -26,9 +26,11 @@ pub use ambit_roc_abi::{live_bytes, thread_live_bytes};
 use ambit_tui::{Buffer, Cmd, Event, Key, KeyCode, Rect};
 
 mod colors;
+pub mod commands;
 pub mod frame;
 mod render;
 pub use colors::Colors;
+pub use commands::{Cancel, Handlers, Job, NoCommands};
 pub use frame::Frame;
 
 use frame::{FocusKey, Index, Kind, RocAttr, RocNode, tag};
@@ -43,12 +45,34 @@ struct RocStep {
     frame: u64,
     version: u64,
     attrs: RocList<RocAttr>,
-    cmds: RocStr,
+    cmds: RocList<RocHostCmd>,
     nodes: RocList<RocNode>,
     state: *mut c_void,
     subs: RocStr,
     used: bool,
 }
+
+/// What the app tells the host to do (`Cmd.Host`): `kind` 0 runs the command `name` with
+/// `arg` under `id` (a job when `key` isn't empty), 1 stops the run `id`, 2 quits, 3 focuses
+/// the element `arg`, 4 takes the focus away.
+#[repr(C)]
+struct RocHostCmd {
+    id: u64,
+    arg: RocStr,
+    key: RocStr,
+    name: RocStr,
+    kind: u8,
+}
+
+// SAFETY: it holds `Str`s, which hold references.
+unsafe impl ambit_roc_abi::Element for RocHostCmd {
+    const REFCOUNTED: bool = true;
+}
+
+/// The phases of an answer, as `Cmd.roc` numbers them.
+const PHASE_PROGRESS: u8 = 0;
+const PHASE_DONE: u8 = 1;
+const PHASE_FAILED: u8 = 2;
 
 unsafe extern "C" {
     fn roc_tui_init() -> RocStep;
@@ -71,7 +95,7 @@ unsafe extern "C" {
         text: RocStr,
         checked: bool,
     ) -> RocStep;
-    fn roc_tui_reply(state: *mut c_void, id: u64, ok: bool, text: RocStr) -> RocStep;
+    fn roc_tui_reply(state: *mut c_void, id: u64, phase: u8, text: RocStr) -> RocStep;
     fn roc_tui_tick(state: *mut c_void, ms: i64, now: i64) -> RocStep;
 }
 
@@ -79,17 +103,16 @@ unsafe extern "C" {
 /// for, or a timer of its subscriptions going off.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reply {
+    /// The result of the work `id`, or why it failed.
     Work {
         id: u64,
-        ok: bool,
-        text: String,
+        result: Result<String, String>,
     },
+    /// The work `id` has a progress message the app hasn't seen yet.
+    Progress { id: u64 },
     /// The timer of `ms` milliseconds; `run` tells it from an earlier timer of the same length
     /// that the app stopped listening to.
-    Tick {
-        ms: i64,
-        run: u64,
-    },
+    Tick { ms: i64, run: u64 },
 }
 
 /// A folder for an app that reads no files: every `File.read` and `File.list` fails.
@@ -130,6 +153,10 @@ pub struct App {
     runs: u64,
     /// How many colours the terminal shows.
     colors: Colors,
+    /// The embedding program's host commands (ADR 0028).
+    handlers: Arc<dyn Handlers>,
+    /// The work the app still waits for, by id.
+    work: HashMap<u64, commands::Run>,
     /// Where the elements with an `Element.id` were at the last draw.
     rects: std::cell::RefCell<HashMap<String, punk_ui_layout::Rect>>,
 }
@@ -150,7 +177,17 @@ impl App {
             runs: 0,
             colors: Colors::TrueColor,
             rects: std::cell::RefCell::new(HashMap::new()),
+            handlers: Arc::new(NoCommands),
+            work: HashMap::new(),
         }
+    }
+
+    /// The app with the embedding program's host commands (ADR 0028): punk generates a typed
+    /// `Commands` trait from `punk.toml` whose implementations are [`Handlers`].
+    #[must_use]
+    pub fn with_commands(mut self, handlers: impl Handlers) -> Self {
+        self.handlers = Arc::new(handlers);
+        self
     }
 
     /// The app on a terminal with these colours (`Colors::detect`); truecolor by default.
@@ -189,9 +226,9 @@ impl App {
         self.refocus(&old);
         let mut cmds: Vec<Cmd<Reply>> = step
             .cmds
-            .as_str()
-            .lines()
-            .map(|line| self.command(line))
+            .as_slice()
+            .iter()
+            .map(|c| self.command(c))
             .collect();
         cmds.extend(self.subscribe(step.subs.as_str()));
         Cmd::Batch(cmds)
@@ -224,67 +261,125 @@ impl App {
         }
     }
 
-    /// One line of `Cmd.to_host`: `quit`, `blur`, `focus\t<id>`, or `<id>\t<kind>\t<arg>`.
-    fn command(&mut self, line: &str) -> Cmd<Reply> {
-        if line == "quit" {
-            return Cmd::Quit;
-        }
-        if line == "blur" {
-            self.set_focus(None);
-            return Cmd::None;
-        }
-        if let Some(id) = line.strip_prefix("focus\t") {
-            let key = FocusKey::Id(unescape(id));
-            if let Some(at) = self.frame.find(&key) {
-                self.set_focus(Some(at));
+    /// One thing the app asks for (`Cmd.Host`).
+    fn command(&mut self, cmd: &RocHostCmd) -> Cmd<Reply> {
+        match cmd.kind {
+            0 => self.work(
+                cmd.id,
+                cmd.name.as_str(),
+                cmd.arg.as_str(),
+                !cmd.key.as_str().is_empty(),
+            ),
+            1 => {
+                // The app has given up on this run: its handler sees the flag at its next check,
+                // and whatever it still sends is dropped.
+                if let Some(run) = self.work.remove(&cmd.id) {
+                    run.cancel.set();
+                }
+                Cmd::None
             }
-            return Cmd::None;
+            2 => {
+                // Quit doesn't wait for handlers: they are told to stop, and cut off.
+                for run in self.work.values() {
+                    run.cancel.set();
+                }
+                Cmd::Quit
+            }
+            3 => {
+                let key = FocusKey::Id(cmd.arg.as_str().to_string());
+                if let Some(at) = self.frame.find(&key) {
+                    self.set_focus(Some(at));
+                }
+                Cmd::None
+            }
+            4 => {
+                self.set_focus(None);
+                Cmd::None
+            }
+            other => {
+                tracing::error!(
+                    kind = other,
+                    "the app asked for something the host doesn't know"
+                );
+                Cmd::None
+            }
         }
-        let mut parts = line.splitn(3, '\t');
-        let (Some(id), Some(kind), Some(arg)) = (parts.next(), parts.next(), parts.next()) else {
-            tracing::error!(line = %sanitize_log(line), "the app asked for work the host can't read");
-            return Cmd::None;
+    }
+
+    /// The work `name` with `arg`, answered under `id`: one of the platform's own (`:read`,
+    /// `:list`, `:now`, `:after`), or a host command of the embedding program.
+    fn work(&mut self, id: u64, name: &str, arg: &str, job: bool) -> Cmd<Reply> {
+        let arg = arg.to_string();
+        let done = move |result: Result<String, String>| Reply::Work {
+            id,
+            result: commands::bounded(result),
         };
-        let Ok(id) = id.parse::<u64>() else {
-            tracing::error!(line = %sanitize_log(line), "the app asked for work without an id");
-            return Cmd::None;
-        };
-        let arg = unescape(arg);
-        let reply = move |result: Result<String, String>| match result {
-            Ok(text) => Reply::Work { id, ok: true, text },
-            Err(text) => Reply::Work {
-                id,
-                ok: false,
-                text,
-            },
-        };
-        match kind {
-            "after" => {
+        match name {
+            ":after" => {
                 let ms = arg.parse::<u64>().unwrap_or(0);
-                Cmd::After(Duration::from_millis(ms), reply(Ok(String::new())))
+                return Cmd::After(Duration::from_millis(ms), done(Ok(String::new())));
             }
-            "now" => {
+            ":now" => {
                 let clock = self.clock.clone();
-                Cmd::task(move || {
+                return Cmd::task(move || {
                     let ms = match clock.now().duration_since(UNIX_EPOCH) {
                         Ok(since) => since.as_millis() as i64,
                         Err(before) => -(before.duration().as_millis() as i64),
                     };
-                    reply(Ok(ms.to_string()))
-                })
+                    done(Ok(ms.to_string()))
+                });
             }
-            "read" => {
+            ":read" => {
                 let folder = self.folder.clone();
-                Cmd::task(move || reply(read(&*folder, &arg)))
+                return Cmd::task(move || done(read(&*folder, &arg)));
             }
-            "list" => {
+            ":list" => {
                 let folder = self.folder.clone();
-                Cmd::task(move || reply(list(&*folder, &arg)))
+                return Cmd::task(move || done(list(&*folder, &arg)));
             }
-            other => {
-                let message = format!("the tui platform can't do \"{other}\"");
-                Cmd::task(move || reply(Err(message)))
+            _ => {}
+        }
+        let name = name.to_string();
+        let Some(kind) = self.handlers.kind(&name) else {
+            let why = commands::unknown(&name);
+            return Cmd::task(move || done(Err(why)));
+        };
+        if kind.progress != job {
+            // punk check keeps `Command.job` and `progress = true` together; a wiring that
+            // disagrees with the app is refused rather than guessed at.
+            let why = if job {
+                format!("the program's command \"{name}\" is not a job")
+            } else {
+                format!("the program's command \"{name}\" is a job: start it with Command.start")
+            };
+            return Cmd::task(move || done(Err(why)));
+        }
+        let run = commands::Run::default();
+        self.work.insert(id, run.clone());
+        let handlers = self.handlers.clone();
+        let work = move |progress: &ambit_tui::Progress<Reply>| {
+            // A queued serial run that was cancelled or superseded before its turn never starts.
+            if run.cancel.cancelled() {
+                return done(Err("cancelled".to_string()));
             }
+            let result = if job {
+                let slot = run.progress.clone();
+                let send = move |text: String| {
+                    let mut newest = slot.lock().unwrap_or_else(|e| e.into_inner());
+                    if newest.replace(text).is_none() {
+                        progress.send(Reply::Progress { id });
+                    }
+                };
+                handlers.run_job(&name, &arg, &Job::new(&run.cancel, &send))
+            } else {
+                handlers.run(&name, &arg, &run.cancel)
+            };
+            done(result)
+        };
+        if kind.serial {
+            Cmd::serial_with_progress(work)
+        } else {
+            Cmd::task_with_progress(work)
         }
     }
 }
@@ -317,6 +412,45 @@ impl ambit_tui::App for App {
         {
             return Cmd::None;
         }
+        // The newest progress of a run the app still waits for; nothing reaches the app for a
+        // run it gave up on.
+        let mut progress = None;
+        match &event {
+            Event::Msg(Reply::Progress { id }) => {
+                let newest = self.work.get(id).and_then(|run| {
+                    run.progress
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take()
+                });
+                match newest {
+                    Some(text) => progress = Some(text),
+                    None => return Cmd::None,
+                }
+            }
+            Event::Msg(Reply::Work { id, .. }) => {
+                if let Some(run) = self.work.remove(id) {
+                    // Progress still in the slot came before the result: the app gets it first.
+                    let newest = run
+                        .progress
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take();
+                    if let Some(text) = newest {
+                        let state = self.take();
+                        // SAFETY: as below.
+                        let step = unsafe {
+                            roc_tui_reply(state, *id, PHASE_PROGRESS, RocStr::new(&text))
+                        };
+                        let first = self.step(step);
+                        self.work.insert(*id, commands::Run::default());
+                        let rest = self.update(event);
+                        return Cmd::Batch(vec![first, rest]);
+                    }
+                }
+            }
+            _ => {}
+        }
         let now = self.now_ms();
         let state = self.take();
         // SAFETY: `state` is the box the app gave back last, which the app takes back here (it
@@ -348,8 +482,16 @@ impl ambit_tui::App for App {
                     RocList::empty(),
                     false,
                 ),
-                Event::Msg(Reply::Work { id, ok, text }) => {
-                    roc_tui_reply(state, id, ok, RocStr::new(&text))
+                Event::Msg(Reply::Work { id, result }) => {
+                    let (phase, text) = match result {
+                        Ok(text) => (PHASE_DONE, text),
+                        Err(text) => (PHASE_FAILED, text),
+                    };
+                    roc_tui_reply(state, id, phase, RocStr::new(&text))
+                }
+                Event::Msg(Reply::Progress { id }) => {
+                    let text = progress.unwrap_or_default();
+                    roc_tui_reply(state, id, PHASE_PROGRESS, RocStr::new(&text))
                 }
                 Event::Msg(Reply::Tick { ms, .. }) => roc_tui_tick(state, ms, now),
             }
@@ -634,25 +776,6 @@ fn key_to_host(key: Key) -> (String, u32, u8) {
         KeyCode::F(n) => 100 + u32::from(n),
     };
     (String::new(), code, mods)
-}
-
-/// Undoes `Cmd.escape`.
-fn unescape(arg: &str) -> String {
-    let mut out = String::with_capacity(arg.len());
-    let mut chars = arg.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('n') => out.push('\n'),
-            Some('t') => out.push('\t'),
-            Some(other) => out.push(other),
-            None => out.push('\\'),
-        }
-    }
-    out
 }
 
 fn path(arg: &str) -> Result<RelPath, String> {

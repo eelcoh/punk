@@ -1417,6 +1417,8 @@ Command.Error = Failed Str | BadReply Str | Cancelled
 -- Lengths are pixels: the terminal draws 8 px as a column and 16 px as a row.
 Element.el : List (Element.Attribute msg) -> Element msg -> Element msg
 Element.row, Element.column, Element.paragraph : List (Element.Attribute msg) -> List (Element msg) -> Element msg
+Element.table : List (Element.Attribute msg) -> { data : List record, columns : List (Element.Column record msg) } -> Element msg
+Element.indexedTable : List (Element.Attribute msg) -> { data : List record, columns : List (Element.IndexedColumn record msg) } -> Element msg -- aligned columns; header stays pinned under scrollbarY
 Element.text : Str -> Element msg -- wraps in a fill parent, else is cut with …
 Element.none : Element msg
 Element.map : (a -> b) -> Element a -> Element b

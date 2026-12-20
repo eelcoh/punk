@@ -96,6 +96,43 @@ Element(msg) := [
     paragraph : List(Element(msg)), List(Element.Attribute(msg)) -> Element(msg)
     paragraph = |children, attrs| Node(4, attrs, children, "")
 
+    ## A column definition for `Element.table`.
+    Column(record, msg) : { header : Element(msg), view : record -> Element(msg), width : Element.Length }
+
+    ## A column definition for `Element.indexedTable`.
+    IndexedColumn(record, msg) : { header : Element(msg), view : I64, record -> Element(msg), width : Element.Length }
+
+    ## Rows of aligned columns, as elm-ui's `Element.table`.
+    table : { columns : List(Element.Column(record, msg)), data : List(record) }, List(Element.Attribute(msg)) -> Element(msg)
+    table = |config, attrs| {
+        indexed_columns = List.map(
+            config.columns,
+            |col| { header: col.header, view: |_, item| (col.view)(item), width: col.width },
+        )
+        indexed_table({ columns: indexed_columns, data: config.data }, attrs)
+    }
+
+    ## Rows of aligned columns with each row's 0-based index, as elm-ui's
+    ## `Element.indexedTable`.
+    indexed_table : { columns : List(Element.IndexedColumn(record, msg)), data : List(record) }, List(Element.Attribute(msg)) -> Element(msg)
+    indexed_table = |config, attrs| {
+        if List.is_empty(config.columns) {
+            Node(9, attrs, [], "")
+        } else {
+            header_cells = List.map(config.columns, |col| Node(1, [width(col.width)], [col.header], ""))
+            header_row = Node(2, [], header_cells, "")
+            data_rows = List.map_with_index(
+                config.data,
+                |item, idx| {
+                    i = idx.to_i64_wrap()
+                    cells = List.map(config.columns, |col| (col.view)(i, item))
+                    Node(2, [], cells, "")
+                },
+            )
+            Node(9, attrs, List.prepend(data_rows, header_row), "")
+        }
+    }
+
     ## The same element, its messages wrapped: for a part of the app with its
     ## own messages, as Elm's `Element.map`.
     map : Element(a), (a -> b) -> Element(b)
@@ -261,11 +298,11 @@ Element(msg) := [
     ## The element as the host reads it, with the format's version: the nodes in tree order (each with
     ## its kind, its number of children, its number of attributes and its
     ## text), the attributes of all nodes in the same order, and the handlers
-    ## that event attributes point to by index. The format is version 1 of
+    ## that event attributes point to by index. The format is version 2 of
     ## ADR 0027:
     ##
     ## - kinds: 0 none, 1 el, 2 row, 3 column, 4 paragraph, 5 text,
-    ##   6 button, 7 text input, 8 checkbox;
+    ##   6 button, 7 text input, 8 checkbox, 9 table;
     ## - attribute tags: see `platforms/tui/host/src/frame.rs`.
     frame : Element(msg) -> { attrs : List({ a : I64, b : I64, tag : U8, text : Str }), handlers : List(Element.Handler(msg)), nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }), version : U64 }
     frame = |element| {
@@ -276,7 +313,7 @@ Element(msg) := [
     ## The major version of the frame format. A host refuses a frame of a
     ## version it doesn't know.
     format_version : U64
-    format_version = 1
+    format_version = 2
 
     encode : Element(msg), { attrs : List({ a : I64, b : I64, tag : U8, text : Str }), handlers : List(Element.Handler(msg)), nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }) } -> { attrs : List({ a : I64, b : I64, tag : U8, text : Str }), handlers : List(Element.Handler(msg)), nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }) }
     encode = |element, acc| match element {

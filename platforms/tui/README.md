@@ -77,7 +77,7 @@ asks again after every update, so the model decides what the app listens to.
 | `File` | `File.read path toMsg` (`Result Str Str`), `File.list path toMsg` (`Result (List Str) Str`, folders end in `/`) |
 | `Command` | host commands of the embedding program ([ADR 0028](../../docs/adr/0028-tui-host-commands-and-jobs.md)): `Command.define name encode decode`, `Command.run command arg toMsg` (`Result reply Command.Error`); jobs with `Command.job name encode progress done`, `Command.start key job arg toMsg` (`Progress p` any number of times, then one `Done (Result done Command.Error)`) and `Command.cancel key`; `Command.Error` is `Failed why`, `BadReply why` or `Cancelled` |
 | `Clock` | `Clock.now toMsg` (a `Cmd`: milliseconds since 1970), `Clock.every ms toMsg` (a `Sub`: the time, every `ms` milliseconds) |
-| `Element`, `Font`, `Background`, `Border`, `Events`, `Input` | elm-ui's API ([ADR 0027](../../docs/adr/0027-shared-element-ui-layer.md)): `el`, `row`, `column`, `paragraph`, `text`, `none`, `map`; `width`/`height` with `fill`, `shrink`, `px`, `fillPortion`, `minimum`, `maximum`; `padding`, `spacing`, alignment, `scrollbarY` and `inView`, `id`, `rgb255`; `Font.bold`, `Font.color`, ...; `Background.color`; `Border.width`, `Border.rounded`, `Border.title`; `Events.onClick`, `Events.onKey`, `Events.onFocus`, `Events.onLoseFocus`; `Input.button`, `Input.text`, `Input.checkbox` with labels and placeholders |
+| `Element`, `Font`, `Background`, `Border`, `Events`, `Input` | elm-ui's API ([ADR 0027](../../docs/adr/0027-shared-element-ui-layer.md)): `el`, `row`, `column`, `paragraph`, `table`, `indexedTable`, `text`, `none`, `map`; `width`/`height` with `fill`, `shrink`, `px`, `fillPortion`, `minimum`, `maximum`; `padding`, `spacing`, alignment, `scrollbarY` and `inView`, `id`, `rgb255`; `Font.bold`, `Font.color`, ...; `Background.color`; `Border.width`, `Border.rounded`, `Border.title`; `Events.onClick`, `Events.onKey`, `Events.onFocus`, `Events.onLoseFocus`; `Input.button`, `Input.text`, `Input.checkbox` with labels and placeholders |
 | `View` | Deprecated, gone in the next release: the old view functions, now built on `Element` |
 
 Lengths are pixels, as on the web: the terminal draws 8 px as one column and
@@ -262,7 +262,6 @@ the length is gone; a timer that was stopped and started again begins anew.
 
 ## Not done yet
 
-- Tables with columns (the app pads its lines), mouse input (needs an
-  additive ambit change), `Element.Region`.
+- Mouse input (needs an additive ambit change), `Element.Region`.
 - Writing files and the network as built-in commands (an embedding program
   can offer them as host commands).

@@ -16,7 +16,7 @@ const LIBRARY: &str = include_str!("../../../library.json");
 
 fn start(folder: SimDir) -> Sim<App> {
     let clock = SimClock::at(UNIX_EPOCH);
-    Sim::new(punk_library::init(folder, clock.clone()), clock, 60, 12)
+    Sim::new(punk_library::init(folder, clock.clone()), clock, 60, 13)
 }
 
 fn library() -> (SimDir, Sim<App>) {
@@ -30,11 +30,11 @@ fn titles(sim: &Sim<App>) -> Vec<String> {
     rows(sim).into_iter().map(|(_, title)| title).collect()
 }
 
-/// The list's rows: the mark and the title.
+/// The list's rows: the mark and the title (skipping the pinned table header on line 3).
 fn rows(sim: &Sim<App>) -> Vec<(char, String)> {
     sim.screen()
         .lines()
-        .skip(3)
+        .skip(4)
         .filter_map(|l| l.strip_prefix('│'))
         .filter_map(|l| {
             let mark = l.chars().next()?;
@@ -67,7 +67,7 @@ fn highlighted(sim: &Sim<App>) -> Option<String> {
     let buf = sim.buffer();
     let screen = sim.screen();
     let lines: Vec<&str> = screen.lines().collect();
-    (3..buf.area.height).find_map(|y| {
+    (4..buf.area.height).find_map(|y| {
         let selected = buf[(10, y)].bg == Color::Rgb(0, 95, 135);
         selected.then(|| {
             let title: String = lines[y as usize].chars().skip(9).collect();
@@ -85,12 +85,13 @@ fn shows_the_books_sorted_by_title() {
             "Crossload · Books",
             "All books  6 of 6 · title ↑",
             "┌ Library · 6 ─────────────────────────────────────────────┐",
-            "│  · ● · A Wizard of Earthsea       Ursula K. Le Guin      │",
-            "│  ● · · Children of Time           Adrian Tchaikovsky     │",
-            "│  ● ● · Dune                       Frank Herbert          │",
-            "│  ● ● ● Piranesi                   Susanna Clarke         │",
-            "│  ● · · Slow Horses                Mick Herron            │",
-            "│  ● · ● The Left Hand of Darkness  Ursula K. Le Guin      │",
+            "│  L K C Title                         Author              │",
+            "│  · ● · A Wizard of Earthsea          Ursula K. Le Guin   │",
+            "│  ● · · Children of Time              Adrian Tchaikovsky  │",
+            "│  ● ● · Dune                          Frank Herbert       │",
+            "│  ● ● ● Piranesi                      Susanna Clarke      │",
+            "│  ● · · Slow Horses                   Mick Herron         │",
+            "│  ● · ● The Left Hand of Darkness     Ursula K. Le Guin   │",
             "└──────────────────────────────────────────────────────────┘",
             "",
             "Space mark · a all · s sort · / search · c copy · q quit",
@@ -283,10 +284,33 @@ fn q_esc_and_ctrl_c_quit() {
 #[test]
 fn the_list_follows_a_narrower_screen() {
     let (_, mut sim) = library();
-    sim.resize(40, 12);
+    sim.resize(40, 13);
     assert_eq!(
         sim.screen().lines().nth(3),
-        Some("│  · ● · A Wizard of Ea… Ursula K. Le …│")
+        Some("│  L K C Title             Author      │")
+    );
+    assert_eq!(
+        sim.screen().lines().nth(4),
+        Some("│  · ● · A Wizard of Eart… Ursula K. L…│")
+    );
+}
+
+#[test]
+fn header_stays_pinned_when_scrolling_the_library() {
+    let (_, mut sim) = library();
+    sim.resize(60, 10);
+    sim.key(KeyCode::End);
+    let screen = sim.screen();
+    let lines: Vec<&str> = screen.lines().collect();
+    assert_eq!(
+        lines[3],
+        "│  L K C Title                         Author              │"
+    );
+    assert!(
+        lines[4..7]
+            .iter()
+            .any(|l| l.contains("The Left Hand of Darkness")),
+        "last book scrolled into sight below header: {screen}"
     );
 }
 
@@ -345,7 +369,7 @@ fn with_kobo(kobo: &Kobo) -> Sim<App> {
         punk_library::init(folder, clock.clone()).with_commands(kobo.clone()),
         clock,
         60,
-        12,
+        13,
     )
 }
 
@@ -365,17 +389,17 @@ fn copies_the_marked_books_to_the_kobo() {
         *kobo.asked.lock().unwrap(),
         ["{\"books\":[\"books/children-of-time.epub\",\"books/slow-horses.epub\"]}"]
     );
-    assert_eq!(line(&sim, 10), "Copied 2 books to the Kobo.");
+    assert_eq!(line(&sim, 11), "Copied 2 books to the Kobo.");
     assert_eq!(rows(&sim)[1], (' ', "Children of Time".to_string()));
     let screen = sim.screen();
     let lines: Vec<&str> = screen.lines().collect();
     assert_eq!(
-        lines[4],
-        "│  ● ● · Children of Time           Adrian Tchaikovsky     │"
+        lines[5],
+        "│  ● ● · Children of Time              Adrian Tchaikovsky  │"
     );
     assert_eq!(
-        lines[7],
-        "│  ● ● · Slow Horses                Mick Herron            │"
+        lines[8],
+        "│  ● ● · Slow Horses                   Mick Herron         │"
     );
     // The marks are cleared: the books are where they were asked to go.
     assert!(!line(&sim, 1).contains("marked"));
@@ -387,7 +411,7 @@ fn copying_nothing_asks_for_marks_first() {
     let mut sim = with_kobo(&kobo);
     sim.key('c').key('x');
     assert!(kobo.asked.lock().unwrap().is_empty());
-    assert_eq!(line(&sim, 10), "Mark the books to copy first (Space).");
+    assert_eq!(line(&sim, 11), "Mark the books to copy first (Space).");
 }
 
 #[test]
@@ -398,7 +422,7 @@ fn a_failed_copy_says_why_and_keeps_the_marks() {
     };
     let mut sim = with_kobo(&kobo);
     sim.key(' ').key('c');
-    assert_eq!(line(&sim, 10), "Copying failed: the Kobo is not connected");
+    assert_eq!(line(&sim, 11), "Copying failed: the Kobo is not connected");
     assert!(line(&sim, 1).contains("1 marked"));
 }
 
@@ -407,7 +431,7 @@ fn without_the_wiring_the_copy_fails() {
     let (_, mut sim) = library();
     sim.key(' ').key('c');
     assert_eq!(
-        line(&sim, 10),
+        line(&sim, 11),
         "Copying failed: the program has no command \"books.copy\""
     );
 }

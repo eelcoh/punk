@@ -14,7 +14,7 @@
 //! folder the app gets and which backend runs it: ambit's native terminal in its `main`, the
 //! deterministic `ambit-tui-sim` in its tests.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
@@ -25,8 +25,10 @@ use ambit_roc_abi::{RocList, RocStr, sanitize_log};
 pub use ambit_roc_abi::{live_bytes, thread_live_bytes};
 use ambit_tui::{Buffer, Cmd, Event, Key, KeyCode, Rect};
 
+mod colors;
 pub mod frame;
 mod render;
+pub use colors::Colors;
 pub use frame::Frame;
 
 use frame::{FocusKey, Index, Kind, RocAttr, RocNode, tag};
@@ -126,6 +128,10 @@ pub struct App {
     /// The timers of the app's subscriptions that run now: their length, and which run it is.
     timers: BTreeMap<i64, u64>,
     runs: u64,
+    /// How many colours the terminal shows.
+    colors: Colors,
+    /// Where the elements with an `Element.id` were at the last draw.
+    rects: std::cell::RefCell<HashMap<String, punk_ui_layout::Rect>>,
 }
 
 impl App {
@@ -142,12 +148,27 @@ impl App {
             scroll: std::cell::RefCell::new(punk_ui_layout::Scroll::new()),
             timers: BTreeMap::new(),
             runs: 0,
+            colors: Colors::TrueColor,
+            rects: std::cell::RefCell::new(HashMap::new()),
         }
+    }
+
+    /// The app on a terminal with these colours (`Colors::detect`); truecolor by default.
+    #[must_use]
+    pub fn with_colors(mut self, colors: Colors) -> Self {
+        self.colors = colors;
+        self
     }
 
     /// The screen as the app last described it.
     pub fn frame(&self) -> &Frame {
         &self.frame
+    }
+
+    /// Where the element with this `Element.id` was at the last draw, in cells: `(x, y, width,
+    /// height)`. For tests: the conformance suite (test/ui) checks the layout with it.
+    pub fn rect_of(&self, id: &str) -> Option<(i32, i32, i32, i32)> {
+        self.rects.borrow().get(id).map(|r| (r.x, r.y, r.w, r.h))
     }
 
     /// The `id` (or else the place in the tree) of the element with focus.
@@ -344,13 +365,14 @@ impl ambit_tui::App for App {
     }
 
     fn view(&self, area: Rect, buf: &mut Buffer) {
-        render::draw(
+        *self.rects.borrow_mut() = render::draw(
             &self.frame,
             self.focus,
             area,
             buf,
             &mut self.scroll.borrow_mut(),
         );
+        self.colors.apply(area, buf);
     }
 }
 

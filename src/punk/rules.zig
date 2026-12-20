@@ -25,6 +25,10 @@
 //! | P501 | the program does only what its `punk.toml` allows: the platform's clock, randomness, log, key-value store and files, and the Postgres tables (with their operations) and Mongo collections it names |
 //! | P502 | `punk.toml` is one punk can read: its tables, keys and values are the ones it knows |
 //! | P503 | a `server` app with an inline `app [...]` header has a `punk.toml` manifest next to it |
+//! | P601 | (a warning) the program doesn't use a deprecated part of a platform: the tui platform's `View` (ADR 0027) |
+//!
+//! A P6xx rule is a warning: `punk check` reports it and exits with 2, and
+//! the program still builds and runs.
 
 /// One rule of the punk check layer.
 pub const Rule = enum {
@@ -46,6 +50,7 @@ pub const Rule = enum {
     capability,
     manifest,
     missing_manifest,
+    deprecated,
 
     /// The rule's stable code, such as `P101`.
     pub fn code(r: Rule) []const u8 {
@@ -68,6 +73,7 @@ pub const Rule = enum {
             .capability => "P501",
             .manifest => "P502",
             .missing_manifest => "P503",
+            .deprecated => "P601",
         };
     }
 };

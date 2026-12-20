@@ -22,6 +22,11 @@ pub fn rewrite(report: *Report) Allocator.Error!void {
         report.* = replacement;
         return;
     }
+    if (try warningReportFor(report)) |replacement| {
+        report.deinit();
+        report.* = replacement;
+        return;
+    }
     try remapReport(report);
 }
 
@@ -79,6 +84,65 @@ pub fn syntaxReport(gpa: Allocator, path: []const u8) Allocator.Error!?Report {
     try report.document.addReflowingText(message);
     // A report with a source region gets its filename from that region.
     // The terminal renderer expects report.file only for reports without one.
+    if (!try addSyntaxErrorSource(&report, path, line, col)) {
+        report.file = try report.addOwnedString(path);
+    }
+    return report;
+}
+
+/// The translator's warnings (P6xx, `punk.Warning`) reach the build as a
+/// warning of the compiler's own: the translation of a file with one ends
+/// in a definition with an unused variable `punk_p601_view`
+/// (src/punk/translate.zig). When `report` is that warning, the report of
+/// the translator's warning instead.
+fn warningReportFor(report: *const Report) Allocator.Error!?Report {
+    if (!std.mem.eql(u8, report.title, "Unused Variable")) return null;
+    const marker = for (report.headline.elements.items) |el| switch (el) {
+        .annotated => |a| if (std.mem.startsWith(u8, a.content, "punk_p6")) break a.content,
+        else => {},
+    } else return null;
+    const code = codeOfMarker(marker) orelse return null;
+    const path = punkFileOf(&report.document) orelse return null;
+    const found = try punk.translationWarnings(report.allocator, path);
+    defer {
+        for (found) |w| {
+            report.allocator.free(w.code);
+            report.allocator.free(w.message);
+            if (w.fix) |f| punk.freeFixText(report.allocator, f);
+        }
+        report.allocator.free(found);
+    }
+    for (found) |w| if (std.mem.eql(u8, w.code, code)) return try warningReport(report.allocator, path, w);
+    return null;
+}
+
+/// `P601` for the marker `punk_p601_view`.
+fn codeOfMarker(marker: []const u8) ?[]const u8 {
+    if (std.mem.eql(u8, marker, "punk_p601_view")) return "P601";
+    return null;
+}
+
+/// The `.punk` file a source region of `doc` is in.
+fn punkFileOf(doc: *const Document) ?[]const u8 {
+    for (doc.elements.items) |el| switch (el) {
+        .source_code_region => |r| if (isPunk(r.filename)) |p| return p,
+        .source_code_with_underlines => |sw| if (isPunk(sw.display_region.filename)) |p| return p,
+        .source_code_multi_region => |mr| if (isPunk(mr.filename)) |p| return p,
+        else => {},
+    };
+    return null;
+}
+
+/// The report of a warning about the `.punk` file `path` (a P6xx rule,
+/// rules.zig): it shows the line, and the file still builds.
+pub fn warningReport(gpa: Allocator, path: []const u8, w: punk.Warning) Allocator.Error!Report {
+    var report = try Report.initWithPath(gpa, "Deprecated", "There is a deprecated part of a platform in ", path, ".", .warning);
+    errdefer report.deinit();
+    try report.document.addReflowingText(w.message);
+    var line_buf: [16]u8 = undefined;
+    var col_buf: [16]u8 = undefined;
+    const line = std.fmt.bufPrint(&line_buf, "{d}", .{w.line}) catch unreachable;
+    const col = std.fmt.bufPrint(&col_buf, "{d}", .{w.col}) catch unreachable;
     if (!try addSyntaxErrorSource(&report, path, line, col)) {
         report.file = try report.addOwnedString(path);
     }

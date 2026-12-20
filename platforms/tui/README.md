@@ -117,8 +117,11 @@ pub fn init(folder: impl Dir, clock: impl Clock) -> punk_tui::App {
     punk_tui::App::new(folder, clock)
 }
 
-// main.rs: on a real terminal.
-ambit_tui_native::run(init(NativeDir::open(path)?, StdClock::new()), Default::default())?;
+// main.rs: on a real terminal, in the colours it shows. An `Element` colour is RGB: truecolor
+// when COLORTERM says so, else the nearest of 256 (TERM=...-256color), else of the 16.
+let colors = punk_tui::Colors::detect(colorterm.as_deref(), term.as_deref());
+let app = init(NativeDir::open(path)?, StdClock::new()).with_colors(colors);
+ambit_tui_native::run(app, Default::default())?;
 
 // tests: on ambit's sim, keys in and the screen out as text, with time under control.
 let mut sim = Sim::new(init(folder, clock.clone()), clock, 60, 12);
@@ -133,10 +136,15 @@ Examples:
 - `examples/library/`: the library view of
   [crossload](https://github.com/eelcoh/crossload) (sorting, marking,
   searching), with its tests on the sim.
+- `test/ui/`: the conformance fixtures of the `Element` layer: `inputs`
+  (buttons, checkboxes, text inputs, focus) and `layout` (fill, portions,
+  spacing, padding, alignment, minimum and maximum, wrapping). The layout
+  tests check relations between the boxes of elements with an `Element.id`
+  (`App::rect_of`), not pixel values, so the web renderer can check the same.
 
 ```
 zig build
-cd examples/library/tui
+cd examples/library/.punk/host
 cargo test                     # on ambit's sim
 cargo run -- ..                # on your terminal: the books of ../library.json
 ```
@@ -166,7 +174,6 @@ the length is gone; a timer that was stopped and started again begins anew.
 ## Not done yet
 
 - Tables with columns (the app pads its lines), mouse input (needs an
-  additive ambit change), colours for terminals without truecolor (the host
-  sends RGB), `Element.Region`.
+  additive ambit change), `Element.Region`.
 - Writing files, the network, `Cmd.serial` (ambit has it), progress from a
   running task.

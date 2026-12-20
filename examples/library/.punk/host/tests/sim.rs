@@ -4,7 +4,7 @@
 use std::time::UNIX_EPOCH;
 
 use ambit_caps_sim::SimDir;
-use ambit_tui::style::Color;
+use ambit_tui::style::{Color, Modifier};
 use ambit_tui::{Key, KeyCode};
 use ambit_tui_sim::{Sim, SimClock};
 use punk_tui::App;
@@ -40,6 +40,23 @@ fn rows(sim: &Sim<App>) -> Vec<(char, String)> {
             (!title.is_empty()).then_some((mark, title))
         })
         .collect()
+}
+
+/// Line `n` of the screen, with the text input's cursor (a reversed cell) shown as `▏`.
+fn line(sim: &Sim<App>, n: u16) -> String {
+    let buf = sim.buffer();
+    (0..buf.area.width)
+        .map(|x| {
+            let cell = &buf[(x, n)];
+            if cell.modifier.contains(Modifier::REVERSED) {
+                "▏".to_string()
+            } else {
+                cell.symbol().to_string()
+            }
+        })
+        .collect::<String>()
+        .trim_end()
+        .to_string()
 }
 
 /// The title of the highlighted row: the one drawn in the selection's colours.
@@ -185,7 +202,8 @@ fn marked_books_stay_marked_when_a_search_hides_them() {
 fn search_matches_any_field_or_the_one_named() {
     let (_, mut sim) = library();
     sim.key('/').keys("le guin");
-    assert_eq!(sim.screen().lines().nth(1), Some("/le guin▏"));
+    // The search is a text input: `/` focuses it, and it shows its cursor.
+    assert_eq!(line(&sim, 1), "/ le guin▏");
     assert_eq!(
         titles(&sim),
         ["A Wizard of Earthsea", "The Left Hand of Darkness"]
@@ -202,7 +220,14 @@ fn search_matches_any_field_or_the_one_named() {
     sim.key(KeyCode::Backspace)
         .key(KeyCode::Backspace)
         .key(KeyCode::Backspace);
-    assert_eq!(sim.screen().lines().nth(1), Some("/series:slo▏"));
+    assert_eq!(line(&sim, 1), "/ series:slo▏");
+    // Left moves the cursor in the text; Up and Down still move in the list.
+    // (the cursor's cell shows as `▏`, here on the `o`).
+    sim.key(KeyCode::Left).key('w');
+    assert_eq!(line(&sim, 1), "/ series:slw▏");
+    assert_eq!(titles(&sim), Vec::<String>::new());
+    sim.key(KeyCode::Backspace).key(KeyCode::Down);
+    assert_eq!(titles(&sim), ["Slow Horses"]);
     sim.key(KeyCode::Esc);
     assert_eq!(
         sim.screen().lines().nth(1),

@@ -7,6 +7,8 @@ import Platform.Element
 import Platform.Font
 import Platform.Background
 import Platform.Border
+import Platform.Events
+import Platform.Input
 import Platform.File
 import Json.Decode as D
 
@@ -23,7 +25,8 @@ whether it is on the computer (L), the Kobo (K) and the CrossPoint reader
   clear them when they are all marked already
 - s: sort by title, then author, then series
 - /: search titles, authors and series (`author:`, `title:` and `series:`
-  search one field); Esc or Enter leaves the search, Ctrl+U clears it
+  search one field) in a text input; Esc or Enter leaves the search,
+  Ctrl+U clears it
 - r: read the library again; q or Esc: quit
 
 Marked books stay marked when a search hides them.
@@ -84,7 +87,8 @@ init =
 type Msg
     = Loaded (Result Str Str)
     | Pressed Tui.Key
-    | Pasted Str
+    | Searched Str
+    | LeftSearch
     | Resized Int Int
 
 
@@ -105,24 +109,19 @@ update msg model =
         Resized width _ ->
             ({ model | width = width }, Cmd.none)
 
-        Pasted text ->
-            if model.searching then
-                (search (model.query ++ text) model, Cmd.none)
+        Searched query ->
+            (search query model, Cmd.none)
 
-            else
-                (model, Cmd.none)
+        LeftSearch ->
+            ({ model | searching = False }, Cmd.blur)
 
         Pressed key ->
-            if model.searching then
-                searchKey key model
-
-            else
-                listKey key model
+            listKey key model
 
 
 subscriptions : Model -> Sub Msg
 subscriptions _ =
-    Sub.batch [Sub.onKey Pressed, Sub.onPaste Pasted, Sub.onResize Resized]
+    Sub.batch [Sub.onKey Pressed, Sub.onResize Resized]
 
 
 listKey : Tui.Key -> Model -> (Model, Cmd Msg)
@@ -138,7 +137,7 @@ listKey key model =
             (model, Cmd.quit)
 
         Char "/" ->
-            ({ model | searching = True }, Cmd.none)
+            ({ model | searching = True }, Cmd.focus "search")
 
         Char "s" ->
             (resort (nextSort model.sort) model, Cmd.none)
@@ -156,29 +155,22 @@ listKey key model =
             (move key model, Cmd.none)
 
 
-searchKey : Tui.Key -> Model -> (Model, Cmd Msg)
-searchKey key model =
+{-| The keys of the search input that are not text: Esc and Enter leave
+it, Ctrl+U clears it. Arrows and Page Up/Down pass on to the list. -}
+searchKey : Tui.Key -> Maybe Msg
+searchKey key =
     case key of
         Esc ->
-            ({ model | searching = False }, Cmd.none)
+            Just LeftSearch
 
         Enter ->
-            ({ model | searching = False }, Cmd.none)
-
-        Ctrl "c" ->
-            (model, Cmd.quit)
+            Just LeftSearch
 
         Ctrl "u" ->
-            (search "" model, Cmd.none)
-
-        Backspace ->
-            (search (dropLast model.query) model, Cmd.none)
-
-        Char c ->
-            (search (model.query ++ c) model, Cmd.none)
+            Just (Searched "")
 
         _ ->
-            (move key model, Cmd.none)
+            Nothing
 
 
 move : Tui.Key -> Model -> Model
@@ -420,11 +412,16 @@ view model =
 infoLine : Model -> Int -> Int -> Element Msg
 infoLine model count total =
     if model.searching then
-        Element.row []
-            [ Element.el [Font.color cyan] (Element.text "/")
-            , Element.text model.query
-            , Element.el [Font.color cyan] (Element.text "▏")
+        Input.text
+            [ Element.id "search"
+            , Element.width Element.fill
+            , Events.onKey searchKey
             ]
+            { onChange = Searched
+            , text = model.query
+            , placeholder = Nothing
+            , label = Input.labelLeft [Font.color cyan] (Element.text "/")
+            }
 
     else
         matching =
@@ -593,19 +590,6 @@ takeBytes n text =
         |> List.take n
         |> Str.fromUtf8
         |> Result.withDefault text
-
-
-{-| The text without its last character (which can take up to four bytes). -}
-dropLast : Str -> Str
-dropLast text =
-    bytes =
-        Str.toUtf8 text
-
-    List.range 1 4
-        |> List.filterMap
-            (fn n = Str.fromUtf8 (List.take (List.length bytes - n) bytes))
-        |> List.head
-        |> Maybe.withDefault ""
 
 
 indexOf : (a -> Bool) -> List a -> Maybe Int

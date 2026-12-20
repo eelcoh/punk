@@ -180,7 +180,7 @@ pub fn write(
         try writeString(w, message);
         try w.writeAll(",\n      \"fix\": ");
         const fix = if (code.len == 4 and code[0] == 'P')
-            (if (file) |f| try punk.syntaxFix(a, f) else null)
+            (if (file) |f| (if (report.severity.isError()) try punk.syntaxFix(a, f) else try punk.warningFix(a, f, code)) else null)
         else if (loc) |l| (if (l.file) |f| try punk.reportFix(a, f, code, l.line, l.column, l.end_line, l.end_column, message) else null) else null;
         if (fix) |f| try writeFix(a, w, f, if (file) |p| try reporting.displayPath(a, p, config.source_path_base) else null, config) else try w.writeAll("null");
         try w.writeAll("\n    }");

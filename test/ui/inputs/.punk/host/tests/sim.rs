@@ -193,3 +193,26 @@ fn in_front_dialog_traps_focus_blocks_background_and_restores_focus() {
     assert_eq!(sim.app().focused(), Some(&FocusKey::Id("search".into())));
     assert_eq!(line(&sim, 9), " Find abc!▓");
 }
+
+#[test]
+fn dialog_keeps_focus_when_parent_rows_change() {
+    use punk_tui::frame::FocusKey;
+
+    let mut sim = start();
+    sim.key(Key::ctrl('d'));
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("dlg-no".into())));
+    sim.key(KeyCode::Tab);
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("dlg-yes".into())));
+
+    // Adding a regular child to the parent column while the un-id'd dialog is open must not
+    // change the scope key or reset focus back to "dlg-no".
+    sim.key('r');
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("dlg-yes".into())));
+    sim.key('r');
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("dlg-yes".into())));
+
+    // Enter must fire ConfirmDialog (+10, so 3 -> 13), not CloseDialog.
+    sim.key(KeyCode::Enter);
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("plus".into())));
+    assert_eq!(line(&sim, 4), " │ - │ 13 ▓▓▓▓▓");
+}

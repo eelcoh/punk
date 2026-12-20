@@ -117,6 +117,17 @@ impl Placement {
             _ => return None,
         })
     }
+
+    fn to_wire(self) -> usize {
+        match self {
+            Placement::BehindContent => 0,
+            Placement::InFront => 1,
+            Placement::Above => 2,
+            Placement::Below => 3,
+            Placement::OnLeft => 4,
+            Placement::OnRight => 5,
+        }
+    }
 }
 
 /// Attribute tags (`Element.roc`, `Font.roc`, ...). Lengths: `a` is 0 shrink, 1 fill, 2 px and
@@ -337,14 +348,29 @@ impl Frame {
         FocusKey::Path(self.path(scope))
     }
 
-    /// Focusable nodes inside `scope` (or the whole frame when `scope` is `None`).
+    /// Focusable nodes inside `scope` (or the whole frame when `scope` is `None`), in pre-order.
     pub fn scope_focusables(&self, scope: Option<usize>) -> Vec<usize> {
-        match scope {
-            None => self.focusables(),
-            Some(s) => (0..self.nodes.len())
-                .filter(|&i| self.nodes[i].focusable() && self.subtree_contains(s, i))
-                .collect(),
+        let Some(s) = scope else {
+            return self.focusables();
+        };
+        if s >= self.nodes.len() {
+            return Vec::new();
         }
+        let mut out = Vec::new();
+        let mut stack = vec![s];
+        while let Some(i) = stack.pop() {
+            let node = &self.nodes[i];
+            if node.focusable() {
+                out.push(i);
+            }
+            for &(_, w) in node.nearby.iter().rev() {
+                stack.push(w);
+            }
+            for &c in node.children.iter().rev() {
+                stack.push(c);
+            }
+        }
+        out
     }
 
     /// The node and its ancestors, nearest first.
@@ -372,12 +398,14 @@ impl Frame {
         out
     }
 
-    /// The child indices from the root down to the node.
+    /// The child indices from the root down to the node. Nearby wrappers use a distinct segment
+    /// encoding `(placement, same_placement_index)` so changes to the parent's regular children
+    /// or other nearby placements do not shift the path.
     pub fn path(&self, at: usize) -> Vec<usize> {
         let mut path: Vec<usize> = self
             .ancestry(at)
             .iter()
-            .map(|&i| self.nodes[i].nth)
+            .map(|&i| path_step(&self.nodes[i]))
             .collect();
         path.pop();
         path.reverse();
@@ -417,6 +445,17 @@ impl Frame {
 pub enum FocusKey {
     Id(String),
     Path(Vec<usize>),
+}
+
+fn path_step(node: &Node) -> usize {
+    if node.kind == Kind::Nearby
+        && let Some(pl) = node
+            .attr(tag::NEARBY)
+            .and_then(|a| Placement::from_wire(a.a))
+    {
+        return usize::MAX - (pl.to_wire() * MAX_NODES + node.nth);
+    }
+    node.nth
 }
 
 fn allowed_children(kind: Kind) -> Option<usize> {
@@ -528,13 +567,20 @@ pub fn build(
             Some((p, waiting)) => {
                 *waiting -= 1;
                 let p = *p;
-                let nth = out[p].children.len() + out[p].nearby.len();
                 if let Some(pl) = placement {
+                    let nth = out[p].nearby.iter().filter(|&&(x, _)| x == pl).count();
                     out[p].nearby.push((pl, i));
+                    nth
                 } else {
+                    if !out[p].nearby.is_empty() {
+                        return Err(format!(
+                            "node {i} ({kind:?}) cannot follow a Nearby child of node {p}"
+                        ));
+                    }
+                    let nth = out[p].children.len();
                     out[p].children.push(i);
+                    nth
                 }
-                nth
             }
             None => 0,
         };
@@ -735,5 +781,68 @@ mod tests {
         };
         assert_eq!(frame.in_front_scopes(), vec![3, 7]);
         assert_eq!(frame.active_scope(), Some(7));
+    }
+
+    #[test]
+    fn scope_and_nearby_focus_keys_ignore_regular_children_and_other_placements() {
+        // Frame A: Column with 1 regular text child and 1 InFront dialog holding 1 un-id'd button.
+        let frame_a = Frame {
+            number: 1,
+            nodes: build(
+                &[
+                    (3, 2, 0, ""),  // 0: Column
+                    (5, 0, 0, "a"), // 1: regular row 0
+                    (10, 1, 1, ""), // 2: Nearby InFront
+                    (6, 1, 1, ""),  // 3: un-id'd button
+                    (5, 0, 0, "ok"),
+                ],
+                &[(tag::NEARBY, 1, 0, ""), (tag::ON_CLICK, 0, 0, "")],
+            )
+            .expect("valid frame A"),
+            error: None,
+        };
+        // Frame B: Column with 3 regular text children, a BehindContent sibling, and the same InFront dialog.
+        let frame_b = Frame {
+            number: 2,
+            nodes: build(
+                &[
+                    (3, 5, 0, ""),   // 0: Column
+                    (5, 0, 0, "a"),  // 1: regular row 0
+                    (5, 0, 0, "b"),  // 2: regular row 1
+                    (5, 0, 0, "c"),  // 3: regular row 2
+                    (10, 1, 1, ""),  // 4: Nearby BehindContent
+                    (5, 0, 0, "bg"), // 5
+                    (10, 1, 1, ""),  // 6: Nearby InFront
+                    (6, 1, 1, ""),   // 7: un-id'd button
+                    (5, 0, 0, "ok"),
+                ],
+                &[
+                    (tag::NEARBY, 0, 0, ""),
+                    (tag::NEARBY, 1, 0, ""),
+                    (tag::ON_CLICK, 0, 0, ""),
+                ],
+            )
+            .expect("valid frame B"),
+            error: None,
+        };
+
+        assert_eq!(frame_a.scope_key(2), frame_b.scope_key(6));
+        assert_eq!(frame_a.key(3), frame_b.key(7));
+        assert_eq!(frame_b.find_in_scope(&frame_a.key(3), Some(6)), Some(7));
+
+        // Regular child after a Nearby child on the same parent is refused.
+        assert!(
+            build(
+                &[
+                    (3, 2, 0, ""),
+                    (10, 1, 1, ""),
+                    (5, 0, 0, "x"),
+                    (5, 0, 0, "late")
+                ],
+                &[(tag::NEARBY, 1, 0, "")]
+            )
+            .unwrap_err()
+            .contains("cannot follow a Nearby child")
+        );
     }
 }

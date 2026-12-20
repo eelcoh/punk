@@ -288,10 +288,16 @@ fn render_direct_filter(
             parameter_type,
             "str" | "int" | "float" | "bool" | "posix" | "uuid" | "dec"
         ) || text(definition.get("type")) != Some(parameter_type)
-            || definition.get("nullable") != Some(&Json::Bool(false))
         {
-            return Err("filter parameter type must match a non-nullable column".into());
+            return Err("filter parameter type must match the column".into());
         }
+        let sql_operator = match (definition.get("nullable"), operator) {
+            (Some(Json::Bool(false)), _) => sql_operator,
+            (Some(Json::Bool(true)), None) => "IS NOT DISTINCT FROM",
+            (Some(Json::Bool(true)), Some("ne")) => "IS DISTINCT FROM",
+            (Some(Json::Bool(true)), _) => return Err("a nullable column has no order".into()),
+            _ => return Err("filter column must declare nullability".into()),
+        };
         if !matches!(predicate.get("slot"), Some(Json::Number(slot)) if slot == &next_slot.to_string())
         {
             return Err(format!("filter must name parameter slot {next_slot}"));

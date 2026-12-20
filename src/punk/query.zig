@@ -1020,9 +1020,11 @@ fn boolStep(e: *Emitter, sources: []const Source, s: Step, sql: *std.ArrayList(u
     if (left.* != .field or q.boundOf(left.field.target) == null) return null;
     const column = sources[0].table.column(left.field.name) orelse return null;
     const param_type = params.items[previous_params].ty.storage();
-    if (column.ty.nullable or !column.ty.storage().eql(param_type) or param_type.base == .json) return null;
+    if (!column.ty.storage().eql(param_type) or param_type.base == .json) return null;
+    if (column.ty.nullable and operator != null and operator != .ne) return null;
+    const sql_op = if (!column.ty.nullable) op else if (operator == null) "IS NOT DISTINCT FROM" else "IS DISTINCT FROM";
     // Keep expressions with casts or any extra SQL on the legacy path.
-    const expected = try std.fmt.allocPrint(a, "{s} {s} ${d}", .{ column.sql, op, previous_params + 1 });
+    const expected = try std.fmt.allocPrint(a, "{s} {s} ${d}", .{ column.sql, sql_op, previous_params + 1 });
     if (!std.mem.eql(u8, sql.items[start..], expected)) return null;
     return .{ .parameter = .{ .column = column.plain, .slot = previous_params + 1, .@"type" = param_type.base, .operator = operator } };
 }

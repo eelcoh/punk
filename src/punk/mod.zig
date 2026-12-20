@@ -445,7 +445,107 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
     syntax_errors.set(path, null);
     syntax_fixes.set(path, null);
     source_maps.set(path, src, mapped.roc, mapped.marks);
+    var found: std.ArrayList(Warning) = .empty;
+    for (mapped.warnings) |w| try found.append(arena.allocator(), .{
+        .line = w.line,
+        .col = w.col,
+        .code = w.code,
+        .message = w.message,
+        .fix = if (w.fix) |fix| try fixText(arena.allocator(), src_in, src, fix) else null,
+    });
+    translation_warnings.set(path, found.items);
     return allocator.dupe(u8, mapped.roc);
+}
+
+/// A warning about a `.punk` file (a P6xx rule, see rules.zig): the file
+/// translates, and `punk check` reports it without failing the build.
+pub const Warning = struct {
+    line: u32,
+    col: u32,
+    code: []const u8,
+    /// Starts with the code: `P601: ...`.
+    message: []const u8,
+    fix: ?FixText,
+};
+
+/// The warnings of the `.punk` files translated last, by path. Each entry
+/// owns its memory in an arena of its own.
+const translation_warnings = struct {
+    const Entry = struct { arena: std.heap.ArenaAllocator, warnings: []const Warning };
+    var mutex: std.atomic.Mutex = .unlocked;
+    var map: std.StringHashMapUnmanaged(*Entry) = .empty;
+    const gpa = std.heap.page_allocator;
+
+    fn lock() void {
+        while (!mutex.tryLock()) std.atomic.spinLoopHint();
+    }
+
+    fn set(path: []const u8, warnings: []const Warning) void {
+        lock();
+        defer mutex.unlock();
+        if (map.fetchRemove(path)) |old| {
+            gpa.free(old.key);
+            old.value.arena.deinit();
+            gpa.destroy(old.value);
+        }
+        if (warnings.len == 0) return;
+        const entry = gpa.create(Entry) catch return;
+        entry.* = .{ .arena = .init(gpa), .warnings = &.{} };
+        entry.warnings = dupeWarnings(entry.arena.allocator(), warnings) catch {
+            entry.arena.deinit();
+            gpa.destroy(entry);
+            return;
+        };
+        const key = gpa.dupe(u8, path) catch {
+            entry.arena.deinit();
+            gpa.destroy(entry);
+            return;
+        };
+        map.put(gpa, key, entry) catch {
+            gpa.free(key);
+            entry.arena.deinit();
+            gpa.destroy(entry);
+        };
+    }
+};
+
+fn dupeWarnings(a: std.mem.Allocator, warnings: []const Warning) std.mem.Allocator.Error![]Warning {
+    const out = try a.alloc(Warning, warnings.len);
+    for (warnings, out) |w, *o| o.* = .{
+        .line = w.line,
+        .col = w.col,
+        .code = try a.dupe(u8, w.code),
+        .message = try a.dupe(u8, w.message),
+        .fix = if (w.fix) |f| try f.dupe(a) else null,
+    };
+    return out;
+}
+
+/// Frees a `FixText` that `translationWarnings`, `warningFix` or
+/// `syntaxFix` gave.
+pub fn freeFixText(a: std.mem.Allocator, f: FixText) void {
+    f.deinit(a);
+}
+
+/// The warnings of the last translation of `path`, owned by `allocator`.
+pub fn translationWarnings(allocator: std.mem.Allocator, path: []const u8) std.mem.Allocator.Error![]Warning {
+    translation_warnings.lock();
+    defer translation_warnings.mutex.unlock();
+    const entry = translation_warnings.map.get(path) orelse return &.{};
+    return dupeWarnings(allocator, entry.warnings);
+}
+
+/// The fix of the warning with `code` of the last translation of `path`,
+/// owned by `allocator`; null when there is none.
+pub fn warningFix(allocator: std.mem.Allocator, path: []const u8, code: []const u8) std.mem.Allocator.Error!?FixText {
+    translation_warnings.lock();
+    defer translation_warnings.mutex.unlock();
+    const entry = translation_warnings.map.get(path) orelse return null;
+    for (entry.warnings) |w| if (std.mem.eql(u8, w.code, code)) {
+        const f = w.fix orelse return null;
+        return try f.dupe(allocator);
+    };
+    return null;
 }
 
 /// The source maps of the `.punk` files translated last, by path, so the

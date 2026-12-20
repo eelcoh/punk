@@ -15,7 +15,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let app = punk_library::init(folder, ambit_caps_native::StdClock::new());
+    let app = punk_library::init(folder, ambit_caps_native::StdClock::new()).with_colors(colors());
     match ambit_tui_native::run(app, Default::default()) {
         Ok(_) => ExitCode::SUCCESS,
         Err(e) => {
@@ -23,4 +23,11 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The colours of this terminal: truecolor, 256 or 16 (from `COLORTERM` and `TERM`).
+fn colors() -> punk_tui::Colors {
+    let colorterm = std::env::var("COLORTERM").ok();
+    let term = std::env::var("TERM").ok();
+    punk_tui::Colors::detect(colorterm.as_deref(), term.as_deref())
 }

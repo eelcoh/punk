@@ -83,11 +83,17 @@ other items, as in Elm. `select` keeps the selection inside the list, so
 {{#include ../../../examples/tutorial/shopping/src/Main.punk:view}}
 ```
 
-A view is a value: text, a list with one line highlighted, a frame with a
-title around a view, and views above (`View.column`) or beside (`View.row`)
-each other. `View.height 1` gives a view one row; the others share what is
-left. A line is a list of spans, each with its own style: `View.bold`,
-`View.dim`, `View.fg Green`.
+A view is a value: an `Element Msg`, built with the same functions as
+elm-ui's. `Element.column` puts elements above each other, `Element.row`
+beside each other, and `Element.el` wraps one element in attributes: a
+width and a height (`Element.fill` takes what is left), a frame with a
+title (`Border.width 1`, `Border.title`), colours (`Font.color`,
+`Background.color`). Lengths are pixels: the terminal draws 8 px as a
+column and 16 px as a row. A column with `Element.scrollbarY` scrolls, and
+keeps its `Element.inView` child in sight: here the selected item.
+
+Text in an element that fills its parent wraps like a paragraph, so spaces
+at its start go; the item lines put their indent in an `Element.row`.
 
 The title of the frame counts what is left to get, and the bottom line
 shows either the keys or what you are typing. Both come from the model, so

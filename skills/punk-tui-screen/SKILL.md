@@ -1,16 +1,17 @@
 ---
 name: punk-tui-screen
-description: Use when adding a screen, a key binding, a timer or a background effect to a punk terminal app (platform "tui", the Elm architecture with Model, Msg, update, view, subscriptions and Cmd).
+description: Use when adding a screen, a key binding, an input, a timer or a background effect to a punk terminal app (platform "tui", the Elm architecture with Model, Msg, update, an Element view, subscriptions and Cmd).
 ---
 
 # Add a screen or a key to a terminal app
 
 A terminal app is the Elm architecture:
 `main = { init = init, update = update, view = view, subscriptions = subscriptions }`,
-with `update : Msg -> Model -> (Model, Cmd Msg)`, `view : Model -> View` and
+with `update : Msg -> Model -> (Model, Cmd Msg)`, `view : Model -> Element Msg` and
 `subscriptions : Model -> Sub Msg`. The app does no effects itself: it
 returns `Cmd`s, and the platform answers with a `Msg`. Keys, pastes, the
-terminal's size and timers reach `update` only through `subscriptions`.
+terminal's size and timers reach `update` through `subscriptions`; clicks,
+text and toggles of the view's inputs through their attributes.
 `examples/library/src/Main.punk` and `examples/counter/src/Main.punk` are the
 models.
 
@@ -34,9 +35,17 @@ models.
      or `Cmd.batch [...]`; `Cmd.after ms msg` for a one-off delay
    Each branch returns `(newModel, cmd)`, with `Cmd.none` when there is
    nothing to do.
-5. **view.** Draw from the model only: `View.column`, `View.row`,
-   `View.block "Title" ...`, `View.list selected lines`,
-   `View.span [View.bold] "text"`. Pick the screen with `case model.screen of`.
+5. **view.** Draw from the model only, with `Element` (elm-ui's API;
+   `import Platform.Element`, `Platform.Font`, `Platform.Border`, ...):
+   `Element.column`/`Element.row` with `Element.width Element.fill`,
+   `Element.el [Border.width 1, Border.title "Books"] ...` for a frame,
+   `Element.scrollbarY` on a list and `Element.inView` on its selected line,
+   `Font.color (Element.rgb255 0 205 0)`. Lengths are pixels: 8 px is a
+   column, 16 px a row. Pick the screen with `case model.screen of`.
+   Typed text is an `Input.text [Element.id "search"] { onChange = Searched, ... }`,
+   focused with `Cmd.focus "search"`; its keys that are not text (Esc,
+   Enter) come through `Events.onKey`. A button is `Input.button`, a
+   checkbox `Input.checkbox`. Tab moves the focus between them.
 6. **Check.** Run the skill `punk-check-loop` until it is clean.
 7. **Test.** Drive the app on ambit's sim terminal. Send keys, then assert
    on the rendered screen text. The generated simulator tests live in
@@ -44,6 +53,11 @@ models.
    projects with a `tui/` host can use the same command.
 
 ## Rules
+
+- Write new views with `Element`. The old `View` module is deprecated:
+  `punk check` warns about it (P601), and it goes away in the next release.
+- A key goes to the focused input first, then to `Events.onKey` of the
+  focused element and its ancestors, then to `Sub.onKey`.
 
 - `update`, `view` and `subscriptions` are pure: no `!` functions in a
   terminal app.

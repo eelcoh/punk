@@ -58,6 +58,8 @@ run_compiler() {
     ensure_compiler
     ensure_cli_host
     sh test/golden.sh
+    # P601 end to end: the View warning, through the compiler's report.
+    sh test/view-deprecated.sh
     sh test/migration-history.sh
     # Fuzzing the translator, fmt, the fixes of `punk check --json`, and the
     # json package (a longer run with another seed on the schedule).
@@ -164,6 +166,7 @@ run_examples() {
     (cd examples/library/.punk/host && cargo test --locked)
     # The Element conformance fixtures (test/ui), on the sim terminal.
     (cd test/ui/inputs/.punk/host && cargo test --locked)
+    (cd test/ui/layout/.punk/host && cargo test --locked)
     # The shopping list of the tutorial's terminal app.
     (cd examples/tutorial/shopping/.punk/host && PUNK="$root/zig-out/bin/punk" cargo test --locked)
 }

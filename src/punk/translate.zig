@@ -170,7 +170,16 @@ pub const Mark = struct { roc: u32, roc_len: u32, punk: u32, punk_len: u32 };
 
 /// A translation together with its source map: the marks, in the order of
 /// their place in the translation.
-pub const Mapped = struct { roc: []const u8, marks: []const Mark };
+pub const Mapped = struct {
+    roc: []const u8,
+    marks: []const Mark,
+    /// What `punk check` warns about without failing (P601), each with
+    /// its place and maybe a fix, like an error's `Diagnostic`.
+    warnings: []const Diagnostic = &.{},
+};
+
+/// A place where the source writes the deprecated type `View`.
+const ViewUse = struct { at: u32, len: u32, in_arg: bool };
 
 /// Like `translateWith`, but also says which part of the source each name,
 /// literal and operator in the translation came from, so the compiler can
@@ -190,7 +199,72 @@ pub fn translateMapped(arena: Allocator, src_in: []const u8, diag: *Diagnostic, 
     try emitExpects(&e, items, simulations != .not_server);
     try capabilities.collect(&e, items);
     if (resolver) |r| if (r.manifest != Resolver.noManifest) try checkManifest(&e, items, r);
-    return .{ .roc = e.buf.items, .marks = e.marks.items };
+    const warnings: []const Diagnostic = if (try viewDeprecation(&e)) |w| try arena.dupe(Diagnostic, &.{w}) else &.{};
+    // The compiler warns about the unused `punk_p601_view`, and
+    // src/punk/roc/report.zig turns that warning into the translator's.
+    if (warnings.len > 0) try e.w("\npunk_p601 = {\n    punk_p601_view = {}\n    {}\n}\n");
+    return .{ .roc = e.buf.items, .marks = e.marks.items, .warnings = warnings };
+}
+
+/// P601, a warning: the module imports the tui platform's `View`, which
+/// is deprecated for one release (ADR 0027). Its fix writes the annotations
+/// that say `View` as `Element msg` (what `View` stands for) and imports
+/// `Element` when the module doesn't yet; the view keeps drawing the same,
+/// and the `View` functions are left for the author to port.
+fn viewDeprecation(e: *Emitter) Error!?Diagnostic {
+    _ = e.view_alias orelse return null;
+    // The line of the import in the source: `import Platform.View`.
+    var import_line: ?struct { start: u32, end: u32, prefix: []const u8 } = null;
+    var element_alias: ?[]const u8 = null;
+    var at: usize = 0;
+    while (at < e.src.len) {
+        const end = std.mem.findScalarPos(u8, e.src, at, '\n') orelse e.src.len;
+        const line = e.src[at..end];
+        if (Emitter.parseImport(line)) |imp| {
+            const full = std.mem.trimStart(u8, line["import ".len..], " \t");
+            const path = full[0 .. std.mem.findAny(u8, full, " \t\r") orelse full.len];
+            const last = if (std.mem.findScalarLast(u8, imp.module, '.')) |dot| imp.module[dot + 1 ..] else imp.module;
+            if (std.mem.eql(u8, last, "View") and path.len > "View".len and import_line == null) {
+                import_line = .{ .start = @intCast(at), .end = @intCast(@min(end + 1, e.src.len)), .prefix = path[0 .. path.len - "View".len] };
+            }
+            if (std.mem.eql(u8, last, "Element") and path.len > "Element".len) element_alias = imp.alias;
+        }
+        at = end + 1;
+    }
+    const place = if (import_line) |l| l.start else if (e.view_uses.items.len > 0) e.view_uses.items[0].at else 0;
+    var line: u32 = 1;
+    var col: u32 = 1;
+    for (e.src[0..@min(place, e.src.len)]) |c| {
+        if (c == '\n') {
+            line += 1;
+            col = 1;
+        } else col += 1;
+    }
+    const message = "P601: the tui platform's `View` is deprecated and goes away in the next release (ADR 0027). " ++
+        "Write the view as an `Element msg` with `Platform.Element`: `View.column` and `View.row` become `Element.column` and `Element.row` " ++
+        "with `Element.width Element.fill`, `View.block title v` becomes `Element.el [Border.width 1, Border.title title] v`, " ++
+        "and `View.list` a column with `Element.scrollbarY` whose selected line has `Element.inView`.";
+    var fix: ?Fix = null;
+    if (e.view_uses.items.len > 0) {
+        var edits: std.ArrayList(Edit) = .empty;
+        const name = element_alias orelse "Element";
+        if (element_alias == null) if (import_line) |l| {
+            try edits.append(e.a, .{ .start = l.end, .end = l.end, .text = try std.fmt.allocPrint(e.a, "import {s}Element\n", .{l.prefix}) });
+        };
+        var seen: std.AutoHashMapUnmanaged(u32, void) = .empty;
+        for (e.view_uses.items) |u| {
+            if ((try seen.getOrPut(e.a, u.at)).found_existing) continue;
+            const text = if (u.in_arg) try std.fmt.allocPrint(e.a, "({s} msg)", .{name}) else try std.fmt.allocPrint(e.a, "{s} msg", .{name});
+            try edits.append(e.a, .{ .start = u.at, .end = u.at + u.len, .text = text });
+        }
+        std.mem.sort(Edit, edits.items, {}, struct {
+            fn lt(_: void, x: Edit, y: Edit) bool {
+                return x.start < y.start;
+            }
+        }.lt);
+        fix = .{ .title = try std.fmt.allocPrint(e.a, "Annotate the view as '{s} msg'", .{name}), .edits = edits.items };
+    }
+    return .{ .line = line, .col = col, .message = message, .code = Rule.deprecated.code(), .fix = fix };
 }
 
 const Simulations = enum { not_server, defined, missing };
@@ -2589,6 +2663,12 @@ pub const Emitter = struct {
     /// module: its type `View` reads as `View.Of(msg)`, an `Element` of any
     /// message (ADR 0027).
     view_alias: ?[]const u8 = null,
+    /// Where the source writes the type `View` (byte offsets), and whether
+    /// it is the argument of another type there (`List View`), for the fix
+    /// of the deprecation warning P601.
+    view_uses: std.ArrayList(ViewUse) = .empty,
+    /// True while a type is written as the argument of another type.
+    type_arg: bool = false,
     /// The name of the json package's `Value` module (`import Json.Value`),
     /// whose `parse` and `encode` read and write a JSON column.
     json_alias: ?[]const u8 = null,
@@ -4661,11 +4741,15 @@ pub const Emitter = struct {
                 // The deprecated `View` of the tui platform: an `Element` of
                 // any message (ADR 0027).
                 if (e.view_alias) |alias| if (std.mem.eql(u8, n, alias) and !e.local_types.contains(n)) {
+                    if (e.inSrc(n)) try e.view_uses.append(e.a, .{ .at = @intCast(@intFromPtr(n.ptr) - @intFromPtr(e.src.ptr)), .len = @intCast(n.len), .in_arg = e.type_arg });
                     return e.wFrom(n, try std.fmt.allocPrint(e.a, "{s}.Of(punk_view_msg)", .{alias}));
                 };
                 try e.wFrom(n, if (std.ascii.isLower(n[0])) try snake(e.a, n) else try e.rocTypeName(n));
             },
             .app => |app| {
+                const was_arg = e.type_arg;
+                e.type_arg = true;
+                defer e.type_arg = was_arg;
                 if (!e.local_types.contains(app.head) and app.args.len == 1) if (elm.typeApp(app.head)) |parts| {
                     try e.wFrom(app.head, parts[0]);
                     try e.emitType(app.args[0], false);

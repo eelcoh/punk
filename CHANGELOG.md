@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Deprecations
+
+- **The TUI's `View` is deprecated ([ADR 0027](docs/adr/0027-shared-element-ui-layer.md), [#294](https://github.com/eelcoh/punk/issues/294)).** Terminal apps draw an `Element msg` now, elm-ui's API. A view written with `View` still builds and draws the same, but `punk check` warns about it (`P601`; plain `punk check` exits with 2), and `View` goes away in the release after this one. `punk check --json` offers a fix that annotates the view as `Element msg` and imports `Platform.Element`; port the `View` functions as the warning says.
+
+### TUI
+
+- **`Element` and the TUI renderer ([ADR 0027](docs/adr/0027-shared-element-ui-layer.md), [#304](https://github.com/eelcoh/punk/pull/304)).** `Element`, `Font`, `Background`, `Border`, `Events` and `Input` (buttons, text inputs, checkboxes) with focus and Tab, `Element.id` with `Cmd.focus` and `Cmd.blur`, and scrolling with `scrollbarY` and `inView`. The examples, the tutorial's shopping list and `punk new tui` use it; the library example's search is a text input.
+- **Colours on any terminal.** An `Element` colour is RGB; on a terminal without truecolor the host draws the nearest of the 256 or of the 16 colours (`punk_tui::Colors`, chosen from `COLORTERM` and `TERM` in the generated `main.rs`).
+
 ## v0.1.9 (2026-12-19)
 
 The Server API release. Since v0.1.8 the server platform got a request

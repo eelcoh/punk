@@ -539,6 +539,7 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P501` | the code does what the app's `punk.toml` doesn't allow (the clock, randomness, the log, the key-value store, files, a Postgres table or operation, a Mongo collection). Don't widen `punk.toml` on your own: say which line the feature needs, a person reviews it |
 | `P502` | `punk.toml` has a table, key or value punk doesn't know; or the app it names has an `app` header, or a module header that doesn't list what it exposes; or a library's `main.roc` is not what its `[package]` says (run `punk check --schema punk.toml`) |
 | `P503` | a `server` app with an inline `app [...]` header has no `punk.toml` next to it (ADR 0012): apply the fix to create a minimal zero-capability `punk.toml`, or run `punk check --schema <file>` |
+| `P601` | a warning: the module imports the tui platform's deprecated `View`, which goes away in the next release. Port the view to `Element`; the fix annotates it as `Element msg` and imports `Element`, and the `View` functions still build one |
 | `roc/<title>` | a problem the type checker found, such as `roc/type-mismatch`, `roc/name-not-in-scope`, `roc/missing-method` |
 
 `fix` is null, or a change that fixes the problem when there is exactly one
@@ -565,9 +566,12 @@ front), `->` or commas in an Elm-style `fn`, a misspelt column of a table
 (P403), `Maybe.map` and `Maybe.andThen` on a column of a `leftJoin`, a
 missing `punk.toml` on a `server` app (P503, creating a zero-capability
 manifest), a misspelt name (`roc/name-not-in-scope`, when exactly one name in
-the file is close), and a missing `import Platform.X` (`roc/does-not-exist`).
+the file is close), a missing `import Platform.X` (`roc/does-not-exist`), and
+the annotations of a view written with the deprecated `View` (P601).
 
-Warnings (`severity: "warning"`) do not stop the program. A warning
+Warnings (`severity: "warning"`) do not stop the program: it builds and
+runs. `punk check` exits with 2 on warnings alone; `punk check --json` exits
+with 0 and counts them in `warnings`. A warning
 `roc/unconditional-condition` on `main!` for a value known at compile time
 (such as an example input in the file) is harmless.
 
@@ -1445,7 +1449,7 @@ through inputs and elements with `onClick` or `onKey`, Enter or Space presses
 a button, and a text input is edited where it is. A key goes to the focused
 input, then to `Events.onKey` of the focused element and its ancestors, then
 to `Sub.onKey`; a key nothing uses doesn't reach `update`. The old `View`
-module is deprecated and goes away in the next release. Like a server, a
+module is deprecated (warning P601) and goes away in the next release. Like a server, a
 terminal app is not run with `punk app.punk`: a small Rust crate links it
 and tests it on ambit's sim (see `platforms/tui/README.md` and
 `examples/library/`). `compare` does not take `Str`; use `String.compare`

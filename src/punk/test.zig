@@ -6000,3 +6000,80 @@ test "capabilities: server apps require punk.toml (P503, ADR 0012)" {
     _ = try mod.toRocWith(a, "cli/Script.punk", cli_script, empty_reader);
     _ = try mod.toRocWith(a, "tui/App.punk", tui_app, empty_reader);
 }
+
+// P601: the tui platform's deprecated `View` is a warning with a fix that
+// annotates the view as `Element msg` (ADR 0027).
+
+test "P601: View warns at its import, and the fix annotates Element msg" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src =
+        \\module Main exposing (view)
+        \\
+        \\import pf.View
+        \\
+        \\view : Int -> View
+        \\view n =
+        \\    View.column (List.map line (List.range 1 n))
+        \\
+        \\lines : List View
+        \\lines =
+        \\    []
+        \\
+    ;
+    var diag: punk.Diagnostic = .{};
+    const mapped = try punk.translateMapped(a, src, &diag, null);
+    try std.testing.expectEqual(@as(usize, 1), mapped.warnings.len);
+    const w = mapped.warnings[0];
+    try std.testing.expectEqualStrings("P601", w.code);
+    try std.testing.expect(std.mem.startsWith(u8, w.message, "P601: "));
+    try std.testing.expectEqual(@as(u32, 3), w.line);
+    try std.testing.expectEqual(@as(u32, 1), w.col);
+    // The compiler's warning about this unused variable becomes P601.
+    try std.testing.expect(std.mem.indexOf(u8, mapped.roc, "punk_p601_view = {}") != null);
+    const fixed = try punk.applyFix(a, src, w.fix.?);
+    try std.testing.expectEqualStrings(
+        \\module Main exposing (view)
+        \\
+        \\import pf.View
+        \\import pf.Element
+        \\
+        \\view : Int -> Element msg
+        \\view n =
+        \\    View.column (List.map line (List.range 1 n))
+        \\
+        \\lines : List (Element msg)
+        \\lines =
+        \\    []
+        \\
+    , fixed);
+}
+
+test "P601: an imported Element keeps its name, and a module without View has no warning" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src =
+        \\module Main exposing (view)
+        \\
+        \\import pf.Element as E
+        \\import pf.View as V
+        \\
+        \\view : V
+        \\view =
+        \\    V.column []
+        \\
+    ;
+    var diag: punk.Diagnostic = .{};
+    const mapped = try punk.translateMapped(a, src, &diag, null);
+    try std.testing.expectEqual(@as(usize, 1), mapped.warnings.len);
+    try std.testing.expectEqual(@as(u32, 4), mapped.warnings[0].line);
+    const fixed = try punk.applyFix(a, src, mapped.warnings[0].fix.?);
+    try std.testing.expect(std.mem.indexOf(u8, fixed, "view : E msg\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, fixed, "import pf.Element\n") == null);
+
+    const plain = try punk.translateMapped(a, "module Main exposing (x)\n\nx : Int\nx =\n    1\n", &diag, null);
+    try std.testing.expectEqual(@as(usize, 0), plain.warnings.len);
+    try std.testing.expect(std.mem.indexOf(u8, plain.roc, "punk_p601") == null);
+}

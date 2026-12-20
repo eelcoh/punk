@@ -76,7 +76,11 @@ impl Commands for Copying {
 }
 
 /// Copies the book `id` (`books/dune.epub`) of the library into the Kobo's folder. An id that
-/// would leave the library folder is refused.
+/// would leave the library folder is refused. The copy goes to `<name>.part` first and is renamed
+/// at the end, so a copy that is stopped or fails halfway never leaves a broken book on the Kobo.
+///
+/// The wiring trusts the library folder's own contents: a symlink inside it is followed, as the
+/// person who runs the program put it there.
 fn copy_book(library: &Path, id: &str, kobo: &Path) -> Result<(), String> {
     let relative = Path::new(id);
     if relative.is_absolute()
@@ -89,7 +93,45 @@ fn copy_book(library: &Path, id: &str, kobo: &Path) -> Result<(), String> {
     let name = relative
         .file_name()
         .ok_or(format!("{id} has no file name"))?;
-    std::fs::copy(library.join(relative), kobo.join(name))
-        .map(|_| ())
-        .map_err(|e| format!("{id}: {e}"))
+    let target = kobo.join(name);
+    let mut part = target.clone().into_os_string();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let copied =
+        std::fs::copy(library.join(relative), &part).and_then(|_| std::fs::rename(&part, &target));
+    copied.map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        format!("{id}: {e}")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::copy_book;
+
+    #[test]
+    fn copies_by_a_part_file_and_refuses_paths_out() {
+        let root = std::env::temp_dir().join(format!("punk-library-copy-{}", std::process::id()));
+        let (library, kobo) = (root.join("library"), root.join("kobo"));
+        std::fs::create_dir_all(library.join("books")).unwrap();
+        std::fs::create_dir_all(&kobo).unwrap();
+        std::fs::write(library.join("books/dune.epub"), "spice").unwrap();
+
+        copy_book(&library, "books/dune.epub", &kobo).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(kobo.join("dune.epub")).unwrap(),
+            "spice"
+        );
+        assert!(!kobo.join("dune.epub.part").exists());
+
+        // A book that isn't there leaves nothing behind.
+        assert!(copy_book(&library, "books/missing.epub", &kobo).is_err());
+        assert!(!kobo.join("missing.epub.part").exists());
+        assert!(!kobo.join("missing.epub").exists());
+
+        for id in ["../secret", "/etc/passwd", "books/../../x"] {
+            assert!(copy_book(&library, id, &kobo).is_err(), "{id}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

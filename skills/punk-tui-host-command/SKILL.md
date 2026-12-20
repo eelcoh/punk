@@ -69,6 +69,9 @@ marked books to a Kobo as a job: `src/Main.punk`, `punk.toml`,
   a listed command has a handler, or the host crate doesn't compile.
 - Validate `arg` in the handler like any input; never trust a path in it
   to stay inside a folder (see `copy_book` in the library example).
+- A handler can be stopped or fail halfway (cancel, quit, an error). Make
+  what it leaves behind safe: write to a temporary name (`book.epub.part`)
+  and rename at the end, as `copy_book` does.
 - An older host crate (from an earlier `punk new tui`) gets the trait by
   adding the `include!` line of a new `src/lib.rs` and the `tui-commands`
   step of a new `build.rs`.

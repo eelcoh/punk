@@ -85,10 +85,16 @@ offset references the next integer parameter after any equality or explicit
 limit. SQL places the explicit limit before the offset, and the implicit
 `Db.first` limit after the offset, matching the compiler's clause order.
 
+An unfiltered `Db.delete` or one with a supported parameter equality uses
+`operation: "delete"` and `first: false`. It carries the same table and
+columns fields. The optional `equal` field follows `first`. Projection,
+ordering, limits, and offsets are invalid for this operation. The renderer
+produces `DELETE FROM` followed by the table and optional predicate.
+
 The manifest stores the collected objects as canonical JSON strings in
 `postgres_query_ir`. Using strings preserves the bytes after the outer
 JSON is decoded. The compiler omits the field when no encodings were
-collected. The Postgres capability can validate and render this direct-read
+collected. The Postgres capability can validate and render this query
 list. The startup path that applies manifest-based Postgres grants rejects
 invalid entries, and simulation setup checks the list before creating its
 database. Query execution still uses the compiler SQL.

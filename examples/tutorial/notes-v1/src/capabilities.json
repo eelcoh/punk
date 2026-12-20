@@ -13,7 +13,8 @@
   },
   "postgres_query_ir": [
     "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\"],\"first\":false,\"order\":{\"column\":\"title\",\"descending\":false}}",
-    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\"],\"first\":true,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}"
+    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\"],\"first\":true,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
+    "{\"version\":1,\"operation\":\"delete\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}"
   ],
   "uses": [
     { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 60 },

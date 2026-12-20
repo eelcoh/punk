@@ -3814,7 +3814,7 @@ test "query IR: direct reads keep ordered SQL names and the first flag" {
         \\    read everyone
         \\    insert nobody
         \\    update nobody
-        \\    delete nobody
+        \\    delete everyone
         \\
         \\type alias Order =
         \\    { orderId : Str }
@@ -3841,6 +3841,8 @@ test "query IR: direct reads keep ordered SQL names and the first flag" {
         \\pagedByUser who = notes |> Db.filter (fn note = note.user == who) |> Db.drop 2 |> Db.take 3 |> Db.all
         \\selectedUsers = notes |> Db.map (fn note = note.user) |> Db.all
         \\selectedRecord = notes |> Db.map (fn note = { author = note.user, id = note.noteId }) |> Db.first
+        \\removeByUser who = notes |> Db.filter (fn note = note.user == who) |> Db.delete
+        \\removeAll = notes |> Db.delete
     ;
     const result = try punk.usesWith(arena.allocator(), source, &diag, null);
     var cases = std.mem.tokenizeScalar(u8, @embedFile("query-ir-direct.tsv"), '\n');
@@ -3945,16 +3947,17 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
     const project = try mod.capabilitiesAt(a, "app/main.punk", app, null, &diag, &file, .{ .ctx = @ptrCast(@constCast(&project_files)), .read = Files.read });
     const parsed = try std.json.parseFromSlice(std.json.Value, a, project.json, .{});
     const encoded = parsed.value.object.get("postgres_query_ir").?.array.items;
-    try std.testing.expectEqual(@as(usize, 2), encoded.len);
+    try std.testing.expectEqual(@as(usize, 3), encoded.len);
     try std.testing.expectEqual(encoded.len, project.query_sql.count());
     try std.testing.expectEqualStrings("SELECT id, title FROM notes", project.query_sql.get(encoded[0].string).?);
-    try std.testing.expectEqualStrings("SELECT id, title FROM notes LIMIT 1", project.query_sql.get(encoded[1].string).?);
+    try std.testing.expectEqualStrings("DELETE FROM notes WHERE id = $1", project.query_sql.get(encoded[1].string).?);
+    try std.testing.expectEqualStrings("SELECT id, title FROM notes LIMIT 1", project.query_sql.get(encoded[2].string).?);
     try std.testing.expectEqualStrings(
         \\{"version":1,"operation":"select","table":"notes","columns":["id","title"],"first":false}
     , encoded[0].string);
     try std.testing.expectEqualStrings(
         \\{"version":1,"operation":"select","table":"notes","columns":["id","title"],"first":true}
-    , encoded[1].string);
+    , encoded[2].string);
     try std.testing.expectEqualStrings(
         \\{
         \\  "platform": "p.roc",
@@ -3970,7 +3973,8 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
         \\    "notes": {"id": { "type": "str", "nullable": false }, "title": { "type": "str", "nullable": false }}
         \\  },
         \\  "postgres_query_ir": [
-        \\    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\"],\"first\":false}"
+        \\    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\"],\"first\":false}",
+        \\    "{\"version\":1,\"operation\":\"delete\",\"table\":\"notes\",\"columns\":[\"id\",\"title\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"str\"}}"
         \\  ],
         \\  "uses": [
         \\    { "capability": "clock", "code": "Clock.now!", "file": "main.punk", "line": 11 },

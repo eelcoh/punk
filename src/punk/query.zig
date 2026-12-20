@@ -618,9 +618,11 @@ fn readProjection(e: *Emitter, table: *const Table, shape: Shape) Allocator.Erro
     return projected;
 }
 
-const DirectReadIr = struct {
+const QueryOperation = enum { select, delete };
+
+const TableQueryIr = struct {
     version: u8 = 1,
-    operation: enum { select } = .select,
+    operation: QueryOperation,
     table: []const u8,
     columns: []const []const u8,
     first: bool,
@@ -638,10 +640,10 @@ pub const EmittedIr = struct {
     sql: []const u8,
 };
 
-fn collectDirectRead(e: *Emitter, table: *const Table, first: bool, projection: ?[]const ReadProjection, equal: ?ReadFilter, orders: []const ReadOrder, limit: ?usize, offset: ?usize, sql: []const u8) Allocator.Error!void {
+fn collectTableQuery(e: *Emitter, table: *const Table, operation: QueryOperation, first: bool, projection: ?[]const ReadProjection, equal: ?ReadFilter, orders: []const ReadOrder, limit: ?usize, offset: ?usize, sql: []const u8) Allocator.Error!void {
     const columns = try e.a.alloc([]const u8, table.columns.len);
     for (columns, table.columns) |*name, column| name.* = column.plain;
-    const value = DirectReadIr{ .table = table.plain(), .columns = columns, .first = first, .projection = projection, .equal = equal, .order = if (orders.len == 1) orders[0] else null, .orders = if (orders.len > 1) orders else null, .limit = limit, .offset = offset };
+    const value = TableQueryIr{ .operation = operation, .table = table.plain(), .columns = columns, .first = first, .projection = projection, .equal = equal, .order = if (orders.len == 1) orders[0] else null, .orders = if (orders.len > 1) orders else null, .limit = limit, .offset = offset };
     const encoded = try std.json.Stringify.valueAlloc(e.a, value, .{ .emit_null_optional_fields = false });
     try e.query_ir.?.append(e.a, .{ .encoded = encoded, .sql = try e.a.dupe(u8, sql) });
 }
@@ -847,7 +849,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         try sql.appendSlice(a, " WHERE ");
         for (filters.items, 0..) |f, i| {
             if (i > 0) try sql.appendSlice(a, " AND ");
-            read_filter = try boolStep(e, sources.items, f, &sql, params, filters.items.len > 1, e.query_ir != null and m != .delete and m != .update and filters.items.len == 1);
+            read_filter = try boolStep(e, sources.items, f, &sql, params, filters.items.len > 1, e.query_ir != null and m != .update and filters.items.len == 1);
         }
     }
     if (group) |g| try sql.print(a, " GROUP BY {s}", .{g.key_sql});
@@ -909,8 +911,8 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     }
     if (m == .first) try sql.appendSlice(a, " LIMIT 1");
 
-    if (simple_read and read_orders.items.len == sorts.items.len and (m == .all or (m == .first and take == null))) {
-        try collectDirectRead(e, table, m == .first, projection, read_filter, read_orders.items, limit_slot, if (drop != null) params.items.len else null, sql.items);
+    if (simple_read and read_orders.items.len == sorts.items.len and (m == .all or m == .delete or (m == .first and take == null))) {
+        try collectTableQuery(e, table, if (m == .delete) .delete else .select, m == .first, projection, read_filter, read_orders.items, limit_slot, if (drop != null) params.items.len else null, sql.items);
     }
 
     // The Roc: `Db.all_rows([params], "SQL", decoder)`.

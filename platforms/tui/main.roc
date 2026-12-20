@@ -64,6 +64,7 @@ Step : {
     state : Box(State),
     subs : Str,
     used : Bool,
+    version : U64,
 }
 
 init_for_host : {} -> Step
@@ -164,5 +165,6 @@ step = |state, cmd| {
         state: Box.box({ ..state, frame, handlers: shown.handlers, waiting: List.concat(state.waiting, sent.waiting), next: sent.next }),
         subs: Sub.to_host((main.subscriptions)(state.model)),
         used: True,
+        version: shown.version,
     }
 }

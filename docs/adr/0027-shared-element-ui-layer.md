@@ -238,7 +238,10 @@ table, changes nothing. So the host never holds a `Msg`, and the frame
 itself carries only data.
 
 **Frame size bound.** A frame has at most 65,536 nodes. Every attribute list
-and text has a bound too: 64 attributes per node and 64 KiB per text. A host
+and text has a bound too: 64 attributes per node and 64 KiB per text. A frame
+nests at most 256 levels deep, because a renderer may lay it out recursively.
+Each node has the number of children its kind allows (none for a text, one
+for an `el`). A host
 that receives a frame over a bound doesn't draw it. It shows the error line
 (TUI) or the error box (web) that it uses for an unknown version, and it
 keeps the app running. So a runaway `view` can't stall or exhaust the host.

@@ -39,6 +39,7 @@ use render::Focus;
 #[repr(C)]
 struct RocStep {
     frame: u64,
+    version: u64,
     attrs: RocList<RocAttr>,
     cmds: RocStr,
     nodes: RocList<RocNode>,
@@ -163,7 +164,7 @@ impl App {
     fn step(&mut self, step: RocStep) -> Cmd<Reply> {
         self.state = step.state;
         let old = std::mem::take(&mut self.frame);
-        self.frame = Frame::read(step.frame, &step.nodes, &step.attrs);
+        self.frame = Frame::read(step.frame, step.version, &step.nodes, &step.attrs);
         self.refocus(&old);
         let mut cmds: Vec<Cmd<Reply>> = step
             .cmds
@@ -415,6 +416,10 @@ impl App {
                     return None;
                 }
                 let (text, cursor) = edit(&node.text, self.focus.cursor, key.code)?;
+                // A text input holds at most what a frame may carry.
+                if text.len() > frame::MAX_TEXT {
+                    return Some(Cmd::None);
+                }
                 self.focus.cursor = cursor;
                 if text == node.text {
                     return Some(Cmd::None);
@@ -448,7 +453,16 @@ impl App {
             .collect();
         let mut chars: Vec<char> = node.text.chars().collect();
         let cursor = self.focus.cursor.min(chars.len());
-        let added: Vec<char> = pasted.chars().collect();
+        // Only as much as keeps the text within what a frame may carry.
+        let mut room = frame::MAX_TEXT.saturating_sub(node.text.len());
+        let added: Vec<char> = pasted
+            .chars()
+            .take_while(|c| {
+                let fits = c.len_utf8() <= room;
+                room = room.saturating_sub(c.len_utf8());
+                fits
+            })
+            .collect();
         chars.splice(cursor..cursor, added.iter().copied());
         self.focus.cursor = cursor + added.len();
         let handler = node.handler(tag::ON_CHANGE)?;

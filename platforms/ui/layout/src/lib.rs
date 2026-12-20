@@ -39,7 +39,24 @@ fn cells(px: u32, per: u32) -> i32 {
         return 0;
     }
     let n = (u64::from(px) + u64::from(per) / 2) / u64::from(per);
-    i32::try_from(n.max(1)).unwrap_or(i32::MAX)
+    sat(i64::try_from(n.max(1)).unwrap_or(i64::MAX))
+}
+
+/// The largest size or position the layout works with, in cells. Every size, sum and position
+/// is kept within it, so that the sums of a frame's sizes (up to 65,536 children of up to
+/// 131,072 cells, and spacing between them) can't overflow: a huge view is laid out as one
+/// that doesn't fit, not as a wrong one.
+pub const MAX_CELLS: i32 = 1 << 24;
+
+/// `v` within `-MAX_CELLS..=MAX_CELLS`.
+fn sat(v: i64) -> i32 {
+    // The clamp keeps the value inside i32.
+    v.clamp(-i64::from(MAX_CELLS), i64::from(MAX_CELLS)) as i32
+}
+
+/// The sum of sizes, kept within `MAX_CELLS`.
+fn total(values: impl IntoIterator<Item = i32>) -> i32 {
+    sat(values.into_iter().map(i64::from).sum())
 }
 
 /// How long a node is along one axis.
@@ -289,15 +306,15 @@ fn natural_w(n: &Node) -> i32 {
     let content = match &n.kind {
         Kind::None => return clamp(0, n.width, cols),
         Kind::Text(t) => t.lines().map(width).max().unwrap_or(0),
-        Kind::Paragraph => n.children.iter().map(span_text).map(|t| width(&t)).sum(),
+        Kind::Paragraph => total(n.children.iter().map(span_text).map(|t| width(&t))),
         Kind::El => n.children.first().map_or(0, natural_w),
         Kind::Row => {
             let gaps = gaps(n.children.len(), cols(n.spacing_x));
-            n.children.iter().map(natural_w).sum::<i32>() + gaps
+            total(n.children.iter().map(natural_w).chain([gaps]))
         }
         Kind::Column => n.children.iter().map(natural_w).max().unwrap_or(0),
     };
-    clamp(content + l + r, n.width, cols)
+    clamp(total([content, l, r]), n.width, cols)
 }
 
 /// The height the node takes at width `w` when it shrinks to its content.
@@ -309,22 +326,23 @@ fn natural_h(n: &Node, w: i32, wrap: bool) -> i32 {
     let inner = (w - l - r).max(0);
     let content = match &n.kind {
         Kind::None => return clamp(0, n.height, rows),
-        Kind::Text(text) => text_lines(text, inner, wrap).len() as i32,
-        Kind::Paragraph => paragraph_lines(n, inner).len() as i32,
+        Kind::Text(text) => sat(text_lines(text, inner, wrap).len() as i64),
+        Kind::Paragraph => sat(paragraph_lines(n, inner).len() as i64),
         Kind::El => n.children.first().map_or(0, |c| {
             let cw = cross(c.width, natural_w(c), inner, cols);
             natural_h(c, cw, wraps(c, n))
         }),
         Kind::Column => {
             let gaps = gaps(n.children.len(), rows(n.spacing_y));
-            n.children
-                .iter()
-                .map(|c| {
-                    let cw = cross(c.width, natural_w(c), inner, cols);
-                    natural_h(c, cw, wraps(c, n))
-                })
-                .sum::<i32>()
-                + gaps
+            total(
+                n.children
+                    .iter()
+                    .map(|c| {
+                        let cw = cross(c.width, natural_w(c), inner, cols);
+                        natural_h(c, cw, wraps(c, n))
+                    })
+                    .chain([gaps]),
+            )
         }
         Kind::Row => {
             let widths = main_sizes(n, inner, 0, true);
@@ -336,11 +354,11 @@ fn natural_h(n: &Node, w: i32, wrap: bool) -> i32 {
                 .unwrap_or(0)
         }
     };
-    clamp(content + t + b, n.height, rows)
+    clamp(total([content, t, b]), n.height, rows)
 }
 
 fn gaps(children: usize, spacing: i32) -> i32 {
-    (children.saturating_sub(1) as i32) * spacing
+    sat(children.saturating_sub(1) as i64 * i64::from(spacing))
 }
 
 /// A text child wraps when its parent's width is not `shrink` (or it is in a paragraph).
@@ -383,11 +401,11 @@ fn main_sizes(n: &Node, avail: i32, cross_w: i32, horizontal: bool) -> Vec<i32> 
             }
         }
         if !matches!(size.length, Length::Fill(_)) {
-            fixed += sizes[i];
+            fixed = total([fixed, sizes[i]]);
         }
     }
     if portions > 0 {
-        let rest = i64::from((avail - fixed).max(0));
+        let rest = (i64::from(avail) - i64::from(fixed)).max(0);
         let mut handed = 0i64;
         let mut fills = Vec::new();
         for (i, c) in n.children.iter().enumerate() {
@@ -395,7 +413,7 @@ fn main_sizes(n: &Node, avail: i32, cross_w: i32, horizontal: bool) -> Vec<i32> 
             if let Length::Fill(p) = size.length {
                 let share = rest * i64::from(p.max(1)) / portions;
                 handed += share;
-                sizes[i] = share as i32;
+                sizes[i] = sat(share);
                 fills.push(i);
             }
         }
@@ -412,14 +430,16 @@ fn main_sizes(n: &Node, avail: i32, cross_w: i32, horizontal: bool) -> Vec<i32> 
     // Content wider than the row: `shrink` children give up space, the last one first, so the
     // row fits and their text is cut with `…` instead of drawn outside.
     if horizontal {
-        let mut over = sizes.iter().sum::<i32>() + gaps(sizes.len(), spacing) - avail;
+        let mut over = i64::from(total(
+            sizes.iter().copied().chain([gaps(sizes.len(), spacing)]),
+        )) - i64::from(avail);
         for (i, c) in n.children.iter().enumerate().rev() {
             if over <= 0 {
                 break;
             }
             if c.width.length == Length::Shrink {
-                let give = over.min(sizes[i]);
-                sizes[i] -= give;
+                let give = over.min(i64::from(sizes[i]));
+                sizes[i] = sat(i64::from(sizes[i]) - give);
                 over -= give;
             }
         }
@@ -564,6 +584,14 @@ fn place(
 ) -> Placed {
     let id = *next_id;
     *next_id += 1;
+    // Far outside any screen, a place is as good as the limit: positions stay within it however
+    // deep the tree, so adding an offset to them can't overflow.
+    let rect = Rect::new(
+        sat(i64::from(rect.x)),
+        sat(i64::from(rect.y)),
+        rect.w.clamp(0, MAX_CELLS),
+        rect.h.clamp(0, MAX_CELLS),
+    );
     let clip = rect.intersect(clip);
     let (t, r, b, l) = frame(n);
     let inner = rect.shrink(t, r, b, l);
@@ -626,7 +654,7 @@ fn place(
         Kind::Column => {
             // A scrolling column lays its children out at their full height and shows them
             // through its own.
-            let avail = if n.scroll_y { i32::MAX / 4 } else { inner.h };
+            let avail = if n.scroll_y { MAX_CELLS } else { inner.h };
             let heights = if n.scroll_y {
                 n.children
                     .iter()
@@ -743,8 +771,8 @@ fn main_positions(
             }
         }
     };
-    let total: i32 = sizes.iter().sum::<i32>() + gaps(sizes.len(), spacing);
-    let free = (avail - total).max(0);
+    let used = total(sizes.iter().copied().chain([gaps(sizes.len(), spacing)]));
+    let free = (avail - used).max(0);
     let groups: Vec<u8> = n.children.iter().map(group).collect();
     let len = |g: u8| -> i32 {
         let members: Vec<i32> = sizes
@@ -753,7 +781,12 @@ fn main_positions(
             .filter(|(_, k)| **k == g)
             .map(|(s, _)| *s)
             .collect();
-        members.iter().sum::<i32>() + gaps(members.len(), spacing)
+        total(
+            members
+                .iter()
+                .copied()
+                .chain([gaps(members.len(), spacing)]),
+        )
     };
     let (start_len, centre_len) = (len(0), len(1));
     // Children keep their order; the free space goes before the centre group and before the
@@ -770,14 +803,14 @@ fn main_positions(
     let mut seen = [false; 3];
     for (size, g) in sizes.iter().zip(&groups) {
         if *g == 1 && !seen[1] {
-            pos += before_centre;
+            pos = total([pos, before_centre]);
         }
         if *g == 2 && !seen[2] {
-            pos += before_end;
+            pos = total([pos, before_end]);
         }
         seen[usize::from(*g)] = true;
         out.push(pos);
-        pos += size + spacing;
+        pos = total([pos, *size, spacing]);
     }
     out
 }

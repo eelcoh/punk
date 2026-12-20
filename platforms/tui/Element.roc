@@ -258,7 +258,7 @@ Element(msg) := [
 
     # --- The frame --------------------------------------------------------
 
-    ## The element as the host reads it: the nodes in tree order (each with
+    ## The element as the host reads it, with the format's version: the nodes in tree order (each with
     ## its kind, its number of children, its number of attributes and its
     ## text), the attributes of all nodes in the same order, and the handlers
     ## that event attributes point to by index. The format is version 1 of
@@ -267,8 +267,16 @@ Element(msg) := [
     ## - kinds: 0 none, 1 el, 2 row, 3 column, 4 paragraph, 5 text,
     ##   6 button, 7 text input, 8 checkbox;
     ## - attribute tags: see `platforms/tui/host/src/frame.rs`.
-    frame : Element(msg) -> { attrs : List({ a : I64, b : I64, tag : U8, text : Str }), handlers : List(Element.Handler(msg)), nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }) }
-    frame = |element| encode(element, { attrs: [], handlers: [], nodes: [] })
+    frame : Element(msg) -> { attrs : List({ a : I64, b : I64, tag : U8, text : Str }), handlers : List(Element.Handler(msg)), nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }), version : U64 }
+    frame = |element| {
+        f = encode(element, { attrs: [], handlers: [], nodes: [] })
+        { attrs: f.attrs, handlers: f.handlers, nodes: f.nodes, version: format_version }
+    }
+
+    ## The major version of the frame format. A host refuses a frame of a
+    ## version it doesn't know.
+    format_version : U64
+    format_version = 1
 
     encode : Element(msg), { attrs : List({ a : I64, b : I64, tag : U8, text : Str }), handlers : List(Element.Handler(msg)), nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }) } -> { attrs : List({ a : I64, b : I64, tag : U8, text : Str }), handlers : List(Element.Handler(msg)), nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }) }
     encode = |element, acc| match element {

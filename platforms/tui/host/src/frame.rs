@@ -187,7 +187,39 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub(crate) fn read(number: u64, nodes: &RocList<RocNode>, attrs: &RocList<RocAttr>) -> Frame {
+    pub(crate) fn read(
+        number: u64,
+        version: u64,
+        nodes: &RocList<RocNode>,
+        attrs: &RocList<RocAttr>,
+    ) -> Frame {
+        // Refused before anything is copied: a runaway view costs the host no memory.
+        let refused = if version != VERSION {
+            Some(format!(
+                "the frame has format version {version}, this host reads {VERSION}"
+            ))
+        } else if nodes.as_slice().len() > MAX_NODES {
+            Some(format!(
+                "the frame has {} nodes, more than {MAX_NODES}",
+                nodes.as_slice().len()
+            ))
+        } else if attrs.as_slice().len() > MAX_NODES * MAX_ATTRS {
+            Some(format!(
+                "the frame has {} attributes, more than {}",
+                attrs.as_slice().len(),
+                MAX_NODES * MAX_ATTRS
+            ))
+        } else {
+            None
+        };
+        if let Some(error) = refused {
+            tracing::error!(%error, "the app's view can't be drawn");
+            return Frame {
+                number,
+                nodes: Vec::new(),
+                error: Some(error),
+            };
+        }
         let wire: Vec<(u8, u64, u64, &str)> = nodes
             .as_slice()
             .iter()
@@ -344,6 +376,15 @@ pub fn build(
             parent,
             nth,
         });
+        let allowed = match kind {
+            Kind::None | Kind::Text => Some(0),
+            Kind::El | Kind::Button => Some(1),
+            Kind::TextInput | Kind::Checkbox => Some(2),
+            Kind::Row | Kind::Column | Kind::Paragraph => None,
+        };
+        if allowed.is_some_and(|n| size != n) {
+            return Err(format!("node {i} ({kind:?}) has {size} children"));
+        }
         if size > 0 {
             if size > MAX_NODES as u64 {
                 return Err(format!("node {i} has {size} children"));
@@ -394,6 +435,10 @@ mod tests {
         assert!(build(&[(3, 2, 0, ""), (5, 0, 0, "a")], &[]).is_err());
         assert!(build(&[(5, 0, 0, "a"), (5, 0, 0, "b")], &[]).is_err());
         assert!(build(&[(9, 0, 0, "")], &[]).is_err());
+        // Leaves have no children, and an el has exactly one.
+        assert!(build(&[(5, 1, 0, "a"), (5, 0, 0, "b")], &[]).is_err());
+        assert!(build(&[(1, 2, 0, ""), (5, 0, 0, "a"), (5, 0, 0, "b")], &[]).is_err());
+        assert!(build(&[(1, 0, 0, "")], &[]).is_err());
         assert!(build(&[(1, 0, 1, "")], &[]).is_err());
         assert!(build(&[(5, 0, 0, "")], &[(1, 0, 0, "")]).is_err());
         let deep: Vec<(u8, u64, u64, &str)> = (0..=MAX_DEPTH)

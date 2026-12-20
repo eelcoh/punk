@@ -384,3 +384,101 @@ fn the_adr_example() {
     assert_eq!(draw(&view, 20, 9), expected);
     let _ = tall(Node::default(), Length::Shrink);
 }
+
+#[test]
+fn huge_spacing_does_not_overflow() {
+    let kids: Vec<Node> = (0..40000).map(|_| Node::text("x")).collect();
+    let mut col = Node::new(Kind::Column, kids);
+    col.spacing_y = 1_048_576;
+    col.scroll_y = true;
+    let placed = layout(&col, Rect::new(0, 0, 80, 24), &mut Scroll::new());
+    assert_eq!(placed.children.len(), 40000);
+    assert!(placed.children.iter().all(|c| c.rect.y <= MAX_CELLS));
+}
+
+#[test]
+fn huge_widths_in_a_row_do_not_overflow() {
+    let kids: Vec<Node> = (0..65536)
+        .map(|_| {
+            let mut n = Node::text("x");
+            n.width = Size::new(Length::Px(u32::MAX));
+            n
+        })
+        .collect();
+    let mut row = Node::new(Kind::Row, kids);
+    row.spacing_x = u32::MAX;
+    row.width = Size::new(Length::Fill(1));
+    let placed = layout(&row, Rect::new(0, 0, 80, 24), &mut Scroll::new());
+    assert_eq!(placed.children[0].rect.x, 0);
+    let mut col = Node::new(Kind::Column, vec![row]);
+    col.width = Size::new(Length::Fill(1));
+    let _ = layout(&col, Rect::new(0, 0, 80, 24), &mut Scroll::new());
+}
+
+/// Random trees within the frame's bounds: the layout never panics, and every rectangle stays
+/// within the cell limit.
+#[test]
+fn random_trees_lay_out() {
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    fn length(r: u64, v: u32) -> Length {
+        match r {
+            0 => Length::Shrink,
+            1 => Length::Fill((v % 65_535) as u16 + 1),
+            _ => Length::Px(v),
+        }
+    }
+    fn check(p: &Placed) {
+        assert!(p.rect.x.abs() <= MAX_CELLS && p.rect.y.abs() <= MAX_CELLS);
+        assert!(p.rect.w <= MAX_CELLS && p.rect.h <= MAX_CELLS);
+        p.children.iter().for_each(check);
+    }
+    for _ in 0..300 {
+        let build = |depth: u32, next: &mut dyn FnMut(u64) -> u64| -> Node {
+            fn go(depth: u32, next: &mut dyn FnMut(u64) -> u64) -> Node {
+                let big = |next: &mut dyn FnMut(u64) -> u64| match next(3) {
+                    0 => next(40) as u32,
+                    1 => 1_048_576,
+                    _ => u32::MAX,
+                };
+                let kind = if depth == 0 { 5 } else { next(6) };
+                let children: Vec<Node> = match kind {
+                    0 | 5 => Vec::new(),
+                    1 => vec![go(depth - 1, next)],
+                    _ => (0..next(6)).map(|_| go(depth - 1, next)).collect(),
+                };
+                let mut n = match kind {
+                    0 => Node::new(Kind::None, children),
+                    1 => Node::new(Kind::El, children),
+                    2 => Node::new(Kind::Row, children),
+                    3 => Node::new(Kind::Column, children),
+                    4 => Node::new(
+                        Kind::Paragraph,
+                        (0..next(4)).map(|_| Node::text("word and more")).collect(),
+                    ),
+                    _ => Node::text("some text here"),
+                };
+                let (wl, wv) = (next(3), big(next));
+                n.width = Size::new(length(wl, wv));
+                let (hl, hv) = (next(3), big(next));
+                n.height = Size::new(length(hl, hv));
+                n.spacing_x = big(next);
+                n.spacing_y = big(next);
+                n.padding = Edges::all(big(next));
+                n.border = next(2) == 0;
+                n.scroll_y = next(3) == 0;
+                n.in_view = next(5) == 0;
+                n
+            }
+            go(depth, next)
+        };
+        let root = build(4, &mut next);
+        let placed = layout(&root, Rect::new(0, 0, 80, 24), &mut Scroll::new());
+        check(&placed);
+    }
+}

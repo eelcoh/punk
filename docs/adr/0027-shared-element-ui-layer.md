@@ -1,7 +1,7 @@
 # ADR 0027: One elm-ui-Style UI Layer (`Element` + TEA) for the TUI and the Web
 
 - **Status**: Accepted (2026-12-19)
-- **Amended**: Nearby elements and overlays (proposed 2026-12-20, [#326](https://github.com/eelcoh/punk/issues/326)), see [Amendment: nearby elements and overlays](#amendment-nearby-elements-and-overlays)
+- **Amended**: Nearby elements and overlays (accepted 2026-12-20, [#326](https://github.com/eelcoh/punk/issues/326)), see [Amendment: nearby elements and overlays](#amendment-nearby-elements-and-overlays)
 - **Context**: [#293](https://github.com/eelcoh/punk/issues/293) (this ADR), the TUI round ([#226](https://github.com/eelcoh/punk/issues/226)), the web platform ([#287](https://github.com/eelcoh/punk/issues/287), web renderer [#297](https://github.com/eelcoh/punk/issues/297)), [ADR 0007](0007-browser-webassembly.md) (WebAssembly in the browser), [ADR 0023](0023-ambit-roc-platforms.md) (ambit as the base of the platforms)
 
 ## Context
@@ -391,7 +391,7 @@ buttons 8 px apart and a checkbox, all laid out by flexbox.
 
 ## Amendment: nearby elements and overlays
 
-- **Status**: Proposed (2026-12-20, [#326](https://github.com/eelcoh/punk/issues/326))
+- **Status**: Accepted (2026-12-20, [#326](https://github.com/eelcoh/punk/issues/326))
 
 ### Context
 
@@ -506,7 +506,9 @@ attributes.)
 - It is laid out against the parent's border box `P` (not the parent's padded
   content box).
 - It is **clipped to the screen `S`**, not to the parent's box or any ancestor
-  `scrollbarY` clip. If the parent itself is completely clipped out of sight
+  `scrollbarY` clip. Its position still follows the parent's scrolled position
+  (for example, a `below` dropdown attached to a row inside a scrolled table
+  moves with that row). If the parent itself is completely clipped out of sight
   (for example, scrolled off-screen), its nearby elements are not placed or
   painted.
 - **Sizing and placement relative to `P`:**
@@ -544,6 +546,11 @@ attributes.)
 
 #### Focus and key routing
 
+This is a **deliberate deviation from elm-ui**: elm-ui itself has no focus
+trap. We add the inert-behind rule for keyboard-only terminals (matching the
+web's `inert` attribute), just as the main ADR records text wrapping inside
+`fill` parents as a deviation, so future changes do not revert it.
+
 - Maintain a focus scope stack derived from the current frame: if one or more
   `inFront` subtrees contain a focusable element, the active focus scope is the
   **topmost** (last in document/paint order) such `inFront` subtree.
@@ -555,11 +562,15 @@ attributes.)
   their `Events.onKey` handlers do not run).
 - `Sub.onKey` still runs last for any key not handled inside the active scope,
   so global shortcuts such as `Esc` (close dialog) and `Ctrl+C` (quit) keep
-  working.
+  working. Because unconsumed keys still reach `Sub.onKey`, the app must check
+  whether a dialog is open inside its global shortcut handler (for example, a
+  `d = delete` shortcut must not fire again behind an open delete dialog).
 - Nested `inFront` dialogs stack naturally: closing the inner dialog activates
   the outer dialog's scope, and closing the last focusable `inFront` restores
   focus to the previously focused background element (by `id`, then path, then
-  nearest preceding focusable).
+  nearest preceding focusable). The host keeps at most one saved focus entry
+  per open `inFront` scope across frames, with the saved focus-restore stack
+  bounded to the frame's nesting depth (`256`).
 - Non-focusable `inFront` overlays (e.g. a status toast) and the other five
   nearby placements do not create a focus trap.
 
@@ -673,7 +684,8 @@ covering:
   text), dialog at a narrow width, and `Tab`/`BackTab` staying inside the
   dialog.
 - A confirmation dialog in `examples/embed` or `examples/catalog`.
-- Updating `skills/punk-tui-screen/SKILL.md`, `skills/punk-port-tui/SKILL.md`,
-  `platforms/tui/README.md`, `src/punk/llms.in.md` (and `llms.txt`), and
-  `CHANGELOG.md`.
+- Updating `skills/punk-tui-screen/SKILL.md` and `skills/punk-port-tui/SKILL.md`
+  (including the app's duty to guard global `Sub.onKey` shortcuts while a dialog
+  is open), `platforms/tui/README.md`, `src/punk/llms.in.md` (and `llms.txt`),
+  and `CHANGELOG.md`.
 

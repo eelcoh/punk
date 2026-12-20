@@ -52,6 +52,13 @@ The compiler gathers these objects from the app and its imported program
 modules. The project collection deduplicates exact IR strings and retains
 the order of first discovery.
 
+A single equality filter of a non-nullable column against a parameter
+adds `equal` after `first`. Its keys are `column`, `slot`, and `type`, in
+that order. The parameter occupies slot 1 and has the declared storage
+type. The compiler emits this form when the existing expression lowers
+to an uncast equality. Pagination slots follow the equality parameter
+when present.
+
 A read with a single sort by a declared column appends an `order` key
 after `first`. Its object contains the unquoted SQL `column` name and a
 Boolean `descending`, in that order. Unsorted reads omit `order`. The
@@ -65,12 +72,11 @@ An encoding contains at most one of `order` and `orders`.
 
 An all-rows read with `Db.take` appends `limit` after `order` when a
 sort is present, or after `first` otherwise. Its value is the one-based
-index of the existing integer parameter, currently always 1 for the
-supported query forms. The renderer emits `LIMIT $1` after any ordering.
+index of the existing integer parameter, after any equality parameter. The renderer emits `LIMIT $1` after any ordering.
 The argument itself remains in the parameter list.
 
 A supported read with `Db.drop` appends `offset` as its last key. The
-offset references integer slot 1 on its own or slot 2 after an explicit
+offset references the next integer parameter after any equality or explicit
 limit. SQL places the explicit limit before the offset, and the implicit
 `Db.first` limit after the offset, matching the compiler's clause order.
 

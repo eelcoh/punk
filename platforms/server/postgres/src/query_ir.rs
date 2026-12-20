@@ -62,11 +62,43 @@ fn render_read(encoded: &str, schema: Option<&Json>) -> Result<String, String> {
     let Some(Json::Bool(first)) = query.get("first") else {
         return Err("first must be a boolean".into());
     };
-    let rendered_columns = declared
-        .iter()
-        .map(|(name, _)| identifier(name))
-        .collect::<Result<Vec<_>, _>>()?
-        .join(", ");
+    let mut projection_ir = String::new();
+    let rendered_columns = if let Some(projection) = query.get("projection") {
+        let Json::Array(outputs) = projection else {
+            return Err("projection must be an array".into());
+        };
+        if outputs.is_empty() {
+            return Err("projection must contain at least one column".into());
+        }
+        let mut tokens = Vec::new();
+        let mut terms = Vec::new();
+        for output in outputs {
+            let column = text(output.get("column")).ok_or("projection column must be a string")?;
+            if !declared.iter().any(|(name, _)| name == column) {
+                return Err(format!("undeclared projection column {column:?}"));
+            }
+            let alias = text(output.get("alias")).ok_or("projection alias must be a string")?;
+            let sql_column = identifier(column)?;
+            let sql_alias = identifier(alias)?;
+            tokens.push(format!(r#"{{"column":"{column}","alias":"{alias}"}}"#));
+            // Match selectOut in the compiler, including its quoted-name case.
+            if sql_column == alias
+                || (sql_column.len() == alias.len() + 2 && sql_column.starts_with('"'))
+            {
+                terms.push(sql_column);
+            } else {
+                terms.push(format!("{sql_column} AS {sql_alias}"));
+            }
+        }
+        projection_ir = format!(r#","projection":[{}]"#, tokens.join(","));
+        terms.join(", ")
+    } else {
+        declared
+            .iter()
+            .map(|(name, _)| identifier(name))
+            .collect::<Result<Vec<_>, _>>()?
+            .join(", ")
+    };
     let sql_table = identifier(table)?;
     let canonical_columns = declared
         .iter()
@@ -159,7 +191,7 @@ fn render_read(encoded: &str, schema: Option<&Json>) -> Result<String, String> {
     }
     let first_sql = if *first { " LIMIT 1" } else { "" };
     let canonical = format!(
-        r#"{{"version":1,"operation":"select","table":"{table}","columns":[{canonical_columns}],"first":{first}{filter_ir}{order_ir}{limit_ir}{offset_ir}}}"#
+        r#"{{"version":1,"operation":"select","table":"{table}","columns":[{canonical_columns}],"first":{first}{projection_ir}{filter_ir}{order_ir}{limit_ir}{offset_ir}}}"#
     );
     if canonical != encoded {
         return Err("query IR is not in canonical form".into());

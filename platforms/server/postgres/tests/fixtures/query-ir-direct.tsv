@@ -11,3 +11,5 @@
 {"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false,"orders":[{"column":"user","descending":true},{"column":"note_id","descending":false}]}	SELECT note_id, "user" FROM notes ORDER BY "user" DESC, note_id ASC
 {"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":true,"equal":{"column":"user","slot":1,"type":"str"}}	SELECT note_id, "user" FROM notes WHERE "user" = $1 LIMIT 1
 {"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false,"equal":{"column":"user","slot":1,"type":"str"},"limit":2,"offset":3}	SELECT note_id, "user" FROM notes WHERE "user" = $1 LIMIT $2 OFFSET $3
+{"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false,"projection":[{"column":"user","alias":"user"}]}	SELECT "user" FROM notes
+{"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":true,"projection":[{"column":"user","alias":"author"},{"column":"note_id","alias":"id"}]}	SELECT "user" AS author, note_id AS id FROM notes LIMIT 1

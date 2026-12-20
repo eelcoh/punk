@@ -52,6 +52,11 @@ The compiler gathers these objects from the app and its imported program
 modules. The project collection deduplicates exact IR strings and retains
 the order of first discovery.
 
+A direct column projection adds `projection` after `first` and before
+any filter. Its nonempty array lists each declared source `column` and
+output `alias`, in that key order and in row-decoder order. It covers both
+scalar and record projections. A whole-row read omits `projection`.
+
 A single equality filter of a non-nullable column against a parameter
 adds `equal` after `first`. Its keys are `column`, `slot`, and `type`, in
 that order. The parameter occupies slot 1 and has the declared storage

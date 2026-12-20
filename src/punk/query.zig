@@ -604,6 +604,7 @@ const DirectReadIr = struct {
     columns: []const []const u8,
     first: bool,
     order: ?ReadOrder,
+    orders: ?[]const ReadOrder,
     limit: ?usize,
     offset: ?usize,
 };
@@ -614,10 +615,10 @@ pub const EmittedIr = struct {
     sql: []const u8,
 };
 
-fn collectDirectRead(e: *Emitter, table: *const Table, first: bool, order: ?ReadOrder, limit: ?usize, offset: ?usize, sql: []const u8) Allocator.Error!void {
+fn collectDirectRead(e: *Emitter, table: *const Table, first: bool, orders: []const ReadOrder, limit: ?usize, offset: ?usize, sql: []const u8) Allocator.Error!void {
     const columns = try e.a.alloc([]const u8, table.columns.len);
     for (columns, table.columns) |*name, column| name.* = column.plain;
-    const value = DirectReadIr{ .table = table.plain(), .columns = columns, .first = first, .order = order, .limit = limit, .offset = offset };
+    const value = DirectReadIr{ .table = table.plain(), .columns = columns, .first = first, .order = if (orders.len == 1) orders[0] else null, .orders = if (orders.len > 1) orders else null, .limit = limit, .offset = offset };
     const encoded = try std.json.Stringify.valueAlloc(e.a, value, .{ .emit_null_optional_fields = false });
     try e.query_ir.?.append(e.a, .{ .encoded = encoded, .sql = try e.a.dupe(u8, sql) });
 }
@@ -841,7 +842,8 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
             }
         }
     }
-    var read_order: ?ReadOrder = null;
+    var read_orders: std.ArrayList(ReadOrder) = .empty;
+    const simple_read = e.query_ir != null and steps.items.len == sorts.items.len + @as(usize, @intFromBool(take != null)) + @intFromBool(drop != null);
     if (sorts.items.len > 0) {
         // As with List.sortBy, the last sort decides first: it sorts what
         // the ones before it sorted.
@@ -855,11 +857,11 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
             const ty = try q.expr(lam.body, null, 0);
             if (ty.base == .bool) return e.errAtRule(exprText(s.arg) orelse lam.at, .query_type, "a sort key is a Str, an Int or a Float: Bool has no order in Elm");
             if (ty.base == .json) return e.errAtRule(exprText(s.arg) orelse lam.at, .query_type, "a sort key is a Str, an Int or a Float: JSON has no order");
-            if (sorts.items.len == 1 and steps.items.len == @as(usize, 1) + @intFromBool(take != null) + @intFromBool(drop != null) and lam.body.* == .field) {
+            if (simple_read and lam.body.* == .field) {
                 const field = lam.body.field;
                 if (q.boundOf(field.target)) |bound| {
                     if (bound.table.column(field.name)) |column| {
-                        read_order = .{ .column = column.plain, .descending = s.kind == .sortByDescending };
+                        try read_orders.append(a, .{ .column = column.plain, .descending = s.kind == .sortByDescending });
                     }
                 }
             }
@@ -878,9 +880,8 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     }
     if (m == .first) try sql.appendSlice(a, " LIMIT 1");
 
-    const supported_steps: usize = @as(usize, @intFromBool(read_order != null)) + @intFromBool(take != null) + @intFromBool(drop != null);
-    if (e.query_ir != null and steps.items.len == supported_steps and (m == .all or (m == .first and take == null))) {
-        try collectDirectRead(e, table, m == .first, read_order, limit_slot, if (drop != null) params.items.len else null, sql.items);
+    if (simple_read and read_orders.items.len == sorts.items.len and (m == .all or (m == .first and take == null))) {
+        try collectDirectRead(e, table, m == .first, read_orders.items, limit_slot, if (drop != null) params.items.len else null, sql.items);
     }
 
     // The Roc: `Db.all_rows([params], "SQL", decoder)`.

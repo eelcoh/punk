@@ -40,18 +40,20 @@ fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> 
         _ => return Err("query IR version must be 1".into()),
     }
     let operation = match text(query.get("operation")) {
-        Some(operation @ ("select" | "delete" | "insert")) => operation,
+        Some(operation @ ("select" | "delete" | "insert" | "update")) => operation,
         _ => {
-            return Err("unsupported query IR operation; expected select, delete or insert".into());
+            return Err(
+                "unsupported query IR operation; expected select, delete, insert or update".into(),
+            );
         }
     };
-    if operation == "delete"
+    if matches!(operation, "delete" | "update")
         && (query.get("first") != Some(&Json::Bool(false))
             || ["projection", "order", "orders", "limit", "offset"]
                 .iter()
                 .any(|key| query.get(key).is_some()))
     {
-        return Err("delete cannot use read-only fields".into());
+        return Err(format!("{operation} cannot use read-only fields"));
     }
     let table = text(query.get("table")).ok_or("table must be a string")?;
     let Some(Json::Object(declared)) = schema.and_then(|schema| schema.get(table)) else {
@@ -124,6 +126,32 @@ fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> 
     let mut filter_ir = String::new();
     let mut filter_sql = String::new();
     let mut next_slot = 1;
+    let mut assignments_ir = String::new();
+    let mut assignments_sql = Vec::new();
+    if operation == "update" {
+        let Some(Json::Array(assignments)) = query.get("assignments") else {
+            return Err("assignments must be an array".into());
+        };
+        if assignments.is_empty() {
+            return Err("update must contain at least one assignment".into());
+        }
+        let mut names = Vec::new();
+        for assignment in assignments {
+            let column = text(Some(assignment)).ok_or("assignment must name a column")?;
+            if !declared.iter().any(|(name, _)| name == column) || names.contains(&column) {
+                return Err(format!("invalid or repeated assignment column {column:?}"));
+            }
+            names.push(column);
+            assignments_sql.push(format!("{} = ${next_slot}", identifier(column)?));
+            next_slot += 1;
+        }
+        let columns = names
+            .iter()
+            .map(|column| format!(r#""{column}""#))
+            .collect::<Vec<_>>()
+            .join(",");
+        assignments_ir = format!(r#","assignments":[{columns}]"#);
+    }
     if let Some(equal) = query.get("equal") {
         let column = text(equal.get("column")).ok_or("equal column must be a string")?;
         let (_, definition) = declared
@@ -140,13 +168,15 @@ fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> 
         {
             return Err("equal parameter type must match a non-nullable column".into());
         }
-        if !matches!(equal.get("slot"), Some(Json::Number(slot)) if slot == "1") {
-            return Err("equal must name parameter slot 1".into());
+        if !matches!(equal.get("slot"), Some(Json::Number(slot)) if slot == &next_slot.to_string())
+        {
+            return Err(format!("equal must name parameter slot {next_slot}"));
         }
         let sql_column = identifier(column)?;
-        filter_ir =
-            format!(r#","equal":{{"column":"{column}","slot":1,"type":"{parameter_type}"}}"#);
-        filter_sql = format!(" WHERE {sql_column} = $1");
+        filter_ir = format!(
+            r#","equal":{{"column":"{column}","slot":{next_slot},"type":"{parameter_type}"}}"#
+        );
+        filter_sql = format!(" WHERE {sql_column} = ${next_slot}");
         next_slot += 1;
     }
     let orders = match (query.get("order"), query.get("orders")) {
@@ -207,13 +237,19 @@ fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> 
     }
     let first_sql = if *first { " LIMIT 1" } else { "" };
     let canonical = format!(
-        r#"{{"version":1,"operation":"{operation}","table":"{table}","columns":[{canonical_columns}],"first":{first}{projection_ir}{filter_ir}{order_ir}{limit_ir}{offset_ir}}}"#
+        r#"{{"version":1,"operation":"{operation}","table":"{table}","columns":[{canonical_columns}],"first":{first}{projection_ir}{assignments_ir}{filter_ir}{order_ir}{limit_ir}{offset_ir}}}"#
     );
     if canonical != encoded {
         return Err("query IR is not in canonical form".into());
     }
     if operation == "delete" {
         return Ok(format!("DELETE FROM {sql_table}{filter_sql}"));
+    }
+    if operation == "update" {
+        return Ok(format!(
+            "UPDATE {sql_table} SET {}{filter_sql}",
+            assignments_sql.join(", ")
+        ));
     }
     Ok(format!(
         "SELECT {rendered_columns} FROM {sql_table}{filter_sql}{order_sql}{limit_sql}{offset_sql}{first_sql}"

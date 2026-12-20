@@ -570,7 +570,8 @@ the file is close), a missing `import Platform.X` (`roc/does-not-exist`), and
 the annotations of a view written with the deprecated `View` (P601).
 
 Warnings (`severity: "warning"`) do not stop the program: it builds and
-runs, and `punk check` exits with 2 instead of 0. A warning
+runs. `punk check` exits with 2 on warnings alone; `punk check --json` exits
+with 0 and counts them in `warnings`. A warning
 `roc/unconditional-condition` on `main!` for a value known at compile time
 (such as an example input in the file) is harmless.
 

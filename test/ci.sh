@@ -58,6 +58,8 @@ run_compiler() {
     ensure_compiler
     ensure_cli_host
     sh test/golden.sh
+    # P601 end to end: the View warning, through the compiler's report.
+    sh test/view-deprecated.sh
     sh test/migration-history.sh
     # Fuzzing the translator, fmt, the fixes of `punk check --json`, and the
     # json package (a longer run with another seed on the schedule).

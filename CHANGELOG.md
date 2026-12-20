@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-### Breaking changes
+### Deprecations
 
-- **The TUI's `View` is deprecated ([ADR 0027](docs/adr/0027-shared-element-ui-layer.md), [#294](https://github.com/eelcoh/punk/issues/294)).** Terminal apps draw an `Element msg` now, elm-ui's API. A view written with `View` still builds and draws the same, but `punk check` warns about it (`P601`, and exits with 2), and `View` goes away in the release after this one. `punk check --json` offers a fix that annotates the view as `Element msg` and imports `Platform.Element`; port the `View` functions as the warning says.
+- **The TUI's `View` is deprecated ([ADR 0027](docs/adr/0027-shared-element-ui-layer.md), [#294](https://github.com/eelcoh/punk/issues/294)).** Terminal apps draw an `Element msg` now, elm-ui's API. A view written with `View` still builds and draws the same, but `punk check` warns about it (`P601`; plain `punk check` exits with 2), and `View` goes away in the release after this one. `punk check --json` offers a fix that annotates the view as `Element msg` and imports `Platform.Element`; port the `View` functions as the warning says.
 
 ### TUI
 

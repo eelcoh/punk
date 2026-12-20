@@ -1,6 +1,7 @@
 # ADR 0027: One elm-ui-Style UI Layer (`Element` + TEA) for the TUI and the Web
 
 - **Status**: Accepted (2026-12-19)
+- **Amended**: Nearby elements and overlays (accepted 2026-12-20, [#326](https://github.com/eelcoh/punk/issues/326)), see [Amendment: nearby elements and overlays](#amendment-nearby-elements-and-overlays)
 - **Context**: [#293](https://github.com/eelcoh/punk/issues/293) (this ADR), the TUI round ([#226](https://github.com/eelcoh/punk/issues/226)), the web platform ([#287](https://github.com/eelcoh/punk/issues/287), web renderer [#297](https://github.com/eelcoh/punk/issues/297)), [ADR 0007](0007-browser-webassembly.md) (WebAssembly in the browser), [ADR 0023](0023-ambit-roc-platforms.md) (ambit as the base of the platforms)
 
 ## Context
@@ -387,3 +388,304 @@ buttons 8 px apart and a checkbox, all laid out by flexbox.
   main, aside, footer) on the web, drawn as plain elements in the TUI.
 - **Mouse in the TUI**: an additive `Mouse` event in ambit's tui API. Needs
   Eelco's OK, because it is an ambit API change.
+
+## Amendment: nearby elements and overlays
+
+- **Status**: Accepted (2026-12-20, [#326](https://github.com/eelcoh/punk/issues/326))
+
+### Context
+
+The v1 `Element` layer has no way to draw one element over or beside another
+without affecting flow layout. During the `punk-port-tui` dry run
+([#320](https://github.com/eelcoh/punk/issues/320)), a delete-confirmation
+dialog had to replace the entire list screen with a dedicated `Screen` variant.
+Real terminal apps (and web apps) routinely draw confirmations, help screens,
+filters, menus, and pickers over an existing screen or table
+([#226](https://github.com/eelcoh/punk/issues/226)).
+
+elm-ui models these with **nearby elements** attached as attributes to a parent
+element (`inFront`, `behindContent`, `above`, `below`, `onLeft`, `onRight`),
+rather than a separate modal API, canvas, or arbitrary absolute positioning.
+
+Boundaries remain unchanged from ADR 0027:
+
+- No ambit core API change. Mouse input stays out of scope.
+- Nothing in `roc-lang/roc`.
+- No canvas or absolute-positioning API beyond elm-ui's nearby attributes.
+- No `Html` escape hatch; both the TUI and web renderers follow the same rules.
+
+### Options considered
+
+#### Which attributes
+
+- **A. Full elm-ui nearby set (recommended).** Add all six attributes:
+  `inFront`, `behindContent`, `above`, `below`, `onLeft`, and `onRight`. All six
+  share a single placement helper in `platforms/ui/layout`, so supporting the
+  full set costs little beyond `inFront` and `below` and avoids a second wire
+  change when the web renderer ([#297](https://github.com/eelcoh/punk/issues/297))
+  arrives.
+- **B. `inFront` and `below` only for v1.** Covers modal dialogs and dropdowns,
+  deferring the other four attributes. Acceptable fallback if the TUI pass
+  needs to stay smaller.
+
+#### Focus and key routing with `inFront`
+
+This is the main behavioral decision for keyboard-only terminals.
+
+- **A. No focus trap.** `Tab`/`BackTab` keep cycling through both background
+  and overlay controls, and `Enter`/`Space` can activate buttons hidden behind
+  a dialog. This is unsafe for confirmation dialogs.
+- **B. App-managed focus trap.** The app intercepts `Tab`/`BackTab` and other
+  keys in `Events.onKey` and steers focus with `Cmd.focus`. That brings back
+  the focus boilerplate ADR 0027 removed.
+- **C. Inert-behind while an `inFront` overlay holds a focusable element (recommended).**
+  While an `inFront` subtree contains at least one focusable element, the
+  topmost such `inFront` (last in document/paint order) owns the active focus
+  scope. `Tab`/`BackTab` wrap inside it, and everything outside it is inert:
+  unreachable by `Tab`, no `Enter`/`Space` activation, and no background
+  `Events.onKey`. On the web, this maps directly to the HTML `inert` attribute.
+  Global `Sub.onKey` still runs last for keys the dialog does not consume (so
+  `Esc` can close a dialog and `Ctrl+C` can still quit). When the overlay
+  closes, focus returns to the previously focused element (matched by `id`, then
+  path, then nearest preceding focusable). Non-focusable `inFront` overlays
+  (toasts, banners) and the other five nearby placements (`behindContent`,
+  `above`, `below`, `onLeft`, `onRight`) do not trap focus.
+
+#### Wire representation
+
+- **A. Nearby wrapper node kind `10` (`Nearby`) and `format_version = 3` (recommended).**
+  Keep the existing `RocNode` and `RocAttr` structs unchanged (no Roc/Rust ABI
+  change). Add `Nearby(U8, Element(msg))` to `Element.Attribute(msg)` (mapped
+  by `Element.map`). Encode each nearby attribute as a trailing child node of
+  `kind = 10` (`Nearby`), with `size = 1` (the nearby element subtree) and
+  `attrs = 1` carrying `tag = 14` (`NEARBY`) with `a = 0..=5`:
+  - `0`: `behindContent`
+  - `1`: `inFront`
+  - `2`: `above`
+  - `3`: `below`
+  - `4`: `onLeft`
+  - `5`: `onRight`
+
+  `frame::build` peels `Kind::Nearby` children into `node.nearby` before
+  checking regular `node.children.len()` against the kind's allowed count
+  (so an `el` still has exactly 1 regular child plus any number of nearby
+  attributes). It rejects `Nearby` at the frame root, with an invalid placement
+  code, or with `size != 1` / `attrs != 1`. All nearby subtrees count toward the
+  existing frame bounds (`65,536` nodes, `64` attributes per node, `64 KiB`
+  text, `256` levels deep). Because `Element.table`
+  ([#319](https://github.com/eelcoh/punk/issues/319)) already uses format
+  version `2`, bump `format_version` from `2` to `3`.
+- **B. Separate top-level overlays list in the frame record.** Requires
+  changing the Roc/Rust ABI frame record shape and cross-referencing parent node
+  indices. Rejected.
+
+### Decision
+
+Adopt **full elm-ui nearby set (A)**, **inert-behind focus scoping (C)**, and
+**wrapper node kind `10` with `format_version = 3` (A)**.
+
+#### API (`Element`)
+
+```elm
+inFront : Element msg -> Element.Attribute msg
+behindContent : Element msg -> Element.Attribute msg
+above : Element msg -> Element.Attribute msg
+below : Element msg -> Element.Attribute msg
+onLeft : Element msg -> Element.Attribute msg
+onRight : Element msg -> Element.Attribute msg
+```
+
+(In Roc argument order inside `platforms/ui/element/Element.roc`, each takes
+the nearby element as its single argument, matching other one-argument
+attributes.)
+
+#### Layout rules (`platforms/ui/layout`)
+
+- A nearby element **never changes its parent's size** (`natural_w` /
+  `natural_h` ignore `nearby`).
+- It is laid out against the parent's border box `P` (not the parent's padded
+  content box).
+- It is **clipped to the screen `S`**, not to the parent's box or any ancestor
+  `scrollbarY` clip. Its position still follows the parent's scrolled position
+  (for example, a `below` dropdown attached to a row inside a scrolled table
+  moves with that row). If the parent itself is completely clipped out of sight
+  (for example, scrolled off-screen), its nearby elements are not placed or
+  painted.
+- **Sizing and placement relative to `P`:**
+  - `inFront` and `behindContent`: available box is `P`. Child `fill` fills `P`;
+    `shrink`/`px` are sized inside `P` (clamped so narrow screens never panic)
+    and aligned within `P` using `alignLeft`/`centerX`/`alignRight` and
+    `alignTop`/`centerY`/`alignBottom`.
+  - `above`: anchored with its bottom edge at `P.y` (`y = P.y - h`); horizontal
+    alignment and `fill` width follow `P.x..P.x + P.w`.
+  - `below`: anchored with its top edge at `P.y + P.h` (`y = P.y + P.h`);
+    horizontal alignment and `fill` width follow `P.x..P.x + P.w`.
+  - `onLeft`: anchored with its right edge at `P.x` (`x = P.x - w`); vertical
+    alignment and `fill` height follow `P.y..P.y + P.h`.
+  - `onRight`: anchored with its left edge at `P.x + P.w` (`x = P.x + P.w`);
+    vertical alignment and `fill` height follow `P.y..P.y + P.h`.
+- On a narrow terminal, boxes clip cleanly to `S` and sizes clamp at `>= 0`;
+  layout never panics.
+
+#### Painting and cell-grid rules (TUI)
+
+- **Paint order** for a node `N`:
+  1. `N`'s own background and border.
+  2. `N`'s `behindContent` nearby elements, in document order.
+  3. `N`'s content and regular children.
+  4. `N`'s `above`, `below`, `onLeft`, `onRight`, and `inFront` nearby elements,
+     in document order.
+- **Clearing underneath:** When a nearby element draws a `Background.color` or
+  `Border.width`, the TUI host first resets every cell inside its clipped box
+  to `' '` (with the overlay's background/default style) so underlying text,
+  borders, and highlights do not bleed through.
+- **Wide characters at edges:** Overlapping text overwrites cell by cell. If an
+  overlay edge lands on either half of a 2-cell wide character (for example CJK
+  text in a table cell behind a dialog), the remaining half-glyph cell is
+  replaced with `' '` so no broken wide character is left on screen.
+
+#### Focus and key routing
+
+This is a **deliberate deviation from elm-ui**: elm-ui itself has no focus
+trap. We add the inert-behind rule for keyboard-only terminals (matching the
+web's `inert` attribute), just as the main ADR records text wrapping inside
+`fill` parents as a deviation, so future changes do not revert it.
+
+- Maintain a focus scope stack derived from the current frame: if one or more
+  `inFront` subtrees contain a focusable element, the active focus scope is the
+  **topmost** (last in document/paint order) such `inFront` subtree.
+- When a new focus scope becomes active, move focus to its first focusable
+  element in tree order unless `Cmd.focus` targets another focusable element
+  inside that same scope.
+- `Tab`/`BackTab` wrap strictly within the active scope; elements outside it
+  are inert (cannot receive focus, do not activate on `Enter`/`Space`, and
+  their `Events.onKey` handlers do not run).
+- `Sub.onKey` still runs last for any key not handled inside the active scope,
+  so global shortcuts such as `Esc` (close dialog) and `Ctrl+C` (quit) keep
+  working. Because unconsumed keys still reach `Sub.onKey`, the app must check
+  whether a dialog is open inside its global shortcut handler (for example, a
+  `d = delete` shortcut must not fire again behind an open delete dialog).
+- Nested `inFront` dialogs stack naturally: closing the inner dialog activates
+  the outer dialog's scope, and closing the last focusable `inFront` restores
+  focus to the previously focused background element (by `id`, then path, then
+  nearest preceding focusable). The host keeps at most one saved focus entry
+  per open `inFront` scope across frames, with the saved focus-restore stack
+  bounded to the frame's nesting depth (`256`).
+- Non-focusable `inFront` overlays (e.g. a status toast) and the other five
+  nearby placements do not create a focus trap.
+
+#### Wire format (`format_version = 3`)
+
+- Keep `RocNode` and `RocAttr` layouts unchanged.
+- Add node kind `10` (`Kind::Nearby`), requiring `size == 1` and `attrs == 1`,
+  and attribute tag `14` (`tag::NEARBY`) with `a` in `0..=5` (`0` =
+  `behindContent`, `1` = `inFront`, `2` = `above`, `3` = `below`, `4` =
+  `onLeft`, `5` = `onRight`).
+- Emit nearby wrapper nodes after a parent's regular children so older tree
+  order semantics remain simple and deterministic.
+- `frame::build` validates placement codes, arity, and non-root placement, and
+  enforces the existing frame bounds across regular and nearby subtrees alike.
+- Bump `format_version` in `Element.roc` and `VERSION` in
+  `platforms/tui/host/src/frame.rs` from `2` to `3`.
+
+#### Web renderer mapping ([#297](https://github.com/eelcoh/punk/issues/297))
+
+- A parent with nearby elements establishes a containing block
+  (`position: relative`).
+- Each nearby element is rendered `position: absolute`, anchored to the parent
+  box using the same six rules, with `behindContent` below normal content and
+  the other placements above it in document order.
+- While an `inFront` overlay contains a focusable element, mark siblings outside
+  the active overlay subtree with the HTML `inert` attribute so keyboard focus
+  and assistive technology match the TUI focus scope.
+- Because the representation is pure typed `Element` nodes and attributes,
+  ADR 0027's no-injection guarantees continue to hold unchanged.
+
+#### Example
+
+```elm
+view : Model -> Element Msg
+view model =
+    Element.el
+        ( [ Element.width Element.fill, Element.height Element.fill ]
+            ++ ( case model.confirmDelete of
+                    Just title ->
+                        [ Element.inFront (confirmDialog title) ]
+
+                    Nothing ->
+                        []
+               )
+        )
+        (booksTable model)
+
+confirmDialog : Str -> Element Msg
+confirmDialog title =
+    Element.column
+        [ Element.centerX
+        , Element.centerY
+        , Element.width (Element.px 240)
+        , Border.width 1
+        , Border.title " Delete? "
+        , Background.color panelBg
+        , Element.padding 8
+        , Element.spacing 16
+        ]
+        [ Element.text title
+        , Element.row [ Element.spacing 16, Element.alignRight ]
+            [ Input.button [ Border.width 1 ] { onPress = Just Cancel, label = Element.text "No" }
+            , Input.button [ Border.width 1 ] { onPress = Just Confirm, label = Element.text "Yes" }
+            ]
+        ]
+```
+
+Drawn over a table in a 40-column terminal (dialog centred, `Yes`/`No` trapping
+`Tab`, underlying cells cleared and split wide characters blanked):
+
+```
+┌ Library · 6 ─────────────────────────┐
+│  L K C Title                  Author │
+│  · ● ┌ Delete? ────────────────────┐ │
+│  ● · │                             │ │
+│  ● ● │ Dune                        │ │
+│  ● ● │                             │ │
+│  ● · │              ┌──┐  ▓▓▓▓▓▓▓  │ │
+│  ● · │              │No│  ▓▓Yes▓▓  │ │
+│  ● · │              └──┘  ▓▓▓▓▓▓▓  │ │
+│      └─────────────────────────────┘ │
+└──────────────────────────────────────┘
+```
+
+### Consequences
+
+- Apps can express confirmations, menus, pickers, filters, and help dialogs
+  directly over the current screen using elm-ui's model, without inventing a
+  separate modal API or canvas.
+- Reuses `platforms/ui/layout` and the existing frame bounds; keeps `RocNode`
+  and `RocAttr` ABI structs unchanged.
+- Bumps the frame format from version `2` to `3`.
+- No ambit core change, no mouse dependency, and nothing in `roc-lang/roc`.
+- `Tab` focus trapping and cell-level clearing (including split wide-character
+  handling) live once in the platform host rather than in every app.
+
+### Step 2 follow-up (after acceptance)
+
+Once Eelco accepts this amendment, create a follow-up implementation issue
+covering:
+
+- `Element.inFront`, `behindContent`, `above`, `below`, `onLeft`, `onRight` and
+  wire encoding (`kind = 10`, `tag::NEARBY = 14`, `format_version = 3`) in
+  `platforms/ui/element/Element.roc` (synced to `platforms/tui/Element.roc`).
+- Nearby layout and screen-clipping rules in `platforms/ui/layout`.
+- TUI renderer painting order, interior clearing, and split wide-character
+  replacement in `platforms/tui/host`.
+- `inFront` focus scoping (inert-behind, nested stacking, focus restoration) in
+  `platforms/tui/host`.
+- `test/ui` conformance fixtures: overlay over a table (including wide CJK
+  text), dialog at a narrow width, and `Tab`/`BackTab` staying inside the
+  dialog.
+- A confirmation dialog in `examples/embed` or `examples/catalog`.
+- Updating `skills/punk-tui-screen/SKILL.md` and `skills/punk-port-tui/SKILL.md`
+  (including the app's duty to guard global `Sub.onKey` shortcuts while a dialog
+  is open), `platforms/tui/README.md`, `src/punk/llms.in.md` (and `llms.txt`),
+  and `CHANGELOG.md`.
+

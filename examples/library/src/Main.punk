@@ -68,7 +68,6 @@ type alias Model =
     , query : Str
     , searching : Bool
     , status : Str
-    , width : Int
     , copying : Bool
     }
 
@@ -87,7 +86,6 @@ init =
         , query = ""
         , searching = False
         , status = "Reading the library…"
-        , width = 80
         , copying = False
         }
     , File.read "library.json" Loaded
@@ -101,7 +99,6 @@ type Msg
     | Pressed Tui.Key
     | Searched Str
     | LeftSearch
-    | Resized Int Int
     | Copied (Command.Update Progress Int)
 
 
@@ -118,9 +115,6 @@ update msg model =
 
         Loaded (Err why) ->
             ({ model | status = "The library can't be read: ${why}" }, Cmd.none)
-
-        Resized width _ ->
-            ({ model | width = width }, Cmd.none)
 
         Searched query ->
             (search query model, Cmd.none)
@@ -140,7 +134,7 @@ update msg model =
 
 subscriptions : Model -> Sub Msg
 subscriptions _ =
-    Sub.batch [Sub.onKey Pressed, Sub.onResize Resized]
+    Sub.onKey Pressed
 
 
 listKey : Tui.Key -> Model -> (Model, Cmd Msg)
@@ -478,12 +472,31 @@ view model =
             , Border.width 1
             , Border.title (libraryTitle count total)
             ]
-            (Element.column
+            (Element.indexedTable
                 [ Element.width Element.fill
                 , Element.height Element.fill
                 , Element.scrollbarY
                 ]
-                (List.indexedMap (bookLine model) books)
+                { data = books
+                , columns =
+                    [ { header = Element.text ""
+                        , width = Element.px 16
+                        , view = fn i b = markCell model i b
+                        }
+                    , { header = Element.el [Font.bold] (Element.text "L K C")
+                        , width = Element.px 48
+                        , view = fn i b = placesCell model i b
+                        }
+                    , { header = Element.el [Font.bold] (Element.text "Title")
+                        , width = Element.fillPortion 3
+                        , view = fn i b = titleCell model i b
+                        }
+                    , { header = Element.el [Font.bold] (Element.text "Author")
+                        , width = Element.fillPortion 2
+                        , view = fn i b = authorCell model i b
+                        }
+                    ]
+                }
             )
         , Element.el
             [ Element.height (Element.px 16)
@@ -536,48 +549,77 @@ libraryTitle count total =
         " Library · ${String.fromInt count} of ${String.fromInt total} "
 
 
-{-| One book on one line. The highlighted one has the selection's colours,
-and its list keeps it in sight.
+{-| Attributes shared by every cell of a row so the selection highlight spans
+continuously across the table.
 -}
-bookLine : Model -> Int -> Book -> Element Msg
-bookLine model index b =
-    -- The frame takes two columns, the mark and the places eight.
-    room =
-        model.width - 10
+rowAttrs : Model -> Int -> List (Element.Attribute Msg)
+rowAttrs model index =
+    if index == model.selected then
+        [ Element.width Element.fill
+        , Background.color selection
+        , Font.color white
+        ]
 
-    titleWidth =
-        max 10 (room * 55 // 100)
+    else
+        [Element.width Element.fill]
 
-    highlight =
+
+markCell : Model -> Int -> Book -> Element Msg
+markCell model index b =
+    attrs =
         if index == model.selected then
-            [ Element.width Element.fill
-            , Element.inView
-            , Background.color selection
-            , Font.color white
-            ]
+            rowAttrs model index ++ [Element.inView]
 
         else
-            [Element.width Element.fill]
+            rowAttrs model index
 
-    Element.row highlight
-        [ if List.member b.id model.marked then
-              Element.el [Font.color green] (Element.text "✓")
+    mark =
+        if List.member b.id model.marked then
+            if index == model.selected then
+                Element.text "✓ "
 
-          else
-              Element.text " "
-        , Element.text " "
-        , presence b.local
-        , Element.text " "
-        , presence b.kobo
-        , Element.text " "
-        , presence b.crossPoint
-        , Element.text " "
-        , Element.text (fit (titleWidth - 1) b.title)
-        , Element.text " "
-        , Element.el
-            [Font.color gray]
-            (Element.text (fit (room - titleWidth) b.author))
-        ]
+            else
+                Element.el [Font.color green] (Element.text "✓ ")
+
+        else
+            Element.text "  "
+
+    Element.el attrs mark
+
+
+placesCell : Model -> Int -> Book -> Element Msg
+placesCell model index b =
+    Element.el (rowAttrs model index)
+        (Element.row []
+            [ presence b.local
+            , Element.text " "
+            , presence b.kobo
+            , Element.text " "
+            , presence b.crossPoint
+            , Element.text " "
+            ]
+        )
+
+
+titleCell : Model -> Int -> Book -> Element Msg
+titleCell model index b =
+    Element.el
+        (rowAttrs model index
+            ++ [Element.paddingEach { top = 0, right = 8, bottom = 0, left = 0 }]
+        )
+        (Element.text b.title)
+
+
+authorCell : Model -> Int -> Book -> Element Msg
+authorCell model index b =
+    attrs =
+        if index == model.selected then
+            rowAttrs model index
+
+        else
+            rowAttrs model index ++ [Font.color gray]
+
+    Element.el attrs (Element.text b.author)
 
 
 presence : Bool -> Element Msg
@@ -651,30 +693,6 @@ book =
 compareText : Str -> Str -> Order
 compareText a b =
     String.compare (String.toLower a) (String.toLower b)
-
-
-{-| The text in exactly this many columns: cut with `…`, or padded. -}
-fit : Int -> Str -> Str
-fit width text =
-    length =
-        String.length text
-
-    if width <= 0 then
-        ""
-
-    else if length > width then
-        "${takeBytes (width - 1) text}…"
-
-    else
-        text ++ String.repeat (width - length) " "
-
-
-takeBytes : Int -> Str -> Str
-takeBytes n text =
-    Str.toUtf8 text
-        |> List.take n
-        |> Str.fromUtf8
-        |> Result.withDefault text
 
 
 indexOf : (a -> Bool) -> List a -> Maybe Int

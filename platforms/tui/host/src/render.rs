@@ -93,6 +93,33 @@ fn convert(frame: &Frame, at: usize, roles: &mut Vec<Role>) -> layout::Node {
             wrapper.children = order(label, label_node, icon, roles, at);
             wrapper
         }
+        Kind::Table => {
+            roles.push(role(Part::Whole));
+            let columns = node
+                .children
+                .first()
+                .map(|&hdr| {
+                    frame.nodes[hdr]
+                        .children
+                        .iter()
+                        .map(|&cell| {
+                            frame.nodes[cell]
+                                .attr(tag::WIDTH)
+                                .map(size)
+                                .unwrap_or_default()
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut out = layout::Node::new(layout::Kind::Table(columns), Vec::new());
+            styled(&mut out, node);
+            out.children = node
+                .children
+                .iter()
+                .map(|&c| convert(frame, c, roles))
+                .collect();
+            out
+        }
         _ => {
             roles.push(role(Part::Whole));
             let kind = match node.kind {

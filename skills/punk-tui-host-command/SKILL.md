@@ -10,8 +10,10 @@ The app does no effects itself. Work that the platform's own commands
 command: the app asks for it with typed values, and the Rust program that
 runs the app does it. A command answers once; a job (`progress = true`)
 also reports progress and can be cancelled. `examples/library/` copies the
-marked books to a Kobo as a job: `src/Main.punk`, `punk.toml`,
-`.punk/host/src/main.rs` and `.punk/host/tests/sim.rs` are the model.
+marked books to a Kobo as a job; `examples/catalog/` (the tutorial's
+"Ask the host") also reads a folder a page at a time and recovers from a
+failed page. Their `src/Main.punk`, `punk.toml`, `.punk/host/src/main.rs`
+and `.punk/host/tests/sim.rs` are the models.
 
 ## Steps
 
@@ -42,6 +44,11 @@ marked books to a Kobo as a job: `src/Main.punk`, `punk.toml`,
      reply didn't decode) and `Err Cancelled`.
    `Command.cancel "copy"` stops the job under that key; starting the key
    again supersedes the old run, whose answers the app never sees.
+   - Streaming results: not through progress, which the app may only see
+     the newest of. Make a command that answers one page, and in the
+     branch for its answer ask for the next page (`examples/catalog`).
+   - A failure is not the end: keep what the model has, show why, and let
+     a key try again (`r` in the catalog reads on from where it stopped).
 5. **Check.** Run the skill `punk-check-loop`. P501 says what `punk.toml`
    lacks, or that `Command.job` needs `progress = true` (and
    `Command.define` must not have it). `punk check --schema` warns about a

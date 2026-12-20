@@ -198,6 +198,24 @@ fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> 
         filter_sql = format!(" WHERE {sql_column} {sql_operator} ${next_slot}");
         next_slot += 1;
     }
+    if let Some(null_test) = query.get("null_test") {
+        if filter.is_some() {
+            return Err("only one direct filter is allowed".into());
+        }
+        let column = text(null_test.get("column")).ok_or("null test must name a column")?;
+        if !declared.iter().any(|(name, definition)| {
+            name == column && definition.get("nullable") == Some(&Json::Bool(true))
+        }) {
+            return Err("null test must name a declared nullable column".into());
+        }
+        let Some(Json::Bool(negated)) = null_test.get("negated") else {
+            return Err("null test negation must be a boolean".into());
+        };
+        let sql_column = identifier(column)?;
+        let not = if *negated { "NOT " } else { "" };
+        filter_sql = format!(" WHERE {sql_column} IS {not}NULL");
+        filter_ir = format!(r#","null_test":{{"column":"{column}","negated":{negated}}}"#);
+    }
     let orders = match (query.get("order"), query.get("orders")) {
         (None, None) => &[][..],
         (Some(order), None) => std::slice::from_ref(order),

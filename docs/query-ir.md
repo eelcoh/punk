@@ -110,7 +110,10 @@ characters as `\u00xx` with lowercase hex digits. Emit all other characters
 as UTF-8, including forward slashes. The hash and equality check both use
 these exact bytes.
 
-Insert queries carry an ordered list of columns and parameter slots.
+Insert queries use `operation: "insert"` followed by the table, its ordered
+columns, the matching one-based `slots` array, and `ignore_conflict`.
+The renderer requires one consecutive slot for each declared column and
+adds `ON CONFLICT DO NOTHING` when `ignore_conflict` is true.
 Update queries carry ordered assignments and their predicates. Delete
 queries carry their predicates. The renderer uses the operation to select
 the statement form and validates the affected columns and parameters

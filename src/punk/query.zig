@@ -1218,6 +1218,24 @@ fn emitInsert(e: *Emitter, name: []const u8, m: Member, row_expr: *Expr, table_e
     try sql.appendSlice(a, ")");
     if (m == .insertIfNew) try sql.appendSlice(a, " ON CONFLICT DO NOTHING");
 
+    if (e.query_ir) |entries| {
+        const columns = try a.alloc([]const u8, table.columns.len);
+        const slots = try a.alloc(usize, table.columns.len);
+        for (table.columns, 0..) |column, i| {
+            columns[i] = column.plain;
+            slots[i] = i + 1;
+        }
+        const encoded = try std.json.Stringify.valueAlloc(a, .{
+            .version = @as(u8, 1),
+            .operation = "insert",
+            .table = table.plain(),
+            .columns = columns,
+            .slots = slots,
+            .ignore_conflict = m == .insertIfNew,
+        }, .{});
+        try entries.append(a, .{ .encoded = encoded, .sql = sql.items });
+    }
+
     var row = row_expr;
     while (row.* == .paren) row = row.paren;
     try e.markAt(name, 0);

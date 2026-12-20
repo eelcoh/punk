@@ -56,9 +56,13 @@ fn fuzz_direct_read_encodings() {
                 } else {
                     // A mutation can create another valid projection alias.
                     // It must still render as one statement without raw SQL punctuation.
-                    assert!(sql.starts_with("SELECT ") || sql.starts_with("DELETE FROM "));
+                    assert!(
+                        sql.starts_with("SELECT ")
+                            || sql.starts_with("DELETE FROM ")
+                            || sql.starts_with("INSERT INTO ")
+                    );
                     assert!(sql.bytes().all(|byte| matches!(
-                        byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b' ' | b'_' | b'"' | b',' | b'$' | b'='
+                        byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b' ' | b'_' | b'"' | b',' | b'$' | b'=' | b'(' | b')'
                     )));
                     assert_eq!(render(returned).unwrap(), queries);
                 }

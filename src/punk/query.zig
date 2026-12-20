@@ -604,6 +604,7 @@ const DirectReadIr = struct {
     columns: []const []const u8,
     first: bool,
     order: ?ReadOrder,
+    limit: ?usize,
 };
 
 /// One compiler emission, before the legacy SQL is escaped for Roc.
@@ -612,10 +613,10 @@ pub const EmittedIr = struct {
     sql: []const u8,
 };
 
-fn collectDirectRead(e: *Emitter, table: *const Table, first: bool, order: ?ReadOrder, sql: []const u8) Allocator.Error!void {
+fn collectDirectRead(e: *Emitter, table: *const Table, first: bool, order: ?ReadOrder, limit: ?usize, sql: []const u8) Allocator.Error!void {
     const columns = try e.a.alloc([]const u8, table.columns.len);
     for (columns, table.columns) |*name, column| name.* = column.plain;
-    const value = DirectReadIr{ .table = table.plain(), .columns = columns, .first = first, .order = order };
+    const value = DirectReadIr{ .table = table.plain(), .columns = columns, .first = first, .order = order, .limit = limit };
     const encoded = try std.json.Stringify.valueAlloc(e.a, value, .{ .emit_null_optional_fields = false });
     try e.query_ir.?.append(e.a, .{ .encoded = encoded, .sql = try e.a.dupe(u8, sql) });
 }
@@ -853,7 +854,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
             const ty = try q.expr(lam.body, null, 0);
             if (ty.base == .bool) return e.errAtRule(exprText(s.arg) orelse lam.at, .query_type, "a sort key is a Str, an Int or a Float: Bool has no order in Elm");
             if (ty.base == .json) return e.errAtRule(exprText(s.arg) orelse lam.at, .query_type, "a sort key is a Str, an Int or a Float: JSON has no order");
-            if (steps.items.len == 1 and lam.body.* == .field) {
+            if (sorts.items.len == 1 and steps.items.len == @as(usize, 1) + @intFromBool(take != null) and lam.body.* == .field) {
                 const field = lam.body.field;
                 if (q.boundOf(field.target)) |bound| {
                     if (bound.table.column(field.name)) |column| {
@@ -875,8 +876,9 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     }
     if (m == .first) try sql.appendSlice(a, " LIMIT 1");
 
-    if (e.query_ir != null and (steps.items.len == 0 or read_order != null) and (m == .all or m == .first)) {
-        try collectDirectRead(e, table, m == .first, read_order, sql.items);
+    const supported_steps: usize = @as(usize, @intFromBool(read_order != null)) + @intFromBool(take != null);
+    if (e.query_ir != null and steps.items.len == supported_steps and (m == .all or (m == .first and take == null))) {
+        try collectDirectRead(e, table, m == .first, read_order, if (take != null) params.items.len else null, sql.items);
     }
 
     // The Roc: `Db.all_rows([params], "SQL", decoder)`.

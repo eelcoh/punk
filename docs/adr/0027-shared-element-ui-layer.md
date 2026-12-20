@@ -1,0 +1,386 @@
+# ADR 0027: One elm-ui-Style UI Layer (`Element` + TEA) for the TUI and the Web
+
+- **Status**: Accepted (2026-12-19)
+- **Context**: [#293](https://github.com/eelcoh/punk/issues/293) (this ADR), the TUI round ([#226](https://github.com/eelcoh/punk/issues/226)), the web platform ([#287](https://github.com/eelcoh/punk/issues/287), web renderer [#297](https://github.com/eelcoh/punk/issues/297)), [ADR 0007](0007-browser-webassembly.md) (WebAssembly in the browser), [ADR 0023](0023-ambit-roc-platforms.md) (ambit as the base of the platforms)
+
+## Context
+
+punk has one UI platform today: `tui`. Its `view` returns a `View`
+(`platforms/tui/View.roc`). That is a small tree of paragraphs, a list with a
+highlighted line, columns, rows, fixed sizes and titled frames. `View.to_host`
+sends the tree to the Rust host as a line-based text format, and the host
+draws it with ratatui. A `View` carries no messages. Every key arrives through
+`Sub.onKey`, so the app has to work out focus, selection and text editing
+itself, in `update`.
+
+For the web, Eelco decided (on #287, 2026-12-18) that punk has **no HTML in
+the language**. Apps describe their UI only as elm-ui-style `Element` values,
+and a small, fixed shim owned by the platform applies them to the DOM
+(option A, not a canvas). On 2026-12-19 he decided that this `Element` layer
+is **shared with the TUI**, and that **the TUI is the first renderer**.
+
+So one UI model has to work on two very different screens:
+
+- a terminal: a grid of cells, 16 or 256 colours or truecolor, one font size,
+  keyboard first, no mouse in ambit's tui API today;
+- a browser: pixels, fonts, mouse and touch, IME, accessibility, and CSS
+  layout that the app can't run itself (text size depends on the font).
+
+Constraints:
+
+- **Elm first.** The model is a design port of
+  [elm-ui](https://github.com/mdgriffith/elm-ui) (Matthew Griffith, BSD-3).
+  We port its concepts (layout as rows and columns, `fill`/`shrink`, no
+  margins or CSS), write our own code, and credit elm-ui in the docs.
+- **No runtime failures from the UI.** A renderer that can't do something
+  degrades predictably. It never fails at runtime and never makes the host
+  fail. That is already true of today's host: "the app can't make the host
+  fail".
+- **ambit stays a backend** ([ADR 0023](0023-ambit-roc-platforms.md)). No
+  change to ambit's core API. Nothing in roc-lang/roc. Roc-specific code stays
+  in platform `.roc` files and `src/punk/roc/`.
+
+## Options considered
+
+### Where the shared layout runs
+
+**A. One layout engine that computes absolute boxes for every renderer.**
+The Direction on #293 asked for this. It works for the TUI, where every
+glyph is one cell. For the web, the engine would need the browser's font
+metrics to wrap text. Wasm can't measure text without the DOM, so the shim
+would have to measure every text node and send sizes back, which costs one
+round trip per frame. We would also be rebuilding what CSS flexbox already
+does well (wrapping, IME, zoom, right-to-left text).
+
+**B. One layout *specification*, two implementations, one shared test suite
+(chosen).** The rules for `fill`, `shrink`, `px`, `fillPortion`, min/max,
+padding, spacing and alignment are written down once (in this layer's docs).
+The TUI host implements them in a Rust layout pass over cells. The web shim
+maps them to CSS flexbox, as elm-ui itself does. A shared conformance suite
+renders the same `Element` trees in both and checks the same relations, for
+example: "the `fill` child takes the rest", "spacing 16 is between the
+children, not around them", "`centerX` is centred". The two renderers then
+agree on meaning, not on pixel values.
+
+### Units
+
+**A. `px n` is `n` cells in the TUI.** This is simple, but an app written for
+the web (`padding 20`) becomes unusable in a terminal.
+
+**B. `px n` is `n` CSS pixels on the web, and a cell is 8 px wide and 16 px
+high in the TUI (chosen).** Horizontal lengths divide by 8 and vertical ones
+by 16. Rounding is half up, and any non-zero length is at least one cell. So
+`padding 8` is one column at the sides and one row at the top and bottom, and
+`spacing 16` in a `column` is one empty row. One app looks reasonable on
+both.
+
+**C. A separate unit (`cells`) next to `px`.** This makes every app choose its
+screen, which defeats sharing.
+
+### Where the `Element` code lives
+
+**A. A punk package (`eelcoh/punk-ui`), like `json`.** A package has its own
+version, but the wire format must match the platform's renderer exactly. A
+user could pin a package version that the platform can't read.
+
+**B. In each UI platform, from one source (chosen).** The `Element` modules
+are written once in `platforms/ui/` and copied into every UI platform
+(`tui` now, `browser` later) when it is built and packaged. CI checks that the
+copies are identical. The layer's version is the platform's version, so the
+wire format always matches.
+
+### An `Html` escape hatch
+
+**A. None (recommended).** `Element` is the only UI API. What it lacks gets
+added to `Element`, with a defined degradation in the TUI.
+**B. A narrow, audited `Element.html` for the web only.** This breaks the
+shared model (it can't render in a TUI) and brings back what #287 removed.
+
+## Decision
+
+### The model
+
+`view : Model -> Element Msg`. An `Element msg` is a value, and so is an
+`Attribute msg`. Both carry the messages their events produce, so the app
+gets `Msg`s and not raw keys. The modules follow elm-ui's names:
+
+| Module | Contents (v1) |
+|--------|---------------|
+| `Element` | `el`, `row`, `column`, `paragraph`, `text`, `none`, `map`; `width`, `height` with `fill`, `shrink`, `px n`, `fillPortion n`, `minimum n`, `maximum n`; `padding`, `paddingXY`, `paddingEach`, `spacing`, `spacingXY`; `alignLeft`/`centerX`/`alignRight`, `alignTop`/`centerY`/`alignBottom`; `scrollbarY`; `rgb`, `rgb255`; `id name`; `inView` |
+| `Font` | `bold`, `italic`, `underline`, `strike`, `color`, `size n`, `family [...]`, `alignLeft`/`center`/`alignRight` |
+| `Background` | `color` |
+| `Border` | `width n`, `color`, `rounded n`, `title "Books"` |
+| `Events` | `onClick msg`, `onKey (Key -> Maybe msg)`, `onFocus msg`, `onLoseFocus msg` |
+| `Input` | `button`, `text`, `checkbox`, `labelLeft`/`labelRight`/`labelAbove`/`labelHidden`, `placeholder`, `defaultCheckbox` |
+
+There are two punk additions to elm-ui, and both render on both screens:
+
+- `Border.title "Books"` puts a title on a framed element. Terminal UIs use
+  this all the time. The web shows it as a legend in the top border.
+- `inView` marks the element that its nearest `scrollbarY` ancestor keeps
+  in sight. It replaces today's `View.list selected`: the model keeps the
+  selection, and the view highlights that row and marks it `inView`. On the
+  web this is `scrollIntoView({block: "nearest"})`.
+
+There is one deliberate deviation from elm-ui. A plain `text` inside a `fill`
+parent wraps at the parent's width. In elm-ui only `paragraph` wraps, and a
+long `text` overflows. A terminal is narrow and has no horizontal scrolling,
+so overflow there means lost text. Porters from Elm should know this:
+`paragraph` still wraps several pieces of text as one flow, and a `text` in a
+`shrink` parent is still cut with `…`.
+
+`Element` has no terminal or browser type in it. Colours are `rgb`. Keys are
+one platform-neutral `Key` type (today's `Tui.Key`, moved into `Element`).
+
+### What each renderer does with an attribute
+
+Rule: **degrade predictably, never fail at runtime.** A compile-time check is
+reserved for something that can't work on any renderer. v1 has no such case.
+
+| Attribute | TUI | Web |
+|-----------|-----|-----|
+| `px n` lengths, padding, spacing | `n / 8` columns, `n / 16` rows, rounded half up, at least 1 when `n > 0` | CSS pixels |
+| `fill`, `shrink`, `fillPortion`, min/max | the shared rules, in cells | flexbox, per the same rules |
+| `Font.size`, `Font.family` | ignored (one font) | as given |
+| `Font.bold`/`italic`/`underline`/`strike` | the terminal attribute if it has it, else ignored | as given |
+| `rgb` colours | truecolor if the terminal reports it, else the nearest of 256, else of the 16 | as given |
+| `Border.width n` | a one-cell box-drawing frame for any `n >= 1` | `n` px |
+| `Border.rounded n` | rounded corners (`╭╮╰╯`) when `n > 0` | `n` px radius |
+| `Border.title` | the title in the top border, as ratatui's `Block` | a legend in the top border |
+| `scrollbarY` + `inView` | scrolls only when the `inView` child would leave the area, as `View.list` does today | native scrolling, `scrollIntoView` |
+| `Events.onClick` | Enter or Space on the focused element (mouse later, see below) | click, and Enter/Space when focused |
+| `Input.text` | an editable line; the host owns cursor and selection, as the DOM does | `<input>` |
+| `Input.checkbox` | `[x]` / `[ ]` | checkbox |
+| focus | focused element drawn reversed | focus outline |
+
+### Layout
+
+The rules come from elm-ui. In a `row` (or `column`), `px` and `shrink`
+children get their size first. `fill` children share what is left in
+proportion to their portions, within their min/max. `spacing` goes only
+between children. `padding` is inside the element. An element without a
+width is `shrink`, except a `paragraph` or a text in a `fill` parent, which
+wrap. Alignment places a child in the space its parent gives it. Text wraps
+at word boundaries in a `paragraph` and is cut with `…` elsewhere.
+
+The TUI host implements these rules in a layout pass in Rust
+(`platforms/ui/layout`, also used by the conformance suite). It computes
+boxes in cells, and then draws them. The web shim implements them with CSS
+flexbox. The conformance suite (`test/ui/`) renders shared fixtures in both
+and checks the same relations. Pixel values are not compared.
+
+### The Elm Architecture
+
+The app shape stays as it is in the TUI today, and the browser gets the same:
+
+```elm
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+init : (Model, Cmd Msg)
+update : Msg -> Model -> (Model, Cmd Msg)
+view : Model -> Element Msg
+subscriptions : Model -> Sub Msg
+```
+
+`Cmd` and `Sub` stay platform modules: `File` and `Cmd.quit` exist only in
+the TUI, and `fetch` only on the web. Global keys stay a subscription
+(`Sub.onKey`). Element events produce messages through the view.
+
+### Focus and keyboard
+
+Focus belongs to the platform, as in a browser:
+
+- Focusable elements are inputs, and elements with `onClick` or `onKey`.
+- `Tab`/`BackTab` move through them in tree order. On the web that is DOM
+  order, which is the same order.
+- A focused element is identified by its `id` if it has one, otherwise by its
+  path in the tree. So focus survives a re-render as long as the element
+  stays. If it disappears, focus moves to the nearest focusable element
+  before it.
+- `Cmd.focus "search"` and `Cmd.blur` move focus from `update`, as Elm's
+  `Browser.Dom.focus` does.
+- **Key routing:** first the focused input (text editing; Enter or Space on a
+  button; Space on a checkbox), then `Events.onKey` on the focused element
+  and its ancestors, nearest first, and last `Sub.onKey`. A key used by one
+  stage doesn't reach the next. `Tab`/`BackTab` are taken by focus unless an
+  `onKey` handler uses them.
+
+Mouse input in the TUI needs a `Mouse` event in ambit's tui API. That would
+be an additive ambit change, and needs its own decision. Until then
+`onClick` works through focus and Enter/Space.
+
+### Wire format
+
+A view crosses the host boundary as typed data, not text. It is one frame
+record (`{ frame, version, nodes, handlers }`) of Roc values that the host reads
+through the existing ABI, as the server host reads `Request` and `Response`:
+
+- `frame`: a counter that grows with every frame the app sends.
+- `version`: the format's major version, so a host refuses a frame it
+  doesn't know instead of misdrawing it (it then shows an error line in the
+  TUI and an error box on the web).
+- `nodes`: a flat list in tree order. Each node has a kind, a child count,
+  its attributes (tagged values) and its text.
+- `handlers`: event attributes don't send the `msg` itself. Each one has an
+  index into a handler table. The host reports `(frame, handler index,
+  payload)`, for example the new text of an `Input.text`.
+
+The handler table lives in the platform's own TEA state on the Roc side,
+next to the model. Today's TUI `main.roc` already keeps its state that way:
+the host holds it as an opaque `Box(State)` and passes it back with every
+call, and the list of `Cmd`s waiting for an answer is kept there too. Every
+step stores the new frame's counter and its table (a list of
+`payload -> Msg` functions) in that state. An `event_for_host(state, frame,
+handler, payload)` call looks the handler up only when `frame` equals the
+stored counter. An event for an older frame, or with an index outside the
+table, changes nothing. So the host never holds a `Msg`, and the frame
+itself carries only data.
+
+**Frame size bound.** A frame has at most 65,536 nodes. Every attribute list
+and text has a bound too: 64 attributes per node and 64 KiB per text. A host
+that receives a frame over a bound doesn't draw it. It shows the error line
+(TUI) or the error box (web) that it uses for an unknown version, and it
+keeps the app running. So a runaway `view` can't stall or exhaust the host.
+The limits are constants of the format version.
+
+Every update sends a whole frame. The TUI redraws it. The web shim diffs it
+against the previous frame and changes only the DOM nodes that differ. A
+wasm-side diff can come later without changing apps. `View.to_host` and the
+text format go away.
+
+### No injection on the web
+
+With no `Html` escape hatch, a `view` must not be able to inject markup or
+script. The shim follows these rules, and the conformance suite checks them
+with hostile fixtures (`<script>`, `"><img onerror=...>`, `javascript:`,
+CSS escapes, ids like `shim-root`):
+
+- Text goes into the DOM only through `textContent` (and `value` for
+  `Input.text`). The shim never uses `innerHTML`, `outerHTML`,
+  `insertAdjacentHTML` or `document.write`.
+- Attributes come from a closed set of typed values: numbers, colours as
+  `rgb` numbers, booleans and enums. The shim writes them with
+  `element.style.setProperty` or typed DOM properties, never by building
+  strings of HTML or CSS. `Font.family` names are written as quoted CSS
+  strings with CSS escaping, and the generic families are enums.
+- v1 has no URLs at all: no links and no images. When they come, they get
+  their own scheme allowlist and a decision.
+- `Element.id name` becomes a prefixed DOM id (`punk-app-<name>`, with the
+  name restricted to `[A-Za-z0-9_-]`). So an app id can't collide with the
+  shim's own elements.
+- Event handlers are attached by the shim with `addEventListener`, never
+  as inline `on...` attributes. That also keeps ADR 0007's CSP without
+  `unsafe-inline`.
+
+### Accessibility
+
+On the web, inputs are real form elements: `Input.button` is a `<button>`,
+`Input.text` an `<input>`, and `Input.checkbox` an
+`<input type="checkbox">`. Every `Input` label becomes a real `<label for>`.
+`labelHidden "Search"` becomes an `aria-label`, which is why it exists. Focus
+is the browser's real focus, so screen readers and the keyboard behave as
+usual. In the TUI, labels are drawn as text next to the input.
+elm-ui's `Element.Region` (headings, navigation, main, landmarks) is not in
+v1. It is a follow-up.
+
+### Migration from `View`
+
+- The TUI's `main` gets `view : Model -> Element Msg`. The `View` module
+  stays for one release as a thin layer that builds an `Element`:
+  - `column`/`row` become `column`/`row` with `fill` children;
+  - `height n`/`width n` become a `px` size;
+  - `block title v` becomes `el [Border.width 1, Border.title title] v`;
+  - `list sel lines` becomes a `scrollbarY` column whose selected line has a
+    reversed background and `inView`;
+  - spans become `text` with `Font` and `Background` attributes.
+  
+  A view written with `View` keeps drawing the same. `punk check` warns that
+  `View` is deprecated.
+- Only the type changes: `view : Model -> View` becomes
+  `view : Model -> Element Msg`. `punk fix` rewrites the annotation and the
+  imports. `examples/library` and `examples/counter` move to `Element` in the
+  implementation PR. `View` is removed in the release after.
+
+### Example
+
+```elm
+view : Model -> Element Msg
+view model =
+    column [ width fill, padding 8, spacing 16 ]
+        [ el [ Font.bold ] (text "Counter")
+        , row [ spacing 8 ]
+            [ Input.button [ Border.width 1, paddingXY 8 0 ]
+                { onPress = Just Decrement, label = text "-" }
+            , el [ centerY ] (text (String.fromInt model.count))
+            , Input.button [ Border.width 1, paddingXY 8 0 ]
+                { onPress = Just Increment, label = text "+" }
+            ]
+        , Input.checkbox []
+            { onChange = SetPaused
+            , icon = Input.defaultCheckbox
+            , checked = model.paused
+            , label = Input.labelRight [] (text "Paused")
+            }
+        ]
+```
+
+With `count = 3`, `paused = True`, focus on the `+` button and a terminal 20
+columns wide, the TUI draws this (`▓` marks the focused button, which is drawn reversed):
+
+```
+                    
+ Counter            
+                    
+ ┌───┐   ▓▓▓▓▓      
+ │ - │ 3 ▓▓+▓▓      
+ └───┘   ▓▓▓▓▓      
+                    
+ [x] Paused         
+                    
+```
+
+- `padding 8` gives one column at the sides and one row above and below.
+- `spacing 16` in the `column` gives one empty row between the children.
+- `spacing 8` in the `row` gives one column.
+- `Border.width 1` draws a one-cell frame, and `paddingXY 8 0` adds one
+  column inside it.
+
+Enter or Space sends `Increment`. Tab moves focus to the checkbox, and Space
+there sends `SetPaused False`. In the browser, the same view shows two framed
+buttons 8 px apart and a checkbox, all laid out by flexbox.
+
+## Consequences
+
+- One UI vocabulary for punk. An app's `view` is the same code in the
+  terminal and in the browser, and only `Cmd`/`Sub` differ per platform.
+- Apps stop handling focus, cursor movement and text editing themselves. The
+  library example's search field becomes an `Input.text`.
+- The TUI host gets a layout pass of its own instead of ratatui's `Layout`,
+  because elm-ui's rules (`shrink`, `fillPortion`, min/max, alignment) don't
+  map onto it. ratatui is still used to draw cells and borders.
+- Two implementations of the layout rules must stay in step. The conformance
+  suite is what keeps them honest, and every new attribute needs a fixture.
+- The wire format is a contract between the `Element` layer and each
+  renderer. It is versioned, and it lives in the platform, not in a package.
+- `View` is deprecated for one release, which is a breaking change after
+  that. It goes in the release notes.
+- No ambit core API change. Mouse support in the TUI is left for a later,
+  additive ambit change.
+
+## Follow-ups
+
+- **TUI renderer** (new issue, after acceptance): `platforms/ui/` (`Element`
+  modules, the layout crate), the frame format, focus and key routing in the
+  TUI host, the `View` shim, `punk fix` for the annotation, and moving
+  `examples/library`/`counter`.
+- **Conformance suite** `test/ui/`: fixtures plus the TUI checks first, and
+  the browser checks once #297 lands.
+- **Web renderer** [#297](https://github.com/eelcoh/punk/issues/297): the
+  wasm app and DOM shim per this ADR.
+- **TUI capabilities** [#226](https://github.com/eelcoh/punk/issues/226):
+  typed application commands and streaming work build on this TEA shape.
+- **Accessibility regions**: elm-ui's `Element.Region` (headings, nav,
+  main, aside, footer) on the web, drawn as plain elements in the TUI.
+- **Mouse in the TUI**: an additive `Mouse` event in ambit's tui API. Needs
+  Eelco's OK, because it is an ambit API change.

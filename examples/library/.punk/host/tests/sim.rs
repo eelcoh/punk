@@ -4,7 +4,7 @@
 use std::time::UNIX_EPOCH;
 
 use ambit_caps_sim::SimDir;
-use ambit_tui::style::Modifier;
+use ambit_tui::style::Color;
 use ambit_tui::{Key, KeyCode};
 use ambit_tui_sim::{Sim, SimClock};
 use punk_tui::App;
@@ -42,14 +42,14 @@ fn rows(sim: &Sim<App>) -> Vec<(char, String)> {
         .collect()
 }
 
-/// The title of the highlighted row: the one drawn reversed.
+/// The title of the highlighted row: the one drawn in the selection's colours.
 fn highlighted(sim: &Sim<App>) -> Option<String> {
     let buf = sim.buffer();
     let screen = sim.screen();
     let lines: Vec<&str> = screen.lines().collect();
     (3..buf.area.height).find_map(|y| {
-        let reversed = buf[(10, y)].modifier.contains(Modifier::REVERSED);
-        reversed.then(|| {
+        let selected = buf[(10, y)].bg == Color::Rgb(0, 95, 135);
+        selected.then(|| {
             let title: String = lines[y as usize].chars().skip(9).collect();
             title.split("  ").next().unwrap_or("").trim().to_string()
         })

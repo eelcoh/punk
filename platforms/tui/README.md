@@ -15,7 +15,9 @@ import Platform.Tui
 import Platform.Cmd
 import Platform.Sub
 import Platform.Clock
-import Platform.View
+import Platform.Element
+import Platform.Font
+import Platform.Border
 
 type alias Model =
     { count : Int
@@ -48,11 +50,17 @@ subscriptions model =
     else
         Sub.batch [Sub.onKey Pressed, Clock.every 1000 Tick]
 
-view : Model -> View
+view : Model -> Element Msg
 view model =
-    View.column
-        [ View.height 1 (View.text "Counter")
-        , View.block "Count" (View.text (String.fromInt model.count))
+    Element.column [Element.width Element.fill, Element.height Element.fill]
+        [ Element.el [Font.bold] (Element.text "Counter")
+        , Element.el
+            [ Element.width Element.fill
+            , Element.height Element.fill
+            , Border.width 1
+            , Border.title "Count"
+            ]
+            (Element.text (String.fromInt model.count))
         ]
 ```
 
@@ -65,13 +73,24 @@ asks again after every update, so the model decides what the app listens to.
 |--------|-------------|
 | `Sub` | `Sub.none`, `Sub.batch [..]`, `Sub.map f sub`, `Sub.onKey toMsg` (a `Tui.Key`), `Sub.onPaste toMsg` (a `Str`), `Sub.onResize toMsg` (columns, rows: once at the start, and again when the terminal changes) |
 | `Tui` | `Tui.Key`: `Char "a"` (shift applied: `"A"`), `Ctrl "c"`, `Alt "x"`, `Enter`, `Esc`, `Backspace`, `Delete`, `Tab`, `BackTab`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `F Int` |
-| `Cmd` | `Cmd.none`, `Cmd.quit`, `Cmd.batch [..]`, `Cmd.after ms msg`, `Cmd.map f cmd` |
+| `Cmd` | `Cmd.none`, `Cmd.quit`, `Cmd.batch [..]`, `Cmd.after ms msg`, `Cmd.map f cmd`, `Cmd.focus id`, `Cmd.blur` |
 | `File` | `File.read path toMsg` (`Result Str Str`), `File.list path toMsg` (`Result (List Str) Str`, folders end in `/`) |
 | `Clock` | `Clock.now toMsg` (a `Cmd`: milliseconds since 1970), `Clock.every ms toMsg` (a `Sub`: the time, every `ms` milliseconds) |
-| `View` | `View.text`, `View.paragraph [lines]`, `View.list selected [lines]` (one line highlighted and kept in sight), `View.column [..]`, `View.row [..]`, `View.height n v`, `View.width n v`, `View.block title v` (a frame), `View.empty`. A line is a list of spans: `View.span [View.bold, View.fg Yellow] "text"`, `View.plain "text"`. Styles: `bold`, `dim`, `italic`, `underline`, `reversed`, `fg color`, `bg color`; the sixteen terminal colours `Black`, `Red`, ..., `LightCyan`, `White` |
+| `Element`, `Font`, `Background`, `Border`, `Events`, `Input` | elm-ui's API ([ADR 0027](../../docs/adr/0027-shared-element-ui-layer.md)): `el`, `row`, `column`, `paragraph`, `text`, `none`, `map`; `width`/`height` with `fill`, `shrink`, `px`, `fillPortion`, `minimum`, `maximum`; `padding`, `spacing`, alignment, `scrollbarY` and `inView`, `id`, `rgb255`; `Font.bold`, `Font.color`, ...; `Background.color`; `Border.width`, `Border.rounded`, `Border.title`; `Events.onClick`, `Events.onKey`, `Events.onFocus`, `Events.onLoseFocus`; `Input.button`, `Input.text`, `Input.checkbox` with labels and placeholders |
+| `View` | Deprecated, gone in the next release: the old view functions, now built on `Element` |
 
-In a `column`, a view with a `height` gets that many rows and the others
-share what is left; in a `row` the same holds for `width`.
+Lengths are pixels, as on the web: the terminal draws 8 px as one column and
+16 px as one row (half up, at least one when not zero). The layout rules are
+elm-ui's, in `platforms/ui/layout` (shared with the conformance suite in
+`test/ui`). One deviation: a `text` in a parent that isn't `shrink` wraps.
+
+Focus belongs to the platform. Tab and BackTab move it through inputs and
+elements with `onClick` or `onKey`, in tree order; the focused element is
+drawn reversed. A key goes first to the focused input (text editing, Enter or
+Space on a button, Space on a checkbox), then to `Events.onKey` of the focused
+element and its ancestors (nearest first), then to `Sub.onKey`. Focus is kept
+by `Element.id`, or else by the element's place in the tree.
+
 
 ## Effects are commands
 
@@ -125,15 +144,19 @@ cargo run -- ..                # on your terminal: the books of ../library.json
 ## How the host and the app talk
 
 `main.roc` keeps the app's model in a `Box`, together with the replies it
-still waits for. Each entry point (`roc_tui_init`, `roc_tui_update` for a
-key, paste or resize, `roc_tui_reply` for the answer to a command,
-`roc_tui_tick` for a timer) gives the host four things back: the commands as
-text (one line each, `quit` or `<id>\t<kind>\t<arg>`, see `Cmd.to_host`), the
-new box, the timers the subscriptions ask for (one length in milliseconds
-per line, see `Sub.to_host`), and the screen as text (one node per line, see
-`View.to_host` and `host/src/view.rs`). Text, not Roc's memory layout, so the
-contract is small and the host can't misread a tag union. The host can't be
-made to fail by what the app draws: what it can't read it leaves out.
+still waits for and the event handlers of the frame on the screen. Each entry
+point (`roc_tui_init`, `roc_tui_update` for a key, paste or resize,
+`roc_tui_event` for an event of the view, `roc_tui_reply` for the answer to a
+command, `roc_tui_tick` for a timer) gives the host back: the commands as text
+(one line each, `quit`, `blur`, `focus\t<id>` or `<id>\t<kind>\t<arg>`, see
+`Cmd.to_host`), the new box, the timers the subscriptions ask for (one length
+in milliseconds per line, see `Sub.to_host`), and the screen as a frame of
+typed values (ADR 0027, see `Element.frame` and `host/src/frame.rs`). The
+frame holds only data: an event attribute holds the index of its handler, and
+the host reports `(frame, index, payload)`; an event for an older frame
+changes nothing. A frame over its bounds (65,536 nodes, 64 attributes a node,
+64 KiB a text, 256 levels deep) is not drawn: the host shows an error line and
+the app keeps running.
 
 A key, a paste or a resize goes to the app's update once for each
 subscription that listens to it, and not at all when none does. The host
@@ -142,7 +165,8 @@ the length is gone; a timer that was stopped and started again begins anew.
 
 ## Not done yet
 
-- Tables with columns (`View.list` takes lines; the app pads them), wrapping
-  text, scrolling a paragraph, colours beyond the sixteen.
+- Tables with columns (the app pads its lines), mouse input (needs an
+  additive ambit change), colours for terminals without truecolor (the host
+  sends RGB), `Element.Region`.
 - Writing files, the network, `Cmd.serial` (ambit has it), progress from a
   running task.

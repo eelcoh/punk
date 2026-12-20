@@ -11,7 +11,7 @@
 ##
 ## Work is done off the screen's thread: `kind` names it, `arg` is what it
 ## works on, and `reply` turns the host's answer into the app's message.
-Cmd(msg) := [None, Quit, Batch(List(Cmd(msg))), Work({ kind : Str, arg : Str, reply : Cmd.Reply -> msg })].{
+Cmd(msg) := [None, Quit, Focus(Str), Blur, Batch(List(Cmd(msg))), Work({ kind : Str, arg : Str, reply : Cmd.Reply -> msg })].{
 
     ## The host's answer to a piece of work: `ok`, and the result or why it
     ## failed in `text`.
@@ -25,6 +25,16 @@ Cmd(msg) := [None, Quit, Batch(List(Cmd(msg))), Work({ kind : Str, arg : Str, re
     ## End the program. The platform restores the terminal.
     quit : () -> Cmd(msg)
     quit = || Quit
+
+    ## Give focus to the element with this `Element.id`, as Elm's
+    ## `Browser.Dom.focus`. Nothing happens when there is no such element, or
+    ## it can't get focus.
+    focus : Str -> Cmd(msg)
+    focus = |id| Focus(id)
+
+    ## Take focus away: no element has it.
+    blur : () -> Cmd(msg)
+    blur = || Blur
 
     ## All of these, in this order.
     batch : List(Cmd(msg)) -> Cmd(msg)
@@ -40,6 +50,8 @@ Cmd(msg) := [None, Quit, Batch(List(Cmd(msg))), Work({ kind : Str, arg : Str, re
     map = |cmd, f| match cmd {
         None => None
         Quit => Quit
+        Focus(id) => Focus(id)
+        Blur => Blur
         Batch(cmds) => Batch(List.map(cmds, |c| map(c, f)))
         Work(w) => Work({ kind: w.kind, arg: w.arg, reply: |r| f((w.reply)(r)) })
     }
@@ -50,7 +62,7 @@ Cmd(msg) := [None, Quit, Batch(List(Cmd(msg))), Work({ kind : Str, arg : Str, re
     work = |kind, arg, reply| Work({ kind, arg, reply })
 
     ## The command as the host reads it, one line per piece of work
-    ## (`quit`, or `<id>\t<kind>\t<arg>`, the arg with `\\`, `\n` and `\t`
+    ## (`quit`, `blur`, `focus\t<id>`, or `<id>\t<kind>\t<arg>`, the arg with `\\`, `\n` and `\t`
     ## escaped), with the replies still to come under their ids. Ids count on
     ## from `next`.
     to_host : Cmd(msg), U64 -> { lines : List(Str), waiting : List({ id : U64, reply : Cmd.Reply -> msg }), next : U64 }
@@ -60,6 +72,8 @@ Cmd(msg) := [None, Quit, Batch(List(Cmd(msg))), Work({ kind : Str, arg : Str, re
     collect = |cmd, acc| match cmd {
         None => acc
         Quit => { ..acc, lines: List.append(acc.lines, "quit") }
+        Focus(id) => { ..acc, lines: List.append(acc.lines, "focus\t${escape(id)}") }
+        Blur => { ..acc, lines: List.append(acc.lines, "blur") }
         Batch(cmds) => List.fold(cmds, acc, |a, c| collect(c, a))
         Work(w) => {
             lines: List.append(acc.lines, "${acc.next.to_str()}\t${w.kind}\t${escape(w.arg)}"),

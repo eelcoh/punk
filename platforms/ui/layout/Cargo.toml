@@ -1,0 +1,10 @@
+[package]
+name = "punk-ui-layout"
+description = "The layout rules of punk's Element layer (ADR 0027), in terminal cells."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# The same version as ratatui uses, so there is one in the tree.
+unicode-width = "0.2"

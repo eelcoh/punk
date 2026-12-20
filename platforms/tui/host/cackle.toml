@@ -119,15 +119,6 @@ allow_unsafe = true
 # --- Proc-macro and build-time toolchain --------------------------------------------------------
 
 # Compile-time derive and attribute macros used by ratatui, strum, and thiserror.
-[pkg.darling_macro]
-allow_proc_macro = true
-
-[pkg.indoc]
-allow_proc_macro = true
-
-[pkg.instability]
-allow_proc_macro = true
-
 [pkg.proc-macro2]
 allow_unsafe = true
 build.allow_apis = ["env", "fs", "process", "terminate"]

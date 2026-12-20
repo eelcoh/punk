@@ -2585,6 +2585,10 @@ pub const Emitter = struct {
     /// The name the file uses for the platform's `Db` module, whose
     /// `Db.filter`, `Db.all`, ... make the queries of query.zig.
     db_alias: ?[]const u8 = null,
+    /// The name the file uses for the tui platform's deprecated `View`
+    /// module: its type `View` reads as `View.Of(msg)`, an `Element` of any
+    /// message (ADR 0027).
+    view_alias: ?[]const u8 = null,
     /// The name of the json package's `Value` module (`import Json.Value`),
     /// whose `parse` and `encode` read and write a JSON column.
     json_alias: ?[]const u8 = null,
@@ -3675,6 +3679,7 @@ pub const Emitter = struct {
             if (item.kind != .raw) continue;
             const imp = parseImport(item.kind.raw) orelse continue;
             if (imp.package != null and std.mem.eql(u8, imp.module, "Db")) e.db_alias = imp.alias;
+            if (imp.package != null and std.mem.eql(u8, imp.module, "View")) e.view_alias = imp.alias;
             // `import json.Value`, or `import Json.Value` before the package
             // names are written in lower case.
             if (imp.package != null and std.mem.eql(u8, imp.module, "Value")) e.json_alias = imp.alias;
@@ -4652,7 +4657,14 @@ pub const Emitter = struct {
 
     fn emitType(e: *Emitter, t: *Type, in_args: bool) Error!void {
         switch (t.*) {
-            .name => |n| try e.wFrom(n, if (std.ascii.isLower(n[0])) try snake(e.a, n) else try e.rocTypeName(n)),
+            .name => |n| {
+                // The deprecated `View` of the tui platform: an `Element` of
+                // any message (ADR 0027).
+                if (e.view_alias) |alias| if (std.mem.eql(u8, n, alias) and !e.local_types.contains(n)) {
+                    return e.wFrom(n, try std.fmt.allocPrint(e.a, "{s}.Of(punk_view_msg)", .{alias}));
+                };
+                try e.wFrom(n, if (std.ascii.isLower(n[0])) try snake(e.a, n) else try e.rocTypeName(n));
+            },
             .app => |app| {
                 if (!e.local_types.contains(app.head) and app.args.len == 1) if (elm.typeApp(app.head)) |parts| {
                     try e.wFrom(app.head, parts[0]);

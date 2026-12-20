@@ -4,7 +4,9 @@ import Platform.Tui
 import Platform.Cmd
 import Platform.Sub
 import Platform.Clock
-import Platform.View
+import Platform.Element
+import Platform.Font
+import Platform.Border
 
 
 {-| @App@: a punk-lang terminal app. It counts key presses, and ten more every
@@ -56,9 +58,15 @@ subscriptions model =
         Sub.batch [Sub.onKey Pressed, Clock.every 1000 Tick]
 
 
-view : Model -> View
+view : Model -> Element Msg
 view model =
-    View.column
-        [ View.height 1 (View.text "Counter")
-        , View.block "Count" (View.text (String.fromInt model.count))
+    Element.column [Element.width Element.fill, Element.height Element.fill]
+        [ Element.el [Font.bold] (Element.text "Counter")
+        , Element.el
+            [ Element.width Element.fill
+            , Element.height Element.fill
+            , Border.width 1
+            , Border.title "Count"
+            ]
+            (Element.text (String.fromInt model.count))
         ]

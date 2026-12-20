@@ -1,0 +1,121 @@
+module Main exposing (Model, Msg, main)
+
+import Platform.Tui
+import Platform.Cmd
+import Platform.Sub
+import Platform.Element
+import Platform.Font
+import Platform.Border
+import Platform.Events
+import Platform.Input
+
+
+{-| The example of ADR 0027, and a text input: the fixture of the
+conformance suite for buttons, checkboxes, text inputs and focus.
+-}
+
+type alias Model =
+    { count : Int
+    , paused : Bool
+    , search : Str
+    , keys : Int
+    }
+
+
+type Msg
+    = Increment
+    | Decrement
+    | SetPaused Bool
+    | Search Str
+    | Clear
+    | Pressed Tui.Key
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ({ count = 3, paused = True, search = "", keys = 0 }, Cmd.focus "plus")
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        Increment ->
+            ({ model | count = model.count + 1 }, Cmd.none)
+
+        Decrement ->
+            ({ model | count = model.count - 1 }, Cmd.none)
+
+        SetPaused paused ->
+            ({ model | paused = paused }, Cmd.none)
+
+        Search text ->
+            ({ model | search = text }, Cmd.none)
+
+        Clear ->
+            ({ model | search = "" }, Cmd.none)
+
+        Pressed (Ctrl "c") ->
+            (model, Cmd.quit)
+
+        Pressed (Char "/") ->
+            (model, Cmd.focus "search")
+
+        Pressed _ ->
+            ({ model | keys = model.keys + 1 }, Cmd.none)
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.onKey Pressed
+
+
+onEsc : Tui.Key -> Maybe Msg
+onEsc key =
+    case key of
+        Esc ->
+            Just Clear
+
+        _ ->
+            Nothing
+
+
+view : Model -> Element Msg
+view model =
+    Element.column
+        [ Element.width Element.fill
+        , Element.padding 8
+        , Element.spacing 16
+        ]
+        [ Element.el [Font.bold] (Element.text "Counter")
+        , Element.row [Element.spacing 8]
+            [ Input.button [Border.width 1, Element.paddingXY 8 0]
+                { onPress = Just Decrement, label = Element.text "-" }
+            , Element.el
+                [Element.centerY]
+                (Element.text (String.fromInt model.count))
+            , Input.button
+                [ Border.width 1
+                , Element.paddingXY 8 0
+                , Element.id "plus"
+                ]
+                { onPress = Just Increment, label = Element.text "+" }
+            ]
+        , Input.checkbox []
+            { onChange = SetPaused
+            , icon = Input.defaultCheckbox
+            , checked = model.paused
+            , label = Input.labelRight [] (Element.text "Paused")
+            }
+        , Input.text [Element.id "search", Events.onKey onEsc]
+            { onChange = Search
+            , text = model.search
+            , placeholder =
+                Just (Input.placeholder [] (Element.text "type here"))
+            , label = Input.labelLeft [] (Element.text "Find")
+            }
+        , Element.text ("Keys: " ++ String.fromInt model.keys)
+        ]

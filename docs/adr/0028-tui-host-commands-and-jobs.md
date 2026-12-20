@@ -110,13 +110,27 @@ update msg model =
 "books.remove" = { serial = true }
 ```
 
-- Every `Command.define` name must be listed here (a new check rule, next to
-  P501). An unlisted name is a compile error. A listed name that no code uses
-  is a warning.
-- `progress = true` allows `Command.start` (a job with progress, below).
-  Without it, only `Command.run` is allowed.
+- Every `Command.define` and `Command.job` name must be listed here (a new
+  check rule, next to P501). An unlisted name is a compile error. A listed
+  name that no code uses is a warning.
+- **Names** follow one grammar: `[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*`, at most
+  64 bytes. A name becomes its Rust method by turning every `.` into `_`
+  (`"catalog.scan"` is `catalog_scan`). `punk check` refuses, as an error on
+  `punk.toml`, a name outside the grammar, two names that map to the same
+  method (`"a.b"` and `"a_b"`), and a name that maps to a Rust keyword
+  (`"fn"`, `"self"`, `"type"`). So the generated code always compiles, and a
+  mistake is reported where it was made, not as a rustc error in generated
+  code.
+- **One rule ties the two kinds together: `Command.job` if and only if
+  `progress = true`.** `Command.define` on a `progress = true` name is a
+  compile error, and so is `Command.job` on a name without it.
+  `Command.start` takes a job, `Command.run` takes a command, so the types
+  keep the rest in step.
 - `serial = true` runs the command on ambit's serial queue (`Cmd::Serial`):
-  one at a time, in the order asked, while other work goes on. This is the
+  one at a time, in the order asked, while other work goes on. A queued run
+  that is cancelled or superseded before its turn never starts: the platform
+  checks its flag and generation just before it calls the handler, and drops
+  it. This is the
   `Cmd.serial` the issue asked for. It belongs to the command, because "must
   not overlap" is a property of the effect (one device), not of one call.
 - `capabilities.json` records the commands the code uses, as it does for the
@@ -130,9 +144,9 @@ with one method per command:
 
 ```rust
 pub trait Commands: Send + Sync + 'static {
-    fn catalog_scan(&self, arg: &str, job: &Job) -> Result<String, String>;
+    fn catalog_scan(&self, arg: &str, cancel: &Cancel) -> Result<String, String>;
     fn books_copy(&self, arg: &str, job: &Job) -> Result<String, String>;
-    fn books_remove(&self, arg: &str, job: &Job) -> Result<String, String>;
+    fn books_remove(&self, arg: &str, cancel: &Cancel) -> Result<String, String>;
 }
 
 // The wiring, in main.rs and in the tests:
@@ -142,11 +156,24 @@ punk_tui::App::new(folder, clock).with_commands(MyCommands::open(paths)?)
 - A command the app declares and the wiring doesn't implement is a **Rust
   compile error**, not a runtime failure.
 - `arg` is the JSON the app's encoder produced. The handler parses it with
-  serde (or anything else), and returns JSON text or a reason it failed.
-  A handler that panics becomes `Failed "the command panicked"`. ambit's
-  worker survives, and so does the app.
-- `Job` gives the handler `job.progress(json)` for progress messages and
-  `job.cancelled()`, a flag it checks between items (see below).
+  serde (or anything else), and returns JSON text or a reason it failed. The
+  trait takes and gives text, not generated serde types, for the reason of
+  ADR 0025: the platform doesn't depend on `json`. The types are defined
+  once, in punk, and the handler's crate picks its own JSON library.
+- **A handler that panics ends the app**, like any other bug in the host.
+  The TUI host crates build with `panic = "abort"`, as the server hosts do,
+  so a panic can't be caught and turned into `Failed`. The panic hook
+  restores the terminal first. The handlers are the embedding program's own
+  trusted code. A handler that can fail returns `Err`, which the app gets as
+  `Failed why`.
+- `Job` (for a `progress = true` command) gives the handler
+  `job.progress(json)` for progress messages and `job.cancelled()`, a flag it
+  checks between items (see below). Any other command gets `Cancel`, which
+  has only `cancelled()`, so a handler can't send progress the app has no
+  type for: that is a Rust compile error.
+- **Bounds.** A reply or a progress message is at most 64 KiB, as a text in
+  an ADR 0027 frame. A bigger reply becomes `Failed "the reply is larger than
+  64 KiB"`. A bigger progress message is dropped, with a log line.
 - Handles stay in Rust. The app gets opaque ids (strings) in replies and
   sends them back in arguments. The handler validates every id against the
   current state before it acts, because the app is not trusted to keep them
@@ -189,8 +216,15 @@ update msg model =
   way to kill a thread. So "cancel" means "between items", as in the
   reference app.
 - Cancelling a key with no running job does nothing.
-- On `Cmd.quit` the platform cancels every running job, and the terminal is
-  restored as now.
+- **Progress is coalesced.** While `update` is busy, the platform keeps only
+  the newest progress message per key. A handler that reports per byte can't
+  flood `update`, and the app sees the latest state. `Done` is never
+  coalesced, and it always comes after the last progress message of its run.
+- **`Cmd.quit` doesn't wait.** The platform sets every running job's cancel
+  flag, restores the terminal and exits. The process doesn't wait for
+  handlers to notice, so a handler can be cut off in the middle of an item.
+  A handler that writes to a device must be safe to interrupt that way, for
+  example by writing to a temporary name and renaming at the end.
 
 ### How it crosses the host boundary
 
@@ -217,8 +251,10 @@ in order, before the result. That is enough to test:
 
 - that a typed command round-trips;
 - that a reply that doesn't decode becomes `BadReply`;
-- that progress, then one `Done`, arrives in order;
-- that superseding a key drops the old run's replies;
+- that progress, then one `Done`, arrives in order, and that progress is
+  coalesced while `update` is busy;
+- that superseding a key drops the old run's replies, and that a queued
+  serial run that was cancelled never starts;
 - that a cancel sent while progress is being delivered produces
   `Done (Err Cancelled)` and drops the rest.
 

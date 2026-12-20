@@ -12,7 +12,8 @@
     "notes": {"id": { "type": "uuid", "nullable": false }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }}
   },
   "postgres_query_ir": [
-    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\"],\"first\":false,\"order\":{\"column\":\"created\",\"descending\":true}}"
+    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\"],\"first\":false,\"order\":{\"column\":\"created\",\"descending\":true}}",
+    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\"],\"first\":true,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}"
   ],
   "uses": [
     { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 75 },

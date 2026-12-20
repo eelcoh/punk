@@ -73,6 +73,34 @@ fn render_read(encoded: &str, schema: Option<&Json>) -> Result<String, String> {
         .map(|(name, _)| format!(r#""{name}""#))
         .collect::<Vec<_>>()
         .join(",");
+    let mut filter_ir = String::new();
+    let mut filter_sql = String::new();
+    let mut next_slot = 1;
+    if let Some(equal) = query.get("equal") {
+        let column = text(equal.get("column")).ok_or("equal column must be a string")?;
+        let (_, definition) = declared
+            .iter()
+            .find(|(name, _)| name == column)
+            .ok_or_else(|| format!("undeclared equality column {column:?}"))?;
+        let parameter_type =
+            text(equal.get("type")).ok_or("equal parameter type must be a string")?;
+        if !matches!(
+            parameter_type,
+            "str" | "int" | "float" | "bool" | "posix" | "uuid" | "dec"
+        ) || text(definition.get("type")) != Some(parameter_type)
+            || definition.get("nullable") != Some(&Json::Bool(false))
+        {
+            return Err("equal parameter type must match a non-nullable column".into());
+        }
+        if !matches!(equal.get("slot"), Some(Json::Number(slot)) if slot == "1") {
+            return Err("equal must name parameter slot 1".into());
+        }
+        let sql_column = identifier(column)?;
+        filter_ir =
+            format!(r#","equal":{{"column":"{column}","slot":1,"type":"{parameter_type}"}}"#);
+        filter_sql = format!(" WHERE {sql_column} = $1");
+        next_slot += 1;
+    }
     let orders = match (query.get("order"), query.get("orders")) {
         (None, None) => &[][..],
         (Some(order), None) => std::slice::from_ref(order),
@@ -106,34 +134,38 @@ fn render_read(encoded: &str, schema: Option<&Json>) -> Result<String, String> {
     } else {
         format!(" ORDER BY {}", order_terms.join(", "))
     };
-    let (limit_ir, limit_sql) = match query.get("limit") {
-        None => ("", ""),
-        Some(Json::Number(slot)) if slot == "1" && !*first => (r#","limit":1"#, " LIMIT $1"),
-        Some(_) => {
-            return Err("limit must name integer parameter slot 1 on an all-rows read".into());
+    let mut limit_ir = String::new();
+    let mut limit_sql = String::new();
+    if let Some(limit) = query.get("limit") {
+        if *first || !matches!(limit, Json::Number(slot) if slot == &next_slot.to_string()) {
+            return Err(format!(
+                "limit must name integer parameter slot {next_slot} on an all-rows read"
+            ));
         }
-    };
+        limit_ir = format!(r#","limit":{next_slot}"#);
+        limit_sql = format!(" LIMIT ${next_slot}");
+        next_slot += 1;
+    }
     let mut offset_ir = String::new();
     let mut offset_sql = String::new();
     if let Some(offset) = query.get("offset") {
-        let expected = if limit_ir.is_empty() { "1" } else { "2" };
-        if !matches!(offset, Json::Number(slot) if slot == expected) {
+        if !matches!(offset, Json::Number(slot) if slot == &next_slot.to_string()) {
             return Err(format!(
-                "offset must name integer parameter slot {expected}"
+                "offset must name integer parameter slot {next_slot}"
             ));
         }
-        offset_ir = format!(r#","offset":{expected}"#);
-        offset_sql = format!(" OFFSET ${expected}");
+        offset_ir = format!(r#","offset":{next_slot}"#);
+        offset_sql = format!(" OFFSET ${next_slot}");
     }
     let first_sql = if *first { " LIMIT 1" } else { "" };
     let canonical = format!(
-        r#"{{"version":1,"operation":"select","table":"{table}","columns":[{canonical_columns}],"first":{first}{order_ir}{limit_ir}{offset_ir}}}"#
+        r#"{{"version":1,"operation":"select","table":"{table}","columns":[{canonical_columns}],"first":{first}{filter_ir}{order_ir}{limit_ir}{offset_ir}}}"#
     );
     if canonical != encoded {
         return Err("query IR is not in canonical form".into());
     }
     Ok(format!(
-        "SELECT {rendered_columns} FROM {sql_table}{order_sql}{limit_sql}{offset_sql}{first_sql}"
+        "SELECT {rendered_columns} FROM {sql_table}{filter_sql}{order_sql}{limit_sql}{offset_sql}{first_sql}"
     ))
 }
 

@@ -1233,7 +1233,7 @@ fn emitInsert(e: *Emitter, name: []const u8, m: Member, row_expr: *Expr, table_e
             .slots = slots,
             .ignore_conflict = m == .insertIfNew,
         }, .{});
-        try entries.append(a, .{ .encoded = encoded, .sql = sql.items });
+        try entries.append(a, .{ .encoded = encoded, .sql = try a.dupe(u8, sql.items) });
     }
 
     var row = row_expr;

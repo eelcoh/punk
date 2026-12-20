@@ -20,7 +20,7 @@ pub fn render_manifest(manifest: &str) -> Result<Vec<(String, String)>, String> 
                 };
                 Ok((
                     encoded.clone(),
-                    render_read(encoded, manifest.get("postgres_schema"))?,
+                    render_query(encoded, manifest.get("postgres_schema"))?,
                 ))
             };
             render().map_err(|message: String| format!("postgres_query_ir[{index}]: {message}"))
@@ -28,7 +28,7 @@ pub fn render_manifest(manifest: &str) -> Result<Vec<(String, String)>, String> 
         .collect()
 }
 
-fn render_read(encoded: &str, schema: Option<&Json>) -> Result<String, String> {
+fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> {
     let query = Json::parse(encoded)?;
     match query.get("version") {
         Some(Json::Number(version)) if version == "1" => {}
@@ -39,8 +39,17 @@ fn render_read(encoded: &str, schema: Option<&Json>) -> Result<String, String> {
         }
         _ => return Err("query IR version must be 1".into()),
     }
-    if text(query.get("operation")) != Some("select") {
-        return Err("unsupported query IR operation; expected select".into());
+    let operation = match text(query.get("operation")) {
+        Some(operation @ ("select" | "delete")) => operation,
+        _ => return Err("unsupported query IR operation; expected select or delete".into()),
+    };
+    if operation == "delete"
+        && (query.get("first") != Some(&Json::Bool(false))
+            || ["projection", "order", "orders", "limit", "offset"]
+                .iter()
+                .any(|key| query.get(key).is_some()))
+    {
+        return Err("delete cannot use read-only fields".into());
     }
     let table = text(query.get("table")).ok_or("table must be a string")?;
     let Some(Json::Object(declared)) = schema.and_then(|schema| schema.get(table)) else {
@@ -191,10 +200,13 @@ fn render_read(encoded: &str, schema: Option<&Json>) -> Result<String, String> {
     }
     let first_sql = if *first { " LIMIT 1" } else { "" };
     let canonical = format!(
-        r#"{{"version":1,"operation":"select","table":"{table}","columns":[{canonical_columns}],"first":{first}{projection_ir}{filter_ir}{order_ir}{limit_ir}{offset_ir}}}"#
+        r#"{{"version":1,"operation":"{operation}","table":"{table}","columns":[{canonical_columns}],"first":{first}{projection_ir}{filter_ir}{order_ir}{limit_ir}{offset_ir}}}"#
     );
     if canonical != encoded {
         return Err("query IR is not in canonical form".into());
+    }
+    if operation == "delete" {
+        return Ok(format!("DELETE FROM {sql_table}{filter_sql}"));
     }
     Ok(format!(
         "SELECT {rendered_columns} FROM {sql_table}{filter_sql}{order_sql}{limit_sql}{offset_sql}{first_sql}"
@@ -314,7 +326,7 @@ mod tests {
         .unwrap();
         for line in include_str!("../tests/fixtures/query-ir-direct.tsv").lines() {
             let (encoded, legacy_sql) = line.split_once('\t').unwrap();
-            assert_eq!(render_read(encoded, Some(&schema)).unwrap(), legacy_sql);
+            assert_eq!(render_query(encoded, Some(&schema)).unwrap(), legacy_sql);
         }
     }
 
@@ -338,7 +350,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                render_read(&format!("{head}{suffix}"), Some(&schema)).unwrap_err(),
+                render_query(&format!("{head}{suffix}"), Some(&schema)).unwrap_err(),
                 expected
             );
         }
@@ -354,7 +366,7 @@ mod tests {
             r#","first":true,"limit":1}"#,
         ] {
             assert!(
-                render_read(&format!("{head}{suffix}"), Some(&schema))
+                render_query(&format!("{head}{suffix}"), Some(&schema))
                     .unwrap_err()
                     .contains("limit must name integer parameter slot 1")
             );
@@ -370,14 +382,14 @@ mod tests {
             r#","first":false,"order":{"column":"id","descending":"false"}}"#,
         ] {
             assert_eq!(
-                render_read(&format!("{head}{suffix}"), Some(&schema)).unwrap_err(),
+                render_query(&format!("{head}{suffix}"), Some(&schema)).unwrap_err(),
                 "order descending must be a boolean"
             );
         }
         let misplaced =
             format!(r#"{head},"order":{{"column":"id","descending":false}},"first":false}}"#);
         assert_eq!(
-            render_read(&misplaced, Some(&schema)).unwrap_err(),
+            render_query(&misplaced, Some(&schema)).unwrap_err(),
             "query IR is not in canonical form"
         );
     }
@@ -388,11 +400,11 @@ mod tests {
         let ir =
             r#"{ "version":1,"operation":"select","table":"notes","columns":["id"],"first":false}"#;
         assert_eq!(
-            render_read(ir, Some(&schema)).unwrap_err(),
+            render_query(ir, Some(&schema)).unwrap_err(),
             "query IR is not in canonical form"
         );
         let duplicate = ir.replace(r#""first":false"#, r#""table":"notes","first":false"#);
-        assert!(render_read(&duplicate, Some(&schema)).is_err());
+        assert!(render_query(&duplicate, Some(&schema)).is_err());
     }
 
     #[test]
@@ -415,13 +427,13 @@ mod tests {
         let ir =
             r#"{"version":2,"operation":"select","table":"notes","columns":["id"],"first":false}"#;
         assert!(
-            render_read(ir, Some(&schema))
+            render_query(ir, Some(&schema))
                 .unwrap_err()
                 .contains("unsupported query IR version 2")
         );
         let ir = ir.replace(":2", ":1").replace("id", "unknown");
         assert!(
-            render_read(&ir, Some(&schema))
+            render_query(&ir, Some(&schema))
                 .unwrap_err()
                 .contains("declared order")
         );

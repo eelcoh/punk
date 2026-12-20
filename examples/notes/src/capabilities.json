@@ -12,7 +12,8 @@
     "people": {"id": { "type": "str", "nullable": false }, "name": { "type": "str", "nullable": false }}
   },
   "postgres_query_ir": [
-    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"owner\",\"body\",\"public\",\"pinned\"],\"first\":false}"
+    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"owner\",\"body\",\"public\",\"pinned\"],\"first\":false}",
+    "{\"version\":1,\"operation\":\"delete\",\"table\":\"notes\",\"columns\":[\"id\",\"owner\",\"body\",\"public\",\"pinned\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"str\"}}"
   ],
   "uses": [
     { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 62 },

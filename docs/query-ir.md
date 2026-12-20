@@ -85,6 +85,11 @@ offset references the next integer parameter after any equality or explicit
 limit. SQL places the explicit limit before the offset, and the implicit
 `Db.first` limit after the offset, matching the compiler's clause order.
 
+A direct filter may also use `comparison` in the same position as `equal`.
+It adds an `operator` field after the parameter type. The accepted variants
+are `ne`, `lt`, `le`, `gt`, and `ge`. Each compares a non-nullable column
+with a parameter of the same type. The two filter keys are mutually exclusive.
+
 An unfiltered `Db.delete` or one with a supported parameter equality uses
 `operation: "delete"` and `first: false`. It carries the same table and
 columns fields. The optional `equal` field follows `first`. Projection,

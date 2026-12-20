@@ -152,31 +152,50 @@ fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> 
             .join(",");
         assignments_ir = format!(r#","assignments":[{columns}]"#);
     }
-    if let Some(equal) = query.get("equal") {
-        let column = text(equal.get("column")).ok_or("equal column must be a string")?;
+    let filter = match (query.get("equal"), query.get("comparison")) {
+        (Some(equal), None) => Some(("equal", equal, None, "=")),
+        (None, Some(comparison)) => {
+            let operator = text(comparison.get("operator")).ok_or("missing comparison operator")?;
+            let sql_operator = match operator {
+                "ne" => "<>",
+                "lt" => "<",
+                "le" => "<=",
+                "gt" => ">",
+                "ge" => ">=",
+                _ => return Err("unsupported comparison operator".into()),
+            };
+            Some(("comparison", comparison, Some(operator), sql_operator))
+        }
+        (None, None) => None,
+        _ => return Err("only one direct filter is allowed".into()),
+    };
+    if let Some((key, predicate, operator, sql_operator)) = filter {
+        let column = text(predicate.get("column")).ok_or("filter column must be a string")?;
         let (_, definition) = declared
             .iter()
             .find(|(name, _)| name == column)
-            .ok_or_else(|| format!("undeclared equality column {column:?}"))?;
+            .ok_or_else(|| format!("undeclared filter column {column:?}"))?;
         let parameter_type =
-            text(equal.get("type")).ok_or("equal parameter type must be a string")?;
+            text(predicate.get("type")).ok_or("filter parameter type must be a string")?;
         if !matches!(
             parameter_type,
             "str" | "int" | "float" | "bool" | "posix" | "uuid" | "dec"
         ) || text(definition.get("type")) != Some(parameter_type)
             || definition.get("nullable") != Some(&Json::Bool(false))
         {
-            return Err("equal parameter type must match a non-nullable column".into());
+            return Err("filter parameter type must match a non-nullable column".into());
         }
-        if !matches!(equal.get("slot"), Some(Json::Number(slot)) if slot == &next_slot.to_string())
+        if !matches!(predicate.get("slot"), Some(Json::Number(slot)) if slot == &next_slot.to_string())
         {
-            return Err(format!("equal must name parameter slot {next_slot}"));
+            return Err(format!("filter must name parameter slot {next_slot}"));
         }
         let sql_column = identifier(column)?;
+        let operator_ir =
+            operator.map_or_else(String::new, |name| format!(r#","operator":"{name}""#));
         filter_ir = format!(
-            r#","equal":{{"column":"{column}","slot":{next_slot},"type":"{parameter_type}"}}"#
+            r#","{key}":{{"column":"{column}","slot":{next_slot},"type":"{parameter_type}"{operator_ir}}}"#
         );
-        filter_sql = format!(" WHERE {sql_column} = ${next_slot}");
+        filter_sql = format!(" WHERE {sql_column} {sql_operator} ${next_slot}");
         next_slot += 1;
     }
     let orders = match (query.get("order"), query.get("orders")) {

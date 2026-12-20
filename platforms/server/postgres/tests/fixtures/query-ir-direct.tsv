@@ -20,3 +20,9 @@
 {"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false,"projection":[{"column":"user","alias":"name"}]}	SELECT "user" AS name FROM notes
 {"version":1,"operation":"update","table":"notes","columns":["note_id","user"],"first":false,"assignments":["user"]}	UPDATE notes SET "user" = $1
 {"version":1,"operation":"update","table":"notes","columns":["note_id","user"],"first":false,"assignments":["user"],"equal":{"column":"note_id","slot":2,"type":"str"}}	UPDATE notes SET "user" = $1 WHERE note_id = $2
+{"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false,"comparison":{"column":"user","slot":1,"type":"str","operator":"ne"}}	SELECT note_id, "user" FROM notes WHERE "user" <> $1
+{"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false,"comparison":{"column":"user","slot":1,"type":"str","operator":"lt"}}	SELECT note_id, "user" FROM notes WHERE "user" < $1
+{"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false,"comparison":{"column":"user","slot":1,"type":"str","operator":"le"}}	SELECT note_id, "user" FROM notes WHERE "user" <= $1
+{"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false,"comparison":{"column":"user","slot":1,"type":"str","operator":"gt"}}	SELECT note_id, "user" FROM notes WHERE "user" > $1
+{"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false,"comparison":{"column":"user","slot":1,"type":"str","operator":"ge"}}	SELECT note_id, "user" FROM notes WHERE "user" >= $1
+{"version":1,"operation":"update","table":"notes","columns":["note_id","user"],"first":false,"assignments":["user"],"comparison":{"column":"note_id","slot":2,"type":"str","operator":"gt"}}	UPDATE notes SET "user" = $1 WHERE note_id > $2

@@ -597,7 +597,13 @@ const Step = struct {
 /// this model as their checked expressions are captured by the emitter.
 const ReadOrder = struct { column: []const u8, descending: bool };
 
-const ReadFilter = struct { column: []const u8, slot: usize, @"type": ColType.Base };
+const Comparison = enum { ne, lt, le, gt, ge };
+const ReadFilter = struct {
+    column: []const u8,
+    slot: usize,
+    @"type": ColType.Base,
+    operator: ?Comparison = null,
+};
 
 const ReadProjection = struct { column: []const u8, alias: []const u8 };
 
@@ -629,6 +635,7 @@ const TableQueryIr = struct {
     projection: ?[]const ReadProjection,
     assignments: ?[]const []const u8,
     equal: ?ReadFilter,
+    comparison: ?ReadFilter,
     order: ?ReadOrder,
     orders: ?[]const ReadOrder,
     limit: ?usize,
@@ -644,7 +651,7 @@ pub const EmittedIr = struct {
 fn collectTableQuery(e: *Emitter, table: *const Table, operation: QueryOperation, first: bool, projection: ?[]const ReadProjection, assignments: ?[]const []const u8, equal: ?ReadFilter, orders: []const ReadOrder, limit: ?usize, offset: ?usize, sql: []const u8) Allocator.Error!void {
     const columns = try e.a.alloc([]const u8, table.columns.len);
     for (columns, table.columns) |*name, column| name.* = column.plain;
-    const value = TableQueryIr{ .operation = operation, .table = table.plain(), .columns = columns, .first = first, .projection = projection, .assignments = assignments, .equal = equal, .order = if (orders.len == 1) orders[0] else null, .orders = if (orders.len > 1) orders else null, .limit = limit, .offset = offset };
+    const value = TableQueryIr{ .operation = operation, .table = table.plain(), .columns = columns, .first = first, .projection = projection, .assignments = assignments, .equal = if (equal != null and equal.?.operator == null) equal else null, .comparison = if (equal != null and equal.?.operator != null) equal else null, .order = if (orders.len == 1) orders[0] else null, .orders = if (orders.len > 1) orders else null, .limit = limit, .offset = offset };
     const encoded = try std.json.Stringify.valueAlloc(e.a, value, .{ .emit_null_optional_fields = false });
     try e.query_ir.?.append(e.a, .{ .encoded = encoded, .sql = try e.a.dupe(u8, sql) });
 }
@@ -951,16 +958,25 @@ fn boolStep(e: *Emitter, sources: []const Source, s: Step, sql: *std.ArrayList(u
         return e.errAtRule(lam.at, .query_type, try std.fmt.allocPrint(a, "{s}, but this one gives {s}", .{ what, try ty.an(a) }));
     }
     if (!collect or sources.len != 1 or sources[0].alias != null or params.items.len != previous_params + 1) return null;
-    if (lam.body.* != .binop or !std.mem.eql(u8, lam.body.binop.op, "==")) return null;
+    if (lam.body.* != .binop) return null;
+    const op = sqlOp(lam.body.binop.op);
+    const operator: ?Comparison =
+        if (std.mem.eql(u8, op, "=")) null
+        else if (std.mem.eql(u8, op, "<>")) .ne
+        else if (std.mem.eql(u8, op, "<")) .lt
+        else if (std.mem.eql(u8, op, "<=")) .le
+        else if (std.mem.eql(u8, op, ">")) .gt
+        else if (std.mem.eql(u8, op, ">=")) .ge
+        else return null;
     const left = lam.body.binop.lhs;
     if (left.* != .field or q.boundOf(left.field.target) == null) return null;
     const column = sources[0].table.column(left.field.name) orelse return null;
     const param_type = params.items[previous_params].ty.storage();
     if (column.ty.nullable or !column.ty.storage().eql(param_type) or param_type.base == .json) return null;
     // Keep expressions with casts or any extra SQL on the legacy path.
-    const expected = try std.fmt.allocPrint(a, "{s} = ${d}", .{ column.sql, previous_params + 1 });
+    const expected = try std.fmt.allocPrint(a, "{s} {s} ${d}", .{ column.sql, op, previous_params + 1 });
     if (!std.mem.eql(u8, sql.items[start..], expected)) return null;
-    return .{ .column = column.plain, .slot = previous_params + 1, .@"type" = param_type.base };
+    return .{ .column = column.plain, .slot = previous_params + 1, .@"type" = param_type.base, .operator = operator };
 }
 
 /// The number of `Db.take` or `Db.drop`, a parameter.

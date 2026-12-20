@@ -3849,6 +3849,12 @@ test "query IR: direct queries preserve canonical encoding and SQL" {
         \\renameAll name = notes |> Db.update (fn note = { note | user = name })
         \\renameOne id name = notes |> Db.filter (fn note = note.noteId == id) |> Db.update (fn note = { note | user = name })
         \\renameComputed suffix = notes |> Db.update (fn note = { note | user = note.user ++ suffix })
+        \\compare0 who = notes |> Db.filter (fn note = note.user /= who) |> Db.all
+        \\compare1 who = notes |> Db.filter (fn note = note.user < who) |> Db.all
+        \\compare2 who = notes |> Db.filter (fn note = note.user <= who) |> Db.all
+        \\compare3 who = notes |> Db.filter (fn note = note.user > who) |> Db.all
+        \\compare4 who = notes |> Db.filter (fn note = note.user >= who) |> Db.all
+        \\renameAfter id name = notes |> Db.filter (fn note = note.noteId > id) |> Db.update (fn note = { note | user = name })
     ;
     const result = try punk.usesWith(arena.allocator(), source, &diag, null);
     var cases = std.mem.tokenizeScalar(u8, @embedFile("query-ir-direct.tsv"), '\n');

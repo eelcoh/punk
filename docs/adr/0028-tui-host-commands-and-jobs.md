@@ -1,6 +1,6 @@
 # ADR 0028: Typed Host Commands and Streaming Jobs for the TUI
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-20)
 - **Context**: [#295](https://github.com/eelcoh/punk/issues/295) (this ADR), the TUI round ([#226](https://github.com/eelcoh/punk/issues/226)), [ADR 0027](0027-shared-element-ui-layer.md) (the `Element` layer and its frame), [ADR 0023](0023-ambit-roc-platforms.md) (ambit as the base of the platforms), [ADR 0025](0025-request-needs-and-middleware.md) (the platform does not depend on the `json` package)
 
 ## Context

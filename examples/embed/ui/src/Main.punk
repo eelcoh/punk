@@ -27,8 +27,9 @@ Commands (in `punk.toml`):
 - `workspace.status`: counts the entries in the configured workspace folder.
 
 Keys: on the main screen, `r` checks the workspace again, `s` opens settings,
-and `q` (or Ctrl+C) quits. On the settings screen, type to edit the greeting,
-press Enter to save and restart, or press Esc to go back.
+`x` opens a confirmation dialog to reset the greeting to `"Hello"`, and `q`
+(or Ctrl+C) quits. On the settings screen, type to edit the greeting, press
+Enter to save and restart, or press Esc to go back.
 -}
 
 type Screen
@@ -68,6 +69,7 @@ type alias Model =
     , greetingOverride : Bool
     , workspaceState : WorkspaceState
     , status : Str
+    , confirmReset : Bool
     }
 
 
@@ -77,6 +79,8 @@ type Msg
     | GotWorkspace (Result Int Command.Error)
     | GreetingChanged Str
     | SavedSettings (Result Bool Command.Error)
+    | CancelReset
+    | ConfirmReset
 
 
 main =
@@ -105,6 +109,7 @@ empty =
     , greetingOverride = False
     , workspaceState = Loading
     , status = ""
+    , confirmReset = False
     }
 
 
@@ -218,46 +223,65 @@ update msg model =
         SavedSettings (Err err) ->
             ({ model | status = "Could not save settings: ${errorText err}" }, Cmd.none)
 
+        CancelReset ->
+            ({ model | confirmReset = False }, Cmd.none)
+
+        ConfirmReset ->
+            ( { model | confirmReset = False, status = "Resetting greeting..." }
+            , Command.run saveSettings { greeting = "Hello" } SavedSettings
+            )
+
         Pressed key ->
             onKey key model
 
 
 onKey : Tui.Key -> Model -> (Model, Cmd Msg)
 onKey key model =
-    case (model.screen, key) of
+    case (model.confirmReset, key) of
         (_, Ctrl "c") ->
             (model, Cmd.quit)
 
-        (MainScreen, Char "q") ->
-            (model, Cmd.quit)
+        (True, Esc) ->
+            ({ model | confirmReset = False }, Cmd.none)
 
-        (MainScreen, Char "r") ->
-            ( { model | workspaceState = Loading, status = "Checking workspace..." }
-            , Command.run checkWorkspace () GotWorkspace
-            )
-
-        (MainScreen, Char "s") ->
-            ( { model
-                | screen = SettingsScreen
-                , draftGreeting = model.savedGreeting
-                , status = "Edit greeting and press Enter to save and restart"
-                }
-            , Cmd.focus "greeting"
-            )
-
-        (SettingsScreen, Enter) ->
-            ( { model | status = "Saving settings..." }
-            , Command.run
-                saveSettings
-                { greeting = model.draftGreeting }
-                SavedSettings
-            )
-
-        (SettingsScreen, Esc) ->
-            ({ model | screen = MainScreen, status = "" }, Cmd.blur)
-
-        _ ->
+        (True, _) ->
             (model, Cmd.none)
+
+        (False, _) ->
+            case (model.screen, key) of
+                (MainScreen, Char "q") ->
+                    (model, Cmd.quit)
+
+                (MainScreen, Char "r") ->
+                    ( { model | workspaceState = Loading, status = "Checking workspace..." }
+                    , Command.run checkWorkspace () GotWorkspace
+                    )
+
+                (MainScreen, Char "s") ->
+                    ( { model
+                        | screen = SettingsScreen
+                        , draftGreeting = model.savedGreeting
+                        , status = "Edit greeting and press Enter to save and restart"
+                        }
+                    , Cmd.focus "greeting"
+                    )
+
+                (MainScreen, Char "x") ->
+                    ({ model | confirmReset = True }, Cmd.none)
+
+                (SettingsScreen, Enter) ->
+                    ( { model | status = "Saving settings..." }
+                    , Command.run
+                        saveSettings
+                        { greeting = model.draftGreeting }
+                        SavedSettings
+                    )
+
+                (SettingsScreen, Esc) ->
+                    ({ model | screen = MainScreen, status = "" }, Cmd.blur)
+
+                _ ->
+                    (model, Cmd.none)
 
 
 errorText : Command.Error -> Str
@@ -283,11 +307,20 @@ view model =
             SettingsScreen ->
                 settingsView model
 
+    overlay =
+        if model.confirmReset then
+            [Element.inFront confirmResetDialog]
+
+        else
+            []
+
     Element.column
-        [ Element.width Element.fill
-        , Element.height Element.fill
-        , Element.padding 1
-        ]
+        ([ Element.width Element.fill
+            , Element.height Element.fill
+            , Element.padding 1
+            ]
+            ++ overlay
+        )
         [ headerView model
         , Element.el
             [ Element.width Element.fill
@@ -298,6 +331,30 @@ view model =
             ]
             content
         , footerView model
+        ]
+
+
+confirmResetDialog : Element Msg
+confirmResetDialog =
+    Element.column
+        [ Element.centerX
+        , Element.centerY
+        , Element.width (Element.px 320)
+        , Border.width 1
+        , Border.title " Reset? "
+        , Background.color dialogBg
+        , Element.padding 8
+        , Element.spacing 16
+        ]
+        [ Element.text "Reset greeting to \"Hello\"?"
+        , Element.row [Element.spacing 16, Element.alignRight]
+            [ Input.button
+                [Border.width 1, Element.id "reset-no"]
+                { onPress = Just CancelReset, label = Element.text "No" }
+            , Input.button
+                [Border.width 1, Element.id "reset-yes"]
+                { onPress = Just ConfirmReset, label = Element.text "Yes" }
+            ]
         ]
 
 
@@ -378,7 +435,7 @@ footerView model =
     keys =
         case model.screen of
             MainScreen ->
-                "r check  s settings  q quit"
+                "r check  s settings  x reset  q quit"
 
             SettingsScreen ->
                 "Enter save & restart  Esc back"
@@ -393,3 +450,8 @@ footerView model =
 muted : Element.Color
 muted =
     Element.rgb 0.6 0.6 0.6
+
+
+dialogBg : Element.Color
+dialogBg =
+    Element.rgb255 20 20 35

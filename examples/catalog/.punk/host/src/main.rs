@@ -49,9 +49,13 @@ struct Files {
 impl Commands for Files {
     /// `{"from": n}`: the plain files of the folder by name, from the `n`th on, a page at a
     /// time: `{"entries": [{"name", "size"}], "more": bool}`.
+    ///
+    /// For a small example this reads and sorts the whole folder for every page. A host for big
+    /// folders would keep a cursor or a cached listing between pages instead.
     fn catalog_page(&self, arg: &str, _: &Cancel) -> Result<String, String> {
         let request: serde_json::Value = serde_json::from_str(arg).map_err(|e| e.to_string())?;
-        let from = request["from"].as_u64().ok_or("no page to read")? as usize;
+        let from = usize::try_from(request["from"].as_u64().ok_or("no page to read")?)
+            .unwrap_or(usize::MAX);
         let mut files: Vec<(String, u64)> = std::fs::read_dir(&self.from)
             .map_err(|e| format!("{}: {e}", self.from.display()))?
             .flatten()
@@ -68,7 +72,7 @@ impl Commands for Files {
             .take(PAGE)
             .map(|(name, size)| serde_json::json!({ "name": name, "size": size }))
             .collect();
-        let more = from + PAGE < files.len();
+        let more = from.saturating_add(PAGE) < files.len();
         Ok(serde_json::json!({ "entries": page, "more": more }).to_string())
     }
 

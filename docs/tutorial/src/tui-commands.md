@@ -24,7 +24,7 @@ the app may ask of its host, and a reviewer reads it like the other
 capabilities:
 
 ```toml
-{{#include ../../../examples/catalog/punk.toml:21:}}
+{{#include ../../../examples/catalog/punk.toml:commands}}
 ```
 
 `catalog.page` is a plain **command**: it answers once. `files.copy` is a

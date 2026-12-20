@@ -18,8 +18,10 @@ log = false
 kv = false
 files = "none"
 
+# ANCHOR: commands
 # What the program that runs the app does for it (ADR 0028). The app reads
 # no files itself: the host lists the catalog and copies the files.
 [tui.commands]
 "catalog.page" = {}
 "files.copy" = { progress = true, serial = true }
+# ANCHOR_END: commands

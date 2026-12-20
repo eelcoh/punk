@@ -100,10 +100,7 @@ fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> 
             let sql_column = identifier(column)?;
             let sql_alias = identifier(alias)?;
             tokens.push(format!(r#"{{"column":"{column}","alias":"{alias}"}}"#));
-            // Match selectOut in the compiler, including its quoted-name case.
-            if sql_column == alias
-                || (sql_column.len() == alias.len() + 2 && sql_column.starts_with('"'))
-            {
+            if column == alias {
                 terms.push(sql_column);
             } else {
                 terms.push(format!("{sql_column} AS {sql_alias}"));

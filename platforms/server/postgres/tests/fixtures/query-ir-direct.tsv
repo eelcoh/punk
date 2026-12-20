@@ -17,3 +17,4 @@
 {"version":1,"operation":"delete","table":"notes","columns":["note_id","user"],"first":false}	DELETE FROM notes
 {"version":1,"operation":"insert","table":"notes","columns":["note_id","user"],"slots":[1,2],"ignore_conflict":false}	INSERT INTO notes (note_id, "user") VALUES ($1, $2)
 {"version":1,"operation":"insert","table":"notes","columns":["note_id","user"],"slots":[1,2],"ignore_conflict":true}	INSERT INTO notes (note_id, "user") VALUES ($1, $2) ON CONFLICT DO NOTHING
+{"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false,"projection":[{"column":"user","alias":"name"}]}	SELECT "user" AS name FROM notes

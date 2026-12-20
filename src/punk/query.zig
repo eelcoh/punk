@@ -1077,7 +1077,10 @@ fn checkAccess(e: *Emitter, table: *const Table, op: Op, at: []const u8) Error!v
 
 fn selectOut(a: Allocator, sql: *std.ArrayList(u8), out: Shape.Out) Allocator.Error!void {
     try sql.appendSlice(a, out.sql);
-    if (!std.mem.eql(u8, out.sql, out.plain) and !(out.sql.len == out.plain.len + 2 and out.sql[0] == '"')) {
+    const quoted_same_name = out.sql.len == out.plain.len + 2 and
+        out.sql[0] == '"' and out.sql[out.sql.len - 1] == '"' and
+        std.mem.eql(u8, out.sql[1 .. out.sql.len - 1], out.plain);
+    if (!std.mem.eql(u8, out.sql, out.plain) and !quoted_same_name) {
         try sql.print(a, " AS {s}", .{try sqlIdent(a, out.plain)});
     }
 }

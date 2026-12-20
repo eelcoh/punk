@@ -599,12 +599,32 @@ const ReadOrder = struct { column: []const u8, descending: bool };
 
 const ReadFilter = struct { column: []const u8, slot: usize, @"type": ColType.Base };
 
+const ReadProjection = struct { column: []const u8, alias: []const u8 };
+
+fn readProjection(e: *Emitter, table: *const Table, shape: Shape) Allocator.Error!?[]const ReadProjection {
+    const outputs = switch (shape) {
+        .row => return null,
+        .single => |out| &[_]Shape.Out{out},
+        .record => |outs| outs,
+    };
+    if (outputs.len == 0) return null;
+    const projected = try e.a.alloc(ReadProjection, outputs.len);
+    for (outputs, projected) |out, *projection| {
+        const column = for (table.columns) |column| {
+            if (std.mem.eql(u8, out.sql, column.sql)) break column;
+        } else return null;
+        projection.* = .{ .column = column.plain, .alias = out.plain };
+    }
+    return projected;
+}
+
 const DirectReadIr = struct {
     version: u8 = 1,
     operation: enum { select } = .select,
     table: []const u8,
     columns: []const []const u8,
     first: bool,
+    projection: ?[]const ReadProjection,
     equal: ?ReadFilter,
     order: ?ReadOrder,
     orders: ?[]const ReadOrder,
@@ -618,10 +638,10 @@ pub const EmittedIr = struct {
     sql: []const u8,
 };
 
-fn collectDirectRead(e: *Emitter, table: *const Table, first: bool, equal: ?ReadFilter, orders: []const ReadOrder, limit: ?usize, offset: ?usize, sql: []const u8) Allocator.Error!void {
+fn collectDirectRead(e: *Emitter, table: *const Table, first: bool, projection: ?[]const ReadProjection, equal: ?ReadFilter, orders: []const ReadOrder, limit: ?usize, offset: ?usize, sql: []const u8) Allocator.Error!void {
     const columns = try e.a.alloc([]const u8, table.columns.len);
     for (columns, table.columns) |*name, column| name.* = column.plain;
-    const value = DirectReadIr{ .table = table.plain(), .columns = columns, .first = first, .equal = equal, .order = if (orders.len == 1) orders[0] else null, .orders = if (orders.len > 1) orders else null, .limit = limit, .offset = offset };
+    const value = DirectReadIr{ .table = table.plain(), .columns = columns, .first = first, .projection = projection, .equal = equal, .order = if (orders.len == 1) orders[0] else null, .orders = if (orders.len > 1) orders else null, .limit = limit, .offset = offset };
     const encoded = try std.json.Stringify.valueAlloc(e.a, value, .{ .emit_null_optional_fields = false });
     try e.query_ir.?.append(e.a, .{ .encoded = encoded, .sql = try e.a.dupe(u8, sql) });
 }
@@ -847,7 +867,12 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         }
     }
     var read_orders: std.ArrayList(ReadOrder) = .empty;
-    const simple_read = e.query_ir != null and steps.items.len == sorts.items.len + @as(usize, @intFromBool(take != null)) + @as(usize, @intFromBool(drop != null)) + @intFromBool(read_filter != null);
+    const projection = if (e.query_ir != null and map != null and sources.items.len == 1 and group == null)
+        try readProjection(e, table, shape)
+    else
+        null;
+    const supported_map = map != null and (shape == .row or projection != null);
+    const simple_read = e.query_ir != null and steps.items.len == sorts.items.len + @as(usize, @intFromBool(take != null)) + @as(usize, @intFromBool(drop != null)) + @as(usize, @intFromBool(read_filter != null)) + @intFromBool(supported_map);
     if (sorts.items.len > 0) {
         // As with List.sortBy, the last sort decides first: it sorts what
         // the ones before it sorted.
@@ -885,7 +910,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     if (m == .first) try sql.appendSlice(a, " LIMIT 1");
 
     if (simple_read and read_orders.items.len == sorts.items.len and (m == .all or (m == .first and take == null))) {
-        try collectDirectRead(e, table, m == .first, read_filter, read_orders.items, limit_slot, if (drop != null) params.items.len else null, sql.items);
+        try collectDirectRead(e, table, m == .first, projection, read_filter, read_orders.items, limit_slot, if (drop != null) params.items.len else null, sql.items);
     }
 
     // The Roc: `Db.all_rows([params], "SQL", decoder)`.

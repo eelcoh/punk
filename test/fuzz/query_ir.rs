@@ -46,9 +46,22 @@ fn fuzz_direct_read_encodings() {
                 let expected = corpus
                     .lines()
                     .filter_map(|line| line.split_once('\t'))
-                    .find_map(|(ir, sql)| (ir == mutated).then_some(sql))
-                    .unwrap_or_else(|| panic!("accepted unexpected IR: {mutated}"));
-                assert_eq!(queries, [(mutated, expected.into())]);
+                    .find_map(|(ir, sql)| (ir == mutated).then_some(sql));
+                let [(returned, sql)] = queries.as_slice() else {
+                    panic!("expected exactly one rendered query");
+                };
+                assert_eq!(returned, &mutated);
+                if let Some(expected) = expected {
+                    assert_eq!(sql, expected);
+                } else {
+                    // A mutation can create another valid projection alias.
+                    // It must still render as one SELECT without raw SQL punctuation.
+                    assert!(sql.starts_with("SELECT "));
+                    assert!(sql.bytes().all(|byte| matches!(
+                        byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b' ' | b'_' | b'"' | b',' | b'$' | b'='
+                    )));
+                    assert_eq!(render(returned).unwrap(), queries);
+                }
             }
         }
     }

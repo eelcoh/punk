@@ -88,15 +88,22 @@ fn render_read(encoded: &str, schema: Option<&Json>) -> Result<String, String> {
         order_ir = format!(r#","order":{{"column":"{column}","descending":{descending}}}"#);
         order_sql = format!(" ORDER BY {sql_column} {direction}");
     }
+    let (limit_ir, limit_sql) = match query.get("limit") {
+        None if *first => ("", " LIMIT 1"),
+        None => ("", ""),
+        Some(Json::Number(slot)) if slot == "1" && !*first => (r#","limit":1"#, " LIMIT $1"),
+        Some(_) => {
+            return Err("limit must name integer parameter slot 1 on an all-rows read".into());
+        }
+    };
     let canonical = format!(
-        r#"{{"version":1,"operation":"select","table":"{table}","columns":[{canonical_columns}],"first":{first}{order_ir}}}"#
+        r#"{{"version":1,"operation":"select","table":"{table}","columns":[{canonical_columns}],"first":{first}{order_ir}{limit_ir}}}"#
     );
     if canonical != encoded {
         return Err("query IR is not in canonical form".into());
     }
-    let limit = if *first { " LIMIT 1" } else { "" };
     Ok(format!(
-        "SELECT {rendered_columns} FROM {sql_table}{order_sql}{limit}"
+        "SELECT {rendered_columns} FROM {sql_table}{order_sql}{limit_sql}"
     ))
 }
 
@@ -214,6 +221,23 @@ mod tests {
         for line in include_str!("../tests/fixtures/query-ir-direct.tsv").lines() {
             let (encoded, legacy_sql) = line.split_once('\t').unwrap();
             assert_eq!(render_read(encoded, Some(&schema)).unwrap(), legacy_sql);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_limit_slots() {
+        let schema = Json::parse(r#"{"notes":{"id":{}}}"#).unwrap();
+        let head = r#"{"version":1,"operation":"select","table":"notes","columns":["id"]"#;
+        for suffix in [
+            r#","first":false,"limit":2}"#,
+            r#","first":false,"limit":"1"}"#,
+            r#","first":true,"limit":1}"#,
+        ] {
+            assert!(
+                render_read(&format!("{head}{suffix}"), Some(&schema))
+                    .unwrap_err()
+                    .contains("limit must name integer parameter slot 1")
+            );
         }
     }
 

@@ -58,6 +58,12 @@ Boolean `descending`, in that order. Unsorted reads omit `order`. The
 renderer validates the column against the table and applies the same
 identifier quoting as for projection columns.
 
+An all-rows read with `Db.take` appends `limit` after `order` when a
+sort is present, or after `first` otherwise. Its value is the one-based
+index of the existing integer parameter, currently always 1 for the
+supported query forms. The renderer emits `LIMIT $1` after any ordering.
+The argument itself remains in the parameter list.
+
 The manifest stores the collected objects as canonical JSON strings in
 `postgres_query_ir`. Using strings preserves the bytes after the outer
 JSON is decoded. The compiler omits the field when no encodings were
@@ -69,7 +75,8 @@ database. Query execution still uses the compiler SQL.
 Canonical direct-read JSON is compact UTF-8 with the keys in this order:
 `version`, `operation`, `table`, `columns`, `first`. Every key is present,
 including `first` when false. Sorted reads append `order`. There is no
-whitespace outside strings, no byte order mark, and no trailing newline. Escape double quotes and
+whitespace outside strings, no byte order mark, and no trailing newline.
+Escape double quotes and
 backslashes, and use the JSON short escapes for backspace, form feed,
 newline, carriage return, and tab. Encode the remaining U+0000–U+001F
 characters as `\u00xx` with lowercase hex digits. Emit all other characters

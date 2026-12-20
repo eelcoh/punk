@@ -118,8 +118,7 @@ the source TUI requires any of these on `platform "tui"`:
 
 - **Overlays / modal dialogs over a screen:** `Element.inFront` / `Element.below`
   do not exist yet; render dialogs as their own `Screen` variant for now.
-- **Mouse input:** click/scroll/hover events are not wired yet (needs an
-  additive ambit change).
+- **Mouse input:** click/scroll/hover events are not wired yet; open an issue.
 - **`Element.Region`:** landmark/accessibility regions are not yet exposed.
 - **Built-in file writes or network access:** `platform "tui"` only provides
   `File.read` and `File.list` inside the app folder; expose writes and network

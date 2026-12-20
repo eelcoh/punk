@@ -10,7 +10,9 @@ import Platform.Border
 import Platform.Events
 import Platform.Input
 import Platform.File
+import Platform.Command
 import Json.Decode as D
+import Json.Encode as E
 
 
 {-| The library view of crossload (github.com/eelcoh/crossload), in punk.
@@ -27,9 +29,12 @@ whether it is on the computer (L), the Kobo (K) and the CrossPoint reader
 - /: search titles, authors and series (`author:`, `title:` and `series:`
   search one field) in a text input; Esc or Enter leaves the search,
   Ctrl+U clears it
+- c: copy the marked books to the Kobo; x stops the copying
 - r: read the library again; q or Esc: quit
 
-Marked books stay marked when a search hides them.
+Marked books stay marked when a search hides them. The program that runs
+the app does the copying (the host command `books.copy` in punk.toml): the
+app asks for it and shows its progress.
 -}
 
 main =
@@ -64,7 +69,13 @@ type alias Model =
     , searching : Bool
     , status : Str
     , width : Int
+    , copying : Bool
     }
+
+
+{-| How far the copying is: `done` of `total` books. -}
+type alias Progress =
+    { done : Int, total : Int }
 
 
 init : (Model, Cmd Msg)
@@ -77,6 +88,7 @@ init =
         , searching = False
         , status = "Reading the library…"
         , width = 80
+        , copying = False
         }
     , File.read "library.json" Loaded
     )
@@ -90,6 +102,7 @@ type Msg
     | Searched Str
     | LeftSearch
     | Resized Int Int
+    | Copied (Command.Update Progress Int)
 
 
 update : Msg -> Model -> (Model, Cmd Msg)
@@ -117,6 +130,12 @@ update msg model =
 
         Pressed key ->
             listKey key model
+
+        Copied (Progress p) ->
+            ({ model | status = "Copying ${String.fromInt p.done} of ${String.fromInt p.total} to the Kobo… (x stops)" }, Cmd.none)
+
+        Copied (Done result) ->
+            (copied result { model | copying = False }, Cmd.none)
 
 
 subscriptions : Model -> Sub Msg
@@ -150,6 +169,12 @@ listKey key model =
 
         Char "r" ->
             ({ model | status = "Reading the library…" }, File.read "library.json" Loaded)
+
+        Char "c" ->
+            copyMarked model
+
+        Char "x" ->
+            (model, if model.copying then Command.cancel "copy" else Cmd.none)
 
         _ ->
             (move key model, Cmd.none)
@@ -266,6 +291,66 @@ markShown model =
 
     else
         { model | marked = model.marked ++ List.filter (fn id = not (List.member id model.marked)) ids }
+
+
+-- COPYING
+
+{-| Copies the books (by id) to the Kobo: a job of the program that runs
+the app, on its serial queue, with progress as it goes. -}
+copyBooks : Command.Job (List Str) Progress Int
+copyBooks =
+    Command.job
+        "books.copy"
+        (fn ids = E.encode 0 (E.object [("books", E.list E.string ids)]))
+        (D.parse
+            (D.map2
+                (fn done total = { done, total })
+                (D.field "done" D.int)
+                (D.field "total" D.int)
+            )
+        )
+        (D.parse (D.field "copied" D.int))
+
+
+copyMarked : Model -> (Model, Cmd Msg)
+copyMarked model =
+    if List.isEmpty model.marked then
+        ({ model | status = "Mark the books to copy first (Space)." }, Cmd.none)
+
+    else
+        ( { model | copying = True, status = "Copying ${String.fromInt (List.length model.marked)} books to the Kobo…" }
+        , Command.start "copy" copyBooks model.marked Copied
+        )
+
+
+{-| The end of the copying: the books it copied are on the Kobo now. -}
+copied : Result Int Command.Error -> Model -> Model
+copied result model =
+    case result of
+        Ok count ->
+            { model
+                | books =
+                    List.map
+                        (fn b =
+                            if List.member b.id model.marked then
+                                { b | kobo = True }
+
+                            else
+                                b
+                        )
+                        model.books
+                , marked = []
+                , status = "Copied ${String.fromInt count} books to the Kobo."
+            }
+
+        Err Cancelled ->
+            { model | status = "Copying stopped." }
+
+        Err (Failed why) ->
+            { model | status = "Copying failed: ${why}" }
+
+        Err (BadReply why) ->
+            { model | status = "The answer of the copying can't be read: ${why}" }
 
 
 -- QUERIES
@@ -405,7 +490,7 @@ view model =
             , Font.color yellow
             ]
             (Element.text model.status)
-        , Element.el [Font.color gray] (Element.text "↑↓ move · Space mark · a all · s sort · / search · q quit")
+        , Element.el [Font.color gray] (Element.text "Space mark · a all · s sort · / search · c copy · q quit")
         ]
 
 

@@ -18,6 +18,13 @@ log = false
 kv = false
 files = "none"
 
+# What the program that runs the app does for it (ADR 0028).
+[tui.commands]
+"echo.upper" = {}
+"echo.broken" = {}
+"files.copy" = { progress = true }
+"device.write" = { progress = true, serial = true }
+
 # Limits: the server applies request-memory and request-body, the deploy
 # memory and request-timeout.
 # [limits]

@@ -182,10 +182,11 @@ impl App {
         }
     }
 
-    /// The app with the embedding program's host commands (ADR 0028): punk generates a typed
-    /// `Commands` trait from `punk.toml` whose implementations are [`Handlers`].
+    /// The app with the embedding program's host commands (ADR 0028), by name. An app's host
+    /// crate doesn't call this itself: `punk build` generates a typed `Commands` trait from
+    /// `punk.toml`, and its `with_commands` turns an implementation into [`Handlers`].
     #[must_use]
-    pub fn with_commands(mut self, handlers: impl Handlers) -> Self {
+    pub fn with_handlers(mut self, handlers: impl Handlers) -> Self {
         self.handlers = Arc::new(handlers);
         self
     }

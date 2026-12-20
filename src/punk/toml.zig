@@ -1,11 +1,13 @@
 //! A reader for the small part of TOML that `punk.toml` uses: tables
 //! (`[capabilities.postgres]`), keys with a value (`clock = true`), and
-//! values that are text, `true`/`false`, whole numbers, or a list of texts
-//! (which may run over several lines). Comments start with `#`.
+//! values that are text, `true`/`false`, whole numbers, a list of texts
+//! (which may run over several lines), or an inline table of those plain
+//! values on one line (`{ progress = true, serial = true }`). A key is bare
+//! (`clock`) or a text in quotes (`"catalog.scan"`). Comments start with `#`.
 //!
-//! What it does not read (inline tables, dates, dotted keys, multi-line
-//! strings) is an error with its line, so a `punk.toml` never means
-//! something other than what it says.
+//! What it does not read (nested inline tables, dates, dotted keys,
+//! multi-line strings) is an error with its line, so a `punk.toml` never
+//! means something other than what it says.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -15,6 +17,10 @@ pub const Value = union(enum) {
     boolean: bool,
     int: i64,
     list: []const []const u8,
+    /// An inline table: its keys hold text, `true`/`false` or a number.
+    table: []const Field,
+
+    pub const Field = struct { key: []const u8, value: Value };
 
     pub fn kindName(v: Value) []const u8 {
         return switch (v) {
@@ -22,6 +28,7 @@ pub const Value = union(enum) {
             .boolean => "true or false",
             .int => "a number",
             .list => "a list",
+            .table => "a table in { }",
         };
     }
 };
@@ -73,13 +80,9 @@ pub fn parse(a: Allocator, src: []const u8, problem: *Problem) Error!Doc {
             try tables.append(a, .{ .name = name, .line = n });
             continue;
         }
-        const eq = std.mem.findScalar(u8, line, '=') orelse {
-            return fail(problem, n, "a line is a table ([name]) or a key with a value (key = value)");
-        };
-        const key = std.mem.trim(u8, line[0..eq], " \t");
-        if (!isBareKey(key)) {
-            return fail(problem, n, try std.fmt.allocPrint(a, "'{s}' is not a key: use letters, digits, '-' and '_'", .{key}));
-        }
+        const k = try parseKey(a, line, n, problem);
+        const key = k.key;
+        const eq = k.eq;
         for (entries.items) |prev| if (std.mem.eql(u8, prev.table, table) and std.mem.eql(u8, prev.key, key)) {
             return fail(problem, n, try std.fmt.allocPrint(a, "'{s}' is already on line {d}", .{ key, prev.line }));
         };
@@ -101,6 +104,69 @@ pub fn parse(a: Allocator, src: []const u8, problem: *Problem) Error!Doc {
         try entries.append(a, .{ .table = table, .key = key, .value = value, .line = start });
     }
     return .{ .entries = entries.items, .tables = tables.items };
+}
+
+/// The key at the start of `line` and where its `=` is. A key in quotes
+/// may hold any text but a line break.
+fn parseKey(a: Allocator, line: []const u8, n: u32, problem: *Problem) Error!struct { key: []const u8, eq: usize } {
+    if (line[0] == '"') {
+        const s = try parseText(a, line, n, problem);
+        const rest = std.mem.trimStart(u8, s.rest, " \t");
+        if (rest.len == 0 or rest[0] != '=') return fail(problem, n, "a key in quotes is followed by = and its value");
+        if (s.text.len == 0) return fail(problem, n, "a key in quotes is not empty");
+        return .{ .key = s.text, .eq = line.len - rest.len };
+    }
+    const eq = std.mem.findScalar(u8, line, '=') orelse {
+        return fail(problem, n, "a line is a table ([name]) or a key with a value (key = value)");
+    };
+    const key = std.mem.trim(u8, line[0..eq], " \t");
+    if (!isBareKey(key)) {
+        return fail(problem, n, try std.fmt.allocPrint(a, "'{s}' is not a key: use letters, digits, '-' and '_', or put it in quotes", .{key}));
+    }
+    return .{ .key = key, .eq = eq };
+}
+
+/// `{ key = value, ... }` on one line; the values are plain (no lists or
+/// tables inside).
+fn parseInlineTable(a: Allocator, text: []const u8, line: u32, problem: *Problem) Error!Value {
+    var fields: std.ArrayList(Value.Field) = .empty;
+    var rest = std.mem.trimStart(u8, text[1..], " \t");
+    if (rest.len > 0 and rest[0] == '}') {
+        if (std.mem.trim(u8, rest[1..], " \t").len != 0) return fail(problem, line, "there is more after the table's }");
+        return .{ .table = fields.items };
+    }
+    while (true) {
+        // One `key = value`, up to the next `,` or `}` outside a text.
+        var in_text = false;
+        var end: usize = 0;
+        while (end < rest.len) : (end += 1) {
+            const c = rest[end];
+            if (in_text and c == '\\') {
+                end += 1;
+            } else if (c == '"') {
+                in_text = !in_text;
+            } else if (!in_text and (c == ',' or c == '}')) {
+                break;
+            }
+        }
+        if (end >= rest.len) return fail(problem, line, "the table has no closing } on its line");
+        const part = std.mem.trim(u8, rest[0..end], " \t");
+        if (part.len == 0) return fail(problem, line, "a table in { } holds key = value, separated by commas");
+        const k = try parseKey(a, part, line, problem);
+        const vtext = std.mem.trim(u8, part[k.eq + 1 ..], " \t");
+        if (vtext.len > 0 and (vtext[0] == '[' or vtext[0] == '{')) {
+            return fail(problem, line, "a table in { } holds texts, true or false, and numbers, not lists or tables");
+        }
+        for (fields.items) |f| if (std.mem.eql(u8, f.key, k.key)) {
+            return fail(problem, line, try std.fmt.allocPrint(a, "'{s}' is already in this table", .{k.key}));
+        };
+        try fields.append(a, .{ .key = k.key, .value = try parseValue(a, vtext, line, problem) });
+        const sep = rest[end];
+        rest = std.mem.trimStart(u8, rest[end + 1 ..], " \t");
+        if (sep == '}') break;
+    }
+    if (std.mem.trim(u8, rest, " \t").len != 0) return fail(problem, line, "there is more after the table's }");
+    return .{ .table = fields.items };
 }
 
 fn fail(problem: *Problem, line: u32, message: []const u8) Error {
@@ -156,6 +222,7 @@ fn parseValue(a: Allocator, text: []const u8, line: u32, problem: *Problem) Erro
         if (s.rest.len != 0) return fail(problem, line, "there is more after the text's closing quote");
         return .{ .text = s.text };
     }
+    if (text[0] == '{') return parseInlineTable(a, text, line, problem);
     if (text[0] == '[') {
         var items: std.ArrayList([]const u8) = .empty;
         var rest = std.mem.trimStart(u8, text[1..], " \t");
@@ -179,7 +246,7 @@ fn parseValue(a: Allocator, text: []const u8, line: u32, problem: *Problem) Erro
         return .{ .list = items.items };
     }
     if (std.fmt.parseInt(i64, text, 10)) |i| return .{ .int = i } else |_| {}
-    return fail(problem, line, try std.fmt.allocPrint(a, "'{s}' is not a value punk.toml knows: write a text in quotes, true or false, a whole number, or a list of texts", .{text}));
+    return fail(problem, line, try std.fmt.allocPrint(a, "'{s}' is not a value punk.toml knows: write a text in quotes, true or false, a whole number, a list of texts, or a table in {{ }}", .{text}));
 }
 
 fn parseText(a: Allocator, text: []const u8, line: u32, problem: *Problem) Error!struct { text: []const u8, rest: []const u8 } {

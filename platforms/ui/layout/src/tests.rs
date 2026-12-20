@@ -482,3 +482,167 @@ fn random_trees_lay_out() {
         check(&placed);
     }
 }
+
+fn table(columns: Vec<Size>, rows_data: Vec<Node>) -> Node {
+    Node::new(Kind::Table(columns), rows_data)
+}
+
+fn trow(cells: Vec<Node>) -> Node {
+    Node::new(Kind::Row, cells)
+}
+
+#[test]
+fn table_shrink_column_uses_widest_cell_and_fill_shares_rest() {
+    let cols = vec![
+        Size::new(Length::Shrink),
+        Size::new(Length::Px(40)), // 5 cells
+        Size::new(Length::Fill(1)),
+        Size::new(Length::Fill(2)),
+    ];
+    let mut t = table(
+        cols,
+        vec![
+            trow(vec![
+                el(|_| {}, Node::text("Id")),
+                el(|_| {}, Node::text("Code")),
+                el(|_| {}, Node::text("A")),
+                el(|_| {}, Node::text("B")),
+            ]),
+            trow(vec![
+                Node::text("12345"),
+                Node::text("x"),
+                Node::text("a"),
+                Node::text("b"),
+            ]),
+            trow(vec![
+                Node::text("6"),
+                Node::text("yy"),
+                Node::text("c"),
+                Node::text("d"),
+            ]),
+        ],
+    );
+    t.width = Size::new(fill());
+    t.spacing_x = 8; // 1 cell between columns (3 gaps)
+    // 26 - 3 (gaps) - 5 (shrink) - 5 (px 40) = 13 left for 1:2 -> 5 and 8.
+    let p = layout(&t, Rect::new(0, 0, 26, 5), &mut Scroll::new());
+    let hdr = &p.children[0];
+    let widths: Vec<i32> = hdr.children.iter().map(|c| c.rect.w).collect();
+    assert_eq!(widths, vec![5, 5, 5, 8]);
+    let xs: Vec<i32> = hdr.children.iter().map(|c| c.rect.x).collect();
+    assert_eq!(xs, vec![0, 6, 12, 18]);
+    // Data cells align to the same column slots.
+    let row1 = &p.children[1];
+    assert_eq!(row1.children[0].rect.x, 0);
+    assert_eq!(row1.children[1].rect.x, 6);
+    assert_eq!(row1.children[2].rect.x, 12);
+    assert_eq!(row1.children[3].rect.x, 18);
+}
+
+#[test]
+fn table_truncates_wide_and_combining_text_without_wrapping() {
+    let cols = vec![Size::new(Length::Px(48)), Size::new(Length::Shrink)]; // 6 cells, shrink
+    let mut t = table(
+        cols,
+        vec![
+            trow(vec![
+                el(|_| {}, Node::text("CJK")),
+                el(|_| {}, Node::text("Next")),
+            ]),
+            trow(vec![
+                el(
+                    |e| e.width = Size::new(fill()),
+                    Node::text("日本語テキスト"),
+                ),
+                Node::text("OK"),
+            ]),
+            trow(vec![
+                el(
+                    |e| e.width = Size::new(fill()),
+                    Node::text("e\u{301}tude-long"),
+                ),
+                Node::text("OK"),
+            ]),
+        ],
+    );
+    t.width = Size::new(fill());
+    t.spacing_x = 8; // 1 cell gap
+    let p = layout(&t, Rect::new(0, 0, 20, 4), &mut Scroll::new());
+    assert_eq!(
+        p.children[1].children[0].children[0].lines[0][0].text,
+        "日本…"
+    );
+    assert_eq!(
+        p.children[2].children[0].children[0].lines[0][0].text,
+        "e\u{301}tude…"
+    );
+    assert_eq!(
+        draw(&t, 20, 4),
+        ["CJK    Next", "日本…  OK", "etude… OK"].join("\n")
+    );
+}
+
+#[test]
+fn table_narrow_terminal_shrinks_shrink_columns_and_clips() {
+    let cols = vec![Size::new(Length::Shrink), Size::new(Length::Shrink)];
+    let mut t = table(
+        cols,
+        vec![
+            trow(vec![
+                el(|_| {}, Node::text("Left")),
+                el(|_| {}, Node::text("RightColumn")),
+            ]),
+            trow(vec![Node::text("123456"), Node::text("abcdefghij")]),
+        ],
+    );
+    t.width = Size::new(fill());
+    t.spacing_x = 8; // 1 gap
+    // 12 cells total: 1 gap + 6 (first) + 11 (second) = 18 > 12, so last shrink gives up 6 -> 5.
+    let p = layout(&t, Rect::new(0, 0, 12, 3), &mut Scroll::new());
+    let hdr = &p.children[0];
+    assert_eq!(hdr.children[0].rect.w, 6);
+    assert_eq!(hdr.children[1].rect.w, 5);
+    assert_eq!(draw(&t, 12, 3), "Left   Righ…\n123456 abcd…");
+}
+
+#[test]
+fn table_scroll_y_pins_header_and_scrolls_body() {
+    let make = |selected: usize| {
+        let mut rows_data = vec![trow(vec![el(|_| {}, Node::text("Name"))])];
+        for i in 0..6 {
+            let mut cell = Node::text(format!("row {i}"));
+            cell.in_view = i == selected;
+            rows_data.push(trow(vec![cell]));
+        }
+        let mut t = table(vec![Size::new(fill())], rows_data);
+        t.width = Size::new(fill());
+        t.height = Size::new(Length::Px(64)); // 4 rows: 1 header + 3 body
+        t.scroll_y = true;
+        t
+    };
+    let mut scroll = Scroll::new();
+    let visible = |t: &Node, scroll: &mut Scroll| {
+        let p = layout(t, Rect::new(0, 0, 12, 4), scroll);
+        assert_eq!(p.children[0].rect.y, 0, "header stays pinned at top");
+        assert!(!p.children[0].clip.is_empty(), "header stays visible");
+        p.children[1..]
+            .iter()
+            .filter(|r| !r.clip.is_empty())
+            .map(|r| r.children[0].lines[0][0].text.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(visible(&make(0), &mut scroll), ["row 0", "row 1", "row 2"]);
+    assert_eq!(visible(&make(5), &mut scroll), ["row 3", "row 4", "row 5"]);
+    assert_eq!(visible(&make(1), &mut scroll), ["row 1", "row 2", "row 3"]);
+}
+
+#[test]
+fn table_empty_columns_and_header_only_do_not_panic() {
+    let empty = table(vec![], vec![]);
+    assert_eq!(draw(&empty, 10, 4), "");
+    let header_only = table(
+        vec![Size::new(Length::Shrink)],
+        vec![trow(vec![el(|_| {}, Node::text("Header"))])],
+    );
+    assert_eq!(draw(&header_only, 10, 4), "Header");
+}

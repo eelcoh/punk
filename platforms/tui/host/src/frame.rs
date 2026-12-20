@@ -12,7 +12,7 @@
 use ambit_roc_abi::{Element, RocList, RocStr};
 
 /// The format's major version. Bumped when an old host would misread a frame.
-pub const VERSION: u64 = 1;
+pub const VERSION: u64 = 2;
 /// At most this many nodes in a frame.
 pub const MAX_NODES: usize = 65_536;
 /// At most this many attributes on one node.
@@ -71,6 +71,7 @@ pub enum Kind {
     Button,
     TextInput,
     Checkbox,
+    Table,
 }
 
 impl Kind {
@@ -85,6 +86,7 @@ impl Kind {
             6 => Kind::Button,
             7 => Kind::TextInput,
             8 => Kind::Checkbox,
+            9 => Kind::Table,
             _ => return None,
         })
     }
@@ -380,7 +382,7 @@ pub fn build(
             Kind::None | Kind::Text => Some(0),
             Kind::El | Kind::Button => Some(1),
             Kind::TextInput | Kind::Checkbox => Some(2),
-            Kind::Row | Kind::Column | Kind::Paragraph => None,
+            Kind::Row | Kind::Column | Kind::Paragraph | Kind::Table => None,
         };
         if allowed.is_some_and(|n| size != n) {
             return Err(format!("node {i} ({kind:?}) has {size} children"));
@@ -434,7 +436,7 @@ mod tests {
         assert!(build(&[], &[]).is_err());
         assert!(build(&[(3, 2, 0, ""), (5, 0, 0, "a")], &[]).is_err());
         assert!(build(&[(5, 0, 0, "a"), (5, 0, 0, "b")], &[]).is_err());
-        assert!(build(&[(9, 0, 0, "")], &[]).is_err());
+        assert!(build(&[(10, 0, 0, "")], &[]).is_err());
         // Leaves have no children, and an el has exactly one.
         assert!(build(&[(5, 1, 0, "a"), (5, 0, 0, "b")], &[]).is_err());
         assert!(build(&[(1, 2, 0, ""), (5, 0, 0, "a"), (5, 0, 0, "b")], &[]).is_err());

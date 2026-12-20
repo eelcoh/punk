@@ -42,6 +42,8 @@ models.
    `Element.column`/`Element.row` with `Element.width Element.fill`,
    `Element.el [Border.width 1, Border.title "Books"] ...` for a frame,
    `Element.scrollbarY` on a list and `Element.inView` on its selected line,
+   `Element.table`/`Element.indexedTable` for aligned columns (with a pinned
+   header when combined with `Element.scrollbarY`),
    `Font.color (Element.rgb255 0 205 0)`. Lengths are pixels: 8 px is a
    column, 16 px a row. Pick the screen with `case model.screen of`.
    Typed text is an `Input.text [Element.id "search"] { onChange = Searched, ... }`,

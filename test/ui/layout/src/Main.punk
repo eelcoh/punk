@@ -4,6 +4,8 @@ import Platform.Tui
 import Platform.Cmd
 import Platform.Sub
 import Platform.Element
+import Platform.Border
+import Platform.Background
 
 
 {-| The layout fixture of the conformance suite (ADR 0027): one element per
@@ -203,12 +205,59 @@ view _ =
                             fn i label =
                                 attrs =
                                     if i == 5 then
-                                        [Element.id "ts-r${String.fromInt i}", Element.inView]
+                                        [ Element.id "ts-r${String.fromInt i}"
+                                        , Element.inView
+                                        , Element.below
+                                            (Element.el
+                                                [ Element.id "ts-below"
+                                                , Background.color
+                                                    (Element.rgb255 30 30 30)
+                                                ]
+                                                (Element.text "drop")
+                                            )
+                                        ]
 
                                     else
                                         [Element.id "ts-r${String.fromInt i}"]
 
                                 Element.el attrs (Element.text label)
+                        }
+                    ]
+                }
+        , -- Overlay: centered inFront dialog over a table with wide CJK text.
+            Element.table
+                [ Element.width Element.fill
+                , Element.height (Element.px 96)
+                , Element.paddingEach
+                    { top = 16
+                    , right = 0
+                    , bottom = 0
+                    , left = 0
+                    }
+                , Element.id "table-overlay"
+                , Element.inFront
+                    (Element.column
+                        [ Element.centerX
+                        , Element.centerY
+                        , Element.width (Element.maximum 200 Element.fill)
+                        , Border.width 1
+                        , Border.title " Confirm "
+                        , Background.color (Element.rgb255 20 20 40)
+                        , Element.id "ov-dlg"
+                        ]
+                        [Element.text "Delete item?"]
+                    )
+                ]
+                { data =
+                    [ { label = "日本語テキスト日本語テキスト" }
+                    , { label = "日本語テキスト日本語テキスト" }
+                    , { label = "日本語テキスト日本語テキスト" }
+                    , { label = "日本語テキスト日本語テキスト" }
+                    ]
+                , columns =
+                    [{ header = Element.el [Element.width Element.fill] (Element.text "CJK")
+                        , width = Element.fill
+                        , view = fn r = Element.text r.label
                         }
                     ]
                 }

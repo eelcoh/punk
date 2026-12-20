@@ -146,6 +146,8 @@ pub struct App {
     /// The element with focus in `frame`, its text cursor, and how to find it again.
     focus: Focus,
     focus_key: Option<FocusKey>,
+    /// Saved focus for each open focusable `inFront` scope, bottom to top.
+    focus_scopes: Vec<(FocusKey, Option<FocusKey>)>,
     /// Scroll offsets of `scrollbarY` elements between frames.
     scroll: std::cell::RefCell<punk_ui_layout::Scroll>,
     /// The timers of the app's subscriptions that run now: their length, and which run it is.
@@ -172,6 +174,7 @@ impl App {
             frame: Frame::default(),
             focus: Focus::default(),
             focus_key: None,
+            focus_scopes: Vec::new(),
             scroll: std::cell::RefCell::new(punk_ui_layout::Scroll::new()),
             timers: BTreeMap::new(),
             runs: 0,
@@ -288,7 +291,7 @@ impl App {
             }
             3 => {
                 let key = FocusKey::Id(cmd.arg.as_str().to_string());
-                if let Some(at) = self.frame.find(&key) {
+                if let Some(at) = self.frame.find_in_scope(&key, self.frame.active_scope()) {
                     self.set_focus(Some(at));
                 }
                 Cmd::None
@@ -523,18 +526,24 @@ impl ambit_tui::App for App {
 
 impl App {
     /// A key: first the focused input (text editing; Enter or Space on a button; Space on a
-    /// checkbox), then the `Events.onKey` handlers of the focused element and its ancestors, then
-    /// the app's `Sub.onKey`. Tab and BackTab move focus unless a handler uses them.
+    /// checkbox), then the `Events.onKey` handlers of the focused element and its ancestors up to
+    /// the active `inFront` scope, then the app's `Sub.onKey`. Tab and BackTab move focus inside
+    /// the active scope unless a handler uses them.
     fn on_key(&mut self, key: Key) -> Cmd<Reply> {
-        if let Some(at) = self.focus.node
+        let scope = self.frame.active_scope();
+        let focused_in_scope = self
+            .focus
+            .node
+            .filter(|&at| scope.is_none_or(|s| self.frame.subtree_contains(s, at)));
+        if let Some(at) = focused_in_scope
             && let Some(cmd) = self.input_key(at, key)
         {
             return cmd;
         }
-        let keys: Vec<Index> = match self.focus.node {
+        let keys: Vec<Index> = match focused_in_scope {
             Some(at) => self
                 .frame
-                .ancestry(at)
+                .ancestry_in_scope(at, scope)
                 .into_iter()
                 .filter_map(|i| self.frame.nodes[i].handler(tag::ON_KEY))
                 .map(Index)
@@ -542,7 +551,7 @@ impl App {
             None => Vec::new(),
         };
         let tab = matches!(key.code, KeyCode::Tab | KeyCode::BackTab);
-        let focus_takes = tab && !self.frame.focusables().is_empty();
+        let focus_takes = tab && !self.frame.scope_focusables(scope).is_empty();
         let (text, code, mods) = key_to_host(key);
         let number = self.frame.number;
         let state = self.take();
@@ -605,9 +614,14 @@ impl App {
         }
     }
 
-    /// A paste into the focused text input, if there is one.
+    /// A paste into the focused text input, if there is one inside the active scope.
     fn paste(&mut self, pasted: &str) -> Option<Cmd<Reply>> {
         let at = self.focus.node?;
+        if let Some(scope) = self.frame.active_scope()
+            && !self.frame.subtree_contains(scope, at)
+        {
+            return None;
+        }
         let node = self.frame.nodes.get(at)?;
         if node.kind != Kind::TextInput {
             return None;
@@ -644,9 +658,10 @@ impl App {
         self.step(step)
     }
 
-    /// Tab (forward) or BackTab: the next focusable element, round the end.
+    /// Tab (forward) or BackTab: the next focusable element inside the active scope, round the end.
     fn move_focus(&mut self, forward: bool) -> Cmd<Reply> {
-        let all = self.frame.focusables();
+        let scope = self.frame.active_scope();
+        let all = self.frame.scope_focusables(scope);
         if all.is_empty() {
             return Cmd::None;
         }
@@ -663,11 +678,13 @@ impl App {
         let target = self.frame.key(all[next]);
         let mut cmds = Vec::new();
         if let Some(at) = self.focus.node
+            && scope.is_none_or(|s| self.frame.subtree_contains(s, at))
             && let Some(h) = self.frame.nodes[at].handler(tag::ON_LOSE_FOCUS)
         {
             cmds.push(self.event(h, "", false));
         }
-        if let Some(at) = self.frame.find(&target) {
+        let scope = self.frame.active_scope();
+        if let Some(at) = self.frame.find_in_scope(&target, scope) {
             self.set_focus(Some(at));
             if let Some(h) = self.frame.nodes[at].handler(tag::ON_FOCUS) {
                 cmds.push(self.event(h, "", false));
@@ -684,28 +701,90 @@ impl App {
         self.focus_key = at.map(|i| self.frame.key(i));
     }
 
-    /// After a new frame: the element with focus is found again by its id or place; if it is
-    /// gone, focus moves to the nearest focusable element before it.
+    /// After a new frame: keep the `inFront` focus-scope stack in sync with the frame's
+    /// focusable `inFront` wrappers, moving focus into newly opened scopes and restoring saved
+    /// focus when scopes close. Within the active scope, find focus again by id or path; if gone,
+    /// move to the nearest preceding focusable element inside the scope.
     fn refocus(&mut self, old: &Frame) {
         if self.frame.error.is_some() {
             self.focus.node = None;
+            return;
+        }
+        let scope_nodes = self.frame.in_front_scopes();
+        let active_scope = scope_nodes.last().copied();
+        let new_keys: Vec<FocusKey> = scope_nodes
+            .iter()
+            .take(frame::MAX_DEPTH)
+            .map(|&s| self.frame.scope_key(s))
+            .collect();
+        let old_top = self.focus_scopes.last().map(|(k, _)| k.clone());
+        let common = self
+            .focus_scopes
+            .iter()
+            .zip(new_keys.iter())
+            .take_while(|((old_k, _), new_k)| old_k == *new_k)
+            .count();
+        let popped = self.focus_scopes.len() > common;
+        let lowest_popped_saved = popped.then(|| self.focus_scopes[common].1.clone());
+        let prev_focus = self.focus_key.clone();
+        self.focus_scopes.truncate(common);
+        let pushed = new_keys.len() > common;
+        for (i, key) in new_keys.into_iter().skip(common).enumerate() {
+            if self.focus_scopes.len() >= frame::MAX_DEPTH {
+                break;
+            }
+            let saved = if i == 0 {
+                lowest_popped_saved
+                    .clone()
+                    .unwrap_or_else(|| prev_focus.clone())
+            } else {
+                None
+            };
+            self.focus_scopes.push((key, saved));
+        }
+        let new_top = self.focus_scopes.last().map(|(k, _)| k.clone());
+
+        if pushed && new_top != old_top {
+            let first = self.frame.scope_focusables(active_scope).first().copied();
+            self.set_focus(first);
+            return;
+        }
+        if popped && !pushed {
+            match lowest_popped_saved.flatten() {
+                Some(key) => self.restore_focus_in_scope(old, &key, active_scope, true),
+                None => self.set_focus(None),
+            }
             return;
         }
         let Some(key) = self.focus_key.clone() else {
             self.focus.node = None;
             return;
         };
-        if let Some(at) = self.frame.find(&key) {
+        self.restore_focus_in_scope(old, &key, active_scope, false);
+    }
+
+    fn restore_focus_in_scope(
+        &mut self,
+        old: &Frame,
+        key: &FocusKey,
+        scope: Option<usize>,
+        reset_cursor: bool,
+    ) {
+        if let Some(at) = self.frame.find_in_scope(key, scope) {
             let len = self.frame.nodes[at].text.chars().count();
             self.focus.node = Some(at);
-            self.focus.cursor = self.focus.cursor.min(len);
+            self.focus.cursor = if reset_cursor {
+                len
+            } else {
+                self.focus.cursor.min(len)
+            };
             self.focus_key = Some(self.frame.key(at));
             return;
         }
         let before = old
-            .find(&key)
+            .find(key)
             .map_or(0, |at| old.focusables().iter().filter(|&&i| i < at).count());
-        let all = self.frame.focusables();
+        let all = self.frame.scope_focusables(scope);
         let at = match before {
             0 => all.first().copied(),
             n => all.get(n - 1).or(all.last()).copied(),

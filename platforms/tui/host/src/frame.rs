@@ -12,7 +12,7 @@
 use ambit_roc_abi::{Element, RocList, RocStr};
 
 /// The format's major version. Bumped when an old host would misread a frame.
-pub const VERSION: u64 = 2;
+pub const VERSION: u64 = 3;
 /// At most this many nodes in a frame.
 pub const MAX_NODES: usize = 65_536;
 /// At most this many attributes on one node.
@@ -72,6 +72,7 @@ pub enum Kind {
     TextInput,
     Checkbox,
     Table,
+    Nearby,
 }
 
 impl Kind {
@@ -87,6 +88,32 @@ impl Kind {
             7 => Kind::TextInput,
             8 => Kind::Checkbox,
             9 => Kind::Table,
+            10 => Kind::Nearby,
+            _ => return None,
+        })
+    }
+}
+
+/// Where a `Kind::Nearby` wrapper places its child relative to its parent (ADR 0027 amendment).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    BehindContent,
+    InFront,
+    Above,
+    Below,
+    OnLeft,
+    OnRight,
+}
+
+impl Placement {
+    fn from_wire(code: i64) -> Option<Placement> {
+        Some(match code {
+            0 => Placement::BehindContent,
+            1 => Placement::InFront,
+            2 => Placement::Above,
+            3 => Placement::Below,
+            4 => Placement::OnLeft,
+            5 => Placement::OnRight,
             _ => return None,
         })
     }
@@ -107,6 +134,8 @@ pub mod tag {
     pub const SCROLL_Y: u8 = 11;
     pub const IN_VIEW: u8 = 12;
     pub const ID: u8 = 13;
+    /// `a`: 0 behindContent, 1 inFront, 2 above, 3 below, 4 onLeft, 5 onRight.
+    pub const NEARBY: u8 = 14;
     pub const BOLD: u8 = 20;
     pub const ITALIC: u8 = 21;
     pub const UNDERLINE: u8 = 22;
@@ -148,6 +177,8 @@ pub struct Node {
     pub text: String,
     pub attrs: Vec<Attr>,
     pub children: Vec<usize>,
+    /// Nearby wrapper nodes attached to this node: `(placement, wrapper_node_index)`.
+    pub nearby: Vec<(Placement, usize)>,
     pub parent: Option<usize>,
     /// Which child of its parent it is: with the parent's, the node's path in the tree.
     pub nth: usize,
@@ -256,12 +287,87 @@ impl Frame {
             .collect()
     }
 
+    /// Whether `node` is `root` itself or a descendant of `root`.
+    pub fn subtree_contains(&self, root: usize, mut node: usize) -> bool {
+        loop {
+            if node == root {
+                return true;
+            }
+            match self.nodes.get(node).and_then(|n| n.parent) {
+                Some(p) => node = p,
+                None => return false,
+            }
+        }
+    }
+
+    /// All `inFront` nearby wrapper nodes whose subtree holds at least one focusable element,
+    /// in document (and so paint) order.
+    pub fn in_front_scopes(&self) -> Vec<usize> {
+        let mut has_focusable = vec![false; self.nodes.len()];
+        for i in (0..self.nodes.len()).rev() {
+            let node = &self.nodes[i];
+            has_focusable[i] = node.focusable()
+                || node.children.iter().any(|&c| has_focusable[c])
+                || node.nearby.iter().any(|&(_, w)| has_focusable[w]);
+        }
+        let mut scopes = Vec::new();
+        for node in &self.nodes {
+            for &(placement, wrapper) in &node.nearby {
+                if placement == Placement::InFront && has_focusable[wrapper] {
+                    scopes.push(wrapper);
+                }
+            }
+        }
+        scopes.sort_unstable();
+        scopes
+    }
+
+    /// The active focus scope: the topmost focusable `inFront` wrapper, if any.
+    pub fn active_scope(&self) -> Option<usize> {
+        self.in_front_scopes().last().copied()
+    }
+
+    /// A stable key identifying an `inFront` focus scope across frames.
+    pub fn scope_key(&self, scope: usize) -> FocusKey {
+        if let Some(&child) = self.nodes.get(scope).and_then(|n| n.children.first())
+            && let Some(id) = self.nodes[child].id()
+        {
+            return FocusKey::Id(id.to_string());
+        }
+        FocusKey::Path(self.path(scope))
+    }
+
+    /// Focusable nodes inside `scope` (or the whole frame when `scope` is `None`).
+    pub fn scope_focusables(&self, scope: Option<usize>) -> Vec<usize> {
+        match scope {
+            None => self.focusables(),
+            Some(s) => (0..self.nodes.len())
+                .filter(|&i| self.nodes[i].focusable() && self.subtree_contains(s, i))
+                .collect(),
+        }
+    }
+
     /// The node and its ancestors, nearest first.
     pub fn ancestry(&self, mut at: usize) -> Vec<usize> {
         let mut out = vec![at];
         while let Some(p) = self.nodes.get(at).and_then(|n| n.parent) {
             out.push(p);
             at = p;
+        }
+        out
+    }
+
+    /// The node and its ancestors up to `scope` (stopping before background ancestors).
+    pub fn ancestry_in_scope(&self, mut at: usize, scope: Option<usize>) -> Vec<usize> {
+        let mut out = vec![at];
+        while Some(at) != scope {
+            match self.nodes.get(at).and_then(|n| n.parent) {
+                Some(p) => {
+                    out.push(p);
+                    at = p;
+                }
+                None => break,
+            }
         }
         out
     }
@@ -280,10 +386,18 @@ impl Frame {
 
     /// The node with this `id`, or else at this path, if it is focusable.
     pub fn find(&self, key: &FocusKey) -> Option<usize> {
+        self.find_in_scope(key, None)
+    }
+
+    /// The node with this `id`, or else at this path, if it is focusable and inside `scope`.
+    pub fn find_in_scope(&self, key: &FocusKey, scope: Option<usize>) -> Option<usize> {
+        let in_scope = |i: usize| scope.is_none_or(|s| self.subtree_contains(s, i));
         let found = match key {
-            FocusKey::Id(id) => (0..self.nodes.len()).find(|&i| self.nodes[i].id() == Some(id)),
+            FocusKey::Id(id) => {
+                (0..self.nodes.len()).find(|&i| in_scope(i) && self.nodes[i].id() == Some(id))
+            }
             FocusKey::Path(path) => self
-                .focusables()
+                .scope_focusables(scope)
                 .into_iter()
                 .find(|&i| self.path(i) == *path),
         };
@@ -305,6 +419,29 @@ pub enum FocusKey {
     Path(Vec<usize>),
 }
 
+fn allowed_children(kind: Kind) -> Option<usize> {
+    match kind {
+        Kind::None | Kind::Text => Some(0),
+        Kind::El | Kind::Button | Kind::Nearby => Some(1),
+        Kind::TextInput | Kind::Checkbox => Some(2),
+        Kind::Row | Kind::Column | Kind::Paragraph | Kind::Table => None,
+    }
+}
+
+fn check_arity(idx: usize, out: &[Node]) -> Result<(), String> {
+    let node = &out[idx];
+    if let Some(expected) = allowed_children(node.kind)
+        && node.children.len() != expected
+    {
+        return Err(format!(
+            "node {idx} ({:?}) has {} children",
+            node.kind,
+            node.children.len()
+        ));
+    }
+    Ok(())
+}
+
 /// The tree of a frame: `nodes` as `(kind, children, attributes, text)`.
 pub fn build(
     nodes: &[(u8, u64, u64, &str)],
@@ -320,7 +457,7 @@ pub fn build(
         ));
     }
     let mut out: Vec<Node> = Vec::with_capacity(nodes.len());
-    // Open nodes: their index and how many children they still wait for.
+    // Open nodes: their index and how many children (regular + nearby) they still wait for.
     let mut open: Vec<(usize, u64)> = Vec::new();
     let mut next_attr = 0usize;
     for (i, &(kind, size, count, text)) in nodes.iter().enumerate() {
@@ -361,12 +498,43 @@ pub fn build(
         }
         next_attr = end;
         let parent = open.last().map(|&(p, _)| p);
+        let placement = if kind == Kind::Nearby {
+            let Some(p) = parent else {
+                return Err(format!("node {i} (Nearby) cannot be the frame root"));
+            };
+            if matches!(out[p].kind, Kind::None | Kind::Text | Kind::Nearby) {
+                return Err(format!(
+                    "node {i} (Nearby) cannot attach to {:?}",
+                    out[p].kind
+                ));
+            }
+            if size != 1 {
+                return Err(format!("node {i} (Nearby) must have 1 child, has {size}"));
+            }
+            if own.len() != 1 || own[0].tag != tag::NEARBY {
+                return Err(format!(
+                    "node {i} (Nearby) must have exactly one NEARBY attribute"
+                ));
+            }
+            let code = own[0].a;
+            Some(
+                Placement::from_wire(code)
+                    .ok_or_else(|| format!("node {i} (Nearby) has invalid placement {code}"))?,
+            )
+        } else {
+            None
+        };
         let nth = match open.last_mut() {
             Some((p, waiting)) => {
                 *waiting -= 1;
                 let p = *p;
-                out[p].children.push(i);
-                out[p].children.len() - 1
+                let nth = out[p].children.len() + out[p].nearby.len();
+                if let Some(pl) = placement {
+                    out[p].nearby.push((pl, i));
+                } else {
+                    out[p].children.push(i);
+                }
+                nth
             }
             None => 0,
         };
@@ -375,18 +543,10 @@ pub fn build(
             text: text.to_string(),
             attrs: own,
             children: Vec::new(),
+            nearby: Vec::new(),
             parent,
             nth,
         });
-        let allowed = match kind {
-            Kind::None | Kind::Text => Some(0),
-            Kind::El | Kind::Button => Some(1),
-            Kind::TextInput | Kind::Checkbox => Some(2),
-            Kind::Row | Kind::Column | Kind::Paragraph | Kind::Table => None,
-        };
-        if allowed.is_some_and(|n| size != n) {
-            return Err(format!("node {i} ({kind:?}) has {size} children"));
-        }
         if size > 0 {
             if size > MAX_NODES as u64 {
                 return Err(format!("node {i} has {size} children"));
@@ -395,9 +555,12 @@ pub fn build(
             if open.len() > MAX_DEPTH {
                 return Err(format!("the frame nests deeper than {MAX_DEPTH}"));
             }
+        } else {
+            check_arity(i, &out)?;
         }
-        while matches!(open.last(), Some(&(_, 0))) {
+        while let Some(&(top, 0)) = open.last() {
             open.pop();
+            check_arity(top, &out)?;
         }
     }
     if !open.is_empty() {
@@ -436,7 +599,7 @@ mod tests {
         assert!(build(&[], &[]).is_err());
         assert!(build(&[(3, 2, 0, ""), (5, 0, 0, "a")], &[]).is_err());
         assert!(build(&[(5, 0, 0, "a"), (5, 0, 0, "b")], &[]).is_err());
-        assert!(build(&[(10, 0, 0, "")], &[]).is_err());
+        assert!(build(&[(11, 0, 0, "")], &[]).is_err());
         // Leaves have no children, and an el has exactly one.
         assert!(build(&[(5, 1, 0, "a"), (5, 0, 0, "b")], &[]).is_err());
         assert!(build(&[(1, 2, 0, ""), (5, 0, 0, "a"), (5, 0, 0, "b")], &[]).is_err());
@@ -450,5 +613,127 @@ mod tests {
         assert!(build(&deep, &[]).unwrap_err().contains("deeper"));
         let big = "x".repeat(MAX_TEXT + 1);
         assert!(build(&[(5, 0, 0, big.as_str())], &[]).is_err());
+    }
+
+    #[test]
+    fn parses_nearby_and_refuses_invalid_nearby_shapes() {
+        // Valid: El(1 regular child + 1 inFront nearby child holding a button).
+        let nodes = [
+            (1, 2, 0, ""),   // 0: El
+            (5, 0, 0, "bg"), // 1: regular child
+            (10, 1, 1, ""),  // 2: Nearby wrapper (inFront)
+            (6, 1, 1, ""),   // 3: Button
+            (5, 0, 0, "ok"), // 4: label
+        ];
+        let attrs = [(tag::NEARBY, 1, 0, ""), (tag::ON_CLICK, 0, 0, "")];
+        let tree = build(&nodes, &attrs).unwrap();
+        assert_eq!(tree[0].children, vec![1]);
+        assert_eq!(tree[0].nearby, vec![(Placement::InFront, 2)]);
+        assert_eq!(tree[2].children, vec![3]);
+        let frame = Frame {
+            number: 1,
+            nodes: tree,
+            error: None,
+        };
+        assert_eq!(frame.active_scope(), Some(2));
+        assert_eq!(frame.scope_focusables(Some(2)), vec![3]);
+        assert_eq!(frame.ancestry_in_scope(3, Some(2)), vec![3, 2]);
+
+        // Refused: Nearby at root.
+        assert!(
+            build(
+                &[(10, 1, 1, ""), (5, 0, 0, "x")],
+                &[(tag::NEARBY, 1, 0, "")]
+            )
+            .unwrap_err()
+            .contains("root")
+        );
+        // Refused: bad placement code.
+        assert!(
+            build(
+                &[(3, 1, 0, ""), (10, 1, 1, ""), (5, 0, 0, "x")],
+                &[(tag::NEARBY, 6, 0, "")]
+            )
+            .unwrap_err()
+            .contains("placement")
+        );
+        // Refused: bad arity (size != 1, attrs != 1, wrong tag).
+        assert!(build(&[(3, 1, 0, ""), (10, 0, 1, "")], &[(tag::NEARBY, 1, 0, "")]).is_err());
+        assert!(
+            build(
+                &[
+                    (3, 1, 0, ""),
+                    (10, 2, 1, ""),
+                    (5, 0, 0, "a"),
+                    (5, 0, 0, "b")
+                ],
+                &[(tag::NEARBY, 1, 0, "")]
+            )
+            .is_err()
+        );
+        assert!(build(&[(3, 1, 0, ""), (10, 1, 0, ""), (5, 0, 0, "x")], &[]).is_err());
+        assert!(
+            build(
+                &[(3, 1, 0, ""), (10, 1, 1, ""), (5, 0, 0, "x")],
+                &[(tag::ID, 0, 0, "nope")]
+            )
+            .is_err()
+        );
+        // Refused: El with 0 regular children and 1 Nearby child.
+        assert!(
+            build(
+                &[(1, 1, 0, ""), (10, 1, 1, ""), (5, 0, 0, "x")],
+                &[(tag::NEARBY, 1, 0, "")]
+            )
+            .is_err()
+        );
+        // Refused: nesting deeper than MAX_DEPTH through Nearby wrappers.
+        let mut deep_nodes = Vec::new();
+        let mut deep_attrs = Vec::new();
+        for _ in 0..=MAX_DEPTH {
+            deep_nodes.push((3, 1, 0, ""));
+            deep_nodes.push((10, 1, 1, ""));
+            deep_attrs.push((tag::NEARBY, 1, 0, ""));
+        }
+        deep_nodes.push((5, 0, 0, "x"));
+        assert!(
+            build(&deep_nodes, &deep_attrs)
+                .unwrap_err()
+                .contains("deeper")
+        );
+    }
+
+    #[test]
+    fn in_front_scopes_excludes_non_focusable_and_orders_nested_dialogs() {
+        let nodes = vec![
+            (3, 3, 0, ""),  // 0: root Column (3 nearby children)
+            (10, 1, 1, ""), // 1: nearby InFront (toast, non-focusable)
+            (5, 0, 0, "ok"),
+            (10, 1, 1, ""), // 3: nearby InFront (outer dialog, focusable)
+            (1, 2, 0, ""),  // 4: outer dialog El (1 regular child + 1 nested nearby)
+            (6, 1, 1, ""),  // 5: outer button (focusable)
+            (5, 0, 0, "outer"),
+            (10, 1, 1, ""), // 7: nearby InFront (nested dialog, focusable)
+            (6, 1, 1, ""),  // 8: nested button (focusable)
+            (5, 0, 0, "inner"),
+            (10, 1, 1, ""), // 10: nearby InFront (second toast, non-focusable)
+            (5, 0, 0, "done"),
+        ];
+        let attrs = vec![
+            (tag::NEARBY, 1, 0, ""),
+            (tag::NEARBY, 1, 0, ""),
+            (tag::ON_CLICK, 0, 0, ""),
+            (tag::NEARBY, 1, 0, ""),
+            (tag::ON_CLICK, 1, 0, ""),
+            (tag::NEARBY, 1, 0, ""),
+        ];
+        let tree = build(&nodes, &attrs).expect("valid frame");
+        let frame = Frame {
+            number: 1,
+            nodes: tree,
+            error: None,
+        };
+        assert_eq!(frame.in_front_scopes(), vec![3, 7]);
+        assert_eq!(frame.active_scope(), Some(7));
     }
 }

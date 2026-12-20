@@ -48,7 +48,7 @@ impl Fixture {
     }
 }
 
-const SIZES: [(u16, u16); 2] = [(80, 40), (30, 40)];
+const SIZES: [(u16, u16); 2] = [(80, 46), (30, 46)];
 
 #[test]
 fn fill_takes_what_px_and_spacing_leave() {
@@ -172,6 +172,7 @@ fn the_children_of_a_column_follow_each_other() {
             "table-cols",
             "table-wide",
             "table-scroll",
+            "table-overlay",
         ];
         for pair in order.windows(2) {
             assert_eq!(
@@ -236,11 +237,12 @@ fn table_truncates_wide_and_combining_text_inside_column() {
 fn table_header_stays_pinned_under_scroll() {
     for (w, h) in SIZES {
         let f = Fixture::at(w, h);
-        let (tbl, hdr, r0, r5) = (
+        let (tbl, hdr, r0, r5, below) = (
             f.get("table-scroll"),
             f.get("ts-hdr"),
             f.get("ts-r0"),
             f.get("ts-r5"),
+            f.get("ts-below"),
         );
         assert_eq!(tbl.h, 4, "64 px is 4 rows");
         assert_eq!(hdr.y, tbl.y, "header stays pinned at top of table");
@@ -252,6 +254,12 @@ fn table_header_stays_pinned_under_scroll() {
             r0.y < hdr.y,
             "row 0 scrolled above the header: hdr={hdr:?} r0={r0:?}"
         );
+        assert_eq!(
+            below.y,
+            r5.bottom(),
+            "below follows scrolled parent bottom edge"
+        );
+        assert_eq!(below.x, r5.x, "below aligns with scrolled parent x");
         let screen = f.0.screen();
         let lines: Vec<&str> = screen.lines().collect();
         assert!(
@@ -264,5 +272,76 @@ fn table_header_stays_pinned_under_scroll() {
             "row 5 visible: {:?}",
             lines[r5.y as usize]
         );
+        assert!(
+            lines[below.y as usize].contains("drop"),
+            "below dropdown is clipped to screen, not table-scroll: {:?}",
+            lines[below.y as usize]
+        );
     }
+}
+
+#[test]
+fn in_front_overlay_centers_over_wide_table_and_clears_edges() {
+    for (w, h) in SIZES {
+        let f = Fixture::at(w, h);
+        let (tbl, dlg) = (f.get("table-overlay"), f.get("ov-dlg"));
+        let left = dlg.x - tbl.x;
+        let right = tbl.right() - dlg.right();
+        let top = dlg.y - tbl.y;
+        let bottom = tbl.bottom() - dlg.bottom();
+        assert!((left - right).abs() <= 1, "left {left}, right {right}");
+        assert!((top - bottom).abs() <= 1, "top {top}, bottom {bottom}");
+        assert_eq!(dlg.w, 25, "maximum 200 px is 25 columns");
+
+        let screen = f.0.screen();
+        assert!(screen.contains("Confirm"), "dialog title visible");
+        assert!(screen.contains("Delete item?"), "dialog body visible");
+
+        // Interior of overlay must not contain underlying CJK characters, and every row of the
+        // buffer must satisfy the wide-char cell invariant.
+        let buf = f.0.buffer();
+        for y in (dlg.y + 1)..(dlg.bottom() - 1) {
+            for x in (dlg.x + 1)..(dlg.right() - 1) {
+                let sym = buf[(x as u16, y as u16)].symbol();
+                assert!(
+                    !"日本語テキスト".contains(sym) || sym.is_empty() || sym == " ",
+                    "underlying CJK bled into overlay interior at ({x}, {y}): {sym:?}"
+                );
+            }
+        }
+        let area = buf.area;
+        for y in area.top()..area.bottom() {
+            let mut x = area.left();
+            while x < area.right() {
+                let sym = buf[(x, y)].symbol();
+                let is_wide = sym.chars().any(|c| {
+                    matches!(
+                        c,
+                        '\u{2E80}'..='\u{A4CF}'
+                            | '\u{AC00}'..='\u{D7A3}'
+                            | '\u{F900}'..='\u{FAFF}'
+                            | '\u{FF00}'..='\u{FF60}'
+                    )
+                });
+                if is_wide {
+                    assert!(
+                        x + 1 < area.right() && buf[(x + 1, y)].symbol().is_empty(),
+                        "wide char {sym:?} at ({x}, {y}) missing trailing empty cell"
+                    );
+                    x += 2;
+                } else {
+                    assert!(
+                        !sym.is_empty(),
+                        "orphaned empty cell at ({x}, {y}) without preceding wide char"
+                    );
+                    x += 1;
+                }
+            }
+        }
+    }
+
+    // Narrow screen clamps cleanly without panicking.
+    let narrow = Fixture::at(18, 46);
+    let dlg = narrow.get("ov-dlg");
+    assert!(dlg.w <= 18, "dialog clamped to narrow width: {dlg:?}");
 }

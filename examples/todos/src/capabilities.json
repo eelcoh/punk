@@ -12,7 +12,8 @@
   "postgres_query_ir": [
     "{\"version\":1,\"operation\":\"select\",\"table\":\"todos\",\"columns\":[\"id\",\"title\",\"done\",\"estimate\",\"details\"],\"first\":false,\"order\":{\"column\":\"title\",\"descending\":false}}",
     "{\"version\":1,\"operation\":\"select\",\"table\":\"todos\",\"columns\":[\"id\",\"title\",\"done\",\"estimate\",\"details\"],\"first\":true,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"str\"}}",
-    "{\"version\":1,\"operation\":\"delete\",\"table\":\"todos\",\"columns\":[\"id\",\"title\",\"done\",\"estimate\",\"details\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"str\"}}"
+    "{\"version\":1,\"operation\":\"delete\",\"table\":\"todos\",\"columns\":[\"id\",\"title\",\"done\",\"estimate\",\"details\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"str\"}}",
+    "{\"version\":1,\"operation\":\"insert\",\"table\":\"todos\",\"columns\":[\"id\",\"title\",\"done\",\"estimate\",\"details\"],\"slots\":[1,2,3,4,5],\"ignore_conflict\":false}"
   ],
   "uses": [
     { "capability": "postgres todos read", "code": "Db.all", "file": "Main.punk", "line": 67 },

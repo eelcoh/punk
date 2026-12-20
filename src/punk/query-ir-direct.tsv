@@ -15,3 +15,5 @@
 {"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":true,"projection":[{"column":"user","alias":"author"},{"column":"note_id","alias":"id"}]}	SELECT "user" AS author, note_id AS id FROM notes LIMIT 1
 {"version":1,"operation":"delete","table":"notes","columns":["note_id","user"],"first":false,"equal":{"column":"user","slot":1,"type":"str"}}	DELETE FROM notes WHERE "user" = $1
 {"version":1,"operation":"delete","table":"notes","columns":["note_id","user"],"first":false}	DELETE FROM notes
+{"version":1,"operation":"insert","table":"notes","columns":["note_id","user"],"slots":[1,2],"ignore_conflict":false}	INSERT INTO notes (note_id, "user") VALUES ($1, $2)
+{"version":1,"operation":"insert","table":"notes","columns":["note_id","user"],"slots":[1,2],"ignore_conflict":true}	INSERT INTO notes (note_id, "user") VALUES ($1, $2) ON CONFLICT DO NOTHING

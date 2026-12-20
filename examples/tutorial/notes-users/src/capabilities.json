@@ -14,7 +14,8 @@
   "postgres_query_ir": [
     "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":false,\"order\":{\"column\":\"created\",\"descending\":true}}",
     "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":true,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
-    "{\"version\":1,\"operation\":\"delete\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}"
+    "{\"version\":1,\"operation\":\"delete\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
+    "{\"version\":1,\"operation\":\"insert\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"slots\":[1,2,3,4,5],\"ignore_conflict\":false}"
   ],
   "uses": [
     { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 94 },

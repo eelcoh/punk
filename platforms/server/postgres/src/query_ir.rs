@@ -1,4 +1,4 @@
-//! Validate and render the direct-read subset of query IR v1.
+//! Validate and render the table query subset of query IR v1.
 use punk_server::capabilities::Json;
 
 /// Return each original encoding and its SQL, in manifest order.
@@ -40,8 +40,10 @@ fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> 
         _ => return Err("query IR version must be 1".into()),
     }
     let operation = match text(query.get("operation")) {
-        Some(operation @ ("select" | "delete")) => operation,
-        _ => return Err("unsupported query IR operation; expected select or delete".into()),
+        Some(operation @ ("select" | "delete" | "insert")) => operation,
+        _ => {
+            return Err("unsupported query IR operation; expected select, delete or insert".into());
+        }
     };
     if operation == "delete"
         && (query.get("first") != Some(&Json::Bool(false))
@@ -67,6 +69,14 @@ fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> 
         return Err(format!(
             "columns must match the declared order for table {table:?}"
         ));
+    }
+    if operation == "insert" {
+        return render_insert(
+            encoded,
+            &query,
+            table,
+            declared.iter().map(|(name, _)| name.as_str()),
+        );
     }
     let Some(Json::Bool(first)) = query.get("first") else {
         return Err("first must be a boolean".into());
@@ -210,6 +220,50 @@ fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> 
     }
     Ok(format!(
         "SELECT {rendered_columns} FROM {sql_table}{filter_sql}{order_sql}{limit_sql}{offset_sql}{first_sql}"
+    ))
+}
+
+fn render_insert<'a>(
+    encoded: &str,
+    query: &Json,
+    table: &str,
+    columns: impl Iterator<Item = &'a str> + Clone,
+) -> Result<String, String> {
+    let Some(Json::Bool(ignore_conflict)) = query.get("ignore_conflict") else {
+        return Err("ignore_conflict must be a boolean".into());
+    };
+    let slots: Vec<_> = (1..=columns.clone().count())
+        .map(|slot| slot.to_string())
+        .collect();
+    let canonical_columns = columns
+        .clone()
+        .map(|name| format!(r#""{name}""#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let canonical_slots = slots.join(",");
+    let canonical = format!(
+        r#"{{"version":1,"operation":"insert","table":"{table}","columns":[{canonical_columns}],"slots":[{canonical_slots}],"ignore_conflict":{ignore_conflict}}}"#
+    );
+    if canonical != encoded {
+        return Err("insert query IR is not in canonical form".into());
+    }
+    let table = identifier(table)?;
+    let columns = columns
+        .map(identifier)
+        .collect::<Result<Vec<_>, _>>()?
+        .join(", ");
+    let params = slots
+        .iter()
+        .map(|slot| format!("${slot}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let conflict = if *ignore_conflict {
+        " ON CONFLICT DO NOTHING"
+    } else {
+        ""
+    };
+    Ok(format!(
+        "INSERT INTO {table} ({columns}) VALUES ({params}){conflict}"
     ))
 }
 

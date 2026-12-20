@@ -3797,7 +3797,7 @@ test "fixes: the cases fuzzing found are translated or refused, and formatted" {
     }
 }
 
-test "query IR: direct reads keep ordered SQL names and the first flag" {
+test "query IR: direct queries preserve canonical encoding and SQL" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var diag: punk.Diagnostic = .{};
@@ -3812,7 +3812,7 @@ test "query IR: direct reads keep ordered SQL names and the first flag" {
         \\table notes : Note
         \\    key noteId
         \\    read everyone
-        \\    insert nobody
+        \\    insert everyone
         \\    update nobody
         \\    delete everyone
         \\
@@ -3843,6 +3843,8 @@ test "query IR: direct reads keep ordered SQL names and the first flag" {
         \\selectedRecord = notes |> Db.map (fn note = { author = note.user, id = note.noteId }) |> Db.first
         \\removeByUser who = notes |> Db.filter (fn note = note.user == who) |> Db.delete
         \\removeAll = notes |> Db.delete
+        \\addNote id = Db.insert { noteId = id, user = "author" } notes
+        \\addNewNote row = Db.insertIfNew row notes
     ;
     const result = try punk.usesWith(arena.allocator(), source, &diag, null);
     var cases = std.mem.tokenizeScalar(u8, @embedFile("query-ir-direct.tsv"), '\n');

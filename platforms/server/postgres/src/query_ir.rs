@@ -89,21 +89,33 @@ fn render_read(encoded: &str, schema: Option<&Json>) -> Result<String, String> {
         order_sql = format!(" ORDER BY {sql_column} {direction}");
     }
     let (limit_ir, limit_sql) = match query.get("limit") {
-        None if *first => ("", " LIMIT 1"),
         None => ("", ""),
         Some(Json::Number(slot)) if slot == "1" && !*first => (r#","limit":1"#, " LIMIT $1"),
         Some(_) => {
             return Err("limit must name integer parameter slot 1 on an all-rows read".into());
         }
     };
+    let mut offset_ir = String::new();
+    let mut offset_sql = String::new();
+    if let Some(offset) = query.get("offset") {
+        let expected = if limit_ir.is_empty() { "1" } else { "2" };
+        if !matches!(offset, Json::Number(slot) if slot == expected) {
+            return Err(format!(
+                "offset must name integer parameter slot {expected}"
+            ));
+        }
+        offset_ir = format!(r#","offset":{expected}"#);
+        offset_sql = format!(" OFFSET ${expected}");
+    }
+    let first_sql = if *first { " LIMIT 1" } else { "" };
     let canonical = format!(
-        r#"{{"version":1,"operation":"select","table":"{table}","columns":[{canonical_columns}],"first":{first}{order_ir}{limit_ir}}}"#
+        r#"{{"version":1,"operation":"select","table":"{table}","columns":[{canonical_columns}],"first":{first}{order_ir}{limit_ir}{offset_ir}}}"#
     );
     if canonical != encoded {
         return Err("query IR is not in canonical form".into());
     }
     Ok(format!(
-        "SELECT {rendered_columns} FROM {sql_table}{order_sql}{limit_sql}"
+        "SELECT {rendered_columns} FROM {sql_table}{order_sql}{limit_sql}{offset_sql}{first_sql}"
     ))
 }
 
@@ -221,6 +233,32 @@ mod tests {
         for line in include_str!("../tests/fixtures/query-ir-direct.tsv").lines() {
             let (encoded, legacy_sql) = line.split_once('\t').unwrap();
             assert_eq!(render_read(encoded, Some(&schema)).unwrap(), legacy_sql);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_offset_slots() {
+        let schema = Json::parse(r#"{"notes":{"id":{}}}"#).unwrap();
+        let head =
+            r#"{"version":1,"operation":"select","table":"notes","columns":["id"],"first":false"#;
+        for (suffix, expected) in [
+            (
+                r#","offset":2}"#,
+                "offset must name integer parameter slot 1",
+            ),
+            (
+                r#","offset":"1"}"#,
+                "offset must name integer parameter slot 1",
+            ),
+            (
+                r#","limit":1,"offset":1}"#,
+                "offset must name integer parameter slot 2",
+            ),
+        ] {
+            assert_eq!(
+                render_read(&format!("{head}{suffix}"), Some(&schema)).unwrap_err(),
+                expected
+            );
         }
     }
 

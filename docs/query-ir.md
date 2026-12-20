@@ -64,6 +64,11 @@ index of the existing integer parameter, currently always 1 for the
 supported query forms. The renderer emits `LIMIT $1` after any ordering.
 The argument itself remains in the parameter list.
 
+A supported read with `Db.drop` appends `offset` as its last key. The
+offset references integer slot 1 on its own or slot 2 after an explicit
+limit. SQL places the explicit limit before the offset, and the implicit
+`Db.first` limit after the offset, matching the compiler's clause order.
+
 The manifest stores the collected objects as canonical JSON strings in
 `postgres_query_ir`. Using strings preserves the bytes after the outer
 JSON is decoded. The compiler omits the field when no encodings were

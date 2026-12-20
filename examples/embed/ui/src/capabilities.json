@@ -1,0 +1,11 @@
+{
+  "platform": "tui",
+  "capabilities": {
+    "tui.commands": ["settings.read", "settings.save", "workspace.status"]
+  },
+  "uses": [
+    { "capability": "command settings.read", "code": "Command.define", "file": "Main.punk", "line": 119 },
+    { "capability": "command settings.save", "code": "Command.define", "file": "Main.punk", "line": 157 },
+    { "capability": "command workspace.status", "code": "Command.define", "file": "Main.punk", "line": 165 }
+  ]
+}

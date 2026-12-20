@@ -1,0 +1,33 @@
+[package]
+name = "embed-demo"
+description = "An existing Rust binary that embeds a punk TUI app, with CLI overrides, first-run setup, and restart on settings save."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "embed_demo"
+path = "src/lib.rs"
+
+[[bin]]
+name = "embed-demo"
+path = "src/main.rs"
+
+# Only crates included in the vendored host graph (tools/release/vendor-hosts.sh) are used here,
+# so `cargo build --locked --offline` succeeds with vendored crates.
+[dependencies]
+ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c5edb238f2a4adab3ba299969502" }
+ambit-caps-native = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c5edb238f2a4adab3ba299969502" }
+ambit-tui-native = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c5edb238f2a4adab3ba299969502" }
+embed-ui = { path = "ui/.punk/host" }
+punk-tui = { path = "../../platforms/tui/host" }
+serde_json = "1"
+
+[dev-dependencies]
+ambit-tui = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c5edb238f2a4adab3ba299969502" }
+ambit-tui-sim = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c5edb238f2a4adab3ba299969502" }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true

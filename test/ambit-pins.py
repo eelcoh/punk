@@ -25,7 +25,7 @@ def main(release_rev):
     manifests = (
         *root.glob("platforms/**/Cargo.toml"),
         *root.glob("tools/new/**/Cargo.toml.in"),
-        *root.glob("examples/**/.punk/host/Cargo.toml"),
+        *root.glob("examples/**/Cargo.toml"),
         root / "test/server-abi/Cargo.toml",
     )
     for path in sorted(manifests):

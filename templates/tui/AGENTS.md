@@ -37,7 +37,8 @@ punk build                      # write the executable to build/
 ```
 
 Skills: `punk-check-loop`, `punk-tui-screen` (a new screen, key or effect),
-`punk-tui-host-command` (work the program that runs the app does for it).
+`punk-tui-host-command` (work the program that runs the app does for it),
+`punk-port-tui` (porting an existing Rust TUI into punk).
 
 ## What the app can do
 

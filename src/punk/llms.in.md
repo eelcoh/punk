@@ -1506,6 +1506,36 @@ and tests it on ambit's sim (see `platforms/tui/README.md` and
 (UTF-8 byte / Unicode code-point order, not locale collation: `"é"` sorts
 after `"z"`, uppercase before lowercase).
 
+#### Porting a terminal app
+
+To move an existing Rust TUI into punk while keeping `main`, CLI parsing,
+settings validation, native handles, and safety rules in Rust, follow the
+`punk-port-tui` skill (`skills/punk-port-tui/SKILL.md`):
+
+1. **Inventory** screens, model fields, messages, keys, effects, and Rust
+   capability traits/invariants before writing punk code.
+2. **Map** model, `update`, and `view` to punk (`Element` + TEA,
+   `Element.table` / `Element.indexedTable` for aligned columns). Map each
+   effect to a host command or job under `[tui.commands]` (use paged commands
+   for streamed lists, because progress coalesces). Keep safety rules
+   (no-overwrite, readback verification, atomic `.part` + rename, "a refused
+   operation writes nothing") and opaque-ID validation in Rust handlers. Keep
+   file settings separate from CLI overrides so saving never persists one-off
+   flags.
+3. **Embed** the punk app's generated `ui/.punk/host/` crate as a library path
+   dependency (`examples/embed/`), pin `punk --version` in `build.rs`, and
+   restart via an outer loop + host flag after `Cmd.quit`. Migrate one screen
+   at a time behind a Cargo feature, removing duplicate Rust UI code as each
+   screen reaches parity.
+4. **Prove parity** with golden screens on ambit's sim (`ambit_tui_sim::Sim`),
+   handler invariant tests, and the program's own PTY suite (terminal restored
+   on normal quit, restart, and handler panic) before switching the default.
+5. **Check** with `punk fmt`, `punk check --json`, `cargo fmt --check`,
+   `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`,
+   and (when required) `cargo build --locked --offline` against vendored host
+   crates. Report missing platform features (overlays/`inFront`/`below`, mouse
+   input, `Element.Region`) as issues rather than working around them.
+
 ## Standard library
 
 The functions an Elm or Roc programmer reaches for first. The value a

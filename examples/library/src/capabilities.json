@@ -1,10 +1,12 @@
 {
   "platform": "tui",
   "capabilities": {
-    "files": "read"
+    "files": "read",
+    "tui.commands": ["books.copy"]
   },
   "uses": [
-    { "capability": "files read", "code": "File.read", "file": "Main.punk", "line": 81 },
-    { "capability": "files read", "code": "File.read", "file": "Main.punk", "line": 152 }
+    { "capability": "files read", "code": "File.read", "file": "Main.punk", "line": 93 },
+    { "capability": "files read", "code": "File.read", "file": "Main.punk", "line": 171 },
+    { "capability": "job books.copy", "code": "Command.job", "file": "Main.punk", "line": 303 }
   ]
 }

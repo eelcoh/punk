@@ -6,9 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
 use ambit_tui_sim::{Sim, SimClock};
-use punk_tui::commands::Kind;
-use punk_tui::{App, Cancel, Handlers, Job};
-use punk_ui_commands::init;
+use punk_tui::{App, Cancel, Job};
+use punk_ui_commands::{Commands, WithCommands, init};
 
 /// Fake handlers: they count their calls, and write down the arguments they got.
 #[derive(Clone, Default)]
@@ -25,38 +24,14 @@ fn count(arg: &str) -> u32 {
         .unwrap()
 }
 
-impl Handlers for Fake {
-    fn kind(&self, name: &str) -> Option<Kind> {
-        match name {
-            "echo.upper" | "echo.broken" => Some(Kind::default()),
-            "files.copy" => Some(Kind {
-                progress: true,
-                serial: false,
-            }),
-            "device.write" => Some(Kind {
-                progress: true,
-                serial: true,
-            }),
-            _ => None,
-        }
-    }
-
-    fn run(&self, name: &str, arg: &str, _: &Cancel) -> Result<String, String> {
+impl Fake {
+    fn called(&self, arg: &str) {
         self.calls.fetch_add(1, Ordering::Relaxed);
         self.args.lock().unwrap().push(arg.to_string());
-        match name {
-            "echo.upper" => {
-                let text = arg.split('"').nth(3).unwrap_or("");
-                Ok(format!("{{\"text\":\"{}\"}}", text.to_uppercase()))
-            }
-            "echo.broken" => Ok("not json".to_string()),
-            _ => Err("no such command".to_string()),
-        }
     }
 
-    fn run_job(&self, _: &str, arg: &str, job: &Job) -> Result<String, String> {
-        self.calls.fetch_add(1, Ordering::Relaxed);
-        self.args.lock().unwrap().push(arg.to_string());
+    fn copy(&self, arg: &str, job: &Job) -> Result<String, String> {
+        self.called(arg);
         let n = count(arg);
         for done in 1..=n {
             if job.cancelled() {
@@ -65,6 +40,28 @@ impl Handlers for Fake {
             job.progress(format!("{{\"done\":{done}}}"));
         }
         Ok(format!("{{\"copied\":{n}}}"))
+    }
+}
+
+/// The generated trait: one method per command of punk.toml; a missing one doesn't compile.
+impl Commands for Fake {
+    fn echo_upper(&self, arg: &str, _: &Cancel) -> Result<String, String> {
+        self.called(arg);
+        let text = arg.split('"').nth(3).unwrap_or("");
+        Ok(format!("{{\"text\":\"{}\"}}", text.to_uppercase()))
+    }
+
+    fn echo_broken(&self, arg: &str, _: &Cancel) -> Result<String, String> {
+        self.called(arg);
+        Ok("not json".to_string())
+    }
+
+    fn files_copy(&self, arg: &str, job: &Job) -> Result<String, String> {
+        self.copy(arg, job)
+    }
+
+    fn device_write(&self, arg: &str, job: &Job) -> Result<String, String> {
+        self.copy(arg, job)
     }
 }
 

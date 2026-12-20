@@ -33,6 +33,8 @@ models.
    - results: `Loaded (Ok text) -> ...` and the `Err` case too
    - an effect: return it as the command, `(model, File.read path Loaded)`,
      or `Cmd.batch [...]`; `Cmd.after ms msg` for a one-off delay
+   - work the platform has no command for (a scan, copying to a device):
+     a host command or job, see the skill `punk-tui-host-command`
    Each branch returns `(newModel, cmd)`, with `Cmd.none` when there is
    nothing to do.
 5. **view.** Draw from the model only, with `Element` (elm-ui's API;

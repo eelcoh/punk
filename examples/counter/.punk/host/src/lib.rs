@@ -6,3 +6,8 @@ use ambit_caps::Clock;
 pub fn init(clock: impl Clock) -> punk_tui::App {
     punk_tui::App::new(punk_tui::NoFolder, clock)
 }
+
+// The host commands of punk.toml's [tui.commands] (ADR 0028): the `Commands` trait, one method
+// per command, and `WithCommands`, which gives an implementation to the app. `punk build`
+// writes it (see build.rs).
+include!(concat!(env!("OUT_DIR"), "/commands.rs"));

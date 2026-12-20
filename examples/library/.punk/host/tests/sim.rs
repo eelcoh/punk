@@ -7,7 +7,10 @@ use ambit_caps_sim::SimDir;
 use ambit_tui::style::{Color, Modifier};
 use ambit_tui::{Key, KeyCode};
 use ambit_tui_sim::{Sim, SimClock};
-use punk_tui::App;
+use std::sync::{Arc, Mutex};
+
+use punk_library::{Commands, WithCommands};
+use punk_tui::{App, Job};
 
 const LIBRARY: &str = include_str!("../../../library.json");
 
@@ -90,7 +93,7 @@ fn shows_the_books_sorted_by_title() {
             "│  ● · ● The Left Hand of Darkness  Ursula K. Le Guin      │",
             "└──────────────────────────────────────────────────────────┘",
             "",
-            "↑↓ move · Space mark · a all · s sort · / search · q quit",
+            "Space mark · a all · s sort · / search · c copy · q quit",
         ]
         .join("\n")
     );
@@ -309,5 +312,102 @@ fn the_app_gives_back_what_it_allocates() {
     assert!(
         grown.abs() < 4096,
         "the app holds {grown} bytes more after 50 rounds"
+    );
+}
+
+/// The copying, faked: it writes down what it was asked, reports progress per book, and copies
+/// all of them, or fails when `fail` is set.
+#[derive(Clone, Default)]
+struct Kobo {
+    asked: Arc<Mutex<Vec<String>>>,
+    fail: bool,
+}
+
+impl Commands for Kobo {
+    fn books_copy(&self, arg: &str, job: &Job) -> Result<String, String> {
+        self.asked.lock().unwrap().push(arg.to_string());
+        if self.fail {
+            return Err("the Kobo is not connected".to_string());
+        }
+        let total = arg.matches(".epub").count();
+        for done in 1..=total {
+            job.progress(format!("{{\"done\":{done},\"total\":{total}}}"));
+        }
+        Ok(format!("{{\"copied\":{total}}}"))
+    }
+}
+
+fn with_kobo(kobo: &Kobo) -> Sim<App> {
+    let folder = SimDir::new();
+    folder.file("library.json", LIBRARY);
+    let clock = SimClock::at(UNIX_EPOCH);
+    Sim::new(
+        punk_library::init(folder, clock.clone()).with_commands(kobo.clone()),
+        clock,
+        60,
+        12,
+    )
+}
+
+#[test]
+fn copies_the_marked_books_to_the_kobo() {
+    let kobo = Kobo::default();
+    let mut sim = with_kobo(&kobo);
+    // Children of Time and Slow Horses are only on the computer.
+    sim.key('j')
+        .key(' ')
+        .key('j')
+        .key('j')
+        .key('j')
+        .key(' ')
+        .key('c');
+    assert_eq!(
+        *kobo.asked.lock().unwrap(),
+        ["{\"books\":[\"books/children-of-time.epub\",\"books/slow-horses.epub\"]}"]
+    );
+    assert_eq!(line(&sim, 10), "Copied 2 books to the Kobo.");
+    assert_eq!(rows(&sim)[1], (' ', "Children of Time".to_string()));
+    let screen = sim.screen();
+    let lines: Vec<&str> = screen.lines().collect();
+    assert_eq!(
+        lines[4],
+        "│  ● ● · Children of Time           Adrian Tchaikovsky     │"
+    );
+    assert_eq!(
+        lines[7],
+        "│  ● ● · Slow Horses                Mick Herron            │"
+    );
+    // The marks are cleared: the books are where they were asked to go.
+    assert!(!line(&sim, 1).contains("marked"));
+}
+
+#[test]
+fn copying_nothing_asks_for_marks_first() {
+    let kobo = Kobo::default();
+    let mut sim = with_kobo(&kobo);
+    sim.key('c').key('x');
+    assert!(kobo.asked.lock().unwrap().is_empty());
+    assert_eq!(line(&sim, 10), "Mark the books to copy first (Space).");
+}
+
+#[test]
+fn a_failed_copy_says_why_and_keeps_the_marks() {
+    let kobo = Kobo {
+        fail: true,
+        ..Kobo::default()
+    };
+    let mut sim = with_kobo(&kobo);
+    sim.key(' ').key('c');
+    assert_eq!(line(&sim, 10), "Copying failed: the Kobo is not connected");
+    assert!(line(&sim, 1).contains("1 marked"));
+}
+
+#[test]
+fn without_the_wiring_the_copy_fails() {
+    let (_, mut sim) = library();
+    sim.key(' ').key('c');
+    assert_eq!(
+        line(&sim, 10),
+        "Copying failed: the program has no command \"books.copy\""
     );
 }

@@ -600,6 +600,9 @@ log = true            # Log
 kv = false            # Kv
 files = "none"        # "read" (File.read!, File.read, File.list) or "write"
 
+[tui.commands]                   # tui apps only: host commands (Command)
+"books.copy" = { progress = true, serial = true }
+
 [capabilities.postgres]          # Db.run!, Sql.query, Postgres
 notes = ["read", "insert", "delete"]
 
@@ -1401,6 +1404,14 @@ Clock.now : (Int -> msg) -> Cmd msg -- milliseconds since 1970
 Clock.every : Int -> (Int -> msg) -> Sub msg -- every this many milliseconds, with the time
 Cmd.focus : Str -> Cmd msg -- focus the element with this Element.id
 Cmd.blur : Cmd msg
+-- Host commands (ADR 0028): work the program that runs the app does; JSON text both ways.
+Command.define : Str -> (arg -> Str) -> (Str -> Result reply Str) -> Command arg reply -- name, encoder, decoder
+Command.run : Command arg reply -> arg -> (Result reply Command.Error -> msg) -> Cmd msg
+Command.job : Str -> (arg -> Str) -> (Str -> Result progress Str) -> (Str -> Result done Str) -> Command.Job arg progress done
+Command.start : Str -> Command.Job arg progress done -> arg -> (Command.Update progress done -> msg) -> Cmd msg -- under a key
+Command.cancel : Str -> Cmd msg -- the job under this key: it ends with Done (Err Cancelled)
+Command.Update progress done = Progress progress | Done (Result done Command.Error)
+Command.Error = Failed Str | BadReply Str | Cancelled
 -- Element (elm-ui's API, ADR 0027): the same view draws in the terminal and the browser.
 -- Lengths are pixels: the terminal draws 8 px as a column and 16 px as a row.
 Element.el : List (Element.Attribute msg) -> Element msg -> Element msg
@@ -1448,7 +1459,37 @@ the view through its attributes. Focus belongs to the platform: Tab moves it
 through inputs and elements with `onClick` or `onKey`, Enter or Space presses
 a button, and a text input is edited where it is. A key goes to the focused
 input, then to `Events.onKey` of the focused element and its ancestors, then
-to `Sub.onKey`; a key nothing uses doesn't reach `update`. The old `View`
+to `Sub.onKey`; a key nothing uses doesn't reach `update`.
+
+Work the platform has no command for (copying to a device, a scan, a
+network call) is a host command of the program that runs the app. List it
+in `punk.toml` (a name the list lacks is error P501):
+
+```toml
+[tui.commands]
+"catalog.scan" = {}                                  # Command.define
+"books.copy"   = { progress = true, serial = true }  # Command.job; one at a time
+```
+
+```punk
+copyBooks : Command.Job (List Str) Progress Int
+copyBooks =
+    Command.job
+        "books.copy"
+        (fn ids = E.encode 0 (E.object [("books", E.list E.string ids)]))
+        (D.parse (D.map2 (fn done total = { done, total }) (D.field "done" D.int) (D.field "total" D.int)))
+        (D.parse (D.field "copied" D.int))
+
+-- in update: (model, Command.start "copy" copyBooks model.marked Copied)
+--   Copied (Progress p) -> ...   any number of times, only the newest while busy
+--   Copied (Done (Ok n)) -> ...  exactly once; Err Cancelled after Command.cancel "copy"
+```
+
+The name is written in quotes right after `Command.define` or `Command.job`;
+`Command.job` if and only if `progress = true`. Starting a key again
+supersedes its run. The program that runs the app implements the generated
+Rust trait `Commands` (one method per name, `.` becomes `_`) and wires it
+with `.with_commands(...)` (see `examples/library/`). The old `View`
 module is deprecated (warning P601) and goes away in the next release. Like a server, a
 terminal app is not run with `punk app.punk`: a small Rust crate links it
 and tests it on ambit's sim (see `platforms/tui/README.md` and

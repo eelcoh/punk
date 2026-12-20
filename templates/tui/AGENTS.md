@@ -36,10 +36,13 @@ punk run                        # run it from the project directory
 punk build                      # write the executable to build/
 ```
 
-Skills: `punk-check-loop`, `punk-tui-screen` (a new screen, key or effect).
+Skills: `punk-check-loop`, `punk-tui-screen` (a new screen, key or effect),
+`punk-tui-host-command` (work the program that runs the app does for it).
 
 ## What the app can do
 
 Only what the `tui` platform gives: keys, paste and resize (`Sub`),
 `File.read` and `File.list` in the app's folder, `Clock.now` and
-`Clock.every`, and `Cmd.after`.
+`Clock.every`, and `Cmd.after`. Anything else is a host command that the
+program running the app implements: listed under `[tui.commands]` in
+`punk.toml`, used with `Command.run` or `Command.start`.

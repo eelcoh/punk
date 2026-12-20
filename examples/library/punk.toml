@@ -18,6 +18,11 @@ log = false
 kv = false
 files = "read"
 
+# What the program that runs the app does for it (ADR 0028): copying books
+# to the Kobo is a job (progress), one copy at a time (serial).
+[tui.commands]
+"books.copy" = { progress = true, serial = true }
+
 # Limits: the server applies request-memory and request-body, the deploy
 # memory and request-timeout.
 # [limits]

@@ -1,7 +1,7 @@
 //! Host commands (ADR 0028): the work of the program that embeds the app, which the app asks
 //! for with `Command.run` and `Command.start`. The embedding program implements [`Handlers`]
 //! (punk generates a typed `Commands` trait from `punk.toml` that does it) and gives it to the
-//! app with [`crate::App::with_commands`].
+//! app with [`crate::App::with_handlers`]; the generated `with_commands` does both.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};

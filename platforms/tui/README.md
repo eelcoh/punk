@@ -107,8 +107,43 @@ read-only, no `..`, no symlinks out). A path outside it isn't there to ask
 for.
 
 Other effects belong to the program that embeds the app: it implements them
-as host commands ([ADR 0028](../../docs/adr/0028-tui-host-commands-and-jobs.md))
-and hands them over with `App::with_commands`. The app defines each command
+as host commands ([ADR 0028](../../docs/adr/0028-tui-host-commands-and-jobs.md)).
+`punk.toml` lists them, and `punk check` holds the code to that list:
+
+```toml
+[tui.commands]
+"catalog.scan" = {}                                  # Command.define
+"books.copy"   = { progress = true, serial = true }  # Command.job, one at a time
+```
+
+A name is lowercase words with `.` between them (at most 64 bytes); it
+becomes a Rust method by turning `.` into `_`. A name the code uses and the
+list doesn't have is an error (P501), and so is `Command.define` on a
+`progress = true` name or `Command.job` on one without it. A listed name the
+code doesn't use is a warning (`punk check --schema`), and `capabilities.json`
+records the commands the code uses. From the list, `punk build` writes a
+`Commands` trait for the host crate (its `build.rs` runs `punk-project
+tui-commands` into `OUT_DIR/commands.rs`, which `src/lib.rs` includes), with
+one method per command; a command without a handler is a Rust compile error:
+
+```rust
+use my_app::{Commands, WithCommands};
+
+struct Kobo { /* ... */ }
+
+impl Commands for Kobo {
+    fn catalog_scan(&self, arg: &str, cancel: &punk_tui::Cancel) -> Result<String, String> { /* ... */ }
+    fn books_copy(&self, arg: &str, job: &punk_tui::Job) -> Result<String, String> {
+        // job.progress(json) after each book; stop when job.cancelled()
+    }
+}
+
+let app = my_app::init(folder, clock).with_commands(Kobo { /* ... */ });
+```
+
+A handler gets the JSON the app's encoder wrote and gives the JSON for its
+decoder, or `Err(why)`, which the app gets as `Failed why`. It runs on a
+worker thread; a panic ends the app (`panic = "abort"`). The app defines each command
 with an encoder and a decoder (JSON text both ways) and runs it with
 `Command.run`; a job (`Command.job`) reports progress, runs under a key the
 app picks, and is cancelled with `Command.cancel` or by starting the key
@@ -148,7 +183,8 @@ Examples:
   `.punk/host/`. Run `punk test` from its project directory.
 - `examples/library/`: the library view of
   [crossload](https://github.com/eelcoh/crossload) (sorting, marking,
-  searching), with its tests on the sim.
+  searching, and copying the marked books to the Kobo as a host job with
+  progress), with its tests on the sim. Its `main.rs` implements the job.
 - `test/ui/`: the conformance fixtures of the `Element` layer: `inputs`
   (buttons, checkboxes, text inputs, focus), `commands` (host commands and
   jobs against fake handlers: round trip, bad replies, coalesced progress,
@@ -161,7 +197,7 @@ Examples:
 zig build
 cd examples/library/.punk/host
 cargo test                     # on ambit's sim
-cargo run -- ..                # on your terminal: the books of ../library.json
+cargo run -- .. /media/KOBOeReader  # on your terminal: the books of ../library.json
 ```
 
 ## How the host and the app talk

@@ -2,3 +2,4 @@
 {"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":true}	SELECT note_id, "user" FROM notes LIMIT 1
 {"version":1,"operation":"select","table":"order","columns":["order_id"],"first":false}	SELECT order_id FROM "order"
 {"version":1,"operation":"select","table":"order","columns":["order_id"],"first":true}	SELECT order_id FROM "order" LIMIT 1
+{"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false,"order":{"column":"user","descending":true}}	SELECT note_id, "user" FROM notes ORDER BY "user" DESC

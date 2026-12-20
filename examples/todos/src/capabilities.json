@@ -9,6 +9,9 @@
   "postgres_schema": {
     "todos": {"id": { "type": "str", "nullable": false }, "title": { "type": "str", "nullable": false }, "done": { "type": "bool", "nullable": false }, "estimate": { "type": "dec", "nullable": true }, "details": { "type": "json", "nullable": true }}
   },
+  "postgres_query_ir": [
+    "{\"version\":1,\"operation\":\"select\",\"table\":\"todos\",\"columns\":[\"id\",\"title\",\"done\",\"estimate\",\"details\"],\"first\":false,\"order\":{\"column\":\"title\",\"descending\":false}}"
+  ],
   "uses": [
     { "capability": "postgres todos read", "code": "Db.all", "file": "Main.punk", "line": 67 },
     { "capability": "postgres todos read", "code": "Db.first", "file": "Main.punk", "line": 74 },

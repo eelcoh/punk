@@ -252,13 +252,17 @@ index 56191a0..8d35d4d 100644
 diff --git a/src/capabilities.json b/src/capabilities.json
 --- a/src/capabilities.json
 +++ b/src/capabilities.json
-@@ -9,21 +9,21 @@
+@@ -9,24 +9,24 @@
      }
    },
    "postgres_schema": {
 -    "notes": {"id": { "type": "uuid", "nullable": false }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }, "owner": { "type": "str", "nullable": false }}
 +    "notes": {"id": { "type": "uuid", "nullable": false }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }, "owner": { "type": "str", "nullable": false }, "private": { "type": "bool", "nullable": false }}
    },
+   "postgres_query_ir": [
+-    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":false,\"order\":{\"column\":\"created\",\"descending\":true}}"
++    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\",\"private\"],\"first\":false,\"order\":{\"column\":\"created\",\"descending\":true}}"
+   ],
    "uses": [
 -    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 94 },
 -    { "capability": "postgres notes read", "code": "Db.first", "file": "Main.punk", "line": 101 },

@@ -46,11 +46,18 @@ used by the row decoder.
 For direct reads, the compiler collects an object with `version: 1`,
 `operation: "select"`, the resolved `table` SQL name, ordered
 `columns` SQL names and a Boolean `first`. When true, `first` represents
-the implicit `LIMIT 1` of `Db.first`. This initial compiler path
+the implicit `LIMIT 1` of `Db.first`. The basic form
 collects reads with no pipeline steps and carries no program literals.
 The compiler gathers these objects from the app and its imported program
 modules. The project collection deduplicates exact IR strings and retains
 the order of first discovery.
+
+A read with a single sort by a declared column appends an `order` key
+after `first`. Its object contains the unquoted SQL `column` name and a
+Boolean `descending`, in that order. Unsorted reads omit `order`. The
+renderer validates the column against the table and applies the same
+identifier quoting as for projection columns.
+
 The manifest stores the collected objects as canonical JSON strings in
 `postgres_query_ir`. Using strings preserves the bytes after the outer
 JSON is decoded. The compiler omits the field when no encodings were
@@ -61,8 +68,8 @@ database. Query execution still uses the compiler SQL.
 
 Canonical direct-read JSON is compact UTF-8 with the keys in this order:
 `version`, `operation`, `table`, `columns`, `first`. Every key is present,
-including `first` when false. There is no whitespace outside strings, no
-byte order mark, and no trailing newline. Escape double quotes and
+including `first` when false. Sorted reads append `order`. There is no
+whitespace outside strings, no byte order mark, and no trailing newline. Escape double quotes and
 backslashes, and use the JSON short escapes for backspace, form feed,
 newline, carriage return, and tab. Encode the remaining U+0000–U+001F
 characters as `\u00xx` with lowercase hex digits. Emit all other characters

@@ -16,8 +16,6 @@ pub struct CliArgs {
     pub settings: PathBuf,
     pub workspace: Option<PathBuf>,
     pub greeting: Option<String>,
-    /// Test hook: panic inside `workspace.status` to verify terminal restoration on panic.
-    pub panic_on_status: bool,
     pub help: bool,
 }
 
@@ -27,7 +25,6 @@ impl Default for CliArgs {
             settings: PathBuf::from("settings.json"),
             workspace: None,
             greeting: None,
-            panic_on_status: false,
             help: false,
         }
     }
@@ -63,7 +60,6 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, S
                     .map_err(|_| "--greeting must be valid UTF-8".to_string())?;
                 parsed.greeting = Some(text);
             }
-            "--panic-on-status" => parsed.panic_on_status = true,
             "-h" | "--help" => parsed.help = true,
             other => return Err(format!("unknown argument: {other}")),
         }
@@ -85,12 +81,13 @@ pub struct EffectiveSettings {
     pub workspace: PathBuf,
     pub first_run: bool,
     pub cli_override: bool,
+    pub greeting_override: bool,
 }
 
-/// Reads settings from `cli.settings` (marking `first_run = true` when missing) and applies CLI
-/// overrides so flags always win over the file.
-pub fn load_settings(cli: &CliArgs) -> Result<EffectiveSettings, String> {
-    let (base, first_run) = match std::fs::read_to_string(&cli.settings) {
+/// Reads settings from `cli.settings` (marking `first_run = true` when missing) and returns both
+/// the file's own values and the effective values with CLI overrides applied.
+pub fn load_settings(cli: &CliArgs) -> Result<(FileSettings, EffectiveSettings), String> {
+    let (file, first_run) = match std::fs::read_to_string(&cli.settings) {
         Ok(raw) => {
             let value: serde_json::Value = serde_json::from_str(&raw)
                 .map_err(|e| format!("{}: {e}", cli.settings.display()))?;
@@ -119,7 +116,7 @@ pub fn load_settings(cli: &CliArgs) -> Result<EffectiveSettings, String> {
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
             FileSettings {
-                greeting: "Hello".to_string(),
+                greeting: cli.greeting.clone().unwrap_or_else(|| "Hello".to_string()),
                 workspace: cli.workspace.clone().unwrap_or_else(|| PathBuf::from(".")),
             },
             true,
@@ -127,13 +124,22 @@ pub fn load_settings(cli: &CliArgs) -> Result<EffectiveSettings, String> {
         Err(e) => return Err(format!("{}: {e}", cli.settings.display())),
     };
 
-    let cli_override = cli.greeting.is_some() || cli.workspace.is_some();
-    Ok(EffectiveSettings {
-        greeting: cli.greeting.clone().unwrap_or(base.greeting),
-        workspace: cli.workspace.clone().unwrap_or(base.workspace),
+    let greeting_override = cli.greeting.is_some();
+    let cli_override = greeting_override || cli.workspace.is_some();
+    let effective = EffectiveSettings {
+        greeting: cli
+            .greeting
+            .clone()
+            .unwrap_or_else(|| file.greeting.clone()),
+        workspace: cli
+            .workspace
+            .clone()
+            .unwrap_or_else(|| file.workspace.clone()),
         first_run,
         cli_override,
-    })
+        greeting_override,
+    };
+    Ok((file, effective))
 }
 
 /// Saves settings atomically via a `.part` file and rename so a crash or cancel cannot truncate
@@ -161,6 +167,7 @@ pub fn save_settings_atomic(path: &Path, settings: &FileSettings) -> Result<(), 
 #[derive(Clone)]
 pub struct HostState {
     settings_path: PathBuf,
+    file: FileSettings,
     effective: EffectiveSettings,
     restart: Arc<AtomicBool>,
     panic_on_status: bool,
@@ -169,12 +176,14 @@ pub struct HostState {
 impl HostState {
     pub fn new(
         settings_path: PathBuf,
+        file: FileSettings,
         effective: EffectiveSettings,
         restart: Arc<AtomicBool>,
         panic_on_status: bool,
     ) -> Self {
         Self {
             settings_path,
+            file,
             effective,
             restart,
             panic_on_status,
@@ -186,9 +195,11 @@ impl Commands for HostState {
     fn settings_read(&self, _: &str, _: &Cancel) -> Result<String, String> {
         Ok(serde_json::json!({
             "greeting": self.effective.greeting,
+            "savedGreeting": self.file.greeting,
             "workspace": self.effective.workspace.to_string_lossy(),
             "firstRun": self.effective.first_run,
             "cliOverride": self.effective.cli_override,
+            "greetingOverride": self.effective.greeting_override,
         })
         .to_string())
     }
@@ -200,14 +211,13 @@ impl Commands for HostState {
             .as_str()
             .ok_or_else(|| "missing string field `greeting`".to_string())?
             .to_string();
-        let workspace = value["workspace"]
-            .as_str()
-            .ok_or_else(|| "missing string field `workspace`".to_string())?;
+        // Only overwrite the field the settings screen edits; keep the file's own workspace so a
+        // one-off `--workspace` flag is never persisted into settings.json.
         save_settings_atomic(
             &self.settings_path,
             &FileSettings {
                 greeting,
-                workspace: PathBuf::from(workspace),
+                workspace: self.file.workspace.clone(),
             },
         )?;
         self.restart.store(true, Ordering::SeqCst);
@@ -239,19 +249,32 @@ impl Commands for HostState {
     }
 }
 
+/// Debug-only test hook to verify terminal restoration when a command handler panics.
+fn test_panic_enabled() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var_os("EMBED_DEMO_TEST_PANIC").is_some()
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        false
+    }
+}
+
 /// Builds one instance of the embedded app wired with fresh settings and a restart flag.
 pub fn build_app(
     cli: &CliArgs,
     clock: impl Clock,
     colors: punk_tui::Colors,
 ) -> Result<(punk_tui::App, Arc<AtomicBool>), String> {
-    let effective = load_settings(cli)?;
+    let (file, effective) = load_settings(cli)?;
     let restart = Arc::new(AtomicBool::new(false));
     let host = HostState::new(
         cli.settings.clone(),
+        file,
         effective,
         Arc::clone(&restart),
-        cli.panic_on_status,
+        test_panic_enabled(),
     );
     let app = embed_ui::init(clock)
         .with_colors(colors)

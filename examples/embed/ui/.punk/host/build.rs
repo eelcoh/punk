@@ -114,8 +114,7 @@ fn check_punk_version(punk: &Path) {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     let line = stdout.lines().next().unwrap_or("").trim();
-    if let Some(actual) = line.strip_prefix("punk-lang ") {
-        let actual = actual.trim();
+    if let Some(actual) = line.strip_prefix("punk-lang ").map(str::trim) {
         if actual != expected {
             panic!(
                 "punk compiler version mismatch: expected {expected}, found {actual} ({}). \
@@ -123,10 +122,10 @@ fn check_punk_version(punk: &Path) {
                 punk.display()
             );
         }
-    } else if explicit_pin.is_some() && line != expected {
+    } else if !(explicit_pin.is_some() && !line.is_empty() && line == expected) {
         panic!(
-            "punk compiler version mismatch: expected {expected}, found {line:?} ({}). \
-             Install punk-lang {expected} or set PUNK to that release.",
+            "unexpected output from {} --version: {line:?} (expected \"punk-lang {expected}\"). \
+             Install punk-lang {expected}, or set PUNK_VERSION_PIN to override for an in-tree build.",
             punk.display()
         );
     }

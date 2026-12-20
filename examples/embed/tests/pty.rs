@@ -63,11 +63,15 @@ def run_case(mode, binary, settings_path):
     assert (attrs_before[3] & termios.ICANON) and (attrs_before[3] & termios.ECHO)
 
     cmd = [binary, "--settings", settings_path]
+    env = os.environ.copy()
     if mode == "panic":
-        cmd.append("--panic-on-status")
+        env["EMBED_DEMO_TEST_PANIC"] = "1"
+    else:
+        env.pop("EMBED_DEMO_TEST_PANIC", None)
 
     proc = subprocess.Popen(
         cmd,
+        env=env,
         stdin=slave,
         stdout=slave,
         stderr=slave,

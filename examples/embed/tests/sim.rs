@@ -37,7 +37,6 @@ fn first_run_opens_settings_and_saves() {
         settings: settings.clone(),
         workspace: Some(workspace),
         greeting: None,
-        panic_on_status: false,
         help: false,
     };
 
@@ -56,7 +55,7 @@ fn first_run_opens_settings_and_saves() {
         "saving settings must request a restart"
     );
     assert!(settings.exists(), "saving must create the settings file");
-    let loaded = load_settings(&CliArgs {
+    let (_, loaded) = load_settings(&CliArgs {
         settings: settings.clone(),
         ..CliArgs::default()
     })
@@ -86,7 +85,6 @@ fn cli_override_wins_over_settings_file() {
         settings,
         workspace: None,
         greeting: Some("From CLI".to_string()),
-        panic_on_status: false,
         help: false,
     };
     let (sim, _) = sim_for(&cli);
@@ -103,6 +101,70 @@ fn cli_override_wins_over_settings_file() {
         !screen.contains("Greeting: From file"),
         "file greeting must not override CLI flag:\n{screen}"
     );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn saving_keeps_file_workspace_and_shows_greeting_override_note() {
+    let root = temp_dir("override-save");
+    let settings = root.join("settings.json");
+    let ws_file = root.join("ws-file");
+    let ws_cli = root.join("ws-cli");
+    std::fs::create_dir_all(&ws_file).unwrap();
+    std::fs::create_dir_all(&ws_cli).unwrap();
+    save_settings_atomic(
+        &settings,
+        &FileSettings {
+            greeting: "Initial".to_string(),
+            workspace: ws_file.clone(),
+        },
+    )
+    .unwrap();
+
+    let cli = CliArgs {
+        settings: settings.clone(),
+        workspace: Some(ws_cli),
+        greeting: Some("Hi".to_string()),
+        help: false,
+    };
+
+    let (mut sim1, restart1) = sim_for(&cli);
+    let main_screen = sim1.screen();
+    assert!(main_screen.contains("Greeting: Hi"));
+    assert!(main_screen.contains("(CLI override)"));
+
+    sim1.key('s');
+    let settings_screen = sim1.screen();
+    assert!(
+        settings_screen.contains("--greeting overrides the saved value for this run"),
+        "expected greeting override note on settings screen, got:\n{settings_screen}"
+    );
+
+    // Clear "Initial" (7 chars) and type "Yo", then save and restart.
+    for _ in 0.."Initial".len() {
+        sim1.key(KeyCode::Backspace);
+    }
+    sim1.keys("Yo").key(KeyCode::Enter);
+    assert!(
+        restart1.load(Ordering::SeqCst),
+        "saving settings must request a restart"
+    );
+
+    let (saved, _) = load_settings(&CliArgs {
+        settings: settings.clone(),
+        ..CliArgs::default()
+    })
+    .unwrap();
+    assert_eq!(saved.greeting, "Yo");
+    assert_eq!(
+        saved.workspace, ws_file,
+        "one-off --workspace CLI override must not be persisted into settings.json"
+    );
+
+    // Restarting with the same CLI flags still shows the CLI greeting override.
+    let (sim2, _) = sim_for(&cli);
+    assert!(sim2.screen().contains("Greeting: Hi"));
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -126,7 +188,6 @@ fn save_settings_and_restart_loads_updated_settings() {
         settings,
         workspace: None,
         greeting: None,
-        panic_on_status: false,
         help: false,
     };
 
@@ -172,7 +233,6 @@ fn disappearing_capability_returns_failed_without_hanging() {
         settings,
         workspace: None,
         greeting: None,
-        panic_on_status: false,
         help: false,
     };
     let (mut sim, _) = sim_for(&cli);

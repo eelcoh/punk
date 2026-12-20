@@ -44,25 +44,28 @@ type WorkspaceState
 
 type alias SettingsInfo =
     { greeting : Str
+    , savedGreeting : Str
     , workspace : Str
     , firstRun : Bool
     , cliOverride : Bool
+    , greetingOverride : Bool
     }
 
 
 type alias SaveRequest =
     { greeting : Str
-    , workspace : Str
     }
 
 
 type alias Model =
     { screen : Screen
     , greeting : Str
+    , savedGreeting : Str
     , workspace : Str
     , draftGreeting : Str
     , firstRun : Bool
     , cliOverride : Bool
+    , greetingOverride : Bool
     , workspaceState : WorkspaceState
     , status : Str
     }
@@ -94,10 +97,12 @@ empty : Model
 empty =
     { screen = MainScreen
     , greeting = ""
+    , savedGreeting = ""
     , workspace = ""
     , draftGreeting = ""
     , firstRun = False
     , cliOverride = False
+    , greetingOverride = False
     , workspaceState = Loading
     , status = ""
     }
@@ -114,14 +119,34 @@ readSettings =
         "settings.read"
         (fn _ = "{}")
         (D.parse
-            (D.map4
-                (fn greeting workspace firstRun cliOverride =
-                    { greeting, workspace, firstRun, cliOverride }
+            (D.map5
+                (fn greeting savedGreeting workspace firstRun cliOverride =
+                    { greeting = greeting
+                    , savedGreeting = savedGreeting
+                    , workspace = workspace
+                    , firstRun = firstRun
+                    , cliOverride = cliOverride
+                    }
                 )
                 (D.field "greeting" D.string)
+                (D.field "savedGreeting" D.string)
                 (D.field "workspace" D.string)
                 (D.field "firstRun" D.bool)
                 (D.field "cliOverride" D.bool)
+                |> D.andThen
+                    (fn base =
+                        D.map
+                            (fn greetingOverride =
+                                { greeting = base.greeting
+                                , savedGreeting = base.savedGreeting
+                                , workspace = base.workspace
+                                , firstRun = base.firstRun
+                                , cliOverride = base.cliOverride
+                                , greetingOverride = greetingOverride
+                                }
+                            )
+                            (D.field "greetingOverride" D.bool)
+                    )
             )
         )
 
@@ -130,15 +155,7 @@ saveSettings : Command SaveRequest Bool
 saveSettings =
     Command.define
         "settings.save"
-        (fn req =
-            E.encode
-                0
-                (E.object
-                    [ ("greeting", E.string req.greeting)
-                    , ("workspace", E.string req.workspace)
-                    ]
-                )
-        )
+        (fn req = E.encode 0 (E.object [("greeting", E.string req.greeting)]))
         (D.parse (D.field "saved" D.bool))
 
 
@@ -154,13 +171,22 @@ update : Msg -> Model -> (Model, Cmd Msg)
 update msg model =
     case msg of
         GotSettings (Ok info) ->
+            draft =
+                if info.firstRun then
+                    info.greeting
+
+                else
+                    info.savedGreeting
+
             next =
                 { model
                     | greeting = info.greeting
+                    , savedGreeting = info.savedGreeting
                     , workspace = info.workspace
-                    , draftGreeting = info.greeting
+                    , draftGreeting = draft
                     , firstRun = info.firstRun
                     , cliOverride = info.cliOverride
+                    , greetingOverride = info.greetingOverride
                 }
 
             if info.firstRun then
@@ -213,7 +239,7 @@ onKey key model =
         (MainScreen, Char "s") ->
             ( { model
                 | screen = SettingsScreen
-                , draftGreeting = model.greeting
+                , draftGreeting = model.savedGreeting
                 , status = "Edit greeting and press Enter to save and restart"
                 }
             , Cmd.focus "greeting"
@@ -223,9 +249,7 @@ onKey key model =
             ( { model | status = "Saving settings..." }
             , Command.run
                 saveSettings
-                { greeting = model.draftGreeting
-                , workspace = model.workspace
-                }
+                { greeting = model.draftGreeting }
                 SavedSettings
             )
 
@@ -327,6 +351,13 @@ settingsView model =
         else
             "Update your greeting"
 
+    overrideLine =
+        if model.greetingOverride then
+            Element.el [Font.color muted] (Element.text "Note: --greeting overrides the saved value for this run.")
+
+        else
+            Element.none
+
     Element.column
         [Element.width Element.fill, Element.spacing 1]
         [ Element.text hint
@@ -338,6 +369,7 @@ settingsView model =
                 Just (Input.placeholder [] (Element.text "Greeting"))
             , label = Input.labelLeft [] (Element.text "Greeting: ")
             }
+        , overrideLine
         ]
 
 

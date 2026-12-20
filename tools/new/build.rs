@@ -87,6 +87,29 @@ fn main() {
     let json = std::fs::read_to_string(&capabilities).unwrap_or_else(|_| "{}".to_owned());
     std::fs::write(out.join("capabilities.json"), json).unwrap();
 
+    if platform == "tui" {
+        // The app's host commands ([tui.commands] in punk.toml, ADR 0028): the `Commands` trait
+        // that src/lib.rs includes.
+        let commands = out.join("commands.rs");
+        let status = Command::new(punk_project(&punk))
+            .current_dir(&app_dir)
+            .arg(&punk)
+            .arg("tui-commands")
+            .arg(&commands)
+            .status()
+            .unwrap_or_else(|e| {
+                panic!(
+                    "could not run punk-project next to {} ({e})",
+                    punk.display()
+                )
+            });
+        assert!(
+            status.success(),
+            "punk could not write {}",
+            commands.display()
+        );
+    }
+
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=app");
     if platform == "server" && target == "arm64glibc" {
@@ -96,6 +119,30 @@ fn main() {
         // Roc entries through punk-server, after it scans the app crate.
         // List the archive again at the end of the integration test link.
         println!("cargo:rustc-link-arg-tests={}", archive.display());
+    }
+}
+
+/// `punk-project`, which writes the host commands: next to the compiler (`libexec/punk`), or in
+/// `../libexec` of the `punk` command (`bin/punk`, also when it is found on the PATH).
+fn punk_project(punk: &std::path::Path) -> PathBuf {
+    let found = if punk.components().count() > 1 {
+        punk.to_path_buf()
+    } else {
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|dir| dir.join(punk))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| punk.to_path_buf())
+    };
+    let real = found.canonicalize().unwrap_or(found);
+    let dir = real
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .to_path_buf();
+    let sibling = dir.join("punk-project");
+    if sibling.is_file() {
+        sibling
+    } else {
+        dir.join("../libexec/punk-project")
     }
 }
 

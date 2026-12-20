@@ -12,6 +12,7 @@ the checks that show the task is done.
 | [`punk-migration`](punk-migration/SKILL.md) | changing a `table`: columns, renames, policies |
 | [`punk-port-api`](punk-port-api/SKILL.md) | porting an HTTP JSON API from Go, Node, Flask, Rust, Gleam, or Roc to punk |
 | [`punk-tui-screen`](punk-tui-screen/SKILL.md) | adding a screen or a key to a terminal app |
+| [`punk-tui-host-command`](punk-tui-host-command/SKILL.md) | letting the program that runs a terminal app do work for it: a host command, or a job with progress |
 
 To use them in a project, copy (or link) the folders into the agent's skill
 folder, such as `.claude/skills/` for Claude Code. `templates/<platform>/AGENTS.md`

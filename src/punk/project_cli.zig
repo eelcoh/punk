@@ -4,8 +4,9 @@ const std = @import("std");
 const capabilities = @import("capabilities.zig");
 const project_run = @import("roc/project_run.zig");
 const toml = @import("toml.zig");
+const tui_commands = @import("tui_commands.zig");
 
-const Command = enum { run, build, @"test", @"scaffold-name", @"platform-name" };
+const Command = enum { run, build, @"test", @"scaffold-name", @"platform-name", @"tui-commands" };
 const Host = enum { server, tui };
 
 pub fn main(init: std.process.Init) void {
@@ -19,7 +20,9 @@ fn run(init: std.process.Init) !void {
     if (args.len < 3) fail("expected a project command", .{});
     const compiler = args[1];
     const command = std.meta.stringToEnum(Command, args[2]) orelse fail("unknown project command {s}", .{args[2]});
-    if (command != .run and args.len != 3) fail("expected only a project command", .{});
+    if (command == .@"tui-commands") {
+        if (args.len != 4) fail("expected the path of the commands.rs to write", .{});
+    } else if (command != .run and args.len != 3) fail("expected only a project command", .{});
     const app_args = try arena.alloc([]const u8, args.len - 3);
     for (app_args, args[3..]) |*dest, arg| dest.* = arg;
     const command_name = @tagName(command);
@@ -38,6 +41,15 @@ fn run(init: std.process.Init) !void {
         var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
         try stdout.interface.print("{s}\n", .{manifest.platform orelse "package"});
         return stdout.interface.flush();
+    }
+    if (command == .@"tui-commands") {
+        // The host crate's build.rs: the Rust of [tui.commands] (ADR 0028).
+        if (!std.mem.eql(u8, manifest.platform orelse "", "tui")) fail("host commands are for an app on the tui platform", .{});
+        const out = args[3];
+        const rust = try tui_commands.rust(arena, manifest.commands orelse &.{});
+        const old: ?[]const u8 = cwd.readFileAlloc(io, out, arena, .limited(16 * 1024 * 1024)) catch null;
+        if (old != null and std.mem.eql(u8, old.?, rust)) return;
+        return cwd.writeFile(io, .{ .sub_path = out, .data = rust });
     }
     if (command == .@"scaffold-name") {
         if (!std.mem.eql(u8, manifest.platform orelse "", "server"))

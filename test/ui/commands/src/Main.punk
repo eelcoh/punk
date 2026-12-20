@@ -1,0 +1,193 @@
+module Main exposing (Model, Msg, main)
+
+import Platform.Tui
+import Platform.Cmd
+import Platform.Sub
+import Platform.Command
+import Platform.Element
+import Json.Decode as D
+import Json.Encode as E
+
+
+{-| The commands fixture of the conformance suite (ADR 0028): host
+commands and jobs, with the replies written down as lines on the screen.
+The tests give it fake handlers.
+
+- u: `echo.upper` with "hi"; b: `echo.broken` (a reply that doesn't decode)
+- c: start the job `files.copy` under "copy", for 5 files
+- x: cancel "copy"; k: start it, and cancel it when its progress reaches 5
+- d: start "copy" twice at once (the second supersedes the first)
+- w: start the serial job `device.write` under "write", and cancel it at
+  once (it never starts)
+-}
+
+type alias Model =
+    { log : List Str
+    , cancelAt : Int
+    }
+
+
+type Msg
+    = Pressed Tui.Key
+    | Echoed (Result Str Command.Error)
+    | Copying (Command.Update Int Int)
+    | Writing (Command.Update Int Int)
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ({ log = [], cancelAt = 0 }, Cmd.none)
+
+
+-- COMMANDS
+
+echo : Command Str Str
+echo =
+    Command.define "echo.upper" encodeText (D.parse (D.field "text" D.string))
+
+
+broken : Command Str Str
+broken =
+    Command.define "echo.broken" encodeText (D.parse (D.field "text" D.string))
+
+
+copy : Command.Job Int Int Int
+copy =
+    Command.job
+        "files.copy"
+        encodeCount
+        (D.parse (D.field "done" D.int))
+        (D.parse (D.field "copied" D.int))
+
+
+write : Command.Job Int Int Int
+write =
+    Command.job
+        "device.write"
+        encodeCount
+        (D.parse (D.field "done" D.int))
+        (D.parse (D.field "copied" D.int))
+
+
+encodeText : Str -> Str
+encodeText text =
+    E.encode 0 (E.object [("text", E.string text)])
+
+
+encodeCount : Int -> Str
+encodeCount count =
+    E.encode 0 (E.object [("count", E.int count)])
+
+
+-- UPDATE
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        Pressed (Char "u") ->
+            (model, Command.run echo "hi" Echoed)
+
+        Pressed (Char "b") ->
+            (model, Command.run broken "hi" Echoed)
+
+        Pressed (Char "c") ->
+            (model, Command.start "copy" copy 5 Copying)
+
+        Pressed (Char "k") ->
+            ({ model | cancelAt = 5 }, Command.start "copy" copy 5 Copying)
+
+        Pressed (Char "x") ->
+            (model, Command.cancel "copy")
+
+        Pressed (Char "d") ->
+            ( model
+            , Cmd.batch
+                [ Command.start "copy" copy 2 Copying
+                , Command.start "copy" copy 4 Copying
+                ]
+            )
+
+        Pressed (Char "w") ->
+            ( model
+            , Cmd.batch
+                [Command.start "write" write 1 Writing, Command.cancel "write"]
+            )
+
+        Pressed (Char "q") ->
+            (model, Cmd.quit)
+
+        Pressed _ ->
+            (model, Cmd.none)
+
+        Echoed result ->
+            (note ("echo " ++ errorText result) model, Cmd.none)
+
+        Copying (Progress done) ->
+            if done == model.cancelAt then
+                ( note ("copy progress " ++ String.fromInt done) model
+                , Command.cancel "copy"
+                )
+
+            else
+                (note ("copy progress " ++ String.fromInt done) model, Cmd.none)
+
+        Copying (Done result) ->
+            (note ("copy " ++ countText result) model, Cmd.none)
+
+        Writing (Progress done) ->
+            (note ("write progress " ++ String.fromInt done) model, Cmd.none)
+
+        Writing (Done result) ->
+            (note ("write " ++ countText result) model, Cmd.none)
+
+
+note : Str -> Model -> Model
+note line model =
+    { model | log = model.log ++ [line] }
+
+
+errorText : Result Str Command.Error -> Str
+errorText result =
+    case result of
+        Ok text ->
+            "ok " ++ text
+
+        Err why ->
+            whyText why
+
+
+countText : Result Int Command.Error -> Str
+countText result =
+    case result of
+        Ok n ->
+            "done " ++ String.fromInt n
+
+        Err why ->
+            whyText why
+
+
+whyText : Command.Error -> Str
+whyText why =
+    case why of
+        Failed reason ->
+            "failed: " ++ reason
+
+        BadReply _ ->
+            "bad reply"
+
+        Cancelled ->
+            "cancelled"
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.onKey Pressed
+
+
+view : Model -> Element Msg
+view model =
+    Element.column [] (List.map Element.text model.log)

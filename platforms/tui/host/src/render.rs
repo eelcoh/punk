@@ -253,13 +253,14 @@ fn size(a: &crate::frame::Attr) -> layout::Size {
 }
 
 /// Draws the frame in `area`, keeping scroll offsets in `scroll` between frames.
+/// Draws the frame, and gives where each element with an `Element.id` ended up.
 pub fn draw(
     frame: &Frame,
     focus: Focus,
     area: Rect,
     buf: &mut Buffer,
     scroll: &mut layout::Scroll,
-) {
+) -> HashMap<String, layout::Rect> {
     if let Some(error) = &frame.error {
         let line = format!("punk: the view can't be drawn: {error}");
         buf.set_stringn(
@@ -269,10 +270,10 @@ pub fn draw(
             usize::from(area.width),
             Style::default().fg(Color::Red),
         );
-        return;
+        return HashMap::new();
     }
     if frame.nodes.is_empty() {
-        return;
+        return HashMap::new();
     }
     let (root, roles) = tree(frame);
     let screen = layout::Rect::new(
@@ -291,6 +292,27 @@ pub fn draw(
         focus,
     };
     painter.paint(&placed, Style::default(), buf);
+    let mut rects = HashMap::new();
+    ids(frame, &roles, &placed, &mut rects);
+    rects
+}
+
+/// The rects of the elements with an id: of the outermost layout node an element became (the
+/// wrapper of a labelled input).
+fn ids(
+    frame: &Frame,
+    roles: &[Role],
+    placed: &layout::Placed,
+    out: &mut HashMap<String, layout::Rect>,
+) {
+    if let Some(role) = roles.get(placed.id)
+        && let Some(id) = frame.nodes.get(role.node).and_then(|n| n.id())
+    {
+        out.entry(id.to_string()).or_insert(placed.rect);
+    }
+    for child in &placed.children {
+        ids(frame, roles, child, out);
+    }
 }
 
 fn index<'a>(node: &'a layout::Node, next: &mut usize, out: &mut HashMap<usize, &'a layout::Node>) {

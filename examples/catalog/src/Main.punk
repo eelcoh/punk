@@ -1,0 +1,430 @@
+module Main exposing (Model, Msg, main)
+
+import Platform.Tui
+import Platform.Cmd
+import Platform.Sub
+import Platform.Command
+import Platform.Element
+import Platform.Font
+import Platform.Background
+import Platform.Border
+import Json.Decode as D
+import Json.Encode as E
+
+
+{-| A catalog of files, and copying the marked ones: the app of the tutorial
+"Ask the host" (docs/tutorial). The program that runs the app does the
+work, as two host commands in punk.toml:
+
+- `catalog.page` gives the files a page at a time; the app asks for the
+  next page when one arrives, so the list fills while the rest is read.
+- `files.copy` is a job: it copies the marked files one at a time and
+  reports its progress; x stops it.
+
+A page that can't be read is not the end: the app shows why and r reads on
+from where it stopped. Keys: ↑↓ move, Space marks, c copies the marked
+files, x stops the copying, r reads again, q quits.
+-}
+
+-- ANCHOR: model
+type alias Entry =
+    { name : Str
+    , size : Int
+    }
+
+
+-- Reading the catalog: still busy, done, or stopped by an error.
+type Reading
+    = Busy
+    | Complete
+    | Broken Str
+
+
+type alias Model =
+    { entries : List Entry
+    , reading : Reading
+    , selected : Int
+    , marked : List Str
+    , copying : Bool
+    , status : Str
+    }
+
+
+type Msg
+    = Pressed Tui.Key
+    | GotPage (Result Page Command.Error)
+    | Copied (Command.Update Progress Int)
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    (empty, readFrom 0)
+
+
+empty : Model
+empty =
+    { entries = []
+    , reading = Busy
+    , selected = 0
+    , marked = []
+    , copying = False
+    , status = ""
+    }
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.onKey Pressed
+
+
+-- ANCHOR_END: model
+
+-- ANCHOR: commands
+-- One page of the catalog: its files, and whether more come after them.
+type alias Page =
+    { entries : List Entry
+    , more : Bool
+    }
+
+
+-- How far the copying is: `done` of `total` files.
+type alias Progress =
+    { done : Int
+    , total : Int
+    }
+
+
+-- The files from index `from` on, a page at a time.
+catalogPage : Command Int Page
+catalogPage =
+    Command.define
+        "catalog.page"
+        (fn from = E.encode 0 (E.object [("from", E.int from)]))
+        (D.parse
+            (D.map2
+                (fn entries more = { entries, more })
+                (D.field "entries" (D.list entry))
+                (D.field "more" D.bool)
+            )
+        )
+
+
+entry : D.Decoder Entry
+entry =
+    D.map2
+        (fn name size = { name, size })
+        (D.field "name" D.string)
+        (D.field "size" D.int)
+
+
+-- Copies the files (by name), one at a time, with progress after each.
+copyFiles : Command.Job (List Str) Progress Int
+copyFiles =
+    Command.job
+        "files.copy"
+        (fn names = E.encode 0 (E.object [("files", E.list E.string names)]))
+        (D.parse
+            (D.map2
+                (fn done total = { done, total })
+                (D.field "done" D.int)
+                (D.field "total" D.int)
+            )
+        )
+        (D.parse (D.field "copied" D.int))
+
+
+readFrom : Int -> Cmd Msg
+readFrom from =
+    Command.run catalogPage from GotPage
+
+
+-- ANCHOR_END: commands
+
+-- ANCHOR: update
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        GotPage (Ok page) ->
+            next =
+                addPage page model
+
+            if page.more then
+                (next, readFrom (List.length next.entries))
+
+            else
+                (next, Cmd.none)
+
+        GotPage (Err why) ->
+            ({ model | reading = Broken (errorText why) }, Cmd.none)
+
+        Copied (Progress p) ->
+            ({ model | status = "Copying ${String.fromInt p.done} of ${String.fromInt p.total}… (x stops)" }, Cmd.none)
+
+        Copied (Done result) ->
+            (copied result { model | copying = False }, Cmd.none)
+
+        Pressed key ->
+            press key model
+
+
+press : Tui.Key -> Model -> (Model, Cmd Msg)
+press key model =
+    case key of
+        Char "q" ->
+            (model, Cmd.quit)
+
+        Up ->
+            (select (model.selected - 1) model, Cmd.none)
+
+        Down ->
+            (select (model.selected + 1) model, Cmd.none)
+
+        Char " " ->
+            (toggle model, Cmd.none)
+
+        Char "c" ->
+            copyMarked model
+
+        Char "x" ->
+            (model, if model.copying then Command.cancel "copy" else Cmd.none)
+
+        Char "r" ->
+            readAgain model
+
+        _ ->
+            (model, Cmd.none)
+
+
+copyMarked : Model -> (Model, Cmd Msg)
+copyMarked model =
+    if model.copying then
+        (model, Cmd.none)
+
+    else if List.isEmpty model.marked then
+        ({ model | status = "Mark files to copy first (Space)." }, Cmd.none)
+
+    else
+        ( { model | copying = True, status = "Copying…" }
+        , Command.start "copy" copyFiles model.marked Copied
+        )
+
+
+-- After an error, read on from where it stopped; else read it all again.
+readAgain : Model -> (Model, Cmd Msg)
+readAgain model =
+    case model.reading of
+        Busy ->
+            (model, Cmd.none)
+
+        Broken _ ->
+            ({ model | reading = Busy }, readFrom (List.length model.entries))
+
+        Complete ->
+            ({ model | entries = [], selected = 0, reading = Busy }, readFrom 0)
+
+
+-- ANCHOR_END: update
+
+-- ANCHOR: changes
+-- A page at the end of the list; the last page ends the reading.
+addPage : Page -> Model -> Model
+addPage page model =
+    { model
+        | entries = model.entries ++ page.entries
+        , reading = if page.more then Busy else Complete
+    }
+
+
+copied : Result Int Command.Error -> Model -> Model
+copied result model =
+    case result of
+        Ok count ->
+            { model | marked = [], status = "Copied ${String.fromInt count} files." }
+
+        Err Cancelled ->
+            { model | status = "Copying stopped." }
+
+        Err why ->
+            { model | status = "Copying failed: ${errorText why}" }
+
+
+errorText : Command.Error -> Str
+errorText why =
+    case why of
+        Failed reason ->
+            reason
+
+        BadReply reason ->
+            "the answer can't be read (${reason})"
+
+        Cancelled ->
+            "stopped"
+
+
+toggle : Model -> Model
+toggle model =
+    case List.head (List.drop model.selected model.entries) of
+        Just e ->
+            if List.member e.name model.marked then
+                { model | marked = List.filter (fn name = name /= e.name) model.marked }
+
+            else
+                { model | marked = model.marked ++ [e.name] }
+
+        Nothing ->
+            model
+
+
+select : Int -> Model -> Model
+select i model =
+    { model | selected = max 0 (min (List.length model.entries - 1) i) }
+
+
+-- A size as people read it: bytes, KiB or MiB.
+sizeText : Int -> Str
+sizeText bytes =
+    if bytes < 1024 then
+        "${String.fromInt bytes} B"
+
+    else if bytes < 1024 * 1024 then
+        "${String.fromInt (bytes // 1024)} KiB"
+
+    else
+        "${String.fromInt (bytes // (1024 * 1024))} MiB"
+
+
+-- ANCHOR_END: changes
+
+-- ANCHOR: view
+view : Model -> Element Msg
+view model =
+    Element.column [Element.width Element.fill, Element.height Element.fill]
+        [ Element.el [Font.bold] (Element.text "Catalog")
+        , Element.el
+            [ Element.width Element.fill
+            , Element.height Element.fill
+            , Border.width 1
+            , Border.title (title model)
+            ]
+            (Element.column
+                [ Element.width Element.fill
+                , Element.height Element.fill
+                , Element.scrollbarY
+                ]
+                (List.indexedMap (entryLine model) model.entries)
+            )
+        , Element.el
+            [ Element.height (Element.px 16)
+            , Font.color yellow
+            ]
+            (Element.text (statusText model))
+        , Element.el [Font.color gray] (Element.text "Space mark · c copy · x stop · r reread · q quit")
+        ]
+
+
+title : Model -> Str
+title model =
+    count =
+        String.fromInt (List.length model.entries)
+
+    case model.reading of
+        Busy ->
+            " ${count} files, reading… "
+
+        Complete ->
+            " ${count} files "
+
+        Broken _ ->
+            " ${count} files, stopped "
+
+
+-- An error of the reading comes first: the user can do something about it.
+statusText : Model -> Str
+statusText model =
+    case model.reading of
+        Broken why ->
+            "Can't read the catalog: ${why}. r reads on."
+
+        _ ->
+            model.status
+
+
+entryLine : Model -> Int -> Entry -> Element Msg
+entryLine model index e =
+    mark =
+        if List.member e.name model.marked then
+            Element.el [Font.color green] (Element.text "✓ ")
+
+        else
+            Element.text "  "
+
+    line =
+        Element.row [Element.width Element.fill]
+            [ mark
+            , Element.el [Element.width Element.fill] (Element.text e.name)
+            , Element.text (sizeText e.size)
+            ]
+
+    if index == model.selected then
+        Element.el
+            [ Element.width Element.fill
+            , Element.inView
+            , Background.color blue
+            , Font.color white
+            ]
+            line
+
+    else
+        line
+
+
+green : Element.Color
+green =
+    Element.rgb255 0 205 0
+
+
+yellow : Element.Color
+yellow =
+    Element.rgb255 205 205 0
+
+
+gray : Element.Color
+gray =
+    Element.rgb255 127 127 127
+
+
+white : Element.Color
+white =
+    Element.rgb255 255 255 255
+
+
+blue : Element.Color
+blue =
+    Element.rgb255 0 95 135
+
+
+-- ANCHOR_END: view
+
+-- ANCHOR: tests
+-- Tests next to the code: `punk test src/Main.punk` runs them.
+expect (addPage { entries = [{ name = "a.txt", size = 3 }], more = True } empty).reading == Busy
+
+
+expect (addPage { entries = [], more = False } empty).reading == Complete
+
+
+expect (toggle (addPage { entries = [{ name = "a.txt", size = 3 }], more = False } empty)).marked == ["a.txt"]
+
+
+expect sizeText 512 == "512 B"
+
+
+expect sizeText 2048 == "2 KiB"
+
+
+expect sizeText (3 * 1024 * 1024) == "3 MiB"
+-- ANCHOR_END: tests

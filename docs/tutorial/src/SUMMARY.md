@@ -30,6 +30,7 @@
 # A terminal app
 
 - [A shopping list in the terminal](tui.md)
+- [Ask the host: a catalog of files](tui-commands.md)
 
 # Reference
 

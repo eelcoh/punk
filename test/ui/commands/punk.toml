@@ -1,0 +1,34 @@
+# What this app may do. The compiler checks that the code stays inside
+# it (rule P501): a feature that needs more is a change to this file,
+# which a person reviews. `punk check --schema` writes what the code
+# uses now to capabilities.json.
+
+[app]
+name = "ui-commands"
+platform = "tui"
+main = "src/Main.punk"
+
+[packages]
+Json = "json"
+
+[capabilities]
+clock = false
+random = false
+log = false
+kv = false
+files = "none"
+
+# What the program that runs the app does for it (ADR 0028).
+[tui.commands]
+"echo.upper" = {}
+"echo.broken" = {}
+"files.copy" = { progress = true }
+"device.write" = { progress = true, serial = true }
+
+# Limits: the server applies request-memory and request-body, the deploy
+# memory and request-timeout.
+# [limits]
+# memory = "128Mi"
+# request-memory = "32Mi"
+# request-timeout = "5s"
+# request-body = "1Mi"

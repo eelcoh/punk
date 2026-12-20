@@ -7,8 +7,12 @@ import Platform.Element
 import Platform.Font
 import Platform.Background
 import Platform.Border
+import Platform.Events
+import Platform.Input
 import Platform.File
+import Platform.Command
 import Json.Decode as D
+import Json.Encode as E
 
 
 {-| The library view of crossload (github.com/eelcoh/crossload), in punk.
@@ -23,10 +27,14 @@ whether it is on the computer (L), the Kobo (K) and the CrossPoint reader
   clear them when they are all marked already
 - s: sort by title, then author, then series
 - /: search titles, authors and series (`author:`, `title:` and `series:`
-  search one field); Esc or Enter leaves the search, Ctrl+U clears it
+  search one field) in a text input; Esc or Enter leaves the search,
+  Ctrl+U clears it
+- c: copy the marked books to the Kobo; x stops the copying
 - r: read the library again; q or Esc: quit
 
-Marked books stay marked when a search hides them.
+Marked books stay marked when a search hides them. The program that runs
+the app does the copying (the host command `books.copy` in punk.toml): the
+app asks for it and shows its progress.
 -}
 
 main =
@@ -61,7 +69,13 @@ type alias Model =
     , searching : Bool
     , status : Str
     , width : Int
+    , copying : Bool
     }
+
+
+{-| How far the copying is: `done` of `total` books. -}
+type alias Progress =
+    { done : Int, total : Int }
 
 
 init : (Model, Cmd Msg)
@@ -74,6 +88,7 @@ init =
         , searching = False
         , status = "Reading the library…"
         , width = 80
+        , copying = False
         }
     , File.read "library.json" Loaded
     )
@@ -84,8 +99,10 @@ init =
 type Msg
     = Loaded (Result Str Str)
     | Pressed Tui.Key
-    | Pasted Str
+    | Searched Str
+    | LeftSearch
     | Resized Int Int
+    | Copied (Command.Update Progress Int)
 
 
 update : Msg -> Model -> (Model, Cmd Msg)
@@ -105,24 +122,25 @@ update msg model =
         Resized width _ ->
             ({ model | width = width }, Cmd.none)
 
-        Pasted text ->
-            if model.searching then
-                (search (model.query ++ text) model, Cmd.none)
+        Searched query ->
+            (search query model, Cmd.none)
 
-            else
-                (model, Cmd.none)
+        LeftSearch ->
+            ({ model | searching = False }, Cmd.blur)
 
         Pressed key ->
-            if model.searching then
-                searchKey key model
+            listKey key model
 
-            else
-                listKey key model
+        Copied (Progress p) ->
+            ({ model | status = "Copying ${String.fromInt p.done} of ${String.fromInt p.total} to the Kobo… (x stops)" }, Cmd.none)
+
+        Copied (Done result) ->
+            (copied result { model | copying = False }, Cmd.none)
 
 
 subscriptions : Model -> Sub Msg
 subscriptions _ =
-    Sub.batch [Sub.onKey Pressed, Sub.onPaste Pasted, Sub.onResize Resized]
+    Sub.batch [Sub.onKey Pressed, Sub.onResize Resized]
 
 
 listKey : Tui.Key -> Model -> (Model, Cmd Msg)
@@ -138,7 +156,7 @@ listKey key model =
             (model, Cmd.quit)
 
         Char "/" ->
-            ({ model | searching = True }, Cmd.none)
+            ({ model | searching = True }, Cmd.focus "search")
 
         Char "s" ->
             (resort (nextSort model.sort) model, Cmd.none)
@@ -152,33 +170,32 @@ listKey key model =
         Char "r" ->
             ({ model | status = "Reading the library…" }, File.read "library.json" Loaded)
 
+        Char "c" ->
+            copyMarked model
+
+        Char "x" ->
+            (model, if model.copying then Command.cancel "copy" else Cmd.none)
+
         _ ->
             (move key model, Cmd.none)
 
 
-searchKey : Tui.Key -> Model -> (Model, Cmd Msg)
-searchKey key model =
+{-| The keys of the search input that are not text: Esc and Enter leave
+it, Ctrl+U clears it. Arrows and Page Up/Down pass on to the list. -}
+searchKey : Tui.Key -> Maybe Msg
+searchKey key =
     case key of
         Esc ->
-            ({ model | searching = False }, Cmd.none)
+            Just LeftSearch
 
         Enter ->
-            ({ model | searching = False }, Cmd.none)
-
-        Ctrl "c" ->
-            (model, Cmd.quit)
+            Just LeftSearch
 
         Ctrl "u" ->
-            (search "" model, Cmd.none)
-
-        Backspace ->
-            (search (dropLast model.query) model, Cmd.none)
-
-        Char c ->
-            (search (model.query ++ c) model, Cmd.none)
+            Just (Searched "")
 
         _ ->
-            (move key model, Cmd.none)
+            Nothing
 
 
 move : Tui.Key -> Model -> Model
@@ -274,6 +291,66 @@ markShown model =
 
     else
         { model | marked = model.marked ++ List.filter (fn id = not (List.member id model.marked)) ids }
+
+
+-- COPYING
+
+{-| Copies the books (by id) to the Kobo: a job of the program that runs
+the app, on its serial queue, with progress as it goes. -}
+copyBooks : Command.Job (List Str) Progress Int
+copyBooks =
+    Command.job
+        "books.copy"
+        (fn ids = E.encode 0 (E.object [("books", E.list E.string ids)]))
+        (D.parse
+            (D.map2
+                (fn done total = { done, total })
+                (D.field "done" D.int)
+                (D.field "total" D.int)
+            )
+        )
+        (D.parse (D.field "copied" D.int))
+
+
+copyMarked : Model -> (Model, Cmd Msg)
+copyMarked model =
+    if List.isEmpty model.marked then
+        ({ model | status = "Mark the books to copy first (Space)." }, Cmd.none)
+
+    else
+        ( { model | copying = True, status = "Copying ${String.fromInt (List.length model.marked)} books to the Kobo…" }
+        , Command.start "copy" copyBooks model.marked Copied
+        )
+
+
+{-| The end of the copying: the books it copied are on the Kobo now. -}
+copied : Result Int Command.Error -> Model -> Model
+copied result model =
+    case result of
+        Ok count ->
+            { model
+                | books =
+                    List.map
+                        (fn b =
+                            if List.member b.id model.marked then
+                                { b | kobo = True }
+
+                            else
+                                b
+                        )
+                        model.books
+                , marked = []
+                , status = "Copied ${String.fromInt count} books to the Kobo."
+            }
+
+        Err Cancelled ->
+            { model | status = "Copying stopped." }
+
+        Err (Failed why) ->
+            { model | status = "Copying failed: ${why}" }
+
+        Err (BadReply why) ->
+            { model | status = "The answer of the copying can't be read: ${why}" }
 
 
 -- QUERIES
@@ -413,18 +490,23 @@ view model =
             , Font.color yellow
             ]
             (Element.text model.status)
-        , Element.el [Font.color gray] (Element.text "↑↓ move · Space mark · a all · s sort · / search · q quit")
+        , Element.el [Font.color gray] (Element.text "Space mark · a all · s sort · / search · c copy · q quit")
         ]
 
 
 infoLine : Model -> Int -> Int -> Element Msg
 infoLine model count total =
     if model.searching then
-        Element.row []
-            [ Element.el [Font.color cyan] (Element.text "/")
-            , Element.text model.query
-            , Element.el [Font.color cyan] (Element.text "▏")
+        Input.text
+            [ Element.id "search"
+            , Element.width Element.fill
+            , Events.onKey searchKey
             ]
+            { onChange = Searched
+            , text = model.query
+            , placeholder = Nothing
+            , label = Input.labelLeft [Font.color cyan] (Element.text "/")
+            }
 
     else
         matching =
@@ -593,19 +675,6 @@ takeBytes n text =
         |> List.take n
         |> Str.fromUtf8
         |> Result.withDefault text
-
-
-{-| The text without its last character (which can take up to four bytes). -}
-dropLast : Str -> Str
-dropLast text =
-    bytes =
-        Str.toUtf8 text
-
-    List.range 1 4
-        |> List.filterMap
-            (fn n = Str.fromUtf8 (List.take (List.length bytes - n) bytes))
-        |> List.head
-        |> Maybe.withDefault ""
 
 
 indexOf : (a -> Bool) -> List a -> Maybe Int

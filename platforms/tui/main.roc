@@ -7,7 +7,7 @@ platform ""
             subscriptions : model -> Sub(msg),
         }
     }
-    exposes [Tui, Cmd, Sub, View, File, Clock, Element, Font, Background, Border, Events, Input]
+    exposes [Tui, Cmd, Sub, View, File, Clock, Command, Element, Font, Background, Border, Events, Input]
     packages {}
     provides {
         "roc_tui_init": init_for_host,
@@ -33,6 +33,7 @@ import Sub
 import View
 import File
 import Clock
+import Command
 import Element
 import Font
 import Background
@@ -49,16 +50,15 @@ State : {
     handlers : List(Element.Handler(Msg)),
     model : Model,
     next : U64,
-    waiting : List({ id : U64, reply : Cmd.Reply -> Msg }),
+    waiting : List(Cmd.Waiting(Msg)),
 }
 
-## What the host gets back after each step: the work to do (one line each,
-## see `Cmd.to_host`), the new state, the timers to run (see `Sub.to_host`),
+## What the host gets back after each step: what to do (see `Cmd.to_host`), the new state, the timers to run (see `Sub.to_host`),
 ## the screen as a frame (see `Element.frame`), and whether a key was used
 ## (see `update_for_host`).
 Step : {
     attrs : List({ a : I64, b : I64, tag : U8, text : Str }),
-    cmds : Str,
+    cmds : List(Cmd.Host),
     frame : U64,
     nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }),
     state : Box(State),
@@ -70,7 +70,8 @@ Step : {
 init_for_host : {} -> Step
 init_for_host = |{}| {
     (model, cmd) = main.init
-    step({ frame: 0, handlers: [], model, next: 0, waiting: [] }, cmd)
+    sent = Cmd.to_host(cmd, [], 0)
+    drain({ frame: 0, handlers: [], model, next: sent.next, waiting: sent.waiting }, sent.now, sent.host)
 }
 
 ## A key, a paste or a resize (see `Tui.event_from_host`). A key goes first
@@ -97,7 +98,7 @@ update_for_host = |boxed, kind, text, code, mods, width, height, frame, keys, fo
             }) else Nothing
             match handled {
                 Just(msg) => update_all(state, [msg])
-                Nothing => if focus_takes { ..step(state, Cmd.none()), used: False } else update_all(state, Sub.key_msgs(subs, key))
+                Nothing => if focus_takes { ..step(state, []), used: False } else update_all(state, Sub.key_msgs(subs, key))
             }
         }
     }
@@ -124,45 +125,56 @@ tick_for_host = |boxed, ms, now| {
     update_all(state, Sub.tick_msgs((main.subscriptions)(state.model), ms, now))
 }
 
-## The host's answer to the work it was given under `id`.
-reply_for_host : Box(State), U64, Bool, Str -> Step
-reply_for_host = |boxed, id, ok, text| {
+## An answer of the host to the work it was given under `id`: in `phase`
+## (`Cmd.phase_progress`, `phase_done` or `phase_failed`) with its text. An
+## answer nobody waits for (to work that was cancelled or superseded)
+## changes nothing.
+reply_for_host : Box(State), U64, U8, Str -> Step
+reply_for_host = |boxed, id, phase, text| {
     state = Box.unbox(boxed)
     match List.find_first(state.waiting, |w| w.id == id) {
         Ok(w) => {
-            waiting = List.keep_if(state.waiting, |other| other.id != id)
-            update_all({ ..state, waiting }, [(w.reply)({ ok, text })])
+            # Progress keeps the work waiting; anything else ends it.
+            waiting = if phase == Cmd.phase_progress state.waiting else List.drop_if(state.waiting, |other| other.id == id)
+            match (w.reply)(if phase > Cmd.phase_failed Cmd.phase_failed else phase, text) {
+                Msg(msg) => update_all({ ..state, waiting }, [msg])
+                Skip => update_all({ ..state, waiting }, [])
+            }
         }
-        # An answer nobody waits for: nothing changes.
-        Err(_) => step(state, Cmd.none())
+        Err(_) => step(state, [])
     }
 }
 
-## The app's update for each of these messages in turn, and all their work.
+## The app's update for each of these messages in turn, and for the
+## messages its commands give at once (a cancelled job's `Done`); all their
+## work goes to the host.
 update_all : State, List(Msg) -> Step
-update_all = |state, msgs| {
-    (model, cmds) = List.fold(
-        msgs,
-        (state.model, []),
-        |(m, cs), msg| {
-            (next, cmd) = (main.update)(msg, m)
-            (next, List.append(cs, cmd))
-        },
-    )
-    step({ ..state, model }, Cmd.batch(cmds))
+update_all = |state, msgs| drain(state, msgs, [])
+
+drain : State, List(Msg), List(Cmd.Host) -> Step
+drain = |state, msgs, host| match List.first(msgs) {
+    Ok(msg) => {
+        (model, cmd) = (main.update)(msg, state.model)
+        sent = Cmd.to_host(cmd, state.waiting, state.next)
+        drain(
+            { ..state, model, waiting: sent.waiting, next: sent.next },
+            List.concat(List.drop_first(msgs, 1), sent.now),
+            List.concat(host, sent.host),
+        )
+    }
+    Err(_) => step(state, host)
 }
 
-step : State, Cmd(Msg) -> Step
-step = |state, cmd| {
-    sent = Cmd.to_host(cmd, state.next)
+step : State, List(Cmd.Host) -> Step
+step = |state, host| {
     frame = state.frame + 1
     shown = Element.frame((main.view)(state.model))
     {
         attrs: shown.attrs,
-        cmds: Str.join_with(sent.lines, "\n"),
+        cmds: host,
         frame,
         nodes: shown.nodes,
-        state: Box.box({ ..state, frame, handlers: shown.handlers, waiting: List.concat(state.waiting, sent.waiting), next: sent.next }),
+        state: Box.box({ ..state, frame, handlers: shown.handlers }),
         subs: Sub.to_host((main.subscriptions)(state.model)),
         used: True,
         version: shown.version,

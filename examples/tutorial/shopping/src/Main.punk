@@ -3,7 +3,12 @@ module Main exposing (Model, Msg, main)
 import Platform.Tui
 import Platform.Cmd
 import Platform.Sub
-import Platform.View
+import Platform.Element
+import Platform.Font
+import Platform.Background
+import Platform.Border
+import Platform.Events
+import Platform.Input
 
 
 {-| A shopping list in the terminal: the app of the tutorial "A terminal
@@ -33,6 +38,9 @@ type alias Model =
 
 type Msg
     = Pressed Tui.Key
+    | Typed Str
+    | Added
+    | StoppedAdding
 
 
 main =
@@ -65,8 +73,23 @@ update msg model =
                 Browsing ->
                     browse key model
 
+                -- The text input has the keys while the user types.
+                Adding _ ->
+                    (model, Cmd.none)
+
+        Typed name ->
+            ({ model | mode = Adding name }, Cmd.none)
+
+        Added ->
+            case model.mode of
                 Adding name ->
-                    edit key name model
+                    (add name model, Cmd.blur)
+
+                Browsing ->
+                    (model, Cmd.none)
+
+        StoppedAdding ->
+            ({ model | mode = Browsing }, Cmd.blur)
 
 
 browse : Tui.Key -> Model -> (Model, Cmd Msg)
@@ -76,7 +99,7 @@ browse key model =
             (model, Cmd.quit)
 
         Char "a" ->
-            ({ model | mode = Adding "" }, Cmd.none)
+            ({ model | mode = Adding "" }, Cmd.focus "new-item")
 
         Char " " ->
             (toggle model, Cmd.none)
@@ -94,23 +117,18 @@ browse key model =
             (model, Cmd.none)
 
 
-edit : Tui.Key -> Str -> Model -> (Model, Cmd Msg)
-edit key name model =
+-- The keys of the text input that are not text: Enter adds, Esc stops.
+inputKey : Tui.Key -> Maybe Msg
+inputKey key =
     case key of
         Enter ->
-            (add name model, Cmd.none)
+            Just Added
 
         Esc ->
-            ({ model | mode = Browsing }, Cmd.none)
-
-        Backspace ->
-            ({ model | mode = Adding (dropLast name) }, Cmd.none)
-
-        Char c ->
-            ({ model | mode = Adding (name ++ c) }, Cmd.none)
+            Just StoppedAdding
 
         _ ->
-            (model, Cmd.none)
+            Nothing
 
 
 -- ANCHOR_END: update
@@ -164,30 +182,27 @@ select i model =
     { model | selected = max 0 (min (List.length model.items - 1) i) }
 
 
--- The text without its last character (which can be more than one byte).
-dropLast : Str -> Str
-dropLast text =
-    bytes =
-        Str.toUtf8 text
-
-    List.range 1 4
-        |> List.filterMap
-            (fn n = Str.fromUtf8 (List.take (List.length bytes - n) bytes))
-        |> List.head
-        |> Maybe.withDefault ""
-
-
 -- ANCHOR_END: changes
 
 -- ANCHOR: view
-view : Model -> View
+view : Model -> Element Msg
 view model =
-    View.column
-        [ View.height 1 (View.paragraph [[View.span [View.bold] "Shopping"]])
-        , View.block
-            (title model)
-            (View.list model.selected (List.map itemLine model.items))
-        , View.height 1 (bottomLine model)
+    Element.column [Element.width Element.fill, Element.height Element.fill]
+        [ Element.el [Font.bold] (Element.text "Shopping")
+        , Element.el
+            [ Element.width Element.fill
+            , Element.height Element.fill
+            , Border.width 1
+            , Border.title (title model)
+            ]
+            (Element.column
+                [ Element.width Element.fill
+                , Element.height Element.fill
+                , Element.scrollbarY
+                ]
+                (List.indexedMap (itemLine model.selected) model.items)
+            )
+        , bottomLine model
         ]
 
 
@@ -199,25 +214,77 @@ title model =
     "${String.fromInt left} to get"
 
 
-itemLine : Item -> View.Line
-itemLine item =
-    if item.done then
-        [View.span [View.fg Green] "✓ ", View.span [View.dim] item.name]
+-- The selected item has the selection's colours, and its list keeps it in sight.
+itemLine : Int -> Int -> Item -> Element Msg
+itemLine selected index item =
+    line =
+        if item.done then
+            Element.row []
+                [ Element.el [Font.color green] (Element.text "✓ ")
+                , Element.el [Font.color gray] (Element.text item.name)
+                ]
+
+        else
+            Element.row [] [Element.text "  ", Element.text item.name]
+
+    if index == selected then
+        Element.el
+            [ Element.width Element.fill
+            , Element.inView
+            , Background.color blue
+            , Font.color white
+            ]
+            line
 
     else
-        [View.plain "  ", View.plain item.name]
+        line
 
 
-bottomLine : Model -> View
+bottomLine : Model -> Element Msg
 bottomLine model =
     case model.mode of
         Browsing ->
-            View.paragraph
-                [[View.span [View.dim] "a add · Space done · d delete · ↑↓ move · q quit"]]
+            Element.el [Font.color gray] (Element.text "a add · Space done · d delete · ↑↓ move · q quit")
 
         Adding name ->
-            View.paragraph
-                [[View.span [View.fg Cyan] "New item: ", View.plain name, View.span [View.fg Cyan] "▏"]]
+            Input.text
+                [ Element.id "new-item"
+                , Element.width Element.fill
+                , Events.onKey inputKey
+                ]
+                { onChange = Typed
+                , text = name
+                , placeholder = Nothing
+                , label =
+                    Input.labelLeft
+                        [Font.color cyan]
+                        (Element.text "New item:")
+                }
+
+
+green : Element.Color
+green =
+    Element.rgb255 0 205 0
+
+
+cyan : Element.Color
+cyan =
+    Element.rgb255 0 205 205
+
+
+gray : Element.Color
+gray =
+    Element.rgb255 127 127 127
+
+
+white : Element.Color
+white =
+    Element.rgb255 255 255 255
+
+
+blue : Element.Color
+blue =
+    Element.rgb255 0 95 135
 
 
 -- ANCHOR_END: view
@@ -235,9 +302,4 @@ expect (toggle (add "milk" empty)).items == [{ name = "milk", done = True }]
 
 expect (remove (add "bread" (add "milk" empty))).items == [{ name = "milk", done = False }]
 
-
-expect dropLast "melk" == "mel"
-
-
-expect dropLast "" == ""
 -- ANCHOR_END: tests

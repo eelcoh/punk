@@ -4051,6 +4051,98 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
     try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/Domain/Clock.punk", nested.entries[0][1], nr));
 }
 
+test "capabilities: TUI host commands in [tui.commands] (ADR 0028)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const app =
+        \\app [main] { Platform: platform "p.roc" }
+        \\
+        \\import Platform.Command
+        \\
+        \\scan = Command.define "catalog.scan" enc dec
+        \\
+        \\copy =
+        \\    Command.job
+        \\        "books.copy"
+        \\        enc
+        \\        dec
+        \\        dec
+        \\
+    ;
+    const good = "[tui.commands]\n\"catalog.scan\" = {}\n\"books.copy\" = { progress = true, serial = true }\n";
+    const Case = struct { toml: []const u8, src: []const u8 = app, line: u32, col: u32, message: []const u8 };
+    const cases = [_]Case{
+        .{ .toml = "[capabilities]\n", .line = 5, .col = 23, .message = "P501: Command.define \"catalog.scan\" asks the program that runs the app for a command, and punk.toml has no [tui.commands]: add it, with \"catalog.scan\" = {}" },
+        .{ .toml = "[tui.commands]\n\"books.copy\" = { progress = true }\n", .line = 5, .col = 23, .message = "P501: punk.toml doesn't list the command \"catalog.scan\": add \"catalog.scan\" = {} under [tui.commands]" },
+        .{ .toml = "[tui.commands]\n\"catalog.scan\" = {}\n", .line = 9, .col = 9, .message = "P501: punk.toml doesn't list the command \"books.copy\": add \"books.copy\" = { progress = true } under [tui.commands]" },
+        .{ .toml = "[tui.commands]\n\"catalog.scan\" = {}\n\"books.copy\" = { serial = true }\n", .line = 9, .col = 9, .message = "P501: Command.job makes a job, with progress messages, and \"books.copy\" has no progress = true in punk.toml: add it on line 3, or use Command.define" },
+        .{ .toml = "[tui.commands]\n\"catalog.scan\" = { progress = true }\n\"books.copy\" = { progress = true }\n", .line = 5, .col = 23, .message = "P501: \"catalog.scan\" has progress = true in punk.toml (line 2), so it is a job: make it with Command.job, or take progress = true away" },
+        .{ .toml = good, .src = "app [main] { Platform: platform \"p.roc\" }\n\nimport Platform.Command\n\nscan name = Command.define name enc dec\n", .line = 5, .col = 13, .message = "P501: Command.define takes the command's name as a text in quotes" },
+        .{ .toml = "[tui.commands]\n\":read\" = {}\n", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: \":read\": a name that starts with ':' belongs to the platform's own commands" },
+        .{ .toml = "[tui.commands]\n\"Catalog\" = {}\n", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: \"Catalog\" is not a command name" },
+        .{ .toml = "[tui.commands]\n\"a..b\" = {}\n", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: \"a..b\" is not a command name" },
+        .{ .toml = "[tui.commands]\n\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" = {}\n", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: a command's name is at most 64 bytes" },
+        .{ .toml = "[tui.commands]\n\"fn\" = {}\n", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: \"fn\" would be the Rust method fn, which is a Rust keyword" },
+        .{ .toml = "[tui.commands]\n\"a.b\" = {}\n\"a_b\" = {}\n", .line = 1, .col = 1, .message = "P502: punk.toml, line 3: \"a_b\" and \"a.b\" (line 2) are both the Rust method a_b: rename one" },
+        .{ .toml = "[tui.commands]\n\"a\" = { quick = true }\n", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: a command has progress and serial, not 'quick'" },
+        .{ .toml = "[tui.commands]\n\"a\" = { serial = \"yes\" }\n", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: serial is true or false, not a text" },
+        .{ .toml = "[tui.commands]\n\"a\" = true\n", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: a is a table in { }" },
+    };
+    for (cases) |c| {
+        const fs = Files{ .entries = try a.dupe([2][]const u8, &.{ .{ "app/main.punk", c.src }, .{ "app/punk.toml", c.toml } }) };
+        const r = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+        try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/main.punk", c.src, r));
+        const msg = (try mod.syntaxError(a, "app/main.punk")).?;
+        const want = try std.fmt.allocPrint(a, "app/main.punk:{d}:{d}: {s}", .{ c.line, c.col, c.message });
+        if (!std.mem.startsWith(u8, msg, want)) {
+            std.debug.print("want: {s}\ngot:  {s}\n", .{ want, msg });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // [tui.commands] belongs to the tui platform.
+    var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
+    try std.testing.expectError(error.Invalid, @import("capabilities.zig").parseManifest(a, "[app]\nplatform = \"server\"\nmain = \"src/Main.punk\"\n[tui.commands]\n\"a\" = {}\n", &problem));
+    try std.testing.expectEqual(@as(u32, 4), problem.line);
+
+    // With all of them listed, it compiles; capabilities.json records them,
+    // and a listed command the code doesn't use is a warning.
+    const fs = Files{ .entries = &.{ .{ "app/main.punk", app }, .{ "app/punk.toml", good } } };
+    const r = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+    _ = try mod.toRocWith(a, "app/main.punk", app, r);
+    var diag: punk.Diagnostic = .{};
+    var file: []const u8 = "";
+    const wide = try mod.capabilitiesAt(a, "app/main.punk", app, "[tui.commands]\n\"catalog.scan\" = {}\n\"books.copy\" = { progress = true }\n\"books.remove\" = {}\n", &diag, &file, r);
+    try std.testing.expect(std.mem.find(u8, wide.json, "\"tui.commands\": [\"catalog.scan\", \"books.copy\"]") != null);
+    try std.testing.expect(std.mem.find(u8, wide.json, "{ \"capability\": \"job books.copy\", \"code\": \"Command.job\", \"file\": \"main.punk\", \"line\": 9 }") != null);
+    try std.testing.expectEqual(@as(usize, 1), wide.unused.len);
+    try std.testing.expectEqualStrings("the command \"books.remove\", and the app doesn't use it", wide.unused[0]);
+    // Without a punk.toml, the first one lists them.
+    const first = try mod.capabilitiesAt(a, "app/main.punk", app, null, &diag, &file, r);
+    try std.testing.expect(std.mem.find(u8, first.starter.?, "[tui.commands]\n\"catalog.scan\" = {}\n\"books.copy\" = { progress = true }\n") != null);
+}
+
+test "capabilities: the Rust of [tui.commands]" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const tc = @import("tui_commands.zig");
+    const rust = try tc.rust(a, &.{ .{ .name = "catalog.scan" }, .{ .name = "books.copy", .progress = true, .serial = true } });
+    const want = [_][]const u8{
+        "    fn catalog_scan(&self, arg: &str, cancel: &::punk_tui::Cancel) -> Result<String, String>;\n",
+        "    fn books_copy(&self, arg: &str, job: &::punk_tui::Job) -> Result<String, String>;\n",
+        "            \"catalog.scan\" => (false, false),\n",
+        "            \"books.copy\" => (true, true),\n",
+        "            \"catalog.scan\" => self.0.catalog_scan(arg, cancel),\n",
+        "            \"books.copy\" => self.0.books_copy(arg, job),\n",
+        "impl WithCommands for ::punk_tui::App {\n",
+    };
+    for (want) |w| if (std.mem.find(u8, rust, w) == null) {
+        std.debug.print("want: {s}\nin:\n{s}\n", .{ w, rust });
+        return error.TestUnexpectedResult;
+    };
+}
+
 test "capabilities: files, the key-value store and Mongo" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -4166,12 +4258,31 @@ test "capabilities: the TOML of punk.toml" {
     try std.testing.expectEqual(@as(u32, 6), doc.entries[1].line);
     try std.testing.expectEqual(@as(usize, 0), doc.entries[2].value.list.len);
     try std.testing.expectEqual(@as(i64, 42), doc.entries[3].value.int);
+    const inline_doc = try toml.parse(a,
+        \\[tui.commands]
+        \\"catalog.scan" = {}
+        \\"books.copy"   = { progress = true, serial = true }  # a comment
+        \\"odd, } name" = { "x" = "a, }" }
+    , &problem);
+    try std.testing.expectEqual(@as(usize, 3), inline_doc.entries.len);
+    try std.testing.expectEqualStrings("catalog.scan", inline_doc.entries[0].key);
+    try std.testing.expectEqual(@as(usize, 0), inline_doc.entries[0].value.table.len);
+    const copy = inline_doc.entries[1].value.table;
+    try std.testing.expectEqual(@as(usize, 2), copy.len);
+    try std.testing.expectEqualStrings("serial", copy[1].key);
+    try std.testing.expect(copy[1].value.boolean);
+    try std.testing.expectEqualStrings("odd, } name", inline_doc.entries[2].key);
+    try std.testing.expectEqualStrings("a, }", inline_doc.entries[2].value.table[0].value.text);
     const bad = [_]struct { []const u8, u32, []const u8 }{
         .{ "[a]\nx = 1\nx = 2\n", 3, "'x' is already on line 2" },
         .{ "[a]\n[a]\n", 2, "already on line 1" },
         .{ "x = [\"a\"\n", 1, "no closing ]" },
         .{ "x = \"a\n", 1, "no closing quote" },
-        .{ "x = { a = 1 }\n", 1, "is not a value" },
+        .{ "x = { a = [\"b\"] }\n", 1, "not lists or tables" },
+        .{ "x = { a = 1, a = 2 }\n", 1, "'a' is already in this table" },
+        .{ "x = { a = 1\n", 1, "no closing }" },
+        .{ "x = { a = 1 } y\n", 1, "more after the table's }" },
+        .{ "\"\" = 1\n", 1, "not empty" },
         .{ "[[a]]\n", 1, "a table is written as" },
         .{ "a.b = 1\n", 1, "is not a key" },
         .{ "just words\n", 1, "a line is a table" },
@@ -6013,4 +6124,81 @@ test "capabilities: server apps require punk.toml (P503, ADR 0012)" {
     // 4. Single-file cli and tui apps still translate without punk.toml.
     _ = try mod.toRocWith(a, "cli/Script.punk", cli_script, empty_reader);
     _ = try mod.toRocWith(a, "tui/App.punk", tui_app, empty_reader);
+}
+
+// P601: the tui platform's deprecated `View` is a warning with a fix that
+// annotates the view as `Element msg` (ADR 0027).
+
+test "P601: View warns at its import, and the fix annotates Element msg" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src =
+        \\module Main exposing (view)
+        \\
+        \\import pf.View
+        \\
+        \\view : Int -> View
+        \\view n =
+        \\    View.column (List.map line (List.range 1 n))
+        \\
+        \\lines : List View
+        \\lines =
+        \\    []
+        \\
+    ;
+    var diag: punk.Diagnostic = .{};
+    const mapped = try punk.translateMapped(a, src, &diag, null);
+    try std.testing.expectEqual(@as(usize, 1), mapped.warnings.len);
+    const w = mapped.warnings[0];
+    try std.testing.expectEqualStrings("P601", w.code);
+    try std.testing.expect(std.mem.startsWith(u8, w.message, "P601: "));
+    try std.testing.expectEqual(@as(u32, 3), w.line);
+    try std.testing.expectEqual(@as(u32, 1), w.col);
+    // The compiler's warning about this unused variable becomes P601.
+    try std.testing.expect(std.mem.indexOf(u8, mapped.roc, "punk_p601_view = {}") != null);
+    const fixed = try punk.applyFix(a, src, w.fix.?);
+    try std.testing.expectEqualStrings(
+        \\module Main exposing (view)
+        \\
+        \\import pf.View
+        \\import pf.Element
+        \\
+        \\view : Int -> Element msg
+        \\view n =
+        \\    View.column (List.map line (List.range 1 n))
+        \\
+        \\lines : List (Element msg)
+        \\lines =
+        \\    []
+        \\
+    , fixed);
+}
+
+test "P601: an imported Element keeps its name, and a module without View has no warning" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src =
+        \\module Main exposing (view)
+        \\
+        \\import pf.Element as E
+        \\import pf.View as V
+        \\
+        \\view : V
+        \\view =
+        \\    V.column []
+        \\
+    ;
+    var diag: punk.Diagnostic = .{};
+    const mapped = try punk.translateMapped(a, src, &diag, null);
+    try std.testing.expectEqual(@as(usize, 1), mapped.warnings.len);
+    try std.testing.expectEqual(@as(u32, 4), mapped.warnings[0].line);
+    const fixed = try punk.applyFix(a, src, mapped.warnings[0].fix.?);
+    try std.testing.expect(std.mem.indexOf(u8, fixed, "view : E msg\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, fixed, "import pf.Element\n") == null);
+
+    const plain = try punk.translateMapped(a, "module Main exposing (x)\n\nx : Int\nx =\n    1\n", &diag, null);
+    try std.testing.expectEqual(@as(usize, 0), plain.warnings.len);
+    try std.testing.expect(std.mem.indexOf(u8, plain.roc, "punk_p601") == null);
 }

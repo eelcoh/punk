@@ -1,0 +1,136 @@
+module Main exposing (Model, Msg, main)
+
+import Platform.Tui
+import Platform.Cmd
+import Platform.Sub
+import Platform.Element
+
+
+{-| The layout fixture of the conformance suite (ADR 0027): one element per
+layout rule, each with an id. The tests check relations between their boxes
+("the `fill` child takes the rest", "spacing is between the children, not
+around them", "`centerX` is centred"), never pixel values, so that the web
+renderer can check the same relations.
+-}
+
+type alias Model =
+    {}
+
+
+type Msg
+    = Pressed Tui.Key
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ({}, Cmd.none)
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        Pressed _ ->
+            (model, Cmd.quit)
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.onKey Pressed
+
+
+view : Model -> Element Msg
+view _ =
+    Element.column [Element.width Element.fill, Element.id "root"]
+        [ -- A fill child takes what its px sibling and the spacing leave.
+            Element.row
+                [ Element.width Element.fill
+                , Element.spacing 16
+                , Element.id "fill-row"
+                ]
+                [ Element.el
+                    [ Element.width (Element.px 80)
+                    , Element.id "fill-a"
+                    ]
+                    (Element.text "a")
+                , Element.el
+                    [ Element.width Element.fill
+                    , Element.id "fill-b"
+                    ]
+                    (Element.text "b")
+                ]
+        , -- fillPortion 1 and 3 share the width one to three.
+            Element.row [Element.width Element.fill, Element.id "portion-row"]
+                [ Element.el
+                    [ Element.width (Element.fillPortion 1)
+                    , Element.id "portion-1"
+                    ]
+                    Element.none
+                , Element.el
+                    [ Element.width (Element.fillPortion 3)
+                    , Element.id "portion-3"
+                    ]
+                    Element.none
+                ]
+        , -- centerX: the same room on the left and the right.
+            Element.el [Element.width Element.fill, Element.id "center-box"]
+                (Element.el
+                    [ Element.centerX
+                    , Element.width (Element.px 160)
+                    , Element.id "center"
+                    ]
+                    (Element.text "c")
+                )
+        , -- alignRight: the right edges meet.
+            Element.el [Element.width Element.fill, Element.id "right-box"]
+                (Element.el
+                    [Element.alignRight, Element.id "right"]
+                    (Element.text "r")
+                )
+        , -- Padding is inside the box: 16 px is two columns and one row.
+            Element.el
+                [ Element.width Element.fill
+                , Element.padding 16
+                , Element.id "pad-box"
+                ]
+                (Element.el
+                    [Element.width Element.fill, Element.id "pad"]
+                    (Element.text "p")
+                )
+        , -- maximum and minimum bound a length.
+            Element.el
+                [ Element.width (Element.maximum 80 Element.fill)
+                , Element.id "max"
+                ]
+                (Element.text "m")
+        , Element.el
+            [ Element.width (Element.minimum 160 Element.shrink)
+            , Element.id "min"
+            ]
+            (Element.text "x")
+        , -- In a column of a fixed height, the fill child takes the rest.
+            Element.column
+                [ Element.height (Element.px 96)
+                , Element.width Element.fill
+                , Element.id "col"
+                ]
+                [ Element.el
+                    [ Element.height (Element.px 32)
+                    , Element.id "col-a"
+                    ]
+                    (Element.text "a")
+                , Element.el
+                    [ Element.height Element.fill
+                    , Element.id "col-b"
+                    ]
+                    (Element.text "b")
+                ]
+        , -- A shrinking text is as wide as it is.
+            Element.el [Element.id "shrink"] (Element.text "hello")
+        , -- A paragraph narrower than its text wraps onto more lines.
+            Element.paragraph [Element.width (Element.px 80), Element.id "wrap"]
+                [Element.text "one two three four"]
+        ]

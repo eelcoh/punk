@@ -36,6 +36,7 @@ const Allocator = std.mem.Allocator;
 const tr = @import("translate.zig");
 const query = @import("query.zig");
 const toml = @import("toml.zig");
+const tui_commands = @import("tui_commands.zig");
 const package_modules = @import("package_modules.zig");
 
 const Emitter = tr.Emitter;
@@ -88,12 +89,18 @@ pub const Kind = enum {
     http,
     /// One outbound HTTP origin extracted from a literal URL in `HttpClient.*`.
     http_origin,
+    /// A TUI host command, by its name in `Command.define "catalog.scan"`
+    /// (empty when the name is not a text in quotes).
+    command,
+    /// A TUI host job, by its name in `Command.job "books.copy"`.
+    job,
 };
 
 /// Something a module does that a manifest has to allow.
 pub const Use = struct {
     kind: Kind,
-    /// The table, collection, or HTTP origin, for `.table`, `.collection`, and `.http_origin`.
+    /// The table, collection, HTTP origin or command, for `.table`, `.collection`,
+    /// `.http_origin`, `.command` and `.job`.
     name: []const u8 = "",
     op: Op = .read,
     /// What the code says (`Clock.now!`, `Db.delete`), for messages.
@@ -134,6 +141,9 @@ const platform_functions = [_]struct { module: []const u8, member: ?[]const u8, 
     .{ .module = "HttpClient", .member = "send!", .kind = .http },
     .{ .module = "HttpClient", .member = "get!", .kind = .http },
     .{ .module = "HttpClient", .member = "post!", .kind = .http },
+    // The tui platform's host commands, by the name they are given.
+    .{ .module = "Command", .member = "define", .kind = .command },
+    .{ .module = "Command", .member = "job", .kind = .job },
 };
 
 // What the code does
@@ -236,8 +246,37 @@ const Walker = struct {
         for (platform_functions) |f| {
             if (!std.mem.eql(u8, f.module, resolved.module)) continue;
             if (f.member) |m| if (!std.mem.eql(u8, m, resolved.member)) continue;
+            // Not applied to its name here (`commandCall` handles that).
             try w.e.uses.append(w.e.a, .{ .kind = f.kind, .what = name, .at = name });
         }
+    }
+
+    /// `Command.define "name" ...` or `Command.job "name" ...`: the command,
+    /// by its name. True when `func` is one of them.
+    fn commandCall(w: *Walker, func_in: *const Expr, args: []*Expr) Error!bool {
+        var f = func_in;
+        while (f.* == .paren) f = f.paren;
+        if (f.* != .ident) return false;
+        const resolved = w.resolvePlatform(f.ident) orelse return false;
+        if (!std.mem.eql(u8, resolved.module, "Command")) return false;
+        const kind: Kind = if (std.mem.eql(u8, resolved.member, "define")) .command else if (std.mem.eql(u8, resolved.member, "job")) .job else return false;
+        var name: []const u8 = "";
+        var at: []const u8 = f.ident;
+        if (args.len > 0) {
+            var x: *const Expr = args[0];
+            while (x.* == .paren) x = x.paren;
+            if (x.* == .string) {
+                const raw = x.string;
+                at = raw;
+                if (raw.len >= 2 and raw[0] == '"' and raw[raw.len - 1] == '"' and !std.mem.startsWith(u8, raw, "\"\"\"") and
+                    std.mem.findAny(u8, raw[1 .. raw.len - 1], "\\$") == null)
+                {
+                    name = raw[1 .. raw.len - 1];
+                }
+            }
+        }
+        try w.e.uses.append(w.e.a, .{ .kind = kind, .name = name, .what = f.ident, .at = at });
+        return true;
     }
 
     fn checkHttpCall(w: *Walker, func_in: *const Expr, args: []*Expr) Error!void {
@@ -286,7 +325,7 @@ const Walker = struct {
             .field => |f| try w.expr(f.target),
             .app => |app| {
                 try w.checkHttpCall(app.func, app.args);
-                try w.expr(app.func);
+                if (!try w.commandCall(app.func, app.args)) try w.expr(app.func);
                 for (app.args) |arg| try w.expr(arg);
             },
             .binop => |b| {
@@ -400,6 +439,13 @@ pub const Manifest = struct {
     /// Null: no `[capabilities.http]`. Otherwise normalized allowed origins (`https://api.example.com`).
     http: ?[]const []const u8 = null,
     limits: []const Limit = &.{},
+    /// Null: no `[tui.commands]`, the app has no host commands.
+    commands: ?[]const tui_commands.Command = null,
+
+    fn command(m: Manifest, name: []const u8) ?tui_commands.Command {
+        for (m.commands orelse return null) |c| if (std.mem.eql(u8, c.name, name)) return c;
+        return null;
+    }
 
     fn grant(m: Manifest, table: []const u8) ?Grant {
         for (m.postgres orelse return null) |g| if (std.mem.eql(u8, g.table, table)) return g;
@@ -442,8 +488,10 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     var grants: std.ArrayList(Grant) = .empty;
     var limit_list: std.ArrayList(Limit) = .empty;
     var packages: std.ArrayList(Package) = .empty;
-    const known_tables = [_][]const u8{ "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "capabilities.http", "limits" };
+    const known_tables = [_][]const u8{ "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "capabilities.http", "limits", "tui.commands" };
     var package_line: ?u32 = null;
+    var commands_line: ?u32 = null;
+    var commands: std.ArrayList(tui_commands.Command) = .empty;
     var app_line: ?u32 = null;
     // The first table that only an app has, for a package's error.
     var app_only: ?struct { name: []const u8, line: u32 } = null;
@@ -451,13 +499,14 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         const known = for (known_tables) |k| {
             if (std.mem.eql(u8, k, t.name)) break true;
         } else false;
-        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo], [capabilities.http] and [limits]", .{t.name}));
+        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo], [capabilities.http], [limits] and [tui.commands]", .{t.name}));
         if (std.mem.eql(u8, t.name, "package")) package_line = t.line;
         if (std.mem.eql(u8, t.name, "app")) app_line = t.line;
-        if (app_only == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits"))) app_only = .{ .name = t.name, .line = t.line };
+        if (app_only == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits") or std.mem.startsWith(u8, t.name, "tui"))) app_only = .{ .name = t.name, .line = t.line };
         if (std.mem.eql(u8, t.name, "capabilities.postgres")) m.postgres = &.{};
         if (std.mem.eql(u8, t.name, "capabilities.mongo")) m.mongo = &.{};
         if (std.mem.eql(u8, t.name, "capabilities.http")) m.http = &.{};
+        if (std.mem.eql(u8, t.name, "tui.commands")) commands_line = t.line;
     }
     for (doc.entries) |en| {
         const v = en.value;
@@ -561,7 +610,29 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
                 return invalid(problem, en.line, "request-timeout must be greater than zero, as in request-timeout = \"5s\"");
             }
             try limit_list.append(a, .{ .key = en.key, .value = v.text });
+        } else if (std.mem.eql(u8, en.table, "tui.commands")) {
+            if (try tui_commands.nameProblem(a, en.key)) |msg| return invalid(problem, en.line, msg);
+            if (v != .table) return wrongKind(a, problem, en, "a table in { }, as in { progress = true, serial = true } (or {} for neither)");
+            var c: tui_commands.Command = .{ .name = en.key, .line = en.line };
+            for (v.table) |f| {
+                const flag: *bool = if (std.mem.eql(u8, f.key, "progress")) &c.progress else if (std.mem.eql(u8, f.key, "serial")) &c.serial else {
+                    return invalid(problem, en.line, try std.fmt.allocPrint(a, "a command has progress and serial, not '{s}'", .{f.key}));
+                };
+                if (f.value != .boolean) return invalid(problem, en.line, try std.fmt.allocPrint(a, "{s} is true or false, not {s}", .{ f.key, f.value.kindName() }));
+                flag.* = f.value.boolean;
+            }
+            const m_new = try tui_commands.method(a, c.name);
+            for (commands.items) |prev| if (std.mem.eql(u8, try tui_commands.method(a, prev.name), m_new)) {
+                return invalid(problem, en.line, try std.fmt.allocPrint(a, "\"{s}\" and \"{s}\" (line {d}) are both the Rust method {s}: rename one", .{ c.name, prev.name, prev.line, m_new }));
+            };
+            try commands.append(a, c);
         }
+    }
+    if (commands_line) |line| {
+        if (m.platform) |p| if (!std.mem.eql(u8, p, "tui")) {
+            return invalid(problem, line, try std.fmt.allocPrint(a, "[tui.commands] is for an app on the tui platform, and this one is on \"{s}\"", .{p}));
+        };
+        m.commands = commands.items;
     }
     if (m.postgres != null) m.postgres = grants.items;
     m.limits = limit_list.items;
@@ -777,9 +848,25 @@ pub fn check(e: *Emitter, m: Manifest) Error!void {
                 try std.fmt.allocPrint(e.a, "{s} calls \"{s}\", and punk.toml has no [capabilities.http]: add it, with allow = [\"{s}\"]", .{ u.what, u.name, u.name })
             else
                 try std.fmt.allocPrint(e.a, "punk.toml doesn't allow outbound HTTP to \"{s}\": add it to allow under [capabilities.http]", .{u.name}),
+            .command, .job => try commandProblem(e.a, m, u),
         };
         if (why) |w| return e.errAtRule(u.at, .capability, try std.fmt.allocPrint(e.a, "{s}. punk.toml says what the app may do; a person reviews a change to it.", .{w}));
     }
+}
+
+/// A host command against `[tui.commands]`: listed, by a name in quotes,
+/// and `Command.job` if and only if `progress = true` (ADR 0028).
+fn commandProblem(a: Allocator, m: Manifest, u: Use) Allocator.Error!?[]const u8 {
+    const job = u.kind == .job;
+    const example = if (job) "{ progress = true }" else "{}";
+    if (u.name.len == 0) return try std.fmt.allocPrint(a, "{s} takes the command's name as a text in quotes, as in {s} \"catalog.scan\" ..., so that punk.toml can list it", .{ u.what, u.what });
+    const c = m.command(u.name) orelse {
+        if (m.commands == null) return try std.fmt.allocPrint(a, "{s} \"{s}\" asks the program that runs the app for a command, and punk.toml has no [tui.commands]: add it, with \"{s}\" = {s}", .{ u.what, u.name, u.name, example });
+        return try std.fmt.allocPrint(a, "punk.toml doesn't list the command \"{s}\": add \"{s}\" = {s} under [tui.commands]", .{ u.name, u.name, example });
+    };
+    if (job and !c.progress) return try std.fmt.allocPrint(a, "{s} makes a job, with progress messages, and \"{s}\" has no progress = true in punk.toml: add it on line {d}, or use Command.define", .{ u.what, u.name, c.line });
+    if (!job and c.progress) return try std.fmt.allocPrint(a, "\"{s}\" has progress = true in punk.toml (line {d}), so it is a job: make it with Command.job, or take progress = true away", .{ u.name, c.line });
+    return null;
 }
 
 fn opList(a: Allocator, g: [4]bool) Allocator.Error![]const u8 {
@@ -804,6 +891,8 @@ pub const Summary = struct {
     postgres: ?std.ArrayList(Grant) = null,
     mongo: ?std.ArrayList([]const u8) = null,
     http: ?std.ArrayList([]const u8) = null,
+    /// The host commands, by name, in the order they are first used.
+    commands: std.ArrayList(struct { name: []const u8, job: bool }) = .empty,
 
     pub fn add(s: *Summary, a: Allocator, u: Use) Allocator.Error!void {
         switch (u.kind) {
@@ -844,6 +933,11 @@ pub const Summary = struct {
                 if (s.http == null) s.http = .empty;
                 for (s.http.?.items) |o| if (std.mem.eql(u8, o, u.name)) return;
                 try s.http.?.append(a, u.name);
+            },
+            .command, .job => {
+                if (u.name.len == 0) return;
+                for (s.commands.items) |c| if (std.mem.eql(u8, c.name, u.name)) return;
+                try s.commands.append(a, .{ .name = u.name, .job = u.kind == .job });
             },
         }
     }
@@ -914,6 +1008,15 @@ pub fn json(
         }
         try out.appendSlice(a, "] }");
     }
+    if (summary.commands.items.len > 0) {
+        try sep(a, &out, &first);
+        try out.appendSlice(a, "    \"tui.commands\": [");
+        for (summary.commands.items, 0..) |c, i| {
+            if (i > 0) try out.appendSlice(a, ", ");
+            try jsonString(a, &out, c.name);
+        }
+        try out.appendSlice(a, "]");
+    }
     try out.appendSlice(a, if (first) "},\n" else "\n  },\n");
     if (limit_list.len > 0) {
         try out.appendSlice(a, "  \"limits\": {");
@@ -980,6 +1083,8 @@ fn capabilityText(a: Allocator, u: Use) Allocator.Error![]const u8 {
         .table => try std.fmt.allocPrint(a, "postgres {s} {s}", .{ u.name, u.op.verb() }),
         .collection => try std.fmt.allocPrint(a, "mongo {s}", .{u.name}),
         .http_origin => try std.fmt.allocPrint(a, "http {s}", .{u.name}),
+        .command => try std.fmt.allocPrint(a, "command {s}", .{u.name}),
+        .job => try std.fmt.allocPrint(a, "job {s}", .{u.name}),
     };
 }
 
@@ -1026,6 +1131,10 @@ pub fn starter(a: Allocator, name: []const u8, summary: Summary) Allocator.Error
         try out.appendSlice(a, "\n[capabilities.mongo]\ncollections = [");
         for (list.items, 0..) |c, i| try out.print(a, "{s}\"{s}\"", .{ if (i > 0) ", " else "", c });
         try out.appendSlice(a, "]\n");
+    }
+    if (summary.commands.items.len > 0) {
+        try out.appendSlice(a, "\n# The program that runs the app does these (ADR 0028); a job has\n# progress = true, serial = true runs one at a time.\n[tui.commands]\n");
+        for (summary.commands.items) |c| try out.print(a, "\"{s}\" = {s}\n", .{ c.name, if (c.job) "{ progress = true }" else "{}" });
     }
     if (summary.http) |list| {
         try out.appendSlice(a, "\n[capabilities.http]\nallow = [");
@@ -1076,6 +1185,12 @@ pub fn unused(a: Allocator, m: Manifest, s: Summary) Allocator.Error![]const []c
     }
     if (m.http != null and s.http == null) {
         try out.append(a, "[capabilities.http], and the app doesn't use HttpClient");
+    }
+    for (m.commands orelse &.{}) |c| {
+        const used = for (s.commands.items) |sc| {
+            if (std.mem.eql(u8, sc.name, c.name)) break true;
+        } else false;
+        if (!used) try out.append(a, try std.fmt.allocPrint(a, "the command \"{s}\", and the app doesn't use it", .{c.name}));
     }
     return out.items;
 }

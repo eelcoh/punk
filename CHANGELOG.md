@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Deprecations
+
+- **The TUI's `View` is deprecated ([ADR 0027](docs/adr/0027-shared-element-ui-layer.md), [#294](https://github.com/eelcoh/punk/issues/294)).** Terminal apps draw an `Element msg` now, elm-ui's API. A view written with `View` still builds and draws the same, but `punk check` warns about it (`P601`; plain `punk check` exits with 2), and `View` goes away in the release after this one. `punk check --json` offers a fix that annotates the view as `Element msg` and imports `Platform.Element`; port the `View` functions as the warning says.
+
+### TUI
+
+- **`Element` and the TUI renderer ([ADR 0027](docs/adr/0027-shared-element-ui-layer.md), [#304](https://github.com/eelcoh/punk/pull/304)).** `Element`, `Font`, `Background`, `Border`, `Events` and `Input` (buttons, text inputs, checkboxes) with focus and Tab, `Element.id` with `Cmd.focus` and `Cmd.blur`, and scrolling with `scrollbarY` and `inView`. The examples, the tutorial's shopping list and `punk new tui` use it; the library example's search is a text input.
+- **Host commands and jobs ([ADR 0028](docs/adr/0028-tui-host-commands-and-jobs.md), [#305](https://github.com/eelcoh/punk/issues/305)).** A terminal app asks the program that runs it for work it can't do itself: `Command.define` and `Command.run` for a command with a typed answer, `Command.job`, `Command.start` and `Command.cancel` for a job with progress that runs under a key. `[tui.commands]` in `punk.toml` lists them (`progress = true` for a job, `serial = true` for one at a time), `punk check` holds the code to that list, and `punk build` generates a `Commands` trait for the host crate, so a command without a handler doesn't compile. Wire it with `.with_commands(...)`. The library example copies the marked books to a Kobo this way, and the new example `examples/catalog` with the tutorial page "Ask the host" reads a folder a page at a time, copies files with progress and stop, and recovers from a failed page ([#296](https://github.com/eelcoh/punk/issues/296)). The tutorial's shopping list types new items in an `Input.text`. A host crate made with an earlier `punk new tui` keeps working, and gets the trait by adding the `include!` line of a new `src/lib.rs` and the `tui-commands` step of a new `build.rs`.
+- **Colours on any terminal.** An `Element` colour is RGB; on a terminal without truecolor the host draws the nearest of the 256 or of the 16 colours (`punk_tui::Colors`, chosen from `COLORTERM` and `TERM` in the generated `main.rs`).
+
 ## v0.1.9 (2026-12-19)
 
 The Server API release. Since v0.1.8 the server platform got a request

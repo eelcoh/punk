@@ -618,7 +618,7 @@ fn readProjection(e: *Emitter, table: *const Table, shape: Shape) Allocator.Erro
     return projected;
 }
 
-const QueryOperation = enum { select, delete };
+const QueryOperation = enum { select, delete, update };
 
 const TableQueryIr = struct {
     version: u8 = 1,
@@ -627,6 +627,7 @@ const TableQueryIr = struct {
     columns: []const []const u8,
     first: bool,
     projection: ?[]const ReadProjection,
+    assignments: ?[]const []const u8,
     equal: ?ReadFilter,
     order: ?ReadOrder,
     orders: ?[]const ReadOrder,
@@ -640,10 +641,10 @@ pub const EmittedIr = struct {
     sql: []const u8,
 };
 
-fn collectTableQuery(e: *Emitter, table: *const Table, operation: QueryOperation, first: bool, projection: ?[]const ReadProjection, equal: ?ReadFilter, orders: []const ReadOrder, limit: ?usize, offset: ?usize, sql: []const u8) Allocator.Error!void {
+fn collectTableQuery(e: *Emitter, table: *const Table, operation: QueryOperation, first: bool, projection: ?[]const ReadProjection, assignments: ?[]const []const u8, equal: ?ReadFilter, orders: []const ReadOrder, limit: ?usize, offset: ?usize, sql: []const u8) Allocator.Error!void {
     const columns = try e.a.alloc([]const u8, table.columns.len);
     for (columns, table.columns) |*name, column| name.* = column.plain;
-    const value = TableQueryIr{ .operation = operation, .table = table.plain(), .columns = columns, .first = first, .projection = projection, .equal = equal, .order = if (orders.len == 1) orders[0] else null, .orders = if (orders.len > 1) orders else null, .limit = limit, .offset = offset };
+    const value = TableQueryIr{ .operation = operation, .table = table.plain(), .columns = columns, .first = first, .projection = projection, .assignments = assignments, .equal = equal, .order = if (orders.len == 1) orders[0] else null, .orders = if (orders.len > 1) orders else null, .limit = limit, .offset = offset };
     const encoded = try std.json.Stringify.valueAlloc(e.a, value, .{ .emit_null_optional_fields = false });
     try e.query_ir.?.append(e.a, .{ .encoded = encoded, .sql = try e.a.dupe(u8, sql) });
 }
@@ -812,6 +813,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
 
     var sql: std.ArrayList(u8) = .empty;
     var shape: Shape = .row;
+    var assignments: ?[]const []const u8 = null;
     switch (m) {
         .all, .first => {
             if (map) |s| shape = try mapShape(e, sources.items, s.arg, params, group);
@@ -840,7 +842,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         .delete => try sql.print(a, "DELETE FROM {s}", .{table.sql}),
         .update => {
             try sql.print(a, "UPDATE {s} SET ", .{table.sql});
-            try updateSet(e, table, args[0], &sql, params);
+            assignments = try updateSet(e, table, args[0], &sql, params);
         },
         else => unreachable,
     }
@@ -849,7 +851,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         try sql.appendSlice(a, " WHERE ");
         for (filters.items, 0..) |f, i| {
             if (i > 0) try sql.appendSlice(a, " AND ");
-            read_filter = try boolStep(e, sources.items, f, &sql, params, filters.items.len > 1, e.query_ir != null and m != .update and filters.items.len == 1);
+            read_filter = try boolStep(e, sources.items, f, &sql, params, filters.items.len > 1, e.query_ir != null and (m != .update or assignments != null) and filters.items.len == 1);
         }
     }
     if (group) |g| try sql.print(a, " GROUP BY {s}", .{g.key_sql});
@@ -911,8 +913,8 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     }
     if (m == .first) try sql.appendSlice(a, " LIMIT 1");
 
-    if (simple_read and read_orders.items.len == sorts.items.len and (m == .all or m == .delete or (m == .first and take == null))) {
-        try collectTableQuery(e, table, if (m == .delete) .delete else .select, m == .first, projection, read_filter, read_orders.items, limit_slot, if (drop != null) params.items.len else null, sql.items);
+    if (simple_read and read_orders.items.len == sorts.items.len and (m == .all or m == .delete or (m == .update and assignments != null) or (m == .first and take == null))) {
+        try collectTableQuery(e, table, switch (m) { .delete => .delete, .update => .update, else => .select }, m == .first, projection, assignments, read_filter, read_orders.items, limit_slot, if (drop != null) params.items.len else null, sql.items);
     }
 
     // The Roc: `Db.all_rows([params], "SQL", decoder)`.
@@ -948,17 +950,17 @@ fn boolStep(e: *Emitter, sources: []const Source, s: Step, sql: *std.ArrayList(u
         const what = if (s.kind == .join) "the function of a join gives a Bool, true for the pairs of rows that go together" else "the function of a filter gives a Bool, true for the rows to keep";
         return e.errAtRule(lam.at, .query_type, try std.fmt.allocPrint(a, "{s}, but this one gives {s}", .{ what, try ty.an(a) }));
     }
-    if (!collect or sources.len != 1 or sources[0].alias != null or previous_params != 0 or params.items.len != 1) return null;
+    if (!collect or sources.len != 1 or sources[0].alias != null or params.items.len != previous_params + 1) return null;
     if (lam.body.* != .binop or !std.mem.eql(u8, lam.body.binop.op, "==")) return null;
     const left = lam.body.binop.lhs;
     if (left.* != .field or q.boundOf(left.field.target) == null) return null;
     const column = sources[0].table.column(left.field.name) orelse return null;
-    const param_type = params.items[0].ty.storage();
+    const param_type = params.items[previous_params].ty.storage();
     if (column.ty.nullable or !column.ty.storage().eql(param_type) or param_type.base == .json) return null;
     // Keep expressions with casts or any extra SQL on the legacy path.
-    const expected = try std.fmt.allocPrint(a, "{s} = $1", .{column.sql});
+    const expected = try std.fmt.allocPrint(a, "{s} = ${d}", .{ column.sql, previous_params + 1 });
     if (!std.mem.eql(u8, sql.items[start..], expected)) return null;
-    return .{ .column = column.plain, .slot = 1, .@"type" = param_type.base };
+    return .{ .column = column.plain, .slot = previous_params + 1, .@"type" = param_type.base };
 }
 
 /// The number of `Db.take` or `Db.drop`, a parameter.
@@ -1168,7 +1170,7 @@ fn mapOut(e: *Emitter, table: *const Table, bound: []const Bound, scope: ?*const
     return .{ .field = field, .sql = out.items, .plain = try tr.snake(a, field), .ty = ty };
 }
 
-fn updateSet(e: *Emitter, table: *const Table, f: *Expr, sql: *std.ArrayList(u8), params: *std.ArrayList(Param)) Error!void {
+fn updateSet(e: *Emitter, table: *const Table, f: *Expr, sql: *std.ArrayList(u8), params: *std.ArrayList(Param)) Error!?[]const []const u8 {
     const a = e.a;
     const alias = e.db_alias orelse "Db";
     const lam1 = try rowLambda(e, f, try std.fmt.allocPrint(a, "{s}.update", .{alias}), 1);
@@ -1183,6 +1185,7 @@ fn updateSet(e: *Emitter, table: *const Table, f: *Expr, sql: *std.ArrayList(u8)
     if (!ok or body.record.fields.len == 0) {
         return e.errAtRule(lam.at, .not_in_database, try std.fmt.allocPrint(a, "{s}.update takes a function that says which columns change: {s}.update (fn link = {{ link | url = newUrl }})", .{ alias, alias }));
     }
+    var assignments: ?[][]const u8 = if (e.query_ir != null) try a.alloc([]const u8, body.record.fields.len) else null;
     for (body.record.fields, 0..) |fld, i| {
         const col = table.column(fld.name) orelse return unknownColumn(e, table, fld.name);
         if (table.key != null and &table.columns[table.key.?] == col) {
@@ -1192,9 +1195,22 @@ fn updateSet(e: *Emitter, table: *const Table, f: *Expr, sql: *std.ArrayList(u8)
         try sql.print(a, "{s} = ", .{col.sql});
         const value = fld.value orelse return e.errAtRule(fld.name, .not_in_database, try std.fmt.allocPrint(a, "write the new value of '{s}': {{ {s} | {s} = ... }}", .{ fld.name, lam.row.?, fld.name }));
         var q: Sql = .{ .e = e, .table = table, .row = lam.row, .out = sql, .params = params };
+        const start = sql.items.len;
         const ty = try q.expr(value, col.ty, 0);
         try q.expectType(value, ty, col.ty, fld.name);
+        if (assignments) |columns| {
+            const placeholder = try std.fmt.allocPrint(a, "${d}", .{i + 1});
+            if (params.items.len == i + 1 and std.mem.eql(u8, sql.items[start..], placeholder) and
+                for (columns[0..i]) |name| {
+                    if (std.mem.eql(u8, name, col.plain)) break false;
+                } else true) {
+                columns[i] = col.plain;
+            } else {
+                assignments = null;
+            }
+        }
     }
+    return assignments;
 }
 
 fn emitInsert(e: *Emitter, name: []const u8, m: Member, row_expr: *Expr, table_expr: *Expr) Error!void {

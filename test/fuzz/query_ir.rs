@@ -60,6 +60,7 @@ fn fuzz_direct_read_encodings() {
                         sql.starts_with("SELECT ")
                             || sql.starts_with("DELETE FROM ")
                             || sql.starts_with("INSERT INTO ")
+                            || sql.starts_with("UPDATE ")
                     );
                     assert!(sql.bytes().all(|byte| matches!(
                         byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b' ' | b'_' | b'"' | b',' | b'$' | b'=' | b'(' | b')'

@@ -3813,7 +3813,7 @@ test "query IR: direct queries preserve canonical encoding and SQL" {
         \\    key noteId
         \\    read everyone
         \\    insert everyone
-        \\    update nobody
+        \\    update everyone
         \\    delete everyone
         \\
         \\type alias Order =
@@ -3846,6 +3846,8 @@ test "query IR: direct queries preserve canonical encoding and SQL" {
         \\addNote id = Db.insert { noteId = id, user = "author" } notes
         \\addNewNote row = Db.insertIfNew row notes
         \\renamedUsers = notes |> Db.map (fn note = { name = note.user }) |> Db.all
+        \\renameAll name = notes |> Db.update (fn note = { note | user = name })
+        \\renameOne id name = notes |> Db.filter (fn note = note.noteId == id) |> Db.update (fn note = { note | user = name })
     ;
     const result = try punk.usesWith(arena.allocator(), source, &diag, null);
     var cases = std.mem.tokenizeScalar(u8, @embedFile("query-ir-direct.tsv"), '\n');

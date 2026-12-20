@@ -313,7 +313,7 @@ index 56191a0..7c503a5 100644
 diff --git a/src/capabilities.json b/src/capabilities.json
 --- a/src/capabilities.json
 +++ b/src/capabilities.json
-@@ -5,31 +5,34 @@
+@@ -5,31 +5,35 @@
      "random": true,
      "log": true,
      "postgres": {
@@ -332,6 +332,7 @@ diff --git a/src/capabilities.json b/src/capabilities.json
 -    "{\"version\":1,\"operation\":\"insert\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"slots\":[1,2,3,4,5],\"ignore_conflict\":false}"
 +    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\",\"pinned\"],\"first\":false,\"equal\":{\"column\":\"pinned\",\"slot\":1,\"type\":\"bool\"},\"order\":{\"column\":\"created\",\"descending\":true}}",
 +    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\",\"pinned\"],\"first\":true,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
++    "{\"version\":1,\"operation\":\"update\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\",\"pinned\"],\"first\":false,\"assignments\":[\"pinned\"],\"equal\":{\"column\":\"id\",\"slot\":2,\"type\":\"uuid\"}}",
 +    "{\"version\":1,\"operation\":\"delete\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\",\"pinned\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
 +    "{\"version\":1,\"operation\":\"insert\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\",\"pinned\"],\"slots\":[1,2,3,4,5,6],\"ignore_conflict\":false}"
    ],

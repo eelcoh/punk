@@ -18,3 +18,5 @@
 {"version":1,"operation":"insert","table":"notes","columns":["note_id","user"],"slots":[1,2],"ignore_conflict":false}	INSERT INTO notes (note_id, "user") VALUES ($1, $2)
 {"version":1,"operation":"insert","table":"notes","columns":["note_id","user"],"slots":[1,2],"ignore_conflict":true}	INSERT INTO notes (note_id, "user") VALUES ($1, $2) ON CONFLICT DO NOTHING
 {"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false,"projection":[{"column":"user","alias":"name"}]}	SELECT "user" AS name FROM notes
+{"version":1,"operation":"update","table":"notes","columns":["note_id","user"],"first":false,"assignments":["user"]}	UPDATE notes SET "user" = $1
+{"version":1,"operation":"update","table":"notes","columns":["note_id","user"],"first":false,"assignments":["user"],"equal":{"column":"note_id","slot":2,"type":"str"}}	UPDATE notes SET "user" = $1 WHERE note_id = $2

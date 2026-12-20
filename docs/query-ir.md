@@ -114,7 +114,9 @@ Insert queries use `operation: "insert"` followed by the table, its ordered
 columns, the matching one-based `slots` array, and `ignore_conflict`.
 The renderer requires one consecutive slot for each declared column and
 adds `ON CONFLICT DO NOTHING` when `ignore_conflict` is true.
-Update queries carry ordered assignments and their predicates. Delete
+Direct updates use `operation: "update"` with `first: false` and ordered
+`assignments` listing the columns assigned to consecutive parameters. An
+optional equality predicate uses the slot following the assignments. Delete
 queries carry their predicates. The renderer uses the operation to select
 the statement form and validates the affected columns and parameters
 before writing SQL.

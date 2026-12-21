@@ -1,4 +1,4 @@
-//! Emit a project manifest and the legacy SQL needed by the parity test.
+//! Emit a project manifest and every generated Postgres query site for parity.
 const std = @import("std");
 const punk = @import("mod.zig");
 
@@ -18,8 +18,7 @@ pub fn main(init: std.process.Init) !void {
     };
     const output = try std.json.Stringify.valueAlloc(arena, .{
         .manifest = result.json,
-        .encodings = result.query_sql.keys(),
-        .sql = result.query_sql.values(),
+        .queries = result.queries,
     }, .{});
     var buffer: [4096]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);

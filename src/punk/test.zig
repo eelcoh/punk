@@ -3881,15 +3881,19 @@ test "query IR: direct queries preserve canonical encoding and SQL" {
     ;
     const result = try punk.usesWith(arena.allocator(), source, &diag, null);
     var cases = std.mem.tokenizeScalar(u8, @embedFile("query-ir-direct.tsv"), '\n');
-    var index: usize = 0;
-    while (cases.next()) |line| : (index += 1) {
+    var sql_only: usize = 0;
+    for (result.queries) |emitted| {
+        const encoded = emitted.encoded orelse {
+            sql_only += 1;
+            continue;
+        };
+        const line = cases.next() orelse return error.TestUnexpectedResult;
         const separator = std.mem.indexOfScalar(u8, line, '\t').?;
-        try std.testing.expect(index < result.query_ir.len);
-        const emitted = result.query_ir[index];
-        try std.testing.expectEqualStrings(line[0..separator], emitted.encoded);
+        try std.testing.expectEqualStrings(line[0..separator], encoded);
         try std.testing.expectEqualStrings(line[separator + 1 ..], emitted.sql);
     }
-    try std.testing.expectEqual(index, result.query_ir.len);
+    try std.testing.expectEqual(null, cases.next());
+    try std.testing.expectEqual(@as(usize, 2), sql_only);
     const a = arena.allocator();
     const app = try std.mem.concat(a, u8, &.{
         "app [main] { Platform: platform \"p.roc\" }",
@@ -3973,6 +3977,7 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
     const reads =
         \\allNotes = notes |> Db.all
         \\firstNote = notes |> Db.first
+        \\eitherNote a b = notes |> Db.filter (fn note = note.id == a || note.id == b) |> Db.all
         \\
     ;
     const project_files = Files{ .entries = &.{
@@ -3983,10 +3988,16 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
     const parsed = try std.json.parseFromSlice(std.json.Value, a, project.json, .{});
     const encoded = parsed.value.object.get("postgres_query_ir").?.array.items;
     try std.testing.expectEqual(@as(usize, 3), encoded.len);
-    try std.testing.expectEqual(encoded.len, project.query_sql.count());
-    try std.testing.expectEqualStrings("SELECT id, title FROM notes", project.query_sql.get(encoded[0].string).?);
-    try std.testing.expectEqualStrings("DELETE FROM notes WHERE id = $1", project.query_sql.get(encoded[1].string).?);
-    try std.testing.expectEqualStrings("SELECT id, title FROM notes LIMIT 1", project.query_sql.get(encoded[2].string).?);
+    const queries = project.queries;
+    try std.testing.expectEqual(@as(usize, 5), queries.len);
+    try std.testing.expectEqualStrings("SELECT id, title FROM notes", queries[0].sql);
+    try std.testing.expectEqualStrings("DELETE FROM notes WHERE id = $1", queries[1].sql);
+    try std.testing.expectEqualStrings(queries[0].encoded.?, queries[2].encoded.?);
+    try std.testing.expectEqualStrings("SELECT id, title FROM notes LIMIT 1", queries[3].sql);
+    try std.testing.expectEqualStrings("app/Notes.punk", queries[4].file);
+    try std.testing.expectEqual(std.mem.count(u8, notes, "\n") + 3, queries[4].line);
+    try std.testing.expectEqual(null, queries[4].encoded);
+    try std.testing.expectEqualStrings("SELECT id, title FROM notes WHERE id = $1 OR id = $2", queries[4].sql);
     try std.testing.expectEqualStrings(
         \\{"version":1,"operation":"select","table":"notes","columns":["id","title"],"first":false}
     , encoded[0].string);

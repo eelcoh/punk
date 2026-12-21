@@ -623,6 +623,10 @@ const ExpressionIr = union(enum) {
     is_null: struct { operand: *const ExpressionIr, negated: bool },
 };
 
+// The host JSON reader allows 32 levels. Each expression node uses up to
+// two, with up to four levels around the expression in a query.
+const expression_depth_limit = 14;
+
 const PredicateIr = struct { expression: *const ExpressionIr, grouped: bool };
 const ReadFilter = union(enum) { parameter: ParameterFilter, null_test: NullTest, predicate: PredicateIr };
 
@@ -1084,16 +1088,14 @@ fn directFilter(q: *Sql, body: *Expr, sql: []const u8, previous_params: usize) A
 }
 
 /// Capture the checked expression with the same leaf and slot order as Sql.expr.
-fn captureExpression(q: *Sql, body: *Expr, previous_params: usize) Allocator.Error!?*const ExpressionIr {
+fn captureExpression(q: *Sql, body: *Expr, previous_params: usize) Error!?*const ExpressionIr {
     var next = previous_params;
     const result = try captureNode(q, body, &next, 0);
     return if (next == q.params.items.len) result else null;
 }
 
-fn captureNode(q: *Sql, body: *Expr, next: *usize, depth: u8) Allocator.Error!?*const ExpressionIr {
-    // The Rust JSON reader allows 32 levels. Each node can use two and a
-    // predicate inside a filter chain uses four levels around the expression.
-    if (depth == 14) return null;
+fn captureNode(q: *Sql, body: *Expr, next: *usize, depth: u8) Error!?*const ExpressionIr {
+    if (depth == expression_depth_limit) return expressionTooDeep(q.e, body);
     const x = unparen(body);
     const a = q.e.a;
     const node: ExpressionIr = if (!q.mentionsRow(x)) blk: {
@@ -1135,6 +1137,11 @@ fn captureNode(q: *Sql, body: *Expr, next: *usize, depth: u8) Allocator.Error!?*
     const result = try a.create(ExpressionIr);
     result.* = node;
     return result;
+}
+
+fn expressionTooDeep(e: *Emitter, body: *Expr) Error {
+    const message = std.fmt.allocPrint(e.a, "a database query expression can have at most {d} levels of nesting. Split filters into separate Db.filter steps or compute the value before the query", .{expression_depth_limit}) catch return error.OutOfMemory;
+    return e.errAtRule(exprText(body) orelse "", .not_in_database, message);
 }
 
 /// The number of `Db.take` or `Db.drop`, a parameter.
@@ -1690,6 +1697,8 @@ pub const Sql = struct {
     bound: []const Bound = &.{},
     /// After a `Db.groupBy`: the key and the rows of a group.
     group: ?*const GroupScope = null,
+    /// Nesting of the compiled query expression. Parentheses are transparent.
+    depth: u8 = 0,
 
     fn w(q: *Sql, s: []const u8) Allocator.Error!void {
         try q.out.appendSlice(q.e.a, s);
@@ -1765,8 +1774,17 @@ pub const Sql = struct {
     /// of the operator around it.
     pub fn expr(q: *Sql, x: *Expr, want: ?ColType, prec: u8) Error!ColType {
         const a = q.e.a;
+        const parameter = !q.policy and !q.mentionsRow(x);
+        const counts_towards_depth = !q.policy and (parameter or x.* != .paren);
+        if (counts_towards_depth) {
+            if (q.depth == expression_depth_limit) return expressionTooDeep(q.e, x);
+            q.depth += 1;
+        }
+        defer if (counts_towards_depth) {
+            q.depth -= 1;
+        };
         if (q.policy) if (try q.policyLeaf(x, want)) |ty| return ty;
-        if (!q.policy and !q.mentionsRow(x)) {
+        if (parameter) {
             var v = x;
             while (v.* == .paren) v = v.paren;
             if (v.* == .upper and (std.mem.eql(u8, v.upper, "True") or std.mem.eql(u8, v.upper, "False"))) {
@@ -1938,7 +1956,7 @@ pub const Sql = struct {
             }
         }
         const lam = try rowLambda(q.e, args[0], name, g.sources.len);
-        var inner: Sql = .{ .e = q.e, .table = g.sources[0].table, .row = null, .out = q.out, .params = q.params, .bound = try bind(a, g.sources, lam.rows) };
+        var inner: Sql = .{ .e = q.e, .table = g.sources[0].table, .row = null, .out = q.out, .params = q.params, .bound = try bind(a, g.sources, lam.rows), .depth = q.depth };
         const fn_name = switch (m) {
             .sum => "SUM",
             .min => "MIN",
@@ -2069,6 +2087,7 @@ pub const Sql = struct {
                 const side = if (l_nothing) rhs else lhs;
                 // `person == Nothing`: no row of the leftJoin matched.
                 if (q.boundOf(side)) |b| if (b.maybe) {
+                    if (q.depth == expression_depth_limit) return expressionTooDeep(q.e, side);
                     const negate = std.mem.eql(u8, op, "/=") or std.mem.eql(u8, op, "!=");
                     if (!negate and !std.mem.eql(u8, op, "==")) return q.e.errAtRule(op, .query_type, "compare with Nothing using == or /=");
                     const key = if (b.table.key) |k| b.table.columns[k] else {

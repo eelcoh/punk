@@ -290,7 +290,7 @@ blue =
 -- ANCHOR_END: view
 
 -- ANCHOR: tests
--- Tests next to the code: `punk test Shopping.punk` runs them.
+-- Tests next to the code: `punk test src/Main.punk` runs them.
 expect (add " milk " empty).items == [{ name = "milk", done = False }]
 
 

@@ -76,6 +76,7 @@ jobs:
               - 'test/fuzz/**'
             hosts:
               - 'platforms/**'
+              - 'test/query-parity.py'
               - 'test/server-abi/**'
             ambit:
               - 'platforms/**'

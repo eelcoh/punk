@@ -83,7 +83,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
-      - uses: xyzzylabs/setup-zig@fb55ba04635dd082fd00079dc49c67e643292e40 # ratchet:xyzzylabs/setup-zig@v1.0.8
+      - uses: xyzzylabs/setup-zig@4bad1a72fe291648b03d4c09da3647ebd408641c # ratchet:xyzzylabs/setup-zig@v1.0.9
         with:
           version: 0.17.1
           use-cache: false

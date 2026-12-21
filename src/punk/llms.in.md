@@ -1431,6 +1431,7 @@ Element.paddingEach : { top : Int, right : Int, bottom : Int, left : Int } -> El
 Element.alignLeft, Element.centerX, Element.alignRight, Element.alignTop, Element.centerY, Element.alignBottom : Element.Attribute msg
 Element.scrollbarY : Element.Attribute msg -- its children scroll; the inView one stays in sight
 Element.inView : Element.Attribute msg
+Element.behindContent, Element.inFront, Element.above, Element.below, Element.onLeft, Element.onRight : Element msg -> Element.Attribute msg -- nearby elements and overlays; clipped to screen, follow scrolled parent
 Element.id : Str -> Element.Attribute msg -- for Cmd.focus, and to keep focus
 Element.rgb255 : Int -> Int -> Int -> Element.Color
 Element.rgb : Float -> Float -> Float -> Element.Color -- 0 to 1
@@ -1461,7 +1462,10 @@ the view through its attributes. Focus belongs to the platform: Tab moves it
 through inputs and elements with `onClick` or `onKey`, Enter or Space presses
 a button, and a text input is edited where it is. A key goes to the focused
 input, then to `Events.onKey` of the focused element and its ancestors, then
-to `Sub.onKey`; a key nothing uses doesn't reach `update`.
+to `Sub.onKey`; a key nothing uses doesn't reach `update`. A focusable
+`Element.inFront` overlay traps `Tab`/`BackTab` and makes background elements
+inert, restoring focus when closed; because unconsumed keys still reach
+`Sub.onKey`, guard global shortcuts while a dialog is open.
 
 Work the platform has no command for (copying to a device, a scan, a
 network call) is a host command of the program that runs the app. List it

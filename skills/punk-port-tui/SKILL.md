@@ -39,6 +39,13 @@ Models in this repository:
      - Use `Element.table` / `Element.indexedTable` with `shrink`, `px`,
        `fill`, and `fillPortion` columns for aligned lists (header stays pinned
        under `Element.scrollbarY`), instead of padding strings by hand.
+     - Use `Element.inFront` (and `behindContent`, `above`, `below`, `onLeft`,
+       `onRight`) for dialogs, popups, and dropdowns over a screen instead of
+       ratatui `Clear` + popup widgets. A focusable `inFront` overlay traps
+       `Tab`/`BackTab` and makes background elements inert, restoring focus
+       when closed. Unconsumed keys still reach `Sub.onKey`, so guard global
+       shortcuts while a dialog is open (for example, don't let `d = delete`
+       or `q = quit` fire behind an open confirmation dialog).
      - Use `Input.text` + `Cmd.focus` + `Events.onKey` for text fields and
        `Element.scrollbarY` + `Element.inView` for scrolling lists.
    - **Effects → host commands & jobs (`ui/punk.toml`, `Platform.Command`):**
@@ -116,8 +123,6 @@ Models in this repository:
 Stop and open an issue on `eelcoh/punk` instead of building a workaround if
 the source TUI requires any of these on `platform "tui"`:
 
-- **Overlays / modal dialogs over a screen:** `Element.inFront` / `Element.below`
-  do not exist yet; render dialogs as their own `Screen` variant for now.
 - **Mouse input:** click/scroll/hover events are not wired yet; open an issue.
 - **`Element.Region`:** landmark/accessibility regions are not yet exposed.
 - **Built-in file writes or network access:** `platform "tui"` only provides

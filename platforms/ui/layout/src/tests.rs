@@ -646,3 +646,132 @@ fn table_empty_columns_and_header_only_do_not_panic() {
     );
     assert_eq!(draw(&header_only, 10, 4), "Header");
 }
+
+fn nearby(placement: Placement, node: Node) -> Nearby {
+    Nearby { placement, node }
+}
+
+#[test]
+fn nearby_does_not_change_parent_size_and_places_all_six_positions() {
+    let mut parent = el(
+        |e| {
+            e.width = Size::new(Length::Px(48)); // 6 cols
+            e.height = Size::new(Length::Px(32)); // 2 rows
+            e.padding = Edges::all(8);
+            e.border = true;
+        },
+        Node::text("ok"),
+    );
+    let mut behind = Node::text("BG");
+    behind.align_x = AlignX::Right;
+    behind.align_y = AlignY::Bottom;
+    let mut front = Node::text("FG");
+    front.align_x = AlignX::Center;
+    front.align_y = AlignY::Center;
+    let mut abv = Node::text("AB");
+    abv.align_x = AlignX::Left;
+    let mut blw = Node::text("BL");
+    blw.align_x = AlignX::Right;
+    let mut lft = Node::text("L");
+    lft.align_y = AlignY::Center;
+    let mut rgt = Node::text("R");
+    rgt.align_y = AlignY::Bottom;
+    parent.nearby = vec![
+        nearby(Placement::BehindContent, behind),
+        nearby(Placement::InFront, front),
+        nearby(Placement::Above, abv),
+        nearby(Placement::Below, blw),
+        nearby(Placement::OnLeft, lft),
+        nearby(Placement::OnRight, rgt),
+    ];
+    // Natural size ignores nearby elements.
+    assert_eq!(natural_w(&parent), 6);
+    assert_eq!(natural_h(&parent, 6, false, false), 2);
+
+    // Place parent at (10, 5) via a padded root el.
+    let root = el(
+        |e| {
+            e.width = Size::new(fill());
+            e.height = Size::new(fill());
+            e.padding = Edges {
+                top: 80,  // 5 rows
+                left: 80, // 10 cols
+                right: 0,
+                bottom: 0,
+            };
+        },
+        parent,
+    );
+    let p = layout(&root, Rect::new(0, 0, 30, 15), &mut Scroll::new());
+    let par = &p.children[0];
+    assert_eq!(par.rect, Rect::new(10, 5, 6, 2));
+    assert_eq!(par.nearby.len(), 6);
+    assert_eq!(par.nearby[0].1.rect, Rect::new(14, 6, 2, 1)); // behind right-bottom
+    assert_eq!(par.nearby[1].1.rect, Rect::new(12, 5, 2, 1)); // inFront center-center
+    assert_eq!(par.nearby[2].1.rect, Rect::new(10, 4, 2, 1)); // above left
+    assert_eq!(par.nearby[3].1.rect, Rect::new(14, 7, 2, 1)); // below right
+    assert_eq!(par.nearby[4].1.rect, Rect::new(9, 5, 1, 1)); // onLeft center
+    assert_eq!(par.nearby[5].1.rect, Rect::new(16, 6, 1, 1)); // onRight bottom
+    // Pre-order ids: root=0, parent=1, parent child=2, then nearby 3..=8.
+    let ids: Vec<usize> = par.nearby.iter().map(|(_, n)| n.id).collect();
+    assert_eq!(ids, vec![3, 4, 5, 6, 7, 8]);
+}
+
+#[test]
+fn nearby_follows_scrolled_parent_clips_to_screen_and_skips_hidden_parent() {
+    let mut items = Vec::new();
+    for i in 0..6 {
+        let mut row = Node::text(format!("row {i}"));
+        row.in_view = i == 5;
+        if i == 0 || i == 5 {
+            row.nearby
+                .push(nearby(Placement::Below, Node::text("drop")));
+        }
+        items.push(row);
+    }
+    let mut col = column(|c| c.scroll_y = true, items);
+    col.width = Size::new(fill());
+    col.height = Size::new(Length::Px(48)); // 3 rows: shows row 3, row 4, row 5 at y=0,1,2
+    let root = el(
+        |e| {
+            e.width = Size::new(fill());
+            e.height = Size::new(fill());
+        },
+        col,
+    );
+    let p = layout(&root, Rect::new(0, 0, 12, 8), &mut Scroll::new());
+    let c = &p.children[0];
+    // row 0 is scrolled out of sight -> its nearby element is skipped (not placed).
+    assert!(c.children[0].clip.is_empty());
+    assert!(c.children[0].nearby.is_empty());
+    // row 5 is at y=2 -> its below dropdown starts at y=3 (outside col's height 3) and clips to screen (h=8).
+    let r5 = &c.children[5];
+    assert_eq!(r5.rect.y, 2);
+    assert_eq!(r5.nearby.len(), 1);
+    let drop = &r5.nearby[0].1;
+    assert_eq!(drop.rect, Rect::new(0, 3, 4, 1));
+    assert_eq!(drop.clip, Rect::new(0, 3, 4, 1));
+    // Pre-order ids after skipped row 0 nearby: root=0, col=1, r0=2, r0.drop=3 (skipped), r1=4, r2=5, r3=6, r4=7, r5=8, r5.drop=9.
+    assert_eq!(r5.id, 8);
+    assert_eq!(drop.id, 9);
+}
+
+#[test]
+fn nearby_on_narrow_screen_never_panics() {
+    let mut parent = Node::text("abc");
+    let mut ov = Node::text("very long overlay");
+    ov.width = Size::new(Length::Px(400));
+    ov.height = Size::new(Length::Px(160));
+    parent.nearby = vec![
+        nearby(Placement::InFront, ov.clone()),
+        nearby(Placement::Above, ov.clone()),
+        nearby(Placement::Below, ov.clone()),
+        nearby(Placement::OnLeft, ov.clone()),
+        nearby(Placement::OnRight, ov),
+    ];
+    for w in 0..5 {
+        for h in 0..4 {
+            let _ = layout(&parent, Rect::new(0, 0, w, h), &mut Scroll::new());
+        }
+    }
+}

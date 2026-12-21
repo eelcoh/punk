@@ -6,6 +6,7 @@ import Platform.Sub
 import Platform.Element
 import Platform.Font
 import Platform.Border
+import Platform.Background
 import Platform.Events
 import Platform.Input
 
@@ -19,6 +20,8 @@ type alias Model =
     , paused : Bool
     , search : Str
     , keys : Int
+    , dialog : Bool
+    , extraRows : Int
     }
 
 
@@ -28,6 +31,8 @@ type Msg
     | SetPaused Bool
     | Search Str
     | Clear
+    | CloseDialog
+    | ConfirmDialog
     | Pressed Tui.Key
 
 
@@ -37,7 +42,15 @@ main =
 
 init : (Model, Cmd Msg)
 init =
-    ({ count = 3, paused = True, search = "", keys = 0 }, Cmd.focus "plus")
+    ( { count = 3
+        , paused = True
+        , search = ""
+        , keys = 0
+        , dialog = False
+        , extraRows = 0
+        }
+    , Cmd.focus "plus"
+    )
 
 
 update : Msg -> Model -> (Model, Cmd Msg)
@@ -58,14 +71,37 @@ update msg model =
         Clear ->
             ({ model | search = "" }, Cmd.none)
 
+        CloseDialog ->
+            ({ model | dialog = False }, Cmd.none)
+
+        ConfirmDialog ->
+            ({ model | dialog = False, count = model.count + 10 }, Cmd.none)
+
         Pressed (Ctrl "c") ->
             (model, Cmd.quit)
 
-        Pressed (Char "/") ->
-            (model, Cmd.focus "search")
+        Pressed key ->
+            if model.dialog then
+                case key of
+                    Esc ->
+                        ({ model | dialog = False }, Cmd.none)
 
-        Pressed _ ->
-            ({ model | keys = model.keys + 1 }, Cmd.none)
+                    Char "r" ->
+                        ({ model | extraRows = model.extraRows + 1 }, Cmd.none)
+
+                    _ ->
+                        (model, Cmd.none)
+
+            else
+                case key of
+                    Ctrl "d" ->
+                        ({ model | dialog = True }, Cmd.none)
+
+                    Char "/" ->
+                        (model, Cmd.focus "search")
+
+                    _ ->
+                        ({ model | keys = model.keys + 1 }, Cmd.none)
 
 
 subscriptions : Model -> Sub Msg
@@ -83,39 +119,77 @@ onEsc key =
             Nothing
 
 
+confirmDialog : Element Msg
+confirmDialog =
+    Element.column
+        [ Element.centerX
+        , Element.centerY
+        , Border.width 1
+        , Background.color (Element.rgb255 20 20 30)
+        ]
+        [ Element.text "Confirm?"
+        , Element.row [Element.spacing 8]
+            [ Input.button [Element.id "dlg-no"]
+                { onPress = Just CloseDialog, label = Element.text "No" }
+            , Input.button [Element.id "dlg-yes"]
+                { onPress = Just ConfirmDialog, label = Element.text "Yes" }
+            ]
+        ]
+
+
+extraRowElements : Int -> List (Element Msg)
+extraRowElements n =
+    if n <= 0 then
+        []
+
+    else
+        [Element.text "row"] ++ extraRowElements (n - 1)
+
+
 view : Model -> Element Msg
 view model =
+    overlay =
+        if model.dialog then
+            [Element.inFront confirmDialog]
+
+        else
+            []
+
     Element.column
-        [ Element.width Element.fill
-        , Element.padding 8
-        , Element.spacing 16
-        ]
-        [ Element.el [Font.bold] (Element.text "Counter")
-        , Element.row [Element.spacing 8]
-            [ Input.button [Border.width 1, Element.paddingXY 8 0]
-                { onPress = Just Decrement, label = Element.text "-" }
-            , Element.el
-                [Element.centerY]
-                (Element.text (String.fromInt model.count))
-            , Input.button
-                [ Border.width 1
-                , Element.paddingXY 8 0
-                , Element.id "plus"
-                ]
-                { onPress = Just Increment, label = Element.text "+" }
+        ([ Element.width Element.fill
+            , Element.padding 8
+            , Element.spacing 16
             ]
-        , Input.checkbox []
-            { onChange = SetPaused
-            , icon = Input.defaultCheckbox
-            , checked = model.paused
-            , label = Input.labelRight [] (Element.text "Paused")
-            }
-        , Input.text [Element.id "search", Events.onKey onEsc]
-            { onChange = Search
-            , text = model.search
-            , placeholder =
-                Just (Input.placeholder [] (Element.text "type here"))
-            , label = Input.labelLeft [] (Element.text "Find")
-            }
-        , Element.text ("Keys: " ++ String.fromInt model.keys)
-        ]
+            ++ overlay
+        )
+        ([ Element.el [Font.bold] (Element.text "Counter")
+            , Element.row [Element.spacing 8]
+                [ Input.button [Border.width 1, Element.paddingXY 8 0]
+                    { onPress = Just Decrement, label = Element.text "-" }
+                , Element.el
+                    [Element.centerY]
+                    (Element.text (String.fromInt model.count))
+                , Input.button
+                    [ Border.width 1
+                    , Element.paddingXY 8 0
+                    , Element.id "plus"
+                    ]
+                    { onPress = Just Increment, label = Element.text "+" }
+                ]
+            , Input.checkbox []
+                { onChange = SetPaused
+                , icon = Input.defaultCheckbox
+                , checked = model.paused
+                , label = Input.labelRight [] (Element.text "Paused")
+                }
+            , Input.text [Element.id "search", Events.onKey onEsc]
+                { onChange = Search
+                , text = model.search
+                , placeholder =
+                    Just (Input.placeholder [] (Element.text "type here"))
+                , label = Input.labelLeft [] (Element.text "Find")
+                }
+            , Element.text ("Keys: " ++ String.fromInt model.keys)
+            ]
+            ++ extraRowElements model.extraRows
+        )

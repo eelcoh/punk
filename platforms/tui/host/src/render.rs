@@ -52,6 +52,7 @@ fn convert(frame: &Frame, at: usize, roles: &mut Vec<Role>) -> layout::Node {
                 roles.push(role(Part::Field));
                 let mut field = field_node(node, false);
                 styled(&mut field, node);
+                field.nearby = convert_nearby(frame, node, roles);
                 return field;
             }
             roles.push(role(Part::Wrapper));
@@ -68,6 +69,7 @@ fn convert(frame: &Frame, at: usize, roles: &mut Vec<Role>) -> layout::Node {
                 field.width = layout::Size::new(layout::Length::Fill(1));
             }
             wrapper.children = order(label, label_node.take(), field, roles, at);
+            wrapper.nearby = convert_nearby(frame, node, roles);
             wrapper
         }
         Kind::Checkbox => {
@@ -79,6 +81,7 @@ fn convert(frame: &Frame, at: usize, roles: &mut Vec<Role>) -> layout::Node {
                 if let Some(&c) = node.children.get(1) {
                     icon.children.push(convert(frame, c, roles));
                 }
+                icon.nearby = convert_nearby(frame, node, roles);
                 return icon;
             }
             roles.push(role(Part::Wrapper));
@@ -91,6 +94,7 @@ fn convert(frame: &Frame, at: usize, roles: &mut Vec<Role>) -> layout::Node {
             }
             // The icon comes first for a label on the right.
             wrapper.children = order(label, label_node, icon, roles, at);
+            wrapper.nearby = convert_nearby(frame, node, roles);
             wrapper
         }
         Kind::Table => {
@@ -118,6 +122,7 @@ fn convert(frame: &Frame, at: usize, roles: &mut Vec<Role>) -> layout::Node {
                 .iter()
                 .map(|&c| convert(frame, c, roles))
                 .collect();
+            out.nearby = convert_nearby(frame, node, roles);
             out
         }
         _ => {
@@ -137,9 +142,31 @@ fn convert(frame: &Frame, at: usize, roles: &mut Vec<Role>) -> layout::Node {
                 .iter()
                 .map(|&c| convert(frame, c, roles))
                 .collect();
+            out.nearby = convert_nearby(frame, node, roles);
             out
         }
     }
+}
+
+fn convert_nearby(frame: &Frame, node: &Node, roles: &mut Vec<Role>) -> Vec<layout::Nearby> {
+    node.nearby
+        .iter()
+        .filter_map(|&(placement, wrapper)| {
+            let child = *frame.nodes.get(wrapper)?.children.first()?;
+            let placement = match placement {
+                crate::frame::Placement::BehindContent => layout::Placement::BehindContent,
+                crate::frame::Placement::InFront => layout::Placement::InFront,
+                crate::frame::Placement::Above => layout::Placement::Above,
+                crate::frame::Placement::Below => layout::Placement::Below,
+                crate::frame::Placement::OnLeft => layout::Placement::OnLeft,
+                crate::frame::Placement::OnRight => layout::Placement::OnRight,
+            };
+            Some(layout::Nearby {
+                placement,
+                node: convert(frame, child, roles),
+            })
+        })
+        .collect()
 }
 
 /// The label and the input in the order the label's place asks for. Pre-order ids were given
@@ -171,6 +198,7 @@ fn order(
 
 fn count(node: &layout::Node) -> usize {
     1 + node.children.iter().map(count).sum::<usize>()
+        + node.nearby.iter().map(|n| count(&n.node)).sum::<usize>()
 }
 
 fn wrapper_node(node: &Node, label: i64) -> layout::Node {
@@ -318,7 +346,7 @@ pub fn draw(
         nodes: &nodes,
         focus,
     };
-    painter.paint(&placed, Style::default(), buf);
+    painter.paint(&placed, Style::default(), false, buf);
     let mut rects = HashMap::new();
     ids(frame, &roles, &placed, &mut rects);
     rects
@@ -340,6 +368,9 @@ fn ids(
     for child in &placed.children {
         ids(frame, roles, child, out);
     }
+    for (_, child) in &placed.nearby {
+        ids(frame, roles, child, out);
+    }
 }
 
 fn index<'a>(node: &'a layout::Node, next: &mut usize, out: &mut HashMap<usize, &'a layout::Node>) {
@@ -347,6 +378,9 @@ fn index<'a>(node: &'a layout::Node, next: &mut usize, out: &mut HashMap<usize, 
     *next += 1;
     for c in &node.children {
         index(c, next, out);
+    }
+    for n in &node.nearby {
+        index(&n.node, next, out);
     }
 }
 
@@ -358,7 +392,7 @@ struct Painter<'a> {
 }
 
 impl Painter<'_> {
-    fn paint(&self, placed: &layout::Placed, inherited: Style, buf: &mut Buffer) {
+    fn paint(&self, placed: &layout::Placed, inherited: Style, in_overlay: bool, buf: &mut Buffer) {
         let Some(role) = self.roles.get(placed.id).copied() else {
             return;
         };
@@ -370,14 +404,27 @@ impl Painter<'_> {
                 inherited
             };
         let clip = placed.clip;
-        if let Some(bg) = node.attr(tag::BACKGROUND)
-            && role.part != Part::Wrapper
-        {
+        let lnode = self.nodes.get(&placed.id).copied();
+        let has_bg = node.attr(tag::BACKGROUND).is_some() && role.part != Part::Wrapper;
+        let has_border = lnode.is_some_and(|n| n.border);
+        let cleared = in_overlay && (has_bg || has_border);
+        if cleared {
+            let clear_style = node
+                .attr(tag::BACKGROUND)
+                .filter(|_| role.part != Part::Wrapper)
+                .map_or(Style::default(), |bg| Style::default().bg(rgb(bg.a)));
+            clear_rect(buf, clip, clear_style);
+        } else if has_bg && let Some(bg) = node.attr(tag::BACKGROUND) {
             fill(buf, clip, Style::default().bg(rgb(bg.a)));
         }
-        let lnode = self.nodes.get(&placed.id).copied();
-        if lnode.is_some_and(|n| n.border) {
+        if has_border {
             border(buf, placed.rect, clip, node, style);
+        }
+        // Behind-content nearby elements sit between own background/border and own text/children.
+        for (placement, child) in &placed.nearby {
+            if *placement == layout::Placement::BehindContent {
+                self.paint(child, Style::default(), true, buf);
+            }
         }
         let content = lnode.map_or(placed.rect, |n| content_rect(placed.rect, n));
         match role.part {
@@ -403,8 +450,9 @@ impl Painter<'_> {
                 }
             }
         }
+        let child_in_overlay = in_overlay && !cleared;
         for child in &placed.children {
-            self.paint(child, style, buf);
+            self.paint(child, style, child_in_overlay, buf);
         }
         // The element with focus is drawn reversed (a text input shows its cursor instead).
         if self.focus.node == Some(role.node)
@@ -415,6 +463,12 @@ impl Painter<'_> {
                 to_area(clip),
                 Style::default().add_modifier(Modifier::REVERSED),
             );
+        }
+        // All other nearby elements paint above own content and children, in document order.
+        for (placement, child) in &placed.nearby {
+            if *placement != layout::Placement::BehindContent {
+                self.paint(child, Style::default(), true, buf);
+            }
         }
     }
 
@@ -559,6 +613,58 @@ fn one_line(text: &str) -> String {
         .collect()
 }
 
+/// If writing or clearing `[x_start, x_end)` on row `y` cuts a 2-cell wide character at either
+/// edge, replace the orphaned half with a space so the buffer stays consistent.
+fn clear_split_wide(buf: &mut Buffer, x_start: u16, x_end: u16, y: u16) {
+    let area = buf.area;
+    if y < area.top() || y >= area.bottom() || x_start >= x_end {
+        return;
+    }
+    // Left edge: if `x_start` is the trailing cell of a wide char at `x_start - 1`, blank left.
+    if x_start > area.left()
+        && x_start < area.right()
+        && buf
+            .cell((x_start, y))
+            .is_some_and(|c| c.symbol().is_empty())
+        && let Some(left) = buf.cell_mut((x_start - 1, y))
+        && layout::width(left.symbol()) == 2
+    {
+        left.set_char(' ');
+    }
+    // Right edge: if `x_end` is the trailing cell of a wide char at `x_end - 1`, blank `x_end`.
+    if x_end > area.left()
+        && x_end < area.right()
+        && buf.cell((x_end, y)).is_some_and(|c| c.symbol().is_empty())
+        && buf
+            .cell((x_end - 1, y))
+            .is_some_and(|c| layout::width(c.symbol()) == 2)
+        && let Some(right) = buf.cell_mut((x_end, y))
+    {
+        right.set_char(' ');
+    }
+}
+
+/// Clears every cell in `clip` to a space with `style`, repairing any split wide characters at
+/// the horizontal edges.
+fn clear_rect(buf: &mut Buffer, clip: layout::Rect, style: Style) {
+    if clip.is_empty() {
+        return;
+    }
+    let area = to_area(clip).intersection(buf.area);
+    if area.is_empty() {
+        return;
+    }
+    for y in area.top()..area.bottom() {
+        clear_split_wide(buf, area.left(), area.right(), y);
+        for x in area.left()..area.right() {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.set_char(' ');
+                cell.set_style(style);
+            }
+        }
+    }
+}
+
 /// Writes text at (x, y), only the cells inside `clip`.
 fn put(buf: &mut Buffer, x: i32, y: i32, text: &str, clip: layout::Rect, style: Style) {
     if y < clip.y || y >= clip.y + clip.h {
@@ -573,15 +679,17 @@ fn put(buf: &mut Buffer, x: i32, y: i32, text: &str, clip: layout::Rect, style: 
         if at >= clip.x
             && at + w <= clip.x + clip.w
             && let (Ok(cx), Ok(cy)) = (u16::try_from(at), u16::try_from(y))
-            && let Some(cell) = buf.cell_mut((cx, cy))
         {
-            cell.set_char(c);
-            cell.set_style(style);
-            // The cell after a wide character is covered by it.
-            if w == 2
-                && let Some(next) = buf.cell_mut((cx.saturating_add(1), cy))
-            {
-                next.set_symbol("");
+            clear_split_wide(buf, cx, cx.saturating_add(w as u16), cy);
+            if let Some(cell) = buf.cell_mut((cx, cy)) {
+                cell.set_char(c);
+                cell.set_style(style);
+                // The cell after a wide character is covered by it.
+                if w == 2
+                    && let Some(next) = buf.cell_mut((cx.saturating_add(1), cy))
+                {
+                    next.set_symbol("");
+                }
             }
         }
         at += w;
@@ -607,4 +715,128 @@ fn to_area(r: layout::Rect) -> Rect {
         u16::try_from(r.w.max(0)).unwrap_or(0),
         u16::try_from(r.h.max(0)).unwrap_or(0),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame;
+
+    #[test]
+    fn overlay_clears_interior_and_blanks_split_wide_chars() {
+        let area = Rect::new(0, 0, 10, 3);
+        let mut buf = Buffer::empty(area);
+        let screen = layout::Rect::new(0, 0, 10, 3);
+        // Row 1 holds five 2-cell wide characters: [0..2), [2..4), [4..6), [6..8), [8..10).
+        put(&mut buf, 0, 1, "日本語の文", screen, Style::default());
+
+        // Clear [1..7) on row 1: cuts first char at x=0 (left edge) and fourth char at x=6 (right edge).
+        clear_rect(
+            &mut buf,
+            layout::Rect::new(1, 1, 6, 1),
+            Style::default().bg(Color::Blue),
+        );
+
+        assert_eq!(buf[(0, 1)].symbol(), " ", "left half of cut wide char");
+        for x in 1..7 {
+            assert_eq!(buf[(x, 1)].symbol(), " ");
+            assert_eq!(buf[(x, 1)].bg, Color::Blue);
+        }
+        assert_eq!(buf[(7, 1)].symbol(), " ", "right half of cut wide char");
+        assert_eq!(buf[(8, 1)].symbol(), "文", "untouched wide char remains");
+        assert_eq!(buf[(9, 1)].symbol(), "");
+    }
+
+    #[test]
+    fn draw_overlay_clears_background_and_respects_behind_content() {
+        // Parent el with text "HELLO" + behindContent "BG" + inFront bordered el "X"
+        let nodes = vec![
+            (1, 3, 2, ""),    // 0: root El (width fill, height fill)
+            (5, 0, 0, "ABC"), // 1: text "ABC"
+            (10, 1, 1, ""),   // 2: nearby BehindContent
+            (5, 0, 0, "___"), // 3: behind text
+            (10, 1, 1, ""),   // 4: nearby InFront
+            (1, 1, 3, ""),    // 5: centered bordered dialog
+            (5, 0, 0, "X"),   // 6: dialog text
+        ];
+        let attrs = vec![
+            (tag::WIDTH, 1, 1, ""),
+            (tag::HEIGHT, 1, 1, ""),
+            (tag::NEARBY, 0, 0, ""), // BehindContent
+            (tag::NEARBY, 1, 0, ""), // InFront
+            (tag::BORDER_WIDTH, 1, 0, ""),
+            (tag::WIDTH, 2, 24, ""),  // 3 cols
+            (tag::HEIGHT, 2, 48, ""), // 3 rows
+        ];
+        let built = frame::build(&nodes, &attrs).expect("valid frame");
+        let f = Frame {
+            number: 1,
+            nodes: built,
+            error: None,
+        };
+        let area = Rect::new(0, 0, 6, 3);
+        let mut buf = Buffer::empty(area);
+        let mut scroll = layout::Scroll::new();
+        let rects = draw(&f, Focus::default(), area, &mut buf, &mut scroll);
+        assert!(rects.is_empty());
+        // Top-left corner of dialog at (0,0) has border; interior (1,1) has 'X'.
+        assert_eq!(buf[(0, 0)].symbol(), "┌");
+        assert_eq!(buf[(1, 1)].symbol(), "X");
+        assert_eq!(buf[(2, 2)].symbol(), "┘");
+    }
+
+    #[test]
+    fn draw_centered_in_front_overlay_clears_interior_through_wrapper() {
+        // Root el filled with wide CJK text, plus full-screen inFront wrapper containing
+        // a centered bordered dialog box. The inner box must still clear its interior.
+        let nodes = vec![
+            (1, 2, 2, ""),         // 0: root El
+            (5, 0, 0, "日本語文"), // 1: text at row 0 (cols 0..8)
+            (10, 1, 1, ""),        // 2: nearby InFront
+            (1, 1, 2, ""),         // 3: full-screen transparent wrapper
+            (1, 1, 5, ""),         // 4: centered bordered box (4x3)
+            (5, 0, 0, "OK"),       // 5: text inside box
+        ];
+        let attrs = vec![
+            (tag::WIDTH, 1, 1, ""),
+            (tag::HEIGHT, 1, 1, ""),
+            (tag::NEARBY, 1, 0, ""),
+            (tag::WIDTH, 1, 1, ""),
+            (tag::HEIGHT, 1, 1, ""),
+            (tag::ALIGN_X, 1, 0, ""),
+            (tag::ALIGN_Y, 1, 0, ""),
+            (tag::BORDER_WIDTH, 1, 0, ""),
+            (tag::WIDTH, 2, 32, ""),  // 4 cols
+            (tag::HEIGHT, 2, 48, ""), // 3 rows
+        ];
+        let built = frame::build(&nodes, &attrs).expect("valid frame");
+        let f = Frame {
+            number: 1,
+            nodes: built,
+            error: None,
+        };
+        let area = Rect::new(0, 0, 8, 3);
+        let mut buf = Buffer::empty(area);
+        let mut scroll = layout::Scroll::new();
+        draw(&f, Focus::default(), area, &mut buf, &mut scroll);
+        // Box sits at x = 2..6, y = 0..3.
+        assert_eq!(buf[(2, 0)].symbol(), "┌");
+        assert_eq!(buf[(5, 0)].symbol(), "┐");
+        // Row 0 had "日" at [0..2), "本" at [2..4), "語" at [4..6), "文" at [6..8).
+        // Neither edge cuts a wide char here; let's also check width 7 (box at x=1..5).
+        assert_eq!(buf[(0, 0)].symbol(), "日");
+        assert_eq!(buf[(6, 0)].symbol(), "文");
+        assert_eq!(buf[(3, 1)].symbol(), "O");
+        assert_eq!(buf[(4, 1)].symbol(), "K");
+
+        // Now width 7: box sits at x = 1..5, splitting "日" [0..2) and "語" [4..6).
+        let narrow = Rect::new(0, 0, 7, 3);
+        let mut buf2 = Buffer::empty(narrow);
+        let mut scroll2 = layout::Scroll::new();
+        draw(&f, Focus::default(), narrow, &mut buf2, &mut scroll2);
+        assert_eq!(buf2[(0, 0)].symbol(), " ", "left split wide char blanked");
+        assert_eq!(buf2[(1, 0)].symbol(), "┌");
+        assert_eq!(buf2[(4, 0)].symbol(), "┐");
+        assert_eq!(buf2[(5, 0)].symbol(), " ", "right split wide char blanked");
+    }
 }

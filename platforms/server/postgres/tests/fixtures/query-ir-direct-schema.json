@@ -14,5 +14,15 @@
       "type": "str",
       "nullable": false
     }
+  },
+  "drafts": {
+    "draft_id": {
+      "type": "str",
+      "nullable": false
+    },
+    "title": {
+      "type": "str",
+      "nullable": true
+    }
   }
 }

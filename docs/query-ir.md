@@ -90,6 +90,10 @@ It adds an `operator` field after the parameter type. The accepted variants
 are `ne`, `lt`, `le`, `gt`, and `ge`. Each compares a non-nullable column
 with a parameter of the same type. The two filter keys are mutually exclusive.
 
+A direct `Nothing` test uses `null_test` in the same position, with the
+declared nullable `column` and a boolean `negated` flag. It consumes no
+parameter and renders as `IS NULL` or `IS NOT NULL`.
+
 An unfiltered `Db.delete` or one with a supported parameter equality uses
 `operation: "delete"` and `first: false`. It carries the same table and
 columns fields. The optional `equal` field follows `first`. Projection,

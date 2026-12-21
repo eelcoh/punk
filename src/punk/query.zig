@@ -598,12 +598,15 @@ const Step = struct {
 const ReadOrder = struct { column: []const u8, descending: bool };
 
 const Comparison = enum { ne, lt, le, gt, ge };
-const ReadFilter = struct {
+const ParameterFilter = struct {
     column: []const u8,
     slot: usize,
     @"type": ColType.Base,
     operator: ?Comparison = null,
 };
+
+const NullTest = struct { column: []const u8, negated: bool };
+const ReadFilter = union(enum) { parameter: ParameterFilter, null_test: NullTest };
 
 const ReadProjection = struct { column: []const u8, alias: []const u8 };
 
@@ -634,8 +637,9 @@ const TableQueryIr = struct {
     first: bool,
     projection: ?[]const ReadProjection,
     assignments: ?[]const []const u8,
-    equal: ?ReadFilter,
-    comparison: ?ReadFilter,
+    equal: ?ParameterFilter,
+    comparison: ?ParameterFilter,
+    null_test: ?NullTest,
     order: ?ReadOrder,
     orders: ?[]const ReadOrder,
     limit: ?usize,
@@ -648,10 +652,11 @@ pub const EmittedIr = struct {
     sql: []const u8,
 };
 
-fn collectTableQuery(e: *Emitter, table: *const Table, operation: QueryOperation, first: bool, projection: ?[]const ReadProjection, assignments: ?[]const []const u8, equal: ?ReadFilter, orders: []const ReadOrder, limit: ?usize, offset: ?usize, sql: []const u8) Allocator.Error!void {
+fn collectTableQuery(e: *Emitter, table: *const Table, operation: QueryOperation, first: bool, projection: ?[]const ReadProjection, assignments: ?[]const []const u8, filter: ?ReadFilter, orders: []const ReadOrder, limit: ?usize, offset: ?usize, sql: []const u8) Allocator.Error!void {
     const columns = try e.a.alloc([]const u8, table.columns.len);
     for (columns, table.columns) |*name, column| name.* = column.plain;
-    const value = TableQueryIr{ .operation = operation, .table = table.plain(), .columns = columns, .first = first, .projection = projection, .assignments = assignments, .equal = if (equal != null and equal.?.operator == null) equal else null, .comparison = if (equal != null and equal.?.operator != null) equal else null, .order = if (orders.len == 1) orders[0] else null, .orders = if (orders.len > 1) orders else null, .limit = limit, .offset = offset };
+    const parameter = if (filter != null and filter.? == .parameter) filter.?.parameter else null;
+    const value = TableQueryIr{ .operation = operation, .table = table.plain(), .columns = columns, .first = first, .projection = projection, .assignments = assignments, .equal = if (parameter != null and parameter.?.operator == null) parameter else null, .comparison = if (parameter != null and parameter.?.operator != null) parameter else null, .null_test = if (filter != null and filter.? == .null_test) filter.?.null_test else null, .order = if (orders.len == 1) orders[0] else null, .orders = if (orders.len > 1) orders else null, .limit = limit, .offset = offset };
     const encoded = try std.json.Stringify.valueAlloc(e.a, value, .{ .emit_null_optional_fields = false });
     try e.query_ir.?.append(e.a, .{ .encoded = encoded, .sql = try e.a.dupe(u8, sql) });
 }
@@ -957,9 +962,21 @@ fn boolStep(e: *Emitter, sources: []const Source, s: Step, sql: *std.ArrayList(u
         const what = if (s.kind == .join) "the function of a join gives a Bool, true for the pairs of rows that go together" else "the function of a filter gives a Bool, true for the rows to keep";
         return e.errAtRule(lam.at, .query_type, try std.fmt.allocPrint(a, "{s}, but this one gives {s}", .{ what, try ty.an(a) }));
     }
-    if (!collect or sources.len != 1 or sources[0].alias != null or params.items.len != previous_params + 1) return null;
+    if (!collect or sources.len != 1 or sources[0].alias != null) return null;
     if (lam.body.* != .binop) return null;
     const op = sqlOp(lam.body.binop.op);
+    const lhs_nothing = isNothing(lam.body.binop.lhs);
+    if (lhs_nothing or isNothing(lam.body.binop.rhs)) {
+        const operand = unparen(if (lhs_nothing) lam.body.binop.rhs else lam.body.binop.lhs);
+        if (operand.* != .field or q.boundOf(operand.field.target) == null or params.items.len != previous_params) return null;
+        const column = sources[0].table.column(operand.field.name) orelse return null;
+        if (!column.ty.nullable) return null;
+        const negated = std.mem.eql(u8, op, "<>");
+        const expected = try std.fmt.allocPrint(a, "{s} IS {s}NULL", .{ column.sql, if (negated) "NOT " else "" });
+        if (!std.mem.eql(u8, sql.items[start..], expected)) return null;
+        return .{ .null_test = .{ .column = column.plain, .negated = negated } };
+    }
+    if (params.items.len != previous_params + 1) return null;
     const operator: ?Comparison =
         if (std.mem.eql(u8, op, "=")) null
         else if (std.mem.eql(u8, op, "<>")) .ne
@@ -976,7 +993,7 @@ fn boolStep(e: *Emitter, sources: []const Source, s: Step, sql: *std.ArrayList(u
     // Keep expressions with casts or any extra SQL on the legacy path.
     const expected = try std.fmt.allocPrint(a, "{s} {s} ${d}", .{ column.sql, op, previous_params + 1 });
     if (!std.mem.eql(u8, sql.items[start..], expected)) return null;
-    return .{ .column = column.plain, .slot = previous_params + 1, .@"type" = param_type.base, .operator = operator };
+    return .{ .parameter = .{ .column = column.plain, .slot = previous_params + 1, .@"type" = param_type.base, .operator = operator } };
 }
 
 /// The number of `Db.take` or `Db.drop`, a parameter.

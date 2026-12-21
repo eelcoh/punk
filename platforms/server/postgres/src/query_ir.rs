@@ -83,6 +83,12 @@ fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> 
     let Some(Json::Bool(first)) = query.get("first") else {
         return Err("first must be a boolean".into());
     };
+    if let Some(plan) = query.get("plan") {
+        if operation != "select" {
+            return Err("a read plan is only allowed on select".into());
+        }
+        return render_read_plan(encoded, &query, plan, schema, table, declared, *first);
+    }
     let mut projection_ir = String::new();
     let rendered_columns = if let Some(projection) = query.get("projection") {
         let Json::Array(outputs) = projection else {
@@ -186,32 +192,9 @@ fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> 
     } else {
         format!(" ORDER BY {}", order_terms.join(", "))
     };
-    let mut limit_ir = String::new();
-    let mut limit_sql = String::new();
-    if let Some(limit) = query.get("limit") {
-        if *first || !matches!(limit, Json::Number(slot) if slot == &next_slot.to_string()) {
-            return Err(format!(
-                "limit must name integer parameter slot {next_slot} on an all-rows read"
-            ));
-        }
-        limit_ir = format!(r#","limit":{next_slot}"#);
-        limit_sql = format!(" LIMIT ${next_slot}");
-        next_slot += 1;
-    }
-    let mut offset_ir = String::new();
-    let mut offset_sql = String::new();
-    if let Some(offset) = query.get("offset") {
-        if !matches!(offset, Json::Number(slot) if slot == &next_slot.to_string()) {
-            return Err(format!(
-                "offset must name integer parameter slot {next_slot}"
-            ));
-        }
-        offset_ir = format!(r#","offset":{next_slot}"#);
-        offset_sql = format!(" OFFSET ${next_slot}");
-    }
-    let first_sql = if *first { " LIMIT 1" } else { "" };
+    let (page_ir, page_sql) = render_pagination(&query, *first, next_slot)?;
     let canonical = format!(
-        r#"{{"version":1,"operation":"{operation}","table":"{table}","columns":[{canonical_columns}],"first":{first}{projection_ir}{assignments_ir}{filter_ir}{order_ir}{limit_ir}{offset_ir}}}"#
+        r#"{{"version":1,"operation":"{operation}","table":"{table}","columns":[{canonical_columns}],"first":{first}{projection_ir}{assignments_ir}{filter_ir}{order_ir}{page_ir}}}"#
     );
     if canonical != encoded {
         return Err("query IR is not in canonical form".into());
@@ -225,7 +208,7 @@ fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> 
         ));
     }
     Ok(format!(
-        "SELECT {rendered_columns} FROM {sql_table}{filter_sql}{order_sql}{limit_sql}{offset_sql}{first_sql}"
+        "SELECT {rendered_columns} FROM {sql_table}{filter_sql}{order_sql}{page_sql}"
     ))
 }
 
@@ -242,32 +225,13 @@ fn render_direct_filter(
         {
             return Err("only one direct filter is allowed".into());
         }
-        let expression = predicate
-            .get("expression")
-            .ok_or("predicate must contain an expression")?;
-        let Some(Json::Bool(grouped)) = predicate.get("grouped") else {
-            return Err("predicate grouped must be a boolean".into());
-        };
-        if *grouped
-            && (!in_chain
-                || text(expression.get("binary").and_then(|op| op.get("op"))) != Some("or"))
-        {
-            return Err("only an OR predicate in a filter chain can be grouped".into());
-        }
-        let rendered = render_expression(expression, declared, next_slot, 0)?;
-        if rendered.ty != ValueType::BOOL {
-            return Err("predicate must be a non-nullable boolean".into());
-        }
-        let ir = format!(
-            r#""predicate":{{"expression":{},"grouped":{grouped}}}"#,
-            rendered.ir
-        );
-        let sql = if *grouped {
-            format!("({})", rendered.sql)
-        } else {
-            rendered.sql
-        };
-        return Ok(Some((ir, sql)));
+        let (ir, sql) = render_predicate(
+            predicate,
+            ExpressionScope::direct(declared),
+            next_slot,
+            in_chain,
+        )?;
+        return Ok(Some((format!(r#""predicate":{ir}"#), sql)));
     }
     let filter = match (node.get("equal"), node.get("comparison")) {
         (Some(equal), None) => Some(("equal", equal, None, "=")),
@@ -446,9 +410,43 @@ struct RenderedExpression<'a> {
     ty: ValueType<'a>,
 }
 
+#[derive(Clone, Copy)]
+struct QuerySource<'a> {
+    columns: &'a [(String, Json)],
+    left: bool,
+}
+
+#[derive(Clone, Copy)]
+struct ExpressionScope<'a> {
+    declared: &'a [(String, Json)],
+    sources: &'a [QuerySource<'a>],
+    current_join: Option<usize>,
+    group: Option<&'a RenderedExpression<'a>>,
+}
+
+impl<'a> ExpressionScope<'a> {
+    fn direct(declared: &'a [(String, Json)]) -> Self {
+        Self {
+            declared,
+            sources: &[],
+            current_join: None,
+            group: None,
+        }
+    }
+}
+
 fn render_expression<'a>(
     node: &'a Json,
     declared: &'a [(String, Json)],
+    next_slot: &mut usize,
+    outer: u8,
+) -> Result<RenderedExpression<'a>, String> {
+    render_scoped_expression(node, ExpressionScope::direct(declared), next_slot, outer)
+}
+
+fn render_scoped_expression<'a>(
+    node: &'a Json,
+    scope: ExpressionScope<'a>,
     next_slot: &mut usize,
     outer: u8,
 ) -> Result<RenderedExpression<'a>, String> {
@@ -459,17 +457,59 @@ fn render_expression<'a>(
         return Err("expression must have exactly one tag".into());
     };
     let (ir, sql, ty) = match tag.as_str() {
-        "column" => {
-            let column = text(Some(value)).ok_or("expression column must be a string")?;
+        "column" | "source_column" => {
+            if scope.group.is_some() {
+                return Err("a grouped expression must use the group key or an aggregate".into());
+            }
+            let (column, declared, source, nullable) = if tag == "column" {
+                if scope.sources.len() > 1 {
+                    return Err("a column in a join must name its source".into());
+                }
+                (
+                    text(Some(value)).ok_or("expression column must be a string")?,
+                    scope.declared,
+                    None,
+                    false,
+                )
+            } else {
+                if scope.sources.len() < 2 {
+                    return Err("a qualified column needs a join".into());
+                }
+                let Some(Json::Number(number)) = value.get("source") else {
+                    return Err("column source must be an index".into());
+                };
+                let source: usize = number
+                    .parse()
+                    .map_err(|_| "column source must be an index")?;
+                let entry = scope
+                    .sources
+                    .get(source)
+                    .ok_or("column source is outside the current query")?;
+                let column =
+                    text(value.get("column")).ok_or("expression column must be a string")?;
+                (
+                    column,
+                    entry.columns,
+                    Some(source),
+                    entry.left && scope.current_join != Some(source),
+                )
+            };
             let (_, definition) = declared
                 .iter()
                 .find(|(name, _)| name == column)
                 .ok_or_else(|| format!("undeclared expression column {column:?}"))?;
-            (
-                format!(r#""column":"{column}""#),
-                identifier(column)?,
-                value_type(definition)?,
-            )
+            let mut ty = value_type(definition)?;
+            ty.nullable |= nullable;
+            let sql = identifier(column)?;
+            if let Some(source) = source {
+                (
+                    format!(r#""source_column":{{"source":{source},"column":"{column}"}}"#),
+                    format!("t{source}.{sql}"),
+                    ty,
+                )
+            } else {
+                (format!(r#""column":"{column}""#), sql, ty)
+            }
         }
         "parameter" => {
             let ty = value_type(value)?;
@@ -502,12 +542,71 @@ fn render_expression<'a>(
                 ValueType::BOOL,
             )
         }
-        "binary" => return render_binary(value, declared, next_slot, outer),
+        "binary" => return render_binary(value, scope, next_slot, outer),
+        "group_key" => {
+            let group = scope.group.ok_or("group_key requires a GROUP BY clause")?;
+            if value != &Json::Bool(true) {
+                return Err("group_key must be true".into());
+            }
+            (r#""group_key":true"#.into(), group.sql.clone(), group.ty)
+        }
+        "count" => {
+            if scope.group.is_none() || value != &Json::Bool(true) {
+                return Err("count must be true and requires a GROUP BY clause".into());
+            }
+            (
+                r#""count":true"#.into(),
+                "COUNT(*)".into(),
+                ValueType {
+                    name: "int",
+                    nullable: false,
+                },
+            )
+        }
+        "aggregate" => {
+            if scope.group.is_none() {
+                return Err("aggregate requires a GROUP BY clause".into());
+            }
+            let op = text(value.get("op")).ok_or("aggregate must name an operator")?;
+            let operand = value
+                .get("operand")
+                .ok_or("aggregate must contain an operand")?;
+            let ordinary = ExpressionScope {
+                group: None,
+                ..scope
+            };
+            let operand = render_scoped_expression(operand, ordinary, next_slot, 0)?;
+            if operand.ty.nullable {
+                return Err("aggregate operand must be non-nullable".into());
+            }
+            let (function, cast, name) = match op {
+                "min" | "max" if !matches!(operand.ty.name, "bool" | "json") => {
+                    (if op == "min" { "MIN" } else { "MAX" }, "", operand.ty.name)
+                }
+                "sum" | "avg" if operand.ty.numeric() => {
+                    let (cast, name) = match operand.ty.name {
+                        "dec" => ("", "dec"),
+                        "int" if op == "sum" => ("::bigint", "int"),
+                        _ => ("::double precision", "float"),
+                    };
+                    (if op == "sum" { "SUM" } else { "AVG" }, cast, name)
+                }
+                _ => return Err("unsupported aggregate or operand type".into()),
+            };
+            (
+                format!(r#""aggregate":{{"op":"{op}","operand":{}}}"#, operand.ir),
+                format!("{function}({}){cast}", operand.sql),
+                ValueType {
+                    name,
+                    nullable: false,
+                },
+            )
+        }
         "unary" | "is_null" => {
             let operand = value
                 .get("operand")
                 .ok_or("expression must contain an operand")?;
-            let operand = render_expression(operand, declared, next_slot, 9)?;
+            let operand = render_scoped_expression(operand, scope, next_slot, 9)?;
             if tag == "is_null" {
                 let Some(Json::Bool(negated)) = value.get("negated") else {
                     return Err("null test negation must be a boolean".into());
@@ -556,7 +655,7 @@ fn render_expression<'a>(
 
 fn render_binary<'a>(
     value: &'a Json,
-    declared: &'a [(String, Json)],
+    scope: ExpressionScope<'a>,
     next_slot: &mut usize,
     outer: u8,
 ) -> Result<RenderedExpression<'a>, String> {
@@ -582,15 +681,15 @@ fn render_binary<'a>(
     let right = value
         .get("right")
         .ok_or("binary expression must have a right operand")?;
-    let left = render_expression(
+    let left = render_scoped_expression(
         left,
-        declared,
+        scope,
         next_slot,
         precedence + u8::from(precedence == 4),
     )?;
-    let right = render_expression(
+    let right = render_scoped_expression(
         right,
-        declared,
+        scope,
         next_slot,
         precedence + u8::from(precedence >= 4),
     )?;
@@ -631,6 +730,257 @@ fn render_binary<'a>(
         sql,
         ty,
     })
+}
+
+fn render_pagination(
+    query: &Json,
+    first: bool,
+    mut next_slot: usize,
+) -> Result<(String, String), String> {
+    let mut ir = String::new();
+    let mut sql = String::new();
+    if let Some(limit) = query.get("limit") {
+        if first || !matches!(limit, Json::Number(slot) if slot == &next_slot.to_string()) {
+            return Err(format!(
+                "limit must name integer parameter slot {next_slot} on an all-rows read"
+            ));
+        }
+        ir.push_str(&format!(r#","limit":{next_slot}"#));
+        sql.push_str(&format!(" LIMIT ${next_slot}"));
+        next_slot += 1;
+    }
+    if let Some(offset) = query.get("offset") {
+        if !matches!(offset, Json::Number(slot) if slot == &next_slot.to_string()) {
+            return Err(format!(
+                "offset must name integer parameter slot {next_slot}"
+            ));
+        }
+        ir.push_str(&format!(r#","offset":{next_slot}"#));
+        sql.push_str(&format!(" OFFSET ${next_slot}"));
+    }
+    if first {
+        sql.push_str(" LIMIT 1");
+    }
+    Ok((ir, sql))
+}
+
+fn array<'a>(node: &'a Json, field: &str) -> Result<&'a [Json], String> {
+    match node.get(field) {
+        Some(Json::Array(items)) => Ok(items),
+        _ => Err(format!("{field} must be an array")),
+    }
+}
+
+fn render_predicate(
+    predicate: &Json,
+    scope: ExpressionScope<'_>,
+    next_slot: &mut usize,
+    in_chain: bool,
+) -> Result<(String, String), String> {
+    let expression = predicate
+        .get("expression")
+        .ok_or("predicate must contain an expression")?;
+    let Some(Json::Bool(grouped)) = predicate.get("grouped") else {
+        return Err("predicate grouped must be a boolean".into());
+    };
+    if *grouped
+        && (!in_chain || text(expression.get("binary").and_then(|op| op.get("op"))) != Some("or"))
+    {
+        return Err("only an OR predicate in a filter chain can be grouped".into());
+    }
+    let rendered = render_scoped_expression(expression, scope, next_slot, 0)?;
+    if rendered.ty != ValueType::BOOL {
+        return Err("predicate must be a non-nullable boolean".into());
+    }
+    let ir = format!(r#"{{"expression":{},"grouped":{grouped}}}"#, rendered.ir);
+    let sql = if *grouped {
+        format!("({})", rendered.sql)
+    } else {
+        rendered.sql
+    };
+    Ok((ir, sql))
+}
+
+fn render_predicates(
+    nodes: &[Json],
+    clause: &str,
+    scope: ExpressionScope<'_>,
+    next_slot: &mut usize,
+) -> Result<(String, String), String> {
+    let mut ir = Vec::new();
+    let mut sql = Vec::new();
+    for node in nodes {
+        let (token, term) = render_predicate(node, scope, next_slot, nodes.len() > 1)?;
+        ir.push(token);
+        sql.push(term);
+    }
+    let sql = if sql.is_empty() {
+        String::new()
+    } else {
+        format!(" {clause} {}", sql.join(" AND "))
+    };
+    Ok((ir.join(","), sql))
+}
+
+fn render_read_plan(
+    encoded: &str,
+    query: &Json,
+    plan: &Json,
+    schema: Option<&Json>,
+    table: &str,
+    declared: &[(String, Json)],
+    first: bool,
+) -> Result<String, String> {
+    let joins = array(plan, "joins")?;
+    let group_by = plan.get("group_by");
+    if joins.is_empty() && group_by.is_none() {
+        return Err("a read plan needs a join or group_by".into());
+    }
+    let mut sources = vec![QuerySource {
+        columns: declared,
+        left: false,
+    }];
+    let mut join_specs = Vec::new();
+    for join in joins {
+        let table = text(join.get("table")).ok_or("join must name a table")?;
+        let Some(Json::Object(columns)) = schema.and_then(|schema| schema.get(table)) else {
+            return Err(format!("undeclared join table {table:?}"));
+        };
+        let Some(Json::Bool(left)) = join.get("left") else {
+            return Err("join left must be a boolean".into());
+        };
+        let on = join.get("on").ok_or("join must contain an on expression")?;
+        sources.push(QuerySource {
+            columns,
+            left: *left,
+        });
+        join_specs.push((table, *left, on));
+    }
+    let scope = ExpressionScope {
+        declared,
+        sources: &sources,
+        current_join: None,
+        group: None,
+    };
+    let mut next_slot = 1;
+    // The compiler visits the group key once, before the projection and joins.
+    let group = group_by
+        .map(|key| render_scoped_expression(key, scope, &mut next_slot, 0))
+        .transpose()?;
+    let grouped = ExpressionScope {
+        group: group.as_ref(),
+        ..scope
+    };
+    let (group_ir, group_sql) = match &group {
+        Some(key) => (
+            format!(r#","group_by":{}"#, key.ir),
+            format!(" GROUP BY {}", key.sql),
+        ),
+        None => (String::new(), String::new()),
+    };
+
+    let outputs = array(plan, "projection")?;
+    if outputs.is_empty() {
+        return Err("a read plan requires at least one output".into());
+    }
+    let mut projection_ir = Vec::new();
+    let mut projection_sql = Vec::new();
+    for output in outputs {
+        let alias = text(output.get("alias")).ok_or("output alias must be a string")?;
+        let sql_alias = identifier(alias)?;
+        let expression = output
+            .get("expression")
+            .ok_or("output must contain an expression")?;
+        let rendered = render_scoped_expression(expression, grouped, &mut next_slot, 0)?;
+        projection_ir.push(format!(
+            r#"{{"alias":"{alias}","expression":{}}}"#,
+            rendered.ir
+        ));
+        if rendered.sql == sql_alias {
+            projection_sql.push(rendered.sql);
+        } else {
+            projection_sql.push(format!("{} AS {sql_alias}", rendered.sql));
+        }
+    }
+
+    let mut joins_ir = Vec::new();
+    let mut from = identifier(table)?;
+    if !joins.is_empty() {
+        from.push_str(" t0");
+    }
+    for (index, (table, left, on)) in (1..).zip(join_specs) {
+        let join_scope = ExpressionScope {
+            sources: &sources[..=index],
+            current_join: Some(index),
+            ..scope
+        };
+        let condition = render_scoped_expression(on, join_scope, &mut next_slot, 0)?;
+        if condition.ty != ValueType::BOOL {
+            return Err("join condition must be a non-nullable boolean".into());
+        }
+        let kind = if left { "LEFT JOIN" } else { "JOIN" };
+        from.push_str(&format!(
+            " {kind} {} t{index} ON {}",
+            identifier(table)?,
+            condition.sql
+        ));
+        joins_ir.push(format!(
+            r#"{{"table":"{table}","left":{left},"on":{}}}"#,
+            condition.ir
+        ));
+    }
+
+    let (filters_ir, filters_sql) =
+        render_predicates(array(plan, "filters")?, "WHERE", scope, &mut next_slot)?;
+    let having = array(plan, "having")?;
+    if !having.is_empty() && group.is_none() {
+        return Err("having requires a GROUP BY clause".into());
+    }
+    let (having_ir, having_sql) = render_predicates(having, "HAVING", grouped, &mut next_slot)?;
+    let mut orders_ir = Vec::new();
+    let mut order_terms = Vec::new();
+    for order in array(plan, "orders")? {
+        let expression = order
+            .get("expression")
+            .ok_or("order must contain an expression")?;
+        let Some(Json::Bool(descending)) = order.get("descending") else {
+            return Err("order descending must be a boolean".into());
+        };
+        let rendered = render_scoped_expression(expression, grouped, &mut next_slot, 0)?;
+        if matches!(rendered.ty.name, "bool" | "json") {
+            return Err("order expression must have an ordered type".into());
+        }
+        orders_ir.push(format!(
+            r#"{{"expression":{},"descending":{descending}}}"#,
+            rendered.ir
+        ));
+        let direction = if *descending { "DESC" } else { "ASC" };
+        order_terms.push(format!("{} {direction}", rendered.sql));
+    }
+    let order_sql = if order_terms.is_empty() {
+        String::new()
+    } else {
+        format!(" ORDER BY {}", order_terms.join(", "))
+    };
+    let (page_ir, page_sql) = render_pagination(query, first, next_slot)?;
+    let columns = declared
+        .iter()
+        .map(|(column, _)| format!(r#""{column}""#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let canonical = format!(
+        r#"{{"version":1,"operation":"select","table":"{table}","columns":[{columns}],"first":{first},"plan":{{"projection":[{}],"joins":[{}],"filters":[{filters_ir}]{group_ir},"having":[{having_ir}],"orders":[{}]}}{page_ir}}}"#,
+        projection_ir.join(","),
+        joins_ir.join(","),
+        orders_ir.join(",")
+    );
+    if canonical != encoded {
+        return Err("query IR is not in canonical form".into());
+    }
+    Ok(format!(
+        "SELECT {} FROM {from}{filters_sql}{group_sql}{having_sql}{order_sql}{page_sql}",
+        projection_sql.join(", ")
+    ))
 }
 
 fn render_insert<'a>(
@@ -791,6 +1141,60 @@ mod tests {
         for line in include_str!("../tests/fixtures/query-ir-direct.tsv").lines() {
             let (encoded, legacy_sql) = line.split_once('\t').unwrap();
             assert_eq!(render_query(encoded, Some(&schema)).unwrap(), legacy_sql);
+        }
+    }
+
+    #[test]
+    fn refuses_undeclared_join_sources_and_wrong_aggregate_types() {
+        let schema = Json::parse(include_str!(
+            "../tests/fixtures/query-ir-direct-schema.json"
+        ))
+        .unwrap();
+        let fixtures = include_str!("../tests/fixtures/query-ir-direct.tsv");
+        let encoded = |needle| {
+            fixtures
+                .lines()
+                .find(|line| line.contains(needle))
+                .unwrap()
+                .split_once('\t')
+                .unwrap()
+                .0
+        };
+        let join = encoded(r#""left":true"#);
+        let group = encoded(r#""op":"sum""#);
+        for (original, from, to, diagnostic) in [
+            (
+                join,
+                r#""table":"drafts""#,
+                r#""table":"missing""#,
+                "undeclared join table",
+            ),
+            (
+                join,
+                r#""source":1"#,
+                r#""source":2"#,
+                "column source is outside the current query",
+            ),
+            (
+                group,
+                r#""column":"hits""#,
+                r#""column":"owner""#,
+                "unsupported aggregate or operand type",
+            ),
+            (
+                group,
+                r#""count":true"#,
+                r#""count":false"#,
+                "count must be true",
+            ),
+        ] {
+            let invalid = original.replacen(from, to, 1);
+            assert_ne!(original, invalid);
+            assert!(
+                render_query(&invalid, Some(&schema))
+                    .unwrap_err()
+                    .contains(diagnostic)
+            );
         }
     }
 

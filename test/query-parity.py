@@ -58,7 +58,7 @@ def compare_corpus(renderer, collector, label, entries, cwd=None):
         covered += passed
         sql_only += missing
     print(f"  Apps scanned {len(entries)}. Matching IR sites {covered}. SQL-only sites {sql_only}.")
-    return covered
+    return covered, sql_only
 
 
 def main(renderer, collector):
@@ -71,14 +71,16 @@ def main(renderer, collector):
         fields = line.split()
         if fields and not fields[0].startswith("#"):
             golden.add(Path("examples") / fields[1])
-    compare_corpus(renderer, collector, "golden apps", sorted(golden))
+    _, missing = compare_corpus(renderer, collector, "golden apps", sorted(golden))
 
     manifests = subprocess.check_output(
         ["git", "ls-files", "-z", "--", "examples/**/capabilities.json"]
     ).decode().split("\0")
     examples = sorted({Path(path).with_name("Main.punk") for path in manifests if path} - golden)
-    if not compare_corpus(renderer, collector, "other example apps", examples):
+    covered, example_missing = compare_corpus(renderer, collector, "other example apps", examples)
+    if not covered:
         raise SystemExit("no example queries were compared")
+    missing += example_missing
 
     patches = sorted(Path("bench/agent/reference/punk").glob("*.patch"))
     if not patches:
@@ -91,7 +93,12 @@ def main(renderer, collector):
                 baseline, app, ignore=shutil.ignore_patterns("target", "zig-out", ".zig-cache")
             )
             subprocess.run(["git", "apply", str(patch.resolve())], cwd=app, check=True)
-            compare_corpus(renderer, collector, f"benchmark {patch.stem}", ["src/Main.punk"], cwd=app)
+            _, benchmark_missing = compare_corpus(
+                renderer, collector, f"benchmark {patch.stem}", ["src/Main.punk"], cwd=app
+            )
+            missing += benchmark_missing
+    if missing:
+        raise SystemExit(f"{missing} query sites in the parity corpus are missing IR")
 
 
 if __name__ == "__main__":

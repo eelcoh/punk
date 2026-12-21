@@ -24,5 +24,19 @@
       "type": "str",
       "nullable": true
     }
+  },
+  "counters": {
+    "counter_id": {
+      "type": "str",
+      "nullable": false
+    },
+    "owner": {
+      "type": "str",
+      "nullable": false
+    },
+    "hits": {
+      "type": "int",
+      "nullable": false
+    }
   }
 }

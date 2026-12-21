@@ -33,6 +33,11 @@ Models in this repository:
 
 2. **Map the pieces onto punk and Rust.**
    - **Model, `update`, and `view` → punk (`ui/src/Main.punk`):**
+     - Split a big screen set into modules next to `ui/src/Main.punk`
+       (`View.punk`, `Overlays.punk`, `Commands.punk`, `Theme.punk`).
+       They import `Platform.Element`, `Platform.Command`, ... and call
+       them as `Main` does; keep `Model` and `Msg` in `Main`, and check the
+       whole app with `punk check --json ui/src/Main.punk`.
      - Express screens as a tag union (`type Screen = ...`) rendered with
        `Element`, `Font`, `Background`, `Border`, `Events`, and `Input` (no
        deprecated `View`, no local `.roc` files).

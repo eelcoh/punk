@@ -62,6 +62,12 @@ pub const PackageModule = union(enum) {
     invalid: []const u8,
 };
 
+/// A package a module may import from: `alias` is its name in Roc
+/// (`pf`, `json`), `path` the spec of its `main.roc` from the module's
+/// folder (or a URL), and `name` its name in punk (`Platform`, `Json`), when
+/// it comes from the project rather than an app header.
+pub const Package = struct { alias: []const u8, path: []const u8, name: []const u8 = "" };
+
 /// Finds the interfaces of imported modules for the translator.
 pub const Resolver = struct {
     ctx: ?*anyopaque,
@@ -92,6 +98,11 @@ pub const Resolver = struct {
     /// names, its module header becomes an app header (`mod.appSource`).
     /// For `punk fmt`, which keeps the source as it is written.
     app_source: ?*const fn (ctx: ?*anyopaque, arena: Allocator, src: []const u8, diag: *Diagnostic) Error![]const u8 = null,
+    /// The platform and packages of the project the module is part of
+    /// (src/punk/project.zig), for a module without an app header of its
+    /// own: a sibling of the app imports `Platform.Element` from the same
+    /// platform as the app. Null outside a project.
+    packages: ?[]const Package = null,
 
     pub fn noManifest(_: ?*anyopaque, _: Allocator, _: bool) ?[]const u8 {
         return null;
@@ -463,7 +474,7 @@ fn suggestImportAlias(a: Allocator, target: []const u8, leaf: []const u8) Alloca
 /// the packages its manifest or bundled package header names.
 fn renamePackages(a: Allocator, items: []Item, resolver: ?Resolver) Error!void {
     var names: std.ArrayList([]const u8) = .empty;
-    var header_packages: []const Emitter.Package = &.{};
+    var header_packages: []const Package = &.{};
     var has_app = false;
     for (items) |*item| {
         if (item.kind != .raw or !std.mem.startsWith(u8, item.kind.raw, "app")) continue;
@@ -497,7 +508,9 @@ fn renamePackages(a: Allocator, items: []Item, resolver: ?Resolver) Error!void {
     if (!has_app) {
         try names.appendSlice(a, &.{ "Platform", "Json" });
         if (resolver) |r| {
-            if (r.manifest(r.ctx, a, false)) |text| {
+            if (r.packages) |pkgs| {
+                for (pkgs) |pkg| if (pkg.name.len > 0) try names.append(a, pkg.name);
+            } else if (r.manifest(r.ctx, a, false)) |text| {
                 var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
                 if (capabilities.parseManifest(a, text, &problem)) |m| {
                     for (m.packages) |pkg| try names.append(a, pkg.name);
@@ -3487,7 +3500,9 @@ pub const Emitter = struct {
     /// import exposes unqualified (`import Math exposing [double]`).
     fn loadImports(e: *Emitter, items: []const Item) Error!void {
         const resolver = e.resolver orelse return;
-        var packages: []const Package = &.{};
+        // An app header says where its packages are; any other module of a
+        // project has the project's (project.zig).
+        var packages: []const Package = resolver.packages orelse &.{};
         for (items) |item| if (item.kind == .raw and std.mem.startsWith(u8, item.kind.raw, "app")) {
             packages = try appPackages(e.a, item.kind.raw);
         };
@@ -3637,7 +3652,6 @@ pub const Emitter = struct {
         return .{ .open = open, .close = raw.len };
     }
 
-    const Package = struct { alias: []const u8, path: []const u8 };
 
     /// The package table in an app or package header.
     fn appPackages(a: Allocator, raw: []const u8) Error![]const Package {

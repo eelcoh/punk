@@ -60,6 +60,13 @@ models.
 
 ## Rules
 
+- A big app splits into modules next to `src/Main.punk` (`View.punk`,
+  `Commands.punk`, `Theme.punk`), as in `examples/catalog`. Every module
+  of the app may import `Platform.*` and calls it as `Main` does. Types
+  `Main` exposes to the platform (`Model`, `Msg`) stay in `Main`; pass a
+  sibling what it needs (`entryLine : Bool -> Entry -> Element msg`).
+  Check through the main module: `punk check src/Main.punk`.
+
 - Write new views with `Element`. The old `View` module is deprecated:
   `punk check` warns about it (P601), and it goes away in the next release.
 - A key goes to the focused input first, then to `Events.onKey` of the

@@ -6246,3 +6246,92 @@ test "P601: an imported Element keeps its name, and a module without View has no
     try std.testing.expectEqual(@as(usize, 0), plain.warnings.len);
     try std.testing.expect(std.mem.indexOf(u8, plain.roc, "punk_p601") == null);
 }
+
+test "project: a sibling of the app sees the project's platform (#339)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = Files{ .entries = &.{
+        .{ "proj/punk.toml", "[app]\nplatform = \"pf/main.roc\"\nmain = \"src/Main.punk\"\n" },
+        .{
+            "proj/src/../pf/Element.roc",
+            \\Element(msg) := [Empty].{
+            \\    row : List(Element(msg)), List(Attribute(msg)) -> Element(msg)
+            \\    text : Str -> Element(msg)
+            \\    fill : () -> Length
+            \\    maximum : Length, I64 -> Length
+            \\    width : Length -> Attribute(msg)
+            \\}
+        },
+        .{
+            "proj/src/../pf/Font.roc",
+            \\Font := [].{
+            \\    bold : () -> Attribute(msg)
+            \\}
+        },
+        .{
+            "proj/src/Ui/../../pf/Element.roc",
+            \\Element(msg) := [Empty].{
+            \\    row : List(Element(msg)), List(Attribute(msg)) -> Element(msg)
+            \\    text : Str -> Element(msg)
+            \\    fill : () -> Length
+            \\    maximum : Length, I64 -> Length
+            \\    width : Length -> Attribute(msg)
+            \\}
+        },
+        .{
+            "proj/src/Ui/../../pf/Font.roc",
+            \\Font := [].{
+            \\    bold : () -> Attribute(msg)
+            \\}
+        },
+    } };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+    const body =
+        \\import Platform.Element
+        \\import Platform.Font
+        \\
+        \\header : Str -> Element.Element msg
+        \\header title =
+        \\    Element.row [Font.bold, Element.width (Element.maximum 40 Element.fill)] [Element.text title]
+        \\
+    ;
+    const want =
+        \\Element.row([Element.text(title)], [Font.bold(), Element.width(Element.maximum(Element.fill(), 40))])
+    ;
+    // In a folder below the main module's, and next to it: the same.
+    for ([_][]const u8{ "proj/src/View.punk", "proj/src/Ui/View.punk" }) |path| {
+        const src = try std.mem.concat(a, u8, &.{ "module View exposing (header)\n\n", body });
+        const out = try mod.toRocWith(a, path, src, reader);
+        if (std.mem.find(u8, out, want) == null) {
+            std.debug.print("{s}:\n{s}\n", .{ path, out });
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expect(std.mem.find(u8, out, "import pf.Element") != null);
+        // It stays a module: no app header.
+        try std.testing.expect(std.mem.find(u8, out, "app [") == null);
+        const ctx = try mod.project.contextOf(a, path, std.fs.path.dirname(path).?, reader);
+        try std.testing.expectEqual(mod.project.Role.module, ctx.role);
+    }
+    // The same code in the main module translates the same way.
+    const main = try std.mem.concat(a, u8, &.{ "module Main exposing (main)\n\n", body, "\nmain = header \"x\"\n" });
+    const main_out = try mod.toRocWith(a, "proj/src/Main.punk", main, reader);
+    try std.testing.expect(std.mem.find(u8, main_out, want) != null);
+    // A module outside the main module's folder is not part of the project.
+    try std.testing.expectEqual(mod.project.Role.standalone, (try mod.project.contextOf(a, "proj/tools/Gen.punk", "proj/tools", reader)).role);
+    // A local package in the app's folder stays free of the platform.
+    const with_pkg = Files{ .entries = &.{
+        .{ "proj/punk.toml", "[app]\nplatform = \"pf/main.roc\"\nmain = \"src/Main.punk\"\n" },
+        .{ "proj/src/lib/main.roc", "package [Text] {}\n" },
+    } };
+    const pkg_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&with_pkg)), .read = Files.read };
+    try std.testing.expectEqual(mod.project.Role.standalone, (try mod.project.contextOf(a, "proj/src/lib/Text.punk", "proj/src/lib", pkg_reader)).role);
+    try std.testing.expectEqual(mod.project.Role.module, (try mod.project.contextOf(a, "proj/src/View.punk", "proj/src", pkg_reader)).role);
+    // A main module at the root of the project: modules in folders below it are part of it.
+    const at_root = Files{ .entries = &.{.{ "proj/punk.toml", "[app]\nplatform = \"pf/main.roc\"\nmain = \"Main.punk\"\n" }} };
+    const root_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&at_root)), .read = Files.read };
+    try std.testing.expectEqual(mod.project.Role.module, (try mod.project.contextOf(a, "proj/Ui/View.punk", "proj/Ui", root_reader)).role);
+    const cwd_root = Files{ .entries = &.{.{ "./punk.toml", "[app]\nplatform = \"pf/main.roc\"\nmain = \"Main.punk\"\n" }} };
+    const cwd_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&cwd_root)), .read = Files.read };
+    try std.testing.expectEqual(mod.project.Role.module, (try mod.project.contextOf(a, "Ui/View.punk", "Ui", cwd_reader)).role);
+}

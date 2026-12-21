@@ -413,6 +413,28 @@ import Grid -- then use Grid.at
 
 Everything a module exposes needs a type annotation (rule P201).
 
+Every module of an app sees the platform and packages of its `punk.toml`:
+the main module, and every module in the main module's folder or a folder
+below it. So a sibling imports `Platform.Element`, `Platform.Command` or
+`Platform.Db` as the app does, and calls them the same way (Elm order,
+`Font.bold` without `()`). Only the main module exposes what the platform
+wants (`Model`, `Msg`, `main`, or `Settings`, `main`). Check and test the
+app through its main module (`punk check src/Main.punk`): that checks every
+module it imports, in the app's context.
+
+```punk
+module View exposing (entryLine)
+
+import Platform.Element
+import Platform.Font
+import Catalog exposing (Entry)
+
+entryLine : Bool -> Entry -> Element msg
+entryLine marked e =
+    Element.row [Element.width Element.fill]
+        [ Element.el [Font.bold] (Element.text e.name) ]
+```
+
 ### Packages
 
 Create a library with `punk new package my-library`. Its `punk.toml` says

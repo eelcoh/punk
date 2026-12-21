@@ -9,6 +9,8 @@ const platforms = @import("platforms.zig");
 const capabilities = @import("capabilities.zig");
 const toml = @import("toml.zig");
 const query = @import("query.zig");
+/// The project model: which project a module is part of, and its context (#339).
+pub const project = @import("project.zig");
 pub const package_modules = @import("package_modules.zig");
 
 pub const Interface = interface.Interface;
@@ -26,7 +28,7 @@ pub fn schemaAt(arena: std.mem.Allocator, path: []const u8, src_in: []const u8, 
     const src = try appSourceOrFail(arena, path, src_in, diag, reader);
     const ctx = try arena.create(LoadCtx);
     ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse "." };
-    return translate_mod.schemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load, .resolve_package_module = resolvePackageModule });
+    return translate_mod.schemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load, .resolve_package_module = resolvePackageModule, .packages = try projectPackages(arena, path, ctx.dir, reader) });
 }
 pub const SchemaResult = translate_mod.SchemaResult;
 
@@ -37,7 +39,7 @@ pub fn mongoSchemaAt(arena: std.mem.Allocator, path: []const u8, src_in: []const
     const src = try appSourceOrFail(arena, path, src_in, diag, reader);
     const ctx = try arena.create(LoadCtx);
     ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse "." };
-    return translate_mod.mongoSchemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load, .resolve_package_module = resolvePackageModule });
+    return translate_mod.mongoSchemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load, .resolve_package_module = resolvePackageModule, .packages = try projectPackages(arena, path, ctx.dir, reader) });
 }
 
 /// `appSource`, with a problem as a syntax error in `diag`.
@@ -56,7 +58,13 @@ fn appSourceOrFail(arena: std.mem.Allocator, path: []const u8, src: []const u8, 
 pub fn resolverFor(arena: std.mem.Allocator, path: []const u8, reader: Reader) std.mem.Allocator.Error!translate_mod.Resolver {
     const ctx = try arena.create(LoadCtx);
     ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse ".", .path = path };
-    return .{ .ctx = ctx, .load = load, .resolve_package_module = resolvePackageModule, .app_source = loadAppSource };
+    return .{
+        .ctx = ctx,
+        .load = load,
+        .resolve_package_module = resolvePackageModule,
+        .app_source = loadAppSource,
+        .packages = try projectPackages(arena, path, ctx.dir, reader),
+    };
 }
 
 fn loadAppSource(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, src: []const u8, diag: *Diagnostic) Error![]const u8 {
@@ -390,6 +398,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             .package_header = readPackageHeader,
             .resolve_package_module = resolvePackageModule,
             .in_package = in_pkg,
+            .packages = try projectPackages(arena.allocator(), path, dir, r),
         };
     }
     if (reader) |r| if (try packageProblem(arena.allocator(), path, src, r)) |message| {
@@ -872,7 +881,7 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
         const ctx = try arena.create(LoadCtx);
         ctx.* = .{ .reader = reader, .dir = dir };
         file.* = m.file;
-        const result = try translate_mod.usesWith(arena, src, diag, .{ .ctx = ctx, .load = load, .resolve_package_module = resolvePackageModule });
+        const result = try translate_mod.usesWith(arena, src, diag, .{ .ctx = ctx, .load = load, .resolve_package_module = resolvePackageModule, .packages = try projectPackages(arena, m.path, dir, reader) });
         for (result.queries) |entry| {
             if (entry.encoded) |encoded| try query_ir.put(arena, encoded, {});
             try queries.append(arena, .{
@@ -979,22 +988,25 @@ const AppManifest = struct {
     is_main: bool,
 };
 
+/// The `punk.toml` of the app at `path`: when `path` is its main module, or
+/// is next to it (project.zig decides).
 fn locateAppManifest(arena: std.mem.Allocator, path: []const u8, reader: Reader) std.mem.Allocator.Error!?AppManifest {
-    const dir = std.fs.path.dirname(path) orelse ".";
-    const file = nearestManifest(reader, arena, dir) orelse return null;
-    var problem: toml.Problem = .{ .line = 0, .message = "" };
-    const parsed: ?capabilities.Manifest = capabilities.parseManifest(arena, file.text, &problem) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.Invalid => null,
+    const loc = (try project.locate(arena, path, reader)) orelse return null;
+    if (loc.role != .main and !loc.beside_manifest) return null;
+    return .{
+        .file = .{ .text = loc.project.text, .dir = loc.project.dir },
+        .parsed = loc.project.manifest,
+        .problem = loc.project.problem,
+        .is_main = loc.role == .main,
     };
-    const main_file = if (parsed) |m| m.main else null;
-    const is_main = if (main_file) |main| blk: {
-        const entry = try std.fs.path.resolveAlloc(arena, &.{ file.dir, main });
-        const source = try std.fs.path.resolveAlloc(arena, &.{path});
-        break :blk std.mem.eql(u8, entry, source);
-    } else false;
-    if (!is_main and !std.mem.eql(u8, file.dir, dir)) return null;
-    return .{ .file = file, .parsed = parsed, .problem = problem, .is_main = is_main };
+}
+
+/// The platform and packages a module of a project sees, with specs from
+/// `from_dir`, the folder its imports are read from. Null for a module
+/// that is not part of an app project. Every resolver below gets them here.
+fn projectPackages(arena: std.mem.Allocator, path: []const u8, from_dir: []const u8, reader: Reader) std.mem.Allocator.Error!?[]const translate_mod.Package {
+    const ctx = try project.contextOf(arena, path, from_dir, reader);
+    return if (ctx.role == .standalone) null else ctx.packages;
 }
 
 pub fn manifestDirForApp(arena: std.mem.Allocator, path: []const u8, reader: Reader) std.mem.Allocator.Error!?[]const u8 {
@@ -1161,7 +1173,7 @@ fn resolvePackageModule(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, imp: tra
 /// is inside a package (either a bundle/source-dir with a `package [...]`
 /// `main.roc`, or a checkout with `[package]` in `punk.toml`). Returns null
 /// for apps and platforms.
-fn packageRootDir(reader: Reader, arena: std.mem.Allocator, dir: []const u8) std.mem.Allocator.Error!?[]const u8 {
+pub fn packageRootDir(reader: Reader, arena: std.mem.Allocator, dir: []const u8) std.mem.Allocator.Error!?[]const u8 {
     if (findProjectFile(reader, arena, dir, package_main_name, null)) |found| {
         if (package_modules.hasPackageHeader(found.text)) return found.dir;
     }
@@ -1296,6 +1308,7 @@ fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: transl
                     .load = load,
                     .resolve_package_module = resolvePackageModule,
                     .in_package = (try packageRootDir(reader, arena, base)) != null,
+                    .packages = try projectPackages(arena, file, base, reader),
                 };
             }
             iface.* = translate_mod.punkInterface(arena, src, &diag, resolver) catch |err| switch (err) {
@@ -1310,4 +1323,5 @@ fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: transl
 
 test {
     _ = @import("test.zig");
+    _ = project;
 }

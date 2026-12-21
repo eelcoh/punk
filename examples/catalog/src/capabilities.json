@@ -4,7 +4,7 @@
     "tui.commands": ["catalog.page", "files.copy"]
   },
   "uses": [
-    { "capability": "command catalog.page", "code": "Command.define", "file": "Main.punk", "line": 105 },
-    { "capability": "job files.copy", "code": "Command.job", "file": "Main.punk", "line": 128 }
+    { "capability": "command catalog.page", "code": "Command.define", "file": "Catalog.punk", "line": 38 },
+    { "capability": "job files.copy", "code": "Command.job", "file": "Catalog.punk", "line": 61 }
   ]
 }

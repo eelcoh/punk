@@ -36,6 +36,17 @@ were asked for, as a disk wants.
 list doesn't have is an error (P501), and so is a job written as a plain
 command. A name is lowercase words with dots between them.
 
+## Three modules
+
+The app is split the way an Elm app often is. `src/Main.punk` holds the
+model, `update` and the view of the whole screen. `src/Catalog.punk` holds
+the host commands and the data they carry, and `src/View.punk` the parts of
+the view that don't need the model. Every module of the app sees the
+platform and packages of `punk.toml`, so `Catalog` imports
+`Platform.Command` and `View` imports `Platform.Element` as `Main` does, and
+calls them the same way. Only `Main` has to expose what the platform wants
+(`Model`, `Msg`, `main`).
+
 ## The model
 
 ```punk
@@ -49,8 +60,10 @@ for the first page right away. `GotPage` is the answer to a page, and
 
 ## The commands, in punk
 
+In `src/Catalog.punk`:
+
 ```punk
-{{#include ../../../examples/catalog/src/Main.punk:commands}}
+{{#include ../../../examples/catalog/src/Catalog.punk:commands}}
 ```
 
 A host command talks JSON: the app says how to write its argument
@@ -60,6 +73,12 @@ command: here `Command Int Page`, which takes the index of the first file
 and answers with a page. `Command.job` makes a job, `Command.Job (List Str)
 Progress Int`: it takes the names, reports `Progress` records, and answers
 with how many files it copied.
+
+The app runs a command with the message for its answer, in `src/Main.punk`:
+
+```punk
+{{#include ../../../examples/catalog/src/Main.punk:commands}}
+```
 
 `Command.run catalogPage from GotPage` is a `Cmd`, like `File.read path
 Loaded`: the host does the work off the screen's thread, and the answer
@@ -105,6 +124,13 @@ These are plain functions again, and tested next to the code:
 
 ```punk
 {{#include ../../../examples/catalog/src/Main.punk:view}}
+```
+
+One line of the list is in `src/View.punk`. It doesn't need the model,
+only whether the file is selected and marked, so it works for any `msg`:
+
+```punk
+{{#include ../../../examples/catalog/src/View.punk:line}}
 ```
 
 A reading error comes first on the status line, because the user can do

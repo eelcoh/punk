@@ -96,6 +96,11 @@ A direct `Nothing` test uses `null_test` in the same position, with the
 declared nullable `column` and a boolean `negated` flag. It consumes no
 parameter and renders as `IS NULL` or `IS NOT NULL`.
 
+A typed expression predicate uses `predicate` with `expression` followed
+by `grouped`. The expression must produce a non-nullable boolean.
+`grouped` records parentheses around an `OR` at the root of one filter
+in a pipeline with multiple filters.
+
 When all predicates in a pipeline of two or more filters are supported,
 `filters` replaces the single predicate key. The array contains one object
 per filter in pipeline order. Each object contains its single predicate
@@ -133,10 +138,25 @@ The renderer requires one consecutive slot for each declared column and
 adds `ON CONFLICT DO NOTHING` when `ignore_conflict` is true.
 Direct updates use `operation: "update"` with `first: false` and ordered
 `assignments` listing the columns assigned to consecutive parameters. An
-optional equality predicate uses the slot following the assignments. Delete
-queries carry their predicates. The renderer uses the operation to select
-the statement form and validates the affected columns and parameters
-before writing SQL.
+expression update replaces `assignments` with `set_expressions`, an
+ordered array of objects with `column` and `value`. Each value must match
+its column type. The renderer validates the assignment expressions in
+order before consuming the predicate slots. Delete queries carry their
+predicates.
+
+An expression is an object with one tag. `column` names a declared
+column, `parameter` carries `slot`, `type`, and `nullable`, and `boolean`
+selects the fixed SQL keyword `TRUE` or `FALSE`. A `binary` node carries
+`op`, `left`, and `right`. A `unary` node carries `op` and `operand`.
+`is_null` carries `operand` and `negated` and requires a nullable
+expression. The renderer checks consecutive slots, operand types, and
+operator precedence before generating SQL.
+
+A compiled query expression can nest up to 14 nodes on any branch. Each
+node can take two levels of JSON, leaving room for the four enclosing
+levels of a query. Parentheses are transparent. A value computed outside
+the query takes one parameter node. `punk check` reports P402 when an
+expression exceeds the limit.
 
 Expression forms cover declared column references, numbered parameters,
 the checked unary and binary operations, null tests, and grouped

@@ -126,33 +126,12 @@ fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> 
     let mut filter_ir = String::new();
     let mut filter_sql = String::new();
     let mut next_slot = 1;
-    let mut assignments_ir = String::new();
-    let mut assignments_sql = Vec::new();
-    if operation == "update" {
-        let Some(Json::Array(assignments)) = query.get("assignments") else {
-            return Err("assignments must be an array".into());
-        };
-        if assignments.is_empty() {
-            return Err("update must contain at least one assignment".into());
-        }
-        let mut names = Vec::new();
-        for assignment in assignments {
-            let column = text(Some(assignment)).ok_or("assignment must name a column")?;
-            if !declared.iter().any(|(name, _)| name == column) || names.contains(&column) {
-                return Err(format!("invalid or repeated assignment column {column:?}"));
-            }
-            names.push(column);
-            assignments_sql.push(format!("{} = ${next_slot}", identifier(column)?));
-            next_slot += 1;
-        }
-        let columns = names
-            .iter()
-            .map(|column| format!(r#""{column}""#))
-            .collect::<Vec<_>>()
-            .join(",");
-        assignments_ir = format!(r#","assignments":[{columns}]"#);
-    }
-    let single = render_direct_filter(&query, declared, &mut next_slot)?;
+    let (assignments_ir, assignments_sql) = if operation == "update" {
+        render_assignments(&query, declared, &mut next_slot)?
+    } else {
+        (String::new(), String::new())
+    };
+    let single = render_direct_filter(&query, declared, &mut next_slot, false)?;
     if let Some(filters) = query.get("filters") {
         let Json::Array(filters) = filters else {
             return Err("filters must be an array".into());
@@ -163,7 +142,7 @@ fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> 
         let mut terms = Vec::new();
         let mut tokens = Vec::new();
         for filter in filters {
-            let (ir, sql) = render_direct_filter(filter, declared, &mut next_slot)?
+            let (ir, sql) = render_direct_filter(filter, declared, &mut next_slot, true)?
                 .ok_or("missing predicate in filters")?;
             tokens.push(format!("{{{ir}}}"));
             terms.push(sql);
@@ -242,8 +221,7 @@ fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> 
     }
     if operation == "update" {
         return Ok(format!(
-            "UPDATE {sql_table} SET {}{filter_sql}",
-            assignments_sql.join(", ")
+            "UPDATE {sql_table} SET {assignments_sql}{filter_sql}"
         ));
     }
     Ok(format!(
@@ -255,7 +233,42 @@ fn render_direct_filter(
     node: &Json,
     declared: &[(String, Json)],
     next_slot: &mut usize,
+    in_chain: bool,
 ) -> Result<Option<(String, String)>, String> {
+    if let Some(predicate) = node.get("predicate") {
+        if ["equal", "comparison", "null_test"]
+            .iter()
+            .any(|key| node.get(key).is_some())
+        {
+            return Err("only one direct filter is allowed".into());
+        }
+        let expression = predicate
+            .get("expression")
+            .ok_or("predicate must contain an expression")?;
+        let Some(Json::Bool(grouped)) = predicate.get("grouped") else {
+            return Err("predicate grouped must be a boolean".into());
+        };
+        if *grouped
+            && (!in_chain
+                || text(expression.get("binary").and_then(|op| op.get("op"))) != Some("or"))
+        {
+            return Err("only an OR predicate in a filter chain can be grouped".into());
+        }
+        let rendered = render_expression(expression, declared, next_slot, 0)?;
+        if rendered.ty != ValueType::BOOL {
+            return Err("predicate must be a non-nullable boolean".into());
+        }
+        let ir = format!(
+            r#""predicate":{{"expression":{},"grouped":{grouped}}}"#,
+            rendered.ir
+        );
+        let sql = if *grouped {
+            format!("({})", rendered.sql)
+        } else {
+            rendered.sql
+        };
+        return Ok(Some((ir, sql)));
+    }
     let filter = match (node.get("equal"), node.get("comparison")) {
         (Some(equal), None) => Some(("equal", equal, None, "=")),
         (None, Some(comparison)) => {
@@ -329,6 +342,296 @@ fn render_direct_filter(
         return Ok(Some((ir, sql)));
     }
     Ok(None)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ValueType<'a> {
+    name: &'a str,
+    nullable: bool,
+}
+
+impl ValueType<'_> {
+    const BOOL: Self = Self {
+        name: "bool",
+        nullable: false,
+    };
+
+    fn numeric(self) -> bool {
+        matches!(self.name, "int" | "float" | "dec")
+    }
+
+    fn compatible_with(self, other: Self) -> bool {
+        self.nullable == other.nullable
+            && (self.name == other.name || self.numeric() && other.numeric())
+    }
+}
+
+fn value_type(node: &Json) -> Result<ValueType<'_>, String> {
+    let name = text(node.get("type")).ok_or("expression type must be a string")?;
+    if !matches!(
+        name,
+        "str" | "int" | "float" | "bool" | "posix" | "uuid" | "dec" | "json"
+    ) {
+        return Err("unsupported expression type".into());
+    }
+    let Some(Json::Bool(nullable)) = node.get("nullable") else {
+        return Err("expression type must declare nullability".into());
+    };
+    Ok(ValueType {
+        name,
+        nullable: *nullable,
+    })
+}
+
+fn render_assignments(
+    query: &Json,
+    declared: &[(String, Json)],
+    next_slot: &mut usize,
+) -> Result<(String, String), String> {
+    let (key, assignments) = match (query.get("assignments"), query.get("set_expressions")) {
+        (Some(Json::Array(assignments)), None) => ("assignments", assignments),
+        (None, Some(Json::Array(assignments))) => ("set_expressions", assignments),
+        _ => return Err("update requires one array of assignments or set_expressions".into()),
+    };
+    if assignments.is_empty() {
+        return Err("update must contain at least one assignment".into());
+    }
+    let mut names = Vec::new();
+    let mut tokens = Vec::new();
+    let mut terms = Vec::new();
+    for assignment in assignments {
+        let column = text(if key == "assignments" {
+            Some(assignment)
+        } else {
+            assignment.get("column")
+        })
+        .ok_or("assignment must name a column")?;
+        let (_, definition) = declared
+            .iter()
+            .find(|(name, _)| name == column)
+            .filter(|_| !names.contains(&column))
+            .ok_or_else(|| format!("invalid or repeated assignment column {column:?}"))?;
+        names.push(column);
+        let sql_column = identifier(column)?;
+        if key == "assignments" {
+            tokens.push(format!(r#""{column}""#));
+            terms.push(format!("{sql_column} = ${next_slot}"));
+            *next_slot += 1;
+        } else {
+            let value = assignment
+                .get("value")
+                .ok_or("assignment must contain a value")?;
+            let rendered = render_expression(value, declared, next_slot, 0)?;
+            if !rendered.ty.compatible_with(value_type(definition)?) {
+                return Err(format!(
+                    "assignment expression type must match column {column:?}"
+                ));
+            }
+            tokens.push(format!(
+                r#"{{"column":"{column}","value":{}}}"#,
+                rendered.ir
+            ));
+            terms.push(format!("{sql_column} = {}", rendered.sql));
+        }
+    }
+    Ok((
+        format!(r#","{key}":[{}]"#, tokens.join(",")),
+        terms.join(", "),
+    ))
+}
+
+struct RenderedExpression<'a> {
+    ir: String,
+    sql: String,
+    ty: ValueType<'a>,
+}
+
+fn render_expression<'a>(
+    node: &'a Json,
+    declared: &'a [(String, Json)],
+    next_slot: &mut usize,
+    outer: u8,
+) -> Result<RenderedExpression<'a>, String> {
+    let Json::Object(fields) = node else {
+        return Err("expression must be an object with one tag".into());
+    };
+    let [(tag, value)] = fields.as_slice() else {
+        return Err("expression must have exactly one tag".into());
+    };
+    let (ir, sql, ty) = match tag.as_str() {
+        "column" => {
+            let column = text(Some(value)).ok_or("expression column must be a string")?;
+            let (_, definition) = declared
+                .iter()
+                .find(|(name, _)| name == column)
+                .ok_or_else(|| format!("undeclared expression column {column:?}"))?;
+            (
+                format!(r#""column":"{column}""#),
+                identifier(column)?,
+                value_type(definition)?,
+            )
+        }
+        "parameter" => {
+            let ty = value_type(value)?;
+            let slot = *next_slot;
+            if !matches!(value.get("slot"), Some(Json::Number(number)) if number == &slot.to_string())
+            {
+                return Err(format!("expression must name parameter slot {slot}"));
+            }
+            *next_slot += 1;
+            (
+                format!(
+                    r#""parameter":{{"slot":{slot},"type":"{}","nullable":{}}}"#,
+                    ty.name, ty.nullable
+                ),
+                format!("${slot}"),
+                ty,
+            )
+        }
+        "boolean" => {
+            let Json::Bool(value) = value else {
+                return Err("boolean expression must contain a boolean".into());
+            };
+            (
+                format!(r#""boolean":{value}"#),
+                if *value {
+                    "TRUE".into()
+                } else {
+                    "FALSE".into()
+                },
+                ValueType::BOOL,
+            )
+        }
+        "binary" => return render_binary(value, declared, next_slot, outer),
+        "unary" | "is_null" => {
+            let operand = value
+                .get("operand")
+                .ok_or("expression must contain an operand")?;
+            let operand = render_expression(operand, declared, next_slot, 9)?;
+            if tag == "is_null" {
+                let Some(Json::Bool(negated)) = value.get("negated") else {
+                    return Err("null test negation must be a boolean".into());
+                };
+                if !operand.ty.nullable {
+                    return Err("null test expression must be nullable".into());
+                }
+                let not = if *negated { "NOT " } else { "" };
+                let sql = format!("{} IS {not}NULL", operand.sql);
+                let sql = if outer > 4 { format!("({sql})") } else { sql };
+                (
+                    format!(
+                        r#""is_null":{{"operand":{},"negated":{negated}}}"#,
+                        operand.ir
+                    ),
+                    sql,
+                    ValueType::BOOL,
+                )
+            } else {
+                let (op, prefix) = match text(value.get("op")) {
+                    Some("not") if operand.ty == ValueType::BOOL => ("not", "NOT "),
+                    // A second leading minus would form a SQL comment.
+                    Some("negate")
+                        if operand.ty.numeric()
+                            && !operand.ty.nullable
+                            && !operand.sql.starts_with('-') =>
+                    {
+                        ("negate", "-")
+                    }
+                    _ => return Err("unsupported unary expression or operand type".into()),
+                };
+                (
+                    format!(r#""unary":{{"op":"{op}","operand":{}}}"#, operand.ir),
+                    format!("{prefix}{}", operand.sql),
+                    operand.ty,
+                )
+            }
+        }
+        _ => return Err("unsupported expression tag".into()),
+    };
+    Ok(RenderedExpression {
+        ir: format!("{{{ir}}}"),
+        sql,
+        ty,
+    })
+}
+
+fn render_binary<'a>(
+    value: &'a Json,
+    declared: &'a [(String, Json)],
+    next_slot: &mut usize,
+    outer: u8,
+) -> Result<RenderedExpression<'a>, String> {
+    let op = text(value.get("op")).ok_or("binary expression must name an operator")?;
+    let (symbol, precedence) = match op {
+        "or" => ("OR", 2),
+        "and" => ("AND", 3),
+        "eq" => ("=", 4),
+        "ne" => ("<>", 4),
+        "lt" => ("<", 4),
+        "le" => ("<=", 4),
+        "gt" => (">", 4),
+        "ge" => (">=", 4),
+        "concat" => ("||", 5),
+        "add" => ("+", 6),
+        "sub" => ("-", 6),
+        "mul" => ("*", 7),
+        _ => return Err("unsupported binary operator".into()),
+    };
+    let left = value
+        .get("left")
+        .ok_or("binary expression must have a left operand")?;
+    let right = value
+        .get("right")
+        .ok_or("binary expression must have a right operand")?;
+    let left = render_expression(
+        left,
+        declared,
+        next_slot,
+        precedence + u8::from(precedence == 4),
+    )?;
+    let right = render_expression(
+        right,
+        declared,
+        next_slot,
+        precedence + u8::from(precedence >= 4),
+    )?;
+    let mut sql_operator = symbol;
+    let ty = match op {
+        "and" | "or" if left.ty == ValueType::BOOL && right.ty == ValueType::BOOL => {
+            ValueType::BOOL
+        }
+        "eq" | "ne" | "lt" | "le" | "gt" | "ge"
+            if left.ty.compatible_with(right.ty) && left.ty.name != "json" =>
+        {
+            if left.ty.nullable {
+                sql_operator = match op {
+                    "eq" => "IS NOT DISTINCT FROM",
+                    "ne" => "IS DISTINCT FROM",
+                    _ => return Err("a nullable expression has no order".into()),
+                };
+            }
+            ValueType::BOOL
+        }
+        "concat" if left.ty == right.ty && left.ty.name == "str" && !left.ty.nullable => left.ty,
+        "add" | "sub" | "mul" if left.ty == right.ty && left.ty.numeric() && !left.ty.nullable => {
+            left.ty
+        }
+        _ => return Err("binary expression has incompatible operands".into()),
+    };
+    let sql = format!("{} {sql_operator} {}", left.sql, right.sql);
+    let sql = if precedence < outer {
+        format!("({sql})")
+    } else {
+        sql
+    };
+    Ok(RenderedExpression {
+        ir: format!(
+            r#"{{"binary":{{"op":"{op}","left":{},"right":{}}}}}"#,
+            left.ir, right.ir
+        ),
+        sql,
+        ty,
+    })
 }
 
 fn render_insert<'a>(
@@ -489,6 +792,70 @@ mod tests {
         for line in include_str!("../tests/fixtures/query-ir-direct.tsv").lines() {
             let (encoded, legacy_sql) = line.split_once('\t').unwrap();
             assert_eq!(render_query(encoded, Some(&schema)).unwrap(), legacy_sql);
+        }
+    }
+
+    #[test]
+    fn renders_arithmetic_assignments_before_filter_slots() {
+        let schema = Json::parse(
+            r#"{"counters":{"id":{"type":"int","nullable":false},"value":{"type":"int","nullable":false}}}"#,
+        )
+        .unwrap();
+        let encoded = concat!(
+            r#"{"version":1,"operation":"update","table":"counters","columns":["id","value"],"first":false,"set_expressions":["#,
+            r#"{"column":"value","value":{"unary":{"op":"negate","operand":{"binary":{"op":"sub","left":{"column":"value"},"right":{"parameter":{"slot":1,"type":"int","nullable":false}}}}}}}],"#,
+            r#""equal":{"column":"id","slot":2,"type":"int"}}"#,
+        );
+        assert_eq!(
+            render_query(encoded, Some(&schema)).unwrap(),
+            "UPDATE counters SET value = -(value - $1) WHERE id = $2"
+        );
+        for (original, invalid, diagnostic) in [
+            (r#""slot":1"#, r#""slot":2"#, "parameter slot 1"),
+            (
+                r#""op":"sub""#,
+                r#""op":"unknown""#,
+                "unsupported binary operator",
+            ),
+            (
+                r#""column":"value"}"#,
+                r#""column":"missing"}"#,
+                "undeclared expression column",
+            ),
+            (
+                r#""type":"int","nullable":false"#,
+                r#""type":"bool","nullable":false"#,
+                "incompatible operands",
+            ),
+        ] {
+            let changed = encoded.replacen(original, invalid, 1);
+            assert_ne!(changed, encoded);
+            assert!(
+                render_query(&changed, Some(&schema))
+                    .unwrap_err()
+                    .contains(diagnostic)
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_wrong_types_in_computed_filters_and_assignments() {
+        let schema = Json::parse(r#"{"posts":{"title":{"type":"str","nullable":false}}}"#).unwrap();
+        for (encoded, diagnostic) in [
+            (
+                r#"{"version":1,"operation":"select","table":"posts","columns":["title"],"first":false,"predicate":{"expression":{"column":"title"},"grouped":false}}"#,
+                "predicate must be a non-nullable boolean",
+            ),
+            (
+                r#"{"version":1,"operation":"update","table":"posts","columns":["title"],"first":false,"set_expressions":[{"column":"title","value":{"boolean":true}}]}"#,
+                "assignment expression type must match column",
+            ),
+        ] {
+            assert!(
+                render_query(encoded, Some(&schema))
+                    .unwrap_err()
+                    .contains(diagnostic)
+            );
         }
     }
 

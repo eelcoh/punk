@@ -13,6 +13,9 @@
   },
   "postgres_query_ir": [
     "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"owner\",\"body\",\"public\",\"pinned\"],\"first\":false}",
+    "{\"version\":1,\"operation\":\"update\",\"table\":\"notes\",\"columns\":[\"id\",\"owner\",\"body\",\"public\",\"pinned\"],\"first\":false,\"set_expressions\":[{\"column\":\"public\",\"value\":{\"boolean\":true}}],\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"str\"}}",
+    "{\"version\":1,\"operation\":\"update\",\"table\":\"notes\",\"columns\":[\"id\",\"owner\",\"body\",\"public\",\"pinned\"],\"first\":false,\"set_expressions\":[{\"column\":\"pinned\",\"value\":{\"boolean\":true}}],\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"str\"}}",
+    "{\"version\":1,\"operation\":\"update\",\"table\":\"notes\",\"columns\":[\"id\",\"owner\",\"body\",\"public\",\"pinned\"],\"first\":false,\"set_expressions\":[{\"column\":\"pinned\",\"value\":{\"boolean\":false}}],\"predicate\":{\"expression\":{\"binary\":{\"op\":\"and\",\"left\":{\"binary\":{\"op\":\"eq\",\"left\":{\"column\":\"owner\"},\"right\":{\"parameter\":{\"slot\":1,\"type\":\"str\",\"nullable\":false}}}},\"right\":{\"column\":\"pinned\"}}},\"grouped\":false}}",
     "{\"version\":1,\"operation\":\"update\",\"table\":\"people\",\"columns\":[\"id\",\"name\"],\"first\":false,\"assignments\":[\"name\"],\"equal\":{\"column\":\"id\",\"slot\":2,\"type\":\"str\"}}",
     "{\"version\":1,\"operation\":\"delete\",\"table\":\"notes\",\"columns\":[\"id\",\"owner\",\"body\",\"public\",\"pinned\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"str\"}}",
     "{\"version\":1,\"operation\":\"insert\",\"table\":\"notes\",\"columns\":[\"id\",\"owner\",\"body\",\"public\",\"pinned\"],\"slots\":[1,2,3,4,5],\"ignore_conflict\":false}",

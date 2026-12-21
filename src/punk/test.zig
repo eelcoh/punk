@@ -3875,9 +3875,16 @@ test "query IR: direct queries preserve canonical encoding and SQL" {
         \\        |> Db.filter (fn note = note.user == firstOwner || note.user == secondOwner)
         \\        |> Db.all
         \\
+        \\atDepthLimit excluded owner =
+        \\    notes
+        \\        |> Db.filter (fn note = note.noteId /= excluded)
+        \\        |> Db.filter (fn note = note.user == owner || note.user == owner || note.user == owner || note.user == owner || note.user == owner || note.user == owner || note.user == owner || note.user == owner || note.user == owner || note.user == owner || note.user == owner || note.user == owner || note.user == owner)
+        \\        |> Db.all
+        \\
         \\titledBetween lo hi = drafts |> Db.filter (fn draft = draft.title /= Nothing) |> Db.filter (fn draft = draft.draftId >= lo) |> Db.filter (fn draft = draft.draftId < hi) |> Db.take 1 |> Db.all
         \\withTitle title = drafts |> Db.filter (fn draft = draft.title == title) |> Db.all
         \\withoutTitle title = drafts |> Db.filter (fn draft = draft.title /= title) |> Db.all
+        \\draftMatches lo = drafts |> Db.filter (fn draft = draft.title == Nothing || not (draft.draftId < lo) && True) |> Db.all
     ;
     const result = try punk.usesWith(arena.allocator(), source, &diag, null);
     var cases = std.mem.tokenizeScalar(u8, @embedFile("query-ir-direct.tsv"), '\n');
@@ -3893,7 +3900,7 @@ test "query IR: direct queries preserve canonical encoding and SQL" {
         try std.testing.expectEqualStrings(line[separator + 1 ..], emitted.sql);
     }
     try std.testing.expectEqual(null, cases.next());
-    try std.testing.expectEqual(@as(usize, 2), sql_only);
+    try std.testing.expectEqual(@as(usize, 0), sql_only);
     const a = arena.allocator();
     const app = try std.mem.concat(a, u8, &.{
         "app [main] { Platform: platform \"p.roc\" }",
@@ -3908,6 +3915,23 @@ test "query IR: direct queries preserve canonical encoding and SQL" {
         try std.json.Stringify.valueAlloc(a, expected.value, .{}),
         try std.json.Stringify.valueAlloc(a, actual.value.object.get("postgres_schema").?, .{}),
     );
+}
+
+test "query IR: query checks reject expressions above the nesting limit" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var source: std.ArrayList(u8) = .empty;
+    try source.appendSlice(a, query_head ++ "q url = links |> Db.filter (fn link = ");
+    for (0..14) |i| {
+        if (i > 0) try source.appendSlice(a, " || ");
+        try source.appendSlice(a, "link.url == url");
+    }
+    try source.appendSlice(a, ") |> Db.all\n");
+    var diag: punk.Diagnostic = .{};
+    try std.testing.expectError(error.ParseError, punk.translate(a, source.items, &diag));
+    try std.testing.expectEqualStrings("P402", diag.code);
+    try std.testing.expect(std.mem.find(u8, diag.message, "at most 14 levels of nesting") != null);
 }
 
 // K6: punk.toml (capabilities.zig)
@@ -3977,7 +4001,7 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
     const reads =
         \\allNotes = notes |> Db.all
         \\firstNote = notes |> Db.first
-        \\eitherNote a b = notes |> Db.filter (fn note = note.id == a || note.id == b) |> Db.all
+        \\groupedNotes = notes |> Db.groupBy .id |> Db.map (fn id rows = { id, count = Db.count rows }) |> Db.all
         \\
     ;
     const project_files = Files{ .entries = &.{
@@ -3997,7 +4021,7 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
     try std.testing.expectEqualStrings("app/Notes.punk", queries[4].file);
     try std.testing.expectEqual(std.mem.count(u8, notes, "\n") + 3, queries[4].line);
     try std.testing.expectEqual(null, queries[4].encoded);
-    try std.testing.expectEqualStrings("SELECT id, title FROM notes WHERE id = $1 OR id = $2", queries[4].sql);
+    try std.testing.expectEqualStrings("SELECT id, COUNT(*) AS count FROM notes GROUP BY id", queries[4].sql);
     try std.testing.expectEqualStrings(
         \\{"version":1,"operation":"select","table":"notes","columns":["id","title"],"first":false}
     , encoded[0].string);

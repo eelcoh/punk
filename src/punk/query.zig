@@ -606,17 +606,37 @@ const ParameterFilter = struct {
 };
 
 const NullTest = struct { column: []const u8, negated: bool };
-const ReadFilter = union(enum) { parameter: ParameterFilter, null_test: NullTest };
+const ExpressionOp = enum { @"and", @"or", eq, ne, lt, le, gt, ge, concat, add, sub, mul };
+const expression_ops = std.StaticStringMap(ExpressionOp).initComptime(.{
+    .{ "&&", .@"and" }, .{ "||", .@"or" },
+    .{ "==", .eq },  .{ "/=", .ne }, .{ "!=", .ne },
+    .{ "<", .lt },   .{ "<=", .le }, .{ ">", .gt }, .{ ">=", .ge },
+    .{ "++", .concat }, .{ "+", .add }, .{ "-", .sub }, .{ "*", .mul },
+});
+
+const ExpressionIr = union(enum) {
+    column: []const u8,
+    parameter: struct { slot: usize, type: ColType.Base, nullable: bool },
+    boolean: bool,
+    binary: struct { op: ExpressionOp, left: *const ExpressionIr, right: *const ExpressionIr },
+    unary: struct { op: enum { not, negate }, operand: *const ExpressionIr },
+    is_null: struct { operand: *const ExpressionIr, negated: bool },
+};
+
+const PredicateIr = struct { expression: *const ExpressionIr, grouped: bool };
+const ReadFilter = union(enum) { parameter: ParameterFilter, null_test: NullTest, predicate: PredicateIr };
 
 const FilterFields = struct {
     equal: ?ParameterFilter = null,
     comparison: ?ParameterFilter = null,
     null_test: ?NullTest = null,
+    predicate: ?PredicateIr = null,
 
     fn from(filter: ReadFilter) FilterFields {
         return switch (filter) {
             .parameter => |p| if (p.operator == null) .{ .equal = p } else .{ .comparison = p },
             .null_test => |test_value| .{ .null_test = test_value },
+            .predicate => |predicate| .{ .predicate = predicate },
         };
     }
 };
@@ -642,6 +662,9 @@ fn readProjection(e: *Emitter, table: *const Table, shape: Shape) Allocator.Erro
 
 const QueryOperation = enum { select, delete, update };
 
+const AssignmentIr = struct { column: []const u8, value: *const ExpressionIr };
+const UpdateIr = union(enum) { columns: []const []const u8, expressions: []const AssignmentIr };
+
 const TableQueryIr = struct {
     version: u8 = 1,
     operation: QueryOperation,
@@ -650,9 +673,11 @@ const TableQueryIr = struct {
     first: bool,
     projection: ?[]const ReadProjection,
     assignments: ?[]const []const u8,
+    set_expressions: ?[]const AssignmentIr,
     equal: ?ParameterFilter,
     comparison: ?ParameterFilter,
     null_test: ?NullTest,
+    predicate: ?PredicateIr,
     filters: ?[]const FilterFields,
     order: ?ReadOrder,
     orders: ?[]const ReadOrder,
@@ -667,7 +692,7 @@ pub const EmittedQuery = struct {
     sql: []const u8,
 };
 
-fn encodeTableQuery(a: Allocator, table: *const Table, operation: QueryOperation, first: bool, projection: ?[]const ReadProjection, assignments: ?[]const []const u8, filters: []const FilterFields, orders: []const ReadOrder, limit: ?usize, offset: ?usize) Allocator.Error![]const u8 {
+fn encodeTableQuery(a: Allocator, table: *const Table, operation: QueryOperation, first: bool, projection: ?[]const ReadProjection, assignments: ?UpdateIr, filters: []const FilterFields, orders: []const ReadOrder, limit: ?usize, offset: ?usize) Allocator.Error![]const u8 {
     const columns = try a.alloc([]const u8, table.columns.len);
     for (columns, table.columns) |*name, column| name.* = column.plain;
     const single: FilterFields = if (filters.len == 1) filters[0] else .{};
@@ -677,10 +702,12 @@ fn encodeTableQuery(a: Allocator, table: *const Table, operation: QueryOperation
         .columns = columns,
         .first = first,
         .projection = projection,
-        .assignments = assignments,
+        .assignments = if (assignments) |ir| if (ir == .columns) ir.columns else null else null,
+        .set_expressions = if (assignments) |ir| if (ir == .expressions) ir.expressions else null else null,
         .equal = single.equal,
         .comparison = single.comparison,
         .null_test = single.null_test,
+        .predicate = single.predicate,
         .filters = if (filters.len > 1) filters else null,
         .order = if (orders.len == 1) orders[0] else null,
         .orders = if (orders.len > 1) orders else null,
@@ -854,7 +881,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
 
     var sql: std.ArrayList(u8) = .empty;
     var shape: Shape = .row;
-    var assignments: ?[]const []const u8 = null;
+    var assignments: ?UpdateIr = null;
     switch (m) {
         .all, .first => {
             if (map) |s| shape = try mapShape(e, sources.items, s.arg, params, group);
@@ -1013,17 +1040,25 @@ fn boolStep(e: *Emitter, sources: []const Source, s: Step, sql: *std.ArrayList(u
         return e.errAtRule(lam.at, .query_type, try std.fmt.allocPrint(a, "{s}, but this one gives {s}", .{ what, try ty.an(a) }));
     }
     if (!collect or sources.len != 1 or sources[0].alias != null) return null;
-    if (lam.body.* != .binop) return null;
-    const op = sqlOp(lam.body.binop.op);
-    const lhs_nothing = isNothing(lam.body.binop.lhs);
-    if (lhs_nothing or isNothing(lam.body.binop.rhs)) {
-        const operand = unparen(if (lhs_nothing) lam.body.binop.rhs else lam.body.binop.lhs);
+    if (try directFilter(&q, lam.body, sql.items[start..], previous_params)) |filter| return filter;
+    const expression = (try captureExpression(&q, lam.body, previous_params)) orelse return null;
+    return .{ .predicate = .{ .expression = expression, .grouped = many } };
+}
+
+fn directFilter(q: *Sql, body: *Expr, sql: []const u8, previous_params: usize) Allocator.Error!?ReadFilter {
+    if (body.* != .binop) return null;
+    const a = q.e.a;
+    const params = q.params;
+    const op = sqlOp(body.binop.op);
+    const lhs_nothing = isNothing(body.binop.lhs);
+    if (lhs_nothing or isNothing(body.binop.rhs)) {
+        const operand = unparen(if (lhs_nothing) body.binop.rhs else body.binop.lhs);
         if (operand.* != .field or q.boundOf(operand.field.target) == null or params.items.len != previous_params) return null;
-        const column = sources[0].table.column(operand.field.name) orelse return null;
+        const column = q.table.column(operand.field.name) orelse return null;
         if (!column.ty.nullable) return null;
         const negated = std.mem.eql(u8, op, "<>");
         const expected = try std.fmt.allocPrint(a, "{s} IS {s}NULL", .{ column.sql, if (negated) "NOT " else "" });
-        if (!std.mem.eql(u8, sql.items[start..], expected)) return null;
+        if (!std.mem.eql(u8, sql, expected)) return null;
         return .{ .null_test = .{ .column = column.plain, .negated = negated } };
     }
     if (params.items.len != previous_params + 1) return null;
@@ -1035,17 +1070,71 @@ fn boolStep(e: *Emitter, sources: []const Source, s: Step, sql: *std.ArrayList(u
         else if (std.mem.eql(u8, op, ">")) .gt
         else if (std.mem.eql(u8, op, ">=")) .ge
         else return null;
-    const left = lam.body.binop.lhs;
+    const left = body.binop.lhs;
     if (left.* != .field or q.boundOf(left.field.target) == null) return null;
-    const column = sources[0].table.column(left.field.name) orelse return null;
+    const column = q.table.column(left.field.name) orelse return null;
     const param_type = params.items[previous_params].ty.storage();
     if (!column.ty.storage().eql(param_type) or param_type.base == .json) return null;
     if (column.ty.nullable and operator != null and operator != .ne) return null;
     const sql_op = if (!column.ty.nullable) op else if (operator == null) "IS NOT DISTINCT FROM" else "IS DISTINCT FROM";
     // Keep expressions with casts or any extra SQL on the legacy path.
     const expected = try std.fmt.allocPrint(a, "{s} {s} ${d}", .{ column.sql, sql_op, previous_params + 1 });
-    if (!std.mem.eql(u8, sql.items[start..], expected)) return null;
+    if (!std.mem.eql(u8, sql, expected)) return null;
     return .{ .parameter = .{ .column = column.plain, .slot = previous_params + 1, .@"type" = param_type.base, .operator = operator } };
+}
+
+/// Capture the checked expression with the same leaf and slot order as Sql.expr.
+fn captureExpression(q: *Sql, body: *Expr, previous_params: usize) Allocator.Error!?*const ExpressionIr {
+    var next = previous_params;
+    const result = try captureNode(q, body, &next, 0);
+    return if (next == q.params.items.len) result else null;
+}
+
+fn captureNode(q: *Sql, body: *Expr, next: *usize, depth: u8) Allocator.Error!?*const ExpressionIr {
+    // The Rust JSON reader allows 32 levels. Each node can use two and a
+    // predicate inside a filter chain uses four levels around the expression.
+    if (depth == 14) return null;
+    const x = unparen(body);
+    const a = q.e.a;
+    const node: ExpressionIr = if (!q.mentionsRow(x)) blk: {
+        if (x.* == .upper) {
+            if (std.mem.eql(u8, x.upper, "True")) break :blk .{ .boolean = true };
+            if (std.mem.eql(u8, x.upper, "False")) break :blk .{ .boolean = false };
+        }
+        if (next.* >= q.params.items.len) return null;
+        const param = q.params.items[next.*];
+        if (unparen(param.expr) != x) return null;
+        next.* += 1;
+        break :blk .{ .parameter = .{ .slot = next.*, .type = param.ty.base, .nullable = param.ty.nullable } };
+    } else switch (x.*) {
+        .field => |f| blk: {
+            const bound = q.boundOf(f.target) orelse return null;
+            if (bound.alias != null) return null;
+            const column = bound.table.column(f.name) orelse return null;
+            break :blk .{ .column = column.plain };
+        },
+        .binop => |b| blk: {
+            const op = expression_ops.get(b.op) orelse return null;
+            const lhs_nothing = isNothing(b.lhs);
+            if (lhs_nothing or isNothing(b.rhs)) {
+                if (op != .eq and op != .ne) return null;
+                const operand = (try captureNode(q, if (lhs_nothing) b.rhs else b.lhs, next, depth + 1)) orelse return null;
+                break :blk .{ .is_null = .{ .operand = operand, .negated = op == .ne } };
+            }
+            const left = (try captureNode(q, b.lhs, next, depth + 1)) orelse return null;
+            const right = (try captureNode(q, b.rhs, next, depth + 1)) orelse return null;
+            break :blk .{ .binary = .{ .op = op, .left = left, .right = right } };
+        },
+        .not, .neg => blk: {
+            const operand = (try captureNode(q, if (x.* == .not) x.not else x.neg, next, depth + 1)) orelse return null;
+            if (x.* == .neg and operand.* == .unary and operand.unary.op == .negate) return null;
+            break :blk .{ .unary = .{ .op = if (x.* == .not) .not else .negate, .operand = operand } };
+        },
+        else => return null,
+    };
+    const result = try a.create(ExpressionIr);
+    result.* = node;
+    return result;
 }
 
 /// The number of `Db.take` or `Db.drop`, a parameter.
@@ -1255,7 +1344,7 @@ fn mapOut(e: *Emitter, table: *const Table, bound: []const Bound, scope: ?*const
     return .{ .field = field, .sql = out.items, .plain = try tr.snake(a, field), .ty = ty };
 }
 
-fn updateSet(e: *Emitter, table: *const Table, f: *Expr, sql: *std.ArrayList(u8), params: *std.ArrayList(Param)) Error!?[]const []const u8 {
+fn updateSet(e: *Emitter, table: *const Table, f: *Expr, sql: *std.ArrayList(u8), params: *std.ArrayList(Param)) Error!?UpdateIr {
     const a = e.a;
     const alias = e.db_alias orelse "Db";
     const lam1 = try rowLambda(e, f, try std.fmt.allocPrint(a, "{s}.update", .{alias}), 1);
@@ -1270,7 +1359,7 @@ fn updateSet(e: *Emitter, table: *const Table, f: *Expr, sql: *std.ArrayList(u8)
     if (!ok or body.record.fields.len == 0) {
         return e.errAtRule(lam.at, .not_in_database, try std.fmt.allocPrint(a, "{s}.update takes a function that says which columns change: {s}.update (fn link = {{ link | url = newUrl }})", .{ alias, alias }));
     }
-    var assignments: ?[][]const u8 = if (e.queries != null) try a.alloc([]const u8, body.record.fields.len) else null;
+    var assignments: ?[]AssignmentIr = if (e.queries != null) try a.alloc(AssignmentIr, body.record.fields.len) else null;
     for (body.record.fields, 0..) |fld, i| {
         const col = table.column(fld.name) orelse return unknownColumn(e, table, fld.name);
         if (table.key != null and &table.columns[table.key.?] == col) {
@@ -1280,22 +1369,30 @@ fn updateSet(e: *Emitter, table: *const Table, f: *Expr, sql: *std.ArrayList(u8)
         try sql.print(a, "{s} = ", .{col.sql});
         const value = fld.value orelse return e.errAtRule(fld.name, .not_in_database, try std.fmt.allocPrint(a, "write the new value of '{s}': {{ {s} | {s} = ... }}", .{ fld.name, lam.row.?, fld.name }));
         var q: Sql = .{ .e = e, .table = table, .row = lam.row, .out = sql, .params = params };
-        const start = sql.items.len;
+        const previous_params = params.items.len;
         const ty = try q.expr(value, col.ty, 0);
         try q.expectType(value, ty, col.ty, fld.name);
-        if (assignments) |columns| {
-            const placeholder = try std.fmt.allocPrint(a, "${d}", .{i + 1});
-            if (params.items.len == i + 1 and std.mem.eql(u8, sql.items[start..], placeholder) and
-                for (columns[0..i]) |name| {
-                    if (std.mem.eql(u8, name, col.plain)) break false;
-                } else true) {
-                columns[i] = col.plain;
+        if (assignments) |entries| {
+            const duplicate = for (entries[0..i]) |entry| {
+                if (std.mem.eql(u8, entry.column, col.plain)) break true;
+            } else false;
+            const expression = if (duplicate) null else try captureExpression(&q, value, previous_params);
+            if (expression) |ir| {
+                entries[i] = .{ .column = col.plain, .value = ir };
             } else {
                 assignments = null;
             }
         }
     }
-    return assignments;
+    const entries = assignments orelse return null;
+    for (entries, 1..) |entry, slot| {
+        if (entry.value.* != .parameter or entry.value.parameter.slot != slot) {
+            return .{ .expressions = entries };
+        }
+    }
+    const columns = try a.alloc([]const u8, entries.len);
+    for (entries, columns) |entry, *column| column.* = entry.column;
+    return .{ .columns = columns };
 }
 
 fn emitInsert(e: *Emitter, name: []const u8, m: Member, row_expr: *Expr, table_expr: *Expr) Error!void {

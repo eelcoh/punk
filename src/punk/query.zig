@@ -1283,7 +1283,7 @@ fn countParam(e: *Emitter, s: Step, sql: *std.ArrayList(u8), params: *std.ArrayL
     const ty: ColType = .{ .base = .int };
     try checkLiteral(e, s.arg, ty, try std.fmt.allocPrint(e.a, "the number of {s}", .{s.name}));
     try params.append(e.a, .{ .expr = s.arg, .ty = ty });
-    try sql.print(e.a, "${d}", .{params.items.len});
+    try sql.print(e.a, "GREATEST(${d}::bigint, 0)", .{params.items.len});
 }
 
 /// The rows of a function in a query, by the names its parameters give them.

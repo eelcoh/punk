@@ -77,12 +77,14 @@ An encoding contains at most one of `order` and `orders`.
 
 An all-rows read with `Db.take` appends `limit` after `order` when a
 sort is present, or after `first` otherwise. Its value is the one-based
-index of the existing integer parameter, after any equality parameter. The renderer emits `LIMIT $1` after any ordering.
+index of the existing integer parameter, after any equality parameter.
+The renderer emits `LIMIT GREATEST($n::bigint, 0)` after any ordering.
 The argument itself remains in the parameter list.
 
 A supported read with `Db.drop` appends `offset` as its last key. The
 offset references the next integer parameter after any equality or explicit
-limit. SQL places the explicit limit before the offset, and the implicit
+limit and renders as `OFFSET GREATEST($n::bigint, 0)`. SQL places the
+explicit limit before the offset, and the implicit
 `Db.first` limit after the offset, matching the compiler's clause order.
 
 A direct filter may also use `comparison` in the same position as `equal`.

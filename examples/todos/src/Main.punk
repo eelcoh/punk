@@ -8,6 +8,7 @@ import Platform.Log
 import Json.Decode as D
 import Json.Encode as E
 import Json.Value
+import Store exposing (Todo, Change, todos)
 
 
 {-| A JSON API for a todo list, with its todos in Postgres. It is the
@@ -21,6 +22,9 @@ example of the tutorial page "A JSON API with Postgres"
 - `GET /todos/<id>`: one todo, 404 if there is none.
 - `PUT /todos/<id>` with `{"title": "...", "done": true}`: changes it.
 - `DELETE /todos/<id>`: removes it, 204.
+
+The table and its queries are in a module of their own (`Store`), which
+imports `Platform.Db` as the app does.
 -}
 
 main =
@@ -32,72 +36,8 @@ type alias Settings =
     {}
 
 
--- ANCHOR: table
-type alias Todo =
-    { id : Str
-    , title : Str
-    , done : Bool
-    , estimate : Maybe Dec
-    , details : Maybe Value
-    }
-
-
--- The todos, one row each. This API has no users: everyone may do
--- everything. (See examples/notes for policies per user.)
-table todos : Todo
-    key id
-    read everyone
-    insert everyone
-    update everyone
-    delete everyone
-
-
--- In version 2 of schema.sql the todos got `estimate` (numeric) and
--- `details` (jsonb). Both are a Maybe, so the todos there were get
--- Nothing, and the version needed no migrate.
-
--- ANCHOR_END: table
-
--- ANCHOR: queries
--- Queries: each one is a single SQL statement.
-allTodos : Db.Query (List Todo)
-allTodos =
-    todos
-        |> Db.sortBy (fn todo = todo.title)
-        |> Db.all
-
-
-findTodo : Str -> Db.Query (Maybe Todo)
-findTodo id =
-    todos
-        |> Db.filter (fn todo = todo.id == id)
-        |> Db.first
-
-
-changeTodo : Str -> Change -> Db.Query Int
-changeTodo id c =
-    todos
-        |> Db.filter (fn todo = todo.id == id)
-        |> Db.update (fn todo = { todo | title = c.title, done = c.done })
-
-
-removeTodo : Str -> Db.Query Int
-removeTodo id =
-    todos
-        |> Db.filter (fn todo = todo.id == id)
-        |> Db.delete
-
-
--- ANCHOR_END: queries
-
 -- ANCHOR: json
 -- JSON in: what a client sends.
-type alias Change =
-    { title : Str
-    , done : Bool
-    }
-
-
 type alias NewTodo =
     { title : Str
     , estimate : Maybe Dec
@@ -219,7 +159,7 @@ expect toRoute (Http.request Patch "/todos/t7") == Nothing
 list! : () => Result Response _
 list! () =
     found =
-        try Db.run! allTodos
+        try Db.run! Store.allTodos
 
     Ok (json 200 (E.list encodeTodo found))
 
@@ -247,7 +187,7 @@ create! body =
 
 show! : Str => Result Response _
 show! id =
-    case try Db.run! (findTodo id) of
+    case try Db.run! (Store.findTodo id) of
         Nothing ->
             Ok (problemJson 404 "no todo ${id}")
 
@@ -263,7 +203,7 @@ update! id body =
 
         Ok c ->
             _ =
-                try Db.run! (changeTodo id c)
+                try Db.run! (Store.changeTodo id c)
 
             show! id
 
@@ -271,7 +211,7 @@ update! id body =
 remove! : Str => Result Response _
 remove! id =
     count =
-        try Db.run! (removeTodo id)
+        try Db.run! (Store.removeTodo id)
 
     if count == 0 then
         Ok (problemJson 404 "no todo ${id}")

@@ -1,0 +1,74 @@
+module Store exposing (Todo, Change, todos, allTodos, findTodo, changeTodo, removeTodo)
+
+import Platform.Db
+import Json.Value
+
+
+{-| The todos in Postgres: their table and the queries the app runs. A
+module of the app imports the platform's modules as the app does
+(`import Platform.Db`), and calls them the same way.
+-}
+
+-- ANCHOR: table
+type alias Todo =
+    { id : Str
+    , title : Str
+    , done : Bool
+    , estimate : Maybe Dec
+    , details : Maybe Value
+    }
+
+
+-- The todos, one row each. This API has no users: everyone may do
+-- everything. (See examples/notes for policies per user.)
+table todos : Todo
+    key id
+    read everyone
+    insert everyone
+    update everyone
+    delete everyone
+
+
+-- In version 2 of schema.sql the todos got `estimate` (numeric) and
+-- `details` (jsonb). Both are a Maybe, so the todos there were get
+-- Nothing, and the version needed no migrate.
+
+-- ANCHOR_END: table
+
+-- ANCHOR: queries
+-- Queries: each one is a single SQL statement.
+allTodos : Db.Query (List Todo)
+allTodos =
+    todos
+        |> Db.sortBy (fn todo = todo.title)
+        |> Db.all
+
+
+findTodo : Str -> Db.Query (Maybe Todo)
+findTodo id =
+    todos
+        |> Db.filter (fn todo = todo.id == id)
+        |> Db.first
+
+
+changeTodo : Str -> Change -> Db.Query Int
+changeTodo id c =
+    todos
+        |> Db.filter (fn todo = todo.id == id)
+        |> Db.update (fn todo = { todo | title = c.title, done = c.done })
+
+
+removeTodo : Str -> Db.Query Int
+removeTodo id =
+    todos
+        |> Db.filter (fn todo = todo.id == id)
+        |> Db.delete
+
+
+-- ANCHOR_END: queries
+
+-- A change to a todo, as a client sends it.
+type alias Change =
+    { title : Str
+    , done : Bool
+    }

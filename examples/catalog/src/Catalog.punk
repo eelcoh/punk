@@ -1,0 +1,72 @@
+module Catalog exposing (Entry, Page, Progress, catalogPage, copyFiles)
+
+import Platform.Command
+import Json.Decode as D
+import Json.Encode as E
+
+
+{-| The work the catalog app asks of its host: the two host commands that
+punk.toml lists, and the data they carry. The app runs them (`Command.run`,
+`Command.start`); this module only says what they take and answer.
+-}
+
+-- ANCHOR: commands
+type alias Entry =
+    { name : Str
+    , size : Int
+    }
+
+
+-- One page of the catalog: its files, and whether more come after them.
+type alias Page =
+    { entries : List Entry
+    , more : Bool
+    }
+
+
+-- How far the copying is: `done` of `total` files.
+type alias Progress =
+    { done : Int
+    , total : Int
+    }
+
+
+-- The files from index `from` on, a page at a time.
+catalogPage : Command Int Page
+catalogPage =
+    Command.define
+        "catalog.page"
+        (fn from = E.encode 0 (E.object [("from", E.int from)]))
+        (D.parse
+            (D.map2
+                (fn entries more = { entries, more })
+                (D.field "entries" (D.list entry))
+                (D.field "more" D.bool)
+            )
+        )
+
+
+entry : D.Decoder Entry
+entry =
+    D.map2
+        (fn name size = { name, size })
+        (D.field "name" D.string)
+        (D.field "size" D.int)
+
+
+-- Copies the files (by name), one at a time, with progress after each.
+copyFiles : Command.Job (List Str) Progress Int
+copyFiles =
+    Command.job
+        "files.copy"
+        (fn names = E.encode 0 (E.object [("files", E.list E.string names)]))
+        (D.parse
+            (D.map2
+                (fn done total = { done, total })
+                (D.field "done" D.int)
+                (D.field "total" D.int)
+            )
+        )
+        (D.parse (D.field "copied" D.int))
+
+-- ANCHOR_END: commands

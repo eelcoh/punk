@@ -1,0 +1,84 @@
+module View exposing (entryLine, sizeText, yellow, gray)
+
+import Platform.Element
+import Platform.Font
+import Platform.Background
+import Catalog exposing (Entry)
+
+
+{-| The parts of the catalog's view that don't need the model: one line of
+the list, sizes, colors. A module of the app imports the platform's
+modules (`Platform.Element`, `Platform.Font`) as the app does, and calls
+them the same way.
+-}
+
+-- ANCHOR: line
+-- One file: a mark when it is marked, its name, and its size on the right.
+-- The selected file is highlighted and kept in view.
+entryLine : Bool -> Bool -> Entry -> Element msg
+entryLine selected marked e =
+    mark =
+        if marked then
+            Element.el [Font.color green] (Element.text "✓ ")
+
+        else
+            Element.text "  "
+
+    line =
+        Element.row [Element.width Element.fill]
+            [ mark
+            , Element.el [Element.width Element.fill] (Element.text e.name)
+            , Element.text (sizeText e.size)
+            ]
+
+    if selected then
+        Element.el
+            [ Element.width Element.fill
+            , Element.inView
+            , Background.color blue
+            , Font.color white
+            ]
+            line
+
+    else
+        line
+
+
+-- A size as people read it: bytes, KiB or MiB.
+sizeText : Int -> Str
+sizeText bytes =
+    if bytes < 1024 then
+        "${String.fromInt bytes} B"
+
+    else if bytes < 1024 * 1024 then
+        "${String.fromInt (bytes // 1024)} KiB"
+
+    else
+        "${String.fromInt (bytes // (1024 * 1024))} MiB"
+
+
+green : Element.Color
+green =
+    Element.rgb255 0 205 0
+
+
+yellow : Element.Color
+yellow =
+    Element.rgb255 205 205 0
+
+
+gray : Element.Color
+gray =
+    Element.rgb255 127 127 127
+
+
+white : Element.Color
+white =
+    Element.rgb255 255 255 255
+
+
+blue : Element.Color
+blue =
+    Element.rgb255 0 95 135
+
+-- ANCHOR_END: line

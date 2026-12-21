@@ -15,6 +15,10 @@
 - **Nearby elements and overlays ([#335](https://github.com/eelcoh/punk/issues/335)).** Implemented the accepted [ADR 0027](docs/adr/0027-shared-element-ui-layer.md) amendment: `Element.behindContent`, `Element.inFront`, `Element.above`, `Element.below`, `Element.onLeft`, and `Element.onRight`, with frame format version 3 (node kind 10, attribute tag 14). Nearby elements follow their scrolled parent, clip to the screen, do not affect parent size, clear underlying cells for bordered/backgrounded overlays, and blank split 2-cell wide characters at overlay edges. Focusable `inFront` overlays trap `Tab`/`BackTab` and make background elements inert (with nested scope stacking and focus restoration); apps guard global `Sub.onKey` shortcuts while a dialog is open. Added conformance tests in `test/ui/layout` and `test/ui/inputs`, and a reset confirmation dialog in `examples/embed/`.
 - **Colours on any terminal.** An `Element` colour is RGB; on a terminal without truecolor the host draws the nearest of the 256 or of the 16 colours (`punk_tui::Colors`, chosen from `COLORTERM` and `TERM` in the generated `main.rs`).
 
+### Server API
+
+- **Postgres query expressions have a nesting limit ([#347](https://github.com/eelcoh/punk/pull/347)).** Expressions nested beyond 14 levels now fail at compile time with P402, including when the query runs on compiler-generated SQL. Existing apps with deeper expressions must simplify them before they can compile.
+
 ## v0.1.9 (2026-12-19)
 
 The Server API release. Since v0.1.8 the server platform got a request

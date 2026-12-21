@@ -1140,7 +1140,7 @@ fn captureNode(q: *Sql, body: *Expr, next: *usize, depth: u8) Error!?*const Expr
 }
 
 fn expressionTooDeep(e: *Emitter, body: *Expr) Error {
-    const message = std.fmt.allocPrint(e.a, "a database query expression can have at most {d} levels of nesting. Split filters into separate Db.filter steps or compute the value before the query", .{expression_depth_limit}) catch return error.OutOfMemory;
+    const message = std.fmt.allocPrint(e.a, "a database query expression can have at most {d} levels of nesting. Split top-level && conditions into separate Db.filter steps, group || alternatives with parentheses, or compute row-independent values before the query", .{expression_depth_limit}) catch return error.OutOfMemory;
     return e.errAtRule(exprText(body) orelse "", .not_in_database, message);
 }
 

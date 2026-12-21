@@ -3875,6 +3875,12 @@ test "query IR: direct queries preserve canonical encoding and SQL" {
         \\        |> Db.filter (fn note = note.user == firstOwner || note.user == secondOwner)
         \\        |> Db.all
         \\
+        \\atDepthLimit excluded owner =
+        \\    notes
+        \\        |> Db.filter (fn note = note.noteId /= excluded)
+        \\        |> Db.filter (fn note = note.user == owner || note.user == owner || note.user == owner || note.user == owner || note.user == owner || note.user == owner || note.user == owner || note.user == owner || note.user == owner || note.user == owner || note.user == owner || note.user == owner || note.user == owner)
+        \\        |> Db.all
+        \\
         \\titledBetween lo hi = drafts |> Db.filter (fn draft = draft.title /= Nothing) |> Db.filter (fn draft = draft.draftId >= lo) |> Db.filter (fn draft = draft.draftId < hi) |> Db.take 1 |> Db.all
         \\withTitle title = drafts |> Db.filter (fn draft = draft.title == title) |> Db.all
         \\withoutTitle title = drafts |> Db.filter (fn draft = draft.title /= title) |> Db.all
@@ -3927,6 +3933,23 @@ test "query IR: direct queries preserve canonical encoding and SQL" {
         try std.json.Stringify.valueAlloc(a, expected.value, .{}),
         try std.json.Stringify.valueAlloc(a, actual.value.object.get("postgres_schema").?, .{}),
     );
+}
+
+test "query IR: query checks reject expressions above the nesting limit" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var source: std.ArrayList(u8) = .empty;
+    try source.appendSlice(a, query_head ++ "q url = links |> Db.filter (fn link = ");
+    for (0..14) |i| {
+        if (i > 0) try source.appendSlice(a, " || ");
+        try source.appendSlice(a, "link.url == url");
+    }
+    try source.appendSlice(a, ") |> Db.all\n");
+    var diag: punk.Diagnostic = .{};
+    try std.testing.expectError(error.ParseError, punk.translate(a, source.items, &diag));
+    try std.testing.expectEqualStrings("P402", diag.code);
+    try std.testing.expect(std.mem.find(u8, diag.message, "at most 14 levels of nesting") != null);
 }
 
 // K6: punk.toml (capabilities.zig)

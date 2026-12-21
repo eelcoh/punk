@@ -36,6 +36,14 @@ were asked for, as a disk wants.
 list doesn't have is an error (P501), and so is a job written as a plain
 command. A name is lowercase words with dots between them.
 
+The commands talk JSON, so the app also needs the `json` package. Add it to
+`punk.toml`, and set `clock = false`, because the catalog has no timer:
+
+```toml
+[packages]
+Json = "json"
+```
+
 ## Three modules
 
 The app is split the way an Elm app often is. `src/Main.punk` holds the
@@ -141,11 +149,17 @@ that is left (`Element.width Element.fill`), and the size its own width.
 
 `punk build` reads `[tui.commands]` and writes a Rust trait for the host
 crate, `Commands`, with one method per command. The program that runs the
-app implements it; a command without a method doesn't compile. In
-`.punk/host/src/main.rs`:
+app implements it; a command without a method doesn't compile. The handlers
+here read and write their JSON with `serde_json`, so add it to the host crate:
+
+```sh
+(cd .punk/host && cargo add serde_json)
+```
+
+In `.punk/host/src/main.rs`:
 
 ```rust
-use punk_catalog::{Commands, WithCommands};
+use catalog::{Commands, WithCommands};
 use punk_tui::{Cancel, Job};
 
 struct Files { from: PathBuf, to: PathBuf }
@@ -160,7 +174,7 @@ impl Commands for Files {
     }
 }
 
-let app = punk_catalog::init(StdClock::new()).with_commands(Files { from, to });
+let app = catalog::init(StdClock::new()).with_commands(Files { from, to });
 ```
 
 A handler gets the JSON the app's encoder wrote and returns the JSON for
@@ -169,11 +183,13 @@ runs on a worker thread. Because the app can quit or cancel at any moment,
 the copy writes to `name.part` and renames it at the end: a stopped copy
 leaves no half file behind. The
 [whole wiring](https://github.com/eelcoh/punk/blob/main/examples/catalog/.punk/host/src/main.rs)
-also refuses a name with a path in it.
+also refuses a name with a path in it. The host crate of the example is called
+`punk_catalog`; yours is `catalog`, so change that name when you copy from it.
 
 ```sh
 punk check src/Main.punk
 punk build
+mkdir -p /tmp/copies
 build/catalog ~/Downloads /tmp/copies
 ```
 

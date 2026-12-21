@@ -628,6 +628,7 @@ fn render_scoped_expression<'a>(
             } else {
                 let (op, prefix) = match text(value.get("op")) {
                     Some("not") if operand.ty == ValueType::BOOL => ("not", "NOT "),
+                    // A second leading minus would form a SQL comment.
                     Some("negate")
                         if operand.ty.numeric()
                             && !operand.ty.nullable

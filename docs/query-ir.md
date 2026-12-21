@@ -152,6 +152,12 @@ selects the fixed SQL keyword `TRUE` or `FALSE`. A `binary` node carries
 expression. The renderer checks consecutive slots, operand types, and
 operator precedence before generating SQL.
 
+A compiled query expression can nest up to 14 nodes on any branch. Each
+node can take two levels of JSON, leaving room for the four enclosing
+levels of a query. Parentheses are transparent. A value computed outside
+the query takes one parameter node. `punk check` reports P402 when an
+expression exceeds the limit.
+
 Reads with joins or grouping use `plan` after `first` and before any
 pagination slots. The plan contains `projection`, `joins`, `filters`, an
 optional `group_by` expression, `having`, and `orders`, in that order.

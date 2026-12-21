@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+The TUI release. A terminal app now draws elm-ui's `Element`, with focus, text
+inputs, scrolling, tables and overlays; it asks the program that runs it for
+typed commands and long jobs; and an existing Rust program can embed it.
+
+### Breaking changes
+
+- **Postgres query expressions have a nesting limit ([#347](https://github.com/eelcoh/punk/pull/347)).** One expression in a `Db` query can nest at most 14 levels deep; a deeper one, which compiled with v0.1.9, now fails `punk check` and `punk build` with `P402`. Long chains of `&&` or `||` are the likely case. Split top-level `&&` conditions into separate `Db.filter` steps, group `||` alternatives with parentheses so that the tree is less deep, and compute values that don't depend on the row before the query. Stored data and migrations are not affected.
+
 ### Deprecations
 
 - **The TUI's `View` is deprecated ([ADR 0027](docs/adr/0027-shared-element-ui-layer.md), [#294](https://github.com/eelcoh/punk/issues/294)).** Terminal apps draw an `Element msg` now, elm-ui's API. A view written with `View` still builds and draws the same, but `punk check` warns about it (`P601`; plain `punk check` exits with 2), and `View` goes away in the release after this one. `punk check --json` offers a fix that annotates the view as `Element msg` and imports `Platform.Element`; port the `View` functions as the warning says.
@@ -14,6 +22,22 @@
 - **`Element.table` and `Element.indexedTable` ([#319](https://github.com/eelcoh/punk/issues/319)).** Added elm-ui-style aligned tables with `shrink`, `fill`, `fillPortion`, and `px` column widths, cell-width-aware truncation (wide CJK and combining marks) inside `platforms/ui/layout`, and a header row that stays pinned under `Element.scrollbarY`. Bumped the frame format to version 2 (node kind 9). Added layout conformance fixtures in `test/ui/layout` and ported `examples/library` from padded lines to `Element.indexedTable`.
 - **Nearby elements and overlays ([#335](https://github.com/eelcoh/punk/issues/335)).** Implemented the accepted [ADR 0027](docs/adr/0027-shared-element-ui-layer.md) amendment: `Element.behindContent`, `Element.inFront`, `Element.above`, `Element.below`, `Element.onLeft`, and `Element.onRight`, with frame format version 3 (node kind 10, attribute tag 14). Nearby elements follow their scrolled parent, clip to the screen, do not affect parent size, clear underlying cells for bordered/backgrounded overlays, and blank split 2-cell wide characters at overlay edges. Focusable `inFront` overlays trap `Tab`/`BackTab` and make background elements inert (with nested scope stacking and focus restoration); apps guard global `Sub.onKey` shortcuts while a dialog is open. Added conformance tests in `test/ui/layout` and `test/ui/inputs`, and a reset confirmation dialog in `examples/embed/`.
 - **Colours on any terminal.** An `Element` colour is RGB; on a terminal without truecolor the host draws the nearest of the 256 or of the 16 colours (`punk_tui::Colors`, chosen from `COLORTERM` and `TERM` in the generated `main.rs`).
+
+### Server API
+
+- **Query IR covers more queries ([ADR 0024](docs/adr/0024-query-ir-rendered-by-platform.md), [#213](https://github.com/eelcoh/punk/issues/213)).** Sorting, `Db.take` and `Db.drop`, projections, inserts, updates, deletes, null tests, compound filters, joins and grouped queries are now also recorded as typed query data in `capabilities.json`, so a regenerated file shows a larger diff. Queries still run on the compiler's SQL.
+
+### Toolchain
+
+- **Every module of an app sees the platform ([#339](https://github.com/eelcoh/punk/issues/339), [#344](https://github.com/eelcoh/punk/pull/344)).** A module next to the main module now gets the platform and packages from `punk.toml`, so `Platform.Element`, `Platform.Command`, `Platform.Db` and the others work there as they do in `Main`. Before, such a module failed with Roc type errors. `examples/catalog` and `examples/todos` are split this way. `Model` and `Msg` still have to be defined in `Main` ([#343](https://github.com/eelcoh/punk/issues/343)).
+- **A skill for porting Rust terminal apps ([#320](https://github.com/eelcoh/punk/issues/320)).** `punk-port-tui` takes an agent from an inventory of the old app to an embedded punk app with the same behaviour, and lists what the TUI platform can't do yet.
+
+### Known issues
+
+- An app that repeatedly updated a record nested inside two custom types (`EditOverlay (EditReady form)` with `{ form | title = title }`) once showed a corrupted string and once crashed with a double free. It happened during development, and we can't reproduce it on this release, so the cause is unknown. If you see it, keep the record in a field of its own on `Model`, and please add your code to [#338](https://github.com/eelcoh/punk/issues/338).
+- `punk check` on a module other than the main one checks it without the app and reports false errors on `Platform` imports; the VS Code extension shows the same errors when you save such a module. Check the main module instead ([#342](https://github.com/eelcoh/punk/issues/342)).
+- The Hermit log test is flaky: it sometimes misses a log line, not a request ([#281](https://github.com/eelcoh/punk/issues/281)).
+- A Postgres client certificate (`DATABASE_CLIENT_KEY`) is not supported on Hermit yet ([#195](https://github.com/eelcoh/punk/issues/195)).
 
 ## v0.1.9 (2026-12-19)
 

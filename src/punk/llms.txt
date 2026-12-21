@@ -1052,6 +1052,10 @@ both generated files, then remove the directives from the active modules.
 The host refuses to start when the database schema is newer than the app's
 bundled schema. A rollback of the app leaves the database history intact.
 
+A Postgres query expression may nest at most 14 levels (P402). Split
+top-level `&&` conditions into separate `Db.filter` steps. Group a long
+`||` chain with parentheses, as in `(a || b) || (c || d)`, to keep it shallow.
+
 ```punk
 Db.join : table -> (row -> row2 -> Bool) -> query -- JOIN ... ON; the steps after it take a row of each
 Db.leftJoin : table -> (row -> row2 -> Bool) -> query -- LEFT JOIN: the steps after it take a row and a Maybe row2

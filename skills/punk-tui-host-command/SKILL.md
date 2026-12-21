@@ -63,7 +63,7 @@ and `.punk/host/tests/sim.rs` are the models.
      call `job.progress(json)` after each item and stop when
      `job.cancelled()`.
    `arg` is the JSON of the app's encoder; return the JSON for its decoder
-   (serde_json is fine). Return `Err` for a failure the app should show: a
+   (serde_json is fine: `cargo add serde_json` in `.punk/host`). Return `Err` for a failure the app should show: a
    panic ends the app. Replies and progress are at most 64 KiB.
 7. **Test.** In `.punk/host/tests/sim.rs`, implement `Commands` with a
    fake that records its arguments, wire it with `.with_commands(fake)`,

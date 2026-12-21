@@ -76,59 +76,7 @@ run_hosts() {
     (cd platforms/server/postgres && cargo test --locked)
     (cd platforms/server/postgres && cargo build --locked --bin punk-render-query)
     zig build-exe -O ReleaseSmall src/punk/query_parity.zig -femit-bin="$CARGO_TARGET_DIR/query-parity"
-    python3 - "$CARGO_TARGET_DIR/debug/punk-render-query" "$CARGO_TARGET_DIR/query-parity" <<'PY_RENDER_QUERY'
-import json
-from pathlib import Path
-import shutil
-import subprocess
-import sys
-import tempfile
-
-fixtures = Path("platforms/server/postgres/tests/fixtures")
-expected = (fixtures / "query-ir-direct.tsv").read_bytes()
-manifest = {
-    "postgres_schema": json.loads((fixtures / "query-ir-direct-schema.json").read_bytes()),
-    "postgres_query_ir": [line.split(b"\t", 1)[0].decode() for line in expected.splitlines()],
-}
-command = [sys.argv[1]]
-actual = subprocess.run(command, input=json.dumps(manifest).encode(), capture_output=True, check=True)
-if actual.stdout != expected:
-    raise SystemExit(f"unexpected rendered query output: {actual.stdout!r}")
-manifest["postgres_query_ir"].append('{"version":2}')
-invalid = subprocess.run(command, input=json.dumps(manifest).encode(), capture_output=True)
-if invalid.returncode == 0 or invalid.stdout or b"unsupported query IR version 2" not in invalid.stderr:
-    raise SystemExit(f"expected version error without output: {invalid}")
-def compare_app(app):
-    record = json.loads(subprocess.check_output([sys.argv[2], app]))
-    expected = "".join(
-        f"{ir}\t{sql}\n" for ir, sql in zip(record["encodings"], record["sql"], strict=True)
-    ).encode()
-    actual = subprocess.run(command, input=record["manifest"].encode(), capture_output=True)
-    if actual.returncode:
-        raise SystemExit(f"{app}: {actual.stderr.decode(errors='replace')}")
-    if actual.stdout != expected:
-        raise SystemExit(f"{app}: SQL parity mismatch\nexpected {expected!r}\nactual {actual.stdout!r}")
-    return len(record["sql"])
-
-examples = sorted(Path("examples").rglob("capabilities.json"))
-count = sum(compare_app(declared.with_name("Main.punk")) for declared in examples)
-if not count:
-    raise SystemExit("no example queries were checked")
-print(f"Query IR parity: {count} queries across {len(examples)} example apps")
-
-patches = sorted(Path("bench/agent/reference/punk").glob("*.patch"))
-if not patches:
-    raise SystemExit("no Punk benchmark references found")
-baseline = Path("examples/tutorial/notes-users")
-with tempfile.TemporaryDirectory(prefix="punk-query-parity-") as directory:
-    for patch in patches:
-        app = Path(directory) / patch.stem
-        shutil.copytree(baseline, app, ignore=shutil.ignore_patterns("target", "zig-out", ".zig-cache"))
-        subprocess.run(["git", "apply", str(patch.resolve())], cwd=app, check=True)
-        count = compare_app(app / "src/Main.punk")
-        print(f"Query IR parity: {count} queries in benchmark {patch.stem}")
-
-PY_RENDER_QUERY
+    python3 test/query-parity.py "$CARGO_TARGET_DIR/debug/punk-render-query" "$CARGO_TARGET_DIR/query-parity"
     (cd platforms/server/mongo && cargo test --locked)
     (cd platforms/tui/host && cargo test --locked)
     # The Element layer (ADR 0027): its layout rules, and the copies of its

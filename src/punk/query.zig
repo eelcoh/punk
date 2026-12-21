@@ -661,13 +661,14 @@ const TableQueryIr = struct {
 };
 
 /// One compiler emission, before the legacy SQL is escaped for Roc.
-pub const EmittedIr = struct {
-    encoded: []const u8,
+pub const EmittedQuery = struct {
+    at: []const u8,
+    encoded: ?[]const u8,
     sql: []const u8,
 };
 
-fn collectTableQuery(e: *Emitter, table: *const Table, operation: QueryOperation, first: bool, projection: ?[]const ReadProjection, assignments: ?[]const []const u8, filters: []const FilterFields, orders: []const ReadOrder, limit: ?usize, offset: ?usize, sql: []const u8) Allocator.Error!void {
-    const columns = try e.a.alloc([]const u8, table.columns.len);
+fn encodeTableQuery(a: Allocator, table: *const Table, operation: QueryOperation, first: bool, projection: ?[]const ReadProjection, assignments: ?[]const []const u8, filters: []const FilterFields, orders: []const ReadOrder, limit: ?usize, offset: ?usize) Allocator.Error![]const u8 {
+    const columns = try a.alloc([]const u8, table.columns.len);
     for (columns, table.columns) |*name, column| name.* = column.plain;
     const single: FilterFields = if (filters.len == 1) filters[0] else .{};
     const value = TableQueryIr{
@@ -686,8 +687,7 @@ fn collectTableQuery(e: *Emitter, table: *const Table, operation: QueryOperation
         .limit = limit,
         .offset = offset,
     };
-    const encoded = try std.json.Stringify.valueAlloc(e.a, value, .{ .emit_null_optional_fields = false });
-    try e.query_ir.?.append(e.a, .{ .encoded = encoded, .sql = try e.a.dupe(u8, sql) });
+    return std.json.Stringify.valueAlloc(a, value, .{ .emit_null_optional_fields = false });
 }
 
 /// Writes the Roc for a query whose last step is `name` (`Db.all`), with
@@ -892,7 +892,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         try sql.appendSlice(a, " WHERE ");
         for (filters.items, 0..) |f, i| {
             if (i > 0) try sql.appendSlice(a, " AND ");
-            if (try boolStep(e, sources.items, f, &sql, params, filters.items.len > 1, e.query_ir != null and (m != .update or assignments != null))) |filter| {
+            if (try boolStep(e, sources.items, f, &sql, params, filters.items.len > 1, e.queries != null and (m != .update or assignments != null))) |filter| {
                 try direct_filters.append(a, FilterFields.from(filter));
             }
         }
@@ -914,12 +914,12 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         }
     }
     var read_orders: std.ArrayList(ReadOrder) = .empty;
-    const projection = if (e.query_ir != null and map != null and sources.items.len == 1 and group == null)
+    const projection = if (e.queries != null and map != null and sources.items.len == 1 and group == null)
         try readProjection(e, table, shape)
     else
         null;
     const supported_map = map != null and (shape == .row or projection != null);
-    const simple_read = e.query_ir != null and steps.items.len == sorts.items.len + @as(usize, @intFromBool(take != null)) + @as(usize, @intFromBool(drop != null)) + direct_filters.items.len + @intFromBool(supported_map);
+    const simple_read = e.queries != null and steps.items.len == sorts.items.len + @as(usize, @intFromBool(take != null)) + @as(usize, @intFromBool(drop != null)) + direct_filters.items.len + @intFromBool(supported_map);
     if (sorts.items.len > 0) {
         // As with List.sortBy, the last sort decides first: it sorts what
         // the ones before it sorted.
@@ -956,8 +956,27 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     }
     if (m == .first) try sql.appendSlice(a, " LIMIT 1");
 
-    if (simple_read and read_orders.items.len == sorts.items.len and (m == .all or m == .delete or (m == .update and assignments != null) or (m == .first and take == null))) {
-        try collectTableQuery(e, table, switch (m) { .delete => .delete, .update => .update, else => .select }, m == .first, projection, assignments, direct_filters.items, read_orders.items, limit_slot, if (drop != null) params.items.len else null, sql.items);
+    if (e.queries) |entries| {
+        const supported = simple_read and read_orders.items.len == sorts.items.len and
+            (m != .update or assignments != null) and (m != .first or take == null);
+        const operation: QueryOperation = switch (m) {
+            .delete => .delete,
+            .update => .update,
+            else => .select,
+        };
+        const encoded = if (supported) try encodeTableQuery(
+            a,
+            table,
+            operation,
+            m == .first,
+            projection,
+            assignments,
+            direct_filters.items,
+            read_orders.items,
+            limit_slot,
+            if (drop != null) params.items.len else null,
+        ) else null;
+        try entries.append(a, .{ .at = name, .encoded = encoded, .sql = sql.items });
     }
 
     // The Roc: `Db.all_rows([params], "SQL", decoder)`.
@@ -1251,7 +1270,7 @@ fn updateSet(e: *Emitter, table: *const Table, f: *Expr, sql: *std.ArrayList(u8)
     if (!ok or body.record.fields.len == 0) {
         return e.errAtRule(lam.at, .not_in_database, try std.fmt.allocPrint(a, "{s}.update takes a function that says which columns change: {s}.update (fn link = {{ link | url = newUrl }})", .{ alias, alias }));
     }
-    var assignments: ?[][]const u8 = if (e.query_ir != null) try a.alloc([]const u8, body.record.fields.len) else null;
+    var assignments: ?[][]const u8 = if (e.queries != null) try a.alloc([]const u8, body.record.fields.len) else null;
     for (body.record.fields, 0..) |fld, i| {
         const col = table.column(fld.name) orelse return unknownColumn(e, table, fld.name);
         if (table.key != null and &table.columns[table.key.?] == col) {
@@ -1303,7 +1322,7 @@ fn emitInsert(e: *Emitter, name: []const u8, m: Member, row_expr: *Expr, table_e
     try sql.appendSlice(a, ")");
     if (m == .insertIfNew) try sql.appendSlice(a, " ON CONFLICT DO NOTHING");
 
-    if (e.query_ir) |entries| {
+    if (e.queries) |entries| {
         const columns = try a.alloc([]const u8, table.columns.len);
         const slots = try a.alloc(usize, table.columns.len);
         for (table.columns, 0..) |column, i| {
@@ -1318,7 +1337,7 @@ fn emitInsert(e: *Emitter, name: []const u8, m: Member, row_expr: *Expr, table_e
             .slots = slots,
             .ignore_conflict = m == .insertIfNew,
         }, .{});
-        try entries.append(a, .{ .encoded = encoded, .sql = try a.dupe(u8, sql.items) });
+        try entries.append(a, .{ .at = name, .encoded = encoded, .sql = sql.items });
     }
 
     var row = row_expr;

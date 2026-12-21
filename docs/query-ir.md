@@ -175,10 +175,13 @@ and writes one tab-separated pair per query in manifest order. Each pair
 contains the canonical IR string and the rendered SQL. If validation fails,
 the helper exits with an error before writing any pairs.
 
-For each query in the golden cases, examples, and benchmark apps, CI
-compares the Postgres render with the existing compiler SQL byte for
-byte. Keep the direct-read fixture with the `user` column in this corpus
-to verify that the renderer quotes the PostgreSQL keyword as `"user"`.
+During the parity stage, CI compares the Postgres render byte for byte
+against compiler SQL at every covered query site in the golden cases,
+examples, and benchmark apps. The check reports each SQL-only pipeline
+with its source file and line. Raw `Sql.query` calls use their existing
+path outside this report. Keep the direct-read fixture with the `user`
+column in this corpus to verify that the renderer quotes the PostgreSQL
+keyword as `"user"`.
 The parity corpus also exercises the query representation in
 the real database and simulation test hosts. Invalid versions, unknown
 operations, undeclared identifiers, and inconsistent parameter slots

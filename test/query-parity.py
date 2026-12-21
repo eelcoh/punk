@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Compare PostgreSQL rendering and report query sites that still use SQL only."""
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+def check_renderer_fixture(renderer):
+    fixtures = Path("platforms/server/postgres/tests/fixtures")
+    expected = (fixtures / "query-ir-direct.tsv").read_bytes()
+    manifest = {
+        "postgres_schema": json.loads((fixtures / "query-ir-direct-schema.json").read_bytes()),
+        "postgres_query_ir": [line.split(b"\t", 1)[0].decode() for line in expected.splitlines()],
+    }
+    actual = subprocess.run(
+        [renderer], input=json.dumps(manifest).encode(), capture_output=True, check=True
+    )
+    if actual.stdout != expected:
+        raise SystemExit(f"unexpected rendered query output: {actual.stdout!r}")
+    manifest["postgres_query_ir"].append('{"version":2}')
+    invalid = subprocess.run([renderer], input=json.dumps(manifest).encode(), capture_output=True)
+    if invalid.returncode == 0 or invalid.stdout or b"unsupported query IR version 2" not in invalid.stderr:
+        raise SystemExit(f"expected version error without output: {invalid}")
+
+
+def compare_app(renderer, collector, entry, cwd=None):
+    record = json.loads(subprocess.check_output([collector, entry], cwd=cwd))
+    expected_sql = {}
+    sql_only = 0
+    for query in record["queries"]:
+        location = f'{query["file"]}:{query["line"]}'
+        encoded, sql = query["encoded"], query["sql"]
+        if encoded is None:
+            print(f"  {location}: SQL only: {sql}")
+            sql_only += 1
+        elif expected_sql.setdefault(encoded, sql) != sql:
+            raise SystemExit(f"{location}: identical query IR has different compiler SQL")
+    expected = "".join(f"{ir}\t{sql}\n" for ir, sql in expected_sql.items()).encode()
+    actual = subprocess.run(
+        [renderer], input=record["manifest"].encode(), capture_output=True
+    )
+    if actual.returncode:
+        raise SystemExit(f"{entry}: {actual.stderr.decode(errors='replace')}")
+    if actual.stdout != expected:
+        raise SystemExit(f"{entry}: SQL parity mismatch\nexpected {expected!r}\nactual {actual.stdout!r}")
+    return len(record["queries"]) - sql_only, sql_only
+
+
+def compare_corpus(renderer, collector, label, entries, cwd=None):
+    print(f"Query IR parity: {label}")
+    covered = sql_only = 0
+    for entry in entries:
+        passed, missing = compare_app(renderer, collector, entry, cwd)
+        covered += passed
+        sql_only += missing
+    print(f"  Apps scanned {len(entries)}. Matching IR sites {covered}. SQL-only sites {sql_only}.")
+    return covered
+
+
+def main(renderer, collector):
+    renderer = Path(renderer).resolve()
+    collector = Path(collector).resolve()
+    check_renderer_fixture(renderer)
+
+    golden = {Path("test/golden/fmt/server/Server.punk")}
+    for line in Path("test/golden/cases.txt").read_text().splitlines():
+        fields = line.split()
+        if fields and not fields[0].startswith("#"):
+            golden.add(Path("examples") / fields[1])
+    compare_corpus(renderer, collector, "golden apps", sorted(golden))
+
+    manifests = subprocess.check_output(
+        ["git", "ls-files", "-z", "--", "examples/**/capabilities.json"]
+    ).decode().split("\0")
+    examples = sorted({Path(path).with_name("Main.punk") for path in manifests if path} - golden)
+    if not compare_corpus(renderer, collector, "other example apps", examples):
+        raise SystemExit("no example queries were compared")
+
+    patches = sorted(Path("bench/agent/reference/punk").glob("*.patch"))
+    if not patches:
+        raise SystemExit("no Punk benchmark references found")
+    baseline = Path("examples/tutorial/notes-users")
+    with tempfile.TemporaryDirectory(prefix="punk-query-parity-") as directory:
+        for patch in patches:
+            app = Path(directory) / patch.stem
+            shutil.copytree(
+                baseline, app, ignore=shutil.ignore_patterns("target", "zig-out", ".zig-cache")
+            )
+            subprocess.run(["git", "apply", str(patch.resolve())], cwd=app, check=True)
+            compare_corpus(renderer, collector, f"benchmark {patch.stem}", ["src/Main.punk"], cwd=app)
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

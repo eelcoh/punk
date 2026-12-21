@@ -1160,7 +1160,7 @@ fn resolvePackageModule(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, imp: tra
 /// is inside a package (either a bundle/source-dir with a `package [...]`
 /// `main.roc`, or a checkout with `[package]` in `punk.toml`). Returns null
 /// for apps and platforms.
-fn packageRootDir(reader: Reader, arena: std.mem.Allocator, dir: []const u8) std.mem.Allocator.Error!?[]const u8 {
+pub fn packageRootDir(reader: Reader, arena: std.mem.Allocator, dir: []const u8) std.mem.Allocator.Error!?[]const u8 {
     if (findProjectFile(reader, arena, dir, package_main_name, null)) |found| {
         if (package_modules.hasPackageHeader(found.text)) return found.dir;
     }
@@ -1310,4 +1310,5 @@ fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: transl
 
 test {
     _ = @import("test.zig");
+    _ = project;
 }

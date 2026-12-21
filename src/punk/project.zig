@@ -71,18 +71,27 @@ pub fn locate(arena: std.mem.Allocator, path: []const u8, reader: mod.Reader) st
     const entry = try std.fs.path.resolve(arena, &.{ file.dir, main });
     const source = try std.fs.path.resolve(arena, &.{path});
     if (std.mem.eql(u8, entry, source)) return .{ .project = project, .role = .main, .beside_manifest = beside };
-    const role: Role = if (m.platform != null) .module else .standalone;
+    // A package's modules stay free of the platform, also when a local
+    // package (a `main.roc` with a package header) sits in the app's folder.
+    const in_package = (try mod.packageRootDir(reader, arena, dir)) != null;
+    const role: Role = if (m.platform != null and !in_package) .module else .standalone;
     if (beside) return .{ .project = project, .role = role, .beside_manifest = true };
-    // A module in the folder of the main module, or a folder below it.
-    const source_dir = std.fs.path.dirname(entry) orelse return null;
-    const module_dir = std.fs.path.dirname(source) orelse return null;
-    if (m.platform == null or !within(module_dir, source_dir)) return null;
+    // A module in the folder of the main module, or a folder below it. A
+    // main module at the root of the project (`main = "Main.punk"`) has
+    // the whole project folder as its folder.
+    const source_dir = std.fs.path.dirname(entry) orelse ".";
+    const module_dir = std.fs.path.dirname(source) orelse ".";
+    if (role != .module or !within(module_dir, source_dir)) return null;
     return .{ .project = project, .role = .module, .beside_manifest = false };
 }
 
+/// Whether the folder `dir` is `root` or below it. Both are resolved, so
+/// relative ones are relative to the same folder (`.` holds every relative
+/// folder that doesn't start with `..`).
 fn within(dir: []const u8, root: []const u8) bool {
+    if (std.mem.eql(u8, root, ".")) return !std.fs.path.isAbsolute(dir) and !std.mem.startsWith(u8, dir, "..");
     if (!std.mem.startsWith(u8, dir, root)) return false;
-    return dir.len == root.len or dir[root.len] == std.fs.path.sep or root.len == 1;
+    return dir.len == root.len or std.fs.path.isSep(dir[root.len]) or root.len == 1;
 }
 
 /// The context a module is translated and checked in.
@@ -130,9 +139,41 @@ fn specFrom(arena: std.mem.Allocator, reader: mod.Reader, path: []const u8, from
 }
 
 /// The path to `target` from the folder `from`, both relative to the same
-/// folder (or both absolute), with `/` as separator.
+/// folder (or both absolute), with `/` as separator. (Not
+/// `std.fs.path.relativeAppendPosix`: it writes past its buffer when `from`
+/// is shorter than the `../` it needs.)
 fn relativeFrom(arena: std.mem.Allocator, from: []const u8, target: []const u8) std.mem.Allocator.Error![]const u8 {
+    const from_resolved = try std.fs.path.resolvePosix(arena, &.{from});
+    const target_resolved = try std.fs.path.resolvePosix(arena, &.{target});
+    var from_it = std.mem.tokenizeScalar(u8, from_resolved, '/');
+    var to_it = std.mem.tokenizeScalar(u8, target_resolved, '/');
     var out: std.ArrayList(u8) = .empty;
-    try std.fs.path.relativeAppendPosix(arena, &out, ".", from, target);
+    while (true) {
+        const f = nextPart(&from_it) orelse break;
+        const rest = to_it.rest();
+        if (nextPart(&to_it)) |t| if (std.mem.eql(u8, f, t)) continue;
+        try out.appendSlice(arena, "../");
+        while (nextPart(&from_it)) |_| try out.appendSlice(arena, "../");
+        try out.appendSlice(arena, rest);
+        return out.items;
+    }
+    try out.appendSlice(arena, to_it.rest());
     return out.items;
+}
+
+/// The next part of a path that is not `.`.
+fn nextPart(it: *std.mem.TokenIterator(u8, .scalar)) ?[]const u8 {
+    while (it.next()) |part| if (!std.mem.eql(u8, part, ".")) return part;
+    return null;
+}
+
+test "relativeFrom" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("../pf/main.roc", try relativeFrom(a, "Ui", "./pf/main.roc"));
+    try std.testing.expectEqualStrings("../pf/main.roc", try relativeFrom(a, "proj/src", "proj/pf/main.roc"));
+    try std.testing.expectEqualStrings("../../pf/main.roc", try relativeFrom(a, "proj/src/Ui", "proj/src/../pf/main.roc"));
+    try std.testing.expectEqualStrings("pf/main.roc", try relativeFrom(a, ".", "pf/main.roc"));
+    try std.testing.expectEqualStrings("lib/main.roc", try relativeFrom(a, "proj", "proj/lib/main.roc"));
 }

@@ -6308,4 +6308,19 @@ test "project: a sibling of the app sees the project's platform (#339)" {
     try std.testing.expect(std.mem.find(u8, main_out, want) != null);
     // A module outside the main module's folder is not part of the project.
     try std.testing.expectEqual(mod.project.Role.standalone, (try mod.project.contextOf(a, "proj/tools/Gen.punk", "proj/tools", reader)).role);
+    // A local package in the app's folder stays free of the platform.
+    const with_pkg = Files{ .entries = &.{
+        .{ "proj/punk.toml", "[app]\nplatform = \"pf/main.roc\"\nmain = \"src/Main.punk\"\n" },
+        .{ "proj/src/lib/main.roc", "package [Text] {}\n" },
+    } };
+    const pkg_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&with_pkg)), .read = Files.read };
+    try std.testing.expectEqual(mod.project.Role.standalone, (try mod.project.contextOf(a, "proj/src/lib/Text.punk", "proj/src/lib", pkg_reader)).role);
+    try std.testing.expectEqual(mod.project.Role.module, (try mod.project.contextOf(a, "proj/src/View.punk", "proj/src", pkg_reader)).role);
+    // A main module at the root of the project: modules in folders below it are part of it.
+    const at_root = Files{ .entries = &.{.{ "proj/punk.toml", "[app]\nplatform = \"pf/main.roc\"\nmain = \"Main.punk\"\n" }} };
+    const root_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&at_root)), .read = Files.read };
+    try std.testing.expectEqual(mod.project.Role.module, (try mod.project.contextOf(a, "proj/Ui/View.punk", "proj/Ui", root_reader)).role);
+    const cwd_root = Files{ .entries = &.{.{ "./punk.toml", "[app]\nplatform = \"pf/main.roc\"\nmain = \"Main.punk\"\n" }} };
+    const cwd_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&cwd_root)), .read = Files.read };
+    try std.testing.expectEqual(mod.project.Role.module, (try mod.project.contextOf(a, "Ui/View.punk", "Ui", cwd_reader)).role);
 }

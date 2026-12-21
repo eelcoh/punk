@@ -3876,6 +3876,8 @@ test "query IR: direct queries preserve canonical encoding and SQL" {
         \\        |> Db.all
         \\
         \\titledBetween lo hi = drafts |> Db.filter (fn draft = draft.title /= Nothing) |> Db.filter (fn draft = draft.draftId >= lo) |> Db.filter (fn draft = draft.draftId < hi) |> Db.take 1 |> Db.all
+        \\withTitle title = drafts |> Db.filter (fn draft = draft.title == title) |> Db.all
+        \\withoutTitle title = drafts |> Db.filter (fn draft = draft.title /= title) |> Db.all
     ;
     const result = try punk.usesWith(arena.allocator(), source, &diag, null);
     var cases = std.mem.tokenizeScalar(u8, @embedFile("query-ir-direct.tsv"), '\n');

@@ -87,8 +87,10 @@ limit. SQL places the explicit limit before the offset, and the implicit
 
 A direct filter may also use `comparison` in the same position as `equal`.
 It adds an `operator` field after the parameter type. The accepted variants
-are `ne`, `lt`, `le`, `gt`, and `ge`. Each compares a non-nullable column
-with a parameter of the same type. The two filter keys are mutually exclusive.
+are `ne`, `lt`, `le`, `gt`, and `ge`. Each compares a column with a parameter of the same type. A nullable
+column supports equality and inequality, rendered as `IS NOT DISTINCT FROM`
+and `IS DISTINCT FROM` from the manifest schema. The two filter keys are
+mutually exclusive.
 
 A direct `Nothing` test uses `null_test` in the same position, with the
 declared nullable `column` and a boolean `negated` flag. It consumes no

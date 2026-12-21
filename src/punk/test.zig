@@ -3868,6 +3868,14 @@ test "query IR: direct queries preserve canonical encoding and SQL" {
         \\
         \\untitled = drafts |> Db.filter (fn draft = draft.title == Nothing) |> Db.all
         \\titled = drafts |> Db.filter (fn draft = Nothing /= draft.title) |> Db.take 1 |> Db.all
+        \\
+        \\ownedByEither id firstOwner secondOwner =
+        \\    notes
+        \\        |> Db.filter (fn note = note.noteId == id)
+        \\        |> Db.filter (fn note = note.user == firstOwner || note.user == secondOwner)
+        \\        |> Db.all
+        \\
+        \\titledBetween lo hi = drafts |> Db.filter (fn draft = draft.title /= Nothing) |> Db.filter (fn draft = draft.draftId >= lo) |> Db.filter (fn draft = draft.draftId < hi) |> Db.take 1 |> Db.all
     ;
     const result = try punk.usesWith(arena.allocator(), source, &diag, null);
     var cases = std.mem.tokenizeScalar(u8, @embedFile("query-ir-direct.tsv"), '\n');

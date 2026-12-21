@@ -152,69 +152,27 @@ fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> 
             .join(",");
         assignments_ir = format!(r#","assignments":[{columns}]"#);
     }
-    let filter = match (query.get("equal"), query.get("comparison")) {
-        (Some(equal), None) => Some(("equal", equal, None, "=")),
-        (None, Some(comparison)) => {
-            let operator = text(comparison.get("operator")).ok_or("missing comparison operator")?;
-            let sql_operator = match operator {
-                "ne" => "<>",
-                "lt" => "<",
-                "le" => "<=",
-                "gt" => ">",
-                "ge" => ">=",
-                _ => return Err("unsupported comparison operator".into()),
-            };
-            Some(("comparison", comparison, Some(operator), sql_operator))
-        }
-        (None, None) => None,
-        _ => return Err("only one direct filter is allowed".into()),
-    };
-    if let Some((key, predicate, operator, sql_operator)) = filter {
-        let column = text(predicate.get("column")).ok_or("filter column must be a string")?;
-        let (_, definition) = declared
-            .iter()
-            .find(|(name, _)| name == column)
-            .ok_or_else(|| format!("undeclared filter column {column:?}"))?;
-        let parameter_type =
-            text(predicate.get("type")).ok_or("filter parameter type must be a string")?;
-        if !matches!(
-            parameter_type,
-            "str" | "int" | "float" | "bool" | "posix" | "uuid" | "dec"
-        ) || text(definition.get("type")) != Some(parameter_type)
-            || definition.get("nullable") != Some(&Json::Bool(false))
-        {
-            return Err("filter parameter type must match a non-nullable column".into());
-        }
-        if !matches!(predicate.get("slot"), Some(Json::Number(slot)) if slot == &next_slot.to_string())
-        {
-            return Err(format!("filter must name parameter slot {next_slot}"));
-        }
-        let sql_column = identifier(column)?;
-        let operator_ir =
-            operator.map_or_else(String::new, |name| format!(r#","operator":"{name}""#));
-        filter_ir = format!(
-            r#","{key}":{{"column":"{column}","slot":{next_slot},"type":"{parameter_type}"{operator_ir}}}"#
-        );
-        filter_sql = format!(" WHERE {sql_column} {sql_operator} ${next_slot}");
-        next_slot += 1;
-    }
-    if let Some(null_test) = query.get("null_test") {
-        if filter.is_some() {
-            return Err("only one direct filter is allowed".into());
-        }
-        let column = text(null_test.get("column")).ok_or("null test must name a column")?;
-        if !declared.iter().any(|(name, definition)| {
-            name == column && definition.get("nullable") == Some(&Json::Bool(true))
-        }) {
-            return Err("null test must name a declared nullable column".into());
-        }
-        let Some(Json::Bool(negated)) = null_test.get("negated") else {
-            return Err("null test negation must be a boolean".into());
+    let single = render_direct_filter(&query, declared, &mut next_slot)?;
+    if let Some(filters) = query.get("filters") {
+        let Json::Array(filters) = filters else {
+            return Err("filters must be an array".into());
         };
-        let sql_column = identifier(column)?;
-        let not = if *negated { "NOT " } else { "" };
-        filter_sql = format!(" WHERE {sql_column} IS {not}NULL");
-        filter_ir = format!(r#","null_test":{{"column":"{column}","negated":{negated}}}"#);
+        if filters.len() < 2 || single.is_some() {
+            return Err("filters requires at least two predicates and no single filter".into());
+        }
+        let mut terms = Vec::new();
+        let mut tokens = Vec::new();
+        for filter in filters {
+            let (ir, sql) = render_direct_filter(filter, declared, &mut next_slot)?
+                .ok_or("missing predicate in filters")?;
+            tokens.push(format!("{{{ir}}}"));
+            terms.push(sql);
+        }
+        filter_ir = format!(r#","filters":[{}]"#, tokens.join(","));
+        filter_sql = format!(" WHERE {}", terms.join(" AND "));
+    } else if let Some((ir, sql)) = single {
+        filter_ir = format!(",{ir}");
+        filter_sql = format!(" WHERE {sql}");
     }
     let orders = match (query.get("order"), query.get("orders")) {
         (None, None) => &[][..],
@@ -291,6 +249,80 @@ fn render_query(encoded: &str, schema: Option<&Json>) -> Result<String, String> 
     Ok(format!(
         "SELECT {rendered_columns} FROM {sql_table}{filter_sql}{order_sql}{limit_sql}{offset_sql}{first_sql}"
     ))
+}
+
+fn render_direct_filter(
+    node: &Json,
+    declared: &[(String, Json)],
+    next_slot: &mut usize,
+) -> Result<Option<(String, String)>, String> {
+    let filter = match (node.get("equal"), node.get("comparison")) {
+        (Some(equal), None) => Some(("equal", equal, None, "=")),
+        (None, Some(comparison)) => {
+            let operator = text(comparison.get("operator")).ok_or("missing comparison operator")?;
+            let sql_operator = match operator {
+                "ne" => "<>",
+                "lt" => "<",
+                "le" => "<=",
+                "gt" => ">",
+                "ge" => ">=",
+                _ => return Err("unsupported comparison operator".into()),
+            };
+            Some(("comparison", comparison, Some(operator), sql_operator))
+        }
+        (None, None) => None,
+        _ => return Err("only one direct filter is allowed".into()),
+    };
+    if let Some((key, predicate, operator, sql_operator)) = filter {
+        if node.get("null_test").is_some() {
+            return Err("only one direct filter is allowed".into());
+        }
+        let column = text(predicate.get("column")).ok_or("filter column must be a string")?;
+        let (_, definition) = declared
+            .iter()
+            .find(|(name, _)| name == column)
+            .ok_or_else(|| format!("undeclared filter column {column:?}"))?;
+        let parameter_type =
+            text(predicate.get("type")).ok_or("filter parameter type must be a string")?;
+        if !matches!(
+            parameter_type,
+            "str" | "int" | "float" | "bool" | "posix" | "uuid" | "dec"
+        ) || text(definition.get("type")) != Some(parameter_type)
+            || definition.get("nullable") != Some(&Json::Bool(false))
+        {
+            return Err("filter parameter type must match a non-nullable column".into());
+        }
+        if !matches!(predicate.get("slot"), Some(Json::Number(slot)) if slot == &next_slot.to_string())
+        {
+            return Err(format!("filter must name parameter slot {next_slot}"));
+        }
+        let sql_column = identifier(column)?;
+        let operator_ir =
+            operator.map_or_else(String::new, |name| format!(r#","operator":"{name}""#));
+        let ir = format!(
+            r#""{key}":{{"column":"{column}","slot":{next_slot},"type":"{parameter_type}"{operator_ir}}}"#
+        );
+        let sql = format!("{sql_column} {sql_operator} ${next_slot}");
+        *next_slot += 1;
+        return Ok(Some((ir, sql)));
+    }
+    if let Some(null_test) = node.get("null_test") {
+        let column = text(null_test.get("column")).ok_or("null test must name a column")?;
+        if !declared.iter().any(|(name, definition)| {
+            name == column && definition.get("nullable") == Some(&Json::Bool(true))
+        }) {
+            return Err("null test must name a declared nullable column".into());
+        }
+        let Some(Json::Bool(negated)) = null_test.get("negated") else {
+            return Err("null test negation must be a boolean".into());
+        };
+        let sql_column = identifier(column)?;
+        let not = if *negated { "NOT " } else { "" };
+        let sql = format!("{sql_column} IS {not}NULL");
+        let ir = format!(r#""null_test":{{"column":"{column}","negated":{negated}}}"#);
+        return Ok(Some((ir, sql)));
+    }
+    Ok(None)
 }
 
 fn render_insert<'a>(

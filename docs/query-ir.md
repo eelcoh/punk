@@ -94,6 +94,12 @@ A direct `Nothing` test uses `null_test` in the same position, with the
 declared nullable `column` and a boolean `negated` flag. It consumes no
 parameter and renders as `IS NULL` or `IS NOT NULL`.
 
+When all predicates in a pipeline of two or more filters are supported,
+`filters` replaces the single predicate key. The array contains one object
+per filter in pipeline order. Each object contains its single predicate
+key and value. The renderer joins them with `AND` and checks parameter
+slots across the sequence.
+
 An unfiltered `Db.delete` or one with a supported parameter equality uses
 `operation: "delete"` and `first: false`. It carries the same table and
 columns fields. The optional `equal` field follows `first`. Projection,

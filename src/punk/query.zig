@@ -608,6 +608,19 @@ const ParameterFilter = struct {
 const NullTest = struct { column: []const u8, negated: bool };
 const ReadFilter = union(enum) { parameter: ParameterFilter, null_test: NullTest };
 
+const FilterFields = struct {
+    equal: ?ParameterFilter = null,
+    comparison: ?ParameterFilter = null,
+    null_test: ?NullTest = null,
+
+    fn from(filter: ReadFilter) FilterFields {
+        return switch (filter) {
+            .parameter => |p| if (p.operator == null) .{ .equal = p } else .{ .comparison = p },
+            .null_test => |test_value| .{ .null_test = test_value },
+        };
+    }
+};
+
 const ReadProjection = struct { column: []const u8, alias: []const u8 };
 
 fn readProjection(e: *Emitter, table: *const Table, shape: Shape) Allocator.Error!?[]const ReadProjection {
@@ -640,6 +653,7 @@ const TableQueryIr = struct {
     equal: ?ParameterFilter,
     comparison: ?ParameterFilter,
     null_test: ?NullTest,
+    filters: ?[]const FilterFields,
     order: ?ReadOrder,
     orders: ?[]const ReadOrder,
     limit: ?usize,
@@ -652,11 +666,26 @@ pub const EmittedIr = struct {
     sql: []const u8,
 };
 
-fn collectTableQuery(e: *Emitter, table: *const Table, operation: QueryOperation, first: bool, projection: ?[]const ReadProjection, assignments: ?[]const []const u8, filter: ?ReadFilter, orders: []const ReadOrder, limit: ?usize, offset: ?usize, sql: []const u8) Allocator.Error!void {
+fn collectTableQuery(e: *Emitter, table: *const Table, operation: QueryOperation, first: bool, projection: ?[]const ReadProjection, assignments: ?[]const []const u8, filters: []const FilterFields, orders: []const ReadOrder, limit: ?usize, offset: ?usize, sql: []const u8) Allocator.Error!void {
     const columns = try e.a.alloc([]const u8, table.columns.len);
     for (columns, table.columns) |*name, column| name.* = column.plain;
-    const parameter = if (filter != null and filter.? == .parameter) filter.?.parameter else null;
-    const value = TableQueryIr{ .operation = operation, .table = table.plain(), .columns = columns, .first = first, .projection = projection, .assignments = assignments, .equal = if (parameter != null and parameter.?.operator == null) parameter else null, .comparison = if (parameter != null and parameter.?.operator != null) parameter else null, .null_test = if (filter != null and filter.? == .null_test) filter.?.null_test else null, .order = if (orders.len == 1) orders[0] else null, .orders = if (orders.len > 1) orders else null, .limit = limit, .offset = offset };
+    const single: FilterFields = if (filters.len == 1) filters[0] else .{};
+    const value = TableQueryIr{
+        .operation = operation,
+        .table = table.plain(),
+        .columns = columns,
+        .first = first,
+        .projection = projection,
+        .assignments = assignments,
+        .equal = single.equal,
+        .comparison = single.comparison,
+        .null_test = single.null_test,
+        .filters = if (filters.len > 1) filters else null,
+        .order = if (orders.len == 1) orders[0] else null,
+        .orders = if (orders.len > 1) orders else null,
+        .limit = limit,
+        .offset = offset,
+    };
     const encoded = try std.json.Stringify.valueAlloc(e.a, value, .{ .emit_null_optional_fields = false });
     try e.query_ir.?.append(e.a, .{ .encoded = encoded, .sql = try e.a.dupe(u8, sql) });
 }
@@ -858,12 +887,14 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         },
         else => unreachable,
     }
-    var read_filter: ?ReadFilter = null;
+    var direct_filters: std.ArrayList(FilterFields) = .empty;
     if (filters.items.len > 0) {
         try sql.appendSlice(a, " WHERE ");
         for (filters.items, 0..) |f, i| {
             if (i > 0) try sql.appendSlice(a, " AND ");
-            read_filter = try boolStep(e, sources.items, f, &sql, params, filters.items.len > 1, e.query_ir != null and (m != .update or assignments != null) and filters.items.len == 1);
+            if (try boolStep(e, sources.items, f, &sql, params, filters.items.len > 1, e.query_ir != null and (m != .update or assignments != null))) |filter| {
+                try direct_filters.append(a, FilterFields.from(filter));
+            }
         }
     }
     if (group) |g| try sql.print(a, " GROUP BY {s}", .{g.key_sql});
@@ -888,7 +919,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     else
         null;
     const supported_map = map != null and (shape == .row or projection != null);
-    const simple_read = e.query_ir != null and steps.items.len == sorts.items.len + @as(usize, @intFromBool(take != null)) + @as(usize, @intFromBool(drop != null)) + @as(usize, @intFromBool(read_filter != null)) + @intFromBool(supported_map);
+    const simple_read = e.query_ir != null and steps.items.len == sorts.items.len + @as(usize, @intFromBool(take != null)) + @as(usize, @intFromBool(drop != null)) + direct_filters.items.len + @intFromBool(supported_map);
     if (sorts.items.len > 0) {
         // As with List.sortBy, the last sort decides first: it sorts what
         // the ones before it sorted.
@@ -926,7 +957,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     if (m == .first) try sql.appendSlice(a, " LIMIT 1");
 
     if (simple_read and read_orders.items.len == sorts.items.len and (m == .all or m == .delete or (m == .update and assignments != null) or (m == .first and take == null))) {
-        try collectTableQuery(e, table, switch (m) { .delete => .delete, .update => .update, else => .select }, m == .first, projection, assignments, read_filter, read_orders.items, limit_slot, if (drop != null) params.items.len else null, sql.items);
+        try collectTableQuery(e, table, switch (m) { .delete => .delete, .update => .update, else => .select }, m == .first, projection, assignments, direct_filters.items, read_orders.items, limit_slot, if (drop != null) params.items.len else null, sql.items);
     }
 
     // The Roc: `Db.all_rows([params], "SQL", decoder)`.

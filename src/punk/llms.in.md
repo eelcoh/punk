@@ -1416,6 +1416,8 @@ Command.Error = Failed Str | BadReply Str | Cancelled
 -- Lengths are pixels: the terminal draws 8 px as a column and 16 px as a row.
 Element.el : List (Element.Attribute msg) -> Element msg -> Element msg
 Element.row, Element.column, Element.paragraph : List (Element.Attribute msg) -> List (Element msg) -> Element msg
+Element.table : List (Element.Attribute msg) -> { data : List record, columns : List (Element.Column record msg) } -> Element msg
+Element.indexedTable : List (Element.Attribute msg) -> { data : List record, columns : List (Element.IndexedColumn record msg) } -> Element msg -- aligned columns; header stays pinned under scrollbarY
 Element.text : Str -> Element msg -- wraps in a fill parent, else is cut with …
 Element.none : Element msg
 Element.map : (a -> b) -> Element a -> Element b
@@ -1429,6 +1431,7 @@ Element.paddingEach : { top : Int, right : Int, bottom : Int, left : Int } -> El
 Element.alignLeft, Element.centerX, Element.alignRight, Element.alignTop, Element.centerY, Element.alignBottom : Element.Attribute msg
 Element.scrollbarY : Element.Attribute msg -- its children scroll; the inView one stays in sight
 Element.inView : Element.Attribute msg
+Element.behindContent, Element.inFront, Element.above, Element.below, Element.onLeft, Element.onRight : Element msg -> Element.Attribute msg -- nearby elements and overlays; clipped to screen, follow scrolled parent
 Element.id : Str -> Element.Attribute msg -- for Cmd.focus, and to keep focus
 Element.rgb255 : Int -> Int -> Int -> Element.Color
 Element.rgb : Float -> Float -> Float -> Element.Color -- 0 to 1
@@ -1459,7 +1462,10 @@ the view through its attributes. Focus belongs to the platform: Tab moves it
 through inputs and elements with `onClick` or `onKey`, Enter or Space presses
 a button, and a text input is edited where it is. A key goes to the focused
 input, then to `Events.onKey` of the focused element and its ancestors, then
-to `Sub.onKey`; a key nothing uses doesn't reach `update`.
+to `Sub.onKey`; a key nothing uses doesn't reach `update`. A focusable
+`Element.inFront` overlay traps `Tab`/`BackTab` and makes background elements
+inert, restoring focus when closed; because unconsumed keys still reach
+`Sub.onKey`, guard global shortcuts while a dialog is open.
 
 Work the platform has no command for (copying to a device, a scan, a
 network call) is a host command of the program that runs the app. List it
@@ -1503,6 +1509,36 @@ and tests it on ambit's sim (see `platforms/tui/README.md` and
 `examples/embed/`. `compare` does not take `Str`; use `String.compare`
 (UTF-8 byte / Unicode code-point order, not locale collation: `"é"` sorts
 after `"z"`, uppercase before lowercase).
+
+#### Porting a terminal app
+
+To move an existing Rust TUI into punk while keeping `main`, CLI parsing,
+settings validation, native handles, and safety rules in Rust, follow the
+`punk-port-tui` skill (`skills/punk-port-tui/SKILL.md`):
+
+1. **Inventory** screens, model fields, messages, keys, effects, and Rust
+   capability traits/invariants before writing punk code.
+2. **Map** model, `update`, and `view` to punk (`Element` + TEA,
+   `Element.table` / `Element.indexedTable` for aligned columns). Map each
+   effect to a host command or job under `[tui.commands]` (use paged commands
+   for streamed lists, because progress coalesces). Keep safety rules
+   (no-overwrite, readback verification, atomic `.part` + rename, "a refused
+   operation writes nothing") and opaque-ID validation in Rust handlers. Keep
+   file settings separate from CLI overrides so saving never persists one-off
+   flags.
+3. **Embed** the punk app's generated `ui/.punk/host/` crate as a library path
+   dependency (`examples/embed/`), pin `punk --version` in `build.rs`, and
+   restart via an outer loop + host flag after `Cmd.quit`. Migrate one screen
+   at a time behind a Cargo feature, removing duplicate Rust UI code as each
+   screen reaches parity.
+4. **Prove parity** with golden screens on ambit's sim (`ambit_tui_sim::Sim`),
+   handler invariant tests, and the program's own PTY suite (terminal restored
+   on normal quit, restart, and handler panic) before switching the default.
+5. **Check** with `punk fmt`, `punk check --json`, `cargo fmt --check`,
+   `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`,
+   and (when required) `cargo build --locked --offline` against vendored host
+   crates. Report missing platform features (overlays/`inFront`/`below`, mouse
+   input, `Element.Region`) as issues rather than working around them.
 
 ## Standard library
 

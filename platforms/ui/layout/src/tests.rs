@@ -482,3 +482,296 @@ fn random_trees_lay_out() {
         check(&placed);
     }
 }
+
+fn table(columns: Vec<Size>, rows_data: Vec<Node>) -> Node {
+    Node::new(Kind::Table(columns), rows_data)
+}
+
+fn trow(cells: Vec<Node>) -> Node {
+    Node::new(Kind::Row, cells)
+}
+
+#[test]
+fn table_shrink_column_uses_widest_cell_and_fill_shares_rest() {
+    let cols = vec![
+        Size::new(Length::Shrink),
+        Size::new(Length::Px(40)), // 5 cells
+        Size::new(Length::Fill(1)),
+        Size::new(Length::Fill(2)),
+    ];
+    let mut t = table(
+        cols,
+        vec![
+            trow(vec![
+                el(|_| {}, Node::text("Id")),
+                el(|_| {}, Node::text("Code")),
+                el(|_| {}, Node::text("A")),
+                el(|_| {}, Node::text("B")),
+            ]),
+            trow(vec![
+                Node::text("12345"),
+                Node::text("x"),
+                Node::text("a"),
+                Node::text("b"),
+            ]),
+            trow(vec![
+                Node::text("6"),
+                Node::text("yy"),
+                Node::text("c"),
+                Node::text("d"),
+            ]),
+        ],
+    );
+    t.width = Size::new(fill());
+    t.spacing_x = 8; // 1 cell between columns (3 gaps)
+    // 26 - 3 (gaps) - 5 (shrink) - 5 (px 40) = 13 left for 1:2 -> 5 and 8.
+    let p = layout(&t, Rect::new(0, 0, 26, 5), &mut Scroll::new());
+    let hdr = &p.children[0];
+    let widths: Vec<i32> = hdr.children.iter().map(|c| c.rect.w).collect();
+    assert_eq!(widths, vec![5, 5, 5, 8]);
+    let xs: Vec<i32> = hdr.children.iter().map(|c| c.rect.x).collect();
+    assert_eq!(xs, vec![0, 6, 12, 18]);
+    // Data cells align to the same column slots.
+    let row1 = &p.children[1];
+    assert_eq!(row1.children[0].rect.x, 0);
+    assert_eq!(row1.children[1].rect.x, 6);
+    assert_eq!(row1.children[2].rect.x, 12);
+    assert_eq!(row1.children[3].rect.x, 18);
+}
+
+#[test]
+fn table_truncates_wide_and_combining_text_without_wrapping() {
+    let cols = vec![Size::new(Length::Px(48)), Size::new(Length::Shrink)]; // 6 cells, shrink
+    let mut t = table(
+        cols,
+        vec![
+            trow(vec![
+                el(|_| {}, Node::text("CJK")),
+                el(|_| {}, Node::text("Next")),
+            ]),
+            trow(vec![
+                el(
+                    |e| e.width = Size::new(fill()),
+                    Node::text("日本語テキスト"),
+                ),
+                Node::text("OK"),
+            ]),
+            trow(vec![
+                el(
+                    |e| e.width = Size::new(fill()),
+                    Node::text("e\u{301}tude-long"),
+                ),
+                Node::text("OK"),
+            ]),
+        ],
+    );
+    t.width = Size::new(fill());
+    t.spacing_x = 8; // 1 cell gap
+    let p = layout(&t, Rect::new(0, 0, 20, 4), &mut Scroll::new());
+    assert_eq!(
+        p.children[1].children[0].children[0].lines[0][0].text,
+        "日本…"
+    );
+    assert_eq!(
+        p.children[2].children[0].children[0].lines[0][0].text,
+        "e\u{301}tude…"
+    );
+    assert_eq!(
+        draw(&t, 20, 4),
+        ["CJK    Next", "日本…  OK", "etude… OK"].join("\n")
+    );
+}
+
+#[test]
+fn table_narrow_terminal_shrinks_shrink_columns_and_clips() {
+    let cols = vec![Size::new(Length::Shrink), Size::new(Length::Shrink)];
+    let mut t = table(
+        cols,
+        vec![
+            trow(vec![
+                el(|_| {}, Node::text("Left")),
+                el(|_| {}, Node::text("RightColumn")),
+            ]),
+            trow(vec![Node::text("123456"), Node::text("abcdefghij")]),
+        ],
+    );
+    t.width = Size::new(fill());
+    t.spacing_x = 8; // 1 gap
+    // 12 cells total: 1 gap + 6 (first) + 11 (second) = 18 > 12, so last shrink gives up 6 -> 5.
+    let p = layout(&t, Rect::new(0, 0, 12, 3), &mut Scroll::new());
+    let hdr = &p.children[0];
+    assert_eq!(hdr.children[0].rect.w, 6);
+    assert_eq!(hdr.children[1].rect.w, 5);
+    assert_eq!(draw(&t, 12, 3), "Left   Righ…\n123456 abcd…");
+}
+
+#[test]
+fn table_scroll_y_pins_header_and_scrolls_body() {
+    let make = |selected: usize| {
+        let mut rows_data = vec![trow(vec![el(|_| {}, Node::text("Name"))])];
+        for i in 0..6 {
+            let mut cell = Node::text(format!("row {i}"));
+            cell.in_view = i == selected;
+            rows_data.push(trow(vec![cell]));
+        }
+        let mut t = table(vec![Size::new(fill())], rows_data);
+        t.width = Size::new(fill());
+        t.height = Size::new(Length::Px(64)); // 4 rows: 1 header + 3 body
+        t.scroll_y = true;
+        t
+    };
+    let mut scroll = Scroll::new();
+    let visible = |t: &Node, scroll: &mut Scroll| {
+        let p = layout(t, Rect::new(0, 0, 12, 4), scroll);
+        assert_eq!(p.children[0].rect.y, 0, "header stays pinned at top");
+        assert!(!p.children[0].clip.is_empty(), "header stays visible");
+        p.children[1..]
+            .iter()
+            .filter(|r| !r.clip.is_empty())
+            .map(|r| r.children[0].lines[0][0].text.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(visible(&make(0), &mut scroll), ["row 0", "row 1", "row 2"]);
+    assert_eq!(visible(&make(5), &mut scroll), ["row 3", "row 4", "row 5"]);
+    assert_eq!(visible(&make(1), &mut scroll), ["row 1", "row 2", "row 3"]);
+}
+
+#[test]
+fn table_empty_columns_and_header_only_do_not_panic() {
+    let empty = table(vec![], vec![]);
+    assert_eq!(draw(&empty, 10, 4), "");
+    let header_only = table(
+        vec![Size::new(Length::Shrink)],
+        vec![trow(vec![el(|_| {}, Node::text("Header"))])],
+    );
+    assert_eq!(draw(&header_only, 10, 4), "Header");
+}
+
+fn nearby(placement: Placement, node: Node) -> Nearby {
+    Nearby { placement, node }
+}
+
+#[test]
+fn nearby_does_not_change_parent_size_and_places_all_six_positions() {
+    let mut parent = el(
+        |e| {
+            e.width = Size::new(Length::Px(48)); // 6 cols
+            e.height = Size::new(Length::Px(32)); // 2 rows
+            e.padding = Edges::all(8);
+            e.border = true;
+        },
+        Node::text("ok"),
+    );
+    let mut behind = Node::text("BG");
+    behind.align_x = AlignX::Right;
+    behind.align_y = AlignY::Bottom;
+    let mut front = Node::text("FG");
+    front.align_x = AlignX::Center;
+    front.align_y = AlignY::Center;
+    let mut abv = Node::text("AB");
+    abv.align_x = AlignX::Left;
+    let mut blw = Node::text("BL");
+    blw.align_x = AlignX::Right;
+    let mut lft = Node::text("L");
+    lft.align_y = AlignY::Center;
+    let mut rgt = Node::text("R");
+    rgt.align_y = AlignY::Bottom;
+    parent.nearby = vec![
+        nearby(Placement::BehindContent, behind),
+        nearby(Placement::InFront, front),
+        nearby(Placement::Above, abv),
+        nearby(Placement::Below, blw),
+        nearby(Placement::OnLeft, lft),
+        nearby(Placement::OnRight, rgt),
+    ];
+    // Natural size ignores nearby elements.
+    assert_eq!(natural_w(&parent), 6);
+    assert_eq!(natural_h(&parent, 6, false, false), 2);
+
+    // Place parent at (10, 5) via a padded root el.
+    let root = el(
+        |e| {
+            e.width = Size::new(fill());
+            e.height = Size::new(fill());
+            e.padding = Edges {
+                top: 80,  // 5 rows
+                left: 80, // 10 cols
+                right: 0,
+                bottom: 0,
+            };
+        },
+        parent,
+    );
+    let p = layout(&root, Rect::new(0, 0, 30, 15), &mut Scroll::new());
+    let par = &p.children[0];
+    assert_eq!(par.rect, Rect::new(10, 5, 6, 2));
+    assert_eq!(par.nearby.len(), 6);
+    assert_eq!(par.nearby[0].1.rect, Rect::new(14, 6, 2, 1)); // behind right-bottom
+    assert_eq!(par.nearby[1].1.rect, Rect::new(12, 5, 2, 1)); // inFront center-center
+    assert_eq!(par.nearby[2].1.rect, Rect::new(10, 4, 2, 1)); // above left
+    assert_eq!(par.nearby[3].1.rect, Rect::new(14, 7, 2, 1)); // below right
+    assert_eq!(par.nearby[4].1.rect, Rect::new(9, 5, 1, 1)); // onLeft center
+    assert_eq!(par.nearby[5].1.rect, Rect::new(16, 6, 1, 1)); // onRight bottom
+    // Pre-order ids: root=0, parent=1, parent child=2, then nearby 3..=8.
+    let ids: Vec<usize> = par.nearby.iter().map(|(_, n)| n.id).collect();
+    assert_eq!(ids, vec![3, 4, 5, 6, 7, 8]);
+}
+
+#[test]
+fn nearby_follows_scrolled_parent_clips_to_screen_and_skips_hidden_parent() {
+    let mut items = Vec::new();
+    for i in 0..6 {
+        let mut row = Node::text(format!("row {i}"));
+        row.in_view = i == 5;
+        if i == 0 || i == 5 {
+            row.nearby
+                .push(nearby(Placement::Below, Node::text("drop")));
+        }
+        items.push(row);
+    }
+    let mut col = column(|c| c.scroll_y = true, items);
+    col.width = Size::new(fill());
+    col.height = Size::new(Length::Px(48)); // 3 rows: shows row 3, row 4, row 5 at y=0,1,2
+    let root = el(
+        |e| {
+            e.width = Size::new(fill());
+            e.height = Size::new(fill());
+        },
+        col,
+    );
+    let p = layout(&root, Rect::new(0, 0, 12, 8), &mut Scroll::new());
+    let c = &p.children[0];
+    // row 0 is scrolled out of sight -> its nearby element is skipped (not placed).
+    assert!(c.children[0].clip.is_empty());
+    assert!(c.children[0].nearby.is_empty());
+    // row 5 is at y=2 -> its below dropdown starts at y=3 (outside col's height 3) and clips to screen (h=8).
+    let r5 = &c.children[5];
+    assert_eq!(r5.rect.y, 2);
+    assert_eq!(r5.nearby.len(), 1);
+    let drop = &r5.nearby[0].1;
+    assert_eq!(drop.rect, Rect::new(0, 3, 4, 1));
+    assert_eq!(drop.clip, Rect::new(0, 3, 4, 1));
+    // Pre-order ids after skipped row 0 nearby: root=0, col=1, r0=2, r0.drop=3 (skipped), r1=4, r2=5, r3=6, r4=7, r5=8, r5.drop=9.
+    assert_eq!(r5.id, 8);
+    assert_eq!(drop.id, 9);
+}
+
+#[test]
+fn nearby_on_narrow_screen_never_panics() {
+    let mut parent = Node::text("abc");
+    let mut ov = Node::text("very long overlay");
+    ov.width = Size::new(Length::Px(400));
+    ov.height = Size::new(Length::Px(160));
+    parent.nearby = vec![
+        nearby(Placement::InFront, ov.clone()),
+        nearby(Placement::Above, ov.clone()),
+        nearby(Placement::Below, ov.clone()),
+        nearby(Placement::OnLeft, ov.clone()),
+        nearby(Placement::OnRight, ov),
+    ];
+    for w in 0..5 {
+        for h in 0..4 {
+            let _ = layout(&parent, Rect::new(0, 0, w, h), &mut Scroll::new());
+        }
+    }
+}

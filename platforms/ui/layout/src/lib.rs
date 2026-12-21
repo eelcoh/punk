@@ -141,6 +141,27 @@ pub enum Kind {
     /// Its children are texts that flow as one, wrapped at the paragraph's width.
     Paragraph,
     Text(String),
+    /// A table whose first child is the header row and remaining children are data rows.
+    /// The vector holds each column's requested width.
+    Table(Vec<Size>),
+}
+
+/// Where a nearby element sits relative to its parent's border box (ADR 0027 amendment).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    BehindContent,
+    InFront,
+    Above,
+    Below,
+    OnLeft,
+    OnRight,
+}
+
+/// An element attached to a parent via a nearby attribute; never affects the parent's size.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nearby {
+    pub placement: Placement,
+    pub node: Node,
 }
 
 /// A node of the view, as the renderer read it from the app's frame.
@@ -160,6 +181,7 @@ pub struct Node {
     pub scroll_y: bool,
     pub in_view: bool,
     pub children: Vec<Node>,
+    pub nearby: Vec<Nearby>,
 }
 
 impl Node {
@@ -232,17 +254,32 @@ pub struct Placed {
     /// For a text or paragraph: its lines, relative to the content's top-left corner.
     pub lines: Vec<Vec<Run>>,
     pub children: Vec<Placed>,
+    /// Laid-out nearby elements attached to this node, in document order.
+    pub nearby: Vec<(Placement, Placed)>,
 }
 
 /// Scroll offsets of `scroll_y` nodes, by node id, kept by the renderer between frames.
 pub type Scroll = HashMap<usize, i32>;
+
+struct Ctx<'a> {
+    screen: Rect,
+    next_id: &'a mut usize,
+    old: &'a Scroll,
+    kept: &'a mut Scroll,
+}
 
 /// Lays the tree out in `area`. `scroll` holds the offsets of the previous frame and gets the
 /// new ones.
 pub fn layout(root: &Node, area: Rect, scroll: &mut Scroll) -> Placed {
     let mut next_id = 0;
     let mut kept = Scroll::new();
-    let placed = place(root, area, area, false, &mut next_id, scroll, &mut kept);
+    let mut ctx = Ctx {
+        screen: area,
+        next_id: &mut next_id,
+        old: scroll,
+        kept: &mut kept,
+    };
+    let placed = place(root, area, area, false, false, &mut ctx);
     *scroll = kept;
     placed
 }
@@ -313,12 +350,101 @@ fn natural_w(n: &Node) -> i32 {
             total(n.children.iter().map(natural_w).chain([gaps]))
         }
         Kind::Column => n.children.iter().map(natural_w).max().unwrap_or(0),
+        Kind::Table(columns) => {
+            let widths = columns.iter().enumerate().map(|(j, col)| match col.length {
+                Length::Px(px) => clamp(cols(px), *col, cols),
+                Length::Shrink | Length::Fill(_) => clamp(table_col_natural_w(n, j), *col, cols),
+            });
+            let gaps = gaps(columns.len(), cols(n.spacing_x));
+            total(widths.chain([gaps]))
+        }
     };
     clamp(total([content, l, r]), n.width, cols)
 }
 
+/// The natural width of column `j` across all rows (header + data) in table `n`.
+fn table_col_natural_w(n: &Node, col: usize) -> i32 {
+    n.children
+        .iter()
+        .filter_map(|row| row.children.get(col))
+        .map(natural_w)
+        .max()
+        .unwrap_or(0)
+}
+
+/// The column widths of table `n` in `avail` cells.
+fn table_col_widths(n: &Node, columns: &[Size], avail: i32) -> Vec<i32> {
+    if columns.is_empty() {
+        return Vec::new();
+    }
+    let spacing = cols(n.spacing_x);
+    let mut sizes = vec![0; columns.len()];
+    let mut fixed = gaps(columns.len(), spacing);
+    let mut portions = 0i64;
+    for (j, col) in columns.iter().enumerate() {
+        match col.length {
+            Length::Fill(p) => portions += i64::from(p.max(1)),
+            Length::Px(px) => sizes[j] = clamp(cols(px), *col, cols),
+            Length::Shrink => sizes[j] = clamp(table_col_natural_w(n, j), *col, cols),
+        }
+        if !matches!(col.length, Length::Fill(_)) {
+            fixed = total([fixed, sizes[j]]);
+        }
+    }
+    if portions > 0 {
+        let rest = (i64::from(avail) - i64::from(fixed)).max(0);
+        let mut handed = 0i64;
+        let mut fills = Vec::new();
+        for (j, col) in columns.iter().enumerate() {
+            if let Length::Fill(p) = col.length {
+                let share = rest * i64::from(p.max(1)) / portions;
+                handed += share;
+                sizes[j] = sat(share);
+                fills.push(j);
+            }
+        }
+        for &j in fills.iter().cycle().take((rest - handed) as usize) {
+            sizes[j] += 1;
+        }
+        for &j in &fills {
+            sizes[j] = clamp(sizes[j], columns[j], cols);
+        }
+    }
+    // Narrow table: `shrink` columns give up space, the last one first, so the table fits and
+    // cell text is cut with `…` instead of overflowing.
+    let mut over = i64::from(total(
+        sizes.iter().copied().chain([gaps(sizes.len(), spacing)]),
+    )) - i64::from(avail);
+    for (j, col) in columns.iter().enumerate().rev() {
+        if over <= 0 {
+            break;
+        }
+        if col.length == Length::Shrink {
+            let give = over.min(i64::from(sizes[j]));
+            sizes[j] = sat(i64::from(sizes[j]) - give);
+            over -= give;
+        }
+    }
+    sizes
+}
+
+fn table_row_height(row: &Node, col_widths: &[i32]) -> i32 {
+    if let Length::Px(px) = row.height.length {
+        return clamp(rows(px), row.height, rows);
+    }
+    let (t, _, b, _) = frame(row);
+    let content = row
+        .children
+        .iter()
+        .zip(col_widths)
+        .map(|(cell, &cw)| natural_h(cell, cw, false, true))
+        .max()
+        .unwrap_or(0);
+    clamp(total([content, t, b]), row.height, rows)
+}
+
 /// The height the node takes at width `w` when it shrinks to its content.
-fn natural_h(n: &Node, w: i32, wrap: bool) -> i32 {
+fn natural_h(n: &Node, w: i32, wrap: bool, in_table: bool) -> i32 {
     if let Length::Px(px) = n.height.length {
         return clamp(rows(px), n.height, rows);
     }
@@ -330,7 +456,7 @@ fn natural_h(n: &Node, w: i32, wrap: bool) -> i32 {
         Kind::Paragraph => sat(paragraph_lines(n, inner).len() as i64),
         Kind::El => n.children.first().map_or(0, |c| {
             let cw = cross(c.width, natural_w(c), inner, cols);
-            natural_h(c, cw, wraps(c, n))
+            natural_h(c, cw, wraps(c, n, in_table), in_table)
         }),
         Kind::Column => {
             let gaps = gaps(n.children.len(), rows(n.spacing_y));
@@ -339,19 +465,29 @@ fn natural_h(n: &Node, w: i32, wrap: bool) -> i32 {
                     .iter()
                     .map(|c| {
                         let cw = cross(c.width, natural_w(c), inner, cols);
-                        natural_h(c, cw, wraps(c, n))
+                        natural_h(c, cw, wraps(c, n, in_table), in_table)
                     })
                     .chain([gaps]),
             )
         }
         Kind::Row => {
-            let widths = main_sizes(n, inner, 0, true);
+            let widths = main_sizes(n, inner, 0, true, in_table);
             n.children
                 .iter()
                 .zip(widths)
-                .map(|(c, cw)| natural_h(c, cw, wraps(c, n)))
+                .map(|(c, cw)| natural_h(c, cw, wraps(c, n, in_table), in_table))
                 .max()
                 .unwrap_or(0)
+        }
+        Kind::Table(columns) => {
+            let col_widths = table_col_widths(n, columns, inner);
+            let gaps = gaps(n.children.len(), rows(n.spacing_y));
+            total(
+                n.children
+                    .iter()
+                    .map(|row| table_row_height(row, &col_widths))
+                    .chain([gaps]),
+            )
         }
     };
     clamp(total([content, t, b]), n.height, rows)
@@ -361,9 +497,10 @@ fn gaps(children: usize, spacing: i32) -> i32 {
     sat(children.saturating_sub(1) as i64 * i64::from(spacing))
 }
 
-/// A text child wraps when its parent's width is not `shrink` (or it is in a paragraph).
-fn wraps(child: &Node, parent: &Node) -> bool {
-    matches!(child.kind, Kind::Text(_)) && parent.width.length != Length::Shrink
+/// A text child wraps when its parent's width is not `shrink` (or it is in a paragraph), except
+/// inside table cells where text truncates at the cell width.
+fn wraps(child: &Node, parent: &Node, in_table: bool) -> bool {
+    !in_table && matches!(child.kind, Kind::Text(_)) && parent.width.length != Length::Shrink
 }
 
 /// The size along the parent's cross axis: `fill` takes it all, `px` its own, `shrink` its
@@ -377,7 +514,7 @@ fn cross(size: Size, natural: i32, avail: i32, to_cells: fn(u32) -> i32) -> i32 
 }
 
 /// The sizes of a row's children along x (`horizontal`) or a column's along y, in `avail`.
-fn main_sizes(n: &Node, avail: i32, cross_w: i32, horizontal: bool) -> Vec<i32> {
+fn main_sizes(n: &Node, avail: i32, cross_w: i32, horizontal: bool, in_table: bool) -> Vec<i32> {
     let (spacing, to_cells): (i32, fn(u32) -> i32) = if horizontal {
         (cols(n.spacing_x), cols)
     } else {
@@ -396,7 +533,11 @@ fn main_sizes(n: &Node, avail: i32, cross_w: i32, horizontal: bool) -> Vec<i32> 
                     clamp(natural_w(c), size, to_cells)
                 } else {
                     let cw = cross(c.width, natural_w(c), cross_w, cols);
-                    clamp(natural_h(c, cw, wraps(c, n)), size, to_cells)
+                    clamp(
+                        natural_h(c, cw, wraps(c, n, in_table), in_table),
+                        size,
+                        to_cells,
+                    )
                 }
             }
         }
@@ -578,12 +719,11 @@ fn place(
     rect: Rect,
     clip: Rect,
     wrap: bool,
-    next_id: &mut usize,
-    old: &Scroll,
-    kept: &mut Scroll,
+    in_table: bool,
+    ctx: &mut Ctx<'_>,
 ) -> Placed {
-    let id = *next_id;
-    *next_id += 1;
+    let id = *ctx.next_id;
+    *ctx.next_id += 1;
     // Far outside any screen, a place is as good as the limit: positions stay within it however
     // deep the tree, so adding an offset to them can't overflow.
     let rect = Rect::new(
@@ -601,6 +741,7 @@ fn place(
         clip,
         lines: Vec::new(),
         children: Vec::new(),
+        nearby: Vec::new(),
     };
     let content_clip = inner.intersect(clip);
     match &n.kind {
@@ -610,44 +751,28 @@ fn place(
             placed.lines = paragraph_lines(n, inner.w);
             // The spans are laid out as the paragraph's lines; they still get ids.
             for c in &n.children {
-                skip_ids(c, next_id);
+                skip_ids(c, ctx.next_id);
             }
         }
         Kind::El => {
             if let Some(c) = n.children.first() {
                 let w = cross(c.width, natural_w(c), inner.w, cols);
-                let wrap = wraps(c, n);
-                let h = cross(c.height, natural_h(c, w, wrap), inner.h, rows);
+                let wrap = wraps(c, n, in_table);
+                let h = cross(c.height, natural_h(c, w, wrap, in_table), inner.h, rows);
                 let x = inner.x + offset_x(c.align_x, inner.w - w);
                 let y = inner.y + offset_y(c.align_y, inner.h - h);
-                let child = place(
-                    c,
-                    Rect::new(x, y, w, h),
-                    content_clip,
-                    wrap,
-                    next_id,
-                    old,
-                    kept,
-                );
+                let child = place(c, Rect::new(x, y, w, h), content_clip, wrap, in_table, ctx);
                 placed.children.push(child);
             }
         }
         Kind::Row => {
-            let widths = main_sizes(n, inner.w, inner.h, true);
+            let widths = main_sizes(n, inner.w, inner.h, true, in_table);
             let xs = main_positions(n, &widths, inner.x, inner.w, cols(n.spacing_x), true);
             for ((c, w), x) in n.children.iter().zip(widths).zip(xs) {
-                let wrap = wraps(c, n);
-                let h = cross(c.height, natural_h(c, w, wrap), inner.h, rows);
+                let wrap = wraps(c, n, in_table);
+                let h = cross(c.height, natural_h(c, w, wrap, in_table), inner.h, rows);
                 let y = inner.y + offset_y(c.align_y, inner.h - h);
-                let child = place(
-                    c,
-                    Rect::new(x, y, w, h),
-                    content_clip,
-                    wrap,
-                    next_id,
-                    old,
-                    kept,
-                );
+                let child = place(c, Rect::new(x, y, w, h), content_clip, wrap, in_table, ctx);
                 placed.children.push(child);
             }
         }
@@ -662,40 +787,259 @@ fn place(
                         let w = cross(c.width, natural_w(c), inner.w, cols);
                         match c.height.length {
                             Length::Px(px) => clamp(rows(px), c.height, rows),
-                            _ => natural_h(c, w, wraps(c, n)),
+                            _ => natural_h(c, w, wraps(c, n, in_table), in_table),
                         }
                     })
                     .collect()
             } else {
-                main_sizes(n, avail, inner.w, false)
+                main_sizes(n, avail, inner.w, false, in_table)
             };
             let ys = main_positions(n, &heights, inner.y, inner.h, rows(n.spacing_y), false);
             let mut children = Vec::new();
             for ((c, h), y) in n.children.iter().zip(heights).zip(ys) {
-                let wrap = wraps(c, n);
+                let wrap = wraps(c, n, in_table);
                 let w = cross(c.width, natural_w(c), inner.w, cols);
                 let x = inner.x + offset_x(c.align_x, inner.w - w);
                 children.push((c, Rect::new(x, y, w, h), wrap));
             }
             let shift = if n.scroll_y {
-                scroll_offset(id, &children, inner, old, kept)
+                scroll_offset(id, &children, inner, ctx.old, ctx.kept)
             } else {
                 0
             };
             for (c, rect, wrap) in children {
-                let rect = Rect::new(rect.x, rect.y - shift, rect.w, rect.h);
-                let child = place(c, rect, content_clip, wrap, next_id, old, kept);
+                let rect = Rect::new(
+                    rect.x,
+                    sat(i64::from(rect.y) - i64::from(shift)),
+                    rect.w,
+                    rect.h,
+                );
+                let child = place(c, rect, content_clip, wrap, in_table, ctx);
                 placed.children.push(child);
             }
         }
+        Kind::Table(columns) => {
+            if let Some((header_row, data_rows)) = n.children.split_first() {
+                let col_widths = table_col_widths(n, columns, inner.w);
+                let col_gap = cols(n.spacing_x);
+                let mut col_xs = Vec::with_capacity(col_widths.len());
+                let mut x = inner.x;
+                for &cw in &col_widths {
+                    col_xs.push(x);
+                    x = total([x, cw, col_gap]);
+                }
+                // Header row stays pinned at inner.y.
+                let header_h = table_row_height(header_row, &col_widths);
+                let header_rect = Rect::new(inner.x, inner.y, inner.w, header_h);
+                let header_placed = place_table_row(
+                    header_row,
+                    header_rect,
+                    content_clip,
+                    &col_xs,
+                    &col_widths,
+                    true,
+                    ctx,
+                );
+                placed.children.push(header_placed);
+
+                let row_gap = rows(n.spacing_y);
+                let body_y = total([
+                    inner.y,
+                    header_h,
+                    if data_rows.is_empty() { 0 } else { row_gap },
+                ]);
+                let body_rect = Rect::new(
+                    inner.x,
+                    body_y,
+                    inner.w,
+                    (inner.y + inner.h - body_y).max(0),
+                );
+                let body_clip = if n.scroll_y {
+                    body_rect.intersect(content_clip)
+                } else {
+                    content_clip
+                };
+                let mut y = body_y;
+                let mut body_rows = Vec::with_capacity(data_rows.len());
+                for row in data_rows {
+                    let rh = table_row_height(row, &col_widths);
+                    body_rows.push((row, Rect::new(inner.x, y, inner.w, rh), false));
+                    y = total([y, rh, row_gap]);
+                }
+                let shift = if n.scroll_y {
+                    scroll_offset(id, &body_rows, body_rect, ctx.old, ctx.kept)
+                } else {
+                    0
+                };
+                for (row, rect, _) in body_rows {
+                    let ry = sat(i64::from(rect.y) - i64::from(shift));
+                    let row_rect = Rect::new(rect.x, ry, rect.w, rect.h);
+                    let row_placed =
+                        place_table_row(row, row_rect, body_clip, &col_xs, &col_widths, false, ctx);
+                    placed.children.push(row_placed);
+                }
+            }
+        }
     }
+    place_nearby(&n.nearby, rect, clip, ctx, &mut placed.nearby);
     placed
+}
+
+/// Lays out nearby elements against the parent's scrolled border box `parent`, clipped to the
+/// screen. When the parent itself is completely clipped out of sight, its nearby elements are
+/// skipped (ids still advance so pre-order indexing matches `convert`).
+fn place_nearby(
+    nearby: &[Nearby],
+    parent: Rect,
+    parent_clip: Rect,
+    ctx: &mut Ctx<'_>,
+    out: &mut Vec<(Placement, Placed)>,
+) {
+    let screen = ctx.screen;
+    for nb in nearby {
+        if parent_clip.is_empty() {
+            skip_ids(&nb.node, ctx.next_id);
+            continue;
+        }
+        let c = &nb.node;
+        let nb_rect = match nb.placement {
+            Placement::BehindContent | Placement::InFront => {
+                let w = cross(c.width, natural_w(c), parent.w, cols);
+                let h = cross(c.height, natural_h(c, w, false, false), parent.h, rows);
+                let x = total([parent.x, offset_x(c.align_x, parent.w - w)]);
+                let y = total([parent.y, offset_y(c.align_y, parent.h - h)]);
+                Rect::new(x, y, w, h)
+            }
+            Placement::Above | Placement::Below => {
+                let w = match c.width.length {
+                    Length::Fill(_) => clamp(parent.w, c.width, cols),
+                    Length::Px(px) => clamp(cols(px), c.width, cols),
+                    Length::Shrink => clamp(natural_w(c).min(screen.w), c.width, cols),
+                };
+                let avail_h = match nb.placement {
+                    Placement::Above => sat(i64::from(parent.y) - i64::from(screen.y)).max(0),
+                    Placement::Below => sat(i64::from(screen.y) + i64::from(screen.h)
+                        - i64::from(parent.y)
+                        - i64::from(parent.h))
+                    .max(0),
+                    _ => unreachable!(),
+                };
+                let h = cross(c.height, natural_h(c, w, false, false), avail_h, rows);
+                let x = total([parent.x, offset_x_signed(c.align_x, parent.w - w)]);
+                let y = match nb.placement {
+                    Placement::Above => sat(i64::from(parent.y) - i64::from(h)),
+                    Placement::Below => total([parent.y, parent.h]),
+                    _ => unreachable!(),
+                };
+                Rect::new(x, y, w, h)
+            }
+            Placement::OnLeft | Placement::OnRight => {
+                let avail_w = match nb.placement {
+                    Placement::OnLeft => sat(i64::from(parent.x) - i64::from(screen.x)).max(0),
+                    Placement::OnRight => sat(i64::from(screen.x) + i64::from(screen.w)
+                        - i64::from(parent.x)
+                        - i64::from(parent.w))
+                    .max(0),
+                    _ => unreachable!(),
+                };
+                let w = match c.width.length {
+                    Length::Fill(_) => clamp(avail_w, c.width, cols),
+                    Length::Px(px) => clamp(cols(px), c.width, cols),
+                    Length::Shrink => clamp(natural_w(c).min(screen.w), c.width, cols),
+                };
+                let h = match c.height.length {
+                    Length::Fill(_) => clamp(parent.h, c.height, rows),
+                    Length::Px(px) => clamp(rows(px), c.height, rows),
+                    Length::Shrink => {
+                        clamp(natural_h(c, w, false, false).min(screen.h), c.height, rows)
+                    }
+                };
+                let x = match nb.placement {
+                    Placement::OnLeft => sat(i64::from(parent.x) - i64::from(w)),
+                    Placement::OnRight => total([parent.x, parent.w]),
+                    _ => unreachable!(),
+                };
+                let y = total([parent.y, offset_y_signed(c.align_y, parent.h - h)]);
+                Rect::new(x, y, w, h)
+            }
+        };
+        let placed_nb = place(c, nb_rect, screen, false, false, ctx);
+        out.push((nb.placement, placed_nb));
+    }
+}
+
+fn offset_x_signed(align: AlignX, free: i32) -> i32 {
+    match align {
+        AlignX::Left => 0,
+        AlignX::Center => free / 2,
+        AlignX::Right => free,
+    }
+}
+
+fn offset_y_signed(align: AlignY, free: i32) -> i32 {
+    match align {
+        AlignY::Top => 0,
+        AlignY::Center => free / 2,
+        AlignY::Bottom => free,
+    }
+}
+
+fn place_table_row(
+    row: &Node,
+    rect: Rect,
+    clip: Rect,
+    col_xs: &[i32],
+    col_widths: &[i32],
+    is_header: bool,
+    ctx: &mut Ctx<'_>,
+) -> Placed {
+    let row_id = *ctx.next_id;
+    *ctx.next_id += 1;
+    let rect = Rect::new(
+        sat(i64::from(rect.x)),
+        sat(i64::from(rect.y)),
+        rect.w.clamp(0, MAX_CELLS),
+        rect.h.clamp(0, MAX_CELLS),
+    );
+    let row_clip = rect.intersect(clip);
+    let mut row_placed = Placed {
+        id: row_id,
+        rect,
+        clip: row_clip,
+        lines: Vec::new(),
+        children: Vec::new(),
+        nearby: Vec::new(),
+    };
+    for (j, cell) in row.children.iter().enumerate() {
+        let (Some(&cx_slot), Some(&cw_slot)) = (col_xs.get(j), col_widths.get(j)) else {
+            skip_ids(cell, ctx.next_id);
+            continue;
+        };
+        let slot = Rect::new(cx_slot, rect.y, cw_slot, rect.h);
+        let cell_clip = slot.intersect(row_clip);
+        let cell_rect = if is_header {
+            slot
+        } else {
+            let cw = cross(cell.width, natural_w(cell), slot.w, cols);
+            let ch = cross(cell.height, natural_h(cell, cw, false, true), slot.h, rows);
+            let cx = slot.x + offset_x(cell.align_x, slot.w - cw);
+            let cy = slot.y + offset_y(cell.align_y, slot.h - ch);
+            Rect::new(cx, cy, cw, ch)
+        };
+        let placed_cell = place(cell, cell_rect, cell_clip, false, true, ctx);
+        row_placed.children.push(placed_cell);
+    }
+    place_nearby(&row.nearby, rect, row_clip, ctx, &mut row_placed.nearby);
+    row_placed
 }
 
 fn skip_ids(n: &Node, next_id: &mut usize) {
     *next_id += 1;
     for c in &n.children {
         skip_ids(c, next_id);
+    }
+    for nb in &n.nearby {
+        skip_ids(&nb.node, next_id);
     }
 }
 

@@ -25,7 +25,7 @@ Element(msg) := [
 ].{
 
     ## Something about an element: its size, its look, or what it does.
-    Attribute(msg) : [Plain(U8, I64, I64, Str), Event(U8, Element.Handler(msg))]
+    Attribute(msg) : [Plain(U8, I64, I64, Str), Event(U8, Element.Handler(msg)), Nearby(I64, Element(msg))]
 
     ## What an event attribute turns into a message: plain (a click), the new
     ## text of an input, the new state of a checkbox, or a key it may use.
@@ -96,6 +96,43 @@ Element(msg) := [
     paragraph : List(Element(msg)), List(Element.Attribute(msg)) -> Element(msg)
     paragraph = |children, attrs| Node(4, attrs, children, "")
 
+    ## A column definition for `Element.table`.
+    Column(record, msg) : { header : Element(msg), view : record -> Element(msg), width : Element.Length }
+
+    ## A column definition for `Element.indexedTable`.
+    IndexedColumn(record, msg) : { header : Element(msg), view : I64, record -> Element(msg), width : Element.Length }
+
+    ## Rows of aligned columns, as elm-ui's `Element.table`.
+    table : { columns : List(Element.Column(record, msg)), data : List(record) }, List(Element.Attribute(msg)) -> Element(msg)
+    table = |config, attrs| {
+        indexed_columns = List.map(
+            config.columns,
+            |col| { header: col.header, view: |_, item| (col.view)(item), width: col.width },
+        )
+        indexed_table({ columns: indexed_columns, data: config.data }, attrs)
+    }
+
+    ## Rows of aligned columns with each row's 0-based index, as elm-ui's
+    ## `Element.indexedTable`.
+    indexed_table : { columns : List(Element.IndexedColumn(record, msg)), data : List(record) }, List(Element.Attribute(msg)) -> Element(msg)
+    indexed_table = |config, attrs| {
+        if List.is_empty(config.columns) {
+            Node(9, attrs, [], "")
+        } else {
+            header_cells = List.map(config.columns, |col| Node(1, [width(col.width)], [col.header], ""))
+            header_row = Node(2, [], header_cells, "")
+            data_rows = List.map_with_index(
+                config.data,
+                |item, idx| {
+                    i = idx.to_i64_wrap()
+                    cells = List.map(config.columns, |col| (col.view)(i, item))
+                    Node(2, [], cells, "")
+                },
+            )
+            Node(9, attrs, List.prepend(data_rows, header_row), "")
+        }
+    }
+
     ## The same element, its messages wrapped: for a part of the app with its
     ## own messages, as Elm's `Element.map`.
     map : Element(a), (a -> b) -> Element(b)
@@ -109,6 +146,7 @@ Element(msg) := [
     map_attribute = |attr, f| match attr {
         Plain(tag, a, b, t) => Plain(tag, a, b, t)
         Event(tag, h) => Event(tag, map_handler(h, f))
+        Nearby(slot, elem) => Nearby(slot, map(elem, f))
     }
 
     map_handler : Element.Handler(a), (a -> b) -> Element.Handler(b)
@@ -219,6 +257,33 @@ Element(msg) := [
     id : Str -> Element.Attribute(msg)
     id = |name| Plain(13, 0, 0, name)
 
+    # --- Nearby elements and overlays (ADR 0027 amendment) ----------------
+
+    ## Placed behind the parent's content inside its border box.
+    behind_content : Element(msg) -> Element.Attribute(msg)
+    behind_content = |elem| Nearby(0, elem)
+
+    ## Placed over the parent inside its border box; traps focus while it holds
+    ## a focusable element.
+    in_front : Element(msg) -> Element.Attribute(msg)
+    in_front = |elem| Nearby(1, elem)
+
+    ## Anchored directly above the parent's border box.
+    above : Element(msg) -> Element.Attribute(msg)
+    above = |elem| Nearby(2, elem)
+
+    ## Anchored directly below the parent's border box.
+    below : Element(msg) -> Element.Attribute(msg)
+    below = |elem| Nearby(3, elem)
+
+    ## Anchored directly to the left of the parent's border box.
+    on_left : Element(msg) -> Element.Attribute(msg)
+    on_left = |elem| Nearby(4, elem)
+
+    ## Anchored directly to the right of the parent's border box.
+    on_right : Element(msg) -> Element.Attribute(msg)
+    on_right = |elem| Nearby(5, elem)
+
     # --- Colours ----------------------------------------------------------
 
     ## A colour from three numbers from 0 to 255.
@@ -261,11 +326,11 @@ Element(msg) := [
     ## The element as the host reads it, with the format's version: the nodes in tree order (each with
     ## its kind, its number of children, its number of attributes and its
     ## text), the attributes of all nodes in the same order, and the handlers
-    ## that event attributes point to by index. The format is version 1 of
+    ## that event attributes point to by index. The format is version 3 of
     ## ADR 0027:
     ##
     ## - kinds: 0 none, 1 el, 2 row, 3 column, 4 paragraph, 5 text,
-    ##   6 button, 7 text input, 8 checkbox;
+    ##   6 button, 7 text input, 8 checkbox, 9 table, 10 nearby;
     ## - attribute tags: see `platforms/tui/host/src/frame.rs`.
     frame : Element(msg) -> { attrs : List({ a : I64, b : I64, tag : U8, text : Str }), handlers : List(Element.Handler(msg)), nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }), version : U64 }
     frame = |element| {
@@ -276,16 +341,30 @@ Element(msg) := [
     ## The major version of the frame format. A host refuses a frame of a
     ## version it doesn't know.
     format_version : U64
-    format_version = 1
+    format_version = 3
 
     encode : Element(msg), { attrs : List({ a : I64, b : I64, tag : U8, text : Str }), handlers : List(Element.Handler(msg)), nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }) } -> { attrs : List({ a : I64, b : I64, tag : U8, text : Str }), handlers : List(Element.Handler(msg)), nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }) }
     encode = |element, acc| match element {
         None => { ..acc, nodes: List.append(acc.nodes, { attrs: 0, kind: 0, size: 0, text: "" }) }
         Text(t) => { ..acc, nodes: List.append(acc.nodes, { attrs: 0, kind: 5, size: 0, text: t }) }
         Node(kind, attrs, children, t) => {
-            with_attrs = List.fold(
+            split = List.fold(
                 attrs,
-                { ..acc, nodes: List.append(acc.nodes, { attrs: List.len(attrs), kind, size: List.len(children), text: t }) },
+                { regular: [], nearby: [] },
+                |s, attr| match attr {
+                    Nearby(slot, elem) => { ..s, nearby: List.append(s.nearby, { slot, elem }) }
+                    _ => { ..s, regular: List.append(s.regular, attr) }
+                },
+            )
+            with_attrs = List.fold(
+                split.regular,
+                {
+                    ..acc,
+                    nodes: List.append(
+                        acc.nodes,
+                        { attrs: List.len(split.regular), kind, size: List.len(children) + List.len(split.nearby), text: t },
+                    ),
+                },
                 |a, attr| match attr {
                     Plain(tag, x, y, s) => { ..a, attrs: List.append(a.attrs, { a: x, b: y, tag, text: s }) }
                     Event(tag, handler) => {
@@ -293,9 +372,22 @@ Element(msg) := [
                         handlers: List.append(a.handlers, handler),
                         nodes: a.nodes,
                     }
+                    Nearby(_, _) => a
                 },
             )
-            List.fold(children, with_attrs, |a, child| encode(child, a))
+            with_children = List.fold(children, with_attrs, |a, child| encode(child, a))
+            List.fold(
+                split.nearby,
+                with_children,
+                |a, entry| encode(
+                    entry.elem,
+                    {
+                        nodes: List.append(a.nodes, { attrs: 1, kind: 10, size: 1, text: "" }),
+                        attrs: List.append(a.attrs, { a: entry.slot, b: 0, tag: 14, text: "" }),
+                        handlers: a.handlers,
+                    },
+                ),
+            )
         }
     }
 }

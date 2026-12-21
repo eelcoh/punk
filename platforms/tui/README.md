@@ -77,7 +77,7 @@ asks again after every update, so the model decides what the app listens to.
 | `File` | `File.read path toMsg` (`Result Str Str`), `File.list path toMsg` (`Result (List Str) Str`, folders end in `/`) |
 | `Command` | host commands of the embedding program ([ADR 0028](../../docs/adr/0028-tui-host-commands-and-jobs.md)): `Command.define name encode decode`, `Command.run command arg toMsg` (`Result reply Command.Error`); jobs with `Command.job name encode progress done`, `Command.start key job arg toMsg` (`Progress p` any number of times, then one `Done (Result done Command.Error)`) and `Command.cancel key`; `Command.Error` is `Failed why`, `BadReply why` or `Cancelled` |
 | `Clock` | `Clock.now toMsg` (a `Cmd`: milliseconds since 1970), `Clock.every ms toMsg` (a `Sub`: the time, every `ms` milliseconds) |
-| `Element`, `Font`, `Background`, `Border`, `Events`, `Input` | elm-ui's API ([ADR 0027](../../docs/adr/0027-shared-element-ui-layer.md)): `el`, `row`, `column`, `paragraph`, `text`, `none`, `map`; `width`/`height` with `fill`, `shrink`, `px`, `fillPortion`, `minimum`, `maximum`; `padding`, `spacing`, alignment, `scrollbarY` and `inView`, `id`, `rgb255`; `Font.bold`, `Font.color`, ...; `Background.color`; `Border.width`, `Border.rounded`, `Border.title`; `Events.onClick`, `Events.onKey`, `Events.onFocus`, `Events.onLoseFocus`; `Input.button`, `Input.text`, `Input.checkbox` with labels and placeholders |
+| `Element`, `Font`, `Background`, `Border`, `Events`, `Input` | elm-ui's API ([ADR 0027](../../docs/adr/0027-shared-element-ui-layer.md)): `el`, `row`, `column`, `paragraph`, `table`, `indexedTable`, `text`, `none`, `map`; `width`/`height` with `fill`, `shrink`, `px`, `fillPortion`, `minimum`, `maximum`; `padding`, `spacing`, alignment, `scrollbarY` and `inView`, nearby elements (`behindContent`, `inFront`, `above`, `below`, `onLeft`, `onRight`), `id`, `rgb255`; `Font.bold`, `Font.color`, ...; `Background.color`; `Border.width`, `Border.rounded`, `Border.title`; `Events.onClick`, `Events.onKey`, `Events.onFocus`, `Events.onLoseFocus`; `Input.button`, `Input.text`, `Input.checkbox` with labels and placeholders |
 | `View` | Deprecated, gone in the next release: the old view functions, now built on `Element` |
 
 Lengths are pixels, as on the web: the terminal draws 8 px as one column and
@@ -91,6 +91,14 @@ drawn reversed. A key goes first to the focused input (text editing, Enter or
 Space on a button, Space on a checkbox), then to `Events.onKey` of the focused
 element and its ancestors (nearest first), then to `Sub.onKey`. Focus is kept
 by `Element.id`, or else by the element's place in the tree.
+
+When one or more `Element.inFront` overlays contain a focusable element, the
+topmost one forms the active focus scope: `Tab`/`BackTab` wrap strictly inside
+it, background elements are inert (their inputs and `Events.onKey` handlers do
+not run), nested dialogs stack naturally, and closing the dialog restores the
+previously focused element. Unconsumed keys still reach `Sub.onKey`, so apps
+must guard global shortcuts while a dialog is open (while still allowing keys
+like `Esc` to close it and `Ctrl+C` to quit).
 
 
 ## Effects are commands
@@ -189,15 +197,17 @@ Examples:
   searching, and copying the marked books to the Kobo as a host job with
   progress), with its tests on the sim. Its `main.rs` implements the job.
 - `examples/embed/`: an existing Rust binary that owns `main`, parses CLI
-  flags, runs first-run setup, saves settings through a host command, restarts
+  flags, runs first-run setup, saves settings through a host command, shows an
+  `Element.inFront` confirmation dialog before resetting the greeting, restarts
   the embedded punk TUI app (`ui/`), verifies PTY terminal restoration (normal
   quit, restart, and handler panic), and builds with `--offline` from the
   vendored host crates.
 - `test/ui/`: the conformance fixtures of the `Element` layer: `inputs`
-  (buttons, checkboxes, text inputs, focus), `commands` (host commands and
-  jobs against fake handlers: round trip, bad replies, coalesced progress,
-  cancel, supersede, serial) and `layout` (fill, portions,
-  spacing, padding, alignment, minimum and maximum, wrapping). The layout
+  (buttons, checkboxes, text inputs, focus, and `inFront` focus trapping),
+  `commands` (host commands and jobs against fake handlers: round trip, bad
+  replies, coalesced progress, cancel, supersede, serial) and `layout` (fill,
+  portions, spacing, padding, alignment, minimum and maximum, wrapping, tables,
+  and nearby overlays over wide CJK text). The layout
   tests check relations between the boxes of elements with an `Element.id`
   (`App::rect_of`), not pixel values, so the web renderer can check the same.
 
@@ -262,7 +272,6 @@ the length is gone; a timer that was stopped and started again begins anew.
 
 ## Not done yet
 
-- Tables with columns (the app pads its lines), mouse input (needs an
-  additive ambit change), `Element.Region`.
+- Mouse input (needs an additive ambit change), `Element.Region`.
 - Writing files and the network as built-in commands (an embedding program
   can offer them as host commands).

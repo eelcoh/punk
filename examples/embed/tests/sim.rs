@@ -256,3 +256,124 @@ fn disappearing_capability_returns_failed_without_hanging() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn reset_confirmation_dialog_traps_tab_and_resets_greeting() {
+    use punk_tui::frame::FocusKey;
+
+    let root = temp_dir("reset-dialog");
+    let settings = root.join("settings.json");
+    let workspace = root.join("work");
+    std::fs::create_dir_all(&workspace).unwrap();
+    save_settings_atomic(
+        &settings,
+        &FileSettings {
+            greeting: "Custom".to_string(),
+            workspace: workspace.clone(),
+        },
+    )
+    .unwrap();
+
+    let cli = CliArgs {
+        settings: settings.clone(),
+        workspace: None,
+        greeting: None,
+        help: false,
+    };
+    let (mut sim, restart) = sim_for(&cli);
+    assert!(sim.screen().contains("Greeting: Custom"));
+    assert!(sim.screen().contains("x reset"));
+
+    // Open the centered Reset? confirmation dialog.
+    sim.key('x');
+    let screen = sim.screen();
+    let lines: Vec<&str> = screen.lines().collect();
+    assert_eq!(lines.len(), 13, "screen:\n{screen}");
+    assert_eq!(
+        lines[2].trim_end(),
+        " ┌─────────────┌ Reset? ──────────────────────────────┐─────────────┐",
+        "unexpected top dialog row in:\n{screen}"
+    );
+    assert_eq!(
+        lines[3].trim_end(),
+        " │             │                                      │             │",
+        "dialog interior must clear background text in:\n{screen}"
+    );
+    assert_eq!(
+        lines[4].trim_end(),
+        " │ Greeting: Cu│ Reset greeting to \"Hello\"?           │             │",
+        "unexpected dialog prompt row in:\n{screen}"
+    );
+    assert_eq!(
+        lines[5].trim_end(),
+        " │             │                                      │             │",
+        "dialog interior gap must be cleared in:\n{screen}"
+    );
+    assert_eq!(
+        lines[6].trim_end(),
+        " │ Path: /tmp/p│                          ┌──┐  ┌───┐ │             │",
+        "unexpected button top row in:\n{screen}"
+    );
+    assert_eq!(
+        lines[7].trim_end(),
+        " │             │                          │No│  │Yes│ │             │",
+        "unexpected button label row in:\n{screen}"
+    );
+    assert_eq!(
+        lines[8].trim_end(),
+        " │ Workspace: R│                          └──┘  └───┘ │             │",
+        "unexpected button bottom row in:\n{screen}"
+    );
+    assert_eq!(
+        lines[9].trim_end(),
+        " │             │                                      │             │",
+        "dialog bottom padding must be cleared in:\n{screen}"
+    );
+    assert_eq!(
+        lines[10].trim_end(),
+        " └─────────────└──────────────────────────────────────┘─────────────┘",
+        "unexpected dialog bottom border in:\n{screen}"
+    );
+
+    // Focus enters "reset-no", and Tab/BackTab wrap strictly inside the dialog.
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("reset-no".into())));
+    sim.key('q').key('s');
+    assert!(
+        !restart.load(Ordering::SeqCst),
+        "'q' must be ignored while confirmation dialog is open"
+    );
+    assert!(
+        sim.screen().contains("Reset?"),
+        "'s' must not leave main screen while confirmation dialog is open"
+    );
+
+    sim.key(KeyCode::Tab);
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("reset-yes".into())));
+    sim.key(KeyCode::Tab);
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("reset-no".into())));
+    sim.key(KeyCode::BackTab);
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("reset-yes".into())));
+
+    // Esc cancels without saving or restarting.
+    sim.key(KeyCode::Esc);
+    assert!(!sim.screen().contains("Reset?"));
+    assert!(sim.screen().contains("Greeting: Custom"));
+    assert!(!restart.load(Ordering::SeqCst));
+
+    // Reopen, Tab to "Yes", Enter resets greeting to "Hello" and requests restart.
+    sim.key('x');
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("reset-no".into())));
+    sim.key(KeyCode::Tab).key(KeyCode::Enter);
+    assert!(
+        restart.load(Ordering::SeqCst),
+        "confirming reset must request restart"
+    );
+    let (saved, _) = load_settings(&CliArgs {
+        settings,
+        ..CliArgs::default()
+    })
+    .unwrap();
+    assert_eq!(saved.greeting, "Hello");
+
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -42,6 +42,10 @@ models.
    `Element.column`/`Element.row` with `Element.width Element.fill`,
    `Element.el [Border.width 1, Border.title "Books"] ...` for a frame,
    `Element.scrollbarY` on a list and `Element.inView` on its selected line,
+   `Element.table`/`Element.indexedTable` for aligned columns (with a pinned
+   header when combined with `Element.scrollbarY`),
+   `Element.inFront`, `behindContent`, `above`, `below`, `onLeft`, and
+   `onRight` for overlays and anchored popups,
    `Font.color (Element.rgb255 0 205 0)`. Lengths are pixels: 8 px is a
    column, 16 px a row. Pick the screen with `case model.screen of`.
    Typed text is an `Input.text [Element.id "search"] { onChange = Searched, ... }`,
@@ -59,7 +63,11 @@ models.
 - Write new views with `Element`. The old `View` module is deprecated:
   `punk check` warns about it (P601), and it goes away in the next release.
 - A key goes to the focused input first, then to `Events.onKey` of the
-  focused element and its ancestors, then to `Sub.onKey`.
+  focused element and its ancestors (stopping at the active `inFront` scope),
+  then to `Sub.onKey`.
+- A focusable `Element.inFront` overlay traps `Tab`/`BackTab` and makes
+  background elements inert, restoring focus when closed. Unconsumed keys
+  still reach `Sub.onKey`, so guard global shortcuts while a dialog is open.
 
 - `update`, `view` and `subscriptions` are pure: no `!` functions in a
   terminal app.

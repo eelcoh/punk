@@ -4,6 +4,8 @@ import Platform.Tui
 import Platform.Cmd
 import Platform.Sub
 import Platform.Element
+import Platform.Border
+import Platform.Background
 
 
 {-| The layout fixture of the conformance suite (ADR 0027): one element per
@@ -133,4 +135,130 @@ view _ =
         , -- A paragraph narrower than its text wraps onto more lines.
             Element.paragraph [Element.width (Element.px 80), Element.id "wrap"]
                 [Element.text "one two three four"]
+        , -- Table: shrink column takes widest cell; px takes fixed; fillPortion shares rest.
+            Element.table
+                [ Element.width Element.fill
+                , Element.spacingXY 8 0
+                , Element.id "table-cols"
+                ]
+                { data =
+                    [ { a = "12345", b = "x", c = "a", d = "b" }
+                    , { a = "6", b = "yy", c = "c", d = "d" }
+                    ]
+                , columns =
+                    [ { header = Element.el [Element.width Element.fill, Element.id "tc-hdr-s"] (Element.text "Id")
+                        , width = Element.shrink
+                        , view =
+                            fn r =
+                                Element.el
+                                    [Element.id "tc-s-${r.a}"]
+                                    (Element.text r.a)
+                        }
+                    , { header = Element.el [Element.width Element.fill, Element.id "tc-hdr-p"] (Element.text "Code")
+                        , width = Element.px 80
+                        , view = fn r = Element.text r.b
+                        }
+                    , { header = Element.el [Element.width Element.fill, Element.id "tc-hdr-f1"] (Element.text "A")
+                        , width = Element.fillPortion 1
+                        , view = fn r = Element.text r.c
+                        }
+                    , { header = Element.el [Element.width Element.fill, Element.id "tc-hdr-f2"] (Element.text "B")
+                        , width = Element.fillPortion 2
+                        , view = fn r = Element.text r.d
+                        }
+                    ]
+                }
+        , -- Table: wide CJK text and combining mark truncate inside cell width without overflowing.
+            Element.table
+                [ Element.width Element.fill
+                , Element.spacingXY 8 0
+                , Element.id "table-wide"
+                ]
+                { data = [{ label = "日本語テキスト" }, { label = "étude-long" }]
+                , columns =
+                    [ { header = Element.el [Element.width Element.fill, Element.id "tw-hdr-0"] (Element.text "CJK")
+                        , width = Element.px 48
+                        , view =
+                            fn r =
+                                Element.el
+                                    [Element.width Element.fill]
+                                    (Element.text r.label)
+                        }
+                    , { header = Element.el [Element.width Element.fill, Element.id "tw-hdr-1"] (Element.text "Next")
+                        , width = Element.shrink
+                        , view = fn _ = Element.text "OK"
+                        }
+                    ]
+                }
+        , -- Indexed table under scrollbarY: header stays pinned, inView row scrolls into body.
+            Element.indexedTable
+                [ Element.width Element.fill
+                , Element.height (Element.px 64)
+                , Element.scrollbarY
+                , Element.id "table-scroll"
+                ]
+                { data = ["row 0", "row 1", "row 2", "row 3", "row 4", "row 5"]
+                , columns =
+                    [{ header = Element.el [Element.width Element.fill, Element.id "ts-hdr"] (Element.text "Name")
+                        , width = Element.fill
+                        , view =
+                            fn i label =
+                                attrs =
+                                    if i == 5 then
+                                        [ Element.id "ts-r${String.fromInt i}"
+                                        , Element.inView
+                                        , Element.below
+                                            (Element.el
+                                                [ Element.id "ts-below"
+                                                , Background.color
+                                                    (Element.rgb255 30 30 30)
+                                                ]
+                                                (Element.text "drop")
+                                            )
+                                        ]
+
+                                    else
+                                        [Element.id "ts-r${String.fromInt i}"]
+
+                                Element.el attrs (Element.text label)
+                        }
+                    ]
+                }
+        , -- Overlay: centered inFront dialog over a table with wide CJK text.
+            Element.table
+                [ Element.width Element.fill
+                , Element.height (Element.px 96)
+                , Element.paddingEach
+                    { top = 16
+                    , right = 0
+                    , bottom = 0
+                    , left = 0
+                    }
+                , Element.id "table-overlay"
+                , Element.inFront
+                    (Element.column
+                        [ Element.centerX
+                        , Element.centerY
+                        , Element.width (Element.maximum 200 Element.fill)
+                        , Border.width 1
+                        , Border.title " Confirm "
+                        , Background.color (Element.rgb255 20 20 40)
+                        , Element.id "ov-dlg"
+                        ]
+                        [Element.text "Delete item?"]
+                    )
+                ]
+                { data =
+                    [ { label = "日本語テキスト日本語テキスト" }
+                    , { label = "日本語テキスト日本語テキスト" }
+                    , { label = "日本語テキスト日本語テキスト" }
+                    , { label = "日本語テキスト日本語テキスト" }
+                    ]
+                , columns =
+                    [{ header = Element.el [Element.width Element.fill] (Element.text "CJK")
+                        , width = Element.fill
+                        , view = fn r = Element.text r.label
+                        }
+                    ]
+                }
         ]

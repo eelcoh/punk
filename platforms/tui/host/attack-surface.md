@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-tui`, for x86_64-unknown-linux-gnu
 
-30 crates ship: 0 from this workspace, 30 from outside it with 144,573 lines of Rust. 10 more run at build time.
+30 crates ship: 0 from this workspace, 30 from outside it with 145,187 lines of Rust. 10 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -31,7 +31,7 @@ What each program built here contains, and what runs while it's built. Generated
 | lru | 0.18.5 | crates.io | 2,940 | unsafe | - |
 | once_cell | 1.21.4 | crates.io | 2,381 | unsafe | - |
 | pin-project-lite | 0.2.18 | crates.io | 1,686 | unsafe | - |
-| punk-ui-layout | 0.1.0 | path | 1,219 |  | - |
+| punk-ui-layout | 0.1.0 | path | 1,833 |  | - |
 | ratatui-core | 0.1.2 | crates.io | 23,757 |  | - |
 | ryu | 1.0.23 | crates.io | 2,620 | unsafe | - |
 | static_assertions | 1.1.0 | crates.io | 1,095 | unsafe | - |

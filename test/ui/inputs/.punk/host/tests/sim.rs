@@ -3,8 +3,8 @@
 
 use std::time::UNIX_EPOCH;
 
-use ambit_tui::KeyCode;
 use ambit_tui::style::Modifier;
+use ambit_tui::{Key, KeyCode};
 use ambit_tui_sim::{Sim, SimClock};
 use punk_tui::App;
 use punk_ui_inputs::init;
@@ -140,4 +140,79 @@ fn a_long_text_scrolls_to_keep_the_cursor_in_sight() {
     sim.keys("abcdefghijklmnopqrstuvwxyz");
     // 13 columns: 12 letters and the cursor.
     assert_eq!(line(&sim, 9), " Find opqrstuvwxyz▓");
+}
+
+#[test]
+fn in_front_dialog_traps_focus_blocks_background_and_restores_focus() {
+    use punk_tui::frame::FocusKey;
+
+    let mut sim = start();
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("plus".into())));
+
+    // Open dialog with Ctrl+d while "plus" is focused.
+    sim.key(Key::ctrl('d'));
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("dlg-no".into())));
+
+    // Tab and BackTab wrap strictly inside the dialog.
+    sim.key(KeyCode::Tab);
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("dlg-yes".into())));
+    sim.key(KeyCode::Tab);
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("dlg-no".into())));
+    sim.key(KeyCode::BackTab);
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("dlg-yes".into())));
+
+    // Global shortcut guard prevents 'x' from incrementing background keys counter.
+    sim.key('x');
+    assert_eq!(line(&sim, 11), " Keys: 0");
+
+    // Esc closes the dialog and restores focus to "plus".
+    sim.key(KeyCode::Esc);
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("plus".into())));
+    sim.key(KeyCode::Enter);
+    assert_eq!(line(&sim, 4), " │ - │ 4 ▓▓▓▓▓");
+
+    // Focus "search", type "abc", open dialog, press Esc:
+    // background search's Events.onKey onEsc must NOT fire, and focus restores with text intact.
+    sim.key('/');
+    sim.keys("abc");
+    assert_eq!(line(&sim, 9), " Find abc▓");
+    sim.key(Key::ctrl('d'));
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("dlg-no".into())));
+    sim.key(KeyCode::Esc);
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("search".into())));
+    assert_eq!(line(&sim, 9), " Find abc▓");
+    sim.keys("!");
+    assert_eq!(line(&sim, 9), " Find abc!▓");
+
+    // Confirming with Tab + Enter on "Yes" closes the dialog and restores focus to "search".
+    sim.key(Key::ctrl('d'));
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("dlg-no".into())));
+    sim.key(KeyCode::Tab);
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("dlg-yes".into())));
+    sim.key(KeyCode::Enter);
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("search".into())));
+    assert_eq!(line(&sim, 9), " Find abc!▓");
+}
+
+#[test]
+fn dialog_keeps_focus_when_parent_rows_change() {
+    use punk_tui::frame::FocusKey;
+
+    let mut sim = start();
+    sim.key(Key::ctrl('d'));
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("dlg-no".into())));
+    sim.key(KeyCode::Tab);
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("dlg-yes".into())));
+
+    // Adding a regular child to the parent column while the un-id'd dialog is open must not
+    // change the scope key or reset focus back to "dlg-no".
+    sim.key('r');
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("dlg-yes".into())));
+    sim.key('r');
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("dlg-yes".into())));
+
+    // Enter must fire ConfirmDialog (+10, so 3 -> 13), not CloseDialog.
+    sim.key(KeyCode::Enter);
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("plus".into())));
+    assert_eq!(line(&sim, 4), " │ - │ 13 ▓▓▓▓▓");
 }

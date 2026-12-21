@@ -34,6 +34,7 @@ typed commands and long jobs; and an existing Rust program can embed it.
 
 ### Known issues
 
+- An app that repeatedly updated a record nested inside two custom types (`EditOverlay (EditReady form)` with `{ form | title = title }`) once showed a corrupted string and once crashed with a double free. It happened during development, and we can't reproduce it on this release, so the cause is unknown. If you see it, keep the record in a field of its own on `Model`, and please add your code to [#338](https://github.com/eelcoh/punk/issues/338).
 - `punk check` on a module other than the main one checks it without the app and reports false errors on `Platform` imports; the VS Code extension shows the same errors when you save such a module. Check the main module instead ([#342](https://github.com/eelcoh/punk/issues/342)).
 - The Hermit log test is flaky: it sometimes misses a log line, not a request ([#281](https://github.com/eelcoh/punk/issues/281)).
 - A Postgres client certificate (`DATABASE_CLIENT_KEY`) is not supported on Hermit yet ([#195](https://github.com/eelcoh/punk/issues/195)).

@@ -58,6 +58,8 @@ run_compiler() {
     ensure_compiler
     ensure_cli_host
     sh test/golden.sh
+    # The README's samples are copies of checked files, and its app runs.
+    sh test/readme.sh
     # P601 end to end: the View warning, through the compiler's report.
     sh test/view-deprecated.sh
     sh test/migration-history.sh
@@ -86,9 +88,6 @@ run_hosts() {
 
 run_examples() {
     ensure_compiler
-    ensure_cli_host
-    # The README's samples are copies of checked files, and its app runs.
-    sh test/readme.sh
     zig-out/bin/punk test examples/activity-codec/src/Main.punk
     # The server apps: ambit's spec against the punk shortener, on a key-value
     # store, on Postgres and on Mongo, and the notes kept apart by row-level

@@ -110,7 +110,7 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
   `.github/actions/setup-rust-cache`, and starts Postgres/Mongo only when
   needed):
   - `compiler` (`test/ci.sh compiler`): translator tests, CLI host setup,
-    golden, migration history, fuzz (no DB services; 50k fuzz cases on
+    golden, README samples (`test/readme.sh`), migration history, fuzz (no DB services; 50k fuzz cases on
     `schedule`).
   - `hosts` (`test/ci.sh hosts`): the 6 platform host crates + `test/server-abi`
     (Postgres + Mongo).
@@ -154,7 +154,7 @@ Path filters on PRs:
 - Docs, ADRs, `*.md`, `skills/**`, `editors/**`, other workflows: no build;
   `ci-ok` turns green after `changes`.
 - `test/golden/**`, `test/fuzz/**`: `build` + `compiler` + `linux-arm`.
-- `examples/**`, `bench/**`: `build` + `compiler` + `examples` + `linux-arm` (+
+- `examples/**`, `bench/**`, `README.md`: `build` + `compiler` + `examples` + `linux-arm` (+
   `hermit` for `examples/tutorial/notes/**` and `examples/shortener-mongo/**`).
 - `tools/new/**`, `templates/**`: `build` + `new` + `linux-arm` (+ `hermit` for
   server templates, + `container` for `tools/new/**` and `templates/server/**`).

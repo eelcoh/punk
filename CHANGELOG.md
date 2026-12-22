@@ -20,7 +20,7 @@
 
 ### Documentation
 
-- **README rewritten for today's punk ([#356](https://github.com/eelcoh/punk/issues/356)).** Credits for Elm and Acadia (Evan Czaplicki) and elm-ui (Matthew Griffith), a project-style sample (`punk.toml` + `module Main`) and a server table and queries, a platform table, and links to the tutorial, `llms.txt`, the skills and the ADRs. `test/readme.sh` (in the `examples` CI job) checks that each sample is a copy of a checked file and that every relative link resolves.
+- **README rewritten for today's punk ([#356](https://github.com/eelcoh/punk/issues/356)).** Credits for Elm and Acadia (Evan Czaplicki) and elm-ui (Matthew Griffith), a project-style sample (`punk.toml` + `module Main`) and a server table and queries, a platform table, and links to the tutorial, `llms.txt`, the skills and the ADRs. `test/readme.sh` (in the `compiler` CI job) checks that each sample is a copy of a checked file and that every relative link resolves.
 
 ### Testing
 

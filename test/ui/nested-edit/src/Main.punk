@@ -1,0 +1,445 @@
+module Main exposing (Model, Msg, main)
+
+import Platform.Tui
+import Platform.Cmd
+import Platform.Sub
+import Platform.Element
+import Platform.Events
+import Platform.Input
+
+
+{-| Regression fixture for #338: a 9-field record nested inside two tag unions
+(`Overlay` -> `EditDialogState` -> `EditForm`), updated repeatedly with
+`{ form | field = val, message = "" }` and `{ form | saving = True, message = "" }`
+over heap-allocated strings (>23 bytes) and a shared string (`bookTitle = title`).
+-}
+
+type alias HistoryEntry =
+    { stamp : Str
+    , title : Str
+    , to : Str
+    , ok : Bool
+    , detail : Str
+    }
+
+
+type HistoryState
+    = HistoryLoading
+    | HistoryLoaded (List HistoryEntry)
+    | HistoryFailed Str
+
+
+type alias DestinationInfo =
+    { key : Str
+    , place : Str
+    , label : Str
+    , status : Str
+    , hint : Str
+    , reason : Str
+    , roomLabel : Str
+    , roomShort : Bool
+    }
+
+
+type alias CopyPlan =
+    { generation : Int
+    , ids : List Str
+    , title : Str
+    , header : Str
+    , destinations : List DestinationInfo
+    }
+
+
+type alias CopyAsk =
+    { place : Str
+    , label : Str
+    , reason : Str
+    }
+
+
+type CopyDialogState
+    = CopyLoading
+    | CopyFailed Str
+    | CopyReady CopyPlan (Maybe CopyAsk)
+
+
+type alias CopyInfo =
+    { copyId : Str
+    , place : Str
+    , sizeLabel : Str
+    , state : Str
+    , pathLabel : Str
+    , canDelete : Bool
+    , blockShort : Str
+    , blockReason : Str
+    }
+
+
+type alias CopiesInfo =
+    { generation : Int
+    , bookId : Str
+    , title : Str
+    , copies : List CopyInfo
+    }
+
+
+type CopiesDialogState
+    = CopiesLoading
+    | CopiesFailed Str
+    | CopiesReady CopiesInfo (Maybe CopyInfo)
+
+
+type alias EditForm =
+    { generation : Int
+    , bookId : Str
+    , bookTitle : Str
+    , title : Str
+    , author : Str
+    , series : Str
+    , seriesIndex : Str
+    , message : Str
+    , saving : Bool
+    }
+
+
+type EditDialogState
+    = EditLoading
+    | EditFailed Str
+    | EditReady EditForm
+
+
+type Overlay
+    = NoOverlay
+    | HelpOverlay Int
+    | FilterOverlay Int
+    | HistoryOverlay HistoryState
+    | CopyOverlay CopyDialogState
+    | CopiesOverlay CopiesDialogState
+    | EditOverlay EditDialogState
+
+
+type BusyState
+    = NotBusy
+    | Copying { done : Int, total : Int }
+    | Removing
+    | Editing
+
+
+type alias Model =
+    { count : Int
+    , busy : BusyState
+    , overlay : Overlay
+    , status : Str
+    }
+
+
+type Msg
+    = Pressed Tui.Key
+    | EditChanged Int Str
+    | FocusEditField Int
+    | FailEdit
+    | SaveEdit
+    | CloseOverlay
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ( { count = 0, busy = NotBusy, overlay = NoOverlay, status = "ready" }
+    , Cmd.none
+    )
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.onKey Pressed
+
+
+openForm : Int -> EditForm
+openForm n =
+    title =
+        "Dune Book Title Runtime String Number ${String.fromInt n}!"
+
+    author =
+        "Frank Herbert Runtime Author String Number ${String.fromInt n}!"
+
+    series =
+        "Chronicles Of Dune Runtime Series Number ${String.fromInt n}!"
+
+    { generation = n
+    , bookId = "b${String.fromInt n}"
+    , bookTitle = title
+    , title = title
+    , author = author
+    , series = series
+    , seriesIndex = "1"
+    , message = ""
+    , saving = False
+    }
+
+
+saveEditForm : Model -> (Model, Cmd Msg)
+saveEditForm model =
+    case model.overlay of
+        EditOverlay (EditReady form) ->
+            if form.saving then
+                (model, Cmd.none)
+
+            else if String.trim form.title == "" then
+                ( { model | overlay = EditOverlay (EditReady { form | message = "A book needs a title exceeding twenty four bytes." }) }
+                , Cmd.focus "edit-title"
+                )
+
+            else
+                ( { model
+                    | busy = Editing
+                    , overlay =
+                        EditOverlay
+                            (EditReady { form | saving = True, message = "" })
+                    , status = "saving:${form.bookId}|${form.bookTitle}|${form.title}|${form.author}|${form.series}|${form.seriesIndex}"
+                    }
+                , Cmd.none
+                )
+
+        _ ->
+            (model, Cmd.none)
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        Pressed key ->
+            case model.overlay of
+                EditOverlay (EditReady form) ->
+                    case key of
+                        Esc ->
+                            ( { model | overlay = NoOverlay, busy = NotBusy }
+                            , Cmd.blur
+                            )
+
+                        Ctrl "s" ->
+                            saveEditForm model
+
+                        Ctrl "u" ->
+                            ( { model | overlay = EditOverlay (EditReady { form | title = "", message = "" }) }
+                            , Cmd.none
+                            )
+
+                        Ctrl "e" ->
+                            update FailEdit model
+
+                        _ ->
+                            (model, Cmd.none)
+
+                _ ->
+                    case key of
+                        Char "e" ->
+                            n =
+                                model.count + 1
+
+                            ( { model
+                                | count = n
+                                , overlay = EditOverlay (EditReady (openForm n))
+                                , status = "editing"
+                                }
+                            , Cmd.focus "edit-title"
+                            )
+
+                        Char "f" ->
+                            ({ model | overlay = FilterOverlay 0 }, Cmd.none)
+
+                        Char "h" ->
+                            ( { model | overlay = HistoryOverlay HistoryLoading }
+                            , Cmd.none
+                            )
+
+                        Char "q" ->
+                            (model, Cmd.quit)
+
+                        _ ->
+                            (model, Cmd.none)
+
+        EditChanged idx val ->
+            case model.overlay of
+                EditOverlay (EditReady form) ->
+                    if form.saving then
+                        (model, Cmd.none)
+
+                    else
+                        case idx of
+                            0 ->
+                                ( { model | overlay = EditOverlay (EditReady { form | title = val, message = "" }) }
+                                , Cmd.none
+                                )
+
+                            1 ->
+                                ( { model | overlay = EditOverlay (EditReady { form | author = val, message = "" }) }
+                                , Cmd.none
+                                )
+
+                            2 ->
+                                ( { model | overlay = EditOverlay (EditReady { form | series = val, message = "" }) }
+                                , Cmd.none
+                                )
+
+                            3 ->
+                                ( { model | overlay = EditOverlay (EditReady { form | seriesIndex = val, message = "" }) }
+                                , Cmd.none
+                                )
+
+                            _ ->
+                                (model, Cmd.none)
+
+                _ ->
+                    (model, Cmd.none)
+
+        FocusEditField idx ->
+            id =
+                case idx of
+                    0 ->
+                        "edit-title"
+
+                    1 ->
+                        "edit-author"
+
+                    2 ->
+                        "edit-series"
+
+                    3 ->
+                        "edit-index"
+
+                    _ ->
+                        "edit-save"
+
+            (model, Cmd.focus id)
+
+        FailEdit ->
+            case model.overlay of
+                EditOverlay (EditReady form) ->
+                    why =
+                        "Save failed: runtime error message exceeding twenty four bytes."
+
+                    ( { model
+                        | busy = NotBusy
+                        , overlay =
+                            EditOverlay
+                                (EditReady
+                                    { form | saving = False, message = why }
+                                )
+                        , status = "error:${why}"
+                        }
+                    , Cmd.none
+                    )
+
+                _ ->
+                    (model, Cmd.none)
+
+        SaveEdit ->
+            saveEditForm model
+
+        CloseOverlay ->
+            ({ model | overlay = NoOverlay, busy = NotBusy }, Cmd.blur)
+
+
+editFieldKey : Int -> Tui.Key -> Maybe Msg
+editFieldKey idx key =
+    case key of
+        Ctrl "s" ->
+            Just SaveEdit
+
+        Ctrl "e" ->
+            Just FailEdit
+
+        Ctrl "u" ->
+            Just (EditChanged idx "")
+
+        Esc ->
+            Just CloseOverlay
+
+        Down ->
+            Just (FocusEditField (modBy 5 (idx + 1)))
+
+        Up ->
+            Just (FocusEditField (modBy 5 (idx + 4)))
+
+        _ ->
+            Nothing
+
+
+editDialog : EditDialogState -> Element Msg
+editDialog state =
+    case state of
+        EditLoading ->
+            Element.text "Loading..."
+
+        EditFailed why ->
+            Element.text why
+
+        EditReady form ->
+            Element.column [Element.width Element.fill]
+                [ Element.text "Correct: ${form.bookTitle} (${form.bookId})"
+                , Input.text
+                    [ Element.id "edit-title"
+                    , Element.width Element.fill
+                    , Events.onKey (editFieldKey 0)
+                    ]
+                    { onChange = fn v = EditChanged 0 v
+                    , text = form.title
+                    , placeholder = Nothing
+                    , label = Input.labelLeft [] (Element.text "Title ")
+                    }
+                , Input.text
+                    [ Element.id "edit-author"
+                    , Element.width Element.fill
+                    , Events.onKey (editFieldKey 1)
+                    ]
+                    { onChange = fn v = EditChanged 1 v
+                    , text = form.author
+                    , placeholder = Nothing
+                    , label = Input.labelLeft [] (Element.text "Author ")
+                    }
+                , Input.text
+                    [ Element.id "edit-series"
+                    , Element.width Element.fill
+                    , Events.onKey (editFieldKey 2)
+                    ]
+                    { onChange = fn v = EditChanged 2 v
+                    , text = form.series
+                    , placeholder = Nothing
+                    , label = Input.labelLeft [] (Element.text "Series ")
+                    }
+                , Input.text
+                    [ Element.id "edit-index"
+                    , Element.width Element.fill
+                    , Events.onKey (editFieldKey 3)
+                    ]
+                    { onChange = fn v = EditChanged 3 v
+                    , text = form.seriesIndex
+                    , placeholder = Nothing
+                    , label = Input.labelLeft [] (Element.text "Position ")
+                    }
+                , Element.text "msg=${form.message}"
+                , Input.button
+                    [Element.id "edit-save"]
+                    { onPress = Just SaveEdit
+                    , label = Element.text "Save"
+                    }
+                ]
+
+
+view : Model -> Element Msg
+view model =
+    overlayAttrs =
+        case model.overlay of
+            EditOverlay eState ->
+                [Element.inFront (editDialog eState)]
+
+            _ ->
+                []
+
+    Element.column
+        ([Element.width Element.fill, Element.height Element.fill] ++ overlayAttrs)
+        [Element.text "status=${model.status}"]

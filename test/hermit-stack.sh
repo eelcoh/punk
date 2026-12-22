@@ -135,21 +135,51 @@ while [ "$n" -lt 8 ]; do
 done
 echo "ok   [overflow] 8 deep requests answer 500, /hello keeps answering"
 
-n=0
-while [ "$n" -lt 20 ]; do
-    status recurse/1000000 > "$work/burst-$n" &
-    n=$((n + 1))
+# HERMIT_STACK_BURSTS: how many bursts of 20 (1 in CI; more to chase #281 locally).
+bursts=${HERMIT_STACK_BURSTS:-1}
+round=0
+while [ "$round" -lt "$bursts" ]; do
+    rm -f "$work"/burst-*
+    n=0
+    while [ "$n" -lt 20 ]; do
+        status recurse/1000000 > "$work/burst-$n" &
+        n=$((n + 1))
+    done
+    wait_burst=0
+    for f in "$work"/burst-*; do
+        while [ ! -s "$f" ] && [ "$wait_burst" -lt 60 ]; do sleep 1; wait_burst=$((wait_burst + 1)); done
+        [ "$(cat "$f")" = 500 ] || fail "a deep request in the burst answered '$(cat "$f")'"
+    done
+    [ "$(status recurse/1000)" = 200 ] || fail "a shallow recursion after the burst did not answer 200"
+    round=$((round + 1))
 done
-wait_burst=0
-for f in "$work"/burst-*; do
-    while [ ! -s "$f" ] && [ "$wait_burst" -lt 60 ]; do sleep 1; wait_burst=$((wait_burst + 1)); done
-    [ "$(cat "$f")" = 500 ] || fail "a deep request in the burst answered '$(cat "$f")'"
-done
-[ "$(status recurse/1000)" = 200 ] || fail "a shallow recursion after the burst did not answer 200"
-echo "ok   [burst] 20 deep requests at once answer 500, the server still answers"
+echo "ok   [burst] $bursts x 20 deep requests at once answer 500, the server still answers"
 
-overflows=$(grep -c "the request overflowed its stack" "$log" || true)
-[ "$overflows" -ge 28 ] || fail "expected 28 'overflowed its stack' log lines, found $overflows"
+# Every request that answered 500 wrote its log line before the answer went out, so all
+# lines should be there now. Wait a little anyway, and count again after the VM stops, so a
+# shortfall says whether lines came late or never (#281).
+expected=$((8 + 20 * bursts))
+count_overflows() { grep -c "the request overflowed its stack" "$1" || true; }
+overflows=$(count_overflows "$log")
+waited=0
+while [ "$overflows" -lt "$expected" ] && [ "$waited" -lt 10 ]; do
+    sleep 1
+    waited=$((waited + 1))
+    overflows=$(count_overflows "$log")
+done
+if [ "$overflows" != "$expected" ]; then
+    first=$overflows
+    kill "$pid" 2>/dev/null || true
+    pkill -f "hostfwd=tcp::$port-" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    pid=""
+    after=$(count_overflows "$log")
+    # Two lines run together would count once with grep -c.
+    occurrences=$(grep -o "the request overflowed its stack" "$log" | wc -l | tr -d ' ')
+    echo "--- every line with 'overflowed' (#281)" >&2
+    grep -n "overflowed" "$log" >&2 || true
+    fail "expected $expected 'overflowed its stack' log lines, found $first after ${waited}s, $after after the VM stopped ($occurrences occurrences)"
+fi
 if grep -q "Page fault (#PF)" "$log"; then fail "a request overflow reached the kernel's abort path"; fi
 echo "ok   [log] every overflow was logged as a request error, none reached the kernel"
 

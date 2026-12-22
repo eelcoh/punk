@@ -16,6 +16,7 @@
 #                               BinaryName for the `punk` RuntimeClass (ADR 0020)
 #   libexec/punk-docs           package API documentation
 #   libexec/punk-pkg            package version checks and API diffs
+#   libexec/punk-render-query   Postgres renderer for `punk review --queries`
 #   platforms/cli/              the cli platform: its API and its prebuilt host
 #                               (targets/<target>/), so cli apps need no Rust
 #   platforms/server/, tui/     their API; their hosts still build with cargo,
@@ -54,6 +55,9 @@ cp zig-out/bin/punk "$stage/bin/punk"
 cp zig-out/libexec/punk zig-out/libexec/punk-fmt zig-out/libexec/punk-review \
     zig-out/libexec/punk-project zig-out/libexec/punk-secrets \
     zig-out/libexec/punk-docs zig-out/libexec/punk-pkg "$stage/libexec/"
+cargo build --quiet --locked --release --manifest-path platforms/server/postgres/Cargo.toml \
+    --bin punk-render-query --target-dir target/punk-render-query
+cp target/punk-render-query/release/punk-render-query "$stage/libexec/"
 if [ "$os" = linux ]; then
     # The node's microVM runtime: the runtime every server binary carries, without an app.
     cargo build --quiet --locked --release --manifest-path platforms/server/microvm/Cargo.toml \

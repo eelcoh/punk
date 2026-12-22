@@ -607,7 +607,7 @@ const Comparison = enum { ne, lt, le, gt, ge };
 const ParameterFilter = struct {
     column: []const u8,
     slot: usize,
-    @"type": ColType.Base,
+    type: ColType.Base,
     operator: ?Comparison = null,
 };
 
@@ -616,9 +616,12 @@ const ExpressionOp = enum { @"and", @"or", eq, ne, lt, le, gt, ge, concat, add, 
 const AggregateOp = enum { sum, min, max, avg };
 const expression_ops = std.StaticStringMap(ExpressionOp).initComptime(.{
     .{ "&&", .@"and" }, .{ "||", .@"or" },
-    .{ "==", .eq },  .{ "/=", .ne }, .{ "!=", .ne },
-    .{ "<", .lt },   .{ "<=", .le }, .{ ">", .gt }, .{ ">=", .ge },
-    .{ "++", .concat }, .{ "+", .add }, .{ "-", .sub }, .{ "*", .mul },
+    .{ "==", .eq },     .{ "/=", .ne },
+    .{ "!=", .ne },     .{ "<", .lt },
+    .{ "<=", .le },     .{ ">", .gt },
+    .{ ">=", .ge },     .{ "++", .concat },
+    .{ "+", .add },     .{ "-", .sub },
+    .{ "*", .mul },
 });
 
 const ExpressionIr = union(enum) {
@@ -913,7 +916,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     // The conditions of the joins first: a map reads the rows they give.
     for (joins.items, 2..) |j, n| _ = try rowLambda(e, j.arg, j.name, n);
 
-    const capture_plan = e.queries != null and (joins.items.len > 0 or group_by != null);
+    const capture_plan = joins.items.len > 0 or group_by != null;
     var plan_joins: std.ArrayList(JoinIr) = .empty;
     var plan_filters: std.ArrayList(PredicateIr) = .empty;
     var plan_havings: std.ArrayList(PredicateIr) = .empty;
@@ -978,7 +981,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
             if (i > 0) try sql.appendSlice(a, " AND ");
             const capture: PredicateCapture = if (capture_plan)
                 .plan
-            else if (e.queries != null and (m != .update or assignments != null))
+            else if (m != .update or assignments != null)
                 .direct
             else
                 .none;
@@ -1014,12 +1017,12 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         }
     }
     var read_orders: std.ArrayList(ReadOrder) = .empty;
-    const projection = if (e.queries != null and map != null and sources.items.len == 1 and group == null)
+    const projection = if (map != null and sources.items.len == 1 and group == null)
         try readProjection(e, table, shape)
     else
         null;
     const supported_map = map != null and (shape == .row or projection != null);
-    const simple_read = e.queries != null and steps.items.len == sorts.items.len + @as(usize, @intFromBool(take != null)) + @as(usize, @intFromBool(drop != null)) + direct_filters.items.len + @intFromBool(supported_map);
+    const simple_read = steps.items.len == sorts.items.len + @as(usize, @intFromBool(take != null)) + @as(usize, @intFromBool(drop != null)) + direct_filters.items.len + @intFromBool(supported_map);
     if (sorts.items.len > 0) {
         // As with List.sortBy, the last sort decides first: it sorts what
         // the ones before it sorted.
@@ -1062,58 +1065,54 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     }
     if (m == .first) try sql.appendSlice(a, " LIMIT 1");
 
-    if (e.queries) |entries| {
-        const supported = simple_read and read_orders.items.len == sorts.items.len and
-            (m != .update or assignments != null) and (m != .first or take == null);
-        const operation: QueryOperation = switch (m) {
-            .delete => .delete,
-            .update => .update,
-            else => .select,
-        };
-        const complete_plan = capture_plan and plan_joins.items.len == joins.items.len and
-            plan_filters.items.len == filters.items.len and plan_havings.items.len == havings.items.len and
-            plan_orders.items.len == sorts.items.len and (group == null or group.?.expression != null);
-        const plan_projection = if (complete_plan) try planProjection(a, shape) else null;
-        const offset_slot = if (drop != null) params.items.len else null;
-        const encoded = if (plan_projection) |outputs| try std.json.Stringify.valueAlloc(a, .{
-            .version = @as(u8, 1),
-            .operation = QueryOperation.select,
-            .table = table.plain(),
-            .columns = try queryColumns(a, table),
-            .first = m == .first,
-            .plan = ReadPlan{
-                .projection = outputs,
-                .joins = plan_joins.items,
-                .filters = plan_filters.items,
-                .group_by = if (group) |g| g.expression else null,
-                .having = plan_havings.items,
-                .orders = plan_orders.items,
-            },
-            .limit = limit_slot,
-            .offset = offset_slot,
-        }, .{ .emit_null_optional_fields = false }) else if (supported) try encodeTableQuery(
-            a,
-            table,
-            operation,
-            m == .first,
-            projection,
-            assignments,
-            direct_filters.items,
-            read_orders.items,
-            limit_slot,
-            offset_slot,
-        ) else null;
-        try entries.append(a, .{ .at = name, .encoded = encoded, .sql = sql.items });
-    }
+    const supported = simple_read and read_orders.items.len == sorts.items.len and
+        (m != .update or assignments != null) and (m != .first or take == null);
+    const operation: QueryOperation = switch (m) {
+        .delete => .delete,
+        .update => .update,
+        else => .select,
+    };
+    const complete_plan = capture_plan and plan_joins.items.len == joins.items.len and
+        plan_filters.items.len == filters.items.len and plan_havings.items.len == havings.items.len and
+        plan_orders.items.len == sorts.items.len and (group == null or group.?.expression != null);
+    const plan_projection = if (complete_plan) try planProjection(a, shape) else null;
+    const offset_slot = if (drop != null) params.items.len else null;
+    const encoded = if (plan_projection) |outputs| try std.json.Stringify.valueAlloc(a, .{
+        .version = @as(u8, 1),
+        .operation = QueryOperation.select,
+        .table = table.plain(),
+        .columns = try queryColumns(a, table),
+        .first = m == .first,
+        .plan = ReadPlan{
+            .projection = outputs,
+            .joins = plan_joins.items,
+            .filters = plan_filters.items,
+            .group_by = if (group) |g| g.expression else null,
+            .having = plan_havings.items,
+            .orders = plan_orders.items,
+        },
+        .limit = limit_slot,
+        .offset = offset_slot,
+    }, .{ .emit_null_optional_fields = false }) else if (supported) try encodeTableQuery(
+        a,
+        table,
+        operation,
+        m == .first,
+        projection,
+        assignments,
+        direct_filters.items,
+        read_orders.items,
+        limit_slot,
+        offset_slot,
+    ) else null;
+    if (e.queries) |entries| try entries.append(a, .{ .at = name, .encoded = encoded, .sql = sql.items });
 
-    // The Roc: `Db.all_rows([params], "SQL", decoder)`.
     try e.markAt(name, 0);
-    try e.w(alias);
-    try e.w(switch (m) {
+    try beginQuery(e, switch (m) {
         .all => ".all_rows(",
         .first => ".first_row(",
         else => ".changes(",
-    });
+    }, encoded);
     try emitParams(e, params.items);
     try e.w(", ");
     try emitSqlString(e, sql.items);
@@ -1121,7 +1120,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         try e.w(", ");
         try emitDecoder(e, table, shape);
     }
-    try e.w(")");
+    try endQuery(e, encoded);
 }
 
 const PredicateCapture = enum { none, direct, plan };
@@ -1167,13 +1166,7 @@ fn directFilter(q: *Sql, body: *Expr, sql: []const u8, previous_params: usize) A
     }
     if (params.items.len != previous_params + 1) return null;
     const operator: ?Comparison =
-        if (std.mem.eql(u8, op, "=")) null
-        else if (std.mem.eql(u8, op, "<>")) .ne
-        else if (std.mem.eql(u8, op, "<")) .lt
-        else if (std.mem.eql(u8, op, "<=")) .le
-        else if (std.mem.eql(u8, op, ">")) .gt
-        else if (std.mem.eql(u8, op, ">=")) .ge
-        else return null;
+        if (std.mem.eql(u8, op, "=")) null else if (std.mem.eql(u8, op, "<>")) .ne else if (std.mem.eql(u8, op, "<")) .lt else if (std.mem.eql(u8, op, "<=")) .le else if (std.mem.eql(u8, op, ">")) .gt else if (std.mem.eql(u8, op, ">=")) .ge else return null;
     const left = body.binop.lhs;
     if (left.* != .field or q.boundOf(left.field.target) == null) return null;
     const column = q.table.column(left.field.name) orelse return null;
@@ -1184,7 +1177,7 @@ fn directFilter(q: *Sql, body: *Expr, sql: []const u8, previous_params: usize) A
     // Keep expressions with casts or any extra SQL on the legacy path.
     const expected = try std.fmt.allocPrint(a, "{s} {s} ${d}", .{ column.sql, sql_op, previous_params + 1 });
     if (!std.mem.eql(u8, sql, expected)) return null;
-    return .{ .parameter = .{ .column = column.plain, .slot = previous_params + 1, .@"type" = param_type.base, .operator = operator } };
+    return .{ .parameter = .{ .column = column.plain, .slot = previous_params + 1, .type = param_type.base, .operator = operator } };
 }
 
 /// Capture the checked expression with the same leaf and slot order as Sql.expr.
@@ -1492,7 +1485,7 @@ fn mapOut(e: *Emitter, table: *const Table, bound: []const Bound, scope: ?*const
     var q: Sql = .{ .e = e, .table = table, .row = null, .out = &out, .params = params, .bound = bound, .group = scope };
     const previous_params = params.items.len;
     const ty = try q.expr(value, null, 0);
-    const expression = if (e.queries != null and (scope != null or bound.len > 1))
+    const expression = if (scope != null or bound.len > 1)
         try captureExpression(&q, value, previous_params)
     else
         null;
@@ -1514,7 +1507,7 @@ fn updateSet(e: *Emitter, table: *const Table, f: *Expr, sql: *std.ArrayList(u8)
     if (!ok or body.record.fields.len == 0) {
         return e.errAtRule(lam.at, .not_in_database, try std.fmt.allocPrint(a, "{s}.update takes a function that says which columns change: {s}.update (fn link = {{ link | url = newUrl }})", .{ alias, alias }));
     }
-    var assignments: ?[]AssignmentIr = if (e.queries != null) try a.alloc(AssignmentIr, body.record.fields.len) else null;
+    var assignments: ?[]AssignmentIr = try a.alloc(AssignmentIr, body.record.fields.len);
     for (body.record.fields, 0..) |fld, i| {
         const col = table.column(fld.name) orelse return unknownColumn(e, table, fld.name);
         if (table.key != null and &table.columns[table.key.?] == col) {
@@ -1552,7 +1545,6 @@ fn updateSet(e: *Emitter, table: *const Table, f: *Expr, sql: *std.ArrayList(u8)
 
 fn emitInsert(e: *Emitter, name: []const u8, m: Member, row_expr: *Expr, table_expr: *Expr) Error!void {
     const a = e.a;
-    const alias = e.db_alias.?;
     var t_expr = table_expr;
     while (t_expr.* == .paren) t_expr = t_expr.paren;
     if (t_expr.* != .ident) return notATableExpr(e, name);
@@ -1574,23 +1566,21 @@ fn emitInsert(e: *Emitter, name: []const u8, m: Member, row_expr: *Expr, table_e
     try sql.appendSlice(a, ")");
     if (m == .insertIfNew) try sql.appendSlice(a, " ON CONFLICT DO NOTHING");
 
-    if (e.queries) |entries| {
-        const columns = try a.alloc([]const u8, table.columns.len);
-        const slots = try a.alloc(usize, table.columns.len);
-        for (table.columns, 0..) |column, i| {
-            columns[i] = column.plain;
-            slots[i] = i + 1;
-        }
-        const encoded = try std.json.Stringify.valueAlloc(a, .{
-            .version = @as(u8, 1),
-            .operation = "insert",
-            .table = table.plain(),
-            .columns = columns,
-            .slots = slots,
-            .ignore_conflict = m == .insertIfNew,
-        }, .{});
-        try entries.append(a, .{ .at = name, .encoded = encoded, .sql = sql.items });
+    const columns = try a.alloc([]const u8, table.columns.len);
+    const slots = try a.alloc(usize, table.columns.len);
+    for (table.columns, 0..) |column, i| {
+        columns[i] = column.plain;
+        slots[i] = i + 1;
     }
+    const encoded = try std.json.Stringify.valueAlloc(a, .{
+        .version = @as(u8, 1),
+        .operation = "insert",
+        .table = table.plain(),
+        .columns = columns,
+        .slots = slots,
+        .ignore_conflict = m == .insertIfNew,
+    }, .{});
+    if (e.queries) |entries| try entries.append(a, .{ .at = name, .encoded = encoded, .sql = sql.items });
 
     var row = row_expr;
     while (row.* == .paren) row = row.paren;
@@ -1608,12 +1598,11 @@ fn emitInsert(e: *Emitter, name: []const u8, m: Member, row_expr: *Expr, table_e
             try checkLiteral(e, value, c.ty, try std.fmt.allocPrint(a, "the column '{s}'", .{c.name}));
             try params.append(a, .{ .expr = value, .ty = c.ty });
         }
-        try e.w(alias);
-        try e.w(".changes(");
+        try beginQuery(e, ".changes(", encoded);
         try emitParams(e, params.items);
         try e.w(", ");
         try emitSqlString(e, sql.items);
-        try e.w(")");
+        try endQuery(e, encoded);
         return;
     }
     // Another expression: compute it once, then its fields are the parameters.
@@ -1630,12 +1619,11 @@ fn emitInsert(e: *Emitter, name: []const u8, m: Member, row_expr: *Expr, table_e
     try e.w(" = ");
     try e.emitExpr(row_expr);
     try e.nl();
-    try e.w(alias);
-    try e.w(".changes(");
+    try beginQuery(e, ".changes(", encoded);
     try emitParams(e, params.items);
     try e.w(", ");
     try emitSqlString(e, sql.items);
-    try e.w(")");
+    try endQuery(e, encoded);
     e.indent -= 1;
     try e.nl();
     try e.w("}");
@@ -1723,6 +1711,28 @@ fn emitParams(e: *Emitter, params: []const Param) Error!void {
         } else try emitParamOf(e, p.ty, .{ .expr = p.expr });
     }
     try e.w("]");
+}
+
+fn beginQuery(e: *Emitter, constructor: []const u8, encoded: ?[]const u8) Error!void {
+    const alias = e.db_alias.?;
+    if (e.emit_query_ir and encoded != null) {
+        try e.w(alias);
+        try e.w(".with_ir(");
+    }
+    try e.w(alias);
+    try e.w(constructor);
+}
+
+fn endQuery(e: *Emitter, encoded: ?[]const u8) Error!void {
+    try e.w(")");
+    if (!e.emit_query_ir) return;
+    if (encoded) |ir| {
+        try e.w(", ");
+        // The text argument keeps the existing hosted ABI. The prefix selects the
+        // host's manifest lookup rather than the raw SQL path.
+        try emitSqlString(e, try std.mem.concat(e.a, u8, &.{ "punk-query-ir:", ir }));
+        try e.w(")");
+    }
 }
 
 fn emitSqlString(e: *Emitter, sql: []const u8) Error!void {

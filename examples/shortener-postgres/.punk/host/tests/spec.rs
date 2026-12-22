@@ -272,6 +272,27 @@ fn startup_rejects_invalid_query_ir_without_applying_grants() {
 }
 
 #[test]
+fn a_compiled_query_requires_its_manifest_entry() {
+    let Some((db, _owner)) = database("missing_query_ir") else {
+        return;
+    };
+    let app = App::new(
+        SimClock::at(UNIX_EPOCH),
+        SeededRandom::new(1),
+        MemKv::new(),
+        Settings::new()
+            .set("BASE_URL", "https://s.test")
+            .set("TTL_SECONDS", TTL.as_secs().to_string()),
+    )
+    .unwrap()
+    .with_database(db.clone())
+    .unwrap();
+    let response = app.handle(post("/links", "https://example.org"));
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(stored(&db), 0);
+}
+
+#[test]
 fn failed_write_creates_nothing_but_reads_still_work() {
     let Some((app, _, db, owner)) = setup("writes", 1) else {
         return;

@@ -2,6 +2,7 @@
 """Compare PostgreSQL rendering and report query sites that still use SQL only."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -61,10 +62,34 @@ def compare_corpus(renderer, collector, label, entries, cwd=None):
     return covered, sql_only
 
 
-def main(renderer, collector):
+def test_benchmark(punk, app, platforms):
+    cargo = app / ".punk/host/Cargo.toml"
+    cargo.write_text(
+        cargo.read_text().replace(
+            'path = "../../../../../platforms/', f'path = "{platforms}/'
+        )
+    )
+    subprocess.run([punk, "check", "--schema", "src/Main.punk"], cwd=app, check=True)
+    subprocess.run([punk, "test"], cwd=app, check=True)
+
+
+def check_review(punk, renderer):
+    app = Path("examples/shortener-postgres/src/Main.punk")
+    manifest = app.with_name("capabilities.json").read_bytes()
+    expected = subprocess.check_output([renderer], input=manifest)
+    env = dict(os.environ, PUNK_QUERY_RENDERER=str(renderer))
+    actual = subprocess.check_output([punk, "review", "--queries", app], env=env)
+    if not expected or actual != expected:
+        raise SystemExit("punk review --queries differs from the Postgres renderer")
+
+
+def main(renderer, collector, punk=None):
     renderer = Path(renderer).resolve()
     collector = Path(collector).resolve()
+    punk = Path(punk).resolve() if punk else None
     check_renderer_fixture(renderer)
+    if punk:
+        check_review(punk, renderer)
 
     golden = {Path("test/golden/fmt/server/Server.punk")}
     for line in Path("test/golden/cases.txt").read_text().splitlines():
@@ -97,6 +122,8 @@ def main(renderer, collector):
                 renderer, collector, f"benchmark {patch.stem}", ["src/Main.punk"], cwd=app
             )
             missing += benchmark_missing
+            if punk:
+                test_benchmark(punk, app, Path("platforms").resolve())
     if missing:
         raise SystemExit(f"{missing} query sites in the parity corpus are missing IR")
 

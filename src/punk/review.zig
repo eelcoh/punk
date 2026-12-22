@@ -159,6 +159,8 @@ pub const Snapshot = struct {
     /// Capabilities actually used by the code (e.g. `"clock"`, `"files write"`,
     /// `"postgres notes read"`, `"mongo links"`), sorted.
     capabilities: []const []const u8,
+    /// Generated manifest for the Postgres renderer, when there are IR-backed queries.
+    query_manifest: ?[]const u8 = null,
     tables: []const TableSummary,
     modules: []const ModuleApi,
     expect_count: usize,
@@ -396,6 +398,7 @@ pub fn inspectAt(
 
     // 5. Collect capabilities actually used across the program (only for apps;
     //    fail closed if analysis fails on an app).
+    var query_manifest: ?[]const u8 = null;
     const cap_tokens: []const []const u8 = if (is_app) blk: {
         var cap_file: []const u8 = "";
         const cap_res = mod.capabilitiesAt(arena, path, src_in, manifest_text, diag, &cap_file, reader) catch |err| switch (err) {
@@ -405,6 +408,12 @@ pub fn inspectAt(
                 return error.ParseError;
             },
         };
+        for (cap_res.queries) |site| {
+            if (site.encoded != null) {
+                query_manifest = cap_res.json;
+                break;
+            }
+        }
         break :blk try extractCapTokensFromJson(arena, cap_res.json);
     } else &.{};
 
@@ -436,6 +445,7 @@ pub fn inspectAt(
         .limits = lims,
         .declared_capabilities = declared_caps,
         .capabilities = cap_tokens,
+        .query_manifest = query_manifest,
         .tables = tables.items,
         .modules = modules.items,
         .expect_count = expect_count,

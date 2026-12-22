@@ -40,7 +40,7 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 
 /// A connection string, read with `str::parse` and changed with its setters.
 pub use postgres::Config;
-use punk_server::{Database, DbError, Rows, Transaction, Value};
+use punk_server::{Database, DbError, QuerySql, Rows, Transaction, Value};
 
 pub mod query_ir;
 pub mod tls;
@@ -286,7 +286,11 @@ impl Pool {
 
 impl Database for Postgres {
     fn validate_capabilities(&self, json: &str) -> Result<(), DbError> {
-        validate_query_ir(json)
+        render_query_ir(json).map(|_| ())
+    }
+
+    fn render_manifest_queries(&self, json: &str) -> Result<QuerySql, DbError> {
+        Ok(render_query_ir(json)?.into_iter().collect())
     }
 
     fn run(&self, sql: &str, params: &[Value]) -> Result<Rows, DbError> {
@@ -674,7 +678,7 @@ fn grant_sql_from_capabilities(
             ));
         }
     }
-    validate_query_ir(capabilities_json)?;
+    render_query_ir(capabilities_json)?;
     let tables = punk_server::capabilities::postgres_tables(capabilities_json)
         .map_err(|e| DbError::new("P0502", e))?;
     let role = quote_ident(role);
@@ -721,10 +725,8 @@ fn grant_sql_from_capabilities(
     Ok(sql)
 }
 
-fn validate_query_ir(json: &str) -> Result<(), DbError> {
-    query_ir::render_manifest(json)
-        .map(|_| ())
-        .map_err(|message| DbError::new("P0502", message))
+fn render_query_ir(json: &str) -> Result<Vec<(String, String)>, DbError> {
+    query_ir::render_manifest(json).map_err(|message| DbError::new("P0502", message))
 }
 
 /// For tests against a real database: `PUNK_TEST_POSTGRES` is its connection string, as a role
@@ -844,6 +846,7 @@ pub mod testing {
                 owner,
                 schema_sql: schema_sql.to_owned(),
                 capabilities_json: None,
+                query_sql: None,
             },
             db,
         ))
@@ -857,7 +860,7 @@ pub mod testing {
         schema_sql: &str,
         capabilities_json: &str,
     ) -> Option<(Tables, Postgres)> {
-        validate_query_ir(capabilities_json)
+        let rendered = render_query_ir(capabilities_json)
             .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
         let (owner, db) = database(schema, "")?;
         Some((
@@ -865,6 +868,7 @@ pub mod testing {
                 owner,
                 schema_sql: schema_sql.to_owned(),
                 capabilities_json: Some(capabilities_json.to_owned()),
+                query_sql: Some(Arc::new(rendered.into_iter().collect())),
             },
             db,
         ))
@@ -875,9 +879,14 @@ pub mod testing {
         owner: Owner,
         schema_sql: String,
         capabilities_json: Option<String>,
+        query_sql: Option<Arc<QuerySql>>,
     }
 
     impl punk_server::sim::Tables for Tables {
+        fn query_sql(&self) -> Option<Arc<QuerySql>> {
+            self.query_sql.clone()
+        }
+
         fn migrate(&self, version: Option<u32>) -> Result<u32, DbError> {
             let all = versions(&self.schema_sql)?;
             let wanted = version.unwrap_or(all.len() as u32);

@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-hermit`, for x86_64-unknown-linux-gnu
 
-175 crates ship: 0 from this workspace, 175 from outside it with 1,274,486 lines of Rust. 35 more run at build time.
+175 crates ship: 0 from this workspace, 175 from outside it with 1,274,548 lines of Rust. 35 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -110,10 +110,10 @@ What each program built here contains, and what runs while it's built. Generated
 | ppv-lite86 | 0.2.21 | crates.io | 3,642 | unsafe | - |
 | prefix-trie | 0.10.2 | crates.io | 29,309 | unsafe | - |
 | proc-macro2 | 1.0.107 | crates.io | 5,596 | unsafe | env, fs, process, terminate |
-| punk-server | 0.1.0 | path | 6,089 | unsafe | - |
+| punk-server | 0.1.0 | path | 6,144 | unsafe | - |
 | punk-server-http | 0.1.0 | path | 1,412 |  | - |
 | punk-server-mongo | 0.1.0 | path | 1,881 |  | - |
-| punk-server-postgres | 0.1.0 | path | 4,554 |  | - |
+| punk-server-postgres | 0.1.0 | path | 4,561 |  | - |
 | quote | 1.0.47 | crates.io | 2,439 |  | env, process |
 | radium | 0.7.0 | crates.io | 1,156 |  | env |
 | rand | 0.10.4 | crates.io | 9,528 | unsafe | - |
@@ -228,7 +228,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-hermit`, for x86_64-unknown-hermit
 
-143 crates ship: 0 from this workspace, 143 from outside it with 1,006,047 lines of Rust. 28 more run at build time.
+143 crates ship: 0 from this workspace, 143 from outside it with 1,006,109 lines of Rust. 28 more run at build time.
 
 Hermit kernel features (each adds kernel code to the image): acpi, dhcpv4, dns, pci, tcp, virtio-net. The kernel itself is built by `hermit`'s build script and isn't counted here.
 
@@ -311,10 +311,10 @@ Hermit kernel features (each adds kernel code to the image): acpi, dhcpv4, dns, 
 | powerfmt | 0.2.1 | crates.io | 1,145 | unsafe | - |
 | ppv-lite86 | 0.2.21 | crates.io | 3,642 | unsafe | - |
 | proc-macro2 | 1.0.107 | crates.io | 5,596 | unsafe | env, fs, process, terminate |
-| punk-server | 0.1.0 | path | 6,089 | unsafe | - |
+| punk-server | 0.1.0 | path | 6,144 | unsafe | - |
 | punk-server-http | 0.1.0 | path | 1,412 |  | - |
 | punk-server-mongo | 0.1.0 | path | 1,881 |  | - |
-| punk-server-postgres | 0.1.0 | path | 4,554 |  | - |
+| punk-server-postgres | 0.1.0 | path | 4,561 |  | - |
 | quote | 1.0.47 | crates.io | 2,439 |  | env, process |
 | radium | 0.7.0 | crates.io | 1,156 |  | env |
 | rand | 0.10.4 | crates.io | 9,528 | unsafe | - |

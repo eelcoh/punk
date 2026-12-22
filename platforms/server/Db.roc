@@ -13,8 +13,8 @@ import Uuid
 ##             |> Db.filter (fn link = link.id == id)
 ##             |> Db.first
 ##
-## punk compiles each pipeline to one SQL statement with parameters, and the
-## rows it gives to a decoder for the type of its result. `Db.run! query`
+## punk compiles a pipeline to a query with parameters and a row decoder.
+## The host renders its query IR at startup. `Db.run! query`
 ## runs it as nobody; `Db.runAs! user query` as the user, for the tables
 ## whose policies look at the user. `Db.filter`,
 ## `Db.map`, `Db.all`, `Db.first`, `Db.insert`, `Db.insertIfNew`, `Db.update`
@@ -23,7 +23,7 @@ import Uuid
 Db := [].{
     ## A query and what its result is: the rows it gives, read into a value,
     ## or the number of rows it changed. Run it with `Db.run!`.
-    Query(a) :: { sql : Sql.Query, read : List(Str), List(List(Row.Cell)), U64 -> Try(a, Str) }
+    Query(a) :: { sql : Sql.Query, statement : Str, read : List(Str), List(List(Row.Cell)), U64 -> Try(a, Str) }
 
     ## Runs the query on the app's database. In punk `Db.run! query`.
     run! : Query(a) => Try(a, [PgErr({ code : Str, message : Str }), RowErr(Str)])
@@ -34,7 +34,7 @@ Db := [].{
     ## its transaction (`("punk.user_id", user.id)`).
     run_as! : List((Str, Str)), Query(a) => Try(a, [PgErr({ code : Str, message : Str }), RowErr(Str)])
     run_as! = |settings, query| {
-        result = Postgres.run_host!(settings, Sql.to_params(query.sql), Sql.to_sql(query.sql))
+        result = Postgres.run_host!(settings, Sql.to_params(query.sql), query.statement)
         if result.ok {
             match (query.read)(result.columns, result.rows, result.affected) {
                 Ok(value) => Ok(value)
@@ -82,10 +82,15 @@ Db := [].{
     to_sql : Query(a) -> Str
     to_sql = |query| Sql.to_sql(query.sql)
 
+    ## Attach the compiler's query IR for execution. Keep the reference SQL for `Db.toSql`.
+    with_ir : Query(a), Str -> Query(a)
+    with_ir = |query, encoded| { sql: query.sql, read: query.read, statement: encoded }
+
     ## What punk writes for `Db.all`: every row the SQL gives.
     all_rows : List(Sql.Param), Str, Row.Decoder(a) -> Query(List(a))
     all_rows = |params, sql, decoder| {
         sql: Sql.query(params, sql),
+        statement: sql,
         read: |columns, rows, _| Row.decode_rows(rows, decoder, columns),
     }
 
@@ -94,6 +99,7 @@ Db := [].{
     first_row : List(Sql.Param), Str, Row.Decoder(a) -> Query([Just(a), Nothing])
     first_row = |params, sql, decoder| {
         sql: Sql.query(params, sql),
+        statement: sql,
         read: |columns, rows, _| match List.first(rows) {
             Err(_) => Ok(Nothing)
             Ok(row) => match Row.decode_rows([row], decoder, columns) {
@@ -109,6 +115,7 @@ Db := [].{
     changes : List(Sql.Param), Str -> Query(I64)
     changes = |params, sql| {
         sql: Sql.query(params, sql),
+        statement: sql,
         read: |_, _, affected| Ok(affected.to_i64_wrap()),
     }
 

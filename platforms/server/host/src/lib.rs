@@ -11,6 +11,7 @@
 //! `ambit-server-sim` in its tests.
 
 use std::cell::{Cell, RefCell};
+use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 pub mod capabilities;
@@ -19,7 +20,7 @@ mod database;
 pub mod hermit_secrets;
 pub mod microvm;
 pub use database::{
-    Database, DbError, Rows, Transaction, Value, is_decimal, parse_uuid, uuid_text,
+    Database, DbError, QuerySql, Rows, Transaction, Value, is_decimal, parse_uuid, uuid_text,
 };
 pub mod documents;
 pub mod http_client;
@@ -262,6 +263,7 @@ pub struct App {
     settings: Settings,
     limits: Limits,
     capabilities_json: Option<Box<str>>,
+    query_sql: Arc<QuerySql>,
     default_request_timeout: bool,
 }
 
@@ -284,6 +286,7 @@ impl App {
             settings,
             limits: Limits::default(),
             capabilities_json: None,
+            query_sql: Arc::default(),
             default_request_timeout: true,
         };
         // SAFETY: the app's settings check takes nothing and returns a `Str`, which we own; the
@@ -303,7 +306,7 @@ impl App {
     /// Validates the database declarations if the app already has a capabilities manifest.
     pub fn with_database(mut self, database: impl Database) -> Result<Self, BadSettings> {
         if let Some(json) = self.capabilities_json.as_deref() {
-            Self::validate_database_capabilities(&database, json)?;
+            self.query_sql = Arc::new(Self::render_database_queries(&database, json)?);
         }
         self.database = Box::new(database);
         Ok(self)
@@ -340,17 +343,17 @@ impl App {
         let limits = Limits::from_capabilities_json(json).map_err(|e| BadSettings {
             problems: vec![format!("capabilities.json: {e}")],
         })?;
-        Self::validate_database_capabilities(self.database.as_ref(), json)?;
+        self.query_sql = Arc::new(Self::render_database_queries(self.database.as_ref(), json)?);
         self.capabilities_json = Some(json.into());
         Ok(self.with_limits(limits))
     }
 
-    fn validate_database_capabilities(
+    fn render_database_queries(
         database: &dyn Database,
         json: &str,
-    ) -> Result<(), BadSettings> {
+    ) -> Result<QuerySql, BadSettings> {
         database
-            .validate_capabilities(json)
+            .render_manifest_queries(json)
             .map_err(|e| BadSettings {
                 problems: vec![format!("capabilities.json: {e}")],
             })
@@ -1434,7 +1437,7 @@ pub extern "C" fn roc_http_send(
 pub extern "C" fn roc_pg_run(
     settings: RocList<RocPair>,
     params: RocList<RocCell>,
-    sql: RocStr,
+    query: RocStr,
 ) -> RocRun {
     let _hosted = ambit_roc_abi::request::hosted();
     if request_timed_out() {
@@ -1457,13 +1460,16 @@ pub extern "C" fn roc_pg_run(
             }
         }
     }
-    let result = OPEN.with(|open| match open.borrow_mut().as_mut() {
-        None => app(|app| app.database.run_as(&settings, sql.as_str(), &values)),
-        Some(open) if open.settings == settings => open.transaction.run(sql.as_str(), &values),
-        Some(_) => Err(DbError::new(
-            "25000",
-            "a query in a transaction runs as the user of the transaction",
-        )),
+    let result = app(|app| {
+        let sql = database::resolve_query(&app.query_sql, query.as_str())?;
+        OPEN.with(|open| match open.borrow_mut().as_mut() {
+            None => app.database.run_as(&settings, sql, &values),
+            Some(open) if open.settings == settings => open.transaction.run(sql, &values),
+            Some(_) => Err(DbError::new(
+                "25000",
+                "a query in a transaction runs as the user of the transaction",
+            )),
+        })
     });
     match result {
         Ok(rows) => RocRun {

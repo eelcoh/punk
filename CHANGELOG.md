@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Server API
+
+- **Postgres pagination follows Elm ([#309](https://github.com/eelcoh/punk/issues/309)).** `Db.take` with a nonpositive count gives an empty list. `Db.drop` with a nonpositive count leaves the rows intact.
+- **Query IR covers joins and grouped queries ([#348](https://github.com/eelcoh/punk/pull/348)).** The compiler records these queries as typed data in `capabilities.json`.
+
+## v0.1.10 (2026-12-22)
+
 The TUI release. A terminal app now draws elm-ui's `Element`, with focus, text
 inputs, scrolling, tables and overlays; it asks the program that runs it for
 typed commands and long jobs; and an existing Rust program can embed it.
@@ -26,7 +33,6 @@ typed commands and long jobs; and an existing Rust program can embed it.
 ### Server API
 
 - **Query IR covers more queries ([ADR 0024](docs/adr/0024-query-ir-rendered-by-platform.md), [#213](https://github.com/eelcoh/punk/issues/213)).** Sorting, `Db.take` and `Db.drop`, projections, inserts, updates, deletes, null tests, compound filters, joins and grouped queries are now also recorded as typed query data in `capabilities.json`, so a regenerated file shows a larger diff. Queries still run on the compiler's SQL.
-- **Postgres pagination follows Elm ([#309](https://github.com/eelcoh/punk/issues/309)).** `Db.take` with a nonpositive count gives an empty list. `Db.drop` with a nonpositive count leaves the rows intact.
 
 ### Toolchain
 

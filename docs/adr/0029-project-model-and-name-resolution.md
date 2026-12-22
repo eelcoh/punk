@@ -13,8 +13,10 @@ can only do correctly when it knows what a name is:
   Roc module or platform function takes it first. So `List.map f xs` and
   `Element.el attrs child` become calls with their arguments moved (the
   "boundary order").
-- **Zero-argument values.** `Font.bold` is a value in punk. In Roc it is a
-  function of `()`, so the translator adds the call.
+- **Zero-argument values.** A definition without arguments is a value in
+  punk, as in Elm (`ten = 10`, `Font.bold`). Some Roc platform modules define
+  such a value as a function of `()` (`Font.bold = || ...`), so the
+  translator adds the call; the resolver records which ones.
 - **Tags as functions.** `Sub.onKey Pressed` passes a tag as a function. Roc
   wants a lambda, so the translator writes one, and for that it needs the
   tag's arity.

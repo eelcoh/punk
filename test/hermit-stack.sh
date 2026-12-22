@@ -135,64 +135,41 @@ while [ "$n" -lt 8 ]; do
 done
 echo "ok   [overflow] 8 deep requests answer 500, /hello keeps answering"
 
-# HERMIT_STACK_BURSTS: how many bursts of 20 (1 in CI; more to chase #281 locally).
+# HERMIT_STACK_BURSTS: how many bursts of 20 (1 in CI; more to stress it locally).
 bursts=${HERMIT_STACK_BURSTS:-1}
 round=0
 while [ "$round" -lt "$bursts" ]; do
-    rm -f "$work"/burst-* "$work"/timing-*
+    rm -f "$work"/burst-*
+    # Wait for every request by its pid. (Waiting on a glob of the result files raced with
+    # the background jobs: a file not created yet was not waited for, so the log was counted
+    # while that request was still running. That was the flake of #281.)
+    pids=""
     n=0
     while [ "$n" -lt 20 ]; do
-        (curl -s -o /dev/null -m 20 -w '%{http_code}' "$base/recurse/1000000" > "$work/burst-$n" 2> /dev/null || true
-         date -u +"burst $n done %H:%M:%S.%N" > "$work/timing-$n") &
+        status recurse/1000000 > "$work/burst-$n" &
+        pids="$pids $!"
         n=$((n + 1))
     done
-    wait_burst=0
-    for f in "$work"/burst-*; do
-        while [ ! -s "$f" ] && [ "$wait_burst" -lt 60 ]; do sleep 1; wait_burst=$((wait_burst + 1)); done
-        [ "$(cat "$f")" = 500 ] || fail "a deep request in the burst answered '$(cat "$f")'"
+    # shellcheck disable=SC2086 # one pid per word
+    wait $pids
+    n=0
+    while [ "$n" -lt 20 ]; do
+        got=$(cat "$work/burst-$n")
+        [ "$got" = 500 ] || fail "deep request $n in the burst answered '$got', not 500"
+        n=$((n + 1))
     done
     [ "$(status recurse/1000)" = 200 ] || fail "a shallow recursion after the burst did not answer 200"
     round=$((round + 1))
 done
 echo "ok   [burst] $bursts x 20 deep requests at once answer 500, the server still answers"
 
-# Every request that answered 500 wrote its log line before the answer went out, so all
-# lines should be there now. Wait a little anyway, and count again after the VM stops, so a
-# shortfall says whether lines came late or never (#281).
+# The host writes a request's log line before its answer goes out, so with every answer in,
+# every line is there: one per overflow, no waiting and no fewer.
 expected=$((8 + 20 * bursts))
-count_overflows() { grep -c "the request overflowed its stack" "$1" || true; }
-overflows=$(count_overflows "$log")
-at_once=$overflows
-counted_at=$(date -u +%H:%M:%S.%N)
-waited=0
-while [ "$overflows" -lt "$expected" ] && [ "$waited" -lt 10 ]; do
-    sleep 1
-    waited=$((waited + 1))
-    overflows=$(count_overflows "$log")
-done
-if [ "$at_once" != "$expected" ]; then
-    # Diagnosis for #281: the lines that came late, last in the file, with the guest's
-    # timestamps, next to the ones before them and the host's clock when the count started.
-    echo "--- late overflow lines: $at_once of $expected at $counted_at (host UTC); the last ones:"
-    tail -n 30 "$log"
-    echo "--- curl timings of the last burst (time_starttransfer, time_total, local time at end):"
-    cat "$work"/timing-* 2>/dev/null || true
-fi
-if [ "$overflows" != "$expected" ]; then
-    first=$overflows
-    kill "$pid" 2>/dev/null || true
-    pkill -f "hostfwd=tcp::$port-" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
-    pid=""
-    after=$(count_overflows "$log")
-    # Two lines run together would count once with grep -c.
-    occurrences=$(grep -o "the request overflowed its stack" "$log" | wc -l | tr -d ' ')
-    echo "--- every line with 'overflowed' (#281)" >&2
-    grep -n "overflowed" "$log" >&2 || true
-    fail "expected $expected 'overflowed its stack' log lines, found $first after ${waited}s, $after after the VM stopped ($occurrences occurrences)"
-fi
+overflows=$(grep -c "the request overflowed its stack" "$log" || true)
+[ "$overflows" = "$expected" ] || fail "expected $expected 'overflowed its stack' log lines, found $overflows"
 if grep -q "Page fault (#PF)" "$log"; then fail "a request overflow reached the kernel's abort path"; fi
-echo "ok   [log] every overflow was logged as a request error, none reached the kernel ($at_once of $expected lines at once, all after ${waited}s)"
+echo "ok   [log] every overflow was logged as a request error, none reached the kernel"
 
 kill "$pid" 2>/dev/null || true
 pkill -f "hostfwd=tcp::$port-" 2>/dev/null || true

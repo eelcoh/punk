@@ -79,4 +79,5 @@ models.
 - `update`, `view` and `subscriptions` are pure: no `!` functions in a
   terminal app.
 - `File.read` and `File.list` reach only the app's folder.
+- Terminals honour `NO_COLOR` (set and non-empty resets foreground and background colours while keeping bold, underline, dim, and reversed focus), so do not rely on colour alone.
 - `compare` does not take `Str`. Sort by `Str.toUtf8` bytes.

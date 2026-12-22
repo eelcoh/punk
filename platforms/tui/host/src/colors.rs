@@ -1,7 +1,8 @@
 //! The colours a terminal can show (ADR 0027): an `Element` colour is RGB, drawn as it is on a
 //! truecolor terminal, else as the nearest of the 256-colour palette, else of the 16 ANSI
-//! colours. The wiring finds out which (`Colors::detect`, from `COLORTERM` and `TERM`); the host
-//! itself reads no environment.
+//! colours, or reset when `NO_COLOR` is set and non-empty. The wiring finds out which
+//! (`Colors::detect_env`, from `NO_COLOR`, `COLORTERM` and `TERM`); the host itself reads no
+//! environment.
 
 use ambit_tui::style::Color;
 use ambit_tui::{Buffer, Rect};
@@ -16,6 +17,9 @@ pub enum Colors {
     Ansi256,
     /// The 16 ANSI colours: any other terminal.
     Ansi16,
+    /// No colours (`NO_COLOR` set and non-empty): foreground and background colours are reset,
+    /// while modifiers (bold, italic, underline, dim, reversed focus) stay.
+    NoColor,
 }
 
 impl Colors {
@@ -30,16 +34,28 @@ impl Colors {
         }
     }
 
+    /// The colours of a terminal with these `NO_COLOR`, `COLORTERM` and `TERM`.
+    /// Per no-color.org, any non-empty `NO_COLOR` turns colour off.
+    pub fn detect_env(no_color: Option<&str>, colorterm: Option<&str>, term: Option<&str>) -> Self {
+        if no_color.is_some_and(|v| !v.is_empty()) {
+            Colors::NoColor
+        } else {
+            Self::detect(colorterm, term)
+        }
+    }
+
     /// The colour as this terminal shows it.
     pub fn map(self, color: Color) -> Color {
         match (self, color) {
+            (Colors::NoColor, _) => Color::Reset,
             (Colors::Ansi256, Color::Rgb(r, g, b)) => Color::Indexed(nearest_256(r, g, b)),
             (Colors::Ansi16, Color::Rgb(r, g, b)) => nearest_16(r, g, b),
             _ => color,
         }
     }
 
-    /// Maps the RGB colours of the cells in `area`.
+    /// Maps (or resets, for [`Colors::NoColor`]) the foreground and background colours of the
+    /// cells in `area`, keeping modifiers intact.
     pub fn apply(self, area: Rect, buf: &mut Buffer) {
         if self == Colors::TrueColor {
             return;
@@ -116,6 +132,7 @@ fn nearest_16(r: u8, g: u8, b: u8) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ambit_tui::style::Modifier;
 
     #[test]
     fn detects_the_terminal() {
@@ -134,6 +151,38 @@ mod tests {
         );
         assert_eq!(Colors::detect(None, Some("xterm")), Colors::Ansi16);
         assert_eq!(Colors::detect(None, None), Colors::Ansi16);
+    }
+
+    #[test]
+    fn detect_env_honours_no_color() {
+        assert_eq!(
+            Colors::detect_env(Some("1"), Some("truecolor"), Some("xterm-256color")),
+            Colors::NoColor
+        );
+        assert_eq!(
+            Colors::detect_env(Some("0"), Some("truecolor"), Some("xterm-256color")),
+            Colors::NoColor
+        );
+        assert_eq!(
+            Colors::detect_env(Some("anything"), None, None),
+            Colors::NoColor
+        );
+        assert_eq!(
+            Colors::detect_env(Some(""), Some("truecolor"), Some("xterm")),
+            Colors::TrueColor
+        );
+        assert_eq!(
+            Colors::detect_env(None, Some("truecolor"), Some("xterm")),
+            Colors::TrueColor
+        );
+        assert_eq!(
+            Colors::detect_env(Some(""), None, Some("xterm-256color")),
+            Colors::Ansi256
+        );
+        assert_eq!(
+            Colors::detect_env(None, None, Some("xterm")),
+            Colors::Ansi16
+        );
     }
 
     #[test]
@@ -173,5 +222,29 @@ mod tests {
             Colors::Ansi256.map(Color::Rgb(255, 0, 0)),
             Color::Indexed(196)
         );
+    }
+
+    #[test]
+    fn no_color_resets_all_colours_and_keeps_modifiers() {
+        assert_eq!(Colors::NoColor.map(Color::Rgb(1, 2, 3)), Color::Reset);
+        assert_eq!(Colors::NoColor.map(Color::Indexed(196)), Color::Reset);
+        assert_eq!(Colors::NoColor.map(Color::Red), Color::Reset);
+        assert_eq!(Colors::NoColor.map(Color::Reset), Color::Reset);
+
+        let mut buf = Buffer::empty(Rect::new(0, 0, 2, 1));
+        let mods = Modifier::BOLD | Modifier::UNDERLINED | Modifier::REVERSED | Modifier::DIM;
+        buf[(0, 0)].fg = Color::Rgb(255, 0, 0);
+        buf[(0, 0)].bg = Color::Indexed(24);
+        buf[(0, 0)].modifier = mods;
+        buf[(1, 0)].fg = Color::Green;
+        buf[(1, 0)].bg = Color::Blue;
+
+        Colors::NoColor.apply(Rect::new(0, 0, 1, 1), &mut buf);
+
+        assert_eq!(buf[(0, 0)].fg, Color::Reset);
+        assert_eq!(buf[(0, 0)].bg, Color::Reset);
+        assert_eq!(buf[(0, 0)].modifier, mods);
+        assert_eq!(buf[(1, 0)].fg, Color::Green);
+        assert_eq!(buf[(1, 0)].bg, Color::Blue);
     }
 }

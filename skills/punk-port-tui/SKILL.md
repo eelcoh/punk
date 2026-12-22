@@ -91,6 +91,10 @@ Models in this repository:
    - Restart after saving settings or re-opening native capabilities via an
      outer loop in `main` checking a host `Arc<AtomicBool>` flag set before
      returning `Cmd.quit` — no new quit API is needed.
+   - Pass `NO_COLOR`, `COLORTERM`, and `TERM` through
+     `punk_tui::Colors::detect_env` in `main` (per no-color.org, non-empty
+     `NO_COLOR` resets foreground/background colours while keeping modifiers
+     and reversed focus).
    - Wire the punk entry point behind a Cargo feature flag while migrating,
      port **one screen at a time**, and remove the duplicate Rust UI code for
      a screen as soon as it reaches parity.

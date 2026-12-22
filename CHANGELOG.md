@@ -8,6 +8,10 @@
 - **Query IR covers joins and grouped queries ([#348](https://github.com/eelcoh/punk/pull/348)).** The compiler records these queries as typed data in `capabilities.json`.
 - **Postgres validates query IR at startup ([#346](https://github.com/eelcoh/punk/issues/346)).** Invalid query IR in `capabilities.json` stops the server with `P0502`, including when the database grants are managed separately. Rust hosts now handle the `Result` from `App::with_database`, usually by adding `?`.
 
+### TUI
+
+- **`NO_COLOR` support ([#376](https://github.com/eelcoh/punk/issues/376)).** Added `Colors::NoColor` and `Colors::detect_env(no_color, colorterm, term)` in `punk-tui`: any non-empty `NO_COLOR` resets foreground and background colours while keeping text modifiers (bold, italic, underline, dim) and reversed focus. `Colors::detect` is kept unchanged; `tools/new/tui`, examples, and `test/ui` hosts now pass `NO_COLOR`.
+
 ## v0.1.10 (2026-12-22)
 
 The TUI release. A terminal app now draws elm-ui's `Element`, with focus, text

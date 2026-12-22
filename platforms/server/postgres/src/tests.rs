@@ -37,6 +37,40 @@ fn parameters_and_columns_have_their_types() {
 }
 
 #[test]
+fn nonpositive_take_and_drop_work_in_postgres() {
+    let Some(db) = pool(
+        "pagination",
+        r#"CREATE TABLE notes (note_id text PRIMARY KEY, "user" text NOT NULL)"#,
+    ) else {
+        return;
+    };
+    let row = vec![Value::Text("note".into()), Value::Text("ann".into())];
+    db.run("INSERT INTO notes VALUES ($1, $2)", &row).unwrap();
+
+    // Both the compiler and the renderer compare against these SQL fixtures
+    // before the Postgres driver binds the counts used here.
+    let sql = |clause| {
+        let encoding = format!(
+            r#"{{"version":1,"operation":"select","table":"notes","columns":["note_id","user"],"first":false,"{clause}":1}}"#
+        );
+        include_str!("../tests/fixtures/query-ir-direct.tsv")
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .find_map(|(ir, sql)| (ir == encoding).then_some(sql))
+            .expect("pagination fixture is present")
+    };
+    let take = sql("limit");
+    let drop = sql("offset");
+    let run = |sql, count| db.run(sql, &[Value::Int(count)]).unwrap().rows;
+    for count in [-1, 0] {
+        assert!(run(take, count).is_empty());
+        assert_eq!(run(drop, count).as_slice(), std::slice::from_ref(&row));
+    }
+    assert_eq!(run(take, 1), [row]);
+    assert!(run(drop, 1).is_empty());
+}
+
+#[test]
 fn times_and_uuids_have_their_types() {
     let Some(db) = pool(
         "time_uuid",

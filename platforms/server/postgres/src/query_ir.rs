@@ -747,7 +747,7 @@ fn render_pagination(
             ));
         }
         ir.push_str(&format!(r#","limit":{next_slot}"#));
-        sql.push_str(&format!(" LIMIT ${next_slot}"));
+        sql.push_str(&format!(" LIMIT GREATEST(${next_slot}::bigint, 0)"));
         next_slot += 1;
     }
     if let Some(offset) = query.get("offset") {
@@ -757,7 +757,7 @@ fn render_pagination(
             ));
         }
         ir.push_str(&format!(r#","offset":{next_slot}"#));
-        sql.push_str(&format!(" OFFSET ${next_slot}"));
+        sql.push_str(&format!(" OFFSET GREATEST(${next_slot}::bigint, 0)"));
     }
     if first {
         sql.push_str(" LIMIT 1");

@@ -3350,7 +3350,7 @@ test "queries: sorting, take and drop" {
         \\        |> Db.all
         \\
     ,
-        \\q = |n| Db.all_rows([Db.param_int(5), Db.param_int(2), Db.param_int(10), Db.param_int((n * 10))], "SELECT url FROM links WHERE created > $1 ORDER BY created * $2 DESC, url ASC LIMIT $3 OFFSET $4", Db.field(Db.read_text, "url", Db.done))
+        \\q = |n| Db.all_rows([Db.param_int(5), Db.param_int(2), Db.param_int(10), Db.param_int((n * 10))], "SELECT url FROM links WHERE created > $1 ORDER BY created * $2 DESC, url ASC LIMIT GREATEST($3::bigint, 0) OFFSET GREATEST($4::bigint, 0)", Db.field(Db.read_text, "url", Db.done))
         \\
     );
     try checkQuery("q = links |> Db.sortBy .created |> Db.first\n",
@@ -3831,9 +3831,9 @@ test "query IR: direct queries preserve canonical encoding and SQL" {
         \\allOrders = order |> Db.all
         \\firstOrder = order |> Db.first
         \\sortedNotes = notes |> Db.sortByDescending (fn note = note.user) |> Db.all
-        \\limitedNotes = notes |> Db.take 3 |> Db.all
+        \\limitedNotes = notes |> Db.take (-1) |> Db.all
         \\sortedLimitedNotes = notes |> Db.sortByDescending (fn note = note.user) |> Db.take 3 |> Db.all
-        \\skippedNotes = notes |> Db.drop 2 |> Db.all
+        \\skippedNotes = notes |> Db.drop (-1) |> Db.all
         \\skippedFirst = notes |> Db.drop 2 |> Db.first
         \\pagedNotes = notes |> Db.sortByDescending (fn note = note.user) |> Db.drop 2 |> Db.take 3 |> Db.all
         \\multiSorted = notes |> Db.sortBy (fn note = note.noteId) |> Db.sortByDescending (fn note = note.user) |> Db.all

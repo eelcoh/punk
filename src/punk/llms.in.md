@@ -1068,8 +1068,8 @@ Db.sum : (row -> number) -> rows -> number -- SUM; Db.min, Db.max keep the colum
 Db.avg : (row -> number) -> rows -> Float -- AVG
 Db.sortBy : (row -> key) -> query -> query -- ORDER BY ... ASC; the last sortBy decides first
 Db.sortByDescending : (row -> key) -> query -> query
-Db.drop : Int -> query -> query -- OFFSET
-Db.take : Int -> query -> query -- LIMIT
+Db.drop : Int -> query -> query -- OFFSET. Counts at or below zero keep all rows.
+Db.take : Int -> query -> query -- LIMIT. Counts at or below zero return no rows.
 Db.map : (row -> b) -> query -> query -- .url, or a record { url = l.url, ... }
 Db.all : query -> Db.Query (List row) -- ends a query
 Db.first : query -> Db.Query (Maybe row) -- LIMIT 1

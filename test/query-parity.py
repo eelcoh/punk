@@ -69,7 +69,6 @@ def test_benchmark(punk, app, platforms):
             'path = "../../../../../platforms/', f'path = "{platforms}/'
         )
     )
-    subprocess.run([punk, "check", "--schema", "src/Main.punk"], cwd=app, check=True)
     subprocess.run([punk, "test"], cwd=app, check=True)
 
 
@@ -83,6 +82,30 @@ def check_review(punk, renderer):
         raise SystemExit("punk review --queries differs from the Postgres renderer")
 
 
+def check_build_manifest(punk):
+    baseline = Path("examples/todos")
+    with tempfile.TemporaryDirectory(prefix="punk-query-manifest-") as directory:
+        app = Path(directory)
+        shutil.copytree(baseline / "src", app / "src")
+        shutil.copy(baseline / "punk.toml", app)
+        manifest_path = app / "src/capabilities.json"
+        manifest = json.loads(manifest_path.read_text())
+        # Retain Main's insert IR and leave the queries in Store unlisted.
+        manifest["postgres_query_ir"] = [
+            ir for ir in manifest["postgres_query_ir"] if json.loads(ir)["operation"] == "insert"
+        ]
+        manifest_path.write_text(json.dumps(manifest))
+        for command in ("build", "test"):
+            result = subprocess.run(
+                [punk, command, "src/Main.punk"], cwd=app, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )
+            if result.returncode == 0 or "P504:" not in result.stdout or "Store.punk" not in result.stdout:
+                raise SystemExit(f"punk {command} did not report the missing query IR in Store:\n{result.stdout}")
+        subprocess.run([punk, "check", "--schema", "src/Main.punk"], cwd=app, check=True)
+        subprocess.run([punk, "check", "src/Main.punk"], cwd=app, check=True)
+
+
 def main(renderer, collector, punk=None):
     renderer = Path(renderer).resolve()
     collector = Path(collector).resolve()
@@ -90,6 +113,7 @@ def main(renderer, collector, punk=None):
     check_renderer_fixture(renderer)
     if punk:
         check_review(punk, renderer)
+        check_build_manifest(punk)
 
     golden = {Path("test/golden/fmt/server/Server.punk")}
     for line in Path("test/golden/cases.txt").read_text().splitlines():

@@ -359,8 +359,10 @@ Pass the manifest and install the database in either order, including in
 deployments with grants set up separately. The Postgres capability validates
 and renders every query IR as soon as it has the manifest. Invalid IR stops
 startup with `P0502`. Requests look up the resulting SQL in the app's cache.
+Hand-wired hosts must call `with_capabilities_json` with the generated
+manifest to execute compiled query IR.
 Run `punk check --schema` after changing a query so the next build includes
-its IR in `capabilities.json`.
+its IR in `capabilities.json`. A stale manifest fails compilation with `P504`.
 
 **TLS.** The connection string decides, as with libpq: `sslmode=disable`,
 `prefer` or `require` (also `verify-ca` and `verify-full`). Without
@@ -861,10 +863,13 @@ fn punk() {
 
 `testing::simulation_with_capabilities` gives each run an empty schema and the
 owner of its tables (`punk_server::sim::Tables`), applying
-`Owner::grant_from_capabilities` once migrated to the latest version;
-`.database(...)` instead gives a database without an owner (no `Sim.migrate!`
-and `Sim.sql!` then). `PUNK_ONLY=<part of a name>` runs only the tests and
-simulations with that in their name.
+`Owner::grant_from_capabilities` once migrated to the latest version.
+Use it for compiled `Db` queries so tests have the same IR cache as the server.
+`testing::simulation` and `.database(...)` support raw-SQL tests and test
+databases without a query manifest. `.database(...)` gives a database without
+an owner, so the test cannot call `Sim.migrate!` or `Sim.sql!`.
+`PUNK_ONLY=<part of a name>` runs only the tests and simulations with that in
+their name.
 
 Each simulation runs with the seeds 1 to 20 (`PUNK_SIM_SEEDS=n` for more,
 `PUNK_SIM_SEED=s` for one), each run on a new app with the simulation's

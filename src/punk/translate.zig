@@ -192,6 +192,7 @@ pub const Mapped = struct {
     /// What `punk check` warns about without failing (P601), each with
     /// its place and maybe a fix, like an error's `Diagnostic`.
     warnings: []const Diagnostic = &.{},
+    queries: []const query.EmittedQuery = &.{},
 };
 
 /// A place where the source writes the deprecated type `View`.
@@ -212,7 +213,15 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
     try checkImportAliases(arena, src, items, diag);
     try renamePackages(arena, items, resolver);
     const simulations = try exposeSimulations(arena, src, items);
-    var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver, .emit_query_ir = emit_query_ir };
+    var queries: std.ArrayList(query.EmittedQuery) = .empty;
+    var e = Emitter{
+        .a = arena,
+        .diag = diag,
+        .src = src,
+        .resolver = resolver,
+        .queries = if (emit_query_ir) &queries else null,
+        .emit_query_ir = emit_query_ir,
+    };
     try e.emitModule(items);
     // A server app without simulations has none: the platform asks for the list.
     if (simulations == .missing) try e.w("\nsimulations = []\n");
@@ -223,7 +232,7 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
     // The compiler warns about the unused `punk_p601_view`, and
     // src/punk/roc/report.zig turns that warning into the translator's.
     if (warnings.len > 0) try e.w("\npunk_p601 = {\n    punk_p601_view = {}\n    {}\n}\n");
-    return .{ .roc = e.buf.items, .marks = e.marks.items, .warnings = warnings };
+    return .{ .roc = e.buf.items, .marks = e.marks.items, .warnings = warnings, .queries = queries.items };
 }
 
 /// P601, a warning: the module imports the tui platform's `View`, which

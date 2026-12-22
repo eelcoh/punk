@@ -108,7 +108,13 @@ fn readFile(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: Allocator
     const data = try inner.readFile(ctx, io, punk_path, allocator);
     defer allocator.free(data);
     var raw: Raw = .{ .ctx = ctx, .io = io };
-    const reader: punk.Reader = .{ .ctx = &raw, .read = readRaw, .packageDir = packageDir, .platform = findPlatform };
+    const reader: punk.Reader = .{
+        .ctx = &raw,
+        .read = readRaw,
+        .packageDir = packageDir,
+        .platform = findPlatform,
+        .check_query_manifest = true,
+    };
     // A syntax error is remembered by the translator; `report.zig` turns
     // the build's "could not read" into a report about it.
     return punk.toRocWith(allocator, punk_path, data, reader) catch |err| switch (err) {
@@ -197,7 +203,12 @@ fn packageDir(ctx: ?*anyopaque, allocator: Allocator, url: []const u8) ?[]const 
 pub fn translateRaw(allocator: Allocator, io: std.Io, path: []const u8, source: []const u8) punk.Error!?[]u8 {
     if (!punk.isPunkPath(path)) return null;
     var raw: Raw = .{ .ctx = null, .io = io };
-    const reader: punk.Reader = .{ .ctx = &raw, .read = readRawDisk, .platform = findPlatform };
+    const reader: punk.Reader = .{
+        .ctx = &raw,
+        .read = readRawDisk,
+        .platform = findPlatform,
+        .check_query_manifest = true,
+    };
     return try punk.toRocWith(allocator, path, source, reader);
 }
 

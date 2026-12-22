@@ -561,6 +561,7 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P501` | the code does what the app's `punk.toml` doesn't allow (the clock, randomness, the log, the key-value store, files, a Postgres table or operation, a Mongo collection). Don't widen `punk.toml` on your own: say which line the feature needs, a person reviews it |
 | `P502` | `punk.toml` has a table, key or value punk doesn't know; or the app it names has an `app` header, or a module header that doesn't list what it exposes; or a library's `main.roc` is not what its `[package]` says (run `punk check --schema punk.toml`) |
 | `P503` | a `server` app with an inline `app [...]` header has no `punk.toml` next to it (ADR 0012): apply the fix to create a minimal zero-capability `punk.toml`, or run `punk check --schema <file>` |
+| `P504` | a Postgres query needs an IR entry in `capabilities.json`. Run `punk check --schema` on the app's entry file |
 | `P601` | a warning: the module imports the tui platform's deprecated `View`, which goes away in the next release. Port the view to `Element`; the fix annotates it as `Element msg` and imports `Element`, and the `View` functions still build one |
 | `roc/<title>` | a problem the type checker found, such as `roc/type-mismatch`, `roc/name-not-in-scope`, `roc/missing-method` |
 
@@ -943,10 +944,12 @@ Annotate an effect with more arguments as `Settings -> Str => Result Response _`
 
 Declare a table in punk, with the type of its rows, its key and who may
 read, insert, update and delete its rows (a table without all four doesn't
-compile, P401). Queries are pipelines from the table; punk turns each one
-into one SQL statement with parameters, and checks the columns and their
-types. `punk check --schema app.punk` writes `schema.sql` next to the app:
-the versions of the tables, which the wiring applies in order.
+compile, P401). Queries are pipelines from the table. The compiler checks
+the columns and their types and emits typed, parameterized query IR for
+supported query shapes. The Postgres host renders that IR at startup.
+Run `punk check --schema app.punk` after changing a query or a table.
+It updates `capabilities.json` with the query IR and `schema.sql` with
+the table versions the wiring applies in order.
 
 ```punk
 import Platform.Db
@@ -1081,7 +1084,7 @@ Db.run! : Db.Query a => Result a _ -- errors: PgErr { code, message }, RowErr St
 Db.runAs! : user -> Db.Query a => Result a _ -- as the user, for the policies; 42501 when one refuses
 Db.transaction! : ({} => Result a e) => Result a e -- Ok commits, Err rolls back
 Db.transactionAs! : user -> ({} => Result a e) => Result a e
-Db.toSql : Db.Query a -> Str
+Db.toSql : Db.Query a -> Str -- the compiler's SQL for comparison
 ```
 
 Joins, sorting and paging stay one SQL statement. The steps come in this

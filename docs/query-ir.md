@@ -126,6 +126,7 @@ its database and gives the rendered queries to the test host. Requests
 look up rendered SQL by the exact canonical IR and reuse the database's
 prepared-statement cache. An unlisted IR fails with `P0502`. Regenerate
 `capabilities.json` with `punk check --schema` when a query changes.
+Compilation reports `P504` if an emitted IR is absent from the app's manifest.
 
 The compiler still emits reference SQL for parity checks and `Db.toSql`.
 Queries whose shape has no IR encoding still use compiler SQL during this

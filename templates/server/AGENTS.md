@@ -61,8 +61,9 @@ Skills: `punk-check-loop` and `punk-endpoint` (a new route).
 
 Projects created with `--db postgres` use `PUNK_TEST_POSTGRES` to give each
 API test or simulation a database schema of its own. The tables in the app
-define the schema. Run `punk check --schema src/Main.punk` to update
-`src/schema.sql` using the `punk-migration` skill. Every table declares
+define the schema. Run `punk check --schema src/Main.punk` after changing a
+query or table. It updates `src/capabilities.json` and `src/schema.sql`.
+Use the `punk-migration` skill for table changes. Every table declares
 all four policies. Mention policy changes in the PR. Use the query language
 or parameterized `Sql.query` for SQL.
 

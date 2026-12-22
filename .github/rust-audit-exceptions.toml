@@ -103,24 +103,3 @@ id = "RUSTSEC-2026-0592"
 lockfiles = ["platforms/server/hermit/vendor/hermit-rs/kernel/Cargo.lock"]
 reason = "url (via the kernel's build dependency built -> git2) runs only in the kernel's build script, on the local repository's remote URLs; nothing of it is linked into the kernel."
 review_by = 2027-03-31
-
-[[exception]]
-id = "RUSTSEC-2026-0649"
-lockfiles = ["platforms/server/microvm/Cargo.lock"]
-reason = "serde_json 1.0.153 in the microVM node runtime; the update needs a cackle build permission and a new attack-surface report, tracked in #378."
-review_by = 2027-01-15
-issue = 378
-
-[[exception]]
-id = "RUSTSEC-2026-0650"
-lockfiles = ["platforms/server/microvm/Cargo.lock"]
-reason = "serde_json 1.0.153 in the microVM node runtime; the update needs a cackle build permission and a new attack-surface report, tracked in #378."
-review_by = 2027-01-15
-issue = 378
-
-[[exception]]
-id = "RUSTSEC-2026-0659"
-lockfiles = ["platforms/server/microvm/Cargo.lock"]
-reason = "serde_json 1.0.153 in the microVM node runtime; the update needs a cackle build permission and a new attack-surface report, tracked in #378."
-review_by = 2027-01-15
-issue = 378

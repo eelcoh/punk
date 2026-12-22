@@ -118,6 +118,7 @@ allow_unsafe = true
 [pkg.serde_json]
 build.allow_apis = [
     "env",
+    "fs",
 ]
 allow_unsafe = true
 

@@ -1,0 +1,20 @@
+module Main exposing (main!)
+
+import Platform.Stdout
+
+
+double : Int -> Int
+double x =
+    x * 2
+
+
+main! : List Str => {}
+main! _ =
+    [1, 2, 3]
+        |> List.map double
+        |> List.map String.fromInt
+        |> String.join ", "
+        |> Stdout.line!
+
+
+expect double 21 == 42

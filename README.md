@@ -12,35 +12,115 @@ capabilities a platform hands out, and errors that `punk check --json` gives
 to an agent with a code and a place. What that does and doesn't protect
 against, threat by threat, is in [docs/security.md](docs/security.md).
 
-Underneath is a small language for real applications: Elm's syntax and
-habits (whitespace, `f a b`, `|>`, `case ... of`, `Maybe`, hand-written JSON
-decoders), compiled by the Roc compiler, on platforms whose hosts are Rust
-(on [ambit](https://github.com/eelcoh/ambit)). The aim: if it compiles, it
-runs.
+Underneath is a small language for real applications: the syntax and
+habits of [Elm](https://elm-lang.org) (whitespace, `f a b`, `|>`,
+`case ... of`, `Maybe`, hand-written JSON decoders, The Elm Architecture),
+compiled by the [Roc](https://www.roc-lang.org) compiler, on platforms whose
+hosts are Rust (on [ambit](https://github.com/eelcoh/ambit)). The aim: if it
+compiles, it runs.
 
 The language and its command are called `punk`, and its files end in
 `.punk`. "punk-lang" is the name to search for. It started as "punkroc", a
 name that points at Roc, the compiler it is built on, and was later cut short
 to `punk`.
 
+An app is a folder with a `punk.toml`, which names the platform and what the
+app may do, and its modules:
+
+<!-- readme-sample: examples/readme/punk.toml -->
+```toml
+# The README's first sample (test/readme.sh keeps the two the same).
+
+[app]
+name = "readme"
+platform = "cli"
+main = "src/Main.punk"
+
+[capabilities]
+files = "none"
+```
+
+<!-- readme-sample: examples/readme/src/Main.punk -->
 ```elm
-app [main!] { Platform: platform "cli" }
+module Main exposing (main!)
 
 import Platform.Stdout
 
 
-double : I64 -> I64
+double : Int -> Int
 double x =
     x * 2
 
 
+main! : List Str => {}
 main! _ =
     [1, 2, 3]
         |> List.map double
-        |> List.map I64.toStr
-        |> Str.joinWith ", "
+        |> List.map String.fromInt
+        |> String.join ", "
         |> Stdout.line!
+
+
+expect double 21 == 42
 ```
+
+`punk run` prints `2, 4, 6`, and `punk test` runs the `expect`.
+
+On the server platform a table and its policy are part of the program, and a
+query is a pipeline over it that the compiler checks and Postgres runs under
+row-level security (from [the tutorial's notes API](docs/tutorial/src/notes-api.md)):
+
+<!-- readme-sample: examples/tutorial/notes/src/Main.punk#table -->
+```elm
+type alias Note =
+    { id : Uuid
+    , title : Str
+    , body : Str
+    , created : Posix
+    }
+
+
+-- The notes, one row each. Everyone may do everything: this API has no
+-- users yet.
+table notes : Note
+    key id
+    read everyone
+    insert everyone
+    update everyone
+    delete everyone
+```
+
+<!-- readme-sample: examples/tutorial/notes/src/Main.punk#queries -->
+```elm
+allNotes : Db.Query (List Note)
+allNotes =
+    notes
+        |> Db.sortByDescending (fn note = note.created)
+        |> Db.all
+
+
+findNote : Uuid -> Db.Query (Maybe Note)
+findNote id =
+    notes
+        |> Db.filter (fn note = note.id == id)
+        |> Db.first
+
+
+removeNote : Uuid -> Db.Query Int
+removeNote id =
+    notes
+        |> Db.filter (fn note = note.id == id)
+        |> Db.delete
+```
+
+## Platforms
+
+| Platform | For | Status |
+| --- | --- | --- |
+| `cli` | command-line programs and scripts | ready |
+| `server` | JSON APIs on Postgres or Mongo, as a container or a Hermit unikernel ([security](docs/security.md), [ADR 0020](docs/adr/0020-microvm-deployment.md)) | ready |
+| `tui` | terminal apps in The Elm Architecture, drawn with an `Element` layer ported from elm-ui ([ADR 0027](docs/adr/0027-shared-element-ui-layer.md)) | ready |
+| web | the same `Element` layer in the browser, through WebAssembly | planned; a [notebook prototype](docs/tutorial/src/notebook.md) runs punk in the browser today |
 
 ## Install
 
@@ -57,7 +137,8 @@ the download against the release's `SHA256SUMS` first. On an Intel Mac,
 [build from source](#build-the-compiler-from-source) with Zig 0.17.1 and Rust
 (no prebuilt `macos-x86_64` release archive is published). `PUNK_VERSION`,
 `PUNK_HOME` and `PUNK_BIN_DIR` change what and where (see `install.sh`).
-Releases are made by `.github/workflows/release.yml` on a `v*` tag.
+Releases are made by `.github/workflows/release.yml` on a `v*` tag; what
+changed in each is in the [CHANGELOG](CHANGELOG.md).
 
 Then make an app or a package with its `AGENTS.md` and punk's skills:
 
@@ -86,8 +167,20 @@ Postgres wiring, migrations and database-backed tests.
 `punk new package my-library` creates a library with a public API test.
 A build from this repository uses its in-tree platforms.
 
-For VS Code there is an extension in `editors/vscode/`: highlighting,
-`punk fmt` on save, and the problems of `punk check --json`.
+For VS Code there is an extension in `editors/vscode/` (and as a `.vsix` with
+each release): highlighting, `punk fmt` on save, and the problems of
+`punk check --json`.
+
+## Learn it, or let an agent write it
+
+- [The tutorial](docs/tutorial/src/introduction.md) goes from zero to a JSON
+  API on Postgres, in a container and as a unikernel, and then to a terminal
+  app.
+- [`llms.txt`](src/punk/llms.txt) is the language reference for agents; a
+  release installs it as `~/.punk/llms.txt`.
+- [`skills/`](skills/README.md) holds an agent skill per kind of task, and
+  every `punk new` app gets an `AGENTS.md`.
+- [The ADRs](docs/adr/README.md) record why punk is the way it is.
 
 ## Toolchains by role
 
@@ -127,13 +220,17 @@ zig-out/bin/punk fmt examples/elm.punk
 | `src/punk/roc/` | the seam with the Roc compiler (the only code here that knows Roc's) |
 | `src/punk/llms.txt` | the language reference for agents |
 | `platforms/cli`, `server`, `tui` | the platforms: their API and their Rust host |
+| `platforms/ui` | the `Element` layer the UI platforms share: its modules and the layout rules |
+| `platforms/browser` | an early browser platform (WebAssembly): a counter, and what the notebook prototype runs on |
 | `packages/json` | Elm-style `Json.Decode` / `Json.Encode` |
 | `examples/` | example apps, and the golden tests' programs |
 | `skills/`, `templates/` | agent skills per task (`SKILL.md`), and an `AGENTS.md` per platform for new apps |
+| `docs/adr/` | the architecture decisions |
 | `docs/security.md` | the security model: trust boundaries, what punk promises per threat and per deployment target, known gaps |
 | `docs/tutorial/` | the tutorial (mdBook; its code is included from `examples/`) |
 | `docs/site/` | the homepage and the GitHub Pages build |
 | `editors/vscode/` | the VS Code extension ([README](editors/vscode/README.md)) |
+| `bench/agent/` | a benchmark of agents changing the same app in punk, TypeScript and Go |
 | `install.sh`, `tools/release/` | installing a release, and packing one |
 | `tools/new/` | `punk new`: the new app per platform |
 | `test/` | golden tests, setup of the hosts, everything CI runs (`test/ci.sh`) |
@@ -154,6 +251,25 @@ branch: upstream Roc plus a few marked places where it calls punk's seam.
 Twice a month CI merges upstream Roc into that branch, runs all of punk's
 tests with it, and opens a PR here that moves the pin, only when they pass.
 Nothing goes to upstream Roc (roc-lang/roc): no PRs, issues or comments.
+
+## Credits
+
+punk stands on other people's work. It credits their designs; none of them
+endorses punk.
+
+- **[Elm](https://elm-lang.org)**, by Evan Czaplicki: the syntax, the habits,
+  The Elm Architecture and the tone of the error messages. When in doubt, punk
+  follows Elm.
+- **Acadia**, also by Evan Czaplicki: the idea behind punk's query language,
+  queries as typed pipelines in the language instead of SQL in strings
+  ([Rethinking database programming](https://acadia.engineering/blog/rethinking-database-programming)).
+- **[elm-ui](https://github.com/mdgriffith/elm-ui)**, by Matthew Griffith:
+  the `Element` API that punk's terminal apps draw with, and later its web
+  apps.
+- **[Roc](https://www.roc-lang.org)**: the compiler that punk's translator
+  sits in front of (see [Roc](#roc) above).
+- **[ambit](https://github.com/eelcoh/ambit)**: the Rust runtime the
+  platforms' hosts are built on.
 
 ## License
 

@@ -1,0 +1,9 @@
+# The README's first sample (test/readme.sh keeps the two the same).
+
+[app]
+name = "readme"
+platform = "cli"
+main = "src/Main.punk"
+
+[capabilities]
+files = "none"

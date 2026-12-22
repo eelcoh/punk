@@ -162,12 +162,19 @@ expected=$((8 + 20 * bursts))
 count_overflows() { grep -c "the request overflowed its stack" "$1" || true; }
 overflows=$(count_overflows "$log")
 at_once=$overflows
+counted_at=$(date -u +%H:%M:%S.%N)
 waited=0
 while [ "$overflows" -lt "$expected" ] && [ "$waited" -lt 10 ]; do
     sleep 1
     waited=$((waited + 1))
     overflows=$(count_overflows "$log")
 done
+if [ "$at_once" != "$expected" ]; then
+    # Diagnosis for #281: the lines that came late, last in the file, with the guest's
+    # timestamps, next to the ones before them and the host's clock when the count started.
+    echo "--- late overflow lines: $at_once of $expected at $counted_at (host UTC); the last ones:"
+    grep "the request overflowed its stack" "$log" | tail -n $((expected - at_once + 4)) | cut -c1-80
+fi
 if [ "$overflows" != "$expected" ]; then
     first=$overflows
     kill "$pid" 2>/dev/null || true

@@ -824,14 +824,17 @@ fn compiled_app_imports_only_shimmed_host_symbols() {
     use std::process::Command;
 
     let archive = env!("PUNK_APP_ARCHIVE");
+    // POSIX output (`nm -P`): `name type [value size]` per symbol, the same on
+    // GNU and Apple `nm` (#373). Apple's `nm -u` prints names only, without the
+    // type column, so the undefined symbols are picked by type here instead.
     let output = Command::new("nm")
-        .arg("-u")
+        .arg("-P")
         .arg(archive)
         .output()
-        .expect("run nm -u on compiled libapp.a");
+        .expect("run nm -P on compiled libapp.a");
     assert!(
         output.status.success(),
-        "nm -u failed: {}",
+        "nm -P failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     let shimmed: BTreeSet<&str> = punk_server::host_entry_symbols().iter().copied().collect();
@@ -839,10 +842,11 @@ fn compiled_app_imports_only_shimmed_host_symbols() {
     let mut imported = BTreeSet::new();
     for line in stdout.lines() {
         let mut parts = line.split_whitespace();
-        let Some(kind) = parts.next() else {
+        // A member header (`libapp.a[app.o]:`) has no type column.
+        let Some(sym) = parts.next() else {
             continue;
         };
-        let Some(sym) = parts.next() else {
+        let Some(kind) = parts.next() else {
             continue;
         };
         if !matches!(kind, "U" | "w") {
@@ -860,6 +864,10 @@ fn compiled_app_imports_only_shimmed_host_symbols() {
             "compiled Roc app imports host symbol `{sym}` which is missing from HOST_ENTRY_SYMBOLS"
         );
     }
+    assert!(
+        !imported.is_empty(),
+        "parsed no host imports from `nm -P {archive}`; its output format may have changed:\n{stdout}"
+    );
     assert!(
         imported.contains("roc_alloc") && imported.contains("roc_crashed"),
         "expected standard runtime imports in libapp.a, found: {imported:?}"

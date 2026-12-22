@@ -25,6 +25,7 @@
 
 ### Testing
 
+- **The server ABI symbol test reads `nm -P` ([#373](https://github.com/eelcoh/punk/issues/373)).** Apple's `nm -u` prints names without the type column, so the test found no imports on macOS. It now uses POSIX output on both platforms and fails if it parses no imports at all.
 - **Compiled apps run under valgrind in CI ([#354](https://github.com/eelcoh/punk/issues/354)).** `sh test/memcheck.sh` runs the TUI fixtures, the catalog, the shortener and the server ABI test under valgrind, with a double-free canary that must fail. The `memcheck` job runs on PRs that touch the Roc pin, the translator or a platform, and before the upstream Roc sync pins a new Roc.
 
 ## v0.1.10 (2026-12-22)

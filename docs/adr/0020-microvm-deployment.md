@@ -98,7 +98,9 @@ pending a measured libkrun + crun baseline. This proposal selects a
 candidate to evaluate and leaves the deployment default open. Hermit links the
 application into a smaller guest with a reduced kernel surface. Libkrun
 reuses the existing Linux executable and OCI packaging and brings a Linux
-guest kernel. Keep the existing QEMU deployment available. Select a default
+guest kernel. Keep the existing QEMU deployment available (superseded by
+[the amendment "two deployment routes"](#amendment-two-deployment-routes),
+as is the open default). Select a default
 after measuring both candidates and verifying their database and lifecycle
 behavior. Eelco decides at ADR acceptance.
 

@@ -1,0 +1,126 @@
+# Advisories that the Rust dependency scan (.github/workflows/rust-audit.yml,
+# .github/scripts/rust_audit.py) accepts for now. Each entry needs:
+#
+#   id         the RustSec advisory ID
+#   reason     why it is acceptable until the review date
+#   review_by  a date (YYYY-MM-DD); after it the scan fails until someone
+#              reviews the entry and moves the date or removes it
+#   lockfiles  optional paths or globs (relative to the repository root);
+#              without it the exception applies to every lock file
+#   issue      optional issue number that tracks the fix
+#
+# Keep entries narrow: name the lock file, and prefer a short review date.
+# Only vulnerabilities need an entry; unsound and unmaintained warnings are
+# listed in the report without failing the scan.
+
+# The vendored Hermit kernel's own workspace lock file
+# (platforms/server/hermit/vendor/hermit-rs/kernel/Cargo.lock) also locks its
+# `xtask` build tool and the kernel's build dependencies. The hermit crate's
+# build script runs `xtask build` with `--no-default-features`, which leaves
+# out the optional `ureq`/rustls downloader and `ovmf-prebuilt` (tar), so
+# these crates are never compiled in a punk build. They follow upstream
+# hermit-rs; recheck when the vendored kernel is updated.
+[[exception]]
+id = "RUSTSEC-2026-0285"
+lockfiles = ["platforms/server/hermit/vendor/hermit-rs/kernel/Cargo.lock"]
+reason = "rustls is only reached through xtask's optional ureq feature, not built by punk."
+review_by = 2027-03-31
+
+[[exception]]
+id = "RUSTSEC-2026-0346"
+lockfiles = ["platforms/server/hermit/vendor/hermit-rs/kernel/Cargo.lock"]
+reason = "rustls is only reached through xtask's optional ureq feature, not built by punk."
+review_by = 2027-03-31
+
+[[exception]]
+id = "RUSTSEC-2026-0348"
+lockfiles = ["platforms/server/hermit/vendor/hermit-rs/kernel/Cargo.lock"]
+reason = "rustls is only reached through xtask's optional ureq feature, not built by punk."
+review_by = 2027-03-31
+
+[[exception]]
+id = "RUSTSEC-2026-0349"
+lockfiles = ["platforms/server/hermit/vendor/hermit-rs/kernel/Cargo.lock"]
+reason = "rustls is only reached through xtask's optional ureq feature, not built by punk."
+review_by = 2027-03-31
+
+[[exception]]
+id = "RUSTSEC-2026-0049"
+lockfiles = ["platforms/server/hermit/vendor/hermit-rs/kernel/Cargo.lock"]
+reason = "rustls-webpki is only reached through xtask's optional ureq feature, not built by punk."
+review_by = 2027-03-31
+
+[[exception]]
+id = "RUSTSEC-2026-0098"
+lockfiles = ["platforms/server/hermit/vendor/hermit-rs/kernel/Cargo.lock"]
+reason = "rustls-webpki is only reached through xtask's optional ureq feature, not built by punk."
+review_by = 2027-03-31
+
+[[exception]]
+id = "RUSTSEC-2026-0099"
+lockfiles = ["platforms/server/hermit/vendor/hermit-rs/kernel/Cargo.lock"]
+reason = "rustls-webpki is only reached through xtask's optional ureq feature, not built by punk."
+review_by = 2027-03-31
+
+[[exception]]
+id = "RUSTSEC-2026-0104"
+lockfiles = ["platforms/server/hermit/vendor/hermit-rs/kernel/Cargo.lock"]
+reason = "rustls-webpki is only reached through xtask's optional ureq feature, not built by punk."
+review_by = 2027-03-31
+
+[[exception]]
+id = "RUSTSEC-2026-0382"
+lockfiles = ["platforms/server/hermit/vendor/hermit-rs/kernel/Cargo.lock"]
+reason = "rustls-webpki is only reached through xtask's optional ureq feature, not built by punk."
+review_by = 2027-03-31
+
+[[exception]]
+id = "RUSTSEC-2026-0381"
+lockfiles = ["platforms/server/hermit/vendor/hermit-rs/kernel/Cargo.lock"]
+reason = "webpki-roots is only reached through xtask's optional ureq feature, not built by punk."
+review_by = 2027-03-31
+
+[[exception]]
+id = "RUSTSEC-2026-0067"
+lockfiles = ["platforms/server/hermit/vendor/hermit-rs/kernel/Cargo.lock"]
+reason = "tar is only reached through xtask's optional ovmf-prebuilt feature, not built by punk."
+review_by = 2027-03-31
+
+[[exception]]
+id = "RUSTSEC-2026-0068"
+lockfiles = ["platforms/server/hermit/vendor/hermit-rs/kernel/Cargo.lock"]
+reason = "tar is only reached through xtask's optional ovmf-prebuilt feature, not built by punk."
+review_by = 2027-03-31
+
+[[exception]]
+id = "RUSTSEC-2026-0418"
+lockfiles = ["platforms/server/hermit/vendor/hermit-rs/kernel/Cargo.lock"]
+reason = "libz-sys (via the kernel's build dependency built -> git2) runs only in the kernel's build script on the build machine; nothing of it is linked into the kernel."
+review_by = 2027-03-31
+
+[[exception]]
+id = "RUSTSEC-2026-0592"
+lockfiles = ["platforms/server/hermit/vendor/hermit-rs/kernel/Cargo.lock"]
+reason = "url (via the kernel's build dependency built -> git2) runs only in the kernel's build script, on the local repository's remote URLs; nothing of it is linked into the kernel."
+review_by = 2027-03-31
+
+[[exception]]
+id = "RUSTSEC-2026-0649"
+lockfiles = ["platforms/server/microvm/Cargo.lock"]
+reason = "serde_json 1.0.153 in the microVM node runtime; the update needs a cackle build permission and a new attack-surface report, tracked in #378."
+review_by = 2027-01-15
+issue = 378
+
+[[exception]]
+id = "RUSTSEC-2026-0650"
+lockfiles = ["platforms/server/microvm/Cargo.lock"]
+reason = "serde_json 1.0.153 in the microVM node runtime; the update needs a cackle build permission and a new attack-surface report, tracked in #378."
+review_by = 2027-01-15
+issue = 378
+
+[[exception]]
+id = "RUSTSEC-2026-0659"
+lockfiles = ["platforms/server/microvm/Cargo.lock"]
+reason = "serde_json 1.0.153 in the microVM node runtime; the update needs a cackle build permission and a new attack-surface report, tracked in #378."
+review_by = 2027-01-15
+issue = 378

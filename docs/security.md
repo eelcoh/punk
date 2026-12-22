@@ -412,7 +412,32 @@ A dependency, the compiler or the toolchain is replaced or changes under us.
     full commit SHA, and the CI Postgres service image in `punk.yml` is pinned
     by digest. `.github/dependabot.yml` schedules weekly update PRs (with a
     3-day cooldown) for `github-actions` and `docker`.
+- **Known vulnerabilities.** `.github/workflows/rust-audit.yml` checks
+  every committed Rust lock file (`Cargo.lock` and the `Cargo.lock.in`
+  templates of `punk new`, found with `git ls-files`) against the RustSec
+  advisory database with `cargo audit` (pinned by version and SHA-256). It
+  runs on PRs that change a lock file, a manifest or a `vendor/` directory,
+  and weekly; the weekly run keeps one open issue, "Rust dependency
+  advisories (weekly scan)", up to date. `cargo audit` skips path
+  dependencies, so the crates vendored for Hermit are also checked by their
+  upstream crates.io name and version. The vendored Hermit kernel is checked
+  that way too, and the same run reads the published GitHub advisories for
+  `hermit-os/kernel`, `hermit-os/hermit-rs` and the `hermit`/`hermit-kernel`
+  crates. A vulnerability fails the check unless
+  `.github/rust-audit-exceptions.toml` lists it with a reason and a review
+  date (optionally for named lock files only); an expired exception fails
+  it too. Unsound and unmaintained crates are reported without failing.
+  `sh test/rust-audit.sh` proves that a vulnerable registry crate, a
+  vulnerable vendored crate and an expired exception fail it.
 - **Not covered.**
+  - The vulnerability check knows only published advisories, and it matches
+    a vendored crate by the upstream version it was copied from: a bug that
+    punk's own patch adds, or an advisory fixed upstream only in a later
+    version than the advisory states, is not seen. It reads lock files, so a
+    lock file that over-approximates (the Hermit kernel's also locks its
+    `xtask` tool) needs a judgement, recorded as an exception. ambit's
+    dependencies are covered through punk's lock files; ambit's own lock
+    files are not scanned yet (a follow-up in eelcoh/ambit).
   - `SHA256SUMS` comes from the same release as the archive: it catches a
     broken download, not a replaced release tag (though `install.sh` itself
     is pinned by SHA-256 in the `Dockerfile`).

@@ -2542,8 +2542,7 @@ test "fmt: then on its own line after a multi-line if condition (#192)" {
 test "fmt: a bracket continued at column 1 gets no blank lines (#261)" {
     // List pattern, found by the translator fuzzer (seed 426); note the
     // trailing space after the comma.
-    try checkFormat(
-        "f args =\n    case args of\n        [\"--name\", \nname] ->\n            nameimport \n\n        _ ->\n            x\n",
+    try checkFormat("f args =\n    case args of\n        [\"--name\", \nname] ->\n            nameimport \n\n        _ ->\n            x\n",
         \\f args =
         \\    case args of
         \\        [ "--name"
@@ -2555,8 +2554,7 @@ test "fmt: a bracket continued at column 1 gets no blank lines (#261)" {
         \\
     );
     // Tuple pattern of the same shape.
-    try checkFormat(
-        "f args =\n    case args of\n        (\"--name\", \nname) ->\n            n\n\n        _ ->\n            x\n",
+    try checkFormat("f args =\n    case args of\n        (\"--name\", \nname) ->\n            n\n\n        _ ->\n            x\n",
         \\f args =
         \\    case args of
         \\        ( "--name"
@@ -6392,4 +6390,75 @@ test "project: a sibling of the app sees the project's platform (#339)" {
     const cwd_root = Files{ .entries = &.{.{ "./punk.toml", "[app]\nplatform = \"pf/main.roc\"\nmain = \"Main.punk\"\n" }} };
     const cwd_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&cwd_root)), .read = Files.read };
     try std.testing.expectEqual(mod.project.Role.module, (try mod.project.contextOf(a, "Ui/View.punk", "Ui", cwd_reader)).role);
+}
+
+test "names: P701 for a missing module, P707 for an import cycle, codes on name errors (ADR 0029)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = Files{ .entries = &.{
+        .{ "cyc/Main.punk", "module Main exposing (one)\n\nimport Other\n\none : Int\none =\n    1\n" },
+        .{ "cyc/Other.punk", "module Other exposing (two)\n\nimport Third\n\ntwo : Int\ntwo =\n    2\n" },
+        .{ "cyc/Third.punk", "module Third exposing (three)\n\nimport Main\n\nthree : Int\nthree =\n    3\n" },
+        .{ "ok/Math.punk", "module Math exposing (double)\n\ndouble : Int -> Int\ndouble x =\n    x * 2\n\nsecret : Int\nsecret =\n    1\n" },
+    } };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+
+    // P701: the module isn't a file of the program.
+    const missing = "module Main exposing (x)\n\nimport Nope\n\nx : Int\nx =\n    1\n";
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "ok/Main.punk", missing, reader));
+    const missing_err = (try mod.syntaxError(a, "ok/Main.punk")).?;
+    try std.testing.expect(std.mem.find(u8, missing_err, "P701: there is no module Nope: no file Nope.punk") != null);
+
+    // An existing module is fine.
+    const fine = "module Main exposing (x)\n\nimport Math\n\nx : Int\nx =\n    Math.double 1\n";
+    _ = try mod.toRocWith(a, "ok/Main.punk", fine, reader);
+
+    // P702 / P703 on qualified names.
+    const unknown = "module Main exposing (x)\n\nimport Math\n\nx : Int\nx =\n    Math.triple 1\n";
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "ok/Main.punk", unknown, reader));
+    try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "ok/Main.punk")).?, "P702: Math has no triple") != null);
+    const hidden = "module Main exposing (x)\n\nimport Math\n\nx : Int\nx =\n    Math.secret\n";
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "ok/Main.punk", hidden, reader));
+    try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "ok/Main.punk")).?, "P703: Math does not expose secret") != null);
+
+    // A built-in module needs no import.
+    const dict = "module Main exposing (x)\n\nimport Dict\n\nx : Int\nx =\n    1\n";
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "ok/Main.punk", dict, reader));
+    try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "ok/Main.punk")).?, "P701: Dict is built in, so it needs no import") != null);
+
+    // P703 through an exposing list, and P705 for two imports with one alias.
+    const exposed = "module Main exposing (x)\n\nimport Math exposing (secret)\n\nx : Int\nx =\n    1\n";
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "ok/Main.punk", exposed, reader));
+    try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "ok/Main.punk")).?, "P703: Math does not expose secret") != null);
+    const clash = "module Main exposing (x)\n\nimport Math\nimport Other as Math\n\nx : Int\nx =\n    1\n";
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "ok/Main.punk", clash, reader));
+    try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "ok/Main.punk")).?, "P705: both 'import Math' and 'import Other' bind 'Math'") != null);
+
+    // P707: Main imports Other, which imports Third, which imports Main.
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "cyc/Main.punk", fs.entries[0][1], reader));
+    const cycle_err = (try mod.syntaxError(a, "cyc/Main.punk")).?;
+    try std.testing.expect(std.mem.find(u8, cycle_err, "P707: the imports go round in a circle: Main.punk imports Other.punk, which imports Third.punk, which imports Main.punk") != null);
+}
+
+test "names: imports nested deeper than punk follows fail closed (P707)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // M0 imports M1, ..., M10 imports nothing: deeper than max_depth (8).
+    var entries: [11][2][]const u8 = undefined;
+    for (&entries, 0..) |*entry, i| {
+        entry[0] = try std.fmt.allocPrint(a, "deep/M{d}.punk", .{i});
+        entry[1] = if (i < 10)
+            try std.fmt.allocPrint(a, "module M{d} exposing (v)\n\nimport M{d}\n\nv : Int\nv =\n    M{d}.v\n", .{ i, i + 1, i + 1 })
+        else
+            "module M10 exposing (v)\n\nv : Int\nv =\n    1\n";
+    }
+    const fs = Files{ .entries = &entries };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "deep/M0.punk", entries[0][1], reader));
+    const err = (try mod.syntaxError(a, "deep/M0.punk")).?;
+    try std.testing.expect(std.mem.find(u8, err, "P707: the imports nest deeper than 8 modules") != null);
+    // A chain within the limit is fine.
+    _ = try mod.toRocWith(a, "deep/M5.punk", entries[5][1], reader);
 }

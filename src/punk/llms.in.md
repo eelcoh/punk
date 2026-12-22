@@ -563,6 +563,11 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P503` | a `server` app with an inline `app [...]` header has no `punk.toml` next to it (ADR 0012): apply the fix to create a minimal zero-capability `punk.toml`, or run `punk check --schema <file>` |
 | `P504` | a Postgres query needs an IR entry in `capabilities.json`. Run `punk check --schema` on the app's entry file |
 | `P601` | a warning: the module imports the tui platform's deprecated `View`, which goes away in the next release. Port the view to `Element`; the fix annotates it as `Element msg` and imports `Element`, and the `View` functions still build one |
+| `P701` | an import names no module: no `.punk` file of the program has that name, and no package or platform gives it. Check the spelling and the folder |
+| `P702` | a qualified name (`Catalog.entries`) that its module doesn't define |
+| `P703` | a qualified name, or a name in `exposing`, that its module doesn't expose: add it to that module's `exposing` list (`Shape(..)` for the tags) |
+| `P705` | two imports bind the same name: give one of them its own `as` alias |
+| `P707` | the imports go round in a circle (A imports B, which imports A): move what both need into a module of its own |
 | `roc/<title>` | a problem the type checker found, such as `roc/type-mismatch`, `roc/name-not-in-scope`, `roc/missing-method` |
 
 `fix` is null, or a change that fixes the problem when there is exactly one

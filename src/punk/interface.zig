@@ -50,6 +50,10 @@ pub const Interface = struct {
     migrations: []const migrate.MigrateDecl = &.{},
     /// The fields of the user that the policies of those tables look at.
     db_user: []const query.UserField = &.{},
+    /// Set when reading the module led back to a module that was already
+    /// being read: the message of the import cycle (P707), which the
+    /// importing module reports.
+    cycle: ?[]const u8 = null,
 
     /// A table of the program, and whether the module itself declares it.
     pub const Shared = struct { table: *const query.Table, own: bool };

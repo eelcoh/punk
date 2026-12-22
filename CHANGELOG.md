@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Compiler
+
+- **Name errors fail closed, with codes ([ADR 0029](docs/adr/0029-project-model-and-name-resolution.md), [#387](https://github.com/eelcoh/punk/issues/387)).** An import of a module that isn't there is `P701` (it was Roc's "file not found" for a `.roc` file), and modules that import each other in a circle are `P707`, with the chain of files. The existing errors for a qualified name its module doesn't define or expose, and for two imports with the same alias, now carry the codes `P702`, `P703` and `P705`.
+
 ### Server API
 
 - **Postgres pagination follows Elm ([#309](https://github.com/eelcoh/punk/issues/309)).** `Db.take` with a nonpositive count gives an empty list. `Db.drop` with a nonpositive count leaves the rows intact.

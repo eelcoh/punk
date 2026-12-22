@@ -52,6 +52,8 @@ pub fn run(init: std.process.Init, compiler: []const u8, args: []const []const u
         } else args[0],
         else => fail("expected at most one .punk file\n\n" ++ usage, .{}),
     };
+    // Fixes only write inside the directory punk fix runs in: the project.
+    const root = cwd.realPathFileAlloc(io, ".", arena) catch |err| fail("the current directory: {s}", .{@errorName(err)});
     var changed: std.StringArrayHashMapUnmanaged(void) = .empty;
     var applied: usize = 0;
     var left: usize = 0;
@@ -71,6 +73,8 @@ pub fn run(init: std.process.Init, compiler: []const u8, args: []const []const u
             try gop.value_ptr.append(arena, e);
         }
         var any = false;
+        for (by_file.keys()) |target| if (!try inside(arena, io, root, target))
+            fail("the fix '{s}' would change {s}, which is outside {s}; punk fix only changes the files of the project it runs in", .{ fix.title, target, root });
         for (by_file.keys(), by_file.values()) |target, edits| {
             const old = cwd.readFileAlloc(io, target, arena, .limited(16 * 1024 * 1024)) catch |err| switch (err) {
                 error.FileNotFound => "",
@@ -98,13 +102,40 @@ pub fn run(init: std.process.Init, compiler: []const u8, args: []const []const u
     if (left > 0) std.debug.print("punk fix: {d} {s} left without a fix punk can apply by itself; run punk check\n", .{ left, plural(left, "problem", "problems") });
 }
 
+/// Whether `target` (relative to the current directory, or absolute) is
+/// in `root` (a real path), after symbolic links: a fix must not reach a
+/// package cache, a file above the project, or one a link points out of it.
+/// A file that doesn't exist yet counts by its folder, which must exist.
+fn inside(arena: Allocator, io: std.Io, root: []const u8, target: []const u8) !bool {
+    const cwd = std.Io.Dir.cwd();
+    const real = cwd.realPathFileAlloc(io, target, arena) catch |err| switch (err) {
+        error.FileNotFound => blk: {
+            const base = std.fs.path.basename(target);
+            if (base.len == 0 or std.mem.eql(u8, base, "..") or std.mem.eql(u8, base, ".")) return false;
+            const dir = std.fs.path.dirname(target) orelse ".";
+            const real_dir = cwd.realPathFileAlloc(io, dir, arena) catch return false;
+            break :blk try std.fs.path.join(arena, &.{ real_dir, base });
+        },
+        else => return false,
+    };
+    return within(root, real);
+}
+
+/// Whether the real path `path` is `root` or below it.
+fn within(root: []const u8, path: []const u8) bool {
+    if (!std.mem.startsWith(u8, path, root)) return false;
+    if (path.len == root.len) return true;
+    return path[root.len] == '/' or (root.len > 0 and root[root.len - 1] == '/');
+}
+
 const usage =
     \\Usage: punk fix               Fix the app of punk.toml
     \\       punk fix FILE.punk     Fix a .punk file and the modules it imports
     \\
     \\Applies every fix that `punk check --json` marks as machine-applicable
     \\(such as `as` for an import used by its short name, P602), then formats
-    \\the files it changed.
+    \\the files it changed. It only changes files inside the current
+    \\directory: run it in the project.
     \\
 ;
 
@@ -206,6 +237,14 @@ fn writeOut(io: std.Io, text: []const u8) !void {
 fn fail(comptime fmt: []const u8, args: anytype) noreturn {
     std.debug.print("punk: " ++ fmt ++ "\n", args);
     std.process.exit(1);
+}
+
+test "within: a path below the root, not one beside it" {
+    try std.testing.expect(within("/p/app", "/p/app/src/Main.punk"));
+    try std.testing.expect(within("/p/app", "/p/app"));
+    try std.testing.expect(!within("/p/app", "/p/app2/Main.punk"));
+    try std.testing.expect(!within("/p/app", "/p/Main.punk"));
+    try std.testing.expect(within("/", "/x"));
 }
 
 test "apply: edits from the last to the first, and the text they replace" {

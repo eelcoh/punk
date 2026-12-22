@@ -40,4 +40,17 @@ fi
 cd "$work/app"
 "$punk" check src/Main.punk > "$work/check.txt" 2>&1 || { echo "punk-fix: the fixed app doesn't check clean" >&2; cat "$work/check.txt" >&2; exit 1; }
 "$punk" fix 2>&1 | grep -q "nothing to fix" || { echo "punk-fix: a second punk fix still found something" >&2; exit 1; }
+# A fix outside the directory punk fix runs in is refused, and changes nothing.
+mkdir "$work/elsewhere"
+sed 's/^import Platform.Element as Element$/import Platform.Element/' src/View.punk > src/View.tmp
+mv src/View.tmp src/View.punk
+cp src/View.punk "$work/view-before"
+cd "$work/elsewhere"
+if "$punk" fix ../app/src/Main.punk > "$work/escape.txt" 2>&1; then
+    echo "punk-fix: punk fix changed a file outside the directory it runs in" >&2
+    cat "$work/escape.txt" >&2
+    exit 1
+fi
+grep -q "outside" "$work/escape.txt" || { cat "$work/escape.txt" >&2; exit 1; }
+cmp -s "$work/view-before" "$work/app/src/View.punk" || { echo "punk-fix: a refused fix still changed View.punk" >&2; exit 1; }
 echo "ok   punk fix: P602 in examples/catalog, fixed back to the original"

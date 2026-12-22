@@ -126,9 +126,16 @@ front of them. They no longer split strings or look in maps by text. When
 the translator meets a name that has no symbol, that is a compiler bug, and
 it stops with an internal error. It never writes the name out unchanged.
 
-Scopes are explicit: a local binding shadows a top-level name only where the
-language allows it. Upstream Roc now forbids shadowing a top-level name
-(#258), and punk follows that.
+Scopes are explicit, and the rule for shadowing is this: a local binding (a
+function argument, a `let`, a pattern in `case`, a lambda argument) may not
+have the name of a top-level definition of its module, or of a name brought
+in by `exposing`. Upstream Roc forbids shadowing a top-level name (#258), and
+Elm reports it too. The resolver reports it as P709, with the place of both
+bindings. This is the check that
+[#273](https://github.com/eelcoh/punk/issues/273) asks for; it lands with the
+resolver in step (b). Locals may shadow other locals in nested scopes only
+where Roc allows it; the resolver follows Roc there, because Roc rejects
+the rest anyway.
 
 ### 3. Module interfaces carry types
 
@@ -157,15 +164,24 @@ Eelco decided this on 2026-12-22: when in doubt, follow Elm.
 - An alias must not be the name of another import or of another module the
   program imports (P705). Two imports must not expose the same unqualified
   name, and an exposed name must not clash with a top-level name of the
-  module (P704). Elm reports both of these.
+  module (P704).
+- **A deliberate deviation from Elm.** Elm reports an ambiguous unqualified
+  name only where it is *used*. P704 reports the clash at the import, even
+  when the name is never used. A name with two meanings in one module is a
+  trap for an agent that reads one import and not the other, and the error
+  at the import says where to fix it.
 - **Migration.** The short name without `as` (`import Platform.Element`,
   then `Element.text`) gets a **warning**, P602, with a fix that adds
-  `as Element` to the import. `punk check --json` offers the fix, and
-  `punk fix` applies it to the whole project. This is in the release that
+  `as Element` to the import. `punk check --json` offers the fix per
+  import. Applying it to a whole project needs a new command, `punk fix`: it
+  runs the check on every module of the project and applies every fix that
+  `punk check --json` marks as machine-applicable, then formats the changed
+  files. It is part of follow-up 1, and it is useful beyond this migration. This is in the release that
   ships step (b). In the release after it, the short name without `as` is an
   error. The resolver can tell the two forms apart without guessing, so the
-  fix is mechanical. The templates, examples, tutorial, skills and
-  `llms.txt` switch to the Elm form in the same PR as the warning.
+  fix is mechanical. The templates, examples, tutorial, skills, `llms.txt`
+  and the README samples (checked by `test/readme.sh`, which will fail until
+  they change) switch to the Elm form in the same PR as the warning.
 
 ### 5. Fail closed: name errors have their own codes
 
@@ -182,6 +198,7 @@ points at the exact place.
 | P706 | a module of the program is inside the project: in the folder of the main module or below it |
 | P707 | the imports have no cycle |
 | P708 | a name that is not qualified is defined: locally, at the top level, by an `exposing`, or as a built-in |
+| P709 | a local binding does not shadow a top-level name or a name brought in by `exposing` ([#273](https://github.com/eelcoh/punk/issues/273)) |
 
 P602 is the warning from section 4 (P6xx are warnings, see
 `src/punk/rules.zig`).
@@ -199,7 +216,10 @@ changes.
 2. Packages that come with punk (`json` today) need no `[packages]` entry.
    `import Json.Decode as D` finds it. Only other packages are listed. A
    listed package with the same name as a bundled one is the one used, so
-   pinning a version stays possible.
+   pinning a version stays possible. Because that swaps code the app runs,
+   `.punk/capabilities.json` records for every package what it resolved to:
+   `bundled` (with the punk version), or the URL and hash. A swap of `json`
+   then shows in the same diff a reviewer reads for rights (section 7).
 3. `[capabilities]` lists only what is on. A capability that is not
    mentioned is denied, exactly as `false` is today. So the default is still
    closed. `clock = false` and `files = "none"` remain valid, so no existing
@@ -236,7 +256,10 @@ clock = true
   deletes `src/capabilities.json`. For one release the hosts' `build.rs`
   still reads the old place when the new one is missing, with a build
   warning. When both exist, the build fails, so that nobody reviews the wrong
-  file. The CHANGELOG says this under Breaking changes. The templates,
+  file. In that release `punk check` (without `--schema`) does the same: it
+  reads the old file when the new one is missing and reports a P6xx warning
+  that says to run `punk check --schema`; with both files present it is an
+  error. The CHANGELOG says this under Breaking changes. The templates,
   `tools/new/`, the skills, `llms.txt` and the examples move in the same PR.
 - `schema.sql` stays where it is. It is written by people during migrations
   (ADR 0017), so it is not purely generated.
@@ -259,7 +282,7 @@ Each step lands on its own and keeps every test green.
 
 - **(a) One context path.** Done in #339/#344.
 - **(b) The resolver and the P-codes, in front of the existing rewrites.**
-  It runs on every module and reports P701–P708 and the P602 warning. The
+  It runs on every module and reports P701–P709 and the P602 warning. The
   translator still uses its string lookups. In this step the two are
   compared in tests: any name where they disagree is a bug in one of them.
   #342 (check one file through its project) and the interface types of
@@ -299,7 +322,8 @@ caught #339, #342 and #343 before a user did.
 
 Issues to create when this ADR is accepted:
 
-1. Step (b): `resolve.zig`, P701–P708, P602 and `punk fix` for imports,
+1. Step (b): `resolve.zig`, P701–P709 (closes #273), P602 and a new
+   `punk fix` command (applies every machine-applicable fix of the project),
    interface types, `punk check <file>` through its project (closes #342),
    the conformance check, and the docs, examples and skills in the Elm import
    form.

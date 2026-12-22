@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.10 (2026-12-22)
 
 The TUI release. A terminal app now draws elm-ui's `Element`, with focus, text
 inputs, scrolling, tables and overlays; it asks the program that runs it for

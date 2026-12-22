@@ -355,6 +355,10 @@ let app = punk_server::App::new(clock, random, kv, settings)?
     .with_capabilities_json(CAPABILITIES)?;
 ```
 
+Pass the manifest after installing the database, including in deployments
+with grants set up separately. The Postgres capability validates and renders
+every query IR in the manifest. Invalid IR stops startup with `P0502`.
+
 **TLS.** The connection string decides, as with libpq: `sslmode=disable`,
 `prefer` or `require` (also `verify-ca` and `verify-full`). Without
 `sslmode` a database on this machine (`localhost`, a loopback address, a

@@ -875,6 +875,10 @@ mod world {
     }
 
     impl Database for SimDatabase {
+        fn validate_capabilities(&self, json: &str) -> Result<(), DbError> {
+            self.inner.validate_capabilities(json)
+        }
+
         fn run(&self, sql: &str, params: &[Value]) -> Result<Rows, DbError> {
             self.check()?;
             self.inner.run(sql, params)

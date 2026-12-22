@@ -327,13 +327,18 @@ impl App {
         self
     }
 
-    /// [`App::with_limits`] with the limits of the app's `capabilities.json` (its text, as the
-    /// wiring includes it). A `capabilities.json` that isn't valid is a problem with the
-    /// settings: the app doesn't start.
+    /// Applies the limits from the app's `capabilities.json` and validates its database
+    /// declarations. Call this after installing the database with [`App::with_database`].
+    /// An invalid manifest prevents the app from starting.
     pub fn with_capabilities_json(self, json: &str) -> Result<Self, BadSettings> {
         let limits = Limits::from_capabilities_json(json).map_err(|e| BadSettings {
             problems: vec![format!("capabilities.json: {e}")],
         })?;
+        self.database
+            .validate_capabilities(json)
+            .map_err(|e| BadSettings {
+                problems: vec![format!("capabilities.json: {e}")],
+            })?;
         Ok(self.with_limits(limits))
     }
 

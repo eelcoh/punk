@@ -10,8 +10,8 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use ambit_server::Handler;
 use ambit_server::http::{StatusCode, header};
-use ambit_server_sim::{SeededRandom, SimClock, get, post};
-use punk_server::{Database, Value};
+use ambit_server_sim::{MemKv, SeededRandom, SimClock, get, post};
+use punk_server::{App, Database, Settings, Value};
 use punk_server_postgres::{Owner, Postgres, testing};
 
 const TTL: Duration = Duration::from_secs(3600);
@@ -222,6 +222,40 @@ fn no_database_is_503() {
     assert_eq!(
         app.handle(get("/abcdefg")).status(),
         StatusCode::SERVICE_UNAVAILABLE
+    );
+}
+
+#[test]
+fn startup_rejects_invalid_query_ir_without_applying_grants() {
+    let db = Postgres::new("host=127.0.0.1 port=1 user=nobody connect_timeout=2", 1).unwrap();
+    let settings = Settings::new()
+        .set("BASE_URL", "https://s.test")
+        .set("TTL_SECONDS", TTL.as_secs().to_string());
+    let app = App::new(
+        SimClock::at(UNIX_EPOCH),
+        SeededRandom::new(1),
+        MemKv::new(),
+        settings,
+    )
+    .unwrap()
+    .with_database(std::sync::Arc::new(db));
+    let manifest = r#"{
+        "platform": "server",
+        "postgres_schema": {"links": {"code": {"type": "str", "nullable": false}}},
+        "postgres_query_ir": [
+            "{\"version\":1,\"operation\":\"select\",\"table\":\"links\",\"columns\":[\"code\"],\"first\":false}",
+            "{\"version\":2}"
+        ]
+    }"#;
+
+    let Err(error) = app.with_capabilities_json(manifest) else {
+        panic!("startup accepted the invalid query IR");
+    };
+    assert_eq!(
+        error.problems,
+        [
+            "capabilities.json: database (P0502): postgres_query_ir[1]: unsupported query IR version 2; expected 1"
+        ]
     );
 }
 

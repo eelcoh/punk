@@ -300,6 +300,9 @@ program, exfiltrate data.
     privileges, and used by the `--db postgres` scaffold, the Postgres examples, and their
     test suites), and `punk_server_http::Client::from_capabilities_json`
     enforces the HTTP allow-list and derives its `Lockdown` port grants.
+    The Postgres host validates and renders all query IR in the manifest
+    before serving requests, including when grants are administered separately.
+    Invalid IR stops startup with `P0502`.
     Every `server` app requires a `punk.toml` (rule P503 for inline `app`
     headers; header-moved apps already fail closed without one, and
     `punk review` fails closed too), while single-file `cli` and `tui` apps

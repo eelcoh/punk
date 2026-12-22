@@ -22,6 +22,7 @@ set -eu
 iterations=${FUZZ_ITERATIONS:-3000}
 seed=${FUZZ_SEED:-1}
 # shellcheck disable=SC2046
+zig test src/punk/fuzz.zig
 zig run -OReleaseSafe src/punk/fuzz.zig -- --iterations "$iterations" --seed "$seed" \
     $(find examples packages test/fuzz/found -type f -name '*.punk' | sort)
 zig test src/punk/fuzz_sql.zig

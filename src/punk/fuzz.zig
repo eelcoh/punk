@@ -90,7 +90,7 @@ pub fn main(init: std.process.Init) !void {
         try corpus.append(arena, src);
     }
 
-    watchdog.start();
+    watchdog.start(init.io);
     var failures: usize = 0;
     var stats: Stats = .{};
     // The files themselves first: the examples, and the cases fuzzing found
@@ -143,8 +143,8 @@ const watchdog = struct {
     /// Counts the cases started, and is odd while one runs.
     var ticks = std.atomic.Value(u64).init(0);
 
-    fn start() void {
-        const t = std.Thread.spawn(.{}, run, .{}) catch return;
+    fn start(io: std.Io) void {
+        const t = std.Thread.spawn(.{}, run, .{io}) catch return;
         t.detach();
     }
 
@@ -158,22 +158,66 @@ const watchdog = struct {
         _ = ticks.fetchAdd(1, .seq_cst);
     }
 
-    fn run() void {
-        var last: u64 = 0;
-        var same: u32 = 0;
+    /// Wakes about once a second. Whether a case hangs is decided by the
+    /// time on the clock, not by the number of wake-ups (#359): a sleep that
+    /// returns early can't make a case look slow.
+    fn run(io: std.Io) void {
+        var hang: Hang = .{};
         while (true) {
-            const req: std.os.linux.timespec = .{ .sec = 1, .nsec = 0 };
-            _ = std.os.linux.nanosleep(&req, null);
-            const t = ticks.load(.seq_cst);
-            if (t == last and t % 2 == 1) same += 1 else same = 0;
-            last = t;
-            if (same >= 10) {
+            io.sleep(.fromSeconds(1), .awake) catch return;
+            const now = std.Io.Clock.awake.now(io).nanoseconds;
+            if (hang.observe(ticks.load(.seq_cst), now)) {
                 std.debug.print("FAIL seed {d} case {d}: hangs (more than 10 seconds)\n", .{ current_seed.load(.seq_cst), current_case.load(.seq_cst) });
                 std.process.exit(1);
             }
         }
     }
 };
+
+/// Whether one case has run for longer than `limit`: the tick count stayed
+/// the same and odd (a case running) since a time at least `limit` ago.
+pub const Hang = struct {
+    pub const limit: i96 = 10 * std.time.ns_per_s;
+
+    last: u64 = 0,
+    /// When `last` was first seen.
+    since: i96 = 0,
+    seen: bool = false,
+
+    pub fn observe(h: *Hang, ticks: u64, now: i96) bool {
+        if (!h.seen or ticks != h.last) {
+            h.seen = true;
+            h.last = ticks;
+            h.since = now;
+            return false;
+        }
+        return ticks % 2 == 1 and now - h.since >= limit;
+    }
+};
+
+test "a case hangs only after ten seconds on the clock, however often the watchdog wakes" {
+    var h: Hang = .{};
+    const s = std.time.ns_per_s;
+    try std.testing.expect(!h.observe(1, 0));
+    // Many wake-ups in no time (a sleep that doesn't sleep) are not a hang.
+    for (0..1000) |_| try std.testing.expect(!h.observe(1, 0));
+    try std.testing.expect(!h.observe(1, 10 * s - 1));
+    try std.testing.expect(h.observe(1, 10 * s));
+}
+
+test "progress or an idle fuzzer is not a hang" {
+    var h: Hang = .{};
+    const s = std.time.ns_per_s;
+    // A new case every few seconds.
+    try std.testing.expect(!h.observe(1, 0));
+    try std.testing.expect(!h.observe(3, 8 * s));
+    try std.testing.expect(!h.observe(3, 17 * s));
+    try std.testing.expect(h.observe(3, 18 * s));
+    // Between cases (even ticks) the time doesn't count.
+    var idle: Hang = .{};
+    try std.testing.expect(!idle.observe(2, 0));
+    try std.testing.expect(!idle.observe(2, 60 * s));
+}
 
 /// Case `k` of `seed`: a file of the corpus with one to four mutations.
 pub fn mutant(a: Allocator, corpus: []const []const u8, seed: u64, k: u64) Allocator.Error![]const u8 {

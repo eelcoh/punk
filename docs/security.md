@@ -359,6 +359,26 @@ wrong layout.
   and JSON. `ambit-roc-abi` unit tests exercise randomized allocation and
   Roc value round trips with leak checks.
   [Fuzz coverage #93](https://github.com/eelcoh/punk/issues/93)
+- **Memory checker.** `sh test/memcheck.sh` runs compiled punk apps under
+  valgrind (memcheck) and fails on any invalid read, write or free, or use
+  of uninitialised memory: the test binaries of the Element fixtures
+  `test/ui/inputs` and `test/ui/nested-edit` (the regression test of #338),
+  `examples/catalog`, the `examples/shortener` server (its spec and
+  simulations, with JSON) and the server ABI test (`test/server-abi`, with
+  nested documents). They are built for the dynamically linked glibc target,
+  because valgrind sees no allocations in a static musl build. Two checks
+  keep the check honest: each binary must show allocations, and a canary
+  test that frees a Roc allocation twice (`roc_dealloc`) must fail. Leaks at
+  exit are reported but don't fail it. Suppressions live, explained, in
+  `test/memcheck/valgrind.supp` (none so far). The `memcheck` job in
+  `punk.yml` runs it on PRs that touch the Roc pin, the translator,
+  `src/punk/roc/` or a platform, on every push to `main`, on the scheduled
+  runs, and in the upstream Roc sync before the pin moves. Limits: it only
+  sees the paths these tests take; it does not follow child processes
+  (the stack-overflow tests of `test/server-abi` run a child) or the Hermit
+  build; the canary goes through the host's allocator functions, not through
+  code that Roc generated; and the Postgres and Mongo tests of
+  `test/server-abi` are skipped there (no database services).
 
 ### T7. HTTP-level attacks
 

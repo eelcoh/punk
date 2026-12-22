@@ -1,0 +1,9 @@
+# Valgrind suppressions for test/memcheck.sh (#354).
+#
+# Keep each entry narrow (the exact frames, not `...` wildcards around the
+# app) and put a comment above it: what reports it, why it is not a bug in
+# punk, Roc's generated code or a host, and the issue or upstream report.
+# Generate one with `--gen-suppressions=all` and trim it.
+#
+# None are needed yet: the TUI simulations, the catalog, the shortener and
+# the server ABI test ran clean on 2026-12-22.

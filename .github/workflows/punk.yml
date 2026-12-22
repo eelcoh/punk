@@ -7,6 +7,11 @@
 # - compiler / hosts / examples / new / hermit / container / linux-arm: parallel
 #   test stages using the compiler artifact (or building on ARM) and a shared
 #   Cargo target cache, starting Postgres and Mongo only where needed.
+# - memcheck: runs compiled punk apps (TUI simulations, the catalog, the
+#   shortener and the server ABI test) under valgrind (test/memcheck.sh), on
+#   PRs that touch the Roc pin, the translator, src/punk/roc/ or a platform,
+#   and on every push to main and scheduled run. The upstream job runs it too
+#   before it pins a new Roc.
 # - ambit: runs `cargo ambit check` (fmt, clippy, tests, cackle.toml, and
 #   attack-surface.md) on host crates under platforms/ (no compiler build or DB).
 # - ci-ok: always-reporting gate job (fails if any needed job fails or is
@@ -54,6 +59,7 @@ jobs:
       ambit: ${{ steps.plan.outputs.ambit }}
       linux-arm: ${{ steps.plan.outputs.linux-arm }}
       prebuilt-server: ${{ steps.plan.outputs.prebuilt-server }}
+      memcheck: ${{ steps.plan.outputs.memcheck }}
     steps:
       - name: Detect changed paths
         if: github.event_name == 'pull_request'
@@ -113,6 +119,16 @@ jobs:
               - 'bench/server-host/**'
               - 'test/fixtures/postgres-smoke/**'
               - 'tools/release/punk.sh'
+            memcheck:
+              - 'build.zig.zon'
+              - 'src/punk/translate.zig'
+              - 'src/punk/roc/**'
+              - 'platforms/**'
+              - 'test/memcheck/**'
+              - 'test/ui/**'
+              - 'test/server-abi/**'
+              - 'examples/catalog/**'
+              - 'examples/shortener/**'
             container:
               - 'test/fixtures/postgres-smoke/**'
               - 'platforms/server/**'
@@ -140,6 +156,7 @@ jobs:
           F_HERMIT: ${{ steps.filter.outputs.hermit || 'false' }}
           F_PREBUILT_SERVER: ${{ steps.filter.outputs.prebuilt-server || 'false' }}
           F_CONTAINER: ${{ steps.filter.outputs.container || 'false' }}
+          F_MEMCHECK: ${{ steps.filter.outputs.memcheck || 'false' }}
         run: |
           if [ "$EVENT_NAME" != "pull_request" ] || [ "$F_CI" = "true" ]; then
             compiler=true
@@ -189,8 +206,14 @@ jobs:
               container=true
             fi
           fi
+          # Valgrind (test/memcheck.sh): not on every PR, only on what can
+          # change the memory behaviour of compiled apps.
+          memcheck=$F_MEMCHECK
+          if [ "$EVENT_NAME" != "pull_request" ] || [ "$F_CI" = "true" ]; then
+            memcheck=true
+          fi
           build=false
-          if [ "$compiler" = "true" ] || [ "$hosts" = "true" ] || [ "$examples" = "true" ] || [ "$new" = "true" ] || [ "$hermit" = "true" ] || [ "$container" = "true" ]; then
+          if [ "$compiler" = "true" ] || [ "$hosts" = "true" ] || [ "$examples" = "true" ] || [ "$new" = "true" ] || [ "$hermit" = "true" ] || [ "$container" = "true" ] || [ "$memcheck" = "true" ]; then
             build=true
           fi
           prebuilt_server=$F_PREBUILT_SERVER
@@ -212,8 +235,9 @@ jobs:
             echo "ambit=$ambit"
             echo "linux-arm=$linux_arm"
             echo "prebuilt-server=$prebuilt_server"
+            echo "memcheck=$memcheck"
           } >> "$GITHUB_OUTPUT"
-          echo "Plan: build=$build compiler=$compiler hosts=$hosts examples=$examples new=$new hermit=$hermit container=$container ambit=$ambit linux-arm=$linux_arm prebuilt-server=$prebuilt_server"
+          echo "Plan: build=$build compiler=$compiler hosts=$hosts examples=$examples new=$new hermit=$hermit container=$container ambit=$ambit linux-arm=$linux_arm prebuilt-server=$prebuilt_server memcheck=$memcheck"
 
   build:
     needs: changes
@@ -374,6 +398,35 @@ jobs:
           key-hash: ${{ hashFiles('examples/**/rust-toolchain.toml', 'examples/**/Cargo.lock') }}
       - name: Run example server and TUI tests
         run: PUNK_SKIP_BUILD=1 sh test/ci.sh examples
+
+  memcheck:
+    needs: [changes, build]
+    if: needs.changes.outputs.memcheck == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+      - name: Download compiler artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # ratchet:actions/download-artifact@v8.0.2
+        with:
+          name: zig-out
+          path: ${{ runner.temp }}
+      - name: Unpack zig-out
+        run: tar -I zstd -xf "$RUNNER_TEMP/zig-out.tar.zst"
+      - name: Install valgrind
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends valgrind
+          valgrind --version
+      - name: Setup Rust cache for memcheck
+        uses: ./.github/actions/setup-rust-cache
+        with:
+          scope: memcheck
+          key-hash: ${{ hashFiles('test/ui/**/Cargo.lock', 'test/server-abi/Cargo.lock', 'examples/catalog/**/Cargo.lock', 'examples/shortener/**/Cargo.lock', '**/rust-toolchain.toml') }}
+      - name: Run compiled apps under valgrind
+        run: sh test/memcheck.sh
 
   new:
     needs: [changes, build]
@@ -653,7 +706,7 @@ jobs:
 
   ci-ok:
     if: always()
-    needs: [changes, build, compiler, hosts, examples, new, hermit, container, ambit, linux-arm, prebuilt-macos]
+    needs: [changes, build, compiler, hosts, examples, new, hermit, container, ambit, linux-arm, prebuilt-macos, memcheck]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -740,6 +793,12 @@ jobs:
       - name: Build and test with the merged Roc
         if: steps.merge.outputs.nothing != 'yes'
         run: ZIG_BUILD_FLAGS="-Dcpu=baseline --fork=$PWD/roc" sh test/ci.sh
+      - name: Run compiled apps under valgrind with the merged Roc
+        if: steps.merge.outputs.nothing != 'yes'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends valgrind
+          sh test/memcheck.sh
       - name: Push the merge, pin it, and open a PR
         if: steps.merge.outputs.nothing != 'yes'
         run: |

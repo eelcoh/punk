@@ -133,6 +133,11 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
     `cackle.toml` via `cargo acl` in Bubblewrap, and committed
     `attack-surface.md` reports) on all host crates under `platforms/` (no DB
     services or Zig build needed).
+  - `memcheck` (`test/memcheck.sh`): the TUI fixtures `test/ui/inputs` and
+    `test/ui/nested-edit`, `examples/catalog`, `examples/shortener` and
+    `test/server-abi` under valgrind, plus a double-free canary that must
+    fail (no DB services). Suppressions: `test/memcheck/valgrind.supp`,
+    narrow and explained.
   - `linux-arm` (on `ubuntu-24.04-arm`, own `linux-arm` Zig/Rust cache scopes):
     Debug `zig build`, CLI host setup (`test/setup.sh`), `test/golden.sh`, and
     fresh `punk new server` build + `nm` symbol check + `punk test`. Runs
@@ -141,7 +146,8 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
   failed or was cancelled, and succeeds when jobs are skipped by the filter.
   Branch protection should require only `ci-ok`.
 - `upstream`: runs on `schedule` / `workflow_dispatch` to merge upstream Roc
-  into `eelcoh/roc`'s `punkroc` branch.
+  into `eelcoh/roc`'s `punkroc` branch (it runs `test/ci.sh` and
+  `test/memcheck.sh` before it pins the new Roc).
 
 Path filters on PRs:
 
@@ -157,6 +163,10 @@ Path filters on PRs:
   `platforms/server/**`, + `ambit` for `platforms/**` and `test/ambit.sh`).
 - `src/**`, `build.zig*`, `tools/release/punk.sh`, `packages/**`: all jobs
   except `ambit` (unless `platforms/**` also changed).
+- `memcheck` runs only for `build.zig.zon` (the Roc pin),
+  `src/punk/*.zig` (the translator and its emitters), `src/punk/roc/**`, `platforms/**`,
+  `test/memcheck/**`, `test/ui/**`, `test/server-abi/**`,
+  `examples/catalog/**` and `examples/shortener/**` (and with "all jobs").
 - `.github/workflows/punk.yml`, `.github/actions/**`, `test/*.sh`: all jobs.
 
 Other workflows:

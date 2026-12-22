@@ -18,6 +18,10 @@
 
 - **Rust dependencies are checked against RustSec ([#353](https://github.com/eelcoh/punk/issues/353)).** A CI job runs `cargo audit` over every committed lock file and over the crates vendored for Hermit (by their upstream version), on PRs that change dependencies and weekly. Accepted advisories need an entry with a reason and a review date in `.github/rust-audit-exceptions.toml`. See `docs/security.md` (T8).
 
+### Testing
+
+- **Compiled apps run under valgrind in CI ([#354](https://github.com/eelcoh/punk/issues/354)).** `sh test/memcheck.sh` runs the TUI fixtures, the catalog, the shortener and the server ABI test under valgrind, with a double-free canary that must fail. The `memcheck` job runs on PRs that touch the Roc pin, the translator or a platform, and before the upstream Roc sync pins a new Roc.
+
 ## v0.1.10 (2026-12-22)
 
 The TUI release. A terminal app now draws elm-ui's `Element`, with focus, text

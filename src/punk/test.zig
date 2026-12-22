@@ -622,7 +622,7 @@ test "operators" {
         \\d = first ++ second
         \\e = f -1
         \\g = x - 1
-        \\h = 1..=(n // 2) |> Iter.keepIf (fn d = n % d == 0) |> List.fromIter
+        \\h = 1..=(n // 2) |> Iter.keepIf (fn k = n % k == 0) |> List.fromIter
     ,
         \\a = (x + y) * z
         \\b = x + y * z
@@ -630,7 +630,7 @@ test "operators" {
         \\d = first.concat(second)
         \\e = f(-1)
         \\g = x - 1
-        \\h = List.from_iter(Iter.keep_if(1..=punk_int_div(n, 2), |d| punk_int_rem(n, d) == 0))
+        \\h = List.from_iter(Iter.keep_if(1..=punk_int_div(n, 2), |k| punk_int_rem(n, k) == 0))
         \\
         \\punk_int_div = |a, b| if b == 0 { 0 } else if b < 0 and b + 1 == 0 and a < 0 and a.minus_overflows(1) { a.minus_wrap(1) } else { a // b }
         \\
@@ -776,7 +776,7 @@ test "currying: partial application of known functions" {
     );
 }
 
-test "currying: nested lambdas, extra arguments, shadowing" {
+test "currying: nested lambdas, extra arguments, local functions" {
     try check(
         \\add a = fn b = a + b
         \\
@@ -785,8 +785,8 @@ test "currying: nested lambdas, extra arguments, shadowing" {
         \\
         \\x = pick True 1 2
         \\
-        \\apply add y =
-        \\    add y
+        \\apply f y =
+        \\    f y
         \\
         \\local n =
         \\    times a b = a * b
@@ -803,7 +803,7 @@ test "currying: nested lambdas, extra arguments, shadowing" {
         \\
         \\x = pick(True)(1, 2)
         \\
-        \\apply = |add, y| add(y)
+        \\apply = |f, y| f(y)
         \\
         \\local = |n| {
         \\    times = |a, b| a * b
@@ -6461,4 +6461,40 @@ test "names: imports nested deeper than punk follows fail closed (P707)" {
     try std.testing.expect(std.mem.find(u8, err, "P707: the imports nest deeper than 8 modules") != null);
     // A chain within the limit is fine.
     _ = try mod.toRocWith(a, "deep/M5.punk", entries[5][1], reader);
+}
+
+test "names: P709 when a local name hides a top-level one (#273)" {
+    // A function argument, a local definition, a case pattern, a lambda
+    // argument and a record pattern.
+    try checkError("limit = 10\n\nclamp limit =\n    limit + 1\n", 3, "P709: 'limit' is already defined at the top of this module (line 1)");
+    try checkError("total = 1\n\nf x =\n    total = x * 2\n    total\n", 4, "P709: 'total' is already defined");
+    try checkError("size = 1\n\nf m =\n    case m of\n        Just size -> size\n        Nothing -> 0\n", 5, "P709: 'size'");
+    try checkError("step = 1\n\nf xs =\n    List.map (fn step = step + 1) xs\n", 4, "P709: 'step'");
+    try checkError("name = \"a\"\n\nf p =\n    case p of\n        { name } -> name\n", 5, "P709: 'name'");
+    // A name brought in by exposing.
+    try checkError("module Main exposing (f)\n\nimport Math exposing (double)\n\nf double =\n    double\n", 5, "P709: 'double' is already brought in by the import of Math (line 3)");
+    // Names local to two different functions don't clash.
+    try check("f x =\n    x + 1\n\ng x =\n    x - 1\n", "f = |x| x + 1\n\ng = |x| x - 1\n");
+}
+
+test "names: the P709 fix renames the local name and its uses" {
+    try checkFix("limit = 10\n\nclamp limit =\n    limit + 1\n", "Rename the local 'limit' to 'limit1'", "limit = 10\n\nclamp limit1 =\n    limit1 + 1\n");
+    try checkFix("total = 1\n\nf x =\n    total = x * 2\n    total + x\n", "Rename the local 'total' to 'total1'", "total = 1\n\nf x =\n    total1 = x * 2\n    total1 + x\n");
+    try checkFix("size = 1\n\nf m =\n    case m of\n        Just size -> size\n        Nothing -> size\n", "Rename the local 'size' to 'size1'", "size = 1\n\nf m =\n    case m of\n        Just size1 -> size1\n        Nothing -> size\n");
+    // No fix where the name is in a string or a punned record field.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var diag: punk.Diagnostic = .{};
+    _ = punk.translate(arena.allocator(), "name = \"a\"\n\nf name =\n    \"hi ${name}\"\n", &diag) catch {};
+    try std.testing.expectEqualStrings("P709", diag.code);
+    try std.testing.expect(diag.fix == null);
+    diag = .{};
+    _ = punk.translate(arena.allocator(), "name = \"a\"\n\nf name =\n    { name }\n", &diag) catch {};
+    try std.testing.expectEqualStrings("P709", diag.code);
+    try std.testing.expect(diag.fix == null);
+}
+
+test "names: P704 when an exposed name has two meanings" {
+    try checkError("module Main exposing (double)\n\nimport Math exposing (double)\n\ndouble x =\n    x * 2\n", 3, "P704: the import of Math exposes 'double', and this module defines 'double' itself (line 5)");
+    try checkError("module Main exposing (f)\n\nimport Math exposing (double)\nimport Other exposing (double)\n\nf =\n    double 1\n", 4, "P704: both Math and Other are imported exposing 'double' (line 3 and here)");
 }

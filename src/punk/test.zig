@@ -2542,8 +2542,7 @@ test "fmt: then on its own line after a multi-line if condition (#192)" {
 test "fmt: a bracket continued at column 1 gets no blank lines (#261)" {
     // List pattern, found by the translator fuzzer (seed 426); note the
     // trailing space after the comma.
-    try checkFormat(
-        "f args =\n    case args of\n        [\"--name\", \nname] ->\n            nameimport \n\n        _ ->\n            x\n",
+    try checkFormat("f args =\n    case args of\n        [\"--name\", \nname] ->\n            nameimport \n\n        _ ->\n            x\n",
         \\f args =
         \\    case args of
         \\        [ "--name"
@@ -2555,8 +2554,7 @@ test "fmt: a bracket continued at column 1 gets no blank lines (#261)" {
         \\
     );
     // Tuple pattern of the same shape.
-    try checkFormat(
-        "f args =\n    case args of\n        (\"--name\", \nname) ->\n            n\n\n        _ ->\n            x\n",
+    try checkFormat("f args =\n    case args of\n        (\"--name\", \nname) ->\n            n\n\n        _ ->\n            x\n",
         \\f args =
         \\    case args of
         \\        ( "--name"
@@ -6392,4 +6390,40 @@ test "project: a sibling of the app sees the project's platform (#339)" {
     const cwd_root = Files{ .entries = &.{.{ "./punk.toml", "[app]\nplatform = \"pf/main.roc\"\nmain = \"Main.punk\"\n" }} };
     const cwd_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&cwd_root)), .read = Files.read };
     try std.testing.expectEqual(mod.project.Role.module, (try mod.project.contextOf(a, "Ui/View.punk", "Ui", cwd_reader)).role);
+}
+
+test "names: P701 for a missing module, P707 for an import cycle, codes on name errors (ADR 0029)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = Files{ .entries = &.{
+        .{ "cyc/Main.punk", "module Main exposing (one)\n\nimport Other\n\none : Int\none =\n    1\n" },
+        .{ "cyc/Other.punk", "module Other exposing (two)\n\nimport Third\n\ntwo : Int\ntwo =\n    2\n" },
+        .{ "cyc/Third.punk", "module Third exposing (three)\n\nimport Main\n\nthree : Int\nthree =\n    3\n" },
+        .{ "ok/Math.punk", "module Math exposing (double)\n\ndouble : Int -> Int\ndouble x =\n    x * 2\n\nsecret : Int\nsecret =\n    1\n" },
+    } };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+
+    // P701: the module isn't a file of the program.
+    const missing = "module Main exposing (x)\n\nimport Nope\n\nx : Int\nx =\n    1\n";
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "ok/Main.punk", missing, reader));
+    const missing_err = (try mod.syntaxError(a, "ok/Main.punk")).?;
+    try std.testing.expect(std.mem.find(u8, missing_err, "P701: there is no module Nope: no file Nope.punk") != null);
+
+    // An existing module is fine.
+    const fine = "module Main exposing (x)\n\nimport Math\n\nx : Int\nx =\n    Math.double 1\n";
+    _ = try mod.toRocWith(a, "ok/Main.punk", fine, reader);
+
+    // P702 / P703 on qualified names.
+    const unknown = "module Main exposing (x)\n\nimport Math\n\nx : Int\nx =\n    Math.triple 1\n";
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "ok/Main.punk", unknown, reader));
+    try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "ok/Main.punk")).?, "P702: Math has no triple") != null);
+    const hidden = "module Main exposing (x)\n\nimport Math\n\nx : Int\nx =\n    Math.secret\n";
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "ok/Main.punk", hidden, reader));
+    try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "ok/Main.punk")).?, "P703: Math does not expose secret") != null);
+
+    // P707: Main imports Other, which imports Third, which imports Main.
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "cyc/Main.punk", fs.entries[0][1], reader));
+    const cycle_err = (try mod.syntaxError(a, "cyc/Main.punk")).?;
+    try std.testing.expect(std.mem.find(u8, cycle_err, "P707: the imports go round in a circle: Main.punk imports Other.punk, which imports Third.punk, which imports Main.punk") != null);
 }

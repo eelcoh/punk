@@ -57,7 +57,7 @@ fn appSourceOrFail(arena: std.mem.Allocator, path: []const u8, src: []const u8, 
 /// `reader`, without its `schema.sql` (for `punk fmt`).
 pub fn resolverFor(arena: std.mem.Allocator, path: []const u8, reader: Reader) std.mem.Allocator.Error!translate_mod.Resolver {
     const ctx = try arena.create(LoadCtx);
-    ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse ".", .path = path };
+    ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse ".", .path = path, .stack = try arena.dupe([]const u8, &.{path}) };
     return .{
         .ctx = ctx,
         .load = load,
@@ -389,7 +389,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             },
         }
         const dir = std.fs.path.dirname(path) orelse ".";
-        load_ctx = .{ .reader = r, .dir = dir, .path = path };
+        load_ctx = .{ .reader = r, .dir = dir, .path = path, .stack = try arena.allocator().dupe([]const u8, &.{path}) };
         const in_pkg = !isApp(src) and (try packageRootDir(r, arena.allocator(), dir)) != null;
         resolver = .{
             .ctx = &load_ctx,
@@ -399,6 +399,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             .manifest = loadManifest,
             .package_header = readPackageHeader,
             .resolve_package_module = resolvePackageModule,
+            .module_exists = moduleExists,
             .in_package = in_pkg,
             .packages = try projectPackages(arena.allocator(), path, dir, r),
         };
@@ -789,6 +790,10 @@ const LoadCtx = struct {
     depth: u8 = 0,
     /// The file being translated, for `loadAppSource`.
     path: []const u8 = "",
+    /// The modules being read, from the one being translated down to the
+    /// one that asks for this import: an import of one of them is a cycle
+    /// (P707).
+    stack: []const []const u8 = &.{},
 };
 
 /// The `schema.sql` next to the file being translated.
@@ -1208,7 +1213,38 @@ pub const capabilities_name = capabilities.derived_name;
 
 fn load(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, imp: translate_mod.Import) Error!?*const Interface {
     const ctx: *LoadCtx = @ptrCast(@alignCast(ctx_ptr.?));
-    return loadAt(ctx.reader, ctx.dir, arena, imp, ctx.depth);
+    return loadAt(ctx.reader, ctx.dir, arena, imp, ctx.depth, ctx.stack);
+}
+
+/// Whether the module of a local import (`import Catalog`) is a file of the
+/// program: a `.punk` or `.roc` file where `loadAt` looks for it (P701).
+fn moduleExists(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, imp: translate_mod.Import, up: usize) std.mem.Allocator.Error!bool {
+    const ctx: *LoadCtx = @ptrCast(@alignCast(ctx_ptr.?));
+    if (imp.package != null) return true;
+    var root = ctx.dir;
+    for (0..up) |_| root = std.fs.path.dirname(root) orelse ".";
+    const base = (try packageRootDir(ctx.reader, arena, ctx.dir)) orelse root;
+    const rel = try arena.dupe(u8, imp.module);
+    std.mem.replaceScalar(u8, rel, '.', '/');
+    for ([_][]const u8{ ".roc", extension }) |ext| {
+        const file = try std.fs.path.join(arena, &.{ base, try std.mem.concat(arena, u8, &.{ rel, ext }) });
+        if (ctx.reader.read(ctx.reader.ctx, arena, file) != null) return true;
+    }
+    return false;
+}
+
+/// The message of an import cycle: the files in `stack` from where `file`
+/// first appears, then `file` again.
+fn cycleMessage(arena: std.mem.Allocator, stack: []const []const u8, at: usize, file: []const u8) std.mem.Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(arena, "the imports go round in a circle: ");
+    for (stack[at..], 0..) |f, i| {
+        try out.appendSlice(arena, std.fs.path.basename(f));
+        try out.appendSlice(arena, if (i == 0) " imports " else ", which imports ");
+    }
+    try out.appendSlice(arena, std.fs.path.basename(file));
+    try out.appendSlice(arena, ". Modules can't import each other in a circle, as in Elm: move what both need into a module of its own");
+    return out.items;
 }
 
 fn resolvePackageModule(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, imp: translate_mod.Import) std.mem.Allocator.Error!?translate_mod.PackageModule {
@@ -1317,10 +1353,10 @@ const max_depth = 8;
 /// Package imports consult the shared public-module table (`package_modules.zig`,
 /// ADR 0014) so nested public modules resolve to their real `.punk` path.
 pub fn loadFrom(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: translate_mod.Import) Error!?*const Interface {
-    return loadAt(reader, dir, arena, imp, 0);
+    return loadAt(reader, dir, arena, imp, 0, &.{});
 }
 
-fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: translate_mod.Import, depth: u8) Error!?*const Interface {
+fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: translate_mod.Import, depth: u8, stack: []const []const u8) Error!?*const Interface {
     var base = dir;
     var logical_mod: ?[]const u8 = null;
 
@@ -1350,6 +1386,11 @@ fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: transl
         const file = try std.fs.path.join(arena, &.{ base, try std.mem.concat(arena, u8, &.{ rel, ext }) });
         const src = reader.read(reader.ctx, arena, file) orelse continue;
         const iface = try arena.create(Interface);
+        const here = try std.fs.path.resolve(arena, &.{file});
+        for (stack, 0..) |f, i| if (std.mem.eql(u8, try std.fs.path.resolve(arena, &.{f}), here)) {
+            iface.* = .{ .kind = .punk, .cycle = try cycleMessage(arena, stack, i, file) };
+            return iface;
+        };
         if (std.mem.eql(u8, ext, ".roc")) {
             iface.* = try interface.scanRoc(arena, src);
         } else {
@@ -1360,7 +1401,10 @@ fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: transl
             var resolver: ?translate_mod.Resolver = null;
             if (depth < max_depth) {
                 const ctx = try arena.create(LoadCtx);
-                ctx.* = .{ .reader = reader, .dir = base, .depth = depth + 1 };
+                const deeper = try arena.alloc([]const u8, stack.len + 1);
+                @memcpy(deeper[0..stack.len], stack);
+                deeper[stack.len] = file;
+                ctx.* = .{ .reader = reader, .dir = base, .depth = depth + 1, .stack = deeper };
                 resolver = .{
                     .ctx = ctx,
                     .load = load,
@@ -1370,7 +1414,11 @@ fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: transl
                 };
             }
             iface.* = translate_mod.punkInterface(arena, src, &diag, resolver) catch |err| switch (err) {
-                error.ParseError => return null,
+                // A cycle further down is this import's problem too.
+                error.ParseError => if (std.mem.eql(u8, diag.code, translate_mod.Rule.import_cycle.code())) {
+                    iface.* = .{ .kind = .punk, .cycle = diag.message[diag.code.len + 2 ..] };
+                    return iface;
+                } else return null,
                 error.OutOfMemory => return error.OutOfMemory,
             };
         }

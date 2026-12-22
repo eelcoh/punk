@@ -131,6 +131,31 @@ EOF
             echo "punk-lang $(cat "$prefix/VERSION")"
             exit 0
         fi ;;
+    check)
+        # A module of an app is checked through its app, in the app's
+        # context (#342, ADR 0029): the app's check covers the module too.
+        schema=no
+        json=no
+        file=
+        for arg in "$@"; do
+            case "$arg" in
+                --schema) schema=yes ;;
+                --json) json=yes ;;
+                *.punk) file=$arg ;;
+            esac
+        done
+        if [ "$schema" = no ] && [ -n "$file" ] && [ -x "$prefix/libexec/punk-project" ]; then
+            main=$("$prefix/libexec/punk-project" "$compiler" main-of "$file" 2>/dev/null) || main=$file
+            if [ -n "$main" ] && [ "$main" != "$file" ]; then
+                if [ "$json" = no ]; then
+                    echo "punk: $file is a module of the app $main; checking the app, with $file in it" >&2
+                fi
+                for arg do
+                    shift
+                    if [ "$arg" = "$file" ]; then set -- "$@" "$main"; else set -- "$@" "$arg"; fi
+                done
+            fi
+        fi ;;
     review)
         exec "$prefix/libexec/punk-review" "$@" ;;
     diff | bump)

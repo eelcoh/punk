@@ -5,9 +5,40 @@ const capabilities = @import("capabilities.zig");
 const project_run = @import("roc/project_run.zig");
 const toml = @import("toml.zig");
 const tui_commands = @import("tui_commands.zig");
+const mod = @import("mod.zig");
 
-const Command = enum { run, build, @"test", @"scaffold-name", @"platform-name", @"tui-commands" };
+const Command = enum { run, build, @"test", @"scaffold-name", @"platform-name", @"tui-commands", @"main-of" };
 const Host = enum { server, tui };
+
+/// `punk check FILE` checks a module of an app through its app (#342,
+/// ADR 0029): prints the main module of the project `file` is a module
+/// of, or `file` itself when it is the main module or not in a project.
+fn mainOf(arena: std.mem.Allocator, io: std.Io, file: []const u8) !void {
+    const Fs = struct {
+        io: std.Io,
+        fn read(ctx: ?*anyopaque, allocator: std.mem.Allocator, path: []const u8) ?[]u8 {
+            const fs: *const @This() = @ptrCast(@alignCast(ctx.?));
+            return std.Io.Dir.cwd().readFileAlloc(fs.io, path, allocator, .limited(16 * 1024 * 1024)) catch null;
+        }
+    };
+    var fs: Fs = .{ .io = io };
+    const reader: mod.Reader = .{ .ctx = &fs, .read = Fs.read };
+    // From an absolute path, so that the search for punk.toml can go up
+    // from a file in the current folder.
+    const cwd = try std.process.currentPathAlloc(io, arena);
+    const abs = try std.fs.path.resolve(arena, &.{ cwd, file });
+    var out = file;
+    if (try mod.project.locate(arena, abs, reader)) |loc| if (loc.role == .module) {
+        if (loc.project.manifest) |m| if (m.main) |main_file| {
+            const main_abs = try std.fs.path.resolve(arena, &.{ loc.project.dir, main_file });
+            out = try std.fs.path.relativeAlloc(arena, cwd, null, cwd, main_abs);
+        };
+    };
+    var buffer: [std.fs.max_path_bytes + 1]u8 = undefined;
+    var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
+    try stdout.interface.print("{s}\n", .{out});
+    return stdout.interface.flush();
+}
 
 pub fn main(init: std.process.Init) void {
     run(init) catch |err| fail("{s}", .{@errorName(err)});
@@ -20,6 +51,10 @@ fn run(init: std.process.Init) !void {
     if (args.len < 3) fail("expected a project command", .{});
     const compiler = args[1];
     const command = std.meta.stringToEnum(Command, args[2]) orelse fail("unknown project command {s}", .{args[2]});
+    if (command == .@"main-of") {
+        if (args.len != 4) fail("expected the path of a .punk file", .{});
+        return mainOf(arena, io, args[3]);
+    }
     if (command == .@"tui-commands") {
         if (args.len != 4) fail("expected the path of the commands.rs to write", .{});
     } else if (command != .run and args.len != 3) fail("expected only a project command", .{});

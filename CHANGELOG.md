@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Compiler
+
+- **`punk check` on a module of an app checks the app ([#342](https://github.com/eelcoh/punk/issues/342), [ADR 0029](docs/adr/0029-project-model-and-name-resolution.md)).** `punk check src/View.punk` used to check a sibling module on its own, without the app's platform, and gave false Roc errors such as "pf.Element does not exist" (also in VS Code on save). It now checks the app's main module, which checks the sibling in the app's context, and reports each problem in its own file.
+
 ### Server API
 
 - **Postgres pagination follows Elm ([#309](https://github.com/eelcoh/punk/issues/309)).** `Db.take` with a nonpositive count gives an empty list. `Db.drop` with a nonpositive count leaves the rows intact.

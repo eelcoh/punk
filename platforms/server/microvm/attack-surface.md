@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-microvm`, for x86_64-unknown-linux-gnu
 
-10 crates ship: 0 from this workspace, 10 from outside it with 189,480 lines of Rust. 0 more run at build time.
+10 crates ship: 0 from this workspace, 10 from outside it with 189,709 lines of Rust. 0 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -20,5 +20,5 @@ What each program built here contains, and what runs while it's built. Generated
 | libc | 0.2.191 | crates.io | 121,871 | unsafe | env, process |
 | memchr | 2.8.4 | crates.io | 13,468 | unsafe | - |
 | serde_core | 1.0.230 | crates.io | 10,935 | unsafe | env, fs, process |
-| serde_json | 1.0.153 | crates.io | 16,511 | unsafe | env |
+| serde_json | 1.0.157 | crates.io | 16,740 | unsafe | env, fs |
 | zmij | 1.0.23 | crates.io | 1,885 | unsafe | env, process, terminate |

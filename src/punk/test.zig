@@ -1211,9 +1211,9 @@ test "modules: tables shared between modules" {
     // A table is not a value of the module in Roc, so it isn't imported.
     try has(out, "import Tables exposing [Link, LinkId]\n");
     // The id is the module's type: `Tables.LinkId.LinkId` in Roc.
-    try has(out, "find = |id| Db.first_row([Db.param_text(match id { Tables.LinkId.LinkId(punk_w) => punk_w })], \"SELECT id, url, owner FROM links WHERE id = $1 LIMIT 1\"");
+    try has(out, "find = |id| Db.with_ir(Db.first_row([Db.param_text(match id { Tables.LinkId.LinkId(punk_w) => punk_w })], \"SELECT id, url, owner FROM links WHERE id = $1 LIMIT 1\"");
     try has(out, "Db.read_wrap(Db.read_text, |punk_w| Tables.LinkId.LinkId(punk_w))");
-    try has(out, "all = Db.all_rows([], \"SELECT id, url, owner FROM links\"");
+    try has(out, "all = Db.with_ir(Db.all_rows([], \"SELECT id, url, owner FROM links\"");
     try has(out, "\"SELECT id, link FROM clicks\"");
     // The policy of the module's table looks at the user's name.
     try has(out, "Db.run_as!([Db.setting_text(\"punk.user_name\", punk_user9.name)]");
@@ -2641,12 +2641,28 @@ fn checkQuery(comptime src: []const u8, expected: []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var diag: punk.Diagnostic = .{};
-    const out = punk.translate(arena.allocator(), query_head ++ src, &diag) catch |err| {
+    const out = punk.translateSqlReference(arena.allocator(), query_head ++ src, &diag, null) catch |err| {
         std.debug.print("error at {d}:{d}: {s}\n", .{ diag.line, diag.col, diag.message });
         return err;
     };
     const start = std.mem.find(u8, out, "# table links : Link\n\n").? + "# table links : Link\n\n".len;
     try std.testing.expectEqualStrings(expected, out[start..]);
+}
+
+test "queries: execution carries the same IR as the capabilities manifest" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: punk.Diagnostic = .{};
+    const source = query_head ++ "q id = links |> Db.filter (fn link = link.id == id) |> Db.first\n";
+    const uses = try punk.usesWith(a, source, &diag, null);
+    try std.testing.expectEqual(1, uses.queries.len);
+    const encoded = uses.queries[0].encoded.?;
+    const text = try std.mem.concat(a, u8, &.{ "punk-query-ir:", encoded });
+    const literal = try std.json.Stringify.valueAlloc(a, text, .{});
+    const out = try punk.translate(a, source, &diag);
+    try std.testing.expect(std.mem.find(u8, out, "Db.with_ir(Db.first_row(") != null);
+    try std.testing.expect(std.mem.find(u8, out, literal) != null);
 }
 
 test "queries: a pipeline from a table is one SQL statement" {
@@ -2728,7 +2744,7 @@ test "queries: keywords as names, and the schema" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var diag: punk.Diagnostic = .{};
-    const out = try punk.translate(arena.allocator(), src, &diag);
+    const out = try punk.translateSqlReference(arena.allocator(), src, &diag, null);
     try std.testing.expect(std.mem.find(u8, out, "q = |u| Q.changes([Q.param_text(u)], \"DELETE FROM \\\"order\\\" WHERE \\\"user\\\" = $1 AND paid\")") != null);
     try std.testing.expectEqualStrings(
         \\-- Made by `punk check --schema` from the tables of the program: one version
@@ -2796,7 +2812,7 @@ test "queries: own types, Posix and Uuid as columns" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var diag: punk.Diagnostic = .{};
-    const out = punk.translate(arena.allocator(), src, &diag) catch |err| {
+    const out = punk.translateSqlReference(arena.allocator(), src, &diag, null) catch |err| {
         std.debug.print("error at {d}:{d}: {s}\n", .{ diag.line, diag.col, diag.message });
         return err;
     };
@@ -2864,7 +2880,7 @@ test "queries: Dec and JSON columns" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var diag: punk.Diagnostic = .{};
-    const out = punk.translate(arena.allocator(), src, &diag) catch |err| {
+    const out = punk.translateSqlReference(arena.allocator(), src, &diag, null) catch |err| {
         std.debug.print("error at {d}:{d}: {s}\n", .{ diag.line, diag.col, diag.message });
         return err;
     };
@@ -2971,7 +2987,7 @@ test "policies: functions of the user and the row are row-level security" {
     , policies);
 
     // `Db.runAs!` gives the fields of the user that the policies look at.
-    const out = try punk.translate(arena.allocator(), policy_head ++ "main! u = Db.runAs! u (notes |> Db.all)\n", &diag);
+    const out = try punk.translateSqlReference(arena.allocator(), policy_head ++ "main! u = Db.runAs! u (notes |> Db.all)\n", &diag, null);
     const start = std.mem.find(u8, out, "main! = ").?;
     try std.testing.expectEqualStrings(
         \\main! = |u| {
@@ -2982,7 +2998,7 @@ test "policies: functions of the user and the row are row-level security" {
     , out[start..]);
 
     // `Db.transactionAs!` gives them to the transaction of a function.
-    const tx = try punk.translate(arena.allocator(), policy_head ++ "main! u = Db.transactionAs! u (fn _ = Db.runAs! u (notes |> Db.delete))\n", &diag);
+    const tx = try punk.translateSqlReference(arena.allocator(), policy_head ++ "main! u = Db.transactionAs! u (fn _ = Db.runAs! u (notes |> Db.delete))\n", &diag, null);
     const tx_start = std.mem.find(u8, tx, "main! = ").?;
     try std.testing.expectEqualStrings(
         \\main! = |u| {
@@ -3407,7 +3423,7 @@ test "queries: a join is one SQL statement" {
         \\        |> Db.all
         \\
     ;
-    const out = punk.translate(arena.allocator(), src, &diag) catch |err| {
+    const out = punk.translateSqlReference(arena.allocator(), src, &diag, null) catch |err| {
         std.debug.print("error at {d}:{d}: {s}\n", .{ diag.line, diag.col, diag.message });
         return err;
     };
@@ -3492,7 +3508,7 @@ fn queryOut(src: []const u8) ![]const u8 {
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     var diag: punk.Diagnostic = .{};
-    const out = punk.translate(arena.allocator(), src, &diag) catch |err| {
+    const out = punk.translateSqlReference(arena.allocator(), src, &diag, null) catch |err| {
         std.debug.print("error at {d}:{d}: {s}\n", .{ diag.line, diag.col, diag.message });
         return err;
     };

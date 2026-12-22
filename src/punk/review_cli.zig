@@ -2,6 +2,7 @@
 //!
 //!     punk review App.punk [--json]
 //!     punk review --base BASE.punk HEAD.punk [--json]
+//!     punk review --queries App.punk
 
 const std = @import("std");
 const punk = @import("mod.zig");
@@ -27,6 +28,7 @@ fn run(init: std.process.Init) !void {
     var base_path: ?[]const u8 = null;
     var head_path: ?[]const u8 = null;
     var as_json = false;
+    var show_queries = false;
 
     while (i < args.len) : (i += 1) {
         const arg = args[i];
@@ -35,6 +37,8 @@ fn run(init: std.process.Init) !void {
             return;
         } else if (std.mem.eql(u8, arg, "--json")) {
             as_json = true;
+        } else if (std.mem.eql(u8, arg, "--queries")) {
+            show_queries = true;
         } else if (std.mem.eql(u8, arg, "--base")) {
             if (i + 1 >= args.len) usage();
             i += 1;
@@ -49,6 +53,7 @@ fn run(init: std.process.Init) !void {
     }
 
     const target = head_path orelse usage();
+    if (show_queries and (as_json or base_path != null)) usage();
     var io = init.io;
     const reader: punk.Reader = .{ .ctx = &io, .read = readFile };
 
@@ -65,6 +70,11 @@ fn run(init: std.process.Init) !void {
             std.process.exit(1);
         },
     };
+
+    if (show_queries) {
+        if (head.query_manifest) |manifest| try renderQueries(init, manifest);
+        return;
+    }
 
     const output = if (base_path) |bp| blk: {
         const base_src = readFile(&io, arena, bp) orelse {
@@ -90,6 +100,37 @@ fn run(init: std.process.Init) !void {
     try stdout.interface.flush();
 }
 
+fn renderQueries(init: std.process.Init, manifest: []const u8) !void {
+    const io = init.io;
+    const arena = init.arena.allocator();
+    const path = try std.process.executablePathAlloc(io, arena);
+    const libexec = std.fs.path.dirname(path) orelse ".";
+    const override = init.environ_map.get("PUNK_QUERY_RENDERER");
+    const renderer = override orelse try std.fs.path.join(arena, &.{ libexec, "punk-render-query" });
+    const direct = [_][]const u8{renderer};
+    var options: std.process.SpawnOptions = .{ .argv = &direct, .stdin = .pipe };
+    if (override == null) {
+        std.Io.Dir.cwd().access(io, renderer, .{}) catch {
+            const crate = try std.fs.path.join(arena, &.{ libexec, "..", "..", "platforms", "server", "postgres" });
+            options.cwd = .{ .path = crate };
+            options.argv = &.{ "cargo", "run", "--quiet", "--locked", "--bin", "punk-render-query" };
+        };
+    }
+
+    var child = try std.process.spawn(io, options);
+    defer child.kill(io);
+    var buffer: [4096]u8 = undefined;
+    var stdin = child.stdin.?.writerStreaming(io, &buffer);
+    try stdin.interface.writeAll(manifest);
+    try stdin.interface.flush();
+    child.stdin.?.close(io);
+    child.stdin = null;
+    switch (try child.wait(io)) {
+        .exited => |code| if (code != 0) std.process.exit(code),
+        else => return error.QueryRendererInterrupted,
+    }
+}
+
 fn readFile(ctx: ?*anyopaque, allocator: std.mem.Allocator, path: []const u8) ?[]u8 {
     const io: *const std.Io = @ptrCast(@alignCast(ctx.?));
     return std.Io.Dir.cwd().readFileAlloc(io.*, path, allocator, source_limit) catch null;
@@ -100,18 +141,20 @@ fn printHelp(io: std.Io) void {
     var stdout = std.Io.File.stdout().writerStreaming(io, &buf);
     stdout.interface.writeAll(
         \\usage: punk review [--base BASE.punk] [--json] FILE.punk
+        \\       punk review --queries FILE.punk
         \\
         \\Print a compiler-generated review brief for a punk app or module:
         \\capabilities, [packages], [limits], Postgres tables & RLS policies,
         \\exposed module APIs (including opaque types), and test counts.
         \\
         \\With --base, prints only what changed and flags security escalations ([!]).
+        \\With --queries, prints each Postgres query IR and its rendered SQL.
         \\
     ) catch {};
     stdout.interface.flush() catch {};
 }
 
 fn usage() noreturn {
-    std.debug.print("usage: punk review [--base BASE.punk] [--json] FILE.punk\n", .{});
+    std.debug.print("usage: punk review [--base BASE.punk] [--json] FILE.punk\n       punk review --queries FILE.punk\n", .{});
     std.process.exit(2);
 }

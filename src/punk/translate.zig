@@ -174,6 +174,11 @@ pub fn translateWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resol
     return (try translateMapped(arena, src, diag, resolver)).roc;
 }
 
+/// Translates the reference SQL form used by the parity-stage snapshots.
+pub fn translateSqlReference(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: ?Resolver) Error![]const u8 {
+    return (try translateMappedWithQueries(arena, src, diag, resolver, false)).roc;
+}
+
 /// Where a piece of the Roc translation came from in the punkroc source:
 /// `roc_len` bytes at `roc` in the translation were written for the
 /// `punk_len` bytes at `punk` in the source (a name, a literal, an operator).
@@ -187,6 +192,7 @@ pub const Mapped = struct {
     /// What `punk check` warns about without failing (P601), each with
     /// its place and maybe a fix, like an error's `Diagnostic`.
     warnings: []const Diagnostic = &.{},
+    queries: []const query.EmittedQuery = &.{},
 };
 
 /// A place where the source writes the deprecated type `View`.
@@ -196,6 +202,10 @@ const ViewUse = struct { at: u32, len: u32, in_arg: bool };
 /// literal and operator in the translation came from, so the compiler can
 /// point at the `.punk` file in its error messages.
 pub fn translateMapped(arena: Allocator, src_in: []const u8, diag: *Diagnostic, resolver: ?Resolver) Error!Mapped {
+    return translateMappedWithQueries(arena, src_in, diag, resolver, true);
+}
+
+fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagnostic, resolver: ?Resolver, emit_query_ir: bool) Error!Mapped {
     const src = if (resolver) |r| if (r.app_source) |f| try f(r.ctx, arena, src_in, diag) else src_in else src_in;
     const toks = try lex(arena, src, diag);
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
@@ -203,7 +213,15 @@ pub fn translateMapped(arena: Allocator, src_in: []const u8, diag: *Diagnostic, 
     try checkImportAliases(arena, src, items, diag);
     try renamePackages(arena, items, resolver);
     const simulations = try exposeSimulations(arena, src, items);
-    var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
+    var queries: std.ArrayList(query.EmittedQuery) = .empty;
+    var e = Emitter{
+        .a = arena,
+        .diag = diag,
+        .src = src,
+        .resolver = resolver,
+        .queries = if (emit_query_ir) &queries else null,
+        .emit_query_ir = emit_query_ir,
+    };
     try e.emitModule(items);
     // A server app without simulations has none: the platform asks for the list.
     if (simulations == .missing) try e.w("\nsimulations = []\n");
@@ -214,7 +232,7 @@ pub fn translateMapped(arena: Allocator, src_in: []const u8, diag: *Diagnostic, 
     // The compiler warns about the unused `punk_p601_view`, and
     // src/punk/roc/report.zig turns that warning into the translator's.
     if (warnings.len > 0) try e.w("\npunk_p601 = {\n    punk_p601_view = {}\n    {}\n}\n");
-    return .{ .roc = e.buf.items, .marks = e.marks.items, .warnings = warnings };
+    return .{ .roc = e.buf.items, .marks = e.marks.items, .warnings = warnings, .queries = queries.items };
 }
 
 /// P601, a warning: the module imports the tui platform's `View`, which
@@ -2695,6 +2713,7 @@ pub const Emitter = struct {
     program_tables: std.ArrayListUnmanaged(ProgramTable) = .empty,
     /// Collect checked query sites during program capability analysis.
     queries: ?*std.ArrayList(query.EmittedQuery) = null,
+    emit_query_ir: bool = true,
     /// The migrations of the tables of imported modules.
     imported_migrations: std.ArrayListUnmanaged(migrate.MigrateDecl) = .empty,
     /// Where an error points when its text is in another module (a table

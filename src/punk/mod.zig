@@ -113,6 +113,8 @@ pub const Reader = struct {
     /// that name that came with the compiler, null when there is none. Null
     /// (the function) leaves names as they are (src/punk/platforms.zig).
     platform: ?*const fn (ctx: ?*anyopaque, allocator: std.mem.Allocator, app_path: []const u8, kind: NameKind, name: []const u8) ?[]const u8 = null,
+    /// Native compilation requires each emitted query IR to be in the app's manifest.
+    check_query_manifest: bool = false,
 };
 
 /// Finds the directory of URL packages for `Reader.packageDir`.
@@ -451,6 +453,17 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
         },
         error.OutOfMemory => return error.OutOfMemory,
     };
+    if (reader) |r| if (r.check_query_manifest) {
+        const a = arena.allocator();
+        if (try missingQueryManifestEntry(a, r, path, src, mapped.queries)) |missing| {
+            syntax_errors.set(path, try std.fmt.allocPrint(a, "{s}:{d}:1: {s}: {s} has no IR entry for this query. Run `punk check --schema` on the app's entry file.", .{
+                path, @max(lineOf(src, missing.at), 1), translate_mod.Rule.stale_query_manifest.code(), missing.manifest,
+            }));
+            syntax_fixes.set(path, null);
+            source_maps.set(path, src, "", &.{});
+            return error.ParseError;
+        }
+    };
     syntax_errors.set(path, null);
     syntax_fixes.set(path, null);
     source_maps.set(path, src, mapped.roc, mapped.marks);
@@ -464,6 +477,51 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
     });
     translation_warnings.set(path, found.items);
     return allocator.dupe(u8, mapped.roc);
+}
+
+fn missingQueryManifestEntry(
+    a: std.mem.Allocator,
+    reader: Reader,
+    path: []const u8,
+    src: []const u8,
+    queries: []const query.EmittedQuery,
+) std.mem.Allocator.Error!?struct { at: []const u8, manifest: []const u8 } {
+    const first = for (queries) |site| {
+        if (site.encoded != null) break site;
+    } else return null;
+
+    var dir = std.fs.path.dirname(path) orelse ".";
+    if (!isApp(src)) {
+        if (try project.locate(a, path, reader)) |location| {
+            dir = location.project.dir;
+            if (location.project.manifest) |manifest| {
+                if (manifest.main) |entry| {
+                    dir = try std.fs.path.join(a, &.{ dir, std.fs.path.dirname(entry) orelse "." });
+                }
+            }
+        } else if (findManifestIn(reader, a, dir, manifest_depth)) |found| {
+            dir = found.dir;
+        }
+    }
+
+    const manifest = try std.fs.path.join(a, &.{ dir, capabilities_name });
+    const text = reader.read(reader.ctx, a, manifest) orelse return .{ .at = first.at, .manifest = manifest };
+    const parsed = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{}) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return .{ .at = first.at, .manifest = manifest },
+    };
+    const list = if (parsed == .object) parsed.object.get("postgres_query_ir") orelse .null else .null;
+    if (list != .array) return .{ .at = first.at, .manifest = manifest };
+    var listed: std.StringHashMapUnmanaged(void) = .empty;
+    for (list.array.items) |entry| {
+        if (entry == .string) try listed.put(a, entry.string, {});
+    }
+    for (queries) |site| {
+        if (site.encoded) |encoded| {
+            if (!listed.contains(encoded)) return .{ .at = site.at, .manifest = manifest };
+        }
+    }
+    return null;
 }
 
 /// A warning about a `.punk` file (a P6xx rule, see rules.zig): the file

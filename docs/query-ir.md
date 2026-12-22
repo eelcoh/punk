@@ -18,7 +18,7 @@ a storage `type` (`str`, `int`, `float`, `bool`, `posix`, `uuid`, `dec`,
 or `json`) and a `nullable` boolean. The compiler omits the field when
 there are no declared Postgres tables.
 
-At each query site the compiler embeds the same
+At each query site with an IR encoding the compiler embeds the same
 canonical IR string as in the startup list. The host indexes the rendered
 queries by content hash and confirms exact IR equality on lookup. An
 absent entry is an internal error. The request path never parses or
@@ -122,7 +122,15 @@ collected. At startup the Postgres capability validates and renders the
 entire list, including in deployments that manage grants separately.
 An invalid entry stops startup with `P0502` and identifies its index in
 `postgres_query_ir`. Simulation setup checks the list before creating
-its database. Query execution still uses the compiler SQL.
+its database and gives the rendered queries to the test host. Requests
+look up rendered SQL by the exact canonical IR and reuse the database's
+prepared-statement cache. An unlisted IR fails with `P0502`. Regenerate
+`capabilities.json` with `punk check --schema` when a query changes.
+Compilation reports `P504` if an emitted IR is absent from the app's manifest.
+
+The compiler still emits reference SQL for parity checks and `Db.toSql`.
+Queries whose shape has no IR encoding still use compiler SQL during this
+stage.
 
 Canonical direct-read JSON is compact UTF-8 with the keys in this order:
 `version`, `operation`, `table`, `columns`, `first`. Every key is present,
@@ -210,7 +218,7 @@ pipeline sort first priority.
 
 The renderer belongs to the Postgres capability crate in `ambit-roc`.
 The `punk-render-query` helper exposes the same renderer for the golden
-checks and `punk review`. It reads a capabilities manifest from stdin
+checks and `punk review --queries src/Main.punk`. It reads a capabilities manifest from stdin
 and writes one tab-separated pair per query in manifest order. Each pair
 contains the canonical IR string and the rendered SQL. If validation fails,
 the helper exits with an error before writing any pairs.
@@ -222,8 +230,8 @@ check with its source file and line. Raw `Sql.query` calls use their existing
 path outside this report. Keep the direct-read fixture with the `user`
 column in this corpus to verify that the renderer quotes the PostgreSQL
 keyword as `"user"`.
-The parity corpus also exercises the query representation in
-the real database and simulation test hosts. Invalid versions, unknown
+The benchmark references also run through `punk test` with a real Postgres
+in CI. Invalid versions, unknown
 operations, undeclared identifiers, and inconsistent parameter slots
 fail startup with a diagnostic. Parser and renderer fuzzing exercise
 malformed inputs without connecting to a database.

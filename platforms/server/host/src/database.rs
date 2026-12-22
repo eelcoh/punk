@@ -7,7 +7,22 @@
 //! values come as parameters, so a request can't change what a query does. Real databases are in
 //! the crate `punk-server-postgres`.
 
-use std::fmt;
+use std::{collections::HashMap, fmt};
+
+/// Rendered SQL keyed by the exact canonical query IR in the app manifest.
+pub type QuerySql = HashMap<String, String>;
+
+const QUERY_IR_PREFIX: &str = "punk-query-ir:";
+
+pub(crate) fn resolve_query<'a>(queries: &'a QuerySql, text: &'a str) -> Result<&'a str, DbError> {
+    let Some(ir) = text.strip_prefix(QUERY_IR_PREFIX) else {
+        return Ok(text);
+    };
+    queries
+        .get(ir)
+        .map(String::as_str)
+        .ok_or_else(|| DbError::new("P0502", "query IR is missing from capabilities.json; run `punk check --schema` before rebuilding"))
+}
 
 /// A value going to the database as a parameter, or coming back as a cell of a row.
 #[derive(Debug, Clone, PartialEq)]
@@ -122,6 +137,12 @@ pub trait Database: Send + Sync + 'static {
         Ok(())
     }
 
+    /// Validates the database-specific declarations and renders queries during startup.
+    fn render_manifest_queries(&self, json: &str) -> Result<QuerySql, DbError> {
+        self.validate_capabilities(json)?;
+        Ok(QuerySql::new())
+    }
+
     /// Runs `sql` with these values for `$1`, `$2`, ...
     fn run(&self, sql: &str, params: &[Value]) -> Result<Rows, DbError>;
 
@@ -168,6 +189,10 @@ impl<T: Database + ?Sized> Database for std::sync::Arc<T> {
         (**self).validate_capabilities(json)
     }
 
+    fn render_manifest_queries(&self, json: &str) -> Result<QuerySql, DbError> {
+        (**self).render_manifest_queries(json)
+    }
+
     fn run(&self, sql: &str, params: &[Value]) -> Result<Rows, DbError> {
         (**self).run(sql, params)
     }
@@ -189,6 +214,10 @@ impl<T: Database + ?Sized> Database for std::sync::Arc<T> {
 impl<T: Database + ?Sized> Database for Box<T> {
     fn validate_capabilities(&self, json: &str) -> Result<(), DbError> {
         (**self).validate_capabilities(json)
+    }
+
+    fn render_manifest_queries(&self, json: &str) -> Result<QuerySql, DbError> {
+        (**self).render_manifest_queries(json)
     }
 
     fn run(&self, sql: &str, params: &[Value]) -> Result<Rows, DbError> {
@@ -281,6 +310,25 @@ fn float_text(x: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolves_only_listed_query_ir_and_keeps_raw_sql() {
+        let ir = r#"{"version":1,"operation":"select"}"#;
+        let queries = QuerySql::from([(ir.to_owned(), "SELECT name FROM links".to_owned())]);
+        assert_eq!(
+            resolve_query(&queries, &format!("{QUERY_IR_PREFIX}{ir}")).unwrap(),
+            "SELECT name FROM links"
+        );
+        assert_eq!(
+            resolve_query(&queries, "SELECT name FROM links").unwrap(),
+            "SELECT name FROM links"
+        );
+        let unlisted = format!("{QUERY_IR_PREFIX}{{\"version\":1}}");
+        assert_eq!(
+            resolve_query(&queries, &unlisted).unwrap_err().code,
+            "P0502"
+        );
+    }
 
     #[test]
     fn cells_go_back_and_forth() {

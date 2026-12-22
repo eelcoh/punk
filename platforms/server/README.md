@@ -336,9 +336,9 @@ top! n =
 - **A capability.** The wiring opens the database and hands it to the app
   (`App::with_database`); the app never sees the connection string, and an
   app without one gets `PgErr { code = "08000", .. }` for every query.
-- **What the query language makes.** A `Db.Query` is exactly such a
-  `Sql.Query` and a `Row.Decoder`, made by the compiler from the table's
-  type (`platforms/server/Db.roc`).
+- **What the query language makes.** The compiler makes a `Db.Query` from
+  the table's type. It contains typed parameters, a row decoder, and an IR
+  encoding for the query shapes the renderer supports.
 
 The database itself is the crate `postgres/` (`punk-server-postgres`), for
 the wiring on Linux and macOS:
@@ -358,7 +358,11 @@ let app = punk_server::App::new(clock, random, kv, settings)?
 Pass the manifest and install the database in either order, including in
 deployments with grants set up separately. The Postgres capability validates
 and renders every query IR as soon as it has the manifest. Invalid IR stops
-startup with `P0502`.
+startup with `P0502`. Requests look up the resulting SQL in the app's cache.
+Hand-wired hosts must call `with_capabilities_json` with the generated
+manifest to execute compiled query IR.
+Run `punk check --schema` after changing a query so the next build includes
+its IR in `capabilities.json`. A stale manifest fails compilation with `P504`.
 
 **TLS.** The connection string decides, as with libpq: `sslmode=disable`,
 `prefer` or `require` (also `verify-ca` and `verify-full`). Without
@@ -859,10 +863,13 @@ fn punk() {
 
 `testing::simulation_with_capabilities` gives each run an empty schema and the
 owner of its tables (`punk_server::sim::Tables`), applying
-`Owner::grant_from_capabilities` once migrated to the latest version;
-`.database(...)` instead gives a database without an owner (no `Sim.migrate!`
-and `Sim.sql!` then). `PUNK_ONLY=<part of a name>` runs only the tests and
-simulations with that in their name.
+`Owner::grant_from_capabilities` once migrated to the latest version.
+Use it for compiled `Db` queries so tests have the same IR cache as the server.
+`testing::simulation` and `.database(...)` support raw-SQL tests and test
+databases without a query manifest. `.database(...)` gives a database without
+an owner, so the test cannot call `Sim.migrate!` or `Sim.sql!`.
+`PUNK_ONLY=<part of a name>` runs only the tests and simulations with that in
+their name.
 
 Each simulation runs with the seeds 1 to 20 (`PUNK_SIM_SEEDS=n` for more,
 `PUNK_SIM_SEED=s` for one), each run on a new app with the simulation's

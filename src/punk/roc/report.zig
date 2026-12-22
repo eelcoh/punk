@@ -77,8 +77,9 @@ pub fn syntaxReport(gpa: Allocator, path: []const u8) Allocator.Error!?Report {
     const col = position.next() orelse "?";
     const capability_error = std.mem.startsWith(u8, message, "P501:");
     const missing_manifest = std.mem.startsWith(u8, message, "P503:");
-    const title = if (capability_error) "Capability Denied" else if (missing_manifest) "Missing Manifest" else "Syntax Error";
-    const explanation = if (capability_error) "The project restricts an operation in " else if (missing_manifest) "A server app requires a punk.toml next to " else "There is a syntax error in ";
+    const stale_queries = std.mem.startsWith(u8, message, "P504:");
+    const title = if (capability_error) "Capability Denied" else if (missing_manifest) "Missing Manifest" else if (stale_queries) "Stale Query Manifest" else "Syntax Error";
+    const explanation = if (capability_error) "The project restricts an operation in " else if (missing_manifest) "A server app requires a punk.toml next to " else if (stale_queries) "Regenerate capabilities.json for " else "There is a syntax error in ";
     var report = try Report.initWithPath(gpa, title, explanation, path, ".", .fatal);
     errdefer report.deinit();
     try report.document.addReflowingText(message);

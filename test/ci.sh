@@ -72,15 +72,15 @@ run_hosts() {
     (cd platforms/server/http && cargo test --locked)
     (cd platforms/server/postgres && cargo test --locked)
     (cd platforms/server/postgres && cargo build --locked --bin punk-render-query)
+    ensure_compiler
     zig build-exe -O ReleaseSmall src/punk/query_parity.zig -femit-bin="$CARGO_TARGET_DIR/query-parity"
-    python3 test/query-parity.py "$CARGO_TARGET_DIR/debug/punk-render-query" "$CARGO_TARGET_DIR/query-parity"
+    python3 test/query-parity.py "$CARGO_TARGET_DIR/debug/punk-render-query" "$CARGO_TARGET_DIR/query-parity" "$root/zig-out/bin/punk"
     (cd platforms/server/mongo && cargo test --locked)
     (cd platforms/tui/host && cargo test --locked)
     # The Element layer (ADR 0027): its layout rules, and the copies of its
     # modules in each UI platform.
     (cd platforms/ui/layout && cargo test --locked)
     sh test/ui/sync.sh
-    ensure_compiler
     (cd test/server-abi && cargo test --locked)
 }
 

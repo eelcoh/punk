@@ -130,9 +130,15 @@ index 56191a0..6917097 100644
  -- `schema.sql` get the owner "", nobody: everyone reads them, and no user
  -- can remove them.
 diff --git a/src/capabilities.json b/src/capabilities.json
+index b78b363..37d7347 100644
 --- a/src/capabilities.json
 +++ b/src/capabilities.json
-@@ -18,18 +18,21 @@
+@@ -14,22 +14,26 @@
+   "postgres_query_ir": [
+     "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":false,\"order\":{\"column\":\"created\",\"descending\":true}}",
+     "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":true,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
++    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":true,\"predicate\":{\"expression\":{\"binary\":{\"op\":\"and\",\"left\":{\"binary\":{\"op\":\"eq\",\"left\":{\"column\":\"owner\"},\"right\":{\"parameter\":{\"slot\":1,\"type\":\"str\",\"nullable\":false}}}},\"right\":{\"binary\":{\"op\":\"eq\",\"left\":{\"column\":\"title\"},\"right\":{\"parameter\":{\"slot\":2,\"type\":\"str\",\"nullable\":false}}}}}},\"grouped\":false}}",
+     "{\"version\":1,\"operation\":\"delete\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
      "{\"version\":1,\"operation\":\"insert\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"slots\":[1,2,3,4,5],\"ignore_conflict\":false}"
    ],
    "uses": [

@@ -36,6 +36,11 @@ use crate::{DbError, OPEN, OPEN_DOCUMENTS, RocResponse};
 /// `Sim.sql!`. `punk_server_postgres::testing::simulation` gives them, with an empty schema:
 /// the runner brings it to a version of the app's `schema.sql` when the test needs it.
 pub trait Tables {
+    /// The app's rendered manifest queries, built before the simulation starts.
+    fn query_sql(&self) -> Option<Arc<crate::QuerySql>> {
+        None
+    }
+
     /// Applies the versions of the app's `schema.sql` up to `version` (all of them: `None`)
     /// that the database doesn't have yet. Gives the version the database is at now.
     fn migrate(&self, version: Option<u32>) -> Result<u32, DbError>;
@@ -876,8 +881,11 @@ mod world {
 
     impl Database for SimDatabase {
         fn validate_capabilities(&self, json: &str) -> Result<(), DbError> {
-            // Postgres simulation setup already checks its manifest in `simulation_with_capabilities`.
             self.inner.validate_capabilities(json)
+        }
+
+        fn render_manifest_queries(&self, json: &str) -> Result<crate::QuerySql, DbError> {
+            self.inner.render_manifest_queries(json)
         }
 
         fn run(&self, sql: &str, params: &[Value]) -> Result<Rows, DbError> {
@@ -1205,7 +1213,12 @@ mod world {
                 (None, None) => Ok(app),
             };
             let app = match app {
-                Ok(app) => app,
+                Ok(mut app) => {
+                    if let Some(sql) = tables.as_ref().and_then(|owner| owner.query_sql()) {
+                        app.query_sql = sql;
+                    }
+                    app
+                }
                 Err(bad) => return Outcome::Failed(bad.problems),
             };
             let app = match &self.documents {

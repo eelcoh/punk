@@ -302,7 +302,9 @@ program, exfiltrate data.
     enforces the HTTP allow-list and derives its `Lockdown` port grants.
     The Postgres host validates and renders all query IR in the manifest
     before serving requests, including when grants are administered separately.
-    Invalid IR stops startup with `P0502`.
+    Invalid IR stops startup with `P0502`. An IR-backed query runs only if its
+    exact encoding was present in that manifest, using the rendered SQL and
+    the existing parameter binding and database policies.
     Every `server` app requires a `punk.toml` (rule P503 for inline `app`
     headers; header-moved apps already fail closed without one, and
     `punk review` fails closed too), while single-file `cli` and `tui` apps

@@ -148,8 +148,9 @@ random numbers and the log. What differs is around it:
 - **No lockdown.** On Linux, `main.rs` locks the process to its ports with
   Landlock and seccomp. A unikernel has nothing to lock: no other files, no
   other programs, no other users.
-- **One app per machine.** The image boots as a whole virtual machine, so it
-  runs where virtual machines run, not where containers run.
+- **One app per machine.** The image boots as a whole virtual machine. QEMU
+  is for trying it out and for tests. The deployment target is a Firecracker
+  microVM, which needs a Linux host with KVM.
 - **Tests stay the same.** `punk test` runs on your Mac; the
   unikernel is only another way to run the same server.
 

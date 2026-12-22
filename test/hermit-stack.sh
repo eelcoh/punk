@@ -139,10 +139,11 @@ echo "ok   [overflow] 8 deep requests answer 500, /hello keeps answering"
 bursts=${HERMIT_STACK_BURSTS:-1}
 round=0
 while [ "$round" -lt "$bursts" ]; do
-    rm -f "$work"/burst-*
+    rm -f "$work"/burst-* "$work"/timing-*
     n=0
     while [ "$n" -lt 20 ]; do
-        status recurse/1000000 > "$work/burst-$n" &
+        (curl -s -o /dev/null -m 20 -w '%{http_code}' "$base/recurse/1000000" > "$work/burst-$n" 2> /dev/null || true
+         date -u +"burst $n done %H:%M:%S.%N" > "$work/timing-$n") &
         n=$((n + 1))
     done
     wait_burst=0
@@ -173,7 +174,9 @@ if [ "$at_once" != "$expected" ]; then
     # Diagnosis for #281: the lines that came late, last in the file, with the guest's
     # timestamps, next to the ones before them and the host's clock when the count started.
     echo "--- late overflow lines: $at_once of $expected at $counted_at (host UTC); the last ones:"
-    grep "the request overflowed its stack" "$log" | tail -n $((expected - at_once + 4)) | cut -c1-80
+    tail -n 30 "$log"
+    echo "--- curl timings of the last burst (time_starttransfer, time_total, local time at end):"
+    cat "$work"/timing-* 2>/dev/null || true
 fi
 if [ "$overflows" != "$expected" ]; then
     first=$overflows

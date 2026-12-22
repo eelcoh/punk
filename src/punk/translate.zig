@@ -218,6 +218,7 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     const items = try p.parseModule();
     try checkImportAliases(arena, src, items, diag);
+    const short_import = try resolve.elmImports(arena, src, items);
     try resolve.checkNames(arena, src, items, diag);
     try renamePackages(arena, items, resolver);
     const simulations = try exposeSimulations(arena, src, items);
@@ -236,11 +237,16 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
     try emitExpects(&e, items, simulations != .not_server);
     try capabilities.collect(&e, items);
     if (resolver) |r| if (r.manifest != Resolver.noManifest) try checkManifest(&e, items, r);
-    const warnings: []const Diagnostic = if (try viewDeprecation(&e)) |w| try arena.dupe(Diagnostic, &.{w}) else &.{};
-    // The compiler warns about the unused `punk_p601_view`, and
+    var warnings: std.ArrayList(Diagnostic) = .empty;
+    if (try viewDeprecation(&e)) |w| try warnings.append(arena, w);
+    if (short_import) |w| try warnings.append(arena, w);
+    // The compiler warns about each unused `punk_p6xx_...`, and
     // src/punk/roc/report.zig turns that warning into the translator's.
-    if (warnings.len > 0) try e.w("\npunk_p601 = {\n    punk_p601_view = {}\n    {}\n}\n");
-    return .{ .roc = e.buf.items, .marks = e.marks.items, .warnings = warnings, .queries = queries.items };
+    for (warnings.items) |w| {
+        const marker = if (std.mem.eql(u8, w.code, Rule.deprecated.code())) "punk_p601_view" else "punk_p602_import";
+        try e.w(try std.fmt.allocPrint(arena, "\n{s} = {{\n    {s} = {{}}\n    {{}}\n}}\n", .{ marker[0.."punk_p60x".len], marker }));
+    }
+    return .{ .roc = e.buf.items, .marks = e.marks.items, .warnings = warnings.items, .queries = queries.items };
 }
 
 /// P601, a warning: the module imports the tui platform's `View`, which
@@ -286,7 +292,7 @@ fn viewDeprecation(e: *Emitter) Error!?Diagnostic {
         var edits: std.ArrayList(Edit) = .empty;
         const name = element_alias orelse "Element";
         if (element_alias == null) if (import_line) |l| {
-            try edits.append(e.a, .{ .start = l.end, .end = l.end, .text = try std.fmt.allocPrint(e.a, "import {s}Element\n", .{l.prefix}) });
+            try edits.append(e.a, .{ .start = l.end, .end = l.end, .text = try std.fmt.allocPrint(e.a, "import {s}Element as Element\n", .{l.prefix}) });
         };
         var seen: std.AutoHashMapUnmanaged(u32, void) = .empty;
         for (e.view_uses.items) |u| {
@@ -414,6 +420,7 @@ pub fn usesWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: 
     const toks = try lex(arena, src, diag);
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     const items = try p.parseModule();
+    _ = try resolve.elmImports(arena, src, items);
     try checkImportAliases(arena, src, items, diag);
     try renamePackages(arena, items, resolver);
     var queries: std.ArrayList(query.EmittedQuery) = .empty;
@@ -646,6 +653,7 @@ pub fn schemaWith(arena: Allocator, src: []const u8, existing: ?[]const u8, diag
     const toks = try lex(arena, src, diag);
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     const items = try p.parseModule();
+    _ = try resolve.elmImports(arena, src, items);
     try renamePackages(arena, items, null);
     var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
     try e.findSqlQuery(items);
@@ -663,6 +671,7 @@ pub fn mongoSchemaWith(arena: Allocator, src: []const u8, existing: ?[]const u8,
     const toks = try lex(arena, src, diag);
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     const items = try p.parseModule();
+    _ = try resolve.elmImports(arena, src, items);
     try renamePackages(arena, items, null);
     var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
     try e.findSqlQuery(items);
@@ -685,6 +694,7 @@ fn punkInterfaceImpl(arena: Allocator, src: []const u8, diag: *Diagnostic, resol
     const toks = try lex(arena, src, diag);
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     const items = try p.parseModule();
+    _ = try resolve.elmImports(arena, src, items);
     try renamePackages(arena, items, null);
     var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
     // Its tables, and those of its imports: when `strict` is false, an error
@@ -3765,6 +3775,11 @@ pub const Emitter = struct {
         alias: []const u8,
         /// The names between the brackets of `exposing [..]`, if any.
         exposing: ?[]const u8,
+        /// The import as written (`Platform.Element`, `json.Decode`), a
+        /// slice of the line.
+        path: []const u8 = "",
+        /// Whether the import says `as`.
+        has_as: bool = false,
     };
 
     /// `import pf.Stdout`, `import Math as M exposing [double]`.
@@ -3784,12 +3799,14 @@ pub const Emitter = struct {
         }
         var alias = if (std.mem.findScalarLast(u8, module, '.')) |dot| module[dot + 1 ..] else module;
         var words = std.mem.tokenizeAny(u8, rest, " \t\r\n");
+        var has_as = false;
         if (words.next()) |w1| if (std.mem.eql(u8, w1, "as")) {
+            has_as = true;
             if (words.next()) |name| alias = name;
         };
         var exposing: ?[]const u8 = null;
         if (exposingSpan(rest)) |span| exposing = rest[span.open + 1 .. span.close];
-        return .{ .package = package, .module = module, .alias = alias, .exposing = exposing };
+        return .{ .package = package, .module = module, .alias = alias, .exposing = exposing, .path = path, .has_as = has_as };
     }
 
     /// The interface of this module (functions, types, exposing list), after

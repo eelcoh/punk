@@ -1,7 +1,7 @@
 module Main exposing (main!)
 
-import Platform.Stdout
-import Json.Value
+import Platform.Stdout as Stdout
+import Json.Value as Value
 import Json.Decode as D
 import Json.Encode as E
 

@@ -30,10 +30,10 @@ Tokens = "https://github.com/eelcoh/punk-jwt/releases/download/v0.1.0/Dpt5H63guS
 ```
 
 ```punk
-import Tokens.Jwt
-import Platform.Config
-import Platform.Secret
-import Platform.Time
+import Tokens.Jwt as Jwt
+import Platform.Config as Config
+import Platform.Secret as Secret
+import Platform.Time as Time
 
 type alias Settings =
     { jwtKey : Secret, policy : Jwt.Policy }

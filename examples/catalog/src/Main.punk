@@ -1,12 +1,12 @@
 module Main exposing (Model, Msg, main)
 
-import Platform.Tui
-import Platform.Cmd
-import Platform.Sub
-import Platform.Command
-import Platform.Element
-import Platform.Font
-import Platform.Border
+import Platform.Tui as Tui
+import Platform.Cmd as Cmd
+import Platform.Sub as Sub
+import Platform.Command as Command
+import Platform.Element as Element
+import Platform.Font as Font
+import Platform.Border as Border
 import Catalog exposing (Entry, Page, Progress, catalogPage, copyFiles)
 import View
 

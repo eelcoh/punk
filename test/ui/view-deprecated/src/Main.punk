@@ -1,9 +1,9 @@
 module Main exposing (Model, Msg, main)
 
-import Platform.Tui
-import Platform.Cmd
-import Platform.Sub
-import Platform.View
+import Platform.Tui as Tui
+import Platform.Cmd as Cmd
+import Platform.Sub as Sub
+import Platform.View as View
 
 
 {-| A view on the deprecated `View`: `punk check` warns with P601

@@ -3610,7 +3610,7 @@ test "packages: capitalized names in the app header and the imports" {
     try checkWith(
         \\app [main!] { Platform: platform "../pf/main.roc", Json: "../json/main.roc" }
         \\
-        \\import Platform.Stdout
+        \\import Platform.Stdout as Stdout
         \\import Json.Decode as D
         \\
         \\main! () =
@@ -3618,7 +3618,7 @@ test "packages: capitalized names in the app header and the imports" {
     ,
         \\app [main!] { pf: platform "../pf/main.roc", json: "../json/main.roc" }
         \\
-        \\import pf.Stdout
+        \\import pf.Stdout as Stdout
         \\import json.Decode as D
         \\
         \\main! = || Stdout.line!("hi")
@@ -3721,6 +3721,7 @@ test "a tag with arguments, used as a value, is a function" {
 
 test {
     _ = @import("platforms.zig");
+    _ = @import("fix_cli.zig");
 }
 
 // Fixes (`Diagnostic.fix`, given by `punk check --json`): the error has the
@@ -6262,7 +6263,7 @@ test "P601: View warns at its import, and the fix annotates Element msg" {
         \\module Main exposing (view)
         \\
         \\import pf.View
-        \\import pf.Element
+        \\import pf.Element as Element
         \\
         \\view : Int -> Element msg
         \\view n =
@@ -6499,4 +6500,40 @@ test "names: the P709 fix renames the local name and its uses" {
 test "names: P704 when an exposed name has two meanings" {
     try checkError("module Main exposing (double)\n\nimport Math exposing (double)\n\ndouble x =\n    x * 2\n", 3, "P704: the import of Math exposes 'double', and this module defines 'double' itself (line 5)");
     try checkError("module Main exposing (f)\n\nimport Math exposing (double)\nimport Other exposing (double)\n\nf =\n    double 1\n", 4, "P704: both Math and Other are imported exposing 'double' (line 3 and here)");
+}
+
+test "imports as in Elm: the whole name, and P602 for the short one (ADR 0029)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The whole name: no warning, and the translation is the same as with `as`.
+    const long = "module Main exposing (main)\n\nimport Platform.Stdout\n\nmain : Str => {}\nmain! _ =\n    Platform.Stdout.line! \"hi\"\n";
+    const aliased = "module Main exposing (main)\n\nimport Platform.Stdout as Stdout\n\nmain : Str => {}\nmain! _ =\n    Stdout.line! \"hi\"\n";
+    var diag: punk.Diagnostic = .{};
+    const long_out = try punk.translateMapped(a, long, &diag, null);
+    const aliased_out = try punk.translateMapped(a, aliased, &diag, null);
+    try std.testing.expectEqual(@as(usize, 0), long_out.warnings.len);
+    try std.testing.expectEqual(@as(usize, 0), aliased_out.warnings.len);
+    try std.testing.expectEqualStrings(aliased_out.roc["import pf.Stdout as Stdout".len..], long_out.roc["import pf.Stdout".len..]);
+    // A type, a tag and a pattern by the whole name.
+    const types = "module Main exposing (f)\n\nimport Platform.Http\n\nf : Platform.Http.Method -> Bool\nf m =\n    case m of\n        Platform.Http.Get -> True\n        _ -> m == Platform.Http.Post\n";
+    const types_out = try punk.translateMapped(a, types, &diag, null);
+    try std.testing.expect(std.mem.indexOf(u8, types_out.roc, "Platform.Http") == null);
+    try std.testing.expect(std.mem.indexOf(u8, types_out.roc, "Http.Method") != null);
+
+    // The short name without `as`: P602 at the import, with a fix for every
+    // such import of the file.
+    const short = "module Main exposing (main)\n\nimport Platform.Stdout\nimport Platform.Clock\nimport Catalog\nimport Json.Decode as D\n\nmain : Str => {}\nmain! _ =\n    Stdout.line! (Catalog.name (Clock.now! {}))\n";
+    const short_out = try punk.translateMapped(a, short, &diag, null);
+    try std.testing.expectEqual(@as(usize, 1), short_out.warnings.len);
+    const w = short_out.warnings[0];
+    try std.testing.expectEqualStrings("P602", w.code);
+    try std.testing.expectEqual(@as(u32, 3), w.line);
+    try std.testing.expect(std.mem.startsWith(u8, w.message, "P602: 'import Platform.Stdout' names the module Platform.Stdout"));
+    try std.testing.expect(std.mem.indexOf(u8, short_out.roc, "punk_p602_import = {}") != null);
+    try std.testing.expectEqualStrings("Add 'as' to 2 imports", w.fix.?.title);
+    const fixed = try punk.applyFix(a, short, w.fix.?);
+    try std.testing.expectEqualStrings("module Main exposing (main)\n\nimport Platform.Stdout as Stdout\nimport Platform.Clock as Clock\nimport Catalog\nimport Json.Decode as D\n\nmain : Str => {}\nmain! _ =\n    Stdout.line! (Catalog.name (Clock.now! {}))\n", fixed);
+    const fixed_out = try punk.translateMapped(a, fixed, &diag, null);
+    try std.testing.expectEqual(@as(usize, 0), fixed_out.warnings.len);
 }

@@ -1,6 +1,6 @@
 app [main!] { Platform: platform "cli", Library: "../src/main.roc" }
 
-import Library.Greeting
+import Library.Greeting as Greeting
 
 
 main! : List Str => {}

@@ -23,8 +23,8 @@ header of a single-file program.
 ```
 app [main!] { Platform: platform "cli", Library: "@app@/src/main.roc" }
 
-import Library.Greeting
-import Platform.Stdout
+import Library.Greeting as Greeting
+import Platform.Stdout as Stdout
 
 main! : List Str => {}
 main! _ =

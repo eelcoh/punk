@@ -1,14 +1,14 @@
 module Main exposing (Model, Msg, main)
 
-import Platform.Tui
-import Platform.Cmd
-import Platform.Sub
-import Platform.Command
-import Platform.Element
-import Platform.Input
-import Platform.Font
-import Platform.Background
-import Platform.Border
+import Platform.Tui as Tui
+import Platform.Cmd as Cmd
+import Platform.Sub as Sub
+import Platform.Command as Command
+import Platform.Element as Element
+import Platform.Input as Input
+import Platform.Font as Font
+import Platform.Background as Background
+import Platform.Border as Border
 import Json.Decode as D
 import Json.Encode as E
 

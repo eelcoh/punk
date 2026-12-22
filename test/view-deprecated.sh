@@ -54,7 +54,7 @@ for e in reversed(fix["edits"]):
     text = text[:a] + e["newText"] + text[b:]
     lines = text.split("\n")
 fixed = "\n".join(lines)
-assert "view : Model -> Element msg" in fixed and "import Platform.Element\n" in fixed, fixed
+assert "view : Model -> Element msg" in fixed and "import Platform.Element as Element\n" in fixed, fixed
 open(app, "w").write(fixed)
 PY
 # Fixed, the module type-checks; only the warning about `View` is left.

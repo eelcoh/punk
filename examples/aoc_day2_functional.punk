@@ -1,6 +1,6 @@
 app [main!] { Platform: platform "cli" }
 
-import Platform.Stdout
+import Platform.Stdout as Stdout
 
 
 {-| Advent of Code 2025, day 2, in a functional punk style.

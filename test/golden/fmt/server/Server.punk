@@ -1,7 +1,7 @@
 app [Settings, main] { Platform: platform "server", Data: "Domain/main.roc" }
 
-import Platform.Config
-import Platform.Db
+import Platform.Config as Config
+import Platform.Db as Db
 import Platform.Http exposing (Request, Response)
 import Data.Entry exposing (Entry)
 

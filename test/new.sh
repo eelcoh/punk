@@ -44,8 +44,8 @@ printf '%s\n' "$help" | grep -q '^  setup '
     cat > src/Main.punk <<'EOF'
 module Main exposing (main!)
 
-import Platform.Env
-import Platform.Stdout
+import Platform.Env as Env
+import Platform.Stdout as Stdout
 
 
 main! : List Str => {}
@@ -128,8 +128,8 @@ sh "$root/tools/new/new.sh" package my-library checkout/my-library
 cat > Consumer.punk <<'EOF'
 app [main!] { Platform: platform "cli", Library: "checkout/my-library/src/main.roc" }
 
-import Library.Greeting
-import Platform.Stdout
+import Library.Greeting as Greeting
+import Platform.Stdout as Stdout
 
 main! : List Str => {}
 main! _ =
@@ -254,7 +254,7 @@ EOF
 cat > nested-lib/src/Domain/Greeting.punk <<'EOF'
 module Domain.Greeting exposing (Greeting, make, render)
 
-import Domain.Helper
+import Domain.Helper as Helper
 
 
 type alias Greeting =
@@ -328,7 +328,7 @@ app [main!] { Platform: platform "cli", Library: "nested-lib/src/main.roc" }
 import Library.Domain.Greeting as DG
 import Library.Admin.Greeting as AG
 import Library.A_B.Util
-import Platform.Stdout
+import Platform.Stdout as Stdout
 
 
 combine : DG.Greeting -> AG.Greeting -> Str
@@ -355,7 +355,7 @@ app [main!] { Platform: platform "cli", Library: "nested-lib/src/main.roc" }
 
 import Library.Domain.Greeting
 import Library.Admin.Greeting
-import Platform.Stdout
+import Platform.Stdout as Stdout
 
 
 main! : List Str => {}
@@ -498,7 +498,7 @@ doctor_reports_rust hello-http
     cat > src/Main.punk <<'EOF'
 module Main exposing (Settings, main)
 
-import Platform.Config
+import Platform.Config as Config
 import Platform.Http exposing [Request, Response]
 
 
@@ -717,7 +717,7 @@ test -f my-links/src/capabilities.json
     # A prohibited effect should point to the source before Cargo starts.
     sed -i.bak '
 /^import Platform.Tui$/a\
-import Platform.File
+import Platform.File as File
 s/({ count = 0, paused = False }, Cmd.none)/({ count = 0, paused = False }, File.read "example.txt" (fn _ = Tick 0))/
 ' src/Main.punk
     for command in check run build; do

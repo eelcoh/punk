@@ -1,6 +1,6 @@
 app [main!] { Platform: platform "cli" }
 
-import Platform.Stdout
+import Platform.Stdout as Stdout
 
 
 {-| Advent of Code 2024, day 7: Bridge Repair. -}

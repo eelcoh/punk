@@ -17,8 +17,8 @@ solutions. Its host is written in Rust, on [ambit](https://github.com/eelcoh/amb
 ```
 app [main!] { Platform: platform "cli" }
 
-import Platform.Stdout
-import Platform.File
+import Platform.Stdout as Stdout
+import Platform.File as File
 
 main! : List Str => {}
 main! args =

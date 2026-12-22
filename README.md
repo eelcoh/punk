@@ -44,7 +44,7 @@ files = "none"
 ```elm
 module Main exposing (main!)
 
-import Platform.Stdout
+import Platform.Stdout as Stdout
 
 
 double : Int -> Int

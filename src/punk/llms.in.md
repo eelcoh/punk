@@ -15,6 +15,7 @@ Everything not listed there works as in Elm.
 |---------|--------------|
 | `punk check --json app.punk` | Type-check without building. Problems as JSON on stdout (see "Errors"). Exit code 1 when there are errors. Fast (under a second). |
 | `punk fmt app.punk ...` | Lay files out in the one canonical form. `--check` only lists files that are not formatted. |
+| `punk fix [app.punk]` | Apply every fix that `punk check --json` marks `machineApplicable` (such as the `as` of an import, P602) in the app and the modules it imports, then format the changed files. Without a file: the app of `punk.toml`. |
 | `punk fmt --stdin --path app.punk` | Format stdin to stdout, resolving imports relative to `app.punk` and leaving it untouched. |
 | `punk run [-- ARGS...]` | Run the app in the current project, passing the arguments after `--` to it. |
 | `punk build` | Build the current app into `build/<app-name>`. |
@@ -36,7 +37,7 @@ is often caused by an earlier one.
 ```punk
 app [main!] { Platform: platform "cli" }
 
-import Platform.Stdout
+import Platform.Stdout as Stdout
 
 
 main! _ =
@@ -58,7 +59,7 @@ scaffolds use `src/Main.punk`. A relative `main` or dependency path in
 ```punk
 module Main exposing (Settings, main)
 
-import Platform.Http exposing [Request, Response]
+import Platform.Http as Http exposing [Request, Response]
 import Json.Encode as E
 ```
 
@@ -412,6 +413,20 @@ import Grid exposing (Grid, at) -- in another file: Grid.punk next to it
 import Grid -- then use Grid.at
 ```
 
+Imports follow Elm. A module with a dotted name is called by its whole
+name, or by the name after `as`:
+
+```punk
+import Platform.Element -- then Platform.Element.text
+import Platform.Element as Element -- then Element.text
+import Json.Decode as D -- then D.string
+import Platform.Http as Http exposing [Request, Response]
+```
+
+Write the `as` for every import you call by its last part. Without it,
+`Element.text` is the warning `P602` this release and an error in the
+next. `punk fix` adds the missing `as` to every import of the app.
+
 Everything a module exposes needs a type annotation (rule P201).
 
 Every module of an app sees the platform and packages of its `punk.toml`:
@@ -426,8 +441,8 @@ module it imports, in the app's context.
 ```punk
 module View exposing (entryLine)
 
-import Platform.Element
-import Platform.Font
+import Platform.Element as Element
+import Platform.Font as Font
 import Catalog exposing (Entry)
 
 entryLine : Bool -> Entry -> Element msg
@@ -464,7 +479,7 @@ with a path relative to the app file.
 ```punk
 app [main!] { Platform: platform "cli", Library: "my-library/src/main.roc" }
 
-import Library.Greeting
+import Library.Greeting as Greeting
 ```
 
 For an app with a `punk.toml` at the same level, use
@@ -564,6 +579,7 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P503` | a `server` app with an inline `app [...]` header has no `punk.toml` next to it (ADR 0012): apply the fix to create a minimal zero-capability `punk.toml`, or run `punk check --schema <file>` |
 | `P504` | a Postgres query needs an IR entry in `capabilities.json`. Run `punk check --schema` on the app's entry file |
 | `P601` | a warning: the module imports the tui platform's deprecated `View`, which goes away in the next release. Port the view to `Element`; the fix annotates it as `Element msg` and imports `Element`, and the `View` functions still build one |
+| `P602` | a warning: the file calls an import by its last part (`Element.text`) without `as`. Write `import Platform.Element as Element`; the fix does it, and `punk fix` does it for the whole app |
 | `P701` | an import names no module: no `.punk` file of the program has that name, and no package or platform gives it. Check the spelling and the folder |
 | `P702` | a qualified name (`Catalog.entries`) that its module doesn't define |
 | `P703` | a qualified name, or a name in `exposing`, that its module doesn't expose: add it to that module's `exposing` list (`Shape(..)` for the tags) |
@@ -597,8 +613,16 @@ front), `->` or commas in an Elm-style `fn`, a misspelt column of a table
 (P403), `Maybe.map` and `Maybe.andThen` on a column of a `leftJoin`, a
 missing `punk.toml` on a `server` app (P503, creating a zero-capability
 manifest), a misspelt name (`roc/name-not-in-scope`, when exactly one name in
-the file is close), a missing `import Platform.X` (`roc/does-not-exist`), and
-the annotations of a view written with the deprecated `View` (P601).
+the file is close), a missing `import Platform.X as X` (`roc/does-not-exist`),
+the annotations of a view written with the deprecated `View` (P601), the
+`as` of an import called by its last part (P602), and the new name of a local
+that hides a top-level one (P709).
+
+A fix with `"machineApplicable": true` keeps what the program does and is
+the one change its rule asks for (now P601, P602 and P709). `punk fix`
+applies all of those in the app, check by check, and formats the files it
+changed. Look at the other fixes before you apply them: a close name is a
+guess.
 
 Warnings (`severity: "warning"`) do not stop the program: it builds and
 runs. `punk check` exits with 2 on warnings alone; `punk check --json` exits
@@ -717,8 +741,8 @@ and `main = "src/Main.punk"` in `punk.toml`.
 ```punk
 module Main exposing (Settings, main)
 
-import Platform.Http exposing [Request, Response]
-import Platform.Config
+import Platform.Http as Http exposing [Request, Response]
+import Platform.Config as Config
 
 
 main =
@@ -853,8 +877,8 @@ Postgres and `PUNK_ONLY=<part of a name>` to select tests. A failure lists every
 one. `expect!` is only for the app module of a server app (P104).
 
 ```punk
-import Platform.Http
-import Platform.Sim
+import Platform.Http as Http
+import Platform.Sim as Sim
 
 
 testSettings : List (Str, Str)
@@ -897,7 +921,7 @@ it again, exactly. Use them for time, outages and races; use `expect!` for
 the rest.
 
 ```punk
-import Platform.Sim exposing [Simulation]
+import Platform.Sim as Sim exposing [Simulation]
 
 
 simulations : List Simulation
@@ -960,9 +984,9 @@ It updates `capabilities.json` with the query IR and `schema.sql` with
 the table versions the wiring applies in order.
 
 ```punk
-import Platform.Db
-import Platform.Time exposing [Posix]
-import Platform.Uuid
+import Platform.Db as Db
+import Platform.Time as Time exposing [Posix]
+import Platform.Uuid as Uuid
 
 
 type LinkId
@@ -1208,9 +1232,9 @@ meets (`created > $1` is `Sql.posix`, `LIMIT $1` is `Sql.int`), and the list
 has exactly `$1` up to the last one.
 
 ```punk
-import Platform.Postgres
-import Platform.Sql
-import Platform.Row
+import Platform.Postgres as Postgres
+import Platform.Sql as Sql
+import Platform.Row as Row
 
 -- with `table links : Link` in the module; Link has url : Str and hits : Int
 visitsRow : Row.Decoder Visits
@@ -1256,11 +1280,11 @@ collections it may read or change. Documents are written with `Bson` (as
 always data, and collection and field names are string literals (P302).
 
 ```punk
-import Platform.Mongo
-import Platform.Bson
-import Platform.Doc
-import Platform.Filter
-import Platform.Update
+import Platform.Mongo as Mongo
+import Platform.Bson as Bson
+import Platform.Doc as Doc
+import Platform.Filter as Filter
+import Platform.Update as Update
 
 
 links : Mongo.Collection
@@ -1370,12 +1394,12 @@ This example uses `platform = "tui"` and `main = "src/Main.punk"` under
 ```punk
 module Main exposing (Model, Msg, main)
 
-import Platform.Tui
-import Platform.Cmd
-import Platform.Sub
-import Platform.Element
-import Platform.Font
-import Platform.File
+import Platform.Tui as Tui
+import Platform.Cmd as Cmd
+import Platform.Sub as Sub
+import Platform.Element as Element
+import Platform.Font as Font
+import Platform.File as File
 
 
 type alias Model =

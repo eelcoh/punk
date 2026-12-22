@@ -1,11 +1,11 @@
 module Main exposing (Model, Msg, main)
 
-import Platform.Tui
-import Platform.Cmd
-import Platform.Sub
-import Platform.Element
-import Platform.Border
-import Platform.Background
+import Platform.Tui as Tui
+import Platform.Cmd as Cmd
+import Platform.Sub as Sub
+import Platform.Element as Element
+import Platform.Border as Border
+import Platform.Background as Background
 
 
 {-| The layout fixture of the conformance suite (ADR 0027): one element per

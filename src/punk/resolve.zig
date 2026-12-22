@@ -362,3 +362,217 @@ pub fn checkNames(a: Allocator, src: []const u8, items: []const Item, diag: *t.D
         else => {},
     };
 }
+
+// Imports as in Elm (ADR 0029 section 4)
+
+/// An import of a module with a dotted name and no `as`
+/// (`import Platform.Element`): as in Elm, the file names the module by its
+/// whole name (`Platform.Element.text`).
+const LongImport = struct {
+    /// `Platform.Element`.
+    module: []const u8,
+    /// `Element`: the last part, which punk still reads for one release.
+    alias: []const u8,
+    /// The import line, a slice of the source.
+    raw: []const u8,
+    /// The module's name in that line.
+    path: []const u8,
+    /// Whether the file uses the last part alone (`Element.text`).
+    short_use: bool = false,
+};
+
+const Imports = struct {
+    list: []LongImport,
+
+    /// A qualified name: when it starts with the whole name of a long
+    /// import, the part from its last segment on (`Platform.Element.text`
+    /// is `Element.text`, which is a slice of the same text). When it
+    /// starts with the last segment alone, marks the short use.
+    fn name(im: *Imports, raw: []const u8) []const u8 {
+        for (im.list) |*imp| {
+            if (raw.len > imp.module.len and std.mem.startsWith(u8, raw, imp.module) and raw[imp.module.len] == '.') {
+                return raw[imp.module.len - imp.alias.len ..];
+            }
+            if (raw.len > imp.alias.len and std.mem.startsWith(u8, raw, imp.alias) and raw[imp.alias.len] == '.') {
+                imp.short_use = true;
+            }
+        }
+        return raw;
+    }
+
+    fn expr(im: *Imports, x: *Expr) void {
+        switch (x.*) {
+            .ident => |n| x.* = .{ .ident = im.name(n) },
+            .upper => |n| x.* = .{ .upper = im.name(n) },
+            .string => |text| im.interpolated(text),
+            .ident_raw, .literal, .unit, .underscore => {},
+            .field => |f| im.expr(f.target),
+            .app => |ap| {
+                im.expr(ap.func);
+                for (ap.args) |arg| im.expr(arg);
+            },
+            .binop => |bo| {
+                im.expr(bo.lhs);
+                im.expr(bo.rhs);
+            },
+            .neg, .not, .try_, .paren => |inner| im.expr(inner),
+            .kw => |k| im.expr(k.arg),
+            .lambda => |l| {
+                for (l.params) |p| im.pattern(p);
+                im.block(l.body);
+            },
+            .if_ => |i| {
+                im.expr(i.cond);
+                im.block(i.then);
+                if (i.else_) |e| im.block(e);
+            },
+            .case => |cs| {
+                im.expr(cs.subject);
+                for (cs.arms) |arm| {
+                    for (arm.pats) |p| im.pattern(p);
+                    if (arm.guard) |g| im.expr(g);
+                    im.block(arm.body);
+                }
+            },
+            .list, .tuple => |xs| for (xs) |sub| im.expr(sub),
+            .record => |r| {
+                if (r.base) |b| im.expr(b);
+                for (r.fields) |f| if (f.value) |v| im.expr(v);
+            },
+        }
+    }
+
+    /// A string's `${...}` parts are parsed when the string is written,
+    /// so only the short use is seen here: a whole name inside them is not
+    /// rewritten (yet).
+    fn interpolated(im: *Imports, text: []const u8) void {
+        var from: usize = 0;
+        while (std.mem.findPos(u8, text, from, "${")) |open| {
+            const close = std.mem.findScalarPos(u8, text, open, '}') orelse return;
+            var words = std.mem.tokenizeAny(u8, text[open + 2 .. close], " \t()[],|+-*/<>=!&");
+            while (words.next()) |word| _ = im.name(word);
+            from = close + 1;
+        }
+    }
+
+    fn pattern(im: *Imports, p: *Pattern) void {
+        switch (p.*) {
+            .tag => |*tg| {
+                tg.name = im.name(tg.name);
+                for (tg.args) |sub| im.pattern(sub);
+            },
+            .record => |fields| for (fields) |f| if (f.pat) |sub| im.pattern(sub),
+            .list, .tuple => |subs| for (subs) |sub| im.pattern(sub),
+            .as_ => |as_| im.pattern(as_.pat),
+            .ident, .underscore, .literal, .string, .unit, .rest => {},
+        }
+    }
+
+    fn typ(im: *Imports, ty: *t.Type) void {
+        switch (ty.*) {
+            .name => |n| ty.* = .{ .name = im.name(n) },
+            .app => |*ap| {
+                ap.head = im.name(ap.head);
+                for (ap.args) |arg| im.typ(arg);
+            },
+            .func => |f| {
+                for (f.args) |arg| im.typ(arg);
+                im.typ(f.ret);
+            },
+            .record => |r| for (r.fields) |f| im.typ(f.ty),
+            .tuple => |xs| for (xs) |sub| im.typ(sub),
+            .union_ => |u| for (u.tags) |sub| im.typ(sub),
+            .paren => |inner| im.typ(inner),
+            .unit => {},
+        }
+    }
+
+    fn block(im: *Imports, b: *Block) void {
+        for (b.stmts) |*st| switch (st.kind) {
+            .def => |d| {
+                im.pattern(d.pat);
+                im.block(d.body);
+            },
+            .anno => |an| im.typ(an.ty),
+            .expect => |inner| im.block(inner),
+            .expr => |x| im.expr(x),
+        };
+        if (b.result) |r| im.expr(r);
+    }
+};
+
+/// Imports as in Elm: `import Platform.Element` names the module
+/// `Platform.Element`. Rewrites each whole name (`Platform.Element.text`) to
+/// the one the translator reads (`Element.text`), and returns the warning
+/// P602 when the file also uses the last part alone without an `as`. Its
+/// fix adds the `as` to every such import of the file.
+pub fn elmImports(a: Allocator, src: []const u8, items: []Item) Error!?t.Diagnostic {
+    var list: std.ArrayList(LongImport) = .empty;
+    for (items) |item| {
+        if (item.kind != .raw) continue;
+        const imp = t.Emitter.parseImport(item.kind.raw) orelse continue;
+        if (imp.package != null or imp.has_as) continue;
+        if (std.mem.findScalar(u8, imp.module, '.') == null) continue;
+        try list.append(a, .{ .module = imp.module, .alias = imp.alias, .raw = item.kind.raw, .path = imp.path });
+    }
+    if (list.items.len == 0) return null;
+    var im: Imports = .{ .list = list.items };
+    for (items) |*item| switch (item.kind) {
+        .def => |d| {
+            im.pattern(d.pat);
+            im.block(d.body);
+        },
+        .anno => |an| im.typ(an.ty),
+        .type_alias => |ta| im.typ(ta.ty),
+        .type_nominal => |tn| for (tn.alts) |alt| im.typ(alt),
+        .expect => |b| im.block(b),
+        .expect_fx => |x| {
+            im.expr(x.name);
+            im.block(x.body);
+        },
+        else => {},
+    };
+    var first: ?LongImport = null;
+    var count: usize = 0;
+    var edits: std.ArrayList(t.Edit) = .empty;
+    const base = @intFromPtr(src.ptr);
+    for (list.items) |imp| {
+        if (!imp.short_use) continue;
+        if (first == null) first = imp;
+        count += 1;
+        const at = @intFromPtr(imp.path.ptr);
+        if (at < base or at + imp.path.len > base + src.len) continue;
+        const end: u32 = @intCast(at - base + imp.path.len);
+        try edits.append(a, .{ .start = end, .end = end, .text = try std.fmt.allocPrint(a, " as {s}", .{imp.alias}) });
+    }
+    const imp = first orelse return null;
+    const lc = lineCol(src, imp.path);
+    const more = if (count > 1) try std.fmt.allocPrint(a, " (and {d} more imports of this file)", .{count - 1}) else "";
+    const message = try std.fmt.allocPrint(a, "{s}: 'import {s}' names the module {s}, as in Elm, and this file writes {s}.x: say so with 'import {s} as {s}'{s}. punk still reads the short name in this release, and the next one won't. 'punk fix' adds the 'as' to every import of the project", .{ rules.Rule.short_import.code(), imp.module, imp.module, imp.alias, imp.module, imp.alias, more });
+    const title = if (count > 1)
+        try std.fmt.allocPrint(a, "Add 'as' to {d} imports", .{count})
+    else
+        try std.fmt.allocPrint(a, "Import {s} as {s}", .{ imp.module, imp.alias });
+    return .{
+        .line = lc[0],
+        .col = lc[1],
+        .message = message,
+        .code = rules.Rule.short_import.code(),
+        .fix = if (edits.items.len == count) .{ .title = title, .edits = edits.items } else null,
+    };
+}
+
+fn lineCol(src: []const u8, at_text: []const u8) struct { u32, u32 } {
+    const base = @intFromPtr(src.ptr);
+    const ptr = @intFromPtr(at_text.ptr);
+    var line: u32 = 1;
+    var col: u32 = 1;
+    if (ptr < base or ptr > base + src.len) return .{ 1, 1 };
+    for (src[0 .. ptr - base]) |ch| {
+        if (ch == '\n') {
+            line += 1;
+            col = 1;
+        } else col += 1;
+    }
+    return .{ line, col };
+}

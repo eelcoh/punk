@@ -358,8 +358,8 @@ pub fn reportFix(allocator: std.mem.Allocator, path: []const u8, code: []const u
         const at_line = (after orelse return null) + 1;
         if (byteAt(src, at_line, 1) == null) return null;
         const fix: FixText = .{
-            .title = try std.fmt.allocPrint(arena, "Import Platform.{s}", .{module}),
-            .edits = &.{.{ .line = at_line, .column = 1, .end_line = at_line, .end_column = 1, .old_text = "", .new_text = try std.fmt.allocPrint(arena, "import Platform.{s}\n", .{module}) }},
+            .title = try std.fmt.allocPrint(arena, "Import Platform.{s} as {s}", .{ module, module }),
+            .edits = &.{.{ .line = at_line, .column = 1, .end_line = at_line, .end_column = 1, .old_text = "", .new_text = try std.fmt.allocPrint(arena, "import Platform.{s} as {s}\n", .{ module, module }) }},
         };
         return try fix.dupe(allocator);
     }

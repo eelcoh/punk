@@ -1,6 +1,6 @@
 module Store exposing (Todo, Change, todos, allTodos, findTodo, changeTodo, removeTodo)
 
-import Platform.Db
+import Platform.Db as Db
 import Json.Value
 
 

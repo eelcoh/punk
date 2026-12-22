@@ -26,7 +26,7 @@ renderer="$work/site/src/Main.punk"
 use_published_entry() {
     sed '
 /^import Platform.Stdout$/i\
-import Platform.Arg
+import Platform.Arg as Arg
 s/^main! : List Str => {}$/main! : () => {}/
 /^main! args =$/c\
 main! () =\

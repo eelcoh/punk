@@ -1,11 +1,11 @@
 module Main exposing (Model, Msg, main)
 
-import Platform.Tui
-import Platform.Cmd
-import Platform.Sub
-import Platform.Element
-import Platform.Events
-import Platform.Input
+import Platform.Tui as Tui
+import Platform.Cmd as Cmd
+import Platform.Sub as Sub
+import Platform.Element as Element
+import Platform.Events as Events
+import Platform.Input as Input
 
 
 {-| Regression fixture for #338: a 9-field record nested inside two tag unions

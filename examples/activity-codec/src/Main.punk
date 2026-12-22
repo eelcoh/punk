@@ -3,8 +3,8 @@ module Main exposing (main!)
 import Activity
 import Json.Decode as D
 import Json.Encode as E
-import Platform.Stdin
-import Platform.Stdout
+import Platform.Stdin as Stdin
+import Platform.Stdout as Stdout
 
 
 normalize : Str -> Result Str Str

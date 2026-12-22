@@ -1,7 +1,7 @@
 # ADR 0020: MicroVM Deployment for punk-lang Servers
 
 - **Status**: Accepted (2026-12-12). Hermit + Firecracker is the primary candidate. The amendment below on deployment scope makes it the only microVM route and no longer waits for the libkrun + crun baseline.
-- **Amended**: Two deployment routes (proposed 2026-12-22), see [Amendment: two deployment routes](#amendment-two-deployment-routes)
+- **Amended**: Two deployment routes (accepted 2026-12-22), see [Amendment: two deployment routes](#amendment-two-deployment-routes)
 - **Amended**: One runtime in the app binary (accepted 2026-12-17, [#274](https://github.com/eelcoh/punk/issues/274)), see [Amendment: one runtime in the app binary](#amendment-one-runtime-in-the-app-binary)
 - **Amended**: Guest exit status under Firecracker (accepted 2026-12-17, [#234](https://github.com/eelcoh/punk/issues/234)), see [Amendment: guest exit status](#amendment-guest-exit-status)
 - **Context**: [#8](https://github.com/eelcoh/punk/issues/8), [Postgres and Mongo container smoke tests](../../test/container.sh), [Hermit Mongo smoke test](../../test/hermit-mongo.sh), [Hermit secret channel](https://github.com/eelcoh/punk/issues/194)
@@ -495,8 +495,8 @@ runc's "does not exist" error, which the shim accepts. The shim never called
 
 ## Amendment: two deployment routes
 
-- **Status**: Proposed (2026-12-22). Eelco chose the direction on
-  2026-12-22: microVMs and ordinary Dockerfiles, for now.
+- **Status**: Accepted (2026-12-22). Eelco chose microVMs and ordinary
+  Dockerfiles, for now.
 - **Context**: [#8](https://github.com/eelcoh/punk/issues/8),
   [#232](https://github.com/eelcoh/punk/issues/232),
   [#278](https://github.com/eelcoh/punk/issues/278),
@@ -524,7 +524,7 @@ punk-lang supports two ways to deploy a server:
 This settles what the original decision left open:
 
 - **Hermit + Firecracker is the microVM route.** The choice no longer waits
-  for the libkrun + crun baseline, so #232 is not needed to make it.
+  for the libkrun + crun baseline, so #232 is closed unmeasured.
 - **Ordinary VMs are not a deployment target for now.** They may become a goal
   later. Until then punk-lang ships no disk or cloud images, and no production
   setup for QEMU or another general-purpose VMM. This replaces "Keep the existing QEMU deployment available" above.

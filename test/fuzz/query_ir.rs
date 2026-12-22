@@ -63,7 +63,7 @@ fn fuzz_direct_read_encodings() {
                             || sql.starts_with("UPDATE ")
                     );
                     assert!(sql.bytes().all(|byte| matches!(
-                        byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b' ' | b'_' | b'"' | b',' | b'$' | b'=' | b'<' | b'>' | b'(' | b')' | b'+' | b'-' | b'*' | b'|'
+                        byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b' ' | b'_' | b'"' | b',' | b'$' | b'=' | b'<' | b'>' | b'(' | b')' | b'+' | b'-' | b'*' | b'|' | b'.' | b':'
                     )));
                     assert!(!sql.contains("--"));
                     assert_eq!(render(returned).unwrap(), queries);

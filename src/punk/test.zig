@@ -3885,6 +3885,24 @@ test "query IR: direct queries preserve canonical encoding and SQL" {
         \\withTitle title = drafts |> Db.filter (fn draft = draft.title == title) |> Db.all
         \\withoutTitle title = drafts |> Db.filter (fn draft = draft.title /= title) |> Db.all
         \\draftMatches lo = drafts |> Db.filter (fn draft = draft.title == Nothing || not (draft.draftId < lo) && True) |> Db.all
+        \\withDraft = notes |> Db.leftJoin drafts (fn note draft = note.noteId == draft.draftId) |> Db.map (fn note draft = { id = note.noteId, draftId = Maybe.map .draftId draft }) |> Db.all
+        \\
+        \\type alias Counter =
+        \\    { counterId : Str, owner : Str, hits : Int }
+        \\
+        \\table counters : Counter
+        \\    key counterId
+        \\    read everyone
+        \\    insert nobody
+        \\    update nobody
+        \\    delete nobody
+        \\
+        \\totals low =
+        \\    counters
+        \\        |> Db.groupBy .owner
+        \\        |> Db.filter (fn _ rows = Db.count rows >= low)
+        \\        |> Db.map (fn owner rows = { owner, count = Db.count rows, total = Db.sum .hits rows, first = Db.min .hits rows, last = Db.max .hits rows, mean = Db.avg .hits rows })
+        \\        |> Db.all
     ;
     const result = try punk.usesWith(arena.allocator(), source, &diag, null);
     var cases = std.mem.tokenizeScalar(u8, @embedFile("query-ir-direct.tsv"), '\n');
@@ -4001,7 +4019,7 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
     const reads =
         \\allNotes = notes |> Db.all
         \\firstNote = notes |> Db.first
-        \\groupedNotes = notes |> Db.groupBy .id |> Db.map (fn id rows = { id, count = Db.count rows }) |> Db.all
+        \\withSuffix suffix = notes |> Db.map (fn note = note.title ++ suffix) |> Db.all
         \\
     ;
     const project_files = Files{ .entries = &.{
@@ -4021,7 +4039,7 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
     try std.testing.expectEqualStrings("app/Notes.punk", queries[4].file);
     try std.testing.expectEqual(std.mem.count(u8, notes, "\n") + 3, queries[4].line);
     try std.testing.expectEqual(null, queries[4].encoded);
-    try std.testing.expectEqualStrings("SELECT id, COUNT(*) AS count FROM notes GROUP BY id", queries[4].sql);
+    try std.testing.expectEqualStrings("SELECT title || $1 AS value FROM notes", queries[4].sql);
     try std.testing.expectEqualStrings(
         \\{"version":1,"operation":"select","table":"notes","columns":["id","title"],"first":false}
     , encoded[0].string);

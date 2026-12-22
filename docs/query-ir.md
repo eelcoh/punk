@@ -158,6 +158,23 @@ levels of a query. Parentheses are transparent. A value computed outside
 the query takes one parameter node. `punk check` reports P402 when an
 expression exceeds the limit.
 
+Reads with joins or grouping use `plan` after `first` and before any
+pagination slots. The plan contains `projection`, `joins`, `filters`, an
+optional `group_by` expression, `having`, and `orders`, in that order.
+Outputs carry `alias` and `expression`. Joins carry `table`, a `left`
+flag, and a boolean `on` expression. Each join sees its own table and
+the preceding sources. A reference in a join uses `source_column` with
+a zero-based `source` index and a declared `column`; the renderer names
+the sources `t0`, `t1`, and so on. A left-joined source becomes nullable
+after its own join condition.
+
+`group_key` references the compiled key, `count` renders `COUNT(*)`, and
+`aggregate` names a fixed operation (`sum`, `min`, `max`, or `avg`) and
+its typed `operand`. Aggregate results use the same fixed casts as the
+legacy compiler SQL. Slot numbering visits the group key once, then
+projection, join conditions, filters, having predicates, orders, and
+pagination. Group-key references reuse the key's SQL and slots.
+
 Expression forms cover declared column references, numbered parameters,
 the checked unary and binary operations, null tests, and grouped
 aggregates. Operator and aggregate names denote fixed variants selected
@@ -197,8 +214,8 @@ the helper exits with an error before writing any pairs.
 
 During the parity stage, CI compares the Postgres render byte for byte
 against compiler SQL at every covered query site in the golden cases,
-examples, and benchmark apps. The check reports each SQL-only pipeline
-with its source file and line. Raw `Sql.query` calls use their existing
+examples, and benchmark apps. A pipeline left on compiler SQL fails the
+check with its source file and line. Raw `Sql.query` calls use their existing
 path outside this report. Keep the direct-read fixture with the `user`
 column in this corpus to verify that the renderer quotes the PostgreSQL
 keyword as `"user"`.

@@ -556,7 +556,13 @@ const Shape = union(enum) {
     /// A record of values: `Db.map (fn l = { url = l.url, ... })`.
     record: []const Out,
 
-    const Out = struct { field: []const u8, sql: []const u8, plain: []const u8, ty: ColType };
+    const Out = struct {
+        field: []const u8,
+        sql: []const u8,
+        plain: []const u8,
+        ty: ColType,
+        expression: ?*const ExpressionIr = null,
+    };
 };
 
 /// A table a query reads, with the name SQL gives it when the query has a
@@ -607,6 +613,7 @@ const ParameterFilter = struct {
 
 const NullTest = struct { column: []const u8, negated: bool };
 const ExpressionOp = enum { @"and", @"or", eq, ne, lt, le, gt, ge, concat, add, sub, mul };
+const AggregateOp = enum { sum, min, max, avg };
 const expression_ops = std.StaticStringMap(ExpressionOp).initComptime(.{
     .{ "&&", .@"and" }, .{ "||", .@"or" },
     .{ "==", .eq },  .{ "/=", .ne }, .{ "!=", .ne },
@@ -616,11 +623,15 @@ const expression_ops = std.StaticStringMap(ExpressionOp).initComptime(.{
 
 const ExpressionIr = union(enum) {
     column: []const u8,
+    source_column: struct { source: usize, column: []const u8 },
     parameter: struct { slot: usize, type: ColType.Base, nullable: bool },
     boolean: bool,
     binary: struct { op: ExpressionOp, left: *const ExpressionIr, right: *const ExpressionIr },
     unary: struct { op: enum { not, negate }, operand: *const ExpressionIr },
     is_null: struct { operand: *const ExpressionIr, negated: bool },
+    group_key: bool,
+    count: bool,
+    aggregate: struct { op: AggregateOp, operand: *const ExpressionIr },
 };
 
 // The host JSON reader allows 32 levels. Each expression node uses up to
@@ -668,6 +679,17 @@ const QueryOperation = enum { select, delete, update };
 
 const AssignmentIr = struct { column: []const u8, value: *const ExpressionIr };
 const UpdateIr = union(enum) { columns: []const []const u8, expressions: []const AssignmentIr };
+const JoinIr = struct { table: []const u8, left: bool, on: *const ExpressionIr };
+const OutputIr = struct { alias: []const u8, expression: *const ExpressionIr };
+const ExpressionOrder = struct { expression: *const ExpressionIr, descending: bool };
+const ReadPlan = struct {
+    projection: []const OutputIr,
+    joins: []const JoinIr,
+    filters: []const PredicateIr,
+    group_by: ?*const ExpressionIr,
+    having: []const PredicateIr,
+    orders: []const ExpressionOrder,
+};
 
 const TableQueryIr = struct {
     version: u8 = 1,
@@ -697,13 +719,11 @@ pub const EmittedQuery = struct {
 };
 
 fn encodeTableQuery(a: Allocator, table: *const Table, operation: QueryOperation, first: bool, projection: ?[]const ReadProjection, assignments: ?UpdateIr, filters: []const FilterFields, orders: []const ReadOrder, limit: ?usize, offset: ?usize) Allocator.Error![]const u8 {
-    const columns = try a.alloc([]const u8, table.columns.len);
-    for (columns, table.columns) |*name, column| name.* = column.plain;
     const single: FilterFields = if (filters.len == 1) filters[0] else .{};
     const value = TableQueryIr{
         .operation = operation,
         .table = table.plain(),
-        .columns = columns,
+        .columns = try queryColumns(a, table),
         .first = first,
         .projection = projection,
         .assignments = if (assignments) |ir| if (ir == .columns) ir.columns else null else null,
@@ -719,6 +739,26 @@ fn encodeTableQuery(a: Allocator, table: *const Table, operation: QueryOperation
         .offset = offset,
     };
     return std.json.Stringify.valueAlloc(a, value, .{ .emit_null_optional_fields = false });
+}
+
+fn queryColumns(a: Allocator, table: *const Table) Allocator.Error![]const []const u8 {
+    const columns = try a.alloc([]const u8, table.columns.len);
+    for (columns, table.columns) |*name, column| name.* = column.plain;
+    return columns;
+}
+
+fn planProjection(a: Allocator, shape: Shape) Allocator.Error!?[]const OutputIr {
+    const outputs = switch (shape) {
+        .row => return null,
+        .single => |output| &[_]Shape.Out{output},
+        .record => |fields| fields,
+    };
+    if (outputs.len == 0) return null;
+    const projection = try a.alloc(OutputIr, outputs.len);
+    for (projection, outputs) |*field, output| {
+        field.* = .{ .alias = output.plain, .expression = output.expression orelse return null };
+    }
+    return projection;
 }
 
 /// Writes the Roc for a query whose last step is `name` (`Db.all`), with
@@ -873,14 +913,25 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     // The conditions of the joins first: a map reads the rows they give.
     for (joins.items, 2..) |j, n| _ = try rowLambda(e, j.arg, j.name, n);
 
+    const capture_plan = e.queries != null and (joins.items.len > 0 or group_by != null);
+    var plan_joins: std.ArrayList(JoinIr) = .empty;
+    var plan_filters: std.ArrayList(PredicateIr) = .empty;
+    var plan_havings: std.ArrayList(PredicateIr) = .empty;
+    var plan_orders: std.ArrayList(ExpressionOrder) = .empty;
+
     // The key of a `Db.groupBy`, and what its map and sorts see.
     var group: ?Group = null;
     if (group_by) |g| {
         const lam = try rowLambda(e, g.arg, g.name, sources.items.len);
         var key_sql: std.ArrayList(u8) = .empty;
         var q: Sql = .{ .e = e, .table = table, .row = null, .out = &key_sql, .params = &params_early, .bound = try bind(a, sources.items, lam.rows) };
+        const previous_params = params.items.len;
         const key_ty = try q.expr(lam.body, null, 0);
-        group = .{ .key_sql = key_sql.items, .key_ty = key_ty };
+        group = .{
+            .key_sql = key_sql.items,
+            .key_ty = key_ty,
+            .expression = if (capture_plan) try captureExpression(&q, lam.body, previous_params) else null,
+        };
     }
 
     var sql: std.ArrayList(u8) = .empty;
@@ -908,7 +959,9 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
                 // In its own condition the joined row is there.
                 const on = try a.dupe(Source, sources.items[0 .. i + 1]);
                 on[i].maybe = false;
-                _ = try boolStep(e, on, j, &sql, params, false, false);
+                if (try boolStep(e, on, j, &sql, params, false, if (capture_plan) .plan else .none)) |filter| {
+                    try plan_joins.append(a, .{ .table = j.table.?.plain(), .left = j.kind == .leftJoin, .on = filter.predicate.expression });
+                }
             }
         },
         .delete => try sql.print(a, "DELETE FROM {s}", .{table.sql}),
@@ -923,8 +976,18 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         try sql.appendSlice(a, " WHERE ");
         for (filters.items, 0..) |f, i| {
             if (i > 0) try sql.appendSlice(a, " AND ");
-            if (try boolStep(e, sources.items, f, &sql, params, filters.items.len > 1, e.queries != null and (m != .update or assignments != null))) |filter| {
-                try direct_filters.append(a, FilterFields.from(filter));
+            const capture: PredicateCapture = if (capture_plan)
+                .plan
+            else if (e.queries != null and (m != .update or assignments != null))
+                .direct
+            else
+                .none;
+            if (try boolStep(e, sources.items, f, &sql, params, filters.items.len > 1, capture)) |filter| {
+                if (capture_plan) {
+                    try plan_filters.append(a, filter.predicate);
+                } else {
+                    try direct_filters.append(a, FilterFields.from(filter));
+                }
             }
         }
     }
@@ -937,10 +1000,16 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
             const many = havings.items.len > 1 and lam.body.* == .binop and std.mem.eql(u8, lam.body.binop.op, "||");
             if (many) try sql.appendSlice(a, "(");
             var q: Sql = .{ .e = e, .table = table, .row = null, .out = &sql, .params = params, .group = try groupFor(a, group, sources.items, lam.rows) };
+            const previous_params = params.items.len;
             const ty = try q.expr(lam.body, .{ .base = .bool }, 0);
             if (many) try sql.appendSlice(a, ")");
             if (ty.base != .bool or ty.nullable) {
                 return e.errAtRule(lam.at, .query_type, try std.fmt.allocPrint(a, "a filter after a groupBy gives a Bool, true for the groups to keep, but this one gives {s}", .{try ty.an(a)}));
+            }
+            if (capture_plan) {
+                if (try captureExpression(&q, lam.body, previous_params)) |expression| {
+                    try plan_havings.append(a, .{ .expression = expression, .grouped = many });
+                }
             }
         }
     }
@@ -961,6 +1030,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
             const s = sorts.items[i];
             const lam = try rowLambda(e, s.arg, s.name, if (group != null) 2 else sources.items.len);
             var q: Sql = .{ .e = e, .table = table, .row = null, .out = &sql, .params = params, .bound = if (group != null) &.{} else try bind(a, sources.items, lam.rows), .group = try groupFor(a, group, sources.items, lam.rows) };
+            const previous_params = params.items.len;
             const ty = try q.expr(lam.body, null, 0);
             if (ty.base == .bool) return e.errAtRule(exprText(s.arg) orelse lam.at, .query_type, "a sort key is a Str, an Int or a Float: Bool has no order in Elm");
             if (ty.base == .json) return e.errAtRule(exprText(s.arg) orelse lam.at, .query_type, "a sort key is a Str, an Int or a Float: JSON has no order");
@@ -970,6 +1040,11 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
                     if (bound.table.column(field.name)) |column| {
                         try read_orders.append(a, .{ .column = column.plain, .descending = s.kind == .sortByDescending });
                     }
+                }
+            }
+            if (capture_plan) {
+                if (try captureExpression(&q, lam.body, previous_params)) |expression| {
+                    try plan_orders.append(a, .{ .expression = expression, .descending = s.kind == .sortByDescending });
                 }
             }
             try sql.appendSlice(a, if (s.kind == .sortByDescending) " DESC" else " ASC");
@@ -995,7 +1070,28 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
             .update => .update,
             else => .select,
         };
-        const encoded = if (supported) try encodeTableQuery(
+        const complete_plan = capture_plan and plan_joins.items.len == joins.items.len and
+            plan_filters.items.len == filters.items.len and plan_havings.items.len == havings.items.len and
+            plan_orders.items.len == sorts.items.len and (group == null or group.?.expression != null);
+        const plan_projection = if (complete_plan) try planProjection(a, shape) else null;
+        const offset_slot = if (drop != null) params.items.len else null;
+        const encoded = if (plan_projection) |outputs| try std.json.Stringify.valueAlloc(a, .{
+            .version = @as(u8, 1),
+            .operation = QueryOperation.select,
+            .table = table.plain(),
+            .columns = try queryColumns(a, table),
+            .first = m == .first,
+            .plan = ReadPlan{
+                .projection = outputs,
+                .joins = plan_joins.items,
+                .filters = plan_filters.items,
+                .group_by = if (group) |g| g.expression else null,
+                .having = plan_havings.items,
+                .orders = plan_orders.items,
+            },
+            .limit = limit_slot,
+            .offset = offset_slot,
+        }, .{ .emit_null_optional_fields = false }) else if (supported) try encodeTableQuery(
             a,
             table,
             operation,
@@ -1005,7 +1101,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
             direct_filters.items,
             read_orders.items,
             limit_slot,
-            if (drop != null) params.items.len else null,
+            offset_slot,
         ) else null;
         try entries.append(a, .{ .at = name, .encoded = encoded, .sql = sql.items });
     }
@@ -1028,8 +1124,10 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     try e.w(")");
 }
 
+const PredicateCapture = enum { none, direct, plan };
+
 /// The SQL of a filter or the condition of a join: a Bool of the rows.
-fn boolStep(e: *Emitter, sources: []const Source, s: Step, sql: *std.ArrayList(u8), params: *std.ArrayList(Param), paren_or: bool, collect: bool) Error!?ReadFilter {
+fn boolStep(e: *Emitter, sources: []const Source, s: Step, sql: *std.ArrayList(u8), params: *std.ArrayList(Param), paren_or: bool, capture: PredicateCapture) Error!?ReadFilter {
     const a = e.a;
     const lam = try rowLambda(e, s.arg, s.name, sources.len);
     var q: Sql = .{ .e = e, .table = sources[0].table, .row = null, .out = sql, .params = params, .bound = try bind(a, sources, lam.rows) };
@@ -1043,8 +1141,10 @@ fn boolStep(e: *Emitter, sources: []const Source, s: Step, sql: *std.ArrayList(u
         const what = if (s.kind == .join) "the function of a join gives a Bool, true for the pairs of rows that go together" else "the function of a filter gives a Bool, true for the rows to keep";
         return e.errAtRule(lam.at, .query_type, try std.fmt.allocPrint(a, "{s}, but this one gives {s}", .{ what, try ty.an(a) }));
     }
-    if (!collect or sources.len != 1 or sources[0].alias != null) return null;
-    if (try directFilter(&q, lam.body, sql.items[start..], previous_params)) |filter| return filter;
+    if (capture == .none) return null;
+    if (capture == .direct) {
+        if (try directFilter(&q, lam.body, sql.items[start..], previous_params)) |filter| return filter;
+    }
     const expression = (try captureExpression(&q, lam.body, previous_params)) orelse return null;
     return .{ .predicate = .{ .expression = expression, .grouped = many } };
 }
@@ -1111,16 +1211,50 @@ fn captureNode(q: *Sql, body: *Expr, next: *usize, depth: u8) Error!?*const Expr
     } else switch (x.*) {
         .field => |f| blk: {
             const bound = q.boundOf(f.target) orelse return null;
-            if (bound.alias != null) return null;
             const column = bound.table.column(f.name) orelse return null;
-            break :blk .{ .column = column.plain };
+            break :blk columnExpression(bound, column.*);
+        },
+        .ident => |name| blk: {
+            const group = q.group orelse return null;
+            if (group.key == null or !std.mem.eql(u8, group.key.?, name)) return null;
+            break :blk .{ .group_key = true };
+        },
+        .app => |app| blk: {
+            const func = unparen(app.func);
+            if (func.* != .ident) return null;
+            if (member(q.e, func.ident)) |m| {
+                const group = q.group orelse return null;
+                if (m == .count) break :blk .{ .count = true };
+                const op: AggregateOp = switch (m) {
+                    .sum => .sum,
+                    .min => .min,
+                    .max => .max,
+                    .avg => .avg,
+                    else => return null,
+                };
+                const lam = try rowLambda(q.e, app.args[0], func.ident, group.sources.len);
+                var inner: Sql = .{ .e = q.e, .table = group.sources[0].table, .row = null, .out = q.out, .params = q.params, .bound = try bind(a, group.sources, lam.rows) };
+                const operand = (try captureNode(&inner, lam.body, next, depth + 1)) orelse return null;
+                break :blk .{ .aggregate = .{ .op = op, .operand = operand } };
+            }
+            if (app.args.len != 2 or (!std.mem.eql(u8, func.ident, "Maybe.map") and !std.mem.eql(u8, func.ident, "Maybe.andThen"))) return null;
+            const bound = q.boundOf(app.args[1]) orelse return null;
+            const field = maybeColumn(app.args[0]) orelse return null;
+            const column = bound.table.column(field) orelse return null;
+            break :blk columnExpression(bound, column.*);
         },
         .binop => |b| blk: {
             const op = expression_ops.get(b.op) orelse return null;
             const lhs_nothing = isNothing(b.lhs);
             if (lhs_nothing or isNothing(b.rhs)) {
                 if (op != .eq and op != .ne) return null;
-                const operand = (try captureNode(q, if (lhs_nothing) b.rhs else b.lhs, next, depth + 1)) orelse return null;
+                const side = if (lhs_nothing) b.rhs else b.lhs;
+                const operand = if (q.boundOf(side)) |bound| operand: {
+                    const key = bound.table.key orelse return null;
+                    const column = try a.create(ExpressionIr);
+                    column.* = columnExpression(bound, bound.table.columns[key]);
+                    break :operand column;
+                } else (try captureNode(q, side, next, depth + 1)) orelse return null;
                 break :blk .{ .is_null = .{ .operand = operand, .negated = op == .ne } };
             }
             const left = (try captureNode(q, b.lhs, next, depth + 1)) orelse return null;
@@ -1139,6 +1273,13 @@ fn captureNode(q: *Sql, body: *Expr, next: *usize, depth: u8) Error!?*const Expr
     return result;
 }
 
+fn columnExpression(bound: Bound, column: Column) ExpressionIr {
+    return if (bound.alias != null)
+        .{ .source_column = .{ .source = bound.source, .column = column.plain } }
+    else
+        .{ .column = column.plain };
+}
+
 fn expressionTooDeep(e: *Emitter, body: *Expr) Error {
     const message = std.fmt.allocPrint(e.a, "a database query expression can have at most {d} levels of nesting. Split top-level && conditions into separate Db.filter steps, group || alternatives with parentheses, or compute row-independent values before the query", .{expression_depth_limit}) catch return error.OutOfMemory;
     return e.errAtRule(exprText(body) orelse "", .not_in_database, message);
@@ -1155,7 +1296,7 @@ fn countParam(e: *Emitter, s: Step, sql: *std.ArrayList(u8), params: *std.ArrayL
 /// The rows of a function in a query, by the names its parameters give them.
 fn bind(a: Allocator, sources: []const Source, rows: []const ?[]const u8) Allocator.Error![]const Bound {
     var out = try a.alloc(Bound, rows.len);
-    for (rows, 0..) |r, i| out[i] = .{ .row = r, .table = sources[i].table, .alias = sources[i].alias, .maybe = sources[i].maybe };
+    for (rows, 0..) |r, i| out[i] = .{ .row = r, .table = sources[i].table, .alias = sources[i].alias, .maybe = sources[i].maybe, .source = i };
     return out;
 }
 
@@ -1166,12 +1307,14 @@ pub const Bound = struct {
     alias: ?[]const u8,
     /// The row of a `Db.leftJoin`, a `Maybe` here.
     maybe: bool = false,
+    source: usize = 0,
 };
 
 /// The key of a `Db.groupBy`, as SQL.
 const Group = struct {
     key_sql: []const u8,
     key_ty: ColType,
+    expression: ?*const ExpressionIr,
 };
 
 /// What a function after a `Db.groupBy` sees: `fn owner rows = ...`.
@@ -1347,8 +1490,13 @@ fn mapOut(e: *Emitter, table: *const Table, bound: []const Bound, scope: ?*const
     }
     var out: std.ArrayList(u8) = .empty;
     var q: Sql = .{ .e = e, .table = table, .row = null, .out = &out, .params = params, .bound = bound, .group = scope };
+    const previous_params = params.items.len;
     const ty = try q.expr(value, null, 0);
-    return .{ .field = field, .sql = out.items, .plain = try tr.snake(a, field), .ty = ty };
+    const expression = if (e.queries != null and (scope != null or bound.len > 1))
+        try captureExpression(&q, value, previous_params)
+    else
+        null;
+    return .{ .field = field, .sql = out.items, .plain = try tr.snake(a, field), .ty = ty, .expression = expression };
 }
 
 fn updateSet(e: *Emitter, table: *const Table, f: *Expr, sql: *std.ArrayList(u8), params: *std.ArrayList(Param)) Error!?UpdateIr {
@@ -2005,16 +2153,8 @@ pub const Sql = struct {
         if (!is_map and !is_then) return null;
         const b = q.boundOf(args[1]) orelse return null;
         if (!b.maybe) return null;
-        const f = unparen(args[0]);
-        const field: ?[]const u8 = if (f.* == .lambda and f.lambda.params.len == 1 and f.lambda.params[0].* == .ident and f.lambda.body.stmts.len == 0) blk: {
-            const body = unparen(f.lambda.body.result orelse break :blk null);
-            if (body.* != .field) break :blk null;
-            const target = unparen(body.field.target);
-            if (target.* != .ident or !std.mem.eql(u8, target.ident, f.lambda.params[0].ident)) break :blk null;
-            break :blk body.field.name;
-        } else null;
         const row = b.row orelse "row";
-        const name = field orelse {
+        const name = maybeColumn(args[0]) orelse {
             return q.e.errAtRule(func.ident, .not_in_database, try std.fmt.allocPrint(a, "in a query, {s} on the row of a leftJoin takes a field: {s} .name {s}", .{ func.ident, func.ident, row }));
         };
         const col = b.table.column(name) orelse return unknownColumn(q.e, b.table, name);
@@ -2163,6 +2303,16 @@ pub const Sql = struct {
         return q.e.errAtRule(exprText(x) orelse "", .not_in_database, "this can't run in the database. A query's function can use the fields of the row, values from outside the query, ==, /=, <, <=, >, >=, &&, ||, not, +, -, * and ++. Compute other values before the query and use them in it.");
     }
 };
+
+fn maybeColumn(function: *Expr) ?[]const u8 {
+    const f = unparen(function);
+    if (f.* != .lambda or f.lambda.params.len != 1 or f.lambda.params[0].* != .ident or f.lambda.body.stmts.len != 0) return null;
+    const body = unparen(f.lambda.body.result orelse return null);
+    if (body.* != .field) return null;
+    const target = unparen(body.field.target);
+    if (target.* != .ident or !std.mem.eql(u8, target.ident, f.lambda.params[0].ident)) return null;
+    return body.field.name;
+}
 
 fn isComparison(op: []const u8) bool {
     const ops = [_][]const u8{ "==", "/=", "!=", "<", "<=", ">", ">=" };

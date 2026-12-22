@@ -1,6 +1,7 @@
 app [Settings, main] { Platform: platform "server", Data: "Domain/main.roc" }
 
 import Platform.Config
+import Platform.Db
 import Platform.Http exposing (Request, Response)
 import Data.Entry exposing (Entry)
 
@@ -19,6 +20,22 @@ table entries : Entry
     insert nobody
     update nobody
     delete nobody
+
+
+joinedTitles : Db.Query (List { id : Str, title : Str })
+joinedTitles =
+    entries
+        |> Db.join entries (fn left right = left.id == right.id)
+        |> Db.map (fn left right = { id = left.id, title = right.title })
+        |> Db.all
+
+
+titleCounts : Db.Query (List { title : Str, count : Int })
+titleCounts =
+    entries
+        |> Db.groupBy .title
+        |> Db.map (fn title rows = { title, count = Db.count rows })
+        |> Db.all
 
 
 handle! : Settings -> Request => Response

@@ -25,7 +25,7 @@ typed commands and long jobs; and an existing Rust program can embed it.
 
 ### Server API
 
-- **Query IR covers more queries ([ADR 0024](docs/adr/0024-query-ir-rendered-by-platform.md), [#213](https://github.com/eelcoh/punk/issues/213)).** Sorting, `Db.take` and `Db.drop`, projections, inserts, updates, deletes, null tests and compound filters are now also recorded as typed query data in `capabilities.json`, so a regenerated file shows a larger diff. Queries still run on the compiler's SQL; joins and grouped queries follow later.
+- **Query IR covers more queries ([ADR 0024](docs/adr/0024-query-ir-rendered-by-platform.md), [#213](https://github.com/eelcoh/punk/issues/213)).** Sorting, `Db.take` and `Db.drop`, projections, inserts, updates, deletes, null tests, compound filters, joins and grouped queries are now also recorded as typed query data in `capabilities.json`, so a regenerated file shows a larger diff. Queries still run on the compiler's SQL.
 
 ### Toolchain
 

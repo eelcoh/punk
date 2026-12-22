@@ -233,11 +233,14 @@ const Checker = struct {
         return .{ .title = try std.fmt.allocPrint(c.a, "Rename the local '{s}' to '{s}'", .{ name, new }), .edits = edits.items };
     }
 
-    /// `name` with the first number after it that the module doesn't use.
+    /// `name` with the first number after it that the module doesn't use;
+    /// the `!` of an effectful name stays at the end (`save!` is `save1!`).
     fn freshName(c: *Checker, name: []const u8) Error![]const u8 {
+        const bang = std.mem.endsWith(u8, name, "!");
+        const stem = if (bang) name[0 .. name.len - 1] else name;
         var n: u32 = 1;
         while (true) : (n += 1) {
-            const candidate = try std.fmt.allocPrint(c.a, "{s}{d}", .{ name, n });
+            const candidate = try std.fmt.allocPrint(c.a, "{s}{d}{s}", .{ stem, n, if (bang) "!" else "" });
             if (!containsWord(c.src, candidate)) return candidate;
         }
     }

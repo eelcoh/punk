@@ -6480,6 +6480,8 @@ test "names: P709 when a local name hides a top-level one (#273)" {
 test "names: the P709 fix renames the local name and its uses" {
     try checkFix("limit = 10\n\nclamp limit =\n    limit + 1\n", "Rename the local 'limit' to 'limit1'", "limit = 10\n\nclamp limit1 =\n    limit1 + 1\n");
     try checkFix("total = 1\n\nf x =\n    total = x * 2\n    total + x\n", "Rename the local 'total' to 'total1'", "total = 1\n\nf x =\n    total1 = x * 2\n    total1 + x\n");
+    // The `!` of an effectful name stays at its end.
+    try checkFix("save! = Stdout.line!\n\nrun! save! =\n    save! \"x\"\n", "Rename the local 'save!' to 'save1!'", "save! = Stdout.line!\n\nrun! save1! =\n    save1! \"x\"\n");
     try checkFix("size = 1\n\nf m =\n    case m of\n        Just size -> size\n        Nothing -> size\n", "Rename the local 'size' to 'size1'", "size = 1\n\nf m =\n    case m of\n        Just size1 -> size1\n        Nothing -> size\n");
     // No fix where the name is in a string or a punned record field.
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

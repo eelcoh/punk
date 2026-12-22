@@ -1,6 +1,6 @@
 # ADR 0029: One Project Model and Resolved Names, Failing Closed
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-22)
 - **Context**: [#340](https://github.com/eelcoh/punk/issues/340) (this ADR), [#339](https://github.com/eelcoh/punk/issues/339) (step a, done in [#344](https://github.com/eelcoh/punk/pull/344)), [#342](https://github.com/eelcoh/punk/issues/342), [#343](https://github.com/eelcoh/punk/issues/343), [#355](https://github.com/eelcoh/punk/issues/355) (punk's own type inference, in shadow)
 - **Related**: [ADR 0021](0021-keep-roc-as-backend.md) (Roc stays the backend), [ADR 0024](0024-query-ir-rendered-by-platform.md) (the same move for queries: typed data instead of text), [ADR 0015](0015-project-layout-and-commands.md) (project layout, `.punk/`), [ADR 0012](0012-missing-punk-toml.md) (`punk.toml` required for servers), [ADR 0004](0004-deploy-capability-grants.md) (capabilities derived from the program)
 

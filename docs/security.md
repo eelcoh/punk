@@ -443,7 +443,8 @@ The same app runs in three ways. What the platform around it adds:
 
 In short: on Linux, in a container and on Hermit, a compromised app is
 contained to its grants. On macOS it isn't: that is a development target, not
-a deployment one.
+a deployment one. For Hermit the deployment target is Firecracker; QEMU is for
+local use and CI ([ADR 0020](adr/0020-microvm-deployment.md#amendment-two-deployment-routes)).
 
 ## Known gaps
 

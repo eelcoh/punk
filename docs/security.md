@@ -359,6 +359,26 @@ wrong layout.
   and JSON. `ambit-roc-abi` unit tests exercise randomized allocation and
   Roc value round trips with leak checks.
   [Fuzz coverage #93](https://github.com/eelcoh/punk/issues/93)
+- **Memory checker.** `sh test/memcheck.sh` runs compiled punk apps under
+  valgrind (memcheck) and fails on any invalid read, write or free, or use
+  of uninitialised memory: the test binaries of the Element fixtures
+  `test/ui/inputs` and `test/ui/nested-edit` (the regression test of #338),
+  `examples/catalog`, the `examples/shortener` server (its spec and
+  simulations, with JSON) and the server ABI test (`test/server-abi`, with
+  nested documents). They are built for the dynamically linked glibc target,
+  because valgrind sees no allocations in a static musl build. Two checks
+  keep the check honest: each binary must show allocations, and a canary
+  test that frees a Roc allocation twice (`roc_dealloc`) must fail. Leaks at
+  exit are reported but don't fail it. Suppressions live, explained, in
+  `test/memcheck/valgrind.supp` (none so far). The `memcheck` job in
+  `punk.yml` runs it on PRs that touch the Roc pin, the translator or
+  its emitters (`src/punk/*.zig`), `src/punk/roc/` or a platform, on every push to `main`, on the scheduled
+  runs, and in the upstream Roc sync before the pin moves. Limits: it only
+  sees the paths these tests take; it does not follow child processes
+  (the stack-overflow tests of `test/server-abi` run a child) or the Hermit
+  build; the canary goes through the host's allocator functions, not through
+  code that Roc generated; and the Postgres and Mongo tests of
+  `test/server-abi` are skipped there (no database services).
 
 ### T7. HTTP-level attacks
 
@@ -412,7 +432,32 @@ A dependency, the compiler or the toolchain is replaced or changes under us.
     full commit SHA, and the CI Postgres service image in `punk.yml` is pinned
     by digest. `.github/dependabot.yml` schedules weekly update PRs (with a
     3-day cooldown) for `github-actions` and `docker`.
+- **Known vulnerabilities.** `.github/workflows/rust-audit.yml` checks
+  every committed Rust lock file (`Cargo.lock` and the `Cargo.lock.in`
+  templates of `punk new`, found with `git ls-files`) against the RustSec
+  advisory database with `cargo audit` (pinned by version and SHA-256). It
+  runs on PRs that change a lock file, a manifest or a `vendor/` directory,
+  and weekly; the weekly run keeps one open issue, "Rust dependency
+  advisories (weekly scan)", up to date. `cargo audit` skips path
+  dependencies, so the crates vendored for Hermit are also checked by their
+  upstream crates.io name and version. The vendored Hermit kernel is checked
+  that way too, and the same run reads the published GitHub advisories for
+  `hermit-os/kernel`, `hermit-os/hermit-rs` and the `hermit`/`hermit-kernel`
+  crates. A vulnerability fails the check unless
+  `.github/rust-audit-exceptions.toml` lists it with a reason and a review
+  date (optionally for named lock files only); an expired exception fails
+  it too. Unsound and unmaintained crates are reported without failing.
+  `sh test/rust-audit.sh` proves that a vulnerable registry crate, a
+  vulnerable vendored crate and an expired exception fail it.
 - **Not covered.**
+  - The vulnerability check knows only published advisories, and it matches
+    a vendored crate by the upstream version it was copied from: a bug that
+    punk's own patch adds, or an advisory fixed upstream only in a later
+    version than the advisory states, is not seen. It reads lock files, so a
+    lock file that over-approximates (the Hermit kernel's also locks its
+    `xtask` tool) needs a judgement, recorded as an exception. ambit's
+    dependencies are covered through punk's lock files; ambit's own lock
+    files are not scanned yet (a follow-up in eelcoh/ambit).
   - `SHA256SUMS` comes from the same release as the archive: it catches a
     broken download, not a replaced release tag (though `install.sh` itself
     is pinned by SHA-256 in the `Dockerfile`).

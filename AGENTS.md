@@ -178,6 +178,11 @@ Other workflows:
   `platforms/browser/**`, `packages/json/**`, or `build.zig*` changed, and runs
   with `PUNK_SKIP_BROWSER=1` when only prose/tutorial/example files changed.
   Pushes to `main` keep the full ReleaseSafe build and Pages deploy.
+- `.github/workflows/rust-audit.yml`: checks all Rust lock files and the
+  vendored Hermit crates against RustSec (`cargo audit`) on PRs touching a
+  lock file, manifest or `vendor/`, and weekly (updates one open issue).
+  Accept a finding only in `.github/rust-audit-exceptions.toml`, with a
+  reason and a review date; `sh test/rust-audit.sh` is its self-test.
 - `.github/workflows/release.yml` is not a test tool for PRs (use `punk.yml`,
   including `linux-arm`, to test changes). Manual `workflow_dispatch` runs
   are for release trials (with an optional `runners` filter and dispatch-only

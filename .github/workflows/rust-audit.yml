@@ -1,0 +1,140 @@
+name: rust-audit
+
+# Checks every committed Rust lock file, and the vendored Hermit crates by
+# their upstream name, against the RustSec advisory database (#353;
+# docs/security.md T8). Exceptions: .github/rust-audit-exceptions.toml.
+
+on:
+  pull_request:
+    paths:
+      - '**/Cargo.lock'
+      - '**/Cargo.lock.in'
+      - '**/Cargo.toml'
+      - '**/vendor/**'
+      - '.github/rust-audit-exceptions.toml'
+      - '.github/scripts/rust_audit.py'
+      - '.github/workflows/rust-audit.yml'
+      - 'test/rust-audit.sh'
+  schedule:
+    - cron: '17 6 * * 1' # Mondays 06:17 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: rust-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_AUDIT_VERSION: 0.23.0
+  CARGO_AUDIT_SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      status: ${{ steps.scan.outputs.status }}
+      report: ${{ steps.scan.outputs.report }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install cargo-audit (pinned by version and SHA-256)
+        run: |
+          name="cargo-audit-x86_64-unknown-linux-musl-v${CARGO_AUDIT_VERSION}"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/$name.tgz" \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv${CARGO_AUDIT_VERSION}/$name.tgz"
+          echo "${CARGO_AUDIT_SHA256}  $RUNNER_TEMP/$name.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$name.tgz" -C "$RUNNER_TEMP"
+          echo "CARGO_AUDIT=$RUNNER_TEMP/$name/cargo-audit" >> "$GITHUB_ENV"
+
+      # The advisory database is data that must be current, so it is not
+      # pinned; the commit used is printed for the record.
+      - name: Fetch the RustSec advisory database
+        run: |
+          git clone --quiet --depth 1 https://github.com/rustsec/advisory-db "$RUNNER_TEMP/advisory-db"
+          git -C "$RUNNER_TEMP/advisory-db" log -1 --format='advisory-db %H (%cs)'
+          echo "RUSTSEC_DB=$RUNNER_TEMP/advisory-db" >> "$GITHUB_ENV"
+
+      - name: Self-test (vulnerable registry and vendored crates must fail)
+        run: sh test/rust-audit.sh
+
+      - name: Scan
+        id: scan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          python3 .github/scripts/rust_audit.py --db "$RUSTSEC_DB" --cargo-audit "$CARGO_AUDIT" \
+            --github-advisories --report "$RUNNER_TEMP/report.md"
+          status=$?
+          set -e
+          [ -s "$RUNNER_TEMP/report.md" ] || echo "The scan failed before it wrote a report (exit $status)." > "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "report=$(base64 -w0 "$RUNNER_TEMP/report.md")" >> "$GITHUB_OUTPUT"
+
+      - name: Fail on findings
+        if: steps.scan.outputs.status != '0'
+        run: |
+          echo "::error::Rust dependency advisories found (exit ${{ steps.scan.outputs.status }}); see the job summary."
+          exit 1
+
+  # Scheduled and manual runs keep one open issue up to date, so a finding
+  # doesn't depend on someone reading a red run.
+  report:
+    needs: audit
+    # Also when the audit job failed before the scan (install, database fetch, self-test):
+    # a scheduled week that silently didn't run should show in the issue too.
+    if: always() && github.event_name != 'pull_request' && needs.audit.result != 'cancelled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      STATUS: ${{ needs.audit.outputs.status }}
+      REPORT: ${{ needs.audit.outputs.report }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      TITLE: Rust dependency advisories (weekly scan)
+    steps:
+      - name: Update the advisories issue
+        run: |
+          if [ -z "$STATUS" ]; then
+            # The audit job stopped before the scan wrote a report.
+            STATUS=2
+            printf '## Rust dependency advisories\n\nThe scan could not run: the audit job failed before it (installing cargo-audit, fetching the advisory database, or the self-test). See the run.\n' > report.md
+          else
+            printf '%s' "$REPORT" | base64 -d > report.md
+          fi
+          printf '\n[Scan run](%s). Exceptions: `.github/rust-audit-exceptions.toml`; check: `.github/workflows/rust-audit.yml`.\n\n— Agent: rust-audit workflow\n' "$RUN_URL" >> report.md
+          number=""
+          for page in 1 2 3 4 5; do
+            number=$(gh api "repos/$REPO/issues?state=open&per_page=100&page=$page" \
+              --jq "map(select(.pull_request == null and .title == env.TITLE)) | .[0].number // empty")
+            [ -n "$number" ] && break
+          done
+          if [ "$STATUS" = 0 ]; then
+            if [ -n "$number" ]; then
+              gh api -X POST "repos/$REPO/issues/$number/comments" -F body=@report.md > /dev/null
+              gh api -X PATCH "repos/$REPO/issues/$number" -f state=closed -f state_reason=completed > /dev/null
+              echo "Closed #$number: no findings left."
+            fi
+            exit 0
+          fi
+          if [ -z "$number" ]; then
+            gh api -X POST "repos/$REPO/issues" -f title="$TITLE" -F body=@report.md --jq '"Opened #\(.number)"'
+            exit 0
+          fi
+          old=$(gh api "repos/$REPO/issues/$number" --jq .body | sed '1d;/^\[Scan run\]/d')
+          new=$(sed '1d;/^\[Scan run\]/d' report.md)
+          gh api -X PATCH "repos/$REPO/issues/$number" -F body=@report.md > /dev/null
+          if [ "$old" != "$new" ]; then
+            gh api -X POST "repos/$REPO/issues/$number/comments" -f body="The findings changed; the issue body has the new list. $RUN_URL" > /dev/null
+          fi
+          echo "Updated #$number."

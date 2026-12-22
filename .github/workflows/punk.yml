@@ -446,7 +446,7 @@ jobs:
         run: sh test/hermit.sh
       - name: A request stack overflow ends only that request on Hermit
         timeout-minutes: 15
-        run: HERMIT_STACK_BURSTS=15 sh test/hermit-stack.sh # TEMPORARY (#281 diagnosis), revert before review
+        run: HERMIT_STACK_BURSTS=50 sh test/hermit-stack.sh # TEMPORARY (#281 diagnosis), revert before review
       - name: The Mongo shortener as a Hermit unikernel
         timeout-minutes: 10
         env:

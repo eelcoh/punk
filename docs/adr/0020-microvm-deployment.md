@@ -1,6 +1,7 @@
 # ADR 0020: MicroVM Deployment for punk-lang Servers
 
-- **Status**: Accepted (2026-12-12). Hermit + Firecracker is the primary candidate; the deployment default stays open until the libkrun + crun baseline is measured.
+- **Status**: Accepted (2026-12-12). Hermit + Firecracker is the primary candidate. The amendment below on deployment scope makes it the only microVM route and no longer waits for the libkrun + crun baseline.
+- **Amended**: Two deployment routes (accepted 2026-12-22), see [Amendment: two deployment routes](#amendment-two-deployment-routes)
 - **Amended**: One runtime in the app binary (accepted 2026-12-17, [#274](https://github.com/eelcoh/punk/issues/274)), see [Amendment: one runtime in the app binary](#amendment-one-runtime-in-the-app-binary)
 - **Amended**: Guest exit status under Firecracker (accepted 2026-12-17, [#234](https://github.com/eelcoh/punk/issues/234)), see [Amendment: guest exit status](#amendment-guest-exit-status)
 - **Context**: [#8](https://github.com/eelcoh/punk/issues/8), [Postgres and Mongo container smoke tests](../../test/container.sh), [Hermit Mongo smoke test](../../test/hermit-mongo.sh), [Hermit secret channel](https://github.com/eelcoh/punk/issues/194)
@@ -97,7 +98,9 @@ pending a measured libkrun + crun baseline. This proposal selects a
 candidate to evaluate and leaves the deployment default open. Hermit links the
 application into a smaller guest with a reduced kernel surface. Libkrun
 reuses the existing Linux executable and OCI packaging and brings a Linux
-guest kernel. Keep the existing QEMU deployment available. Select a default
+guest kernel. Keep the existing QEMU deployment available (superseded by
+[the amendment "two deployment routes"](#amendment-two-deployment-routes),
+as is the open default). Select a default
 after measuring both candidates and verifying their database and lifecycle
 behavior. Eelco decides at ADR acceptance.
 
@@ -489,3 +492,71 @@ runc's "does not exist" error, which the shim accepts. The shim never called
    
    It then deletes `test/firecracker-oci/`. The proof run covers HTTP, kill,
    logs, delete and exit statuses 0, 3 and panic, as in #272.
+
+## Amendment: two deployment routes
+
+- **Status**: Accepted (2026-12-22). Eelco chose microVMs and ordinary
+  Dockerfiles, for now.
+- **Context**: [#8](https://github.com/eelcoh/punk/issues/8),
+  [#232](https://github.com/eelcoh/punk/issues/232),
+  [#278](https://github.com/eelcoh/punk/issues/278),
+  [#282](https://github.com/eelcoh/punk/issues/282)
+
+### Problem
+
+The deployment work was heading for four shapes: a container, a Hermit guest
+on Firecracker, a Hermit guest on an ordinary VM, and a "unicontainer" (a
+plain OCI image that hardens itself, or boots itself as a microVM through an
+embedded libkrun). Each shape needs its own handling of secrets, networking,
+shutdown and exit status, its own tests and its own column in
+[the security model](../security.md#per-deployment-target).
+
+### Decision
+
+punk-lang supports two ways to deploy a server:
+
+1. **Container.** The ordinary Dockerfile that `punk new` generates: the
+   static Linux binary in a distroless image, run by any container runtime.
+2. **MicroVM.** The Hermit guest on Firecracker, started by containerd
+   through the runtime in the amendment "one runtime in the app binary", and
+   by Kubernetes through the single `punk` RuntimeClass (option B there).
+
+This settles what the original decision left open:
+
+- **Hermit + Firecracker is the microVM route.** The choice no longer waits
+  for the libkrun + crun baseline, so #232 is closed unmeasured.
+- **Ordinary VMs are not a deployment target for now.** They may become a goal
+  later. Until then punk-lang ships no disk or cloud images, and no production
+  setup for QEMU or another general-purpose VMM. This replaces "Keep the existing QEMU deployment available" above.
+- **QEMU stays for local use and CI.** `unikernel.sh`, the tutorial's
+  unikernel chapter and the `hermit` CI job keep using it. It runs on macOS
+  and without KVM, which Firecracker does not.
+- **The unicontainer is shelved.** #278 is closed without a spike. Neither
+  the embedded libkrun nor the self-hardening image is planned.
+
+The container route is for clusters and hosts without KVM. The microVM route
+is for nodes that have it and need the smaller kernel surface and the VM
+boundary.
+
+### Consequences
+
+- Remaining microVM work is #282: the Kubernetes proof, node install, image
+  build and hardening. It no longer depends on #232 or #278. The deployment
+  line stays paused, so this amendment starts no work.
+- A cluster without KVM nodes gets a container and the host kernel's
+  isolation, with no VM boundary. The unicontainer would not have changed
+  that, since its microVM path needed `/dev/kvm` too.
+- The Hermit guest must keep working under both QEMU (PCI, loader v0.5.6) and
+  Firecracker (virtio-MMIO, loader v0.5.8). A green QEMU job does not prove
+  the Firecracker route.
+- libkrun remains unmeasured. The comparison table keeps its row as "Pending".
+
+### When to reopen
+
+- Firecracker or Hermit blocks something a real app needs, for example in the
+  Kubernetes proof of #282. libkrun + crun is then the first alternative to
+  measure, with the method in #232.
+- A real deployment has KVM exposed to its pods but cannot install a node
+  runtime. That is the case the self-booting unicontainer was meant for.
+- A real deployment can run neither containers nor Firecracker, only ordinary
+  VMs.

@@ -432,7 +432,7 @@ The same app runs in three ways. What the platform around it adds:
 |---|---|---|---|---|
 | Process sandbox | Landlock + seccomp (`Lockdown`), enforced on kernels with Landlock; otherwise a warning | none (`apply_or_warn` warns) | the image: distroless, no shell, non-root user; plus `Lockdown` inside when the container's seccomp profile allows Landlock | no syscalls in the usual sense: the app and the kernel are one image in one address space |
 | What else is reachable | what the OS user can reach, minus the lock | what the OS user can reach | only what's in the image (the binary and CA certificates) | only what's compiled in: TCP and the network driver; no file system, no shell, no other programs |
-| Isolation from the host | the kernel | the kernel | the kernel + namespaces | the VMM (QEMU, uhyve, Firecracker); QEMU is a lot of device-emulation code, so uhyve or Firecracker is part of the claim |
+| Isolation from the host | the kernel | the kernel | the kernel + namespaces | the VMM: Firecracker in deployment. QEMU, for local use and CI only, is a lot of device-emulation code and not part of the claim |
 | Memory protection between app and kernel | yes | yes | yes | no: a memory error in the app can reach the unikernel's kernel (but not outside the VM) |
 | Secrets | environment variables | environment variables | environment variables (`docker run -e`) | delivered once at startup over HTTP from `PUNK_SECRETS_URL` (`libexec/punk-secrets` `0600` Unix socket + QEMU `guestfwd` revoked on first fetch, `410 Gone` after, or Firecracker MMDS v2 `169.254.169.254`); `-append` secrets fail closed with no fallback; secrets remain in the VMM host user's memory during launch ([ADR 0026](adr/0026-hermit-secret-channel.md), [#243](https://github.com/eelcoh/punk/issues/243)) |
 | Database TLS | rustls, required by default for a remote database. TLS connections verify the certificate against bundled roots, or exclusively `sslrootcert=<file>` or `DATABASE_CA` (base64 PEM, replaces bundled roots; setting both is a startup error). | same | same | same, using bundled trust roots or a custom CA embedded at build time from `ca.pem` or `DATABASE_CA` (replaces bundled roots; [ADR 0019](adr/0019-hermit-database-ca.md)). |
@@ -443,7 +443,8 @@ The same app runs in three ways. What the platform around it adds:
 
 In short: on Linux, in a container and on Hermit, a compromised app is
 contained to its grants. On macOS it isn't: that is a development target, not
-a deployment one.
+a deployment one. For Hermit the deployment target is Firecracker; QEMU is for
+local use and CI ([ADR 0020](adr/0020-microvm-deployment.md#amendment-two-deployment-routes)).
 
 ## Known gaps
 

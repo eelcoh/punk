@@ -371,8 +371,8 @@ wrong layout.
   test that frees a Roc allocation twice (`roc_dealloc`) must fail. Leaks at
   exit are reported but don't fail it. Suppressions live, explained, in
   `test/memcheck/valgrind.supp` (none so far). The `memcheck` job in
-  `punk.yml` runs it on PRs that touch the Roc pin, the translator,
-  `src/punk/roc/` or a platform, on every push to `main`, on the scheduled
+  `punk.yml` runs it on PRs that touch the Roc pin, the translator or
+  its emitters (`src/punk/*.zig`), `src/punk/roc/` or a platform, on every push to `main`, on the scheduled
   runs, and in the upstream Roc sync before the pin moves. Limits: it only
   sees the paths these tests take; it does not follow child processes
   (the stack-overflow tests of `test/server-abi` run a child) or the Hermit

@@ -121,7 +121,8 @@ jobs:
               - 'tools/release/punk.sh'
             memcheck:
               - 'build.zig.zon'
-              - 'src/punk/translate.zig'
+              # The translator and the emitters it calls (query.zig, ...) write the Roc that runs.
+              - 'src/punk/*.zig'
               - 'src/punk/roc/**'
               - 'platforms/**'
               - 'test/memcheck/**'
@@ -408,6 +409,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - name: Download compiler artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # ratchet:actions/download-artifact@v8.0.2
         with:

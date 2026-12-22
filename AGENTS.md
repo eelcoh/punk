@@ -164,7 +164,7 @@ Path filters on PRs:
 - `src/**`, `build.zig*`, `tools/release/punk.sh`, `packages/**`: all jobs
   except `ambit` (unless `platforms/**` also changed).
 - `memcheck` runs only for `build.zig.zon` (the Roc pin),
-  `src/punk/translate.zig`, `src/punk/roc/**`, `platforms/**`,
+  `src/punk/*.zig` (the translator and its emitters), `src/punk/roc/**`, `platforms/**`,
   `test/memcheck/**`, `test/ui/**`, `test/server-abi/**`,
   `examples/catalog/**` and `examples/shortener/**` (and with "all jobs").
 - `.github/workflows/punk.yml`, `.github/actions/**`, `test/*.sh`: all jobs.

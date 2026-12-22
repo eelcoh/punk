@@ -261,6 +261,7 @@ pub struct App {
     http_client: Box<dyn HttpClient>,
     settings: Settings,
     limits: Limits,
+    capabilities_json: Option<Box<str>>,
     default_request_timeout: bool,
 }
 
@@ -282,6 +283,7 @@ impl App {
             http_client: Box::new(http_client::NoHttpClient),
             settings,
             limits: Limits::default(),
+            capabilities_json: None,
             default_request_timeout: true,
         };
         // SAFETY: the app's settings check takes nothing and returns a `Str`, which we own; the
@@ -298,9 +300,13 @@ impl App {
 
     /// The app, with the database its `Postgres` queries run on. Without one, every query
     /// fails with `PgErr { code = "08000", .. }`.
-    pub fn with_database(mut self, database: impl Database) -> Self {
+    /// Validates the database declarations if the app already has a capabilities manifest.
+    pub fn with_database(mut self, database: impl Database) -> Result<Self, BadSettings> {
+        if let Some(json) = self.capabilities_json.as_deref() {
+            Self::validate_database_capabilities(&database, json)?;
+        }
         self.database = Box::new(database);
-        self
+        Ok(self)
     }
 
     /// The app, with the document database its `Mongo` operations run on. Without one, every
@@ -328,18 +334,26 @@ impl App {
     }
 
     /// Applies the limits from the app's `capabilities.json` and validates its database
-    /// declarations. Call this after installing the database with [`App::with_database`].
-    /// An invalid manifest prevents the app from starting.
-    pub fn with_capabilities_json(self, json: &str) -> Result<Self, BadSettings> {
+    /// declarations against the installed database. [`App::with_database`] performs that
+    /// validation if the database is installed later.
+    pub fn with_capabilities_json(mut self, json: &str) -> Result<Self, BadSettings> {
         let limits = Limits::from_capabilities_json(json).map_err(|e| BadSettings {
             problems: vec![format!("capabilities.json: {e}")],
         })?;
-        self.database
+        Self::validate_database_capabilities(self.database.as_ref(), json)?;
+        self.capabilities_json = Some(json.into());
+        Ok(self.with_limits(limits))
+    }
+
+    fn validate_database_capabilities(
+        database: &dyn Database,
+        json: &str,
+    ) -> Result<(), BadSettings> {
+        database
             .validate_capabilities(json)
             .map_err(|e| BadSettings {
                 problems: vec![format!("capabilities.json: {e}")],
-            })?;
-        Ok(self.with_limits(limits))
+            })
     }
 
     /// The resource limits configured on this app.

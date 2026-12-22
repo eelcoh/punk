@@ -351,13 +351,14 @@ drop(owner);
 let database = punk_server_postgres::Postgres::new(&std::env::var("DATABASE_URL")?, 8)?;
 Lockdown::new().allow(&database) ...                                 // its port (and the resolver for a name)
 let app = punk_server::App::new(clock, random, kv, settings)?
-    .with_database(database)
+    .with_database(database)?
     .with_capabilities_json(CAPABILITIES)?;
 ```
 
-Pass the manifest after installing the database, including in deployments
-with grants set up separately. The Postgres capability validates and renders
-every query IR in the manifest. Invalid IR stops startup with `P0502`.
+Pass the manifest and install the database in either order, including in
+deployments with grants set up separately. The Postgres capability validates
+and renders every query IR as soon as it has the manifest. Invalid IR stops
+startup with `P0502`.
 
 **TLS.** The connection string decides, as with libpq: `sslmode=disable`,
 `prefer` or `require` (also `verify-ca` and `verify-full`). Without

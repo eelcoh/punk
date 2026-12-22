@@ -93,7 +93,7 @@ fn sql_parameters_rows_and_affected_count_cross_the_abi() {
         }),
         calls: Mutex::default(),
     });
-    let app = app().with_database(database.clone());
+    let app = app().with_database(database.clone()).unwrap();
     assert_response(
         &app,
         &format!("/sql/rows?{input}"),
@@ -111,10 +111,12 @@ fn sql_parameters_rows_and_affected_count_cross_the_abi() {
 
 #[test]
 fn sql_and_transaction_errors_preserve_code_and_message() {
-    let app = app().with_database(SqlFixture {
-        reply: Err(DbError::new("08001", "SQL error returned by the test host")),
-        calls: Mutex::default(),
-    });
+    let app = app()
+        .with_database(SqlFixture {
+            reply: Err(DbError::new("08001", "SQL error returned by the test host")),
+            calls: Mutex::default(),
+        })
+        .unwrap();
     assert_response(
         &app,
         "/sql/rows",
@@ -473,6 +475,7 @@ fn finished_slow_query_without_cutoff_delivers_response() {
 
     let app = app()
         .with_database(SlowOkDb)
+        .unwrap()
         .with_capabilities_json(
             r#"{"platform":"server","capabilities":{},"limits":{"request-timeout":"30ms"},"uses":[]}"#,
         )
@@ -549,6 +552,7 @@ fn slow_transaction_rolls_back_and_answers_504() {
     });
     let app = app()
         .with_database(SlowTxDb(Arc::clone(&state)))
+        .unwrap()
         .with_capabilities_json(
             r#"{"platform":"server","capabilities":{},"limits":{"request-timeout":"40ms"},"uses":[]}"#,
         )
@@ -707,6 +711,7 @@ fn real_postgres_request_timeout_cancels_slow_query_rolls_back_and_keeps_others_
     let fast_app = Arc::new(
         app()
             .with_database(Arc::clone(&db))
+            .unwrap()
             .with_capabilities_json(
                 r#"{"platform":"server","capabilities":{},"limits":{"request-timeout":"5s"},"uses":[]}"#,
             )
@@ -715,6 +720,7 @@ fn real_postgres_request_timeout_cancels_slow_query_rolls_back_and_keeps_others_
     let app = Arc::new(
         app()
             .with_database(Arc::clone(&db))
+            .unwrap()
             .with_capabilities_json(
                 r#"{"platform":"server","capabilities":{},"limits":{"request-timeout":"150ms"},"uses":[]}"#,
             )
@@ -939,7 +945,9 @@ mod stack_overflow_tests {
                     committed: AtomicBool::new(false),
                     rolled_back: AtomicBool::new(false),
                 });
-                let app = app().with_database(TxProbeDb(Arc::clone(&tx_state)));
+                let app = app()
+                    .with_database(TxProbeDb(Arc::clone(&tx_state)))
+                    .unwrap();
                 let deep_body = vec![b'x'; 80_000];
                 let shallow_body = vec![b'x'; 10];
 
@@ -1001,7 +1009,11 @@ mod stack_overflow_tests {
                         })
                     }
                 }
-                let app = Arc::new(app().with_database(RecordingDb(Arc::clone(&calls))));
+                let app = Arc::new(
+                    app()
+                        .with_database(RecordingDb(Arc::clone(&calls)))
+                        .unwrap(),
+                );
                 // Worker 1 claims the sole slot and serves normally.
                 assert_response(&app, "/clock", 200, "0");
                 // Worker 2 has no slot: gets 500 and Roc never runs.

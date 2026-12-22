@@ -173,9 +173,10 @@ pub fn init(folder: impl Dir, clock: impl Clock) -> punk_tui::App {
     punk_tui::App::new(folder, clock)
 }
 
-// main.rs: on a real terminal, in the colours it shows. An `Element` colour is RGB: truecolor
-// when COLORTERM says so, else the nearest of 256 (TERM=...-256color), else of the 16.
-let colors = punk_tui::Colors::detect(colorterm.as_deref(), term.as_deref());
+// main.rs: on a real terminal, in the colours it shows. An `Element` colour is RGB: none when
+// NO_COLOR is set and non-empty (keeping modifiers and reversed focus), truecolor when COLORTERM
+// says so, else the nearest of 256 (TERM=...-256color), else of the 16.
+let colors = punk_tui::Colors::detect_env(no_color.as_deref(), colorterm.as_deref(), term.as_deref());
 let app = init(NativeDir::open(path)?, StdClock::new()).with_colors(colors);
 ambit_tui_native::run(app, Default::default())?;
 

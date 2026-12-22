@@ -216,3 +216,77 @@ fn dialog_keeps_focus_when_parent_rows_change() {
     assert_eq!(sim.app().focused(), Some(&FocusKey::Id("plus".into())));
     assert_eq!(line(&sim, 4), " │ - │ 13 ▓▓▓▓▓");
 }
+
+#[test]
+fn no_color_resets_colours_and_keeps_modifiers_and_focus() {
+    use ambit_tui::style::Color;
+    use punk_tui::Colors;
+    use punk_tui::frame::FocusKey;
+
+    let clock = SimClock::at(UNIX_EPOCH);
+    let mut sim = Sim::new(
+        init(clock.clone()).with_colors(Colors::NoColor),
+        clock,
+        20,
+        13,
+    );
+
+    let assert_all_reset = |s: &Sim<App>| {
+        let buf = s.buffer();
+        for y in buf.area.y..buf.area.y + buf.area.height {
+            for x in buf.area.x..buf.area.x + buf.area.width {
+                let cell = &buf[(x, y)];
+                assert_eq!(cell.fg, Color::Reset, "fg not reset at ({x}, {y})");
+                assert_eq!(cell.bg, Color::Reset, "bg not reset at ({x}, {y})");
+            }
+        }
+    };
+
+    // Initial screen: colours reset, modifiers kept, focus reversed.
+    assert_all_reset(&sim);
+    assert!(sim.buffer()[(1, 1)].modifier.contains(Modifier::BOLD));
+    assert!(sim.buffer()[(6, 9)].modifier.contains(Modifier::DIM));
+    assert_eq!(line(&sim, 4), " │ - │ 3 ▓▓▓▓▓");
+
+    // Tab moves visible reversed focus to checkbox and text-input cursor.
+    sim.key(KeyCode::Tab);
+    assert_all_reset(&sim);
+    assert_eq!(line(&sim, 7), " ▓▓▓ Paused");
+    sim.key(KeyCode::Tab);
+    assert_all_reset(&sim);
+    assert_eq!(line(&sim, 9), " Find ▓");
+
+    // Open confirmDialog (which sets Background.color rgb255 20 20 30):
+    // confirm TrueColor actually draws RGB background cells while NoColor resets them.
+    let mut color_sim = start();
+    color_sim.key(Key::ctrl('d'));
+    let has_rgb_bg = {
+        let buf = color_sim.buffer();
+        (buf.area.y..buf.area.y + buf.area.height).any(|y| {
+            (buf.area.x..buf.area.x + buf.area.width)
+                .any(|x| buf[(x, y)].bg == Color::Rgb(20, 20, 30))
+        })
+    };
+    assert!(has_rgb_bg, "TrueColor dialog should draw RGB background");
+
+    sim.key(Key::ctrl('d'));
+    assert_all_reset(&sim);
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("dlg-no".into())));
+    let (dx, dy, dw, dh) = sim.app().rect_of("dlg-no").unwrap();
+    assert!(
+        sim.buffer()[(dx as u16, dy as u16)]
+            .modifier
+            .contains(Modifier::REVERSED)
+    );
+    assert!(dw > 0 && dh > 0);
+
+    sim.key(KeyCode::Tab);
+    assert_all_reset(&sim);
+    assert_eq!(sim.app().focused(), Some(&FocusKey::Id("dlg-yes".into())));
+    let (yx, yy, _, _) = sim.app().rect_of("dlg-yes").unwrap();
+    assert!(
+        sim.buffer()[(yx as u16, yy as u16)]
+            .modifier
+            .contains(Modifier::REVERSED)
+    );
+}

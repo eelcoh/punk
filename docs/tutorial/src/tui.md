@@ -99,7 +99,9 @@ elm-ui's. `Element.column` puts elements above each other, `Element.row`
 beside each other, and `Element.el` wraps one element in attributes: a
 width and a height (`Element.fill` takes what is left), a frame with a
 title (`Border.width 1`, `Border.title`), colours (`Font.color`,
-`Background.color`). Lengths are pixels: the terminal draws 8 px as a
+`Background.color`). Colours adapt to the terminal (truecolor, 256 or 16)
+and are turned off when `NO_COLOR` is set and non-empty, keeping bold,
+underline, dim and reversed focus. Lengths are pixels: the terminal draws 8 px as a
 column and 16 px as a row. A column with `Element.scrollbarY` scrolls, and
 keeps its `Element.inView` child in sight: here the selected item.
 

@@ -199,7 +199,8 @@ impl App {
         self
     }
 
-    /// The app on a terminal with these colours (`Colors::detect`); truecolor by default.
+    /// The app on a terminal with these colours (`Colors::detect_env` or `Colors::detect`);
+    /// truecolor by default.
     #[must_use]
     pub fn with_colors(mut self, colors: Colors) -> Self {
         self.colors = colors;

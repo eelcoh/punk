@@ -1493,6 +1493,9 @@ to `Sub.onKey`; a key nothing uses doesn't reach `update`. A focusable
 `Element.inFront` overlay traps `Tab`/`BackTab` and makes background elements
 inert, restoring focus when closed; because unconsumed keys still reach
 `Sub.onKey`, guard global shortcuts while a dialog is open.
+Terminals honour `NO_COLOR` via `punk_tui::Colors::detect_env` (foreground and
+background colours reset when `NO_COLOR` is set and non-empty, while modifiers
+and reversed focus stay).
 
 Work the platform has no command for (copying to a device, a scan, a
 network call) is a host command of the program that runs the app. List it

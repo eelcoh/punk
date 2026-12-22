@@ -5,9 +5,10 @@ fn main() -> std::io::Result<()> {
     Ok(())
 }
 
-/// The colours of this terminal: truecolor, 256 or 16 (from `COLORTERM` and `TERM`).
+/// The colours of this terminal: none (`NO_COLOR`), truecolor, 256 or 16 (`COLORTERM` and `TERM`).
 fn colors() -> punk_tui::Colors {
+    let no_color = std::env::var("NO_COLOR").ok();
     let colorterm = std::env::var("COLORTERM").ok();
     let term = std::env::var("TERM").ok();
-    punk_tui::Colors::detect(colorterm.as_deref(), term.as_deref())
+    punk_tui::Colors::detect_env(no_color.as_deref(), colorterm.as_deref(), term.as_deref())
 }

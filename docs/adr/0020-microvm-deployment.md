@@ -525,9 +525,9 @@ This settles what the original decision left open:
 
 - **Hermit + Firecracker is the microVM route.** The choice no longer waits
   for the libkrun + crun baseline, so #232 is not needed to make it.
-- **Ordinary VMs are not a deployment target.** punk-lang ships no disk or
-  cloud images, and no production setup for QEMU or another general-purpose
-  VMM. This replaces "Keep the existing QEMU deployment available" above.
+- **Ordinary VMs are not a deployment target for now.** They may become a goal
+  later. Until then punk-lang ships no disk or cloud images, and no production
+  setup for QEMU or another general-purpose VMM. This replaces "Keep the existing QEMU deployment available" above.
 - **QEMU stays for local use and CI.** `unikernel.sh`, the tutorial's
   unikernel chapter and the `hermit` CI job keep using it. It runs on macOS
   and without KVM, which Firecracker does not.

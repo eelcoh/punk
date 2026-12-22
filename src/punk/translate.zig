@@ -3566,6 +3566,8 @@ pub const Emitter = struct {
                 // P701: a module of the program that isn't there. Roc would
                 // say only that a .roc file is missing.
                 if (imp.package == null and !namesPackage(imp.module, packages)) if (resolver.module_exists) |exists| if (!try exists(resolver.ctx, e.a, load_imp, ownDepth(items))) {
+                    if (isBuiltinModule(imp.module))
+                        return e.errAtRule(imp.module, .unknown_module, try std.fmt.allocPrint(e.a, "{s} is built in, so it needs no import: write {s}.name where you use it", .{ imp.module, imp.module }));
                     const file = try std.mem.concat(e.a, u8, &.{ imp.module, ".punk" });
                     std.mem.replaceScalar(u8, file[0..imp.module.len], '.', '/');
                     return e.errAtRule(imp.module, .unknown_module, try std.fmt.allocPrint(e.a, "there is no module {s}: no file {s} next to this one (or in the folder of the program's main module), and no package or platform gives it", .{ imp.module, file }));
@@ -3623,6 +3625,18 @@ pub const Emitter = struct {
             if (std.ascii.eqlIgnoreCase(p.name, head) or std.ascii.eqlIgnoreCase(p.alias, head)) return true;
         }
         for (platforms.bundled_packages) |n| if (std.ascii.eqlIgnoreCase(n, head)) return true;
+        return false;
+    }
+
+    /// The modules every program has without an import, in punk's and in
+    /// Roc's spelling (P701 says so instead of looking for a file).
+    fn isBuiltinModule(module: []const u8) bool {
+        const builtin = [_][]const u8{
+            "Str",  "String",  "List",   "Dict",   "Set", "Num", "Int", "Float", "Bool", "Result", "Maybe", "Box", "Char",
+            "Hash", "Inspect", "Encode", "Decode", "Try", "U8",  "U16", "U32",   "U64",  "U128",   "I8",    "I16", "I32",
+            "I64",  "I128",    "F32",    "F64",    "Dec",
+        };
+        for (builtin) |b| if (std.mem.eql(u8, b, module)) return true;
         return false;
     }
 

@@ -6422,8 +6422,43 @@ test "names: P701 for a missing module, P707 for an import cycle, codes on name 
     try std.testing.expectError(error.ParseError, mod.toRocWith(a, "ok/Main.punk", hidden, reader));
     try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "ok/Main.punk")).?, "P703: Math does not expose secret") != null);
 
+    // A built-in module needs no import.
+    const dict = "module Main exposing (x)\n\nimport Dict\n\nx : Int\nx =\n    1\n";
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "ok/Main.punk", dict, reader));
+    try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "ok/Main.punk")).?, "P701: Dict is built in, so it needs no import") != null);
+
+    // P703 through an exposing list, and P705 for two imports with one alias.
+    const exposed = "module Main exposing (x)\n\nimport Math exposing (secret)\n\nx : Int\nx =\n    1\n";
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "ok/Main.punk", exposed, reader));
+    try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "ok/Main.punk")).?, "P703: Math does not expose secret") != null);
+    const clash = "module Main exposing (x)\n\nimport Math\nimport Other as Math\n\nx : Int\nx =\n    1\n";
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "ok/Main.punk", clash, reader));
+    try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "ok/Main.punk")).?, "P705: both 'import Math' and 'import Other' bind 'Math'") != null);
+
     // P707: Main imports Other, which imports Third, which imports Main.
     try std.testing.expectError(error.ParseError, mod.toRocWith(a, "cyc/Main.punk", fs.entries[0][1], reader));
     const cycle_err = (try mod.syntaxError(a, "cyc/Main.punk")).?;
     try std.testing.expect(std.mem.find(u8, cycle_err, "P707: the imports go round in a circle: Main.punk imports Other.punk, which imports Third.punk, which imports Main.punk") != null);
+}
+
+test "names: imports nested deeper than punk follows fail closed (P707)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // M0 imports M1, ..., M10 imports nothing: deeper than max_depth (8).
+    var entries: [11][2][]const u8 = undefined;
+    for (&entries, 0..) |*entry, i| {
+        entry[0] = try std.fmt.allocPrint(a, "deep/M{d}.punk", .{i});
+        entry[1] = if (i < 10)
+            try std.fmt.allocPrint(a, "module M{d} exposing (v)\n\nimport M{d}\n\nv : Int\nv =\n    M{d}.v\n", .{ i, i + 1, i + 1 })
+        else
+            "module M10 exposing (v)\n\nv : Int\nv =\n    1\n";
+    }
+    const fs = Files{ .entries = &entries };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "deep/M0.punk", entries[0][1], reader));
+    const err = (try mod.syntaxError(a, "deep/M0.punk")).?;
+    try std.testing.expect(std.mem.find(u8, err, "P707: the imports nest deeper than 8 modules") != null);
+    // A chain within the limit is fine.
+    _ = try mod.toRocWith(a, "deep/M5.punk", entries[5][1], reader);
 }

@@ -1233,6 +1233,26 @@ fn moduleExists(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, imp: translate_m
     return false;
 }
 
+/// Whether a module's source has an import line.
+fn hasImport(src: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, src, '\n');
+    while (lines.next()) |line| if (std.mem.startsWith(u8, line, "import ")) return true;
+    return false;
+}
+
+/// The message when the imports nest deeper than punk follows them.
+fn deepMessage(arena: std.mem.Allocator, stack: []const []const u8, file: []const u8) std.mem.Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.print(arena, "the imports nest deeper than {d} modules, and punk can't follow them further to check that they have no cycle: ", .{max_depth});
+    for (stack, 0..) |f, i| {
+        try out.appendSlice(arena, std.fs.path.basename(f));
+        try out.appendSlice(arena, if (i == 0) " imports " else ", which imports ");
+    }
+    try out.appendSlice(arena, std.fs.path.basename(file));
+    try out.appendSlice(arena, ", which imports more. Flatten the chain: import what a module needs directly");
+    return out.items;
+}
+
 /// The message of an import cycle: the files in `stack` from where `file`
 /// first appears, then `file` again.
 fn cycleMessage(arena: std.mem.Allocator, stack: []const []const u8, at: usize, file: []const u8) std.mem.Allocator.Error![]const u8 {
@@ -1399,6 +1419,13 @@ fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: transl
             // The module's own imports resolve relative to the package/app root (`base`),
             // matching Roc's module resolution for nested modules (`Domain.Activity`).
             var resolver: ?translate_mod.Resolver = null;
+            // Past the depth limit the module's own imports aren't read, so
+            // a cycle through them couldn't be seen: fail closed (P707)
+            // rather than read on without them.
+            if (depth >= max_depth and hasImport(src)) {
+                iface.* = .{ .kind = .punk, .cycle = try deepMessage(arena, stack, file) };
+                return iface;
+            }
             if (depth < max_depth) {
                 const ctx = try arena.create(LoadCtx);
                 const deeper = try arena.alloc([]const u8, stack.len + 1);

@@ -135,21 +135,39 @@ while [ "$n" -lt 8 ]; do
 done
 echo "ok   [overflow] 8 deep requests answer 500, /hello keeps answering"
 
-n=0
-while [ "$n" -lt 20 ]; do
-    status recurse/1000000 > "$work/burst-$n" &
-    n=$((n + 1))
+# HERMIT_STACK_BURSTS: how many bursts of 20 (1 in CI; more to stress it locally).
+bursts=${HERMIT_STACK_BURSTS:-1}
+round=0
+while [ "$round" -lt "$bursts" ]; do
+    rm -f "$work"/burst-*
+    # Wait for every request by its pid. (Waiting on a glob of the result files raced with
+    # the background jobs: a file not created yet was not waited for, so the log was counted
+    # while that request was still running. That was the flake of #281.)
+    pids=""
+    n=0
+    while [ "$n" -lt 20 ]; do
+        status recurse/1000000 > "$work/burst-$n" &
+        pids="$pids $!"
+        n=$((n + 1))
+    done
+    # shellcheck disable=SC2086 # one pid per word
+    wait $pids
+    n=0
+    while [ "$n" -lt 20 ]; do
+        got=$(cat "$work/burst-$n")
+        [ "$got" = 500 ] || fail "deep request $n in the burst answered '$got', not 500"
+        n=$((n + 1))
+    done
+    [ "$(status recurse/1000)" = 200 ] || fail "a shallow recursion after the burst did not answer 200"
+    round=$((round + 1))
 done
-wait_burst=0
-for f in "$work"/burst-*; do
-    while [ ! -s "$f" ] && [ "$wait_burst" -lt 60 ]; do sleep 1; wait_burst=$((wait_burst + 1)); done
-    [ "$(cat "$f")" = 500 ] || fail "a deep request in the burst answered '$(cat "$f")'"
-done
-[ "$(status recurse/1000)" = 200 ] || fail "a shallow recursion after the burst did not answer 200"
-echo "ok   [burst] 20 deep requests at once answer 500, the server still answers"
+echo "ok   [burst] $bursts x 20 deep requests at once answer 500, the server still answers"
 
+# The host writes a request's log line before its answer goes out, so with every answer in,
+# every line is there: one per overflow, no waiting and no fewer.
+expected=$((8 + 20 * bursts))
 overflows=$(grep -c "the request overflowed its stack" "$log" || true)
-[ "$overflows" -ge 28 ] || fail "expected 28 'overflowed its stack' log lines, found $overflows"
+[ "$overflows" = "$expected" ] || fail "expected $expected 'overflowed its stack' log lines, found $overflows"
 if grep -q "Page fault (#PF)" "$log"; then fail "a request overflow reached the kernel's abort path"; fi
 echo "ok   [log] every overflow was logged as a request error, none reached the kernel"
 

@@ -161,6 +161,7 @@ echo "ok   [burst] $bursts x 20 deep requests at once answer 500, the server sti
 expected=$((8 + 20 * bursts))
 count_overflows() { grep -c "the request overflowed its stack" "$1" || true; }
 overflows=$(count_overflows "$log")
+at_once=$overflows
 waited=0
 while [ "$overflows" -lt "$expected" ] && [ "$waited" -lt 10 ]; do
     sleep 1
@@ -181,7 +182,7 @@ if [ "$overflows" != "$expected" ]; then
     fail "expected $expected 'overflowed its stack' log lines, found $first after ${waited}s, $after after the VM stopped ($occurrences occurrences)"
 fi
 if grep -q "Page fault (#PF)" "$log"; then fail "a request overflow reached the kernel's abort path"; fi
-echo "ok   [log] every overflow was logged as a request error, none reached the kernel"
+echo "ok   [log] every overflow was logged as a request error, none reached the kernel ($at_once of $expected lines at once, all after ${waited}s)"
 
 kill "$pid" 2>/dev/null || true
 pkill -f "hostfwd=tcp::$port-" 2>/dev/null || true

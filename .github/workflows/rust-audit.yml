@@ -88,7 +88,9 @@ jobs:
   # doesn't depend on someone reading a red run.
   report:
     needs: audit
-    if: always() && github.event_name != 'pull_request' && needs.audit.outputs.status != ''
+    # Also when the audit job failed before the scan (install, database fetch, self-test):
+    # a scheduled week that silently didn't run should show in the issue too.
+    if: always() && github.event_name != 'pull_request' && needs.audit.result != 'cancelled'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -103,7 +105,13 @@ jobs:
     steps:
       - name: Update the advisories issue
         run: |
-          printf '%s' "$REPORT" | base64 -d > report.md
+          if [ -z "$STATUS" ]; then
+            # The audit job stopped before the scan wrote a report.
+            STATUS=2
+            printf '## Rust dependency advisories\n\nThe scan could not run: the audit job failed before it (installing cargo-audit, fetching the advisory database, or the self-test). See the run.\n' > report.md
+          else
+            printf '%s' "$REPORT" | base64 -d > report.md
+          fi
           printf '\n[Scan run](%s). Exceptions: `.github/rust-audit-exceptions.toml`; check: `.github/workflows/rust-audit.yml`.\n\n— Agent: rust-audit workflow\n' "$RUN_URL" >> report.md
           number=""
           for page in 1 2 3 4 5; do

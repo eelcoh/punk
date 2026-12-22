@@ -19,6 +19,10 @@
 - **Rust dependencies are checked against RustSec ([#353](https://github.com/eelcoh/punk/issues/353)).** A CI job runs `cargo audit` over every committed lock file and over the crates vendored for Hermit (by their upstream version), on PRs that change dependencies and weekly. Accepted advisories need an entry with a reason and a review date in `.github/rust-audit-exceptions.toml`. See `docs/security.md` (T8).
 - **The microVM runtime uses serde_json 1.0.157 ([#378](https://github.com/eelcoh/punk/issues/378)).** `punk-microvm` parses JSON that comes with the image (the OCI bundle config and the image contract); 1.0.153 had RUSTSEC-2026-0649, -0650 and -0659, among them a stack overflow on deeply nested input.
 
+### Documentation
+
+- **README rewritten for today's punk ([#356](https://github.com/eelcoh/punk/issues/356)).** Credits for Elm and Acadia (Evan Czaplicki) and elm-ui (Matthew Griffith), a project-style sample (`punk.toml` + `module Main`) and a server table and queries, a platform table, and links to the tutorial, `llms.txt`, the skills and the ADRs. `test/readme.sh` (in the `compiler` CI job) checks that each sample is a copy of a checked file and that every relative link resolves.
+
 ### Testing
 
 - **Compiled apps run under valgrind in CI ([#354](https://github.com/eelcoh/punk/issues/354)).** `sh test/memcheck.sh` runs the TUI fixtures, the catalog, the shortener and the server ABI test under valgrind, with a double-free canary that must fail. The `memcheck` job runs on PRs that touch the Roc pin, the translator or a platform, and before the upstream Roc sync pins a new Roc.

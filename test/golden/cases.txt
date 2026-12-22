@@ -27,6 +27,7 @@ currying                currying.punk
 elm                     elm.punk
 hello                   hello/src/Main.punk
 hello-name              hello/src/Main.punk - --name Ada
+readme                  readme/src/Main.punk
 fold                    fold.punk
 imports/app             imports/src/Main.punk
 equality                equality/src/Main.punk

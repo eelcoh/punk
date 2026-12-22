@@ -39,7 +39,7 @@ pub fn init(
     punk_server::App::new(clock, random, NoKv, settings)
         .expect("the settings are made from a `Config`, so they fit the app")
         .with_database(database)
-        .with_capabilities_json(CAPABILITIES)
+        .and_then(|app| app.with_capabilities_json(CAPABILITIES))
         .expect("capabilities.json is written by `punk check --schema`")
 }
 

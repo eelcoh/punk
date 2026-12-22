@@ -118,10 +118,11 @@ produces `DELETE FROM` followed by the table and optional predicate.
 The manifest stores the collected objects as canonical JSON strings in
 `postgres_query_ir`. Using strings preserves the bytes after the outer
 JSON is decoded. The compiler omits the field when no encodings were
-collected. The Postgres capability can validate and render this query
-list. The startup path that applies manifest-based Postgres grants rejects
-invalid entries, and simulation setup checks the list before creating its
-database. Query execution still uses the compiler SQL.
+collected. At startup the Postgres capability validates and renders the
+entire list, including in deployments that manage grants separately.
+An invalid entry stops startup with `P0502` and identifies its index in
+`postgres_query_ir`. Simulation setup checks the list before creating
+its database. Query execution still uses the compiler SQL.
 
 Canonical direct-read JSON is compact UTF-8 with the keys in this order:
 `version`, `operation`, `table`, `columns`, `first`. Every key is present,

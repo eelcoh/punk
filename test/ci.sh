@@ -61,15 +61,12 @@ run_compiler() {
     # P601 end to end: the View warning, through the compiler's report.
     sh test/view-deprecated.sh
     sh test/migration-history.sh
-    # Fuzzing the translator, fmt, the fixes of `punk check --json`, and the
-    # json package (a longer run with another seed on the schedule).
+    # Fuzz the translator, formatter, fixes, JSON package and Postgres query IR.
     sh test/fuzz.sh
 }
 
 run_hosts() {
     mkdir -p "$CARGO_TARGET_DIR"
-    rustc --edition 2024 --test test/fuzz/query_ir.rs -o "$CARGO_TARGET_DIR/query-ir-fuzz"
-    "$CARGO_TARGET_DIR/query-ir-fuzz"
     (cd platforms/cli/host && cargo test --locked)
     (cd platforms/server/host && cargo test --locked)
     (cd platforms/server/http && cargo test --locked)

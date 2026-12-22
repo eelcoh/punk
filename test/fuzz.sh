@@ -11,6 +11,8 @@
 #   error in `punk check --json` applies and removes that error.
 # - test/fuzz/fuzz_json.py runs JSON texts through the json package
 #   (test/fuzz/json/Fuzz.punk) and compares with Python's json module.
+# - test/fuzz/query_ir.rs checks the Postgres query IR parser and renderer
+#   with the parity corpus and mutations of each query.
 #
 # FUZZ_ITERATIONS (default 3000) sets the number of cases of each, FUZZ_SEED
 # (default 1) which ones: a failure prints its seed and case, and
@@ -25,3 +27,7 @@ zig run -OReleaseSafe src/punk/fuzz.zig -- --iterations "$iterations" --seed "$s
 zig test src/punk/fuzz_sql.zig
 zig run -OReleaseSafe src/punk/fuzz_sql.zig -- --iterations "$iterations" --seed "$seed"
 python3 -I test/fuzz/fuzz_json.py --cases "$iterations" --seed "$seed"
+fuzz_dir=$(mktemp -d)
+trap 'rm -rf "$fuzz_dir"' EXIT
+rustc --edition 2024 -O --test test/fuzz/query_ir.rs -o "$fuzz_dir/query-ir-fuzz"
+FUZZ_ITERATIONS="$iterations" FUZZ_SEED="$seed" "$fuzz_dir/query-ir-fuzz"

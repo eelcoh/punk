@@ -875,6 +875,11 @@ mod world {
     }
 
     impl Database for SimDatabase {
+        fn validate_capabilities(&self, json: &str) -> Result<(), DbError> {
+            // Postgres simulation setup already checks its manifest in `simulation_with_capabilities`.
+            self.inner.validate_capabilities(json)
+        }
+
         fn run(&self, sql: &str, params: &[Value]) -> Result<Rows, DbError> {
             self.check()?;
             self.inner.run(sql, params)
@@ -1197,7 +1202,11 @@ mod world {
                         down: Arc::clone(&database_down),
                     }),
                 },
-                (None, None) => app,
+                (None, None) => Ok(app),
+            };
+            let app = match app {
+                Ok(app) => app,
+                Err(bad) => return Outcome::Failed(bad.problems),
             };
             let app = match &self.documents {
                 None => app,

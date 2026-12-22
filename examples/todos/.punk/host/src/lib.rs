@@ -29,7 +29,7 @@ pub fn init(
     settings: Settings,
 ) -> Result<impl Handler, BadSettings> {
     Ok(punk_server::App::new(clock, random, NoKv, settings)?
-        .with_database(database)
+        .with_database(database)?
         .with_capabilities_json(CAPABILITIES)?)
 }
 

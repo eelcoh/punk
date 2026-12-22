@@ -285,6 +285,10 @@ impl Pool {
 }
 
 impl Database for Postgres {
+    fn validate_capabilities(&self, json: &str) -> Result<(), DbError> {
+        validate_query_ir(json)
+    }
+
     fn run(&self, sql: &str, params: &[Value]) -> Result<Rows, DbError> {
         self.run_as(&[], sql, params)
     }
@@ -670,7 +674,7 @@ fn grant_sql_from_capabilities(
             ));
         }
     }
-    query_ir::render_manifest(capabilities_json).map_err(|e| DbError::new("P0502", e))?;
+    validate_query_ir(capabilities_json)?;
     let tables = punk_server::capabilities::postgres_tables(capabilities_json)
         .map_err(|e| DbError::new("P0502", e))?;
     let role = quote_ident(role);
@@ -715,6 +719,12 @@ fn grant_sql_from_capabilities(
         ));
     }
     Ok(sql)
+}
+
+fn validate_query_ir(json: &str) -> Result<(), DbError> {
+    query_ir::render_manifest(json)
+        .map(|_| ())
+        .map_err(|message| DbError::new("P0502", message))
 }
 
 /// For tests against a real database: `PUNK_TEST_POSTGRES` is its connection string, as a role
@@ -847,7 +857,8 @@ pub mod testing {
         schema_sql: &str,
         capabilities_json: &str,
     ) -> Option<(Tables, Postgres)> {
-        query_ir::render_manifest(capabilities_json).unwrap_or_else(|e| panic!("P0502: {e}"));
+        validate_query_ir(capabilities_json)
+            .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
         let (owner, db) = database(schema, "")?;
         Some((
             Tables {

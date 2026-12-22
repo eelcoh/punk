@@ -57,6 +57,8 @@ Before handing off a change, read the changed code using **Style** in
 | `P501` | the code does what `punk.toml` doesn't allow | don't widen `punk.toml` yourself: say which line the feature needs, for review |
 | `P502` | `punk.toml` can't be read, or the app it names has an `app` header, or a library's `main.roc` differs from its `[package]` | fix `punk.toml`; the app is a module (`module Notes exposing (Settings, main)`); for a library run `punk check --schema punk.toml` |
 | `P504` | A Postgres query's IR is missing from `capabilities.json` | Run `punk check --schema` on the app's entry file after changing a query |
+| `P701` / `P702` / `P703` | an import of a module that isn't there, or a name its module doesn't define or expose | check the spelling and folder; add the name to that module's `exposing` (`Shape(..)` for tags) |
+| `P705` / `P707` | two imports with the same alias, or modules that import each other in a circle | give one import its own `as`; move what both modules need into a third |
 | `roc/type-mismatch` | the types don't agree; the message shows both in punk syntax | read the expected type; often an argument order (value last, as in Elm) |
 | `roc/name-not-in-scope` | a typo, a missing `import`, or a Roc name (`keep_if`) instead of punk's (`List.filter`) | use the names in `llms.txt` |
 

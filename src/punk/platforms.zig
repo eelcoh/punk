@@ -41,6 +41,10 @@ pub const Found = struct {
     unknown: ?struct { kind: Kind, name: []const u8, line: u32, col: u32 } = null,
 };
 
+/// The packages that come with punk (`packages/` in the repository): an
+/// import of `Json.Decode` names one of them, not a module of the program.
+pub const bundled_packages = [_][]const u8{"json"};
+
 /// Whether `spec` is a platform name rather than a path or URL.
 pub fn isName(spec: []const u8) bool {
     if (spec.len == 0 or !std.ascii.isLower(spec[0])) return false;

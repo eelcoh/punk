@@ -27,6 +27,15 @@
 //! | P503 | a `server` app with an inline `app [...]` header has a `punk.toml` manifest next to it |
 //! | P504 | a Postgres query's IR is listed in the app's `capabilities.json` |
 //! | P601 | (a warning) the program doesn't use a deprecated part of a platform: the tui platform's `View` (ADR 0027) |
+//! | P701 | an import names a module that exists: in the project, the platform, a package (ADR 0029) |
+//! | P702 | a qualified name (`Catalog.entries`) is defined in the module it names |
+//! | P703 | a qualified name, or a name in `exposing`, is exposed by its module |
+//! | P704 | an unqualified name has exactly one meaning (reserved; ADR 0029 step b) |
+//! | P705 | an import's alias does not hide another import |
+//! | P706 | a module of the program is inside the project (reserved; ADR 0029 step b) |
+//! | P707 | the imports of the program have no cycle |
+//! | P708 | a name that is not qualified is defined (reserved; ADR 0029 step b) |
+//! | P709 | a local binding does not shadow a top-level name or an exposed import (reserved; ADR 0029 step b) |
 //!
 //! A P6xx rule is a warning: `punk check` reports it and exits with 2, and
 //! the program still builds and runs.
@@ -53,6 +62,15 @@ pub const Rule = enum {
     missing_manifest,
     stale_query_manifest,
     deprecated,
+    unknown_module,
+    unknown_name,
+    not_exposed,
+    ambiguous_name,
+    alias_clash,
+    outside_project,
+    import_cycle,
+    undefined_name,
+    shadowing,
 
     /// The rule's stable code, such as `P101`.
     pub fn code(r: Rule) []const u8 {
@@ -77,6 +95,15 @@ pub const Rule = enum {
             .missing_manifest => "P503",
             .stale_query_manifest => "P504",
             .deprecated => "P601",
+            .unknown_module => "P701",
+            .unknown_name => "P702",
+            .not_exposed => "P703",
+            .ambiguous_name => "P704",
+            .alias_clash => "P705",
+            .outside_project => "P706",
+            .import_cycle => "P707",
+            .undefined_name => "P708",
+            .shadowing => "P709",
         };
     }
 };

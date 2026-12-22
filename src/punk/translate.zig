@@ -92,6 +92,12 @@ pub const Resolver = struct {
     /// Resolves a package import against the target package's public-module table (ADR 0014).
     /// Null when the target is not a resolvable package (e.g. a platform or missing path).
     resolve_package_module: ?*const fn (ctx: ?*anyopaque, arena: Allocator, imp: Import) Allocator.Error!?PackageModule = null,
+    /// Whether a module without a package (`import Catalog`) is a file of the
+    /// program, for P701. Null when the resolver can't tell (`punk fmt`,
+    /// tests, the browser).
+    /// `up` is how many folders above the module's own the program's root
+    /// is: 1 for `module Domain.Activity`.
+    module_exists: ?*const fn (ctx: ?*anyopaque, arena: Allocator, imp: Import, up: usize) Allocator.Error!bool = null,
     /// True when translating a module inside a punk package (ADR 0014 §5.5).
     in_package: bool = false,
     /// The source as the translator reads it: for the app that `punk.toml`
@@ -464,7 +470,10 @@ fn checkImportAliases(a: Allocator, src: []const u8, items: []const Item, diag: 
                 "both 'import {s}' and 'import {s}' bind '{s}': give them distinct 'as' aliases",
                 .{ prev.target, target, imp.alias },
             );
-            return fail(diag, line, col, msg);
+            const coded = try std.fmt.allocPrint(a, "{s}: {s}", .{ Rule.alias_clash.code(), msg });
+            const err = fail(diag, line, col, coded);
+            diag.code = Rule.alias_clash.code();
+            return err;
         }
         try seen.put(a, imp.alias, .{ .target = target });
     }
@@ -688,7 +697,8 @@ fn punkInterfaceImpl(arena: Allocator, src: []const u8, diag: *Diagnostic, resol
     };
     if (tables_ok) e.loadImports(items) catch |err| switch (err) {
         error.ParseError => {
-            if (strict) return error.ParseError;
+            // An import cycle goes up to the module that started it (P707).
+            if (strict or std.mem.eql(u8, diag.code, Rule.import_cycle.code())) return error.ParseError;
             tables_ok = false;
         },
         error.OutOfMemory => return error.OutOfMemory,
@@ -3543,7 +3553,7 @@ pub const Emitter = struct {
                                 }
                             },
                             .not_exposed => {
-                                return e.errAtText(imp.module, try std.fmt.allocPrint(e.a, "package '{s}' does not expose '{s}'", .{ pkg, imp.module }));
+                                return e.errAtRule(imp.module, .not_exposed, try std.fmt.allocPrint(e.a, "package '{s}' does not expose '{s}'", .{ pkg, imp.module }));
                             },
                             .invalid => |msg| {
                                 return e.errAtRule(imp.module, .manifest, try std.fmt.allocPrint(e.a, "package '{s}' has an invalid main.roc: {s}", .{ pkg, msg }));
@@ -3552,7 +3562,19 @@ pub const Emitter = struct {
                     }
                 }
             }
-            const iface = try resolver.load(resolver.ctx, e.a, load_imp) orelse continue;
+            const iface = try resolver.load(resolver.ctx, e.a, load_imp) orelse {
+                // P701: a module of the program that isn't there. Roc would
+                // say only that a .roc file is missing.
+                if (imp.package == null and !namesPackage(imp.module, packages)) if (resolver.module_exists) |exists| if (!try exists(resolver.ctx, e.a, load_imp, ownDepth(items))) {
+                    if (isBuiltinModule(imp.module))
+                        return e.errAtRule(imp.module, .unknown_module, try std.fmt.allocPrint(e.a, "{s} is built in, so it needs no import: write {s}.name where you use it", .{ imp.module, imp.module }));
+                    const file = try std.mem.concat(e.a, u8, &.{ imp.module, ".punk" });
+                    std.mem.replaceScalar(u8, file[0..imp.module.len], '.', '/');
+                    return e.errAtRule(imp.module, .unknown_module, try std.fmt.allocPrint(e.a, "there is no module {s}: no file {s} next to this one (or in the folder of the program's main module), and no package or platform gives it", .{ imp.module, file }));
+                };
+                continue;
+            };
+            if (iface.cycle) |message| return e.errAtRule(imp.module, .import_cycle, message);
             // A Roc file next to the program is compiled with it, but punk's
             // rules don't read it: `crash`, SQL made from text. Roc code
             // comes in as a package, which can't reach the platform's effects.
@@ -3567,11 +3589,11 @@ pub const Emitter = struct {
             var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
             while (names.next()) |raw| {
                 if (iface.tables.contains(raw)) {
-                    if (!iface.exposesValue(try snake(e.a, raw))) return e.errAtText(raw, try std.fmt.allocPrint(e.a, "{s} does not expose {s}", .{ imp.alias, raw }));
+                    if (!iface.exposesValue(try snake(e.a, raw))) return e.errAtRule(raw, .not_exposed, try std.fmt.allocPrint(e.a, "{s} does not expose {s}", .{ imp.alias, raw }));
                     continue;
                 }
                 if (iface.record_aliases.get(raw)) |cols| {
-                    if (!iface.exposesUpper(raw)) return e.errAtText(raw, try std.fmt.allocPrint(e.a, "{s} does not expose {s}", .{ imp.alias, raw }));
+                    if (!iface.exposesUpper(raw)) return e.errAtRule(raw, .not_exposed, try std.fmt.allocPrint(e.a, "{s} does not expose {s}", .{ imp.alias, raw }));
                     try e.exposed_record_aliases.put(e.a, raw, .{ .alias = imp.alias, .columns = cols });
                 }
                 if (iface.own_alias) |own| if (std.mem.eql(u8, raw, own)) {
@@ -3590,6 +3612,46 @@ pub const Emitter = struct {
                 });
             }
         }
+    }
+
+    /// Whether the first part of a dotted module name (`Json` in
+    /// `Json.Encode`) is a package or platform of the program, even one
+    /// that can't be read here: such an import is not a module file.
+    fn namesPackage(module: []const u8, packages: []const Package) bool {
+        const dot = std.mem.findScalar(u8, module, '.') orelse return false;
+        const head = module[0..dot];
+        if (std.mem.eql(u8, head, "Platform")) return true;
+        for (packages) |p| {
+            if (std.ascii.eqlIgnoreCase(p.name, head) or std.ascii.eqlIgnoreCase(p.alias, head)) return true;
+        }
+        for (platforms.bundled_packages) |n| if (std.ascii.eqlIgnoreCase(n, head)) return true;
+        return false;
+    }
+
+    /// The modules every program has without an import, in punk's and in
+    /// Roc's spelling (P701 says so instead of looking for a file).
+    fn isBuiltinModule(module: []const u8) bool {
+        const builtin = [_][]const u8{
+            "Str",  "String",  "List",   "Dict",   "Set", "Num", "Int", "Float", "Bool", "Result", "Maybe", "Box", "Char",
+            "Hash", "Inspect", "Encode", "Decode", "Try", "U8",  "U16", "U32",   "U64",  "U128",   "I8",    "I16", "I32",
+            "I64",  "I128",    "F32",    "F64",    "Dec",
+        };
+        for (builtin) |b| if (std.mem.eql(u8, b, module)) return true;
+        return false;
+    }
+
+    /// How many folders below the program's root a module is: the dots in
+    /// its own name (`module Domain.Activity` is 1).
+    fn ownDepth(items: []const Item) usize {
+        for (items) |item| {
+            if (item.kind != .raw) continue;
+            const raw = item.kind.raw;
+            if (!std.mem.startsWith(u8, raw, "module ")) continue;
+            const rest = std.mem.trimStart(u8, raw["module ".len..], " \t");
+            const end = std.mem.findAny(u8, rest, " \t\r\n") orelse rest.len;
+            return std.mem.count(u8, rest[0..end], ".");
+        }
+        return 0;
     }
 
     /// Writes an import line for Roc. The exposing list may use Elm's
@@ -3670,7 +3732,6 @@ pub const Emitter = struct {
         }
         return .{ .open = open, .close = raw.len };
     }
-
 
     /// The package table in an app or package header.
     fn appPackages(a: Allocator, raw: []const u8) Error![]const Package {
@@ -4055,18 +4116,18 @@ pub const Emitter = struct {
         if (member.len == 0) return;
         if (std.ascii.isUpper(member[0])) {
             if (iface.exposesUpper(member)) return;
-            const msg = if (iface.tagType(member)) |ty|
-                try std.fmt.allocPrint(e.a, "{s} does not expose the tags of {s}: write {s}(..) in its exposing list", .{ module, ty, ty })
-            else
-                try std.fmt.allocPrint(e.a, "{s} does not expose {s}", .{ module, member });
-            return e.errAtText(at, msg);
+            if (iface.tagType(member)) |ty|
+                return e.errAtRule(at, .not_exposed, try std.fmt.allocPrint(e.a, "{s} does not expose the tags of {s}: write {s}(..) in its exposing list", .{ module, ty, ty }));
+            if (!iface.types.contains(member) and !iface.record_aliases.contains(member) and !iface.tables.contains(member))
+                return e.errAtRule(at, .unknown_name, try std.fmt.allocPrint(e.a, "{s} has no {s}", .{ module, member }));
+            return e.errAtRule(at, .not_exposed, try std.fmt.allocPrint(e.a, "{s} does not expose {s}", .{ module, member }));
         }
         const name = try snake(e.a, member);
         if (!iface.values.contains(name)) {
-            return e.errAtText(at, try std.fmt.allocPrint(e.a, "{s} has no {s}", .{ module, member }));
+            return e.errAtRule(at, .unknown_name, try std.fmt.allocPrint(e.a, "{s} has no {s}", .{ module, member }));
         }
         if (!iface.exposesValue(name)) {
-            return e.errAtText(at, try std.fmt.allocPrint(e.a, "{s} does not expose {s}", .{ module, member }));
+            return e.errAtRule(at, .not_exposed, try std.fmt.allocPrint(e.a, "{s} does not expose {s}", .{ module, member }));
         }
     }
 

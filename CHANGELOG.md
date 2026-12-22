@@ -5,6 +5,7 @@
 ### Compiler
 
 - **`punk check` on a module of an app checks the app ([#342](https://github.com/eelcoh/punk/issues/342), [ADR 0029](docs/adr/0029-project-model-and-name-resolution.md)).** `punk check src/View.punk` used to check a sibling module on its own, without the app's platform, and gave false Roc errors such as "pf.Element does not exist" (also in VS Code on save). It now checks the app's main module, which checks the sibling in the app's context, and reports each problem in its own file.
+- **Name errors fail closed, with codes ([ADR 0029](docs/adr/0029-project-model-and-name-resolution.md), [#387](https://github.com/eelcoh/punk/issues/387)).** An import of a module that isn't there is `P701` (it was Roc's "file not found" for a `.roc` file), and modules that import each other in a circle are `P707`, with the chain of files. The existing errors for a qualified name its module doesn't define or expose, and for two imports with the same alias, now carry the codes `P702`, `P703` and `P705`.
 
 ### Server API
 
@@ -29,6 +30,7 @@
 
 ### Testing
 
+- **The server ABI symbol test reads `nm -P` ([#373](https://github.com/eelcoh/punk/issues/373)).** Apple's `nm -u` prints names without the type column, so the test found no imports on macOS. It now uses POSIX output on both platforms and fails if it parses no imports at all.
 - **The translator fuzzer's hang watchdog works on macOS ([#359](https://github.com/eelcoh/punk/issues/359)).** It slept with a Linux-only system call, so on macOS it woke at once and reported a timeout during the first case. It now sleeps through `std.Io` and decides a hang by the clock (10 seconds of one case), not by the number of wake-ups.
 - **Compiled apps run under valgrind in CI ([#354](https://github.com/eelcoh/punk/issues/354)).** `sh test/memcheck.sh` runs the TUI fixtures, the catalog, the shortener and the server ABI test under valgrind, with a double-free canary that must fail. The `memcheck` job runs on PRs that touch the Roc pin, the translator or a platform, and before the upstream Roc sync pins a new Roc.
 

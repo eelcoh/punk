@@ -6976,6 +6976,21 @@ test "modules: a module exposes names it imports (ADR 0029, #343)" {
     try has((try mod.syntaxError(a, "app/Rest.punk")).?, "the module exposes 'Other', but does not define it");
 }
 
+test "a called record field is a call of the field, not static dispatch (#414)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "ops : { combine : Int -> Int -> Int }\nops =\n    { combine = fn a b = a + b }\n\nmake k =\n    { ops = ops, k = k }\n\nthree =\n    ops.combine 1 2\n\nnested m =\n    m.ops.combine 1 2\n\nreturned =\n    (make 1).ops.combine 1 2\n";
+    var diag: punk.Diagnostic = .{};
+    const out = try punk.translate(a, src, &diag);
+    inline for (.{ "three = (ops.combine)(1, 2)", "(m.ops.combine)(1, 2)", "(make(1).ops.combine)(1, 2)" }) |part| {
+        if (std.mem.find(u8, out, part) == null) {
+            std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ part, out });
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
 test "modules: an imported tag passed as a function (ADR 0029, #343)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

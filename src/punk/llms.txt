@@ -2146,6 +2146,18 @@ main! _ =
     Stdout.line! "words: ${String.join "|" (String.words "  one two  three ")}"
     Stdout.line! "toInt: ${showMaybe (String.toInt "42")} ${showMaybe (String.toInt "x")}"
     Stdout.line! "default: ${String.fromInt (Maybe.withDefault 0 (List.maximum [4, 9, 2]))}"
+    Stdout.line! "field: ${String.fromInt (ops.combine 1 2)} ${String.fromInt ((withOffset 10).combine 1 2)}"
+
+
+-- A function in a record field is called like any other function.
+ops : { combine : Int -> Int -> Int }
+ops =
+    { combine = fn a b = a + b }
+
+
+withOffset : Int -> { combine : Int -> Int -> Int }
+withOffset k =
+    { combine = fn a b = a + b + k }
 
 
 showMaybe : Maybe Int -> Str

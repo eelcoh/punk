@@ -4693,6 +4693,14 @@ pub const Emitter = struct {
 
     fn emitCallee(e: *Emitter, func: *Expr) Error!void {
         const f = if (func.* == .paren and func.paren.* == .ident) func.paren else func;
+        // A called record field is a function in the record: punk has no
+        // methods, and Roc reads `ops.combine(1, 2)` as static dispatch on
+        // `ops` (#414).
+        if (f.* == .field or (f.* == .ident and isFieldPath(f.ident))) {
+            try e.w("(");
+            if (f.* == .field) try e.emitExpr(f) else try e.emitValueIdent(f.ident);
+            return e.w(")");
+        }
         if (f.* == .ident) return e.emitValueIdent(f.ident);
         if (f.* == .upper) {
             try e.checkExposed(f.upper);
@@ -4703,6 +4711,12 @@ pub const Emitter = struct {
             try e.emitExpr(f);
             try e.w(")");
         } else try e.emitExpr(f);
+    }
+
+    /// `model.ops.combine`: a dotted name that starts with a value (a
+    /// lowercase name), so its last part is a field, not a module's value.
+    fn isFieldPath(raw: []const u8) bool {
+        return raw.len > 0 and std.ascii.isLower(raw[0]) and std.mem.findScalar(u8, raw, '.') != null;
     }
 
     /// `(a, b)`, in Roc's order when `order` is a builtin's.

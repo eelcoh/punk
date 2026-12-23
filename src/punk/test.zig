@@ -3142,18 +3142,18 @@ test "tables: column types by the imports' own names (ADR 0029, #388)" {
     try std.testing.expect(std.mem.find(u8, sql, "id uuid PRIMARY KEY") != null);
     try std.testing.expect(std.mem.find(u8, sql, "created timestamptz NOT NULL") != null);
     try std.testing.expect(std.mem.find(u8, sql, "extra jsonb") != null);
-    // A module of the program named like a platform module is not it.
-    try std.testing.expectError(error.ParseError, schemaOf(arena,
-        \\import Uuid as U
-        \\
-        \\type alias Note =
-        \\    { id : U }
-        \\
-        \\table notes : Note
-        \\    key id
-        \\    read everyone
-        \\
-    , null));
+    // Another package's Time or Uuid is not the platform's, nor is a
+    // module of the program named like one: P401.
+    const not_columns = [_][]const u8{
+        "import other.Time as T\n\ntype alias Note =\n    { id : Str, at : T.Posix }\n\ntable notes : Note\n    key id\n    read everyone\n",
+        "import other.Uuid as U\n\ntype alias Note =\n    { id : U }\n\ntable notes : Note\n    key id\n    read everyone\n",
+        "import Uuid as U\n\ntype alias Note =\n    { id : U }\n\ntable notes : Note\n    key id\n    read everyone\n",
+    };
+    for (not_columns) |src| {
+        var diag: punk.Diagnostic = .{};
+        try std.testing.expectError(error.ParseError, punk.schema(arena, src, null, &diag));
+        try std.testing.expect(std.mem.startsWith(u8, diag.message, "P401:"));
+    }
 }
 
 test "migrations: a time column, and an own type that holds what was there" {

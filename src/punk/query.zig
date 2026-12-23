@@ -416,7 +416,8 @@ fn wrapType(items: []const tr.Item, n: []const u8) ?ColType {
 /// A base type named through the module's imports, whatever they are
 /// called: `UuidQ` for the type `Uuid` of `import Platform.Uuid as UuidQ`,
 /// `T.Posix` with `import Platform.Time as T`, `Platform.Time.Posix`, and a
-/// name an import exposes. Only the platform's and Json's modules count.
+/// name an import exposes. Only `Platform.Time`, `Platform.Uuid` and
+/// Json's `Value` count: not a module of the program, nor another package's.
 fn importedBaseType(items: []const tr.Item, n: []const u8) ?ColType.Base {
     const dot = std.mem.findScalarLast(u8, n, '.');
     const qualifier = if (dot) |d| n[0..d] else n;
@@ -424,8 +425,7 @@ fn importedBaseType(items: []const tr.Item, n: []const u8) ?ColType.Base {
     for (items) |item| {
         if (item.kind != .raw) continue;
         const imp = tr.Emitter.parseImport(item.kind.raw) orelse continue;
-        if (imp.package == null and !std.mem.startsWith(u8, imp.module, "Platform.") and !std.mem.startsWith(u8, imp.module, "Json.")) continue;
-        const module = if (std.mem.findScalarLast(u8, imp.module, '.')) |d| imp.module[d + 1 ..] else imp.module;
+        const module = typeModule(imp.package, imp.module) orelse continue;
         if (dot == null) {
             // The module's own type by the module's name (`Uuid` is
             // `Uuid.Uuid`), or a type the import exposes.
@@ -438,6 +438,22 @@ fn importedBaseType(items: []const tr.Item, n: []const u8) ?ColType.Base {
             return moduleType(module, type_name);
         }
     }
+    return null;
+}
+
+/// `Time`, `Uuid` or `Value` when the import is the platform's
+/// `Platform.Time` or `Platform.Uuid`, or Json's `Value`. The translator
+/// has named the packages by then: `Platform` is `pf`, `Json` is `json`.
+fn typeModule(package: ?[]const u8, module: []const u8) ?[]const u8 {
+    const p = package orelse {
+        if (std.mem.eql(u8, module, "Platform.Time")) return "Time";
+        if (std.mem.eql(u8, module, "Platform.Uuid")) return "Uuid";
+        if (std.mem.eql(u8, module, "Json.Value")) return "Value";
+        return null;
+    };
+    if (std.mem.eql(u8, p, "pf") and std.mem.eql(u8, module, "Time")) return "Time";
+    if (std.mem.eql(u8, p, "pf") and std.mem.eql(u8, module, "Uuid")) return "Uuid";
+    if (std.mem.eql(u8, p, "json") and std.mem.eql(u8, module, "Value")) return "Value";
     return null;
 }
 

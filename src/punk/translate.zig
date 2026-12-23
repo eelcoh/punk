@@ -4525,7 +4525,14 @@ pub const Emitter = struct {
                 return .{ .f = .{ .arity = n, .order = b.order }, .builtin = b.order != .none };
             },
             .paren => |inner| return e.calleeArity(inner),
-            .ident_raw, .upper, .literal, .string, .unit, .underscore, .field, .app, .binop, .neg, .not, .try_, .lambda, .if_, .case, .list, .tuple, .record, .kw => return null,
+            // A tag with values is a function of them: `Set "a"` with one
+            // value of two is `|x| Set("a", x)` (#413).
+            .upper => |raw| {
+                const n = e.tagArity(raw);
+                if (n == 0 or n > std.math.maxInt(u8)) return null;
+                return .{ .f = .{ .arity = @intCast(n), .order = .none }, .builtin = false };
+            },
+            .ident_raw, .literal, .string, .unit, .underscore, .field, .app, .binop, .neg, .not, .try_, .lambda, .if_, .case, .list, .tuple, .record, .kw => return null,
         }
     }
 

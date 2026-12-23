@@ -203,11 +203,13 @@ amendment closes most of that gap without reopening the backend choice.
    today. The translator never guesses an arity. When the checker finds a
    type error anywhere in a module, the module is translated as today, and
    Roc reports the error.
-3. **Only programs Roc rejects today change.** Both rewrites apply only
-   where today's output gives a Roc arity mismatch. A program that builds
-   today translates to the same Roc text, byte for byte. CI checks this:
-   the golden outputs and the corpus are translated with and without the
-   types, and must be identical apart from the new cases in
+3. **Only programs Roc rejects today change.** The rule the translator
+   applies: a rewrite happens only where the arity from the inferred type
+   differs from the arity the translator derives from the syntax today.
+   Those places are exactly today's arity mismatches, so a program that
+   builds today translates to the same Roc text, byte for byte. CI proves
+   it: the golden outputs and the corpus are translated with and without
+   the types, and must be identical apart from the new cases in
    `test/infer/`.
 4. **Roc stays the backend and the final type checker.** Error messages stay
    Roc's, translated back as today. The checker's own errors are not shown to
@@ -238,7 +240,11 @@ these hold:
   names, with structural tag unions and the JSON package included.
 - **Agreement over time.** The shadow run, on the corpus and the
   conformance split variants, has agreed with Roc on every CI run of `main`
-  for four weeks in a row, with no unexplained difference.
+  for four weeks in a row, with no unexplained difference. The record is
+  kept by CI: each run of `main` uploads the shadow run's JSON summary as
+  an artifact, and a weekly job appends the week's result to an issue
+  (like the weekly `rust-audit` report), so the four weeks can be read
+  back.
 - **Message quality.** On the must-fail set, grown to at least 30 programs
   that cover the error kinds in the spike's table, each of the checker's
   messages is at least as precise as Roc's (translated back): it points at
@@ -259,6 +265,10 @@ layer of punk's own; it does not reopen the backend choice.
   works once the imported module's types are known.
 - The reopen criterion "real currying can't be done on top of Roc" is met
   on top of Roc, as far as arity goes.
+- The checker's verdicts must be deterministic, since output now depends
+  on them: no dependence on the order of files or directories, or of hash
+  maps (as with the `HttpCore.Request` collision fixed in #410). A test
+  checks the same verdicts for the corpus read in reverse order.
 - The checker moves from an experiment into the compiler path. It must stay
   cheap: `Builtin.roc` is loaded once per process, not once per file (the
   spike measured about 50 ms per file, mostly that load).

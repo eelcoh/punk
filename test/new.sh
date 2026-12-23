@@ -327,7 +327,7 @@ app [main!] { Platform: platform "cli", Library: "nested-lib/src/main.roc" }
 
 import Library.Domain.Greeting as DG
 import Library.Admin.Greeting as AG
-import Library.A_B.Util
+import Library.A_B.Util as Util
 import Platform.Stdout as Stdout
 
 

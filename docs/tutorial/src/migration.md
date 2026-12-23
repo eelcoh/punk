@@ -25,7 +25,7 @@ Postgres stores it as `timestamptz`:
 First it doesn't know `Posix`; import it with the rest of `Time`:
 
 ```punk
-import Platform.Time exposing [Posix]
+import Platform.Time as Time exposing [Posix]
 ```
 
 The note made in `create!` misses `created`, so give it the time, from the

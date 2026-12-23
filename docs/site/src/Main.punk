@@ -1,8 +1,8 @@
 module Main exposing (main!)
 
-import Platform.File
-import Platform.Stderr
-import Platform.Stdout
+import Platform.File as File
+import Platform.Stderr as Stderr
+import Platform.Stdout as Stdout
 
 
 main! : List Str => {}

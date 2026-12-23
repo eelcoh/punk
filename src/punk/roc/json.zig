@@ -182,15 +182,26 @@ pub fn write(
         const fix = if (code.len == 4 and code[0] == 'P')
             (if (file) |f| (if (report.severity.isError()) try punk.syntaxFix(a, f) else try punk.warningFix(a, f, code)) else null)
         else if (loc) |l| (if (l.file) |f| try punk.reportFix(a, f, code, l.line, l.column, l.end_line, l.end_column, message) else null) else null;
-        if (fix) |f| try writeFix(a, w, f, if (file) |p| try reporting.displayPath(a, p, config.source_path_base) else null, config) else try w.writeAll("null");
+        if (fix) |f| try writeFix(a, w, f, machineApplicable(code), if (file) |p| try reporting.displayPath(a, p, config.source_path_base) else null, config) else try w.writeAll("null");
         try w.writeAll("\n    }");
     };
     try w.writeAll(if (first) "]\n}\n" else "\n  ]\n}\n");
 }
 
-fn writeFix(a: Allocator, w: *std.Io.Writer, fix: punk.FixText, file: ?[]const u8, config: reporting.ReportingConfig) (Allocator.Error || error{WriteFailed})!void {
+/// Whether `punk fix` applies the fix of a problem with `code` by itself:
+/// only where the fix is the one change the rule asks for and keeps what
+/// the program does. Other fixes (a close name for a misspelt one) are a
+/// guess for the author or agent to look at.
+pub fn machineApplicable(code: []const u8) bool {
+    const codes = [_][]const u8{ "P601", "P602", "P709" };
+    for (codes) |c| if (std.mem.eql(u8, code, c)) return true;
+    return false;
+}
+
+fn writeFix(a: Allocator, w: *std.Io.Writer, fix: punk.FixText, machine_applicable: bool, file: ?[]const u8, config: reporting.ReportingConfig) (Allocator.Error || error{WriteFailed})!void {
     try w.writeAll("{\n        \"title\": ");
     try writeString(w, fix.title);
+    try w.print(",\n        \"machineApplicable\": {}", .{machine_applicable});
     try w.writeAll(",\n        \"edits\": [");
     for (fix.edits, 0..) |e, i| {
         try w.writeAll(if (i == 0) "\n          { \"file\": " else ",\n          { \"file\": ");

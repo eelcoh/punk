@@ -409,14 +409,14 @@ module Main exposing (Settings, main)
 import Json.Decode as D
 import Json.Encode as E
 import Json.Value
-import Platform.Bson
-import Platform.Config
-import Platform.Doc
-import Platform.Filter
-import Platform.Http exposing [Request, Response]
-import Platform.Log
-import Platform.Mongo
-import Platform.Uuid
+import Platform.Bson as Bson
+import Platform.Config as Config
+import Platform.Doc as Doc
+import Platform.Filter as Filter
+import Platform.Http as Http exposing [Request, Response]
+import Platform.Log as Log
+import Platform.Mongo as Mongo
+import Platform.Uuid as Uuid
 
 
 main =

@@ -60,6 +60,7 @@ Commands:
   check      Check a file or update its schema and capabilities
   test       Test a project or a .punk file
   fmt        Format .punk files
+  fix        Apply the fixes punk check can make by itself
   review     Summarize an app's capabilities and data policies
   docs       Write Markdown documentation for a package
   diff       Compare the public API of two package versions
@@ -156,6 +157,9 @@ EOF
                 done
             fi
         fi ;;
+    fix)
+        shift
+        exec "$prefix/libexec/punk-project" "$compiler" fix "$@" ;;
     review)
         exec "$prefix/libexec/punk-review" "$@" ;;
     diff | bump)

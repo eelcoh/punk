@@ -1,6 +1,6 @@
 app [main!] { Platform: platform "cli" }
 
-import Platform.Stdout
+import Platform.Stdout as Stdout
 
 
 {-| Elm's names in punk: List, Tuple, Maybe, String, compare and Int. -}

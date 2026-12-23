@@ -1,6 +1,7 @@
 //! The project forms of `punk run`, `punk build`, and `punk test`.
 
 const std = @import("std");
+const fix_cli = @import("fix_cli.zig");
 const capabilities = @import("capabilities.zig");
 const project_run = @import("roc/project_run.zig");
 const toml = @import("toml.zig");
@@ -50,6 +51,7 @@ fn run(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(arena);
     if (args.len < 3) fail("expected a project command", .{});
     const compiler = args[1];
+    if (std.mem.eql(u8, args[2], "fix")) return fix_cli.run(init, compiler, args[3..]);
     const command = std.meta.stringToEnum(Command, args[2]) orelse fail("unknown project command {s}", .{args[2]});
     if (command == .@"main-of") {
         if (args.len != 4) fail("expected the path of a .punk file", .{});

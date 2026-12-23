@@ -1,8 +1,8 @@
 app [main!] { Platform: platform "cli", Json: "json" }
 
-import Platform.Stdin
-import Platform.Stdout
-import Json.Value
+import Platform.Stdin as Stdin
+import Platform.Stdout as Stdout
+import Json.Value as Value
 import Json.Decode as D
 
 

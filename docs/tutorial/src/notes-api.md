@@ -24,11 +24,11 @@ when copying it into `src/Main.punk`.
 ```punk
 module Main exposing (Settings, main)
 
-import Platform.Http exposing [Request, Response]
-import Platform.Config
-import Platform.Db
-import Platform.Uuid
-import Platform.Log
+import Platform.Http as Http exposing [Request, Response]
+import Platform.Config as Config
+import Platform.Db as Db
+import Platform.Uuid as Uuid
+import Platform.Log as Log
 import Json.Decode as D
 import Json.Encode as E
 import Json.Value

@@ -25,8 +25,8 @@ renderer="$work/site/src/Main.punk"
 # arguments in main!. The page displays the same source that we ran.
 use_published_entry() {
     sed '
-/^import Platform.Stdout$/i\
-import Platform.Arg
+/^import Platform\.Stdout/i\
+import Platform.Arg as Arg
 s/^main! : List Str => {}$/main! : () => {}/
 /^main! args =$/c\
 main! () =\

@@ -1,8 +1,8 @@
 app [main!] { Platform: platform "cli" }
 
-import Platform.Stdout
-import Platform.Stdin
-import Platform.File
+import Platform.Stdout as Stdout
+import Platform.Stdin as Stdin
+import Platform.File as File
 
 
 {-| punk's platform: the command line, files and standard input. -}

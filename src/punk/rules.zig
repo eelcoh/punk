@@ -27,6 +27,7 @@
 //! | P503 | a `server` app with an inline `app [...]` header has a `punk.toml` manifest next to it |
 //! | P504 | a Postgres query's IR is listed in the app's `capabilities.json` |
 //! | P601 | (a warning) the program doesn't use a deprecated part of a platform: the tui platform's `View` (ADR 0027) |
+//! | P602 | (a warning) an import of a module with a dotted name (`Platform.Element`) is used by its last part (`Element.text`) only when it says so: `import Platform.Element as Element` (ADR 0029) |
 //! | P701 | an import names a module that exists: in the project, the platform, a package (ADR 0029) |
 //! | P702 | a qualified name (`Catalog.entries`) is defined in the module it names |
 //! | P703 | a qualified name, or a name in `exposing`, is exposed by its module |
@@ -62,6 +63,7 @@ pub const Rule = enum {
     missing_manifest,
     stale_query_manifest,
     deprecated,
+    short_import,
     unknown_module,
     unknown_name,
     not_exposed,
@@ -95,6 +97,7 @@ pub const Rule = enum {
             .missing_manifest => "P503",
             .stale_query_manifest => "P504",
             .deprecated => "P601",
+            .short_import => "P602",
             .unknown_module => "P701",
             .unknown_name => "P702",
             .not_exposed => "P703",

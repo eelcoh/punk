@@ -3,11 +3,11 @@ module Main exposing (Settings, main)
 import Json.Decode as D
 import Json.Encode as E
 import Json.Value
-import Platform.Config
-import Platform.Db
-import Platform.Http exposing [Request, Response]
-import Platform.Log
-import Platform.Uuid
+import Platform.Config as Config
+import Platform.Db as Db
+import Platform.Http as Http exposing [Request, Response]
+import Platform.Log as Log
+import Platform.Uuid as Uuid
 
 
 main =

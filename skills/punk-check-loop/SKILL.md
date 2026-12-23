@@ -18,7 +18,9 @@ loop is clean.
    1-based `line`/`column` in the `.punk` file and a `message`. Exit code 1
    means errors.
 4. Fix **the first problem only**, then go back to step 2. Later problems are
-   often caused by earlier ones.
+   often caused by earlier ones. A problem whose `fix` has
+   `"machineApplicable": true` can be fixed with `punk fix` (all such fixes
+   of the app at once).
 5. When there are no errors and no warnings (a warning also fails a build),
    run `punk test File.punk` for `expect`s. For a terminal app, run
    `punk test` from the project directory for its simulation tests. For a
@@ -57,7 +59,9 @@ Before handing off a change, read the changed code using **Style** in
 | `P501` | the code does what `punk.toml` doesn't allow | don't widen `punk.toml` yourself: say which line the feature needs, for review |
 | `P502` | `punk.toml` can't be read, or the app it names has an `app` header, or a library's `main.roc` differs from its `[package]` | fix `punk.toml`; the app is a module (`module Notes exposing (Settings, main)`); for a library run `punk check --schema punk.toml` |
 | `P504` | A Postgres query's IR is missing from `capabilities.json` | Run `punk check --schema` on the app's entry file after changing a query |
+| `P602` (warning) | an import called by its last part (`Element.text`) without `as` | `import Platform.Element as Element`; `punk fix` adds every missing `as` |
 | `P701` / `P702` / `P703` | an import of a module that isn't there, or a name its module doesn't define or expose | check the spelling and folder; add the name to that module's `exposing` (`Shape(..)` for tags) |
+| `P704` / `P709` | an exposed name that has two meanings, or a local name that hides a top-level or exposed one | qualify the imported name instead of exposing it; rename the local name (the `P709` fix does it) |
 | `P705` / `P707` | two imports with the same alias, or modules that import each other in a circle | give one import its own `as`; move what both modules need into a third |
 | `roc/type-mismatch` | the types don't agree; the message shows both in punk syntax | read the expected type; often an argument order (value last, as in Elm) |
 | `roc/name-not-in-scope` | a typo, a missing `import`, or a Roc name (`keep_if`) instead of punk's (`List.filter`) | use the names in `llms.txt` |

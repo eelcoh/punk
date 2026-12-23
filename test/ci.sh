@@ -64,6 +64,7 @@ run_compiler() {
     sh test/view-deprecated.sh
     # `punk check` on a module of an app checks the app (#342).
     sh test/check-module.sh
+    sh test/punk-fix.sh
     sh test/migration-history.sh
     # Fuzz the translator, formatter, fixes, JSON package and Postgres query IR.
     sh test/fuzz.sh

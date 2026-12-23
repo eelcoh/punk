@@ -102,7 +102,7 @@ try {
     await writeFile(join(work, "Example.punk"), module);
     await writeFile(join(work, "Main.punk"), [
       'app [main!] { Platform: platform "cli" }', "",
-      "import Platform.Stdout", "import Example", ...imports, "", "",
+      "import Platform.Stdout as Stdout", "import Example", ...imports, "", "",
       "main! : List Str => {}", "main! _ =",
       ...expressions.map(expression => `    Stdout.line! (${expression})`), "",
     ].join("\n"));

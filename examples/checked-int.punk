@@ -1,6 +1,6 @@
 app [main!] { Platform: platform "cli" }
 
-import Platform.Stdout
+import Platform.Stdout as Stdout
 
 
 -- In cents. Each failed operation returns before the next one runs.

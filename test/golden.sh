@@ -263,7 +263,7 @@ mkdir -p "$p503_dir/pure" "$p503_dir/clock" "$p503_dir/schema" "$p503_dir/cli"
 cat > "$p503_dir/pure/Server.punk" <<'EOF'
 app [Settings, main] { Platform: platform "server" }
 
-import Platform.Config
+import Platform.Config as Config
 import Platform.Http exposing (Request, Response)
 
 
@@ -282,8 +282,8 @@ EOF
 cat > "$p503_dir/clock/Server.punk" <<'EOF'
 app [Settings, main] { Platform: platform "server" }
 
-import Platform.Clock
-import Platform.Config
+import Platform.Clock as Clock
+import Platform.Config as Config
 import Platform.Http exposing (Request, Response)
 
 
@@ -303,8 +303,8 @@ cp "$p503_dir/clock/Server.punk" "$p503_dir/schema/Server.punk"
 cat > "$p503_dir/cli/Script.punk" <<'EOF'
 app [main!] { Platform: platform "cli" }
 
-import Platform.Clock
-import Platform.Stdout
+import Platform.Clock as Clock
+import Platform.Stdout as Stdout
 
 
 main! _ =
@@ -377,11 +377,12 @@ else
     passed=$((passed + 1))
 fi
 
-# Upstream Roc rejects shadowing. Keep the diagnostic on the original Punk line.
+# Shadowing a top-level name is P709 (as in Elm and upstream Roc), reported
+# by punk itself at the Punk binding.
 cat >"$work/shadowing.punk" <<'EOF'
 app [main!] { Platform: platform "cli" }
 
-import Platform.Stdout
+import Platform.Stdout as Stdout
 
 message = "outer"
 
@@ -392,7 +393,7 @@ EOF
 cat >"$work/parameter-shadowing.punk" <<'EOF'
 app [main!] { Platform: platform "cli" }
 
-import Platform.Stdout
+import Platform.Stdout as Stdout
 
 message = "outer"
 
@@ -407,7 +408,7 @@ check_shadowing() {
     location=$2
     source_line=$3
     if "$roc" check "$work/$name.punk" >"$work/$name.out" 2>&1 ||
-        ! grep -qiF 'duplicate definition' "$work/$name.out" ||
+        ! grep -qF 'P709:' "$work/$name.out" ||
         ! grep -qF "$name.punk:$location" "$work/$name.out" ||
         ! grep -qF "$source_line" "$work/$name.out"; then
         echo "FAIL $name diagnostic points at the Punk binding"

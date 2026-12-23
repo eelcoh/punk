@@ -41,7 +41,7 @@ packages you trust: a package can't do effects, but a wrong answer from
 Then import its module, as you imported `Json.Decode`:
 
 ```punk
-import Tokens.Jwt
+import Tokens.Jwt as Jwt
 ```
 
 ## The settings

@@ -1,6 +1,6 @@
 # ADR 0007: WebAssembly as the punk-lang Browser Target
 
-**Status** — Spike. The counter exercises the target and one host call. The amendment below, a text module platform, is Proposed.
+**Status** — Spike. The counter exercises the target and one host call. The amendment below, a text module platform, is Accepted (2026-12-23).
 
 ## Context
 
@@ -75,7 +75,7 @@ Chromium verified that clicks advance the displayed count.
 
 ## Amendment: a text module platform
 
-- **Status**: Proposed (2026-12-23)
+- **Status**: Accepted (2026-12-23)
 - **Context**: [#368](https://github.com/eelcoh/punk/issues/368),
   [#372](https://github.com/eelcoh/punk/issues/372) (diagram tools),
   [#297](https://github.com/eelcoh/punk/issues/297) (web renderer),

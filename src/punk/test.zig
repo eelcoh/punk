@@ -6555,6 +6555,12 @@ test "imports as in Elm: the whole name, and P602 for the short one (ADR 0029)" 
     const types_out = try punk.translateMapped(a, types, &diag, null);
     try std.testing.expect(std.mem.indexOf(u8, types_out.roc, "Platform.Http") == null);
     try std.testing.expect(std.mem.indexOf(u8, types_out.roc, "Http.Method") != null);
+    // And in a string's `${...}` (#388).
+    const interp = "module Main exposing (main)\n\nimport Platform.Stdout\nimport Platform.Random\n\nmain : Str => {}\nmain! _ =\n    Platform.Stdout.line! \"n ${Platform.Random.u64! ()}, ${Num.toStr 1}\"\n";
+    const interp_out = try punk.translateMapped(a, interp, &diag, null);
+    try std.testing.expectEqual(@as(usize, 0), interp_out.warnings.len);
+    try std.testing.expect(std.mem.indexOf(u8, interp_out.roc, "Platform.Random") == null);
+    try std.testing.expect(std.mem.indexOf(u8, interp_out.roc, "\"n ${Random.u64!()}, ${") != null);
 
     // The short name without `as`: P602 at the import, with a fix for every
     // such import of the file.
@@ -6745,4 +6751,27 @@ test "interfaces: typeText writes every annotation in examples/ as it is written
         };
     }
     try std.testing.expect(checked > 200);
+}
+
+test "modules: an imported tag passed as a function (ADR 0029, #343)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = Files{ .entries = &.{
+        .{ "app/Msgs.punk", "module Msgs exposing (Msg(..))\n\ntype Msg\n    = Pressed Int\n    | Moved Int Int\n    | Quit\n" },
+    } };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+    const has = struct {
+        fn f(o: []const u8, part: []const u8) !void {
+            if (std.mem.find(u8, o, part) == null) {
+                std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ part, o });
+                return error.TestUnexpectedResult;
+            }
+        }
+    }.f;
+    const app = "app [main!] { pf: platform \"p.roc\" }\n\nimport Msgs exposing (Msg(..))\nimport Msgs as M\n\nkeys : List Msg\nkeys =\n    List.map Pressed [ 1, 2 ]\n\nmoves : List (Int -> Msg)\nmoves =\n    List.map M.Moved [ 1, 2 ]\n\nquit : Msg\nquit =\n    Quit\n";
+    const out = try mod.toRocWith(a, "app/main.punk", app, reader);
+    try has(out, "List.map([1, 2], |punk_t1| Pressed(punk_t1))");
+    try has(out, "List.map([1, 2], |punk_t1, punk_t2| M.Msg.Moved(punk_t1, punk_t2))");
+    try has(out, "quit = Quit\n");
 }

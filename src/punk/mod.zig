@@ -711,8 +711,10 @@ pub fn sourceLines(allocator: std.mem.Allocator, path: []const u8, first: u32, l
     defer source_maps.mutex.unlock();
     const e = source_maps.map.get(path) orelse return null;
     const lines = e.punk_lines;
-    if (first > lines.len) return null;
-    const f = @max(first, 1) - 1;
+    // Line 0 is an error without a place (the mongo.json check of an app
+    // whose collections are all in other modules): no source to show.
+    if (first == 0 or first > lines.len) return null;
+    const f = first - 1;
     const l = @min(@max(last, first), lines.len);
     var to: usize = if (l < lines.len) lines[l] - 1 else e.punk.len;
     if (to > lines[f] and e.punk[to - 1] == '\r') to -= 1;

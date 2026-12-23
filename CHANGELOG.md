@@ -18,6 +18,8 @@
 
 ### Server API
 
+- **Mongo collections can be declared in any module ([#388](https://github.com/eelcoh/punk/issues/388)).** A collection's `Mongo.index`, `Mongo.unique` and `Mongo.validate` can be in any module of the program, not just the app. The app's `mongo.json` holds the collections of the whole program, the same way `schema.sql` holds its tables. Declaring the same collection in two modules is `P304`.
+
 - **Postgres pagination follows Elm ([#309](https://github.com/eelcoh/punk/issues/309)).** `Db.take` with a nonpositive count gives an empty list. `Db.drop` with a nonpositive count leaves the rows intact.
 - **Query IR covers joins and grouped queries ([#348](https://github.com/eelcoh/punk/pull/348)).** The compiler records these queries as typed data in `capabilities.json`.
 - **Postgres validates query IR at startup ([#346](https://github.com/eelcoh/punk/issues/346)).** Invalid query IR in `capabilities.json` stops the server with `P0502`, including when the database grants are managed separately. Rust hosts now handle the `Result` from `App::with_database`, usually by adding `?`.

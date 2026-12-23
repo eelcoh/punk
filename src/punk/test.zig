@@ -1830,8 +1830,21 @@ test "Mongo indexes: declared with the collection, written to mongo.json (P304)"
     try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.index [\"a\", \"a\"]\n", 5, 47, .mongo_schema);
     try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.index [\"a\"] |> Mongo.unique [\"a\"]\n", 5, 50, .mongo_schema);
     try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.index [\"a\"]\nd = Mongo.collection \"x\" |> Mongo.index [\"b\"]\n", 6, 29, .mongo_schema);
-    // In a module, for now not.
-    try checkRule("module M exposing (c)\n\nimport pf.Mongo\n\nc : Mongo.Collection\nc = Mongo.collection \"x\" |> Mongo.index [\"a\"]\n", 6, 29, .mongo_schema);
+    // In a module of the program: the app's mongo.json holds it, as
+    // schema.sql holds the tables of every module (#388).
+    try translateOk("module M exposing (c)\n\nimport pf.Mongo\n\nc : Mongo.Collection\nc = Mongo.collection \"x\" |> Mongo.index [\"a\"]\n");
+    const store = "module Store exposing (visits)\n\nimport Platform.Mongo\n\nvisits : Mongo.Collection\nvisits = Mongo.index [\"at\"] (Mongo.collection \"visits\")\n";
+    const split = Files{ .entries = try std.mem.concat(a, [2][]const u8, &.{ files.entries, &.{.{ "app/Store.punk", store }} }) };
+    const split_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&split)), .read = Files.read };
+    const app = head ++ "import Store exposing (visits)\n\nlinks : Mongo.Collection\nlinks =\n    Mongo.collection \"links\"\n        |> Mongo.index [\"created\"]\n        |> Mongo.unique [\"owner\", \"url\"]\n";
+    const whole = (try mod.mongoSchemaAt(a, "app/main.punk", app, null, &diag, split_reader)).?;
+    try std.testing.expectEqualStrings(json, whole);
+    const with_split = Files{ .entries = try std.mem.concat(a, [2][]const u8, &.{ split.entries, &.{.{ "app/mongo.json", whole }} }) };
+    _ = try mod.toRocWith(a, "app/main.punk", app, .{ .ctx = @ptrCast(@constCast(&with_split)), .read = Files.read });
+    // A collection declared in two modules is one declaration too many.
+    const twice = head ++ "import Store exposing (visits)\n\nmine : Mongo.Collection\nmine = Mongo.index [\"day\"] (Mongo.collection \"visits\")\n";
+    try std.testing.expectError(error.ParseError, mod.mongoSchemaAt(a, "app/main.punk", twice, null, &diag, split_reader));
+    try std.testing.expect(std.mem.find(u8, diag.message, "declared in two modules") != null);
 }
 
 test "Mongo validators: the JSON schema of a decoder (P304)" {

@@ -15,7 +15,7 @@
 //! | P201 | what a module exposes has a type annotation |
 //! | P301 | the SQL of `Sql.query` is text written in the program |
 //! | P303 | the SQL of `Sql.query` names tables and columns of the program, its parameters have the types of the columns they meet, and it doesn't change settings or the role |
-//! | P304 | the indexes and validator of a Mongo collection are declared with it in the app (`Mongo.index`, `Mongo.unique`, `Mongo.validate` with a decoder punk can read), and are what `mongo.json` says |
+//! | P304 | the indexes and validator of a Mongo collection are declared with it, in one module of the program (`Mongo.index`, `Mongo.unique`, `Mongo.validate` with a decoder punk can read), and are what `mongo.json` says |
 //! | P302 | the names of Mongo collections and fields (`Mongo.collection`, `Filter.*`, `Update.*`, `Mongo.sortBy`, `Mongo.lookup`, `Mongo.group`, ...) are text written in the program |
 //! | P401 | a `table` has a row type that can be stored, a key it has, and says who may read, insert, update and delete |
 //! | P402 | a query is a pipeline from a table, and its functions can run in the database |

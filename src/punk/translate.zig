@@ -675,7 +675,8 @@ pub fn mongoSchemaWith(arena: Allocator, src: []const u8, existing: ?[]const u8,
     try renamePackages(arena, items, null);
     var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
     try e.findSqlQuery(items);
-    const collections = try mongo_schema.collect(&e, items);
+    try e.loadImports(items);
+    const collections = try e.programCollections(items);
     if (collections.len == 0 and existing == null) return null;
     return try mongo_schema.json(arena, collections);
 }
@@ -734,6 +735,10 @@ fn punkInterfaceImpl(arena: Allocator, src: []const u8, diag: *Diagnostic, resol
         try migrations.appendSlice(arena, e.imported_migrations.items);
         iface.migrations = migrations.items;
         iface.db_user = e.db_user.items;
+        iface.collections = e.programCollections(items) catch |err| switch (err) {
+            error.ParseError => if (strict) return error.ParseError else &.{},
+            error.OutOfMemory => return error.OutOfMemory,
+        };
     }
     return iface;
 }
@@ -2738,6 +2743,8 @@ pub const Emitter = struct {
     emit_query_ir: bool = true,
     /// The migrations of the tables of imported modules.
     imported_migrations: std.ArrayListUnmanaged(migrate.MigrateDecl) = .empty,
+    /// The Mongo collections the imports declare (`Interface.collections`).
+    imported_collections: std.ArrayListUnmanaged(mongo_schema.Collection) = .empty,
     /// Where an error points when its text is in another module (a table
     /// or migration it declares): the import that brought it in.
     foreign_at: ?[]const u8 = null,
@@ -2773,6 +2780,26 @@ pub const Emitter = struct {
         }
     }
 
+    /// The module's own Mongo collections and those of its imports: one
+    /// declaration for each collection in the whole program (P304).
+    fn programCollections(e: *Emitter, items: []const Item) Error![]const mongo_schema.Collection {
+        const own = try mongo_schema.collect(e, items);
+        var all: std.ArrayList(mongo_schema.Collection) = .empty;
+        try all.appendSlice(e.a, own);
+        for (e.imported_collections.items) |c| {
+            const seen = for (all.items) |prev| {
+                if (std.mem.eql(u8, prev.name, c.name)) break prev;
+            } else null;
+            if (seen) |prev| {
+                if (prev.at.ptr == c.at.ptr) continue;
+                const at = if (own.len > 0) own[0].at else c.name;
+                return e.errAtRule(at, .mongo_schema, try std.fmt.allocPrint(e.a, "the indexes and validator of the collection \"{s}\" are declared in two modules of the program: declare them in one place", .{c.name}));
+            }
+            try all.append(e.a, c);
+        }
+        return all.items;
+    }
+
     /// The table `t` of the module imported as `alias`, as this module uses
     /// it: its own types are the module's (`Ids.LinkId`).
     fn importedTable(e: *Emitter, t: *const query.Table, alias: []const u8) Error!*query.Table {
@@ -2804,6 +2831,12 @@ pub const Emitter = struct {
     /// when the import exposes it).
     fn importTables(e: *Emitter, iface: *const Interface, imp: anytype, at: []const u8) Error!void {
         for (iface.shared) |sh| try e.addProgramTable(sh.table, at, false);
+        for (iface.collections) |c| {
+            const seen = for (e.imported_collections.items) |prev| {
+                if (std.mem.eql(u8, prev.name, c.name) and prev.at.ptr == c.at.ptr) break true;
+            } else false;
+            if (!seen) try e.imported_collections.append(e.a, c);
+        }
         for (iface.migrations) |m| {
             const seen = for (e.imported_migrations.items) |prev| {
                 if (std.mem.eql(u8, prev.table, m.table)) break true;
@@ -2927,11 +2960,9 @@ pub const Emitter = struct {
         // The app's schema.sql holds the tables of the whole program, so
         // the app checks them; a module's tables come in through it.
         if (moduleHeaderName(items) == null) if (e.resolver) |r| if (r.schema != Resolver.noSchema) try migrate.check(e, items, r.schema(r.ctx, e.a));
-        // The indexes of the collections are in the app's mongo.json.
-        const collections = try mongo_schema.collect(e, items);
-        if (moduleHeaderName(items) != null and collections.len > 0) {
-            return e.errAtRule(collections[0].at, .mongo_schema, "the indexes of a collection are declared in the app for now, next to its mongo.json: move the collection there");
-        }
+        // The app's mongo.json holds the indexes of the collections of the
+        // whole program, as schema.sql holds its tables.
+        const collections = try e.programCollections(items);
         if (moduleHeaderName(items) == null) if (e.resolver) |r| if (r.mongo_schema != Resolver.noSchema) try mongo_schema.check(e, collections, r.mongo_schema(r.ctx, e.a));
         try e.bindItems(items);
         if (moduleHeaderName(items) != null) {

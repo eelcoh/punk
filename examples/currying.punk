@@ -59,6 +59,25 @@ greeting greet name =
     "${greet}, ${name}!"
 
 
+-- A lambda that returns a lambda stays one: `andMap` gives it one value at a
+-- time, as in Elm's applicative pipelines.
+andMap : Maybe a -> Maybe (a -> b) -> Maybe b
+andMap maybeValue maybeFunction =
+    case maybeFunction of
+        Just f ->
+            Maybe.map f maybeValue
+
+        Nothing ->
+            Nothing
+
+
+titled : Maybe Str
+titled =
+    Just (fn title = fn body = title ++ ": " ++ body)
+        |> andMap (Just "Note")
+        |> andMap (Just "a lambda in a lambda")
+
+
 main! _ =
     numbers =
         [1, 2, 3, 4, 5]
@@ -92,3 +111,5 @@ main! _ =
             |> List.map (Result.withDefault 0)
 
     Stdout.line! "parsed: ${Str.inspect parsed}"
+
+    Stdout.line! (Maybe.withDefault "nothing" titled)

@@ -5,4 +5,5 @@ Hello, Ada!
 Hello, Grace!
 width=3, height=3
 parsed: [1, 2, 0]
+Note: a lambda in a lambda
 exit 0

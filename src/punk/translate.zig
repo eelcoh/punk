@@ -2666,6 +2666,12 @@ pub const Emitter = struct {
     scope: std.ArrayList(Binding) = .empty,
     /// Counter for the names of generated lambda parameters.
     fresh: u32 = 0,
+    /// The lambda that is the whole value of the definition being emitted
+    /// (`add = fn a = fn b = a + b`): it is one function of all its
+    /// parameters, as the definition's arity says. Any other lambda keeps
+    /// its nesting: `fn a = fn b = ...` passed as a value returns a
+    /// function, as in Elm (#371).
+    def_lambda: ?*const Expr = null,
     /// The module's own type aliases without parameters, by name, so that
     /// the generated `is_eq` and `to_hash` can see the record or tuple behind
     /// a name (`emitEquality`).
@@ -2681,6 +2687,8 @@ pub const Emitter = struct {
     /// The module's own name when it has a type alias of that name; see
     /// `Interface.own_alias`.
     own_alias: ?[]const u8 = null,
+    /// `Interface.own_nested` of this module.
+    own_nested: ?[]const u8 = null,
     /// Set while writing the type that carries a module's block.
     in_own_type: bool = false,
     /// Type names an import exposes unqualified that are such an alias of
@@ -2993,6 +3001,7 @@ pub const Emitter = struct {
         if (moduleHeaderName(items) != null) {
             const iface = try e.interfaceOf(items);
             e.own_alias = iface.own_alias;
+            e.own_nested = iface.own_nested;
             try e.checkExposedAnnotated(items, iface);
         }
         const module_name = moduleHeaderName(items) orelse {
@@ -3013,7 +3022,7 @@ pub const Emitter = struct {
                     try top.append(e.a, item);
                     continue;
                 },
-                .type_nominal => |tn| if (own_type == null and std.mem.eql(u8, tn.name, module_name)) {
+                .type_nominal => |tn| if (own_type == null and e.own_nested == null and std.mem.eql(u8, tn.name, module_name)) {
                     own_type = item;
                     continue;
                 },
@@ -3065,6 +3074,7 @@ pub const Emitter = struct {
     fn rocTypeName(e: *Emitter, n: []const u8) Error![]const u8 {
         if (!e.local_types.contains(n)) if (elm.typeName(n)) |roc| return roc;
         if (e.own_alias) |own| if (std.mem.eql(u8, n, own)) return std.fmt.allocPrint(e.a, "{s}Alias", .{n});
+        if (e.own_nested) |own| if (std.mem.eql(u8, n, own)) return std.fmt.allocPrint(e.a, "{s}.{s}", .{ n, n });
         if (e.exposed_aliases.get(n)) |roc| return roc;
         if (std.mem.findScalarLast(u8, n, '.')) |dot| {
             if (e.modules.get(n[0..dot])) |iface| if (iface.own_alias) |own| if (std.mem.eql(u8, n[dot + 1 ..], own)) {
@@ -3680,7 +3690,17 @@ pub const Emitter = struct {
         try e.emitPattern(pat);
         try e.w(" = ");
         const extra = try e.etaExtra(pat, body);
-        if (extra == 0) return e.emitBody(body);
+        if (extra == 0) {
+            const saved = e.def_lambda;
+            defer e.def_lambda = saved;
+            e.def_lambda = null;
+            if (body.stmts.len == 0) if (body.result) |r| {
+                var inner = r;
+                while (inner.* == .paren) inner = inner.paren;
+                if (inner.* == .lambda) e.def_lambda = inner;
+            };
+            return e.emitBody(body);
+        }
 
         const flat = try e.flatLambda(body.result.?);
         const scope_mark = e.scope.items.len;
@@ -3782,6 +3802,11 @@ pub const Emitter = struct {
                     try e.exposed_aliases.put(e.a, raw, try std.fmt.allocPrint(e.a, "{s}.{s}Alias", .{ imp.alias, own }));
                     continue;
                 };
+                // The module's own custom type, put inside its block with
+                // other types: `Sequence.Sequence` in Roc (#371).
+                if (iface.own_nested) |own| if (std.mem.eql(u8, if (std.mem.endsWith(u8, raw, "(..)")) raw[0 .. raw.len - 4] else raw, own)) {
+                    try e.exposed_aliases.put(e.a, own, try std.fmt.allocPrint(e.a, "{s}.{s}", .{ imp.alias, own }));
+                };
                 // `Msg(..)`: its tags with arguments can be passed as
                 // functions, as the module's own can (#343).
                 if (std.mem.endsWith(u8, raw, "(..)")) {
@@ -3866,6 +3891,9 @@ pub const Emitter = struct {
             if (iface) |i| if (i.tables.contains(name)) continue;
             // An alias with the module's name is used as `Grid.GridAlias`.
             if (e.exposed_aliases.contains(name)) continue;
+            // A type with the module's name is the module itself in Roc, which
+            // the import brings without exposing it (#371).
+            if (iface) |i| if (i.kind == .punk and i.own_nested == null and std.ascii.isUpper(name[0]) and std.mem.eql(u8, name, lastSegment(parsed.module)) and i.types.contains(name)) continue;
             // The module defines it again (emitReexports).
             if (e.reexports.get(name)) |alias| if (std.mem.eql(u8, alias, parsed.alias)) continue;
             if (list.items.len > 0) try list.appendSlice(e.a, ", ");
@@ -3882,6 +3910,11 @@ pub const Emitter = struct {
             try e.w("]");
         }
         if (span.close < line.len) try e.w(line[span.close + 1 ..]);
+    }
+
+    /// `Ui.Element` is `Element`.
+    fn lastSegment(module: []const u8) []const u8 {
+        return if (std.mem.findScalarLast(u8, module, '.')) |d| module[d + 1 ..] else module;
     }
 
     fn rewriteImportTarget(e: *Emitter, raw: []const u8, parsed: ParsedImport) Allocator.Error![]const u8 {
@@ -4044,6 +4077,12 @@ pub const Emitter = struct {
         };
         if (moduleHeaderName(items)) |m| if (iface.types.get(m)) |tags| if (tags.len == 0 and !hasNominal(items, m)) {
             iface.own_alias = m;
+        };
+        if (moduleHeaderName(items)) |m| if (hasNominal(items, m)) {
+            for (items) |item| if (item.kind == .type_nominal and !std.mem.eql(u8, item.kind.type_nominal.name, m)) {
+                iface.own_nested = m;
+                break;
+            };
         };
         if (items.len == 0 or items[0].kind != .raw) return iface;
         const header = items[0].kind.raw;
@@ -4387,7 +4426,7 @@ pub const Emitter = struct {
         if (iface.kind != .punk) return raw;
         const ty = iface.tagType(raw[dot + 1 ..]) orelse return raw;
         const last = if (std.mem.findScalarLast(u8, module, '.')) |d| module[d + 1 ..] else module;
-        if (std.mem.eql(u8, ty, last)) return raw;
+        if (std.mem.eql(u8, ty, last) and iface.own_nested == null) return raw;
         return std.fmt.allocPrint(e.a, "{s}.{s}.{s}", .{ module, ty, raw[dot + 1 ..] });
     }
 
@@ -4532,7 +4571,13 @@ pub const Emitter = struct {
                 if (n == 0 or n > std.math.maxInt(u8)) return null;
                 return .{ .f = .{ .arity = @intCast(n), .order = .none }, .builtin = false };
             },
-            .ident_raw, .literal, .string, .unit, .underscore, .field, .app, .binop, .neg, .not, .try_, .lambda, .if_, .case, .list, .tuple, .record, .kw => return null,
+            // A lambda called where it is written takes its own
+            // parameters; more arguments go to the function it returns.
+            .lambda => |l| {
+                if (l.params.len == 0 or l.params.len > std.math.maxInt(u8)) return null;
+                return .{ .f = .{ .arity = @intCast(l.params.len), .order = .none }, .builtin = false };
+            },
+            .ident_raw, .literal, .string, .unit, .underscore, .field, .app, .binop, .neg, .not, .try_, .if_, .case, .list, .tuple, .record, .kw => return null,
         }
     }
 
@@ -4927,8 +4972,12 @@ pub const Emitter = struct {
                 try e.w("?");
             },
             .lambda => {
-                // `fn a = fn b = body` is one function of two arguments.
-                const flat = try e.flatLambda(x);
+                // As the value of a definition, `fn a = fn b = body` is one
+                // function of two arguments, as the definition's arity
+                // says. Anywhere else it returns a function (#371).
+                const as_def = e.def_lambda == x;
+                e.def_lambda = null;
+                const flat: FlatLambda = if (as_def) try e.flatLambda(x) else .{ .params = x.lambda.params, .body = x.lambda.body };
                 const scope_mark = e.scope.items.len;
                 defer e.scope.items.len = scope_mark;
                 try e.w("|");

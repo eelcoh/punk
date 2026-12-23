@@ -15,6 +15,11 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const query = @import("query.zig");
 const migrate = @import("migrate.zig");
+const translate = @import("translate.zig");
+
+/// A type as written in punk (`List Str`, `{ name : Str }`), from punk's
+/// own parser. Interfaces carry these, not Roc's types (ADR 0029 section 3).
+pub const Type = translate.Type;
 
 /// The language a module is written in.
 pub const Kind = enum { punk, roc };
@@ -42,6 +47,18 @@ pub const Interface = struct {
     /// A table is not a value: it can be exposed and imported, so that
     /// another module's queries start from it.
     tables: std.StringHashMapUnmanaged(void) = .empty,
+    /// The declared type of each value (`total : List Int -> Int`), by its
+    /// Roc spelling like `values`. Only for `.punk` modules: every exposed
+    /// value has an annotation there (P201).
+    value_types: std.StringHashMapUnmanaged(*const Type) = .empty,
+    /// Each type the module defines, with its parameters and either its
+    /// tags (a custom type) or what it stands for (a type alias).
+    type_defs: std.StringHashMapUnmanaged(TypeDef) = .empty,
+    /// Each tag of the module's custom types: its type and the types of the
+    /// values it carries (`Circle Float` carries one).
+    tags: std.StringHashMapUnmanaged(Tag) = .empty,
+    /// The row type of each table (`table links : Link` has `Link`).
+    table_rows: std.StringHashMapUnmanaged(*const Type) = .empty,
     /// The tables of the program the module is part of, as far as it can
     /// see: its own and those of the modules it imports, at any depth.
     /// The app's `schema.sql` holds them all.
@@ -54,6 +71,27 @@ pub const Interface = struct {
     /// being read: the message of the import cycle (P707), which the
     /// importing module reports.
     cycle: ?[]const u8 = null,
+
+    pub const TypeDef = struct {
+        params: []const []const u8,
+        /// The type an alias stands for; null for a custom type.
+        alias: ?*const Type,
+        /// The tags of a custom type, in order; empty for an alias.
+        tags: []const []const u8,
+    };
+
+    pub const Tag = struct {
+        /// The custom type the tag belongs to.
+        type_name: []const u8,
+        /// The types of the values the tag carries, in order.
+        args: []const *const Type,
+    };
+
+    /// The number of values a tag carries, if the module defines it.
+    pub fn tagArity(i: *const Interface, tag: []const u8) ?usize {
+        const info = i.tags.get(tag) orelse return null;
+        return info.args.len;
+    }
 
     /// A table of the program, and whether the module itself declares it.
     pub const Shared = struct { table: *const query.Table, own: bool };
@@ -284,4 +322,75 @@ fn findOuter(s: []const u8, needle: []const u8) ?usize {
         }
     }
     return null;
+}
+
+/// `ty` written as punk source (`List Str -> Int`), for messages and tests.
+pub fn typeText(a: Allocator, ty: *const Type) Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try writeType(a, &out, ty, .top);
+    return out.items;
+}
+
+const Place = enum { top, arg, func_arg };
+
+fn writeType(a: Allocator, out: *std.ArrayList(u8), ty: *const Type, place: Place) Allocator.Error!void {
+    switch (ty.*) {
+        .name => |n| try out.appendSlice(a, n),
+        .app => |app| {
+            if (place == .arg) try out.append(a, '(');
+            try out.appendSlice(a, app.head);
+            for (app.args) |arg| {
+                try out.append(a, ' ');
+                try writeType(a, out, arg, .arg);
+            }
+            if (place == .arg) try out.append(a, ')');
+        },
+        .func => |f| {
+            if (place != .top) try out.append(a, '(');
+            for (f.args, 0..) |arg, n| {
+                if (n > 0) try out.appendSlice(a, ", ");
+                try writeType(a, out, arg, .func_arg);
+            }
+            try out.appendSlice(a, if (f.effectful) " => " else " -> ");
+            try writeType(a, out, f.ret, .func_arg);
+            if (place != .top) try out.append(a, ')');
+        },
+        .record => |r| {
+            try out.appendSlice(a, "{ ");
+            if (r.ext) |ext| {
+                try out.appendSlice(a, ext);
+                try out.appendSlice(a, " | ");
+            }
+            for (r.fields, 0..) |field, n| {
+                if (n > 0) try out.appendSlice(a, ", ");
+                try out.appendSlice(a, field.name);
+                try out.appendSlice(a, " : ");
+                try writeType(a, out, field.ty, .top);
+            }
+            try out.appendSlice(a, " }");
+        },
+        .tuple => |items| {
+            try out.appendSlice(a, "( ");
+            for (items, 0..) |item, n| {
+                if (n > 0) try out.appendSlice(a, ", ");
+                try writeType(a, out, item, .top);
+            }
+            try out.appendSlice(a, " )");
+        },
+        .unit => try out.appendSlice(a, "()"),
+        .union_ => |u| {
+            try out.append(a, '(');
+            for (u.tags, 0..) |tag, n| {
+                if (n > 0) try out.appendSlice(a, " | ");
+                try writeType(a, out, tag, .top);
+            }
+            if (u.ext) |ext| {
+                if (u.tags.len > 0) try out.appendSlice(a, " | ");
+                try out.appendSlice(a, "..");
+                try out.appendSlice(a, ext);
+            }
+            try out.append(a, ')');
+        },
+        .paren => |inner| try writeType(a, out, inner, place),
+    }
 }

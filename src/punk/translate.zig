@@ -3822,18 +3822,27 @@ pub const Emitter = struct {
             .anno => |an| {
                 const name = try snake(e.a, an.name);
                 if (!iface.values.contains(name)) try iface.values.put(e.a, name, e.lookup(name));
+                try iface.value_types.put(e.a, name, an.ty);
             },
             .type_nominal => |tn| {
                 var tags: std.ArrayList([]const u8) = .empty;
                 for (tn.alts) |alt| switch (alt.*) {
-                    .name => |n| try tags.append(e.a, n),
-                    .app => |app| try tags.append(e.a, app.head),
+                    .name => |n| {
+                        try tags.append(e.a, n);
+                        try iface.tags.put(e.a, n, .{ .type_name = tn.name, .args = &.{} });
+                    },
+                    .app => |app| {
+                        try tags.append(e.a, app.head);
+                        try iface.tags.put(e.a, app.head, .{ .type_name = tn.name, .args = app.args });
+                    },
                     .func, .record, .tuple, .unit, .union_, .paren => {},
                 };
                 try iface.types.put(e.a, tn.name, tags.items);
+                try iface.type_defs.put(e.a, tn.name, .{ .params = tn.params, .alias = null, .tags = tags.items });
             },
             .type_alias => |ta| {
                 try iface.types.put(e.a, ta.name, &.{});
+                try iface.type_defs.put(e.a, ta.name, .{ .params = ta.params, .alias = ta.ty, .tags = &.{} });
                 if (ta.params.len == 0) {
                     var inner = ta.ty;
                     while (inner.* == .paren) inner = inner.paren;
@@ -3842,7 +3851,12 @@ pub const Emitter = struct {
                     }
                 }
             },
-            .table => |t| try iface.tables.put(e.a, t.name, {}),
+            .table => |t| {
+                try iface.tables.put(e.a, t.name, {});
+                const row = try e.a.create(Type);
+                row.* = .{ .name = t.row_type };
+                try iface.table_rows.put(e.a, t.name, row);
+            },
             .raw, .expect, .expect_fx, .migrate => {},
         };
         if (moduleHeaderName(items)) |m| if (iface.types.get(m)) |tags| if (tags.len == 0 and !hasNominal(items, m)) {

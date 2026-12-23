@@ -6537,3 +6537,118 @@ test "imports as in Elm: the whole name, and P602 for the short one (ADR 0029)" 
     const fixed_out = try punk.translateMapped(a, fixed, &diag, null);
     try std.testing.expectEqual(@as(usize, 0), fixed_out.warnings.len);
 }
+
+test "interfaces carry types: values, tags with their values, aliases and tables (ADR 0029 section 3)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src =
+        \\module Shapes exposing (Shape(..), Box, area, origin, scale, links)
+        \\
+        \\import Platform.Db as Db
+        \\
+        \\type Shape a
+        \\    = Circle Float
+        \\    | Rect Float Float
+        \\    | Tagged a (List Str)
+        \\    | Empty
+        \\
+        \\type alias Box =
+        \\    { width : Float, height : Float }
+        \\
+        \\type alias Link =
+        \\    { id : Int, url : Str }
+        \\
+        \\table links : Link
+        \\    key id
+        \\    read everyone
+        \\
+        \\area : Shape a -> Float
+        \\area shape =
+        \\    case shape of
+        \\        Circle r -> r * r * 3.14
+        \\        Rect w h -> w * h
+        \\        _ -> 0
+        \\
+        \\origin : { x : Int, y : Int }
+        \\origin =
+        \\    { x = 0, y = 0 }
+        \\
+        \\scale : Float, Box -> Box
+        \\scale k box =
+        \\    { width = k * box.width, height = k * box.height }
+        \\
+    ;
+    var diag: punk.Diagnostic = .{};
+    const iface = punk.punkInterface(a, src, &diag, null) catch |err| {
+        std.debug.print("error at {d}:{d}: {s}\n", .{ diag.line, diag.col, diag.message });
+        return err;
+    };
+    const Want = struct { name: []const u8, ty: []const u8 };
+    for ([_]Want{
+        .{ .name = "area", .ty = "Shape a -> Float" },
+        .{ .name = "origin", .ty = "{ x : Int, y : Int }" },
+        .{ .name = "scale", .ty = "Float, Box -> Box" },
+    }) |w| {
+        const ty = iface.value_types.get(w.name) orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqualStrings(w.ty, try interface.typeText(a, ty));
+        // The arity the translator uses agrees with the declared type.
+        const declared: ?u8 = switch (ty.*) {
+            .func => |f| @intCast(f.args.len),
+            else => null,
+        };
+        if (declared) |n| try std.testing.expectEqual(@as(?u8, n), iface.values.get(w.name).?);
+    }
+    // Tags, with the types of the values they carry.
+    try std.testing.expectEqual(@as(?usize, 1), iface.tagArity("Circle"));
+    try std.testing.expectEqual(@as(?usize, 2), iface.tagArity("Rect"));
+    try std.testing.expectEqual(@as(?usize, 0), iface.tagArity("Empty"));
+    try std.testing.expectEqual(@as(?usize, null), iface.tagArity("Square"));
+    const tagged = iface.tags.get("Tagged").?;
+    try std.testing.expectEqualStrings("Shape", tagged.type_name);
+    try std.testing.expectEqualStrings("a", try interface.typeText(a, tagged.args[0]));
+    try std.testing.expectEqualStrings("List Str", try interface.typeText(a, tagged.args[1]));
+    // Types: a custom type with its parameter and tags, an alias with what
+    // it stands for.
+    const shape = iface.type_defs.get("Shape").?;
+    try std.testing.expectEqual(@as(usize, 1), shape.params.len);
+    try std.testing.expectEqualStrings("a", shape.params[0]);
+    try std.testing.expectEqual(@as(usize, 4), shape.tags.len);
+    try std.testing.expect(shape.alias == null);
+    const box = iface.type_defs.get("Box").?;
+    try std.testing.expectEqualStrings("{ width : Float, height : Float }", try interface.typeText(a, box.alias.?));
+    // A table, with its row type.
+    try std.testing.expectEqualStrings("Link", try interface.typeText(a, iface.table_rows.get("links").?));
+}
+
+test "interfaces: type text for functions as arguments, effects, tuples and unions" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src =
+        \\module M exposing (apply, run, pair, color)
+        \\
+        \\apply : (a -> b), List a -> List b
+        \\apply f xs =
+        \\    List.map f xs
+        \\
+        \\run : Str => Result Str (List Int)
+        \\run s =
+        \\    Ok []
+        \\
+        \\pair : ( Int, Str )
+        \\pair =
+        \\    ( 1, "a" )
+        \\
+        \\color : (Red | Green | ..)
+        \\color =
+        \\    Red
+        \\
+    ;
+    var diag: punk.Diagnostic = .{};
+    const iface = try punk.punkInterface(a, src, &diag, null);
+    try std.testing.expectEqualStrings("(a -> b), List a -> List b", try interface.typeText(a, iface.value_types.get("apply").?));
+    try std.testing.expectEqualStrings("Str => Result Str (List Int)", try interface.typeText(a, iface.value_types.get("run").?));
+    try std.testing.expectEqualStrings("( Int, Str )", try interface.typeText(a, iface.value_types.get("pair").?));
+    try std.testing.expectEqualStrings("(Red | Green | ..)", try interface.typeText(a, iface.value_types.get("color").?));
+}

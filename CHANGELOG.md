@@ -18,6 +18,8 @@
 
 ### Server API
 
+- **Table columns follow the imports' names ([#388](https://github.com/eelcoh/punk/issues/388)).** A column typed by an import's own name is now a column: `U` with `import Platform.Uuid as U`, `T.Posix` with `import Platform.Time as T`, `V` with `import Json.Value as V`. These used to be `P401`, and a table in another module that used them was `P402` where it was queried. A module of the program called `Uuid` doesn't count.
+
 - **Postgres pagination follows Elm ([#309](https://github.com/eelcoh/punk/issues/309)).** `Db.take` with a nonpositive count gives an empty list. `Db.drop` with a nonpositive count leaves the rows intact.
 - **Query IR covers joins and grouped queries ([#348](https://github.com/eelcoh/punk/pull/348)).** The compiler records these queries as typed data in `capabilities.json`.
 - **Postgres validates query IR at startup ([#346](https://github.com/eelcoh/punk/issues/346)).** Invalid query IR in `capabilities.json` stops the server with `P0502`, including when the database grants are managed separately. Rust hosts now handle the `Result` from `App::with_database`, usually by adding `?`.

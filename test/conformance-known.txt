@@ -26,10 +26,5 @@ test/ui/view-deprecated split roc/exposed-but-not-defined #388
 examples/shortener-mongo split P304 #388
 # aliases: a table column of type `Uuid` is recognised by that name, not by
 # the import of Platform.Uuid (`as UuidQ`).
-examples/tutorial/notes aliases P401 #388
-examples/tutorial/notes-users aliases P401 #388
-examples/tutorial/notes-v1 aliases P401 #388
-test/fixtures/postgres-smoke aliases P401 #388
 # aliases: a query on a table that another module declares is matched by the
 # name of the Db import (`as DbQ`).
-examples/todos aliases P402 #388

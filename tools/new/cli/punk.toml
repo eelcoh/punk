@@ -4,16 +4,11 @@
 # uses now to capabilities.json.
 
 [app]
-name = "@app@"
 platform = "cli"
-main = "src/Main.punk"
 
+# Only what is on: a capability that is not listed is denied. They
+# are clock, random, log, kv, and files = "read" or "write".
 [capabilities]
-clock = false
-random = false
-log = false
-kv = false
-files = "none"
 
 # Limits: the server applies request-memory and request-body, the deploy
 # memory and request-timeout.

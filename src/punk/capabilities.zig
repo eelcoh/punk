@@ -38,6 +38,7 @@ const query = @import("query.zig");
 const toml = @import("toml.zig");
 const tui_commands = @import("tui_commands.zig");
 const package_modules = @import("package_modules.zig");
+const platforms = @import("platforms.zig");
 
 const Emitter = tr.Emitter;
 const Expr = tr.Expr;
@@ -408,7 +409,16 @@ pub const Grant = struct { table: []const u8, ops: [4]bool };
 
 pub const Limit = struct { key: []const u8, value: []const u8 };
 
-pub const Package = struct { name: []const u8, source: []const u8 };
+pub const Package = struct {
+    name: []const u8,
+    source: []const u8,
+    /// A package that came with punk and is not in `[packages]`: an app
+    /// has those without listing them (ADR 0029 section 6).
+    implicit: bool = false,
+};
+
+/// The default of `[app] main` (ADR 0029 section 6).
+pub const default_main = "src/Main.punk";
 
 /// A `punk.toml`, read.
 pub const Manifest = struct {
@@ -637,7 +647,6 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     if (m.postgres != null) m.postgres = grants.items;
     m.limits = limit_list.items;
     m.packages = packages.items;
-    if (m.platform != null and m.main == null) return invalid(problem, appLine(doc), "[app] has a platform, so it says which file is the app too, as in main = \"Notes.punk\"");
     if (m.main != null and m.platform == null) return invalid(problem, appLine(doc), "[app] has a main, so it says the platform too, as in platform = \"server\"");
     if (package_line) |line| {
         if (app_line != null) return invalid(problem, line, "punk.toml is an app's ([app]) or a package's ([package]), not both");
@@ -646,7 +655,26 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         return m;
     }
     if (m.packages.len > 0 and m.platform == null) return invalid(problem, appLine(doc), "[packages] belongs to an app whose platform is in punk.toml, or to a package: add platform and main under [app], or a [package]");
+    if (m.platform != null) {
+        if (m.main == null) m.main = default_main;
+        // The packages that come with punk, unless the app lists one of
+        // that name itself (a pinned version wins).
+        for (platforms.bundled_packages) |bundled| {
+            const name = try capitalized(a, bundled);
+            const listed = for (m.packages) |p| {
+                if (std.mem.eql(u8, p.name, name)) break true;
+            } else false;
+            if (!listed) try packages.append(a, .{ .name = name, .source = bundled, .implicit = true });
+        }
+        m.packages = packages.items;
+    }
     return m;
+}
+
+fn capitalized(a: Allocator, name: []const u8) Allocator.Error![]const u8 {
+    const out = try a.dupe(u8, name);
+    out[0] = std.ascii.toUpper(out[0]);
+    return out;
 }
 
 fn isValidPackageVersion(s: []const u8) bool {
@@ -971,10 +999,24 @@ pub fn json(
     query_ir: []const []const u8,
     limit_list: []const Limit,
     manifest_http: ?[]const []const u8,
+    packages: []const Package,
+    punk_version: ?[]const u8,
 ) Allocator.Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     try out.appendSlice(a, "{\n  \"platform\": ");
     try jsonString(a, &out, platform);
+    // What each package resolved to, so that a swap of a bundled package
+    // shows in the same diff as the rights (ADR 0029 section 6).
+    if (packages.len > 0) {
+        try out.appendSlice(a, ",\n  \"packages\": {");
+        for (packages, 0..) |p, i| {
+            try out.appendSlice(a, if (i == 0) "\n    " else ",\n    ");
+            try jsonString(a, &out, p.name);
+            try out.appendSlice(a, ": ");
+            try packageRecord(a, &out, p, punk_version);
+        }
+        try out.appendSlice(a, "\n  }");
+    }
     try out.appendSlice(a, ",\n  \"capabilities\": {");
     var first = true;
     const flags = [_]struct { []const u8, bool }{ .{ "clock", summary.clock }, .{ "random", summary.random }, .{ "log", summary.log }, .{ "kv", summary.kv } };
@@ -1097,6 +1139,29 @@ pub fn json(
     }
     try out.appendSlice(a, if (by_capability.count() > 0) "\n  }\n}\n" else "}\n}\n");
     return out.items;
+}
+
+/// `{ "bundled": "0.1.11" }` for a package that came with punk (`"dev"`
+/// for a punk built from source), `{ "url": ..., "hash": ... }` for one
+/// downloaded by URL, `{ "path": ... }` for one on disk.
+fn packageRecord(a: Allocator, out: *std.ArrayList(u8), p: Package, punk_version: ?[]const u8) Allocator.Error!void {
+    if (std.mem.find(u8, p.source, "://") != null) {
+        try out.appendSlice(a, "{ \"url\": ");
+        try jsonString(a, out, p.source);
+        const last = p.source[(std.mem.findScalarLast(u8, p.source, '/') orelse 0) + 1 ..];
+        const hash = last[0 .. std.mem.findScalar(u8, last, '.') orelse last.len];
+        try out.appendSlice(a, ", \"hash\": ");
+        try jsonString(a, out, hash);
+        return out.appendSlice(a, " }");
+    }
+    if (platforms.isName(p.source)) {
+        try out.appendSlice(a, "{ \"bundled\": ");
+        try jsonString(a, out, punk_version orelse "dev");
+        return out.appendSlice(a, " }");
+    }
+    try out.appendSlice(a, "{ \"path\": ");
+    try jsonString(a, out, p.source);
+    try out.appendSlice(a, " }");
 }
 
 fn sep(a: Allocator, out: *std.ArrayList(u8), first: *bool) Allocator.Error!void {

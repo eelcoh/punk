@@ -177,29 +177,25 @@ git commit -m "A new punk server app"
 ## What the app may do
 
 `src/Main.punk` is a module, `module Main exposing (Settings, main)`. What
-makes it the app is `punk.toml`: it says the platform, the packages, and
-which file is the app.
+makes it the app is `punk.toml`: it says the platform.
 
 ```toml
 [app]
-name = "notes"
 platform = "server"
-main = "src/Main.punk"
-
-[packages]
-Json = "json"
 ```
 
-It also says what the app may do. The new app writes to the log and may
-use Postgres, but no table yet:
+The rest has defaults: the app is `src/Main.punk`, the built program is
+named after the project's folder, and the `json` package comes with punk,
+so it needs no `[packages]` entry. Write `main = "..."` or `name = "..."`
+under `[app]` to choose otherwise.
+
+It also says what the app may do. Only what is on is listed; anything else
+is denied. The new app writes to the log and may use Postgres, but no table
+yet:
 
 ```toml
 [capabilities]
-clock = false
-random = false
 log = true
-kv = false
-files = "none"
 
 [capabilities.postgres]
 ```

@@ -39,13 +39,11 @@ packages it uses, is in `punk.toml` at the project root:
 
 ```toml
 [app]
-name = "notes"
 platform = "server"
-main = "src/Main.punk"
-
-[packages]
-Json = "json"
 ```
+
+The app is `src/Main.punk` by default, and `json` comes with punk, so
+neither needs a line.
 
 Each `import` of `Platform` is a capability: the database, UUIDs (new ids
 need randomness and the clock), the log. They are the only effects the app can do. It cannot

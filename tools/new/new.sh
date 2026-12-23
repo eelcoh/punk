@@ -210,6 +210,11 @@ if [ "$kind" = package ]; then
 else
     fill "$here/$kind/App.punk" "$folder/$project_entry"
     fill "$here/$kind/punk.toml" "$folder/punk.toml"
+    # The name defaults to the folder's (ADR 0029): say it when they differ.
+    if [ "$(basename "$folder")" != "$app" ]; then
+        awk -v name="$app" '{ print } $0 == "[app]" { print "name = \"" name "\"" }' "$folder/punk.toml" > "$folder/punk.toml.tmp" &&
+            mv "$folder/punk.toml.tmp" "$folder/punk.toml"
+    fi
 fi
 fill "$share/templates/$kind/AGENTS.md" "$folder/AGENTS.md"
 if [ "$kind" = server ]; then

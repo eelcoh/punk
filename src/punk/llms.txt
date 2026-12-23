@@ -67,13 +67,15 @@ import Json.Encode as E
 
 ```toml
 [app]
-name = "notes"
 platform = "server"
-main = "src/Main.punk"
-
-[packages]
-Json = "json"
 ```
+
+`main` defaults to `src/Main.punk` and `name` (the built program's name) to
+the project folder's name. The packages that come with punk (`json`) need
+no `[packages]` entry: `import Json.Encode as E` finds it. List only other
+packages; a listed one with a bundled name (a pinned `Json`) is used
+instead, and `.punk/capabilities.json` records what each package resolved
+to (`{ "bundled": "<punk version>" }`, or the URL and hash).
 
 The `app [...] { ... }` header is for a program in one file, such as a
 script next to others. An app whose `punk.toml` has a platform must not
@@ -647,19 +649,19 @@ module against it (P501): a call of `Clock.now!` needs `clock = true`, a
 
 ```toml
 [app]
-name = "notes"
 platform = "server"   # the platform, as in an app header
-main = "src/Main.punk" # the module that exposes what the platform wants
+name = "notes"        # default: the project folder's name
+main = "src/Main.punk" # default; the module that exposes what the platform wants
 
 [packages]                       # by the name the app imports them with
-Json = "json"
+Tokens = "https://github.com/eelcoh/punk-jwt/releases/download/v0.1.0/Dpt5H63guS1JC2Ked1dFXsVSk6fJCfN5FEUYSvZGkKFT.tar.zst"
 
-[capabilities]
+[capabilities]        # only what is on: anything not listed is denied
 clock = true          # Clock, Uuid.generate!
 random = true         # Random, Uuid.generate!
 log = true            # Log
-kv = false            # Kv
-files = "none"        # "read" (File.read!, File.read, File.list) or "write"
+kv = true             # Kv
+files = "read"        # "read" (File.read!, File.read, File.list) or "write"
 
 [tui.commands]                   # tui apps only: host commands (Command)
 "books.copy" = { progress = true, serial = true }
@@ -746,7 +748,7 @@ as D`. All examples use it; lowercase `pf` and `json` keep working.
 `platforms/server` is for HTTP servers (on ambit's server platform). The app
 is a decoder for its settings and one function, called for every request
 with the settings and the request. This example uses `platform = "server"`
-and `main = "src/Main.punk"` in `punk.toml`.
+under `[app]` in `punk.toml`, with the app in `src/Main.punk`.
 
 ```punk
 module Main exposing (Settings, main)
@@ -1398,8 +1400,8 @@ the encoded text instead.
 
 `platforms/tui` is for terminal apps (on ambit's tui platform), in the Elm
 architecture. The app exposes its `Model` and `Msg` types and `main`.
-This example uses `platform = "tui"` and `main = "src/Main.punk"` under
-`[app]`, and `files = "read"` under `[capabilities]` in `punk.toml`.
+This example uses `platform = "tui"` under `[app]`, and `files = "read"`
+under `[capabilities]` in `punk.toml`, with the app in `src/Main.punk`.
 
 ```punk
 module Main exposing (Model, Msg, main)
@@ -3268,7 +3270,7 @@ expect
         == Ok { title = "Read the code", active = True }
 ```
 
-The app declares `Json = "json"` in `punk.toml` and imports `Activity`. Run `punk test` on
+The app imports `Activity` (json comes with punk, so `punk.toml` needs no `[packages]`). Run `punk test` on
 the app so the module's package imports resolve in the app's context.
 
 ### Design a package API

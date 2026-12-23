@@ -4517,7 +4517,6 @@ test "capabilities: the app's platform and packages in punk.toml" {
         .{ .toml = manifest, .src = "app [main] { Platform: platform \"server\" }\n\nx = 1\n", .message = "app/Notes.punk:1:1: P502: punk.toml says the platform and packages of this app" },
         .{ .toml = manifest, .src = "x = 1\n", .message = "app/Notes.punk:1:1: P502: punk.toml says Notes.punk is the app" },
         .{ .toml = manifest, .src = "module Notes exposing (..)\n\nx = 1\n", .message = "P502: the app's module header exposes what the platform wants, by name" },
-        .{ .toml = "[app]\nplatform = \"server\"\n", .src = app, .message = "P502: punk.toml, line 1: [app] has a platform, so it says which file is the app too" },
         .{ .toml = "[app]\nplatform = \"server\"\nmain = \"../Notes.punk\"\n", .src = app, .message = "main must be a .punk path relative to the project" },
         .{ .toml = "[app]\nplatform = \"server\"\nmain = \"Notes.punk\"\n[packages]\njson = \"json\"\n", .src = app, .message = "a package's name is the name the app imports it with, capitalized" },
     };
@@ -6786,4 +6785,49 @@ test "interfaces: typeText writes every annotation in examples/ as it is written
         };
     }
     try std.testing.expect(checked > 200);
+}
+
+test "a short punk.toml: defaults and bundled packages (ADR 0029 section 6, #389)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
+    // `main` defaults to src/Main.punk, and json comes with punk.
+    const short = try @import("capabilities.zig").parseManifest(a, "[app]\nplatform = \"tui\"\n\n[capabilities]\nclock = true\n", &problem);
+    try std.testing.expectEqualStrings("src/Main.punk", short.main.?);
+    try std.testing.expect(short.name == null);
+    try std.testing.expect(short.clock and !short.random and !short.log and !short.kv and short.files == .none);
+    try std.testing.expectEqual(@as(usize, 1), short.packages.len);
+    try std.testing.expectEqualStrings("Json", short.packages[0].name);
+    try std.testing.expectEqualStrings("json", short.packages[0].source);
+    try std.testing.expect(short.packages[0].implicit);
+    // A listed package of that name is the one used.
+    const pinned = try @import("capabilities.zig").parseManifest(a, "[app]\nplatform = \"server\"\nmain = \"src/App.punk\"\n\n[packages]\nJson = \"https://example.com/pkg/AbC123.tar.zst\"\nTokens = \"../tokens/main.roc\"\n", &problem);
+    try std.testing.expectEqualStrings("src/App.punk", pinned.main.?);
+    try std.testing.expectEqual(@as(usize, 2), pinned.packages.len);
+    for (pinned.packages) |p| try std.testing.expect(!p.implicit);
+    // The long form still works; `false` and "none" stay valid.
+    const long = try @import("capabilities.zig").parseManifest(a, "[app]\nname = \"x\"\nplatform = \"cli\"\nmain = \"src/Main.punk\"\n\n[packages]\nJson = \"json\"\n\n[capabilities]\nclock = false\nfiles = \"none\"\n", &problem);
+    try std.testing.expectEqual(@as(usize, 1), long.packages.len);
+    try std.testing.expect(!long.packages[0].implicit);
+    // A package keeps its own packages explicit.
+    const pkg = try @import("capabilities.zig").parseManifest(a, "[package]\nname = \"p\"\nversion = \"1.0.0\"\nexposes = [\"A\"]\n", &problem);
+    try std.testing.expectEqual(@as(usize, 0), pkg.packages.len);
+
+    // The app translates with json, without listing it.
+    const app = "module Main exposing (main)\n\nimport Json.Encode as E\nimport Platform.Stdout as Stdout\n\nmain! : List Str => Result {} Str\nmain! _ =\n    Ok (Stdout.line! (E.encode (E.string \"hi\")))\n";
+    const fs = Files{ .entries = &.{
+        .{ "app/punk.toml", "[app]\nplatform = \"cli\"\n" },
+        .{ "app/src/Main.punk", app },
+    } };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read, .punk_version = "0.1.11" };
+    const out = try mod.toRocWith(a, "app/src/Main.punk", app, reader);
+    try std.testing.expect(std.mem.find(u8, out, "app [main] { pf: platform \"cli\", json: \"json\" }") != null);
+    // capabilities.json records what each package resolved to.
+    var diag: punk.Diagnostic = .{};
+    var file: []const u8 = "";
+    const found = try mod.capabilitiesAt(a, "app/src/Main.punk", app, fs.entries[0][1], &diag, &file, reader);
+    try std.testing.expect(std.mem.startsWith(u8, found.json, "{\n  \"platform\": \"cli\",\n  \"packages\": {\n    \"Json\": { \"bundled\": \"0.1.11\" }\n  },\n"));
+    const pinned_json = try @import("capabilities.zig").json(a, "server", .{}, &.{}, &.{}, &.{}, &.{}, null, pinned.packages, null);
+    try std.testing.expect(std.mem.find(u8, pinned_json, "\"Json\": { \"url\": \"https://example.com/pkg/AbC123.tar.zst\", \"hash\": \"AbC123\" },\n    \"Tokens\": { \"path\": \"../tokens/main.roc\" }") != null);
 }

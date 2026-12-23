@@ -32,12 +32,10 @@ app may do, and its modules:
 # The README's first sample (test/readme.sh keeps the two the same).
 
 [app]
-name = "readme"
 platform = "cli"
-main = "src/Main.punk"
 
+# Only what is on; this app may do nothing else.
 [capabilities]
-files = "none"
 ```
 
 <!-- readme-sample: examples/readme/src/Main.punk -->

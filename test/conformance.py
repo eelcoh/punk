@@ -172,11 +172,13 @@ def split(src):
 
 
 def main_file(project):
-    for line in (project / "punk.toml").read_text().splitlines():
+    lines = (project / "punk.toml").read_text().splitlines()
+    for line in lines:
         m = re.match(r'^main\s*=\s*"(.*)"', line)
         if m:
             return m.group(1)
-    return None
+    # An [app] without one has src/Main.punk (ADR 0029).
+    return "src/Main.punk" if "[app]" in lines else None
 
 
 def check(punk, project):

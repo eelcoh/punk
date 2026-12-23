@@ -50,6 +50,7 @@ pub fn helperNames() []const []const u8 {
 pub fn helperByName(name: []const u8) ?Helper {
     for (helpers.values()) |h| if (std.mem.eql(u8, h.name, name)) return h;
     if (std.mem.eql(u8, string_compare_bytes.name, name)) return string_compare_bytes;
+    for (string_internals) |h| if (std.mem.eql(u8, h.name, name)) return h;
     return numbers.helperByName(name);
 }
 
@@ -127,9 +128,22 @@ const helpers = std.StaticStringMap(Helper).initComptime(.{
     .{ "Result.to_maybe", Helper{ .name = "punk_result_to_maybe", .arity = 1, .def = "punk_result_to_maybe = |r| match r { Ok(x) => Just(x), Err(_) => Nothing }" } },
     .{ "Result.from_maybe", Helper{ .name = "punk_result_from_maybe", .arity = 2, .def = "punk_result_from_maybe = |e, m| match m { Just(x) => Ok(x), Nothing => Err(e) }" } },
     // String
-    .{ "String.length", Helper{ .name = "punk_string_length", .arity = 1, .def = "punk_string_length = |s| Str.count_utf8_bytes(s).to_i64_wrap()" } },
+    // A `String` is counted in Unicode code points: a byte that does not
+    // continue a UTF-8 sequence (below 0x80, or 0xC0 and up) starts one.
+    // Elm counts UTF-16 units, so an emoji is 1 here and 2 in Elm.
+    .{ "String.length", Helper{ .name = "punk_string_length", .arity = 1, .def = "punk_string_length = |s| List.count_if(Str.to_utf8(s), |b| b < 128 or b >= 192).to_i64_wrap()" } },
+    .{ "String.slice", Helper{ .name = "punk_string_slice", .arity = 3, .def = "punk_string_slice = |a, b, s| punk_string_slice_in(a, b, Str.to_utf8(s), punk_string_starts(Str.to_utf8(s)))", .uses = &.{ "punk_string_slice_in", "punk_string_starts" } } },
+    .{ "String.left", Helper{ .name = "punk_string_left", .arity = 2, .def = "punk_string_left = |n, s| if n < 1 { \"\" } else { punk_string_slice(0, n, s) }", .uses = &.{"punk_string_slice"} } },
+    .{ "String.right", Helper{ .name = "punk_string_right", .arity = 2, .def = "punk_string_right = |n, s| if n < 1 { \"\" } else { punk_string_slice(0 - n, punk_string_length(s), s) }", .uses = &.{ "punk_string_slice", "punk_string_length" } } },
+    .{ "String.drop_left", Helper{ .name = "punk_string_drop_left", .arity = 2, .def = "punk_string_drop_left = |n, s| if n < 1 { s } else { punk_string_slice(n, punk_string_length(s), s) }", .uses = &.{ "punk_string_slice", "punk_string_length" } } },
+    .{ "String.drop_right", Helper{ .name = "punk_string_drop_right", .arity = 2, .def = "punk_string_drop_right = |n, s| if n < 1 { s } else { punk_string_slice(0, 0 - n, s) }", .uses = &.{"punk_string_slice"} } },
+    // punk has no `Char`: a character is a `String` of one code point.
+    .{ "String.to_list", Helper{ .name = "punk_string_to_list", .arity = 1, .def = "punk_string_to_list = |s| punk_string_pieces(Str.to_utf8(s), punk_string_starts(Str.to_utf8(s)))", .uses = &.{ "punk_string_pieces", "punk_string_starts" } } },
+    .{ "String.uncons", Helper{ .name = "punk_string_uncons", .arity = 1, .def = "punk_string_uncons = |s| match List.first(punk_string_to_list(s)) { Ok(c) => Just((c, punk_string_drop_left(1, s))), Err(_) => Nothing }", .uses = &.{ "punk_string_to_list", "punk_string_drop_left" } } },
+    .{ "String.indexes", Helper{ .name = "punk_string_indexes", .arity = 2, .def = "punk_string_indexes = |sub, s| if Str.is_empty(sub) { [] } else { punk_string_indexes_in(Str.to_utf8(sub), Str.to_utf8(s)) }", .uses = &.{"punk_string_indexes_in"} } },
+    .{ "String.indices", Helper{ .name = "punk_string_indexes", .arity = 2, .def = "punk_string_indexes = |sub, s| if Str.is_empty(sub) { [] } else { punk_string_indexes_in(Str.to_utf8(sub), Str.to_utf8(s)) }", .uses = &.{"punk_string_indexes_in"} } },
     .{ "String.compare", Helper{ .name = "punk_string_compare", .arity = 2, .def = "punk_string_compare = |a, b| punk_string_compare_bytes(Str.to_utf8(a), Str.to_utf8(b), 0)", .uses = &.{"punk_string_compare_bytes"} } },
-    .{ "String.lines", Helper{ .name = "punk_string_lines", .arity = 1, .def = "punk_string_lines = |s| Str.split_on(s, \"\\n\")" } },
+    .{ "String.lines", Helper{ .name = "punk_string_lines", .arity = 1, .def = "punk_string_lines = |s| Str.split_on(Str.replace_each(Str.replace_each(s, \"\\r\\n\", \"\\n\"), \"\\r\", \"\\n\"), \"\\n\")" } },
     .{ "String.words", Helper{ .name = "punk_string_words", .arity = 1, .def = "punk_string_words = |s| List.drop_if(Str.split_on(s, \" \"), Str.is_empty)" } },
     .{ "String.to_int", Helper{ .name = "punk_string_to_int", .arity = 1, .def = "punk_string_to_int = |s| match I64.from_str(s) { Ok(n) => Just(n), Err(_) => Nothing }" } },
     .{ "String.from_int", Helper{ .name = "punk_string_from_int", .arity = 1, .def = "punk_string_from_int = |n| I64.to_str(n)" } },
@@ -150,4 +164,16 @@ const string_compare_bytes: Helper = .{
     .name = "punk_string_compare_bytes",
     .arity = 3,
     .def = "punk_string_compare_bytes = |a, b, i| match (List.get(a, i), List.get(b, i)) { (Ok(x), Ok(y)) => if x < y { LT } else if x > y { GT } else { punk_string_compare_bytes(a, b, i + 1) }, (Err(_), Ok(_)) => LT, (Ok(_), Err(_)) => GT, (Err(_), Err(_)) => EQ }",
+};
+
+/// The helpers of the `String` functions that count code points: the byte
+/// offset where each code point starts, and cutting by those offsets.
+const string_internals = [_]Helper{
+    .{ .name = "punk_string_starts", .arity = 1, .def = "punk_string_starts = |bytes| List.keep_oks(List.map_with_index(bytes, |b, i| if b < 128 or b >= 192 { Ok(i) } else { Err(Continues) }), |r| r)" },
+    .{ .name = "punk_string_index", .arity = 2, .def = "punk_string_index = |k, n| if k < 0 { if n + k < 0 { 0 } else { n + k } } else if k > n { n } else { k }" },
+    .{ .name = "punk_string_at", .arity = 3, .def = "punk_string_at = |bytes, starts, k| match List.get(starts, k) { Ok(o) => o, Err(_) => List.len(bytes) }" },
+    .{ .name = "punk_string_cut", .arity = 4, .def = "punk_string_cut = |bytes, starts, from, to| if from >= to { \"\" } else { Str.from_utf8_lossy(List.sublist(bytes, { start: punk_string_at(bytes, starts, from.to_u64_wrap()), len: punk_string_at(bytes, starts, to.to_u64_wrap()) - punk_string_at(bytes, starts, from.to_u64_wrap()) })) }", .uses = &.{"punk_string_at"} },
+    .{ .name = "punk_string_slice_in", .arity = 4, .def = "punk_string_slice_in = |a, b, bytes, starts| punk_string_cut(bytes, starts, punk_string_index(a, List.len(starts).to_i64_wrap()), punk_string_index(b, List.len(starts).to_i64_wrap()))", .uses = &.{ "punk_string_cut", "punk_string_index" } },
+    .{ .name = "punk_string_pieces", .arity = 2, .def = "punk_string_pieces = |bytes, starts| List.map_with_index(starts, |o, i| Str.from_utf8_lossy(List.sublist(bytes, { start: o, len: punk_string_at(bytes, starts, i + 1) - o })))", .uses = &.{"punk_string_at"} },
+    .{ .name = "punk_string_indexes_in", .arity = 2, .def = "punk_string_indexes_in = |sub, bytes| List.keep_oks(List.map_with_index(punk_string_starts(bytes), |o, i| if List.starts_with(List.drop_first(bytes, o), sub) { Ok(i.to_i64_wrap()) } else { Err(NoMatch) }), |r| r)", .uses = &.{"punk_string_starts"} },
 };

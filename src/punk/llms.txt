@@ -112,7 +112,8 @@ twice f x =
 
 -- A lambda that returns a lambda is passed as one, and is given one value
 -- at a time: Just (fn title = fn body = ...) |> andMap a |> andMap b.
--- `fn title body = ...` takes both at once.
+-- `fn title body = ...` takes both at once: to pass a function of two
+-- arguments (to List.walk, List.map2, ...), write `fn acc x = ...`.
 
 
 -- A lambda starts with `fn`, followed by its parameters, `=` and its body.
@@ -401,7 +402,7 @@ main! _ =
     text =
         Stdin.readAll! ()
 
-    Stdout.line! "read ${String.fromInt (String.length text)} bytes"
+    Stdout.line! "read ${String.fromInt (String.length text)} characters"
 ```
 
 ### Tests
@@ -509,6 +510,9 @@ use the bundle's URL.
 | `\x -> x + 1` | `fn x = x + 1`, several parameters `fn a b = ...` |
 | `let a = 1 in a + 2` | a block: `a = 1` on one line, `a + 2` on the next |
 | `String` type | `Str` (the module is still `String`: `String.split`) |
+| `String.length`, `slice`, `left`, `right`, `dropLeft`, `dropRight`, `indexes` count UTF-16 units | they count Unicode code points: `String.length "👋"` is 1 (2 in Elm), `String.length "café"` is 4 |
+| `String.toList`, `String.uncons` give `Char`s | punk has no `Char`: a character is a one-code-point `Str`, so `String.toList "ab"` is `["a", "b"]` and `String.uncons` gives `Maybe (Str, Str)` |
+| `String.lines` | same: splits on `\n`, `\r\n` and `\r` |
 | `Int` is JS-sized | `Int` is 64-bit; `List.len`, `List.get`, `List.countIf`, `Dict.len` use `U64` (convert with `toInt` / `fromInt`) |
 | `"a" ++ String.fromInt n` | works, but `"a${String.fromInt n}"` is the usual way |
 | `Debug.log` | `dbg`, only inside `expect` |

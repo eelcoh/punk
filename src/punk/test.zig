@@ -1004,6 +1004,7 @@ const files = Files{ .entries = &.{
         \\    after = |msg, ms| None
         \\}
     },
+    .{ "app/../json/Decode.punk", "module Decode exposing (string)\n\nstring : Str\nstring = \"\"\n" },
 } };
 
 fn checkWith(src: []const u8, expected: []const u8) (punk.Error || error{TestExpectedEqual})!void {
@@ -1011,6 +1012,13 @@ fn checkWith(src: []const u8, expected: []const u8) (punk.Error || error{TestExp
     const out = try mod.toRocWith(std.testing.allocator, "app/main.punk", src, reader);
     defer std.testing.allocator.free(out);
     try std.testing.expectEqualStrings(expected, out);
+}
+
+/// `src` translates with the test resolver, whatever the output.
+fn checkTranslates(src: []const u8) punk.Error!void {
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&files)), .read = Files.read };
+    const out = try mod.toRocWith(std.testing.allocator, "app/main.punk", src, reader);
+    std.testing.allocator.free(out);
 }
 
 fn checkWithError(src: []const u8, line: u32, msg_part: []const u8) error{ TestExpectedEqual, TestUnexpectedResult }!void {
@@ -1110,7 +1118,8 @@ test "modules: modules of URL packages are read where the package is" {
         \\wrap = |punk_a1| Wrap.surround(punk_a1, "(", ")")
         \\
     , out);
-    // Without a way to find the package, its functions keep Roc's order.
+    // Without a way to find the package (`punk fmt`), its functions keep
+    // Roc's order; the compiler's translation can find it.
     try checkWith(src,
         \\app [main!] { pf: platform "../pf/main.roc", w: "https://example.com/AbC123.tar.zst" }
         \\
@@ -1120,6 +1129,13 @@ test "modules: modules of URL packages are read where the package is" {
         \\wrap = Wrap.surround("(", ")")
         \\
     );
+    // Where the package is found, a module it lacks is an error: its
+    // names would have no symbol (ADR 0029 section 2, #406).
+    try std.testing.expectError(error.ParseError, mod.toRocWith(std.testing.allocator, "app/main.punk", "app [main!] { pf: platform \"../pf/main.roc\", w: \"https://example.com/AbC123.tar.zst\" }\n\nimport w.Nope\n\nx = Nope.make 1\n", reader));
+    // So is a local package that isn't where the header says.
+    try checkWithError("app [main!] { pf: platform \"../pf/main.roc\", t: \"../nowhere/main.roc\" }\n\nimport t.Thing\n\nx = Thing.make 1\n", 3, "the interface of t.Thing can't be read");
+    // A module of the platform is known by name, and needs no interface.
+    try checkWith("app [main!] { pf: platform \"../pf/main.roc\" }\n\nimport pf.Stdout\n\nmain! = Stdout.line! \"hi\"\n", "app [main!] { pf: platform \"../pf/main.roc\" }\n\nimport pf.Stdout\n\nmain! = Stdout.line!(\"hi\")\n");
 }
 
 test "syntax errors are kept for the compiler to report" {
@@ -1164,6 +1180,26 @@ test "modules: the exposing list is checked" {
     // A tag of another module's type is module, type and tag in Roc.
     try checkWith("import Math\n\nx = Math.Circle 1.0\n", "import Math\n\nx = Math.Shape.Circle(1.0)\n");
     try checkWith("app [main!] { tx: \"../tx/main.roc\" }\n\nimport tx.Text\n\nx = Text.whatever 1\n", "app [main!] { tx: \"../tx/main.roc\" }\n\nimport tx.Text\n\nx = Text.whatever(1)\n");
+}
+
+test "modules: every qualified name has a symbol or fails closed (ADR 0029 section 2, #406)" {
+    // A name a punk module doesn't have, or doesn't expose.
+    try checkWithError("import Math\n\nx = Math.nothing 1\n", 3, "P702: Math has no nothing");
+    try checkWithError("import Math\n\nx = Math.secret 1\n", 3, "P703: Math does not expose secret");
+    // A builtin name Roc doesn't have.
+    try checkWithError("x = U64.toText 1\n", 1, "P702: U64 has no toText");
+    // An Elm module Roc doesn't have: only punk's helpers are its names.
+    try checkWithError("x = Maybe.orElse 1\n", 1, "P702: Maybe has no orElse");
+    try checkWithError("x = Result.nope 1\n", 1, "P702: Result has no nope");
+    try checkTranslates("x = Maybe.withDefault 0 (Just 1)\n");
+    // A module that isn't imported.
+    try checkWithError("app [main!] { pf: platform \"../pf/main.roc\" }\n\nx = Stderr.line! \"a\"\n", 3, "P702: Stderr is not imported");
+    // A package module whose interface can't be read.
+    try checkWithError("app [main!] { pf: platform \"../pf/main.roc\", t: \"../nowhere/main.roc\" }\n\nimport t.Thing\n\nx = Thing.make 1\n", 3, "P701: the interface of t.Thing can't be read");
+    // Known by name: a module of the platform, and a Roc module of a
+    // package (Roc checks its names).
+    try checkTranslates("app [main!] { pf: platform \"../pf/main.roc\" }\n\nimport pf.Stdout\n\nmain! = Stdout.line! \"hi\"\n");
+    try checkTranslates("app [main!] { tx: \"../tx/main.roc\" }\n\nimport tx.Text\n\nx = Text.whatever 1\n");
 }
 
 test "modules: a module of the program is a punk module (P103)" {

@@ -101,6 +101,11 @@ pub const Resolver = struct {
     module_exists: ?*const fn (ctx: ?*anyopaque, arena: Allocator, imp: Import, up: usize) Allocator.Error!bool = null,
     /// True when translating a module inside a punk package (ADR 0014 §5.5).
     in_package: bool = false,
+    /// Whether the resolver can find where a URL package is (the Roc
+    /// package cache). Without it (`punk fmt`, `punk check --schema`), an
+    /// unread module of a URL package is called as in Roc rather than
+    /// failing; the compiler's translation reads it (#406).
+    reads_url_packages: bool = false,
     /// The source as the translator reads it: for the app that `punk.toml`
     /// names, its module header becomes an app header (`mod.appSource`).
     /// For `punk fmt`, which keeps the source as it is written.
@@ -3617,8 +3622,24 @@ pub const Emitter = struct {
             const m = name[0..dot];
             if (!e.modules.contains(m) and !e.import_aliases.contains(m) and stdlib.member(name) == .not_builtin and !isBuiltinModule(m))
                 return e.notImported(raw, raw[0 .. std.mem.findScalarLast(u8, raw, '.') orelse raw.len]);
+            // An Elm module that Roc doesn't have (`Maybe`, `Result`): its
+            // names are punk's helpers (elm.zig), so any other name of it
+            // has no symbol and would only reach Roc as "not found".
+            if (!e.modules.contains(m) and !e.import_aliases.contains(m) and isElmOnlyModule(m) and stdlib.member(name) == .not_builtin) {
+                const raw_dot = std.mem.findScalarLast(u8, raw, '.') orelse dot;
+                return e.errAtRule(raw, .unknown_name, try std.fmt.allocPrint(e.a, "{s} has no {s}", .{ raw[0..raw_dot], raw[raw_dot + 1 ..] }));
+            }
         };
         try e.wFrom(raw, name);
+    }
+
+    /// Modules of Elm's core that Roc's builtins don't have: punk gives
+    /// their names as helpers (elm.zig), or maps them to Roc's (`String`
+    /// is `Str`).
+    fn isElmOnlyModule(module: []const u8) bool {
+        const elm_only = [_][]const u8{ "String", "Maybe", "Result", "Char", "Int", "Float", "Num" };
+        for (elm_only) |b| if (std.mem.eql(u8, b, module)) return true;
+        return false;
     }
 
     // currying
@@ -3774,6 +3795,15 @@ pub const Emitter = struct {
                     std.mem.replaceScalar(u8, file[0..imp.module.len], '.', '/');
                     return e.errAtRule(imp.module, .unknown_module, try std.fmt.allocPrint(e.a, "there is no module {s}: no file {s} next to this one (or in the folder of the program's main module), and no package or platform gives it", .{ imp.module, file }));
                 };
+                // A module of the platform has no punk interface: the
+                // platform's modules are known by name (platforms.zig). Any
+                // other package module of a package the header places (by a
+                // path or a URL; a bundled name like "json" is made a path
+                // before translation) must be read, or its names would go
+                // out with no symbol (ADR 0029 section 2, #406).
+                const unlocatable = package_path != null and std.mem.find(u8, package_path.?, "://") != null and !resolver.reads_url_packages;
+                if (imp.package) |pkg| if (package_path != null and !unlocatable and !platforms.isName(package_path.?) and !isPlatformAlias(items, packages, pkg))
+                    return e.errAtRule(imp.module, .unknown_module, try std.fmt.allocPrint(e.a, "the interface of {s}.{s} can't be read: the package '{s}' is not where the app header says, or it has no module {s}", .{ pkg, imp.module, pkg, imp.module }));
                 continue;
             };
             if (iface.cycle) |message| return e.errAtRule(imp.module, .import_cycle, message);
@@ -3962,6 +3992,29 @@ pub const Emitter = struct {
     }
 
     /// The package table in an app or package header.
+    /// Whether `alias` is the platform: of the app header in `items`
+    /// (`pf: platform "..."`, `Platform: platform "cli"`), or of the
+    /// project the module is part of (project.zig names it `Platform`).
+    fn isPlatformAlias(items: []const Item, packages: []const Package, alias: []const u8) bool {
+        // `Platform` is always the platform, and the translator writes it `pf`.
+        if (std.mem.eql(u8, alias, "Platform") or std.mem.eql(u8, alias, "pf")) return true;
+        for (packages) |p| if (std.mem.eql(u8, p.alias, alias) and std.mem.eql(u8, p.name, "Platform")) return true;
+        for (items) |item| if (item.kind == .raw and std.mem.startsWith(u8, item.kind.raw, "app")) {
+            const raw = item.kind.raw;
+            var at: usize = 0;
+            while (std.mem.findPos(u8, raw, at, alias)) |i| : (at = i + 1) {
+                const before_ok = i == 0 or !(std.ascii.isAlphanumeric(raw[i - 1]) or raw[i - 1] == '_');
+                var j = i + alias.len;
+                while (j < raw.len and (raw[j] == ' ' or raw[j] == '\t')) j += 1;
+                if (!before_ok or j >= raw.len or raw[j] != ':') continue;
+                j += 1;
+                while (j < raw.len and (raw[j] == ' ' or raw[j] == '\t' or raw[j] == '\n')) j += 1;
+                if (std.mem.startsWith(u8, raw[j..], "platform")) return true;
+            }
+        };
+        return false;
+    }
+
     fn appPackages(a: Allocator, raw: []const u8) Error![]const Package {
         var out: std.ArrayList(Package) = .empty;
         const open = std.mem.findScalar(u8, raw, '{') orelse return out.items;

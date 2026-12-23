@@ -25,6 +25,7 @@ aoc2024/Day11           aoc2024/Day11.punk
 aoc_day2_functional     aoc_day2_functional.punk
 currying                currying.punk
 elm                     elm.punk
+strings                 strings.punk
 hello                   hello/src/Main.punk
 hello-name              hello/src/Main.punk - --name Ada
 readme                  readme/src/Main.punk

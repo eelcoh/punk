@@ -389,7 +389,7 @@ Elm's standard names work next to Roc's (`src/punk/elm.zig`):
 | `Tuple.first`, `second`, `pair`, `mapFirst`, `mapSecond` | `t.0`, `t.1`, ... |
 | `Maybe.withDefault`, `map`, `andThen`, `Result.toMaybe`, `Result.fromMaybe` | helpers on `Just x \| Nothing` |
 | `String.split`, `join`, `trim`, `isEmpty`, `contains`, `startsWith`, `endsWith`, `toUpper`, `toLower`, `replace`, `trimLeft`, `trimRight` | the `Str` functions |
-| `String.length`, `compare`, `lines`, `words`, `toInt`, `fromInt`, `append`, `concat`, `repeat` | helpers (`String.compare` uses UTF-8 byte order) |
+| `String.length`, `slice`, `left`, `right`, `dropLeft`, `dropRight`, `toList`, `uncons`, `indexes` (`indices`), `compare`, `lines`, `words`, `toInt`, `fromInt`, `append`, `concat`, `repeat` | helpers (lengths and positions count Unicode code points, not Elm's UTF-16 units; a character is a one-code-point `Str`; `String.compare` uses UTF-8 byte order) |
 | `compare`, `min`, `max`, `identity` | helpers (numbers only; use `String.compare` for text) |
 
 A helper is a short Roc definition added to the end of the translation when

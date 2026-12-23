@@ -4,32 +4,4 @@
 # take its line out when it doesn't. A crash is never a known difference.
 # Format: PROJECT VARIANT CODE ISSUE
 #
-# split: the main module exposes Model/Msg/Settings that it imports from
-# MainRest, and Roc wants them defined in the main module itself (#343,
-# ADR 0029 section 1; step c).
-examples/catalog split roc/exposed-but-not-defined #388
-examples/counter split roc/exposed-but-not-defined #388
-examples/embed/ui split roc/exposed-but-not-defined #388
-examples/library split roc/exposed-but-not-defined #388
-examples/shortener split roc/exposed-but-not-defined #388
-examples/shortener-postgres split roc/exposed-but-not-defined #388
-examples/todos split roc/exposed-but-not-defined #388
-examples/tutorial/notes split roc/exposed-but-not-defined #388
-examples/tutorial/notes-v1 split roc/exposed-but-not-defined #388
-examples/tutorial/shopping split roc/exposed-but-not-defined #388
-test/ui/commands split roc/exposed-but-not-defined #388
-test/ui/inputs split roc/exposed-but-not-defined #388
-test/ui/layout split roc/exposed-but-not-defined #388
-test/ui/view-deprecated split roc/exposed-but-not-defined #388
-# split: the Mongo collections of the program are only read from the main
-# module, so mongo.json differs once they are in MainRest.
-examples/shortener-mongo split P304 #388
-# aliases: a table column of type `Uuid` is recognised by that name, not by
-# the import of Platform.Uuid (`as UuidQ`).
-examples/tutorial/notes aliases P401 #388
-examples/tutorial/notes-users aliases P401 #388
-examples/tutorial/notes-v1 aliases P401 #388
-test/fixtures/postgres-smoke aliases P401 #388
-# aliases: a query on a table that another module declares is matched by the
-# name of the Db import (`as DbQ`).
-examples/todos aliases P402 #388
+# None at the moment: #402-#404 fixed what ADR 0029 step c found (#388).

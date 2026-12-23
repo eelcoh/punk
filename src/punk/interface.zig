@@ -324,38 +324,46 @@ fn findOuter(s: []const u8, needle: []const u8) ?usize {
     return null;
 }
 
-/// `ty` written as punk source (`List Str -> Int`), for messages and tests.
+/// `ty` written as punk source, the way `punk fmt` writes an annotation
+/// (`(a -> b) -> List a -> List b`, `Str => {}`, `(Int, Str)`), for
+/// messages and tests.
 pub fn typeText(a: Allocator, ty: *const Type) Allocator.Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     try writeType(a, &out, ty, .top);
     return out.items;
 }
 
-const Place = enum { top, arg, func_arg };
+/// Where a type is written: at the top (or a function's result), as an
+/// argument of a function type, or as an argument of a type application.
+const Place = enum { top, func_arg, app_arg };
 
 fn writeType(a: Allocator, out: *std.ArrayList(u8), ty: *const Type, place: Place) Allocator.Error!void {
     switch (ty.*) {
         .name => |n| try out.appendSlice(a, n),
         .app => |app| {
-            if (place == .arg) try out.append(a, '(');
+            if (place == .app_arg) try out.append(a, '(');
             try out.appendSlice(a, app.head);
             for (app.args) |arg| {
                 try out.append(a, ' ');
-                try writeType(a, out, arg, .arg);
+                try writeType(a, out, arg, .app_arg);
             }
-            if (place == .arg) try out.append(a, ')');
+            if (place == .app_arg) try out.append(a, ')');
         },
         .func => |f| {
             if (place != .top) try out.append(a, '(');
-            for (f.args, 0..) |arg, n| {
-                if (n > 0) try out.appendSlice(a, ", ");
+            for (f.args) |arg| {
                 try writeType(a, out, arg, .func_arg);
+                try out.appendSlice(a, " -> ");
             }
-            try out.appendSlice(a, if (f.effectful) " => " else " -> ");
-            try writeType(a, out, f.ret, .func_arg);
+            // The arrow before the result says whether the function has
+            // effects: `Str => {}`.
+            if (f.effectful) out.items.len -= " -> ".len;
+            if (f.effectful) try out.appendSlice(a, " => ");
+            try writeType(a, out, f.ret, .top);
             if (place != .top) try out.append(a, ')');
         },
         .record => |r| {
+            if (r.fields.len == 0 and r.ext == null) return out.appendSlice(a, "{}");
             try out.appendSlice(a, "{ ");
             if (r.ext) |ext| {
                 try out.appendSlice(a, ext);
@@ -370,12 +378,12 @@ fn writeType(a: Allocator, out: *std.ArrayList(u8), ty: *const Type, place: Plac
             try out.appendSlice(a, " }");
         },
         .tuple => |items| {
-            try out.appendSlice(a, "( ");
+            try out.append(a, '(');
             for (items, 0..) |item, n| {
                 if (n > 0) try out.appendSlice(a, ", ");
                 try writeType(a, out, item, .top);
             }
-            try out.appendSlice(a, " )");
+            try out.append(a, ')');
         },
         .unit => try out.appendSlice(a, "()"),
         .union_ => |u| {
@@ -391,6 +399,11 @@ fn writeType(a: Allocator, out: *std.ArrayList(u8), ty: *const Type, place: Plac
             }
             try out.append(a, ')');
         },
-        .paren => |inner| try writeType(a, out, inner, place),
+        // Parentheses as written.
+        .paren => |inner| {
+            try out.append(a, '(');
+            try writeType(a, out, inner, .top);
+            try out.append(a, ')');
+        },
     }
 }

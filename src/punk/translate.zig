@@ -1400,7 +1400,7 @@ pub const Parser = struct {
 
     // module
 
-    fn parseModule(p: *Parser) Error![]Item {
+    pub fn parseModule(p: *Parser) Error![]Item {
         var items: std.ArrayList(Item) = .empty;
         p.stop_col = 1;
         while (p.tok().tag != .eof) {

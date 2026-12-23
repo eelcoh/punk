@@ -394,7 +394,7 @@ test "types: nominal, alias, unions" {
         \\dropRed : (Red | ..others) -> (Gone | ..others)
         \\parse : Str -> Try U64 (Empty | NotANumber)
         \\first : List a -> Try a (ListWasEmpty)
-        \\apply : (a -> b), List a -> List b
+        \\apply : (a -> b) -> List a -> List b
         \\run! : List Str => Try {} (Exit I32 | ..)
         \\named : { a | name : Str } -> Str
     ,
@@ -6574,7 +6574,7 @@ test "interfaces carry types: values, tags with their values, aliases and tables
         \\origin =
         \\    { x = 0, y = 0 }
         \\
-        \\scale : Float, Box -> Box
+        \\scale : Float -> Box -> Box
         \\scale k box =
         \\    { width = k * box.width, height = k * box.height }
         \\
@@ -6588,16 +6588,12 @@ test "interfaces carry types: values, tags with their values, aliases and tables
     for ([_]Want{
         .{ .name = "area", .ty = "Shape a -> Float" },
         .{ .name = "origin", .ty = "{ x : Int, y : Int }" },
-        .{ .name = "scale", .ty = "Float, Box -> Box" },
+        .{ .name = "scale", .ty = "Float -> Box -> Box" },
     }) |w| {
         const ty = iface.value_types.get(w.name) orelse return error.TestUnexpectedResult;
         try std.testing.expectEqualStrings(w.ty, try interface.typeText(a, ty));
         // The arity the translator uses agrees with the declared type.
-        const declared: ?u8 = switch (ty.*) {
-            .func => |f| @intCast(f.args.len),
-            else => null,
-        };
-        if (declared) |n| try std.testing.expectEqual(@as(?u8, n), iface.values.get(w.name).?);
+        if (declaredArity(ty)) |n| try std.testing.expectEqual(@as(?u8, n), iface.values.get(w.name).?);
     }
     // Tags, with the types of the values they carry.
     try std.testing.expectEqual(@as(?usize, 1), iface.tagArity("Circle"));
@@ -6607,7 +6603,7 @@ test "interfaces carry types: values, tags with their values, aliases and tables
     const tagged = iface.tags.get("Tagged").?;
     try std.testing.expectEqualStrings("Shape", tagged.type_name);
     try std.testing.expectEqualStrings("a", try interface.typeText(a, tagged.args[0]));
-    try std.testing.expectEqualStrings("List Str", try interface.typeText(a, tagged.args[1]));
+    try std.testing.expectEqualStrings("(List Str)", try interface.typeText(a, tagged.args[1]));
     // Types: a custom type with its parameter and tags, an alias with what
     // it stands for.
     const shape = iface.type_defs.get("Shape").?;
@@ -6628,15 +6624,15 @@ test "interfaces: type text for functions as arguments, effects, tuples and unio
     const src =
         \\module M exposing (apply, run, pair, color)
         \\
-        \\apply : (a -> b), List a -> List b
+        \\apply : (a -> b) -> List a -> List b
         \\apply f xs =
         \\    List.map f xs
         \\
-        \\run : Str => Result Str (List Int)
-        \\run s =
+        \\run : Str -> Int => Result Str (List Int)
+        \\run s n =
         \\    Ok []
         \\
-        \\pair : ( Int, Str )
+        \\pair : (Int, Str)
         \\pair =
         \\    ( 1, "a" )
         \\
@@ -6647,8 +6643,71 @@ test "interfaces: type text for functions as arguments, effects, tuples and unio
     ;
     var diag: punk.Diagnostic = .{};
     const iface = try punk.punkInterface(a, src, &diag, null);
-    try std.testing.expectEqualStrings("(a -> b), List a -> List b", try interface.typeText(a, iface.value_types.get("apply").?));
-    try std.testing.expectEqualStrings("Str => Result Str (List Int)", try interface.typeText(a, iface.value_types.get("run").?));
-    try std.testing.expectEqualStrings("( Int, Str )", try interface.typeText(a, iface.value_types.get("pair").?));
+    try std.testing.expectEqualStrings("(a -> b) -> List a -> List b", try interface.typeText(a, iface.value_types.get("apply").?));
+    try std.testing.expectEqualStrings("Str -> Int => Result Str (List Int)", try interface.typeText(a, iface.value_types.get("run").?));
+    try std.testing.expectEqualStrings("(Int, Str)", try interface.typeText(a, iface.value_types.get("pair").?));
     try std.testing.expectEqualStrings("(Red | Green | ..)", try interface.typeText(a, iface.value_types.get("color").?));
+}
+
+/// The number of arguments a declared function type takes, counting a
+/// curried chain (`a -> b -> c` takes two); null for a value.
+fn declaredArity(ty: *const interface.Type) ?u8 {
+    var n: u8 = 0;
+    var at = ty;
+    while (true) switch (at.*) {
+        .func => |f| {
+            n += @intCast(f.args.len);
+            if (f.effectful) break;
+            at = f.ret;
+        },
+        else => break,
+    };
+    return if (n == 0) null else n;
+}
+
+test "interfaces: typeText writes every annotation in examples/ as it is written there" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var dir = try std.Io.Dir.cwd().openDir(io, "examples", .{ .iterate = true });
+    defer dir.close(io);
+    var walker = try dir.walk(a);
+    defer walker.deinit();
+    var checked: usize = 0;
+    while (try walker.next(io)) |entry| {
+        if (entry.kind != .file or !std.mem.endsWith(u8, entry.path, ".punk")) continue;
+        if (std.mem.find(u8, entry.path, "target/") != null or std.mem.find(u8, entry.path, ".punk/") != null) continue;
+        const src = try dir.readFileAlloc(io, entry.path, a, .limited(1 << 20));
+        var diag: punk.Diagnostic = .{};
+        const toks = punk.lex(a, src, &diag) catch continue;
+        var p = punk.Parser{ .a = a, .src = src, .toks = toks, .diag = &diag };
+        const items = p.parseModule() catch continue;
+        for (items) |item| if (item.kind == .anno) {
+            const an = item.kind.anno;
+            // The annotation as written: from after the name's colon to the
+            // next line at column 1, with its line breaks as spaces.
+            const start = @intFromPtr(an.name.ptr) - @intFromPtr(src.ptr);
+            const colon = std.mem.findScalarPos(u8, src, start, ':').?;
+            var end = colon;
+            while (std.mem.findScalarPos(u8, src, end, '\n')) |nl| {
+                end = nl;
+                if (nl + 1 >= src.len or (src[nl + 1] != ' ' and src[nl + 1] != '\n')) break;
+                end = nl + 1;
+            } else end = src.len;
+            var written: std.ArrayList(u8) = .empty;
+            var words = std.mem.tokenizeAny(u8, src[colon + 1 .. end], " \n");
+            while (words.next()) |word| {
+                if (written.items.len > 0) try written.append(a, ' ');
+                try written.appendSlice(a, word);
+            }
+            const printed = try interface.typeText(a, an.ty);
+            if (!std.mem.eql(u8, printed, written.items)) {
+                std.debug.print("examples/{s}: {s}\n  written: {s}\n  printed: {s}\n", .{ entry.path, an.name, written.items, printed });
+                return error.TestUnexpectedResult;
+            }
+            checked += 1;
+        };
+    }
+    try std.testing.expect(checked > 200);
 }

@@ -26,6 +26,11 @@ error: the value: unknown kind star, but got {"kind":"star"}
 "[1,]" -> error: unexpected character at byte 3
 "\"\\x\"" -> error: an unknown escape at byte 2
 "1 2" -> error: unexpected character at byte 2
+-- lazy, andMap, map8
+tree sum 10
+row 45 last 9
+error: the value: Expecting an OBJECT with a field named `i`, but got {"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8}
+8,7,6,5,4,3,2,1
 -- at, index, keyValuePairs, nullable
 second
 a=1,b=2

@@ -380,7 +380,7 @@ pub fn columnType(items: []const tr.Item, ty: *tr.Type) ?ColType {
     switch (ty.*) {
         .paren => |inner| return columnType(items, inner),
         .name => |n| {
-            if (baseType(n)) |b| return .{ .base = b };
+            if (baseType(n) orelse importedBaseType(items, n)) |b| return .{ .base = b };
             return wrapType(items, n);
         },
         .app => |app| {
@@ -407,9 +407,64 @@ fn wrapType(items: []const tr.Item, n: []const u8) ?ColType {
         var arg = alt.app.args[0];
         while (arg.* == .paren) arg = arg.paren;
         if (arg.* != .name) return null;
-        const b = baseType(arg.name) orelse return null;
+        const b = baseType(arg.name) orelse importedBaseType(items, arg.name) orelse return null;
         return .{ .base = b, .wrap = .{ .name = tn.name, .tag = alt.app.head } };
     };
+    return null;
+}
+
+/// A base type named through the module's imports, whatever they are
+/// called: `UuidQ` for the type `Uuid` of `import Platform.Uuid as UuidQ`,
+/// `T.Posix` with `import Platform.Time as T`, `Platform.Time.Posix`, and a
+/// name an import exposes. Only `Platform.Time`, `Platform.Uuid` and
+/// Json's `Value` count: not a module of the program, nor another package's.
+fn importedBaseType(items: []const tr.Item, n: []const u8) ?ColType.Base {
+    const dot = std.mem.findScalarLast(u8, n, '.');
+    const qualifier = if (dot) |d| n[0..d] else n;
+    const type_name = if (dot) |d| n[d + 1 ..] else n;
+    for (items) |item| {
+        if (item.kind != .raw) continue;
+        const imp = tr.Emitter.parseImport(item.kind.raw) orelse continue;
+        const module = typeModule(imp.package, imp.module) orelse continue;
+        if (dot == null) {
+            // The module's own type by the module's name (`Uuid` is
+            // `Uuid.Uuid`), or a type the import exposes.
+            if (std.mem.eql(u8, qualifier, imp.alias)) return moduleType(module, module);
+            if (imp.exposing) |list| {
+                var names = std.mem.tokenizeAny(u8, list, " ,\t\r\n");
+                while (names.next()) |x| if (std.mem.eql(u8, x, n)) return moduleType(module, n);
+            }
+        } else if (std.mem.eql(u8, qualifier, imp.alias) or std.mem.eql(u8, qualifier, imp.path) or std.mem.eql(u8, qualifier, imp.module)) {
+            return moduleType(module, type_name);
+        }
+    }
+    return null;
+}
+
+/// `Time`, `Uuid` or `Value` when the import is the platform's
+/// `Platform.Time` or `Platform.Uuid`, or Json's `Value`. The translator
+/// has named the packages by then: `Platform` is `pf`, `Json` is `json`.
+fn typeModule(package: ?[]const u8, module: []const u8) ?[]const u8 {
+    const p = package orelse {
+        if (std.mem.eql(u8, module, "Platform.Time")) return "Time";
+        if (std.mem.eql(u8, module, "Platform.Uuid")) return "Uuid";
+        if (std.mem.eql(u8, module, "Json.Value")) return "Value";
+        return null;
+    };
+    if (std.mem.eql(u8, p, "pf") and std.mem.eql(u8, module, "Time")) return "Time";
+    if (std.mem.eql(u8, p, "pf") and std.mem.eql(u8, module, "Uuid")) return "Uuid";
+    if (std.mem.eql(u8, p, "json") and std.mem.eql(u8, module, "Value")) return "Value";
+    return null;
+}
+
+/// The base type `name` of the platform or Json module `module`.
+fn moduleType(module: []const u8, name: []const u8) ?ColType.Base {
+    const rows = .{
+        .{ "Time", "Posix", ColType.Base.posix },
+        .{ "Uuid", "Uuid", ColType.Base.uuid },
+        .{ "Value", "Value", ColType.Base.json },
+    };
+    inline for (rows) |row| if (std.mem.eql(u8, module, row[0]) and std.mem.eql(u8, name, row[1])) return row[2];
     return null;
 }
 

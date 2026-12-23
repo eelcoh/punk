@@ -19,6 +19,7 @@
 ### Server API
 
 - **Mongo collections can be declared in any module ([#388](https://github.com/eelcoh/punk/issues/388)).** A collection's `Mongo.index`, `Mongo.unique` and `Mongo.validate` can be in any module of the program, not just the app. The app's `mongo.json` holds the collections of the whole program, the same way `schema.sql` holds its tables. Declaring the same collection in two modules is `P304`.
+- **Table columns follow the imports' names ([#388](https://github.com/eelcoh/punk/issues/388)).** A column typed by an import's own name is now a column: `U` with `import Platform.Uuid as U`, `T.Posix` with `import Platform.Time as T`, `V` with `import Json.Value as V`. These used to be `P401`, and a table in another module that used them was `P402` where it was queried. A module of the program called `Uuid` doesn't count.
 
 - **Postgres pagination follows Elm ([#309](https://github.com/eelcoh/punk/issues/309)).** `Db.take` with a nonpositive count gives an empty list. `Db.drop` with a nonpositive count leaves the rows intact.
 - **Query IR covers joins and grouped queries ([#348](https://github.com/eelcoh/punk/pull/348)).** The compiler records these queries as typed data in `capabilities.json`.

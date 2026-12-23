@@ -3128,6 +3128,47 @@ const links_v2 =
     \\
 ;
 
+test "tables: column types by the imports' own names (ADR 0029, #388)" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const sql = try schemaOf(arena,
+        \\import Platform.Uuid as U
+        \\import Platform.Time as T
+        \\import Json.Value as V
+        \\
+        \\type alias Note =
+        \\    { id : U
+        \\    , created : T.Posix
+        \\    , extra : Maybe V
+        \\    }
+        \\
+        \\table notes : Note
+        \\    key id
+        \\    read everyone
+        \\    insert everyone
+        \\    update nobody
+        \\    delete nobody
+        \\
+    , null);
+    try std.testing.expect(std.mem.find(u8, sql, "-- table notes : id Uuid key, created Posix, extra Maybe Value") != null);
+    try std.testing.expect(std.mem.find(u8, sql, "id uuid PRIMARY KEY") != null);
+    try std.testing.expect(std.mem.find(u8, sql, "created timestamptz NOT NULL") != null);
+    try std.testing.expect(std.mem.find(u8, sql, "extra jsonb") != null);
+    // Another package's Time or Uuid is not the platform's, nor is a
+    // module of the program named like one: P401.
+    const not_columns = [_][]const u8{
+        "import other.Time as T\n\ntype alias Note =\n    { id : Str, at : T.Posix }\n\ntable notes : Note\n    key id\n    read everyone\n",
+        "import other.Uuid as U\n\ntype alias Note =\n    { id : U }\n\ntable notes : Note\n    key id\n    read everyone\n",
+        "import Uuid as U\n\ntype alias Note =\n    { id : U }\n\ntable notes : Note\n    key id\n    read everyone\n",
+    };
+    for (not_columns) |src| {
+        var diag: punk.Diagnostic = .{};
+        try std.testing.expectError(error.ParseError, punk.schema(arena, src, null, &diag));
+        try std.testing.expect(std.mem.startsWith(u8, diag.message, "P401:"));
+    }
+}
+
 test "migrations: a time column, and an own type that holds what was there" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();

@@ -80,6 +80,8 @@ jobs:
             golden:
               - 'test/golden/**'
               - 'test/fuzz/**'
+              - 'test/conformance.py'
+              - 'test/conformance-known.txt'
             hosts:
               - 'platforms/**'
               - 'test/query-parity.py'

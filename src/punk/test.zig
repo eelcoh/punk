@@ -1004,6 +1004,7 @@ const files = Files{ .entries = &.{
         \\    after = |msg, ms| None
         \\}
     },
+    .{ "app/../json/Decode.punk", "module Decode exposing (string)\n\nstring : Str\nstring = \"\"\n" },
 } };
 
 fn checkWith(src: []const u8, expected: []const u8) (punk.Error || error{TestExpectedEqual})!void {
@@ -1110,7 +1111,8 @@ test "modules: modules of URL packages are read where the package is" {
         \\wrap = |punk_a1| Wrap.surround(punk_a1, "(", ")")
         \\
     , out);
-    // Without a way to find the package, its functions keep Roc's order.
+    // Without a way to find the package (`punk fmt`), its functions keep
+    // Roc's order; the compiler's translation can find it.
     try checkWith(src,
         \\app [main!] { pf: platform "../pf/main.roc", w: "https://example.com/AbC123.tar.zst" }
         \\
@@ -1120,6 +1122,13 @@ test "modules: modules of URL packages are read where the package is" {
         \\wrap = Wrap.surround("(", ")")
         \\
     );
+    // Where the package is found, a module it lacks is an error: its
+    // names would have no symbol (ADR 0029 section 2, #406).
+    try std.testing.expectError(error.ParseError, mod.toRocWith(std.testing.allocator, "app/main.punk", "app [main!] { pf: platform \"../pf/main.roc\", w: \"https://example.com/AbC123.tar.zst\" }\n\nimport w.Nope\n\nx = Nope.make 1\n", reader));
+    // So is a local package that isn't where the header says.
+    try checkWithError("app [main!] { pf: platform \"../pf/main.roc\", t: \"../nowhere/main.roc\" }\n\nimport t.Thing\n\nx = Thing.make 1\n", 3, "the interface of t.Thing can't be read");
+    // A module of the platform is known by name, and needs no interface.
+    try checkWith("app [main!] { pf: platform \"../pf/main.roc\" }\n\nimport pf.Stdout\n\nmain! = Stdout.line! \"hi\"\n", "app [main!] { pf: platform \"../pf/main.roc\" }\n\nimport pf.Stdout\n\nmain! = Stdout.line!(\"hi\")\n");
 }
 
 test "syntax errors are kept for the compiler to report" {

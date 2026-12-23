@@ -435,9 +435,10 @@ the main module, and every module in the main module's folder or a folder
 below it. So a sibling imports `Platform.Element`, `Platform.Command` or
 `Platform.Db` as the app does, and calls them the same way (Elm order,
 `Font.bold` without `()`). Only the main module exposes what the platform
-wants (`Model`, `Msg`, `main`, or `Settings`, `main`). Check and test the
-app through its main module (`punk check src/Main.punk`): that checks every
-module it imports, in the app's context.
+wants (`Model`, `Msg`, `main`, or `Settings`, `main`). `punk check` on any
+module of the app checks the whole app, in the app's context:
+`punk check src/View.punk` checks `src/Main.punk` and every module it
+imports, and reports the problems of each with its own file.
 
 ```punk
 module View exposing (entryLine)

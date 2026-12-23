@@ -74,7 +74,7 @@ def test_benchmark(punk, app, platforms):
 
 def check_review(punk, renderer):
     app = Path("examples/shortener-postgres/src/Main.punk")
-    manifest = app.with_name("capabilities.json").read_bytes()
+    manifest = Path("examples/shortener-postgres/.punk/capabilities.json").read_bytes()
     expected = subprocess.check_output([renderer], input=manifest)
     env = dict(os.environ, PUNK_QUERY_RENDERER=str(renderer))
     actual = subprocess.check_output([punk, "review", "--queries", app], env=env)
@@ -88,7 +88,9 @@ def check_build_manifest(punk):
         app = Path(directory)
         shutil.copytree(baseline / "src", app / "src")
         shutil.copy(baseline / "punk.toml", app)
-        manifest_path = app / "src/capabilities.json"
+        (app / ".punk").mkdir()
+        shutil.copy(baseline / ".punk/capabilities.json", app / ".punk")
+        manifest_path = app / ".punk/capabilities.json"
         manifest = json.loads(manifest_path.read_text())
         # Retain Main's insert IR and leave the queries in Store unlisted.
         manifest["postgres_query_ir"] = [
@@ -104,6 +106,14 @@ def check_build_manifest(punk):
                 raise SystemExit(f"punk {command} did not report the missing query IR in Store:\n{result.stdout}")
         subprocess.run([punk, "check", "--schema", "src/Main.punk"], cwd=app, check=True)
         subprocess.run([punk, "check", "src/Main.punk"], cwd=app, check=True)
+
+
+def app_of(project):
+    for line in (project / "punk.toml").read_text().splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() == "main":
+            return project / value.strip().strip('"')
+    raise SystemExit(f"{project}/punk.toml names no main")
 
 
 def main(renderer, collector, punk=None):
@@ -125,7 +135,8 @@ def main(renderer, collector, punk=None):
     manifests = subprocess.check_output(
         ["git", "ls-files", "-z", "--", "examples/**/capabilities.json"]
     ).decode().split("\0")
-    examples = sorted({Path(path).with_name("Main.punk") for path in manifests if path} - golden)
+    # .punk/capabilities.json of a project: its app is the main of its punk.toml.
+    examples = sorted({app_of(Path(path).parent.parent) for path in manifests if path} - golden)
     covered, example_missing = compare_corpus(renderer, collector, "other example apps", examples)
     if not covered:
         raise SystemExit("no example queries were compared")

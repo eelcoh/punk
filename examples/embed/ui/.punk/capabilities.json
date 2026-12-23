@@ -1,0 +1,11 @@
+{
+  "platform": "tui",
+  "capabilities": {
+    "tui.commands": ["settings.read", "settings.save", "workspace.status"]
+  },
+  "uses": {
+    "command settings.read": ["Main"],
+    "command settings.save": ["Main"],
+    "command workspace.status": ["Main"]
+  }
+}

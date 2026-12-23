@@ -170,8 +170,9 @@ while IFS= read -r schema; do
     check_schema "$schema"
 done < "$work/schemas"
 
-# A capabilities.json next to an app has to be up to date too, and its
-# punk.toml allows no more than the app uses (`punk check --schema` warns).
+# The capabilities.json of an app (in its project's .punk/, ADR 0029) has to
+# be up to date too, and its punk.toml allows no more than the app uses
+# (`punk check --schema` warns).
 check_capabilities() {
     derived=$1
     project=$(dirname "$derived")
@@ -206,6 +207,13 @@ check_capabilities() {
     fi
 }
 
+# Only in .punk/: the old place next to the app is gone (ADR 0029).
+old_places=$(find examples -name capabilities.json ! -path '*/.punk/capabilities.json')
+if [ -n "$old_places" ]; then
+    echo "FAIL capabilities.json in its old place: run '$roc check --schema' on the app"
+    echo "$old_places" | sed 's/^/     /'
+    failed=$((failed + 1))
+fi
 find examples -name capabilities.json | sort > "$work/capabilities.list"
 while IFS= read -r derived; do
     check_capabilities "$derived"
@@ -349,7 +357,7 @@ assert code != 0 and any(p["code"] == "P501" for p in data["problems"]), data
 schema_app = os.path.join(base, "schema", "Server.punk")
 subprocess.run([punk, "check", "--schema", schema_app], check=True, stdout=subprocess.DEVNULL)
 assert os.path.exists(os.path.join(base, "schema", "punk.toml"))
-assert os.path.exists(os.path.join(base, "schema", "capabilities.json"))
+assert os.path.exists(os.path.join(base, "schema", ".punk", "capabilities.json"))
 code, data = check_json(schema_app)
 assert code == 0 and data["errors"] == 0, data
 

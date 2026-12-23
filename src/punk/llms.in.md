@@ -14,6 +14,7 @@ Everything not listed there works as in Elm.
 | Command | What it does |
 |---------|--------------|
 | `punk check --json app.punk` | Type-check without building. Problems as JSON on stdout (see "Errors"). Exit code 1 when there are errors. Fast (under a second). |
+| `punk check --uses [--json] [app.punk]` | The place (file, line, column) of each use of a capability: what `.punk/capabilities.json` lists per module. Without a file: the app of `punk.toml`. |
 | `punk fmt app.punk ...` | Lay files out in the one canonical form. `--check` only lists files that are not formatted. |
 | `punk fix [app.punk]` | Apply every fix that `punk check --json` marks `machineApplicable` (such as the `as` of an import, P602) in the app and the modules it imports, then format the changed files. It only changes files inside the current directory. Without a file: the app of `punk.toml`. |
 | `punk fmt --stdin --path app.punk` | Format stdin to stdout, resolving imports relative to `app.punk` and leaving it untouched. |
@@ -578,9 +579,11 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P501` | the code does what the app's `punk.toml` doesn't allow (the clock, randomness, the log, the key-value store, files, a Postgres table or operation, a Mongo collection). Don't widen `punk.toml` on your own: say which line the feature needs, a person reviews it |
 | `P502` | `punk.toml` has a table, key or value punk doesn't know; or the app it names has an `app` header, or a module header that doesn't list what it exposes; or a library's `main.roc` is not what its `[package]` says (run `punk check --schema punk.toml`) |
 | `P503` | a `server` app with an inline `app [...]` header has no `punk.toml` next to it (ADR 0012): apply the fix to create a minimal zero-capability `punk.toml`, or run `punk check --schema <file>` |
-| `P504` | a Postgres query needs an IR entry in `capabilities.json`. Run `punk check --schema` on the app's entry file |
+| `P504` | a Postgres query needs an IR entry in `.punk/capabilities.json`. Run `punk check --schema` on the app's entry file |
+| `P505` | there is a `capabilities.json` in both places: `.punk/capabilities.json` and the old one next to the app. Delete the old one (or run `punk check --schema`) |
 | `P601` | a warning: the module imports the tui platform's deprecated `View`, which goes away in the next release. Port the view to `Element`; the fix annotates it as `Element msg` and imports `Element`, and the `View` functions still build one |
 | `P602` | a warning: the file calls an import by its last part (`Element.text`) without `as`. Write `import Platform.Element as Element`; the fix does it, and `punk fix` does it for the whole app |
+| `P603` | a warning: `capabilities.json` is in its old place next to the app. Run `punk check --schema`, which moves it to `.punk/capabilities.json`; the old place stops working in the next release |
 | `P701` | an import names no module: no `.punk` file of the program has that name, and no package or platform gives it. Check the spelling and the folder |
 | `P702` | a qualified name (`Catalog.entries`) that its module doesn't define |
 | `P703` | a qualified name, or a name in `exposing`, that its module doesn't expose: add it to that module's `exposing` list (`Shape(..)` for the tags) |
@@ -673,8 +676,12 @@ request-timeout = "5s"  # incoming request deadline (default 30s)
 request-body = "1Mi"    # maximum HTTP request body
 ```
 
-`punk check --schema app.punk` writes `capabilities.json`: what the program
-uses now, and where (file and line). Without a `punk.toml` it writes one
+`punk check --schema app.punk` writes `.punk/capabilities.json` in the
+project (commit it): what the program uses now, per capability by module.
+`punk check --uses [--json]` prints the place (file, line, column) of each
+use. A `capabilities.json` next to the app is the old place: `punk check`
+warns (P603), it is an error when both exist (P505), and `--schema` moves
+it. Without a `punk.toml` it writes one
 with exactly that; with one, it warns about what it allows and the app
 doesn't use. Treat `punk.toml` as the person's: when a feature needs more,
 name the line it needs in your answer, and leave the change to be reviewed.

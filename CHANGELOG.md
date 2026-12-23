@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- **`capabilities.json` moves to `.punk/capabilities.json` ([ADR 0029](docs/adr/0029-project-model-and-name-resolution.md), [#390](https://github.com/eelcoh/punk/issues/390)).** `punk check --schema` writes it in the project's `.punk/` folder (still committed), and its `"uses"` lists the modules per capability, without line numbers, so moving code no longer changes it. `punk check --uses` (and `--uses --json`) prints the file, line and column of each use. The next `--schema` run deletes `src/capabilities.json`. For this release the old place still works: `punk check` warns about it (`P603`), and builds read it, with a cargo warning from the host's `build.rs`. Both files at once is the error `P505`. Hosts made with an earlier `punk new` read `src/capabilities.json` in their `build.rs`, so for them `--schema` keeps the file in the old place and says so: copy the block from `tools/new/build.rs` (`.punk/capabilities.json`, old place as fallback) into the host before the next release, then run `--schema` again to move the file.
+
 ### Compiler
 
 - **`punk check` on a module of an app checks the app ([#342](https://github.com/eelcoh/punk/issues/342), [ADR 0029](docs/adr/0029-project-model-and-name-resolution.md)).** `punk check src/View.punk` used to check a sibling module on its own, without the app's platform, and gave false Roc errors such as "pf.Element does not exist" (also in VS Code on save). It now checks the app's main module, which checks the sibling in the app's context, and reports each problem in its own file.

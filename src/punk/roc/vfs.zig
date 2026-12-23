@@ -114,6 +114,7 @@ fn readFile(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: Allocator
         .packageDir = packageDir,
         .platform = findPlatform,
         .check_query_manifest = true,
+        .warn_old_capabilities = checking(),
     };
     // A syntax error is remembered by the translator; `report.zig` turns
     // the build's "could not read" into a report about it.
@@ -208,8 +209,17 @@ pub fn translateRaw(allocator: Allocator, io: std.Io, path: []const u8, source: 
         .read = readRawDisk,
         .platform = findPlatform,
         .check_query_manifest = true,
+        .warn_old_capabilities = checking(),
     };
     return try punk.toRocWith(allocator, path, source, reader);
+}
+
+/// Whether this is `punk check`: bin/punk sets PUNK_COMMAND for it. The
+/// compiler fails a build on a warning, so warnings that must not stop a
+/// build (P603) are only for `punk check`.
+fn checking() bool {
+    const value = std.c.getenv("PUNK_COMMAND") orelse return false;
+    return std.mem.eql(u8, std.mem.span(value), "check");
 }
 
 fn readRawDisk(ctx: ?*anyopaque, allocator: Allocator, path: []const u8) ?[]u8 {

@@ -62,7 +62,7 @@ test -f hello-http/.punk/host/Cargo.toml
 "$punk" new server --db postgres my-notes
 "$punk" check my-notes/src/Main.punk
 test -f my-notes/src/schema.sql
-test -f my-notes/src/capabilities.json
+test -f my-notes/.punk/capabilities.json
 grep -qF 'punk-server = { path = "vendor/platforms/server/host" }' my-notes/.punk/host/Cargo.toml ||
     { echo "try.sh: the server crate doesn't use the release's vendored source:"; grep punk-server my-notes/.punk/host/Cargo.toml; exit 1; }
 for f in AGENTS.md .claude/skills/punk-check-loop/SKILL.md; do
@@ -78,7 +78,7 @@ grep -q '^FROM gcr\.io/distroless/static-debian12:nonroot@sha256:[0-9a-f]\{64\}$
 "$punk" new server --db mongo my-links
 "$punk" check my-links/src/Main.punk
 test -f my-links/src/mongo.json
-test -f my-links/src/capabilities.json
+test -f my-links/.punk/capabilities.json
 grep -qF 'punk-server-mongo = { path = "vendor/platforms/server/mongo" }' my-links/.punk/host/Cargo.toml ||
     { echo "try.sh: the mongo server crate doesn't use the release's vendored source:"; grep punk-server-mongo my-links/.punk/host/Cargo.toml; exit 1; }
 

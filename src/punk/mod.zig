@@ -115,6 +115,11 @@ pub const Reader = struct {
     platform: ?*const fn (ctx: ?*anyopaque, allocator: std.mem.Allocator, app_path: []const u8, kind: NameKind, name: []const u8) ?[]const u8 = null,
     /// Native compilation requires each emitted query IR to be in the app's manifest.
     check_query_manifest: bool = false,
+    /// `punk check` (not a build): a `capabilities.json` in its old place
+    /// is the warning P603 here. A build reads it without one, since the
+    /// compiler fails a build on any warning and the host's `build.rs`
+    /// warns already (ADR 0029 section 7: the old place works one release).
+    warn_old_capabilities: bool = false,
 };
 
 /// Finds the directory of URL packages for `Reader.packageDir`.
@@ -465,10 +470,31 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             return error.ParseError;
         }
     };
+    var roc = mapped.roc;
+    var place_warning: ?Warning = null;
+    if (reader) |r| if (r.check_query_manifest) {
+        const a = arena.allocator();
+        if (try capabilitiesPlaceProblem(a, r, path, src)) |problem| {
+            if (!problem.warning) {
+                syntax_errors.set(path, try std.fmt.allocPrint(a, "{s}:1:1: {s}", .{ path, problem.message }));
+                syntax_fixes.set(path, null);
+                source_maps.set(path, src, "", &.{});
+                return error.ParseError;
+            }
+            // A build reads the old place without a warning (see Reader).
+            if (r.warn_old_capabilities) {
+                // The compiler warns about the unused `punk_p603_capabilities`,
+                // and src/punk/roc/report.zig turns that into P603.
+                roc = try std.mem.concat(a, u8, &.{ roc, "\npunk_p603 = {\n    punk_p603_capabilities = {}\n    {}\n}\n" });
+                place_warning = .{ .line = 1, .col = 1, .code = translate_mod.Rule.old_capabilities.code(), .message = problem.message, .fix = null };
+            }
+        }
+    };
     syntax_errors.set(path, null);
     syntax_fixes.set(path, null);
-    source_maps.set(path, src, mapped.roc, mapped.marks);
+    source_maps.set(path, src, roc, mapped.marks);
     var found: std.ArrayList(Warning) = .empty;
+    if (place_warning) |w| try found.append(arena.allocator(), w);
     for (mapped.warnings) |w| try found.append(arena.allocator(), .{
         .line = w.line,
         .col = w.col,
@@ -477,7 +503,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
         .fix = if (w.fix) |fix| try fixText(arena.allocator(), src_in, src, fix) else null,
     });
     translation_warnings.set(path, found.items);
-    return allocator.dupe(u8, mapped.roc);
+    return allocator.dupe(u8, roc);
 }
 
 fn missingQueryManifestEntry(
@@ -491,22 +517,14 @@ fn missingQueryManifestEntry(
         if (site.encoded != null) break site;
     } else return null;
 
-    var dir = std.fs.path.dirname(path) orelse ".";
-    if (!isApp(src)) {
-        if (try project.locate(a, path, reader)) |location| {
-            dir = location.project.dir;
-            if (location.project.manifest) |manifest| {
-                if (manifest.main) |entry| {
-                    dir = try std.fs.path.join(a, &.{ dir, std.fs.path.dirname(entry) orelse "." });
-                }
-            }
-        } else if (findManifestIn(reader, a, dir, manifest_depth)) |found| {
-            dir = found.dir;
-        }
-    }
-
-    const manifest = try std.fs.path.join(a, &.{ dir, capabilities_name });
-    const text = reader.read(reader.ctx, a, manifest) orelse return .{ .at = first.at, .manifest = manifest };
+    const app_path = (try appPathOf(a, path, src, reader)) orelse path;
+    const place = try capabilitiesPlace(a, app_path, reader);
+    // The old place, for one release (P603 says so).
+    var manifest = place.path;
+    const text = reader.read(reader.ctx, a, place.path) orelse blk: {
+        manifest = place.old;
+        break :blk reader.read(reader.ctx, a, place.old);
+    } orelse return .{ .at = first.at, .manifest = place.path };
     const parsed = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{}) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return .{ .at = first.at, .manifest = manifest },
@@ -523,6 +541,38 @@ fn missingQueryManifestEntry(
         }
     }
     return null;
+}
+
+/// The main file of the app `path` is part of: `path` itself for an app,
+/// the `main` of its project's `punk.toml` for a module. Null when it is in
+/// no app project.
+fn appPathOf(a: std.mem.Allocator, path: []const u8, src: []const u8, reader: Reader) std.mem.Allocator.Error!?[]const u8 {
+    if (isApp(src)) return path;
+    if (try project.locate(a, path, reader)) |location| {
+        if (location.project.manifest) |m| if (m.main) |entry| {
+            return try std.fs.path.join(a, &.{ location.project.dir, entry });
+        };
+        return null;
+    }
+    if (findManifestIn(reader, a, std.fs.path.dirname(path) orelse ".", manifest_depth)) |found| {
+        if (try packageMain(a, found.text)) |_| return null;
+        var problem: toml.Problem = .{ .line = 0, .message = "" };
+        const parsed = capabilities.parseManifest(a, found.text, &problem) catch return null;
+        if (parsed.main) |entry| return try std.fs.path.join(a, &.{ found.dir, entry });
+    }
+    return null;
+}
+
+/// P505 when the app has a `capabilities.json` in both places, and the
+/// P603 warning when it has one only in the old place (ADR 0029 section 7).
+fn capabilitiesPlaceProblem(a: std.mem.Allocator, reader: Reader, path: []const u8, src: []const u8) std.mem.Allocator.Error!?struct { warning: bool, message: []const u8 } {
+    const app_path = (try appPathOf(a, path, src, reader)) orelse return null;
+    if (!std.mem.eql(u8, app_path, path) and !std.mem.eql(u8, std.fs.path.basename(app_path), std.fs.path.basename(path))) return null;
+    const place = try capabilitiesPlace(a, app_path, reader);
+    const old = reader.read(reader.ctx, a, place.old) orelse return null;
+    _ = old;
+    if (reader.read(reader.ctx, a, place.path) != null) return .{ .warning = false, .message = try std.fmt.allocPrint(a, "{s}: the app has a capabilities.json in two places, {s} and {s}: delete {s}, the old place, and run `punk check --schema` on the app's entry file", .{ translate_mod.Rule.capabilities_place.code(), place.shown(place.path), place.shown(place.old), place.shown(place.old) }) };
+    return .{ .warning = true, .message = try std.fmt.allocPrint(a, "{s}: {s} is the old place of capabilities.json; it moved to {s}, without line numbers (ADR 0029). Run `punk check --schema` on the app's entry file, which writes the new file and deletes the old one", .{ translate_mod.Rule.old_capabilities.code(), place.shown(place.old), place.shown(place.path) }) };
 }
 
 /// A warning about a `.punk` file (a P6xx rule, see rules.zig): the file
@@ -910,7 +960,35 @@ pub const CapabilitiesResult = struct {
     starter: ?[]const u8,
     unused: []const []const u8,
     queries: []const QuerySite,
+    /// Each use with its file, line and column (`punk check --uses`).
+    located: []const capabilities.Located = &.{},
 };
+
+/// Where the app's `capabilities.json` is: in the `.punk/` folder of its
+/// project (ADR 0029 section 7), and where it was until then, next to the
+/// app's main file. For one release punk still reads the old place.
+pub const CapabilitiesPlace = struct {
+    path: []const u8,
+    old: []const u8,
+    /// The project's folder: the messages name both files from there.
+    root: []const u8,
+
+    pub fn shown(p: CapabilitiesPlace, file: []const u8) []const u8 {
+        if (std.mem.startsWith(u8, file, p.root) and file.len > p.root.len and std.fs.path.isSep(file[p.root.len]))
+            return file[p.root.len + 1 ..];
+        return file;
+    }
+};
+
+pub fn capabilitiesPlace(arena: std.mem.Allocator, app_path: []const u8, reader: Reader) std.mem.Allocator.Error!CapabilitiesPlace {
+    const app_dir = std.fs.path.dirname(app_path) orelse ".";
+    const root = (try manifestDirForApp(arena, app_path, reader)) orelse app_dir;
+    return .{
+        .path = try std.fs.path.join(arena, &.{ root, ".punk", capabilities_name }),
+        .old = try std.fs.path.join(arena, &.{ app_dir, capabilities_name }),
+        .root = root,
+    };
+}
 
 /// One compiled Postgres query pipeline, whether or not it has IR yet.
 pub const QuerySite = struct {
@@ -958,7 +1036,7 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
         }
         for (result.uses) |u| {
             try summary.add(arena, u);
-            try located.append(arena, .{ .use = u, .file = m.file, .line = lineOf(src, u.at) });
+            try located.append(arena, .{ .use = u, .file = m.file, .line = lineOf(src, u.at), .col = colOf(src, u.at) });
         }
         for (result.tables) |entry| {
             const slot = try tables.getOrPut(arena, entry.table.plain());
@@ -998,14 +1076,15 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
                 .starter = null,
                 .unused = &.{},
                 .queries = queries.items,
+                .located = located.items,
             },
         };
         const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), parsed.limits, parsed.http);
-        return .{ .json = json, .starter = null, .unused = try capabilities.unused(arena, parsed, summary), .queries = queries.items };
+        return .{ .json = json, .starter = null, .unused = try capabilities.unused(arena, parsed, summary), .queries = queries.items, .located = located.items };
     }
     const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), &.{}, null);
     const stem = std.fs.path.stem(std.fs.path.basename(dir));
-    return .{ .json = json, .starter = try capabilities.starter(arena, if (stem.len > 0 and !std.mem.eql(u8, stem, ".")) stem else "app", summary), .unused = &.{}, .queries = queries.items };
+    return .{ .json = json, .starter = try capabilities.starter(arena, if (stem.len > 0 and !std.mem.eql(u8, stem, ".")) stem else "app", summary), .unused = &.{}, .queries = queries.items, .located = located.items };
 }
 
 /// The name of the platform in the app header (`platform "server"`), or
@@ -1015,6 +1094,15 @@ fn platformName(src: []const u8) []const u8 {
     const start = at + "platform \"".len;
     const end = std.mem.findScalarPos(u8, src, start, '"') orelse return "";
     return src[start..end];
+}
+
+fn colOf(src: []const u8, at: []const u8) u32 {
+    const base = @intFromPtr(src.ptr);
+    const ptr = @intFromPtr(at.ptr);
+    if (ptr < base or ptr > base + src.len) return 1;
+    const off = ptr - base;
+    const line_start = if (std.mem.findScalarLast(u8, src[0..off], '\n')) |nl| nl + 1 else 0;
+    return @intCast(off - line_start + 1);
 }
 
 fn lineOf(src: []const u8, at: []const u8) u32 {

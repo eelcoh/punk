@@ -1,0 +1,15 @@
+{
+  "platform": "server",
+  "capabilities": {
+    "clock": true,
+    "random": true,
+    "log": true,
+    "kv": true
+  },
+  "uses": {
+    "clock": ["Main"],
+    "kv": ["Main"],
+    "log": ["Main"],
+    "random": ["Main"]
+  }
+}

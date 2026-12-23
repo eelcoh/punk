@@ -25,37 +25,15 @@
     "{\"version\":1,\"operation\":\"insert\",\"table\":\"notes\",\"columns\":[\"id\",\"owner\",\"body\",\"public\",\"pinned\"],\"slots\":[1,2,3,4,5],\"ignore_conflict\":false}",
     "{\"version\":1,\"operation\":\"insert\",\"table\":\"people\",\"columns\":[\"id\",\"name\"],\"slots\":[1,2],\"ignore_conflict\":false}"
   ],
-  "uses": [
-    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 62 },
-    { "capability": "postgres notes update", "code": "Db.update", "file": "Main.punk", "line": 69 },
-    { "capability": "postgres notes update", "code": "Db.update", "file": "Main.punk", "line": 76 },
-    { "capability": "postgres notes update", "code": "Db.update", "file": "Main.punk", "line": 84 },
-    { "capability": "postgres people update", "code": "Db.update", "file": "Main.punk", "line": 91 },
-    { "capability": "postgres people read", "code": "Db.join", "file": "Main.punk", "line": 99 },
-    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 105 },
-    { "capability": "postgres people read", "code": "Db.leftJoin", "file": "Main.punk", "line": 113 },
-    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 120 },
-    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 134 },
-    { "capability": "postgres people read", "code": "Db.join", "file": "Main.punk", "line": 142 },
-    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 148 },
-    { "capability": "postgres notes delete", "code": "Db.delete", "file": "Main.punk", "line": 155 },
-    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 174 },
-    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 178 },
-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 195 },
-    { "capability": "postgres", "code": "Db.transactionAs!", "file": "Main.punk", "line": 198 },
-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 201 },
-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 309 },
-    { "capability": "postgres notes insert", "code": "Db.insert", "file": "Main.punk", "line": 309 },
-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 317 },
-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 332 },
-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 335 },
-    { "capability": "postgres", "code": "Db.transactionAs!", "file": "Main.punk", "line": 346 },
-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 354 },
-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 358 },
-    { "capability": "postgres people insert", "code": "Db.insert", "file": "Main.punk", "line": 360 },
-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 371 },
-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 412 },
-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 425 },
-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 438 }
-  ]
+  "uses": {
+    "log": ["Main"],
+    "postgres": ["Main"],
+    "postgres notes delete": ["Main"],
+    "postgres notes insert": ["Main"],
+    "postgres notes read": ["Main"],
+    "postgres notes update": ["Main"],
+    "postgres people insert": ["Main"],
+    "postgres people read": ["Main"],
+    "postgres people update": ["Main"]
+  }
 }

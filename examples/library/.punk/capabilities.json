@@ -1,0 +1,11 @@
+{
+  "platform": "tui",
+  "capabilities": {
+    "files": "read",
+    "tui.commands": ["books.copy"]
+  },
+  "uses": {
+    "files read": ["Main"],
+    "job books.copy": ["Main"]
+  }
+}

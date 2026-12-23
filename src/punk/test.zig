@@ -4079,16 +4079,15 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
         \\    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\"],\"first\":false}",
         \\    "{\"version\":1,\"operation\":\"delete\",\"table\":\"notes\",\"columns\":[\"id\",\"title\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"str\"}}"
         \\  ],
-        \\  "uses": [
-        \\    { "capability": "clock", "code": "Clock.now!", "file": "main.punk", "line": 11 },
-        \\    { "capability": "postgres notes read", "code": "Db.all", "file": "main.punk", "line": 13 },
-        \\    { "capability": "clock", "code": "Uuid.generate!", "file": "main.punk", "line": 16 },
-        \\    { "capability": "random", "code": "Uuid.generate!", "file": "main.punk", "line": 16 },
-        \\    { "capability": "log", "code": "info!", "file": "main.punk", "line": 19 },
-        \\    { "capability": "postgres", "code": "Sql.query", "file": "main.punk", "line": 21 },
-        \\    { "capability": "postgres notes insert", "code": "Sql.query", "file": "main.punk", "line": 21 },
-        \\    { "capability": "postgres notes delete", "code": "Db.delete", "file": "Notes.punk", "line": 22 }
-        \\  ]
+        \\  "uses": {
+        \\    "clock": ["main"],
+        \\    "log": ["main"],
+        \\    "postgres": ["main"],
+        \\    "postgres notes delete": ["Notes"],
+        \\    "postgres notes insert": ["main"],
+        \\    "postgres notes read": ["main"],
+        \\    "random": ["main"]
+        \\  }
         \\}
         \\
     , found.json);
@@ -4219,7 +4218,14 @@ test "capabilities: TUI host commands in [tui.commands] (ADR 0028)" {
     var file: []const u8 = "";
     const wide = try mod.capabilitiesAt(a, "app/main.punk", app, "[tui.commands]\n\"catalog.scan\" = {}\n\"books.copy\" = { progress = true }\n\"books.remove\" = {}\n", &diag, &file, r);
     try std.testing.expect(std.mem.find(u8, wide.json, "\"tui.commands\": [\"catalog.scan\", \"books.copy\"]") != null);
-    try std.testing.expect(std.mem.find(u8, wide.json, "{ \"capability\": \"job books.copy\", \"code\": \"Command.job\", \"file\": \"main.punk\", \"line\": 9 }") != null);
+    try std.testing.expect(std.mem.find(u8, wide.json, "\"job books.copy\": [\"main\"]") != null);
+    // The place is for `punk check --uses`, not in the file.
+    try std.testing.expect(std.mem.find(u8, wide.json, "\"line\"") == null);
+    const job_use = for (wide.located) |l| {
+        if (l.use.kind == .job) break l;
+    } else return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("main.punk", job_use.file);
+    try std.testing.expectEqual(@as(u32, 9), job_use.line);
     try std.testing.expectEqual(@as(usize, 1), wide.unused.len);
     try std.testing.expectEqualStrings("the command \"books.remove\", and the app doesn't use it", wide.unused[0]);
     // Without a punk.toml, the first one lists them.
@@ -5621,7 +5627,7 @@ test "capabilities: outbound HTTP ([capabilities.http], P501, P502, review)" {
     var file: []const u8 = "";
     const caps = try mod.capabilitiesAt(a, "h/App.punk", app, good_toml, &diag, &file, good_reader);
     try std.testing.expect(std.mem.find(u8, caps.json, "\"http\": { \"allow\": [\"https://api.example.com\", \"https://hooks.example.com:8443\"] }") != null);
-    try std.testing.expect(std.mem.find(u8, caps.json, "\"capability\": \"http https://api.example.com\"") != null);
+    try std.testing.expect(std.mem.find(u8, caps.json, "\"http https://api.example.com\": [\"App\"]") != null);
     try std.testing.expectEqual(@as(usize, 0), caps.unused.len);
 
     // 4. Invalid origins in [capabilities.http] are rejected (P502).

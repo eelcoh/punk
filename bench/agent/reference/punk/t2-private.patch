@@ -1,5 +1,28 @@
+diff --git a/.punk/capabilities.json b/.punk/capabilities.json
+index e34c4e0..b7e45d0 100644
+--- a/.punk/capabilities.json
++++ b/.punk/capabilities.json
+@@ -9,13 +9,13 @@
+     }
+   },
+   "postgres_schema": {
+-    "notes": {"id": { "type": "uuid", "nullable": false }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }, "owner": { "type": "str", "nullable": false }}
++    "notes": {"id": { "type": "uuid", "nullable": false }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }, "owner": { "type": "str", "nullable": false }, "private": { "type": "bool", "nullable": false }}
+   },
+   "postgres_query_ir": [
+-    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":false,\"order\":{\"column\":\"created\",\"descending\":true}}",
+-    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":true,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
+-    "{\"version\":1,\"operation\":\"delete\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
+-    "{\"version\":1,\"operation\":\"insert\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"slots\":[1,2,3,4,5],\"ignore_conflict\":false}"
++    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\",\"private\"],\"first\":false,\"order\":{\"column\":\"created\",\"descending\":true}}",
++    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\",\"private\"],\"first\":true,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
++    "{\"version\":1,\"operation\":\"delete\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\",\"private\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
++    "{\"version\":1,\"operation\":\"insert\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\",\"private\"],\"slots\":[1,2,3,4,5,6],\"ignore_conflict\":false}"
+   ],
+   "uses": {
+     "clock": ["Main"],
 diff --git a/src/Main.punk b/src/Main.punk
-index 56191a0..8d35d4d 100644
+index f4d03ac..72976c6 100644
 --- a/src/Main.punk
 +++ b/src/Main.punk
 @@ -27,7 +27,9 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
@@ -249,55 +272,6 @@ index 56191a0..8d35d4d 100644
          (bodyText (Sim.request! (Http.request Get path)))
      Sim.equal! 404 (Sim.request! (as! "ada" "DELETE" path "")).status
 
-diff --git a/src/capabilities.json b/src/capabilities.json
---- a/src/capabilities.json
-+++ b/src/capabilities.json
-@@ -9,27 +9,27 @@
-     }
-   },
-   "postgres_schema": {
--    "notes": {"id": { "type": "uuid", "nullable": false }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }, "owner": { "type": "str", "nullable": false }}
-+    "notes": {"id": { "type": "uuid", "nullable": false }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }, "owner": { "type": "str", "nullable": false }, "private": { "type": "bool", "nullable": false }}
-   },
-   "postgres_query_ir": [
--    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":false,\"order\":{\"column\":\"created\",\"descending\":true}}",
--    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":true,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
--    "{\"version\":1,\"operation\":\"delete\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
--    "{\"version\":1,\"operation\":\"insert\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"slots\":[1,2,3,4,5],\"ignore_conflict\":false}"
-+    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\",\"private\"],\"first\":false,\"order\":{\"column\":\"created\",\"descending\":true}}",
-+    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\",\"private\"],\"first\":true,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
-+    "{\"version\":1,\"operation\":\"delete\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\",\"private\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
-+    "{\"version\":1,\"operation\":\"insert\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\",\"private\"],\"slots\":[1,2,3,4,5,6],\"ignore_conflict\":false}"
-   ],
-   "uses": [
--    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 94 },
--    { "capability": "postgres notes read", "code": "Db.first", "file": "Main.punk", "line": 101 },
--    { "capability": "postgres notes delete", "code": "Db.delete", "file": "Main.punk", "line": 108 },
--    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 209 },
--    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 213 },
--    { "capability": "log", "code": "Log.info!", "file": "Main.punk", "line": 332 },
--    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 379 },
--    { "capability": "clock", "code": "Uuid.generate!", "file": "Main.punk", "line": 387 },
--    { "capability": "random", "code": "Uuid.generate!", "file": "Main.punk", "line": 387 },
--    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 395 },
--    { "capability": "postgres notes insert", "code": "Db.insert", "file": "Main.punk", "line": 395 },
--    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 402 },
--    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 413 }
-+    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 99 },
-+    { "capability": "postgres notes read", "code": "Db.first", "file": "Main.punk", "line": 106 },
-+    { "capability": "postgres notes delete", "code": "Db.delete", "file": "Main.punk", "line": 113 },
-+    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 233 },
-+    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 237 },
-+    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 329 },
-+    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 332 },
-+    { "capability": "log", "code": "Log.info!", "file": "Main.punk", "line": 391 },
-+    { "capability": "clock", "code": "Uuid.generate!", "file": "Main.punk", "line": 446 },
-+    { "capability": "random", "code": "Uuid.generate!", "file": "Main.punk", "line": 446 },
-+    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 455 },
-+    { "capability": "postgres notes insert", "code": "Db.insert", "file": "Main.punk", "line": 455 },
-+    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 473 }
-   ]
- }
 diff --git a/src/schema.sql b/src/schema.sql
 index ba7f752..5e18a3a 100644
 --- a/src/schema.sql

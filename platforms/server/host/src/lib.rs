@@ -2044,7 +2044,7 @@ mod tests {
         use std::time::Duration;
 
         let none =
-            Limits::from_capabilities_json(r#"{"platform":"server","capabilities":{},"uses":[]}"#)
+            Limits::from_capabilities_json(r#"{"platform":"server","capabilities":{},"uses":{}}"#)
                 .unwrap();
         assert_eq!(none, Limits::default());
 
@@ -2058,7 +2058,7 @@ mod tests {
                 "request-timeout": "5s",
                 "request-body": "1Mi"
               },
-              "uses": []
+              "uses": {}
             }"#,
         )
         .unwrap();

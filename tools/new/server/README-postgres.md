@@ -2,7 +2,7 @@
 
 A JSON API in [punk-lang](https://github.com/eelcoh/punk), with Postgres.
 The entry point is `src/Main.punk`. `punk check --schema` generates
-`src/schema.sql` and `src/capabilities.json`. The Rust host in `.punk/host/`
+`src/schema.sql` and `.punk/capabilities.json`. The Rust host in `.punk/host/`
 wires up the database, listener, and app settings.
 
 ## Run it

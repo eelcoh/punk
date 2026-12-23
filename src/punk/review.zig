@@ -414,7 +414,7 @@ pub fn inspectAt(
                 break;
             }
         }
-        break :blk try extractCapTokensFromJson(arena, cap_res.json);
+        break :blk try capTokens(arena, cap_res.located);
     } else &.{};
 
     const declared_caps = if (manifest_text != null) try declaredCapTokens(arena, manifest) else &.{};
@@ -2281,26 +2281,18 @@ fn extractPlatformName(src: []const u8) []const u8 {
     return src[start..end];
 }
 
-fn extractCapTokensFromJson(a: Allocator, json_text: []const u8) Allocator.Error![]const []const u8 {
-    var set: std.StringHashMapUnmanaged(void) = .empty;
-    const needle = "\"capability\": \"";
-    var pos: usize = 0;
-    while (std.mem.findPos(u8, json_text, pos, needle)) |at| {
-        const start = at + needle.len;
-        const end = std.mem.findScalarPos(u8, json_text, start, '"') orelse break;
-        const raw = json_text[start..end];
-        try set.put(a, raw, {});
-        pos = end + 1;
-    }
-    var out: std.ArrayList([]const u8) = .empty;
-    var it = set.keyIterator();
-    while (it.next()) |k| try out.append(a, k.*);
-    std.mem.sort([]const u8, out.items, {}, struct {
+/// The capabilities the program uses, as `capabilities.json` names them,
+/// each once and sorted.
+fn capTokens(a: Allocator, located: []const capabilities.Located) Allocator.Error![]const []const u8 {
+    var set: std.StringArrayHashMapUnmanaged(void) = .empty;
+    for (located) |l| try set.put(a, try capabilities.capabilityText(a, l.use), {});
+    const out = try a.dupe([]const u8, set.keys());
+    std.mem.sort([]const u8, out, {}, struct {
         fn lt(_: void, x: []const u8, y: []const u8) bool {
             return std.mem.order(u8, x, y) == .lt;
         }
     }.lt);
-    return out.items;
+    return out;
 }
 
 fn accessJsonText(s: AccessSummary) []const u8 {

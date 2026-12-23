@@ -1,0 +1,17 @@
+{
+  "platform": "server",
+  "capabilities": {
+    "clock": true,
+    "random": true,
+    "log": true,
+    "mongo": { "collections": ["links", "removed"] }
+  },
+  "uses": {
+    "clock": ["Main"],
+    "log": ["Main"],
+    "mongo": ["Main"],
+    "mongo links": ["Main"],
+    "mongo removed": ["Main"],
+    "random": ["Main"]
+  }
+}

@@ -3,7 +3,7 @@
   "capabilities": {
     "log": true
   },
-  "uses": [
-    { "capability": "log", "code": "Log.info!", "file": "Main.punk", "line": 31 }
-  ]
+  "uses": {
+    "log": ["Main"]
+  }
 }

@@ -121,7 +121,7 @@ Models in this repository:
 5. **Checks before a step is done.**
    - `punk fmt ui/src/Main.punk`
    - `punk check --json ui/src/Main.punk` (0 errors, 0 warnings)
-   - `punk check --schema ui/src/Main.punk` (if checking `capabilities.json` or unused `[tui.commands]`)
+   - `punk check --schema ui/src/Main.punk` (if checking `.punk/capabilities.json` or unused `[tui.commands]`)
    - `cargo fmt --check` on the embedder and `ui/.punk/host` manifests
    - `cargo clippy --locked --all-targets -- -D warnings`
    - `cargo test --locked` (unit tests, sim tests, and PTY tests)

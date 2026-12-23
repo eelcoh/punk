@@ -15,7 +15,7 @@ def replace_once(text: str, old: str, new: str) -> str:
 def write_app_data(app: Path, output: Path, data: dict[str, str]) -> None:
     with (output / "app-data.c").open("w") as obj:
         for symbol, filename in data.items():
-            raw = (app / "src" / filename).read_bytes()
+            raw = (app / filename).read_bytes()
             if not raw.strip() or b"\0" in raw:
                 raise ValueError(f"{filename} must contain nonempty NUL-free app data")
             obj.write(f"const char punk_app_{symbol}[] = {{")
@@ -24,9 +24,10 @@ def write_app_data(app: Path, output: Path, data: dict[str, str]) -> None:
 
 
 def prepare(app: Path, output: Path, variant: str, app_data_only: bool, test_host: bool) -> None:
-    data = {"capabilities": "capabilities.json"}
+    # Paths in the app's project (ADR 0029: capabilities.json is in .punk/).
+    data = {"capabilities": ".punk/capabilities.json"}
     if variant == "postgres":
-        data["schema"] = "schema.sql"
+        data["schema"] = "src/schema.sql"
     if app_data_only:
         write_app_data(app, output, data)
         return
@@ -47,7 +48,8 @@ def prepare(app: Path, output: Path, variant: str, app_data_only: bool, test_hos
     source = library.read_text()
     declarations = []
     checks = []
-    for symbol, filename in data.items():
+    for symbol, path in data.items():
+        filename = Path(path).name
         name = f"punk_app_{symbol}"
         const = symbol.upper()
         source = replace_once(

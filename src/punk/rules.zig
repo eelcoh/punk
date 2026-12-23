@@ -25,9 +25,11 @@
 //! | P501 | the program does only what its `punk.toml` allows: the platform's clock, randomness, log, key-value store and files, and the Postgres tables (with their operations) and Mongo collections it names |
 //! | P502 | `punk.toml` is one punk can read: its tables, keys and values are the ones it knows |
 //! | P503 | a `server` app with an inline `app [...]` header has a `punk.toml` manifest next to it |
-//! | P504 | a Postgres query's IR is listed in the app's `capabilities.json` |
+//! | P504 | a Postgres query's IR is listed in the app's `.punk/capabilities.json` |
+//! | P505 | the app has one `capabilities.json`: not both `.punk/capabilities.json` and the old one next to its main file (ADR 0029) |
 //! | P601 | (a warning) the program doesn't use a deprecated part of a platform: the tui platform's `View` (ADR 0027) |
 //! | P602 | (a warning) an import of a module with a dotted name (`Platform.Element`) is used by its last part (`Element.text`) only when it says so: `import Platform.Element as Element` (ADR 0029) |
+//! | P603 | (a warning, for one release) the app's `capabilities.json` is in `.punk/`, not in its old place next to the main file (ADR 0029) |
 //! | P701 | an import names a module that exists: in the project, the platform, a package (ADR 0029) |
 //! | P702 | a qualified name (`Catalog.entries`) is defined in the module it names |
 //! | P703 | a qualified name, or a name in `exposing`, is exposed by its module |
@@ -62,7 +64,9 @@ pub const Rule = enum {
     manifest,
     missing_manifest,
     stale_query_manifest,
+    capabilities_place,
     deprecated,
+    old_capabilities,
     short_import,
     unknown_module,
     unknown_name,
@@ -96,7 +100,9 @@ pub const Rule = enum {
             .manifest => "P502",
             .missing_manifest => "P503",
             .stale_query_manifest => "P504",
+            .capabilities_place => "P505",
             .deprecated => "P601",
+            .old_capabilities => "P603",
             .short_import => "P602",
             .unknown_module => "P701",
             .unknown_name => "P702",

@@ -2,7 +2,8 @@ module Main exposing (main!)
 
 import Platform.Stdout as Stdout
 import Math
-import Shape
+import Shape exposing (Shape(..))
+import Sequence exposing (Sequence(..), Step(..))
 import Strings.Text as Text
 import Strings.Report as Report
 
@@ -30,3 +31,10 @@ main! _ =
 
     -- A Roc module of the package that uses a punk module of it.
     Stdout.line! (Report.summary [1, 2, 3])
+
+    -- Types with the module's name, imported with their tags.
+    login =
+        Sequence "login" [Call "auth", Reply "ok"]
+
+    Stdout.line! "login has ${I64.toStr (Sequence.steps login)} steps, equal to itself: ${Str.inspect (login == login)}"
+    Stdout.line! (Shape.describe (Circle 2.0))

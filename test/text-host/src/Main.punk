@@ -1,0 +1,22 @@
+module Main exposing (run)
+
+
+{-| "deep N" recurses N levels deep without a tail call; any other input
+comes back trimmed, which Roc answers with a slice of the input's
+allocation when the input is long. -}
+run : Str -> Str
+run input =
+    if String.startsWith "deep " input then
+        String.fromInt (depth (Maybe.withDefault 0 (String.toInt (String.trim (String.dropLeft 5 input)))))
+
+    else
+        String.trim input
+
+
+depth : Int -> Int
+depth n =
+    if n <= 0 then
+        0
+
+    else
+        1 + depth (n - 1)

@@ -1,0 +1,5 @@
+# Edge cases of the text platform's host (test/text-module.sh): an answer
+# that is a slice of the input, and a stack overflow.
+[app]
+name = "edges"
+platform = "text"

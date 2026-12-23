@@ -167,8 +167,13 @@ mod module {
         if output.is_small() {
             return;
         }
-        // A slice of a larger string keeps the allocation's address (with the
-        // low bit set) where the capacity would be.
+        // A seamless slice of a larger string keeps the allocation's data
+        // address, tagged with the low bit, where the capacity would be. This
+        // follows RocStr in Roc's src/builtins/str.zig (`isSeamlessSlice`,
+        // `getAllocationPtr`) and `encodeSliceAllocationPtr` with
+        // SEAMLESS_SLICE_TAG in src/builtins/list.zig; a big string's own
+        // capacity is shifted left by one, so its low bit is 0.
+        // test/text-host checks a slice of the input is released.
         let data = if output.capacity & 1 == 1 {
             output.capacity & !1
         } else {

@@ -7,6 +7,12 @@
 //!   the same name, and an import must not expose a name the module defines
 //!   itself. (Stricter than Elm, which reports the clash only where the name
 //!   is used: ADR 0029 section 4.)
+//! - P708: an unqualified lowercase name is defined: as a local binding,
+//!   at the top of the module, or in the `exposing` list of an import. Tags
+//!   and types are left out: Roc has structural tags, so an unknown tag is
+//!   not a mistake by itself. An import that exposes everything (`(..)`)
+//!   brings in names this pass can't see yet (step c of ADR 0029 reads the
+//!   interfaces), so a module with one is not checked for P708.
 //! - P709: a local binding (a function argument, a `let`, a pattern in a
 //!   `case`, a lambda argument) does not shadow a top-level definition of
 //!   the module or a name brought in by `exposing` (#273). Where the rename
@@ -19,6 +25,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const t = @import("translate.zig");
 const rules = @import("rules.zig");
+const elm = @import("elm.zig");
 
 const Expr = t.Expr;
 const Pattern = t.Pattern;
@@ -36,17 +43,33 @@ const Origin = union(enum) {
     import: struct { at: []const u8, module: []const u8 },
 };
 
+const TypeOrigin = struct { at: []const u8, module: []const u8 };
+
 const Checker = struct {
     a: Allocator,
     src: []const u8,
     diag: *t.Diagnostic,
     names: std.StringHashMapUnmanaged(Origin) = .empty,
+    /// The local names in scope where the walk is, innermost last.
+    locals: std.ArrayList([]const u8) = .empty,
+    /// False when an import exposes everything (`(..)`): then P708 can't
+    /// tell an unknown name from an imported one.
+    check_undefined: bool = true,
+    /// Type names the module defines, for P704 on exposed types.
+    types: std.StringHashMapUnmanaged([]const u8) = .empty,
 
     fn lineOf(c: *const Checker, text: []const u8) ?u32 {
         const base = @intFromPtr(c.src.ptr);
         const at = @intFromPtr(text.ptr);
         if (at < base or at > base + c.src.len) return null;
         return @intCast(std.mem.count(u8, c.src[0 .. at - base], "\n") + 1);
+    }
+
+    fn offsetOf(c: *const Checker, text: []const u8) ?u32 {
+        const base = @intFromPtr(c.src.ptr);
+        const at = @intFromPtr(text.ptr);
+        if (at < base or at + text.len > base + c.src.len) return null;
+        return @intCast(at - base);
     }
 
     fn fail(c: *Checker, at: []const u8, rule: rules.Rule, message: []const u8) Error {
@@ -74,17 +97,39 @@ const Checker = struct {
     /// The top-level names of the module and the names its imports expose.
     fn collect(c: *Checker, items: []const Item) Error!void {
         for (items) |item| switch (item.kind) {
-            .def => |d| if (d.pat.* == .ident) try c.names.put(c.a, d.pat.ident, .{ .top = d.pat.ident }),
+            .def => |d| if (d.pat.* == .ident) try c.names.put(c.a, d.pat.ident, .{ .top = d.pat.ident }) else {
+                // A top-level pattern (`( a, b ) = ...`) defines its names
+                // at the top too.
+                const mark = c.locals.items.len;
+                try c.bind(d.pat);
+                for (c.locals.items[mark..]) |n| try c.names.put(c.a, n, .{ .top = n });
+                c.locals.shrinkRetainingCapacity(mark);
+            },
             .anno => |an| if (!c.names.contains(an.name)) try c.names.put(c.a, an.name, .{ .top = an.name }),
+            // A table is a name of the module: queries start from it.
+            .table => |tb| if (!c.names.contains(tb.name)) try c.names.put(c.a, tb.name, .{ .top = tb.name }),
+            .type_alias => |ta| try c.types.put(c.a, ta.name, ta.name),
+            .type_nominal => |tn| try c.types.put(c.a, tn.name, tn.name),
             else => {},
         };
+        var imported_types: std.StringHashMapUnmanaged(TypeOrigin) = .empty;
         for (items) |item| {
             if (item.kind != .raw) continue;
             const imp = t.Emitter.parseImport(item.kind.raw) orelse continue;
             const list = imp.exposing orelse continue;
+            if (std.mem.eql(u8, std.mem.trim(u8, list, " \t\r\n"), "..")) {
+                c.check_undefined = false;
+                continue;
+            }
             var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
-            while (names.next()) |name| {
-                if (name.len == 0 or !(std.ascii.isLower(name[0]) or name[0] == '_')) continue;
+            while (names.next()) |entry| {
+                if (entry.len == 0) continue;
+                if (std.ascii.isUpper(entry[0])) {
+                    try c.exposedType(entry, imp, &imported_types);
+                    continue;
+                }
+                const name = entry;
+                if (!(std.ascii.isLower(name[0]) or name[0] == '_')) continue;
                 if (c.names.get(name)) |prev| switch (prev) {
                     .top => |at| return c.fail(name, .ambiguous_name, try std.fmt.allocPrint(c.a, "the import of {s} exposes '{s}', and this module defines '{s}' itself (line {d}): one name has one meaning. Take '{s}' out of the exposing list and write {s}.{s} where you mean the imported one", .{ imp.module, name, name, c.lineOf(at) orelse 0, name, imp.alias, name })),
                     .import => |other| {
@@ -94,6 +139,71 @@ const Checker = struct {
                 };
                 try c.names.put(c.a, name, .{ .import = .{ .at = name, .module = imp.module } });
             }
+        }
+    }
+
+    /// P704 for a type in the `exposing` list of an import (`Model`,
+    /// `Shape(..)`): the module must not define a type of that name, and no
+    /// other import may expose one.
+    fn exposedType(c: *Checker, entry: []const u8, imp: t.Emitter.ParsedImport, seen: *std.StringHashMapUnmanaged(TypeOrigin)) Error!void {
+        const name = std.mem.trimEnd(u8, entry[0 .. std.mem.findScalar(u8, entry, '(') orelse entry.len], " ");
+        if (c.types.get(name)) |at| return c.fail(entry, .ambiguous_name, try std.fmt.allocPrint(c.a, "the import of {s} exposes the type '{s}', and this module defines a type '{s}' itself (line {d}): one name has one meaning. Take '{s}' out of the exposing list and write {s}.{s} where you mean the imported one", .{ imp.module, name, name, c.lineOf(at) orelse 0, name, imp.alias, name }));
+        if (seen.get(name)) |other| {
+            if (std.mem.eql(u8, other.module, imp.module)) return;
+            return c.fail(entry, .ambiguous_name, try std.fmt.allocPrint(c.a, "both {s} and {s} are imported exposing the type '{s}' (line {d} and here): one name has one meaning. Expose it from one of them, and write the module's name in front for the other", .{ other.module, imp.module, name, c.lineOf(other.at) orelse 0 }));
+        }
+        try seen.put(c.a, name, .{ .at = entry, .module = imp.module });
+    }
+
+    // P708: every unqualified lowercase name is defined.
+
+    fn isDefined(c: *const Checker, name: []const u8) bool {
+        if (c.names.contains(name)) return true;
+        var i = c.locals.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (std.mem.eql(u8, c.locals.items[i], name)) return true;
+        }
+        return false;
+    }
+
+    fn use(c: *Checker, name: []const u8) Error!void {
+        if (!c.check_undefined) return;
+        if (name.len == 0 or !(std.ascii.isLower(name[0]) or name[0] == '_')) return;
+        if (std.mem.findScalar(u8, name, '.') != null) return;
+        if (c.isDefined(name)) return;
+        // Elm's basics that punk has (`identity`, `max`, `toInt`).
+        if (elm.helper(try t.snake(c.a, name)) != null) return;
+        var candidates: std.ArrayList([]const u8) = .empty;
+        var it = c.names.keyIterator();
+        while (it.next()) |k| try candidates.append(c.a, k.*);
+        try candidates.appendSlice(c.a, c.locals.items);
+        const close = t.closestName(name, candidates.items);
+        const hint = if (close) |n| try std.fmt.allocPrint(c.a, " Did you mean '{s}'?", .{n}) else "";
+        const err = c.fail(name, .undefined_name, try std.fmt.allocPrint(c.a, "'{s}' is not defined: it is not a local name, not defined at the top of this module, and not in the exposing list of an import. Define it, or write the name of the module it comes from in front of it.{s}", .{ name, hint }));
+        if (close) |n| if (c.offsetOf(name)) |start| {
+            const edits = try c.a.alloc(t.Edit, 1);
+            edits[0] = .{ .start = start, .end = start + @as(u32, @intCast(name.len)), .text = n };
+            c.diag.fix = .{ .title = try std.fmt.allocPrint(c.a, "Change '{s}' to '{s}'", .{ name, n }), .edits = edits };
+        };
+        return err;
+    }
+
+    /// Puts the names a pattern binds in scope.
+    fn bind(c: *Checker, p: *const Pattern) Error!void {
+        switch (p.*) {
+            .ident => |n| try c.locals.append(c.a, n),
+            .tag => |tg| for (tg.args) |sub| try c.bind(sub),
+            .record => |fields| for (fields) |f| {
+                if (f.pat) |sub| try c.bind(sub) else try c.locals.append(c.a, f.name);
+            },
+            .list, .tuple => |subs| for (subs) |sub| try c.bind(sub),
+            .rest => |n| if (n) |name| try c.locals.append(c.a, name),
+            .as_ => |as_| {
+                try c.bind(as_.pat);
+                try c.locals.append(c.a, as_.name);
+            },
+            .underscore, .literal, .string, .unit => {},
         }
     }
 
@@ -128,6 +238,12 @@ const Checker = struct {
     }
 
     fn block(c: *Checker, b: *const Block) Error!void {
+        const mark = c.locals.items.len;
+        defer c.locals.shrinkRetainingCapacity(mark);
+        // A local definition is in scope in the whole block: a local
+        // function may call itself, and Roc reports a use before the
+        // definition itself.
+        for (b.stmts) |st| if (st.kind == .def) try c.bind(st.kind.def.pat);
         for (b.stmts, 0..) |st, i| switch (st.kind) {
             .def => |d| {
                 // The body of a local function, then the name, which is in
@@ -144,7 +260,8 @@ const Checker = struct {
 
     fn expr(c: *Checker, x: *const Expr) Error!void {
         switch (x.*) {
-            .ident, .ident_raw, .upper, .literal, .string, .unit, .underscore => {},
+            .ident => |n| try c.use(n),
+            .ident_raw, .upper, .literal, .string, .unit, .underscore => {},
             .field => |f| try c.expr(f.target),
             .app => |ap| {
                 try c.expr(ap.func);
@@ -157,7 +274,12 @@ const Checker = struct {
             .neg, .not, .try_, .paren => |inner| try c.expr(inner),
             .kw => |k| try c.expr(k.arg),
             .lambda => |l| {
-                for (l.params) |p| try c.pattern(p, .{ .body = l.body });
+                const mark = c.locals.items.len;
+                defer c.locals.shrinkRetainingCapacity(mark);
+                for (l.params) |p| {
+                    try c.pattern(p, .{ .body = l.body });
+                    try c.bind(p);
+                }
                 try c.block(l.body);
             },
             .if_ => |i| {
@@ -168,7 +290,12 @@ const Checker = struct {
             .case => |cs| {
                 try c.expr(cs.subject);
                 for (cs.arms) |arm| {
-                    for (arm.pats) |p| try c.pattern(p, .{ .arm = arm });
+                    const mark = c.locals.items.len;
+                    defer c.locals.shrinkRetainingCapacity(mark);
+                    for (arm.pats) |p| {
+                        try c.pattern(p, .{ .arm = arm });
+                        try c.bind(p);
+                    }
                     if (arm.guard) |g| try c.expr(g);
                     try c.block(arm.body);
                 }
@@ -176,7 +303,7 @@ const Checker = struct {
             .list, .tuple => |xs| for (xs) |sub| try c.expr(sub),
             .record => |r| {
                 if (r.base) |b| try c.expr(b);
-                for (r.fields) |f| if (f.value) |v| try c.expr(v);
+                for (r.fields) |f| if (f.value) |v| try c.expr(v) else try c.use(f.name);
             },
         }
     }
@@ -347,9 +474,14 @@ fn isNameChar(ch: u8) bool {
     return std.ascii.isAlphanumeric(ch) or ch == '_';
 }
 
-/// Checks P704 and P709 for the module `items` of `src`.
+/// Checks P704, P708 and P709 for the module `items` of `src`.
 pub fn checkNames(a: Allocator, src: []const u8, items: []const Item, diag: *t.Diagnostic) Error!void {
     var c: Checker = .{ .a = a, .src = src, .diag = diag };
+    // P708 needs the whole module: a fragment without a header (as the
+    // translator's own tests use) leaves its free names to Roc.
+    const header = items.len > 0 and items[0].kind == .raw and
+        (std.mem.startsWith(u8, items[0].kind.raw, "module ") or std.mem.startsWith(u8, items[0].kind.raw, "app "));
+    c.check_undefined = header;
     try c.collect(items);
     for (items) |item| switch (item.kind) {
         .def => |d| {

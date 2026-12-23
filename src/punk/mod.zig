@@ -28,7 +28,7 @@ pub fn schemaAt(arena: std.mem.Allocator, path: []const u8, src_in: []const u8, 
     const src = try appSourceOrFail(arena, path, src_in, diag, reader);
     const ctx = try arena.create(LoadCtx);
     ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse "." };
-    return translate_mod.schemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load, .resolve_package_module = resolvePackageModule, .packages = try projectPackages(arena, path, ctx.dir, reader) });
+    return translate_mod.schemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load, .reads_url_packages = reader.packageDir != null, .resolve_package_module = resolvePackageModule, .packages = try projectPackages(arena, path, ctx.dir, reader) });
 }
 pub const SchemaResult = translate_mod.SchemaResult;
 
@@ -39,7 +39,7 @@ pub fn mongoSchemaAt(arena: std.mem.Allocator, path: []const u8, src_in: []const
     const src = try appSourceOrFail(arena, path, src_in, diag, reader);
     const ctx = try arena.create(LoadCtx);
     ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse "." };
-    return translate_mod.mongoSchemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load, .resolve_package_module = resolvePackageModule, .packages = try projectPackages(arena, path, ctx.dir, reader) });
+    return translate_mod.mongoSchemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load, .reads_url_packages = reader.packageDir != null, .resolve_package_module = resolvePackageModule, .packages = try projectPackages(arena, path, ctx.dir, reader) });
 }
 
 /// `appSource`, with a problem as a syntax error in `diag`.
@@ -61,6 +61,7 @@ pub fn resolverFor(arena: std.mem.Allocator, path: []const u8, reader: Reader) s
     return .{
         .ctx = ctx,
         .load = load,
+        .reads_url_packages = reader.packageDir != null,
         .resolve_package_module = resolvePackageModule,
         .app_source = loadAppSource,
         .packages = try projectPackages(arena, path, ctx.dir, reader),
@@ -403,6 +404,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
         resolver = .{
             .ctx = &load_ctx,
             .load = load,
+            .reads_url_packages = r.packageDir != null,
             .schema = loadSchema,
             .mongo_schema = loadMongoSchema,
             .manifest = loadManifest,
@@ -1028,7 +1030,7 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
         const ctx = try arena.create(LoadCtx);
         ctx.* = .{ .reader = reader, .dir = dir };
         file.* = m.file;
-        const result = try translate_mod.usesWith(arena, src, diag, .{ .ctx = ctx, .load = load, .resolve_package_module = resolvePackageModule, .packages = try projectPackages(arena, m.path, dir, reader) });
+        const result = try translate_mod.usesWith(arena, src, diag, .{ .ctx = ctx, .load = load, .reads_url_packages = reader.packageDir != null, .resolve_package_module = resolvePackageModule, .packages = try projectPackages(arena, m.path, dir, reader) });
         for (result.queries) |entry| {
             if (entry.encoded) |encoded| try query_ir.put(arena, encoded, {});
             try queries.append(arena, .{
@@ -1529,6 +1531,7 @@ fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: transl
                 resolver = .{
                     .ctx = ctx,
                     .load = load,
+                    .reads_url_packages = reader.packageDir != null,
                     .resolve_package_module = resolvePackageModule,
                     .in_package = (try packageRootDir(reader, arena, base)) != null,
                     .packages = try projectPackages(arena, file, base, reader),

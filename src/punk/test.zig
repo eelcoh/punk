@@ -6829,5 +6829,12 @@ test "a short punk.toml: defaults and bundled packages (ADR 0029 section 6, #389
     const found = try mod.capabilitiesAt(a, "app/src/Main.punk", app, fs.entries[0][1], &diag, &file, reader);
     try std.testing.expect(std.mem.startsWith(u8, found.json, "{\n  \"platform\": \"cli\",\n  \"packages\": {\n    \"Json\": { \"bundled\": \"0.1.11\" }\n  },\n"));
     const pinned_json = try @import("capabilities.zig").json(a, "server", .{}, &.{}, &.{}, &.{}, &.{}, null, pinned.packages, null);
-    try std.testing.expect(std.mem.find(u8, pinned_json, "\"Json\": { \"url\": \"https://example.com/pkg/AbC123.tar.zst\", \"hash\": \"AbC123\" },\n    \"Tokens\": { \"path\": \"../tokens/main.roc\" }") != null);
+    // A URL whose file isn't a package hash records no hash.
+    try std.testing.expect(std.mem.find(u8, pinned_json, "\"Json\": { \"url\": \"https://example.com/pkg/AbC123.tar.zst\" },\n    \"Tokens\": { \"path\": \"../tokens/main.roc\" }") != null);
+    const hashed = [_]@import("capabilities.zig").Package{.{ .name = "Tokens", .source = "https://example.com/Dpt5H63guS1JC2Ked1dFXsVSk6fJCfN5FEUYSvZGkKFT.tar.zst" }};
+    const hashed_json = try @import("capabilities.zig").json(a, "server", .{}, &.{}, &.{}, &.{}, &.{}, null, &hashed, null);
+    try std.testing.expect(std.mem.find(u8, hashed_json, "\"hash\": \"Dpt5H63guS1JC2Ked1dFXsVSk6fJCfN5FEUYSvZGkKFT\"") != null);
+    // json under another name is that package, not a second one.
+    const renamed = try @import("capabilities.zig").parseManifest(a, "[app]\nplatform = \"cli\"\n\n[packages]\nJ = \"json\"\n", &problem);
+    try std.testing.expectEqual(@as(usize, 1), renamed.packages.len);
 }

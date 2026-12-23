@@ -661,8 +661,9 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         // that name itself (a pinned version wins).
         for (platforms.bundled_packages) |bundled| {
             const name = try capitalized(a, bundled);
+            // Listed by its name, or under another name (`J = "json"`).
             const listed = for (m.packages) |p| {
-                if (std.mem.eql(u8, p.name, name)) break true;
+                if (std.mem.eql(u8, p.name, name) or std.mem.eql(u8, p.source, bundled)) break true;
             } else false;
             if (!listed) try packages.append(a, .{ .name = name, .source = bundled, .implicit = true });
         }
@@ -1148,10 +1149,14 @@ fn packageRecord(a: Allocator, out: *std.ArrayList(u8), p: Package, punk_version
     if (std.mem.find(u8, p.source, "://") != null) {
         try out.appendSlice(a, "{ \"url\": ");
         try jsonString(a, out, p.source);
+        // A package URL ends in the package's hash (`<blake3>.tar.zst`,
+        // base58). A URL of another shape has no hash to record.
         const last = p.source[(std.mem.findScalarLast(u8, p.source, '/') orelse 0) + 1 ..];
         const hash = last[0 .. std.mem.findScalar(u8, last, '.') orelse last.len];
-        try out.appendSlice(a, ", \"hash\": ");
-        try jsonString(a, out, hash);
+        if (isPackageHash(hash)) {
+            try out.appendSlice(a, ", \"hash\": ");
+            try jsonString(a, out, hash);
+        }
         return out.appendSlice(a, " }");
     }
     if (platforms.isName(p.source)) {
@@ -1162,6 +1167,17 @@ fn packageRecord(a: Allocator, out: *std.ArrayList(u8), p: Package, punk_version
     try out.appendSlice(a, "{ \"path\": ");
     try jsonString(a, out, p.source);
     try out.appendSlice(a, " }");
+}
+
+/// A BLAKE3 hash in base58, as Roc's package URLs name their archive:
+/// 32 bytes are 43 or 44 base58 characters.
+fn isPackageHash(text: []const u8) bool {
+    if (text.len < 43 or text.len > 44) return false;
+    for (text) |c| {
+        const base58 = std.ascii.isAlphanumeric(c) and c != '0' and c != 'O' and c != 'I' and c != 'l';
+        if (!base58) return false;
+    }
+    return true;
 }
 
 fn sep(a: Allocator, out: *std.ArrayList(u8), first: *bool) Allocator.Error!void {

@@ -2680,6 +2680,8 @@ pub const Emitter = struct {
     /// Type names an import exposes unqualified that are such an alias of
     /// another module, with their Roc spelling (`Grid` is `Grid.GridAlias`).
     exposed_aliases: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// The alias of every import of the module, read or not (`loadImports`).
+    import_aliases: std.StringHashMapUnmanaged(void) = .empty,
     /// Record type aliases exposed unqualified by an import, so `table`
     /// declarations in this module can use them as row types.
     exposed_record_aliases: std.StringHashMapUnmanaged(ImportedRecord) = .empty,
@@ -3445,6 +3447,11 @@ pub const Emitter = struct {
             const raw_dot = std.mem.findScalarLast(u8, raw, '.') orelse dot;
             return e.errAtRule(raw, .unknown_name, try std.fmt.allocPrint(e.a, "{s} has no {s}", .{ raw[0..raw_dot], raw[raw_dot + 1 ..] }));
         };
+        if (e.resolver != null) if (std.mem.findScalarLast(u8, name, '.')) |dot| {
+            const m = name[0..dot];
+            if (!e.modules.contains(m) and !e.import_aliases.contains(m) and stdlib.member(name) == .not_builtin and !isBuiltinModule(m))
+                return e.notImported(raw, raw[0 .. std.mem.findScalarLast(u8, raw, '.') orelse raw.len]);
+        };
         try e.wFrom(raw, name);
     }
 
@@ -3556,6 +3563,7 @@ pub const Emitter = struct {
         for (items) |item| {
             if (item.kind != .raw) continue;
             const imp = parseImport(item.kind.raw) orelse continue;
+            try e.import_aliases.put(e.a, imp.alias, {});
             var package_path: ?[]const u8 = null;
             if (imp.package) |pkg| for (packages) |known| {
                 if (std.mem.eql(u8, known.alias, pkg)) package_path = known.path;
@@ -4119,6 +4127,27 @@ pub const Emitter = struct {
     }
 
     /// Like `errAtText`, for a broken design rule (rules.zig).
+    /// `raw` (`Stderr.line!`) names a module that is not imported, not a
+    /// module of the program and not a builtin one: P702, as Elm reports
+    /// it. When the app's platform has the module, the fix imports it after
+    /// the last import.
+    fn notImported(e: *Emitter, raw: []const u8, module: []const u8) Error {
+        const err = e.errAtRule(raw, .unknown_name, try std.fmt.allocPrint(e.a, "{s} is not imported", .{module}));
+        if (platforms.platformOf(e.src)) |platform| if (platforms.hasModule(platform, module)) {
+            var after: ?usize = null;
+            var lines = std.mem.splitScalar(u8, e.src, '\n');
+            while (lines.next()) |line| if (std.mem.startsWith(u8, line, "import ")) {
+                after = @intFromPtr(line.ptr) - @intFromPtr(e.src.ptr) + line.len + 1;
+            };
+            if (after) |at| if (at <= e.src.len) {
+                const edits = try e.a.alloc(Edit, 1);
+                edits[0] = .{ .start = @intCast(at), .end = @intCast(at), .text = try std.fmt.allocPrint(e.a, "import Platform.{s} as {s}\n", .{ module, module }) };
+                e.diag.fix = .{ .title = try std.fmt.allocPrint(e.a, "Import Platform.{s} as {s}", .{ module, module }), .edits = edits };
+            };
+        };
+        return err;
+    }
+
     pub fn errAtRule(e: *Emitter, text: []const u8, rule: Rule, message: []const u8) Error {
         const err = e.errAtText(text, try std.fmt.allocPrint(e.a, "{s}: {s}", .{ rule.code(), message }));
         e.diag.code = rule.code();

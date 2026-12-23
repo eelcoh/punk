@@ -35,6 +35,17 @@ pub fn helper(snake_name: []const u8) ?Helper {
     return helpers.get(snake_name) orelse numbers.helper(snake_name);
 }
 
+/// The Elm names punk maps to a Roc builtin of another name
+/// (`List.filter` to `List.keep_if`), and the Roc names, in the same order.
+pub fn renamed() struct { []const []const u8, []const []const u8 } {
+    return .{ renames.keys(), renames.values() };
+}
+
+/// The Elm names punk writes a helper for (`List.head`, snake case).
+pub fn helperNames() []const []const u8 {
+    return helpers.keys();
+}
+
 /// The helper called `name` (`punk_list_head`).
 pub fn helperByName(name: []const u8) ?Helper {
     for (helpers.values()) |h| if (std.mem.eql(u8, h.name, name)) return h;

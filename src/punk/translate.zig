@@ -3774,6 +3774,17 @@ pub const Emitter = struct {
                     try e.exposed_aliases.put(e.a, raw, try std.fmt.allocPrint(e.a, "{s}.{s}Alias", .{ imp.alias, own }));
                     continue;
                 };
+                // `Msg(..)`: its tags with arguments can be passed as
+                // functions, as the module's own can (#343).
+                if (std.mem.endsWith(u8, raw, "(..)")) {
+                    const type_name = raw[0 .. raw.len - 4];
+                    var tags = iface.tags.iterator();
+                    while (tags.next()) |tag| {
+                        const n = tag.value_ptr.args.len;
+                        if (n > 0 and std.mem.eql(u8, tag.value_ptr.type_name, type_name) and !e.tag_arity.contains(tag.key_ptr.*))
+                            try e.tag_arity.put(e.a, tag.key_ptr.*, n);
+                    }
+                }
                 if (!std.ascii.isLower(raw[0]) and raw[0] != '_') continue;
                 const qualified = try std.fmt.allocPrint(e.a, "{s}.{s}", .{ imp.alias, raw });
                 try e.checkExposedAt(qualified, raw);
@@ -4319,6 +4330,18 @@ pub const Emitter = struct {
     /// `Ids.LinkId.LinkId` in Roc (the module, the type, the tag), where
     /// punk writes `Ids.LinkId`; a tag of the module's own type stays
     /// `Shape.Circle`.
+    /// How many arguments a tag takes: one of the module's own types, one
+    /// whose tags an import exposes (`Msg(..)`), or one of another module
+    /// by its module (`Catalog.Pressed`), from that module's interface.
+    fn tagArity(e: *Emitter, raw: []const u8) usize {
+        if (e.tag_arity.get(raw)) |n| return n;
+        const dot = std.mem.findScalarLast(u8, raw, '.') orelse return 0;
+        const iface = e.modules.get(raw[0..dot]) orelse return 0;
+        if (iface.kind != .punk) return 0;
+        const tag = iface.tags.get(raw[dot + 1 ..]) orelse return 0;
+        return tag.args.len;
+    }
+
     pub fn tagName(e: *Emitter, raw: []const u8) Error![]const u8 {
         const dot = std.mem.findScalarLast(u8, raw, '.') orelse return raw;
         const module = raw[0..dot];
@@ -4783,7 +4806,7 @@ pub const Emitter = struct {
                 const s = try e.tagName(raw_tag);
                 // A tag with arguments on its own is a function that makes
                 // it: `File.read path Loaded` is `|x| Loaded(x)`.
-                const n = e.tag_arity.get(raw_tag) orelse 0;
+                const n = e.tagArity(raw_tag);
                 if (n == 0) return e.w(s);
                 try e.w("|");
                 for (0..n) |i| try e.buf.print(e.a, "{s}punk_t{d}", .{ if (i > 0) ", " else "", i + 1 });

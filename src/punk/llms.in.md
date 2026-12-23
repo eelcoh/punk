@@ -1403,9 +1403,12 @@ encodeLink value =
 Use `D.errorToString` to turn a decode error into a message.
 
 Decoders: `string int float dec bool null value list keyValuePairs field at index
-maybe nullable oneOf succeed fail map map2 map3 map4 map5 andThen`. Encoders:
+maybe nullable oneOf succeed fail map map2 ... map8 andMap andThen lazy`. Encoders:
 `string int float dec bool null list object dict`, and `E.encode indent value`.
-There is no `andMap`: use `map2` to `map5`, or `andThen`. `Value` (`import
+For more than eight fields, use `D.succeed f |> D.andMap (D.field ...) |> ...`
+with `f` curried by hand, one `fn` in parentheses per field:
+`(fn title = (fn body = { title, body }))`. A recursive decoder refers to
+itself through `D.lazy (fn _ = tree)`. `Value` (`import
 json.Value`) is the JSON tree; `Value.parse : Str -> Result Value Str`.
 Do not compare a `Value` or a `D.Error` with `==` (the compiler hangs); compare
 the encoded text instead.

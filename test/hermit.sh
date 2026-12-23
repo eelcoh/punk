@@ -15,6 +15,10 @@
 # Run from the repo root after `zig build`; needs psql, QEMU, openssl, python3,
 # unshare and rustup.
 set -eu
+# The CI step that runs this script stops it after 10 minutes. Every long
+# wait below ends by this deadline, so a hang still prints its log tail.
+deadline=$(( $(date +%s) + ${HERMIT_DEADLINE_SECONDS:-540} ))
+before_deadline() { [ "$(date +%s)" -lt "$deadline" ]; }
 
 root=$(pwd)
 punk="$root/zig-out/bin/punk"
@@ -163,7 +167,7 @@ pid=$!
 base="http://localhost:$port"
 # The first build (the kernel too) takes minutes; then QEMU boots in seconds.
 up=no
-for _ in $(seq 900); do
+while before_deadline; do
     curl -s -o /dev/null -m 1 "$base/notes" && { up=yes; break; }
     kill -0 "$pid" 2>/dev/null || break
     sleep 1
@@ -753,7 +757,7 @@ log="$work/notes-users.log"
 ) > "$log" 2>&1 &
 pid=$!
 
-for _ in $(seq 900); do
+while before_deadline; do
     if body=$(curl -fsS -m 1 "http://localhost:$port/notes" 2>/dev/null) && [ "$body" = '[]' ]; then
         assert_qemu_cmdline_clean "$port" "$jwt_key" "$jwt_app_pw" "$jwt_owner_pw" "JWT_KEY=" "DATABASE_URL=" "DATABASE_OWNER_URL="
         assert_no_secrets_leaked "$log"

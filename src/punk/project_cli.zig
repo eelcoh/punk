@@ -179,6 +179,15 @@ fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manif
         error.FileNotFound => false,
         else => return err,
     };
+    if (offline and host == .server and manifest.postgres != null) {
+        const version = std.mem.trim(u8, try cwd.readFileAlloc(io, vendor_marker, arena, .limited(256)), " \t\r\n");
+        if (hostSendsQueryIrAsSql(version)) fail(
+            "{s} is the host of punk {s}, which can't run the Postgres queries this punk writes: every query would fail. " ++
+                "Make a new app with this punk, `punk new server --db postgres {s} <another folder>`, and put its .punk/host in place of this one, " ++
+                "with your own changes to it. Or build with punk {s}",
+            .{ host_dir, version, try appName(arena, io, manifest), version },
+        );
+    }
     const project_dir = try std.process.currentPathAlloc(io, arena);
     const entry = try std.fs.path.join(arena, &.{ project_dir, manifest.main.? });
     const env = init.environ_map;
@@ -209,6 +218,29 @@ fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manif
         const argv = try std.mem.concat(arena, []const u8, &.{ &.{executable}, app_args });
         return std.process.replace(io, .{ .argv = argv });
     }
+}
+
+/// Since v0.1.11 the compiler gives a server its Postgres queries as query
+/// IR, which the host renders. The host of an earlier punk (`punk new`
+/// writes the version it is from) sends that text to Postgres as SQL.
+fn hostSendsQueryIrAsSql(version: []const u8) bool {
+    const text = if (std.mem.startsWith(u8, version, "v")) version[1..] else version;
+    var parsed = std.SemanticVersion.parse(text) catch return false;
+    parsed.pre = null;
+    // An unreleased build (release.yml without a tag).
+    if (parsed.major == 0 and parsed.minor == 0 and parsed.patch == 0) return false;
+    return parsed.order(.{ .major = 0, .minor = 1, .patch = 11 }) == .lt;
+}
+
+test "a host from before v0.1.11 can't run query IR" {
+    try std.testing.expect(hostSendsQueryIrAsSql("v0.1.10"));
+    try std.testing.expect(hostSendsQueryIrAsSql("0.1.9"));
+    try std.testing.expect(!hostSendsQueryIrAsSql("v0.1.11"));
+    try std.testing.expect(!hostSendsQueryIrAsSql("v0.1.11-test"));
+    try std.testing.expect(!hostSendsQueryIrAsSql("v0.2.0"));
+    // Not a release.
+    try std.testing.expect(!hostSendsQueryIrAsSql("v0.0.0-1234567"));
+    try std.testing.expect(!hostSendsQueryIrAsSql("main"));
 }
 
 const CargoMessage = struct {

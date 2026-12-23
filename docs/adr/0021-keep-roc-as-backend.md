@@ -1,6 +1,6 @@
 # ADR 0021: Keep Roc as punk-lang's Long-Term Compiler Backend
 
-- **Status**: Accepted (2026-12-11)
+- **Status**: Accepted (2026-12-11). The amendment below on inferred types for arity is Proposed.
 - **Context**: Roadmap goal L ("After Roc", 2026-11-24, design in `stap10-na-roc.md`), [#50](https://github.com/eelcoh/punk/issues/50) and its work streams [#43](https://github.com/eelcoh/punk/issues/43)–[#49](https://github.com/eelcoh/punk/issues/49), robust JSON API priority [#19](https://github.com/eelcoh/punk/issues/19)
 - **Supersedes**: the 2026-11-24 choice of end state N2 (own Rust compiler via Punk Core), recorded only in `stap10-na-roc.md` and roadmap goal L, never as an ADR
 - **Related**: [ADR 0022](0022-toolchain-simplification.md) (toolchain), [ADR 0023](0023-ambit-roc-platforms.md) (ambit as Roc platform foundation), [ADR 0024](0024-query-ir-rendered-by-platform.md) (query DSL as data)
@@ -144,3 +144,139 @@ Reopen L2–L6 (and this ADR) when one of these becomes true:
   Roc stays for the long term.
 - If the decision is reopened later, the design in `stap10-na-roc.md` is the
   starting point; nothing in it is deleted.
+
+## Amendment: inferred types for arity only
+
+- **Status**: Proposed (2026-12-23)
+- **Context**: [#415](https://github.com/eelcoh/punk/issues/415), the spike in
+  [#355](https://github.com/eelcoh/punk/issues/355)
+  ([report](../infer-spike.md)), [#215](https://github.com/eelcoh/punk/issues/215)
+  (currying), [ADR 0029](0029-project-model-and-name-resolution.md) (resolved
+  names)
+
+### Problem
+
+punk's functions are curried, as in Elm, and Roc's are not. The translator
+emulates currying from the syntax: it knows how many parameters a function
+definition, a tag and a builtin take, and writes a closure where fewer
+arguments are given. Two ordinary Elm patterns need more than the syntax:
+
+1. **A function passed where a function of fewer parameters is expected.**
+   `List.map add [1, 2, 3]` with `add : Int -> Int -> Int`. `List.map` asks
+   for `a -> b`, so `b` is `Int -> Int`. The translator writes
+   `List.map([1, 2, 3], add)` and Roc rejects it: `add` takes two arguments.
+2. **A function-typed value called with more arguments than its first
+   arrow takes.** Inside `andMap`, `f : a -> b` where `b` is itself a
+   function; `f x y` is written `f(x, y)`, and Roc rejects it.
+
+The two other cases from the spike, a tag given fewer values than it takes
+and a function in a record field, needed no types and are fixed
+([#413](https://github.com/eelcoh/punk/issues/413),
+[#414](https://github.com/eelcoh/punk/issues/414)).
+
+The spike built a Hindley-Milner checker over punk's own AST
+(`src/punk/infer.zig`). It runs in shadow in CI: on the corpus it accepts 67
+of the 70 programs Roc accepts (the 3 differences are translator rewrites
+it doesn't model), finds the error in 12 of 12 must-fail programs, and knows
+the type of 81% of the names. It types both cases above.
+
+The table above lists "No currying in Roc" as a pain point handled "by arity
+in the translator", and "real currying" as a reason to reopen this ADR. This
+amendment closes most of that gap without reopening the backend choice.
+
+### Decision
+
+1. **The translator may use the checker's types for arity, and for nothing
+   else.** Two rewrites, and only these:
+   - **Wrap.** A function of Roc arity *n*, used as a value at a place
+     whose type is a function of *k* < *n* parameters, is wrapped one
+     parameter at a time: `List.map([1, 2, 3], |x| |y| add(x, y))`.
+   - **Call in steps.** A call of a function-typed value whose type takes
+     fewer parameters in its first arrow than the call gives is written one
+     group at a time: `f(x)(y)`.
+
+   The types decide nothing else: no overloading, no dispatch, no change to
+   names, records, numbers or effects.
+2. **No type, no change.** Where the checker has no type for the place (an
+   unknown name, a structural tag union it doesn't model yet, a translator
+   rewrite such as `Db.runAs!`), the output stays what the translator writes
+   today. The translator never guesses an arity. When the checker finds a
+   type error anywhere in a module, the module is translated as today, and
+   Roc reports the error.
+3. **Only programs Roc rejects today change.** Both rewrites apply only
+   where today's output gives a Roc arity mismatch. A program that builds
+   today translates to the same Roc text, byte for byte. CI checks this:
+   the golden outputs and the corpus are translated with and without the
+   types, and must be identical apart from the new cases in
+   `test/infer/`.
+4. **Roc stays the backend and the final type checker.** Error messages stay
+   Roc's, translated back as today. The checker's own errors are not shown to
+   users; they only switch the rewrites off for that module (point 2).
+5. **The rewrites are switched on only when all of these hold.** Until then
+   the implementation may land, but its output change is off outside its
+   own tests:
+   - The shadow run agrees on the whole corpus: `test/infer/known.txt` is
+     empty, or holds only translator rewrites the checker has a typing rule
+     for.
+   - Structural tag unions are typed (open and closed unions in punk
+     annotations, and Roc's `[OutOfBounds]`-style unions in signatures).
+   - The JSON package's modules are typed.
+   - Types are identified by their resolved symbol
+     ([ADR 0029](0029-project-model-and-name-resolution.md) step d,
+     [#391](https://github.com/eelcoh/punk/issues/391)), not by their last
+     name, and the conformance check's split variants are a second corpus
+     for the shadow run.
+
+### The next step out of the shadow
+
+After arity, the step that matters is for the checker to report type
+errors itself, in Elm's style, before Roc sees the code. That is not decided
+here; it needs its own decision by Eelco. It may be proposed once all of
+these hold:
+
+- **Coverage.** Nearly every name has a type: at least 98% of the corpus's
+  names, with structural tag unions and the JSON package included.
+- **Agreement over time.** The shadow run, on the corpus and the
+  conformance split variants, has agreed with Roc on every CI run of `main`
+  for four weeks in a row, with no unexplained difference.
+- **Message quality.** On the must-fail set, grown to at least 30 programs
+  that cover the error kinds in the spike's table, each of the checker's
+  messages is at least as precise as Roc's (translated back): it points at
+  the same or a better place, and names the types in punk's terms. The
+  comparison is a table in the proposal, as in the spike report.
+
+The numbers (98%, four weeks, 30 programs) are this amendment's proposal and
+can be tuned when the step is proposed. The point is that the checker has a
+stated way out of the shadow, so it does not stay there forever, and that
+each step is earned on measurements. This fits the long-term goal of a typed
+layer of punk's own; it does not reopen the backend choice.
+
+### Consequences
+
+- The row "No currying in Roc" in the pain-point table becomes: currying is
+  emulated from the syntax, and from inferred types where the syntax is not
+  enough (this amendment). Partial application across module boundaries
+  works once the imported module's types are known.
+- The reopen criterion "real currying can't be done on top of Roc" is met
+  on top of Roc, as far as arity goes.
+- The checker moves from an experiment into the compiler path. It must stay
+  cheap: `Builtin.roc` is loaded once per process, not once per file (the
+  spike measured about 50 ms per file, mostly that load).
+- A translator rewrite that the checker doesn't model is a place where no
+  types are used. New rewrites get a typing rule, or are listed in
+  `test/infer/known.txt` with the reason.
+- `llms.txt` says "Functions are curried, as in Elm". The implementation
+  adds the two cases to its examples once the rewrites are on, and until
+  then names them as a known gap.
+
+### Implementation
+
+A separate issue, once this amendment is accepted, after
+[#406](https://github.com/eelcoh/punk/issues/406) and
+[#391](https://github.com/eelcoh/punk/issues/391):
+
+1. The checker records, per call site and per function-valued argument, the
+   expected arity; the translator reads it through the resolver.
+2. The two rewrites, with golden examples for `List.map add xs` and an
+   `andMap` pipeline, and the byte-for-byte check of point 3.
+3. The switch of point 5, on only when its conditions are met.

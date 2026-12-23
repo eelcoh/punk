@@ -138,14 +138,14 @@ can name in `punk.toml`.
 
    **A command-line tool comes from the `cli` platform, not from this one.**
    The `text` platform builds only wasm. A native text-in, text-out binary
-   already works with `cli`, which has `Stdin.read_all!` and builds a native
+   already works with `cli`, which has `Stdin.readAll!` and builds a native
    binary. Put the logic in a shared module, and import it from both a
    `text` app (for the extension or a web page) and a `cli` app whose `Main`
    is a few lines:
 
    ```punk
    main! = fn _ =
-       Stdout.line! (Sequence.render (Stdin.read_all! ()))
+       Stdout.line! (Sequence.render (Stdin.readAll! ()))
    ```
 
    Both builds come from one codebase, and the `text` platform needs no

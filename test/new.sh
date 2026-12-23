@@ -716,7 +716,7 @@ test -f my-links/src/capabilities.json
 
     # A prohibited effect should point to the source before Cargo starts.
     sed -i.bak '
-/^import Platform.Tui$/a\
+/^import Platform\.Tui/a\
 import Platform.File as File
 s/({ count = 0, paused = False }, Cmd.none)/({ count = 0, paused = False }, File.read "example.txt" (fn _ = Tick 0))/
 ' src/Main.punk

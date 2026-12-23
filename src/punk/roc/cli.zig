@@ -138,6 +138,18 @@ fn writePackage(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, pa
     return true;
 }
 
+/// The path of the project's host `build.rs` when it reads
+/// `capabilities.json` only from the old place next to the app: one made by
+/// a `punk new` from before ADR 0029. The new block reads
+/// `manifest.join("../capabilities.json")`, `.punk/capabilities.json`.
+fn oldHost(arena: Allocator, io: std.Io, root: []const u8) Allocator.Error!?[]const u8 {
+    const build_rs = try std.fs.path.join(arena, &.{ root, ".punk", "host", "build.rs" });
+    const text = std.Io.Dir.cwd().readFileAlloc(io, build_rs, arena, .limited(1024 * 1024)) catch return null;
+    if (std.mem.find(u8, text, "capabilities.json") == null) return null;
+    if (std.mem.find(u8, text, "\"../capabilities.json\"") != null) return null;
+    return build_rs;
+}
+
 fn writeCapabilities(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, path: []const u8) Failed!void {
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
@@ -173,7 +185,13 @@ fn writeCapabilities(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Write
     // In the project's `.punk/` (ADR 0029 section 7); the old file next
     // to the app goes.
     const place = try punk.capabilitiesPlace(arena, path, reader);
-    const json_path = place.path;
+    // A host from an earlier `punk new` reads the old place in its
+    // build.rs, and builds with no limits and no query IR when that file
+    // is gone. Its file stays where that host reads it (fail closed).
+    const old_host = try oldHost(arena, io, place.root);
+    const json_path = if (old_host) |_| place.old else place.path;
+    const stale_path = if (old_host) |_| place.path else place.old;
+    if (old_host) |build_rs| try stderr.print("{s} reads capabilities.json from its old place, so it stays in {s}: copy the block that reads .punk/capabilities.json from tools/new/build.rs of this punk into it (ADR 0029), and run `punk check --schema` again to move the file\n", .{ build_rs, place.old });
     const existing: ?[]const u8 = cwd.readFileAlloc(io, json_path, arena, .limited(16 * 1024 * 1024)) catch null;
     if (existing != null and std.mem.eql(u8, existing.?, result.json)) {
         try stdout.print("{s} is up to date\n", .{json_path});
@@ -188,12 +206,12 @@ fn writeCapabilities(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Write
         };
         try stdout.print("{s}: what the program uses: the platform's capabilities, and the tables and collections it reads and changes\n", .{json_path});
     }
-    if (cwd.deleteFile(io, place.old)) {
-        try stdout.print("{s}: deleted; capabilities.json is in {s} now\n", .{ place.old, json_path });
+    if (cwd.deleteFile(io, stale_path)) {
+        try stdout.print("{s}: deleted; capabilities.json is in {s} now\n", .{ stale_path, json_path });
     } else |err| switch (err) {
         error.FileNotFound => {},
         else => {
-            try stderr.print("{s}: cannot delete the old capabilities.json: {s}\n", .{ place.old, @errorName(err) });
+            try stderr.print("{s}: cannot delete the other capabilities.json: {s}\n", .{ stale_path, @errorName(err) });
             return error.Failed;
         },
     }

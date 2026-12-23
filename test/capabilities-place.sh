@@ -31,6 +31,10 @@ assert uses and all(set(u) == {"capability", "code", "file", "line", "column"} f
 assert any(u["capability"] == "log" for u in uses), uses
 ' "$work/uses.json" || fail "check --uses --json is not a list of places"
 
+# --uses on a module of the app: the uses of the whole app.
+"$punk" check --uses src/Store.punk > "$work/uses-module.txt" 2>&1 || { cat "$work/uses-module.txt" >&2; fail "check --uses on a module failed"; }
+cmp -s "$work/uses.txt" "$work/uses-module.txt" || { diff "$work/uses.txt" "$work/uses-module.txt" >&2; fail "check --uses on a module differs from the app's"; }
+
 # The old place only: a warning, and --schema moves the file.
 mv .punk/capabilities.json src/capabilities.json
 "$punk" check --json src/Main.punk > "$work/old.json" 2>&1 || true
@@ -49,4 +53,19 @@ rm .punk/capabilities.json
 [ -f .punk/capabilities.json ] && [ ! -e src/capabilities.json ] || fail "check --schema did not move capabilities.json"
 cmp -s .punk/capabilities.json "$repo/examples/todos/.punk/capabilities.json" || fail "the moved file differs from examples/todos"
 "$punk" check src/Main.punk > "$work/after.txt" 2>&1 || { cat "$work/after.txt" >&2; fail "check failed after the move"; }
+# A host from an earlier `punk new` reads src/capabilities.json in its
+# build.rs: --schema keeps the file there, else that host would build with
+# no limits and no query IR (fail closed).
+cp .punk/host/build.rs "$work/build.rs"
+sed 's|manifest.join("../capabilities.json")|source_dir.join("capabilities.json")|' "$work/build.rs" > .punk/host/build.rs
+cmp -s "$work/build.rs" .punk/host/build.rs && fail "could not make an old-style build.rs"
+"$punk" check --schema src/Main.punk > "$work/old-host.txt" 2>&1 || { cat "$work/old-host.txt" >&2; fail "check --schema failed with an old host"; }
+[ -f src/capabilities.json ] && [ ! -e .punk/capabilities.json ] || { cat "$work/old-host.txt" >&2; fail "check --schema moved the file away from an old host"; }
+grep -q 'reads capabilities.json from its old place' "$work/old-host.txt" || { cat "$work/old-host.txt" >&2; fail "no note about the old host"; }
+cmp -s src/capabilities.json "$repo/examples/todos/.punk/capabilities.json" || fail "the file for the old host differs"
+# With the new block back, the next --schema moves it.
+cp "$work/build.rs" .punk/host/build.rs
+"$punk" check --schema src/Main.punk > "$work/new-host.txt" 2>&1 || { cat "$work/new-host.txt" >&2; fail "check --schema failed"; }
+[ -f .punk/capabilities.json ] && [ ! -e src/capabilities.json ] || fail "check --schema did not move the file for the new host"
+
 echo "capabilities-place: ok"

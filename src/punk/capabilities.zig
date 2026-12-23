@@ -948,8 +948,11 @@ pub const Summary = struct {
 pub const Located = struct { use: Use, file: []const u8, line: u32, col: u32 = 1 };
 
 /// The module a file of the program is (`Domain/Clock.punk` is
-/// `Domain.Clock`).
+/// `Domain.Clock`). `file` is relative to the main module's folder, as
+/// `Located.file` is: modules are in that folder or below it. A path that
+/// leaves it is no module name, so it stays a path.
 pub fn moduleOfFile(a: Allocator, file: []const u8) Allocator.Error![]const u8 {
+    if (std.mem.startsWith(u8, file, "..") or std.fs.path.isAbsolute(file)) return a.dupe(u8, file);
     const stem = if (std.mem.endsWith(u8, file, ".punk")) file[0 .. file.len - ".punk".len] else file;
     const name = try a.dupe(u8, stem);
     std.mem.replaceScalar(u8, name, '/', '.');

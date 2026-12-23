@@ -11,6 +11,9 @@
 #   1. Positive: pg.test signed by throwaway CA + DATABASE_CA + sslmode=verify-full
 #   2. Negative 1: same server, no DATABASE_CA (bundled webpki-roots rejects untrusted CA)
 #   3. Negative 2: cert for other.test, DATABASE_CA set (hostname mismatch rejected)
+#   4. Client certificate (#195): a proxy that requires a client certificate signed
+#      by the CA; DATABASE_CLIENT_CERT and DATABASE_CLIENT_KEY come through the
+#      secret channel, and a certificate without its key fails at startup
 #
 # Run from the repo root after `zig build`; needs psql, QEMU, openssl, python3,
 # unshare and rustup.
@@ -234,6 +237,17 @@ make_server_cert() {
 make_server_cert pg.test pg-test
 make_server_cert other.test other-test
 
+# A client certificate for mutual TLS (#195), signed by the same CA.
+openssl ecparam -name prime256v1 -genkey -noout -out "$work/client.key"
+openssl req -new -key "$work/client.key" -subj "/CN=notes_hermit_app" -out "$work/client.csr"
+printf 'extendedKeyUsage=clientAuth\n' > "$work/client.ext"
+openssl x509 -req -in "$work/client.csr" -CA "$work/ca.pem" -CAkey "$work/ca.key" \
+    -CAcreateserial -sha256 -days 2 -extfile "$work/client.ext" -out "$work/client.pem" 2>/dev/null
+client_cert_b64=$(base64 < "$work/client.pem" | tr -d ' \t\r\n')
+client_key_b64=$(base64 < "$work/client.key" | tr -d ' \t\r\n')
+# A line of the key's PEM body, to look for in logs and command lines.
+client_key_line=$(sed -n 2p "$work/client.key")
+
 ca_b64=$(base64 < "$work/ca.pem" | tr -d ' \t\r\n')
 printf 'nameserver 127.0.0.55\n' > "$work/resolv.conf"
 
@@ -308,6 +322,7 @@ ok_cert, ok_key = sys.argv[2], sys.argv[3]
 bad_cert, bad_key = sys.argv[4], sys.argv[5]
 dns_log = sys.argv[6]
 proxy_log = sys.argv[7]
+client_ca = sys.argv[8]
 
 SSL_REQUEST = b"\x00\x00\x00\x08\x04\xd2\x16\x2f"
 
@@ -392,6 +407,10 @@ def handle_pg_tls(client, ctx, label):
         tls_conn = ctx.wrap_socket(client, server_side=True)
         tls_conn.settimeout(None)
         log_line(proxy_log, f"proxy[{label}]: TLS handshake ok ({tls_conn.version()})")
+        peer = tls_conn.getpeercert()
+        if peer:
+            subject = dict(item for rdn in peer["subject"] for item in rdn)
+            log_line(proxy_log, f"proxy[{label}]: client certificate verified (CN={subject.get('commonName')})")
         upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         upstream.connect(sock_path)
         t1 = threading.Thread(target=pipe, args=(tls_conn, upstream), daemon=True)
@@ -412,9 +431,13 @@ def handle_pg_tls(client, ctx, label):
         except OSError:
             pass
 
-def run_tls_proxy(port, cert, key, label):
+def run_tls_proxy(port, cert, key, label, require_client_cert=False):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(certfile=cert, keyfile=key)
+    if require_client_cert:
+        # Like Postgres' clientcert=verify-ca: no certificate signed by the CA, no connection.
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        ctx.load_verify_locations(cafile=client_ca)
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", port))
@@ -427,6 +450,7 @@ def run_tls_proxy(port, cert, key, label):
 threading.Thread(target=run_dns, daemon=True).start()
 threading.Thread(target=run_tls_proxy, args=(15432, ok_cert, ok_key, "pg.test"), daemon=True).start()
 threading.Thread(target=run_tls_proxy, args=(15433, bad_cert, bad_key, "other.test"), daemon=True).start()
+threading.Thread(target=run_tls_proxy, args=(15434, ok_cert, ok_key, "mtls", True), daemon=True).start()
 
 threading.Event().wait()
 PY
@@ -444,7 +468,7 @@ python3 "$WORK/net_services.py" \
     "$WORK/pg.sock" \
     "$WORK/pg-test.pem" "$WORK/pg-test.key" \
     "$WORK/other-test.pem" "$WORK/other-test.key" \
-    "$WORK/dns.log" "$WORK/proxy.log" &
+    "$WORK/dns.log" "$WORK/proxy.log" "$WORK/ca.pem" &
 svc_pid=$!
 vm_pid=""
 cleanup_ns() {
@@ -456,11 +480,11 @@ trap cleanup_ns EXIT INT TERM
 
 for _ in $(seq 50); do
     grep -q 'listening on 127.0.0.55:53' "$WORK/dns.log" 2>/dev/null && \
-        grep -q 'listening on 127.0.0.1:15433' "$WORK/proxy.log" 2>/dev/null && break
+        grep -q 'listening on 127.0.0.1:15434' "$WORK/proxy.log" 2>/dev/null && break
     sleep 0.1
 done
 grep -q 'listening on 127.0.0.55:53' "$WORK/dns.log"
-grep -q 'listening on 127.0.0.1:15433' "$WORK/proxy.log"
+grep -q 'listening on 127.0.0.1:15434' "$WORK/proxy.log"
 
 assert_no_ca_leaked() {
     logfile=$1
@@ -472,7 +496,7 @@ assert_no_ca_leaked() {
 
 assert_no_secrets_leaked() {
     logfile=$1
-    for secret in "$APP_PW" "$OWNER_PW" "$API_KEY" "bootargs =" "boot_info ="; do
+    for secret in "$APP_PW" "$OWNER_PW" "$API_KEY" "$CLIENT_KEY_B64" "$CLIENT_KEY_LINE" "PRIVATE KEY" "bootargs =" "boot_info ="; do
         if grep -Fq "$secret" "$logfile"; then
             echo "hermit: FAIL: secret or bootarg line ($secret) leaked into $logfile" >&2
             exit 1
@@ -641,10 +665,57 @@ run_negative_tls_test \
     "$WORK/notes-with-ca" \
     15433
 
+echo "=== 5b. Client certificate (#195): DATABASE_CLIENT_CERT and DATABASE_CLIENT_KEY through the secret channel ==="
+export DATABASE_CLIENT_CERT="$CLIENT_CERT_B64" DATABASE_CLIENT_KEY="$CLIENT_KEY_B64"
+HERMIT_SKIP_BUILD=1 HERMIT_BINARY="$WORK/notes-with-ca" PUNK="$PUNK" PORT="$TLS_PORT" API_KEY="$API_KEY" \
+    DATABASE_URL="postgres://notes_hermit_app:$APP_PW@pg.test:15434/notes_hermit_tls?sslmode=verify-full" \
+    DATABASE_OWNER_URL="postgres://$OWNER_AUTH@pg.test:15434/notes_hermit_tls?sslmode=verify-full" \
+    sh unikernel.sh > "$WORK/mtls-ok.log" 2>&1 &
+vm_pid=$!
+unset DATABASE_CLIENT_CERT DATABASE_CLIENT_KEY
+up=no
+for _ in $(seq 90); do
+    curl -s -o /dev/null -m 1 "$base/notes" && { up=yes; break; }
+    kill -0 "$vm_pid" 2>/dev/null || break
+    sleep 1
+done
+if [ "$up" = no ]; then
+    echo "hermit: client certificate test did not come up" >&2
+    echo "--- proxy.log ---"; cat "$WORK/proxy.log" >&2 || true
+    echo "--- vm log ---"; tail -n 80 "$WORK/mtls-ok.log" >&2 || true
+    exit 1
+fi
+assert_ns_cmdline_clean "$TLS_PORT" "$APP_PW" "$OWNER_PW" "$API_KEY" "$CLIENT_KEY_B64" "$CLIENT_KEY_LINE" \
+    "$CLIENT_CERT_B64" "DATABASE_CLIENT_KEY=" "DATABASE_CLIENT_CERT="
+check "the tables are made over mutual TLS" 200 "$(status "$base/notes")"
+check "the proxy verified the client certificate" yes \
+    "$(grep -q 'proxy\[mtls\]: client certificate verified (CN=notes_hermit_app)' "$WORK/proxy.log" && echo yes || echo no)"
+kill "$vm_pid" 2>/dev/null || true
+pkill -f "hostfwd=tcp::$TLS_PORT-" 2>/dev/null || true
+wait "$vm_pid" 2>/dev/null || true
+vm_pid=""
+assert_no_secrets_leaked "$WORK/mtls-ok.log"
+if [ "$failures" -gt 0 ]; then
+    echo "hermit: client certificate test had $failures failure(s)" >&2
+    tail -n 60 "$WORK/mtls-ok.log" >&2 || true
+    exit 1
+fi
+
+echo "=== 5c. A client certificate without its key fails at startup ==="
+export DATABASE_CLIENT_CERT="$CLIENT_CERT_B64"
+run_negative_tls_test \
+    "mtls-no-key" \
+    "requires both a certificate chain and a private key" \
+    "$WORK/mtls-no-key.log" \
+    "$WORK/notes-with-ca" \
+    15434
+unset DATABASE_CLIENT_CERT
+
 echo "hermit: DNS + TLS positive and negative tests passed"
 EOF
 
 WORK="$work" PUNK="$punk" TLS_PORT="$tls_port" CA_B64="$ca_b64" \
+    CLIENT_CERT_B64="$client_cert_b64" CLIENT_KEY_B64="$client_key_b64" CLIENT_KEY_LINE="$client_key_line" \
     OWNER_AUTH="$owner_auth" APP_PW="$app_pw" OWNER_PW="$owner_pw" API_KEY="$api_key" \
     unshare -U -r -m -n sh "$work/run_tls_tests.sh"
 

@@ -1,0 +1,17 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+describe : Maybe Int -> Str
+describe m =
+    case m of
+        Just n ->
+            String.fromInt n
+
+        Nothing ->
+            False
+
+
+main! _ =
+    Stdout.line! (describe Nothing)

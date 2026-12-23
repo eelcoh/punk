@@ -1,0 +1,12 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+evens : List Int -> List Int
+evens xs =
+    List.filter (fn x = x // 2) xs
+
+
+main! _ =
+    Stdout.line! (String.fromInt (List.length (evens [1, 2])))

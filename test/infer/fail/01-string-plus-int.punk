@@ -1,0 +1,12 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+total : Int
+total =
+    1 + "two"
+
+
+main! _ =
+    Stdout.line! (String.fromInt total)

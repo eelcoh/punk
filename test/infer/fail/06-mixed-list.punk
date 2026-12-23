@@ -1,0 +1,11 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+items =
+    [1, "two", 3]
+
+
+main! _ =
+    Stdout.line! (String.fromInt (List.length items))

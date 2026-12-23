@@ -1,0 +1,12 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+first : List Int -> Int
+first xs =
+    List.head xs + 1
+
+
+main! _ =
+    Stdout.line! (String.fromInt (first [1]))

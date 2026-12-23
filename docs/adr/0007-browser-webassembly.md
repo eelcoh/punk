@@ -134,6 +134,7 @@ can name in `punk.toml`.
 
    | Export | What it does |
    | --- | --- |
+   | `punk_abi() -> version` | the version of this contract, `1`; the loader refuses any other |
    | `memory` | the module's memory |
    | `punk_input(len) -> ptr` | allocates room for `len` bytes of UTF-8 input and returns where to write them |
    | `punk_run() -> ptr` | runs `run` on that input; returns where the output's bytes start |
@@ -153,7 +154,23 @@ can name in `punk.toml`.
 
    **One call at a time.** A module instance is not reentrant: `run` is
    pure and synchronous, and the loader never calls it again before it has
-   copied the output and released it.
+   copied the output and released it. A call blocks the thread it runs on;
+   running it in a Worker, to keep a page or the extension host responsive,
+   is the caller's choice, and the loader works the same there.
+
+   **Checked at load.** The loader checks, before the first call, that the
+   module's imports are exactly `env.punk_error`, that it has every export
+   above, and that `punk_abi()` is `1`. Anything else is refused with a
+   `PunkError` that says what is missing or extra: a text module can't
+   reach anything else, and a module built for another contract fails at
+   load, not halfway through a call.
+
+   **Bounds.** The loader refuses input over 64 MiB before it writes
+   anything (`load(bytes, { maxInput })` can lower or raise it). Wasm
+   memory never shrinks, so after a call that grew the memory past 256 MiB
+   the loader replaces the instance, as after a crash: one huge request
+   doesn't keep its memory for the rest of the process. Both numbers are the
+   loader's defaults, not part of the module.
 5. **A crash is a JavaScript error, and the instance is replaced.** A
    `crash`, a failed `expect` in a test build, an integer overflow, a stack
    overflow or an out-of-memory makes the call throw a `PunkError` with the
@@ -173,6 +190,9 @@ can name in `punk.toml`.
    the same output in Node. The host is a small no_std crate in
    `platforms/text/host`: the exports above, `roc_alloc`/`roc_dealloc`/
    `roc_realloc` with a size header, `roc_crashed` calling `punk_error`.
+   `roc_dbg` does nothing (a `dbg` only runs inside an `expect`, rule P102),
+   and `roc_expect_failed` is a crash, through `punk_error` too, so the
+   host has no import of its own beyond that one.
    It is built in the release like the other prebuilt hosts (ADR 0022) and
    shipped as `platforms/text/targets/wasm32/host.wasm`. If it ever needs
    crates (an allocator such as `dlmalloc`), the release links them into one

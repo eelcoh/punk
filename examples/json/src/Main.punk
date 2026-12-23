@@ -91,6 +91,82 @@ show result f =
             "error: ${D.errorToString e}"
 
 
+-- A recursive decoder: `lazy` calls its function only when a value is decoded.
+type Tree
+    = Node Int (List Tree)
+
+
+tree : D.Decoder Tree
+tree =
+    D.map2 Node
+        (D.field "value" D.int)
+        (D.field "children" (D.list (D.lazy (fn _ = tree))))
+
+
+sumTree : Tree -> Int
+sumTree (Node value children) =
+    value + List.sum (List.map sumTree children)
+
+
+-- Nine fields: more than `map8` takes, so `andMap` adds them one at a time.
+type alias Row =
+    { a : Int
+    , b : Int
+    , c : Int
+    , d : Int
+    , e : Int
+    , f : Int
+    , g : Int
+    , h : Int
+    , i : Int
+    }
+
+
+row : D.Decoder Row
+row =
+    D.succeed
+        (fn a =
+            (fn b =
+                (fn c =
+                    (fn d =
+                        (fn e =
+                            (fn f =
+                                (fn g =
+                                    (fn h =
+                                        (fn i = { a, b, c, d, e, f, g, h, i })
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        |> D.andMap (D.field "a" D.int)
+        |> D.andMap (D.field "b" D.int)
+        |> D.andMap (D.field "c" D.int)
+        |> D.andMap (D.field "d" D.int)
+        |> D.andMap (D.field "e" D.int)
+        |> D.andMap (D.field "f" D.int)
+        |> D.andMap (D.field "g" D.int)
+        |> D.andMap (D.field "h" D.int)
+        |> D.andMap (D.field "i" D.int)
+
+
+-- Eight fields fit `map8`.
+octet : D.Decoder (List Int)
+octet =
+    D.map8 (fn a b c d e f g h = [a, b, c, d, e, f, g, h])
+        (D.index 0 D.int)
+        (D.index 1 D.int)
+        (D.index 2 D.int)
+        (D.index 3 D.int)
+        (D.index 4 D.int)
+        (D.index 5 D.int)
+        (D.index 6 D.int)
+        (D.index 7 D.int)
+
+
 inputs : List Str
 inputs =
     [ "{\"name\": \"Ann\", \"age\": 7, \"email\": \"ann@example.com\", \"tags\": [\"a\", \"b\"]}"
@@ -136,6 +212,25 @@ main! _ =
     ["", "nul", "01", "1.", "\"no end", "{\"a\" 1}", "[1,]", "\"\\x\"", "1 2"]
         |> List.map (fn text = "${E.encode 0 (E.string text)} -> ${roundTrip 0 text}")
         |> List.forEach! Stdout.line!
+
+    Stdout.line! "-- lazy, andMap, map8"
+    Stdout.line!
+        (show
+            (D.decodeString tree "{\"value\": 1, \"children\": [{\"value\": 2, \"children\": []}, {\"value\": 3, \"children\": [{\"value\": 4, \"children\": []}]}]}")
+            (fn t = "tree sum ${String.fromInt (sumTree t)}")
+        )
+    Stdout.line!
+        (show
+            (D.decodeString row "{\"a\": 1, \"b\": 2, \"c\": 3, \"d\": 4, \"e\": 5, \"f\": 6, \"g\": 7, \"h\": 8, \"i\": 9}")
+            (fn r = "row ${String.fromInt (r.a + r.b + r.c + r.d + r.e + r.f + r.g + r.h + r.i)} last ${String.fromInt r.i}")
+        )
+    Stdout.line!
+        (show (D.decodeString row "{\"a\": 1, \"b\": 2, \"c\": 3, \"d\": 4, \"e\": 5, \"f\": 6, \"g\": 7, \"h\": 8}") (fn _ = "unexpected"))
+    Stdout.line!
+        (show
+            (D.decodeString octet "[8, 7, 6, 5, 4, 3, 2, 1]")
+            (fn xs = xs |> List.map String.fromInt |> Str.joinWith ",")
+        )
 
     Stdout.line! "-- at, index, keyValuePairs, nullable"
     nestedJson =

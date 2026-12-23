@@ -30,16 +30,19 @@ encodeLink l =
 | Module | What |
 |--------|------|
 | `Value` | the type `Value` (`JNull`, `JBool`, `JNumber Str`, `JString`, `JArray`, `JObject`), `Value.parse : Str -> Result Value Str`, `Value.encode : Int -> Value -> Str` |
-| `Decode` | `Decoder a`, `Error`, `decodeString`, `decodeValue`, `errorToString`; `string int float dec bool null value`; `list keyValuePairs field at index maybe nullable oneOf`; `succeed fail map map2 ... map5 andThen` |
+| `Decode` | `Decoder a`, `Error`, `decodeString`, `decodeValue`, `errorToString`; `string int float dec bool null value`; `list keyValuePairs field at index maybe nullable oneOf`; `succeed fail map map2 ... map8 andMap andThen lazy` |
 | `Encode` | `encode`, `string int float dec bool null list object dict` |
 
 Differences from Elm:
 
 - The modules are `Decode` and `Encode` of the package `json`
   (`import Json.Decode as D`), not `Json.Decode`: Roc reserves the name `Json`.
-- No `D.andMap` pipeline: punk functions take all their arguments at once, so
-  `D.succeed f |> D.andMap ...` doesn't type. Use `map2` to `map5`, nest them,
-  or `andThen` for more fields.
+- `D.andMap` (from `elm-community/json-extra`) needs a function curried by
+  hand, one `fn` in parentheses per field:
+  `D.succeed (fn title = (fn body = { title, body })) |> D.andMap (D.field "title" D.string) |> D.andMap (D.field "body" D.string)`.
+  Up to eight fields, `map2` to `map8` are simpler.
+- `D.lazy (fn _ = tree)` makes a recursive decoder, as in Elm; its function
+  gets `{}` rather than `()`.
 - A number keeps its text (`JNumber "2.5e3"`): `D.int` reads it as a 64-bit
   integer, `D.float` as an `F64` and `D.dec` as an exact `Dec` (`12.50`), so a
   large integer or an amount of money is never rounded.

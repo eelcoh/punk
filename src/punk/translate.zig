@@ -2745,6 +2745,9 @@ pub const Emitter = struct {
     imported_migrations: std.ArrayListUnmanaged(migrate.MigrateDecl) = .empty,
     /// The Mongo collections the imports declare (`Interface.collections`).
     imported_collections: std.ArrayListUnmanaged(mongo_schema.Collection) = .empty,
+    /// For each of `imported_collections`, the import of this module that
+    /// brought it in, where an error about it points.
+    imported_collection_at: std.ArrayListUnmanaged([]const u8) = .empty,
     /// Where an error points when its text is in another module (a table
     /// or migration it declares): the import that brought it in.
     foreign_at: ?[]const u8 = null,
@@ -2786,13 +2789,18 @@ pub const Emitter = struct {
         const own = try mongo_schema.collect(e, items);
         var all: std.ArrayList(mongo_schema.Collection) = .empty;
         try all.appendSlice(e.a, own);
-        for (e.imported_collections.items) |c| {
+        for (e.imported_collections.items, e.imported_collection_at.items) |c, import_at| {
             const seen = for (all.items) |prev| {
                 if (std.mem.eql(u8, prev.name, c.name)) break prev;
             } else null;
             if (seen) |prev| {
                 if (prev.at.ptr == c.at.ptr) continue;
-                const at = if (own.len > 0) own[0].at else c.name;
+                // At this module's own declaration, or else at the import
+                // that brought the second one in.
+                const is_own = for (own) |o| {
+                    if (o.at.ptr == prev.at.ptr) break true;
+                } else false;
+                const at = if (is_own) prev.at else import_at;
                 return e.errAtRule(at, .mongo_schema, try std.fmt.allocPrint(e.a, "the indexes and validator of the collection \"{s}\" are declared in two modules of the program: declare them in one place", .{c.name}));
             }
             try all.append(e.a, c);
@@ -2835,7 +2843,10 @@ pub const Emitter = struct {
             const seen = for (e.imported_collections.items) |prev| {
                 if (std.mem.eql(u8, prev.name, c.name) and prev.at.ptr == c.at.ptr) break true;
             } else false;
-            if (!seen) try e.imported_collections.append(e.a, c);
+            if (!seen) {
+                try e.imported_collections.append(e.a, c);
+                try e.imported_collection_at.append(e.a, at);
+            }
         }
         for (iface.migrations) |m| {
             const seen = for (e.imported_migrations.items) |prev| {

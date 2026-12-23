@@ -1845,6 +1845,16 @@ test "Mongo indexes: declared with the collection, written to mongo.json (P304)"
     const twice = head ++ "import Store exposing (visits)\n\nmine : Mongo.Collection\nmine = Mongo.index [\"day\"] (Mongo.collection \"visits\")\n";
     try std.testing.expectError(error.ParseError, mod.mongoSchemaAt(a, "app/main.punk", twice, null, &diag, split_reader));
     try std.testing.expect(std.mem.find(u8, diag.message, "declared in two modules") != null);
+    // At the app's own declaration of it...
+    try std.testing.expectEqual(@as(u32, @intCast(std.mem.count(u8, twice[0..std.mem.find(u8, twice, "mine =").?], "\n") + 1)), diag.line);
+    // ...or, when both come from imports, at the import of the second.
+    const store2 = "module Store2 exposing (more)\n\nimport Platform.Mongo\n\nmore : Mongo.Collection\nmore = Mongo.index [\"day\"] (Mongo.collection \"visits\")\n";
+    const both = Files{ .entries = try std.mem.concat(a, [2][]const u8, &.{ split.entries, &.{.{ "app/Store2.punk", store2 }} }) };
+    const both_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&both)), .read = Files.read };
+    const imports_twice = head ++ "import Store exposing (visits)\nimport Store2 exposing (more)\n";
+    try std.testing.expectError(error.ParseError, mod.mongoSchemaAt(a, "app/main.punk", imports_twice, null, &diag, both_reader));
+    try std.testing.expect(std.mem.find(u8, diag.message, "declared in two modules") != null);
+    try std.testing.expectEqual(@as(u32, @intCast(std.mem.count(u8, imports_twice[0..std.mem.find(u8, imports_twice, "import Store2").?], "\n") + 1)), diag.line);
 }
 
 test "Mongo validators: the JSON schema of a decoder (P304)" {

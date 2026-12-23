@@ -509,6 +509,16 @@ else
     failed=$((failed + 1))
 fi
 
+# src/punk/builtin_members.zig is generated from the Builtin.roc this punk
+# is built with: after a Roc sync it must follow (#406).
+if python3 src/punk/gen_stdlib.py --members "$root/zig-out/share/roc/Builtin.roc" | cmp -s - src/punk/builtin_members.zig; then
+    echo "ok   builtin_members.zig up to date"
+    passed=$((passed + 1))
+else
+    echo "FAIL builtin_members.zig: run python3 src/punk/gen_stdlib.py --members zig-out/share/roc/Builtin.roc > src/punk/builtin_members.zig"
+    failed=$((failed + 1))
+fi
+
 [ "$update" = yes ] && exit 0
 echo
 echo "$passed passed, $failed failed"

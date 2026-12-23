@@ -14,6 +14,37 @@
 
 const std = @import("std");
 const elm = @import("elm.zig");
+const builtin_members = @import("builtin_members.zig");
+
+/// The builtin modules a program writes names of (`U64.to_str`), whose
+/// members are all known (builtin_members.zig): a name of one of these
+/// that Roc's Builtin.roc doesn't have is an error (ADR 0029 section 2).
+const checked_modules = std.StaticStringMap(void).initComptime(.{
+    .{ "Str", {} },  .{ "List", {} }, .{ "Dict", {} },  .{ "Set", {} },  .{ "Try", {} },
+    .{ "Bool", {} }, .{ "Iter", {} }, .{ "Range", {} }, .{ "Box", {} },  .{ "U8", {} },
+    .{ "U16", {} },  .{ "U32", {} },  .{ "U64", {} },   .{ "U128", {} }, .{ "I8", {} },
+    .{ "I16", {} },  .{ "I32", {} },  .{ "I64", {} },   .{ "I128", {} }, .{ "Dec", {} },
+    .{ "F32", {} },  .{ "F64", {} },
+});
+
+/// What a name of a builtin module is (`U64.to_str`, by its Roc name):
+/// `.unknown` when the module is a checked builtin and has no such member,
+/// `.not_builtin` when the module isn't one of them.
+pub const Member = union(enum) {
+    not_builtin,
+    unknown,
+    /// Its arity; null for a value that is not a function (`I64.highest`).
+    known: ?u8,
+};
+
+pub fn member(roc_name: []const u8) Member {
+    const dot = std.mem.findScalarLast(u8, roc_name, '.') orelse return .not_builtin;
+    const module = roc_name[0..dot];
+    if (!checked_modules.has(module) or !builtin_members.modules.has(module)) return .not_builtin;
+    if (builtin_members.members.get(roc_name)) |arity| return .{ .known = arity };
+    if (table.get(roc_name)) |f| return .{ .known = f.arity };
+    return .unknown;
+}
 
 /// How punkroc's argument order maps to Roc's.
 pub const Order = enum {

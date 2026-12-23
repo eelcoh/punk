@@ -470,14 +470,14 @@ test "fold: inline, and without the list in a pipe" {
         \\        |> fold into { on = True, total = 0 } with step
         \\        |> .total
         \\
-        \\pairs = fold List.indexed xs into 0
+        \\pairs = fold List.reverse xs into 0
         \\    with add
     ,
         \\som = |xs| List.fold(xs, 0, |total, x| total + x)
         \\
         \\run = |instrs| (|punk_record| punk_record.total)(List.fold(instrs, { on: True, total: 0 }, |punk_s1, punk_s2| step(punk_s2, punk_s1)))
         \\
-        \\pairs = List.fold(List.indexed(xs), 0, |punk_s3, punk_s4| add(punk_s4, punk_s3))
+        \\pairs = List.fold(List.rev(xs), 0, |punk_s3, punk_s4| add(punk_s4, punk_s3))
         \\
     );
 }
@@ -489,7 +489,7 @@ test "fold: block form with one and with more accumulators" {
         \\        total + x
         \\
         \\maxIndex xs =
-        \\    fold (i, x) in List.indexed xs into bestI = 0, bestX = 0
+        \\    fold (i, x) in List.reverse xs into bestI = 0, bestX = 0
         \\        if x > bestX then { bestI = i, bestX = x } else {}
         \\
         \\run instrs =
@@ -503,7 +503,7 @@ test "fold: block form with one and with more accumulators" {
     ,
         \\som = |xs| List.fold(xs, 0, |total, x| total + x)
         \\
-        \\max_index = |xs| List.fold(List.indexed(xs), { best_i: 0, best_x: 0 }, |punk_fold1, (i, x)| {
+        \\max_index = |xs| List.fold(List.rev(xs), { best_i: 0, best_x: 0 }, |punk_fold1, (i, x)| {
         \\    { best_x, .. } = punk_fold1
         \\    if x > best_x {
         \\        { ..punk_fold1, best_i: i, best_x: x }
@@ -6786,4 +6786,20 @@ test "interfaces: typeText writes every annotation in examples/ as it is written
         };
     }
     try std.testing.expect(checked > 200);
+}
+
+test "builtins: every member is known, and an unknown one is P702 (ADR 0029 section 2, #406)" {
+    // A member of a number module keeps Roc's order and can be partially applied.
+    try check("f = U64.toStr 3\ng = List.map (U64.pow 2) [ 1, 2 ]\n", "f = U64.to_str(3)\ng = List.map([1, 2], |punk_a1| U64.pow(2, punk_a1))\n");
+    // A name the builtin module doesn't have is punk's error, not Roc's.
+    try checkWithError("f = U64.toText 3\n", 1, "U64 has no toText");
+    try checkWithError("f = List.indexed [ 1 ]\n", 1, "List has no indexed");
+    try checkWithError("f = Str.nope\n", 1, "Str has no nope");
+    // A module of the program with a builtin's name is that module.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = Files{ .entries = &.{.{ "app/Range.punk", "module Range exposing (mine)\n\nmine : Int -> Int\nmine n =\n    n\n" }} };
+    const out = try mod.toRocWith(a, "app/main.punk", "app [main!] { pf: platform \"p.roc\" }\n\nimport Range\n\nf = Range.mine 1\n", .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read });
+    try std.testing.expect(std.mem.find(u8, out, "f = Range.mine(1)") != null);
 }

@@ -3439,6 +3439,12 @@ pub const Emitter = struct {
     fn emitIdent(e: *Emitter, raw: []const u8) Error!void {
         try e.checkExposed(raw);
         const name = stdlib.rocName(try snakeQualified(e.a, raw));
+        // A builtin module's name that Roc doesn't have (#406); a module of
+        // the program or an import of that name is not the builtin.
+        if (std.mem.findScalarLast(u8, name, '.')) |dot| if (!e.modules.contains(name[0..dot])) if (stdlib.member(name) == .unknown) {
+            const raw_dot = std.mem.findScalarLast(u8, raw, '.') orelse dot;
+            return e.errAtRule(raw, .unknown_name, try std.fmt.allocPrint(e.a, "{s} has no {s}", .{ raw[0..raw_dot], raw[raw_dot + 1 ..] }));
+        };
         try e.wFrom(raw, name);
     }
 
@@ -4258,8 +4264,12 @@ pub const Emitter = struct {
                         const order = boundaryOrder(iface.kind, n);
                         return .{ .f = .{ .arity = n, .order = order }, .builtin = order != .none };
                     }
-                    const f = stdlib.lookup(name) orelse return null;
-                    return .{ .f = f, .builtin = true };
+                    if (stdlib.lookup(name)) |f| return .{ .f = f, .builtin = true };
+                    // A builtin outside the Elm-order table keeps Roc's order.
+                    return switch (stdlib.member(name)) {
+                        .known => |arity| if (arity) |n| .{ .f = .{ .arity = n, .order = .none }, .builtin = false } else null,
+                        .unknown, .not_builtin => null,
+                    };
                 }
                 const b = e.lookupBinding(name) orelse return null;
                 const n = b.arity orelse return null;

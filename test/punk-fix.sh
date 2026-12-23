@@ -30,6 +30,15 @@ fi
 grep -q '"code": "P602"' "$work/out.json" || { echo "punk-fix: no P602 warning" >&2; cat "$work/out.json" "$work/err.txt" >&2; exit 1; }
 grep -q '"machineApplicable": true' "$work/out.json" || { echo "punk-fix: the P602 fix is not machine-applicable" >&2; exit 1; }
 
+# A build, as the build.rs of an app from an earlier punk runs it, doesn't
+# warn: the compiler's exit code for a warning would fail it.
+"$punk" build --output="$work/libapp.a" src/Main.punk > "$work/build.txt" 2>&1 || {
+    echo "punk-fix: punk build fails on short import names, which work in this release" >&2
+    cat "$work/build.txt" >&2
+    exit 1
+}
+if grep -q P602 "$work/build.txt"; then echo "punk-fix: punk build reports P602" >&2; exit 1; fi
+
 "$punk" fix > "$work/fix.txt" 2>&1 || { cat "$work/fix.txt" >&2; exit 1; }
 cd - > /dev/null
 if ! diff -ru examples/catalog "$work/app"; then

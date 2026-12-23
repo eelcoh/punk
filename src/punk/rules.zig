@@ -41,7 +41,7 @@
 //! | P709 | a local binding does not shadow a top-level name or an exposed import |
 //!
 //! P602 and P603 are warnings: `punk check` reports them and exits with 2, and
-//! the program still builds and runs.
+//! the program still builds and runs. A build doesn't report them.
 
 /// One rule of the punk check layer.
 pub const Rule = enum {

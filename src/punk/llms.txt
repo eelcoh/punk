@@ -546,11 +546,11 @@ Number functions keep Roc's order: `U64.toStr n`, `U64.fromStr s`,
   "problems": [
     {
       "severity": "error",
-      "code": "roc/name-not-in-scope",
-      "title": "Name Not In Scope",
+      "code": "P708",
+      "title": "Syntax Error",
       "file": "app.punk",
-      "line": 7, "column": 34, "endLine": 7, "endColumn": 44,
-      "message": "Nothing is named notDefined in this scope. ...",
+      "line": 7, "column": 34, "endLine": 7, "endColumn": 35,
+      "message": "There is a syntax error in app.punk.\n\nP708: 'notDefined' is not defined: ...",
       "fix": null
     }
   ]
@@ -588,9 +588,10 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P701` | an import names no module: no `.punk` file of the program has that name, and no package or platform gives it. Check the spelling and the folder |
 | `P702` | a qualified name (`Catalog.entries`) that its module doesn't define |
 | `P703` | a qualified name, or a name in `exposing`, that its module doesn't expose: add it to that module's `exposing` list (`Shape(..)` for the tags) |
-| `P704` | an unqualified name has two meanings: two imports expose it, or an import exposes a name the module defines itself. Take it out of one `exposing` list and qualify it there |
+| `P704` | an unqualified name (a value or a type) has two meanings: two imports expose it, or an import exposes a name the module defines itself. Take it out of one `exposing` list and qualify it there |
 | `P705` | two imports bind the same name: give one of them its own `as` alias |
 | `P707` | the imports go round in a circle (A imports B, which imports A): move what both need into a module of its own |
+| `P708` | a lowercase name without a module in front is not defined: not a local name, not at the top of the module, not in an import's `exposing` list, and not one of Elm's basics (`identity`, `max`, `toInt`). Often a typo: when exactly one name in scope is close, the fix changes it. Tags are not checked (Roc has structural tags), and neither is a module with an import that exposes everything (`exposing (..)`) |
 | `P709` | a local name hides a top-level name or an exposed import (shadowing): rename the local one; the fix does it |
 | `roc/<title>` | a problem the type checker found, such as `roc/type-mismatch`, `roc/name-not-in-scope`, `roc/missing-method` |
 
@@ -617,8 +618,8 @@ instead of `=` in a record, `return`, a `?` after a call (`try` goes in
 front), `->` or commas in an Elm-style `fn`, a misspelt column of a table
 (P403), `Maybe.map` and `Maybe.andThen` on a column of a `leftJoin`, a
 missing `punk.toml` on a `server` app (P503, creating a zero-capability
-manifest), a misspelt name (`roc/name-not-in-scope`, when exactly one name in
-the file is close), a missing `import Platform.X as X` (`roc/does-not-exist`),
+manifest), a misspelt name (P708, or `roc/name-not-in-scope` in a module
+with an `exposing (..)` import, when exactly one name is close), a missing `import Platform.X as X` (`roc/does-not-exist`),
 the annotations of a view written with the deprecated `View` (P601), the
 `as` of an import called by its last part (P602), and the new name of a local
 that hides a top-level one (P709).

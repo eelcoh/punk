@@ -146,10 +146,11 @@ distance a b =
     F64.sqrt (dx * dx + dy * dy)
 ```
 
-Names cannot be shadowed. A local binding or parameter cannot reuse a
-name already in scope, including a top-level name. For example, if a
-module defines `message = "outer"`, then `render message = message`
-reports `duplicate definition` at the parameter in the `.punk` file.
+Names cannot be shadowed, as in Elm. A local binding, parameter or
+pattern variable cannot reuse a top-level name of the module or a name
+brought in by `exposing`. For example, if a module defines
+`message = "outer"`, then `render message = message` is `P709` at the
+parameter, with a fix that renames it (`message1`) and its uses.
 
 Pipelines go line by line. `x |> f a` is `f a x`: the value goes last.
 
@@ -567,8 +568,10 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P701` | an import names no module: no `.punk` file of the program has that name, and no package or platform gives it. Check the spelling and the folder |
 | `P702` | a qualified name (`Catalog.entries`) that its module doesn't define |
 | `P703` | a qualified name, or a name in `exposing`, that its module doesn't expose: add it to that module's `exposing` list (`Shape(..)` for the tags) |
+| `P704` | an unqualified name has two meanings: two imports expose it, or an import exposes a name the module defines itself. Take it out of one `exposing` list and qualify it there |
 | `P705` | two imports bind the same name: give one of them its own `as` alias |
 | `P707` | the imports go round in a circle (A imports B, which imports A): move what both need into a module of its own |
+| `P709` | a local name hides a top-level name or an exposed import (shadowing): rename the local one; the fix does it |
 | `roc/<title>` | a problem the type checker found, such as `roc/type-mismatch`, `roc/name-not-in-scope`, `roc/missing-method` |
 
 `fix` is null, or a change that fixes the problem when there is exactly one

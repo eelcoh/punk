@@ -377,7 +377,8 @@ else
     passed=$((passed + 1))
 fi
 
-# Upstream Roc rejects shadowing. Keep the diagnostic on the original Punk line.
+# Shadowing a top-level name is P709 (as in Elm and upstream Roc), reported
+# by punk itself at the Punk binding.
 cat >"$work/shadowing.punk" <<'EOF'
 app [main!] { Platform: platform "cli" }
 
@@ -407,7 +408,7 @@ check_shadowing() {
     location=$2
     source_line=$3
     if "$roc" check "$work/$name.punk" >"$work/$name.out" 2>&1 ||
-        ! grep -qiF 'duplicate definition' "$work/$name.out" ||
+        ! grep -qF 'P709:' "$work/$name.out" ||
         ! grep -qF "$name.punk:$location" "$work/$name.out" ||
         ! grep -qF "$source_line" "$work/$name.out"; then
         echo "FAIL $name diagnostic points at the Punk binding"

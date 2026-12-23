@@ -31,13 +31,13 @@ index 56191a0..6917097 100644
  newNote =
      D.map2 (fn title body = { title, body })
 -        (D.field "title" D.string)
-+        (D.field "title" (D.string |> D.andThen title))
++        (D.field "title" (D.string |> D.andThen validTitle))
          (D.field "body" D.string)
 
 
 +-- A title: without the whitespace around it, 1 to 100 characters.
-+title : Str -> D.Decoder Str
-+title text =
++validTitle : Str -> D.Decoder Str
++validTitle text =
 +    trimmed =
 +        String.trim text
 +

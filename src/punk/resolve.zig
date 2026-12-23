@@ -1,0 +1,364 @@
+//! Name resolution, the first stage of punk's own front end (ADR 0029).
+//!
+//! This part checks the rules about unqualified names that Elm has and that
+//! punk reports itself, before any Roc is written:
+//!
+//! - P704: an unqualified name has one meaning. Two imports must not expose
+//!   the same name, and an import must not expose a name the module defines
+//!   itself. (Stricter than Elm, which reports the clash only where the name
+//!   is used: ADR 0029 section 4.)
+//! - P709: a local binding (a function argument, a `let`, a pattern in a
+//!   `case`, a lambda argument) does not shadow a top-level definition of
+//!   the module or a name brought in by `exposing` (#273). Where the rename
+//!   is unambiguous the error has a fix that renames the local binding and
+//!   its uses.
+//!
+//! It knows punk's syntax tree only, nothing of Roc.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const t = @import("translate.zig");
+const rules = @import("rules.zig");
+
+const Expr = t.Expr;
+const Pattern = t.Pattern;
+const Block = t.Block;
+const Item = t.Item;
+
+pub const Error = t.Error;
+
+/// Where a name the module can use without qualifying it comes from.
+const Origin = union(enum) {
+    /// A top-level definition of the module: its name in the source.
+    top: []const u8,
+    /// A name in the `exposing` list of an import: the name there, and the
+    /// import's module.
+    import: struct { at: []const u8, module: []const u8 },
+};
+
+const Checker = struct {
+    a: Allocator,
+    src: []const u8,
+    diag: *t.Diagnostic,
+    names: std.StringHashMapUnmanaged(Origin) = .empty,
+
+    fn lineOf(c: *const Checker, text: []const u8) ?u32 {
+        const base = @intFromPtr(c.src.ptr);
+        const at = @intFromPtr(text.ptr);
+        if (at < base or at > base + c.src.len) return null;
+        return @intCast(std.mem.count(u8, c.src[0 .. at - base], "\n") + 1);
+    }
+
+    fn fail(c: *Checker, at: []const u8, rule: rules.Rule, message: []const u8) Error {
+        const base = @intFromPtr(c.src.ptr);
+        const ptr = @intFromPtr(at.ptr);
+        var line: u32 = 1;
+        var col: u32 = 1;
+        if (ptr >= base and ptr <= base + c.src.len) {
+            for (c.src[0 .. ptr - base]) |ch| {
+                if (ch == '\n') {
+                    line += 1;
+                    col = 1;
+                } else col += 1;
+            }
+        }
+        c.diag.* = .{
+            .line = line,
+            .col = col,
+            .message = try std.fmt.allocPrint(c.a, "{s}: {s}", .{ rule.code(), message }),
+            .code = rule.code(),
+        };
+        return error.ParseError;
+    }
+
+    /// The top-level names of the module and the names its imports expose.
+    fn collect(c: *Checker, items: []const Item) Error!void {
+        for (items) |item| switch (item.kind) {
+            .def => |d| if (d.pat.* == .ident) try c.names.put(c.a, d.pat.ident, .{ .top = d.pat.ident }),
+            .anno => |an| if (!c.names.contains(an.name)) try c.names.put(c.a, an.name, .{ .top = an.name }),
+            else => {},
+        };
+        for (items) |item| {
+            if (item.kind != .raw) continue;
+            const imp = t.Emitter.parseImport(item.kind.raw) orelse continue;
+            const list = imp.exposing orelse continue;
+            var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
+            while (names.next()) |name| {
+                if (name.len == 0 or !(std.ascii.isLower(name[0]) or name[0] == '_')) continue;
+                if (c.names.get(name)) |prev| switch (prev) {
+                    .top => |at| return c.fail(name, .ambiguous_name, try std.fmt.allocPrint(c.a, "the import of {s} exposes '{s}', and this module defines '{s}' itself (line {d}): one name has one meaning. Take '{s}' out of the exposing list and write {s}.{s} where you mean the imported one", .{ imp.module, name, name, c.lineOf(at) orelse 0, name, imp.alias, name })),
+                    .import => |other| {
+                        if (std.mem.eql(u8, other.module, imp.module)) continue;
+                        return c.fail(name, .ambiguous_name, try std.fmt.allocPrint(c.a, "both {s} and {s} are imported exposing '{s}' (line {d} and here): one name has one meaning. Expose it from one of them, and write the module's name in front for the other", .{ other.module, imp.module, name, c.lineOf(other.at) orelse 0 }));
+                    },
+                };
+                try c.names.put(c.a, name, .{ .import = .{ .at = name, .module = imp.module } });
+            }
+        }
+    }
+
+    /// P709 when the name a pattern binds is a top-level or imported name.
+    fn bindsAt(c: *Checker, name: []const u8, scope: Scope) Error!void {
+        const origin = c.names.get(name) orelse return;
+        const what = switch (origin) {
+            .top => |at| try std.fmt.allocPrint(c.a, "'{s}' is already defined at the top of this module (line {d})", .{ name, c.lineOf(at) orelse 0 }),
+            .import => |imp| try std.fmt.allocPrint(c.a, "'{s}' is already brought in by the import of {s} (line {d})", .{ name, imp.module, c.lineOf(imp.at) orelse 0 }),
+        };
+        const message = try std.fmt.allocPrint(c.a, "{s}, and a local name can't hide it, as in Elm: give this one another name", .{what});
+        const err = c.fail(name, .shadowing, message);
+        if (try c.renameFix(name, scope)) |fix| c.diag.fix = fix;
+        return err;
+    }
+
+    fn pattern(c: *Checker, p: *const Pattern, scope: Scope) Error!void {
+        switch (p.*) {
+            .ident => |n| try c.bindsAt(n, scope),
+            .tag => |tg| for (tg.args) |sub| try c.pattern(sub, scope),
+            .record => |fields| for (fields) |f| {
+                if (f.pat) |sub| try c.pattern(sub, scope) else try c.bindsAt(f.name, .none);
+            },
+            .list, .tuple => |subs| for (subs) |sub| try c.pattern(sub, scope),
+            .rest => |n| if (n) |name| try c.bindsAt(name, scope),
+            .as_ => |as_| {
+                try c.pattern(as_.pat, scope);
+                try c.bindsAt(as_.name, scope);
+            },
+            .underscore, .literal, .string, .unit => {},
+        }
+    }
+
+    fn block(c: *Checker, b: *const Block) Error!void {
+        for (b.stmts, 0..) |st, i| switch (st.kind) {
+            .def => |d| {
+                // The body of a local function, then the name, which is in
+                // scope for the rest of the block.
+                try c.block(d.body);
+                try c.pattern(d.pat, .{ .rest_of = .{ .block = b, .from = i } });
+            },
+            .anno => {},
+            .expect => |inner| try c.block(inner),
+            .expr => |x| try c.expr(x),
+        };
+        if (b.result) |r| try c.expr(r);
+    }
+
+    fn expr(c: *Checker, x: *const Expr) Error!void {
+        switch (x.*) {
+            .ident, .ident_raw, .upper, .literal, .string, .unit, .underscore => {},
+            .field => |f| try c.expr(f.target),
+            .app => |ap| {
+                try c.expr(ap.func);
+                for (ap.args) |arg| try c.expr(arg);
+            },
+            .binop => |bo| {
+                try c.expr(bo.lhs);
+                try c.expr(bo.rhs);
+            },
+            .neg, .not, .try_, .paren => |inner| try c.expr(inner),
+            .kw => |k| try c.expr(k.arg),
+            .lambda => |l| {
+                for (l.params) |p| try c.pattern(p, .{ .body = l.body });
+                try c.block(l.body);
+            },
+            .if_ => |i| {
+                try c.expr(i.cond);
+                try c.block(i.then);
+                if (i.else_) |e| try c.block(e);
+            },
+            .case => |cs| {
+                try c.expr(cs.subject);
+                for (cs.arms) |arm| {
+                    for (arm.pats) |p| try c.pattern(p, .{ .arm = arm });
+                    if (arm.guard) |g| try c.expr(g);
+                    try c.block(arm.body);
+                }
+            },
+            .list, .tuple => |xs| for (xs) |sub| try c.expr(sub),
+            .record => |r| {
+                if (r.base) |b| try c.expr(b);
+                for (r.fields) |f| if (f.value) |v| try c.expr(v);
+            },
+        }
+    }
+
+    // The fix: rename a local binding and its uses where the scope is clear.
+
+    /// Where a local name is in scope.
+    const Scope = union(enum) {
+        none,
+        body: *const Block,
+        arm: t.Arm,
+        rest_of: struct { block: *const Block, from: usize },
+    };
+
+    /// A fix that renames the local `name` (at its binding) and its uses in
+    /// `scope`. Null when that isn't clearly right: a use inside a string
+    /// (`"${name}"`), a record field written by its name (`{ name }`), or a
+    /// scope it can't tell.
+    fn renameFix(c: *Checker, name: []const u8, scope: Scope) Error!?t.Fix {
+        const new = try c.freshName(name);
+        var uses: std.ArrayList([]const u8) = .empty;
+        try uses.append(c.a, name);
+        const clean = switch (scope) {
+            .none => false,
+            .body => |b| try c.usesInBlock(b, name, &uses),
+            .arm => |arm| blk: {
+                if (arm.guard) |g| if (!try c.usesInExpr(g, name, &uses)) break :blk false;
+                break :blk try c.usesInBlock(arm.body, name, &uses);
+            },
+            .rest_of => |r| blk: {
+                const def = r.block.stmts[r.from].kind.def;
+                // A local function may call itself.
+                if (!try c.usesInBlock(def.body, name, &uses)) break :blk false;
+                for (r.block.stmts[r.from + 1 ..]) |st| if (!try c.usesInStmt(st, name, &uses)) break :blk false;
+                if (r.block.result) |res| if (!try c.usesInExpr(res, name, &uses)) break :blk false;
+                break :blk true;
+            },
+        };
+        if (!clean) return null;
+        const base = @intFromPtr(c.src.ptr);
+        var edits: std.ArrayList(t.Edit) = .empty;
+        for (uses.items) |u| {
+            const at = @intFromPtr(u.ptr);
+            if (at < base or at + u.len > base + c.src.len) return null;
+            const start: u32 = @intCast(at - base);
+            try edits.append(c.a, .{ .start = start, .end = start + @as(u32, @intCast(u.len)), .text = new });
+        }
+        std.mem.sort(t.Edit, edits.items, {}, struct {
+            fn lt(_: void, l: t.Edit, r: t.Edit) bool {
+                return l.start < r.start;
+            }
+        }.lt);
+        for (edits.items[1..], edits.items[0 .. edits.items.len - 1]) |e, prev| if (e.start < prev.end) return null;
+        return .{ .title = try std.fmt.allocPrint(c.a, "Rename the local '{s}' to '{s}'", .{ name, new }), .edits = edits.items };
+    }
+
+    /// `name` with the first number after it that the module doesn't use;
+    /// the `!` of an effectful name stays at the end (`save!` is `save1!`).
+    fn freshName(c: *Checker, name: []const u8) Error![]const u8 {
+        const bang = std.mem.endsWith(u8, name, "!");
+        const stem = if (bang) name[0 .. name.len - 1] else name;
+        var n: u32 = 1;
+        while (true) : (n += 1) {
+            const candidate = try std.fmt.allocPrint(c.a, "{s}{d}{s}", .{ stem, n, if (bang) "!" else "" });
+            if (!containsWord(c.src, candidate)) return candidate;
+        }
+    }
+
+    // Each `uses*` collects the uses of `name` and says whether the rename
+    // is clear (false: a use it can't rename). A pattern that binds `name`
+    // again ends the scope there; it is reported on its own.
+
+    fn usesInBlock(c: *Checker, b: *const Block, name: []const u8, out: *std.ArrayList([]const u8)) Error!bool {
+        for (b.stmts) |st| {
+            if (st.kind == .def and patternBinds(st.kind.def.pat, name)) return true;
+            if (!try c.usesInStmt(st, name, out)) return false;
+        }
+        if (b.result) |r| return c.usesInExpr(r, name, out);
+        return true;
+    }
+
+    fn usesInStmt(c: *Checker, st: t.Stmt, name: []const u8, out: *std.ArrayList([]const u8)) Error!bool {
+        return switch (st.kind) {
+            .def => |d| c.usesInBlock(d.body, name, out),
+            .anno => true,
+            .expect => |inner| c.usesInBlock(inner, name, out),
+            .expr => |x| c.usesInExpr(x, name, out),
+        };
+    }
+
+    fn usesInExpr(c: *Checker, x: *const Expr, name: []const u8, out: *std.ArrayList([]const u8)) Error!bool {
+        switch (x.*) {
+            .ident => |n| if (std.mem.eql(u8, n, name)) try out.append(c.a, n),
+            .ident_raw, .upper, .literal, .unit, .underscore => {},
+            .string => |s| if (containsWord(s, name)) return false,
+            .field => |f| return c.usesInExpr(f.target, name, out),
+            .app => |ap| {
+                if (!try c.usesInExpr(ap.func, name, out)) return false;
+                for (ap.args) |arg| if (!try c.usesInExpr(arg, name, out)) return false;
+            },
+            .binop => |bo| return try c.usesInExpr(bo.lhs, name, out) and try c.usesInExpr(bo.rhs, name, out),
+            .neg, .not, .try_, .paren => |inner| return c.usesInExpr(inner, name, out),
+            .kw => |k| return c.usesInExpr(k.arg, name, out),
+            .lambda => |l| {
+                for (l.params) |p| if (patternBinds(p, name)) return true;
+                return c.usesInBlock(l.body, name, out);
+            },
+            .if_ => |i| {
+                if (!try c.usesInExpr(i.cond, name, out)) return false;
+                if (!try c.usesInBlock(i.then, name, out)) return false;
+                if (i.else_) |e| return c.usesInBlock(e, name, out);
+            },
+            .case => |cs| {
+                if (!try c.usesInExpr(cs.subject, name, out)) return false;
+                arms: for (cs.arms) |arm| {
+                    for (arm.pats) |p| if (patternBinds(p, name)) continue :arms;
+                    if (arm.guard) |g| if (!try c.usesInExpr(g, name, out)) return false;
+                    if (!try c.usesInBlock(arm.body, name, out)) return false;
+                }
+            },
+            .list, .tuple => |xs| for (xs) |sub| if (!try c.usesInExpr(sub, name, out)) return false,
+            .record => |r| {
+                if (r.base) |b| if (!try c.usesInExpr(b, name, out)) return false;
+                for (r.fields) |f| {
+                    if (f.value) |v| {
+                        if (!try c.usesInExpr(v, name, out)) return false;
+                    } else if (std.mem.eql(u8, f.name, name)) return false;
+                }
+            },
+        }
+        return true;
+    }
+};
+
+/// Whether a pattern binds `name`.
+fn patternBinds(p: *const Pattern, name: []const u8) bool {
+    return switch (p.*) {
+        .ident => |n| std.mem.eql(u8, n, name),
+        .tag => |tg| for (tg.args) |sub| {
+            if (patternBinds(sub, name)) break true;
+        } else false,
+        .record => |fields| for (fields) |f| {
+            if (if (f.pat) |sub| patternBinds(sub, name) else std.mem.eql(u8, f.name, name)) break true;
+        } else false,
+        .list, .tuple => |subs| for (subs) |sub| {
+            if (patternBinds(sub, name)) break true;
+        } else false,
+        .rest => |n| if (n) |r| std.mem.eql(u8, r, name) else false,
+        .as_ => |as_| std.mem.eql(u8, as_.name, name) or patternBinds(as_.pat, name),
+        .underscore, .literal, .string, .unit => false,
+    };
+}
+
+/// Whether `word` appears in `text` as a whole name (not inside a longer one).
+fn containsWord(text: []const u8, word: []const u8) bool {
+    var from: usize = 0;
+    while (std.mem.findPos(u8, text, from, word)) |at| {
+        const before_ok = at == 0 or !isNameChar(text[at - 1]);
+        const end = at + word.len;
+        const after_ok = end >= text.len or !isNameChar(text[end]);
+        if (before_ok and after_ok) return true;
+        from = at + 1;
+    }
+    return false;
+}
+
+fn isNameChar(ch: u8) bool {
+    return std.ascii.isAlphanumeric(ch) or ch == '_';
+}
+
+/// Checks P704 and P709 for the module `items` of `src`.
+pub fn checkNames(a: Allocator, src: []const u8, items: []const Item, diag: *t.Diagnostic) Error!void {
+    var c: Checker = .{ .a = a, .src = src, .diag = diag };
+    try c.collect(items);
+    for (items) |item| switch (item.kind) {
+        .def => |d| {
+            // A top-level pattern other than a name binds its names at the
+            // top: nothing to shadow there.
+            try c.block(d.body);
+        },
+        .expect => |b| try c.block(b),
+        .expect_fx => |x| try c.block(x.body),
+        else => {},
+    };
+}

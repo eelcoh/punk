@@ -28,6 +28,7 @@ const query = @import("query.zig");
 const rawsql = @import("rawsql.zig");
 const capabilities = @import("capabilities.zig");
 const migrate = @import("migrate.zig");
+const resolve = @import("resolve.zig");
 const mongo_schema = @import("mongo_schema.zig");
 const platforms = @import("platforms.zig");
 const Allocator = std.mem.Allocator;
@@ -217,6 +218,7 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     const items = try p.parseModule();
     try checkImportAliases(arena, src, items, diag);
+    try resolve.checkNames(arena, src, items, diag);
     try renamePackages(arena, items, resolver);
     const simulations = try exposeSimulations(arena, src, items);
     var queries: std.ArrayList(query.EmittedQuery) = .empty;

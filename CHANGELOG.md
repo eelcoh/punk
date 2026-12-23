@@ -5,6 +5,7 @@
 ### Compiler
 
 - **Name errors fail closed, with codes ([ADR 0029](docs/adr/0029-project-model-and-name-resolution.md), [#387](https://github.com/eelcoh/punk/issues/387)).** An import of a module that isn't there is `P701` (it was Roc's "file not found" for a `.roc` file), and modules that import each other in a circle are `P707`, with the chain of files. The existing errors for a qualified name its module doesn't define or expose, and for two imports with the same alias, now carry the codes `P702`, `P703` and `P705`.
+- **Shadowing is `P709`, reported by punk ([#273](https://github.com/eelcoh/punk/issues/273), [#387](https://github.com/eelcoh/punk/issues/387)).** A function argument, local definition, `case` pattern or lambda argument that reuses a top-level name or a name from `exposing` is `P709` at the local binding, with the line of the other one and a fix that renames the local name and its uses (none when the name is used in a string or a punned record field). It was Roc's `duplicate definition`. An import that exposes a name the module defines itself, or a name another import exposes too, is `P704`.
 
 ### Server API
 

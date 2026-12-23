@@ -2,6 +2,10 @@
 //! shadow type checker (infer.zig) on each file, with the punk modules it
 //! imports, and prints one JSON line per file. It changes nothing; the
 //! shadow run (`test/infer-shadow.py`) compares the verdicts with Roc's.
+//!
+//! EXPERIMENTAL: this command exists for the spike and the CI shadow run.
+//! Its output format may change or the command may go away; don't build on
+//! it.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;

@@ -34,7 +34,7 @@ cost?
   A name that none of these know gets a fresh type variable and is counted
   as unknown, so the checker never guesses a type.
 - `punk-project <compiler> infer FILE...` prints one JSON verdict per
-  file.
+  file. The command is an experiment: its output format may change.
 - `test/infer-shadow.py` runs in CI (`test/ci.sh compiler`). Every program
   in the repository builds with Roc, so the checker must find nothing in
   any of them, except in the files listed in `test/infer/known.txt`. The
@@ -52,7 +52,7 @@ fuzz and must-fail inputs: 70 files, 11,217 lines.
 | Differences, all explained (below) | 3 |
 | Must-fail programs where the checker finds the error | 12 of 12 |
 | Names with a known type | 81.9% (5,713 of 6,979) |
-| Check time, whole corpus, Debug build | 3.7 s (about 50 ms per file, mostly reading `Builtin.roc` again for each file) |
+| Check time, whole corpus, Debug build | 3.7 s (about 50 ms per file, mostly loading `Builtin.roc` into a fresh checker for each file; the file is read once) |
 | Code | `infer.zig` 1,863 lines, prelude 142, CLI 169 |
 
 ### The three differences
@@ -166,8 +166,14 @@ gives.
 - **Translator rewrites** (`Db.runAs!`, queries, `View`) need their own
   typing rules, or the checker must run after them.
 - **Type identity across modules.** A type is known by its last name
-  (`Types.Model` is `Model`). A real version needs resolved symbols, from
-  ADR 0029 step d.
+  (`Types.Model` is `Model`), so two different `Model`s in a split
+  program can unify. A real version needs resolved symbols, from ADR 0029
+  step d. Follow-up: once step d lands, add the conformance check's split
+  variants as a second corpus for the shadow run.
+- **Cost per file.** Each file gets a fresh checker that loads
+  `Builtin.roc` again. Loading it once per process, and copying the
+  builtin environment into each checker, keeps the CI cost flat as the
+  corpus grows.
 
 ## Recommendation
 

@@ -65,7 +65,8 @@ models.
   of the app may import `Platform.*` and calls it as `Main` does. Types
   `Main` exposes to the platform (`Model`, `Msg`) stay in `Main`; pass a
   sibling what it needs (`entryLine : Bool -> Entry -> Element msg`).
-  Check through the main module: `punk check src/Main.punk`.
+  `punk check` on any module checks the whole app (`punk check src/View.punk`
+  checks through `src/Main.punk`).
 
 - Write new views with `Element`. The old `View` module is deprecated:
   `punk check` warns about it (P601), and it goes away in the next release.

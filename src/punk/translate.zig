@@ -3612,8 +3612,24 @@ pub const Emitter = struct {
             const m = name[0..dot];
             if (!e.modules.contains(m) and !e.import_aliases.contains(m) and stdlib.member(name) == .not_builtin and !isBuiltinModule(m))
                 return e.notImported(raw, raw[0 .. std.mem.findScalarLast(u8, raw, '.') orelse raw.len]);
+            // An Elm module that Roc doesn't have (`Maybe`, `Result`): its
+            // names are punk's helpers (elm.zig), so any other name of it
+            // has no symbol and would only reach Roc as "not found".
+            if (!e.modules.contains(m) and !e.import_aliases.contains(m) and isElmOnlyModule(m) and stdlib.member(name) == .not_builtin) {
+                const raw_dot = std.mem.findScalarLast(u8, raw, '.') orelse dot;
+                return e.errAtRule(raw, .unknown_name, try std.fmt.allocPrint(e.a, "{s} has no {s}", .{ raw[0..raw_dot], raw[raw_dot + 1 ..] }));
+            }
         };
         try e.wFrom(raw, name);
+    }
+
+    /// Modules of Elm's core that Roc's builtins don't have: punk gives
+    /// their names as helpers (elm.zig), or maps them to Roc's (`String`
+    /// is `Str`).
+    fn isElmOnlyModule(module: []const u8) bool {
+        const elm_only = [_][]const u8{ "String", "Maybe", "Result", "Char", "Int", "Float", "Num" };
+        for (elm_only) |b| if (std.mem.eql(u8, b, module)) return true;
+        return false;
     }
 
     // currying

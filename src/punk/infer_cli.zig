@@ -57,10 +57,21 @@ pub fn checkFile(a: Allocator, path: []const u8, reader: mod.Reader, builtins: [
         var d = std.Io.Dir.cwd().openDir(fs.io, dir, .{ .iterate = true }) catch null;
         if (d) |*opened| {
             defer opened.close(fs.io);
+            // In name order, so the verdict doesn't depend on the order
+            // the file system lists them in.
+            var names: std.ArrayList([]const u8) = .empty;
             var walk = opened.iterate();
             while (walk.next(fs.io) catch null) |entry| {
                 if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".roc")) continue;
-                const file = try std.fs.path.join(a, &.{ dir, entry.name });
+                try names.append(a, try a.dupe(u8, entry.name));
+            }
+            std.mem.sort([]const u8, names.items, {}, struct {
+                fn lt(_: void, x: []const u8, y: []const u8) bool {
+                    return std.mem.order(u8, x, y) == .lt;
+                }
+            }.lt);
+            for (names.items) |name_| {
+                const file = try std.fs.path.join(a, &.{ dir, name_ });
                 const text = reader.read(reader.ctx, a, file) orelse continue;
                 try c.loadPlatformModule(text);
                 platform_read = true;

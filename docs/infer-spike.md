@@ -51,7 +51,7 @@ fuzz and must-fail inputs: 70 files, 11,217 lines.
 | Programs Roc accepts that the checker also accepts | 67 of 70 |
 | Differences, all explained (below) | 3 |
 | Must-fail programs where the checker finds the error | 12 of 12 |
-| Names with a known type | 81.9% (5,713 of 6,979) |
+| Names with a known type | 81.0% (5,713 of 7,055) |
 | Check time, whole corpus, Debug build | 3.7 s (about 50 ms per file, mostly loading `Builtin.roc` into a fresh checker for each file; the file is read once) |
 | Code | `infer.zig` 1,863 lines, prelude 142, CLI 169 |
 
@@ -67,7 +67,7 @@ know about. None is a bug in either.
 
 ### What is still unknown
 
-Most of the 18% of names without a type fall into these groups:
+Most of the 19% of names without a type fall into these groups:
 
 - **The JSON package's modules** (`Json.Decode as D`, `Json.Encode as E`).
   These are punk modules, but the CLI doesn't resolve the bundled
@@ -165,7 +165,10 @@ gives.
   where one is allowed (`!` names) stays with Roc and punk's own rules.
 - **Translator rewrites** (`Db.runAs!`, queries, `View`) need their own
   typing rules, or the checker must run after them.
-- **Type identity across modules.** A type is known by its last name
+- **Type identity across modules.** A Roc type is known by its module
+  (`HttpCore.Request`, `HttpClient.Request`); a bare name that two
+  platform modules define is left unknown rather than guessed. A punk
+  type is still known by its last name
   (`Types.Model` is `Model`), so two different `Model`s in a split
   program can unify. A real version needs resolved symbols, from ADR 0029
   step d. Follow-up: once step d lands, add the conformance check's split

@@ -120,8 +120,10 @@ pub const Checker = struct {
     builtins: std.StringHashMapUnmanaged([]const u8) = .empty,
     builtin_types: std.StringHashMapUnmanaged(?*Ty) = .empty,
     /// Roc type aliases without parameters (`Request : { ... }`).
-    roc_aliases: std.StringHashMapUnmanaged([]const u8) = .empty,
+    roc_aliases: std.StringHashMapUnmanaged(RocAlias) = .empty,
     roc_alias_types: std.StringHashMapUnmanaged(?*Ty) = .empty,
+    /// Short names of Roc types that two modules define.
+    roc_ambiguous: std.StringHashMapUnmanaged(void) = .empty,
     /// The module each import's alias names (`D` is `Decode`), for the
     /// values of Roc modules (a platform's).
     module_of: std.StringHashMapUnmanaged([]const u8) = .empty,
@@ -185,9 +187,22 @@ pub const Checker = struct {
                 // type on: types are known by their last name, so it is
                 // that type already.
                 const body = std.mem.trim(u8, sig.items, " ");
-                if (std.mem.eql(u8, canonical(body), name) and std.mem.indexOfAny(u8, body, " ({[") == null) continue;
                 try c.known_types.put(c.a, name, {});
-                if (!c.roc_aliases.contains(name)) try c.roc_aliases.put(c.a, name, sig.items);
+                // Known as `Module.Name`, so `HttpCore.Request` and
+                // `HttpClient.Request` stay apart; a signature in the module
+                // finds it by its short name. A bare `Name` elsewhere takes
+                // the first one read.
+                const owner = if (stack.items.len > 0) stack.items[stack.items.len - 1].name else "";
+                const full = try std.mem.concat(c.a, u8, &.{ owner, ".", name });
+                if (!c.roc_aliases.contains(full)) try c.roc_aliases.put(c.a, full, .{ .sig = sig.items, .module = owner });
+                const pass_on = std.mem.eql(u8, canonical(body), name) and std.mem.indexOfAny(u8, body, " ({[") == null;
+                if (!pass_on) {
+                    if (c.roc_aliases.get(name)) |had| {
+                        // Two modules' types by one short name: a bare
+                        // `Name` is then not known, rather than a guess.
+                        if (!std.mem.eql(u8, had.module, owner)) try c.roc_ambiguous.put(c.a, name, {});
+                    } else try c.roc_aliases.put(c.a, name, .{ .sig = sig.items, .module = owner });
+                }
                 continue;
             }
             const module = stack.items[stack.items.len - 1].name;
@@ -227,11 +242,11 @@ pub const Checker = struct {
     /// HttpCore.Request`), parsed when first used.
     fn rocAlias(c: *Checker, name: []const u8) Error!?*Ty {
         if (c.roc_alias_types.get(name)) |ty| return if (ty) |x| try c.instantiate(x) else null;
-        const sig = c.roc_aliases.get(name) orelse return null;
+        const alias = c.roc_aliases.get(name) orelse return null;
         try c.roc_alias_types.put(c.a, name, null); // a cycle ends here
         c.level += 1;
         var vars: TypeVars = .empty;
-        var p: RocSig = .{ .c = c, .src = sig, .vars = &vars };
+        var p: RocSig = .{ .c = c, .src = alias.sig, .vars = &vars, .module = alias.module };
         const parsed = p.whole() catch null;
         c.level -= 1;
         if (parsed) |ty| c.generalize(ty);
@@ -246,7 +261,8 @@ pub const Checker = struct {
         const sig = c.builtins.get(roc_name) orelse return null;
         c.level += 1;
         var vars: TypeVars = .empty;
-        var p: RocSig = .{ .c = c, .src = sig, .vars = &vars };
+        const owner = roc_name[0 .. std.mem.findScalarLast(u8, roc_name, '.') orelse 0];
+        var p: RocSig = .{ .c = c, .src = sig, .vars = &vars, .module = owner };
         const parsed = p.signature() catch null;
         c.level -= 1;
         var ty: ?*Ty = null;
@@ -597,7 +613,21 @@ pub const Checker = struct {
         const name = canonical(head);
         const args = try c.a.alloc(*Ty, args_ast.len);
         for (args_ast, 0..) |x, i| args[i] = try c.fromAst(x, vars, rigid);
-        if (args.len == 0 and !c.aliases.contains(name)) if (try c.rocAlias(name)) |ty| return ty;
+        if (args.len == 0 and !c.aliases.contains(name)) {
+            // `Http.Request`: that module's type, when it has one.
+            if (std.mem.findScalarLast(u8, head, '.')) |d| {
+                const q = head[0..d];
+                const m = if (std.mem.findScalarLast(u8, q, '.')) |e| q[e + 1 ..] else q;
+                const key = try std.mem.concat(c.a, u8, &.{ m, ".", head[d + 1 ..] });
+                if (c.roc_aliases.contains(key)) if (try c.rocAlias(key)) |ty| return ty;
+            }
+            if (c.roc_ambiguous.contains(name)) {
+                c.unknown += 1;
+                try c.unknown_names.put(c.a, name, {});
+                return c.fresh();
+            }
+            if (try c.rocAlias(name)) |ty| return ty;
+        }
         if (!c.known_types.contains(name) and !c.aliases.contains(name)) {
             c.unknown += 1;
             try c.unknown_names.put(c.a, name, {});
@@ -947,7 +977,8 @@ pub const Checker = struct {
         const sig = c.builtins.get(roc_name) orelse return null;
         c.level += 1;
         var vars: TypeVars = .empty;
-        var p: RocSig = .{ .c = c, .src = sig, .vars = &vars };
+        const owner = roc_name[0 .. std.mem.findScalarLast(u8, roc_name, '.') orelse 0];
+        var p: RocSig = .{ .c = c, .src = sig, .vars = &vars, .module = owner };
         const parsed = p.signature() catch null;
         c.level -= 1;
         var ty: ?*Ty = null;
@@ -1698,13 +1729,31 @@ test "infer: recursion and mutual recursion" {
 /// A Roc signature as `Builtin.roc` writes it: `List(a), (a -> b) ->
 /// List(b)`, `where` clauses ignored. Tag unions (`[OutOfBounds]`) are
 /// left open: a fresh variable.
+const RocAlias = struct { sig: []const u8, module: []const u8 };
+
 const RocSig = struct {
     c: *Checker,
     src: []const u8,
     i: usize = 0,
     vars: *Checker.TypeVars,
+    /// The module the signature is in: its own types come first.
+    module: []const u8 = "",
 
     const Fail = Error || error{Syntax};
+
+    /// A Roc alias, by the name the signature writes: `HttpCore.Request`
+    /// as such, a short `Request` as the module's own first.
+    fn alias(p: *RocSig, n: []const u8, canon: []const u8) Error!?*Ty {
+        const a = p.c.a;
+        const key = if (std.mem.findScalarLast(u8, n, '.')) |d| blk: {
+            const head = n[0..d];
+            const m = if (std.mem.findScalarLast(u8, head, '.')) |e| head[e + 1 ..] else head;
+            break :blk try std.mem.concat(a, u8, &.{ m, ".", n[d + 1 ..] });
+        } else try std.mem.concat(a, u8, &.{ p.module, ".", n });
+        if (p.c.roc_aliases.contains(key)) return p.c.rocAlias(key);
+        if (p.c.roc_ambiguous.contains(canon)) return try p.c.fresh();
+        return p.c.rocAlias(canon);
+    }
     const Sig = struct { params: []*Ty, ret: *Ty };
 
     fn signature(p: *RocSig) Fail!Sig {
@@ -1849,7 +1898,7 @@ const RocSig = struct {
         }
         const canon = Checker.canonical(n);
         if (std.mem.eql(u8, canon, "Result") and args.items.len == 2) return p.c.con("Result", args.items);
-        if (args.items.len == 0) if (try p.c.rocAlias(canon)) |x| return x;
+        if (args.items.len == 0) if (try p.alias(n, canon)) |x| return x;
         if (!p.c.known_types.contains(canon) and !std.mem.eql(u8, canon, "Result")) return p.c.fresh();
         return p.c.con(canon, args.items);
     }

@@ -1830,8 +1830,31 @@ test "Mongo indexes: declared with the collection, written to mongo.json (P304)"
     try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.index [\"a\", \"a\"]\n", 5, 47, .mongo_schema);
     try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.index [\"a\"] |> Mongo.unique [\"a\"]\n", 5, 50, .mongo_schema);
     try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.index [\"a\"]\nd = Mongo.collection \"x\" |> Mongo.index [\"b\"]\n", 6, 29, .mongo_schema);
-    // In a module, for now not.
-    try checkRule("module M exposing (c)\n\nimport pf.Mongo\n\nc : Mongo.Collection\nc = Mongo.collection \"x\" |> Mongo.index [\"a\"]\n", 6, 29, .mongo_schema);
+    // In a module of the program: the app's mongo.json holds it, as
+    // schema.sql holds the tables of every module (#388).
+    try translateOk("module M exposing (c)\n\nimport pf.Mongo\n\nc : Mongo.Collection\nc = Mongo.collection \"x\" |> Mongo.index [\"a\"]\n");
+    const store = "module Store exposing (visits)\n\nimport Platform.Mongo\n\nvisits : Mongo.Collection\nvisits = Mongo.index [\"at\"] (Mongo.collection \"visits\")\n";
+    const split = Files{ .entries = try std.mem.concat(a, [2][]const u8, &.{ files.entries, &.{.{ "app/Store.punk", store }} }) };
+    const split_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&split)), .read = Files.read };
+    const app = head ++ "import Store exposing (visits)\n\nlinks : Mongo.Collection\nlinks =\n    Mongo.collection \"links\"\n        |> Mongo.index [\"created\"]\n        |> Mongo.unique [\"owner\", \"url\"]\n";
+    const whole = (try mod.mongoSchemaAt(a, "app/main.punk", app, null, &diag, split_reader)).?;
+    try std.testing.expectEqualStrings(json, whole);
+    const with_split = Files{ .entries = try std.mem.concat(a, [2][]const u8, &.{ split.entries, &.{.{ "app/mongo.json", whole }} }) };
+    _ = try mod.toRocWith(a, "app/main.punk", app, .{ .ctx = @ptrCast(@constCast(&with_split)), .read = Files.read });
+    // A collection declared in two modules is one declaration too many.
+    const twice = head ++ "import Store exposing (visits)\n\nmine : Mongo.Collection\nmine = Mongo.index [\"day\"] (Mongo.collection \"visits\")\n";
+    try std.testing.expectError(error.ParseError, mod.mongoSchemaAt(a, "app/main.punk", twice, null, &diag, split_reader));
+    try std.testing.expect(std.mem.find(u8, diag.message, "declared in two modules") != null);
+    // At the app's own declaration of it...
+    try std.testing.expectEqual(@as(u32, @intCast(std.mem.count(u8, twice[0..std.mem.find(u8, twice, "mine =").?], "\n") + 1)), diag.line);
+    // ...or, when both come from imports, at the import of the second.
+    const store2 = "module Store2 exposing (more)\n\nimport Platform.Mongo\n\nmore : Mongo.Collection\nmore = Mongo.index [\"day\"] (Mongo.collection \"visits\")\n";
+    const both = Files{ .entries = try std.mem.concat(a, [2][]const u8, &.{ split.entries, &.{.{ "app/Store2.punk", store2 }} }) };
+    const both_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&both)), .read = Files.read };
+    const imports_twice = head ++ "import Store exposing (visits)\nimport Store2 exposing (more)\n";
+    try std.testing.expectError(error.ParseError, mod.mongoSchemaAt(a, "app/main.punk", imports_twice, null, &diag, both_reader));
+    try std.testing.expect(std.mem.find(u8, diag.message, "declared in two modules") != null);
+    try std.testing.expectEqual(@as(u32, @intCast(std.mem.count(u8, imports_twice[0..std.mem.find(u8, imports_twice, "import Store2").?], "\n") + 1)), diag.line);
 }
 
 test "Mongo validators: the JSON schema of a decoder (P304)" {
@@ -3114,6 +3137,47 @@ const links_v2 =
     \\    delete nobody
     \\
 ;
+
+test "tables: column types by the imports' own names (ADR 0029, #388)" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const sql = try schemaOf(arena,
+        \\import Platform.Uuid as U
+        \\import Platform.Time as T
+        \\import Json.Value as V
+        \\
+        \\type alias Note =
+        \\    { id : U
+        \\    , created : T.Posix
+        \\    , extra : Maybe V
+        \\    }
+        \\
+        \\table notes : Note
+        \\    key id
+        \\    read everyone
+        \\    insert everyone
+        \\    update nobody
+        \\    delete nobody
+        \\
+    , null);
+    try std.testing.expect(std.mem.find(u8, sql, "-- table notes : id Uuid key, created Posix, extra Maybe Value") != null);
+    try std.testing.expect(std.mem.find(u8, sql, "id uuid PRIMARY KEY") != null);
+    try std.testing.expect(std.mem.find(u8, sql, "created timestamptz NOT NULL") != null);
+    try std.testing.expect(std.mem.find(u8, sql, "extra jsonb") != null);
+    // Another package's Time or Uuid is not the platform's, nor is a
+    // module of the program named like one: P401.
+    const not_columns = [_][]const u8{
+        "import other.Time as T\n\ntype alias Note =\n    { id : Str, at : T.Posix }\n\ntable notes : Note\n    key id\n    read everyone\n",
+        "import other.Uuid as U\n\ntype alias Note =\n    { id : U }\n\ntable notes : Note\n    key id\n    read everyone\n",
+        "import Uuid as U\n\ntype alias Note =\n    { id : U }\n\ntable notes : Note\n    key id\n    read everyone\n",
+    };
+    for (not_columns) |src| {
+        var diag: punk.Diagnostic = .{};
+        try std.testing.expectError(error.ParseError, punk.schema(arena, src, null, &diag));
+        try std.testing.expect(std.mem.startsWith(u8, diag.message, "P401:"));
+    }
+}
 
 test "migrations: a time column, and an own type that holds what was there" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);

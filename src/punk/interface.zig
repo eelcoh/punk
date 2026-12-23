@@ -16,6 +16,7 @@ const Allocator = std.mem.Allocator;
 const query = @import("query.zig");
 const migrate = @import("migrate.zig");
 const translate = @import("translate.zig");
+const mongo_schema = @import("mongo_schema.zig");
 
 /// A type as written in punk (`List Str`, `{ name : Str }`), from punk's
 /// own parser. Interfaces carry these, not Roc's types (ADR 0029 section 3).
@@ -67,6 +68,10 @@ pub const Interface = struct {
     migrations: []const migrate.MigrateDecl = &.{},
     /// The fields of the user that the policies of those tables look at.
     db_user: []const query.UserField = &.{},
+    /// The Mongo collections with indexes or a validator that the module
+    /// and its imports declare, at any depth. The app's `mongo.json` holds
+    /// them all.
+    collections: []const mongo_schema.Collection = &.{},
     /// Set when reading the module led back to a module that was already
     /// being read: the message of the import cycle (P707), which the
     /// importing module reports.

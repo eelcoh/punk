@@ -4,6 +4,7 @@
 
 ### Breaking changes
 
+- **`String.length` counts Unicode code points, not bytes ([#369](https://github.com/eelcoh/punk/issues/369)).** `String.length "café"` is 4 (it was 5) and an emoji is 1. Elm counts UTF-16 units, so text outside the Basic Multilingual Plane still differs from Elm (`"👋"` is 1 here, 2 in Elm). For the byte count, use `Str.countUtf8Bytes`. `String.lines` now also splits on `\r\n` and `\r`, as Elm does, so lines of a Windows file no longer end in `\r`.
 - **`capabilities.json` moves to `.punk/capabilities.json` ([ADR 0029](docs/adr/0029-project-model-and-name-resolution.md), [#390](https://github.com/eelcoh/punk/issues/390)).** `punk check --schema` writes it in the project's `.punk/` folder (still committed), and its `"uses"` lists the modules per capability, without line numbers, so moving code no longer changes it. `punk check --uses` (and `--uses --json`) prints the file, line and column of each use. The next `--schema` run deletes `src/capabilities.json`. For this release the old place still works: `punk check` warns about it (`P603`), and builds read it, with a cargo warning from the host's `build.rs`. Both files at once is the error `P505`. Hosts made with an earlier `punk new` read `src/capabilities.json` in their `build.rs`, so for them `--schema` keeps the file in the old place and says so: copy the block from `tools/new/build.rs` (`.punk/capabilities.json`, old place as fallback) into the host before the next release, then run `--schema` again to move the file.
 
 ### Project
@@ -13,6 +14,7 @@
 
 ### Compiler
 
+- **More of Elm's `String` ([#369](https://github.com/eelcoh/punk/issues/369)).** `String.left`, `right`, `dropLeft`, `dropRight`, `slice` (negative indexes count from the end), `toList`, `uncons` and `indexes` (also `indices`), counting code points. punk has no `Char`: a character is a one-code-point `Str`. See `examples/strings.punk`.
 - **A function in a record field can be called ([#414](https://github.com/eelcoh/punk/issues/414), [#355](https://github.com/eelcoh/punk/issues/355)).** `ops.combine 1 2`, `model.ops.combine x` and `(make 1).combine x` call the field, as in Elm. Roc used to read them as a method call on the record and reject them. Giving the field fewer arguments than it takes needs types and does not work yet.
 - **A tag given fewer values than it takes is a function of the rest ([#413](https://github.com/eelcoh/punk/issues/413), [#355](https://github.com/eelcoh/punk/issues/355)).** With `type Msg = Set Str Int`, `[ Set "a", Set "b" ] : List (Int -> Msg)` now works as in Elm, for a tag of the module and of an imported type (`Msgs.Set "a"`). It used to fail in Roc.
 - **`punk check` on a module of an app checks the app ([#342](https://github.com/eelcoh/punk/issues/342), [ADR 0029](docs/adr/0029-project-model-and-name-resolution.md)).** `punk check src/View.punk` used to check a sibling module on its own, without the app's platform, and gave false Roc errors such as "pf.Element does not exist" (also in VS Code on save). It now checks the app's main module, which checks the sibling in the app's context, and reports each problem in its own file.

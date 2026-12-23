@@ -133,6 +133,20 @@ EOF
             exit 0
         fi ;;
     check)
+        # Warnings that must not fail a build are for `punk check` only (P603).
+        export PUNK_COMMAND=check
+        # Where the app uses each capability (ADR 0029 section 7). For a
+        # module, `punk-project uses` reports its app, as main-of finds it.
+        for arg in "$@"; do
+            if [ "$arg" = --uses ]; then
+                shift
+                for arg do
+                    shift
+                    [ "$arg" = --uses ] || set -- "$@" "$arg"
+                done
+                exec "$prefix/libexec/punk-project" "$compiler" uses "$@"
+            fi
+        done
         # A module of an app is checked through its app, in the app's
         # context (#342, ADR 0029): the app's check covers the module too.
         schema=no
@@ -160,20 +174,6 @@ EOF
     fix)
         shift
         exec "$prefix/libexec/punk-project" "$compiler" fix "$@" ;;
-    check)
-        # Warnings that must not fail a build are for `punk check` only (P603).
-        export PUNK_COMMAND=check
-        # Where the app uses each capability (ADR 0029 section 7).
-        for arg in "$@"; do
-            if [ "$arg" = --uses ]; then
-                shift
-                for arg do
-                    shift
-                    [ "$arg" = --uses ] || set -- "$@" "$arg"
-                done
-                exec "$prefix/libexec/punk-project" "$compiler" uses "$@"
-            fi
-        done ;;
     review)
         exec "$prefix/libexec/punk-review" "$@" ;;
     diff | bump)

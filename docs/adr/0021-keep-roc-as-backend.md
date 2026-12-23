@@ -1,6 +1,6 @@
 # ADR 0021: Keep Roc as punk-lang's Long-Term Compiler Backend
 
-- **Status**: Accepted (2026-12-11). The amendment below on inferred types for arity is Proposed.
+- **Status**: Accepted (2026-12-11). The amendment below on inferred types for arity is Accepted (2026-12-23).
 - **Context**: Roadmap goal L ("After Roc", 2026-11-24, design in `stap10-na-roc.md`), [#50](https://github.com/eelcoh/punk/issues/50) and its work streams [#43](https://github.com/eelcoh/punk/issues/43)–[#49](https://github.com/eelcoh/punk/issues/49), robust JSON API priority [#19](https://github.com/eelcoh/punk/issues/19)
 - **Supersedes**: the 2026-11-24 choice of end state N2 (own Rust compiler via Punk Core), recorded only in `stap10-na-roc.md` and roadmap goal L, never as an ADR
 - **Related**: [ADR 0022](0022-toolchain-simplification.md) (toolchain), [ADR 0023](0023-ambit-roc-platforms.md) (ambit as Roc platform foundation), [ADR 0024](0024-query-ir-rendered-by-platform.md) (query DSL as data)
@@ -147,7 +147,7 @@ Reopen L2–L6 (and this ADR) when one of these becomes true:
 
 ## Amendment: inferred types for arity only
 
-- **Status**: Proposed (2026-12-23)
+- **Status**: Accepted (2026-12-23)
 - **Context**: [#415](https://github.com/eelcoh/punk/issues/415), the spike in
   [#355](https://github.com/eelcoh/punk/issues/355)
   ([report](../infer-spike.md)), [#215](https://github.com/eelcoh/punk/issues/215)

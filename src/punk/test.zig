@@ -1830,8 +1830,31 @@ test "Mongo indexes: declared with the collection, written to mongo.json (P304)"
     try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.index [\"a\", \"a\"]\n", 5, 47, .mongo_schema);
     try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.index [\"a\"] |> Mongo.unique [\"a\"]\n", 5, 50, .mongo_schema);
     try checkRule(head ++ "c = Mongo.collection \"x\" |> Mongo.index [\"a\"]\nd = Mongo.collection \"x\" |> Mongo.index [\"b\"]\n", 6, 29, .mongo_schema);
-    // In a module, for now not.
-    try checkRule("module M exposing (c)\n\nimport pf.Mongo\n\nc : Mongo.Collection\nc = Mongo.collection \"x\" |> Mongo.index [\"a\"]\n", 6, 29, .mongo_schema);
+    // In a module of the program: the app's mongo.json holds it, as
+    // schema.sql holds the tables of every module (#388).
+    try translateOk("module M exposing (c)\n\nimport pf.Mongo\n\nc : Mongo.Collection\nc = Mongo.collection \"x\" |> Mongo.index [\"a\"]\n");
+    const store = "module Store exposing (visits)\n\nimport Platform.Mongo\n\nvisits : Mongo.Collection\nvisits = Mongo.index [\"at\"] (Mongo.collection \"visits\")\n";
+    const split = Files{ .entries = try std.mem.concat(a, [2][]const u8, &.{ files.entries, &.{.{ "app/Store.punk", store }} }) };
+    const split_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&split)), .read = Files.read };
+    const app = head ++ "import Store exposing (visits)\n\nlinks : Mongo.Collection\nlinks =\n    Mongo.collection \"links\"\n        |> Mongo.index [\"created\"]\n        |> Mongo.unique [\"owner\", \"url\"]\n";
+    const whole = (try mod.mongoSchemaAt(a, "app/main.punk", app, null, &diag, split_reader)).?;
+    try std.testing.expectEqualStrings(json, whole);
+    const with_split = Files{ .entries = try std.mem.concat(a, [2][]const u8, &.{ split.entries, &.{.{ "app/mongo.json", whole }} }) };
+    _ = try mod.toRocWith(a, "app/main.punk", app, .{ .ctx = @ptrCast(@constCast(&with_split)), .read = Files.read });
+    // A collection declared in two modules is one declaration too many.
+    const twice = head ++ "import Store exposing (visits)\n\nmine : Mongo.Collection\nmine = Mongo.index [\"day\"] (Mongo.collection \"visits\")\n";
+    try std.testing.expectError(error.ParseError, mod.mongoSchemaAt(a, "app/main.punk", twice, null, &diag, split_reader));
+    try std.testing.expect(std.mem.find(u8, diag.message, "declared in two modules") != null);
+    // At the app's own declaration of it...
+    try std.testing.expectEqual(@as(u32, @intCast(std.mem.count(u8, twice[0..std.mem.find(u8, twice, "mine =").?], "\n") + 1)), diag.line);
+    // ...or, when both come from imports, at the import of the second.
+    const store2 = "module Store2 exposing (more)\n\nimport Platform.Mongo\n\nmore : Mongo.Collection\nmore = Mongo.index [\"day\"] (Mongo.collection \"visits\")\n";
+    const both = Files{ .entries = try std.mem.concat(a, [2][]const u8, &.{ split.entries, &.{.{ "app/Store2.punk", store2 }} }) };
+    const both_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&both)), .read = Files.read };
+    const imports_twice = head ++ "import Store exposing (visits)\nimport Store2 exposing (more)\n";
+    try std.testing.expectError(error.ParseError, mod.mongoSchemaAt(a, "app/main.punk", imports_twice, null, &diag, both_reader));
+    try std.testing.expect(std.mem.find(u8, diag.message, "declared in two modules") != null);
+    try std.testing.expectEqual(@as(u32, @intCast(std.mem.count(u8, imports_twice[0..std.mem.find(u8, imports_twice, "import Store2").?], "\n") + 1)), diag.line);
 }
 
 test "Mongo validators: the JSON schema of a decoder (P304)" {
@@ -6802,4 +6825,40 @@ test "builtins: every member is known, and an unknown one is P702 (ADR 0029 sect
     const fs = Files{ .entries = &.{.{ "app/Range.punk", "module Range exposing (mine)\n\nmine : Int -> Int\nmine n =\n    n\n" }} };
     const out = try mod.toRocWith(a, "app/main.punk", "app [main!] { pf: platform \"p.roc\" }\n\nimport Range\n\nf = Range.mine 1\n", .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read });
     try std.testing.expect(std.mem.find(u8, out, "f = Range.mine(1)") != null);
+}
+
+test "modules: a module exposes names it imports (ADR 0029, #343)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = Files{ .entries = &.{
+        .{ "app/Types.punk", "module Types exposing (Model, Box, init)\n\ntype alias Model =\n    { count : Int }\n\ntype alias Box a =\n    { item : a }\n\ninit : Model\ninit =\n    { count = 0 }\n" },
+        .{ "app/Rest.punk", "module Rest exposing (Model, Box, init, bump)\n\nimport Types exposing (Model, Box, init)\n\nbump : Model -> Model\nbump m =\n    { m | count = m.count + 1 }\n" },
+    } };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+    const has = struct {
+        fn f(o: []const u8, part: []const u8) !void {
+            if (std.mem.find(u8, o, part) == null) {
+                std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ part, o });
+                return error.TestUnexpectedResult;
+            }
+        }
+    }.f;
+    // The module defines what it exposes from an import, as Roc wants.
+    const rest = try mod.toRocWith(a, "app/Rest.punk", fs.entries[1][1], reader);
+    try has(rest, "import Types\n");
+    try has(rest, "Rest := [].{\n    Model : Types.Model\n");
+    try has(rest, "Box a : Types.Box a\n");
+    try has(rest, "init = Types.init\n");
+    // An importer sees them as the module's.
+    const app = "app [main!] { pf: platform \"p.roc\" }\n\nimport Rest exposing (Model, Box)\n\nstart : Box Model\nstart =\n    { item = Rest.bump Rest.init }\n";
+    const out = try mod.toRocWith(a, "app/main.punk", app, reader);
+    try has(out, "import Rest exposing [Model, Box]\n");
+    try has(out, "start : Box(Model)\n");
+    try has(out, "Rest.bump(Rest.init)");
+    // Exposing a name nothing defines or imports is still an error.
+    const bad = Files{ .entries = &.{ fs.entries[0], .{ "app/Rest.punk", "module Rest exposing (Other)\n\nimport Types exposing (Model)\n\nx = 1\n" } } };
+    const bad_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&bad)), .read = Files.read };
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/Rest.punk", bad.entries[1][1], bad_reader));
+    try has((try mod.syntaxError(a, "app/Rest.punk")).?, "the module exposes 'Other', but does not define it");
 }

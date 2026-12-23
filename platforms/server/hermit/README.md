@@ -100,8 +100,11 @@ can switch tasks: the hook reads the interrupted task's TLS (`fs`).
   Without a custom CA, TLS verifies against Mozilla's bundled roots
   (`webpki-roots`), and host names are resolved through Hermit's DNS (`dns`
   kernel feature, covered with TLS verification in `test/hermit.sh`).
-- Postgres client certificates (mTLS): tracked in
-  [#162](https://github.com/eelcoh/punk/issues/162).
+- Postgres client certificates (mTLS): `DATABASE_CLIENT_CERT` and
+  `DATABASE_CLIENT_KEY` (base64 PEM) come through the secret bundle
+  ([ADR 0026](../../../docs/adr/0026-hermit-secret-channel.md), #195), and are
+  covered in `test/hermit.sh` against a proxy that requires a client
+  certificate.
 
 ## MongoDB on Hermit
 

@@ -34,6 +34,7 @@
 
 ### Server API
 
+- **Postgres client certificates on Hermit ([#195](https://github.com/eelcoh/punk/issues/195)).** A unikernel takes `DATABASE_CLIENT_CERT` and `DATABASE_CLIENT_KEY` (base64 PEM, as on Linux) from its secret bundle (ADR 0026) for the app and owner connections. `unikernel.sh` passes them on when they are set, so the key never reaches the kernel command line. A certificate on `-append`, or `sslcert`/`sslkey` (files, which a unikernel lacks), fails at startup. Hosts made with an earlier `punk new` refused client certificates on Hermit; copy the identity lines from `tools/new/server/server/src/hermit.rs` and the two `emit_env_var` lines from `tools/new/server/unikernel-postgres.sh.in`.
 - **Mongo collections can be declared in any module ([#388](https://github.com/eelcoh/punk/issues/388)).** A collection's `Mongo.index`, `Mongo.unique` and `Mongo.validate` can be in any module of the program, not just the app. The app's `mongo.json` holds the collections of the whole program, the same way `schema.sql` holds its tables. Declaring the same collection in two modules is `P304`.
 - **Table columns follow the imports' names ([#388](https://github.com/eelcoh/punk/issues/388)).** A column typed by an import's own name is now a column: `U` with `import Platform.Uuid as U`, `T.Posix` with `import Platform.Time as T`, `V` with `import Json.Value as V`. These used to be `P401`, and a table in another module that used them was `P402` where it was queried. A module of the program called `Uuid` doesn't count.
 

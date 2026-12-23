@@ -62,6 +62,16 @@ pub(crate) fn settings_with_ca_pem(url: &str, ca_pem: Option<&[u8]>) -> Result<S
     settings_with_identity(url, ca_pem.map(CustomCa::Pem), ClientIdentity::default())
 }
 
+/// Like [`settings_with_ca_pem`], with a client identity (base64 PEM, from Hermit's secret
+/// bundle).
+pub(crate) fn settings_with_ca_pem_and_identity(
+    url: &str,
+    ca_pem: Option<&[u8]>,
+    identity: ClientIdentity<'_>,
+) -> Result<Settings, DbError> {
+    settings_with_identity(url, ca_pem.map(CustomCa::Pem), identity)
+}
+
 pub(crate) fn settings_with_ca_and_identity(
     url: &str,
     ca_b64: Option<&str>,
@@ -180,15 +190,12 @@ impl<'a> ClientSources<'a> {
             }
         }
 
-        if cfg!(target_os = "hermit")
-            && (cert_file.is_some()
-                || key_file.is_some()
-                || env.certificate.is_some()
-                || env.private_key.is_some())
-        {
+        // A Hermit image has no files: its identity comes as base64 PEM through the secret
+        // bundle (ADR 0026).
+        if cfg!(target_os = "hermit") && (cert_file.is_some() || key_file.is_some()) {
             return Err(DbError::new(
                 "08000",
-                "client certificates on Hermit wait for the secret channel (see #194)",
+                "sslcert and sslkey name files, and a Hermit image has none: pass DATABASE_CLIENT_CERT and DATABASE_CLIENT_KEY through the secret bundle",
             ));
         }
         let cert = source(

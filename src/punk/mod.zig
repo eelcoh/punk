@@ -120,6 +120,10 @@ pub const Reader = struct {
     /// compiler fails a build on any warning and the host's `build.rs`
     /// warns already (ADR 0029 section 7: the old place works one release).
     warn_old_capabilities: bool = false,
+    /// The version of this punk (its release's `VERSION` file), which
+    /// `capabilities.json` records for the packages that came with it.
+    /// Null for a punk built from source: "dev".
+    punk_version: ?[]const u8 = null,
 };
 
 /// Finds the directory of URL packages for `Reader.packageDir`.
@@ -1072,17 +1076,17 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
             error.OutOfMemory => return error.OutOfMemory,
             // The build reports it (P502).
             error.Invalid => return .{
-                .json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), &.{}, null),
+                .json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), &.{}, null, &.{}, reader.punk_version),
                 .starter = null,
                 .unused = &.{},
                 .queries = queries.items,
                 .located = located.items,
             },
         };
-        const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), parsed.limits, parsed.http);
+        const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), parsed.limits, parsed.http, parsed.packages, reader.punk_version);
         return .{ .json = json, .starter = null, .unused = try capabilities.unused(arena, parsed, summary), .queries = queries.items, .located = located.items };
     }
-    const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), &.{}, null);
+    const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), &.{}, null, &.{}, reader.punk_version);
     const stem = std.fs.path.stem(std.fs.path.basename(dir));
     return .{ .json = json, .starter = try capabilities.starter(arena, if (stem.len > 0 and !std.mem.eql(u8, stem, ".")) stem else "app", summary), .unused = &.{}, .queries = queries.items, .located = located.items };
 }

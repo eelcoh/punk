@@ -83,6 +83,14 @@ while read -r line; do
     run_case "$@"
 done < "$work/cases"
 
+# The app file a punk.toml names: its `main`, by default src/Main.punk
+# for an [app] (ADR 0029).
+manifest_main() {
+    m=$(sed -n 's/^main = "\(.*\)"/\1/p' "$1")
+    if [ -z "$m" ] && grep -q '^\[app\]' "$1"; then m=src/Main.punk; fi
+    echo "$m"
+}
+
 # A server app (on platforms/server) or a terminal app (platforms/tui) can't
 # run here: it is an archive that its Rust crate links and tests (cargo test
 # in its server/ or tui/ folder, on ambit's spec or sim). Here it only has to
@@ -91,7 +99,7 @@ server_apps=$( (cd examples && grep -lE '^app.*platform "(server|tui)"' $(find .
     # An app whose punk.toml says its platform: the file it names.
     for t in $(find . -name punk.toml); do
         grep -qE '^platform = "(server|tui)"' "$t" &&
-            echo "$(dirname "$t")/$(sed -n 's/^main = "\(.*\)"/\1/p' "$t")"
+            echo "$(dirname "$t")/$(manifest_main "$t")"
     done) | sed 's|^\./||' | sort)
 for f in $server_apps; do
     if "$roc" check "examples/$f" > "$work/check" 2>&1; then
@@ -117,7 +125,7 @@ done
 
 # The app in a folder: the file its punk.toml names, or the one with an app header.
 app_in() {
-    main=$(sed -n 's/^main = "\(.*\)"/\1/p' "$1/punk.toml" 2>/dev/null)
+    main=$(manifest_main "$1/punk.toml" 2>/dev/null)
     if [ -n "$main" ]; then
         echo "$1/$main"
     else
@@ -436,7 +444,7 @@ cli_apps=$( (cd examples &&
     grep -lE '^app[[:space:]]*\[' $(find . -type f -name '*.punk')
     for t in $(find . -name punk.toml); do
         grep -qE '^platform = "cli"' "$t" &&
-            echo "$(dirname "$t")/$(sed -n 's/^main = "\(.*\)"/\1/p' "$t")"
+            echo "$(dirname "$t")/$(manifest_main "$t")"
     done) | sed 's|^\./||' | grep -vxF "$server_apps" | sort -u)
 for f in $cli_apps; do
     if ! awk '{print $2}' "$work/cases" | grep -qxF "$f"; then
@@ -472,7 +480,7 @@ fi
 layout_ok=yes
 for t in $(find examples -name punk.toml | sort); do
     dir=$(dirname "$t")
-    main=$(sed -n 's/^main = "\(.*\)"/\1/p' "$t")
+    main=$(manifest_main "$t")
     if [ "$main" != "src/Main.punk" ]; then
         echo "FAIL layout $t: expected main = \"src/Main.punk\", got \"$main\""
         layout_ok=no

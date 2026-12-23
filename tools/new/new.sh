@@ -127,12 +127,15 @@ if [ -f "$here/../../build.zig" ]; then
     # The crate's path dependencies aren't in a container's build: its
     # Dockerfile needs a release (or PUNK_ARCHIVE and a crate on git).
     version=$(git -C "$root" describe --tags --abbrev=0 2>/dev/null || echo v0.0.0)
+    # What .punk/capabilities.json records for json: punk from source.
+    punk_version=dev
     install_sha256=$( (git -C "$root" show "$version:install.sh" 2>/dev/null || cat "$root/install.sh") | hash_stream )
 else
     # An installed punk: <prefix>/share/punk/new/new.sh.
     prefix=$(cd "$here/../../.." && pwd)
     share="$prefix/share/punk"
     version=$(cat "$prefix/VERSION")
+    punk_version=$version
     ambit_rev=$(cat "$here/ambit-rev")
     toolchain="$here/rust-toolchain.toml"
     install_sha256=$(cat "$here/install-sha256" 2>/dev/null || true)
@@ -190,6 +193,7 @@ fill() {
         -e "s|@punk:platforms/server/hermit/vendor/whoami@|$(punk_dep platforms/server/hermit/vendor/whoami)|g" \
         -e "s|@punk:platforms/server/hermit/vendor/hermit-rs/hermit@|$(punk_dep platforms/server/hermit/vendor/hermit-rs/hermit)|g" \
         -e "s|@platform@|$kind|g" \
+        -e "s|@punk-version@|$punk_version|g" \
         -e "s|@postgres@|$postgres|g" \
         -e "s|@mongo@|$mongo|g" \
         -e "s|@project-entry@|$project_entry|g" \
@@ -210,6 +214,11 @@ if [ "$kind" = package ]; then
 else
     fill "$here/$kind/App.punk" "$folder/$project_entry"
     fill "$here/$kind/punk.toml" "$folder/punk.toml"
+    # The name defaults to the folder's (ADR 0029): say it when they differ.
+    if [ "$(basename "$folder")" != "$app" ]; then
+        awk -v name="$app" '{ print } $0 == "[app]" { print "name = \"" name "\"" }' "$folder/punk.toml" > "$folder/punk.toml.tmp" &&
+            mv "$folder/punk.toml.tmp" "$folder/punk.toml"
+    fi
 fi
 fill "$share/templates/$kind/AGENTS.md" "$folder/AGENTS.md"
 if [ "$kind" = server ]; then

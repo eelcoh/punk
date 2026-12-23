@@ -1,5 +1,8 @@
 {
   "platform": "server",
+  "packages": {
+    "Json": { "bundled": "@punk-version@" }
+  },
   "capabilities": {
     "log": true
   },

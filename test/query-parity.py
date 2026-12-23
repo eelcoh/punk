@@ -113,7 +113,8 @@ def app_of(project):
         key, _, value = line.partition("=")
         if key.strip() == "main":
             return project / value.strip().strip('"')
-    raise SystemExit(f"{project}/punk.toml names no main")
+    # An [app] without one has src/Main.punk (ADR 0029).
+    return project / "src/Main.punk"
 
 
 def main(renderer, collector, punk=None):

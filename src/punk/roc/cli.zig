@@ -150,6 +150,18 @@ fn oldHost(arena: Allocator, io: std.Io, root: []const u8) Allocator.Error!?[]co
     return build_rs;
 }
 
+/// The version of this punk: the `VERSION` file of its release, next to
+/// `bin/` and `libexec/`. Null for a punk built from source.
+fn punkVersion(arena: Allocator, io: std.Io) ?[]const u8 {
+    const exe = std.process.executablePathAlloc(io, arena) catch return null;
+    const real = std.Io.Dir.realPathFileAbsoluteAlloc(io, exe, arena) catch exe;
+    const dir = std.fs.path.dirname(real) orelse return null;
+    const file = std.fs.path.resolve(arena, &.{ dir, "..", "VERSION" }) catch return null;
+    const text = std.Io.Dir.cwd().readFileAlloc(io, file, arena, .limited(64)) catch return null;
+    const version = std.mem.trim(u8, text, " \t\r\n");
+    return if (version.len == 0) null else version;
+}
+
 fn writeCapabilities(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, path: []const u8) Failed!void {
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
@@ -160,7 +172,7 @@ fn writeCapabilities(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Write
         return error.Failed;
     };
     var disk: Disk = .{ .io = io };
-    const reader: punk.Reader = .{ .ctx = &disk, .read = Disk.read };
+    const reader: punk.Reader = .{ .ctx = &disk, .read = Disk.read, .punk_version = punkVersion(arena, io) };
     if (!try punk.isAppAt(arena, path, src, reader)) return;
     const dir = std.fs.path.dirname(path) orelse ".";
     const manifest_dir = (try punk.manifestDirForApp(arena, path, reader)) orelse dir;

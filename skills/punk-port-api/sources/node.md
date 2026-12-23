@@ -24,7 +24,6 @@ in `.punk/host/src/lib.rs` (`pub const SETTINGS: &[&str] = &["JWT_KEY", "JWT_ISS
 
 ```toml
 [packages]
-Json = "json"
 Tokens = "https://github.com/eelcoh/punk-jwt/releases/download/v0.1.0/Dpt5H63guS1JC2Ked1dFXsVSk6fJCfN5FEUYSvZGkKFT.tar.zst"
 ```
 

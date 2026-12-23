@@ -1,5 +1,8 @@
 {
   "platform": "tui",
+  "packages": {
+    "Json": { "bundled": "dev" }
+  },
   "capabilities": {
     "tui.commands": ["settings.read", "settings.save", "workspace.status"]
   },

@@ -99,7 +99,7 @@ fn run(init: std.process.Init) !void {
             fail("this project already declares a database capability", .{});
         if (!std.mem.eql(u8, manifest.main orelse "", "src/Main.punk"))
             fail("punk add db expects the scaffold entry src/Main.punk; see the manual database setup guide", .{});
-        const name = manifest.name orelse fail("set [app].name in punk.toml", .{});
+        const name = try appName(arena, io, manifest);
         var buffer: [256]u8 = undefined;
         var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
         try stdout.interface.print("{s}\n", .{name});
@@ -114,7 +114,7 @@ fn run(init: std.process.Init) !void {
     {
         if (manifest.mongo != null) fail("the experimental prebuilt linker supports HTTP and Postgres servers", .{});
         const variant = if (manifest.postgres != null) "postgres" else "http";
-        const path = if (command == .build) try outputPath(arena, manifest) else "";
+        const path = if (command == .build) try outputPath(arena, io, manifest) else "";
         const entry = try std.fmt.allocPrint(arena, "./{s}", .{main_file});
         const prefix = std.fs.path.dirname(std.fs.path.dirname(compiler) orelse
             fail("expected an installed Punk compiler path", .{})) orelse
@@ -133,14 +133,20 @@ fn run(init: std.process.Init) !void {
     if (command == .run) return project_run.runOnce(arena, io, compiler, entry, app_args);
     if (command == .@"test") return std.process.replace(io, .{ .argv = &.{ compiler, command_name, entry } });
 
-    const path = try outputPath(arena, manifest);
+    const path = try outputPath(arena, io, manifest);
     try cwd.createDirPath(io, "build");
     const output = try std.fmt.allocPrint(arena, "--output={s}", .{path});
     return std.process.replace(io, .{ .argv = &.{ compiler, command_name, output, entry } });
 }
 
-fn outputPath(arena: std.mem.Allocator, manifest: capabilities.Manifest) ![]const u8 {
-    const name = manifest.name orelse std.fs.path.stem(manifest.main.?);
+/// `[app] name`, by default the name of the project's folder, where this
+/// runs (ADR 0029 section 6).
+fn appName(arena: std.mem.Allocator, io: std.Io, manifest: capabilities.Manifest) ![]const u8 {
+    return manifest.name orelse std.fs.path.basename(try std.process.currentPathAlloc(io, arena));
+}
+
+fn outputPath(arena: std.mem.Allocator, io: std.Io, manifest: capabilities.Manifest) ![]const u8 {
+    const name = try appName(arena, io, manifest);
     if (std.mem.findAny(u8, name, "/\\\x00") != null or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) {
         fail("[app].name must be a single filename to use as the build output", .{});
     }
@@ -192,7 +198,7 @@ fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manif
         const argv: []const []const u8 = if (offline) &.{ "cargo", "test", "--locked", "--offline" } else &.{ "cargo", "test" };
         return std.process.replace(io, .{ .argv = argv, .environ_map = env });
     }
-    const path = if (command == .build) try outputPath(arena, manifest) else null;
+    const path = if (command == .build) try outputPath(arena, io, manifest) else null;
     const executable = try buildHost(init, host_manifest, host_dir, offline);
     if (path) |output| {
         try cwd.copyFile(executable, cwd, output, io, .{ .make_path = true });

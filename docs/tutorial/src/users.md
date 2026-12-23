@@ -28,7 +28,6 @@ it. Packages come by URL, under `[packages]` in `punk.toml`:
 
 ```toml
 [packages]
-Json = "json"
 Tokens = "https://github.com/eelcoh/punk-jwt/releases/download/v0.1.0/Dpt5H63guS1JC2Ked1dFXsVSk6fJCfN5FEUYSvZGkKFT.tar.zst"
 ```
 

@@ -26,6 +26,8 @@ printf '%s\n' "$help" | grep -q '^  setup '
     cd hello
     "$punk" doctor | grep -F 'CLI projects need only punk.' -i
     test -f punk.toml
+    # The short form (ADR 0029): main, name and json are defaults.
+    ! grep -q '^main = \|^name = \|^Json = ' punk.toml || { echo "new.sh: punk.toml is not in the short form"; exit 1; }
     "$punk" fmt --check src/Main.punk
     "$punk" check --json src/Main.punk
     "$punk" check --schema src/Main.punk

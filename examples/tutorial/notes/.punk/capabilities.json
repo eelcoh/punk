@@ -1,5 +1,8 @@
 {
   "platform": "server",
+  "packages": {
+    "Json": { "bundled": "dev" }
+  },
   "capabilities": {
     "clock": true,
     "random": true,

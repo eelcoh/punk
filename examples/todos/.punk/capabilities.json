@@ -1,5 +1,8 @@
 {
   "platform": "server",
+  "packages": {
+    "Json": { "bundled": "dev" }
+  },
   "capabilities": {
     "log": true,
     "postgres": {

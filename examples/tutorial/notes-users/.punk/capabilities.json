@@ -1,5 +1,9 @@
 {
   "platform": "server",
+  "packages": {
+    "Json": { "bundled": "dev" },
+    "Tokens": { "url": "https://github.com/eelcoh/punk-jwt/releases/download/v0.1.0/Dpt5H63guS1JC2Ked1dFXsVSk6fJCfN5FEUYSvZGkKFT.tar.zst", "hash": "Dpt5H63guS1JC2Ked1dFXsVSk6fJCfN5FEUYSvZGkKFT" }
+  },
   "capabilities": {
     "clock": true,
     "random": true,

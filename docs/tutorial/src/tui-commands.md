@@ -36,13 +36,9 @@ were asked for, as a disk wants.
 list doesn't have is an error (P501), and so is a job written as a plain
 command. A name is lowercase words with dots between them.
 
-The commands talk JSON, so the app also needs the `json` package. Add it to
-`punk.toml`, and set `clock = false`, because the catalog has no timer:
-
-```toml
-[packages]
-Json = "json"
-```
+The commands talk JSON, with the `json` package that comes with punk, so
+`punk.toml` needs no `[packages]` for it. The catalog has no timer, so take
+`clock = true` out of `[capabilities]`: what is not listed is denied.
 
 ## Three modules
 

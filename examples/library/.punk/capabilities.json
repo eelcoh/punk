@@ -1,5 +1,8 @@
 {
   "platform": "tui",
+  "packages": {
+    "Json": { "bundled": "dev" }
+  },
   "capabilities": {
     "files": "read",
     "tui.commands": ["books.copy"]

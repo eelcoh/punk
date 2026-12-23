@@ -77,7 +77,7 @@ pub fn syntaxReport(gpa: Allocator, path: []const u8) Allocator.Error!?Report {
     const col = position.next() orelse "?";
     const capability_error = std.mem.startsWith(u8, message, "P501:");
     const missing_manifest = std.mem.startsWith(u8, message, "P503:");
-    const stale_queries = std.mem.startsWith(u8, message, "P504:");
+    const stale_queries = std.mem.startsWith(u8, message, "P504:") or std.mem.startsWith(u8, message, "P505:");
     const title = if (capability_error) "Capability Denied" else if (missing_manifest) "Missing Manifest" else if (stale_queries) "Stale Query Manifest" else "Syntax Error";
     const explanation = if (capability_error) "The project restricts an operation in " else if (missing_manifest) "A server app requires a punk.toml next to " else if (stale_queries) "Regenerate capabilities.json for " else "There is a syntax error in ";
     var report = try Report.initWithPath(gpa, title, explanation, path, ".", .fatal);
@@ -121,6 +121,7 @@ fn warningReportFor(report: *const Report) Allocator.Error!?Report {
 fn codeOfMarker(marker: []const u8) ?[]const u8 {
     if (std.mem.eql(u8, marker, "punk_p601_view")) return "P601";
     if (std.mem.eql(u8, marker, "punk_p602_import")) return "P602";
+    if (std.mem.eql(u8, marker, "punk_p603_capabilities")) return "P603";
     return null;
 }
 
@@ -138,9 +139,10 @@ fn punkFileOf(doc: *const Document) ?[]const u8 {
 /// The report of a warning about the `.punk` file `path` (a P6xx rule,
 /// rules.zig): it shows the line, and the file still builds.
 pub fn warningReport(gpa: Allocator, path: []const u8, w: punk.Warning) Allocator.Error!Report {
-    const short = std.mem.eql(u8, w.code, "P602");
-    var report = if (short)
+    var report = if (std.mem.eql(u8, w.code, "P602"))
         try Report.initWithPath(gpa, "Short Import Name", "An import is used by a short name in ", path, ".", .warning)
+    else if (std.mem.eql(u8, w.code, "P603"))
+        try Report.initWithPath(gpa, "Old Capabilities File", "The capabilities.json of this app is in its old place, for ", path, ".", .warning)
     else
         try Report.initWithPath(gpa, "Deprecated", "There is a deprecated part of a platform in ", path, ".", .warning);
     errdefer report.deinit();

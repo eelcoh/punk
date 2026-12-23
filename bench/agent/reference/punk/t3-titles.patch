@@ -1,5 +1,17 @@
+diff --git a/.punk/capabilities.json b/.punk/capabilities.json
+index e34c4e0..27a88e8 100644
+--- a/.punk/capabilities.json
++++ b/.punk/capabilities.json
+@@ -14,6 +14,7 @@
+   "postgres_query_ir": [
+     "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":false,\"order\":{\"column\":\"created\",\"descending\":true}}",
+     "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":true,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
++    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":true,\"predicate\":{\"expression\":{\"binary\":{\"op\":\"and\",\"left\":{\"binary\":{\"op\":\"eq\",\"left\":{\"column\":\"owner\"},\"right\":{\"parameter\":{\"slot\":1,\"type\":\"str\",\"nullable\":false}}}},\"right\":{\"binary\":{\"op\":\"eq\",\"left\":{\"column\":\"title\"},\"right\":{\"parameter\":{\"slot\":2,\"type\":\"str\",\"nullable\":false}}}}}},\"grouped\":false}}",
+     "{\"version\":1,\"operation\":\"delete\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
+     "{\"version\":1,\"operation\":\"insert\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"slots\":[1,2,3,4,5],\"ignore_conflict\":false}"
+   ],
 diff --git a/src/Main.punk b/src/Main.punk
-index 56191a0..6917097 100644
+index f4d03ac..31636ce 100644
 --- a/src/Main.punk
 +++ b/src/Main.punk
 @@ -23,6 +23,8 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
@@ -129,47 +141,3 @@ index 56191a0..6917097 100644
  -- The migration of the chapter on users: notes made before version 3 of
  -- `schema.sql` get the owner "", nobody: everyone reads them, and no user
  -- can remove them.
-diff --git a/src/capabilities.json b/src/capabilities.json
-index b78b363..37d7347 100644
---- a/src/capabilities.json
-+++ b/src/capabilities.json
-@@ -14,22 +14,26 @@
-   "postgres_query_ir": [
-     "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":false,\"order\":{\"column\":\"created\",\"descending\":true}}",
-     "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":true,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
-+    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":true,\"predicate\":{\"expression\":{\"binary\":{\"op\":\"and\",\"left\":{\"binary\":{\"op\":\"eq\",\"left\":{\"column\":\"owner\"},\"right\":{\"parameter\":{\"slot\":1,\"type\":\"str\",\"nullable\":false}}}},\"right\":{\"binary\":{\"op\":\"eq\",\"left\":{\"column\":\"title\"},\"right\":{\"parameter\":{\"slot\":2,\"type\":\"str\",\"nullable\":false}}}}}},\"grouped\":false}}",
-     "{\"version\":1,\"operation\":\"delete\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
-     "{\"version\":1,\"operation\":\"insert\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"slots\":[1,2,3,4,5],\"ignore_conflict\":false}"
-   ],
-   "uses": [
--    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 94 },
--    { "capability": "postgres notes read", "code": "Db.first", "file": "Main.punk", "line": 101 },
--    { "capability": "postgres notes delete", "code": "Db.delete", "file": "Main.punk", "line": 108 },
--    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 209 },
--    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 213 },
--    { "capability": "log", "code": "Log.info!", "file": "Main.punk", "line": 332 },
--    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 379 },
--    { "capability": "clock", "code": "Uuid.generate!", "file": "Main.punk", "line": 387 },
--    { "capability": "random", "code": "Uuid.generate!", "file": "Main.punk", "line": 387 },
--    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 395 },
--    { "capability": "postgres notes insert", "code": "Db.insert", "file": "Main.punk", "line": 395 },
--    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 402 },
--    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 413 }
-+    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 96 },
-+    { "capability": "postgres notes read", "code": "Db.first", "file": "Main.punk", "line": 103 },
-+    { "capability": "postgres notes read", "code": "Db.first", "file": "Main.punk", "line": 111 },
-+    { "capability": "postgres notes delete", "code": "Db.delete", "file": "Main.punk", "line": 118 },
-+    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 240 },
-+    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 244 },
-+    { "capability": "log", "code": "Log.info!", "file": "Main.punk", "line": 363 },
-+    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 410 },
-+    { "capability": "clock", "code": "Uuid.generate!", "file": "Main.punk", "line": 418 },
-+    { "capability": "random", "code": "Uuid.generate!", "file": "Main.punk", "line": 418 },
-+    { "capability": "postgres", "code": "Db.transactionAs!", "file": "Main.punk", "line": 425 },
-+    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 431 },
-+    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 437 },
-+    { "capability": "postgres notes insert", "code": "Db.insert", "file": "Main.punk", "line": 437 },
-+    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 444 },
-+    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 455 }
-   ]
- }

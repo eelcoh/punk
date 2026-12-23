@@ -17,19 +17,13 @@
     "{\"version\":1,\"operation\":\"delete\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
     "{\"version\":1,\"operation\":\"insert\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"slots\":[1,2,3,4,5],\"ignore_conflict\":false}"
   ],
-  "uses": [
-    { "capability": "postgres notes read", "code": "Db.all", "file": "Main.punk", "line": 94 },
-    { "capability": "postgres notes read", "code": "Db.first", "file": "Main.punk", "line": 101 },
-    { "capability": "postgres notes delete", "code": "Db.delete", "file": "Main.punk", "line": 108 },
-    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 209 },
-    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 213 },
-    { "capability": "log", "code": "Log.info!", "file": "Main.punk", "line": 332 },
-    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 379 },
-    { "capability": "clock", "code": "Uuid.generate!", "file": "Main.punk", "line": 387 },
-    { "capability": "random", "code": "Uuid.generate!", "file": "Main.punk", "line": 387 },
-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 395 },
-    { "capability": "postgres notes insert", "code": "Db.insert", "file": "Main.punk", "line": 395 },
-    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 402 },
-    { "capability": "postgres", "code": "Db.runAs!", "file": "Main.punk", "line": 413 }
-  ]
+  "uses": {
+    "clock": ["Main"],
+    "log": ["Main"],
+    "postgres": ["Main"],
+    "postgres notes delete": ["Main"],
+    "postgres notes insert": ["Main"],
+    "postgres notes read": ["Main"],
+    "random": ["Main"]
+  }
 }

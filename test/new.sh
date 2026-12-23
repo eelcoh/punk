@@ -411,7 +411,7 @@ check_scaffold_lock() (
     sed -n '1p' .punk/scaffold.lock | grep -q '^version [^ ]'
     grep -q '  \.punk/host/Cargo.toml$' .punk/scaffold.lock
     grep -qF "  .punk/host/build.rs" .punk/scaffold.lock
-    if grep -Eq '  (src/(schema.sql|mongo.json|capabilities.json)|\.punk/host/Cargo.lock)$' .punk/scaffold.lock; then
+    if grep -Eq '  (src/(schema.sql|mongo.json|capabilities.json)|\.punk/(capabilities.json|host/Cargo.lock))$' .punk/scaffold.lock; then
         echo "scaffold.lock lists a file that can be regenerated" >&2
         exit 1
     fi
@@ -478,7 +478,8 @@ doctor_reports_rust hello-http
     cd hello-http
     test ! -e server
     test -f .punk/host/Cargo.toml
-    test -f src/capabilities.json
+    test -f .punk/capabilities.json
+    test ! -e src/capabilities.json
     test ! -e src/schema.sql
     if grep -q 'punk-server-postgres' .punk/host/Cargo.toml ||
         grep -q '^\[capabilities.postgres\]' punk.toml; then
@@ -486,7 +487,7 @@ doctor_reports_rust hello-http
         exit 1
     fi
     "$punk" fmt --check src/Main.punk
-    "$punk" check --schema src/Main.punk | grep -q 'src/capabilities.json is up to date'
+    "$punk" check --schema src/Main.punk | grep -q '.punk/capabilities.json is up to date'
     test ! -e src/schema.sql
     "$punk" test
 
@@ -610,10 +611,10 @@ EOF
 
     "$punk" build
     test -f .punk/host/Cargo.lock
-    printf '{}\n' > src/capabilities.json
+    printf '{}\n' > .punk/capabilities.json
     "$punk" add db postgres --yes > "$work/add-db-apply"
     grep -q '^name = "punk-server-postgres"$' .punk/host/Cargo.lock
-    grep -q '"platform": "server"' src/capabilities.json
+    grep -q '"platform": "server"' .punk/capabilities.json
     cmp src/Main.punk "$work/add-db-main"
     grep -q '^\[capabilities.postgres\]' punk.toml
     test -f src/schema.sql
@@ -644,7 +645,7 @@ check_scaffold_lock my-notes
 doctor_reports_rust my-notes
 "$punk" fmt --check my-notes/src/Main.punk
 "$punk" check my-notes/src/Main.punk
-"$punk" check --schema my-notes/src/Main.punk | grep -q 'src/capabilities.json is up to date'
+"$punk" check --schema my-notes/src/Main.punk | grep -q '.punk/capabilities.json is up to date'
 "$punk" test my-notes/src/Main.punk
 rust_channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$root/platforms/server/host/rust-toolchain.toml")
 grep -q "^FROM rust:$rust_channel-slim-trixie@sha256:[0-9a-f]\{64\} AS build\$" my-notes/Dockerfile
@@ -658,7 +659,7 @@ grep -q '^ARG PUNK_INSTALL_SHA256=[0-9a-f]\{64\}$' my-notes/Dockerfile
 grep -q '"/my-notes"' my-notes/Dockerfile
 test -f my-notes/.dockerignore
 test -f my-notes/src/schema.sql
-test -f my-notes/src/capabilities.json
+test -f my-notes/.punk/capabilities.json
 (
     cd my-notes
     test ! -e server
@@ -681,14 +682,14 @@ test -f my-notes/src/capabilities.json
 check_scaffold_lock my-links
 "$punk" fmt --check my-links/src/Main.punk
 "$punk" check my-links/src/Main.punk
-"$punk" check --schema my-links/src/Main.punk | grep -q 'src/capabilities.json is up to date'
+"$punk" check --schema my-links/src/Main.punk | grep -q '.punk/capabilities.json is up to date'
 "$punk" test my-links/src/Main.punk
 grep -q "^FROM rust:$rust_channel-slim-trixie@sha256:[0-9a-f]\{64\} AS build\$" my-links/Dockerfile
 grep -q '^FROM gcr\.io/distroless/static-debian12:nonroot@sha256:[0-9a-f]\{64\}$' my-links/Dockerfile
 grep -q '"/my-links"' my-links/Dockerfile
 test -f my-links/.dockerignore
 test -f my-links/src/mongo.json
-test -f my-links/src/capabilities.json
+test -f my-links/.punk/capabilities.json
 (
     cd my-links
     test ! -e server

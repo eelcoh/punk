@@ -1,0 +1,10 @@
+{
+  "platform": "tui",
+  "capabilities": {
+    "tui.commands": ["catalog.page", "files.copy"]
+  },
+  "uses": {
+    "command catalog.page": ["Catalog"],
+    "job files.copy": ["Catalog"]
+  }
+}

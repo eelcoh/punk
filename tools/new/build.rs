@@ -64,8 +64,6 @@ fn main() {
         });
     assert!(status.success(), "punk build failed for {}", app.display());
 
-    // The app's capabilities.json (`punk check --schema`), for the limits the server applies;
-    // without one, an empty object: no limits.
     if @postgres@ {
         let schema = source_dir.join("schema.sql");
         println!("cargo:rerun-if-changed={}", schema.display());
@@ -82,9 +80,38 @@ fn main() {
             .unwrap_or_else(|_| "{\"collections\":[]}".to_owned());
         std::fs::write(out.join("mongo.json"), json).unwrap();
     }
-    let capabilities = source_dir.join("capabilities.json");
-    println!("cargo:rerun-if-changed={}", capabilities.display());
-    let json = std::fs::read_to_string(&capabilities).unwrap_or_else(|_| "{}".to_owned());
+    // The app's .punk/capabilities.json (`punk check --schema`), for the limits the server
+    // applies; without one, an empty object: no limits. For one release the old place next to
+    // the app still works, with a warning; both at once is an error (ADR 0029).
+    let capabilities = manifest.join("../capabilities.json");
+    let old = source_dir.join("capabilities.json");
+    // Only a file that is there: cargo reruns a build script on every build for a missing one.
+    for path in [&capabilities, &old] {
+        if path.exists() {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    }
+    let json = match (
+        std::fs::read_to_string(&capabilities),
+        std::fs::read_to_string(&old),
+    ) {
+        (Ok(_), Ok(_)) => panic!(
+            "{} and {} are both there: delete the old {}, and run `punk check --schema` on the app",
+            capabilities.display(),
+            old.display(),
+            old.display()
+        ),
+        (Ok(json), Err(_)) => json,
+        (Err(_), Ok(json)) => {
+            println!(
+                "cargo:warning={} is the old place of capabilities.json: run `punk check --schema` on the app, which moves it to {}",
+                old.display(),
+                capabilities.display()
+            );
+            json
+        }
+        (Err(_), Err(_)) => "{}".to_owned(),
+    };
     std::fs::write(out.join("capabilities.json"), json).unwrap();
 
     if platform == "tui" {

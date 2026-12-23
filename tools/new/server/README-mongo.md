@@ -2,7 +2,7 @@
 
 A JSON API in [punk-lang](https://github.com/eelcoh/punk), with MongoDB.
 The entry point is `src/Main.punk`. `punk check --schema` generates
-`src/mongo.json` and `src/capabilities.json`. The Rust host in `.punk/host/`
+`src/mongo.json` and `.punk/capabilities.json`. The Rust host in `.punk/host/`
 wires up MongoDB, the listener, and app settings.
 
 ## Run it

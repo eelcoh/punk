@@ -33,7 +33,8 @@ check_paths() {
         [ -d "$path" ] && [ ! -L "$path" ] || die "$path must be a real directory"
     done
     for path in punk.toml .punk/scaffold.lock .punk/host/Cargo.lock \
-        $host_files src/Main.punk src/schema.sql src/mongo.json src/capabilities.json; do
+        $host_files src/Main.punk src/schema.sql src/mongo.json src/capabilities.json \
+        .punk/capabilities.json; do
         [ ! -L "$path" ] || die "$path is a symlink"
         [ ! -e "$path" ] || [ -f "$path" ] || die "$path is not a regular file"
     done
@@ -96,6 +97,7 @@ save_original punk.toml
 save_original .punk/scaffold.lock
 save_original .punk/host/Cargo.lock
 save_original src/capabilities.json
+save_original .punk/capabilities.json
 show_diff punk.toml "$tmp/original/punk.toml" "$tmp/updated/punk.toml"
 edited=no
 changes=
@@ -140,7 +142,8 @@ fi
 
 cp -p "$tmp/backup/punk.toml" "$tmp/updated/punk.toml"
 cat "$here/server/$database.toml" >> "$tmp/updated/punk.toml"
-changes="$changes $schema src/capabilities.json .punk/scaffold.lock punk.toml"
+# src/capabilities.json is the old place (ADR 0029): --schema deletes it.
+changes="$changes $schema .punk/capabilities.json src/capabilities.json .punk/scaffold.lock punk.toml"
 
 # Generate metadata against the real source and the staged manifest. Keep
 # the compiler's writes in a scratch project until all checks pass.
@@ -153,7 +156,7 @@ cp -RP "$tmp/source-original" "$tmp/updated/src"
 cp "$tmp/initial-schema" "$tmp/updated/$schema"
 (cd "$tmp/updated" && "$compiler" check --schema src/Main.punk) ||
     die "the compiler could not regenerate the database metadata"
-[ -f "$tmp/updated/src/capabilities.json" ] ||
+[ -f "$tmp/updated/.punk/capabilities.json" ] ||
     die "the compiler did not produce a capability report"
 
 # Resolve the existing lock against the staged host before editing the project.

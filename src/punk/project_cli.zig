@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const fix_cli = @import("fix_cli.zig");
+const uses_cli = @import("uses_cli.zig");
 const capabilities = @import("capabilities.zig");
 const project_run = @import("roc/project_run.zig");
 const toml = @import("toml.zig");
@@ -21,6 +22,7 @@ fn run(init: std.process.Init) !void {
     if (args.len < 3) fail("expected a project command", .{});
     const compiler = args[1];
     if (std.mem.eql(u8, args[2], "fix")) return fix_cli.run(init, compiler, args[3..]);
+    if (std.mem.eql(u8, args[2], "uses")) return uses_cli.run(init, args[3..]);
     const command = std.meta.stringToEnum(Command, args[2]) orelse fail("unknown project command {s}", .{args[2]});
     if (command == .@"tui-commands") {
         if (args.len != 4) fail("expected the path of the commands.rs to write", .{});

@@ -1,0 +1,29 @@
+{
+  "platform": "server",
+  "capabilities": {
+    "clock": true,
+    "random": true,
+    "log": true,
+    "postgres": {
+      "notes": ["read", "insert", "delete"]
+    }
+  },
+  "postgres_schema": {
+    "notes": {"id": { "type": "uuid", "nullable": false }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }}
+  },
+  "postgres_query_ir": [
+    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\"],\"first\":false,\"order\":{\"column\":\"title\",\"descending\":false}}",
+    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\"],\"first\":true,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
+    "{\"version\":1,\"operation\":\"delete\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
+    "{\"version\":1,\"operation\":\"insert\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\"],\"slots\":[1,2,3],\"ignore_conflict\":false}"
+  ],
+  "uses": {
+    "clock": ["Main"],
+    "log": ["Main"],
+    "postgres": ["Main"],
+    "postgres notes delete": ["Main"],
+    "postgres notes insert": ["Main"],
+    "postgres notes read": ["Main"],
+    "random": ["Main"]
+  }
+}

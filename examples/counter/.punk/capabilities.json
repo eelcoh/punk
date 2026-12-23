@@ -1,0 +1,9 @@
+{
+  "platform": "tui",
+  "capabilities": {
+    "clock": true
+  },
+  "uses": {
+    "clock": ["Main"]
+  }
+}

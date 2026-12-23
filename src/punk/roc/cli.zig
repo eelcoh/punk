@@ -170,16 +170,32 @@ fn writeCapabilities(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Write
             return error.Failed;
         },
     };
-    const json_path = try std.fs.path.join(arena, &.{ dir, punk.capabilities_name });
+    // In the project's `.punk/` (ADR 0029 section 7); the old file next
+    // to the app goes.
+    const place = try punk.capabilitiesPlace(arena, path, reader);
+    const json_path = place.path;
     const existing: ?[]const u8 = cwd.readFileAlloc(io, json_path, arena, .limited(16 * 1024 * 1024)) catch null;
     if (existing != null and std.mem.eql(u8, existing.?, result.json)) {
         try stdout.print("{s} is up to date\n", .{json_path});
     } else {
+        cwd.createDirPath(io, std.fs.path.dirname(json_path) orelse ".") catch |err| {
+            try stderr.print("{s}: cannot create the folder: {s}\n", .{ json_path, @errorName(err) });
+            return error.Failed;
+        };
         cwd.writeFile(io, .{ .sub_path = json_path, .data = result.json }) catch |err| {
             try stderr.print("{s}: cannot write: {s}\n", .{ json_path, @errorName(err) });
             return error.Failed;
         };
         try stdout.print("{s}: what the program uses: the platform's capabilities, and the tables and collections it reads and changes\n", .{json_path});
+    }
+    if (cwd.deleteFile(io, place.old)) {
+        try stdout.print("{s}: deleted; capabilities.json is in {s} now\n", .{ place.old, json_path });
+    } else |err| switch (err) {
+        error.FileNotFound => {},
+        else => {
+            try stderr.print("{s}: cannot delete the old capabilities.json: {s}\n", .{ place.old, @errorName(err) });
+            return error.Failed;
+        },
     }
     if (result.starter) |text| {
         cwd.writeFile(io, .{ .sub_path = manifest_path, .data = text }) catch |err| {

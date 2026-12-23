@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- **`capabilities.json` moves to `.punk/capabilities.json` ([ADR 0029](docs/adr/0029-project-model-and-name-resolution.md), [#390](https://github.com/eelcoh/punk/issues/390)).** `punk check --schema` writes it in the project's `.punk/` folder (still committed), and its `"uses"` lists the modules per capability, without line numbers, so moving code no longer changes it. `punk check --uses` (and `--uses --json`) prints the file, line and column of each use. The next `--schema` run deletes `src/capabilities.json`. For this release the old place still works: `punk check` warns about it (`P603`), and builds read it, with a cargo warning from the host's `build.rs`. Both files at once is the error `P505`. Hosts made with an earlier `punk new` read `src/capabilities.json` in their `build.rs`: copy the block from `tools/new/build.rs` (`.punk/capabilities.json`, old place as fallback) before the next release.
+
 ### Compiler
 
 - **Name errors fail closed, with codes ([ADR 0029](docs/adr/0029-project-model-and-name-resolution.md), [#387](https://github.com/eelcoh/punk/issues/387)).** An import of a module that isn't there is `P701` (it was Roc's "file not found" for a `.roc` file), and modules that import each other in a circle are `P707`, with the chain of files. The existing errors for a qualified name its module doesn't define or expose, and for two imports with the same alias, now carry the codes `P702`, `P703` and `P705`.

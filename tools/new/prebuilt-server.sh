@@ -46,19 +46,21 @@ trap 'rm -rf -- "$temp"' EXIT
 "$compiler" build --target="$target" --output="$temp/app.a" "$entry"
 
 source=$(dirname "$entry")
+# The project's .punk/capabilities.json (ADR 0029); `check --schema` above
+# wrote it. The project is the current directory.
 emit_data() {
-    if ! grep -q '[^[:space:]]' "$source/$2"; then
-        echo "punk: missing or empty app data: $source/$2" >&2
+    if ! grep -q '[^[:space:]]' "$2"; then
+        echo "punk: missing or empty app data: $2" >&2
         exit 1
     fi
     printf 'const unsigned char punk_app_%s[] = {\n' "$1"
-    od -An -v -tu1 "$source/$2" >"$temp/bytes"
+    od -An -v -tu1 "$2" >"$temp/bytes"
     awk '{ for (i = 1; i <= NF; i++) printf "%s,", $i; print "" }' "$temp/bytes"
     printf '0};\n'
 }
 {
-    emit_data capabilities capabilities.json
-    if [ "$variant" = postgres ]; then emit_data schema schema.sql; fi
+    emit_data capabilities .punk/capabilities.json
+    if [ "$variant" = postgres ]; then emit_data schema "$source/schema.sql"; fi
 } >"$temp/app-data.c"
 
 if [ "$target" = arm64mac ]; then

@@ -342,7 +342,7 @@ mod tests {
           },
           "postgres_schema": { "limits": { "id": { "type": "int", "nullable": false } } },
           "limits": { "memory": "128Mi" },
-          "uses": [ { "capability": "postgres limits read", "code": "Db.all", "file": "A.punk", "line": 3 } ]
+          "uses": { "postgres limits read": ["A"] }
         }"#;
         assert_eq!(
             postgres_tables(json).unwrap(),
@@ -365,7 +365,7 @@ mod tests {
         );
 
         let none =
-            r#"{"platform":"server","capabilities":{"postgres":{"limits":["read"]}},"uses":[]}"#;
+            r#"{"platform":"server","capabilities":{"postgres":{"limits":["read"]}},"uses":{}}"#;
         assert!(limits(none).unwrap().is_empty());
         assert!(mongo_collections(none).unwrap().is_empty());
         assert!(http_allowed_origins(none).unwrap().is_empty());

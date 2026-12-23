@@ -877,7 +877,7 @@ fn grant_sql_from_capabilities_grants_only_declared_operations() {
     assert!(sql.contains("GRANT SELECT, UPDATE, INSERT ON TABLE \"public\".\"tags\" TO \"app\";"));
 
     let bad =
-        r#"{"platform":"server","capabilities":{"postgres":{"notes":["truncate"]}},"uses":[]}"#;
+        r#"{"platform":"server","capabilities":{"postgres":{"notes":["truncate"]}},"uses":{}}"#;
     assert_eq!(
         grant_sql_from_capabilities("\"public\"", "notes_app", bad)
             .unwrap_err()
@@ -916,7 +916,7 @@ fn grant_from_capabilities_enforces_table_privileges_in_postgres() {
                 "notes": ["read", "insert"]
             }
         },
-        "uses": []
+        "uses": {}
     }"#;
     owner
         .grant_from_capabilities(testing::APP_ROLE, caps)

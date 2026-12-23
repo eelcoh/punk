@@ -943,8 +943,19 @@ pub const Summary = struct {
     }
 };
 
-/// A use in a file of the program, for `capabilities.json`.
-pub const Located = struct { use: Use, file: []const u8, line: u32 };
+/// A use in a file of the program: `capabilities.json` lists the modules
+/// per capability, `punk check --uses` the places.
+pub const Located = struct { use: Use, file: []const u8, line: u32, col: u32 = 1 };
+
+/// The module a file of the program is (`Domain/Clock.punk` is
+/// `Domain.Clock`).
+pub fn moduleOfFile(a: Allocator, file: []const u8) Allocator.Error![]const u8 {
+    const stem = if (std.mem.endsWith(u8, file, ".punk")) file[0 .. file.len - ".punk".len] else file;
+    const name = try a.dupe(u8, stem);
+    std.mem.replaceScalar(u8, name, '/', '.');
+    std.mem.replaceScalar(u8, name, '\\', '.');
+    return name;
+}
 
 /// The text of `capabilities.json`: what the program uses (in the shape of
 /// `punk.toml`'s capabilities), its `[limits]` when declared, and where.
@@ -1053,18 +1064,35 @@ pub fn json(
         }
         try out.appendSlice(a, "\n  ],\n");
     }
-    try out.appendSlice(a, "  \"uses\": [");
-    for (located, 0..) |l, i| {
-        try out.appendSlice(a, if (i == 0) "\n    " else ",\n    ");
-        try out.appendSlice(a, "{ \"capability\": ");
-        try jsonString(a, &out, try capabilityText(a, l.use));
-        try out.appendSlice(a, ", \"code\": ");
-        try jsonString(a, &out, l.use.what);
-        try out.appendSlice(a, ", \"file\": ");
-        try jsonString(a, &out, l.file);
-        try out.print(a, ", \"line\": {d} }}", .{l.line});
+    // Per capability (in order of its name), the modules that use it (in
+    // order too). No lines: the file changes only when the rights do, or a
+    // module starts or stops using one (ADR 0029 section 7).
+    var by_capability: std.StringArrayHashMapUnmanaged(std.StringArrayHashMapUnmanaged(void)) = .empty;
+    for (located) |l| {
+        const slot = try by_capability.getOrPut(a, try capabilityText(a, l.use));
+        if (!slot.found_existing) slot.value_ptr.* = .empty;
+        try slot.value_ptr.put(a, try moduleOfFile(a, l.file), {});
     }
-    try out.appendSlice(a, if (located.len > 0) "\n  ]\n}\n" else "]\n}\n");
+    const Sort = struct {
+        keys: []const []const u8,
+        pub fn lessThan(c: @This(), x: usize, y: usize) bool {
+            return std.mem.order(u8, c.keys[x], c.keys[y]) == .lt;
+        }
+    };
+    by_capability.sort(Sort{ .keys = by_capability.keys() });
+    try out.appendSlice(a, "  \"uses\": {");
+    for (by_capability.keys(), by_capability.values(), 0..) |capability, *modules, i| {
+        modules.sort(Sort{ .keys = modules.keys() });
+        try out.appendSlice(a, if (i == 0) "\n    " else ",\n    ");
+        try jsonString(a, &out, capability);
+        try out.appendSlice(a, ": [");
+        for (modules.keys(), 0..) |m, j| {
+            if (j > 0) try out.appendSlice(a, ", ");
+            try jsonString(a, &out, m);
+        }
+        try out.appendSlice(a, "]");
+    }
+    try out.appendSlice(a, if (by_capability.count() > 0) "\n  }\n}\n" else "}\n}\n");
     return out.items;
 }
 
@@ -1075,7 +1103,7 @@ fn sep(a: Allocator, out: *std.ArrayList(u8), first: *bool) Allocator.Error!void
 
 /// How `capabilities.json` names a use: `clock`, `files write`,
 /// `postgres notes delete`, `mongo links`, `http https://api.example.com`.
-fn capabilityText(a: Allocator, u: Use) Allocator.Error![]const u8 {
+pub fn capabilityText(a: Allocator, u: Use) Allocator.Error![]const u8 {
     return switch (u.kind) {
         .clock, .random, .log, .kv, .postgres, .mongo, .http => @tagName(u.kind),
         .files_read => "files read",

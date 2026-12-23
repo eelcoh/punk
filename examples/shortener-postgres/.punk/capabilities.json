@@ -1,0 +1,26 @@
+{
+  "platform": "server",
+  "capabilities": {
+    "clock": true,
+    "random": true,
+    "log": true,
+    "postgres": {
+      "links": ["read", "insert"]
+    }
+  },
+  "postgres_schema": {
+    "links": {"id": { "type": "str", "nullable": false }, "url": { "type": "str", "nullable": false }, "created": { "type": "int", "nullable": false }}
+  },
+  "postgres_query_ir": [
+    "{\"version\":1,\"operation\":\"select\",\"table\":\"links\",\"columns\":[\"id\",\"url\",\"created\"],\"first\":true,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"str\"}}",
+    "{\"version\":1,\"operation\":\"insert\",\"table\":\"links\",\"columns\":[\"id\",\"url\",\"created\"],\"slots\":[1,2,3],\"ignore_conflict\":true}"
+  ],
+  "uses": {
+    "clock": ["Main"],
+    "log": ["Main"],
+    "postgres": ["Main"],
+    "postgres links insert": ["Main"],
+    "postgres links read": ["Main"],
+    "random": ["Main"]
+  }
+}

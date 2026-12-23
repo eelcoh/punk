@@ -63,6 +63,7 @@ run_compiler() {
     # P601 end to end: the View warning, through the compiler's report.
     sh test/view-deprecated.sh
     sh test/punk-fix.sh
+    sh test/capabilities-place.sh
     sh test/migration-history.sh
     # Fuzz the translator, formatter, fixes, JSON package and Postgres query IR.
     sh test/fuzz.sh

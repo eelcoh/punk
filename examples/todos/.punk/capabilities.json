@@ -16,18 +16,12 @@
     "{\"version\":1,\"operation\":\"update\",\"table\":\"todos\",\"columns\":[\"id\",\"title\",\"done\",\"estimate\",\"details\"],\"first\":false,\"assignments\":[\"title\",\"done\"],\"equal\":{\"column\":\"id\",\"slot\":3,\"type\":\"str\"}}",
     "{\"version\":1,\"operation\":\"delete\",\"table\":\"todos\",\"columns\":[\"id\",\"title\",\"done\",\"estimate\",\"details\"],\"first\":false,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"str\"}}"
   ],
-  "uses": [
-    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 85 },
-    { "capability": "log", "code": "Log.error!", "file": "Main.punk", "line": 89 },
-    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 162 },
-    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 183 },
-    { "capability": "postgres todos insert", "code": "Db.insert", "file": "Main.punk", "line": 183 },
-    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 190 },
-    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 206 },
-    { "capability": "postgres", "code": "Db.run!", "file": "Main.punk", "line": 214 },
-    { "capability": "postgres todos read", "code": "Db.all", "file": "Store.punk", "line": 44 },
-    { "capability": "postgres todos read", "code": "Db.first", "file": "Store.punk", "line": 51 },
-    { "capability": "postgres todos update", "code": "Db.update", "file": "Store.punk", "line": 58 },
-    { "capability": "postgres todos delete", "code": "Db.delete", "file": "Store.punk", "line": 65 }
-  ]
+  "uses": {
+    "log": ["Main"],
+    "postgres": ["Main"],
+    "postgres todos delete": ["Store"],
+    "postgres todos insert": ["Main"],
+    "postgres todos read": ["Store"],
+    "postgres todos update": ["Store"]
+  }
 }

@@ -973,7 +973,7 @@ mod tests {
             }
           },
           "limits": { "request-timeout": "3s" },
-          "uses": []
+          "uses": {}
         }"#;
         let client = Client::from_capabilities_json(json).unwrap();
         assert_eq!(client.allowed_origins().len(), 3);
@@ -984,7 +984,7 @@ mod tests {
           "platform": "server",
           "capabilities": { "http": { "allow": ["https://api.example.com"] } },
           "limits": { "request-timeout": "60s" },
-          "uses": []
+          "uses": {}
         }"#;
         let large = Client::from_capabilities_json(large_json).unwrap();
         assert_eq!(large.timeout, DEFAULT_TIMEOUT);

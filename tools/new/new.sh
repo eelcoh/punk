@@ -16,7 +16,7 @@
 #                         (rule P501); (package) the modules it exposes
 #   src/schema.sql        (--db postgres) tables made by `punk check --schema`
 #   src/mongo.json        (--db mongo) collections and indexes made by `punk check --schema`
-#   src/capabilities.json (server) the capabilities used by the app
+#   .punk/capabilities.json (server) the capabilities used by the app
 #   .punk/host/           the Rust host for a server or terminal app
 #   AGENTS.md             what an agent needs to know (templates/<kind>)
 #   .claude/skills/       the punk skills (skills/), for Claude Code and others
@@ -220,7 +220,8 @@ if [ "$kind" = server ]; then
         cp "$here/server/mongo.json" "$folder/src/mongo.json"
         cat "$here/server/mongo.toml" >> "$folder/punk.toml"
     fi
-    fill "$here/server/capabilities.json" "$folder/src/capabilities.json"
+    mkdir -p "$folder/.punk"
+    fill "$here/server/capabilities.json" "$folder/.punk/capabilities.json"
     fill "$here/server/Dockerfile" "$folder/Dockerfile"
     cp "$here/server/dockerignore" "$folder/.dockerignore"
 fi

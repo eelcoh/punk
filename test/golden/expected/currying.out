@@ -3,5 +3,6 @@ total: 15
 pick: 7 12
 Hello, Ada!
 Hello, Grace!
+width=3, height=3
 parsed: [1, 2, 0]
 exit 0

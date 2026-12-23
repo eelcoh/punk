@@ -37,6 +37,23 @@ pick useAdd =
         fn a b = a * b
 
 
+-- A tag with values is a function too: `Set "width"` still wants the number.
+type Setting
+    = Set Str I64
+
+
+setters : List (I64 -> Setting)
+setters =
+    [Set "width", Set "height"]
+
+
+show : Setting -> Str
+show setting =
+    case setting of
+        Set key value ->
+            "${key}=${I64.toStr value}"
+
+
 greeting : Str -> Str -> Str
 greeting greet name =
     "${greet}, ${name}!"
@@ -63,6 +80,11 @@ main! _ =
     ["Ada", "Grace"]
         |> List.map (greeting "Hello")
         |> List.forEach! Stdout.line!
+
+    setters
+        |> List.map (fn set = show (set 3))
+        |> Str.joinWith ", "
+        |> Stdout.line!
 
     parsed =
         ["1", "2", "x"]

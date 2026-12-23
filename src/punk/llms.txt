@@ -1533,7 +1533,8 @@ Input.labelLeft, Input.labelRight, Input.labelAbove : List (Element.Attribute ms
 Input.labelHidden : Str -> Input.Label msg
 ```
 
-A tag with arguments is a function, as in Elm: `File.read path Loaded`.
+A tag with arguments is a function, as in Elm: `File.read path Loaded`, and
+given fewer values it waits for the rest: `List.map (Set "width") sizes`.
 Effects are commands: the app has no `!` functions; the platform does the
 work off the screen's thread and answers with a `Msg`. Keys, pastes, the
 terminal's size and timers come only through `subscriptions`, and events of

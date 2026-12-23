@@ -6991,6 +6991,24 @@ test "a called record field is a call of the field, not static dispatch (#414)" 
     }
 }
 
+test "a tag given fewer values than it takes is a closure (#413)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = Files{ .entries = &.{
+        .{ "app/Msgs.punk", "module Msgs exposing (Msg(..))\n\ntype Msg\n    = Moved Int Int\n" },
+    } };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+    const app = "app [main!] { pf: platform \"p.roc\" }\n\nimport Msgs exposing (Msg(..))\nimport Msgs as M\n\ntype Setting\n    = Set Str Int\n\nsetters : List (Int -> Setting)\nsetters =\n    [ Set \"a\", Set \"b\" ]\n\nright : Int -> Msg\nright =\n    Moved 1\n\nup : Int -> Msg\nup =\n    M.Moved 0\n\nfull : Msg\nfull =\n    Moved 1 2\n\nover =\n    Moved 1 2 3\n";
+    const out = try mod.toRocWith(a, "app/main.punk", app, reader);
+    inline for (.{ "setters = [|punk_a1| Set(\"a\", punk_a1), |punk_a2| Set(\"b\", punk_a2)]", "right = |punk_a3| Moved(1, punk_a3)", "up = |punk_a4| M.Msg.Moved(0, punk_a4)", "full = Moved(1, 2)", "over = Moved(1, 2)(3)" }) |part| {
+        if (std.mem.find(u8, out, part) == null) {
+            std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ part, out });
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
 test "modules: an imported tag passed as a function (ADR 0029, #343)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

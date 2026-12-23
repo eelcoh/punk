@@ -1,0 +1,54 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+{-| Text in punk: `String` counts Unicode code points, not bytes. -}
+
+show : List Str -> Str
+show parts =
+    "[" ++ String.join "|" parts ++ "]"
+
+
+showInts : List Int -> Str
+showInts ns =
+    "[" ++ String.join "," (List.map String.fromInt ns) ++ "]"
+
+
+describe : Str -> Str
+describe word =
+    case String.uncons word of
+        Just (first, rest) ->
+            first ++ " then " ++ rest
+
+        Nothing ->
+            "empty"
+
+
+main! _ =
+    words =
+        ["hello", "café", "東京", "👋🏽!", ""]
+
+    words
+        |> List.map (fn w = w ++ " " ++ String.fromInt (String.length w))
+        |> show
+        |> Stdout.line!
+
+    Stdout.line! (show (List.map (String.left 2) words))
+    Stdout.line! (show (List.map (String.right 2) words))
+    Stdout.line! (show (List.map (String.dropLeft 1) words))
+    Stdout.line! (show (List.map (String.dropRight 1) words))
+    Stdout.line!
+        (show
+            [ String.slice 1 3 "café!"
+            , String.slice -3 -1 "東京タワー"
+            , String.slice 2 99 "ab"
+            , String.slice 3 1 "abc"
+            ]
+        )
+    Stdout.line! (show (String.toList "añ東👋"))
+    Stdout.line! (show (List.map describe ["élan", "x", ""]))
+    Stdout.line! (showInts (String.indexes "a" "banana"))
+    Stdout.line! (showInts (String.indexes "東" "東京と東"))
+    Stdout.line! (showInts (String.indexes "" "abc"))
+    Stdout.line! (show (String.lines "unix\nwindows\r\nold mac\rend"))

@@ -12,6 +12,7 @@ currying.punk
 elm.punk
 fold.punk
 numbers.punk
+strings.punk
 
 # Advent of Code 2024: nine single-file puzzle scripts sharing Grid.punk
 aoc2024/Day01.punk

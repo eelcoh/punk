@@ -25,7 +25,7 @@ main! args =
     case args of
         [path] ->
             case File.read! path of
-                Ok text -> Stdout.line! "${String.fromInt (String.length text)} bytes"
+                Ok text -> Stdout.line! "${String.fromInt (String.length text)} characters"
                 Err (FileErr msg) -> Stdout.line! msg
         _ ->
             Stdout.line! "give me a file"

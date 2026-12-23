@@ -7,7 +7,7 @@ platform ""
             subscriptions : model -> Sub(msg),
         }
     }
-    exposes [Tui, Cmd, Sub, View, File, Clock, Command, Element, Font, Background, Border, Events, Input]
+    exposes [Tui, Cmd, Sub, File, Clock, Command, Element, Font, Background, Border, Events, Input]
     packages {}
     provides {
         "roc_tui_init": init_for_host,
@@ -30,7 +30,6 @@ platform ""
 import Tui
 import Cmd
 import Sub
-import View
 import File
 import Clock
 import Command

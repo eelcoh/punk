@@ -63,6 +63,7 @@ Before handing off a change, read the changed code using **Style** in
 | `P701` / `P702` / `P703` | an import of a module that isn't there, or a name its module doesn't define or expose | check the spelling and folder; add the name to that module's `exposing` (`Shape(..)` for tags) |
 | `P704` / `P709` | an exposed name that has two meanings, or a local name that hides a top-level or exposed one | qualify the imported name instead of exposing it; rename the local name (the `P709` fix does it) |
 | `P705` / `P707` | two imports with the same alias, or modules that import each other in a circle | give one import its own `as`; move what both modules need into a third |
+| `P708` | a name that isn't defined anywhere in scope: often a typo, or a function of another module without the module in front | take the fix when there is one (a close name is a guess: check it); else write `Module.name` or add it to the import's `exposing` |
 | `roc/type-mismatch` | the types don't agree; the message shows both in punk syntax | read the expected type; often an argument order (value last, as in Elm) |
 | `roc/name-not-in-scope` | a typo, a missing `import`, or a Roc name (`keep_if`) instead of punk's (`List.filter`) | use the names in `llms.txt` |
 

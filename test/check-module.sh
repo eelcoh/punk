@@ -1,0 +1,33 @@
+#!/bin/sh
+# `punk check` on a module of an app checks the app, in the app's context
+# (#342, ADR 0029): a sibling that imports Platform.* has no false errors,
+# and a real error in it is reported with its own file.
+# Run from the repo root after `zig build`.
+set -eu
+
+root=$(pwd)
+punk=${PUNK:-$root/zig-out/bin/punk}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp -R examples/catalog "$work/app"
+rm -rf "$work/app/.punk"
+cd "$work/app"
+
+fail() {
+    echo "check-module.sh: $*" >&2
+    exit 1
+}
+
+"$punk" check src/View.punk > "$work/out" 2> "$work/err" || fail "a clean module failed: $(cat "$work/out" "$work/err")"
+grep -q "is a module of the app src/Main.punk" "$work/err" || fail "no note that the app is checked: $(cat "$work/err")"
+(cd src && "$punk" check View.punk > /dev/null 2>&1) || fail "a clean module failed from its own folder"
+"$punk" check src/Main.punk > /dev/null 2> "$work/err" || fail "the main module failed"
+if grep -q "is a module of the app" "$work/err"; then fail "the main module is checked as itself"; fi
+
+sed 's/Element.width Element.fill/Element.widthh Element.fill/' src/View.punk > "$work/View.punk"
+cmp -s src/View.punk "$work/View.punk" && fail "could not break src/View.punk"
+cp "$work/View.punk" src/View.punk
+if "$punk" check --json src/View.punk > "$work/json" 2> "$work/err"; then fail "a broken module passed"; fi
+grep -q '"file": "src/View.punk"' "$work/json" || fail "the problem is not reported in src/View.punk: $(cat "$work/json")"
+grep -q 'widthh' "$work/json" || fail "the problem is not the broken name: $(cat "$work/json")"
+echo "check-module.sh: a module is checked through its app"

@@ -62,6 +62,8 @@ run_compiler() {
     sh test/readme.sh
     # P601 end to end: the View warning, through the compiler's report.
     sh test/view-deprecated.sh
+    # `punk check` on a module of an app checks the app (#342).
+    sh test/check-module.sh
     sh test/punk-fix.sh
     # Every project again with its imports re-aliased and its main module
     # split: names must mean the same (ADR 0029 section 9).

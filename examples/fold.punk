@@ -1,6 +1,6 @@
 app [main!] { Platform: platform "cli" }
 
-import Platform.Stdout
+import Platform.Stdout as Stdout
 
 
 {-| Folds without loops: the `fold` keyword, inline and as a block.

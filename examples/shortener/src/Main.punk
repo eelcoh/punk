@@ -1,12 +1,12 @@
 module Main exposing (Settings, main)
 
 import Platform.Http exposing [Request, Response]
-import Platform.Clock
-import Platform.Random
-import Platform.Kv
-import Platform.Config
-import Platform.Log
-import Platform.Sim exposing [Simulation]
+import Platform.Clock as Clock
+import Platform.Random as Random
+import Platform.Kv as Kv
+import Platform.Config as Config
+import Platform.Log as Log
+import Platform.Sim as Sim exposing [Simulation]
 import Json.Decode as D
 import Json.Encode as E
 

@@ -9,8 +9,8 @@ handler call.
 ```
 app [Settings, main] { Platform: platform "server" }
 
-import Platform.Http exposing [Request, Response]
-import Platform.Config
+import Platform.Http as Http exposing [Request, Response]
+import Platform.Config as Config
 
 main =
     { settings = settings, handle! = handle! }
@@ -76,7 +76,7 @@ punk compiles each one to one SQL statement with parameters (no ORM, no
 N+1), and the rows to the query's type:
 
 ```
-import Platform.Db
+import Platform.Db as Db
 
 type alias Link =
     { id : Str
@@ -264,9 +264,9 @@ findLink id =
 ## Postgres: SQL by hand
 
 ```
-import Platform.Postgres
-import Platform.Sql
-import Platform.Row
+import Platform.Postgres as Postgres
+import Platform.Sql as Sql
+import Platform.Row as Row
 
 type alias Link =
     { id : Str
@@ -408,11 +408,11 @@ connection string limits how long a query may take.
 Documents in collections, written and read as Elm writes and reads JSON:
 
 ```
-import Platform.Mongo
-import Platform.Bson
-import Platform.Doc
-import Platform.Filter
-import Platform.Update
+import Platform.Mongo as Mongo
+import Platform.Bson as Bson
+import Platform.Doc as Doc
+import Platform.Filter as Filter
+import Platform.Update as Update
 
 links : Mongo.Collection
 links =
@@ -576,9 +576,9 @@ decoder in Elm's style; the platform hands `handle!` the result:
 ```
 app [Settings, main] { Platform: platform "server" }
 
-import Platform.Http exposing [Request, Response]
-import Platform.Config
-import Platform.Secret
+import Platform.Http as Http exposing [Request, Response]
+import Platform.Config as Config
+import Platform.Secret as Secret
 
 main =
     { settings = settings, handle! = handle! }

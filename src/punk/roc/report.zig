@@ -117,9 +117,10 @@ fn warningReportFor(report: *const Report) Allocator.Error!?Report {
     return null;
 }
 
-/// `P601` for the marker `punk_p601_view`.
+/// `P601` for the marker `punk_p601_view`, `P602` for `punk_p602_import`.
 fn codeOfMarker(marker: []const u8) ?[]const u8 {
     if (std.mem.eql(u8, marker, "punk_p601_view")) return "P601";
+    if (std.mem.eql(u8, marker, "punk_p602_import")) return "P602";
     return null;
 }
 
@@ -137,7 +138,11 @@ fn punkFileOf(doc: *const Document) ?[]const u8 {
 /// The report of a warning about the `.punk` file `path` (a P6xx rule,
 /// rules.zig): it shows the line, and the file still builds.
 pub fn warningReport(gpa: Allocator, path: []const u8, w: punk.Warning) Allocator.Error!Report {
-    var report = try Report.initWithPath(gpa, "Deprecated", "There is a deprecated part of a platform in ", path, ".", .warning);
+    const short = std.mem.eql(u8, w.code, "P602");
+    var report = if (short)
+        try Report.initWithPath(gpa, "Short Import Name", "An import is used by a short name in ", path, ".", .warning)
+    else
+        try Report.initWithPath(gpa, "Deprecated", "There is a deprecated part of a platform in ", path, ".", .warning);
     errdefer report.deinit();
     try report.document.addReflowingText(w.message);
     var line_buf: [16]u8 = undefined;

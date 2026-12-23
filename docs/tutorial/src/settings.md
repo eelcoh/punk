@@ -19,7 +19,7 @@ Until now `main` said that the app needs no settings. Replace it, and the
 `Settings` under it:
 
 ```punk
-import Platform.Secret
+import Platform.Secret as Secret
 ```
 
 ```punk

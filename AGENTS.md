@@ -110,7 +110,7 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
   `.github/actions/setup-rust-cache`, and starts Postgres/Mongo only when
   needed):
   - `compiler` (`test/ci.sh compiler`): translator tests, CLI host setup,
-    golden, README samples (`test/readme.sh`), migration history, fuzz (no DB services; 50k fuzz cases on
+    golden, README samples (`test/readme.sh`), `punk fix` (`test/punk-fix.sh`), migration history, fuzz (no DB services; 50k fuzz cases on
     `schedule`).
   - `hosts` (`test/ci.sh hosts`): the 6 platform host crates + `test/server-abi`
     (Postgres + Mongo).

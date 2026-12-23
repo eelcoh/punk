@@ -1,11 +1,11 @@
 module Main exposing (Settings, main)
 
 import Platform.Http exposing [Request, Response]
-import Platform.Clock
-import Platform.Random
-import Platform.Db
-import Platform.Config
-import Platform.Log
+import Platform.Clock as Clock
+import Platform.Random as Random
+import Platform.Db as Db
+import Platform.Config as Config
+import Platform.Log as Log
 
 
 {-| A link shortener: ambit's `apps/shortener`, in punk, with its links in

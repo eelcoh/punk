@@ -28,7 +28,7 @@ the notes API of the pages before [Users with tokens](users.md).
 Add them at the end of `src/Main.punk`:
 
 ```punk
-import Platform.Sim exposing [Simulation]
+import Platform.Sim as Sim exposing [Simulation]
 ```
 
 ```punk

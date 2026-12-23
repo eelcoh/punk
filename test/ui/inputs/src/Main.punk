@@ -1,14 +1,14 @@
 module Main exposing (Model, Msg, main)
 
-import Platform.Tui
-import Platform.Cmd
-import Platform.Sub
-import Platform.Element
-import Platform.Font
-import Platform.Border
-import Platform.Background
-import Platform.Events
-import Platform.Input
+import Platform.Tui as Tui
+import Platform.Cmd as Cmd
+import Platform.Sub as Sub
+import Platform.Element as Element
+import Platform.Font as Font
+import Platform.Border as Border
+import Platform.Background as Background
+import Platform.Events as Events
+import Platform.Input as Input
 
 
 {-| The example of ADR 0027, and a text input: the fixture of the

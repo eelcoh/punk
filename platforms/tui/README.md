@@ -11,13 +11,13 @@ app listens to.
 ```
 app [Model, Msg, main] { Platform: platform "tui" }
 
-import Platform.Tui
-import Platform.Cmd
-import Platform.Sub
-import Platform.Clock
-import Platform.Element
-import Platform.Font
-import Platform.Border
+import Platform.Tui as Tui
+import Platform.Cmd as Cmd
+import Platform.Sub as Sub
+import Platform.Clock as Clock
+import Platform.Element as Element
+import Platform.Font as Font
+import Platform.Border as Border
 
 type alias Model =
     { count : Int

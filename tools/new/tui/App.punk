@@ -1,12 +1,12 @@
 module Main exposing (Model, Msg, main)
 
-import Platform.Tui
-import Platform.Cmd
-import Platform.Sub
-import Platform.Clock
-import Platform.Element
-import Platform.Font
-import Platform.Border
+import Platform.Tui as Tui
+import Platform.Cmd as Cmd
+import Platform.Sub as Sub
+import Platform.Clock as Clock
+import Platform.Element as Element
+import Platform.Font as Font
+import Platform.Border as Border
 
 
 {-| @App@: a punk-lang terminal app. It counts key presses, and ten more every

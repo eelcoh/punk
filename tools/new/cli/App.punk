@@ -1,6 +1,6 @@
 module Main exposing (main!)
 
-import Platform.Stdout
+import Platform.Stdout as Stdout
 
 
 {-| @App@: a punk-lang program. Run it with `punk run`.

@@ -263,7 +263,7 @@ mkdir -p "$p503_dir/pure" "$p503_dir/clock" "$p503_dir/schema" "$p503_dir/cli"
 cat > "$p503_dir/pure/Server.punk" <<'EOF'
 app [Settings, main] { Platform: platform "server" }
 
-import Platform.Config
+import Platform.Config as Config
 import Platform.Http exposing (Request, Response)
 
 
@@ -282,8 +282,8 @@ EOF
 cat > "$p503_dir/clock/Server.punk" <<'EOF'
 app [Settings, main] { Platform: platform "server" }
 
-import Platform.Clock
-import Platform.Config
+import Platform.Clock as Clock
+import Platform.Config as Config
 import Platform.Http exposing (Request, Response)
 
 
@@ -303,8 +303,8 @@ cp "$p503_dir/clock/Server.punk" "$p503_dir/schema/Server.punk"
 cat > "$p503_dir/cli/Script.punk" <<'EOF'
 app [main!] { Platform: platform "cli" }
 
-import Platform.Clock
-import Platform.Stdout
+import Platform.Clock as Clock
+import Platform.Stdout as Stdout
 
 
 main! _ =
@@ -382,7 +382,7 @@ fi
 cat >"$work/shadowing.punk" <<'EOF'
 app [main!] { Platform: platform "cli" }
 
-import Platform.Stdout
+import Platform.Stdout as Stdout
 
 message = "outer"
 
@@ -393,7 +393,7 @@ EOF
 cat >"$work/parameter-shadowing.punk" <<'EOF'
 app [main!] { Platform: platform "cli" }
 
-import Platform.Stdout
+import Platform.Stdout as Stdout
 
 message = "outer"
 

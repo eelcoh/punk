@@ -44,9 +44,9 @@ code .
 ```punk
 module Main exposing (Settings, main)
 
-import Platform.Http exposing [Request, Response]
-import Platform.Config
-import Platform.Log
+import Platform.Http as Http exposing [Request, Response]
+import Platform.Config as Config
+import Platform.Log as Log
 import Json.Encode as E
 import Json.Value
 

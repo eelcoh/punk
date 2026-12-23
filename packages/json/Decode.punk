@@ -27,7 +27,12 @@ module Decode exposing
     , map3
     , map4
     , map5
+    , map6
+    , map7
+    , map8
+    , andMap
     , andThen
+    , lazy
     )
 
 {-| Turning JSON into punk values, as Elm's `Json.Decode`.
@@ -499,6 +504,117 @@ map5 f (Decoder runA) (Decoder runB) (Decoder runC) (Decoder runD) (Decoder runE
         )
 
 
+map6 : (t1 -> t2 -> t3 -> t4 -> t5 -> t6 -> r) -> Decoder t1 -> Decoder t2 -> Decoder t3 -> Decoder t4 -> Decoder t5 -> Decoder t6 -> Decoder r
+map6 f (Decoder runA) (Decoder runB) (Decoder runC) (Decoder runD) (Decoder runE) (Decoder runF) =
+    Decoder
+        (fn v =
+            x1 =
+                try runA v
+
+            x2 =
+                try runB v
+
+            x3 =
+                try runC v
+
+            x4 =
+                try runD v
+
+            x5 =
+                try runE v
+
+            x6 =
+                try runF v
+
+            Ok (f x1 x2 x3 x4 x5 x6)
+        )
+
+
+map7 : (t1 -> t2 -> t3 -> t4 -> t5 -> t6 -> t7 -> r) -> Decoder t1 -> Decoder t2 -> Decoder t3 -> Decoder t4 -> Decoder t5 -> Decoder t6 -> Decoder t7 -> Decoder r
+map7 f (Decoder runA) (Decoder runB) (Decoder runC) (Decoder runD) (Decoder runE) (Decoder runF) (Decoder runG) =
+    Decoder
+        (fn v =
+            x1 =
+                try runA v
+
+            x2 =
+                try runB v
+
+            x3 =
+                try runC v
+
+            x4 =
+                try runD v
+
+            x5 =
+                try runE v
+
+            x6 =
+                try runF v
+
+            x7 =
+                try runG v
+
+            Ok (f x1 x2 x3 x4 x5 x6 x7)
+        )
+
+
+map8 : (t1 -> t2 -> t3 -> t4 -> t5 -> t6 -> t7 -> t8 -> r) -> Decoder t1 -> Decoder t2 -> Decoder t3 -> Decoder t4 -> Decoder t5 -> Decoder t6 -> Decoder t7 -> Decoder t8 -> Decoder r
+map8 f (Decoder runA) (Decoder runB) (Decoder runC) (Decoder runD) (Decoder runE) (Decoder runF) (Decoder runG) (Decoder runH) =
+    Decoder
+        (fn v =
+            x1 =
+                try runA v
+
+            x2 =
+                try runB v
+
+            x3 =
+                try runC v
+
+            x4 =
+                try runD v
+
+            x5 =
+                try runE v
+
+            x6 =
+                try runF v
+
+            x7 =
+                try runG v
+
+            x8 =
+                try runH v
+
+            Ok (f x1 x2 x3 x4 x5 x6 x7 x8)
+        )
+
+
+{-| For a decoder with any number of fields, one field at a time, as in
+`elm-community/json-extra`:
+
+    D.succeed (fn title = (fn body = { title, body }))
+        |> D.andMap (D.field "title" D.string)
+        |> D.andMap (D.field "body" D.string)
+
+The function is curried by hand, with a `fn` inside parentheses for each
+further field.
+-}
+andMap : Decoder a -> Decoder (a -> b) -> Decoder b
+andMap (Decoder runValue) (Decoder runFunction) =
+    Decoder
+        (fn v =
+            f =
+                try runFunction v
+
+            a =
+                try runValue v
+
+            Ok (f a)
+        )
+
+
 andThen : (a -> Decoder b) -> Decoder a -> Decoder b
 andThen f (Decoder run) =
     Decoder
@@ -508,3 +624,20 @@ andThen f (Decoder run) =
 
             decodeValue (f a) v
         )
+
+
+{-| A decoder that refers to itself, for recursive data: the function is
+called only when a value is decoded. Write it as in Elm, `D.lazy (fn _ = tree)`;
+the function gets `{}` (Elm's gets `()`).
+
+    type Tree = Node Int (List Tree)
+
+    tree : D.Decoder Tree
+    tree =
+        D.map2 Node
+            (D.field "value" D.int)
+            (D.field "children" (D.list (D.lazy (fn _ = tree))))
+-}
+lazy : ({} -> Decoder a) -> Decoder a
+lazy thunk =
+    Decoder (fn v = decodeValue (thunk {}) v)

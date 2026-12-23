@@ -60,8 +60,6 @@ run_compiler() {
     sh test/golden.sh
     # The README's samples are copies of checked files, and its app runs.
     sh test/readme.sh
-    # P601 end to end: the View warning, through the compiler's report.
-    sh test/view-deprecated.sh
     # `punk check` on a module of an app checks the app (#342).
     sh test/check-module.sh
     sh test/punk-fix.sh

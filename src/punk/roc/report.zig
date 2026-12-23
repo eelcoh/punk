@@ -93,7 +93,7 @@ pub fn syntaxReport(gpa: Allocator, path: []const u8) Allocator.Error!?Report {
 
 /// The translator's warnings (P6xx, `punk.Warning`) reach the build as a
 /// warning of the compiler's own: the translation of a file with one ends
-/// in a definition with an unused variable `punk_p601_view`
+/// in a definition with an unused variable `punk_p602_import`
 /// (src/punk/translate.zig). When `report` is that warning, the report of
 /// the translator's warning instead.
 fn warningReportFor(report: *const Report) Allocator.Error!?Report {
@@ -117,9 +117,8 @@ fn warningReportFor(report: *const Report) Allocator.Error!?Report {
     return null;
 }
 
-/// `P601` for the marker `punk_p601_view`, `P602` for `punk_p602_import`.
+/// `P602` for the marker `punk_p602_import`.
 fn codeOfMarker(marker: []const u8) ?[]const u8 {
-    if (std.mem.eql(u8, marker, "punk_p601_view")) return "P601";
     if (std.mem.eql(u8, marker, "punk_p602_import")) return "P602";
     if (std.mem.eql(u8, marker, "punk_p603_capabilities")) return "P603";
     return null;
@@ -141,10 +140,8 @@ fn punkFileOf(doc: *const Document) ?[]const u8 {
 pub fn warningReport(gpa: Allocator, path: []const u8, w: punk.Warning) Allocator.Error!Report {
     var report = if (std.mem.eql(u8, w.code, "P602"))
         try Report.initWithPath(gpa, "Short Import Name", "An import is used by a short name in ", path, ".", .warning)
-    else if (std.mem.eql(u8, w.code, "P603"))
-        try Report.initWithPath(gpa, "Old Capabilities File", "The capabilities.json of this app is in its old place, for ", path, ".", .warning)
     else
-        try Report.initWithPath(gpa, "Deprecated", "There is a deprecated part of a platform in ", path, ".", .warning);
+        try Report.initWithPath(gpa, "Old Capabilities File", "The capabilities.json of this app is in its old place, for ", path, ".", .warning);
     errdefer report.deinit();
     try report.document.addReflowingText(w.message);
     var line_buf: [16]u8 = undefined;

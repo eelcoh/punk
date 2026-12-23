@@ -193,7 +193,7 @@ pub fn write(
 /// the program does. Other fixes (a close name for a misspelt one) are a
 /// guess for the author or agent to look at.
 pub fn machineApplicable(code: []const u8) bool {
-    const codes = [_][]const u8{ "P601", "P602", "P709" };
+    const codes = [_][]const u8{ "P602", "P709" };
     for (codes) |c| if (std.mem.eql(u8, code, c)) return true;
     return false;
 }

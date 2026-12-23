@@ -14,13 +14,15 @@ must not change what its names mean:
   main module imports. A rule that treats the main module as special fails
   here (#339, #343).
 
-`punk check` must pass on the changed project, as it does on the original.
-A project in test/conformance-known.txt is known to fail a variant, with
-the issue that fixes it; it must fail there, so that the line is taken out
-once the issue is fixed.
+`punk check --json` must give the changed project the same problem codes as
+the original (none, for all but a few test fixtures). A project in
+test/conformance-known.txt is known to differ in a variant, with the code
+it gets and the issue that fixes it; it must still get that code, so that
+the line is taken out once the issue is fixed. A crash is never known.
 Usage: python3 -I test/conformance.py PUNK [PROJECT_DIR...]
 """
 
+import json
 import re
 import shutil
 import subprocess
@@ -35,6 +37,10 @@ def projects():
     for toml in sorted(Path(".").glob("**/punk.toml")):
         parts = toml.parts
         if any(p in ("target", "zig-out", ".zig-cache", ".punk", "node_modules") or p.startswith(".conformance") for p in parts):
+            continue
+        # The templates of `punk new` have placeholders: test/new.sh checks
+        # the apps made from them.
+        if parts[:2] == ("tools", "new"):
             continue
         dirs.append(toml.parent)
     return dirs
@@ -174,11 +180,16 @@ def main_file(project):
 
 
 def check(punk, project):
-    """Whether `punk check` passes on the project, and its output."""
+    """`punk check --json` on the project: the sorted problem codes, or None
+    when the compiler crashed; and its output."""
     main = main_file(project)
-    target = project / main if main else project
-    run = subprocess.run([punk, "check", str(target)], capture_output=True, text=True, timeout=600)
-    return run.returncode == 0, run.stdout + run.stderr
+    run = subprocess.run([punk, "check", "--json", str(project / main)], capture_output=True, text=True, timeout=600)
+    out = run.stdout + run.stderr
+    try:
+        doc = json.loads(run.stdout)
+    except ValueError:
+        return None, out
+    return sorted(p["code"] for p in doc.get("problems", [])), out
 
 
 def variant(project, name, change):
@@ -217,15 +228,14 @@ VARIANTS = [("aliases", realias_all), ("split", split_main)]
 
 
 def known():
-    """{(project, variant): issue} from test/conformance-known.txt."""
+    """{(project, variant): (code, issue)} from test/conformance-known.txt."""
     out = {}
     for line in Path("test/conformance-known.txt").read_text().splitlines():
         line = line.strip()
-        if line.startswith("#"):
+        if not line or line.startswith("#"):
             continue
-        if line:
-            project, name, issue = line.split()
-            out[(project, name)] = issue
+        project, name, code, issue = line.split()
+        out[(project, name)] = (code, issue)
     return out
 
 
@@ -233,14 +243,17 @@ def main():
     punk = sys.argv[1]
     dirs = [Path(d) for d in sys.argv[2:]] or projects()
     expected = known()
-    passed = failed = 0
+    passed = failed = skipped = 0
     for project in dirs:
-        ok, out = check(punk, project)
-        if not ok:
-            # Some test projects are meant to fail (P601 fixtures); a
-            # variant must fail the same way, which the golden tests cover.
-            continue
         if not main_file(project):
+            print(f"skip {project}: a library, no [app] main")
+            skipped += 1
+            continue
+        original, out = check(punk, project)
+        if original is None:
+            print(f"FAIL {project}: the compiler crashed on the original")
+            print("\n".join("     " + l for l in out.splitlines()[:30]))
+            failed += 1
             continue
         for name, change in VARIANTS:
             try:
@@ -248,32 +261,32 @@ def main():
             except Unsplittable as e:
                 shutil.rmtree(project.parent / f".conformance-{project.name}-{name}")
                 print(f"skip {name} {project}: no annotation on {e}")
+                skipped += 1
                 continue
             try:
-                ok, out = check(punk, copy)
+                codes, out = check(punk, copy)
             finally:
                 shutil.rmtree(copy)
-            issue = expected.get((str(project), name))
-            if "internal compiler error" in out or "panic" in out:
-                # Known to fail is not known to crash.
+            want = expected.get((str(project), name))
+            if codes is None:
+                # Known to differ is not known to crash.
                 print(f"FAIL {name} {project}: the compiler crashed")
                 print("\n".join("     " + l for l in out.splitlines()[:30]))
                 failed += 1
-                continue
-            if ok and issue is None:
+            elif want is None and codes == original:
                 print(f"ok   {name} {project}")
                 passed += 1
-            elif not ok and issue is not None:
-                print(f"ok   {name} {project} fails, as known until {issue}")
+            elif want is not None and codes != original and want[0] in codes:
+                print(f"ok   {name} {project} gets {want[0]}, as known until {want[1]}")
                 passed += 1
-            elif ok:
-                print(f"FAIL {name} {project} passes now: take it out of test/conformance-known.txt ({issue})")
+            elif want is not None:
+                print(f"FAIL {name} {project} gets {codes or 'no problems'}, not the known {want[0]}: update test/conformance-known.txt ({want[1]})")
                 failed += 1
             else:
-                print(f"FAIL {name} {project}")
-                print("\n".join("     " + l for l in out.splitlines()[-30:]))
+                print(f"FAIL {name} {project}: {codes} instead of {original}")
+                print("\n".join("     " + l for l in out.splitlines()[-40:]))
                 failed += 1
-    print(f"\n{passed} passed, {failed} failed")
+    print(f"\n{passed} passed, {failed} failed, {skipped} skipped")
     sys.exit(1 if failed else 0)
 
 

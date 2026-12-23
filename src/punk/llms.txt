@@ -592,7 +592,7 @@ Positions are 1-based and in the `.punk` file. `code` is stable:
 | `P602` | a warning: the file calls an import by its last part (`Element.text`) without `as`. Write `import Platform.Element as Element`; the fix does it, and `punk fix` does it for the whole app |
 | `P603` | a warning: `capabilities.json` is in its old place next to the app. Run `punk check --schema`, which moves it to `.punk/capabilities.json`; the old place stops working in the next release |
 | `P701` | an import names no module: no `.punk` file of the program has that name, and no package or platform gives it. Check the spelling and the folder |
-| `P702` | a qualified name (`Catalog.entries`) that its module doesn't define |
+| `P702` | a qualified name (`Catalog.entries`) that its module doesn't define, also of a builtin module (`U64.toText`: Roc's builtins have no such name) |
 | `P703` | a qualified name, or a name in `exposing`, that its module doesn't expose: add it to that module's `exposing` list (`Shape(..)` for the tags) |
 | `P704` | an unqualified name (a value or a type) has two meanings: two imports expose it, or an import exposes a name the module defines itself. Take it out of one `exposing` list and qualify it there |
 | `P705` | two imports bind the same name: give one of them its own `as` alias |

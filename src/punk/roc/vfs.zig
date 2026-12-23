@@ -100,7 +100,10 @@ pub fn virtualPunk(path: []const u8) ?[]const u8 {
     return virtual.get(path);
 }
 
-const Raw = struct { ctx: ?*anyopaque, io: std.Io };
+/// What the readers of the translator need: the filesystem the layer
+/// replaces (`ctx`, through `inner`), or, before the build (`translateRaw`),
+/// the OS's own (`os`).
+const Raw = struct { ctx: ?*anyopaque, io: std.Io, os: ?CoreCtx = null };
 
 fn readFile(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: Allocator) CoreCtx.ReadError![]u8 {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -185,9 +188,9 @@ fn packageDir(ctx: ?*anyopaque, allocator: Allocator, url: []const u8) ?[]const 
     // A replaced dependency need not be downloaded at all.
     if (replaced_deps) return null;
     const parsed = base.url.parseUrlPath(url) catch return null;
-    const fs: CoreCtx = .{ .ctx = raw.ctx, .vtable = inner, .std_io = raw.io, .gpa = gpa, .arena = arena };
+    const fs: CoreCtx = raw.os orelse .{ .ctx = raw.ctx, .vtable = inner, .std_io = raw.io, .gpa = gpa, .arena = arena };
     const cache_dir = compile.build.packagesCacheDir(fs, allocator) catch return null;
-    var ctx_fetcher: package_resolution.CtxFetcher = .{ .fs = fs, .gpa = gpa, .cache_packages_dir = cache_dir };
+    var ctx_fetcher: package_resolution.CtxFetcher = .{ .fs = fs, .gpa = fs.gpa, .cache_packages_dir = cache_dir };
     const fetcher = ctx_fetcher.fetcher();
     var reports = package_resolution.HeaderReports.init(allocator);
     defer {
@@ -195,18 +198,24 @@ fn packageDir(ctx: ?*anyopaque, allocator: Allocator, url: []const u8) ?[]const 
         reports.deinit();
     }
     // The largest limit resolution applies; it checks the real one.
-    const fetched = fetcher.fetchUrlFn(fetcher.ctx, allocator, url, parsed.hash, package_limit, &reports) catch return null;
+    const limit = if (raw.os != null) base.max_bundle_expanded_bytes else package_limit;
+    const fetched = fetcher.fetchUrlFn(fetcher.ctx, allocator, url, parsed.hash, limit, &reports) catch return null;
     return fetched.root_dir;
 }
 
 /// Translates `source`, read from `path`, when `path` is a `.punk` file;
-/// otherwise returns null. For the CLI's look at an app before the build.
+/// otherwise returns null. For the CLI's look at an app before the build,
+/// so the layer is not installed: URL packages are read (and downloaded)
+/// through the OS's filesystem, as the build would.
 pub fn translateRaw(allocator: Allocator, io: std.Io, path: []const u8, source: []const u8) punk.Error!?[]u8 {
     if (!punk.isPunkPath(path)) return null;
-    var raw: Raw = .{ .ctx = null, .io = io };
+    var fs_arena = std.heap.ArenaAllocator.init(allocator);
+    defer fs_arena.deinit();
+    var raw: Raw = .{ .ctx = null, .io = io, .os = CoreCtx.os(allocator, fs_arena.allocator(), io) };
     const reader: punk.Reader = .{
         .ctx = &raw,
         .read = readRawDisk,
+        .packageDir = packageDir,
         .platform = findPlatform,
         .check_query_manifest = true,
         .warn_old_capabilities = checking(),

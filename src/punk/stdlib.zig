@@ -373,3 +373,11 @@ const table = std.StaticStringMap(Fn).initComptime(.{
     .{ "Set.fold_until", Fn{ .arity = 3, .order = .reverse, .state_last = 2 } },
     .{ "Set.join_map", Fn{ .arity = 2, .order = .rotate } },
 });
+
+test "every name punk maps an Elm name to is a known builtin (#406)" {
+    // A name punk writes for an Elm one must exist in Roc's builtins, or
+    // `member` would make the Elm name a P702 error.
+    for (aliases.values()) |roc| try std.testing.expect(member(roc) != .unknown);
+    for (elm.renamed()[1]) |roc| try std.testing.expect(member(roc) != .unknown);
+    for (table.keys()) |roc| try std.testing.expect(member(roc) != .unknown);
+}

@@ -1877,7 +1877,7 @@ test "Mongo validators: the JSON schema of a decoder (P304)" {
         \\ownerDecoder =
         \\    Doc.map2 (fn name at = { name, at })
         \\        (Doc.field "name" (Doc.nullable Doc.text))
-        \\        (Doc.field "at" (Doc.oneOf [ Doc.time, Doc.map Time.millisToPosix Doc.int ]))
+        \\        (Doc.field "at" (Doc.oneOf [ Doc.time, Doc.map (fn ms = ms) Doc.int ]))
         \\
         \\check link = Doc.succeed link
         \\
@@ -3786,6 +3786,7 @@ test "a tag with arguments, used as a value, is a function" {
 test {
     _ = @import("platforms.zig");
     _ = @import("fix_cli.zig");
+    _ = @import("stdlib.zig");
 }
 
 // Fixes (`Diagnostic.fix`, given by `punk check --json`): the error has the
@@ -6831,6 +6832,61 @@ test "builtins: every member is known, and an unknown one is P702 (ADR 0029 sect
     const fs = Files{ .entries = &.{.{ "app/Range.punk", "module Range exposing (mine)\n\nmine : Int -> Int\nmine n =\n    n\n" }} };
     const out = try mod.toRocWith(a, "app/main.punk", "app [main!] { pf: platform \"p.roc\" }\n\nimport Range\n\nf = Range.mine 1\n", .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read });
     try std.testing.expect(std.mem.find(u8, out, "f = Range.mine(1)") != null);
+}
+
+test "builtins: every Elm name punk writes a helper for translates (#406)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for (@import("elm.zig").helperNames()) |snake| {
+        // `List.indexed_map` is `List.indexedMap` in punk.
+        var camel: std.ArrayList(u8) = .empty;
+        var up = false;
+        for (snake) |c| {
+            if (c == '_') {
+                up = true;
+                continue;
+            }
+            try camel.append(a, if (up) std.ascii.toUpper(c) else c);
+            up = false;
+        }
+        var diag: punk.Diagnostic = .{};
+        const resolver = punk.Resolver{ .ctx = @ptrCast(@constCast(&files)), .load = testLoad };
+        const src = try std.fmt.allocPrint(a, "f = {s}\n", .{camel.items});
+        _ = punk.translateWith(a, src, &diag, resolver) catch {
+            std.debug.print("{s}: {s}\n", .{ camel.items, diag.message });
+            return error.TestUnexpectedResult;
+        };
+    }
+}
+
+test "modules: a qualified name of a module that is not imported is P702 (ADR 0029 section 2, #406)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: punk.Diagnostic = .{};
+    const resolver = punk.Resolver{ .ctx = @ptrCast(@constCast(&files)), .load = testLoad };
+    const src = "app [main!] { Platform: platform \"cli\" }\n\nimport Platform.Stdout as Stdout\n\nmain! _ =\n    Stderr.line! \"x\"\n";
+    if (punk.translateWith(a, src, &diag, resolver)) |_| return error.TestUnexpectedResult else |_| {}
+    try std.testing.expectEqualStrings("P702", diag.code);
+    try std.testing.expect(std.mem.find(u8, diag.message, "Stderr is not imported") != null);
+    const fix = diag.fix orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings(
+        "app [main!] { Platform: platform \"cli\" }\n\nimport Platform.Stdout as Stdout\nimport Platform.Stderr as Stderr\n\nmain! _ =\n    Stderr.line! \"x\"\n",
+        try punk.applyFix(a, src, fix),
+    );
+    // An import whose `exposing` list spans lines: the new one comes after it.
+    diag = .{};
+    const long = "app [main!] { Platform: platform \"cli\" }\n\nimport Platform.Stdout as Stdout\n    exposing\n        ( line\n        )\n\nmain! _ =\n    Stderr.line! \"x\"\n";
+    if (punk.translateWith(a, long, &diag, resolver)) |_| return error.TestUnexpectedResult else |_| {}
+    try std.testing.expectEqualStrings(
+        "app [main!] { Platform: platform \"cli\" }\n\nimport Platform.Stdout as Stdout\n    exposing\n        ( line\n        )\nimport Platform.Stderr as Stderr\n\nmain! _ =\n    Stderr.line! \"x\"\n",
+        try punk.applyFix(a, long, diag.fix.?),
+    );
+    // Without a platform that has the module there is no fix.
+    diag = .{};
+    if (punk.translateWith(a, "f = Nowhere.thing 1\n", &diag, resolver)) |_| return error.TestUnexpectedResult else |_| {}
+    try std.testing.expect(diag.fix == null);
 }
 
 test "modules: a module exposes names it imports (ADR 0029, #343)" {

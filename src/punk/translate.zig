@@ -201,14 +201,11 @@ pub const Mark = struct { roc: u32, roc_len: u32, punk: u32, punk_len: u32 };
 pub const Mapped = struct {
     roc: []const u8,
     marks: []const Mark,
-    /// What `punk check` warns about without failing (P601), each with
+    /// What `punk check` warns about without failing (P602), each with
     /// its place and maybe a fix, like an error's `Diagnostic`.
     warnings: []const Diagnostic = &.{},
     queries: []const query.EmittedQuery = &.{},
 };
-
-/// A place where the source writes the deprecated type `View`.
-const ViewUse = struct { at: u32, len: u32, in_arg: bool };
 
 /// Like `translateWith`, but also says which part of the source each name,
 /// literal and operator in the translation came from, so the compiler can
@@ -223,6 +220,7 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     const items = try p.parseModule();
     try checkImportAliases(arena, src, items, diag);
+    try checkRemovedModules(src, items, diag);
     const short_import = try resolve.elmImports(arena, src, items);
     try resolve.checkNames(arena, src, items, diag);
     try renamePackages(arena, items, resolver);
@@ -244,76 +242,36 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
     try capabilities.collect(&e, items);
     if (resolver) |r| if (r.manifest != Resolver.noManifest) try checkManifest(&e, items, r);
     var warnings: std.ArrayList(Diagnostic) = .empty;
-    if (try viewDeprecation(&e)) |w| try warnings.append(arena, w);
     if (short_import) |w| try warnings.append(arena, w);
     // The compiler warns about each unused `punk_p6xx_...`, and
     // src/punk/roc/report.zig turns that warning into the translator's.
     for (warnings.items) |w| {
-        const marker = if (std.mem.eql(u8, w.code, Rule.deprecated.code())) "punk_p601_view" else "punk_p602_import";
-        try e.w(try std.fmt.allocPrint(arena, "\n{s} = {{\n    {s} = {{}}\n    {{}}\n}}\n", .{ marker[0.."punk_p60x".len], marker }));
+        std.debug.assert(std.mem.eql(u8, w.code, Rule.short_import.code()));
+        try e.w("\npunk_p602 = {\n    punk_p602_import = {}\n    {}\n}\n");
     }
     return .{ .roc = e.buf.items, .marks = e.marks.items, .warnings = warnings.items, .queries = queries.items };
 }
 
-/// P601, a warning: the module imports the tui platform's `View`, which
-/// is deprecated for one release (ADR 0027). Its fix writes the annotations
-/// that say `View` as `Element msg` (what `View` stands for) and imports
-/// `Element` when the module doesn't yet; the view keeps drawing the same,
-/// and the `View` functions are left for the author to port.
-fn viewDeprecation(e: *Emitter) Error!?Diagnostic {
-    _ = e.view_alias orelse return null;
-    // The line of the import in the source: `import Platform.View`.
-    var import_line: ?struct { start: u32, end: u32, prefix: []const u8 } = null;
-    var element_alias: ?[]const u8 = null;
-    var at: usize = 0;
-    while (at < e.src.len) {
-        const end = std.mem.findScalarPos(u8, e.src, at, '\n') orelse e.src.len;
-        const line = e.src[at..end];
-        if (Emitter.parseImport(line)) |imp| {
-            const full = std.mem.trimStart(u8, line["import ".len..], " \t");
-            const path = full[0 .. std.mem.findAny(u8, full, " \t\r") orelse full.len];
-            const last = if (std.mem.findScalarLast(u8, imp.module, '.')) |dot| imp.module[dot + 1 ..] else imp.module;
-            if (std.mem.eql(u8, last, "View") and path.len > "View".len and import_line == null) {
-                import_line = .{ .start = @intCast(at), .end = @intCast(@min(end + 1, e.src.len)), .prefix = path[0 .. path.len - "View".len] };
-            }
-            if (std.mem.eql(u8, last, "Element") and path.len > "Element".len) element_alias = imp.alias;
-        }
-        at = end + 1;
+/// P601: the tui platform's old `View` was removed in v0.1.11 (ADR 0027).
+/// Runs before the imports get Roc's package names, so that the error
+/// points at the import as it is written.
+fn checkRemovedModules(src: []const u8, items: []const Item, diag: *Diagnostic) Error!void {
+    for (items) |item| {
+        if (item.kind != .raw) continue;
+        const imp = Emitter.parseImport(item.kind.raw) orelse continue;
+        const dot = std.mem.findScalar(u8, imp.module, '.');
+        const package = imp.package orelse if (dot) |d| imp.module[0..d] else continue;
+        const module = if (imp.package == null) imp.module[dot.? + 1 ..] else imp.module;
+        if (!std.mem.eql(u8, module, "View") or !Emitter.isPlatformAlias(items, &.{}, package)) continue;
+        const at = @intFromPtr(item.kind.raw.ptr) - @intFromPtr(src.ptr);
+        const line = 1 + std.mem.countScalar(u8, src[0..at], '\n');
+        const err = fail(diag, @intCast(line), 1, "P601: the tui platform's `View` was removed in v0.1.11 (ADR 0027). " ++
+            "Write the view as an `Element msg` with `Platform.Element`: `View.column` and `View.row` become `Element.column` and `Element.row` " ++
+            "with `Element.width Element.fill`, `View.block title v` becomes `Element.el [Border.width 1, Border.title title] v`, " ++
+            "and `View.list` a column with `Element.scrollbarY` whose selected line has `Element.inView`.");
+        diag.code = Rule.removed.code();
+        return err;
     }
-    const place = if (import_line) |l| l.start else if (e.view_uses.items.len > 0) e.view_uses.items[0].at else 0;
-    var line: u32 = 1;
-    var col: u32 = 1;
-    for (e.src[0..@min(place, e.src.len)]) |c| {
-        if (c == '\n') {
-            line += 1;
-            col = 1;
-        } else col += 1;
-    }
-    const message = "P601: the tui platform's `View` is deprecated and goes away in the next release (ADR 0027). " ++
-        "Write the view as an `Element msg` with `Platform.Element`: `View.column` and `View.row` become `Element.column` and `Element.row` " ++
-        "with `Element.width Element.fill`, `View.block title v` becomes `Element.el [Border.width 1, Border.title title] v`, " ++
-        "and `View.list` a column with `Element.scrollbarY` whose selected line has `Element.inView`.";
-    var fix: ?Fix = null;
-    if (e.view_uses.items.len > 0) {
-        var edits: std.ArrayList(Edit) = .empty;
-        const name = element_alias orelse "Element";
-        if (element_alias == null) if (import_line) |l| {
-            try edits.append(e.a, .{ .start = l.end, .end = l.end, .text = try std.fmt.allocPrint(e.a, "import {s}Element as Element\n", .{l.prefix}) });
-        };
-        var seen: std.AutoHashMapUnmanaged(u32, void) = .empty;
-        for (e.view_uses.items) |u| {
-            if ((try seen.getOrPut(e.a, u.at)).found_existing) continue;
-            const text = if (u.in_arg) try std.fmt.allocPrint(e.a, "({s} msg)", .{name}) else try std.fmt.allocPrint(e.a, "{s} msg", .{name});
-            try edits.append(e.a, .{ .start = u.at, .end = u.at + u.len, .text = text });
-        }
-        std.mem.sort(Edit, edits.items, {}, struct {
-            fn lt(_: void, x: Edit, y: Edit) bool {
-                return x.start < y.start;
-            }
-        }.lt);
-        fix = .{ .title = try std.fmt.allocPrint(e.a, "Annotate the view as '{s} msg'", .{name}), .edits = edits.items };
-    }
-    return .{ .line = line, .col = col, .message = message, .code = Rule.deprecated.code(), .fix = fix };
 }
 
 const Simulations = enum { not_server, defined, missing };
@@ -2671,6 +2629,12 @@ pub const Emitter = struct {
     scope: std.ArrayList(Binding) = .empty,
     /// Counter for the names of generated lambda parameters.
     fresh: u32 = 0,
+    /// The lambda that is the whole value of the definition being emitted
+    /// (`add = fn a = fn b = a + b`): it is one function of all its
+    /// parameters, as the definition's arity says. Any other lambda keeps
+    /// its nesting: `fn a = fn b = ...` passed as a value returns a
+    /// function, as in Elm (#371).
+    def_lambda: ?*const Expr = null,
     /// The module's own type aliases without parameters, by name, so that
     /// the generated `is_eq` and `to_hash` can see the record or tuple behind
     /// a name (`emitEquality`).
@@ -2686,6 +2650,8 @@ pub const Emitter = struct {
     /// The module's own name when it has a type alias of that name; see
     /// `Interface.own_alias`.
     own_alias: ?[]const u8 = null,
+    /// `Interface.own_nested` of this module.
+    own_nested: ?[]const u8 = null,
     /// Set while writing the type that carries a module's block.
     in_own_type: bool = false,
     /// Type names an import exposes unqualified that are such an alias of
@@ -2735,16 +2701,6 @@ pub const Emitter = struct {
     /// The name the file uses for the platform's `Db` module, whose
     /// `Db.filter`, `Db.all`, ... make the queries of query.zig.
     db_alias: ?[]const u8 = null,
-    /// The name the file uses for the tui platform's deprecated `View`
-    /// module: its type `View` reads as `View.Of(msg)`, an `Element` of any
-    /// message (ADR 0027).
-    view_alias: ?[]const u8 = null,
-    /// Where the source writes the type `View` (byte offsets), and whether
-    /// it is the argument of another type there (`List View`), for the fix
-    /// of the deprecation warning P601.
-    view_uses: std.ArrayList(ViewUse) = .empty,
-    /// True while a type is written as the argument of another type.
-    type_arg: bool = false,
     /// The name of the json package's `Value` module (`import Json.Value`),
     /// whose `parse` and `encode` read and write a JSON column.
     json_alias: ?[]const u8 = null,
@@ -2998,6 +2954,7 @@ pub const Emitter = struct {
         if (moduleHeaderName(items) != null) {
             const iface = try e.interfaceOf(items);
             e.own_alias = iface.own_alias;
+            e.own_nested = iface.own_nested;
             try e.checkExposedAnnotated(items, iface);
         }
         const module_name = moduleHeaderName(items) orelse {
@@ -3018,7 +2975,7 @@ pub const Emitter = struct {
                     try top.append(e.a, item);
                     continue;
                 },
-                .type_nominal => |tn| if (own_type == null and std.mem.eql(u8, tn.name, module_name)) {
+                .type_nominal => |tn| if (own_type == null and e.own_nested == null and std.mem.eql(u8, tn.name, module_name)) {
                     own_type = item;
                     continue;
                 },
@@ -3070,6 +3027,7 @@ pub const Emitter = struct {
     fn rocTypeName(e: *Emitter, n: []const u8) Error![]const u8 {
         if (!e.local_types.contains(n)) if (elm.typeName(n)) |roc| return roc;
         if (e.own_alias) |own| if (std.mem.eql(u8, n, own)) return std.fmt.allocPrint(e.a, "{s}Alias", .{n});
+        if (e.own_nested) |own| if (std.mem.eql(u8, n, own)) return std.fmt.allocPrint(e.a, "{s}.{s}", .{ n, n });
         if (e.exposed_aliases.get(n)) |roc| return roc;
         if (std.mem.findScalarLast(u8, n, '.')) |dot| {
             if (e.modules.get(n[0..dot])) |iface| if (iface.own_alias) |own| if (std.mem.eql(u8, n[dot + 1 ..], own)) {
@@ -3701,7 +3659,17 @@ pub const Emitter = struct {
         try e.emitPattern(pat);
         try e.w(" = ");
         const extra = try e.etaExtra(pat, body);
-        if (extra == 0) return e.emitBody(body);
+        if (extra == 0) {
+            const saved = e.def_lambda;
+            defer e.def_lambda = saved;
+            e.def_lambda = null;
+            if (body.stmts.len == 0) if (body.result) |r| {
+                var inner = r;
+                while (inner.* == .paren) inner = inner.paren;
+                if (inner.* == .lambda) e.def_lambda = inner;
+            };
+            return e.emitBody(body);
+        }
 
         const flat = try e.flatLambda(body.result.?);
         const scope_mark = e.scope.items.len;
@@ -3812,6 +3780,11 @@ pub const Emitter = struct {
                     try e.exposed_aliases.put(e.a, raw, try std.fmt.allocPrint(e.a, "{s}.{s}Alias", .{ imp.alias, own }));
                     continue;
                 };
+                // The module's own custom type, put inside its block with
+                // other types: `Sequence.Sequence` in Roc (#371).
+                if (iface.own_nested) |own| if (std.mem.eql(u8, if (std.mem.endsWith(u8, raw, "(..)")) raw[0 .. raw.len - 4] else raw, own)) {
+                    try e.exposed_aliases.put(e.a, own, try std.fmt.allocPrint(e.a, "{s}.{s}", .{ imp.alias, own }));
+                };
                 // `Msg(..)`: its tags with arguments can be passed as
                 // functions, as the module's own can (#343).
                 if (std.mem.endsWith(u8, raw, "(..)")) {
@@ -3896,6 +3869,9 @@ pub const Emitter = struct {
             if (iface) |i| if (i.tables.contains(name)) continue;
             // An alias with the module's name is used as `Grid.GridAlias`.
             if (e.exposed_aliases.contains(name)) continue;
+            // A type with the module's name is the module itself in Roc, which
+            // the import brings without exposing it (#371).
+            if (iface) |i| if (i.kind == .punk and i.own_nested == null and std.ascii.isUpper(name[0]) and std.mem.eql(u8, name, lastSegment(parsed.module)) and i.types.contains(name)) continue;
             // The module defines it again (emitReexports).
             if (e.reexports.get(name)) |alias| if (std.mem.eql(u8, alias, parsed.alias)) continue;
             if (list.items.len > 0) try list.appendSlice(e.a, ", ");
@@ -3912,6 +3888,11 @@ pub const Emitter = struct {
             try e.w("]");
         }
         if (span.close < line.len) try e.w(line[span.close + 1 ..]);
+    }
+
+    /// `Ui.Element` is `Element`.
+    fn lastSegment(module: []const u8) []const u8 {
+        return if (std.mem.findScalarLast(u8, module, '.')) |d| module[d + 1 ..] else module;
     }
 
     fn rewriteImportTarget(e: *Emitter, raw: []const u8, parsed: ParsedImport) Allocator.Error![]const u8 {
@@ -4098,6 +4079,12 @@ pub const Emitter = struct {
         if (moduleHeaderName(items)) |m| if (iface.types.get(m)) |tags| if (tags.len == 0 and !hasNominal(items, m)) {
             iface.own_alias = m;
         };
+        if (moduleHeaderName(items)) |m| if (hasNominal(items, m)) {
+            for (items) |item| if (item.kind == .type_nominal and !std.mem.eql(u8, item.kind.type_nominal.name, m)) {
+                iface.own_nested = m;
+                break;
+            };
+        };
         if (items.len == 0 or items[0].kind != .raw) return iface;
         const header = items[0].kind.raw;
         if (!std.mem.startsWith(u8, header, "module ")) return iface;
@@ -4152,7 +4139,6 @@ pub const Emitter = struct {
             if (item.kind != .raw) continue;
             const imp = parseImport(item.kind.raw) orelse continue;
             if (imp.package != null and std.mem.eql(u8, imp.module, "Db")) e.db_alias = imp.alias;
-            if (imp.package != null and std.mem.eql(u8, imp.module, "View")) e.view_alias = imp.alias;
             // `import json.Value`, or `import Json.Value` before the package
             // names are written in lower case.
             if (imp.package != null and std.mem.eql(u8, imp.module, "Value")) e.json_alias = imp.alias;
@@ -4440,7 +4426,7 @@ pub const Emitter = struct {
         if (iface.kind != .punk) return raw;
         const ty = iface.tagType(raw[dot + 1 ..]) orelse return raw;
         const last = if (std.mem.findScalarLast(u8, module, '.')) |d| module[d + 1 ..] else module;
-        if (std.mem.eql(u8, ty, last)) return raw;
+        if (std.mem.eql(u8, ty, last) and iface.own_nested == null) return raw;
         return std.fmt.allocPrint(e.a, "{s}.{s}.{s}", .{ module, ty, raw[dot + 1 ..] });
     }
 
@@ -4585,7 +4571,13 @@ pub const Emitter = struct {
                 if (n == 0 or n > std.math.maxInt(u8)) return null;
                 return .{ .f = .{ .arity = @intCast(n), .order = .none }, .builtin = false };
             },
-            .ident_raw, .literal, .string, .unit, .underscore, .field, .app, .binop, .neg, .not, .try_, .lambda, .if_, .case, .list, .tuple, .record, .kw => return null,
+            // A lambda called where it is written takes its own
+            // parameters; more arguments go to the function it returns.
+            .lambda => |l| {
+                if (l.params.len == 0 or l.params.len > std.math.maxInt(u8)) return null;
+                return .{ .f = .{ .arity = @intCast(l.params.len), .order = .none }, .builtin = false };
+            },
+            .ident_raw, .literal, .string, .unit, .underscore, .field, .app, .binop, .neg, .not, .try_, .if_, .case, .list, .tuple, .record, .kw => return null,
         }
     }
 
@@ -4980,8 +4972,12 @@ pub const Emitter = struct {
                 try e.w("?");
             },
             .lambda => {
-                // `fn a = fn b = body` is one function of two arguments.
-                const flat = try e.flatLambda(x);
+                // As the value of a definition, `fn a = fn b = body` is one
+                // function of two arguments, as the definition's arity
+                // says. Anywhere else it returns a function (#371).
+                const as_def = e.def_lambda == x;
+                e.def_lambda = null;
+                const flat: FlatLambda = if (as_def) try e.flatLambda(x) else .{ .params = x.lambda.params, .body = x.lambda.body };
                 const scope_mark = e.scope.items.len;
                 defer e.scope.items.len = scope_mark;
                 try e.w("|");
@@ -5198,18 +5194,9 @@ pub const Emitter = struct {
     fn emitType(e: *Emitter, t: *Type, in_args: bool) Error!void {
         switch (t.*) {
             .name => |n| {
-                // The deprecated `View` of the tui platform: an `Element` of
-                // any message (ADR 0027).
-                if (e.view_alias) |alias| if (std.mem.eql(u8, n, alias) and !e.local_types.contains(n)) {
-                    if (e.inSrc(n)) try e.view_uses.append(e.a, .{ .at = @intCast(@intFromPtr(n.ptr) - @intFromPtr(e.src.ptr)), .len = @intCast(n.len), .in_arg = e.type_arg });
-                    return e.wFrom(n, try std.fmt.allocPrint(e.a, "{s}.Of(punk_view_msg)", .{alias}));
-                };
                 try e.wFrom(n, if (std.ascii.isLower(n[0])) try snake(e.a, n) else try e.rocTypeName(n));
             },
             .app => |app| {
-                const was_arg = e.type_arg;
-                e.type_arg = true;
-                defer e.type_arg = was_arg;
                 if (!e.local_types.contains(app.head) and app.args.len == 1) if (elm.typeApp(app.head)) |parts| {
                     try e.wFrom(app.head, parts[0]);
                     try e.emitType(app.args[0], false);

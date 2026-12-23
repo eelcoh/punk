@@ -5,4 +5,6 @@ rectangle with area 6
 11, 12, 13
 > ababab
 sum of squares 14, sum 3
+login has 2 steps, equal to itself: True
+circle with area 12
 exit 0

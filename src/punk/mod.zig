@@ -587,7 +587,7 @@ pub const Warning = struct {
     line: u32,
     col: u32,
     code: []const u8,
-    /// Starts with the code: `P601: ...`.
+    /// Starts with the code: `P602: ...`.
     message: []const u8,
     fix: ?FixText,
 };

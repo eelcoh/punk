@@ -89,7 +89,7 @@ pub const modules = [_]struct { platform: []const u8, modules: []const []const u
     .{ .platform = "cli", .modules = &.{ "Stdout", "Stderr", "Stdin", "File", "Env", "Clock", "Random" } },
     .{ .platform = "server", .modules = &.{ "Http", "Need", "HttpClient", "Clock", "Random", "Kv", "Config", "Secret", "Time", "Uuid", "Log", "Postgres", "Sql", "Row", "Db", "Mongo", "Bson", "Doc", "Filter", "Update", "Sim" } },
     .{ .platform = "text", .modules = &.{} },
-    .{ .platform = "tui", .modules = &.{ "Tui", "Cmd", "Sub", "View", "File", "Clock", "Element", "Font", "Background", "Border", "Events", "Input", "Command" } },
+    .{ .platform = "tui", .modules = &.{ "Tui", "Cmd", "Sub", "File", "Clock", "Element", "Font", "Background", "Border", "Events", "Input", "Command" } },
 };
 
 /// Which of punk's platforms the app `src` is for: the name in its header

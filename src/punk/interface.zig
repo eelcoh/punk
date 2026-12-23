@@ -40,6 +40,12 @@ pub const Interface = struct {
     /// with `type alias Grid = ...`, as in Elm). In Roc the module itself is
     /// the type `Grid`, so the alias is written `Grid.GridAlias` there.
     own_alias: ?[]const u8 = null,
+    /// A punkroc module with a custom type of its own name and other custom
+    /// types too (`module Sequence` with `type Sequence` and `type Step`).
+    /// Roc's type module would nest `Step`'s methods inside `Sequence`'s
+    /// block, where they shadow its own, so the type is put inside the
+    /// module's block like any other: `Sequence.Sequence` in Roc (#371).
+    own_nested: ?[]const u8 = null,
     /// Record type aliases defined in the module (`type alias Row = { ... }`),
     /// with their storable columns, or null when a field cannot be stored as a
     /// table column. Lets another module declare `table rows : Row`.

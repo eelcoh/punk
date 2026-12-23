@@ -1,7 +1,7 @@
 #!/bin/sh
 # Imports as in Elm (ADR 0029): an app that calls its imports by their last
 # part without `as` gets the warning P602 (through the compiler's warning
-# about `punk_p602_import`, as test/view-deprecated.sh checks for P601), and
+# about `punk_p602_import`), and
 # `punk fix` turns it back into the app as it is in examples/catalog.
 set -eu
 cd "$(dirname "$0")/.."

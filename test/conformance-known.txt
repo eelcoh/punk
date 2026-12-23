@@ -12,6 +12,7 @@ examples/counter split roc/exposed-but-not-defined #388
 examples/embed/ui split roc/exposed-but-not-defined #388
 examples/library split roc/exposed-but-not-defined #388
 examples/shortener split roc/exposed-but-not-defined #388
+examples/shortener-mongo split roc/exposed-but-not-defined #388
 examples/shortener-postgres split roc/exposed-but-not-defined #388
 examples/todos split roc/exposed-but-not-defined #388
 examples/tutorial/notes split roc/exposed-but-not-defined #388
@@ -23,7 +24,6 @@ test/ui/layout split roc/exposed-but-not-defined #388
 test/ui/view-deprecated split roc/exposed-but-not-defined #388
 # split: the Mongo collections of the program are only read from the main
 # module, so mongo.json differs once they are in MainRest.
-examples/shortener-mongo split P304 #388
 # aliases: a table column of type `Uuid` is recognised by that name, not by
 # the import of Platform.Uuid (`as UuidQ`).
 # aliases: a query on a table that another module declares is matched by the

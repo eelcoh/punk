@@ -20,7 +20,8 @@ const Pattern = t.Pattern;
 const Block = t.Block;
 const Item = t.Item;
 const AstType = t.Type;
-const Interface = @import("interface.zig").Interface;
+const interface = @import("interface.zig");
+const Interface = interface.Interface;
 const prelude_src = @import("infer_prelude.zig").source;
 const stdlib = @import("stdlib.zig");
 const elm = @import("elm.zig");
@@ -118,6 +119,15 @@ pub const Checker = struct {
     /// the signature as Roc writes it, parsed when first used.
     builtins: std.StringHashMapUnmanaged([]const u8) = .empty,
     builtin_types: std.StringHashMapUnmanaged(?*Ty) = .empty,
+    /// Roc type aliases without parameters (`Request : { ... }`).
+    roc_aliases: std.StringHashMapUnmanaged([]const u8) = .empty,
+    roc_alias_types: std.StringHashMapUnmanaged(?*Ty) = .empty,
+    /// The module each import's alias names (`D` is `Decode`), for the
+    /// values of Roc modules (a platform's).
+    module_of: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// The values of a platform's modules whose arguments punk rotates:
+    /// those of known arity 2 or more (translate.zig, `boundaryOrder`).
+    rotated: std.StringHashMapUnmanaged(void) = .empty,
     /// Type names the checker knows: builtins, the module's own, the
     /// imports'. Another name (a platform's `Response`) is unknown, so a
     /// type that has it is a fresh variable rather than a false mismatch.
@@ -125,37 +135,108 @@ pub const Checker = struct {
 
     pub fn init(a: Allocator) Error!Checker {
         var c: Checker = .{ .a = a };
-        for ([_][]const u8{ "List", "Dict", "Set", "Str", "Bool", "Box", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128", "F32", "F64", "Dec" }) |n| try c.known_types.put(a, n, {});
+        for ([_][]const u8{ "List", "Dict", "Set", "Str", "Bool", "Box", "Range", "Iter", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128", "F32", "F64", "Dec" }) |n| try c.known_types.put(a, n, {});
         try c.loadPrelude();
         return c;
     }
 
-    /// Reads Roc's builtins (the text of `Builtin.roc`): every member of a
-    /// module (`List := ... .{`), at any depth, with its signature.
-    pub fn loadBuiltins(c: *Checker, roc_source: []const u8) Error!void {
+    /// Reads a Roc source (`Builtin.roc`, a platform's modules): every
+    /// value of a module (`List := ... .{`), at any depth, with its
+    /// signature, and the module's types. A signature may span lines.
+    pub fn loadRoc(c: *Checker, roc_source: []const u8) Error!void {
         var stack: std.ArrayList(struct { depth: usize, name: []const u8 }) = .empty;
-        var lines = std.mem.splitScalar(u8, roc_source, '\n');
-        while (lines.next()) |line| {
+        var lines: std.ArrayList([]const u8) = .empty;
+        var it = std.mem.splitScalar(u8, roc_source, '\n');
+        while (it.next()) |line| try lines.append(c.a, line);
+        var li: usize = 0;
+        while (li < lines.items.len) : (li += 1) {
+            const line = lines.items[li];
             var depth: usize = 0;
-            while (depth < line.len and line[depth] == '\t') depth += 1;
-            const rest = line[depth..];
+            var k: usize = 0;
+            while (k < line.len and (line[k] == '\t' or line[k] == ' ')) : (k += 1) depth += if (line[k] == '\t') 4 else 1;
+            const rest = std.mem.trimEnd(u8, line[k..], " \r");
             if (rest.len == 0 or rest[0] == '#') continue;
             while (stack.items.len > 0 and stack.items[stack.items.len - 1].depth >= depth) _ = stack.pop();
+            var end: usize = 0;
+            while (end < rest.len and (std.ascii.isAlphanumeric(rest[end]) or rest[end] == '_' or rest[end] == '!')) end += 1;
+            if (end == 0) continue;
+            const name = rest[0..end];
             if (std.ascii.isUpper(rest[0]) and (std.mem.indexOf(u8, rest, " := ") != null or std.mem.indexOf(u8, rest, " :: ") != null)) {
-                var end: usize = 0;
-                while (end < rest.len and (std.ascii.isAlphanumeric(rest[end]) or rest[end] == '_')) end += 1;
-                try stack.append(c.a, .{ .depth = depth, .name = rest[0..end] });
+                try c.known_types.put(c.a, name, {});
+                try stack.append(c.a, .{ .depth = depth, .name = name });
                 continue;
             }
-            if (!std.ascii.isLower(rest[0]) or stack.items.len == 0) continue;
+            if (stack.items.len == 0) continue;
+            // `name : signature`, or `Name : type` (an alias), maybe with
+            // parameters (`Name(a) : ...`).
             const colon = std.mem.indexOf(u8, rest, " : ") orelse continue;
-            const name = rest[0..colon];
-            for (name) |ch| if (!(std.ascii.isAlphanumeric(ch) or ch == '_' or ch == '!')) break else {
-                const module = stack.items[stack.items.len - 1].name;
-                const full = try std.mem.concat(c.a, u8, &.{ module, ".", name });
-                if (!c.builtins.contains(full)) try c.builtins.put(c.a, full, rest[colon + 3 ..]);
-            };
+            if (std.ascii.isUpper(rest[0]) and end != colon and rest[end] != '(') continue;
+            if (std.ascii.isLower(rest[0]) and end != colon) continue;
+            var sig: std.ArrayList(u8) = .empty;
+            try sig.appendSlice(c.a, rest[colon + 3 ..]);
+            while (unbalanced(sig.items) and li + 1 < lines.items.len) {
+                li += 1;
+                try sig.append(c.a, ' ');
+                try sig.appendSlice(c.a, std.mem.trim(u8, lines.items[li], " \t\r"));
+            }
+            if (std.ascii.isUpper(rest[0])) {
+                if (rest[end] == '(') continue; // an alias with parameters: left out
+                // `Response : HttpCore.Response` passes another module's
+                // type on: types are known by their last name, so it is
+                // that type already.
+                const body = std.mem.trim(u8, sig.items, " ");
+                if (std.mem.eql(u8, canonical(body), name) and std.mem.indexOfAny(u8, body, " ({[") == null) continue;
+                try c.known_types.put(c.a, name, {});
+                if (!c.roc_aliases.contains(name)) try c.roc_aliases.put(c.a, name, sig.items);
+                continue;
+            }
+            const module = stack.items[stack.items.len - 1].name;
+            const full = try std.mem.concat(c.a, u8, &.{ module, ".", name });
+            if (!c.builtins.contains(full)) try c.builtins.put(c.a, full, sig.items);
         }
+    }
+
+    pub fn loadBuiltins(c: *Checker, roc_source: []const u8) Error!void {
+        return c.loadRoc(roc_source);
+    }
+
+    /// A module of the platform: its values and types, and which of its
+    /// functions punk calls with the arguments rotated, as the translator
+    /// sees them (`interface.scanRoc`).
+    pub fn loadPlatformModule(c: *Checker, roc_source: []const u8) Error!void {
+        try c.loadRoc(roc_source);
+        var module: ?[]const u8 = null;
+        var lines = std.mem.splitScalar(u8, roc_source, '\n');
+        while (lines.next()) |line| {
+            if (line.len == 0 or !std.ascii.isUpper(line[0])) continue;
+            if (std.mem.indexOf(u8, line, " := ") == null and std.mem.indexOf(u8, line, " :: ") == null) continue;
+            var end: usize = 0;
+            while (end < line.len and std.ascii.isAlphanumeric(line[end])) end += 1;
+            module = line[0..end];
+            break;
+        }
+        const m = module orelse return;
+        const iface = try interface.scanRoc(c.a, roc_source);
+        var it = iface.values.iterator();
+        while (it.next()) |kv| if (kv.value_ptr.*) |n| if (n >= 2) {
+            try c.rotated.put(c.a, try std.mem.concat(c.a, u8, &.{ m, ".", kv.key_ptr.* }), {});
+        };
+    }
+
+    /// The type a Roc alias without parameters stands for (`Request :
+    /// HttpCore.Request`), parsed when first used.
+    fn rocAlias(c: *Checker, name: []const u8) Error!?*Ty {
+        if (c.roc_alias_types.get(name)) |ty| return if (ty) |x| try c.instantiate(x) else null;
+        const sig = c.roc_aliases.get(name) orelse return null;
+        try c.roc_alias_types.put(c.a, name, null); // a cycle ends here
+        c.level += 1;
+        var vars: TypeVars = .empty;
+        var p: RocSig = .{ .c = c, .src = sig, .vars = &vars };
+        const parsed = p.whole() catch null;
+        c.level -= 1;
+        if (parsed) |ty| c.generalize(ty);
+        try c.roc_alias_types.put(c.a, name, parsed);
+        return if (parsed) |x| try c.instantiate(x) else null;
     }
 
     /// The type of the builtin `roc_name` in punk's argument order (as
@@ -516,6 +597,7 @@ pub const Checker = struct {
         const name = canonical(head);
         const args = try c.a.alloc(*Ty, args_ast.len);
         for (args_ast, 0..) |x, i| args[i] = try c.fromAst(x, vars, rigid);
+        if (args.len == 0 and !c.aliases.contains(name)) if (try c.rocAlias(name)) |ty| return ty;
         if (!c.known_types.contains(name) and !c.aliases.contains(name)) {
             c.unknown += 1;
             try c.unknown_names.put(c.a, name, {});
@@ -688,7 +770,15 @@ pub const Checker = struct {
             for (group) |i| {
                 const d = defs.items[i];
                 const env: Env = .{ .parent = null };
-                var body = c.inferBlock(&env, d.body) catch |err| switch (err) {
+                // With an annotation, the parameters get their declared types
+                // before the body is read, so an error points into the body
+                // (as Elm's does), not at the definition.
+                var declared: ?*Ty = null;
+                if (d.name) |n| if (annos.get(n)) |ast| {
+                    var vars: TypeVars = .empty;
+                    declared = try c.fromAst(ast, &vars, true);
+                };
+                var body = c.inferDef(&env, d.body, declared) catch |err| switch (err) {
                     error.OutOfMemory => return error.OutOfMemory,
                     error.Reported => continue,
                 };
@@ -698,13 +788,11 @@ pub const Checker = struct {
                     body = try c.fun(try c.unit(), body);
                 };
                 if (d.name) |n| {
-                    if (annos.get(n)) |ast| {
+                    if (declared) |dt| {
                         // The body must fit the declaration, with its type
                         // variables rigid.
-                        var vars: TypeVars = .empty;
-                        const declared = try c.fromAst(ast, &vars, true);
                         c.at = std.mem.indexOf(u8, src, n);
-                        c.unifyOrReport(declared, body, "the definition of {s} doesn't match its annotation", .{n}) catch {};
+                        c.unifyOrReport(dt, body, "the definition of {s} doesn't match its annotation", .{n}) catch {};
                     } else {
                         c.at = std.mem.indexOf(u8, src, n);
                         c.unifyOrReport(c.globals.get(n).?, body, "the uses of {s} don't fit its definition", .{n}) catch {};
@@ -816,6 +904,10 @@ pub const Checker = struct {
             c.known += 1;
             return ty;
         }
+        if (try c.platformValue(name)) |ty| {
+            c.known += 1;
+            return c.instantiate(ty);
+        }
         if (try c.qualifiedBuiltin(name)) |ty| {
             c.known += 1;
             return c.instantiate(ty);
@@ -827,6 +919,57 @@ pub const Checker = struct {
         c.unknown += 1;
         try c.unknown_names.put(c.a, name, {});
         return c.fresh();
+    }
+
+    /// `Element.text` where `Element` is an import of a Roc module (a
+    /// platform's): the module's value, in Roc's argument order.
+    fn platformValue(c: *Checker, name: []const u8) Error!?*Ty {
+        const dot = std.mem.findScalarLast(u8, name, '.') orelse return null;
+        const module = c.module_of.get(name[0..dot]) orelse return null;
+        var snake_name: std.ArrayList(u8) = .empty;
+        try snake_name.appendSlice(c.a, module);
+        try snake_name.append(c.a, '.');
+        for (name[dot + 1 ..]) |ch| {
+            if (std.ascii.isUpper(ch)) {
+                try snake_name.append(c.a, '_');
+                try snake_name.append(c.a, std.ascii.toLower(ch));
+            } else try snake_name.append(c.a, ch);
+        }
+        return c.rocModuleType(snake_name.items);
+    }
+
+    /// A value of a Roc module (a platform's) in punk's argument order: the
+    /// value it works on, Roc's first argument, comes last (translate.zig,
+    /// `boundaryOrder`).
+    fn rocModuleType(c: *Checker, roc_name: []const u8) Error!?*Ty {
+        const key = try std.mem.concat(c.a, u8, &.{ "roc:", roc_name });
+        if (c.builtin_types.get(key)) |ty| return ty;
+        const sig = c.builtins.get(roc_name) orelse return null;
+        c.level += 1;
+        var vars: TypeVars = .empty;
+        var p: RocSig = .{ .c = c, .src = sig, .vars = &vars };
+        const parsed = p.signature() catch null;
+        c.level -= 1;
+        var ty: ?*Ty = null;
+        if (parsed) |sg| {
+            var out = sg.ret;
+            const n = sg.params.len;
+            if (t.rotate_roc_modules and n >= 2 and c.rotated.contains(roc_name)) {
+                out = try c.fun(sg.params[0], out);
+                var i = n - 1;
+                while (i > 0) : (i -= 1) out = try c.fun(sg.params[i], out);
+            } else {
+                var i = n;
+                while (i > 0) {
+                    i -= 1;
+                    out = try c.fun(sg.params[i], out);
+                }
+            }
+            c.generalize(out);
+            ty = out;
+        }
+        try c.builtin_types.put(c.a, key, ty);
+        return ty;
     }
 
     /// A qualified name of a builtin module that punk passes to Roc's
@@ -854,6 +997,51 @@ pub const Checker = struct {
         c.unknown += 1;
         try c.unknown_names.put(c.a, name, {});
         return c.fresh();
+    }
+
+    /// A definition's body, checked against its declared type when it has
+    /// one: a function's parameters take the declared argument types first,
+    /// and its result is checked where it is written.
+    fn inferDef(c: *Checker, env: *const Env, body: *const Block, declared: ?*Ty) InferError!*Ty {
+        const want = declared orelse return c.inferBlock(env, body);
+        if (body.stmts.len > 0) return c.inferBlock(env, body);
+        const result = body.result orelse return c.inferBlock(env, body);
+        const lambda = switch (result.*) {
+            .lambda => |l| l,
+            .paren => |x| if (x.* == .lambda) x.lambda else return c.inferBlock(env, body),
+            else => return c.inferBlock(env, body),
+        };
+        var inner: Env = .{ .parent = env };
+        var rest = want;
+        const params = try c.a.alloc(*Ty, lambda.params.len);
+        for (lambda.params, 0..) |p, i| {
+            params[i] = try c.inferPattern(&inner, p);
+            const r = prune(rest);
+            if (r.* == .fun) {
+                try c.unifyOrReport(r.fun.arg, params[i], "parameter {d} doesn't fit the annotation", .{i + 1});
+                rest = r.fun.ret;
+            }
+        }
+        const ret = try c.inferBlockExpect(&inner, lambda.body, if (params.len > 0) rest else null);
+        var ty = ret;
+        if (params.len == 0) return c.fun(try c.unit(), ty);
+        var i = params.len;
+        while (i > 0) {
+            i -= 1;
+            ty = try c.fun(params[i], ty);
+        }
+        return ty;
+    }
+
+    /// A block whose value must have the type `want`: checked at the
+    /// expression that gives the value (each branch of an `if` or `case`).
+    fn inferBlockExpect(c: *Checker, env: *const Env, block: *const Block, want: ?*Ty) InferError!*Ty {
+        const ty = try c.inferBlock(env, block);
+        if (want) |w| {
+            if (block.result) |r| c.at = exprPlace(c, r) orelse c.at;
+            try c.unifyOrReport(w, ty, "the result doesn't fit the annotation", .{});
+        }
+        return ty;
     }
 
     pub fn inferBlock(c: *Checker, parent: *const Env, block: *const Block) InferError!*Ty {
@@ -954,11 +1142,22 @@ pub const Checker = struct {
             },
             .app => |ap| {
                 var fn_ty = try c.infer(env, ap.func);
+                const whole = fn_ty;
                 for (ap.args, 0..) |arg, i| {
                     const arg_ty = try c.infer(env, arg);
+                    c.at = exprPlace(c, arg) orelse exprPlace(c, ap.func);
+                    const f = prune(fn_ty);
+                    if (f.* == .fun) {
+                        try c.unifyOrReport(f.fun.arg, arg_ty, "argument {d} of {s}", .{ i + 1, exprName(ap.func) });
+                        fn_ty = f.fun.ret;
+                        continue;
+                    }
                     const ret = try c.fresh();
                     c.at = exprPlace(c, ap.func);
-                    try c.unifyOrReport(try c.fun(arg_ty, ret), fn_ty, "argument {d} of {s}", .{ i + 1, exprName(ap.func) });
+                    c.unify(fn_ty, try c.fun(arg_ty, ret)) catch |err| switch (err) {
+                        error.OutOfMemory => return error.OutOfMemory,
+                        error.Mismatch => return c.report("{s} is given {d} arguments, but its type is {s}", .{ exprName(ap.func), ap.args.len, try c.text(whole) }),
+                    };
                     fn_ty = ret;
                 }
                 return fn_ty;
@@ -1026,6 +1225,7 @@ pub const Checker = struct {
                 const elem = try c.fresh();
                 for (xs) |x| {
                     const ty = try c.infer(env, x);
+                    c.at = exprPlace(c, x) orelse c.at;
                     try c.unifyOrReport(elem, ty, "the items of a list have one type", .{});
                 }
                 return c.con("List", &.{elem});
@@ -1103,7 +1303,7 @@ pub const Checker = struct {
         }
         if (eql(u8, op, "..=") or eql(u8, op, "..<")) {
             try c.unifyOrReport(l, r, "both ends of a range have one type", .{});
-            return c.con("List", &.{l});
+            return c.con("Range", &.{l});
         }
         c.unknown += 1;
         try c.unknown_names.put(c.a, op, {});
@@ -1257,6 +1457,17 @@ pub const Checker = struct {
     }
 };
 
+/// Whether a signature continues on the next line: a bracket is open.
+fn unbalanced(sig: []const u8) bool {
+    var depth: i32 = 0;
+    for (sig) |ch| switch (ch) {
+        '(', '[', '{' => depth += 1,
+        ')', ']', '}' => depth -= 1,
+        else => {},
+    };
+    return depth > 0 or std.mem.endsWith(u8, sig, "->") or std.mem.endsWith(u8, sig, "=>") or std.mem.endsWith(u8, sig, ",");
+}
+
 fn isLambda(b: *const Block) bool {
     if (b.stmts.len > 0) return false;
     const r = b.result orelse return false;
@@ -1269,8 +1480,10 @@ fn isLambda(b: *const Block) bool {
 
 fn exprPlace(c: *Checker, e: *const Expr) ?usize {
     return switch (e.*) {
-        .ident, .ident_raw, .upper => |n| c.placeOf(n),
-        else => c.at,
+        .ident, .ident_raw, .upper, .literal, .string => |n| c.placeOf(n),
+        .paren => |x| exprPlace(c, x),
+        .app => |ap| exprPlace(c, ap.func),
+        else => null,
     };
 }
 
@@ -1455,7 +1668,7 @@ test "infer: the four cases of #355 have types" {
 
 test "infer: type errors" {
     try expectProblem("f = 1 + \"a\"\n", "expected");
-    try expectProblem("f : Int -> Str\nf n =\n    n\n", "doesn't match its annotation");
+    try expectProblem("f : Int -> Str\nf n =\n    n\n", "doesn't fit the annotation");
     try expectProblem("f r =\n    r.name + 1\n\ng =\n    f { age = 1 }\n", "argument 1 of f");
     try expectProblem("f =\n    [ 1, \"a\" ]\n", "one type");
 }
@@ -1496,6 +1709,15 @@ const RocSig = struct {
 
     fn signature(p: *RocSig) Fail!Sig {
         if (std.mem.indexOf(u8, p.src, " where ")) |w| p.src = p.src[0..w];
+        // `none : () -> Cmd(msg)`, a pure function of nothing, is a value
+        // in punk: `Cmd.none` (the translator calls it).
+        if (std.mem.startsWith(u8, p.src, "() -> ")) {
+            p.i = "() -> ".len;
+            const ret = try p.ty();
+            p.space();
+            if (p.i != p.src.len) return error.Syntax;
+            return .{ .params = &.{}, .ret = ret };
+        }
         var params: std.ArrayList(*Ty) = .empty;
         try params.append(p.c.a, try p.app());
         while (p.eat(",")) try params.append(p.c.a, try p.app());
@@ -1508,6 +1730,14 @@ const RocSig = struct {
         p.space();
         if (params.items.len != 1 or p.i != p.src.len) return error.Syntax;
         return .{ .params = &.{}, .ret = params.items[0] };
+    }
+
+    /// A whole type: what an alias stands for.
+    fn whole(p: *RocSig) Fail!*Ty {
+        const x = try p.ty();
+        p.space();
+        if (p.i != p.src.len) return error.Syntax;
+        return x;
     }
 
     fn space(p: *RocSig) void {
@@ -1562,6 +1792,7 @@ const RocSig = struct {
         const ch = p.src[p.i];
         if (ch == '(') {
             p.i += 1;
+            if (p.eat(")")) return p.c.unit();
             const inner = try p.ty();
             if (!p.eat(")")) return error.Syntax;
             return inner;
@@ -1592,7 +1823,8 @@ const RocSig = struct {
                     p.space();
                     const n = p.name();
                     if (n.len == 0 or !p.eat(":")) return error.Syntax;
-                    try fields.append(p.c.a, .{ .name = n, .ty = try p.one() });
+                    // punk writes Roc's `on_change` as `onChange`.
+                    try fields.append(p.c.a, .{ .name = try camelCase(p.c.a, n), .ty = try p.one() });
                 }
                 if (!p.eat(",")) {
                     if (!p.eat("}")) return error.Syntax;
@@ -1617,6 +1849,7 @@ const RocSig = struct {
         }
         const canon = Checker.canonical(n);
         if (std.mem.eql(u8, canon, "Result") and args.items.len == 2) return p.c.con("Result", args.items);
+        if (args.items.len == 0) if (try p.c.rocAlias(canon)) |x| return x;
         if (!p.c.known_types.contains(canon) and !std.mem.eql(u8, canon, "Result")) return p.c.fresh();
         return p.c.con(canon, args.items);
     }

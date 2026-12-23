@@ -69,6 +69,9 @@ run_compiler() {
     # Every project again with its imports re-aliased and its main module
     # split: names must mean the same (ADR 0029 section 9).
     python3 -I test/conformance.py zig-out/bin/punk
+    # punk's own type checker in shadow (#355): it must agree with Roc on
+    # every program here and find the errors in test/infer/fail/.
+    python3 -I test/infer-shadow.py zig-out
     sh test/migration-history.sh
     # Fuzz the translator, formatter, fixes, JSON package and Postgres query IR.
     sh test/fuzz.sh

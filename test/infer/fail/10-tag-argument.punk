@@ -1,0 +1,22 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+type Shape
+    = Circle Float
+    | Square Float
+
+
+area : Shape -> Float
+area shape =
+    case shape of
+        Circle r ->
+            r * r
+
+        Square s ->
+            s * s
+
+
+main! _ =
+    Stdout.line! (Str.inspect (area (Circle "big")))

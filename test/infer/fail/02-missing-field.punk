@@ -1,0 +1,16 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+type alias User =
+    { name : Str }
+
+
+greet : User -> Str
+greet user =
+    "hi " ++ user.email
+
+
+main! _ =
+    Stdout.line! (greet { name = "Ann" })

@@ -84,6 +84,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     for version in applied {
         tracing::info!("applied version {version} of schema.sql");
     }
+    // Logged on both sides, so a startup that stops here says where (#411).
+    tracing::info!("granting table privileges to {app_role}");
     owner.grant_from_capabilities(&app_role, @crate@::CAPABILITIES)?;
     drop(owner);
 

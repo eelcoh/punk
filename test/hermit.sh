@@ -121,6 +121,30 @@ print(f"ok   [qemu-cmdline] port {target_port}: PUNK_SECRETS_URL set, 0 secret n
 PY
 }
 
+# What Postgres sees when a guest stops answering (#411): every other
+# session with its state and statement, and every lock that is waited for.
+# A statement that is `active` or waits for a lock points at the database;
+# an `idle` owner session points at the guest or its network.
+postgres_state() {
+    echo "--- postgres sessions (other than this one)"
+    psql -X -q -A -F ' | ' "$PUNK_TEST_POSTGRES" -c "SELECT pid, usename, datname, state, wait_event_type, wait_event,
+            now() - state_change AS for, left(regexp_replace(query, '\s+', ' ', 'g'), 160) AS query
+        FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND backend_type = 'client backend'" 2>&1 || true
+    echo "--- postgres locks waited for"
+    psql -X -q -A -F ' | ' "$PUNK_TEST_POSTGRES" -c "SELECT l.pid, l.locktype, l.mode, l.relation::regclass, pg_blocking_pids(l.pid) AS blocked_by
+        FROM pg_locks l WHERE NOT l.granted" 2>&1 || true
+}
+
+# Says what a wait for the guest gave up on, with the guest log and
+# Postgres's view, so a hang names its place (#411).
+gave_up() { # message, url, started, log
+    echo "hermit: $1"
+    echo "  waited $(( $(date +%s) - $3 ))s for GET $2 to answer (1 s per try)"
+    echo "  last guest line: $(grep -v '^ *$' "$4" | tail -n 1)"
+    postgres_state
+    echo "--- log"; tail -n 80 "$4"
+}
+
 run_notes_http_checks() {
     base=$1
     label=$2
@@ -167,13 +191,14 @@ pid=$!
 base="http://localhost:$port"
 # The first build (the kernel too) takes minutes; then QEMU boots in seconds.
 up=no
+started=$(date +%s)
 while before_deadline; do
     curl -s -o /dev/null -m 1 "$base/notes" && { up=yes; break; }
     kill -0 "$pid" 2>/dev/null || break
     sleep 1
 done
 if [ "$up" = no ]; then
-    echo "hermit: the notes API did not come up"; echo "--- log"; tail -n 80 "$log"; exit 1
+    gave_up "the notes API did not come up" "$base/notes" "$started" "$log"; exit 1
 fi
 
 assert_qemu_cmdline_clean "$port" "$app_pw" "$owner_pw" "$api_key" "DATABASE_URL=" "DATABASE_OWNER_URL=" "API_KEY="
@@ -505,6 +530,7 @@ vm_pid=$!
 
 base="http://127.0.0.1:$TLS_PORT"
 up=no
+started=$(date +%s)
 for _ in $(seq 90); do
     curl -s -o /dev/null -m 1 "$base/notes" && { up=yes; break; }
     kill -0 "$vm_pid" 2>/dev/null || break
@@ -512,6 +538,7 @@ for _ in $(seq 90); do
 done
 if [ "$up" = no ]; then
     echo "hermit: TLS positive test did not come up" >&2
+    echo "  waited $(( $(date +%s) - started ))s for GET $base/notes to answer (1 s per try)" >&2
     echo "--- dns.log ---"; cat "$WORK/dns.log" >&2 || true
     echo "--- proxy.log ---"; cat "$WORK/proxy.log" >&2 || true
     echo "--- vm log ---"; tail -n 80 "$WORK/tls-ok.log" >&2 || true
@@ -757,6 +784,7 @@ log="$work/notes-users.log"
 ) > "$log" 2>&1 &
 pid=$!
 
+started=$(date +%s)
 while before_deadline; do
     if body=$(curl -fsS -m 1 "http://localhost:$port/notes" 2>/dev/null) && [ "$body" = '[]' ]; then
         assert_qemu_cmdline_clean "$port" "$jwt_key" "$jwt_app_pw" "$jwt_owner_pw" "JWT_KEY=" "DATABASE_URL=" "DATABASE_OWNER_URL="
@@ -772,6 +800,5 @@ while before_deadline; do
     kill -0 "$pid" 2>/dev/null || break
     sleep 1
 done
-echo "hermit: the notes-users API did not return an empty list" >&2
-tail -n 80 "$log" >&2
+gave_up "the notes-users API did not return an empty list" "http://localhost:$port/notes" "$started" "$log" >&2
 exit 1

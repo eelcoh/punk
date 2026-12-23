@@ -115,6 +115,8 @@ pub const Resolver = struct {
     /// own: a sibling of the app imports `Platform.Element` from the same
     /// platform as the app. Null outside a project.
     packages: ?[]const Package = null,
+    /// False for a build, which gives no warnings (`Reader.building`).
+    warnings: bool = true,
 
     pub fn noManifest(_: ?*anyopaque, _: Allocator, _: bool) ?[]const u8 {
         return null;
@@ -242,7 +244,7 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
     try capabilities.collect(&e, items);
     if (resolver) |r| if (r.manifest != Resolver.noManifest) try checkManifest(&e, items, r);
     var warnings: std.ArrayList(Diagnostic) = .empty;
-    if (short_import) |w| try warnings.append(arena, w);
+    if (short_import) |w| if (resolver == null or resolver.?.warnings) try warnings.append(arena, w);
     // The compiler warns about each unused `punk_p6xx_...`, and
     // src/punk/roc/report.zig turns that warning into the translator's.
     for (warnings.items) |w| {

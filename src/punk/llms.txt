@@ -415,6 +415,12 @@ import Grid exposing (Grid, at) -- in another file: Grid.punk next to it
 import Grid -- then use Grid.at
 ```
 
+A module may expose a name it imports: `module Main exposing (Model, main)`
+with `import Model exposing (Model)` passes `Model` on, so the main module
+can keep only `main` and import the rest. A type passed on this way is an
+alias of the other module's type; its tags stay that module's
+(`Model.Loading`).
+
 Imports follow Elm. A module with a dotted name is called by its whole
 name, or by the name after `as`:
 

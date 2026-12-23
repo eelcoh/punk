@@ -6746,3 +6746,39 @@ test "interfaces: typeText writes every annotation in examples/ as it is written
     }
     try std.testing.expect(checked > 200);
 }
+
+test "modules: a module exposes names it imports (ADR 0029, #343)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = Files{ .entries = &.{
+        .{ "app/Types.punk", "module Types exposing (Model, Box, init)\n\ntype alias Model =\n    { count : Int }\n\ntype alias Box a =\n    { item : a }\n\ninit : Model\ninit =\n    { count = 0 }\n" },
+        .{ "app/Rest.punk", "module Rest exposing (Model, Box, init, bump)\n\nimport Types exposing (Model, Box, init)\n\nbump : Model -> Model\nbump m =\n    { m | count = m.count + 1 }\n" },
+    } };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+    const has = struct {
+        fn f(o: []const u8, part: []const u8) !void {
+            if (std.mem.find(u8, o, part) == null) {
+                std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ part, o });
+                return error.TestUnexpectedResult;
+            }
+        }
+    }.f;
+    // The module defines what it exposes from an import, as Roc wants.
+    const rest = try mod.toRocWith(a, "app/Rest.punk", fs.entries[1][1], reader);
+    try has(rest, "import Types\n");
+    try has(rest, "Rest := [].{\n    Model : Types.Model\n");
+    try has(rest, "Box a : Types.Box a\n");
+    try has(rest, "init = Types.init\n");
+    // An importer sees them as the module's.
+    const app = "app [main!] { pf: platform \"p.roc\" }\n\nimport Rest exposing (Model, Box)\n\nstart : Box Model\nstart =\n    { item = Rest.bump Rest.init }\n";
+    const out = try mod.toRocWith(a, "app/main.punk", app, reader);
+    try has(out, "import Rest exposing [Model, Box]\n");
+    try has(out, "start : Box(Model)\n");
+    try has(out, "Rest.bump(Rest.init)");
+    // Exposing a name nothing defines or imports is still an error.
+    const bad = Files{ .entries = &.{ fs.entries[0], .{ "app/Rest.punk", "module Rest exposing (Other)\n\nimport Types exposing (Model)\n\nx = 1\n" } } };
+    const bad_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&bad)), .read = Files.read };
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/Rest.punk", bad.entries[1][1], bad_reader));
+    try has((try mod.syntaxError(a, "app/Rest.punk")).?, "the module exposes 'Other', but does not define it");
+}

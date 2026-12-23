@@ -233,7 +233,8 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
     };
     try e.emitModule(items);
     // A server app without simulations has none: the platform asks for the list.
-    if (simulations == .missing) try e.w("\nsimulations = []\n");
+    // Imported ones the module defines again (emitReexports).
+    if (simulations == .missing and !e.reexports.contains("simulations")) try e.w("\nsimulations = []\n");
     try emitExpects(&e, items, simulations != .not_server);
     try capabilities.collect(&e, items);
     if (resolver) |r| if (r.manifest != Resolver.noManifest) try checkManifest(&e, items, r);
@@ -2680,6 +2681,16 @@ pub const Emitter = struct {
     /// Type names an import exposes unqualified that are such an alias of
     /// another module, with their Roc spelling (`Grid` is `Grid.GridAlias`).
     exposed_aliases: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// Names the module's header exposes (the app's `app [..]` too) that an
+    /// import brings in, not the module itself: `module Main exposing
+    /// (Model, main)` with `import Model exposing (Model)` (#343). Roc
+    /// wants an exposed name defined in the module, so it gets one that
+    /// stands for the import's (`Model : Model.Model`). By name, the alias
+    /// of the import.
+    reexports: std.StringArrayHashMapUnmanaged([]const u8) = .empty,
+    /// A module defines them in its block, where Roc looks for what it
+    /// exposes; an app after its imports.
+    reexports_in_block: bool = false,
     /// Record type aliases exposed unqualified by an import, so `table`
     /// declarations in this module can use them as row types.
     exposed_record_aliases: std.StringHashMapUnmanaged(ImportedRecord) = .empty,
@@ -2923,6 +2934,7 @@ pub const Emitter = struct {
         };
         try e.findSqlQuery(items);
         try e.loadImports(items);
+        try e.findReexports(items);
         try query.resolveTables(e, items);
         // The app's schema.sql holds the tables of the whole program, so
         // the app checks them; a module's tables come in through it.
@@ -2946,6 +2958,7 @@ pub const Emitter = struct {
             return;
         };
 
+        e.reexports_in_block = true;
         // The header and imports stay at the top level; the rest goes in the block.
         var top: std.ArrayList(Item) = .empty;
         var inner: std.ArrayList(Item) = .empty;
@@ -2986,6 +2999,11 @@ pub const Emitter = struct {
             if (inner.items.len > 0) try e.w("\n");
             try e.nl();
         };
+        if (e.reexports.count() > 0) {
+            try e.emitReexports(true);
+            if (inner.items.len > 0) try e.w("\n");
+            try e.nl();
+        }
         try e.emitItems(inner.items);
         try e.emitHelpers();
         e.indent -= 1;
@@ -3027,7 +3045,14 @@ pub const Emitter = struct {
     }
 
     fn emitItems(e: *Emitter, items: []const Item) Error!void {
+        // The definitions that stand for re-exported names go right after
+        // the imports (emitReexports).
+        var last_import: ?usize = null;
+        for (items, 0..) |item, i| if (item.kind == .raw and parseImport(item.kind.raw) != null) {
+            last_import = i;
+        };
         for (items, 0..) |item, i| {
+            if (last_import) |l| if (i == l + 1) try e.emitReexports(false);
             if (i > 0) {
                 if (item.blank_before) try e.w("\n");
                 try e.nl();
@@ -3094,6 +3119,95 @@ pub const Emitter = struct {
             for (item.trailing_comments) |c| {
                 try e.nl();
                 try e.w(c);
+            }
+        }
+        if (last_import) |l| if (l + 1 == items.len) try e.emitReexports(false);
+    }
+
+    /// Finds the names the header exposes that come from an import
+    /// (`reexports`). Call after `loadImports` and `bindItems`.
+    fn findReexports(e: *Emitter, items: []const Item) Error!void {
+        if (items.len == 0 or items[0].kind != .raw) return;
+        const header = items[0].kind.raw;
+        const list = if (std.mem.startsWith(u8, header, "app")) blk: {
+            const open = std.mem.findScalar(u8, header, '[') orelse return;
+            const close = std.mem.findScalarPos(u8, header, open, ']') orelse return;
+            break :blk header[open + 1 .. close];
+        } else if (std.mem.startsWith(u8, header, "module ")) blk: {
+            const span = exposingSpan(header) orelse return;
+            break :blk header[span.open + 1 .. span.close];
+        } else return;
+        var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
+        while (names.next()) |raw| {
+            const name = if (std.mem.endsWith(u8, raw, "(..)")) raw[0 .. raw.len - 4] else raw;
+            if (name.len == 0 or name[0] == '.' or definedHere(items, name)) continue;
+            for (items) |item| {
+                if (item.kind != .raw) continue;
+                const imp = parseImport(item.kind.raw) orelse continue;
+                const exposed = imp.exposing orelse continue;
+                var them = std.mem.tokenizeAny(u8, exposed, ", \t\r\n");
+                const found = while (them.next()) |t| {
+                    const bare = if (std.mem.endsWith(u8, t, "(..)")) t[0 .. t.len - 4] else t;
+                    if (std.mem.eql(u8, bare, name)) break true;
+                } else false;
+                if (!found) continue;
+                const iface = e.modules.get(imp.alias) orelse continue;
+                // A table is not a value in Roc; the import already makes
+                // it the module's.
+                if (iface.tables.contains(name)) continue;
+                try e.reexports.put(e.a, name, imp.alias);
+                break;
+            }
+        }
+    }
+
+    fn definedHere(items: []const Item, name: []const u8) bool {
+        for (items) |item| switch (item.kind) {
+            .def => |d| if (d.pat.* == .ident and std.mem.eql(u8, d.pat.ident, name)) return true,
+            .anno => |an| if (std.mem.eql(u8, an.name, name)) return true,
+            .type_alias => |t| if (std.mem.eql(u8, t.name, name)) return true,
+            .type_nominal => |t| if (std.mem.eql(u8, t.name, name)) return true,
+            .table => |t| if (std.mem.eql(u8, t.name, name)) return true,
+            else => {},
+        };
+        return false;
+    }
+
+    /// The definitions that stand for the re-exported names: `Model a :
+    /// Model.Model a` for a type, `view = View.view` for a value.
+    fn emitReexports(e: *Emitter, in_block: bool) Error!void {
+        if (in_block != e.reexports_in_block) return;
+        var it = e.reexports.iterator();
+        var first = in_block;
+        while (it.next()) |entry| {
+            const name = entry.key_ptr.*;
+            const alias = entry.value_ptr.*;
+            const iface = e.modules.get(alias).?;
+            if (!first) {
+                try e.w("\n");
+                try e.nl();
+            }
+            first = false;
+            if (std.ascii.isUpper(name[0])) {
+                const params: []const []const u8 = if (iface.type_defs.get(name)) |td| td.params else &.{};
+                try e.w(name);
+                for (params) |p| {
+                    try e.w(" ");
+                    try e.w(p);
+                }
+                try e.w(" : ");
+                try e.w(e.exposed_aliases.get(name) orelse try std.fmt.allocPrint(e.a, "{s}.{s}", .{ alias, name }));
+                for (params) |p| {
+                    try e.w(" ");
+                    try e.w(p);
+                }
+            } else {
+                const roc = try snake(e.a, name);
+                try e.w(roc);
+                try e.w(" = ");
+                try e.w(alias);
+                try e.w(".");
+                try e.w(roc);
             }
         }
     }
@@ -3685,6 +3799,8 @@ pub const Emitter = struct {
             if (iface) |i| if (i.tables.contains(name)) continue;
             // An alias with the module's name is used as `Grid.GridAlias`.
             if (e.exposed_aliases.contains(name)) continue;
+            // The module defines it again (emitReexports).
+            if (e.reexports.get(name)) |alias| if (std.mem.eql(u8, alias, parsed.alias)) continue;
             if (list.items.len > 0) try list.appendSlice(e.a, ", ");
             try list.appendSlice(e.a, if (std.ascii.isLower(name[0])) try snake(e.a, name) else name);
         }
@@ -3871,6 +3987,36 @@ pub const Emitter = struct {
         if (close <= open) return iface;
         const list = header[open + 1 .. close];
         iface.exposing = try interface.parseExposing(e.a, list, snake);
+        // A name the module exposes from an import is the import's: the
+        // module defines it again in Roc (emitReexports). A type comes
+        // through as an alias, so its tags stay the other module's.
+        try e.findReexports(items);
+        var reexported = e.reexports.iterator();
+        while (reexported.next()) |entry| {
+            const name = entry.key_ptr.*;
+            const from = e.modules.get(entry.value_ptr.*).?;
+            if (std.ascii.isUpper(name[0])) {
+                try iface.types.put(e.a, name, &.{});
+                const params: []const []const u8 = if (from.type_defs.get(name)) |td| td.params else &.{};
+                const target = try e.a.create(Type);
+                const qualified = try std.fmt.allocPrint(e.a, "{s}.{s}", .{ entry.value_ptr.*, name });
+                if (params.len == 0) {
+                    target.* = .{ .name = qualified };
+                } else {
+                    const args = try e.a.alloc(*Type, params.len);
+                    for (params, args) |param, *arg| {
+                        arg.* = try e.a.create(Type);
+                        arg.*.* = .{ .name = param };
+                    }
+                    target.* = .{ .app = .{ .head = qualified, .args = args } };
+                }
+                try iface.type_defs.put(e.a, name, .{ .params = params, .alias = target, .tags = &.{} });
+            } else {
+                const roc = try snake(e.a, name);
+                try iface.values.put(e.a, roc, from.values.get(roc) orelse null);
+                if (from.value_types.get(roc)) |t| try iface.value_types.put(e.a, roc, t);
+            }
+        }
         if (iface.exposing) |ex| for (ex.items.items) |raw| {
             const name = if (std.ascii.isUpper(raw[0])) raw[0 .. std.mem.findScalar(u8, raw, '(') orelse raw.len] else try snake(e.a, raw);
             const known = if (std.ascii.isUpper(raw[0])) iface.types.contains(std.mem.trimEnd(u8, name, " ")) else iface.values.contains(name) or iface.tables.contains(raw);

@@ -2686,6 +2686,8 @@ pub const Emitter = struct {
     /// Type names an import exposes unqualified that are such an alias of
     /// another module, with their Roc spelling (`Grid` is `Grid.GridAlias`).
     exposed_aliases: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// The alias of every import of the module, read or not (`loadImports`).
+    import_aliases: std.StringHashMapUnmanaged(void) = .empty,
     /// Names the module's header exposes (the app's `app [..]` too) that an
     /// import brings in, not the module itself: `module Main exposing
     /// (Model, main)` with `import Model exposing (Model)` (#343). Roc
@@ -3595,6 +3597,17 @@ pub const Emitter = struct {
     fn emitIdent(e: *Emitter, raw: []const u8) Error!void {
         try e.checkExposed(raw);
         const name = stdlib.rocName(try snakeQualified(e.a, raw));
+        // A builtin module's name that Roc doesn't have (#406); a module of
+        // the program or an import of that name is not the builtin.
+        if (std.mem.findScalarLast(u8, name, '.')) |dot| if (!e.modules.contains(name[0..dot])) if (stdlib.member(name) == .unknown) {
+            const raw_dot = std.mem.findScalarLast(u8, raw, '.') orelse dot;
+            return e.errAtRule(raw, .unknown_name, try std.fmt.allocPrint(e.a, "{s} has no {s}", .{ raw[0..raw_dot], raw[raw_dot + 1 ..] }));
+        };
+        if (e.resolver != null) if (std.mem.findScalarLast(u8, name, '.')) |dot| {
+            const m = name[0..dot];
+            if (!e.modules.contains(m) and !e.import_aliases.contains(m) and stdlib.member(name) == .not_builtin and !isBuiltinModule(m))
+                return e.notImported(raw, raw[0 .. std.mem.findScalarLast(u8, raw, '.') orelse raw.len]);
+        };
         try e.wFrom(raw, name);
     }
 
@@ -3706,6 +3719,7 @@ pub const Emitter = struct {
         for (items) |item| {
             if (item.kind != .raw) continue;
             const imp = parseImport(item.kind.raw) orelse continue;
+            try e.import_aliases.put(e.a, imp.alias, {});
             var package_path: ?[]const u8 = null;
             if (imp.package) |pkg| for (packages) |known| {
                 if (std.mem.eql(u8, known.alias, pkg)) package_path = known.path;
@@ -3768,6 +3782,17 @@ pub const Emitter = struct {
                     try e.exposed_aliases.put(e.a, raw, try std.fmt.allocPrint(e.a, "{s}.{s}Alias", .{ imp.alias, own }));
                     continue;
                 };
+                // `Msg(..)`: its tags with arguments can be passed as
+                // functions, as the module's own can (#343).
+                if (std.mem.endsWith(u8, raw, "(..)")) {
+                    const type_name = raw[0 .. raw.len - 4];
+                    var tags = iface.tags.iterator();
+                    while (tags.next()) |tag| {
+                        const n = tag.value_ptr.args.len;
+                        if (n > 0 and std.mem.eql(u8, tag.value_ptr.type_name, type_name) and !e.tag_arity.contains(tag.key_ptr.*))
+                            try e.tag_arity.put(e.a, tag.key_ptr.*, n);
+                    }
+                }
                 if (!std.ascii.isLower(raw[0]) and raw[0] != '_') continue;
                 const qualified = try std.fmt.allocPrint(e.a, "{s}.{s}", .{ imp.alias, raw });
                 try e.checkExposedAt(qualified, raw);
@@ -4300,6 +4325,36 @@ pub const Emitter = struct {
         return false;
     }
 
+    /// `raw` (`Stderr.line!`) names a module that is not imported, not a
+    /// module of the program and not a builtin one: P702, as Elm reports
+    /// it. When the app's platform has the module, the fix imports it after
+    /// the last import (and the lines that continue it, such as a long
+    /// `exposing` list).
+    fn notImported(e: *Emitter, raw: []const u8, module: []const u8) Error {
+        const err = e.errAtRule(raw, .unknown_name, try std.fmt.allocPrint(e.a, "{s} is not imported", .{module}));
+        if (platforms.platformOf(e.src)) |platform| if (platforms.hasModule(platform, module)) {
+            var after: ?usize = null;
+            var in_import = false;
+            var lines = std.mem.splitScalar(u8, e.src, '\n');
+            while (lines.next()) |line| {
+                const continues = line.len > 0 and (line[0] == ' ' or line[0] == '\t');
+                if (std.mem.startsWith(u8, line, "import ")) {
+                    in_import = true;
+                } else if (!(in_import and continues)) {
+                    in_import = false;
+                    continue;
+                }
+                after = @intFromPtr(line.ptr) - @intFromPtr(e.src.ptr) + line.len + 1;
+            }
+            if (after) |at| if (at <= e.src.len) {
+                const edits = try e.a.alloc(Edit, 1);
+                edits[0] = .{ .start = @intCast(at), .end = @intCast(at), .text = try std.fmt.allocPrint(e.a, "import Platform.{s} as {s}\n", .{ module, module }) };
+                e.diag.fix = .{ .title = try std.fmt.allocPrint(e.a, "Import Platform.{s} as {s}", .{ module, module }), .edits = edits };
+            };
+        };
+        return err;
+    }
+
     /// Like `errAtText`, for a broken design rule (rules.zig).
     pub fn errAtRule(e: *Emitter, text: []const u8, rule: Rule, message: []const u8) Error {
         const err = e.errAtText(text, try std.fmt.allocPrint(e.a, "{s}: {s}", .{ rule.code(), message }));
@@ -4313,6 +4368,18 @@ pub const Emitter = struct {
     /// `Ids.LinkId.LinkId` in Roc (the module, the type, the tag), where
     /// punk writes `Ids.LinkId`; a tag of the module's own type stays
     /// `Shape.Circle`.
+    /// How many arguments a tag takes: one of the module's own types, one
+    /// whose tags an import exposes (`Msg(..)`), or one of another module
+    /// by its module (`Catalog.Pressed`), from that module's interface.
+    fn tagArity(e: *Emitter, raw: []const u8) usize {
+        if (e.tag_arity.get(raw)) |n| return n;
+        const dot = std.mem.findScalarLast(u8, raw, '.') orelse return 0;
+        const iface = e.modules.get(raw[0..dot]) orelse return 0;
+        if (iface.kind != .punk) return 0;
+        const tag = iface.tags.get(raw[dot + 1 ..]) orelse return 0;
+        return tag.args.len;
+    }
+
     pub fn tagName(e: *Emitter, raw: []const u8) Error![]const u8 {
         const dot = std.mem.findScalarLast(u8, raw, '.') orelse return raw;
         const module = raw[0..dot];
@@ -4446,8 +4513,12 @@ pub const Emitter = struct {
                         const order = boundaryOrder(iface.kind, n);
                         return .{ .f = .{ .arity = n, .order = order }, .builtin = order != .none };
                     }
-                    const f = stdlib.lookup(name) orelse return null;
-                    return .{ .f = f, .builtin = true };
+                    if (stdlib.lookup(name)) |f| return .{ .f = f, .builtin = true };
+                    // A builtin outside the Elm-order table keeps Roc's order.
+                    return switch (stdlib.member(name)) {
+                        .known => |arity| if (arity) |n| .{ .f = .{ .arity = n, .order = .none }, .builtin = false } else null,
+                        .unknown, .not_builtin => null,
+                    };
                 }
                 const b = e.lookupBinding(name) orelse return null;
                 const n = b.arity orelse return null;
@@ -4773,7 +4844,7 @@ pub const Emitter = struct {
                 const s = try e.tagName(raw_tag);
                 // A tag with arguments on its own is a function that makes
                 // it: `File.read path Loaded` is `|x| Loaded(x)`.
-                const n = e.tag_arity.get(raw_tag) orelse 0;
+                const n = e.tagArity(raw_tag);
                 if (n == 0) return e.w(s);
                 try e.w("|");
                 for (0..n) |i| try e.buf.print(e.a, "{s}punk_t{d}", .{ if (i > 0) ", " else "", i + 1 });

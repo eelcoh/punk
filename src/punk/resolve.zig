@@ -514,6 +514,7 @@ const LongImport = struct {
 };
 
 const Imports = struct {
+    a: Allocator,
     list: []LongImport,
 
     /// A qualified name: when it starts with the whole name of a long
@@ -532,60 +533,83 @@ const Imports = struct {
         return raw;
     }
 
-    fn expr(im: *Imports, x: *Expr) void {
+    fn expr(im: *Imports, x: *Expr) Allocator.Error!void {
         switch (x.*) {
             .ident => |n| x.* = .{ .ident = im.name(n) },
             .upper => |n| x.* = .{ .upper = im.name(n) },
-            .string => |text| im.interpolated(text),
+            .string => |text| x.* = .{ .string = try im.interpolated(text) },
             .ident_raw, .literal, .unit, .underscore => {},
-            .field => |f| im.expr(f.target),
+            .field => |f| try im.expr(f.target),
             .app => |ap| {
-                im.expr(ap.func);
-                for (ap.args) |arg| im.expr(arg);
+                try im.expr(ap.func);
+                for (ap.args) |arg| try im.expr(arg);
             },
             .binop => |bo| {
-                im.expr(bo.lhs);
-                im.expr(bo.rhs);
+                try im.expr(bo.lhs);
+                try im.expr(bo.rhs);
             },
-            .neg, .not, .try_, .paren => |inner| im.expr(inner),
-            .kw => |k| im.expr(k.arg),
+            .neg, .not, .try_, .paren => |inner| try im.expr(inner),
+            .kw => |k| try im.expr(k.arg),
             .lambda => |l| {
                 for (l.params) |p| im.pattern(p);
-                im.block(l.body);
+                try im.block(l.body);
             },
             .if_ => |i| {
-                im.expr(i.cond);
-                im.block(i.then);
-                if (i.else_) |e| im.block(e);
+                try im.expr(i.cond);
+                try im.block(i.then);
+                if (i.else_) |e| try im.block(e);
             },
             .case => |cs| {
-                im.expr(cs.subject);
+                try im.expr(cs.subject);
                 for (cs.arms) |arm| {
                     for (arm.pats) |p| im.pattern(p);
-                    if (arm.guard) |g| im.expr(g);
-                    im.block(arm.body);
+                    if (arm.guard) |g| try im.expr(g);
+                    try im.block(arm.body);
                 }
             },
-            .list, .tuple => |xs| for (xs) |sub| im.expr(sub),
+            .list, .tuple => |xs| for (xs) |sub| try im.expr(sub),
             .record => |r| {
-                if (r.base) |b| im.expr(b);
-                for (r.fields) |f| if (f.value) |v| im.expr(v);
+                if (r.base) |b| try im.expr(b);
+                for (r.fields) |f| if (f.value) |v| try im.expr(v);
             },
         }
     }
 
-    /// A string's `${...}` parts are parsed when the string is written,
-    /// so only the short use is seen here: a whole name inside them is not
-    /// rewritten (yet).
-    fn interpolated(im: *Imports, text: []const u8) void {
+    /// A string's `${...}` parts are parsed when the string is written, so
+    /// their names are read here as words: a whole name
+    /// (`${Platform.Random.u64! ()}`) becomes the short one in a copy of
+    /// the text, and a short use is marked.
+    fn interpolated(im: *Imports, text: []const u8) Allocator.Error![]const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        var copied: usize = 0;
         var from: usize = 0;
         while (std.mem.findPos(u8, text, from, "${")) |open| {
-            const close = std.mem.findScalarPos(u8, text, open, '}') orelse return;
-            var words = std.mem.tokenizeAny(u8, text[open + 2 .. close], " \t()[],|+-*/<>=!&");
-            while (words.next()) |word| _ = im.name(word);
+            const close = std.mem.findScalarPos(u8, text, open, '}') orelse break;
+            var i = open + 2;
+            while (i < close) {
+                const starts_word = std.ascii.isUpper(text[i]) and !isNameChar(text[i - 1]);
+                if (!starts_word) {
+                    i += 1;
+                    continue;
+                }
+                var end = i;
+                while (end < close and (isNameChar(text[end]) or text[end] == '.' or text[end] == '!')) end += 1;
+                const word = text[i..end];
+                const short = im.name(word);
+                if (short.len != word.len) {
+                    try out.appendSlice(im.a, text[copied..i]);
+                    try out.appendSlice(im.a, short);
+                    copied = end;
+                }
+                i = end;
+            }
             from = close + 1;
         }
+        if (copied == 0) return text;
+        try out.appendSlice(im.a, text[copied..]);
+        return out.items;
     }
+
 
     fn pattern(im: *Imports, p: *Pattern) void {
         switch (p.*) {
@@ -619,17 +643,17 @@ const Imports = struct {
         }
     }
 
-    fn block(im: *Imports, b: *Block) void {
+    fn block(im: *Imports, b: *Block) Allocator.Error!void {
         for (b.stmts) |*st| switch (st.kind) {
             .def => |d| {
                 im.pattern(d.pat);
-                im.block(d.body);
+                try im.block(d.body);
             },
             .anno => |an| im.typ(an.ty),
-            .expect => |inner| im.block(inner),
-            .expr => |x| im.expr(x),
+            .expect => |inner| try im.block(inner),
+            .expr => |x| try im.expr(x),
         };
-        if (b.result) |r| im.expr(r);
+        if (b.result) |r| try im.expr(r);
     }
 };
 
@@ -648,19 +672,19 @@ pub fn elmImports(a: Allocator, src: []const u8, items: []Item) Error!?t.Diagnos
         try list.append(a, .{ .module = imp.module, .alias = imp.alias, .raw = item.kind.raw, .path = imp.path });
     }
     if (list.items.len == 0) return null;
-    var im: Imports = .{ .list = list.items };
+    var im: Imports = .{ .a = a, .list = list.items };
     for (items) |*item| switch (item.kind) {
         .def => |d| {
             im.pattern(d.pat);
-            im.block(d.body);
+            try im.block(d.body);
         },
         .anno => |an| im.typ(an.ty),
         .type_alias => |ta| im.typ(ta.ty),
         .type_nominal => |tn| for (tn.alts) |alt| im.typ(alt),
-        .expect => |b| im.block(b),
+        .expect => |b| try im.block(b),
         .expect_fx => |x| {
-            im.expr(x.name);
-            im.block(x.body);
+            try im.expr(x.name);
+            try im.block(x.body);
         },
         else => {},
     };

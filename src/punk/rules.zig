@@ -31,7 +31,7 @@
 //! | P602 | (a warning) an import of a module with a dotted name (`Platform.Element`) is used by its last part (`Element.text`) only when it says so: `import Platform.Element as Element` (ADR 0029) |
 //! | P603 | (a warning, for one release) the app's `capabilities.json` is in `.punk/`, not in its old place next to the main file (ADR 0029) |
 //! | P701 | an import names a module that exists: in the project, the platform, a package (ADR 0029) |
-//! | P702 | a qualified name (`Catalog.entries`) is defined in the module it names |
+//! | P702 | a qualified name (`Catalog.entries`, `U64.toStr`) is defined in the module it names, a builtin one in Roc's builtins, and that module is imported or is a module of the program |
 //! | P703 | a qualified name, or a name in `exposing`, is exposed by its module |
 //! | P704 | an unqualified name (a value or a type) has exactly one meaning: no two imports expose it, and no import exposes a name the module defines itself |
 //! | P705 | an import's alias does not hide another import |

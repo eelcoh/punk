@@ -1,0 +1,7 @@
+# Differences between the shadow type checker (src/punk/infer.zig, #355)
+# and Roc on programs Roc accepts. One file per line, then the reason.
+# test/infer-shadow.py fails when a file not listed here gets a problem,
+# or when a listed file has none any more.
+examples/notes/src/Main.punk                  Db.runAs! user query: the translator turns the user into settings
+examples/tutorial/notes-users/src/Main.punk   Db.runAs! user query: the translator turns the user into settings
+test/ui/view-deprecated/src/Main.punk         the deprecated View shim (P601): the translator maps View to View.Of

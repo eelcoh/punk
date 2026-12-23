@@ -1,0 +1,16 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+label : Bool -> Str
+label b =
+    if b then
+        "yes"
+
+    else
+        0
+
+
+main! _ =
+    Stdout.line! (label True)

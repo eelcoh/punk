@@ -1,0 +1,12 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+double : Int -> Str
+double n =
+    n * 2
+
+
+main! _ =
+    Stdout.line! (double 2)

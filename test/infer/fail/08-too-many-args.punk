@@ -1,0 +1,12 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+inc : Int -> Int
+inc n =
+    n + 1
+
+
+main! _ =
+    Stdout.line! (String.fromInt (inc 1 2))

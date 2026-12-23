@@ -1,0 +1,12 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+names : List Str
+names =
+    List.map String.fromInt ["a", "b"]
+
+
+main! _ =
+    Stdout.line! (String.join ", " names)

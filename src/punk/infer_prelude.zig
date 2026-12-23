@@ -1,0 +1,142 @@
+//! The types of Elm's basics and of the builtin modules punk programs use
+//! most, for the shadow type checker (infer.zig, #355). Written in punk:
+//! a `-- module X` comment puts the annotations below it in module `X`.
+//! A name missing here is unknown to the checker, not an error.
+
+pub const source =
+    \\type Bool
+    \\    = True
+    \\    | False
+    \\
+    \\type Maybe a
+    \\    = Just a
+    \\    | Nothing
+    \\
+    \\type Result ok err
+    \\    = Ok ok
+    \\    | Err err
+    \\
+    \\type Order
+    \\    = LT
+    \\    | EQ
+    \\    | GT
+    \\
+    \\identity : a -> a
+    \\always : a -> b -> a
+    \\not : Bool -> Bool
+    \\compare : a -> a -> Order
+    \\min : number -> number -> number
+    \\max : number -> number -> number
+    \\abs : number -> number
+    \\negate : number -> number
+    \\modBy : Int -> Int -> Int
+    \\remainderBy : Int -> Int -> Int
+    \\toFloat : Int -> Float
+    \\round : Float -> Int
+    \\floor : Float -> Int
+    \\ceiling : Float -> Int
+    \\truncate : Float -> Int
+    \\sqrt : Float -> Float
+    \\clamp : number -> number -> number -> number
+    \\
+    \\-- module List
+    \\map : (a -> b) -> List a -> List b
+    \\map2 : (a -> b -> c) -> List a -> List b -> List c
+    \\indexedMap : (Int -> a -> b) -> List a -> List b
+    \\filter : (a -> Bool) -> List a -> List a
+    \\keepIf : (a -> Bool) -> List a -> List a
+    \\dropIf : (a -> Bool) -> List a -> List a
+    \\filterMap : (a -> Maybe b) -> List a -> List b
+    \\keepOks : (a -> Result b e) -> List a -> List b
+    \\mapTry : (a -> Result b e) -> List a -> Result (List b) e
+    \\foldl : (a -> b -> b) -> b -> List a -> b
+    \\foldr : (a -> b -> b) -> b -> List a -> b
+    \\length : List a -> Int
+    \\len : List a -> U64
+    \\isEmpty : List a -> Bool
+    \\reverse : List a -> List a
+    \\member : a -> List a -> Bool
+    \\contains : List a -> a -> Bool
+    \\all : (a -> Bool) -> List a -> Bool
+    \\any : (a -> Bool) -> List a -> Bool
+    \\countIf : (a -> Bool) -> List a -> U64
+    \\append : List a -> List a -> List a
+    \\concat : List (List a) -> List a
+    \\concatMap : (a -> List b) -> List a -> List b
+    \\joinMap : List a -> (a -> List b) -> List b
+    \\head : List a -> Maybe a
+    \\tail : List a -> Maybe (List a)
+    \\take : Int -> List a -> List a
+    \\drop : Int -> List a -> List a
+    \\sum : List number -> number
+    \\product : List number -> number
+    \\maximum : List a -> Maybe a
+    \\minimum : List a -> Maybe a
+    \\sort : List a -> List a
+    \\sortBy : (a -> b) -> List a -> List a
+    \\sortWith : (a -> a -> Order) -> List a -> List a
+    \\range : Int -> Int -> List Int
+    \\repeat : Int -> a -> List a
+    \\singleton : a -> List a
+    \\partition : (a -> Bool) -> List a -> ( List a, List a )
+    \\
+    \\-- module String
+    \\fromInt : Int -> Str
+    \\fromFloat : Float -> Str
+    \\toInt : Str -> Maybe Int
+    \\toFloat : Str -> Maybe Float
+    \\length : Str -> Int
+    \\isEmpty : Str -> Bool
+    \\append : Str -> Str -> Str
+    \\concat : List Str -> Str
+    \\join : Str -> List Str -> Str
+    \\split : Str -> Str -> List Str
+    \\trim : Str -> Str
+    \\trimLeft : Str -> Str
+    \\trimRight : Str -> Str
+    \\contains : Str -> Str -> Bool
+    \\startsWith : Str -> Str -> Bool
+    \\endsWith : Str -> Str -> Bool
+    \\replace : Str -> Str -> Str -> Str
+    \\repeat : Int -> Str -> Str
+    \\toUpper : Str -> Str
+    \\toLower : Str -> Str
+    \\left : Int -> Str -> Str
+    \\right : Int -> Str -> Str
+    \\dropLeft : Int -> Str -> Str
+    \\dropRight : Int -> Str -> Str
+    \\lines : Str -> List Str
+    \\words : Str -> List Str
+    \\reverse : Str -> Str
+    \\compare : Str -> Str -> Order
+    \\
+    \\-- module Str
+    \\toUtf8 : Str -> List U8
+    \\fromUtf8 : List U8 -> Result Str e
+    \\splitOn : Str -> Str -> List Str
+    \\joinWith : List Str -> Str -> Str
+    \\concat : Str -> Str -> Str
+    \\isEmpty : Str -> Bool
+    \\startsWith : Str -> Str -> Bool
+    \\endsWith : Str -> Str -> Bool
+    \\contains : Str -> Str -> Bool
+    \\trim : Str -> Str
+    \\dropPrefix : Str -> Str -> Str
+    \\dropSuffix : Str -> Str -> Str
+    \\countUtf8Bytes : Str -> U64
+    \\inspect : a -> Str
+    \\
+    \\-- module Maybe
+    \\map : (a -> b) -> Maybe a -> Maybe b
+    \\map2 : (a -> b -> c) -> Maybe a -> Maybe b -> Maybe c
+    \\andThen : (a -> Maybe b) -> Maybe a -> Maybe b
+    \\withDefault : a -> Maybe a -> a
+    \\
+    \\-- module Tuple
+    \\first : ( a, b ) -> a
+    \\second : ( a, b ) -> b
+    \\pair : a -> b -> ( a, b )
+    \\mapFirst : (a -> c) -> ( a, b ) -> ( c, b )
+    \\mapSecond : (b -> c) -> ( a, b ) -> ( a, c )
+    \\
+;

@@ -470,14 +470,14 @@ test "fold: inline, and without the list in a pipe" {
         \\        |> fold into { on = True, total = 0 } with step
         \\        |> .total
         \\
-        \\pairs = fold List.indexed xs into 0
+        \\pairs = fold List.reverse xs into 0
         \\    with add
     ,
         \\som = |xs| List.fold(xs, 0, |total, x| total + x)
         \\
         \\run = |instrs| (|punk_record| punk_record.total)(List.fold(instrs, { on: True, total: 0 }, |punk_s1, punk_s2| step(punk_s2, punk_s1)))
         \\
-        \\pairs = List.fold(List.indexed(xs), 0, |punk_s3, punk_s4| add(punk_s4, punk_s3))
+        \\pairs = List.fold(List.rev(xs), 0, |punk_s3, punk_s4| add(punk_s4, punk_s3))
         \\
     );
 }
@@ -489,7 +489,7 @@ test "fold: block form with one and with more accumulators" {
         \\        total + x
         \\
         \\maxIndex xs =
-        \\    fold (i, x) in List.indexed xs into bestI = 0, bestX = 0
+        \\    fold (i, x) in List.reverse xs into bestI = 0, bestX = 0
         \\        if x > bestX then { bestI = i, bestX = x } else {}
         \\
         \\run instrs =
@@ -503,7 +503,7 @@ test "fold: block form with one and with more accumulators" {
     ,
         \\som = |xs| List.fold(xs, 0, |total, x| total + x)
         \\
-        \\max_index = |xs| List.fold(List.indexed(xs), { best_i: 0, best_x: 0 }, |punk_fold1, (i, x)| {
+        \\max_index = |xs| List.fold(List.rev(xs), { best_i: 0, best_x: 0 }, |punk_fold1, (i, x)| {
         \\    { best_x, .. } = punk_fold1
         \\    if x > best_x {
         \\        { ..punk_fold1, best_i: i, best_x: x }
@@ -1877,7 +1877,7 @@ test "Mongo validators: the JSON schema of a decoder (P304)" {
         \\ownerDecoder =
         \\    Doc.map2 (fn name at = { name, at })
         \\        (Doc.field "name" (Doc.nullable Doc.text))
-        \\        (Doc.field "at" (Doc.oneOf [ Doc.time, Doc.map Time.millisToPosix Doc.int ]))
+        \\        (Doc.field "at" (Doc.oneOf [ Doc.time, Doc.map (fn ms = ms) Doc.int ]))
         \\
         \\check link = Doc.succeed link
         \\
@@ -3786,6 +3786,7 @@ test "a tag with arguments, used as a value, is a function" {
 test {
     _ = @import("platforms.zig");
     _ = @import("fix_cli.zig");
+    _ = @import("stdlib.zig");
 }
 
 // Fixes (`Diagnostic.fix`, given by `punk check --json`): the error has the
@@ -6618,6 +6619,12 @@ test "imports as in Elm: the whole name, and P602 for the short one (ADR 0029)" 
     const types_out = try punk.translateMapped(a, types, &diag, null);
     try std.testing.expect(std.mem.indexOf(u8, types_out.roc, "Platform.Http") == null);
     try std.testing.expect(std.mem.indexOf(u8, types_out.roc, "Http.Method") != null);
+    // And in a string's `${...}` (#388).
+    const interp = "module Main exposing (main)\n\nimport Platform.Stdout\nimport Platform.Random\n\nmain : Str => {}\nmain! _ =\n    Platform.Stdout.line! \"n ${Platform.Random.u64! ()}, ${Num.toStr 1}\"\n";
+    const interp_out = try punk.translateMapped(a, interp, &diag, null);
+    try std.testing.expectEqual(@as(usize, 0), interp_out.warnings.len);
+    try std.testing.expect(std.mem.indexOf(u8, interp_out.roc, "Platform.Random") == null);
+    try std.testing.expect(std.mem.indexOf(u8, interp_out.roc, "\"n ${Random.u64!()}, ${") != null);
 
     // The short name without `as`: P602 at the import, with a fix for every
     // such import of the file.
@@ -6862,6 +6869,77 @@ test "a short punk.toml: defaults and bundled packages (ADR 0029 section 6, #389
     try std.testing.expectEqual(@as(usize, 1), renamed.packages.len);
 }
 
+test "builtins: every member is known, and an unknown one is P702 (ADR 0029 section 2, #406)" {
+    // A member of a number module keeps Roc's order and can be partially applied.
+    try check("f = U64.toStr 3\ng = List.map (U64.pow 2) [ 1, 2 ]\n", "f = U64.to_str(3)\ng = List.map([1, 2], |punk_a1| U64.pow(2, punk_a1))\n");
+    // A name the builtin module doesn't have is punk's error, not Roc's.
+    try checkWithError("f = U64.toText 3\n", 1, "U64 has no toText");
+    try checkWithError("f = List.indexed [ 1 ]\n", 1, "List has no indexed");
+    try checkWithError("f = Str.nope\n", 1, "Str has no nope");
+    // A module of the program with a builtin's name is that module.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = Files{ .entries = &.{.{ "app/Range.punk", "module Range exposing (mine)\n\nmine : Int -> Int\nmine n =\n    n\n" }} };
+    const out = try mod.toRocWith(a, "app/main.punk", "app [main!] { pf: platform \"p.roc\" }\n\nimport Range\n\nf = Range.mine 1\n", .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read });
+    try std.testing.expect(std.mem.find(u8, out, "f = Range.mine(1)") != null);
+}
+
+test "builtins: every Elm name punk writes a helper for translates (#406)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for (@import("elm.zig").helperNames()) |snake| {
+        // `List.indexed_map` is `List.indexedMap` in punk.
+        var camel: std.ArrayList(u8) = .empty;
+        var up = false;
+        for (snake) |c| {
+            if (c == '_') {
+                up = true;
+                continue;
+            }
+            try camel.append(a, if (up) std.ascii.toUpper(c) else c);
+            up = false;
+        }
+        var diag: punk.Diagnostic = .{};
+        const resolver = punk.Resolver{ .ctx = @ptrCast(@constCast(&files)), .load = testLoad };
+        const src = try std.fmt.allocPrint(a, "f = {s}\n", .{camel.items});
+        _ = punk.translateWith(a, src, &diag, resolver) catch {
+            std.debug.print("{s}: {s}\n", .{ camel.items, diag.message });
+            return error.TestUnexpectedResult;
+        };
+    }
+}
+
+test "modules: a qualified name of a module that is not imported is P702 (ADR 0029 section 2, #406)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: punk.Diagnostic = .{};
+    const resolver = punk.Resolver{ .ctx = @ptrCast(@constCast(&files)), .load = testLoad };
+    const src = "app [main!] { Platform: platform \"cli\" }\n\nimport Platform.Stdout as Stdout\n\nmain! _ =\n    Stderr.line! \"x\"\n";
+    if (punk.translateWith(a, src, &diag, resolver)) |_| return error.TestUnexpectedResult else |_| {}
+    try std.testing.expectEqualStrings("P702", diag.code);
+    try std.testing.expect(std.mem.find(u8, diag.message, "Stderr is not imported") != null);
+    const fix = diag.fix orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings(
+        "app [main!] { Platform: platform \"cli\" }\n\nimport Platform.Stdout as Stdout\nimport Platform.Stderr as Stderr\n\nmain! _ =\n    Stderr.line! \"x\"\n",
+        try punk.applyFix(a, src, fix),
+    );
+    // An import whose `exposing` list spans lines: the new one comes after it.
+    diag = .{};
+    const long = "app [main!] { Platform: platform \"cli\" }\n\nimport Platform.Stdout as Stdout\n    exposing\n        ( line\n        )\n\nmain! _ =\n    Stderr.line! \"x\"\n";
+    if (punk.translateWith(a, long, &diag, resolver)) |_| return error.TestUnexpectedResult else |_| {}
+    try std.testing.expectEqualStrings(
+        "app [main!] { Platform: platform \"cli\" }\n\nimport Platform.Stdout as Stdout\n    exposing\n        ( line\n        )\nimport Platform.Stderr as Stderr\n\nmain! _ =\n    Stderr.line! \"x\"\n",
+        try punk.applyFix(a, long, diag.fix.?),
+    );
+    // Without a platform that has the module there is no fix.
+    diag = .{};
+    if (punk.translateWith(a, "f = Nowhere.thing 1\n", &diag, resolver)) |_| return error.TestUnexpectedResult else |_| {}
+    try std.testing.expect(diag.fix == null);
+}
+
 test "modules: a module exposes names it imports (ADR 0029, #343)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -6896,4 +6974,27 @@ test "modules: a module exposes names it imports (ADR 0029, #343)" {
     const bad_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&bad)), .read = Files.read };
     try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/Rest.punk", bad.entries[1][1], bad_reader));
     try has((try mod.syntaxError(a, "app/Rest.punk")).?, "the module exposes 'Other', but does not define it");
+}
+
+test "modules: an imported tag passed as a function (ADR 0029, #343)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = Files{ .entries = &.{
+        .{ "app/Msgs.punk", "module Msgs exposing (Msg(..))\n\ntype Msg\n    = Pressed Int\n    | Moved Int Int\n    | Quit\n" },
+    } };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+    const has = struct {
+        fn f(o: []const u8, part: []const u8) !void {
+            if (std.mem.find(u8, o, part) == null) {
+                std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ part, o });
+                return error.TestUnexpectedResult;
+            }
+        }
+    }.f;
+    const app = "app [main!] { pf: platform \"p.roc\" }\n\nimport Msgs exposing (Msg(..))\nimport Msgs as M\n\nkeys : List Msg\nkeys =\n    List.map Pressed [ 1, 2 ]\n\nmoves : List (Int -> Msg)\nmoves =\n    List.map M.Moved [ 1, 2 ]\n\nquit : Msg\nquit =\n    Quit\n";
+    const out = try mod.toRocWith(a, "app/main.punk", app, reader);
+    try has(out, "List.map([1, 2], |punk_t1| Pressed(punk_t1))");
+    try has(out, "List.map([1, 2], |punk_t1, punk_t2| M.Msg.Moved(punk_t1, punk_t2))");
+    try has(out, "quit = Quit\n");
 }

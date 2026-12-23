@@ -6869,6 +6869,14 @@ test "modules: a qualified name of a module that is not imported is P702 (ADR 00
         "app [main!] { Platform: platform \"cli\" }\n\nimport Platform.Stdout as Stdout\nimport Platform.Stderr as Stderr\n\nmain! _ =\n    Stderr.line! \"x\"\n",
         try punk.applyFix(a, src, fix),
     );
+    // An import whose `exposing` list spans lines: the new one comes after it.
+    diag = .{};
+    const long = "app [main!] { Platform: platform \"cli\" }\n\nimport Platform.Stdout as Stdout\n    exposing\n        ( line\n        )\n\nmain! _ =\n    Stderr.line! \"x\"\n";
+    if (punk.translateWith(a, long, &diag, resolver)) |_| return error.TestUnexpectedResult else |_| {}
+    try std.testing.expectEqualStrings(
+        "app [main!] { Platform: platform \"cli\" }\n\nimport Platform.Stdout as Stdout\n    exposing\n        ( line\n        )\nimport Platform.Stderr as Stderr\n\nmain! _ =\n    Stderr.line! \"x\"\n",
+        try punk.applyFix(a, long, diag.fix.?),
+    );
     // Without a platform that has the module there is no fix.
     diag = .{};
     if (punk.translateWith(a, "f = Nowhere.thing 1\n", &diag, resolver)) |_| return error.TestUnexpectedResult else |_| {}

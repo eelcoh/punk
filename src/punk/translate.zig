@@ -4314,19 +4314,27 @@ pub const Emitter = struct {
         return false;
     }
 
-    /// Like `errAtText`, for a broken design rule (rules.zig).
     /// `raw` (`Stderr.line!`) names a module that is not imported, not a
     /// module of the program and not a builtin one: P702, as Elm reports
     /// it. When the app's platform has the module, the fix imports it after
-    /// the last import.
+    /// the last import (and the lines that continue it, such as a long
+    /// `exposing` list).
     fn notImported(e: *Emitter, raw: []const u8, module: []const u8) Error {
         const err = e.errAtRule(raw, .unknown_name, try std.fmt.allocPrint(e.a, "{s} is not imported", .{module}));
         if (platforms.platformOf(e.src)) |platform| if (platforms.hasModule(platform, module)) {
             var after: ?usize = null;
+            var in_import = false;
             var lines = std.mem.splitScalar(u8, e.src, '\n');
-            while (lines.next()) |line| if (std.mem.startsWith(u8, line, "import ")) {
+            while (lines.next()) |line| {
+                const continues = line.len > 0 and (line[0] == ' ' or line[0] == '\t');
+                if (std.mem.startsWith(u8, line, "import ")) {
+                    in_import = true;
+                } else if (!(in_import and continues)) {
+                    in_import = false;
+                    continue;
+                }
                 after = @intFromPtr(line.ptr) - @intFromPtr(e.src.ptr) + line.len + 1;
-            };
+            }
             if (after) |at| if (at <= e.src.len) {
                 const edits = try e.a.alloc(Edit, 1);
                 edits[0] = .{ .start = @intCast(at), .end = @intCast(at), .text = try std.fmt.allocPrint(e.a, "import Platform.{s} as {s}\n", .{ module, module }) };
@@ -4336,6 +4344,7 @@ pub const Emitter = struct {
         return err;
     }
 
+    /// Like `errAtText`, for a broken design rule (rules.zig).
     pub fn errAtRule(e: *Emitter, text: []const u8, rule: Rule, message: []const u8) Error {
         const err = e.errAtText(text, try std.fmt.allocPrint(e.a, "{s}: {s}", .{ rule.code(), message }));
         e.diag.code = rule.code();

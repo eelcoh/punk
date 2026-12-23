@@ -123,12 +123,34 @@ can name in `punk.toml`.
    `module` (too general: every punk file is a module), `wasm` (names the
    target, and the web renderer is wasm too), `worker` (suggests threads and
    messages).
+
+   The function is `run`, not `main`. In punk, `main!` is a program's
+   entry point and has effects (the `!`); `run` is a pure `Str -> Str` that
+   a caller may call many times in a row. As in Elm, where `main` is a
+   `Program` and not a function, the name says what kind of thing it is.
+   The JavaScript side calls it `run` too, so one name covers both sides.
 3. **`punk build` makes two files.** For this platform the target is always
    wasm32, so no `--target` is needed. `punk build` writes `<name>.wasm` and
    `<name>.mjs`, a loader of about 60 lines that exports
    `load(bytes) -> { run(text) }`, plus `<name>.cjs`, the same loader for
    CommonJS (VS Code extensions and older Node scripts). The loader is part of
    punk's release, not of the app; the build copies it.
+
+   **A command-line tool comes from the `cli` platform, not from this one.**
+   The `text` platform builds only wasm. A native text-in, text-out binary
+   already works with `cli`, which has `Stdin.read_all!` and builds a native
+   binary. Put the logic in a shared module, and import it from both a
+   `text` app (for the extension or a web page) and a `cli` app whose `Main`
+   is a few lines:
+
+   ```punk
+   main! = fn _ =
+       Stdout.line! (Sequence.render (Stdin.read_all! ()))
+   ```
+
+   Both builds come from one codebase, and the `text` platform needs no
+   native host. A native target for `text` itself can come later as an
+   amendment if a case needs it.
 4. **The boundary contract.** The module imports exactly one function,
    `env.punk_error(ptr, len)`, and exports:
 

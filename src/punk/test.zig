@@ -4309,6 +4309,11 @@ test "capabilities: TUI host commands in [tui.commands] (ADR 0028)" {
     var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
     try std.testing.expectError(error.Invalid, @import("capabilities.zig").parseManifest(a, "[app]\nplatform = \"server\"\nmain = \"src/Main.punk\"\n[tui.commands]\n\"a\" = {}\n", &problem));
     try std.testing.expectEqual(@as(u32, 4), problem.line);
+    // A text module has no effects, so no [capabilities] or [limits] (ADR 0007).
+    try std.testing.expectError(error.Invalid, @import("capabilities.zig").parseManifest(a, "[app]\nplatform = \"text\"\n\n[capabilities]\nclock = true\n", &problem));
+    try std.testing.expectEqual(@as(u32, 4), problem.line);
+    try std.testing.expect(std.mem.find(u8, problem.message, "a text module has no effects") != null);
+    _ = try @import("capabilities.zig").parseManifest(a, "[app]\nplatform = \"text\"\n", &problem);
 
     // With all of them listed, it compiles; capabilities.json records them,
     // and a listed command the code doesn't use is a warning.

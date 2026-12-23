@@ -28,7 +28,7 @@ done
 
 platform=$("$project" "$compiler" platform-name)
 case "$platform" in
-    cli | package)
+    cli | text | package)
         if [ "$hermit" = true ] || [ "$docker" = true ]; then
             echo "punk $mode: Hermit and Docker checks require a server project" >&2
             exit 2

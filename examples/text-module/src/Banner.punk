@@ -1,0 +1,51 @@
+module Banner exposing (Request, request, render)
+
+import Json.Decode as D
+
+
+{-| What the banner should say: `text`, `repeat` times on one line, framed
+by `border`. The logic knows nothing about where it runs, so a `cli` app
+can use this module too (see README.md). -}
+
+type alias Request =
+    { text : Str
+    , repeat : Int
+    , border : Str
+    }
+
+
+request : D.Decoder Request
+request =
+    D.map3 (fn text repeat border = { text, repeat, border })
+        (D.field "text" D.string)
+        (D.oneOf [D.field "repeat" D.int, D.succeed 1])
+        (D.oneOf [D.field "border" D.string, D.succeed "*"])
+
+
+{-| The banner, or why there is none. The size check multiplies, so a
+`repeat` near the largest Int overflows: that is a crash, not an error. -}
+render : Request -> Result Str Str
+render r =
+    if r.repeat < 1 then
+        Err "repeat is at least 1"
+
+    else if r.repeat * String.length r.text > 1000 then
+        Err "the banner would be longer than 1000 characters"
+
+    else if String.length r.border /= 1 then
+        Err "the border is one character"
+
+    else
+        line =
+            String.repeat r.repeat r.text
+
+        edge =
+            String.repeat (String.length line + 4) r.border
+
+        Ok (String.join "\n" [edge, "${r.border} ${line} ${r.border}", edge])
+
+
+expect render { text = "hé", repeat = 2, border = "#" } == Ok "########\n# héhé #\n########"
+
+
+expect render { text = "x", repeat = 0, border = "*" } == Err "repeat is at least 1"

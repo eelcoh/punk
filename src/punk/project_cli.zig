@@ -127,6 +127,7 @@ fn run(init: std.process.Init) !void {
         return std.process.replace(io, .{ .argv = &.{ "sh", linker, compiler, command_name, entry, path, variant } });
     }
     if (std.meta.stringToEnum(Host, platform)) |host| return runHost(init, compiler, command, manifest, host, app_args);
+    if (std.mem.eql(u8, platform, "text")) return textModule(init, compiler, command, manifest, main_file);
     if (!std.mem.eql(u8, platform, "cli")) fail("the {s} platform uses its host to {s} the app", .{ platform, command_name });
 
     const entry = try std.fmt.allocPrint(arena, "./{s}", .{main_file});
@@ -137,6 +138,46 @@ fn run(init: std.process.Init) !void {
     try cwd.createDirPath(io, "build");
     const output = try std.fmt.allocPrint(arena, "--output={s}", .{path});
     return std.process.replace(io, .{ .argv = &.{ compiler, command_name, output, entry } });
+}
+
+/// A text module (ADR 0007, amendment "a text module platform"): one pure
+/// `run : Str -> Str` as `build/<name>.wasm`, with the loaders that come with
+/// punk next to it as `<name>.mjs` and `<name>.cjs`.
+fn textModule(init: std.process.Init, compiler: []const u8, command: Command, manifest: capabilities.Manifest, main_file: []const u8) !void {
+    const arena = init.arena.allocator();
+    const io = init.io;
+    const entry = try std.fmt.allocPrint(arena, "./{s}", .{main_file});
+    switch (command) {
+        .run => fail("a text module has no program to run: `punk build` makes build/<name>.wasm and a loader, and JavaScript calls its run (see platforms/text/README.md)", .{}),
+        .@"test" => return std.process.replace(io, .{ .argv = &.{ compiler, "test", entry } }),
+        .build => {},
+        else => unreachable,
+    }
+    const prefix = std.fs.path.dirname(std.fs.path.dirname(compiler) orelse
+        fail("expected an installed Punk compiler path", .{})) orelse
+        fail("expected an installed Punk compiler path", .{});
+    const cwd = std.Io.Dir.cwd();
+    // An installed punk has <prefix>/platforms; zig-out/ the repository's.
+    const loaders = for ([_][]const u8{ "platforms/text/loader", "../platforms/text/loader" }) |sub| {
+        const dir = try std.fs.path.join(arena, &.{ prefix, sub });
+        cwd.access(io, try std.fs.path.join(arena, &.{ dir, "text.mjs" }), .{}) catch continue;
+        break dir;
+    } else fail("the text platform's loader is missing from {s}/platforms/text/loader", .{prefix});
+
+    const path = try outputPath(arena, io, manifest);
+    try cwd.createDirPath(io, "build");
+    const output = try std.fmt.allocPrint(arena, "--output={s}.wasm", .{path});
+    var child = try std.process.spawn(io, .{ .argv = &.{ compiler, "build", "--target=wasm32", output, entry }, .environ_map = init.environ_map });
+    defer child.kill(io);
+    switch (try child.wait(io)) {
+        .exited => |code| if (code != 0) std.process.exit(code),
+        else => fail("the build was interrupted", .{}),
+    }
+    for ([_][]const u8{ "mjs", "cjs" }) |ext| {
+        const from = try std.fmt.allocPrint(arena, "{s}/text.{s}", .{ loaders, ext });
+        const to = try std.fmt.allocPrint(arena, "{s}.{s}", .{ path, ext });
+        try std.Io.Dir.copyFile(cwd, from, cwd, to, io, .{});
+    }
 }
 
 /// `[app] name`, by default the name of the project's folder, where this

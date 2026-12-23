@@ -1,0 +1,25 @@
+module Main exposing (run)
+
+
+{-| @App@: a punk-lang text module. `punk build` makes build/@app@.wasm,
+with build/@app@.mjs and build/@app@.cjs to call it from JavaScript.
+-}
+
+run : Str -> Str
+run input =
+    greeting (String.trim input)
+
+
+greeting : Str -> Str
+greeting name =
+    if String.isEmpty name then
+        "Hello, world!"
+
+    else
+        "Hello, ${name}!"
+
+
+expect greeting "punk" == "Hello, punk!"
+
+
+expect greeting "" == "Hello, world!"

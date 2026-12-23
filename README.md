@@ -163,6 +163,9 @@ commands and need Rust for their hosts. The server starts with a JSON
 endpoint and no database. Choose `punk new server --db postgres notes` for
 Postgres wiring, migrations and database-backed tests.
 `punk new package my-library` creates a library with a public API test.
+`punk new text greeter` creates a text module: one pure function from text
+to text as WebAssembly, with a loader for Node, VS Code extensions and web
+pages (see [platforms/text](platforms/text/README.md)).
 A build from this repository uses its in-tree platforms.
 
 For VS Code there is an extension in `editors/vscode/` (and as a `.vsix` with

@@ -28,6 +28,7 @@ Everything not listed there works as in Elm.
 | `punk new cli hello`, `punk new tui counter` | A command-line or terminal app with project commands and agent instructions. |
 | `punk new server hello-http` | An HTTP server with a JSON endpoint, no database, and its own `AGENTS.md` and skills. |
 | `punk new server --db postgres notes` | A server with Postgres wiring, migrations and database-backed simulations. |
+| `punk new text greeter` | A text module: one pure `run : Str -> Str` as WebAssembly, with a JavaScript loader. |
 | `punk new package my-library` | A new library with a package manifest, a starter module, an API test and agent instructions. |
 
 Work in this loop: write the file, `punk fmt` it, `punk check --json` it, fix
@@ -1407,6 +1408,39 @@ itself through `D.lazy (fn _ = tree)`. `Value` (`import
 json.Value`) is the JSON tree; `Value.parse : Str -> Result Value Str`.
 Do not compare a `Value` or a `D.Error` with `==` (the compiler hangs); compare
 the encoded text instead.
+
+### The text platform
+
+`platform = "text"` makes a text module: one pure function from text to
+text, built as WebAssembly for JavaScript (Node, a VS Code extension, a web
+page). The app exposes `run`:
+
+```punk
+module Main exposing (run)
+
+run : Str -> Str
+run input =
+    "Hello, ${String.trim input}!"
+```
+
+There are no effects and no platform modules, and `punk.toml` has no
+`[capabilities]` or `[limits]`. Structured input and output are JSON text
+through the `json` package. An error the caller should see goes in the
+output (`{"ok": false, "error": ...}`); a crash (integer overflow, out of
+memory) throws a `PunkError` in JavaScript, and the next call starts fresh.
+
+`punk build` writes `build/<name>.wasm`, `build/<name>.mjs` and
+`build/<name>.cjs`. `punk test` runs the `expect`s; there is no `punk run`.
+
+```js
+import { load } from "./build/greeter.mjs";
+const app = await load(await readFile("build/greeter.wasm"));
+app.run("Ada");
+```
+
+For a command-line version, keep the logic in its own module and call it
+from a `cli` app: `main! _ = Stdout.line! (Banner.answer (Stdin.readAll! ()))`.
+See `examples/text-module` and the skill `punk-text-module`.
 
 ### The tui platform
 

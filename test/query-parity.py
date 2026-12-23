@@ -74,7 +74,7 @@ def test_benchmark(punk, app, platforms):
 
 def check_review(punk, renderer):
     app = Path("examples/shortener-postgres/src/Main.punk")
-    manifest = app.with_name("capabilities.json").read_bytes()
+    manifest = Path("examples/shortener-postgres/.punk/capabilities.json").read_bytes()
     expected = subprocess.check_output([renderer], input=manifest)
     env = dict(os.environ, PUNK_QUERY_RENDERER=str(renderer))
     actual = subprocess.check_output([punk, "review", "--queries", app], env=env)

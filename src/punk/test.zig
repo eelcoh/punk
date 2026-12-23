@@ -4170,6 +4170,10 @@ test "capabilities: TUI host commands in [tui.commands] (ADR 0028)" {
         \\        dec
         \\        dec
         \\
+        \\enc = 0
+        \\
+        \\dec = 0
+        \\
     ;
     const good = "[tui.commands]\n\"catalog.scan\" = {}\n\"books.copy\" = { progress = true, serial = true }\n";
     const Case = struct { toml: []const u8, src: []const u8 = app, line: u32, col: u32, message: []const u8 };
@@ -4179,7 +4183,7 @@ test "capabilities: TUI host commands in [tui.commands] (ADR 0028)" {
         .{ .toml = "[tui.commands]\n\"catalog.scan\" = {}\n", .line = 9, .col = 9, .message = "P501: punk.toml doesn't list the command \"books.copy\": add \"books.copy\" = { progress = true } under [tui.commands]" },
         .{ .toml = "[tui.commands]\n\"catalog.scan\" = {}\n\"books.copy\" = { serial = true }\n", .line = 9, .col = 9, .message = "P501: Command.job makes a job, with progress messages, and \"books.copy\" has no progress = true in punk.toml: add it on line 3, or use Command.define" },
         .{ .toml = "[tui.commands]\n\"catalog.scan\" = { progress = true }\n\"books.copy\" = { progress = true }\n", .line = 5, .col = 23, .message = "P501: \"catalog.scan\" has progress = true in punk.toml (line 2), so it is a job: make it with Command.job, or take progress = true away" },
-        .{ .toml = good, .src = "app [main] { Platform: platform \"p.roc\" }\n\nimport Platform.Command\n\nscan name = Command.define name enc dec\n", .line = 5, .col = 13, .message = "P501: Command.define takes the command's name as a text in quotes" },
+        .{ .toml = good, .src = "app [main] { Platform: platform \"p.roc\" }\n\nimport Platform.Command\n\nscan name = Command.define name enc dec\n\nenc = 0\n\ndec = 0\n", .line = 5, .col = 13, .message = "P501: Command.define takes the command's name as a text in quotes" },
         .{ .toml = "[tui.commands]\n\":read\" = {}\n", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: \":read\": a name that starts with ':' belongs to the platform's own commands" },
         .{ .toml = "[tui.commands]\n\"Catalog\" = {}\n", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: \"Catalog\" is not a command name" },
         .{ .toml = "[tui.commands]\n\"a..b\" = {}\n", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: \"a..b\" is not a command name" },
@@ -6241,7 +6245,7 @@ test "P601: View warns at its import, and the fix annotates Element msg" {
         \\
         \\view : Int -> View
         \\view n =
-        \\    View.column (List.map line (List.range 1 n))
+        \\    View.column (List.map View.text (List.range 1 n))
         \\
         \\lines : List View
         \\lines =
@@ -6267,7 +6271,7 @@ test "P601: View warns at its import, and the fix annotates Element msg" {
         \\
         \\view : Int -> Element msg
         \\view n =
-        \\    View.column (List.map line (List.range 1 n))
+        \\    View.column (List.map View.text (List.range 1 n))
         \\
         \\lines : List (Element msg)
         \\lines =
@@ -6500,6 +6504,31 @@ test "names: the P709 fix renames the local name and its uses" {
 test "names: P704 when an exposed name has two meanings" {
     try checkError("module Main exposing (double)\n\nimport Math exposing (double)\n\ndouble x =\n    x * 2\n", 3, "P704: the import of Math exposes 'double', and this module defines 'double' itself (line 5)");
     try checkError("module Main exposing (f)\n\nimport Math exposing (double)\nimport Other exposing (double)\n\nf =\n    double 1\n", 4, "P704: both Math and Other are imported exposing 'double' (line 3 and here)");
+}
+
+test "names: P704 for an exposed type with two meanings" {
+    try checkError("module Main exposing (f)\n\nimport State exposing (Model)\n\ntype alias Model = { n : Int }\n\nf : Int\nf =\n    1\n", 3, "P704: the import of State exposes the type 'Model', and this module defines a type 'Model' itself (line 5)");
+    try checkError("module Main exposing (f)\n\nimport Shapes exposing (Shape(..))\nimport Other exposing (Shape)\n\nf : Int\nf =\n    1\n", 4, "P704: both Shapes and Other are imported exposing the type 'Shape' (line 3 and here)");
+}
+
+test "names: P708 for a name that is not defined" {
+    try checkError("app [main!] { Platform: platform \"cli\" }\n\nf x =\n    y + x\n", 4, "P708: 'y' is not defined");
+    // A typo gets a fix when one name in scope is close.
+    try checkFix("app [main!] { Platform: platform \"cli\" }\n\ntotal xs =\n    List.sum xs\n\nf =\n    totl [1]\n", "Change 'totl' to 'total'", "app [main!] { Platform: platform \"cli\" }\n\ntotal xs =\n    List.sum xs\n\nf =\n    total [1]\n");
+    try checkFix("app [main!] { Platform: platform \"cli\" }\n\nf count =\n    cuont + 1\n", "Change 'cuont' to 'count'", "app [main!] { Platform: platform \"cli\" }\n\nf count =\n    count + 1\n");
+    // A punned record field is a use too.
+    try checkError("app [main!] { Platform: platform \"cli\" }\n\nf x =\n    { x, y }\n", 4, "P708: 'y'");
+    // Defined: arguments, locals (also before their definition), case and
+    // lambda bindings, top-level names in any order, exposed imports,
+    // Elm's basics and qualified names.
+    try translateOk("app [main!] { Platform: platform \"cli\" }\n\nf x =\n    a = b\n    b = x\n    g a\n\ng y =\n    y\n");
+    try translateOk("app [main!] { Platform: platform \"cli\" }\n\nf m =\n    case m of\n        Just v -> List.map (fn w = w + v) [identity 1, max 1 2]\n        Nothing -> []\n");
+    try translateOk("module Main exposing (f)\n\nimport Math exposing (double)\n\nf : Int\nf =\n    double 2\n");
+    // An import that exposes everything brings in names this pass can't see.
+    try translateOk("module Main exposing (f)\n\nimport Math exposing (..)\n\nf : Int\nf =\n    double 2\n");
+    // The scope of a binding ends with its block or branch.
+    try checkError("app [main!] { Platform: platform \"cli\" }\n\nf m =\n    case m of\n        Just v -> v\n        Nothing -> v\n", 6, "P708: 'v'");
+    try checkError("app [main!] { Platform: platform \"cli\" }\n\nf xs =\n    a = List.map (fn w = w) xs\n    w\n", 5, "P708: 'w'");
 }
 
 test "imports as in Elm: the whole name, and P602 for the short one (ADR 0029)" {

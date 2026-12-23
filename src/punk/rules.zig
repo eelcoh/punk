@@ -31,12 +31,12 @@
 //! | P701 | an import names a module that exists: in the project, the platform, a package (ADR 0029) |
 //! | P702 | a qualified name (`Catalog.entries`) is defined in the module it names |
 //! | P703 | a qualified name, or a name in `exposing`, is exposed by its module |
-//! | P704 | an unqualified name has exactly one meaning (reserved; ADR 0029 step b) |
+//! | P704 | an unqualified name (a value or a type) has exactly one meaning: no two imports expose it, and no import exposes a name the module defines itself |
 //! | P705 | an import's alias does not hide another import |
 //! | P706 | a module of the program is inside the project (reserved; ADR 0029 step b) |
 //! | P707 | the imports of the program have no cycle |
-//! | P708 | a name that is not qualified is defined (reserved; ADR 0029 step b) |
-//! | P709 | a local binding does not shadow a top-level name or an exposed import (reserved; ADR 0029 step b) |
+//! | P708 | a lowercase name that is not qualified is defined: locally, at the top level, by an `exposing`, or as one of Elm's basics (not checked yet in a module with an `exposing (..)` import) |
+//! | P709 | a local binding does not shadow a top-level name or an exposed import |
 //!
 //! A P6xx rule is a warning: `punk check` reports it and exits with 2, and
 //! the program still builds and runs.

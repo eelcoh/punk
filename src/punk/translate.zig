@@ -3248,7 +3248,9 @@ pub const Emitter = struct {
     /// (`JObject (List (Str, Value))`) and a function annotated to return the
     /// type is compared somewhere: its structural derivation keeps minting
     /// new obligations. Comparing the parts gives the same answer and avoids
-    /// that derivation.
+    /// that derivation. The same goes for a `Maybe` that holds the type
+    /// (`Branch (Maybe Tree)`): `Maybe` is Roc's structural `[Just(a),
+    /// Nothing]`, so it is matched here too (#435).
     fn emitEquality(e: *Emitter, alts: []*Type) Error!void {
         try e.w("is_eq = |punk_x, punk_y| match (punk_x, punk_y) {");
         e.indent += 1;
@@ -3323,14 +3325,22 @@ pub const Emitter = struct {
         return null;
     }
 
-    /// The element type of a `List` whose elements are records or tuples.
+    /// The element type of a `List` whose elements are records, tuples or
+    /// `Maybe`s.
     fn structuralListElem(e: *Emitter, ty: ?*Type) ?*Type {
+        const elem = appArg(ty, "List") orelse return null;
+        return if (e.structuralOf(elem) != null or appArg(elem, "Maybe") != null) elem else null;
+    }
+
+    /// The argument of `head arg` (`Maybe Tree` gives `Tree`), looking
+    /// through parentheses; null for any other type.
+    fn appArg(ty: ?*Type, head: []const u8) ?*Type {
         var t = ty orelse return null;
         while (t.* == .paren) t = t.paren;
         if (t.* != .app) return null;
         const app = t.app;
-        if (!std.mem.eql(u8, app.head, "List") or app.args.len != 1) return null;
-        return if (e.structuralOf(app.args[0]) != null) app.args[0] else null;
+        if (!std.mem.eql(u8, app.head, head) or app.args.len != 1) return null;
+        return app.args[0];
     }
 
     /// The parts of a record or tuple type, and a pattern that names each
@@ -3380,6 +3390,13 @@ pub const Emitter = struct {
                 try e.emitEqOf(t, na, nb);
             }
             try e.w(" }");
+        } else if (appArg(ty, "Maybe")) |inner| {
+            e.fresh += 1;
+            const x = try std.fmt.allocPrint(e.a, "punk_x{d}", .{e.fresh});
+            const y = try std.fmt.allocPrint(e.a, "punk_y{d}", .{e.fresh});
+            try e.buf.print(e.a, "match ({s}, {s}) {{ (Just({s}), Just({s})) => ", .{ a, b, x, y });
+            try e.emitEqOf(inner, x, y);
+            try e.w(", (Nothing, Nothing) => True, _ => False }");
         } else if (e.structuralListElem(ty)) |elem| {
             e.fresh += 1;
             const id = e.fresh;
@@ -3401,6 +3418,11 @@ pub const Emitter = struct {
             var inner = h;
             for (p.names, p.types) |n, t| inner = try e.hashOf(t, n, inner);
             return std.fmt.allocPrint(e.a, "match {s} {{ {s} => {s} }}", .{ x, p.pat, inner });
+        } else if (appArg(ty, "Maybe")) |inner| {
+            e.fresh += 1;
+            const y = try std.fmt.allocPrint(e.a, "punk_y{d}", .{e.fresh});
+            const just = try e.hashOf(inner, y, try std.fmt.allocPrint(e.a, "Hasher.write_u64({s}, 1)", .{h}));
+            return std.fmt.allocPrint(e.a, "match {s} {{ Just({s}) => {s}, Nothing => Hasher.write_u64({s}, 0) }}", .{ x, y, just, h });
         } else if (e.structuralListElem(ty)) |elem| {
             e.fresh += 1;
             const g = try std.fmt.allocPrint(e.a, "punk_g{d}", .{e.fresh});

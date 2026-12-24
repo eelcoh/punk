@@ -620,7 +620,6 @@ const Imports = struct {
         return out.items;
     }
 
-
     fn pattern(im: *Imports, p: *Pattern) void {
         switch (p.*) {
             .tag => |*tg| {

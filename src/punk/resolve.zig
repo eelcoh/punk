@@ -659,7 +659,7 @@ const Imports = struct {
 
 /// Imports as in Elm: `import Platform.Element` names the module
 /// `Platform.Element`. Rewrites each whole name (`Platform.Element.text`) to
-/// the one the translator reads (`Element.text`), and returns the warning
+/// the one the translator reads (`Element.text`), and returns the error
 /// P602 when the file also uses the last part alone without an `as`. Its
 /// fix adds the `as` to every such import of the file.
 pub fn elmImports(a: Allocator, src: []const u8, items: []Item) Error!?t.Diagnostic {
@@ -704,7 +704,7 @@ pub fn elmImports(a: Allocator, src: []const u8, items: []Item) Error!?t.Diagnos
     const imp = first orelse return null;
     const lc = lineCol(src, imp.path);
     const more = if (count > 1) try std.fmt.allocPrint(a, " (and {d} more imports of this file)", .{count - 1}) else "";
-    const message = try std.fmt.allocPrint(a, "{s}: 'import {s}' names the module {s}, as in Elm, and this file writes {s}.x: say so with 'import {s} as {s}'{s}. punk still reads the short name in this release, and the next one won't. 'punk fix' adds the 'as' to every import of the project", .{ rules.Rule.short_import.code(), imp.module, imp.module, imp.alias, imp.module, imp.alias, more });
+    const message = try std.fmt.allocPrint(a, "{s}: 'import {s}' names the module {s}, as in Elm, and this file writes {s}.x: say so with 'import {s} as {s}'{s}. 'punk fix' adds the 'as' to every import of the project", .{ rules.Rule.short_import.code(), imp.module, imp.module, imp.alias, imp.module, imp.alias, more });
     const title = if (count > 1)
         try std.fmt.allocPrint(a, "Add 'as' to {d} imports", .{count})
     else

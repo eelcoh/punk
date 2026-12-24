@@ -71,8 +71,8 @@ def realias(src):
         if alias:
             renames.append((alias, new))
         else:
-            # Without `as`, the file names the module by its whole name, and
-            # (with the P602 warning) by its last part.
+            # Without `as`, the file names the module by its whole name (its
+            # last part alone is the error P602).
             renames.append((module if path[0].isupper() else path, new))
             if last != module:
                 renames.append((last, new))

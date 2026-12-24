@@ -227,7 +227,11 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
     const items = try p.parseModule();
     try checkImportAliases(arena, src, items, diag);
     try checkRemovedModules(src, items, diag);
-    const short_import = try resolve.elmImports(arena, src, items);
+    // P602: a short name needs `as` (ADR 0029 step d; a warning in v0.1.11).
+    if (try resolve.elmImports(arena, src, items)) |err| {
+        diag.* = err;
+        return error.ParseError;
+    }
     try resolve.checkNames(arena, src, items, diag);
     try renamePackages(arena, items, resolver);
     const simulations = try exposeSimulations(arena, src, items);
@@ -247,15 +251,7 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
     try emitExpects(&e, items, simulations != .not_server);
     try capabilities.collect(&e, items);
     if (resolver) |r| if (r.manifest != Resolver.noManifest) try checkManifest(&e, items, r);
-    var warnings: std.ArrayList(Diagnostic) = .empty;
-    if (short_import) |w| if (resolver == null or resolver.?.warnings) try warnings.append(arena, w);
-    // The compiler warns about each unused `punk_p6xx_...`, and
-    // src/punk/roc/report.zig turns that warning into the translator's.
-    for (warnings.items) |w| {
-        std.debug.assert(std.mem.eql(u8, w.code, Rule.short_import.code()));
-        try e.w("\npunk_p602 = {\n    punk_p602_import = {}\n    {}\n}\n");
-    }
-    return .{ .roc = e.buf.items, .marks = e.marks.items, .warnings = warnings.items, .queries = queries.items };
+    return .{ .roc = e.buf.items, .marks = e.marks.items, .queries = queries.items };
 }
 
 /// P601: the tui platform's old `View` was removed in v0.1.11 (ADR 0027).

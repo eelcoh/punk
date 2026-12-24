@@ -1194,6 +1194,12 @@ test "modules: every qualified name has a symbol or fails closed (ADR 0029 secti
     try checkTranslates("x = Maybe.withDefault 0 (Just 1)\n");
     // A module that isn't imported.
     try checkWithError("app [main!] { pf: platform \"../pf/main.roc\" }\n\nx = Stderr.line! \"a\"\n", 3, "P702: Stderr is not imported");
+    // A name a module of one of punk's platforms doesn't have (#421).
+    try checkWithError("app [main!] { pf: platform \"cli\" }\n\nimport pf.Stdout\n\nmain! = Stdout.lin \"hi\"\n", 5, "P702: Stdout has no lin");
+    try checkTranslates("app [main!] { pf: platform \"cli\" }\n\nimport pf.Stdout\n\nmain! = Stdout.line! \"hi\"\n");
+    // Qualified tags and types of a platform module are not members: the
+    // table holds values only, so they never reach the check.
+    try checkTranslates("app [main] { pf: platform \"tui\" }\n\nimport pf.Command\n\nf : Command.Update Int Int -> Int\nf u =\n    case u of\n        Command.Done r -> r\n        Command.Progress p -> p\n\ng = Command.Done 1\n");
     // A package module whose interface can't be read.
     try checkWithError("app [main!] { pf: platform \"../pf/main.roc\", t: \"../nowhere/main.roc\" }\n\nimport t.Thing\n\nx = Thing.make 1\n", 3, "P701: the interface of t.Thing can't be read");
     // Known by name: a module of the platform, and a Roc module of a

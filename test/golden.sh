@@ -527,6 +527,16 @@ else
     failed=$((failed + 1))
 fi
 
+# src/punk/platform_members.zig is generated from the platforms' .roc
+# files: a change there must regenerate it (#421).
+if python3 src/punk/gen_platform_members.py | cmp -s - src/punk/platform_members.zig; then
+    echo "ok   platform_members.zig up to date"
+    passed=$((passed + 1))
+else
+    echo "FAIL platform_members.zig: run python3 src/punk/gen_platform_members.py > src/punk/platform_members.zig"
+    failed=$((failed + 1))
+fi
+
 [ "$update" = yes ] && exit 0
 echo
 echo "$passed passed, $failed failed"

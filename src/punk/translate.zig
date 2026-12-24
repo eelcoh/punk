@@ -20,6 +20,7 @@
 
 const std = @import("std");
 const stdlib = @import("stdlib.zig");
+const platform_members = @import("platform_members.zig");
 const interface = @import("interface.zig");
 const elm = @import("elm.zig");
 const numbers = @import("numbers.zig");
@@ -39,6 +40,9 @@ pub const Interface = interface.Interface;
 /// its own order, the value they work on last, as it does for List and Str:
 /// `Json.decode fmt bytes` is `Json.decode(bytes, fmt)`.
 pub const rotate_roc_modules = true;
+
+/// A module of one of punk's own platforms, as an import names it.
+const PlatformModule = struct { platform: []const u8, module: []const u8 };
 
 /// A module named by an `import` line.
 pub const Import = struct {
@@ -2661,6 +2665,9 @@ pub const Emitter = struct {
     exposed_aliases: std.StringHashMapUnmanaged([]const u8) = .empty,
     /// The alias of every import of the module, read or not (`loadImports`).
     import_aliases: std.StringHashMapUnmanaged(void) = .empty,
+    /// The imports of modules of one of punk's own platforms, by alias:
+    /// their names are checked against `platform_members.zig` (#421).
+    platform_imports: std.StringHashMapUnmanaged(PlatformModule) = .empty,
     /// Names the module's header exposes (the app's `app [..]` too) that an
     /// import brings in, not the module itself: `module Main exposing
     /// (Model, main)` with `import Model exposing (Model)` (#343). Roc
@@ -3579,6 +3586,13 @@ pub const Emitter = struct {
                 const raw_dot = std.mem.findScalarLast(u8, raw, '.') orelse dot;
                 return e.errAtRule(raw, .unknown_name, try std.fmt.allocPrint(e.a, "{s} has no {s}", .{ raw[0..raw_dot], raw[raw_dot + 1 ..] }));
             }
+            if (e.platform_imports.get(m)) |pm| {
+                const key = try std.fmt.allocPrint(e.a, "{s}/{s}.{s}", .{ pm.platform, pm.module, name[dot + 1 ..] });
+                if (!platform_members.members.has(key)) {
+                    const raw_dot = std.mem.findScalarLast(u8, raw, '.') orelse dot;
+                    return e.errAtRule(raw, .unknown_name, try std.fmt.allocPrint(e.a, "{s} has no {s}", .{ raw[0..raw_dot], raw[raw_dot + 1 ..] }));
+                }
+            }
         };
         try e.wFrom(raw, name);
     }
@@ -3716,6 +3730,19 @@ pub const Emitter = struct {
                 if (std.mem.eql(u8, known.alias, pkg)) package_path = known.path;
             };
             const load_imp: Import = .{ .package = imp.package, .package_path = package_path, .module = imp.module };
+            // A module of one of punk's own platforms: its names are in
+            // platform_members.zig (#421).
+            if (imp.package) |pkg| if (isPlatformAlias(items, packages, pkg)) {
+                var spec = package_path;
+                if (spec == null) for (packages) |p| if (std.mem.eql(u8, p.name, "Platform")) {
+                    spec = p.path;
+                };
+                if (spec == null) if (platforms.platformOf(e.src)) |name| {
+                    spec = name;
+                };
+                if (spec) |path| if (ownPlatform(path)) |platform|
+                    try e.platform_imports.put(e.a, imp.alias, .{ .platform = platform, .module = imp.module });
+            };
             if (imp.package) |pkg| {
                 if (resolver.resolve_package_module) |resolve_pkg| {
                     if (try resolve_pkg(resolver.ctx, e.a, load_imp)) |resolved| {
@@ -3945,6 +3972,18 @@ pub const Emitter = struct {
     /// Whether `alias` is the platform: of the app header in `items`
     /// (`pf: platform "..."`, `Platform: platform "cli"`), or of the
     /// project the module is part of (project.zig names it `Platform`).
+    /// Which of punk's own platforms a platform spec names: `cli`, or a
+    /// path to `.../cli/main.roc`. Null for any other platform.
+    fn ownPlatform(spec: []const u8) ?[]const u8 {
+        var name = spec;
+        if (std.mem.endsWith(u8, name, "/main.roc")) {
+            name = name[0 .. name.len - "/main.roc".len];
+            if (std.mem.findScalarLast(u8, name, '/')) |slash| name = name[slash + 1 ..];
+        }
+        for (platforms.modules) |m| if (std.mem.eql(u8, m.platform, name)) return m.platform;
+        return null;
+    }
+
     fn isPlatformAlias(items: []const Item, packages: []const Package, alias: []const u8) bool {
         // `Platform` is always the platform, and the translator writes it `pf`.
         if (std.mem.eql(u8, alias, "Platform") or std.mem.eql(u8, alias, "pf")) return true;

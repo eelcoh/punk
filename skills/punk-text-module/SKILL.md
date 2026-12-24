@@ -19,7 +19,10 @@ network, clock, randomness or log, so `punk.toml` has no `[capabilities]`.
 2. **Domain first.** Put the logic in modules that know nothing about the
    platform (`src/Banner.punk` in the example): types, a `Json.Decode`
    decoder for the request, and pure functions that return `Result`. A
-   `cli` app can then share them for a command-line version.
+   `cli` app can then share them for a command-line version. If Roc
+   crashes with "Boxy lowering invariant violated" (#439), put the
+   top-level decoders built with `andThen` or Pipeline-style `optional`
+   inside `D.lazy (fn _ = ...)`.
 3. **The boundary.** `run` decodes the request (JSON text), calls the
    domain, and encodes the answer. An error the caller should handle (bad
    input, a value out of range) is an answer, such as

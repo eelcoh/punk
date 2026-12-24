@@ -1412,7 +1412,10 @@ with `f` curried by hand, one `fn` in parentheses per field:
 itself through `D.lazy (fn _ = tree)`. `Value` (`import
 json.Value`) is the JSON tree; `Value.parse : Str -> Result Value Str`.
 Do not compare a `Value` or a `D.Error` with `==` (the compiler hangs); compare
-the encoded text instead.
+the encoded text instead. A top-level decoder built from nested functions
+(`andThen`, or Pipeline-style `optional`) can crash Roc with "Boxy lowering
+invariant violated" (#439). Then write that decoder inside
+`D.lazy (fn _ = ...)`, or make it a function `{} -> D.Decoder a`.
 
 ### The text platform
 

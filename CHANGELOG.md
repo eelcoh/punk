@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Text modules
+
+- **A new platform, `text`: one pure `run : Str -> Str` as WebAssembly ([ADR 0007](docs/adr/0007-browser-webassembly.md), [#428](https://github.com/eelcoh/punk/issues/428)).** `platform = "text"` in `punk.toml`; `punk build` writes `build/<name>.wasm` with the loaders `build/<name>.mjs` and `build/<name>.cjs` for Node, VS Code extensions and web pages. The loader checks the module at load, caps input at 64 MiB, and turns a crash into a `PunkError`, after which the next call gets a fresh instance. The host is a Rust `no_std` crate (`platforms/text/host`) and ships prebuilt, so a text module needs punk only. `punk new text <name>` starts one; `examples/text-module` shows JSON in and out with a Node test, and the skill `punk-text-module` the steps. A text module has no effects, so `[capabilities]` and `[limits]` in its `punk.toml` are errors.
+
 ## v0.1.11 (2026-12-24)
 
 The name resolution release. Imports work as in Elm, every name is checked
@@ -21,10 +27,6 @@ characters, `punk.toml` is shorter, and Postgres runs the typed queries that
 - **The TUI's `View` is gone ([ADR 0027](docs/adr/0027-shared-element-ui-layer.md), [#294](https://github.com/eelcoh/punk/issues/294)).** It was deprecated in v0.1.10. `import Platform.View` is now the error `P601`, which says what each function becomes: write the view as an `Element msg` with `Platform.Element`. Its fix, which annotated the view as `Element msg`, is gone with it.
 - **`String.length` counts Unicode code points, not bytes ([#369](https://github.com/eelcoh/punk/issues/369)).** `String.length "café"` is 4 (it was 5) and an emoji is 1. Elm counts UTF-16 units, so text outside the Basic Multilingual Plane still differs from Elm (`"👋"` is 1 here, 2 in Elm). For the byte count, use `Str.countUtf8Bytes`. `String.lines` now also splits on `\r\n` and `\r`, as Elm does, so lines of a Windows file no longer end in `\r`.
 - **`capabilities.json` moves to `.punk/capabilities.json` ([ADR 0029](docs/adr/0029-project-model-and-name-resolution.md), [#390](https://github.com/eelcoh/punk/issues/390)).** `punk check --schema` writes it in the project's `.punk/` folder (still committed), and its `"uses"` lists the modules per capability, without line numbers, so moving code no longer changes it. `punk check --uses` (and `--uses --json`) prints the file, line and column of each use. The next `--schema` run deletes `src/capabilities.json`. For this release the old place still works: `punk check` warns about it (`P603`), and builds read it, with a cargo warning from the host's `build.rs`. Both files at once is the error `P505`. Hosts made with an earlier `punk new` read `src/capabilities.json` in their `build.rs`, so for them `--schema` keeps the file in the old place and says so: copy the block from `tools/new/build.rs` (`.punk/capabilities.json`, old place as fallback) into the host before the next release, then run `--schema` again to move the file.
-
-### Text modules
-
-- **A new platform, `text`: one pure `run : Str -> Str` as WebAssembly ([ADR 0007](docs/adr/0007-browser-webassembly.md), [#428](https://github.com/eelcoh/punk/issues/428)).** `platform = "text"` in `punk.toml`; `punk build` writes `build/<name>.wasm` with the loaders `build/<name>.mjs` and `build/<name>.cjs` for Node, VS Code extensions and web pages. The loader checks the module at load, caps input at 64 MiB, and turns a crash into a `PunkError`, after which the next call gets a fresh instance. The host is a Rust `no_std` crate (`platforms/text/host`) and ships prebuilt, so a text module needs punk only. `punk new text <name>` starts one; `examples/text-module` shows JSON in and out with a Node test, and the skill `punk-text-module` the steps. A text module has no effects, so `[capabilities]` and `[limits]` in its `punk.toml` are errors.
 
 ### Project
 

@@ -118,6 +118,8 @@ fn readFile(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: Allocator
         .platform = findPlatform,
         .check_query_manifest = true,
         .building = !checking(),
+        .check_symbols = std.c.getenv("PUNK_CHECK_SYMBOLS") != null,
+        .symbol_stats = if (std.c.getenv("PUNK_CHECK_SYMBOLS")) |v| std.mem.eql(u8, std.mem.span(v), "stats") else false,
     };
     // A syntax error is remembered by the translator; `report.zig` turns
     // the build's "could not read" into a report about it.

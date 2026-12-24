@@ -1,0 +1,66 @@
+app [main!] { Platform: platform "cli" }
+
+-- Roc bug #439 (found in #434): compile-time evaluation crashes in boxy
+-- lowering ("a worker without a type table read an input-dependent recipe")
+-- on a top-level constant that holds a closure in a custom type, where that
+-- closure captures a polymorphic value inside a closure that captures a
+-- polymorphic function. It only crashes when `entry` is applied at compile
+-- time, so the input below is a constant. test/roc-known-failing.sh expects
+-- the crash; when a Roc sync fixes it, that test fails on purpose.
+import Platform.Stdout as Stdout
+
+
+type Parser a
+    = Parser (Str -> Result a Str)
+
+
+run : Parser a -> Str -> Result a Str
+run (Parser f) s =
+    f s
+
+
+andThen : (a -> Parser b) -> Parser a -> Parser b
+andThen f (Parser g) =
+    Parser
+        (fn s =
+            a =
+                try g s
+
+            run (f a) s
+        )
+
+
+map : (a -> b) -> Parser a -> Parser b
+map f (Parser g) =
+    Parser (fn s = Result.map f (g s))
+
+
+text : Parser Str
+text =
+    Parser (fn s = Ok s)
+
+
+bool : Parser Bool
+bool =
+    Parser (fn s = if s == "true" then Ok True else Err "not a bool")
+
+
+withFallback : Parser a -> a -> Parser a
+withFallback decoder fallback =
+    text
+        |> andThen (fn _ = map (fn x = if True then x else fallback) decoder)
+
+
+entry : Parser Bool
+entry =
+    withFallback bool False
+
+
+main! : List Str => {}
+main! _ =
+    case run entry "x" of
+        Ok r ->
+            Stdout.line! (if r then "yes" else "no")
+
+        Err e ->
+            Stdout.line! e

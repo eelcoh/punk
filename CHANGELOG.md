@@ -5,6 +5,7 @@
 ### Text modules
 
 - **A new platform, `text`: one pure `run : Str -> Str` as WebAssembly ([ADR 0007](docs/adr/0007-browser-webassembly.md), [#428](https://github.com/eelcoh/punk/issues/428)).** `platform = "text"` in `punk.toml`; `punk build` writes `build/<name>.wasm` with the loaders `build/<name>.mjs` and `build/<name>.cjs` for Node, VS Code extensions and web pages. The loader checks the module at load, caps input at 64 MiB, and turns a crash into a `PunkError`, after which the next call gets a fresh instance. The host is a Rust `no_std` crate (`platforms/text/host`) and ships prebuilt, so a text module needs punk only. `punk new text <name>` starts one; `examples/text-module` shows JSON in and out with a Node test, and the skill `punk-text-module` the steps. A text module has no effects, so `[capabilities]` and `[limits]` in its `punk.toml` are errors.
+- **`opt = "size"` under `[app]`, or `punk build --opt=size`, builds a text module for size ([#437](https://github.com/eelcoh/punk/issues/437)).** The default stays speed. Size mode turns off Roc's lambda-set specialization, which made the JSON Schema renderer 5 MB with an 8-minute build. In size mode it is 0.67 MB (258 KB gzipped) and builds in a minute, with the same output, but it renders about 7 times slower and needs twice the memory. A small module gets bigger in size mode, so measure before you switch. `test/text-module.sh` now has size limits for the example module, so growth shows up in the PR that causes it.
 
 ### Compiler
 

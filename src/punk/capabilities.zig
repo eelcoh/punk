@@ -417,6 +417,11 @@ pub const Package = struct {
     implicit: bool = false,
 };
 
+/// `[app] opt` and `punk build --opt=`: how a text module is optimized.
+pub fn isOptLevel(text: []const u8) bool {
+    return std.mem.eql(u8, text, "speed") or std.mem.eql(u8, text, "size");
+}
+
 /// The default of `[app] main` (ADR 0029 section 6).
 pub const default_main = "src/Main.punk";
 
@@ -428,6 +433,9 @@ pub const Manifest = struct {
     /// (Settings, main)`) and has no `app` header.
     platform: ?[]const u8 = null,
     main: ?[]const u8 = null,
+    /// `[app] opt`: how `punk build` optimizes a text module, "speed" (the
+    /// default) or "size" (#437).
+    opt: ?[]const u8 = null,
     /// The packages, by the name the app imports them with (`Json = "json"`).
     packages: []const Package = &.{},
     /// A library's `punk.toml` has `[package]` in place of `[app]`: its
@@ -526,9 +534,12 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         if (std.mem.eql(u8, en.table, "")) {
             return invalid(problem, en.line, try std.fmt.allocPrint(a, "'{s}' is outside a table: put it under [app], [package], [capabilities] or [limits]", .{en.key}));
         } else if (std.mem.eql(u8, en.table, "app")) {
-            const field: ?*?[]const u8 = if (std.mem.eql(u8, en.key, "name")) &m.name else if (std.mem.eql(u8, en.key, "platform")) &m.platform else if (std.mem.eql(u8, en.key, "main")) &m.main else null;
-            const f = field orelse return invalid(problem, en.line, try std.fmt.allocPrint(a, "[app] has no '{s}'; it has name, platform and main", .{en.key}));
+            const field: ?*?[]const u8 = if (std.mem.eql(u8, en.key, "name")) &m.name else if (std.mem.eql(u8, en.key, "platform")) &m.platform else if (std.mem.eql(u8, en.key, "main")) &m.main else if (std.mem.eql(u8, en.key, "opt")) &m.opt else null;
+            const f = field orelse return invalid(problem, en.line, try std.fmt.allocPrint(a, "[app] has no '{s}'; it has name, platform, main and opt", .{en.key}));
             if (v != .text or v.text.len == 0) return wrongKind(a, problem, en, "a text");
+            if (f == &m.opt and !isOptLevel(v.text)) {
+                return invalid(problem, en.line, try std.fmt.allocPrint(a, "opt is \"speed\" or \"size\", not \"{s}\"", .{v.text}));
+            }
             if (f == &m.main and (!std.mem.endsWith(u8, v.text, ".punk") or !isProjectPath(v.text))) {
                 return invalid(problem, en.line, "main must be a .punk path relative to the project, such as \"src/Main.punk\"");
             }
@@ -651,6 +662,9 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         // ADR 0007, amendment "a text module platform": one pure function.
         return invalid(problem, t.line, try std.fmt.allocPrint(a, "a text module has no effects, so it has no [{s}]: its run takes text and gives text", .{t.name}));
     };
+    if (m.opt != null and !std.mem.eql(u8, m.platform orelse "", "text")) {
+        return invalid(problem, appLine(doc), "[app] opt is for a text module (platform = \"text\") for now");
+    }
     if (m.postgres != null) m.postgres = grants.items;
     m.limits = limit_list.items;
     m.packages = packages.items;

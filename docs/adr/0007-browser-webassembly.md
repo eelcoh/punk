@@ -136,6 +136,11 @@ can name in `punk.toml`.
    CommonJS (VS Code extensions and older Node scripts). The loader is part of
    punk's release, not of the app; the build copies it.
 
+   The module is built for speed by default. `opt = "size"` under `[app]`
+   (or `punk build --opt=size`) builds it for size instead: much smaller and
+   faster to build for a large module, but slower to run
+   ([#437](https://github.com/eelcoh/punk/issues/437)).
+
    **A command-line tool comes from the `cli` platform, not from this one.**
    The `text` platform builds only wasm. A native text-in, text-out binary
    already works with `cli`, which has `Stdin.readAll!` and builds a native

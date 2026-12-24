@@ -23,6 +23,12 @@ runs the app's `expect`s. A text module has no effects, so its `punk.toml`
 has no `[capabilities]` or `[limits]`. `examples/text-module` is an example
 with a Node test.
 
+A text module is built for speed by default. `opt = "size"` under `[app]` in
+`punk.toml` (or `punk build --opt=size`) builds it for size instead. That only
+pays off for a large module: the JSON Schema renderer goes from 5 MB and an
+8-minute build to 0.67 MB and 1 minute, but renders about 7 times slower and
+needs twice the memory. A small module gets bigger (#437).
+
 ## From JavaScript
 
 ```js

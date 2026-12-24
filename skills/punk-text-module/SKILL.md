@@ -48,5 +48,8 @@ network, clock, randomness or log, so `punk.toml` has no `[capabilities]`.
 
 - `punk fmt`, `punk check --json src/Main.punk`, `punk test`.
 - `punk build`, then the Node script passes.
+- A large module (megabytes, minutes to build) can use `opt = "size"` under
+  `[app]`: much smaller and faster to build, but several times slower to
+  run. Measure both on real input before you switch (#437).
 - `punk.toml` has no `[capabilities]` or `[limits]` (a text module has no
   effects; punk check refuses them).

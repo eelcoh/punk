@@ -116,9 +116,11 @@ EOF
     build)
         case "$#:${2:-}" in
             1:) run_project build ;;
+            2:--opt=*) run_project build "$2" ;;
             2:-h | 2:--help)
                 cat <<'EOF'
 Usage: punk build               Build the app into build/<app-name>
+       punk build --opt=size    Build a text module for size (or --opt=speed)
        punk build [--output=PATH] FILE.punk
 EOF
                 exit 0 ;;

@@ -254,7 +254,7 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
     };
     try e.emitModule(items);
     if (resolver) |r| if (r.symbol_stats and e.symbols != null)
-        std.debug.print("punk-symbols: {d} compared, {d} skipped\n", .{ e.symbols_compared, e.symbols_skipped });
+        symbolStats("punk-symbols: {d} compared, {d} skipped\n", .{ e.symbols_compared, e.symbols_skipped });
     // A server app without simulations has none: the platform asks for the list.
     // Imported ones the module defines again (emitReexports).
     if (simulations == .missing and !e.reexports.contains("simulations")) try e.w("\nsimulations = []\n");
@@ -2621,6 +2621,13 @@ pub fn snakeQualified(a: Allocator, name: []const u8) Allocator.Error![]const u8
     return std.fmt.allocPrint(a, "{s}{s}", .{ name[0 .. dot + 1], try snake(a, name[dot + 1 ..]) });
 }
 
+/// A line of `PUNK_CHECK_SYMBOLS=stats` on stderr. The browser's translator
+/// (wasm32-freestanding) has no stderr, and never sets `symbol_stats`.
+fn symbolStats(comptime fmt: []const u8, args: anytype) void {
+    if (comptime @import("builtin").target.os.tag == .freestanding) return;
+    std.debug.print(fmt, args);
+}
+
 /// The expression of a `${...}` part of a string, `inner` being the text
 /// between the braces.
 pub fn parseInterpolation(a: Allocator, src: []const u8, inner: []const u8, diag: *Diagnostic) Error!*Expr {
@@ -4665,7 +4672,7 @@ pub const Emitter = struct {
                 const s = table.uses.get(@intFromPtr(raw.ptr)) orelse {
                     if (!e.inSrc(raw)) {
                         e.symbols_skipped += 1;
-                        if (e.resolver) |r| if (r.symbol_stats) std.debug.print("punk-symbols: skipped '{s}'\n", .{raw});
+                        if (e.resolver) |r| if (r.symbol_stats) symbolStats("punk-symbols: skipped '{s}'\n", .{raw});
                         return found;
                     }
                     return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): the symbol table has no '{s}'", .{raw}));

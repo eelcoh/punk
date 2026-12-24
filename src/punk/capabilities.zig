@@ -505,6 +505,8 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     var app_line: ?u32 = null;
     // The first table that only an app has, for a package's error.
     var app_only: ?struct { name: []const u8, line: u32 } = null;
+    // The first table that grants an effect, for a text module's error.
+    var effects: ?struct { name: []const u8, line: u32 } = null;
     for (doc.tables) |t| {
         const known = for (known_tables) |k| {
             if (std.mem.eql(u8, k, t.name)) break true;
@@ -513,6 +515,7 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         if (std.mem.eql(u8, t.name, "package")) package_line = t.line;
         if (std.mem.eql(u8, t.name, "app")) app_line = t.line;
         if (app_only == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits") or std.mem.startsWith(u8, t.name, "tui"))) app_only = .{ .name = t.name, .line = t.line };
+        if (effects == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits"))) effects = .{ .name = t.name, .line = t.line };
         if (std.mem.eql(u8, t.name, "capabilities.postgres")) m.postgres = &.{};
         if (std.mem.eql(u8, t.name, "capabilities.mongo")) m.mongo = &.{};
         if (std.mem.eql(u8, t.name, "capabilities.http")) m.http = &.{};
@@ -644,6 +647,10 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         };
         m.commands = commands.items;
     }
+    if (effects) |t| if (m.platform) |p| if (std.mem.eql(u8, p, "text")) {
+        // ADR 0007, amendment "a text module platform": one pure function.
+        return invalid(problem, t.line, try std.fmt.allocPrint(a, "a text module has no effects, so it has no [{s}]: its run takes text and gives text", .{t.name}));
+    };
     if (m.postgres != null) m.postgres = grants.items;
     m.limits = limit_list.items;
     m.packages = packages.items;

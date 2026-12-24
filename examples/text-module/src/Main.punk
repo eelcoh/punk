@@ -1,0 +1,36 @@
+module Main exposing (run)
+
+import Json.Decode as D
+import Json.Encode as E
+import Banner
+
+
+{-| A text module: one pure function from text to text, built as
+WebAssembly. `punk build` writes build/banner.wasm and the loaders
+build/banner.mjs and build/banner.cjs; test.mjs shows how to call it.
+
+The request and the answer are JSON. A request the app can't serve is an
+answer too, `{"ok": false, "error": ...}`: only a crash throws. -}
+
+run : Str -> Str
+run request =
+    case D.decodeString Banner.request request of
+        Ok r ->
+            case Banner.render r of
+                Ok banner ->
+                    E.encode
+                        0
+                        (E.object
+                            [("ok", E.bool True), ("banner", E.string banner)]
+                        )
+
+                Err problem ->
+                    failure problem
+
+        Err e ->
+            failure (D.errorToString e)
+
+
+failure : Str -> Str
+failure problem =
+    E.encode 0 (E.object [("ok", E.bool False), ("error", E.string problem)])

@@ -69,7 +69,7 @@ Commands:
   version    Show the punk-lang version
 
 Toolchains:
-  CLI apps and packages need punk only.
+  CLI apps, text modules and packages need punk only.
   Server and TUI apps also need the Rust toolchain pinned by the host.
   Hermit builds additionally need Hermit Rust std and QEMU. Container builds need Docker.
   Compiler contributors need Zig 0.17.1 and Rust for host tests.

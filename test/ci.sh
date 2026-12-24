@@ -63,6 +63,8 @@ run_compiler() {
     # `punk check` on a module of an app checks the app (#342).
     sh test/check-module.sh
     sh test/punk-fix.sh
+    # A text module as WebAssembly, called from Node (ADR 0007).
+    sh test/text-module.sh
     sh test/capabilities-place.sh
     # Every project again with its imports re-aliased and its main module
     # split: names must mean the same (ADR 0029 section 9).

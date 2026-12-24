@@ -4,6 +4,8 @@
 #
 # - platforms/cli: punk's own platform. Its host is Rust, on ambit
 #   (platforms/cli/host), built with cargo.
+# - platforms/text: a text module as WebAssembly. Its host is Rust, no_std
+#   (platforms/text/host), built for wasm32 by its build.sh.
 #
 # Run from the repo root:
 #
@@ -59,3 +61,8 @@ fi
     esac
 )
 echo "cli platform ready for $target"
+
+# punk's text platform (ADR 0007): a Rust no_std host for wasm32, the same
+# on every computer.
+sh platforms/text/host/build.sh
+echo "text platform ready for wasm32"

@@ -1,0 +1,5 @@
+# A text module: one pure function from text to text, as WebAssembly.
+# It has no effects, so it has no [capabilities] or [limits].
+
+[app]
+platform = "text"

@@ -1,0 +1,6 @@
+# The same Rust as the other hosts (platforms/cli/host/rust-toolchain.toml),
+# with the wasm32 target this host is built for.
+[toolchain]
+channel = "1.97.1"
+components = ["clippy", "rustfmt"]
+targets = ["wasm32-unknown-unknown"]

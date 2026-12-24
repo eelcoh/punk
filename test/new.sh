@@ -68,6 +68,25 @@ EOF
     [ "$(PUNK_ENV_GREETING='Hello, Ada!' ./build/hello)" = "Hello, Ada!" ]
 )
 
+"$punk" new text greeter
+(
+    cd greeter
+    ! grep -q '^\[capabilities\]' punk.toml || { echo "new.sh: a text module has no [capabilities]"; exit 1; }
+    "$punk" fmt --check src/Main.punk
+    "$punk" check --json src/Main.punk
+    "$punk" test
+    "$punk" build
+    for f in greeter.wasm greeter.mjs greeter.cjs; do test -f "build/$f"; done
+    out=$(node --input-type=module -e '
+        import { readFileSync } from "node:fs";
+        import { load } from "./build/greeter.mjs";
+        const app = await load(readFileSync("build/greeter.wasm"));
+        console.log(app.run(" Ada "));
+    ')
+    [ "$out" = "Hello, Ada!" ] || { echo "new.sh: greeter says \"$out\""; exit 1; }
+    ! "$punk" run 2> /dev/null || { echo "new.sh: a text module has nothing to run"; exit 1; }
+)
+
 sh "$root/tools/new/new.sh" package my-library checkout/my-library
 (
     cd checkout/my-library

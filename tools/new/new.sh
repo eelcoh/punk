@@ -1,7 +1,7 @@
 #!/bin/sh
 # punk new: a new punk-lang app or package, with its agent instructions.
 #
-#     punk new <cli|server|tui|package> <name> [<folder>]
+#     punk new <cli|server|tui|text|package> <name> [<folder>]
 #     punk new server --db postgres|mongo <name> [<folder>]
 #
 # Makes <folder> (default: <name>) with:
@@ -11,7 +11,7 @@
 #   src/Greeting.punk     (package) a starter module
 #   test/PackageTest.punk  (package) an app testing the public API
 #   .github/workflows/release.yml  (package) publishes a bundle on a tag
-#   punk.toml             (cli, server, tui) the app's platform and what it
+#   punk.toml             (cli, server, tui, text) the app's platform and what it
 #                         may do: the compiler checks the code against it
 #                         (rule P501); (package) the modules it exposes
 #   src/schema.sql        (--db postgres) tables made by `punk check --schema`
@@ -43,6 +43,7 @@ usage: punk new <kind> <name> [<folder>]
   <kind>      cli     a command-line program (no Rust needed)
               server  an HTTP server (needs Rust: rustup.rs)
               tui     a terminal app (needs Rust: rustup.rs)
+              text    a pure text-to-text function as WebAssembly (no Rust needed)
               package a library with a public API test (no Rust needed)
   <name>      lowercase letters, digits and -, such as notes or my-notes
   <folder>    where to make it (default: <name>)
@@ -59,8 +60,8 @@ kind=$1
 shift
 
 case "$kind" in
-    cli | server | tui | package) ;;
-    *) die "unknown kind \"$kind\": give cli, server, tui or package" ;;
+    cli | server | tui | text | package) ;;
+    *) die "unknown kind \"$kind\": give cli, server, tui, text or package" ;;
 esac
 case "${1:-}" in
     -h | --help | help) usage; exit 0 ;;
@@ -306,6 +307,7 @@ fi
 
 case "$kind" in
     package) echo "made $folder$made_git, a punk package:" ;;
+    text) echo "made $folder$made_git, a text module:" ;;
     *) echo "made $folder$made_git, a $kind app:" ;;
 esac
 case "$kind" in
@@ -317,4 +319,5 @@ case "$kind" in
             echo "    cd $folder && punk run"
         fi ;;
     package) echo "    cd $folder && punk test test/PackageTest.punk" ;;
+    text) echo "    cd $folder && punk build    # see README.md to call it from JavaScript" ;;
 esac

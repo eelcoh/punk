@@ -19,6 +19,8 @@
 #   libexec/punk-render-query   Postgres renderer for `punk review --queries`
 #   platforms/cli/              the cli platform: its API and its prebuilt host
 #                               (targets/<target>/), so cli apps need no Rust
+#   platforms/text/             the text platform: its API, its prebuilt wasm
+#                               host and the JavaScript loaders
 #   platforms/server/, tui/     their API; their hosts still build with cargo,
 #                               per app (see each platform's README)
 #   packages/json/              Json.Decode / Json.Encode
@@ -46,6 +48,7 @@ esac
 name="punk-$version-$os-$arch"
 test -x zig-out/bin/punk || { echo "package.sh: run 'zig build' first"; exit 1; }
 ls platforms/cli/targets/*/libhost.a > /dev/null 2>&1 || { echo "package.sh: run 'sh test/setup.sh' first"; exit 1; }
+test -f platforms/text/targets/wasm32/host.wasm || { echo "package.sh: run 'sh test/setup.sh' first"; exit 1; }
 
 stage="dist/$name"
 rm -rf "$stage" "dist/$name.tar.gz"
@@ -92,6 +95,10 @@ copy_api platforms/cli
 cp -R platforms/cli/targets "$stage/platforms/cli/targets"
 copy_api platforms/server
 copy_api platforms/tui
+copy_api platforms/text
+cp -R platforms/text/targets "$stage/platforms/text/targets"
+mkdir -p "$stage/platforms/text/loader"
+cp platforms/text/loader/text.mjs platforms/text/loader/text.cjs "$stage/platforms/text/loader/"
 copy_api packages/json
 
 sh tools/release/vendor-hosts.sh "$stage/share/punk/vendor"

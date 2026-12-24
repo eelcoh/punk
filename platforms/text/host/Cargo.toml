@@ -1,0 +1,20 @@
+[package]
+name = "punk-text-host"
+description = "Host of punk's text platform: one pure Str -> Str function as a WebAssembly module (ADR 0007, amendment 'a text module platform')."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# No dependencies: the host is one relocatable wasm object that Roc's wasm32
+# linker links with the app (see build.sh). It uses neither ambit nor Zig.
+[lib]
+path = "src/lib.rs"
+
+[profile.release]
+# A panic in the host is a trap; nothing unwinds into the app.
+panic = "abort"
+opt-level = "s"
+codegen-units = 1
+
+[profile.dev]
+panic = "abort"

@@ -88,6 +88,7 @@ pub fn specRange(src: []const u8) ?[2]usize {
 pub const modules = [_]struct { platform: []const u8, modules: []const []const u8 }{
     .{ .platform = "cli", .modules = &.{ "Stdout", "Stderr", "Stdin", "File", "Env", "Clock", "Random" } },
     .{ .platform = "server", .modules = &.{ "Http", "Need", "HttpClient", "Clock", "Random", "Kv", "Config", "Secret", "Time", "Uuid", "Log", "Postgres", "Sql", "Row", "Db", "Mongo", "Bson", "Doc", "Filter", "Update", "Sim" } },
+    .{ .platform = "text", .modules = &.{} },
     .{ .platform = "tui", .modules = &.{ "Tui", "Cmd", "Sub", "File", "Clock", "Element", "Font", "Background", "Border", "Events", "Input", "Command" } },
 };
 

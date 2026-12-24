@@ -28,7 +28,7 @@
 //! | P504 | a Postgres query's IR is listed in the app's `.punk/capabilities.json` |
 //! | P505 | the app has one `capabilities.json`: not both `.punk/capabilities.json` and the old one next to its main file (ADR 0029) |
 //! | P601 | the program doesn't use a part of a platform that was removed: the tui platform's `View` (ADR 0027) |
-//! | P602 | (a warning) an import of a module with a dotted name (`Platform.Element`) is used by its last part (`Element.text`) only when it says so: `import Platform.Element as Element` (ADR 0029) |
+//! | P602 | an import of a module with a dotted name (`Platform.Element`) is used by its last part (`Element.text`) only when it says so: `import Platform.Element as Element` (ADR 0029) |
 //! | P603 | (a warning, for one release) the app's `capabilities.json` is in `.punk/`, not in its old place next to the main file (ADR 0029) |
 //! | P701 | an import names a module that exists: in the project, the platform, a package (ADR 0029) |
 //! | P702 | a qualified name (`Catalog.entries`, `U64.toStr`) is defined in the module it names, a builtin one in Roc's builtins, and that module is imported or is a module of the program |
@@ -40,8 +40,9 @@
 //! | P708 | a lowercase name that is not qualified is defined: locally, at the top level, by an `exposing`, or as one of Elm's basics (not checked yet in a module with an `exposing (..)` import) |
 //! | P709 | a local binding does not shadow a top-level name or an exposed import |
 //!
-//! P602 and P603 are warnings: `punk check` reports them and exits with 2, and
-//! the program still builds and runs. A build doesn't report them.
+//! P603 is a warning: `punk check` reports it and exits with 2, and the
+//! program still builds and runs. A build doesn't report it. P602 was a
+//! warning for one release (v0.1.11) and is an error since (ADR 0029 step d).
 
 /// One rule of the punk check layer.
 pub const Rule = enum {

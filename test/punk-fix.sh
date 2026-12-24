@@ -1,8 +1,8 @@
 #!/bin/sh
 # Imports as in Elm (ADR 0029): an app that calls its imports by their last
-# part without `as` gets the warning P602 (through the compiler's warning
-# about `punk_p602_import`), and
-# `punk fix` turns it back into the app as it is in examples/catalog.
+# part without `as` gets the error P602 (a warning in v0.1.11; ADR 0029
+# step d), and `punk fix` turns it back into the app as it is in
+# examples/catalog.
 set -eu
 cd "$(dirname "$0")/.."
 punk=${PUNK:-zig-out/bin/punk}
@@ -27,17 +27,15 @@ if grep -q punk_p602 "$work/out.json" "$work/err.txt"; then
     cat "$work/out.json" >&2
     exit 1
 fi
-grep -q '"code": "P602"' "$work/out.json" || { echo "punk-fix: no P602 warning" >&2; cat "$work/out.json" "$work/err.txt" >&2; exit 1; }
+grep -q '"code": "P602"' "$work/out.json" || { echo "punk-fix: no P602 error" >&2; cat "$work/out.json" "$work/err.txt" >&2; exit 1; }
 grep -q '"machineApplicable": true' "$work/out.json" || { echo "punk-fix: the P602 fix is not machine-applicable" >&2; exit 1; }
 
-# A build, as the build.rs of an app from an earlier punk runs it, doesn't
-# warn: the compiler's exit code for a warning would fail it.
-"$punk" build --output="$work/libapp.a" src/Main.punk > "$work/build.txt" 2>&1 || {
-    echo "punk-fix: punk build fails on short import names, which work in this release" >&2
-    cat "$work/build.txt" >&2
+# A build fails on it too, and says why.
+if "$punk" build --output="$work/libapp.a" src/Main.punk > "$work/build.txt" 2>&1; then
+    echo "punk-fix: punk build accepts short import names without 'as'" >&2
     exit 1
-}
-if grep -q P602 "$work/build.txt"; then echo "punk-fix: punk build reports P602" >&2; exit 1; fi
+fi
+grep -q P602 "$work/build.txt" || { echo "punk-fix: punk build fails without P602" >&2; cat "$work/build.txt" >&2; exit 1; }
 
 "$punk" fix > "$work/fix.txt" 2>&1 || { cat "$work/fix.txt" >&2; exit 1; }
 cd - > /dev/null

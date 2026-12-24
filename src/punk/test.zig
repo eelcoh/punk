@@ -1285,7 +1285,7 @@ test "modules: nested modules (Domain.Activity) and imported table row aliases" 
             "app/Domain/Activity.punk",
             \\module Domain.Activity exposing (Activity, ActivityId(..), ActivityRow, BadRow, label)
             \\
-            \\import Domain.Other
+            \\import Domain.Other as Other
             \\
             \\type ActivityId = ActivityId Str
             \\
@@ -1328,7 +1328,7 @@ test "modules: nested modules (Domain.Activity) and imported table row aliases" 
         \\app [main!] { pf: platform "../pf/main.roc" }
         \\
         \\import pf.Db
-        \\import Domain.Activity exposing (Activity, ActivityId(..))
+        \\import Domain.Activity as Activity exposing (Activity, ActivityId(..))
         \\import Domain.Activity as DA
         \\
         \\table activities : Activity
@@ -1384,7 +1384,7 @@ test "modules: nested modules (Domain.Activity) and imported table row aliases" 
     const hidden = mod.toRocWith(std.testing.allocator, "app/App.punk",
         \\app [main!] { pf: platform "../pf/main.roc" }
         \\import pf.Db
-        \\import Domain.Activity
+        \\import Domain.Activity as Activity
         \\table t : Activity.SecretRow
         \\    key id
         \\    read everyone
@@ -1401,7 +1401,7 @@ test "modules: nested modules (Domain.Activity) and imported table row aliases" 
     const bad = mod.toRocWith(std.testing.allocator, "app/App.punk",
         \\app [main!] { pf: platform "../pf/main.roc" }
         \\import pf.Db
-        \\import Domain.Activity exposing (BadRow)
+        \\import Domain.Activity as Activity exposing (BadRow)
         \\table t : BadRow
         \\    key id
         \\    read everyone
@@ -1623,7 +1623,7 @@ test "string literal ordering hints at String.compare" {
     try translateOk("compare a b = a\nx = compare \"a\" \"b\"\n");
     try translateOk(
         \\app [Settings, main] { Platform: platform "../pf/main.roc" }
-        \\import Platform.Db
+        \\import Platform.Db as Db
         \\type alias Link = { id : Str, url : Str }
         \\table links : Link
         \\    key id
@@ -1696,7 +1696,7 @@ test "rules: the SQL of Sql.query fits the tables (P303)" {
         \\app [main!] { Platform: platform "p.roc" }
         \\
         \\import Platform.Db
-        \\import Platform.Sql
+        \\import Platform.Sql as Sql
         \\import Platform.Time exposing [Posix]
         \\
         \\type alias Link =
@@ -1783,7 +1783,7 @@ test "rules: the SQL of Sql.query fits the tables (P303)" {
 }
 
 test "rules: Mongo collection and field names are text in the program" {
-    const head = "app [main!] { Platform: platform \"p.roc\" }\n\nimport Platform.Mongo\nimport Platform.Filter\nimport Platform.Update\nimport Platform.Bson\n\n";
+    const head = "app [main!] { Platform: platform \"p.roc\" }\n\nimport Platform.Mongo as Mongo\nimport Platform.Filter as Filter\nimport Platform.Update as Update\nimport Platform.Bson as Bson\n\n";
     // Names written in the program, also in a pipe or dotted: fine.
     try translateOk(head ++ "links = Mongo.collection \"links\"\n");
     try translateOk(head ++ "f id = Filter.equals \"_id\" (Bson.text id)\n");
@@ -1797,7 +1797,7 @@ test "rules: Mongo collection and field names are text in the program" {
     try checkRule(head ++ "f t v = Update.set \"${t}\" v\n", 8, 20, .mongo_name_not_literal);
     try checkRule(head ++ "c = Mongo.collection \"system.users\"\n", 8, 22, .mongo_name_not_literal);
     try checkRule(head ++ "fs = List.map Filter.missing [ \"a\" ]\n", 8, 15, .mongo_name_not_literal);
-    try checkRule("app [main!] { Platform: platform \"p.roc\" }\n\nimport Platform.Filter exposing [equals]\n\nf n v = equals n v\n", 5, 9, .mongo_name_not_literal);
+    try checkRule("app [main!] { Platform: platform \"p.roc\" }\n\nimport Platform.Filter as Filter exposing [equals]\n\nf n v = equals n v\n", 5, 9, .mongo_name_not_literal);
     // Lookups and groups: every name written in the program.
     try translateOk(head ++ "f q people = q |> Mongo.lookup \"person\" { from = people, localField = \"owner\", foreignField = \"_id\" }\n");
     try translateOk(head ++ "f q = q |> Mongo.group \"owner\" [ (\"links\", Mongo.count), (\"visits\", Mongo.sum \"visits\") ]\n");
@@ -1811,7 +1811,7 @@ test "rules: Mongo collection and field names are text in the program" {
 }
 
 test "Mongo indexes: declared with the collection, written to mongo.json (P304)" {
-    const head = "app [main!] { Platform: platform \"p.roc\" }\n\nimport Platform.Mongo\n\n";
+    const head = "app [main!] { Platform: platform \"p.roc\" }\n\nimport Platform.Mongo as Mongo\n\n";
     const src = head ++
         \\links : Mongo.Collection
         \\links =
@@ -1875,7 +1875,7 @@ test "Mongo indexes: declared with the collection, written to mongo.json (P304)"
     // In a module of the program: the app's mongo.json holds it, as
     // schema.sql holds the tables of every module (#388).
     try translateOk("module M exposing (c)\n\nimport pf.Mongo\n\nc : Mongo.Collection\nc = Mongo.collection \"x\" |> Mongo.index [\"a\"]\n");
-    const store = "module Store exposing (visits)\n\nimport Platform.Mongo\n\nvisits : Mongo.Collection\nvisits = Mongo.index [\"at\"] (Mongo.collection \"visits\")\n";
+    const store = "module Store exposing (visits)\n\nimport Platform.Mongo as Mongo\n\nvisits : Mongo.Collection\nvisits = Mongo.index [\"at\"] (Mongo.collection \"visits\")\n";
     const split = Files{ .entries = try std.mem.concat(a, [2][]const u8, &.{ files.entries, &.{.{ "app/Store.punk", store }} }) };
     const split_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&split)), .read = Files.read };
     const app = head ++ "import Store exposing (visits)\n\nlinks : Mongo.Collection\nlinks =\n    Mongo.collection \"links\"\n        |> Mongo.index [\"created\"]\n        |> Mongo.unique [\"owner\", \"url\"]\n";
@@ -1890,7 +1890,7 @@ test "Mongo indexes: declared with the collection, written to mongo.json (P304)"
     // At the app's own declaration of it...
     try std.testing.expectEqual(@as(u32, @intCast(std.mem.count(u8, twice[0..std.mem.find(u8, twice, "mine =").?], "\n") + 1)), diag.line);
     // ...or, when both come from imports, at the import of the second.
-    const store2 = "module Store2 exposing (more)\n\nimport Platform.Mongo\n\nmore : Mongo.Collection\nmore = Mongo.index [\"day\"] (Mongo.collection \"visits\")\n";
+    const store2 = "module Store2 exposing (more)\n\nimport Platform.Mongo as Mongo\n\nmore : Mongo.Collection\nmore = Mongo.index [\"day\"] (Mongo.collection \"visits\")\n";
     const both = Files{ .entries = try std.mem.concat(a, [2][]const u8, &.{ split.entries, &.{.{ "app/Store2.punk", store2 }} }) };
     const both_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&both)), .read = Files.read };
     const imports_twice = head ++ "import Store exposing (visits)\nimport Store2 exposing (more)\n";
@@ -1900,7 +1900,7 @@ test "Mongo indexes: declared with the collection, written to mongo.json (P304)"
 }
 
 test "Mongo validators: the JSON schema of a decoder (P304)" {
-    const head = "app [main!] { Platform: platform \"p.roc\" }\n\nimport Platform.Mongo\nimport Platform.Doc\n\n";
+    const head = "app [main!] { Platform: platform \"p.roc\" }\n\nimport Platform.Mongo as Mongo\nimport Platform.Doc as Doc\n\n";
     const src = head ++
         \\links : Mongo.Collection
         \\links =
@@ -2914,7 +2914,7 @@ test "queries: Dec and JSON columns" {
         \\app [main!] { pf: platform "p.roc", Json: "json" }
         \\
         \\import pf.Db
-        \\import Json.Value
+        \\import Json.Value as Value
         \\
         \\type alias Order =
         \\    { id : Int
@@ -3927,7 +3927,7 @@ test "query IR: direct queries preserve canonical encoding and SQL" {
     const source =
         \\module Queries exposing (Note)
         \\
-        \\import Platform.Db
+        \\import Platform.Db as Db
         \\
         \\type alias Note =
         \\    { noteId : Str, user : Str }
@@ -4084,7 +4084,7 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
     const notes =
         \\module Notes exposing (notes, Note, remove)
         \\
-        \\import Platform.Db
+        \\import Platform.Db as Db
         \\import Platform.Log
         \\
         \\type alias Note =
@@ -4109,10 +4109,10 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
     const app =
         \\app [main] { Platform: platform "p.roc" }
         \\
-        \\import Platform.Clock
-        \\import Platform.Uuid
-        \\import Platform.Db
-        \\import Platform.Sql
+        \\import Platform.Clock as Clock
+        \\import Platform.Uuid as Uuid
+        \\import Platform.Db as Db
+        \\import Platform.Sql as Sql
         \\import Platform.Log exposing [info!]
         \\import Notes exposing (notes)
         \\
@@ -4254,7 +4254,7 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
         }
     }
     // A module in a folder of the app finds the punk.toml above it.
-    const nested = try With.files(a, &.{.{ "app/Domain/Clock.punk", "module Domain.Clock exposing (now!)\n\nimport Platform.Clock\n\nnow! : () => Int\nnow! () =\n    Clock.now! ()\n" }}, &.{.{ "app/punk.toml", "[capabilities]\nrandom = true\n" }});
+    const nested = try With.files(a, &.{.{ "app/Domain/Clock.punk", "module Domain.Clock exposing (now!)\n\nimport Platform.Clock as Clock\n\nnow! : () => Int\nnow! () =\n    Clock.now! ()\n" }}, &.{.{ "app/punk.toml", "[capabilities]\nrandom = true\n" }});
     const nr = mod.Reader{ .ctx = @ptrCast(@constCast(&nested)), .read = Files.read };
     try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/Domain/Clock.punk", nested.entries[0][1], nr));
 }
@@ -4266,7 +4266,7 @@ test "capabilities: TUI host commands in [tui.commands] (ADR 0028)" {
     const app =
         \\app [main] { Platform: platform "p.roc" }
         \\
-        \\import Platform.Command
+        \\import Platform.Command as Command
         \\
         \\scan = Command.define "catalog.scan" enc dec
         \\
@@ -4290,7 +4290,7 @@ test "capabilities: TUI host commands in [tui.commands] (ADR 0028)" {
         .{ .toml = "[tui.commands]\n\"catalog.scan\" = {}\n", .line = 9, .col = 9, .message = "P501: punk.toml doesn't list the command \"books.copy\": add \"books.copy\" = { progress = true } under [tui.commands]" },
         .{ .toml = "[tui.commands]\n\"catalog.scan\" = {}\n\"books.copy\" = { serial = true }\n", .line = 9, .col = 9, .message = "P501: Command.job makes a job, with progress messages, and \"books.copy\" has no progress = true in punk.toml: add it on line 3, or use Command.define" },
         .{ .toml = "[tui.commands]\n\"catalog.scan\" = { progress = true }\n\"books.copy\" = { progress = true }\n", .line = 5, .col = 23, .message = "P501: \"catalog.scan\" has progress = true in punk.toml (line 2), so it is a job: make it with Command.job, or take progress = true away" },
-        .{ .toml = good, .src = "app [main] { Platform: platform \"p.roc\" }\n\nimport Platform.Command\n\nscan name = Command.define name enc dec\n\nenc = 0\n\ndec = 0\n", .line = 5, .col = 13, .message = "P501: Command.define takes the command's name as a text in quotes" },
+        .{ .toml = good, .src = "app [main] { Platform: platform \"p.roc\" }\n\nimport Platform.Command as Command\n\nscan name = Command.define name enc dec\n\nenc = 0\n\ndec = 0\n", .line = 5, .col = 13, .message = "P501: Command.define takes the command's name as a text in quotes" },
         .{ .toml = "[tui.commands]\n\":read\" = {}\n", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: \":read\": a name that starts with ':' belongs to the platform's own commands" },
         .{ .toml = "[tui.commands]\n\"Catalog\" = {}\n", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: \"Catalog\" is not a command name" },
         .{ .toml = "[tui.commands]\n\"a..b\" = {}\n", .line = 1, .col = 1, .message = "P502: punk.toml, line 2: \"a..b\" is not a command name" },
@@ -4382,8 +4382,8 @@ test "capabilities: files, the key-value store and Mongo" {
     const app =
         \\app [main!] { Platform: platform "cli" }
         \\
-        \\import Platform.File
-        \\import Platform.Stdout
+        \\import Platform.File as File
+        \\import Platform.Stdout as Stdout
         \\
         \\main! () =
         \\    text = File.read! "in.txt"
@@ -4407,8 +4407,8 @@ test "capabilities: files, the key-value store and Mongo" {
     const mongo_app =
         \\app [main] { Platform: platform "server" }
         \\
-        \\import Platform.Mongo
-        \\import Platform.Kv
+        \\import Platform.Mongo as Mongo
+        \\import Platform.Kv as Kv
         \\
         \\links = Mongo.collection "links"
         \\
@@ -4443,7 +4443,7 @@ test "capabilities: files, the key-value store and Mongo" {
 }
 
 test "rules: Secret.fromText only inside expect and expect! tests (P105)" {
-    const head = "app [main] { Platform: platform \"server\" }\n\nimport Platform.Secret\n\n";
+    const head = "app [main] { Platform: platform \"server\" }\n\nimport Platform.Secret as Secret\n\n";
     // Outside expect: forbidden (qualified, aliased, exposed, higher-order).
     try checkRule(head ++ "k = Secret.fromText \"hardcoded\"\n", 5, 5, .secret_from_text_outside_test);
     try checkRule(head ++ "mk = Secret.fromText\n", 5, 6, .secret_from_text_outside_test);
@@ -4454,7 +4454,7 @@ test "rules: Secret.fromText only inside expect and expect! tests (P105)" {
         .secret_from_text_outside_test,
     );
     try checkRule(
-        "app [main] { Platform: platform \"server\" }\n\nimport Platform.Secret exposing (fromText)\n\nk = fromText \"hardcoded\"\n",
+        "app [main] { Platform: platform \"server\" }\n\nimport Platform.Secret as Secret exposing (fromText)\n\nk = fromText \"hardcoded\"\n",
         5,
         5,
         .secret_from_text_outside_test,
@@ -4462,7 +4462,7 @@ test "rules: Secret.fromText only inside expect and expect! tests (P105)" {
     // Inside expect: allowed.
     try translateOk(head ++ "expect Secret.matches \"k3y\" (Secret.fromText \"k3y\")\n");
     try translateOk(head ++ "expect\n    s = Secret.fromText \"k3y\"\n    Secret.matches \"k3y\" s\n");
-    try translateOk("app [Settings, main] { Platform: platform \"server\" }\n\nimport Platform.Secret\n\nexpect! \"a secret of its own\"\n    Sim.check! \"matches\" (Secret.matches \"k3y\" (Secret.fromText \"k3y\"))\n");
+    try translateOk("app [Settings, main] { Platform: platform \"server\" }\n\nimport Platform.Secret as Secret\n\nexpect! \"a secret of its own\"\n    Sim.check! \"matches\" (Secret.matches \"k3y\" (Secret.fromText \"k3y\"))\n");
 }
 
 test "capabilities: the TOML of punk.toml" {
@@ -4540,7 +4540,7 @@ test "capabilities: the app's platform and packages in punk.toml" {
         \\    , main
         \\    )
         \\
-        \\import Platform.Clock
+        \\import Platform.Clock as Clock
         \\import Json.Encode as E
         \\
         \\now! () =
@@ -4572,8 +4572,8 @@ test "capabilities: the app's platform and packages in punk.toml" {
         \\
         \\
         \\
-        \\import Platform.Clock
-    , as_app[0 .. std.mem.find(u8, as_app, "import Platform.Clock").? + "import Platform.Clock".len]);
+        \\import Platform.Clock as Clock
+    , as_app[0 .. std.mem.find(u8, as_app, "import Platform.Clock as Clock").? + "import Platform.Clock as Clock".len]);
     try std.testing.expect(try mod.isAppAt(a, "app/Notes.punk", app, reader));
     // Another module next to it stays a module.
     const other = "module Other exposing (x)\n\nx : Int\nx = 1\n";
@@ -4617,7 +4617,7 @@ test "capabilities: a source entry point uses its project manifest" {
     const a = arena.allocator();
     const app =
         \\module Main exposing (main!)
-        \\import Platform.Clock
+        \\import Platform.Clock as Clock
         \\main! : () => {}
         \\main! () =
         \\    time = Clock.now! ()
@@ -4841,7 +4841,7 @@ test "packages: nested public modules, collision-free bindings, interface lookup
     const domain_greeting =
         \\module Domain.Greeting exposing (Greeting, format)
         \\
-        \\import Domain.Helper
+        \\import Domain.Helper as Helper
         \\
         \\type alias Greeting =
         \\    { text : Str }
@@ -4909,7 +4909,7 @@ test "packages: nested public modules, collision-free bindings, interface lookup
         \\
         \\import Library.Domain.Greeting as DG
         \\import Library.Admin.Greeting as AG
-        \\import Library.A_B.Util
+        \\import Library.A_B.Util as Util
         \\
         \\useBoth : DG.Greeting -> AG.Greeting -> Str
         \\useBoth d a =
@@ -4954,7 +4954,7 @@ test "packages: nested public modules, collision-free bindings, interface lookup
     const exposing_src =
         \\app [main!] { Platform: platform "../pf/main.roc", Library: "../pkg/main.roc" }
         \\
-        \\import Library.Domain.Greeting exposing (Greeting, format)
+        \\import Library.Domain.Greeting as Greeting exposing (Greeting, format)
         \\
         \\show : Greeting -> Str
         \\show g =
@@ -4988,7 +4988,7 @@ test "packages: nested public modules, collision-free bindings, interface lookup
     const unexposed_src =
         \\app [main!] { Platform: platform "../pf/main.roc", Library: "../pkg/main.roc" }
         \\
-        \\import Library.Domain.Helper
+        \\import Library.Domain.Helper as Helper
         \\
         \\main! : List Str => {}
         \\main! _ =
@@ -5119,8 +5119,8 @@ test "review: snapshot, diff, and security escalations (ADR 0002)" {
     const base_app =
         \\module Notes exposing (main)
         \\
-        \\import Platform.Db
-        \\import Platform.Log
+        \\import Platform.Db as Db
+        \\import Platform.Log as Log
         \\import Tables exposing (notes)
         \\
         \\listNotes : Db.Query (List Tables.Note)
@@ -5179,9 +5179,9 @@ test "review: snapshot, diff, and security escalations (ADR 0002)" {
     const head_app =
         \\module Notes exposing (main)
         \\
-        \\import Platform.Clock
-        \\import Platform.Db
-        \\import Platform.Log
+        \\import Platform.Clock as Clock
+        \\import Platform.Db as Db
+        \\import Platform.Log as Log
         \\import Tables exposing (notes)
         \\
         \\listNotes : Db.Query (List Tables.Note)
@@ -5352,7 +5352,7 @@ test "review: fails closed on invalid manifest, syntax, RLS, and capability erro
         const app_src =
             \\module App exposing (main)
             \\
-            \\import Platform.Db
+            \\import Platform.Db as Db
             \\import Tables exposing (notes)
             \\
             \\main! user =
@@ -5471,7 +5471,7 @@ test "review: declared grants, raised limits, table changes, escaping, header pa
         \\module App exposing (main)
         \\
         \\import Legacy
-        \\import Platform.Db
+        \\import Platform.Db as Db
         \\import Tables exposing (items, archive)
         \\
         \\main! =
@@ -5522,7 +5522,7 @@ test "review: declared grants, raised limits, table changes, escaping, header pa
     const head_app =
         \\module App exposing (main)
         \\
-        \\import Platform.Db
+        \\import Platform.Db as Db
         \\import Tables exposing (items)
         \\
         \\main! =
@@ -5600,7 +5600,7 @@ test "capabilities: raw SQL DO UPDATE, FOR UPDATE/SHARE, and RETURNING" {
     const head =
         \\module App exposing (main)
         \\
-        \\import Platform.Sql
+        \\import Platform.Sql as Sql
         \\
         \\type alias Link =
         \\    { id : Str
@@ -5693,7 +5693,7 @@ test "capabilities: outbound HTTP ([capabilities.http], P501, P502, review)" {
     const app =
         \\module App exposing (main)
         \\
-        \\import Platform.HttpClient
+        \\import Platform.HttpClient as HttpClient
         \\
         \\fetch! id =
         \\    _ = HttpClient.get! "https://API.example.com:443/v1/users/${id}"
@@ -6175,8 +6175,8 @@ test "semver: composed aliases, function alias grouping, bundled deps, wildcards
     const outer_api_src =
         \\module Api exposing (consume, wrapBox)
         \\
-        \\import Sub.Types exposing (Data)
-        \\import Sub.Box
+        \\import Sub.Types as Types exposing (Data)
+        \\import Sub.Box as Box
         \\
         \\consume : Data -> Data
         \\consume x = x
@@ -6216,7 +6216,7 @@ test "semver: composed aliases, function alias grouping, bundled deps, wildcards
     // Unreadable path dependency reaching public API -> fails closed (P502).
     const dep_unreadable_pub = Files{ .entries = &.{
         .{ "du/main.roc", "package [Api] { sub: \"../missing/main.roc\" }\n" },
-        .{ "du/Api.punk", "module Api exposing (consume)\n\nimport Sub.Types exposing (Data)\n\nconsume : Data -> Data\nconsume x = x\n" },
+        .{ "du/Api.punk", "module Api exposing (consume)\n\nimport Sub.Types as Types exposing (Data)\n\nconsume : Data -> Data\nconsume x = x\n" },
     } };
     try std.testing.expectError(error.ParseError, semver.inspectPackage(a, "du", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&dep_unreadable_pub)), .read = Files.read }));
     try std.testing.expectEqualStrings("P502", diag.code);
@@ -6224,7 +6224,7 @@ test "semver: composed aliases, function alias grouping, bundled deps, wildcards
     // Unreadable path dependency used ONLY internally (not in public signatures) -> allowed!
     const dep_unreadable_priv = Files{ .entries = &.{
         .{ "dp/main.roc", "package [Api] { sub: \"../missing/main.roc\" }\n" },
-        .{ "dp/Api.punk", "module Api exposing (consume)\n\nimport Sub.Types\n\nconsume : Str -> Str\nconsume x = Types.clean x\n" },
+        .{ "dp/Api.punk", "module Api exposing (consume)\n\nimport Sub.Types as Types\n\nconsume : Str -> Str\nconsume x = Types.clean x\n" },
     } };
     _ = try semver.inspectPackage(a, "dp", &diag, &err_file, .{ .ctx = @ptrCast(@constCast(&dep_unreadable_priv)), .read = Files.read });
 
@@ -6257,7 +6257,7 @@ test "semver: composed aliases, function alias grouping, bundled deps, wildcards
 
     const roc_dep_pub = Files{ .entries = &.{
         .{ "r2/main.roc", "package [Api] { sub: \"vendor/sub/main.roc\" }\n" },
-        .{ "r2/Api.punk", "module Api exposing (run)\n\nimport Sub.Fast\n\nrun : Fast -> Fast\nrun x = x\n" },
+        .{ "r2/Api.punk", "module Api exposing (run)\n\nimport Sub.Fast as Fast\n\nrun : Fast -> Fast\nrun x = x\n" },
         .{ "r2/vendor/sub/main.roc", "package [Fast] {}\n" },
         .{ "r2/vendor/sub/Fast.roc", "Fast := [Fast]\n" },
     } };
@@ -6273,7 +6273,7 @@ test "capabilities: server apps require punk.toml (P503, ADR 0012)" {
     const pure_server =
         \\app [Settings, main] { Platform: platform "server" }
         \\
-        \\import Platform.Config
+        \\import Platform.Config as Config
         \\import Platform.Http exposing (Request, Response)
         \\
         \\type alias Settings = {}
@@ -6287,8 +6287,8 @@ test "capabilities: server apps require punk.toml (P503, ADR 0012)" {
     const clock_server =
         \\app [Settings, main] { Platform: platform "server" }
         \\
-        \\import Platform.Clock
-        \\import Platform.Config
+        \\import Platform.Clock as Clock
+        \\import Platform.Config as Config
         \\import Platform.Http exposing (Request, Response)
         \\
         \\type alias Settings = {}
@@ -6302,8 +6302,8 @@ test "capabilities: server apps require punk.toml (P503, ADR 0012)" {
     const cli_script =
         \\app [main!] { Platform: platform "cli" }
         \\
-        \\import Platform.Clock
-        \\import Platform.Stdout
+        \\import Platform.Clock as Clock
+        \\import Platform.Stdout as Stdout
         \\
         \\main! _ = Stdout.line! (String.fromInt (Clock.now! ()))
         \\
@@ -6311,7 +6311,7 @@ test "capabilities: server apps require punk.toml (P503, ADR 0012)" {
     const tui_app =
         \\app [Model, Msg, main] { Platform: platform "tui" }
         \\
-        \\import Platform.Clock
+        \\import Platform.Clock as Clock
         \\
         \\type alias Model = Int
         \\type Msg = Tick
@@ -6420,8 +6420,8 @@ test "project: a sibling of the app sees the project's platform (#339)" {
     } };
     const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
     const body =
-        \\import Platform.Element
-        \\import Platform.Font
+        \\import Platform.Element as Element
+        \\import Platform.Font as Font
         \\
         \\header : Str -> Element.Element msg
         \\header title =
@@ -6602,7 +6602,7 @@ test "names: P708 for a name that is not defined" {
     try checkError("app [main!] { Platform: platform \"cli\" }\n\nf xs =\n    a = List.map (fn w = w) xs\n    w\n", 5, "P708: 'w'");
 }
 
-test "imports as in Elm: the whole name, and P602 for the short one (ADR 0029)" {
+test "imports as in Elm: the whole name, and the error P602 for the short one (ADR 0029)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -6627,16 +6627,14 @@ test "imports as in Elm: the whole name, and P602 for the short one (ADR 0029)" 
     try std.testing.expect(std.mem.indexOf(u8, interp_out.roc, "Platform.Random") == null);
     try std.testing.expect(std.mem.indexOf(u8, interp_out.roc, "\"n ${Random.u64!()}, ${") != null);
 
-    // The short name without `as`: P602 at the import, with a fix for every
-    // such import of the file.
+    // The short name without `as`: the error P602 at the import (ADR 0029
+    // step d), with a fix for every such import of the file.
     const short = "module Main exposing (main)\n\nimport Platform.Stdout\nimport Platform.Clock\nimport Catalog\nimport Json.Decode as D\n\nmain : Str => {}\nmain! _ =\n    Stdout.line! (Catalog.name (Clock.now! {}))\n";
-    const short_out = try punk.translateMapped(a, short, &diag, null);
-    try std.testing.expectEqual(@as(usize, 1), short_out.warnings.len);
-    const w = short_out.warnings[0];
+    try std.testing.expectError(error.ParseError, punk.translateMapped(a, short, &diag, null));
+    const w = diag;
     try std.testing.expectEqualStrings("P602", w.code);
     try std.testing.expectEqual(@as(u32, 3), w.line);
     try std.testing.expect(std.mem.startsWith(u8, w.message, "P602: 'import Platform.Stdout' names the module Platform.Stdout"));
-    try std.testing.expect(std.mem.indexOf(u8, short_out.roc, "punk_p602_import = {}") != null);
     try std.testing.expectEqualStrings("Add 'as' to 2 imports", w.fix.?.title);
     const fixed = try punk.applyFix(a, short, w.fix.?);
     try std.testing.expectEqualStrings("module Main exposing (main)\n\nimport Platform.Stdout as Stdout\nimport Platform.Clock as Clock\nimport Catalog\nimport Json.Decode as D\n\nmain : Str => {}\nmain! _ =\n    Stdout.line! (Catalog.name (Clock.now! {}))\n", fixed);

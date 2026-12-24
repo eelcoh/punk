@@ -110,6 +110,11 @@ pub const Resolver = struct {
     /// unread module of a URL package is called as in Roc rather than
     /// failing; the compiler's translation reads it (#406).
     reads_url_packages: bool = false,
+    /// Whether the translator checks each name it looks up by its text
+    /// against the resolver's symbol table, and stops with an internal
+    /// error where they differ (#391). For the corpus run
+    /// (`PUNK_CHECK_SYMBOLS=1`); tests always check.
+    check_symbols: bool = false,
     /// The source as the translator reads it: for the app that `punk.toml`
     /// names, its module header becomes an app header (`mod.appSource`).
     /// For `punk fmt`, which keeps the source as it is written.
@@ -2606,9 +2611,30 @@ pub fn snake(a: Allocator, name: []const u8) Allocator.Error![]const u8 {
 }
 
 /// Qualified lower names: only the last segment is converted (List.keepIf -> List.keep_if).
-fn snakeQualified(a: Allocator, name: []const u8) Allocator.Error![]const u8 {
+pub fn snakeQualified(a: Allocator, name: []const u8) Allocator.Error![]const u8 {
     const dot = std.mem.findScalarLast(u8, name, '.') orelse return snake(a, name);
     return std.fmt.allocPrint(a, "{s}{s}", .{ name[0 .. dot + 1], try snake(a, name[dot + 1 ..]) });
+}
+
+/// The expression of a `${...}` part of a string, `inner` being the text
+/// between the braces.
+pub fn parseInterpolation(a: Allocator, src: []const u8, inner: []const u8, diag: *Diagnostic) Error!*Expr {
+    const toks = try lex(a, inner, diag);
+    // When the string is a piece of the source, the tokens get their places
+    // in the source, so an error in the part points at it and its fix
+    // applies. (The text of a multi-line string is not; its errors point at
+    // the start.)
+    const base = @intFromPtr(src.ptr);
+    const at = @intFromPtr(inner.ptr);
+    const in_src = at >= base and at + inner.len <= base + src.len;
+    if (in_src) placeTokens(toks, src, @intCast(at - base));
+    var p = Parser{ .a = a, .src = if (in_src) src else inner, .toks = toks, .diag = diag, .stop_col = 0 };
+    const parsed = p.parseExpr() catch |err| {
+        if (!in_src) diag.fix = null;
+        return err;
+    };
+    if (p.tok().tag != .eof) return p.errAt(p.tok(), "unexpected '{s}' in string interpolation", .{Parser.describe(p.tok())});
+    return parsed;
 }
 
 pub const Emitter = struct {
@@ -2646,6 +2672,12 @@ pub const Emitter = struct {
     resolver: ?Resolver = null,
     /// Imported modules punkroc could read, by the name the file uses for them.
     modules: std.StringHashMapUnmanaged(*const Interface) = .empty,
+    /// The resolver's symbol table, when the translator checks its own
+    /// lookups against it (#391; `Resolver.check_symbols`, and in tests).
+    symbols: ?*const resolve.Symbols = null,
+    /// Above 0 while a definition is bound: lookups then see the scope of
+    /// the definition, not of its uses.
+    binding: u32 = 0,
     /// Resolved flat Roc bindings for nested package imports, keyed by local alias
     /// (`DG` -> `Domain__Greeting`, ADR 0014).
     import_bindings: std.StringHashMapUnmanaged([]const u8) = .empty,
@@ -2955,6 +2987,11 @@ pub const Emitter = struct {
         // whole program, as schema.sql holds its tables.
         const collections = try e.programCollections(items);
         if (moduleHeaderName(items) == null) if (e.resolver) |r| if (r.mongo_schema != Resolver.noSchema) try mongo_schema.check(e, collections, r.mongo_schema(r.ctx, e.a));
+        if (e.checksSymbols()) {
+            const table = try e.a.create(resolve.Symbols);
+            table.* = try resolve.symbols(e, items);
+            e.symbols = table;
+        }
         try e.bindItems(items);
         if (moduleHeaderName(items) != null) {
             const iface = try e.interfaceOf(items);
@@ -3643,11 +3680,17 @@ pub const Emitter = struct {
         const name = try snake(e.a, pat.ident);
         e.dropUnitParam(name, body);
         var arity: ?u8 = null;
+        e.binding += 1;
+        defer e.binding -= 1;
         if (body.stmts.len == 0) if (body.result) |r| {
             arity = try e.exprArity(r);
         };
         const anno = e.annoArity(name);
         if (arity == null or (try e.etaExtra(pat, body)) > 0) arity = anno;
+        if (e.symbols) |table| {
+            const want = table.defs.get(pat) orelse return e.errAtText(pat.ident, try std.fmt.allocPrint(e.a, "internal error (#391): the symbol table has no definition '{s}'", .{pat.ident}));
+            if (want != arity) return e.errAtText(pat.ident, try std.fmt.allocPrint(e.a, "internal error (#391): '{s}' takes {?d} arguments, the symbol table says {?d}", .{ pat.ident, arity, want }));
+        }
         try e.scope.append(e.a, .{ .name = name, .arity = arity });
     }
 
@@ -4590,7 +4633,7 @@ pub const Emitter = struct {
     /// The argument order of a function from another module: punkroc
     /// modules already take their arguments in punkroc's order; Roc modules
     /// take the value they work on first, so it moves to the end.
-    fn boundaryOrder(kind: interface.Kind, arity: u8) stdlib.Order {
+    pub fn boundaryOrder(kind: interface.Kind, arity: u8) stdlib.Order {
         return switch (kind) {
             .punk => .none,
             .roc => if (rotate_roc_modules and arity >= 2) .rotate else .none,
@@ -4600,7 +4643,33 @@ pub const Emitter = struct {
     const Callee = struct { f: stdlib.Fn, builtin: bool };
 
     /// What the emitter knows about the function an expression names.
+    fn checksSymbols(e: *const Emitter) bool {
+        if (@import("builtin").is_test) return true;
+        const r = e.resolver orelse return false;
+        return r.check_symbols;
+    }
+
     fn calleeArity(e: *Emitter, x: *const Expr) Error!?Callee {
+        const found = try e.calleeByName(x);
+        if (e.binding == 0) if (e.symbols) |table| switch (x.*) {
+            .ident, .upper => |raw| {
+                const s = table.uses.get(@intFromPtr(raw.ptr)) orelse {
+                    if (!e.inSrc(raw)) return found;
+                    return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): the symbol table has no '{s}'", .{raw}));
+                };
+                const same = if (found) |c|
+                    s.arity == c.f.arity and s.order == c.f.order and s.builtin == c.builtin
+                else
+                    s.arity == null;
+                if (!same) return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): '{s}' is {any} to the translator, {any} to the symbol table", .{ raw, found, s }));
+            },
+            else => {},
+        };
+        return found;
+    }
+
+    /// The translator's own lookup of `calleeArity`, by the name's text.
+    fn calleeByName(e: *Emitter, x: *const Expr) Error!?Callee {
         switch (x.*) {
             .ident => |raw| {
                 if (try e.helperFor(raw)) |h| return .{ .f = .{ .arity = h.arity, .order = .none }, .builtin = false };
@@ -4871,7 +4940,7 @@ pub const Emitter = struct {
 
     /// The number of arguments a function type takes. `A -> B -> C` takes
     /// two: types are curried, as in Elm.
-    fn typeArity(t: *const Type) ?u8 {
+    pub fn typeArity(t: *const Type) ?u8 {
         var cur = t;
         var n: usize = 0;
         var is_func = false;
@@ -5155,22 +5224,7 @@ pub const Emitter = struct {
                     if (raw[j] == '{') depth += 1;
                     if (raw[j] == '}') depth -= 1;
                 }
-                const inner = raw[i + 2 .. j - 1];
-                const toks = try lex(e.a, inner, e.diag);
-                // When the string is a piece of the source, the tokens get
-                // their places in the source, so an error in the part
-                // points at it and its fix applies. (The text of a
-                // multi-line string is not; its errors point at the start.)
-                const base = @intFromPtr(e.src.ptr);
-                const at = @intFromPtr(inner.ptr);
-                const in_src = at >= base and at + inner.len <= base + e.src.len;
-                if (in_src) placeTokens(toks, e.src, @intCast(at - base));
-                var p = Parser{ .a = e.a, .src = if (in_src) e.src else inner, .toks = toks, .diag = e.diag, .stop_col = 0 };
-                const parsed = p.parseExpr() catch |err| {
-                    if (!in_src) e.diag.fix = null;
-                    return err;
-                };
-                if (p.tok().tag != .eof) return p.errAt(p.tok(), "unexpected '{s}' in string interpolation", .{describe(p.tok())});
+                const parsed = try parseInterpolation(e.a, e.src, raw[i + 2 .. j - 1], e.diag);
                 try e.w("${");
                 try e.emitExpr(parsed);
                 try e.w("}");

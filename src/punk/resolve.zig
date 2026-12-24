@@ -19,13 +19,23 @@
 //!   is unambiguous the error has a fix that renames the local binding and
 //!   its uses.
 //!
-//! It knows punk's syntax tree only, nothing of Roc.
+//! It also builds the symbol table (ADR 0029 section 2, #391): what each
+//! name in an expression refers to, and how many arguments it takes. The
+//! translator still looks names up by their text; with
+//! `Resolver.check_symbols` (`PUNK_CHECK_SYMBOLS=1`, and always in tests)
+//! it compares each lookup with the table and stops with an internal error
+//! where they differ. The next steps of #391 make the translator read the
+//! table instead.
+//!
+//! It knows punk's syntax tree and the interfaces of the imports only,
+//! nothing of Roc.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const t = @import("translate.zig");
 const rules = @import("rules.zig");
 const elm = @import("elm.zig");
+const stdlib = @import("stdlib.zig");
 
 const Expr = t.Expr;
 const Pattern = t.Pattern;
@@ -732,3 +742,413 @@ fn lineCol(src: []const u8, at_text: []const u8) struct { u32, u32 } {
     }
     return .{ line, col };
 }
+
+// The symbol table (ADR 0029 section 2, #391)
+
+/// What a name in an expression refers to.
+pub const Kind = enum {
+    /// A name bound in the module: a parameter, a `let`, a pattern of a
+    /// `case`, or a definition at the top.
+    binding,
+    /// A name the `exposing` list of an import brings in.
+    import,
+    /// An Elm name punk writes as a helper of its own (`List.head`, see
+    /// elm.zig).
+    helper,
+    /// A qualified name of an imported module (`Math.double`).
+    module,
+    /// A qualified name of a builtin module (`List.map`).
+    builtin,
+    /// A tag (`Circle`, `Shape.Circle`).
+    tag,
+    /// A name this pass knows nothing of: the translator passes it on as
+    /// written, and Roc reports it when it is wrong.
+    unknown,
+};
+
+/// A resolved name: what it is, how many arguments it takes when that is
+/// known, and in which order they go to Roc.
+pub const Symbol = struct {
+    kind: Kind,
+    /// The module the name comes from, as the file writes it; empty for a
+    /// name of this module.
+    module: []const u8 = "",
+    name: []const u8,
+    arity: ?u8 = null,
+    order: stdlib.Order = .none,
+    /// Whether the translator passes the arguments in Roc's order (a
+    /// builtin, or a function of a Roc module).
+    builtin: bool = false,
+};
+
+/// The symbol of every name in the module's expressions, keyed by the
+/// address of the name in the source (the parts of a string with `${...}`
+/// are parsed again where they are written, so their nodes differ), and the
+/// arity each definition gets.
+pub const Symbols = struct {
+    uses: std.AutoHashMapUnmanaged(usize, Symbol) = .empty,
+    defs: std.AutoHashMapUnmanaged(*const Pattern, ?u8) = .empty,
+};
+
+/// A name in scope where the walk is.
+const Bound = struct {
+    name: []const u8,
+    arity: ?u8,
+    /// An annotation (`f : Int -> Int`) rather than a definition.
+    anno: bool = false,
+    order: stdlib.Order = .none,
+    kind: Kind = .binding,
+};
+
+/// Builds the symbol table of a module whose imports `e` has read. It walks
+/// the module in the order the translator writes it, with the same scopes,
+/// so that a name means what the translator finds for it.
+pub fn symbols(e: *const t.Emitter, items: []const Item) Error!Symbols {
+    var r: Resolver = .{ .a = e.a, .e = e };
+    try r.imports(items);
+    for (items) |item| switch (item.kind) {
+        .anno => |an| try r.bindAnno(an.name, an.ty),
+        .def => |d| try r.bindDef(d.pat, d.body),
+        else => {},
+    };
+    for (items) |item| switch (item.kind) {
+        .def => |d| try r.def(d.pat, d.body),
+        .expect => |b| try r.body(b),
+        .expect_fx => |x| try r.body(x.body),
+        else => {},
+    };
+    return r.out;
+}
+
+const Resolver = struct {
+    a: Allocator,
+    e: *const t.Emitter,
+    scope: std.ArrayList(Bound) = .empty,
+    out: Symbols = .{},
+    /// Lambdas whose `_` parameter stands for the `()` of an annotation
+    /// (`f : () -> a` with `f = fn _ = ...`): they take no parameters.
+    unit_lambdas: std.AutoHashMapUnmanaged(*const Expr, void) = .empty,
+
+    /// The names the `exposing` lists of the imports bring in.
+    fn imports(r: *Resolver, items: []const Item) Error!void {
+        for (items) |item| {
+            if (item.kind != .raw) continue;
+            const imp = t.Emitter.parseImport(item.kind.raw) orelse continue;
+            const iface = r.e.modules.get(imp.alias) orelse continue;
+            const list = imp.exposing orelse continue;
+            var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
+            while (names.next()) |raw| {
+                if (iface.tables.contains(raw)) continue;
+                if (!std.ascii.isLower(raw[0]) and raw[0] != '_') continue;
+                const name = try t.snake(r.a, raw);
+                const arity = iface.values.get(name) orelse null;
+                try r.scope.append(r.a, .{
+                    .name = name,
+                    .arity = arity,
+                    .order = if (arity) |n| t.Emitter.boundaryOrder(iface.kind, n) else .none,
+                    .kind = .import,
+                });
+            }
+        }
+    }
+
+    fn lookup(r: *const Resolver, name: []const u8) ?Bound {
+        var i = r.scope.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (std.mem.eql(u8, r.scope.items[i].name, name)) return r.scope.items[i];
+        }
+        return null;
+    }
+
+    fn annoArity(r: *const Resolver, name: []const u8) ?u8 {
+        var i = r.scope.items.len;
+        while (i > 0) {
+            i -= 1;
+            const b = r.scope.items[i];
+            if (b.anno and std.mem.eql(u8, b.name, name)) return b.arity;
+        }
+        return null;
+    }
+
+    fn bindAnno(r: *Resolver, name: []const u8, ty: *const t.Type) Error!void {
+        try r.scope.append(r.a, .{ .name = try t.snake(r.a, name), .arity = t.Emitter.typeArity(ty), .anno = true });
+    }
+
+    /// A definition: its name, with the arity of its value, or of its
+    /// annotation when the value doesn't say or takes fewer parameters.
+    fn bindDef(r: *Resolver, pat: *const Pattern, b: *const Block) Error!void {
+        if (pat.* != .ident) return r.bind(pat);
+        const name = try t.snake(r.a, pat.ident);
+        const anno = r.annoArity(name);
+        var arity: ?u8 = null;
+        var lambda: ?*const Expr = null;
+        if (b.stmts.len == 0) if (b.result) |res| {
+            if (res.* == .lambda and res.lambda.params.len == 1 and res.lambda.params[0].* == .underscore and anno == @as(?u8, 0))
+                try r.unit_lambdas.put(r.a, res, {});
+            if (res.* == .lambda) lambda = res;
+            arity = try r.exprArity(res);
+        };
+        const extra = if (lambda) |l| if (anno) |n| n > r.flatParams(l) else false else false;
+        if (arity == null or extra) arity = anno;
+        try r.out.defs.put(r.a, pat, arity);
+        try r.scope.append(r.a, .{ .name = name, .arity = arity });
+    }
+
+    fn bind(r: *Resolver, p: *const Pattern) Error!void {
+        switch (p.*) {
+            .ident => |n| try r.scope.append(r.a, .{ .name = try t.snake(r.a, n), .arity = null }),
+            .tag => |tg| for (tg.args) |sub| try r.bind(sub),
+            .record => |fields| for (fields) |f| {
+                if (f.pat) |sub| try r.bind(sub) else try r.scope.append(r.a, .{ .name = try t.snake(r.a, f.name), .arity = null });
+            },
+            .list, .tuple => |subs| for (subs) |sub| try r.bind(sub),
+            .rest => |n| if (n) |name| try r.scope.append(r.a, .{ .name = try t.snake(r.a, name), .arity = null }),
+            .as_ => |as_| {
+                try r.bind(as_.pat);
+                try r.scope.append(r.a, .{ .name = try t.snake(r.a, as_.name), .arity = null });
+            },
+            .underscore, .literal, .string, .unit => {},
+        }
+    }
+
+    /// The parameters of `fn a = fn b = body`, as one function.
+    fn flatParams(r: *const Resolver, x: *const Expr) usize {
+        var n: usize = 0;
+        var cur = x;
+        while (true) {
+            if (!r.unit_lambdas.contains(cur)) n += cur.lambda.params.len;
+            const b = cur.lambda.body;
+            if (b.stmts.len == 0) if (b.result) |res| if (res.* == .lambda) {
+                cur = res;
+                continue;
+            };
+            return n;
+        }
+    }
+
+    fn flatBody(x: *const Expr) *const Block {
+        var cur = x;
+        while (true) {
+            const b = cur.lambda.body;
+            if (b.stmts.len == 0) if (b.result) |res| if (res.* == .lambda) {
+                cur = res;
+                continue;
+            };
+            return b;
+        }
+    }
+
+    /// `(f a) b` as `f` with two arguments; `f ()` passes none.
+    fn flatCall(func: *const Expr, args: []const *Expr) struct { func: *const Expr, args: usize } {
+        var f = func;
+        var n: usize = if (args.len == 1 and args[0].* == .unit) 0 else args.len;
+        while (true) {
+            const inner = if (f.* == .paren) f.paren else f;
+            if (inner.* != .app) break;
+            const inner_args = inner.app.args;
+            n += if (inner_args.len == 1 and inner_args[0].* == .unit) 0 else inner_args.len;
+            f = inner.app.func;
+        }
+        return .{ .func = f, .args = n };
+    }
+
+    /// How many more arguments an expression takes, when that is known.
+    fn exprArity(r: *Resolver, x: *const Expr) Error!?u8 {
+        return switch (x.*) {
+            .lambda => @intCast(r.flatParams(x)),
+            .paren => |inner| r.exprArity(inner),
+            .app => |ap| {
+                const call = flatCall(ap.func, ap.args);
+                const s = try r.resolve(call.func) orelse return null;
+                const n = s.arity orelse return null;
+                if (call.args >= n) return null;
+                return @intCast(n - call.args);
+            },
+            .ident => if (try r.resolve(x)) |s| s.arity else null,
+            else => null,
+        };
+    }
+
+    /// What the name `x` refers to in the current scope. Null for an
+    /// expression that is not a name.
+    fn resolve(r: *Resolver, x: *const Expr) Error!?Symbol {
+        switch (x.*) {
+            .ident => |raw| {
+                const snaked = try t.snakeQualified(r.a, raw);
+                const dot = std.mem.findScalarLast(u8, snaked, '.');
+                // An Elm name punk has a helper for, unless the file or an
+                // import has its own.
+                const own = if (dot) |d| r.e.modules.get(snaked[0..d]) != null else r.lookup(snaked) != null;
+                if (!own) if (elm.helper(snaked)) |h| return .{ .kind = .helper, .module = if (dot) |d| raw[0..d] else "", .name = raw, .arity = h.arity };
+                const name = stdlib.rocName(snaked);
+                if (std.mem.findScalarLast(u8, name, '.')) |d| {
+                    const module = name[0..d];
+                    if (r.e.modules.get(module)) |iface| {
+                        const member = name[d + 1 ..];
+                        const n = (iface.values.get(member) orelse null) orelse return .{ .kind = .module, .module = module, .name = member };
+                        const order = t.Emitter.boundaryOrder(iface.kind, n);
+                        return .{ .kind = .module, .module = module, .name = member, .arity = n, .order = order, .builtin = order != .none };
+                    }
+                    if (stdlib.lookup(name)) |f| return .{ .kind = .builtin, .module = module, .name = name[d + 1 ..], .arity = f.arity, .order = f.order, .builtin = true };
+                    return switch (stdlib.member(name)) {
+                        .known => |arity| .{ .kind = .builtin, .module = module, .name = name[d + 1 ..], .arity = arity },
+                        .unknown, .not_builtin => .{ .kind = .unknown, .module = module, .name = name[d + 1 ..] },
+                    };
+                }
+                const b = r.lookup(name) orelse return .{ .kind = .unknown, .name = name };
+                const n = b.arity orelse return .{ .kind = b.kind, .name = name };
+                return .{ .kind = b.kind, .name = name, .arity = n, .order = b.order, .builtin = b.order != .none };
+            },
+            .upper => |raw| {
+                const dot = std.mem.findScalarLast(u8, raw, '.');
+                const sym: Symbol = .{ .kind = .tag, .module = if (dot) |d| raw[0..d] else "", .name = if (dot) |d| raw[d + 1 ..] else raw };
+                const n = r.tagArity(raw);
+                if (n == 0 or n > std.math.maxInt(u8)) return sym;
+                var with = sym;
+                with.arity = @intCast(n);
+                return with;
+            },
+            .paren => |inner| return r.resolve(inner),
+            .lambda => |l| {
+                if (l.params.len == 0 or l.params.len > std.math.maxInt(u8)) return null;
+                return .{ .kind = .binding, .name = "", .arity = @intCast(l.params.len) };
+            },
+            else => return null,
+        }
+    }
+
+    /// How many values a tag takes: one of the module's own types, one an
+    /// import exposes with `Msg(..)`, or one of another punk module.
+    fn tagArity(r: *const Resolver, raw: []const u8) usize {
+        if (r.e.tag_arity.get(raw)) |n| return n;
+        const dot = std.mem.findScalarLast(u8, raw, '.') orelse return 0;
+        const iface = r.e.modules.get(raw[0..dot]) orelse return 0;
+        if (iface.kind != .punk) return 0;
+        const tag = iface.tags.get(raw[dot + 1 ..]) orelse return 0;
+        return tag.args.len;
+    }
+
+    // The walk, in the order the translator writes the module.
+
+    fn use(r: *Resolver, x: *const Expr, raw: []const u8) Error!void {
+        if (try r.resolve(x)) |s| try r.out.uses.put(r.a, @intFromPtr(raw.ptr), s);
+    }
+
+    /// The names in the `${...}` parts of a string.
+    fn string(r: *Resolver, raw: []const u8) Error!void {
+        var i: usize = 0;
+        while (i < raw.len) {
+            if (raw[i] == '\\' and i + 1 < raw.len) {
+                i += 2;
+                continue;
+            }
+            if (raw[i] == '$' and i + 1 < raw.len and raw[i + 1] == '{') {
+                var depth: u32 = 1;
+                var j = i + 2;
+                while (j < raw.len and depth > 0) : (j += 1) {
+                    if (raw[j] == '{') depth += 1;
+                    if (raw[j] == '}') depth -= 1;
+                }
+                // A part that doesn't parse is the translator's error to report.
+                var diag: t.Diagnostic = .{};
+                const parsed = t.parseInterpolation(r.a, r.e.src, raw[i + 2 .. j - 1], &diag) catch |err| switch (err) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => null,
+                };
+                if (parsed) |x| try r.expr(x);
+                i = j;
+                continue;
+            }
+            i += 1;
+        }
+    }
+
+    fn def(r: *Resolver, pat: *const Pattern, b: *const Block) Error!void {
+        const anno = if (pat.* == .ident) r.annoArity(try t.snake(r.a, pat.ident)) else null;
+        const res = if (b.stmts.len == 0) b.result else null;
+        const extra = if (res) |x| x.* == .lambda and anno != null and anno.? > r.flatParams(x) else false;
+        if (!extra) return r.body(b);
+        const mark = r.scope.items.len;
+        defer r.scope.shrinkRetainingCapacity(mark);
+        try r.lambdaParams(res.?);
+        try r.body(flatBody(res.?));
+    }
+
+    fn lambdaParams(r: *Resolver, x: *const Expr) Error!void {
+        var cur = x;
+        while (true) {
+            if (!r.unit_lambdas.contains(cur)) for (cur.lambda.params) |p| try r.bind(p);
+            const b = cur.lambda.body;
+            if (b.stmts.len == 0) if (b.result) |res| if (res.* == .lambda) {
+                cur = res;
+                continue;
+            };
+            return;
+        }
+    }
+
+    fn body(r: *Resolver, b: *const Block) Error!void {
+        const mark = r.scope.items.len;
+        defer r.scope.shrinkRetainingCapacity(mark);
+        for (b.stmts) |st| switch (st.kind) {
+            .def => |d| {
+                try r.bindDef(d.pat, d.body);
+                try r.def(d.pat, d.body);
+            },
+            .anno => |an| try r.bindAnno(an.name, an.ty),
+            .expect => |inner| try r.body(inner),
+            .expr => |x| try r.expr(x),
+        };
+        if (b.result) |res| try r.expr(res);
+    }
+
+    fn expr(r: *Resolver, x: *const Expr) Error!void {
+        switch (x.*) {
+            .ident, .upper => |raw| try r.use(x, raw),
+            .string => |raw| try r.string(raw),
+            .ident_raw, .literal, .unit, .underscore => {},
+            .field => |f| try r.expr(f.target),
+            .app => |ap| {
+                try r.expr(ap.func);
+                for (ap.args) |arg| try r.expr(arg);
+            },
+            .binop => |bo| {
+                try r.expr(bo.lhs);
+                try r.expr(bo.rhs);
+            },
+            .neg, .not, .try_, .paren => |inner| try r.expr(inner),
+            .kw => |k| try r.expr(k.arg),
+            .lambda => {
+                const mark = r.scope.items.len;
+                defer r.scope.shrinkRetainingCapacity(mark);
+                try r.lambdaParams(x);
+                try r.body(flatBody(x));
+            },
+            .if_ => |i| {
+                try r.expr(i.cond);
+                try r.body(i.then);
+                if (i.else_) |e| try r.body(e);
+            },
+            .case => |cs| {
+                try r.expr(cs.subject);
+                for (cs.arms) |arm| {
+                    const mark = r.scope.items.len;
+                    defer r.scope.shrinkRetainingCapacity(mark);
+                    for (arm.pats) |p| try r.bind(p);
+                    if (arm.guard) |g| try r.expr(g);
+                    try r.body(arm.body);
+                }
+            },
+            .list, .tuple => |xs| for (xs) |sub| try r.expr(sub),
+            .record => |rec| {
+                if (rec.base) |b| try r.expr(b);
+                // A field written by its name (`{ id }`) uses the name.
+                for (rec.fields) |f| if (f.value) |v| try r.expr(v) else {
+                    const pun: Expr = .{ .ident = f.name };
+                    try r.use(&pun, f.name);
+                };
+            },
+        }
+    }
+};

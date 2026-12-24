@@ -115,6 +115,9 @@ pub const Resolver = struct {
     /// error where they differ (#391). For the corpus run
     /// (`PUNK_CHECK_SYMBOLS=1`); tests always check.
     check_symbols: bool = false,
+    /// With `check_symbols`: write to stderr how many lookups were compared
+    /// and which were skipped (`PUNK_CHECK_SYMBOLS=stats`).
+    symbol_stats: bool = false,
     /// The source as the translator reads it: for the app that `punk.toml`
     /// names, its module header becomes an app header (`mod.appSource`).
     /// For `punk fmt`, which keeps the source as it is written.
@@ -250,6 +253,8 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
         .emit_query_ir = emit_query_ir,
     };
     try e.emitModule(items);
+    if (resolver) |r| if (r.symbol_stats and e.symbols != null)
+        std.debug.print("punk-symbols: {d} compared, {d} skipped\n", .{ e.symbols_compared, e.symbols_skipped });
     // A server app without simulations has none: the platform asks for the list.
     // Imported ones the module defines again (emitReexports).
     if (simulations == .missing and !e.reexports.contains("simulations")) try e.w("\nsimulations = []\n");
@@ -2678,6 +2683,10 @@ pub const Emitter = struct {
     /// Above 0 while a definition is bound: lookups then see the scope of
     /// the definition, not of its uses.
     binding: u32 = 0,
+    /// Lookups compared with the symbol table, and skipped because the name
+    /// is not a piece of the source (#391).
+    symbols_compared: usize = 0,
+    symbols_skipped: usize = 0,
     /// Resolved flat Roc bindings for nested package imports, keyed by local alias
     /// (`DG` -> `Domain__Greeting`, ADR 0014).
     import_bindings: std.StringHashMapUnmanaged([]const u8) = .empty,
@@ -4654,7 +4663,11 @@ pub const Emitter = struct {
         if (e.binding == 0) if (e.symbols) |table| switch (x.*) {
             .ident, .upper => |raw| {
                 const s = table.uses.get(@intFromPtr(raw.ptr)) orelse {
-                    if (!e.inSrc(raw)) return found;
+                    if (!e.inSrc(raw)) {
+                        e.symbols_skipped += 1;
+                        if (e.resolver) |r| if (r.symbol_stats) std.debug.print("punk-symbols: skipped '{s}'\n", .{raw});
+                        return found;
+                    }
                     return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): the symbol table has no '{s}'", .{raw}));
                 };
                 const same = if (found) |c|
@@ -4662,6 +4675,7 @@ pub const Emitter = struct {
                 else
                     s.arity == null;
                 if (!same) return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): '{s}' is {any} to the translator, {any} to the symbol table", .{ raw, found, s }));
+                e.symbols_compared += 1;
             },
             else => {},
         };

@@ -778,15 +778,38 @@ pub const Symbol = struct {
     /// Whether the translator passes the arguments in Roc's order (a
     /// builtin, or a function of a Roc module).
     builtin: bool = false,
+    /// For a builtin fold: the parameters of its callback, which gets the
+    /// state last (`stdlib.Fn.state_last`).
+    state_last: u8 = 0,
 };
 
-/// The symbol of every name in the module's expressions, keyed by the
-/// address of the name in the source (the parts of a string with `${...}`
-/// are parsed again where they are written, so their nodes differ), and the
-/// arity each definition gets.
+/// The symbol of every name in the module's expressions, and the arity each
+/// definition gets.
+///
+/// A use is keyed by its node, not by the place of its text: a rewrite may
+/// build a new node from a piece of the source, and two nodes with the same
+/// text need not mean the same (#391). Two kinds of name have no node of
+/// their own in the tree the parser makes, so they are kept apart:
+///
+/// - The `${...}` parts of a string are parsed here, once, and the
+///   translator writes these parsed parts (`interpolations`, keyed by the
+///   address of the text between the braces), so their nodes are the ones
+///   in `uses`.
+/// - A record field written by its name (`{ id }`) is a use of the name
+///   without a node; a query that writes it as a value makes one. `puns`
+///   holds its symbol, keyed by the address of the field's name.
 pub const Symbols = struct {
-    uses: std.AutoHashMapUnmanaged(usize, Symbol) = .empty,
+    uses: std.AutoHashMapUnmanaged(*const Expr, Symbol) = .empty,
+    puns: std.AutoHashMapUnmanaged(usize, Symbol) = .empty,
+    interpolations: std.AutoHashMapUnmanaged(usize, *Expr) = .empty,
     defs: std.AutoHashMapUnmanaged(*const Pattern, ?u8) = .empty,
+
+    /// The symbol of the name `x`, if it is one the resolver saw.
+    pub fn of(s: *const Symbols, x: *const Expr) ?Symbol {
+        if (s.uses.get(x)) |sym| return sym;
+        if (x.* == .ident) return s.puns.get(@intFromPtr(x.ident.ptr));
+        return null;
+    }
 };
 
 /// A name in scope where the walk is.
@@ -989,7 +1012,7 @@ const Resolver = struct {
                         const order = t.Emitter.boundaryOrder(iface.kind, n);
                         return .{ .kind = .module, .module = module, .name = member, .arity = n, .order = order, .builtin = order != .none };
                     }
-                    if (stdlib.lookup(name)) |f| return .{ .kind = .builtin, .module = module, .name = name[d + 1 ..], .arity = f.arity, .order = f.order, .builtin = true };
+                    if (stdlib.lookup(name)) |f| return .{ .kind = .builtin, .module = module, .name = name[d + 1 ..], .arity = f.arity, .order = f.order, .builtin = true, .state_last = f.state_last };
                     return switch (stdlib.member(name)) {
                         .known => |arity| .{ .kind = .builtin, .module = module, .name = name[d + 1 ..], .arity = arity },
                         .unknown, .not_builtin => .{ .kind = .unknown, .module = module, .name = name[d + 1 ..] },
@@ -1030,8 +1053,8 @@ const Resolver = struct {
 
     // The walk, in the order the translator writes the module.
 
-    fn use(r: *Resolver, x: *const Expr, raw: []const u8) Error!void {
-        if (try r.resolve(x)) |s| try r.out.uses.put(r.a, @intFromPtr(raw.ptr), s);
+    fn use(r: *Resolver, x: *const Expr) Error!void {
+        if (try r.resolve(x)) |s| try r.out.uses.put(r.a, x, s);
     }
 
     /// The names in the `${...}` parts of a string.
@@ -1049,13 +1072,18 @@ const Resolver = struct {
                     if (raw[j] == '{') depth += 1;
                     if (raw[j] == '}') depth -= 1;
                 }
-                // A part that doesn't parse is the translator's error to report.
+                // A part that doesn't parse is the translator's error to
+                // report: it parses the parts it finds no parse of.
+                const inner = raw[i + 2 .. j - 1];
                 var diag: t.Diagnostic = .{};
-                const parsed = t.parseInterpolation(r.a, r.e.src, raw[i + 2 .. j - 1], &diag) catch |err| switch (err) {
+                const parsed = t.parseInterpolation(r.a, r.e.src, inner, &diag) catch |err| switch (err) {
                     error.OutOfMemory => return error.OutOfMemory,
                     else => null,
                 };
-                if (parsed) |x| try r.expr(x);
+                if (parsed) |x| {
+                    try r.out.interpolations.put(r.a, @intFromPtr(inner.ptr), x);
+                    try r.expr(x);
+                }
                 i = j;
                 continue;
             }
@@ -1104,7 +1132,7 @@ const Resolver = struct {
 
     fn expr(r: *Resolver, x: *const Expr) Error!void {
         switch (x.*) {
-            .ident, .upper => |raw| try r.use(x, raw),
+            .ident, .upper => try r.use(x),
             .string => |raw| try r.string(raw),
             .ident_raw, .literal, .unit, .underscore => {},
             .field => |f| try r.expr(f.target),
@@ -1145,7 +1173,7 @@ const Resolver = struct {
                 // A field written by its name (`{ id }`) uses the name.
                 for (rec.fields) |f| if (f.value) |v| try r.expr(v) else {
                     const pun: Expr = .{ .ident = f.name };
-                    try r.use(&pun, f.name);
+                    if (try r.resolve(&pun)) |sym| try r.out.puns.put(r.a, @intFromPtr(f.name.ptr), sym);
                 };
             },
         }

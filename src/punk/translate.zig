@@ -3003,7 +3003,7 @@ pub const Emitter = struct {
         // whole program, as schema.sql holds its tables.
         const collections = try e.programCollections(items);
         if (moduleHeaderName(items) == null) if (e.resolver) |r| if (r.mongo_schema != Resolver.noSchema) try mongo_schema.check(e, collections, r.mongo_schema(r.ctx, e.a));
-        if (e.checksSymbols()) {
+        {
             const table = try e.a.create(resolve.Symbols);
             table.* = try resolve.symbols(e, items);
             e.symbols = table;
@@ -3695,6 +3695,23 @@ pub const Emitter = struct {
         if (pat.* != .ident) return e.bindPattern(pat);
         const name = try snake(e.a, pat.ident);
         e.dropUnitParam(name, body);
+        // The arity the resolver gave the definition (#391), checked
+        // against the lookup by text with `check_symbols`.
+        if (e.symbols) |table| {
+            const arity = table.defs.get(pat) orelse return e.errAtText(pat.ident, try std.fmt.allocPrint(e.a, "internal error (#391): the symbol table has no definition '{s}'", .{pat.ident}));
+            if (e.checksSymbols()) {
+                const found = try e.defArityByName(name, pat, body);
+                if (found != arity) return e.errAtText(pat.ident, try std.fmt.allocPrint(e.a, "internal error (#391): '{s}' takes {?d} arguments, the symbol table says {?d}", .{ pat.ident, found, arity }));
+            }
+            return e.scope.append(e.a, .{ .name = name, .arity = arity });
+        }
+        try e.scope.append(e.a, .{ .name = name, .arity = try e.defArityByName(name, pat, body) });
+    }
+
+    /// The arity of a definition from the names in scope: of its value, or
+    /// of its annotation when the value doesn't say or takes fewer
+    /// parameters.
+    fn defArityByName(e: *Emitter, name: []const u8, pat: *Pattern, body: *Block) Error!?u8 {
         var arity: ?u8 = null;
         e.binding += 1;
         defer e.binding -= 1;
@@ -3703,11 +3720,7 @@ pub const Emitter = struct {
         };
         const anno = e.annoArity(name);
         if (arity == null or (try e.etaExtra(pat, body)) > 0) arity = anno;
-        if (e.symbols) |table| {
-            const want = table.defs.get(pat) orelse return e.errAtText(pat.ident, try std.fmt.allocPrint(e.a, "internal error (#391): the symbol table has no definition '{s}'", .{pat.ident}));
-            if (want != arity) return e.errAtText(pat.ident, try std.fmt.allocPrint(e.a, "internal error (#391): '{s}' takes {?d} arguments, the symbol table says {?d}", .{ pat.ident, arity, want }));
-        }
-        try e.scope.append(e.a, .{ .name = name, .arity = arity });
+        return arity;
     }
 
     /// `f : () -> a` with `f = fn _ = ...`, as Elm allows: the `_` stands
@@ -4665,28 +4678,41 @@ pub const Emitter = struct {
         return r.check_symbols;
     }
 
+    /// What the emitter knows about the function an expression names. A
+    /// name reads its symbol (#391); a tag, and a name the translator made
+    /// itself, are still looked up by their text. With `check_symbols` a
+    /// name is also looked up by its text, and the two must agree.
     fn calleeArity(e: *Emitter, x: *const Expr) Error!?Callee {
-        const found = try e.calleeByName(x);
-        if (e.binding == 0) if (e.symbols) |table| switch (x.*) {
+        const table = e.symbols orelse return e.calleeByName(x);
+        // While a definition is bound, its value sees the scope of the
+        // definition (`bindDef` reads the arity from the table, and looks
+        // it up by text only to check it).
+        if (e.binding > 0) return e.calleeByName(x);
+        switch (x.*) {
             .ident, .upper => |raw| {
-                const s = table.uses.get(@intFromPtr(raw.ptr)) orelse {
-                    if (!e.inSrc(raw)) {
-                        e.symbols_skipped += 1;
-                        if (e.resolver) |r| if (r.symbol_stats) symbolStats("punk-symbols: skipped '{s}'\n", .{raw});
-                        return found;
-                    }
-                    return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): the symbol table has no '{s}'", .{raw}));
+                const s = table.of(x) orelse {
+                    if (e.inSrc(raw) and e.checksSymbols())
+                        return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): the symbol table has no '{s}'", .{raw}));
+                    e.symbols_skipped += 1;
+                    if (e.resolver) |r| if (r.symbol_stats) symbolStats("punk-symbols: skipped '{s}'\n", .{raw});
+                    return e.calleeByName(x);
                 };
-                const same = if (found) |c|
-                    s.arity == c.f.arity and s.order == c.f.order and s.builtin == c.builtin
-                else
-                    s.arity == null;
-                if (!same) return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): '{s}' is {any} to the translator, {any} to the symbol table", .{ raw, found, s }));
-                e.symbols_compared += 1;
+                const own: ?Callee = if (s.arity) |n| .{ .f = .{ .arity = n, .order = s.order, .state_last = s.state_last }, .builtin = s.builtin } else null;
+                if (e.checksSymbols()) {
+                    const found = try e.calleeByName(x);
+                    const same = if (found) |c|
+                        s.arity == c.f.arity and s.order == c.f.order and s.state_last == c.f.state_last and s.builtin == c.builtin
+                    else
+                        s.arity == null;
+                    if (!same) return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): '{s}' is {any} to the translator, {any} to the symbol table", .{ raw, found, s }));
+                    e.symbols_compared += 1;
+                }
+                // Tags read their symbol in step 3 of #391.
+                if (x.* == .upper) return e.calleeByName(x);
+                return own;
             },
-            else => {},
-        };
-        return found;
+            else => return e.calleeByName(x),
+        }
     }
 
     /// The translator's own lookup of `calleeArity`, by the name's text.
@@ -5245,7 +5271,10 @@ pub const Emitter = struct {
                     if (raw[j] == '{') depth += 1;
                     if (raw[j] == '}') depth -= 1;
                 }
-                const parsed = try parseInterpolation(e.a, e.src, raw[i + 2 .. j - 1], e.diag);
+                // The resolver's parse, whose names have their symbols.
+                const inner = raw[i + 2 .. j - 1];
+                const known = if (e.symbols) |table| table.interpolations.get(@intFromPtr(inner.ptr)) else null;
+                const parsed = known orelse try parseInterpolation(e.a, e.src, inner, e.diag);
                 try e.w("${");
                 try e.emitExpr(parsed);
                 try e.w("}");

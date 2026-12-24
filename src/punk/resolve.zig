@@ -781,6 +781,9 @@ pub const Symbol = struct {
     /// For a builtin fold: the parameters of its callback, which gets the
     /// state last (`stdlib.Fn.state_last`).
     state_last: u8 = 0,
+    /// For a tag: how Roc writes it (`Ids.LinkId.LinkId` for the tag
+    /// `Ids.LinkId` of a type in another punk module).
+    roc: []const u8 = "",
 };
 
 /// The symbol of every name in the module's expressions, and the arity each
@@ -803,6 +806,8 @@ pub const Symbols = struct {
     puns: std.AutoHashMapUnmanaged(usize, Symbol) = .empty,
     interpolations: std.AutoHashMapUnmanaged(usize, *Expr) = .empty,
     defs: std.AutoHashMapUnmanaged(*const Pattern, ?u8) = .empty,
+    /// The symbol of each tag in a pattern (`Circle r ->`).
+    pattern_tags: std.AutoHashMapUnmanaged(*const Pattern, Symbol) = .empty,
 
     /// The symbol of the name `x`, if it is one the resolver saw.
     pub fn of(s: *const Symbols, x: *const Expr) ?Symbol {
@@ -920,7 +925,10 @@ const Resolver = struct {
     fn bind(r: *Resolver, p: *const Pattern) Error!void {
         switch (p.*) {
             .ident => |n| try r.scope.append(r.a, .{ .name = try t.snake(r.a, n), .arity = null }),
-            .tag => |tg| for (tg.args) |sub| try r.bind(sub),
+            .tag => |tg| {
+                try r.out.pattern_tags.put(r.a, p, try r.tag(tg.name));
+                for (tg.args) |sub| try r.bind(sub);
+            },
             .record => |fields| for (fields) |f| {
                 if (f.pat) |sub| try r.bind(sub) else try r.scope.append(r.a, .{ .name = try t.snake(r.a, f.name), .arity = null });
             },
@@ -1022,15 +1030,7 @@ const Resolver = struct {
                 const n = b.arity orelse return .{ .kind = b.kind, .name = name };
                 return .{ .kind = b.kind, .name = name, .arity = n, .order = b.order, .builtin = b.order != .none };
             },
-            .upper => |raw| {
-                const dot = std.mem.findScalarLast(u8, raw, '.');
-                const sym: Symbol = .{ .kind = .tag, .module = if (dot) |d| raw[0..d] else "", .name = if (dot) |d| raw[d + 1 ..] else raw };
-                const n = r.tagArity(raw);
-                if (n == 0 or n > std.math.maxInt(u8)) return sym;
-                var with = sym;
-                with.arity = @intCast(n);
-                return with;
-            },
+            .upper => |raw| return try r.tag(raw),
             .paren => |inner| return r.resolve(inner),
             .lambda => |l| {
                 if (l.params.len == 0 or l.params.len > std.math.maxInt(u8)) return null;
@@ -1040,6 +1040,31 @@ const Resolver = struct {
         }
     }
 
+    /// The symbol of the tag `raw`: its arity (when it takes values) and how
+    /// Roc writes it.
+    fn tag(r: *const Resolver, raw: []const u8) Error!Symbol {
+        const dot = std.mem.findScalarLast(u8, raw, '.');
+        var sym: Symbol = .{ .kind = .tag, .module = if (dot) |d| raw[0..d] else "", .name = if (dot) |d| raw[d + 1 ..] else raw, .roc = try r.tagRoc(raw) };
+        const n = r.tagArity(raw);
+        if (n > 0 and n <= std.math.maxInt(u8)) sym.arity = @intCast(n);
+        return sym;
+    }
+
+    /// A tag as Roc writes it. A tag of a type in another punk module is
+    /// `Ids.LinkId.LinkId` in Roc (the module, the type, the tag), where
+    /// punk writes `Ids.LinkId`; a tag of the module's own type stays
+    /// `Shape.Circle`.
+    fn tagRoc(r: *const Resolver, raw: []const u8) Error![]const u8 {
+        const dot = std.mem.findScalarLast(u8, raw, '.') orelse return raw;
+        const module = raw[0..dot];
+        const iface = r.e.modules.get(module) orelse return raw;
+        if (iface.kind != .punk) return raw;
+        const ty = iface.tagType(raw[dot + 1 ..]) orelse return raw;
+        const last = if (std.mem.findScalarLast(u8, module, '.')) |d| module[d + 1 ..] else module;
+        if (std.mem.eql(u8, ty, last) and iface.own_nested == null) return raw;
+        return std.fmt.allocPrint(r.a, "{s}.{s}.{s}", .{ module, ty, raw[dot + 1 ..] });
+    }
+
     /// How many values a tag takes: one of the module's own types, one an
     /// import exposes with `Msg(..)`, or one of another punk module.
     fn tagArity(r: *const Resolver, raw: []const u8) usize {
@@ -1047,8 +1072,8 @@ const Resolver = struct {
         const dot = std.mem.findScalarLast(u8, raw, '.') orelse return 0;
         const iface = r.e.modules.get(raw[0..dot]) orelse return 0;
         if (iface.kind != .punk) return 0;
-        const tag = iface.tags.get(raw[dot + 1 ..]) orelse return 0;
-        return tag.args.len;
+        const found = iface.tags.get(raw[dot + 1 ..]) orelse return 0;
+        return found.args.len;
     }
 
     // The walk, in the order the translator writes the module.

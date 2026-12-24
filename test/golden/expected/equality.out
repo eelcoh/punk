@@ -3,5 +3,11 @@ json a == c: no
 json in a list: yes
 tree t == u: yes
 tree t /= leaf 1: yes
+maybe v == Optional (Just (leaf 1)): yes
+maybe v == Optional Nothing: no
+maybe w == w: yes
+maybe w /= Choices [Nothing]: yes
+maybe Just v == Nothing: no
+distinct trees: 3
 distinct values: 2
 exit 0

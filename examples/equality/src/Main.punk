@@ -5,7 +5,7 @@ import Json.Value as Value
 
 
 {-| `==` on custom types compares structurally, as in Elm, also for a
-recursive type that holds records and tuples of itself.
+recursive type that holds records, tuples or `Maybe`s of itself.
 -}
 
 type alias Entry =
@@ -19,6 +19,8 @@ type Tree
     | Node Tree Int Tree
     | Labeled (List Entry)
     | Pair (Tree, Tree)
+    | Optional (Maybe Tree)
+    | Choices (List (Maybe Tree))
 
 
 leaf : Int -> Tree
@@ -71,6 +73,18 @@ main! args =
 
     Stdout.line! "tree t == u: ${yes (t == u)}"
     Stdout.line! "tree t /= leaf 1: ${yes (t /= leaf 1)}"
+    v =
+        Optional (Just (leaf n))
+
+    w =
+        Choices [Nothing, Just (Optional Nothing)]
+
+    Stdout.line! "maybe v == Optional (Just (leaf 1)): ${yes (v == Optional (Just (leaf 1)))}"
+    Stdout.line! "maybe v == Optional Nothing: ${yes (v == Optional Nothing)}"
+    Stdout.line! "maybe w == w: ${yes (w == Choices [Nothing, Just (Optional Nothing)])}"
+    Stdout.line! "maybe w /= Choices [Nothing]: ${yes (w /= Choices [Nothing])}"
+    Stdout.line! "maybe Just v == Nothing: ${yes (Just v == Nothing)}"
+    Stdout.line! "distinct trees: ${U64.toStr (Set.len (Set.fromList [v, w, Optional (Just (leaf 1)), Optional Nothing]))}"
     Stdout.line! "distinct values: ${U64.toStr (Set.len (Set.fromList [a, b, c]))}"
 
 

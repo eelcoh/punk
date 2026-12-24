@@ -63,6 +63,8 @@ fn run(init: std.process.Init) !void {
     }
     if (command == .@"tui-commands") {
         if (args.len != 4) fail("expected the path of the commands.rs to write", .{});
+    } else if (command == .build and args.len == 4 and std.mem.startsWith(u8, args[3], "--opt=")) {
+        if (!capabilities.isOptLevel(args[3]["--opt=".len..])) fail("--opt is speed or size, not {s}", .{args[3]["--opt=".len..]});
     } else if (command != .run and args.len != 3) fail("expected only a project command", .{});
     const app_args = try arena.alloc([]const u8, args.len - 3);
     for (app_args, args[3..]) |*dest, arg| dest.* = arg;
@@ -108,6 +110,8 @@ fn run(init: std.process.Init) !void {
     const main_file = manifest.main orelse fail("set [app].main in {s} to the app's .punk file", .{capabilities.file_name});
     cwd.access(io, main_file, .{}) catch |err| fail("{s}: {s}", .{ main_file, @errorName(err) });
     const platform = manifest.platform.?;
+    if (command == .build and app_args.len == 1 and !std.mem.eql(u8, platform, "text"))
+        fail("--opt is for a text module (platform = \"text\") for now", .{});
     if (std.mem.eql(u8, platform, "server") and
         (command == .build or command == .@"test") and
         init.environ_map.contains("PUNK_PREBUILT_SERVER_HOSTS"))
@@ -127,7 +131,11 @@ fn run(init: std.process.Init) !void {
         return std.process.replace(io, .{ .argv = &.{ "sh", linker, compiler, command_name, entry, path, variant } });
     }
     if (std.meta.stringToEnum(Host, platform)) |host| return runHost(init, compiler, command, manifest, host, app_args);
-    if (std.mem.eql(u8, platform, "text")) return textModule(init, compiler, command, manifest, main_file);
+    if (std.mem.eql(u8, platform, "text")) {
+        // `punk build --opt=size` wins over `[app] opt` (#437).
+        const opt = if (command == .build and app_args.len == 1) app_args[0]["--opt=".len..] else manifest.opt orelse "speed";
+        return textModule(init, compiler, command, manifest, main_file, opt);
+    }
     if (!std.mem.eql(u8, platform, "cli")) fail("the {s} platform uses its host to {s} the app", .{ platform, command_name });
 
     const entry = try std.fmt.allocPrint(arena, "./{s}", .{main_file});
@@ -143,7 +151,10 @@ fn run(init: std.process.Init) !void {
 /// A text module (ADR 0007, amendment "a text module platform"): one pure
 /// `run : Str -> Str` as `build/<name>.wasm`, with the loaders that come with
 /// punk next to it as `<name>.mjs` and `<name>.cjs`.
-fn textModule(init: std.process.Init, compiler: []const u8, command: Command, manifest: capabilities.Manifest, main_file: []const u8) !void {
+/// `opt` is "speed" (Roc's default: lambda-set specialization, fast and big)
+/// or "size" (several times smaller and faster to build, slower to run; the
+/// measurements are in #437).
+fn textModule(init: std.process.Init, compiler: []const u8, command: Command, manifest: capabilities.Manifest, main_file: []const u8, opt: []const u8) !void {
     const arena = init.arena.allocator();
     const io = init.io;
     const entry = try std.fmt.allocPrint(arena, "./{s}", .{main_file});
@@ -167,7 +178,8 @@ fn textModule(init: std.process.Init, compiler: []const u8, command: Command, ma
     const path = try outputPath(arena, io, manifest);
     try cwd.createDirPath(io, "build");
     const output = try std.fmt.allocPrint(arena, "--output={s}.wasm", .{path});
-    var child = try std.process.spawn(io, .{ .argv = &.{ compiler, "build", "--target=wasm32", output, entry }, .environ_map = init.environ_map });
+    const opt_flag = try std.fmt.allocPrint(arena, "--opt={s}", .{opt});
+    var child = try std.process.spawn(io, .{ .argv = &.{ compiler, "build", "--target=wasm32", opt_flag, output, entry }, .environ_map = init.environ_map });
     defer child.kill(io);
     switch (try child.wait(io)) {
         .exited => |code| if (code != 0) std.process.exit(code),

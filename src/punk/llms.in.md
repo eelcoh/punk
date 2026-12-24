@@ -1438,6 +1438,11 @@ memory) throws a `PunkError` in JavaScript, and the next call starts fresh.
 
 `punk build` writes `build/<name>.wasm`, `build/<name>.mjs` and
 `build/<name>.cjs`. `punk test` runs the `expect`s; there is no `punk run`.
+It is built for speed by default. `opt = "size"` under `[app]` in
+`punk.toml` (or `punk build --opt=size`) builds it for size instead. That only
+pays off for a large module: the JSON Schema renderer goes from 5 MB and an
+8-minute build to 0.67 MB and 1 minute, but renders about 7 times slower and
+needs twice the memory. A small module gets bigger (#437).
 
 ```js
 import { load } from "./build/greeter.mjs";

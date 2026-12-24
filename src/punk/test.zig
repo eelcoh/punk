@@ -4321,6 +4321,14 @@ test "capabilities: TUI host commands in [tui.commands] (ADR 0028)" {
     try std.testing.expectEqual(@as(u32, 4), problem.line);
     try std.testing.expect(std.mem.find(u8, problem.message, "a text module has no effects") != null);
     _ = try @import("capabilities.zig").parseManifest(a, "[app]\nplatform = \"text\"\n", &problem);
+    // `[app] opt` picks how a text module is built (#437): speed or size,
+    // and only for a text module.
+    const sized = try @import("capabilities.zig").parseManifest(a, "[app]\nplatform = \"text\"\nopt = \"size\"\n", &problem);
+    try std.testing.expectEqualStrings("size", sized.opt.?);
+    try std.testing.expectError(error.Invalid, @import("capabilities.zig").parseManifest(a, "[app]\nplatform = \"text\"\nopt = \"fast\"\n", &problem));
+    try std.testing.expectEqual(@as(u32, 3), problem.line);
+    try std.testing.expectError(error.Invalid, @import("capabilities.zig").parseManifest(a, "[app]\nplatform = \"cli\"\nmain = \"src/Main.punk\"\nopt = \"size\"\n", &problem));
+    try std.testing.expect(std.mem.find(u8, problem.message, "opt is for a text module") != null);
 
     // With all of them listed, it compiles; capabilities.json records them,
     // and a listed command the code doesn't use is a warning.

@@ -23,11 +23,33 @@ if ! cmp -s "$tmp/text.cjs" platforms/text/loader/text.cjs; then
 fi
 echo "ok   text.cjs is made from text.mjs"
 
+# A module that grows past its limit shows up here, in the PR that grows it
+# (#437). The limits are about 1.4 times the size measured when they were set;
+# raise one in the same PR when the growth is expected.
+check_size() {
+    size=$(wc -c < "$1")
+    if [ "$size" -gt "$2" ]; then
+        echo "$1 is $size bytes, over its limit of $2 (test/text-module.sh)" >&2
+        exit 1
+    fi
+    echo "ok   $1: $size bytes (limit $2)"
+}
+
 cd examples/text-module
 rm -rf build
 "$punk" build
 for f in banner.wasm banner.mjs banner.cjs; do test -f "build/$f"; done
 node test.mjs
+check_size build/banner.wasm 96000
+# The same module built for size (`[app] opt = "size"`, #437).
+rm -rf build
+"$punk" build --opt=size
+node test.mjs
+check_size build/banner.wasm 200000
+if "$punk" build --opt=fast > /dev/null 2>&1; then
+    echo "punk build --opt=fast was accepted" >&2
+    exit 1
+fi
 
 cd "$root/test/text-host"
 rm -rf build

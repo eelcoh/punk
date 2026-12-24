@@ -119,6 +119,18 @@ impl Postgres {
         Ok(Self::with_tls(settings.config, settings.tls, max))
     }
 
+    /// Like [`Postgres::new_with_ca_pem`], with a client identity: base64 PEM, as a Hermit
+    /// image gets it from its secret bundle.
+    pub fn new_with_ca_pem_and_identity(
+        url: &str,
+        max: usize,
+        ca_pem: Option<&[u8]>,
+        identity: ClientIdentity<'_>,
+    ) -> Result<Self, DbError> {
+        let settings = tls::settings_with_ca_pem_and_identity(url, ca_pem, identity)?;
+        Ok(Self::with_tls(settings.config, settings.tls, max))
+    }
+
     /// The same, for a connection string that [`postgres::Config`] already holds (to change its
     /// user, for instance), with its `ssl_mode` and the certificate authorities of Mozilla's list.
     pub fn from_config(config: postgres::Config, max: usize) -> Self {
@@ -536,6 +548,18 @@ impl Owner {
     /// Setting both `sslrootcert` in `url` and `ca_pem` is an error.
     pub fn connect_with_ca_pem(url: &str, ca_pem: Option<&[u8]>) -> Result<Self, DbError> {
         Self::connect_settings(tls::settings_with_ca_pem(url, ca_pem)?)
+    }
+
+    /// Like [`Owner::connect_with_ca_pem`], with a client identity: base64 PEM, as a Hermit
+    /// image gets it from its secret bundle.
+    pub fn connect_with_ca_pem_and_identity(
+        url: &str,
+        ca_pem: Option<&[u8]>,
+        identity: ClientIdentity<'_>,
+    ) -> Result<Self, DbError> {
+        Self::connect_settings(tls::settings_with_ca_pem_and_identity(
+            url, ca_pem, identity,
+        )?)
     }
 
     fn connect_settings(tls::Settings { mut config, tls }: tls::Settings) -> Result<Self, DbError> {

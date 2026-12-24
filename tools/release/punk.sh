@@ -133,7 +133,7 @@ EOF
             exit 0
         fi ;;
     check)
-        # Warnings that must not fail a build are for `punk check` only (P603).
+        # Warnings that must not fail a build are for `punk check` only (P602, P603).
         export PUNK_COMMAND=check
         # Where the app uses each capability (ADR 0029 section 7). For a
         # module, `punk-project uses` reports its app, as main-of finds it.
@@ -173,6 +173,8 @@ EOF
         fi ;;
     fix)
         shift
+        # It applies the fixes of `punk check`, warnings too.
+        export PUNK_COMMAND=check
         exec "$prefix/libexec/punk-project" "$compiler" fix "$@" ;;
     review)
         exec "$prefix/libexec/punk-review" "$@" ;;

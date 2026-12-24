@@ -16,9 +16,19 @@ failed=0
 # captures (found in #434).
 case_file=test/roc-known-failing/439-boxy-capture.punk
 "$punk" check "$case_file" > "$work/out" 2>&1 || true
-if ! grep -q "internal compiler error" "$work/out"; then
+# The crash must be this one: another crash means #439 changed or is
+# hidden behind a new bug, and needs a look.
+boxy="Boxy lowering invariant violated: a worker without a type table read an input-dependent recipe"
+if grep -qF "$boxy" "$work/out"; then
+    :
+elif grep -q "internal compiler error" "$work/out"; then
+    echo "roc-known-failing.sh: $case_file crashes Roc, but no longer with the #439 message:" >&2
+    sed 's/^/  | /' "$work/out" >&2
+    failed=1
+else
     echo "roc-known-failing.sh: $case_file no longer crashes Roc." >&2
-    echo "  Roc fixed #439: remove the known issue from CHANGELOG.md and this case." >&2
+    echo "  Roc fixed #439: remove the known issue from CHANGELOG.md, llms.in.md," >&2
+    echo "  skills/punk-text-module and this case." >&2
     sed 's/^/  | /' "$work/out" >&2
     failed=1
 fi

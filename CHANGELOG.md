@@ -16,7 +16,7 @@
 
 ### Known issues
 
-- Roc can crash with "Boxy lowering invariant violated: a worker without a type table read an input-dependent recipe" on a top-level constant that holds a decoder or parser built from nested functions, such as a Json pipeline with `optional` ([#439](https://github.com/eelcoh/punk/issues/439)). Whether it happens depends on the shape of the whole module, so punk can't avoid it for you. Write the constant that the crash points at inside `D.lazy (fn _ = ...)`, or make it a function (`entry : {} -> D.Decoder X`).
+- Roc can crash with "Boxy lowering invariant violated: a worker without a type table read an input-dependent recipe" on a top-level constant that holds a decoder or parser built from nested functions, such as a Json pipeline with `optional` ([#439](https://github.com/eelcoh/punk/issues/439)). Whether it happens depends on the shape of the whole module, so punk can't avoid it for you. The crash output doesn't name the constant: write the top-level decoders built that way inside `D.lazy (fn _ = ...)`, or make it a function (`entry : {} -> D.Decoder X`).
 
 ## v0.1.11 (2026-12-24)
 

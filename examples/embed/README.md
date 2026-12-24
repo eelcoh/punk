@@ -12,7 +12,7 @@ terminal app (`ui/`) as a library dependency (`embed-ui` at
   sets a host flag, and asks the app to quit (`Cmd.quit`). The outer loop in
   `src/lib.rs` reloads settings and starts the app again.
 - **Pinned compiler version:** `ui/.punk/host/build.rs` checks `punk --version`
-  against `PINNED_PUNK_VERSION` (strictly requiring `punk-lang v0.1.10` and
+  against `PINNED_PUNK_VERSION` (strictly requiring `punk-lang v0.1.11` and
   failing on mismatches, dev builds, or unparseable output). `test/ci.sh`
   explicitly passes `PUNK_VERSION_PIN` from `zig-out/bin/punk --version` for
   in-tree builds.

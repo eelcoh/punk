@@ -4,7 +4,8 @@
 //! The image is the whole machine: no other files or programs exist in it, so there is nothing
 //! to lock down. Non-secret config (`PORT`, optional `DATABASE_CA`, and `PUNK_SECRETS_URL`) comes
 //! from the kernel command line (`env=NAME=value`, QEMU's `-append`); secrets (`DATABASE_URL`,
-//! `DATABASE_OWNER_URL`, and `API_KEY`) are fetched once at startup from `PUNK_SECRETS_URL`.
+//! `DATABASE_OWNER_URL`, the optional client certificate `DATABASE_CLIENT_CERT` and
+//! `DATABASE_CLIENT_KEY`, and `API_KEY`) are fetched once at startup from `PUNK_SECRETS_URL`.
 //! QEMU's own network reaches the computer it runs on at 10.0.2.2. The server listens on port
 //! `PORT` (8080) of every address of the VM.
 
@@ -15,7 +16,7 @@ use hermit as _;
 
 use ambit_server_hermit::{HermitRandom, Listen, StdClock};
 use punk_server::hermit_secrets::HermitSecrets;
-use punk_server_postgres::{Owner, Postgres};
+use punk_server_postgres::{ClientIdentity, Owner, Postgres};
 
 /// Optional custom CA PEM bundle embedded at build time from `DATABASE_CA` or `ca.pem`.
 const EMBEDDED_CA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/database-ca.pem"));
@@ -33,12 +34,15 @@ pub fn main() -> ExitCode {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let secrets = HermitSecrets::load(true, notes::SETTINGS)?;
-    if std::env::var_os("DATABASE_CLIENT_CERT").is_some()
-        || secrets.contains("DATABASE_CLIENT_CERT")
-        || secrets.contains("DATABASE_CLIENT_KEY")
-    {
-        return Err("client certificates on Hermit are not wired yet (see #195)".into());
+    // The client certificate comes with its key through the secret bundle, never on the
+    // kernel command line, whose 4 KiB a certificate chain would fill (#195).
+    if std::env::var_os("DATABASE_CLIENT_CERT").is_some() {
+        return Err("DATABASE_CLIENT_CERT must not be passed on Hermit's kernel command line (-append); pass it through PUNK_SECRETS_URL (or run unikernel.sh)".into());
     }
+    let identity = ClientIdentity {
+        certificate: secrets.get("DATABASE_CLIENT_CERT"),
+        private_key: secrets.get("DATABASE_CLIENT_KEY"),
+    };
     let url = secrets.require("DATABASE_URL")?;
     let owner_url = secrets.require("DATABASE_OWNER_URL")?;
     let runtime_ca = match std::env::var("DATABASE_CA") {
@@ -63,9 +67,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         queue: 64,
     };
     let database = if !EMBEDDED_CA.is_empty() {
-        Postgres::new_with_ca_pem(url, listen.threads, Some(EMBEDDED_CA))
+        Postgres::new_with_ca_pem_and_identity(url, listen.threads, Some(EMBEDDED_CA), identity)
     } else {
-        Postgres::new_with_ca(url, listen.threads, runtime_ca.as_deref())
+        Postgres::new_with_client_identity(url, listen.threads, runtime_ca.as_deref(), identity)
     }
     .map_err(|e| format!("DATABASE_URL: {e}"))?;
     let app_role = database
@@ -74,9 +78,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .to_owned();
 
     let owner = if !EMBEDDED_CA.is_empty() {
-        Owner::connect_with_ca_pem(owner_url, Some(EMBEDDED_CA))
+        Owner::connect_with_ca_pem_and_identity(owner_url, Some(EMBEDDED_CA), identity)
     } else {
-        Owner::connect_with_ca(owner_url, runtime_ca.as_deref())
+        Owner::connect_with_client_identity(owner_url, runtime_ca.as_deref(), identity)
     }
     .map_err(|e| format!("DATABASE_OWNER_URL (the role that owns the tables): {e}"))?;
     let applied = owner.migrate(notes::SCHEMA)?;

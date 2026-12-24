@@ -64,6 +64,7 @@ pub fn resolverFor(arena: std.mem.Allocator, path: []const u8, reader: Reader) s
         .reads_url_packages = reader.packageDir != null,
         .resolve_package_module = resolvePackageModule,
         .app_source = loadAppSource,
+        .warnings = !reader.building,
         .packages = try projectPackages(arena, path, ctx.dir, reader),
     };
 }
@@ -116,11 +117,11 @@ pub const Reader = struct {
     platform: ?*const fn (ctx: ?*anyopaque, allocator: std.mem.Allocator, app_path: []const u8, kind: NameKind, name: []const u8) ?[]const u8 = null,
     /// Native compilation requires each emitted query IR to be in the app's manifest.
     check_query_manifest: bool = false,
-    /// `punk check` (not a build): a `capabilities.json` in its old place
-    /// is the warning P603 here. A build reads it without one, since the
-    /// compiler fails a build on any warning and the host's `build.rs`
-    /// warns already (ADR 0029 section 7: the old place works one release).
-    warn_old_capabilities: bool = false,
+    /// A build, a run or a test, not `punk check`: no warnings (P602, P603),
+    /// since the compiler exits with 2 on any warning, and the `build.rs` of
+    /// a host takes that for a failed build. What a warning is about still
+    /// works for one release (ADR 0029).
+    building: bool = false,
     /// The version of this punk (its release's `VERSION` file), which
     /// `capabilities.json` records for the packages that came with it.
     /// Null for a punk built from source: "dev".
@@ -412,6 +413,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             .resolve_package_module = resolvePackageModule,
             .module_exists = moduleExists,
             .in_package = in_pkg,
+            .warnings = !r.building,
             .packages = try projectPackages(arena.allocator(), path, dir, r),
         };
     }
@@ -488,7 +490,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
                 return error.ParseError;
             }
             // A build reads the old place without a warning (see Reader).
-            if (r.warn_old_capabilities) {
+            if (!r.building) {
                 // The compiler warns about the unused `punk_p603_capabilities`,
                 // and src/punk/roc/report.zig turns that into P603.
                 roc = try std.mem.concat(a, u8, &.{ roc, "\npunk_p603 = {\n    punk_p603_capabilities = {}\n    {}\n}\n" });
@@ -587,7 +589,7 @@ pub const Warning = struct {
     line: u32,
     col: u32,
     code: []const u8,
-    /// Starts with the code: `P601: ...`.
+    /// Starts with the code: `P602: ...`.
     message: []const u8,
     fix: ?FixText,
 };

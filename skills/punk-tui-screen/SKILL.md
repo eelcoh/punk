@@ -68,8 +68,8 @@ models.
   `punk check` on any module checks the whole app (`punk check src/View.punk`
   checks through `src/Main.punk`).
 
-- Write new views with `Element`. The old `View` module is deprecated:
-  `punk check` warns about it (P601), and it goes away in the next release.
+- Write views with `Element`. The old `View` module was removed in v0.1.11
+  (P601 says what each of its functions becomes).
 - A key goes to the focused input first, then to `Events.onKey` of the
   focused element and its ancestors (stopping at the active `inFront` scope),
   then to `Sub.onKey`.

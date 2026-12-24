@@ -234,6 +234,10 @@ sh_quote() {
 emit_secrets() {
     emit_kv DATABASE_URL "$url"
     emit_kv DATABASE_OWNER_URL "$owner_url"
+    # A client certificate (base64 PEM, as on Linux) goes with its key through the secret
+    # channel, never on -append.
+    emit_env_var DATABASE_CLIENT_CERT
+    emit_env_var DATABASE_CLIENT_KEY
     for name in $settings_names; do
         emit_env_var "$name"
     done

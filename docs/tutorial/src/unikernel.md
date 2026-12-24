@@ -139,6 +139,21 @@ a custom CA replaces the bundled root authorities (it does not add to them),
 and setting both `sslrootcert` and `DATABASE_CA` (or both `DATABASE_CA` and
 `ca.pem`) is an error.
 
+For a database that asks for a client certificate, set `DATABASE_CLIENT_CERT`
+and `DATABASE_CLIENT_KEY` to the base64-encoded PEM, as on Linux. They are
+the same for the app and the owner connection. `sslcert` and `sslkey` name
+files, so they don't work in a unikernel. `unikernel.sh` passes both values
+through the secret channel, like the database URLs; the key never reaches the
+kernel command line:
+
+```sh
+DATABASE_CLIENT_CERT="$(base64 < client.pem | tr -d '\n')" \
+DATABASE_CLIENT_KEY="$(base64 < client.key | tr -d '\n')" \
+DATABASE_OWNER_URL='postgres://notes_owner:...@db.example.com/notes?sslmode=verify-full' \
+DATABASE_URL='postgres://notes_app:...@db.example.com/notes?sslmode=verify-full' \
+    sh .punk/host/unikernel.sh
+```
+
 ## What is different from the container
 
 `src/main.rs` (on your Mac and in the container) and `src/hermit.rs` (in

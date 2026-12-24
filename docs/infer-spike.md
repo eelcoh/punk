@@ -57,6 +57,8 @@ fuzz and must-fail inputs: 70 files, 11,217 lines.
 
 ### The three differences
 
+(`View` was removed in v0.1.11, so the last one is gone.)
+
 All three are rewrites that the translator makes and the checker doesn't
 know about. None is a bug in either.
 

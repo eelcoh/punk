@@ -40,7 +40,7 @@ Models in this repository:
        whole app with `punk check --json ui/src/Main.punk`.
      - Express screens as a tag union (`type Screen = ...`) rendered with
        `Element`, `Font`, `Background`, `Border`, `Events`, and `Input` (no
-       deprecated `View`, no local `.roc` files).
+       local `.roc` files).
      - Use `Element.table` / `Element.indexedTable` with `shrink`, `px`,
        `fill`, and `fillPortion` columns for aligned lists (header stays pinned
        under `Element.scrollbarY`), instead of padding strings by hand.

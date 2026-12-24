@@ -1,0 +1,19 @@
+module Sequence exposing (Sequence(..), Step(..), steps)
+
+
+{-| A module whose main type has the module's name, next to another type of
+its own. Both are imported with their tags: `import Sequence exposing
+(Sequence(..), Step(..))`.
+-}
+type Step
+    = Call Str
+    | Reply Str
+
+
+type Sequence
+    = Sequence Str (List Step)
+
+
+steps : Sequence -> Int
+steps (Sequence _ list) =
+    List.length list

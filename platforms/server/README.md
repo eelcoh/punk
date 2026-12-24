@@ -393,8 +393,11 @@ URL parameter for the same credential, or supplying only half of a pair,
 fails at startup. The credentials are read before lockdown. With an identity
 configured, TLS is required even for loopback connections. Set `sslmode`
 to `require`, `verify-ca` or `verify-full`, or leave it unset. Configure
-the server CA independently when needed. Hermit rejects client credentials
-at startup pending its runtime secret channel ([#194](https://github.com/eelcoh/punk/issues/194)).
+the server CA independently when needed. A Hermit image has no files, so
+there it takes only `DATABASE_CLIENT_CERT` and `DATABASE_CLIENT_KEY`, and
+both come through the secret channel (`unikernel.sh` passes them on), never
+on the kernel command line ([ADR 0026](../../docs/adr/0026-hermit-secret-channel.md),
+[#195](https://github.com/eelcoh/punk/issues/195)).
 
 It is a pool of at most `max` connections: a query takes a free one, or
 opens one, or waits up to 5 seconds (then `PgErr { code = "53300" }`). A
@@ -790,8 +793,8 @@ deployment. [ADR 0010](../../docs/adr/0010-incoming-request-timeout.md)
   (base64-encoded PEM on Linux and containers), or build-time `ca.pem` /
   `DATABASE_CA` embedded into the Hermit image ([ADR 0019](../../docs/adr/0019-hermit-database-ca.md));
   all replace bundled roots. Hermit DNS + TLS verification is covered in
-  `test/hermit.sh`. Postgres client certificates (mTLS) are tracked in
-  [#162](https://github.com/eelcoh/punk/issues/162). See [Hermit notes](hermit/README.md).
+  `test/hermit.sh`, and so are client certificates through the secret
+  channel. See [Hermit notes](hermit/README.md).
 - **Mongo aggregation and schemas.** `Mongo.group` groups on one field.
   Index and validator declarations belong to the app entry point (P304).
   Composite or computed group keys, additional stages such as `$unwind`,

@@ -109,6 +109,12 @@ twice f x =
     f (f x)
 
 
+-- A lambda that returns a lambda is passed as one, and is given one value
+-- at a time: Just (fn title = fn body = ...) |> andMap a |> andMap b.
+-- `fn title body = ...` takes both at once: to pass a function of two
+-- arguments (to List.walk, List.map2, ...), write `fn acc x = ...`.
+
+
 -- A lambda starts with `fn`, followed by its parameters, `=` and its body.
 doubleAll numbers =
     List.map (fn n = n * 2) numbers

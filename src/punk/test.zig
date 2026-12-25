@@ -450,7 +450,7 @@ test "records" {
         \\person = { name: "Sam", age: 32, is_admin: False }
         \\older = { ..person, age: person.age + 1 }
         \\make = |name, age| { name, age }
-        \\get_name = |{ name }| name
+        \\get_name = |{ name, .. }| name
         \\
     );
 }
@@ -516,7 +516,7 @@ test "fold: block form with one and with more accumulators" {
         \\
         \\run = |instrs| {
         \\    result = List.fold(instrs, { on: True, total: 0 }, |punk_fold2, instr| {
-        \\        { on, total } = punk_fold2
+        \\        { on, total, .. } = punk_fold2
         \\        match instr {
         \\            Do => { ..punk_fold2, on: True }
         \\            Dont => { ..punk_fold2, on: False }
@@ -7612,6 +7612,20 @@ test "a browser app's Http: Elm's field and tag names, origins checked (ADR 0030
     try std.testing.expect(std.mem.find(u8, msg3, "\"self\"") != null);
 }
 
+test "a record pattern is open, as in Elm (#482)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: punk.Diagnostic = .{};
+    const out = try punk.translate(a, "f { name } =\n    name\n\ng r =\n    { name, age } =\n        r\n\n    case r of\n        { pos = { x } } ->\n            x\n", &diag);
+    inline for (.{ "f = |{ name, .. }| name", "{ name, age, .. } = r", "{ pos: { x, .. }, .. } =>" }) |part| {
+        if (std.mem.find(u8, out, part) == null) {
+            std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ part, out });
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
 test "a field named expect needs its value or type" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -7619,7 +7633,7 @@ test "a field named expect needs its value or type" {
     var diag: punk.Diagnostic = .{};
     // A field named as a word Roc reserves gets a `_` in Roc.
     const out = try punk.translate(a, "f : { expect : Int, match : Int } -> Int\nf r =\n    r.expect + r.match\n\ng =\n    { expect = 1, match = 2 }\n\nh { expect = e } =\n    e\n", &diag);
-    inline for (.{ "f : { expect_ : I64, match_ : I64 } -> I64", "r.expect_ + r.match_", "{ expect_: 1, match_: 2 }", "{ expect_: e }" }) |part| {
+    inline for (.{ "f : { expect_ : I64, match_ : I64 } -> I64", "r.expect_ + r.match_", "{ expect_: 1, match_: 2 }", "{ expect_: e, .. }" }) |part| {
         if (std.mem.find(u8, out, part) == null) {
             std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ part, out });
             return error.TestUnexpectedResult;
@@ -7627,7 +7641,7 @@ test "a field named expect needs its value or type" {
     }
     // Any name Roc reserves gets the `_`, a value too, so puns stay puns.
     const puns = try punk.translate(a, "make match =\n    { match }\n\nread { match } =\n    match\n\nnear where =\n    or = where + 1\n    or\n", &diag);
-    inline for (.{ "make = |match_| { match_ }", "read = |{ match_ }| match_", "near = |where_|", "or_ = where_ + 1" }) |part| {
+    inline for (.{ "make = |match_| { match_ }", "read = |{ match_, .. }| match_", "near = |where_|", "or_ = where_ + 1" }) |part| {
         if (std.mem.find(u8, puns, part) == null) {
             std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ part, puns });
             return error.TestUnexpectedResult;

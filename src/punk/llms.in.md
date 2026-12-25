@@ -267,12 +267,14 @@ sameName left right =
 Extend an alias by applying it to a record type: `type alias User = Named { email : Str, count : Int }`.
 Use separate row variables (`a`, `b`) when two arguments may have different
 extra fields; reusing `a` forces both records to have the same shape.
+A record pattern is open, as in Elm: `summary { name, count } = ...` takes any
+record that has those fields, in arguments, `case` branches and local
+definitions alike.
 
 Limits and errors today:
 
 - Record updates cannot add new fields (`You cannot add new fields to a record with the record update syntax.`) or change a field's type (`You cannot change the type of a record field with the record update syntax.`).
 - Missing fields and wrong field types fail at the call site with `type mismatch` (and `Hint: This record is missing the field: ...` when a field is absent).
-- Record destructuring patterns (`{ name }`) are currently closed and cannot match extensible records (and `{ name, .. }` is rejected by the parser); bind the record (`r`) and read `r.name` instead (tracked in #482).
 
 ### Numbers and characters
 

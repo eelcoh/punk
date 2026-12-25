@@ -68,8 +68,12 @@ pub const Name = struct { name: []const u8, member: Member };
 /// The member of `Mongo` that `name` calls (`Mongo.index`, or `index` when
 /// the import exposes it), null when it is none of them.
 pub fn member(e: *const Emitter, name: []const u8) ?Member {
-    for (e.mongo_schema_names.items) |n| if (std.mem.eql(u8, n.name, name)) return n.member;
-    return null;
+    const old: ?Member = for (e.mongo_schema_names.items) |n| {
+        if (std.mem.eql(u8, n.name, name)) break n.member;
+    } else null;
+    const new: ?Member = if (e.platform.ref(name)) |r| (if (std.mem.eql(u8, r.module, "Mongo")) std.meta.stringToEnum(Member, r.member) else null) else null;
+    if (old != new) std.debug.panic("internal error (#391): the Mongo member '{s}' differs in the platform table", .{name});
+    return old;
 }
 
 /// The collections of the app with indexes, in the order it declares them.
@@ -295,11 +299,15 @@ fn docMember(e: *const Emitter, name: []const u8) ?DocMember {
         .{ "map4", .map4 },          .{ "map5", .map5 },                    .{ "andThen", .and_then },
         .{ "oneOf", .one_of },
     };
-    const member_name = for (e.doc_aliases.items) |alias| {
+    const old: ?[]const u8 = for (e.doc_aliases.items) |alias| {
         if (name.len > alias.len + 1 and std.mem.startsWith(u8, name, alias) and name[alias.len] == '.') break name[alias.len + 1 ..];
     } else for (e.doc_exposed.items) |exposed| {
         if (std.mem.eql(u8, exposed, name)) break name;
-    } else return null;
+    } else null;
+    const new: ?[]const u8 = if (e.platform.ref(name)) |r| (if (std.mem.eql(u8, r.module, "Doc")) r.member else null) else null;
+    const same = if (old) |o| (if (new) |n| std.mem.eql(u8, o, n) else false) else new == null;
+    if (!same) std.debug.panic("internal error (#391): the Doc name '{s}' differs in the platform table", .{name});
+    const member_name = old orelse return null;
     for (punk_names) |n| if (std.mem.eql(u8, n[0], member_name)) return n[1];
     return null;
 }

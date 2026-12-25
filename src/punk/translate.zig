@@ -2672,6 +2672,9 @@ pub const Emitter = struct {
     /// expressions refers to. Set in `emitModule` before anything is
     /// written; a name without a symbol is an internal error.
     symbols: ?*const resolve.Symbols = null,
+    /// The functions of punk's platform packages the module can name
+    /// (#391 step 6), set by `findSqlQuery`.
+    platform: resolve.Platform = .{},
     /// The resolver's type table (#391 step 6), set by `loadImports`.
     types: ?*const resolve.Types = null,
     /// Resolved flat Roc bindings for nested package imports, keyed by local alias
@@ -4200,6 +4203,7 @@ pub const Emitter = struct {
     /// Finds the names of the platform's `Sql.query` in the imports: a
     /// module `Sql` from a package (`import pf.Sql`, `import pf.Sql as Db`).
     fn findSqlQuery(e: *Emitter, items: []const Item) Error!void {
+        e.platform = try resolve.platform(e.a, items);
         for (items) |item| {
             if (item.kind != .raw) continue;
             const imp = parseImport(item.kind.raw) orelse continue;
@@ -4251,13 +4255,21 @@ pub const Emitter = struct {
     }
 
     fn isSqlQuery(e: *Emitter, name: []const u8) bool {
-        for (e.sql_query_names.items) |n| if (std.mem.eql(u8, n, name)) return true;
-        return false;
+        const old = for (e.sql_query_names.items) |n| {
+            if (std.mem.eql(u8, n, name)) break true;
+        } else false;
+        // Temporary cross-check (#391 step 6).
+        if (old != e.platform.is(name, "Sql", "query")) std.debug.panic("internal error (#391): '{s}' is Sql.query: {} by name, {} by the platform table", .{ name, old, !old });
+        return old;
     }
 
     fn isSecretFromText(e: *Emitter, name: []const u8) bool {
-        for (e.secret_from_text_names.items) |n| if (std.mem.eql(u8, n, name)) return true;
-        return false;
+        const old = for (e.secret_from_text_names.items) |n| {
+            if (std.mem.eql(u8, n, name)) break true;
+        } else false;
+        const new = e.platform.is(name, "Secret", "fromText") or e.platform.is(name, "Secret", "from_text");
+        if (old != new) std.debug.panic("internal error (#391): '{s}' is Secret.fromText: {} by name, {} by the platform table", .{ name, old, new });
+        return old;
     }
 
     fn checkSecretFromText(e: *Emitter, name: []const u8) Error!void {
@@ -4306,8 +4318,15 @@ pub const Emitter = struct {
     }
 
     fn mongoName(e: *Emitter, name: []const u8) ?MongoName {
-        for (e.mongo_names.items) |n| if (std.mem.eql(u8, n.name, name)) return n;
-        return null;
+        const old: ?MongoName = for (e.mongo_names.items) |n| {
+            if (std.mem.eql(u8, n.name, name)) break n;
+        } else null;
+        const new: ?MongoName = if (e.platform.ref(name)) |r| for (mongo_functions) |f| {
+            if (std.mem.eql(u8, r.module, f.module) and std.mem.eql(u8, r.member, f.member)) break .{ .name = name, .what = if (std.mem.eql(u8, f.member, "collection")) .collection else .field };
+        } else null else null;
+        const same = if (old) |o| (if (new) |n| std.mem.eql(u8, o.name, n.name) and o.what == n.what else false) else new == null;
+        if (!same) std.debug.panic("internal error (#391): the Mongo name '{s}' differs in the platform table", .{name});
+        return old;
     }
 
     /// Rule P302: the name of a Mongo collection or field is text in the
@@ -4348,9 +4367,13 @@ pub const Emitter = struct {
     /// Rule P302 for the names inside the arguments of `Mongo.lookup` (the
     /// fields of its record) and `Mongo.group` (the names of the new fields).
     fn checkMongoStage(e: *Emitter, name: []const u8, args: []*Expr) Error!void {
-        const member = for (e.mongo_aliases.items) |alias| {
+        const old: ?[]const u8 = for (e.mongo_aliases.items) |alias| {
             if (name.len > alias.len + 1 and std.mem.startsWith(u8, name, alias) and name[alias.len] == '.') break name[alias.len + 1 ..];
-        } else return;
+        } else null;
+        const new: ?[]const u8 = if (e.platform.ref(name)) |r| (if (r.qualified and std.mem.eql(u8, r.module, "Mongo")) r.member else null) else null;
+        const same = if (old) |o| (if (new) |n| std.mem.eql(u8, o, n) else false) else new == null;
+        if (!same) std.debug.panic("internal error (#391): the Mongo stage '{s}' differs in the platform table", .{name});
+        const member = old orelse return;
         const is_lookup = std.mem.eql(u8, member, "lookup");
         const is_group = std.mem.eql(u8, member, "group");
         if (!is_lookup and !is_group) return;

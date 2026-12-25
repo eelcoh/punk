@@ -47,6 +47,14 @@ The pieces:
   answer at 16 MiB. `punk build` writes the origins of
   `[capabilities.http] allow` into `start.mjs` and the policy's
   `connect-src`.
+- `Element.link` and `newTabLink` are `<a>` elements, `Element.image` an
+  `<img>`; the shim writes their `href` and `src` as DOM properties, only
+  after `checkUrl` passed, and writes the resolved URL. A refused link
+  keeps its label without an `href`; a refused image is its description
+  as text. Links get `referrerpolicy="no-referrer"` (a new tab also
+  `rel="noopener noreferrer"`), images also `loading="lazy"`; the fixture
+  `test/browser/links` checks them, and hostile URLs from data, under the
+  built page's policy.
 - `Nav` sends the page's fragment to the app as a step (kind 5) when the
   app starts to listen (a flag in each step) and after every change, and
   pushes, replaces and goes back as commands (6, 7, 8) with

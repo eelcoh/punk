@@ -136,7 +136,8 @@ async function until(ok, ms = 10000) {
  */
 async function markdown() {
   const root = document.getElementById("app");
-  await start(fetch("markdown.wasm"), root);
+  // The example's [capabilities.links], as punk build writes them into start.mjs.
+  await start(fetch("markdown.wasm"), root, { links: ["https://en.wikipedia.org"] });
   const preview = $("preview");
   expect(preview !== null, "the preview is drawn");
   const runs = (want) => [...preview.querySelectorAll("*")].filter((e) => e.children.length === 0 && e.textContent === want);
@@ -149,20 +150,28 @@ async function markdown() {
   // A text decoration isn't inherited: look for it on the run's elements.
   const underlined = (el) => el !== null && el !== preview && (getComputedStyle(el).textDecorationLine.includes("underline") || underlined(el.parentElement));
   expect(runs("link").length === 1 && underlined(runs("link")[0]), "a link is underlined");
+  // A link to an allowed site is an <a>; one to another site is text (#364).
+  const anchors = [...preview.querySelectorAll("a")];
+  expect(anchors.length === 2, `two links: ${anchors.length}`);
+  expect(anchors[0]?.href === "https://en.wikipedia.org/wiki/Markdown" && anchors[0]?.textContent === "link", `the allowed link: ${anchors[0]?.href}`);
+  expect(anchors[1] !== undefined && !anchors[1].hasAttribute("href") && anchors[1].textContent === "this one", "a link to a site punk.toml doesn't list has no href");
   expect(runs("•").length === 3, `three bullets: ${runs("•").length}`);
   expect(runs("2.").length === 1, "the ordered list counts");
   expect(runs("    Element.text model.name").length === 1, "a code block keeps its lines and their indent");
   // HTML in the text is text: nothing became an element.
-  expect(root.querySelector("script, img, iframe, a") === null, "no element from the document's HTML");
+  expect(root.querySelector("script, img, iframe") === null, "no element from the document's HTML");
   expect(preview.textContent.includes("<script>tag</script>"), "the tag is shown as text");
   // An edit is drawn again.
   const source = $("source");
-  source.value = "## Changed\n\n<img src=x onerror=alert(1)> *done*";
+  source.value = "## Changed\n\n<img src=x onerror=alert(1)> *done* [run](javascript:alert(1))";
   source.dispatchEvent(new Event("input", { bubbles: true }));
   await until(() => runs("Changed").length === 1);
   expect(style("Changed")?.fontSize === "24px", "a level 2 heading is 24px");
   expect(style("done")?.fontStyle === "italic", "the edit's emphasis is italic");
   expect(root.querySelector("img") === null && preview.textContent.includes("<img src=x onerror=alert(1)>"), "an <img> in the text is text");
+  await until(() => runs("run").length === 1);
+  const typed = [...preview.querySelectorAll("a")];
+  expect(typed.length === 1 && !typed[0].hasAttribute("href"), "a javascript: link typed in the document goes nowhere");
 }
 
 /**

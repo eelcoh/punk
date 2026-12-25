@@ -4,3 +4,8 @@ platform = "browser"
 
 [packages]
 Markdown = "markdown"
+
+# Where the document's links may go (ADR 0027, amendment "links and
+# images"): fragments and the site's own pages always, and this site.
+[capabilities.links]
+allow = ["https://en.wikipedia.org"]

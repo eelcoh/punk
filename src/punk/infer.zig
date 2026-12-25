@@ -191,6 +191,10 @@ pub const Checker = struct {
     /// True while unifying a function argument with its parameter: their
     /// arrows may end at other places (`unify`).
     spine: bool = false,
+    /// An argument's entry is the parameter's own type, not the
+    /// argument's: unifying never merges two `.fun` nodes, so the arrow
+    /// kept here still ends where the parameter's does, which is the arity
+    /// a wrap must give the argument (part 2 of #432 relies on this).
     expected_types: std.AutoArrayHashMapUnmanaged(*const Expr, *Ty) = .empty,
     /// Type names the checker knows: builtins, the module's own, the
     /// imports'. Another name (a platform's `Response`) is unknown, so a

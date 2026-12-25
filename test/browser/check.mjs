@@ -128,6 +128,7 @@ async function http() {
   // The request in `init`, to "/api/items" ("self").
   await until(() => text("items") !== "loading");
   expect(text("items") === "ok a=1,b=2", `init loads the items: ${text("items")}`);
+  expect(text("count") === "2 items", `the app's own Success next to RemoteData's: ${text("count")}`);
   async function run(url, button, want, field = "result") {
     $("url").value = url;
     $("url").dispatchEvent(new Event("input", { bubbles: true }));

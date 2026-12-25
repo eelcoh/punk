@@ -7321,6 +7321,14 @@ test "a field named expect needs its value or type" {
             return error.TestUnexpectedResult;
         }
     }
+    // Any name Roc reserves gets the `_`, a value too, so puns stay puns.
+    const puns = try punk.translate(a, "make match =\n    { match }\n\nread { match } =\n    match\n\nnear where =\n    or = where + 1\n    or\n", &diag);
+    inline for (.{ "make = |match_| { match_ }", "read = |{ match_ }| match_", "near = |where_|", "or_ = where_ + 1" }) |part| {
+        if (std.mem.find(u8, puns, part) == null) {
+            std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ part, puns });
+            return error.TestUnexpectedResult;
+        }
+    }
     // `expect` is no value, so no pun.
     try std.testing.expectError(error.ParseError, punk.translate(a, "h { expect } =\n    1\n", &diag));
     try std.testing.expect(std.mem.find(u8, diag.message, "a field named expect needs its value") != null);

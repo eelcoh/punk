@@ -75,8 +75,16 @@ subscriptions _ =
 
 view : Model -> Element Msg
 view model =
-    Element.row [Element.spacing 24, Element.padding 24, Element.width Element.fill]
-        [ Input.multiline [Element.id "source", Element.width (Element.fillPortion 1), Font.family ["monospace"]]
+    Element.row
+        [ Element.spacing 24
+        , Element.padding 24
+        , Element.width Element.fill
+        ]
+        [ Input.multiline
+            [ Element.id "source"
+            , Element.width (Element.fillPortion 1)
+            , Font.family ["monospace"]
+            ]
             { onChange = Edited
             , text = model.source
             , placeholder = Nothing
@@ -84,7 +92,11 @@ view model =
             , spellcheck = False
             }
         , Element.column
-            [Element.id "preview", Element.width (Element.fillPortion 1), Element.spacing 12, Element.alignTop]
+            [ Element.id "preview"
+            , Element.width (Element.fillPortion 1)
+            , Element.spacing 12
+            , Element.alignTop
+            ]
             (Renderer.render renderer (Markdown.parse model.source))
         ]
 
@@ -93,7 +105,13 @@ view model =
 -- package doesn't see the platform), so the app says it here.
 renderer : Renderer.Renderer (Element Msg)
 renderer =
-    { heading = fn level children = Element.paragraph [Font.size (headingSize level), Font.bold] children
+    { heading =
+        fn level children =
+            Element.paragraph
+                [ Font.size (headingSize level)
+                , Font.bold
+                ]
+                children
     , paragraph = fn children = Element.paragraph [] children
     , codeBlock = codeBlock
     , blockQuote =
@@ -106,14 +124,26 @@ renderer =
                 , Font.color darkGrey
                 ]
                 children
-    , bulletList = fn items = Element.column [Element.spacing 4] (List.map (fn item = listItem "•" item) items)
+    , bulletList =
+        fn items =
+            Element.column
+                [Element.spacing 4]
+                (List.map (fn item = listItem "•" item) items)
     , orderedList =
         fn first items =
             Element.column [Element.spacing 4]
-                (List.indexedMap (fn i item = listItem (String.fromInt (first + i) ++ ".") item) items)
+                (List.indexedMap
+                    (fn i item =
+                        listItem (String.fromInt (first + i) ++ ".") item
+                    )
+                    items
+                )
     , thematicBreak =
         Element.el
-            [Element.width Element.fill, Border.widthEach { top = 1, right = 0, bottom = 0, left = 0 }, Border.color grey]
+            [ Element.width Element.fill
+            , Border.widthEach { top = 1, right = 0, bottom = 0, left = 0 }
+            , Border.color grey
+            ]
             Element.none
     , inline = inline
     }

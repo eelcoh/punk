@@ -8,7 +8,10 @@ description: Use when building a web page in punk: the "browser" platform, an El
 A browser app is the same `Element` + TEA app as a tui app
 ([ADR 0027](../../docs/adr/0027-shared-element-ui-layer.md)): `init`,
 `update`, `view : Model -> Element Msg` and `subscriptions`.
-`examples/browser-counter` is the model; `test/browser.sh` runs it in
+`examples/browser-counter` is the smallest one, and
+`examples/tutorial/bookshelf` the model for an app with data: a list loaded
+over HTTP, a page per item at `#/books/3`, ticks kept in storage
+(tutorial page "A web page that loads data"). `test/browser.sh` runs both in
 headless Chrome.
 
 ## Steps

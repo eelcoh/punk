@@ -73,6 +73,8 @@ run_compiler() {
     sh test/text-module.sh
     # An Element app in headless Chrome, through the fixed DOM shim (#297).
     sh test/browser.sh
+    # The tutorial's web page: its expect tests (browser.sh clicks through it).
+    (cd examples/tutorial/bookshelf && "$root/zig-out/bin/punk" test)
     sh test/capabilities-place.sh
     # Roc bugs punk works around must still crash Roc; a sync that fixes
     # one fails here, so the workaround can go (#439).

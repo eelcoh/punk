@@ -18,9 +18,11 @@ punk=${PUNK:-$root/zig-out/bin/punk}
 work=$(mktemp -d)
 server=""
 other=""
+shelf=""
 cleanup() {
     if [ -n "$server" ]; then kill "$server" 2> /dev/null || true; fi
     if [ -n "$other" ]; then kill "$other" 2> /dev/null || true; fi
+    if [ -n "$shelf" ]; then kill "$shelf" 2> /dev/null || true; fi
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -58,6 +60,7 @@ build test/browser/reorder reorder
 build test/browser/dialogs dialogs
 build test/browser/nav nav
 build test/browser/storage storage
+build examples/tutorial/bookshelf bookshelf
 # A bare `Success` of the app's own type and of RemoteData in one module:
 # Roc picks each by its type. Built only.
 build test/browser/tags tags
@@ -121,12 +124,20 @@ done
 # checks of check.mjs added (from the same origin, which the policy allows).
 cp -R "$work/http/build" "$site/http-app"
 sed -i.orig -e 's#</head>#<script type="module" src="../check.mjs"></script></head>#' -e 's#<body>#<body><pre id="verdict">RUNNING</pre>#' "$site/http-app/index.html"
+# examples/tutorial/bookshelf as the tutorial serves it: build/ with the
+# example's api/ beside it, on its own origin, under its own policy.
+port3=$(free_port)
+cp -R examples/tutorial/bookshelf/api "$work/bookshelf/build/api"
+cp test/browser/check.mjs "$work/bookshelf/build/"
+sed -i.orig -e 's#</head>#<script type="module" src="check.mjs"></script></head>#' -e 's#<body>#<body><pre id="verdict">RUNNING</pre>#' "$work/bookshelf/build/index.html"
+python3 -m http.server "$port3" --bind 127.0.0.1 --directory "$work/bookshelf/build" > "$work/server3.log" 2>&1 &
+shelf=$!
 python3 test/browser/server.py "$port" "$site" > "$work/server.log" 2>&1 &
 server=$!
 python3 test/browser/server.py "$port2" "$site" > "$work/server2.log" 2>&1 &
 other=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-    if python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:$port/page.html'); urllib.request.urlopen('http://127.0.0.1:$port2/api/log')" 2> /dev/null; then break; fi
+    if python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:$port/page.html'); urllib.request.urlopen('http://127.0.0.1:$port2/api/log'); urllib.request.urlopen('http://127.0.0.1:$port3/index.html')" 2> /dev/null; then break; fi
     sleep 0.5
 done
 
@@ -156,8 +167,11 @@ done
 verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/page.html?suite=nav#/start" "$work/profile-nav" 2> "$work/console.log") ||
     fail "nav: $verdict
 $(cat "$work/console.log")"
+verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port3/index.html?suite=bookshelf" "$work/profile-bookshelf" 2> "$work/console.log") ||
+    fail "bookshelf: $verdict
+$(cat "$work/console.log")"
 verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/http-app/index.html?suite=http&other=http://localhost:$port2&denied=http://127.0.0.1:$port2" "$work/profile-http" 2> "$work/console.log") ||
     fail "http: $verdict
 $(cat "$work/console.log")"
 size=$(wc -c < "$work/counter/build/app.wasm")
-echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, nested-edit and layout, HTTP requests, fragment routes and scrolling, storage, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"
+echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, nested-edit and layout, HTTP requests, fragment routes and scrolling, storage, the bookshelf example, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"

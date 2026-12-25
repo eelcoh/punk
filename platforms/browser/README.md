@@ -55,7 +55,7 @@ The pieces:
   `style.setProperty`, ids get the prefix `punk-app-`, and handlers are
   only `addEventListener`.
 
-`test/browser.sh` builds `examples/browser-counter`, the injection fixture
+`test/browser.sh` builds `examples/browser-counter`, `examples/tutorial/bookshelf` (served with its `api/` on its own origin and clicked through, with a second visit for its storage), the storage fixture `test/browser/storage`, the injection fixture
 `test/browser/hostile`, the reordered list `test/browser/reorder`, the HTTP
 fixture `test/browser/http`, the routes fixture `test/browser/nav`, and the conformance fixtures of `test/ui`
 (inputs, nested-edit, layout) as browser apps, and checks them in headless

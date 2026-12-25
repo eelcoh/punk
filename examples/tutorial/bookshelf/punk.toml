@@ -1,0 +1,15 @@
+# What this page may do. The compiler checks that the code stays inside
+# it (rule P501), and the page's Content-Security-Policy and its shim
+# allow nothing more.
+
+[app]
+name = "bookshelf"
+platform = "browser"
+
+# It remembers which books you have read in the browser's storage.
+[capabilities]
+storage = true
+
+# The page reads its books from its own origin.
+[capabilities.http]
+allow = ["self"]

@@ -3,10 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- The app may run only its own code: no inline script or style, no
-     other origins, no eval (wasm compiles under 'wasm-unsafe-eval'). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self'; img-src 'none'; font-src 'self'; base-uri 'none'; form-action 'none'">
-<title>punk app</title>
+<!-- punk build fills in the policy (`browserPolicy` in
+     src/punk/project_cli.zig) and writes the same in build/_headers. It is
+     fixed for now; capabilities that reach out will add their origins
+     there. -->
+<meta http-equiv="Content-Security-Policy" content="@csp@">
+<title>@title@</title>
 <link rel="stylesheet" href="browser.css">
 <script type="module" src="start.mjs"></script>
 </head>

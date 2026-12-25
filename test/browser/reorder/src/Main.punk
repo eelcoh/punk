@@ -1,0 +1,66 @@
+module Main exposing (Model, Msg, main)
+
+import Platform.Browser as Browser
+import Platform.Cmd as Cmd
+import Platform.Sub as Sub
+import Platform.Element as Element
+import Platform.Input as Input
+
+
+{-| A list whose items have ids, reversed with r and shortened with d:
+test/browser.sh checks that an item keeps its DOM element, and its
+focus, when it moves.
+-}
+
+type alias Model =
+    { items : List Str
+    , picked : Str
+    }
+
+
+type Msg
+    = Pressed Browser.Key
+    | Picked Str
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ({ items = ["a", "b", "c", "d"], picked = "" }, Cmd.none)
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        Pressed (Char "r") ->
+            ({ model | items = List.reverse model.items }, Cmd.none)
+
+        Pressed (Char "d") ->
+            ({ model | items = List.drop 1 model.items }, Cmd.none)
+
+        Pressed _ ->
+            (model, Cmd.none)
+
+        Picked item ->
+            ({ model | picked = item }, Cmd.none)
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.onKey Pressed
+
+
+view : Model -> Element Msg
+view model =
+    Element.column [Element.spacing 4]
+        (List.map
+            (fn item =
+                Input.button [Element.id "item-${item}"]
+                    { onPress = Just (Picked item), label = Element.text item }
+            )
+            model.items
+            ++ [Element.el [Element.id "picked"] (Element.text model.picked)]
+        )

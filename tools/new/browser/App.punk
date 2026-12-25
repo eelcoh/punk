@@ -1,0 +1,113 @@
+module Main exposing (Model, Msg, main)
+
+import Platform.Cmd as Cmd
+import Platform.Sub as Sub
+import Platform.Element as Element
+import Platform.Font as Font
+import Platform.Border as Border
+import Platform.Input as Input
+
+
+{-| A small form: a name, a choice and a button. Change `view` and
+`update`, run `punk build`, and serve build/ to see it.
+-}
+
+type alias Model =
+    { name : Str
+    , news : Bool
+    , sent : Maybe Str
+    }
+
+
+type Msg
+    = NameChanged Str
+    | NewsChanged Bool
+    | Send
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ({ name = "", news = False, sent = Nothing }, Cmd.focus "name")
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        NameChanged name ->
+            ({ model | name = name }, Cmd.none)
+
+        NewsChanged news ->
+            ({ model | news = news }, Cmd.none)
+
+        Send ->
+            ({ model | sent = Just (thanks model) }, Cmd.none)
+
+
+{-| What the page says after Send. -}
+thanks : Model -> Str
+thanks model =
+    name =
+        String.trim model.name
+
+    who =
+        if name == "" then
+            "stranger"
+
+        else
+            name
+
+    if model.news then
+        "Thanks, ${who}! News is on its way."
+
+    else
+        "Thanks, ${who}!"
+
+
+expect thanks { name = " Ada ", news = False, sent = Nothing } == "Thanks, Ada!"
+
+
+expect thanks { name = "", news = True, sent = Nothing } == "Thanks, stranger! News is on its way."
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.none
+
+
+view : Model -> Element Msg
+view model =
+    Element.column
+        [ Element.padding 16
+        , Element.spacing 12
+        , Element.width (Element.maximum 480 Element.fill)
+        ]
+        [ Element.el [Font.bold, Font.size 20] (Element.text "Hello")
+        , Input.text [Element.id "name", Border.width 1, Element.padding 4]
+            { onChange = NameChanged
+            , text = model.name
+            , placeholder = Just (Input.placeholder [] (Element.text "Ada"))
+            , label = Input.labelAbove [] (Element.text "Your name")
+            }
+        , Input.checkbox [Element.id "news"]
+            { onChange = NewsChanged
+            , icon = Input.defaultCheckbox
+            , checked = model.news
+            , label = Input.labelRight [] (Element.text "Send me news")
+            }
+        , Input.button
+            [ Element.id "send"
+            , Border.width 1
+            , Element.paddingXY 12 4
+            ]
+            { onPress = Just Send, label = Element.text "Send" }
+        , case model.sent of
+            Just text ->
+                Element.el [Element.id "thanks"] (Element.text text)
+
+            Nothing ->
+                Element.none
+        ]

@@ -1,0 +1,5 @@
+# A browser app: an Element page, built as WebAssembly. It has no effects
+# yet, so it has no [capabilities] or [limits].
+
+[app]
+platform = "browser"

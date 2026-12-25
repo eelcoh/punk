@@ -1,0 +1,127 @@
+module Main exposing (Model, Msg, main)
+
+import Platform.Browser as Browser
+import Platform.Cmd as Cmd
+import Platform.Sub as Sub
+import Platform.Element as Element
+import Platform.Border as Border
+import Platform.Input as Input
+
+
+{-| Nested dialogs over openers that are drawn anew while a dialog is
+open: test/browser.sh checks the focus-restore stack of ADR 0027's
+overlays amendment (one saved focus per open dialog, found again by id,
+then path).
+-}
+
+type alias Model =
+    { outer : Bool
+    , inner : Bool
+    }
+
+
+type Msg
+    = OpenOuter
+    | OpenInner
+    | CloseOuter
+    | CloseInner
+    | Pressed Browser.Key
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ({ outer = False, inner = False }, Cmd.none)
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        OpenOuter ->
+            ({ model | outer = True }, Cmd.none)
+
+        OpenInner ->
+            ({ model | inner = True }, Cmd.none)
+
+        CloseOuter ->
+            ({ outer = False, inner = False }, Cmd.none)
+
+        CloseInner ->
+            ({ model | inner = False }, Cmd.none)
+
+        Pressed Esc ->
+            if model.inner then
+                ({ model | inner = False }, Cmd.none)
+
+            else
+                ({ model | outer = False }, Cmd.none)
+
+        Pressed _ ->
+            (model, Cmd.none)
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.onKey Pressed
+
+
+view : Model -> Element Msg
+view model =
+    overlay =
+        if model.outer then
+            [Element.inFront (outerDialog model)]
+
+        else
+            []
+
+    -- With a dialog open, the openers' box gets a title: a new DOM element,
+    -- so the openers are drawn anew and focus must find them by key.
+    frame =
+        if model.outer then
+            [Border.width 1, Border.title "busy"]
+
+        else
+            []
+
+    Element.column ([Element.padding 8, Element.spacing 8] ++ overlay)
+        [Element.el frame
+            (Element.row [Element.spacing 8]
+                [ Input.button [Element.id "opener"]
+                    { onPress = Just OpenOuter, label = Element.text "Open" }
+                , Input.button []
+                    { onPress = Just OpenOuter
+                    , label = Element.text "Open too"
+                    }
+                ]
+            )
+        ]
+
+
+outerDialog : Model -> Element Msg
+outerDialog model =
+    inner =
+        if model.inner then
+            [Element.inFront innerDialog]
+
+        else
+            []
+
+    Element.column
+        ([Element.id "outer", Border.width 1, Element.padding 8] ++ inner)
+        [ Element.text "Outer"
+        , Input.button [Element.id "outer-first"]
+            { onPress = Just OpenInner, label = Element.text "Inner" }
+        , Input.button [Element.id "outer-close"]
+            { onPress = Just CloseOuter, label = Element.text "Close" }
+        ]
+
+
+innerDialog : Element Msg
+innerDialog =
+    Element.column [Element.id "inner", Border.width 1, Element.padding 8]
+        [Input.button [Element.id "inner-close"]
+            { onPress = Just CloseInner, label = Element.text "Close inner" }
+        ]

@@ -13,7 +13,8 @@ headless Chrome.
 
 ## Steps
 
-1. **Start.** A `punk.toml` with `[app]`, `name` and `platform = "browser"`,
+1. **Start.** `punk new browser <name>` (a small form), or a `punk.toml`
+   with `[app]`, `name` and `platform = "browser"`,
    and `src/Main.punk` with `module Main exposing (Model, Msg, main)` and
    `main = { init = init, update = update, view = view, subscriptions = subscriptions }`.
    Import what you use with `as`: `import Platform.Element as Element`,
@@ -29,17 +30,25 @@ headless Chrome.
    `Input.labelHidden "..."` when it must not show.
 4. **Ids.** `Element.id "save"` is `punk-app-save` in the DOM; only
    `[A-Za-z0-9_-]` is kept. `Cmd.focus "save"` and tests use the short name.
-5. **No escape hatch.** There is no HTML, no URL, no inline style or
+   Give the items of a list that changes order an id each: an item with
+   an id keeps its DOM element, and its focus, when it moves.
+5. **Dialogs.** `Element.inFront` with a button or input in it is a
+   dialog, as in the terminal: focus goes in, Tab stays in, the page
+   behind is inert, and focus returns when it closes. Close it from
+   `Sub.onKey` (`Esc`) and from its buttons.
+6. **No escape hatch.** There is no HTML, no URL, no inline style or
    script: every string is text. Don't build markup in a `Str`.
-6. **Effects.** None yet: `[capabilities]` and `[limits]` are errors.
+7. **Effects.** None yet: `[capabilities]` and `[limits]` are errors.
    `Cmd.focus`, `Cmd.blur`, `Sub.onKey` and `Clock.every` are what the
    platform has.
-7. **Build and serve.** `punk build` writes `build/` (`app.wasm`,
-   `index.html` with a strict Content-Security-Policy, `start.mjs`,
-   `browser.mjs`, `browser.css`). Serve it as static files, e.g.
-   `python3 -m http.server --directory build`. `punk test` runs the
+8. **Build and serve.** `punk build` writes `build/` (`app.wasm`,
+   `index.html` with a strict Content-Security-Policy, `_headers` with the
+   same policy as HTTP headers, `start.mjs`, `browser.mjs`, `browser.css`).
+   Serve it as static files, e.g. `python3 -m http.server --directory build`;
+   a host that reads `_headers` (Netlify, Cloudflare Pages) sends the
+   headers, any other server should send them too. `punk test` runs the
    `expect`s; there is no `punk run`.
-8. **Check** with `punk fmt`, `punk check --json src/Main.punk` and
+9. **Check** with `punk fmt`, `punk check --json src/Main.punk` and
    `punk test`, then click through the page.
 
 ## Limits

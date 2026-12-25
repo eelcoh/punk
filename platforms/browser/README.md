@@ -6,7 +6,11 @@ An `Element` + TEA app as a web page ([ADR 0027](../../docs/adr/0027-shared-elem
 
 - `app.wasm`: the app (`main.roc` here) linked with the host;
 - `index.html`, `start.mjs`: a page with a strict Content-Security-Policy
-  that loads the app;
+  that loads the app (`shim/index.html` with the policy and title filled in
+  by `browserPolicy` in `src/punk/project_cli.zig`);
+- `_headers`: the same policy as HTTP headers, plus `frame-ancestors`,
+  `nosniff`, `no-referrer` and `same-origin`, in the format of Netlify and
+  Cloudflare Pages;
 - `browser.mjs`, `browser.css`: the fixed DOM shim (`shim/`).
 
 The pieces:
@@ -28,8 +32,11 @@ The pieces:
   `style.setProperty`, ids get the prefix `punk-app-`, and handlers are
   only `addEventListener`.
 
-`test/browser.sh` builds `examples/browser-counter` and the injection
-fixture `test/browser/hostile`, and checks them in headless Chrome.
+`test/browser.sh` builds `examples/browser-counter`, the injection fixture
+`test/browser/hostile`, the reordered list `test/browser/reorder`, and the
+conformance fixtures of `test/ui` (inputs, nested-edit, layout) as browser
+apps, and checks them in headless Chrome with real key presses
+(`test/browser/run.mjs` sends them over the DevTools protocol).
 
 ## The spike
 

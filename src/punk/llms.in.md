@@ -28,6 +28,7 @@ Everything not listed there works as in Elm.
 | `punk new server hello-http` | An HTTP server with a JSON endpoint, no database, and its own `AGENTS.md` and skills. |
 | `punk new server --db postgres notes` | A server with Postgres wiring, migrations and database-backed simulations. |
 | `punk new text greeter` | A text module: one pure `run : Str -> Str` as WebAssembly, with a JavaScript loader. |
+| `punk new browser hello` | A browser app: an `Element` page (a small form) as WebAssembly, served as static files. |
 | `punk new package my-library` | A new library with a package manifest, a starter module, an API test and agent instructions. |
 
 Work in this loop: write the file, `punk fmt` it, `punk check --json` it, fix
@@ -1485,15 +1486,22 @@ view model =
         ]
 ```
 
+An `Element.inFront` with a button or input in it is a dialog: focus goes
+in, Tab stays in, the page behind is inert, and focus returns when it
+closes. Give the items of a list that changes order an `Element.id`, so each
+keeps its DOM element (and focus) when it moves.
+
 `Platform.Cmd` has `Cmd.none`, `Cmd.batch`, `Cmd.focus "id"` and
 `Cmd.blur`; `Platform.Sub` has `Sub.onKey` and `Clock.every`. A browser app
 has no effects yet, so `punk.toml` has no `[capabilities]` or `[limits]`
 (HTTP and storage come with their own capabilities later). `punk build`
 writes `build/` with `app.wasm`, `index.html` (with a strict
-Content-Security-Policy), `start.mjs`, `browser.mjs` and `browser.css`:
+Content-Security-Policy), `_headers` (the same policy as HTTP headers, for
+Netlify and Cloudflare Pages), `start.mjs`, `browser.mjs` and `browser.css`:
 serve that folder as static files. `punk test` runs the `expect`s; there is
-no `punk run`. `opt = "size"` under `[app]` works as for a text module. See
-`examples/browser-counter` and the skill `punk-browser-app`.
+no `punk run`. `opt = "size"` under `[app]` works as for a text module. `punk new
+browser <name>` starts one (a small form). See `examples/browser-counter`
+and the skill `punk-browser-app`.
 
 ### The tui platform
 

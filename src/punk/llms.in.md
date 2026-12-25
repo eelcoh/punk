@@ -228,6 +228,52 @@ Roc's sized numbers `U8 U16 U32 U64 I8 I16 I32 I64 F32 F64 Dec`.
 Your own types, tuples, records, lists and strings support `==` and can be
 `Dict` keys and `Set` members: `Dict (Int, Int) Int` is the usual grid.
 
+### Extensible records
+
+As in Elm, extensible records let functions read common fields from any record
+that has them, and update those fields while preserving the caller's extra
+fields. They work across modules:
+
+```punk
+type alias Named a =
+    { a | name : Str }
+
+
+greet : { a | name : Str } -> Str
+greet r =
+    "Hello, ${r.name}!"
+
+
+bump : { a | count : Int } -> { a | count : Int }
+bump r =
+    { r | count = r.count + 1 }
+
+
+addCount : Int -> { a | count : Int } -> { a | count : Int }
+addCount n r =
+    { r | count = r.count + n }
+
+
+summary : { a | name : Str, count : Int } -> Str
+summary r =
+    "${r.name}: ${String.fromInt r.count}"
+
+
+sameName : { a | name : Str } -> { b | name : Str } -> Bool
+sameName left right =
+    left.name == right.name
+```
+
+Extend an alias by applying it to a record type: `type alias User = Named { email : Str, count : Int }`.
+Use separate row variables (`a`, `b`) when two arguments may have different
+extra fields; reusing `a` forces both records to have the same shape.
+
+Limits and errors today:
+
+- Record updates cannot add new fields (`You cannot add new fields to a record with the record update syntax.`) or change a field's type (`You cannot change the type of a record field with the record update syntax.`).
+- Missing fields and wrong field types fail at the call site with `type mismatch` (and `Hint: This record is missing the field: ...` when a field is absent).
+- Record destructuring patterns (`{ name }`) are currently closed and cannot match extensible records (and `{ name, .. }` is rejected by the parser); bind the record (`r`) and read `r.name` instead (tracked in #482).
+
 ### Numbers and characters
 
 A number literal gets its type from where it is used; give a top-level
@@ -1946,6 +1992,16 @@ The smallest one; `examples/library/src/Main.punk` is crossload's
 library view (sorting, marking, searching), with its tests on ambit's sim.
 
 @@example counter/src/Main.punk@@
+
+### Extensible records across modules
+
+`Records.punk` exports read and update functions over extensible records.
+
+@@example cookbook/extensible-records/src/Records.punk@@
+
+`Main.punk` imports them and calls them on two record types with different extra fields, preserving those fields across updates.
+
+@@example cookbook/extensible-records/src/Main.punk@@
 
 ## Style
 

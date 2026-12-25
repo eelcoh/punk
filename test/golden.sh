@@ -438,6 +438,163 @@ check_shadowing() {
 check_shadowing shadowing 8:5 'message = "inner"'
 check_shadowing parameter-shadowing 7:8 'render message ='
 
+# Extensible records across modules (#55): inline expects in both modules, and
+# negative cases verifying the diagnostics reported today.
+for f in cookbook/extensible-records/src/Records.punk cookbook/extensible-records/src/Main.punk; do
+    if "$roc" test "examples/$f" >"$work/ext-test.out" 2>&1; then
+        echo "ok   test $f"
+        passed=$((passed + 1))
+    else
+        echo "FAIL test $f"
+        cat "$work/ext-test.out"
+        failed=$((failed + 1))
+    fi
+done
+
+ext_dir="$work/extensible-records"
+mkdir -p "$ext_dir/src"
+cp examples/cookbook/extensible-records/punk.toml "$ext_dir/"
+cp examples/cookbook/extensible-records/src/Records.punk "$ext_dir/src/"
+cat >>"$ext_dir/src/Records.punk" <<'EOF'
+
+
+sameShape : { a | name : Str } -> { a | name : Str } -> Bool
+sameShape left right =
+    left.name == right.name
+EOF
+sed -i 's/, summary$/, sameShape, summary/' "$ext_dir/src/Records.punk"
+
+check_extensible_err() {
+    name=$1
+    shift
+    cat >"$ext_dir/src/Main.punk"
+    if "$roc" check "$ext_dir/src/Main.punk" >"$work/ext-$name.out" 2>&1; then
+        echo "FAIL extensible-records $name: expected check error"
+        failed=$((failed + 1))
+        return
+    fi
+    for needle in "$@"; do
+        if ! grep -qF -- "$needle" "$work/ext-$name.out"; then
+            echo "FAIL extensible-records $name: missing '$needle'"
+            cat "$work/ext-$name.out"
+            failed=$((failed + 1))
+            return
+        fi
+    done
+    echo "ok   extensible-records $name"
+    passed=$((passed + 1))
+}
+
+check_extensible_err missing-field-read \
+    'type mismatch' '{ _a | name : Str }' 'Hint: This record is missing the field: name' <<'EOF'
+module Main exposing (main!)
+
+import Platform.Stdout as Stdout
+import Records
+
+
+main! _ =
+    Stdout.line! (Records.greet { title = "Elements" })
+EOF
+
+check_extensible_err missing-field-update \
+    'type mismatch' '{ _a | count : Int }' 'Hint: This record is missing the field: count' <<'EOF'
+module Main exposing (main!)
+
+import Platform.Stdout as Stdout
+import Records
+
+
+main! _ =
+    updated =
+        Records.bump { name = "Ada" }
+
+    Stdout.line! updated.name
+EOF
+
+check_extensible_err wrong-field-type-read \
+    'type mismatch' 'Other code expects this to have the type:' 'Str' <<'EOF'
+module Main exposing (main!)
+
+import Platform.Stdout as Stdout
+import Records
+
+
+main! _ =
+    Stdout.line! (Records.greet { name = 42, extra = True })
+EOF
+
+check_extensible_err wrong-field-type-update \
+    'type mismatch' 'The type was determined to be:' 'Int' <<'EOF'
+module Main exposing (main!)
+
+import Platform.Stdout as Stdout
+import Records
+
+
+main! _ =
+    updated =
+        Records.bump { count = "one", extra = True }
+
+    Stdout.line! updated.count
+EOF
+
+check_extensible_err change-field-type-on-update \
+    'type mismatch' 'You cannot change the type of a record field with the record update' <<'EOF'
+module Main exposing (main!)
+
+import Platform.Stdout as Stdout
+
+
+changeType : { a | count : Int } -> { a | count : Str }
+changeType r =
+    { r | count = String.fromInt r.count }
+
+
+main! _ =
+    updated =
+        changeType { count = 1, name = "Ada" }
+
+    Stdout.line! "${updated.name}: ${updated.count}"
+EOF
+
+check_extensible_err add-unlisted-field-on-update \
+    'type mismatch' 'This record does not have a field named count.' 'You cannot add new fields to a record with the record update syntax.' <<'EOF'
+module Main exposing (main!)
+
+import Platform.Stdout as Stdout
+
+
+badUpdate : { a | name : Str } -> { a | name : Str }
+badUpdate r =
+    { r | count = 1 }
+
+
+main! _ =
+    updated =
+        badUpdate { name = "Ada", count = 0 }
+
+    Stdout.line! updated.name
+EOF
+
+check_extensible_err same-row-var-different-records \
+    'type mismatch' 'The first and second arguments of this call' '{ a | name : Str }, { a | name : Str } -> Bool' <<'EOF'
+module Main exposing (main!)
+
+import Platform.Stdout as Stdout
+import Records
+
+
+main! _ =
+    user =
+        { name = "Ada", email = "ada@example.com" }
+
+    book =
+        { name = "Elements", pages = 300 }
+
+    Stdout.line! (Str.inspect (Records.sameShape user book))
+EOF
+
 # Every other app in examples/ (single-file or punk.toml CLI) needs at least
 # one case in test/golden/cases.txt and must pass `punk check`.
 cli_apps=$( (cd examples &&

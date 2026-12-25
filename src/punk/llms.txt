@@ -229,6 +229,52 @@ Roc's sized numbers `U8 U16 U32 U64 I8 I16 I32 I64 F32 F64 Dec`.
 Your own types, tuples, records, lists and strings support `==` and can be
 `Dict` keys and `Set` members: `Dict (Int, Int) Int` is the usual grid.
 
+### Extensible records
+
+As in Elm, extensible records let functions read common fields from any record
+that has them, and update those fields while preserving the caller's extra
+fields. They work across modules:
+
+```punk
+type alias Named a =
+    { a | name : Str }
+
+
+greet : { a | name : Str } -> Str
+greet r =
+    "Hello, ${r.name}!"
+
+
+bump : { a | count : Int } -> { a | count : Int }
+bump r =
+    { r | count = r.count + 1 }
+
+
+addCount : Int -> { a | count : Int } -> { a | count : Int }
+addCount n r =
+    { r | count = r.count + n }
+
+
+summary : { a | name : Str, count : Int } -> Str
+summary r =
+    "${r.name}: ${String.fromInt r.count}"
+
+
+sameName : { a | name : Str } -> { b | name : Str } -> Bool
+sameName left right =
+    left.name == right.name
+```
+
+Extend an alias by applying it to a record type: `type alias User = Named { email : Str, count : Int }`.
+Use separate row variables (`a`, `b`) when two arguments may have different
+extra fields; reusing `a` forces both records to have the same shape.
+
+Limits and errors today:
+
+- Record updates cannot add new fields (`You cannot add new fields to a record with the record update syntax.`) or change a field's type (`You cannot change the type of a record field with the record update syntax.`).
+- Missing fields and wrong field types fail at the call site with `type mismatch` (and `Hint: This record is missing the field: ...` when a field is absent).
+- Record destructuring patterns (`{ name }`) are currently closed and cannot match extensible records (and `{ name, .. }` is rejected by the parser); bind the record (`r`) and read `r.name` instead (tracked in #482).
+
 ### Numbers and characters
 
 A number literal gets its type from where it is used; give a top-level
@@ -3594,6 +3640,144 @@ view model =
             ]
             (Element.text (String.fromInt model.count))
         ]
+```
+
+### Extensible records across modules
+
+`Records.punk` exports read and update functions over extensible records.
+
+```punk
+module Records exposing
+    ( Named
+    , addCount
+    , bump
+    , greet
+    , sameName
+    , summary
+    )
+
+
+{-| An extensible record alias: any record that has a `name : Str` field. -}
+type alias Named a =
+    { a | name : Str }
+
+
+{-| Read a common field from any record that has `name : Str`. -}
+greet : { a | name : Str } -> Str
+greet r =
+    "Hello, ${r.name}!"
+
+
+{-| Update a field while preserving every extra field the caller's record has. -}
+bump : { a | count : Int } -> { a | count : Int }
+bump r =
+    { r | count = r.count + 1 }
+
+
+{-| Multi-argument update that works in pipelines (`record |> addCount 2`). -}
+addCount : Int -> { a | count : Int } -> { a | count : Int }
+addCount n r =
+    { r | count = r.count + n }
+
+
+{-| Require more than one field on the caller's record. -}
+summary : { a | name : Str, count : Int } -> Str
+summary r =
+    "${r.name}: ${String.fromInt r.count}"
+
+
+{-| Separate row variables (`a`, `b`) allow two records with different extra fields. -}
+sameName : { a | name : Str } -> { b | name : Str } -> Bool
+sameName left right =
+    left.name == right.name
+
+
+expect greet { name = "Ada", role = "author" } == "Hello, Ada!"
+
+
+expect (bump { count = 1, label = "visits" }).label == "visits"
+
+
+expect (bump { count = 1, label = "visits" }).count == 2
+
+
+expect sameName { name = "Ada", role = "author" } { name = "Ada", pages = 300 }
+```
+
+`Main.punk` imports them and calls them on two record types with different extra fields, preserving those fields across updates.
+
+```punk
+module Main exposing (main!)
+
+import Platform.Stdout as Stdout
+import Records exposing (Named, addCount, bump, greet)
+
+
+type alias User =
+    Named { email : Str, count : Int }
+
+
+type alias Book =
+    { name : Str, pages : Int, count : Int }
+
+
+describeNamed : Named a -> Str
+describeNamed r =
+    greet r
+
+
+main! _ =
+    user : User
+    user =
+        { name = "Ada", email = "ada@example.com", count = 1 }
+
+    book : Book
+    book =
+        { name = "Elements", pages = 300, count = 5 }
+
+    bumpedUser =
+        bump user
+
+    bumpedBook =
+        book |> addCount 2
+
+    Stdout.line! (greet user)
+    Stdout.line! (greet book)
+    Stdout.line! (describeNamed book)
+    Stdout.line! "${bumpedUser.email} -> ${String.fromInt bumpedUser.count}"
+    Stdout.line! "${String.fromInt bumpedBook.pages} -> ${String.fromInt bumpedBook.count}"
+    Stdout.line! (Records.summary bumpedUser)
+    Stdout.line! (Str.inspect (Records.sameName user book))
+
+
+expect greet
+    { name = "Ada"
+    , email = "ada@example.com"
+    , count = 1
+    }
+    == "Hello, Ada!"
+
+
+expect greet { name = "Elements", pages = 300, count = 5 } == "Hello, Elements!"
+
+
+expect (bump { name = "Ada", email = "ada@example.com", count = 1 }).email == "ada@example.com"
+
+
+expect (bump { name = "Ada", email = "ada@example.com", count = 1 }).count == 2
+
+
+expect ({ name = "Elements", pages = 300, count = 5 } |> addCount 2).pages == 300
+
+
+expect ({ name = "Elements", pages = 300, count = 5 } |> addCount 2).count == 7
+
+
+expect Records.sameName
+    { name = "Ada"
+    , email = "a@b"
+    }
+    { name = "Ada", pages = 300 }
 ```
 
 ## Style

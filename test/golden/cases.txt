@@ -42,3 +42,4 @@ platform/io-missing     platform/io.punk            -           does-not-exist.t
 platform/lines          platform/lines.punk         lines.txt   numbered.txt
 platform/caps           platform/caps.punk          -           out.txt
 hermit/hello            hermit/hello.punk
+cookbook/extensible-records cookbook/extensible-records/src/Main.punk

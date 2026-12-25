@@ -2647,6 +2647,155 @@ test "fmt: a bracket continued at column 1 gets no blank lines (#261)" {
     );
 }
 
+test "fmt: parenthesised multi-line if, case, fn and fold as arguments (#466)" {
+    // Exact example from #466: unchanged.
+    const issue_example =
+        \\module A exposing (f)
+        \\
+        \\
+        \\f : Bool -> Str
+        \\f read =
+        \\    String.toUpper
+        \\        (if read then
+        \\            "yes"
+        \\
+        \\         else
+        \\            "no"
+        \\        )
+        \\
+    ;
+    try checkFormat(issue_example, issue_example);
+
+    // (if ...) with else if, multi-line condition (already aligned and with
+    // `then` on condition line), local bindings, nested (if ...), 2-space
+    // indent, and extra space after `(`.
+    const if_variants =
+        \\f : Bool -> Bool -> Str
+        \\f a b =
+        \\    String.toUpper
+        \\        (if a && b then
+        \\            "both"
+        \\
+        \\         else if a then
+        \\            label =
+        \\                "only a"
+        \\
+        \\            label
+        \\
+        \\         else
+        \\            String.trim
+        \\                (if b then
+        \\                    "only b"
+        \\
+        \\                 else
+        \\                    "none"
+        \\                )
+        \\        )
+        \\
+        \\
+        \\g : Bool -> Bool -> Str
+        \\g a b =
+        \\    String.toUpper
+        \\        (if a
+        \\            && b
+        \\         then
+        \\            "both"
+        \\
+        \\         else
+        \\            "no"
+        \\        )
+        \\
+    ;
+    try checkFormat(if_variants, if_variants);
+
+    try checkFormat(
+        \\g a b =
+        \\  String.toUpper
+        \\    ( if a
+        \\        && b then
+        \\        "both"
+        \\
+        \\      else
+        \\        "no"
+        \\    )
+        \\
+    ,
+        \\g a b =
+        \\    String.toUpper
+        \\        (if a
+        \\            && b
+        \\         then
+        \\            "both"
+        \\
+        \\         else
+        \\            "no"
+        \\        )
+        \\
+    );
+
+    // (case ...) as an argument: inline `of` (with local binding) and
+    // multi-line subject with aligned `of`.
+    const case_variants =
+        \\h : Maybe Str -> Str
+        \\h m =
+        \\    String.toUpper
+        \\        (case m of
+        \\            Just s ->
+        \\                trimmed =
+        \\                    String.trim s
+        \\
+        \\                trimmed
+        \\
+        \\            Nothing ->
+        \\                "none"
+        \\        )
+        \\
+        \\
+        \\k : Maybe Str -> Str
+        \\k m =
+        \\    String.toUpper
+        \\        (case
+        \\            m
+        \\         of
+        \\            Just s ->
+        \\                s
+        \\
+        \\            Nothing ->
+        \\                "none"
+        \\        )
+        \\
+    ;
+    try checkFormat(case_variants, case_variants);
+
+    // (fn ...) with local bindings (punk's equivalent of let ... in) and
+    // (fold ...) block form as arguments.
+    const fn_and_fold =
+        \\m : List Str -> List Str
+        \\m xs =
+        \\    List.map
+        \\        (fn s =
+        \\            trimmed =
+        \\                String.trim s
+        \\
+        \\            String.toUpper trimmed
+        \\        )
+        \\        xs
+        \\
+        \\
+        \\total : List Int -> Int
+        \\total xs =
+        \\    max 0
+        \\        (fold x in xs into acc = 0
+        \\            next =
+        \\                acc + x
+        \\
+        \\            next
+        \\        )
+        \\
+    ;
+    try checkFormat(fn_and_fold, fn_and_fold);
+}
+
 test "fmt: a syntax error leaves the file alone" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -3907,7 +4056,7 @@ test "fixes: the platform modules list is what the platforms expose" {
 
 test "fixes: the cases fuzzing found are translated or refused, and formatted" {
     const fuzz = @import("fuzz.zig");
-    const names = [_][]const u8{ "header-multiline-string", "interpolation-fix", "fmt-string-width", "fmt-empty-span" };
+    const names = [_][]const u8{ "header-multiline-string", "interpolation-fix", "fmt-string-width", "fmt-empty-span", "fmt-paren-arg" };
     for (names) |name| {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();

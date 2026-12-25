@@ -1,0 +1,259 @@
+module Main exposing (main)
+
+{-| Requests over HTTP (ADR 0030), for test/browser.sh: a URL typed into
+the input, a button per kind of request, and what came back.
+-}
+
+import Platform.Border as Border
+import Platform.Cmd as Cmd
+import Platform.Element as Element
+import Platform.Http as Http
+import Platform.Input as Input
+import Platform.RemoteData as RemoteData exposing (RemoteData(..), WebData)
+import Platform.Sub as Sub
+import Json.Decode as D
+
+
+type alias Item =
+    { name : Str, count : Int }
+
+
+type alias Model =
+    { url : Str
+    , result : WebData Str
+    , items : WebData (List Item)
+    , sent : Int
+    }
+
+
+type Msg
+    = Url Str
+    | GetText
+    | GetJson
+    | Post
+    | Slow
+    | Many
+    | Forbidden
+    | GotText (WebData Str)
+    | GotItems (WebData (List Item))
+    | GotNothing (WebData {})
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.none
+
+
+init : (Model, Cmd Msg)
+init =
+    ( { url = "/api/text", result = NotAsked, items = Loading, sent = 0 }
+    , Http.get
+        { url = "/api/items"
+        , expect = Http.expectJson GotItems (D.parse items)
+        }
+    )
+
+
+items : D.Decoder (List Item)
+items =
+    D.list
+        (D.map2
+            (fn name count = { name = name, count = count })
+            (D.field "name" D.string)
+            (D.field "count" D.int)
+        )
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        Url url ->
+            ({ model | url = url }, Cmd.none)
+
+        GetText ->
+            ( { model | result = Loading }
+            , Http.get { url = model.url, expect = Http.expectString GotText }
+            )
+
+        GetJson ->
+            ( { model | items = Loading }
+            , Http.get
+                { url = model.url
+                , expect = Http.expectJson GotItems (D.parse items)
+                }
+            )
+
+        Post ->
+            ( { model | result = Loading }
+            , Http.request
+                { method = "PUT"
+                , headers =
+                    [ Http.header "X-Test" "yes"
+                    , Http.header "Authorization" "Bearer abc"
+                    ]
+                , url = model.url
+                , body = Http.stringBody "text/plain" "hello, ünïcode"
+                , expect = Http.expectString GotText
+                , timeout = Nothing
+                }
+            )
+
+        Slow ->
+            ( { model | result = Loading }
+            , Http.request
+                { method = "GET"
+                , headers = []
+                , url = model.url
+                , body = Http.emptyBody
+                , expect = Http.expectString GotText
+                , timeout = Just 300
+                }
+            )
+
+        Many ->
+            ( { model | sent = 0 }
+            , Cmd.batch
+                (List.repeat
+                    70
+                    (Http.get
+                        { url = model.url
+                        , expect = Http.expectWhatever GotNothing
+                        }
+                    )
+                )
+            )
+
+        Forbidden ->
+            ( { model | result = Loading }
+            , Http.request
+                { method = "GET"
+                , headers = [Http.header "Cookie" "a=b"]
+                , url = model.url
+                , body = Http.emptyBody
+                , expect = Http.expectString GotText
+                , timeout = Nothing
+                }
+            )
+
+        GotText result ->
+            ({ model | result = result }, Cmd.none)
+
+        GotItems result ->
+            ({ model | items = result }, Cmd.none)
+
+        GotNothing result ->
+            ( { model
+                | sent = model.sent + 1
+                , result =
+                    RemoteData.map (fn _ = "") result
+                        |> RemoteData.mapError identityError
+                        |> keepFailure model.result
+                }
+            , Cmd.none
+            )
+
+
+{-| Uses `RemoteData.mapError`: the error stays as it is.
+-}
+identityError : Http.Error -> Http.Error
+identityError e =
+    e
+
+
+{-| The last failure of many requests, so the test can see a refusal.
+-}
+keepFailure : WebData Str -> WebData Str -> WebData Str
+keepFailure old new =
+    case new of
+        Failure _ ->
+            new
+
+        _ ->
+            old
+
+
+describe : WebData Str -> Str
+describe data =
+    case data of
+        NotAsked ->
+            "not asked"
+
+        Loading ->
+            "loading"
+
+        Success text ->
+            "ok " ++ text
+
+        Failure err ->
+            "failed " ++ errorName err ++ ": " ++ Http.errorText err
+
+
+errorName : Http.Error -> Str
+errorName err =
+    case err of
+        Http.BadUrl url ->
+            "BadUrl " ++ url
+
+        Http.NotAllowed why ->
+            "NotAllowed " ++ why
+
+        Http.Timeout ->
+            "Timeout"
+
+        Http.NetworkError ->
+            "NetworkError"
+
+        Http.BadStatus status body ->
+            "BadStatus " ++ String.fromInt status ++ " " ++ body
+
+        Http.BadBody why ->
+            "BadBody " ++ why
+
+
+button : Str -> Msg -> Element Msg
+button name msg =
+    Input.button
+        [ Element.id name
+        , Border.width 1
+        ]
+        { onPress = Just msg, label = Element.text name }
+
+
+view : Model -> Element Msg
+view model =
+    Element.column [Element.spacing 8]
+        [ Input.text [Element.id "url"]
+            { onChange = Url
+            , text = model.url
+            , placeholder = Nothing
+            , label = Input.labelLeft [] (Element.text "URL")
+            }
+        , Element.row [Element.spacing 8]
+            [ button "text" GetText
+            , button "json" GetJson
+            , button "put" Post
+            , button "slow" Slow
+            , button "many" Many
+            , button "cookie" Forbidden
+            ]
+        , Element.el
+            [Element.id "result"]
+            (Element.text (describe model.result))
+        , Element.el
+            [Element.id "items"]
+            (Element.text (describe (RemoteData.map showItems model.items)))
+        , Element.el
+            [Element.id "sent"]
+            (Element.text (String.fromInt model.sent))
+        ]
+
+
+showItems : List Item -> Str
+showItems list =
+    String.join
+        ","
+        (List.map (fn i = i.name ++ "=" ++ String.fromInt i.count) list)

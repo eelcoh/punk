@@ -1492,9 +1492,51 @@ closes. Give the items of a list that changes order an `Element.id`, so each
 keeps its DOM element (and focus) when it moves.
 
 `Platform.Cmd` has `Cmd.none`, `Cmd.batch`, `Cmd.focus "id"` and
-`Cmd.blur`; `Platform.Sub` has `Sub.onKey` and `Clock.every`. A browser app
-has no effects yet, so `punk.toml` has no `[capabilities]` or `[limits]`
-(HTTP and storage come with their own capabilities later). `punk build`
+`Cmd.blur`; `Platform.Sub` has `Sub.onKey` and `Clock.every`.
+
+HTTP is Elm's `Http` with the answer as RemoteData (ADR 0030):
+
+```elm
+import Platform.Http as Http
+import Platform.RemoteData as RemoteData exposing (RemoteData(..), WebData)
+import Json.Decode as D
+
+init =
+    ( { items = Loading }
+    , Http.get { url = "/api/items", expect = Http.expectJson GotItems (D.parse (D.list item)) }
+    )
+
+view model =
+    case model.items of
+        NotAsked -> Element.none
+        Loading -> Element.text "Loading…"
+        Failure err -> Element.text (Http.errorText err)
+        Success items -> itemList items
+```
+
+`Http.post { url, body, expect }` and `Http.request { method, headers, url,
+body, expect, timeout }` (timeout in ms, `Nothing` for 30 s) too; bodies are
+`Http.emptyBody`, `Http.jsonBody (E.encode 0 value)` and
+`Http.stringBody mime text`, headers `Http.header name value`. Unlike Elm:
+an `expect` gives a `WebData a` (`RemoteData Http.Error a`), not a
+`Result`; `expectJson` takes `D.parse decoder`; `Http.Error` is `BadUrl Str
+| NotAllowed Str | Timeout | NetworkError | BadStatus Int Str | BadBody
+Str`, where `NotAllowed` is a request the page refused before sending (an
+origin not allowed, a header the browser forbids such as `Cookie`, a body
+over 16 MiB, more than 64 at once) and `BadStatus` carries the body;
+redirects are not followed (`NetworkError`). Every origin the page calls is
+in `punk.toml`:
+
+```toml
+[capabilities.http]
+allow = ["self", "https://api.example.com"]
+```
+
+`"self"` is the page's own origin (a URL such as `"/api/items"`); `http:`
+only for `localhost`, `127.0.0.1` and `[::1]`. A literal URL outside
+`allow` is P501, the page checks every request before it sends it, and the
+page's `connect-src` allows only these. A browser app has no other
+`[capabilities]` and no `[limits]`. `punk build`
 writes `build/` with `app.wasm`, `index.html` (with a strict
 Content-Security-Policy), `_headers` (the same policy as HTTP headers, for
 Netlify and Cloudflare Pages), `start.mjs`, `browser.mjs` and `browser.css`:

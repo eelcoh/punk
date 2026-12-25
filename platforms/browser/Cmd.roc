@@ -6,9 +6,25 @@
 ## (In this file the arguments are in Roc's order: punk passes the command a
 ## function works on last, so `Cmd.map Page cmd` is `map(cmd, Page)` here.)
 ##
-## v1 of the web platform has no work that answers with a message (no
-## `Http`, no storage): those come with #363.
-Cmd(msg) := [None, Focus(Str), Blur, Batch(List(Cmd(msg)))].{
+## Work that answers with a message, such as `Http.get`, comes from its own
+## module and is a `Cmd` like these.
+Cmd(msg) := [None, Focus(Str), Blur, Batch(List(Cmd(msg))), Fetch(Cmd.Request(msg))].{
+
+    ## An HTTP request as `Http` makes it: `timeout` 0 is the default (30 s),
+    ## and `on_reply` turns the shim's answer into a message.
+    Request(msg) : {
+        body : Str,
+        headers : List((Str, Str)),
+        method : Str,
+        mime : Str,
+        on_reply : (U8, U64, Str -> msg),
+        timeout : U64,
+        url : Str,
+    }
+
+    ## An HTTP request (for `Http`).
+    fetch : Cmd.Request(msg) -> Cmd(msg)
+    fetch = |request| Fetch(request)
 
     ## Nothing to do. (A function here, so that it can be a `Cmd` of any
     ## message: punk writes `Cmd.none`.)
@@ -37,20 +53,27 @@ Cmd(msg) := [None, Focus(Str), Blur, Batch(List(Cmd(msg)))].{
         Focus(id) => Focus(id)
         Blur => Blur
         Batch(cmds) => Batch(List.map(cmds, |c| map(c, f)))
+        Fetch(r) => Fetch({ body: r.body, headers: r.headers, method: r.method, mime: r.mime, timeout: r.timeout, url: r.url, on_reply: |outcome, status, body| f((r.on_reply)(outcome, status, body)) })
     }
 
     ## What the shim is told to do, in order: `kind` 3 focuses the element
-    ## `arg`, 4 takes the focus away (the terminal's numbers).
+    ## `arg`, 4 takes the focus away (the terminal's numbers); 5 is an HTTP
+    ## request, which `main.roc` gives an id and writes out.
     Host : { arg : Str, kind : U8 }
 
-    to_host : Cmd(msg) -> List(Cmd.Host)
+    ## The commands in order: those the shim only runs, and the requests
+    ## whose answer comes back.
+    Out(msg) : [Run(Cmd.Host), Request(Cmd.Request(msg))]
+
+    to_host : Cmd(msg) -> List(Cmd.Out(msg))
     to_host = |cmd| collect(cmd, [])
 
-    collect : Cmd(msg), List(Cmd.Host) -> List(Cmd.Host)
+    collect : Cmd(msg), List(Cmd.Out(msg)) -> List(Cmd.Out(msg))
     collect = |cmd, acc| match cmd {
         None => acc
-        Focus(id) => List.append(acc, { arg: id, kind: 3 })
-        Blur => List.append(acc, { arg: "", kind: 4 })
+        Focus(id) => List.append(acc, Run({ arg: id, kind: 3 }))
+        Blur => List.append(acc, Run({ arg: "", kind: 4 }))
         Batch(cmds) => List.fold(cmds, acc, |a, c| collect(c, a))
+        Fetch(r) => List.append(acc, Request(r))
     }
 }

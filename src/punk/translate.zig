@@ -1419,6 +1419,18 @@ pub const Parser = struct {
         return if (t.tag == .eof) "end of file" else t.text;
     }
 
+    /// A record field's name. `expect` is one too, as in Elm's
+    /// `Http.get { url = url, expect = ... }`, when `after` follows it (it
+    /// can't be a pun: there is no value named `expect`).
+    fn fieldName(p: *Parser, after: Tag) Error![]const u8 {
+        if (p.at(.kw_expect)) {
+            const t = p.advance();
+            if (!p.at(after)) return p.errAt(t, "a field named expect needs its {s}, as in {{ expect {s} ... }}: expect is not a value", .{ if (after == .colon) "type" else "value", if (after == .colon) ":" else "=" });
+            return t.text;
+        }
+        return (try p.expect(.lower, "a field name")).text;
+    }
+
     fn expect(p: *Parser, tag: Tag, what: []const u8) Error!Token {
         if (!p.at(tag)) {
             const t = p.tok();
@@ -2023,7 +2035,7 @@ pub const Parser = struct {
         }
         var fields: std.ArrayList(Field) = .empty;
         while (!p.at(.rbrace)) {
-            const name = (try p.expect(.lower, "a field name")).text;
+            const name = try p.fieldName(.equals);
             var value: ?*Expr = null;
             if (p.at(.equals)) {
                 _ = p.advance();
@@ -2466,7 +2478,7 @@ pub const Parser = struct {
                 defer p.leaveBrackets(s);
                 var fields: std.ArrayList(PField) = .empty;
                 while (!p.at(.rbrace)) {
-                    const name = (try p.expect(.lower, "a field name")).text;
+                    const name = try p.fieldName(.equals);
                     var sub: ?*Pattern = null;
                     if (p.at(.equals)) {
                         _ = p.advance();
@@ -2637,7 +2649,7 @@ pub const Parser = struct {
                 }
                 var fields: std.ArrayList(TField) = .empty;
                 while (!p.at(.rbrace)) {
-                    const name = (try p.expect(.lower, "a field name")).text;
+                    const name = try p.fieldName(.colon);
                     _ = try p.expect(.colon, "':' after the field name");
                     try fields.append(p.a, .{ .name = name, .ty = try p.parseTypeNoComma() });
                     if (!p.at(.comma)) break;
@@ -2676,6 +2688,26 @@ pub fn snake(a: Allocator, name: []const u8) Allocator.Error![]const u8 {
         } else try out.append(a, c);
     }
     return out.items;
+}
+
+/// The words Roc reserves (`tokenize.zig`'s keywords): a record field
+/// with one of these names gets a `_` after it in Roc, so that a punk
+/// record can have Elm's field names (`Http.get { url, expect }`).
+const roc_keywords = std.StaticStringMap(void).initComptime(.{
+    .{"and"},       .{"app"},      .{"as"},         .{"crash"},  .{"dbg"},       .{"else"},
+    .{"expect"},    .{"exposes"},  .{"exposing"},   .{"for"},    .{"generates"}, .{"has"},
+    .{"hosted"},    .{"if"},       .{"implements"}, .{"import"}, .{"imports"},   .{"in"},
+    .{"interface"}, .{"match"},    .{"module"},     .{"or"},     .{"package"},   .{"packages"},
+    .{"platform"},  .{"provides"}, .{"requires"},   .{"return"}, .{"targets"},   .{"var"},
+    .{"where"},     .{"while"},    .{"with"},       .{"break"},
+});
+
+/// A record field's name in Roc: snake_case, and a word Roc reserves
+/// with a `_` after it (`expect` is `expect_`).
+pub fn fieldName(a: Allocator, name: []const u8) Allocator.Error![]const u8 {
+    const roc = try snake(a, name);
+    if (roc_keywords.has(roc)) return std.fmt.allocPrint(a, "{s}_", .{roc});
+    return roc;
 }
 
 /// Qualified lower names: only the last segment is converted (List.keepIf -> List.keep_if).
@@ -3491,7 +3523,7 @@ pub const Emitter = struct {
                 for (r.fields, 0..) |f, i| {
                     if (i > 0) try pat.appendSlice(e.a, ", ");
                     const n = try std.fmt.allocPrint(e.a, "{s}{d}", .{ prefix, i + 1 });
-                    try pat.print(e.a, "{s}: {s}", .{ try snake(e.a, f.name), n });
+                    try pat.print(e.a, "{s}: {s}", .{ try fieldName(e.a, f.name), n });
                     try names.append(e.a, n);
                     try types.append(e.a, f.ty);
                 }
@@ -4026,6 +4058,9 @@ pub const Emitter = struct {
             // A type with the module's name is the module itself in Roc, which
             // the import brings without exposing it (#371).
             if (iface) |i| if (i.kind == .punk and i.own_nested == null and std.ascii.isUpper(name[0]) and std.mem.eql(u8, name, lastSegment(parsed.module)) and i.types.contains(name)) continue;
+            // The same for a platform module that is a type
+            // (`Platform.RemoteData exposing (RemoteData(..))`).
+            if (e.platform_imports.contains(parsed.alias) and std.mem.eql(u8, name, lastSegment(parsed.module))) continue;
             // The module defines it again (emitReexports).
             if (e.reexports.get(name)) |alias| if (std.mem.eql(u8, alias, parsed.alias)) continue;
             if (list.items.len > 0) try list.appendSlice(e.a, ", ");
@@ -5129,7 +5164,7 @@ pub const Emitter = struct {
             .field => |f| {
                 try e.emitAtomic(f.target);
                 try e.w(".");
-                try e.wFrom(f.name, try snake(e.a, f.name));
+                try e.wFrom(f.name, try fieldName(e.a, f.name));
             },
             .app => |app| try e.emitCall(x, app.func, app.args),
             .binop => |b| {
@@ -5265,7 +5300,7 @@ pub const Emitter = struct {
                 }
                 for (r.fields, 0..) |f, i| {
                     if (i > 0) try e.w(", ");
-                    const name = try snake(e.a, f.name);
+                    const name = try fieldName(e.a, f.name);
                     if (f.value) |v| {
                         try e.w(name);
                         try e.w(": ");
@@ -5353,7 +5388,7 @@ pub const Emitter = struct {
                         try e.w("..");
                         continue;
                     }
-                    try e.wFrom(f.name, try snake(e.a, f.name));
+                    try e.wFrom(f.name, try fieldName(e.a, f.name));
                     if (f.pat) |sub| {
                         try e.w(": ");
                         try e.emitPattern(sub);
@@ -5433,7 +5468,7 @@ pub const Emitter = struct {
                 try e.w("{ ");
                 for (r.fields, 0..) |f, i| {
                     if (i > 0) try e.w(", ");
-                    try e.wFrom(f.name, try snake(e.a, f.name));
+                    try e.wFrom(f.name, try fieldName(e.a, f.name));
                     try e.w(" : ");
                     try e.emitType(f.ty, false);
                 }

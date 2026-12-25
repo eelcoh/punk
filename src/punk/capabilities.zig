@@ -112,7 +112,9 @@ pub const Use = struct {
 
 /// The platform functions that are capabilities, by module and member
 /// (null: every function of the module). Members are as punk writes them.
-const platform_functions = [_]struct { module: []const u8, member: ?[]const u8, kind: Kind }{
+/// `platform` limits an entry to one platform's module, for a module name
+/// two platforms share (`Http`).
+const platform_functions = [_]struct { module: []const u8, member: ?[]const u8, kind: Kind, platform: ?[]const u8 = null }{
     .{ .module = "Clock", .member = null, .kind = .clock },
     .{ .module = "Random", .member = null, .kind = .random },
     // A new id is made from the time and two random numbers.
@@ -142,6 +144,11 @@ const platform_functions = [_]struct { module: []const u8, member: ?[]const u8, 
     .{ .module = "HttpClient", .member = "send!", .kind = .http },
     .{ .module = "HttpClient", .member = "get!", .kind = .http },
     .{ .module = "HttpClient", .member = "post!", .kind = .http },
+    // The browser platform's requests (ADR 0030); the server's `Http` is
+    // the request it answers.
+    .{ .module = "Http", .member = "get", .kind = .http, .platform = "browser" },
+    .{ .module = "Http", .member = "post", .kind = .http, .platform = "browser" },
+    .{ .module = "Http", .member = "request", .kind = .http, .platform = "browser" },
     // The tui platform's host commands, by the name they are given.
     .{ .module = "Command", .member = "define", .kind = .command },
     .{ .module = "Command", .member = "job", .kind = .job },
@@ -156,6 +163,8 @@ const PlatformName = struct {
     module: []const u8,
     /// Set for an exposed function.
     member: ?[]const u8,
+    /// The name the module is imported as (`Http` in `Platform.Http as Http`).
+    alias: []const u8,
 };
 
 /// Finds the module's uses of platform functions, and adds them to
@@ -213,12 +222,12 @@ fn platformNames(a: Allocator, items: []const Item) Allocator.Error![]const Plat
             if (std.mem.eql(u8, f.module, imp.module)) break true;
         } else false;
         if (!known) continue;
-        try out.append(a, .{ .name = imp.alias, .module = imp.module, .member = null });
+        try out.append(a, .{ .name = imp.alias, .module = imp.module, .member = null, .alias = imp.alias });
         const list = imp.exposing orelse continue;
         var exposed = std.mem.tokenizeAny(u8, list, ", \t\r\n");
         while (exposed.next()) |n| {
             if (n.len == 0 or !std.ascii.isLower(n[0])) continue;
-            try out.append(a, .{ .name = n, .module = imp.module, .member = n });
+            try out.append(a, .{ .name = n, .module = imp.module, .member = n, .alias = imp.alias });
         }
     }
     return out.items;
@@ -228,18 +237,25 @@ const Walker = struct {
     e: *Emitter,
     names: []const PlatformName,
 
-    fn resolvePlatform(w: *Walker, name: []const u8) ?struct { module: []const u8, member: []const u8 } {
+    fn resolvePlatform(w: *Walker, name: []const u8) ?struct { module: []const u8, member: []const u8, platform: ?[]const u8 } {
         if (std.mem.findScalarLast(u8, name, '.')) |dot| {
             const prefix = name[0..dot];
             const found = for (w.names) |n| {
                 if (n.member == null and std.mem.eql(u8, n.name, prefix)) break n;
             } else return null;
-            return .{ .module = found.module, .member = name[dot + 1 ..] };
+            return .{ .module = found.module, .member = name[dot + 1 ..], .platform = w.platformOf(found.alias) };
         }
         const found = for (w.names) |n| {
             if (n.member != null and std.mem.eql(u8, n.name, name)) break n;
         } else return null;
-        return .{ .module = found.module, .member = found.member.? };
+        return .{ .module = found.module, .member = found.member.?, .platform = w.platformOf(found.alias) };
+    }
+
+    /// Which of punk's platforms the module imported as `alias` is of
+    /// (null when the translation didn't record it).
+    fn platformOf(w: *Walker, alias: []const u8) ?[]const u8 {
+        const pm = w.e.platform_imports.get(alias) orelse return null;
+        return pm.platform;
     }
 
     fn ident(w: *Walker, name: []const u8) Error!void {
@@ -247,6 +263,7 @@ const Walker = struct {
         for (platform_functions) |f| {
             if (!std.mem.eql(u8, f.module, resolved.module)) continue;
             if (f.member) |m| if (!std.mem.eql(u8, m, resolved.member)) continue;
+            if (f.platform) |p| if (!std.mem.eql(u8, p, resolved.platform orelse "")) continue;
             // Not applied to its name here (`commandCall` handles that).
             try w.e.uses.append(w.e.a, .{ .kind = f.kind, .what = name, .at = name });
         }
@@ -285,11 +302,19 @@ const Walker = struct {
         while (f.* == .paren) f = f.paren;
         if (f.* != .ident) return;
         const resolved = w.resolvePlatform(f.ident) orelse return;
-        if (!std.mem.eql(u8, resolved.module, "HttpClient")) return;
+        const browser = std.mem.eql(u8, resolved.module, "Http") and std.mem.eql(u8, resolved.platform orelse "", "browser");
+        if (!browser and !std.mem.eql(u8, resolved.module, "HttpClient")) return;
         if (args.len == 0) return;
 
         var url_expr: ?*const Expr = null;
-        if (std.mem.eql(u8, resolved.member, "get!") or std.mem.eql(u8, resolved.member, "post!")) {
+        if (browser) {
+            // `Http.get { url = "...", expect = ... }`, and post and request.
+            var a0: *const Expr = args[0];
+            while (a0.* == .paren) a0 = a0.paren;
+            if (a0.* == .record) for (a0.record.fields) |field| {
+                if (std.mem.eql(u8, field.name, "url")) url_expr = field.value;
+            };
+        } else if (std.mem.eql(u8, resolved.member, "get!") or std.mem.eql(u8, resolved.member, "post!")) {
             url_expr = args[0];
         } else if (std.mem.eql(u8, resolved.member, "send!")) {
             var a0: *const Expr = args[0];
@@ -309,10 +334,11 @@ const Walker = struct {
         const raw = ue.string;
         if (raw.len < 2 or raw[0] != '"' or raw[raw.len - 1] != '"' or std.mem.startsWith(u8, raw, "\"\"\"")) return;
         const inner = raw[1 .. raw.len - 1];
-        if (try extractUrlOrigin(w.e.a, inner)) |origin| {
+        const origin = if (browser) try browserUrlOrigin(w.e.a, inner) else try extractUrlOrigin(w.e.a, inner);
+        if (origin) |o| {
             try w.e.uses.append(w.e.a, .{
                 .kind = .http_origin,
-                .name = origin,
+                .name = o,
                 .what = f.ident,
                 .at = raw,
             });
@@ -515,6 +541,10 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     var app_only: ?struct { name: []const u8, line: u32 } = null;
     // The first table that grants an effect, for a text module's error.
     var effects: ?struct { name: []const u8, line: u32 } = null;
+    // The first of those that a browser app may not have (ADR 0030), and
+    // where [capabilities.http] is.
+    var browser_refused: ?struct { name: []const u8, line: u32 } = null;
+    var http_line: u32 = 0;
     for (doc.tables) |t| {
         const known = for (known_tables) |k| {
             if (std.mem.eql(u8, k, t.name)) break true;
@@ -524,6 +554,8 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         if (std.mem.eql(u8, t.name, "app")) app_line = t.line;
         if (app_only == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits") or std.mem.startsWith(u8, t.name, "tui"))) app_only = .{ .name = t.name, .line = t.line };
         if (effects == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits"))) effects = .{ .name = t.name, .line = t.line };
+        if (browser_refused == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits")) and !std.mem.eql(u8, t.name, "capabilities.http")) browser_refused = .{ .name = t.name, .line = t.line };
+        if (std.mem.eql(u8, t.name, "capabilities.http")) http_line = t.line;
         if (std.mem.eql(u8, t.name, "capabilities.postgres")) m.postgres = &.{};
         if (std.mem.eql(u8, t.name, "capabilities.mongo")) m.mongo = &.{};
         if (std.mem.eql(u8, t.name, "capabilities.http")) m.http = &.{};
@@ -611,7 +643,8 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
             if (v != .list) return wrongKind(a, problem, en, "a list of origins, as in [\"https://api.example.com\"]");
             var origins: std.ArrayList([]const u8) = .empty;
             for (v.list) |raw_origin| {
-                const norm = (try normalizeOrigin(a, raw_origin)) orelse {
+                // The page's own origin, for a browser app (checked below).
+                const norm = if (std.mem.eql(u8, raw_origin, "self")) "self" else (try normalizeOrigin(a, raw_origin)) orelse {
                     return invalid(problem, en.line, try std.fmt.allocPrint(a, "\"{s}\" is not an HTTP origin: write scheme and host (and optional port) without a path, query or wildcard, as in \"https://api.example.com\"", .{raw_origin}));
                 };
                 const dup = for (origins.items) |prev| {
@@ -662,10 +695,19 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         // ADR 0007, amendment "a text module platform": one pure function.
         return invalid(problem, t.line, try std.fmt.allocPrint(a, "a text module has no effects, so it has no [{s}]: its run takes text and gives text", .{t.name}));
     };
-    if (effects) |t| if (m.platform) |p| if (std.mem.eql(u8, p, "browser")) {
-        // #297: v1 of the browser platform has no effects (no Http, no storage:
-        // #363), so its page's CSP allows nothing beyond the app itself.
-        return invalid(problem, t.line, try std.fmt.allocPrint(a, "a browser app has no effects yet, so it has no [{s}]", .{t.name}));
+    const browser = std.mem.eql(u8, m.platform orelse "", "browser");
+    if (browser) if (browser_refused) |t| {
+        // ADR 0030: a page may reach the origins in [capabilities.http];
+        // the server's other capabilities and its request limits are no
+        // page's.
+        return invalid(problem, t.line, try std.fmt.allocPrint(a, "a browser app has no [{s}]: what a page may reach is [capabilities.http] allow = [...]", .{t.name}));
+    };
+    if (m.http) |origins| for (origins) |o| {
+        if (std.mem.eql(u8, o, "self")) {
+            if (!browser) return invalid(problem, http_line, "\"self\" is a page's own origin, so only a browser app's allow has it: a server names every origin it calls");
+        } else if (browser and std.mem.startsWith(u8, o, "http://") and !isLoopbackOrigin(o)) {
+            return invalid(problem, http_line, try std.fmt.allocPrint(a, "a browser app calls \"{s}\" over https, not http: only http://localhost, http://127.0.0.1 and http://[::1] (for development) may be http", .{o["http://".len..]}));
+        }
     };
     if (m.opt != null and !std.mem.eql(u8, m.platform orelse "", "text") and !std.mem.eql(u8, m.platform orelse "", "browser")) {
         return invalid(problem, appLine(doc), "[app] opt is for WebAssembly (platform = \"text\" or \"browser\") for now");
@@ -848,6 +890,17 @@ pub fn normalizeOrigin(a: Allocator, raw: []const u8) Allocator.Error!?[]const u
     return try std.fmt.allocPrint(a, "{s}://{s}", .{ scheme, lower_host });
 }
 
+/// `http://localhost`, `http://127.0.0.1` or `http://[::1]`, with any port:
+/// the http origins a browser app may call, for development (ADR 0030).
+fn isLoopbackOrigin(origin: []const u8) bool {
+    const rest = origin["http://".len..];
+    for ([_][]const u8{ "localhost", "127.0.0.1", "[::1]" }) |host| {
+        if (std.mem.eql(u8, rest, host)) return true;
+        if (std.mem.startsWith(u8, rest, host) and rest[host.len] == ':') return true;
+    }
+    return false;
+}
+
 fn parsePort(s: []const u8) ?u16 {
     if (s.len == 0 or s.len > 5 or s[0] == '0') return null;
     for (s) |c| if (!std.ascii.isDigit(c)) return null;
@@ -875,6 +928,14 @@ fn extractUrlOrigin(a: Allocator, url: []const u8) Allocator.Error!?[]const u8 {
     return (try normalizeOrigin(a, origin_raw)) orelse origin_raw;
 }
 
+/// The origin of a literal URL in a browser app's `Http` call: `"self"`
+/// for a URL on the page's own origin (`"/api/matches"`), as `allow`
+/// writes it (ADR 0030).
+fn browserUrlOrigin(a: Allocator, url: []const u8) Allocator.Error!?[]const u8 {
+    if (std.mem.startsWith(u8, url, "/") and !std.mem.startsWith(u8, url, "//")) return "self";
+    return extractUrlOrigin(a, url);
+}
+
 /// Rule P501: every use of the module is in the manifest. The first one
 /// that isn't, in the order of the source, is the error.
 pub fn check(e: *Emitter, m: Manifest) Error!void {
@@ -898,7 +959,10 @@ pub fn check(e: *Emitter, m: Manifest) Error!void {
                 try std.fmt.allocPrint(e.a, "the collection \"{s}\" is in Mongo, and punk.toml has no [capabilities.mongo]: add it, with collections = [\"{s}\"]", .{ u.name, u.name })
             else
                 try std.fmt.allocPrint(e.a, "punk.toml doesn't name the collection \"{s}\": add it to collections under [capabilities.mongo]", .{u.name}),
-            .http => if (m.http != null and m.http.?.len > 0) null else try std.fmt.allocPrint(e.a, "{s} makes outbound HTTP requests, and punk.toml doesn't allow any origins: add [capabilities.http] with allow = [\"https://...\"]", .{u.what}),
+            .http => if (m.http != null and m.http.?.len > 0) null else if (std.mem.eql(u8, m.platform orelse "", "browser"))
+                try std.fmt.allocPrint(e.a, "{s} makes HTTP requests, and punk.toml doesn't allow any origins: add [capabilities.http] with allow = [\"self\"] for the page's own origin, or [\"https://...\"]", .{u.what})
+            else
+                try std.fmt.allocPrint(e.a, "{s} makes outbound HTTP requests, and punk.toml doesn't allow any origins: add [capabilities.http] with allow = [\"https://...\"]", .{u.what}),
             .http_origin => if (m.allowsOrigin(u.name)) null else if (m.http == null)
                 try std.fmt.allocPrint(e.a, "{s} calls \"{s}\", and punk.toml has no [capabilities.http]: add it, with allow = [\"{s}\"]", .{ u.what, u.name, u.name })
             else

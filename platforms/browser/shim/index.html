@@ -4,9 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- punk build fills in the policy (`browserPolicy` in
-     src/punk/project_cli.zig) and writes the same in build/_headers. It is
-     fixed for now; capabilities that reach out will add their origins
-     there. -->
+     src/punk/project_cli.zig) and writes the same in build/_headers. Its
+     connect-src has the origins of [capabilities.http] allow. -->
 <meta http-equiv="Content-Security-Policy" content="@csp@">
 <title>@title@</title>
 <link rel="stylesheet" href="browser.css">

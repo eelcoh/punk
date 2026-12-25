@@ -1284,6 +1284,10 @@ const Resolver = struct {
     fn tagRoc(r: *const Resolver, raw: []const u8) Error![]const u8 {
         const dot = std.mem.findScalarLast(u8, raw, '.') orelse return raw;
         const module = raw[0..dot];
+        // A platform module's tags are Roc's structural tags (`Http.BadUrl`
+        // is `BadUrl`), or tags of its own nominal type, which Roc writes
+        // without the module too (`RemoteData.Success` is `Success`).
+        if (r.e.platform_imports.contains(module)) return raw[dot + 1 ..];
         const iface = r.e.modules.get(module) orelse return raw;
         if (iface.kind != .punk) return raw;
         const ty = iface.tagType(raw[dot + 1 ..]) orelse return raw;

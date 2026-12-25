@@ -575,7 +575,13 @@ Number functions keep Roc's order: `U64.toStr n`, `U64.fromStr s`,
 }
 ```
 
-Positions are 1-based and in the `.punk` file. `code` is stable:
+Positions are 1-based and in the `.punk` file. Each error is a problem of
+its own, with its own `fix`: punk checks every top-level definition, also
+after an error in one before it, so one run lists all of them. Errors in
+the header, the imports or a `table` stop the file at the first. Roc's type
+errors come once punk finds none (as in Elm, first the names, then the
+types), and then for every definition too. A syntax error the parser finds
+(a missing `=`, `crash` outside a test) stops the file. `code` is stable:
 
 | Code | Meaning |
 |------|---------|

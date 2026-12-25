@@ -143,7 +143,37 @@ pub const Diagnostic = struct {
     /// one obvious fix. `punk check --json` gives it as the problem's `fix`,
     /// for an agent or an editor to apply.
     fix: ?Fix = null,
+    /// The errors in other top-level definitions of the same file, after
+    /// this one in source order (#436): punk keeps checking the next
+    /// definition after an error, as Elm does, so that one run shows them.
+    more: []const Diagnostic = &.{},
 };
+
+/// The errors of `found` as one diagnostic: the first in source order,
+/// with the others in `more`. Null when there are none.
+pub fn collected(a: Allocator, found: []Diagnostic) Allocator.Error!?Diagnostic {
+    if (found.len == 0) return null;
+    std.mem.sort(Diagnostic, found, {}, struct {
+        fn lt(_: void, x: Diagnostic, y: Diagnostic) bool {
+            return x.line < y.line or (x.line == y.line and x.col < y.col);
+        }
+    }.lt);
+    var first = found[0];
+    first.more = try a.dupe(Diagnostic, found[1..]);
+    return first;
+}
+
+/// The errors of `x` and `y` (each with its `more`) as one diagnostic.
+fn merged(a: Allocator, x: Diagnostic, y: Diagnostic) Allocator.Error!?Diagnostic {
+    var all: std.ArrayList(Diagnostic) = .empty;
+    for ([_]Diagnostic{ x, y }) |d| {
+        var first = d;
+        first.more = &.{};
+        try all.append(a, first);
+        try all.appendSlice(a, d.more);
+    }
+    return collected(a, all.items);
+}
 
 /// A change to the source: `text` takes the place of the bytes
 /// `start..end` (an insertion when they are equal).
@@ -232,7 +262,17 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
         diag.* = err;
         return error.ParseError;
     }
-    try resolve.checkNames(arena, src, items, diag);
+    // The definitions with a name error are left out of the translation,
+    // so that the translator's own errors in the others show too (#436).
+    var failed: resolve.Failed = .empty;
+    var name_errors: ?Diagnostic = null;
+    resolve.checkNames(arena, src, items, diag, &failed) catch |err| switch (err) {
+        error.ParseError => {
+            name_errors = diag.*;
+            diag.* = .{};
+        },
+        else => return err,
+    };
     try renamePackages(arena, items, resolver);
     const simulations = try exposeSimulations(arena, src, items);
     var queries: std.ArrayList(query.EmittedQuery) = .empty;
@@ -243,8 +283,19 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
         .resolver = resolver,
         .queries = if (emit_query_ir) &queries else null,
         .emit_query_ir = emit_query_ir,
+        .skip = &failed,
     };
-    try e.emitModule(items);
+    e.emitModuleCollecting(items) catch |err| switch (err) {
+        error.ParseError => if (name_errors) |n| {
+            diag.* = (try merged(arena, n, diag.*)).?;
+            return error.ParseError;
+        } else return err,
+        else => return err,
+    };
+    if (name_errors) |n| {
+        diag.* = n;
+        return error.ParseError;
+    }
     // A server app without simulations has none: the platform asks for the list.
     // Imported ones the module defines again (emitReexports).
     if (simulations == .missing and !e.reexports.contains("simulations")) try e.w("\nsimulations = []\n");
@@ -391,7 +442,7 @@ pub fn usesWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: 
     try renamePackages(arena, items, resolver);
     var queries: std.ArrayList(query.EmittedQuery) = .empty;
     var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver, .queries = &queries };
-    try e.emitModule(items);
+    try e.emitModuleCollecting(items);
     try capabilities.collect(&e, items);
     var imports: std.ArrayList([]const u8) = .empty;
     for (items) |item| {
@@ -2668,6 +2719,11 @@ pub const Emitter = struct {
     resolver: ?Resolver = null,
     /// Imported modules punkroc could read, by the name the file uses for them.
     modules: std.StringHashMapUnmanaged(*const Interface) = .empty,
+    /// Errors in top-level definitions so far (#436, `keepGoing`).
+    errors: std.ArrayList(Diagnostic) = .empty,
+    /// Bodies of top-level definitions with a name error
+    /// (`resolve.checkNames`), left out of the translation.
+    skip: ?*const resolve.Failed = null,
     /// The resolver's symbol table (#391): what every name in the module's
     /// expressions refers to. Set in `emitModule` before anything is
     /// written; a name without a symbol is an internal error.
@@ -2934,6 +2990,46 @@ pub const Emitter = struct {
     /// Roc wants a type module instead: `Name := [].{ ... }` with the
     /// definitions inside the block. When the module declares `type Name`,
     /// that type carries the block.
+    /// `emitModule`, reporting the errors of all top-level definitions
+    /// together (#436).
+    fn emitModuleCollecting(e: *Emitter, items: []Item) Error!void {
+        e.emitModule(items) catch |err| {
+            if (err != error.ParseError or e.errors.items.len == 0) return err;
+            // An error outside a definition stops the module; it is
+            // reported with those of the definitions before it.
+            try e.errors.append(e.a, e.diag.*);
+        };
+        if (try collected(e.a, e.errors.items)) |d| {
+            e.diag.* = d;
+            return error.ParseError;
+        }
+    }
+
+    /// Where the walk was before a top-level definition.
+    const Saved = struct { indent: @FieldType(Emitter, "indent"), test_depth: usize, scope: usize };
+
+    fn save(e: *const Emitter) Saved {
+        return .{ .indent = e.indent, .test_depth = e.test_depth, .scope = e.scope.items.len };
+    }
+
+    /// After an error in a top-level definition: keep it, put the walk back
+    /// where it was before the definition (the local names it bound go out
+    /// of scope), and go on with the next definition (#436). Any other
+    /// error stops the module.
+    fn keepGoing(e: *Emitter, err: Error, saved: Saved) Error!void {
+        if (err != error.ParseError) return err;
+        try e.errors.append(e.a, e.diag.*);
+        e.diag.* = .{};
+        e.indent = saved.indent;
+        e.test_depth = saved.test_depth;
+        e.scope.shrinkRetainingCapacity(saved.scope);
+    }
+
+    fn skipped(e: *const Emitter, body: *const Block) bool {
+        const skip = e.skip orelse return false;
+        return skip.contains(body);
+    }
+
     fn emitModule(e: *Emitter, items: []Item) Error!void {
         for (items) |item| switch (item.kind) {
             .type_alias => |t| try e.local_types.put(e.a, t.name, {}),
@@ -3030,14 +3126,14 @@ pub const Emitter = struct {
         return false;
     }
 
-    /// How a type name is written in Roc. A type alias with the name of its
-    /// module (`Grid` in `module Grid`) becomes `GridAlias`, because in Roc
-    /// the module itself is the type `Grid`.
     /// The resolver's type table; its absence is an internal error.
     pub fn typeTable(e: *Emitter, at: []const u8) Error!*const resolve.Types {
         return e.types orelse e.errAtText(at, "internal error (#391): the translator has no type table");
     }
 
+    /// How a type name is written in Roc. A type alias with the name of its
+    /// module (`Grid` in `module Grid`) becomes `GridAlias`, because in Roc
+    /// the module itself is the type `Grid`.
     fn rocTypeName(e: *Emitter, n: []const u8) Error![]const u8 {
         if (!e.local_types.contains(n)) if (elm.typeName(n)) |roc| return roc;
         if (e.own_alias) |own| if (std.mem.eql(u8, n, own)) return std.fmt.allocPrint(e.a, "{s}Alias", .{n});
@@ -3086,7 +3182,10 @@ pub const Emitter = struct {
                     try e.w(" : ");
                     try e.emitType(an.ty, false);
                 },
-                .def => |d| try e.emitDef(d.pat, d.body),
+                .def => |d| if (!e.skipped(d.body)) {
+                    const saved = e.save();
+                    e.emitDef(d.pat, d.body) catch |err| try e.keepGoing(err, saved);
+                },
                 .type_alias => |ta| {
                     try e.emitTypeHead(try e.rocTypeName(ta.name), ta.params);
                     try e.w(" : ");

@@ -62,6 +62,7 @@ run_compiler() {
     sh test/readme.sh
     # `punk check` on a module of an app checks the app (#342).
     sh test/check-module.sh
+    sh test/check-all-errors.sh
     sh test/punk-fix.sh
     # A text module as WebAssembly, called from Node (ADR 0007).
     sh test/text-module.sh

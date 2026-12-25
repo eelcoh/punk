@@ -18,7 +18,9 @@ loop is clean.
    1-based `line`/`column` in the `.punk` file and a `message`. Exit code 1
    means errors.
 4. Fix **the first problem only**, then go back to step 2. Later problems are
-   often caused by earlier ones. A problem whose `fix` has
+   often caused by earlier ones. punk lists the errors of every top-level
+   definition, so problems in other definitions are usually independent:
+   you may fix several of those in one pass. A problem whose `fix` has
    `"machineApplicable": true` can be fixed with `punk fix` (all such fixes
    of the app at once).
 5. When there are no errors and no warnings (a warning also fails a build),

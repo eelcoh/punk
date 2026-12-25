@@ -12,6 +12,7 @@ the checks that show the task is done.
 | [`punk-migration`](punk-migration/SKILL.md) | changing a `table`: columns, renames, policies |
 | [`punk-port-api`](punk-port-api/SKILL.md) | porting an HTTP JSON API from Go, Node, Flask, Rust, Gleam, or Roc to punk |
 | [`punk-port-tui`](punk-port-tui/SKILL.md) | porting an existing Rust terminal app (TUI) into punk while keeping native capabilities and `main` in Rust |
+| [`punk-browser-app`](punk-browser-app/SKILL.md) | an `Element` app as a web page (the `browser` platform): WebAssembly plus a fixed DOM shim |
 | [`punk-text-module`](punk-text-module/SKILL.md) | a pure text-to-text function as WebAssembly for JavaScript (a VS Code extension, Node, a web page) |
 | [`punk-tui-screen`](punk-tui-screen/SKILL.md) | adding a screen or a key to a terminal app |
 | [`punk-tui-host-command`](punk-tui-host-command/SKILL.md) | letting the program that runs a terminal app do work for it: a host command, or a job with progress |

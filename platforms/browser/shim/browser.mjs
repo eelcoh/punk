@@ -1,0 +1,918 @@
+// The DOM shim of punk's `browser` platform (ADR 0007, ADR 0027, #297).
+//
+// It runs a punk app built for the browser (`punk build` writes app.wasm and
+// copies this file next to it) and draws the app's `Element` view into the
+// page:
+//
+//     import { start } from "./browser.mjs";
+//     await start(fetch("app.wasm"), document.getElementById("app"));
+//
+// The shim is fixed: the app can't add markup, script or CSS. Text goes into
+// the DOM only through `textContent` and an input's `value`; attributes are
+// typed numbers, written through `style.setProperty` and DOM properties; an
+// `Element.id` becomes `punk-app-<name>`; listeners are added with
+// `addEventListener`. So the page needs no `unsafe-inline` in its CSP.
+//
+// After every step the app sends a whole frame (ADR 0027's wire format,
+// version 3). The shim checks it (version, bounds, shape) and draws nothing
+// of a frame it refuses: it shows an error box instead, and the app keeps
+// running. A crash in the app (an integer overflow, out of memory) stops
+// it: the error box says why.
+
+/** The version of the module contract this shim speaks. */
+export const ABI = 1;
+/** The frame format version it reads (`Element.format_version`). */
+export const VERSION = 3;
+export const MAX_NODES = 65536;
+export const MAX_ATTRS = 64;
+export const MAX_TEXT = 64 * 1024;
+export const MAX_DEPTH = 256;
+/** The largest input the shim hands the app (an input's text). */
+const MAX_INPUT = 1024 * 1024;
+const EXPORTS = ["memory", "punk_abi", "punk_input", "punk_init", "punk_step", "punk_output_len", "punk_release", "punk_live"];
+
+/** Node kinds (`Element.frame`). */
+export const KIND = Object.freeze({
+  NONE: 0, EL: 1, ROW: 2, COLUMN: 3, PARAGRAPH: 4, TEXT: 5,
+  BUTTON: 6, INPUT: 7, CHECKBOX: 8, TABLE: 9, NEARBY: 10,
+});
+
+/** Attribute tags (`platforms/tui/host/src/frame.rs`). */
+export const TAG = Object.freeze({
+  WIDTH: 1, HEIGHT: 2, PADDING: 7, SPACING: 8, ALIGN_X: 9, ALIGN_Y: 10,
+  SCROLL_Y: 11, IN_VIEW: 12, ID: 13, NEARBY: 14,
+  BOLD: 20, ITALIC: 21, UNDERLINE: 22, STRIKE: 23, FONT_COLOR: 24,
+  FONT_SIZE: 25, FONT_FAMILY: 26, TEXT_ALIGN: 27, BACKGROUND: 30,
+  BORDER_WIDTH: 40, BORDER_COLOR: 41, ROUNDED: 42, TITLE: 43,
+  ON_CLICK: 50, ON_KEY: 51, ON_FOCUS: 52, ON_LOSE_FOCUS: 53,
+  ON_CHANGE: 60, CHECKED: 62, ON_TOGGLE: 63, LABEL: 64,
+});
+
+/** What a call into the app is about (`step_for_host` in `main.roc`). */
+const STEP = Object.freeze({ EVENT: 1, KEY: 2, TICK: 3 });
+
+/** Key codes as the app reads them (`Browser.key_from_host`). */
+const KEYS = new Map([
+  ["Enter", 1], ["Escape", 2], ["Backspace", 3], ["Delete", 4], ["Tab", 5],
+  ["ArrowUp", 7], ["ArrowDown", 8], ["ArrowLeft", 9], ["ArrowRight", 10],
+  ["Home", 11], ["End", 12], ["PageUp", 13], ["PageDown", 14], ["Insert", 15],
+]);
+
+/** Keys a focused text input uses itself. */
+const EDITING = new Set([3, 4, 9, 10, 11, 12]);
+
+/** CSS generic families: written as keywords, every other name as a quoted string. */
+const GENERIC = new Set(["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui",
+  "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "emoji", "math", "fangsong"]);
+
+/** The prefix of every id the app names, so it can't reach the shim's own elements. */
+export const ID_PREFIX = "punk-app-";
+const ID_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** A crash in the app, or a module the shim refuses. */
+export class PunkError extends Error {
+  constructor(message, kind) {
+    super(message);
+    this.name = "PunkError";
+    /** "crash", "trap" or "load". */
+    this.kind = kind;
+  }
+}
+
+/**
+ * Starts the app in `source` (a URL, a `fetch` promise or Response, bytes, or
+ * a compiled WebAssembly.Module) inside the element `root`, and returns a
+ * handle: `{ stop(), live() }`.
+ */
+export async function start(source, root) {
+  const module = await compile(await source);
+  check(module);
+  return run(module, root);
+}
+
+async function compile(source) {
+  if (source instanceof WebAssembly.Module) return source;
+  if (typeof Response !== "undefined" && source instanceof Response) {
+    return WebAssembly.compile(await source.arrayBuffer());
+  }
+  if (typeof source === "string" || source instanceof URL) return compile(await fetch(source));
+  return WebAssembly.compile(source);
+}
+
+function check(module) {
+  const imports = WebAssembly.Module.imports(module);
+  const extra = imports.filter((i) => !(i.module === "env" && i.name === "punk_error" && i.kind === "function"));
+  if (extra.length > 0 || imports.length !== 1) {
+    const names = extra.map((i) => `${i.module}.${i.name}`).join(", ");
+    throw new PunkError(`not a punk browser app: it must import only env.punk_error${names ? `, and it imports ${names}` : ""}`, "load");
+  }
+  const exports = new Set(WebAssembly.Module.exports(module).map((e) => e.name));
+  const missing = EXPORTS.filter((name) => !exports.has(name));
+  if (missing.length > 0) throw new PunkError(`not a punk browser app: it doesn't export ${missing.join(", ")}`, "load");
+}
+
+function run(module, root) {
+  const encoder = new TextEncoder();
+  const lenient = new TextDecoder("utf-8");
+  let crash = null;
+  let x = null;
+  x = new WebAssembly.Instance(module, {
+    env: {
+      punk_error(at, len) {
+        crash = lenient.decode(new Uint8Array(x.memory.buffer, at, len));
+      },
+    },
+  }).exports;
+  const abi = x.punk_abi();
+  if (abi !== ABI) {
+    throw new PunkError(`this app speaks contract version ${abi}, and this shim version ${ABI}: rebuild it with the punk of this shim`, "load");
+  }
+
+  const doc = root.ownerDocument;
+  const page = new Page(root, (handler, text, checked) => send(STEP.EVENT, `${frame} ${handler} ${checked ? 1 : 0}`, text));
+  const timers = new Map();
+  let frame = 0;
+  let keys = false;
+  let stopped = false;
+
+  function call(kind, head, text) {
+    if (stopped) return null;
+    crash = null;
+    try {
+      let at;
+      if (kind === 0) {
+        at = x.punk_init();
+      } else {
+        const input = encoder.encode(`${head}\n${text ?? ""}`);
+        if (input.length > MAX_INPUT) return null;
+        const to = x.punk_input(input.length);
+        if (input.length > 0) new Uint8Array(x.memory.buffer, to, input.length).set(input);
+        at = x.punk_step(kind);
+      }
+      // Copied out before anything else: a call may grow (and move) the memory.
+      const out = new Uint8Array(x.memory.buffer, at, x.punk_output_len()).slice();
+      x.punk_release();
+      return out;
+    } catch (e) {
+      stop();
+      const message = crash ?? (e instanceof Error ? e.message : String(e));
+      page.error(`The app stopped: ${message}`);
+      return null;
+    }
+  }
+
+  function apply(out) {
+    if (out === null) return null;
+    let step;
+    try {
+      step = read(out);
+    } catch (e) {
+      page.error(`The app sent a frame the page can't read: ${e.message}`);
+      return null;
+    }
+    frame = step.frame;
+    keys = step.keys;
+    const problem = step.version !== VERSION
+      ? `the frame has format version ${step.version}, this page reads ${VERSION}`
+      : null;
+    let tree = null;
+    if (problem === null) {
+      try {
+        tree = build(step.nodes, step.attrs);
+      } catch (e) {
+        page.error(`The app's view can't be drawn: ${e.message}`);
+      }
+    } else {
+      page.error(`The app's view can't be drawn: ${problem}`);
+    }
+    if (tree !== null) page.draw(tree);
+    for (const cmd of step.cmds) page.command(cmd);
+    syncTimers(step.timers);
+    return step;
+  }
+
+  function send(kind, head, text) {
+    return apply(call(kind, head, text));
+  }
+
+  function syncTimers(wanted) {
+    for (const [ms, id] of timers) {
+      if (!wanted.includes(ms)) {
+        clearInterval(id);
+        timers.delete(ms);
+      }
+    }
+    for (const ms of wanted) {
+      if (!timers.has(ms)) timers.set(ms, setInterval(() => send(STEP.TICK, `${ms} ${Date.now()}`, ""), ms));
+    }
+  }
+
+  function onKey(event) {
+    if (stopped || event.isComposing) return;
+    const key = describe(event);
+    if (key === null) return;
+    const target = event.target instanceof doc.defaultView.Element && root.contains(event.target) ? event.target : null;
+    const owner = target === null ? null : page.ownerOf(target);
+    // First the focused input: typing and editing in a text input, Enter or
+    // Space on a button, Space on a checkbox.
+    if (owner !== null) {
+      const kind = owner.__punk.kind;
+      if (kind === KIND.INPUT && ((key.code === 0 && key.mods === 0) || EDITING.has(key.code))) return;
+      if (kind === KIND.BUTTON && (key.code === 1 || (key.code === 0 && key.text === " "))) return;
+      if (kind === KIND.CHECKBOX && key.code === 0 && key.text === " ") return;
+      // Enter or Space on another element with `onClick` is a click.
+      if (owner.__punk.click !== null && kind !== KIND.BUTTON && (key.code === 1 || (key.code === 0 && key.text === " " && key.mods === 0))) {
+        event.preventDefault();
+        send(STEP.EVENT, `${frame} ${owner.__punk.click} 0`, "");
+        return;
+      }
+    }
+    // Then `Events.onKey` on the focused element and its ancestors, nearest
+    // first, and last `Sub.onKey`.
+    const handlers = target === null ? [] : page.keyHandlers(target);
+    const tab = key.code === 5 || key.code === 6;
+    if (handlers.length === 0 && (!keys || tab)) return;
+    const step = send(STEP.KEY, [frame, key.code, key.mods, tab ? 1 : 0, ...handlers].join(" "), key.text);
+    if (step !== null && step.used) event.preventDefault();
+  }
+
+  function stop() {
+    stopped = true;
+    for (const id of timers.values()) clearInterval(id);
+    timers.clear();
+    doc.removeEventListener("keydown", onKey);
+  }
+
+  doc.addEventListener("keydown", onKey);
+  apply(call(0));
+  return {
+    stop,
+    /** How many allocations the app holds between calls, for tests. */
+    live: () => x.punk_live(),
+  };
+}
+
+/** The key the app gets for a keydown, or null for one it doesn't see (a lone Shift). */
+function describe(event) {
+  const mods = event.ctrlKey ? 1 : event.altKey ? 2 : 0;
+  if (event.key === "Tab") return { code: event.shiftKey ? 6 : 5, mods: 0, text: "" };
+  const named = KEYS.get(event.key);
+  if (named !== undefined) return { code: named, mods: 0, text: "" };
+  const f = /^F([1-9][0-9]?)$/.exec(event.key);
+  if (f !== null) return { code: 100 + Number(f[1]), mods: 0, text: "" };
+  // One character (a code point, maybe outside the BMP).
+  if ([...event.key].length === 1) return { code: 0, mods, text: event.key };
+  return null;
+}
+
+// --- Reading a step -------------------------------------------------------
+
+/**
+ * A step as `encode` in `main.roc` writes it: words separated by one space,
+ * texts as `<bytes>:<text>`.
+ */
+export function read(bytes) {
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  let i = 0;
+  const space = () => {
+    if (i < bytes.length) {
+      if (bytes[i] !== 0x20) throw new Error(`expected a space at byte ${i}`);
+      i += 1;
+    }
+  };
+  // Numbers are read as JavaScript numbers: exact up to 2^53, rounded above.
+  // That is safe here. Counts and sizes are compared against ADR 0027's
+  // bounds (65536 nodes, 64 attrs, 64 KiB text), so a huge, rounded value is
+  // still refused; attribute values the shim uses (packed padding up to
+  // 2^42, colors, pixels, handler indexes) stay below 2^53.
+  const int = () => {
+    const start = i;
+    let negative = false;
+    if (bytes[i] === 0x2d) {
+      negative = true;
+      i += 1;
+    }
+    let n = 0;
+    let digits = 0;
+    while (i < bytes.length && bytes[i] >= 0x30 && bytes[i] <= 0x39) {
+      n = n * 10 + (bytes[i] - 0x30);
+      i += 1;
+      digits += 1;
+    }
+    if (digits === 0 || digits > 19) throw new Error(`expected a number at byte ${start}`);
+    space();
+    return negative ? -n : n;
+  };
+  const text = () => {
+    let n = 0;
+    let digits = 0;
+    while (i < bytes.length && bytes[i] >= 0x30 && bytes[i] <= 0x39) {
+      n = n * 10 + (bytes[i] - 0x30);
+      i += 1;
+      digits += 1;
+    }
+    if (digits === 0 || bytes[i] !== 0x3a) throw new Error(`expected a text at byte ${i}`);
+    i += 1;
+    if (i + n > bytes.length) throw new Error("a text runs past the end");
+    const t = decoder.decode(bytes.subarray(i, i + n));
+    i += n;
+    space();
+    return { t, n };
+  };
+  const word = () => {
+    const start = i;
+    while (i < bytes.length && bytes[i] !== 0x20) i += 1;
+    const w = decoder.decode(bytes.subarray(start, i));
+    space();
+    return w;
+  };
+  if (word() !== "punk-browser") throw new Error("not a step of a punk browser app");
+  if (int() !== 1) throw new Error("a step of another version");
+  const frame = int();
+  const version = int();
+  const used = int() === 1;
+  const nodeCount = int();
+  const attrCount = int();
+  const cmdCount = int();
+  const keys = int() === 1;
+  const timerCount = int();
+  if (nodeCount > MAX_NODES) throw new Error(`the frame has ${nodeCount} nodes, more than ${MAX_NODES}`);
+  if (attrCount > MAX_NODES * MAX_ATTRS) throw new Error(`the frame has ${attrCount} attributes, more than ${MAX_NODES * MAX_ATTRS}`);
+  const nodes = [];
+  for (let k = 0; k < nodeCount; k += 1) {
+    const kind = int();
+    const size = int();
+    const attrs = int();
+    const { t, n } = text();
+    nodes.push({ kind, size, attrs, text: t, bytes: n });
+  }
+  const attrs = [];
+  for (let k = 0; k < attrCount; k += 1) {
+    const tag = int();
+    const a = int();
+    const b = int();
+    const { t, n } = text();
+    attrs.push({ tag, a, b, text: t, bytes: n });
+  }
+  const cmds = [];
+  for (let k = 0; k < cmdCount; k += 1) cmds.push({ kind: int(), arg: text().t });
+  const timers = [];
+  for (let k = 0; k < timerCount; k += 1) timers.push(int());
+  if (i !== bytes.length) throw new Error("the step has more than it says");
+  return { frame, version, used, nodes, attrs, cmds, keys, timers };
+}
+
+/** Placements of a Nearby wrapper (ADR 0027 amendment). */
+const PLACEMENT = ["behindContent", "inFront", "above", "below", "onLeft", "onRight"];
+
+function allowedChildren(kind) {
+  switch (kind) {
+    case KIND.NONE: case KIND.TEXT: return 0;
+    case KIND.EL: case KIND.BUTTON: case KIND.NEARBY: return 1;
+    case KIND.INPUT: case KIND.CHECKBOX: return 2;
+    default: return null;
+  }
+}
+
+/**
+ * The tree of a frame, checked as the terminal's host checks it
+ * (`frame::build`): known kinds, the number of children each kind has, the
+ * bounds, and Nearby wrappers only after a node's regular children.
+ */
+export function build(nodes, attrs) {
+  if (nodes.length === 0) throw new Error("the frame has no nodes");
+  if (nodes.length > MAX_NODES) throw new Error(`the frame has ${nodes.length} nodes, more than ${MAX_NODES}`);
+  const out = [];
+  const open = [];
+  let next = 0;
+  const arity = (idx) => {
+    const node = out[idx];
+    const want = allowedChildren(node.kind);
+    if (want !== null && node.children.length !== want) {
+      throw new Error(`node ${idx} (kind ${node.kind}) has ${node.children.length} children`);
+    }
+  };
+  nodes.forEach((wire, i) => {
+    const { kind, size, attrs: count, text, bytes } = wire;
+    if (kind > KIND.NEARBY || kind < 0) throw new Error(`node ${i} has an unknown kind ${kind}`);
+    if (i > 0 && open.length === 0) throw new Error(`node ${i} is outside the root`);
+    if (count > MAX_ATTRS) throw new Error(`node ${i} has ${count} attributes, more than ${MAX_ATTRS}`);
+    if (bytes > MAX_TEXT) throw new Error(`node ${i} has a text of ${bytes} bytes, more than ${MAX_TEXT}`);
+    const end = next + count;
+    if (end > attrs.length) throw new Error(`node ${i} has more attributes than the frame`);
+    const own = attrs.slice(next, end);
+    for (const a of own) {
+      if (a.bytes > MAX_TEXT) throw new Error(`an attribute of node ${i} has a text over ${MAX_TEXT} bytes`);
+    }
+    next = end;
+    const top = open.length > 0 ? open[open.length - 1] : null;
+    const parent = top === null ? null : top.at;
+    let placement = null;
+    if (kind === KIND.NEARBY) {
+      if (parent === null) throw new Error(`node ${i} (Nearby) cannot be the frame root`);
+      const pk = out[parent].kind;
+      if (pk === KIND.NONE || pk === KIND.TEXT || pk === KIND.NEARBY) throw new Error(`node ${i} (Nearby) cannot attach to kind ${pk}`);
+      if (size !== 1) throw new Error(`node ${i} (Nearby) must have 1 child, has ${size}`);
+      if (own.length !== 1 || own[0].tag !== TAG.NEARBY) throw new Error(`node ${i} (Nearby) must have exactly one NEARBY attribute`);
+      placement = own[0].a;
+      if (!(placement >= 0 && placement < PLACEMENT.length)) throw new Error(`node ${i} (Nearby) has invalid placement ${placement}`);
+    }
+    let nth = 0;
+    if (top !== null) {
+      top.waiting -= 1;
+      if (placement !== null) {
+        nth = out[parent].nearby.filter(([p]) => p === placement).length;
+        out[parent].nearby.push([placement, i]);
+      } else {
+        if (out[parent].nearby.length > 0) throw new Error(`node ${i} cannot follow a Nearby child of node ${parent}`);
+        nth = out[parent].children.length;
+        out[parent].children.push(i);
+      }
+    }
+    out.push({ kind, text, attrs: own, children: [], nearby: [], parent, nth, placement });
+    if (size > 0) {
+      if (size > MAX_NODES) throw new Error(`node ${i} has ${size} children`);
+      open.push({ at: i, waiting: size });
+      if (open.length > MAX_DEPTH) throw new Error(`the frame nests deeper than ${MAX_DEPTH}`);
+    } else {
+      arity(i);
+    }
+    while (open.length > 0 && open[open.length - 1].waiting === 0) arity(open.pop().at);
+  });
+  if (open.length > 0) throw new Error("the frame ends before all children came");
+  if (next !== attrs.length) throw new Error("the frame has attributes that belong to no node");
+  return out;
+}
+
+// --- Drawing --------------------------------------------------------------
+
+function attr(node, tag) {
+  for (let k = node.attrs.length - 1; k >= 0; k -= 1) if (node.attrs[k].tag === tag) return node.attrs[k];
+  return null;
+}
+
+function px(n) {
+  return `${n}px`;
+}
+
+function color(n) {
+  return `#${(n & 0xffffff).toString(16).padStart(6, "0")}`;
+}
+
+/** `Font.family`: generic families as keywords, other names as CSS strings with every risky character escaped. */
+export function fontFamily(names) {
+  return names.split(",").map((name) => name.trim()).filter((name) => name.length > 0).map((name) =>
+    GENERIC.has(name.toLowerCase())
+      ? name.toLowerCase()
+      : `"${[...name].map((c) => (/[A-Za-z0-9 _-]/.test(c) ? c : `\\${c.codePointAt(0).toString(16)} `)).join("")}"`
+  ).join(", ");
+}
+
+/** The DOM id of an `Element.id`, or null for a name outside `[A-Za-z0-9_-]`. */
+export function domId(name) {
+  return ID_NAME.test(name) ? `${ID_PREFIX}${name}` : null;
+}
+
+/** The text of a subtree (a placeholder's). */
+function plainText(tree, at) {
+  const node = tree[at];
+  if (node.kind === KIND.TEXT) return node.text;
+  return node.children.map((c) => plainText(tree, c)).join("");
+}
+
+class Page {
+  constructor(root, event) {
+    this.root = root;
+    this.doc = root.ownerDocument;
+    this.event = event;
+    this.inView = [];
+    this.serial = 0;
+    root.replaceChildren();
+    root.classList.add("punk-root");
+  }
+
+  error(message) {
+    const box = this.doc.createElement("div");
+    box.className = "punk-error";
+    box.setAttribute("role", "alert");
+    box.textContent = message;
+    this.root.replaceChildren(box);
+  }
+
+  draw(tree) {
+    this.inView = [];
+    const current = this.root.firstElementChild;
+    const drawn = this.patch(current !== null && current.__punk !== undefined ? current : null, tree, 0, "column", null);
+    if (this.root.firstElementChild !== drawn || this.root.childElementCount !== 1) this.root.replaceChildren(drawn);
+    for (const el of this.inView) el.scrollIntoView({ block: "nearest" });
+  }
+
+  /** The DOM element that draws `tree[at]`: `dom` changed in place when it draws the same kind, or a new one. */
+  patch(dom, tree, at, direction, parentNode) {
+    const node = tree[at];
+    const titled = attr(node, TAG.TITLE) !== null && (node.kind === KIND.EL || node.kind === KIND.ROW || node.kind === KIND.COLUMN);
+    const shape = `${node.kind}${titled ? "t" : ""}`;
+    if (dom === null || dom.__punk.shape !== shape) dom = this.create(node, shape, titled);
+    const state = dom.__punk;
+    state.click = null;
+    state.key = null;
+    state.focus = null;
+    state.blur = null;
+    state.change = null;
+    state.toggle = null;
+    dom.style.cssText = "";
+    if (state.box !== null) state.box.style.cssText = "";
+    this.layout(dom, node, direction, parentNode);
+    this.look(state.box ?? dom, node);
+    this.identify(dom, node);
+    this.events(dom, node);
+    const own = direction === "inline" ? "inline" : this.direction(node);
+    switch (node.kind) {
+      case KIND.TEXT:
+        if (dom.textContent !== node.text) dom.textContent = node.text;
+        if (direction === "inline") {
+          dom.classList.add("punk-inline");
+        } else {
+          dom.classList.remove("punk-inline");
+          const wraps = parentNode !== null && (parentNode.kind === KIND.PARAGRAPH || (attr(parentNode, TAG.WIDTH)?.a === 1));
+          dom.classList.toggle("punk-wrap", wraps);
+        }
+        break;
+      case KIND.INPUT:
+        this.input(dom, tree, node);
+        break;
+      case KIND.CHECKBOX:
+        this.checkbox(dom, tree, node);
+        break;
+      case KIND.TABLE:
+        this.table(dom, tree, node);
+        break;
+      default:
+        this.children(state.box ?? dom, tree, node.children, own, node, state.title);
+    }
+    if (titled) state.title.textContent = attr(node, TAG.TITLE).text;
+    this.nearby(dom, tree, node);
+    return dom;
+  }
+
+  create(node, shape, titled) {
+    const doc = this.doc;
+    let dom;
+    const state = { kind: node.kind, shape, click: null, key: null, focus: null, blur: null, change: null, toggle: null, box: null, title: null, control: null, label: null };
+    switch (node.kind) {
+      case KIND.BUTTON:
+        dom = doc.createElement("button");
+        dom.type = "button";
+        dom.className = "punk-button";
+        break;
+      case KIND.INPUT: {
+        dom = doc.createElement("div");
+        dom.className = "punk-field";
+        const label = doc.createElement("label");
+        label.className = "punk-label";
+        const control = doc.createElement("input");
+        control.type = "text";
+        control.className = "punk-input";
+        control.id = `punk-shim-${(this.serial += 1)}`;
+        label.htmlFor = control.id;
+        dom.append(label, control);
+        state.control = control;
+        state.label = label;
+        state.box = control;
+        break;
+      }
+      case KIND.CHECKBOX: {
+        dom = doc.createElement("div");
+        dom.className = "punk-field";
+        const label = doc.createElement("label");
+        label.className = "punk-label";
+        const control = doc.createElement("input");
+        control.type = "checkbox";
+        control.className = "punk-checkbox";
+        control.id = `punk-shim-${(this.serial += 1)}`;
+        label.htmlFor = control.id;
+        dom.append(label, control);
+        state.control = control;
+        state.label = label;
+        break;
+      }
+      case KIND.TEXT:
+        dom = doc.createElement("div");
+        dom.className = "punk-text";
+        break;
+      default:
+        if (titled) {
+          dom = doc.createElement("fieldset");
+          dom.className = "punk-node punk-titled";
+          const legend = doc.createElement("legend");
+          legend.className = "punk-title";
+          dom.append(legend);
+          state.title = legend;
+        } else {
+          dom = doc.createElement("div");
+          dom.className = node.kind === KIND.NEARBY ? "punk-nearby" : "punk-node";
+        }
+    }
+    dom.__punk = state;
+    this.listen(dom, state);
+    return dom;
+  }
+
+  /** Listeners, added once per element: they read the handler of the frame on the page when they fire. */
+  listen(dom, state) {
+    const target = state.control ?? dom;
+    dom.addEventListener("click", (event) => {
+      if (state.click === null) return;
+      // A click inside a nested element with its own onClick is that one's.
+      if (event.__punkHandled) return;
+      event.__punkHandled = true;
+      this.event(state.click, "", false);
+    });
+    target.addEventListener("focus", () => {
+      if (state.focus !== null) this.event(state.focus, "", false);
+    });
+    target.addEventListener("blur", () => {
+      if (state.blur !== null) this.event(state.blur, "", false);
+    });
+    if (state.kind === KIND.INPUT) {
+      target.addEventListener("input", () => {
+        if (state.change !== null) this.event(state.change, target.value, false);
+      });
+    }
+    if (state.kind === KIND.CHECKBOX) {
+      target.addEventListener("change", () => {
+        if (state.toggle !== null) this.event(state.toggle, "", target.checked);
+      });
+    }
+  }
+
+  direction(node) {
+    switch (node.kind) {
+      case KIND.ROW: return "row";
+      case KIND.PARAGRAPH: return "inline";
+      case KIND.TABLE: return "grid";
+      default: return "column";
+    }
+  }
+
+  /** Size and place in the parent, by ADR 0027's layout rules, as flexbox. */
+  layout(dom, node, direction, parentNode) {
+    const style = dom.style;
+    if (node.kind === KIND.NONE) {
+      style.setProperty("display", "none");
+      return;
+    }
+    if (node.kind === KIND.ROW) style.setProperty("flex-direction", "row");
+    if (node.kind === KIND.PARAGRAPH) style.setProperty("display", "block");
+    else if (direction === "inline" && node.kind !== KIND.TEXT) style.setProperty("display", "inline-flex");
+    const width = attr(node, TAG.WIDTH);
+    const height = attr(node, TAG.HEIGHT);
+    const main = direction === "row" ? width : height;
+    const cross = direction === "row" ? height : width;
+    const mainSize = direction === "row" ? "width" : "height";
+    const crossSize = direction === "row" ? "height" : "width";
+    if (direction === "row" || direction === "column") {
+      if (main !== null && main.a === 1) {
+        style.setProperty("flex", `${main.b} 1 0px`);
+        style.setProperty(`min-${mainSize}`, "0");
+      } else {
+        style.setProperty("flex", "0 0 auto");
+        if (main !== null && main.a === 2) style.setProperty(mainSize, px(main.b));
+      }
+      if (cross !== null && cross.a === 1) style.setProperty("align-self", "stretch");
+      else if (cross !== null && cross.a === 2) style.setProperty(crossSize, px(cross.b));
+    } else {
+      // A cell of a table, or something inside a paragraph: sizes as given.
+      if (width !== null && width.a === 2) style.setProperty("width", px(width.b));
+      if (height !== null && height.a === 2) style.setProperty("height", px(height.b));
+    }
+    for (const [length, name] of [[width, "width"], [height, "height"]]) {
+      if (length === null) continue;
+      const [min, max] = length.text.split(",").map(Number);
+      if (min > 0) style.setProperty(`min-${name}`, px(min));
+      if (max > 0) style.setProperty(`max-${name}`, px(max));
+    }
+    // Alignment in the space the parent gives.
+    const alignX = attr(node, TAG.ALIGN_X);
+    const alignY = attr(node, TAG.ALIGN_Y);
+    const self = ["flex-start", "center", "flex-end"];
+    if (direction === "column") {
+      if (alignX !== null && !(width !== null && width.a === 1)) style.setProperty("align-self", self[alignX.a] ?? "flex-start");
+      if (alignY !== null) this.autoMargins(style, alignY.a, "top", "bottom");
+    } else if (direction === "row") {
+      if (alignY !== null && !(height !== null && height.a === 1)) style.setProperty("align-self", self[alignY.a] ?? "flex-start");
+      if (alignX !== null) this.autoMargins(style, alignX.a, "left", "right");
+    }
+    const padding = attr(node, TAG.PADDING);
+    if (padding !== null) {
+      const top = Math.floor(padding.a / 2097152);
+      const right = padding.a % 2097152;
+      const bottom = Math.floor(padding.b / 2097152);
+      const left = padding.b % 2097152;
+      const box = dom.__punk.box ?? dom;
+      box.style.setProperty("padding", `${px(top)} ${px(right)} ${px(bottom)} ${px(left)}`);
+    }
+    const spacing = attr(node, TAG.SPACING);
+    if (spacing !== null) {
+      if (node.kind === KIND.ROW) style.setProperty("column-gap", px(spacing.a));
+      else if (node.kind === KIND.TABLE) style.setProperty("gap", `${px(spacing.b)} ${px(spacing.a)}`);
+      else if (node.kind === KIND.PARAGRAPH) style.setProperty("line-height", `calc(1.2em + ${px(spacing.b)})`);
+      else style.setProperty("row-gap", px(spacing.b));
+    }
+    if (attr(node, TAG.SCROLL_Y) !== null) {
+      style.setProperty("overflow-y", "auto");
+      style.setProperty("min-height", "0");
+    }
+    if (attr(node, TAG.IN_VIEW) !== null) this.inView.push(dom);
+    if (node.nearby.length > 0) style.setProperty("position", "relative");
+    if (node.nearby.some(([p]) => p === 0)) style.setProperty("isolation", "isolate");
+    void parentNode;
+  }
+
+  autoMargins(style, align, start, end) {
+    if (align === 1) {
+      style.setProperty(`margin-${start}`, "auto");
+      style.setProperty(`margin-${end}`, "auto");
+    } else if (align === 2) {
+      style.setProperty(`margin-${start}`, "auto");
+    }
+  }
+
+  /** Font, background and border: typed values only. */
+  look(dom, node) {
+    const style = dom.style;
+    const decorations = [];
+    for (const a of node.attrs) {
+      switch (a.tag) {
+        case TAG.BOLD: style.setProperty("font-weight", "700"); break;
+        case TAG.ITALIC: style.setProperty("font-style", "italic"); break;
+        case TAG.UNDERLINE: decorations.push("underline"); break;
+        case TAG.STRIKE: decorations.push("line-through"); break;
+        case TAG.FONT_COLOR: style.setProperty("color", color(a.a)); break;
+        case TAG.FONT_SIZE: style.setProperty("font-size", px(a.a)); break;
+        case TAG.FONT_FAMILY: style.setProperty("font-family", fontFamily(a.text)); break;
+        case TAG.TEXT_ALIGN: style.setProperty("text-align", ["left", "center", "right"][a.a] ?? "left"); break;
+        case TAG.BACKGROUND: style.setProperty("background-color", color(a.a)); break;
+        case TAG.BORDER_WIDTH:
+          style.setProperty("border-style", "solid");
+          style.setProperty("border-width", px(a.a));
+          break;
+        case TAG.BORDER_COLOR: style.setProperty("border-color", color(a.a)); break;
+        case TAG.ROUNDED: style.setProperty("border-radius", px(a.a)); break;
+        default: break;
+      }
+    }
+    if (decorations.length > 0) style.setProperty("text-decoration-line", decorations.join(" "));
+  }
+
+  identify(dom, node) {
+    const id = attr(node, TAG.ID);
+    const name = id === null ? null : domId(id.text);
+    const target = dom.__punk.control ?? dom;
+    if (name === null) target.removeAttribute("id");
+    else target.id = name;
+    if (dom.__punk.control !== null) dom.__punk.label.htmlFor = target.id;
+  }
+
+  events(dom, node) {
+    const state = dom.__punk;
+    for (const a of node.attrs) {
+      switch (a.tag) {
+        case TAG.ON_CLICK: state.click = a.a; break;
+        case TAG.ON_KEY: state.key = a.a; break;
+        case TAG.ON_FOCUS: state.focus = a.a; break;
+        case TAG.ON_LOSE_FOCUS: state.blur = a.a; break;
+        case TAG.ON_CHANGE: state.change = a.a; break;
+        case TAG.ON_TOGGLE: state.toggle = a.a; break;
+        default: break;
+      }
+    }
+    // Elements with onClick or onKey can get focus, as in the terminal.
+    const focusable = node.kind !== KIND.BUTTON && state.control === null && (state.click !== null || state.key !== null);
+    if (focusable) dom.tabIndex = 0;
+    else if (state.control === null && node.kind !== KIND.BUTTON) dom.removeAttribute("tabindex");
+  }
+
+  /** The children of a node: patched in place where they draw the same kind. */
+  children(box, tree, indices, direction, node, skip) {
+    const existing = [...box.children].filter((c) => c !== skip && c.__punk !== undefined && c.__punk.kind !== KIND.NEARBY);
+    const drawn = indices.map((c, k) => this.patch(existing[k] ?? null, tree, c, direction, node));
+    // Put them in order after the title (when there is one), and remove the rest.
+    let at = skip ?? null;
+    for (const el of drawn) {
+      const next = at === null ? box.firstChild : at.nextSibling;
+      if (next !== el) box.insertBefore(el, next);
+      at = el;
+    }
+    for (const c of existing) if (!drawn.includes(c)) c.remove();
+  }
+
+  input(dom, tree, node) {
+    const state = dom.__punk;
+    const label = attr(node, TAG.LABEL);
+    const position = label === null ? 3 : label.a;
+    this.label(dom, tree, node.children[0], position, label);
+    const control = state.control;
+    if (control.value !== node.text) control.value = node.text;
+    control.placeholder = plainText(tree, node.children[1]);
+  }
+
+  checkbox(dom, tree, node) {
+    const state = dom.__punk;
+    const label = attr(node, TAG.LABEL);
+    const position = label === null ? 3 : label.a;
+    this.label(dom, tree, node.children[0], position, label);
+    const checked = attr(node, TAG.CHECKED);
+    state.control.checked = checked !== null && checked.a === 1;
+  }
+
+  /** An input's label: a real `<label for>`, or an `aria-label` for `labelHidden`. */
+  label(dom, tree, at, position, label) {
+    const state = dom.__punk;
+    const control = state.control;
+    dom.style.setProperty("flex-direction", position === 2 ? "column" : "row");
+    dom.classList.toggle("punk-label-first", position === 0 || position === 2);
+    if (position === 3) {
+      state.label.hidden = true;
+      control.setAttribute("aria-label", label === null ? "" : label.text);
+      state.label.replaceChildren();
+    } else {
+      state.label.hidden = false;
+      control.removeAttribute("aria-label");
+      const current = state.label.firstElementChild;
+      const drawn = this.patch(current !== null && current.__punk !== undefined ? current : null, tree, at, "row", null);
+      if (state.label.firstElementChild !== drawn || state.label.childElementCount !== 1) state.label.replaceChildren(drawn);
+    }
+    // The label before or after the control.
+    const first = position === 0 || position === 2 ? state.label : control;
+    if (dom.firstChild !== first) dom.insertBefore(first, dom.firstChild);
+  }
+
+  /** `Element.table`: a CSS grid whose columns come from the header cells' widths. */
+  table(dom, tree, node) {
+    const rows = node.children;
+    const header = rows.length > 0 ? tree[rows[0]] : null;
+    const columns = header === null ? [] : header.children.map((c) => {
+      const w = attr(tree[c], TAG.WIDTH);
+      if (w === null || w.a === 0) return "max-content";
+      if (w.a === 1) return `minmax(0, ${w.b}fr)`;
+      return px(w.b);
+    });
+    dom.style.setProperty("display", "grid");
+    dom.style.setProperty("grid-template-columns", columns.join(" ") || "none");
+    const existing = [...dom.children].filter((c) => c.__punk !== undefined && c.__punk.kind !== KIND.NEARBY);
+    const drawn = rows.map((r, k) => {
+      const row = this.patch(existing[k] ?? null, tree, r, "column", node);
+      row.style.setProperty("display", "contents");
+      return row;
+    });
+    let at = null;
+    for (const el of drawn) {
+      const next = at === null ? dom.firstChild : at.nextSibling;
+      if (next !== el) dom.insertBefore(el, next);
+      at = el;
+    }
+    for (const c of existing) if (!drawn.includes(c)) c.remove();
+  }
+
+  /** Nearby elements: absolutely placed against the node's border box. */
+  nearby(dom, tree, node) {
+    const existing = [...dom.children].filter((c) => c.__punk !== undefined && c.__punk.kind === KIND.NEARBY);
+    const drawn = node.nearby.map(([placement, wrapper], k) => {
+      const el = this.patch(existing[k] ?? null, tree, wrapper, "column", node);
+      el.dataset.placement = PLACEMENT[placement];
+      return el;
+    });
+    for (const el of drawn) if (el.parentNode !== dom || el !== dom.lastChild) dom.append(el);
+    for (const c of existing) if (!drawn.includes(c)) c.remove();
+  }
+
+  /** What `Cmd.focus` and `Cmd.blur` ask. */
+  command(cmd) {
+    if (cmd.kind === 3) {
+      const id = domId(cmd.arg);
+      const target = id === null ? null : this.doc.getElementById(id);
+      if (target !== null && this.root.contains(target)) target.focus();
+    } else if (cmd.kind === 4) {
+      const active = this.doc.activeElement;
+      if (active !== null && this.root.contains(active)) active.blur();
+    }
+  }
+
+  /** The element of the app that `target` belongs to (an input's wrapper for its control). */
+  ownerOf(target) {
+    for (let el = target; el !== null && el !== this.root; el = el.parentElement) {
+      if (el.__punk !== undefined) return el;
+    }
+    return null;
+  }
+
+  /** The `onKey` handlers of `target` and its ancestors, nearest first. */
+  keyHandlers(target) {
+    const out = [];
+    for (let el = target; el !== null && el !== this.root; el = el.parentElement) {
+      if (el.__punk !== undefined && el.__punk.key !== null) out.push(el.__punk.key);
+    }
+    return out;
+  }
+}

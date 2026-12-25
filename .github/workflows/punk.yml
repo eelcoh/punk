@@ -82,6 +82,7 @@ jobs:
               - 'test/fuzz/**'
               - 'test/conformance.py'
               - 'test/conformance-known.txt'
+              - 'test/browser/**'
             hosts:
               - 'platforms/**'
               - 'test/query-parity.py'
@@ -304,6 +305,11 @@ jobs:
         with:
           scope: cli-host
           key-hash: ${{ hashFiles('platforms/cli/host/rust-toolchain.toml', 'platforms/cli/host/Cargo.lock') }}
+      # test/browser.sh drives headless Chrome (on the runner image) with
+      # Node 22's built-in WebSocket.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # ratchet:actions/setup-node@v7.2.0
+        with:
+          node-version: 22
       - name: Run compiler, golden, migration, and fuzz tests
         run: PUNK_SKIP_BUILD=1 sh test/ci.sh compiler
         env:

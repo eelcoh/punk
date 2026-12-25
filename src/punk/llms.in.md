@@ -1463,6 +1463,38 @@ For a command-line version, keep the logic in its own module and call it
 from a `cli` app: `main! _ = Stdout.line! (Banner.answer (Stdin.readAll! ()))`.
 See `examples/text-module` and the skill `punk-text-module`.
 
+### The browser platform
+
+`platform = "browser"` makes a web page from the same `Element` + TEA app
+shape as the tui platform ([ADR 0027](docs/adr/0027-shared-element-ui-layer.md)):
+`init`, `update`, `view : Model -> Element Msg` and `subscriptions`, with
+`Platform.Element`, `Font`, `Background`, `Border`, `Events` and `Input`
+exactly as in the terminal. The app is built as WebAssembly; a fixed shim
+(`browser.mjs`) draws each frame into the DOM. There is no HTML in the
+language: text is always text, an `Element.id "count"` becomes the DOM id
+`punk-app-count`, and buttons, text inputs and checkboxes are real
+`<button>`, `<input>` and `<label for>` elements.
+
+```punk
+view : Model -> Element Msg
+view model =
+    Element.row [Element.spacing 8]
+        [ Input.button [Border.width 1, Element.id "plus"]
+            { onPress = Just Increment, label = Element.text "+" }
+        , Element.el [Element.id "count"] (Element.text (String.fromInt model.count))
+        ]
+```
+
+`Platform.Cmd` has `Cmd.none`, `Cmd.batch`, `Cmd.focus "id"` and
+`Cmd.blur`; `Platform.Sub` has `Sub.onKey` and `Clock.every`. A browser app
+has no effects yet, so `punk.toml` has no `[capabilities]` or `[limits]`
+(HTTP and storage come with their own capabilities later). `punk build`
+writes `build/` with `app.wasm`, `index.html` (with a strict
+Content-Security-Policy), `start.mjs`, `browser.mjs` and `browser.css`:
+serve that folder as static files. `punk test` runs the `expect`s; there is
+no `punk run`. `opt = "size"` under `[app]` works as for a text module. See
+`examples/browser-counter` and the skill `punk-browser-app`.
+
 ### The tui platform
 
 `platforms/tui` is for terminal apps (on ambit's tui platform), in the Elm

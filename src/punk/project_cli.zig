@@ -110,8 +110,8 @@ fn run(init: std.process.Init) !void {
     const main_file = manifest.main orelse fail("set [app].main in {s} to the app's .punk file", .{capabilities.file_name});
     cwd.access(io, main_file, .{}) catch |err| fail("{s}: {s}", .{ main_file, @errorName(err) });
     const platform = manifest.platform.?;
-    if (command == .build and app_args.len == 1 and !std.mem.eql(u8, platform, "text"))
-        fail("--opt is for a text module (platform = \"text\") for now", .{});
+    if (command == .build and app_args.len == 1 and !std.mem.eql(u8, platform, "text") and !std.mem.eql(u8, platform, "browser"))
+        fail("--opt is for WebAssembly (platform = \"text\" or \"browser\") for now", .{});
     if (std.mem.eql(u8, platform, "server") and
         (command == .build or command == .@"test") and
         init.environ_map.contains("PUNK_PREBUILT_SERVER_HOSTS"))
@@ -135,6 +135,10 @@ fn run(init: std.process.Init) !void {
         // `punk build --opt=size` wins over `[app] opt` (#437).
         const opt = if (command == .build and app_args.len == 1) app_args[0]["--opt=".len..] else manifest.opt orelse "speed";
         return textModule(init, compiler, command, manifest, main_file, opt);
+    }
+    if (std.mem.eql(u8, platform, "browser")) {
+        const opt = if (command == .build and app_args.len == 1) app_args[0]["--opt=".len..] else manifest.opt orelse "speed";
+        return browserApp(init, compiler, command, main_file, opt);
     }
     if (!std.mem.eql(u8, platform, "cli")) fail("the {s} platform uses its host to {s} the app", .{ platform, command_name });
 
@@ -188,6 +192,45 @@ fn textModule(init: std.process.Init, compiler: []const u8, command: Command, ma
     for ([_][]const u8{ "mjs", "cjs" }) |ext| {
         const from = try std.fmt.allocPrint(arena, "{s}/text.{s}", .{ loaders, ext });
         const to = try std.fmt.allocPrint(arena, "{s}.{s}", .{ path, ext });
+        try std.Io.Dir.copyFile(cwd, from, cwd, to, io, .{});
+    }
+}
+
+/// A browser app (ADR 0007, ADR 0027, #297): its `Element` view as `build/app.wasm`, with
+/// the platform's DOM shim and page next to it (`browser.mjs`, `browser.css`,
+/// `index.html`). Serve `build/` as it is.
+fn browserApp(init: std.process.Init, compiler: []const u8, command: Command, main_file: []const u8, opt: []const u8) !void {
+    const arena = init.arena.allocator();
+    const io = init.io;
+    const entry = try std.fmt.allocPrint(arena, "./{s}", .{main_file});
+    switch (command) {
+        .run => fail("a browser app runs in a browser: `punk build` makes build/ with index.html, and any static web server serves it (`python3 -m http.server --directory build`; see platforms/browser/README.md)", .{}),
+        .@"test" => return std.process.replace(io, .{ .argv = &.{ compiler, "test", entry } }),
+        .build => {},
+        else => unreachable,
+    }
+    const prefix = std.fs.path.dirname(std.fs.path.dirname(compiler) orelse
+        fail("expected an installed Punk compiler path", .{})) orelse
+        fail("expected an installed Punk compiler path", .{});
+    const cwd = std.Io.Dir.cwd();
+    // An installed punk has <prefix>/platforms; zig-out/ the repository's.
+    const shim = for ([_][]const u8{ "platforms/browser/shim", "../platforms/browser/shim" }) |sub| {
+        const dir = try std.fs.path.join(arena, &.{ prefix, sub });
+        cwd.access(io, try std.fs.path.join(arena, &.{ dir, "browser.mjs" }), .{}) catch continue;
+        break dir;
+    } else fail("the browser platform's shim is missing from {s}/platforms/browser/shim", .{prefix});
+
+    try cwd.createDirPath(io, "build");
+    const opt_flag = try std.fmt.allocPrint(arena, "--opt={s}", .{opt});
+    var child = try std.process.spawn(io, .{ .argv = &.{ compiler, "build", "--target=wasm32", opt_flag, "--output=build/app.wasm", entry }, .environ_map = init.environ_map });
+    defer child.kill(io);
+    switch (try child.wait(io)) {
+        .exited => |code| if (code != 0) std.process.exit(code),
+        else => fail("the build was interrupted", .{}),
+    }
+    for ([_][]const u8{ "browser.mjs", "browser.css", "start.mjs", "index.html" }) |file| {
+        const from = try std.fs.path.join(arena, &.{ shim, file });
+        const to = try std.fs.path.join(arena, &.{ "build", file });
         try std.Io.Dir.copyFile(cwd, from, cwd, to, io, .{});
     }
 }

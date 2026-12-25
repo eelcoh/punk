@@ -6,6 +6,8 @@
 #   (platforms/cli/host), built with cargo.
 # - platforms/text: a text module as WebAssembly. Its host is Rust, no_std
 #   (platforms/text/host), built for wasm32 by its build.sh.
+# - platforms/browser: an Element app in a web page (ADR 0027). Its host
+#   is Rust, no_std (platforms/browser/host), built for wasm32 the same way.
 #
 # Run from the repo root:
 #
@@ -66,3 +68,7 @@ echo "cli platform ready for $target"
 # on every computer.
 sh platforms/text/host/build.sh
 echo "text platform ready for wasm32"
+
+# punk's browser platform (ADR 0027): the same kind of host.
+sh platforms/browser/host/build.sh
+echo "browser platform ready for wasm32"

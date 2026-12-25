@@ -13,7 +13,7 @@ import re
 import sys
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
-PLATFORMS = ["cli", "server", "tui"]
+PLATFORMS = ["cli", "server", "tui", "browser"]
 
 
 def exposes(platform):

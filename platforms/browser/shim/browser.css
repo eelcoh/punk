@@ -1,0 +1,159 @@
+/* The styles of punk's browser platform (ADR 0027, #297): the defaults the
+   shim (browser.mjs) builds on. Every element of an app is a flex box;
+   the shim sets each element's own sizes, alignment and look as inline
+   style properties, so the page needs no other CSS and no `unsafe-inline`. */
+
+html, body {
+  margin: 0;
+  height: 100%;
+}
+
+.punk-root {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: 100%;
+  box-sizing: border-box;
+  font-family: system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.25;
+}
+
+.punk-root *, .punk-root *::before, .punk-root *::after {
+  box-sizing: border-box;
+}
+
+/* el, row, column, a nearby element's wrapper: elm-ui's boxes. Children
+   are as small as their content unless they say otherwise. */
+.punk-node, .punk-nearby, .punk-button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  margin: 0;
+}
+
+/* A framed element with `Border.title`: the title sits in the top border. */
+.punk-titled {
+  padding: 0;
+  border: 0 solid currentColor;
+}
+
+.punk-title {
+  padding: 0 4px;
+}
+
+.punk-node[style*="border-width"], .punk-button[style*="border-width"] {
+  border-color: currentColor;
+}
+
+/* Text: cut with an ellipsis, unless its parent is `fill` or a paragraph,
+   where it wraps (ADR 0027's deviation from elm-ui). */
+.punk-text {
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.punk-text.punk-wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.punk-text.punk-inline {
+  display: inline;
+  white-space: pre-wrap;
+}
+
+
+/* A button looks like its attributes, as in elm-ui: no browser chrome. */
+.punk-button {
+  background: none;
+  border: 0 solid currentColor;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+.punk-field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.punk-input {
+  font: inherit;
+  min-width: 0;
+}
+
+.punk-label {
+  display: flex;
+}
+
+:focus-visible {
+  outline: 2px solid Highlight;
+  outline-offset: 1px;
+}
+
+/* Nearby elements (ADR 0027 amendment): placed against the parent's border
+   box, never changing its size. */
+.punk-nearby {
+  position: absolute;
+  pointer-events: none;
+}
+
+.punk-nearby > * {
+  pointer-events: auto;
+}
+
+.punk-nearby[data-placement="behindContent"] {
+  inset: 0;
+  z-index: -1;
+}
+
+.punk-nearby[data-placement="inFront"] {
+  inset: 0;
+  z-index: 2;
+}
+
+.punk-nearby[data-placement="above"] {
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  z-index: 1;
+}
+
+.punk-nearby[data-placement="below"] {
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 1;
+}
+
+.punk-nearby[data-placement="onLeft"] {
+  right: 100%;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+}
+
+.punk-nearby[data-placement="onRight"] {
+  left: 100%;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+}
+
+/* A frame the page can't draw, or an app that stopped. */
+.punk-error {
+  margin: 16px;
+  padding: 8px 12px;
+  border: 2px solid #b00020;
+  color: #b00020;
+  background: #fff5f5;
+  white-space: pre-wrap;
+  font-family: ui-monospace, monospace;
+}

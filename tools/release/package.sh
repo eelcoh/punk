@@ -21,6 +21,8 @@
 #                               (targets/<target>/), so cli apps need no Rust
 #   platforms/text/             the text platform: its API, its prebuilt wasm
 #                               host and the JavaScript loaders
+#   platforms/browser/          the browser platform: its API, its prebuilt wasm
+#                               host and the fixed DOM shim punk build copies
 #   platforms/server/, tui/     their API; their hosts still build with cargo,
 #                               per app (see each platform's README)
 #   packages/json/              Json.Decode / Json.Encode
@@ -48,6 +50,7 @@ esac
 name="punk-$version-$os-$arch"
 test -x zig-out/bin/punk || { echo "package.sh: run 'zig build' first"; exit 1; }
 ls platforms/cli/targets/*/libhost.a > /dev/null 2>&1 || { echo "package.sh: run 'sh test/setup.sh' first"; exit 1; }
+test -f platforms/browser/targets/wasm32/host.wasm || { echo "package.sh: run 'sh test/setup.sh' first"; exit 1; }
 test -f platforms/text/targets/wasm32/host.wasm || { echo "package.sh: run 'sh test/setup.sh' first"; exit 1; }
 
 stage="dist/$name"
@@ -99,6 +102,10 @@ copy_api platforms/text
 cp -R platforms/text/targets "$stage/platforms/text/targets"
 mkdir -p "$stage/platforms/text/loader"
 cp platforms/text/loader/text.mjs platforms/text/loader/text.cjs "$stage/platforms/text/loader/"
+copy_api platforms/browser
+cp -R platforms/browser/targets "$stage/platforms/browser/targets"
+mkdir -p "$stage/platforms/browser/shim"
+cp platforms/browser/shim/browser.mjs platforms/browser/shim/browser.css platforms/browser/shim/start.mjs platforms/browser/shim/index.html "$stage/platforms/browser/shim/"
 copy_api packages/json
 
 sh tools/release/vendor-hosts.sh "$stage/share/punk/vendor"

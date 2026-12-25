@@ -4330,7 +4330,11 @@ test "capabilities: TUI host commands in [tui.commands] (ADR 0028)" {
     try std.testing.expectError(error.Invalid, @import("capabilities.zig").parseManifest(a, "[app]\nplatform = \"text\"\nopt = \"fast\"\n", &problem));
     try std.testing.expectEqual(@as(u32, 3), problem.line);
     try std.testing.expectError(error.Invalid, @import("capabilities.zig").parseManifest(a, "[app]\nplatform = \"cli\"\nmain = \"src/Main.punk\"\nopt = \"size\"\n", &problem));
-    try std.testing.expect(std.mem.find(u8, problem.message, "opt is for a text module") != null);
+    try std.testing.expect(std.mem.find(u8, problem.message, "opt is for WebAssembly") != null);
+    // A browser app has no effects yet either (#297), and can pick its build mode.
+    try std.testing.expectError(error.Invalid, @import("capabilities.zig").parseManifest(a, "[app]\nplatform = \"browser\"\n\n[capabilities]\nclock = true\n", &problem));
+    try std.testing.expect(std.mem.find(u8, problem.message, "a browser app has no effects yet") != null);
+    _ = try @import("capabilities.zig").parseManifest(a, "[app]\nplatform = \"browser\"\nopt = \"size\"\n", &problem);
 
     // With all of them listed, it compiles; capabilities.json records them,
     // and a listed command the code doesn't use is a warning.

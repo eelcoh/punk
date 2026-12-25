@@ -71,6 +71,8 @@ run_compiler() {
     sh test/punk-fix.sh
     # A text module as WebAssembly, called from Node (ADR 0007).
     sh test/text-module.sh
+    # An Element app in headless Chrome, through the fixed DOM shim (#297).
+    sh test/browser.sh
     sh test/capabilities-place.sh
     # Roc bugs punk works around must still crash Roc; a sync that fixes
     # one fails here, so the workaround can go (#439).
@@ -101,6 +103,9 @@ run_hosts() {
     python3 test/query-parity.py "$CARGO_TARGET_DIR/debug/punk-render-query" "$CARGO_TARGET_DIR/query-parity" "$root/zig-out/bin/punk"
     (cd platforms/server/mongo && cargo test --locked)
     (cd platforms/tui/host && cargo test --locked)
+    # The wasm hosts' allocator, natively (heap.rs).
+    (cd platforms/text/host && cargo test --locked)
+    (cd platforms/browser/host && cargo test --locked)
     # The Element layer (ADR 0027): its layout rules, and the copies of its
     # modules in each UI platform.
     (cd platforms/ui/layout && cargo test --locked)

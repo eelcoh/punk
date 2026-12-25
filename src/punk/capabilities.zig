@@ -662,8 +662,13 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         // ADR 0007, amendment "a text module platform": one pure function.
         return invalid(problem, t.line, try std.fmt.allocPrint(a, "a text module has no effects, so it has no [{s}]: its run takes text and gives text", .{t.name}));
     };
-    if (m.opt != null and !std.mem.eql(u8, m.platform orelse "", "text")) {
-        return invalid(problem, appLine(doc), "[app] opt is for a text module (platform = \"text\") for now");
+    if (effects) |t| if (m.platform) |p| if (std.mem.eql(u8, p, "browser")) {
+        // #297: v1 of the browser platform has no effects (no Http, no storage:
+        // #363), so its page's CSP allows nothing beyond the app itself.
+        return invalid(problem, t.line, try std.fmt.allocPrint(a, "a browser app has no effects yet, so it has no [{s}]", .{t.name}));
+    };
+    if (m.opt != null and !std.mem.eql(u8, m.platform orelse "", "text") and !std.mem.eql(u8, m.platform orelse "", "browser")) {
+        return invalid(problem, appLine(doc), "[app] opt is for WebAssembly (platform = \"text\" or \"browser\") for now");
     }
     if (m.postgres != null) m.postgres = grants.items;
     m.limits = limit_list.items;

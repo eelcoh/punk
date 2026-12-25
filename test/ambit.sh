@@ -39,7 +39,8 @@ for dir in \
     platforms/server/hermit \
     platforms/server/microvm \
     platforms/tui/host \
-    platforms/text/host; do
+    platforms/text/host \
+    platforms/browser/host; do
     echo "=== cargo ambit check: $dir ==="
     (cd "$dir" && cargo ambit check)
 done

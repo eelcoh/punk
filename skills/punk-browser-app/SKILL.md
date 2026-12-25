@@ -1,0 +1,49 @@
+---
+name: punk-browser-app
+description: Use when building a web page in punk: the "browser" platform, an Element + TEA app (init, update, view, subscriptions) built as WebAssembly and drawn into the DOM by a fixed shim. Also when moving an elm-ui page or a punk tui screen to the browser.
+---
+
+# Build a browser app
+
+A browser app is the same `Element` + TEA app as a tui app
+([ADR 0027](../../docs/adr/0027-shared-element-ui-layer.md)): `init`,
+`update`, `view : Model -> Element Msg` and `subscriptions`.
+`examples/browser-counter` is the model; `test/browser.sh` runs it in
+headless Chrome.
+
+## Steps
+
+1. **Start.** A `punk.toml` with `[app]`, `name` and `platform = "browser"`,
+   and `src/Main.punk` with `module Main exposing (Model, Msg, main)` and
+   `main = { init = init, update = update, view = view, subscriptions = subscriptions }`.
+   Import what you use with `as`: `import Platform.Element as Element`,
+   `Platform.Font`, `Background`, `Border`, `Events`, `Input`, `Cmd`, `Sub`.
+2. **Domain first.** Keep the model and its rules in modules that know
+   nothing about the platform, with `expect`s, so a tui or cli app can
+   share them.
+3. **View.** Lay out with `row`, `column`, `el`, `paragraph`, `width`,
+   `height`, `padding`, `spacing` and `align*`, as in elm-ui. Use
+   `Input.button`, `Input.text` and `Input.checkbox` for controls: they
+   become real `<button>`, `<input>` and `<label for>` elements, so the
+   keyboard and screen readers work. Give each control a label;
+   `Input.labelHidden "..."` when it must not show.
+4. **Ids.** `Element.id "save"` is `punk-app-save` in the DOM; only
+   `[A-Za-z0-9_-]` is kept. `Cmd.focus "save"` and tests use the short name.
+5. **No escape hatch.** There is no HTML, no URL, no inline style or
+   script: every string is text. Don't build markup in a `Str`.
+6. **Effects.** None yet: `[capabilities]` and `[limits]` are errors.
+   `Cmd.focus`, `Cmd.blur`, `Sub.onKey` and `Clock.every` are what the
+   platform has.
+7. **Build and serve.** `punk build` writes `build/` (`app.wasm`,
+   `index.html` with a strict Content-Security-Policy, `start.mjs`,
+   `browser.mjs`, `browser.css`). Serve it as static files, e.g.
+   `python3 -m http.server --directory build`. `punk test` runs the
+   `expect`s; there is no `punk run`.
+8. **Check** with `punk fmt`, `punk check --json src/Main.punk` and
+   `punk test`, then click through the page.
+
+## Limits
+
+Not yet in the browser: `Element.Region`, images, links, mouse-only events,
+effects (HTTP, storage). Report a missing feature as an issue rather than
+working around it with JavaScript.

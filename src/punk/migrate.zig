@@ -146,7 +146,7 @@ pub fn history(e: *Emitter, items: []const tr.Item, existing: ?[]const u8) Error
             if (m.from) |f| if (std.mem.eql(u8, f, snap.name)) break true;
         } else false;
         if (removal) |m| {
-            try body.print(a, "DROP TABLE {s};\n", .{try query.sqlIdent(a, try tr.snake(a, snap.name))});
+            try body.print(a, "DROP TABLE {s};\n", .{try query.sqlIdent(a, try tr.snakeCase(a, snap.name))});
             try report.print(a, "  {s}: removed, with its rows\n", .{snap.name});
             try sources.append(a, m.source);
             continue;
@@ -191,11 +191,11 @@ pub fn history(e: *Emitter, items: []const tr.Item, existing: ?[]const u8) Error
             };
             // The table gets its new name, and its policies are made
             // again under it; then its columns change as for any table.
-            const from_sql = try query.sqlIdent(a, try tr.snake(a, from));
+            const from_sql = try query.sqlIdent(a, try tr.snakeCase(a, from));
             try body.print(a, "ALTER TABLE {s} RENAME TO {s};\n", .{ from_sql, t.sql });
             for (0..4) |i| {
                 const op: Op = @fromBackingInt(@intCast(i));
-                try body.print(a, "DROP POLICY IF EXISTS {s} ON {s};\n", .{ try query.policyName(a, try tr.snake(a, from), op), t.sql });
+                try body.print(a, "DROP POLICY IF EXISTS {s} ON {s};\n", .{ try query.policyName(a, try tr.snakeCase(a, from), op), t.sql });
             }
             try query.policiesSql(a, &body, t);
             try report.print(a, "  {s}: renamed from {s}\n", .{ t.decl.name, from });
@@ -589,7 +589,7 @@ const Plan = struct {
         var cols: std.ArrayList(query.Column) = .empty;
         var key: ?usize = null;
         for (plan.snap.columns, 0..) |c, i| {
-            const plain = try tr.snake(a, c.name);
+            const plain = try tr.snakeCase(a, c.name);
             try cols.append(a, .{ .name = c.name, .sql = try query.sqlIdent(a, plain), .plain = plain, .ty = c.ty });
             if (plan.snap.key != null and std.mem.eql(u8, plan.snap.key.?, c.name)) key = i;
         }

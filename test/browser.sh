@@ -56,6 +56,9 @@ build examples/browser-counter counter
 build test/browser/hostile hostile
 build test/browser/reorder reorder
 build test/browser/dialogs dialogs
+# A bare `Success` of the app's own type and of RemoteData in one module:
+# Roc picks each by its type. Built only.
+build test/browser/tags tags
 # The HTTP fixture may call its own origin and the second server, as
 # localhost; 127.0.0.1 on that port is an origin it may not reach.
 cp -R test/browser/http "$work/http"

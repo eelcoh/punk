@@ -4,3 +4,4 @@
 # or when a listed file has none any more.
 examples/notes/src/Main.punk                  Db.runAs! user query: the translator turns the user into settings
 examples/tutorial/notes-users/src/Main.punk   Db.runAs! user query: the translator turns the user into settings
+test/browser/tags/src/Main.punk                bare Success of RemoteData next to the module's own: Roc picks by type, the checker takes the module's own

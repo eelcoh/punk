@@ -7333,3 +7333,44 @@ test "a field named expect needs its value or type" {
     try std.testing.expectError(error.ParseError, punk.translate(a, "h { expect } =\n    1\n", &diag));
     try std.testing.expect(std.mem.find(u8, diag.message, "a field named expect needs its value") != null);
 }
+
+test "a column named as a word Roc reserves keeps its name in SQL" {
+    const v1 =
+        \\app [main!] { pf: platform "p.roc" }
+        \\
+        \\import pf.Db as Q
+        \\
+        \\type alias Dep =
+        \\    { name : Str
+        \\    , match : Str
+        \\    }
+        \\
+        \\table deps : Dep
+        \\    key name
+        \\    read everyone
+        \\    insert everyone
+        \\    update nobody
+        \\    delete everyone
+        \\
+        \\q p = deps |> Q.filter (fn d = d.match == p) |> Q.sortBy .match |> Q.all
+        \\
+    ;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: punk.Diagnostic = .{};
+    const out = punk.translateSqlReference(a, v1, &diag, null) catch |err| {
+        std.debug.print("{d}:{d} {s}\n", .{ diag.line, diag.col, diag.message });
+        return err;
+    };
+    // Roc's field is `match_`, the column stays `match`.
+    try std.testing.expect(std.mem.find(u8, out, "\"SELECT name, match FROM deps WHERE match = $1 ORDER BY match ASC\", Q.field(Q.read_text, \"name\", |punk_c1| Q.field(Q.read_text, \"match\", |punk_c2| Q.done({ name: punk_c1, match_: punk_c2 })))") != null);
+    try std.testing.expect(std.mem.find(u8, out, "Dep : { name : Str, match_ : Str }") != null);
+    const s1 = try schemaOf(a, v1, null);
+    try std.testing.expect(std.mem.find(u8, s1, "    match text NOT NULL\n") != null);
+    try std.testing.expect(std.mem.find(u8, s1, "match_") == null);
+    const v2 = try std.mem.replaceOwned(u8, a, v1, "    , match : Str\n", "    , match : Str\n    , where : Int\n");
+    const s2 = try schemaOf(a, try std.mem.concat(a, u8, &.{ v2, "\nmigrate deps\n    fn old = { old | where = 0 }\n" }), s1);
+    try std.testing.expect(std.mem.find(u8, s2[s1.len..], "ALTER TABLE deps ADD COLUMN \"where\" bigint;\nUPDATE deps SET \"where\" = 0;\n") != null);
+    try std.testing.expect(std.mem.find(u8, s2, "where_") == null);
+}

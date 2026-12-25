@@ -32,6 +32,7 @@ const migrate = @import("migrate.zig");
 const resolve = @import("resolve.zig");
 const mongo_schema = @import("mongo_schema.zig");
 const platforms = @import("platforms.zig");
+const infer = @import("infer.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Interface = interface.Interface;
@@ -121,6 +122,10 @@ pub const Resolver = struct {
     packages: ?[]const Package = null,
     /// False for a build, which gives no warnings (`Reader.building`).
     warnings: bool = true,
+    /// Whether the translator uses the type checker's arity (#432, ADR
+    /// 0021 amendment): off until the amendment's four conditions hold,
+    /// except in its own tests.
+    infer_arity: bool = false,
 
     pub fn noManifest(_: ?*anyopaque, _: Allocator, _: bool) ?[]const u8 {
         return null;
@@ -273,6 +278,13 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
         },
         else => return err,
     };
+    // The arity the types give (#432), before the imports are renamed:
+    // the checker reads them as written.
+    var arity: ?infer.Arity = null;
+    if (name_errors == null) if (resolver) |r| if (r.infer_arity) {
+        var copy = r;
+        arity = try infer.arityFor(arena, src, items, &copy);
+    };
     try renamePackages(arena, items, resolver);
     const simulations = try exposeSimulations(arena, src, items);
     var queries: std.ArrayList(query.EmittedQuery) = .empty;
@@ -284,6 +296,7 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
         .queries = if (emit_query_ir) &queries else null,
         .emit_query_ir = emit_query_ir,
         .skip = &failed,
+        .arity = if (arity) |*x| x else null,
     };
     e.emitModuleCollecting(items) catch |err| switch (err) {
         error.ParseError => if (name_errors) |n| {
@@ -2724,6 +2737,9 @@ pub const Emitter = struct {
     /// Bodies of top-level definitions with a name error
     /// (`resolve.checkNames`), left out of the translation.
     skip: ?*const resolve.Failed = null,
+    /// What the types say about Roc's arity, where the switch is on
+    /// (`Resolver.infer_arity`, #432).
+    arity: ?*const infer.Arity = null,
     /// The resolver's symbol table (#391): what every name in the module's
     /// expressions refers to. Set in `emitModule` before anything is
     /// written; a name without a symbol is an internal error.
@@ -4704,11 +4720,14 @@ pub const Emitter = struct {
         }
     }
 
-    const FlatCall = struct { func: *Expr, args: []*Expr };
+    /// `node` is the innermost call, whose callee is `func`: the type
+    /// checker's arity is per call (#432).
+    const FlatCall = struct { func: *Expr, args: []*Expr, node: ?*const Expr = null };
 
     /// `(f a) b` is `f a b`, and `f ()` passes no arguments.
     fn flatCall(e: *Emitter, func: *Expr, args: []*Expr) Error!FlatCall {
         var f = func;
+        var node: ?*const Expr = null;
         var all: []*Expr = if (args.len == 1 and args[0].* == .unit) &.{} else args;
         while (true) {
             const inner = if (f.* == .paren) f.paren else f;
@@ -4716,17 +4735,40 @@ pub const Emitter = struct {
             const inner_args: []*Expr = if (inner.app.args.len == 1 and inner.app.args[0].* == .unit) &.{} else inner.app.args;
             all = try std.mem.concat(e.a, *Expr, &.{ inner_args, all });
             f = inner.app.func;
+            node = inner;
         }
-        return .{ .func = f, .args = all };
+        return .{ .func = f, .args = all, .node = node };
+    }
+
+    /// How many arguments each Roc call of a call's callee takes, by the
+    /// types: null where they don't say, or the switch is off (#432).
+    fn typedGroups(e: *const Emitter, node: ?*const Expr) ?[]const u32 {
+        const arity = e.arity orelse return null;
+        return arity.calls.get(node orelse return null);
+    }
+
+    /// The arguments of a call, `args`, one Roc call after another: as
+    /// many in each as `groups` says, and the rest in one (#432, "call in
+    /// steps"). Without groups, all in one, as before.
+    fn emitArgGroups(e: *Emitter, args: []*Expr, groups: []const u32) Error!void {
+        var at: usize = 0;
+        for (groups) |g| {
+            if (at >= args.len) return;
+            const n = @min(g, args.len - at);
+            try e.emitArgs(args[at .. at + n], null);
+            at += n;
+        }
+        if (at < args.len) try e.emitArgs(args[at..], null);
     }
 
     /// A call. Known functions get exactly their arity: extra arguments go
     /// to the function they return, missing ones make a lambda. Builtins get
     /// their arguments in Roc's order. Unknown functions get all arguments.
-    fn emitCall(e: *Emitter, func_in: *Expr, args_in: []*Expr) Error!void {
+    fn emitCall(e: *Emitter, node: ?*const Expr, func_in: *Expr, args_in: []*Expr) Error!void {
         const call = try e.flatCall(func_in, args_in);
         const func = call.func;
         const args = call.args;
+        const groups = e.typedGroups(call.node orelse node);
         const f_ident = if (func.* == .paren and func.paren.* == .ident) func.paren else func;
         if (f_ident.* == .ident) try e.checkSecretFromText(f_ident.ident);
         if (f_ident.* == .ident and e.isSqlQuery(f_ident.ident)) try e.checkSqlLiteral(f_ident.ident, args);
@@ -4744,13 +4786,21 @@ pub const Emitter = struct {
         };
         const callee = try e.calleeArity(func) orelse {
             try e.emitCallee(func);
+            // A function value: all arguments in one Roc call, or as many
+            // in each as its type says (call in steps, #432).
+            if (groups) |g| if (g[0] < args.len) return e.emitArgGroups(args, g);
             return e.emitArgs(args, null);
         };
         const n: usize = callee.f.arity;
         if (args.len >= n) {
             try e.emitCallee(func);
             try e.emitArgs(args[0..n], callee.f);
-            if (args.len > n) try e.emitArgs(args[n..], null);
+            if (args.len > n) {
+                // What it returns takes the rest: in one Roc call, or as
+                // the types say where they agree on the first (#432).
+                if (groups) |g| if (g[0] == n) return e.emitArgGroups(args[n..], g[1..]);
+                try e.emitArgs(args[n..], null);
+            }
             return;
         }
 
@@ -4869,9 +4919,57 @@ pub const Emitter = struct {
                 try e.emitStateLast(args[src], f.state_last);
                 continue;
             };
+            if (try e.wrapArity(args[src])) |wrap| {
+                try e.emitWrapped(args[src], wrap.expected, wrap.own);
+                continue;
+            }
             try e.emitItem(args[src]);
         }
         try e.w(")");
+    }
+
+    /// A function passed where the types say a function of fewer
+    /// parameters is expected (`List.map add xs`, #432): how many the
+    /// place expects and how many the function takes. Null where nothing
+    /// changes: the switch is off, the types don't say, or they agree.
+    fn wrapArity(e: *Emitter, arg: *Expr) Error!?struct { expected: u32, own: u32 } {
+        const arity = e.arity orelse return null;
+        const expected = arity.args.get(arg) orelse return null;
+        const own = try e.ownArity(arg) orelse return null;
+        if (expected == 0 or expected >= own) return null;
+        return .{ .expected = expected, .own = own };
+    }
+
+    /// How many parameters the function `x` takes in its first Roc call,
+    /// as the translator writes it: a definition's or builtin's arity, a
+    /// lambda's own parameters, what a partial application still needs.
+    fn ownArity(e: *Emitter, x: *Expr) Error!?u32 {
+        return switch (x.*) {
+            .paren => |inner| e.ownArity(inner),
+            .ident, .upper => if (try e.calleeArity(x)) |c| c.f.arity else null,
+            .lambda => |l| if (l.params.len > 0) @intCast(l.params.len) else null,
+            .app => if (try e.exprArity(x)) |n| n else null,
+            else => null,
+        };
+    }
+
+    /// `f` taken apart into a function of `expected` parameters that
+    /// returns one of the rest: `|a| |b| f(a, b)` (#432, "wrap").
+    fn emitWrapped(e: *Emitter, f: *Expr, expected: u32, own: u32) Error!void {
+        const params = try e.a.alloc(*Expr, own);
+        for (params) |*p| {
+            e.fresh += 1;
+            p.* = try e.newExpr(.{ .ident_raw = try std.fmt.allocPrint(e.a, "punk_w{d}", .{e.fresh}) });
+        }
+        for ([_][]const *Expr{ params[0..expected], params[expected..] }) |group| {
+            try e.w("|");
+            for (group, 0..) |p, i| {
+                if (i > 0) try e.w(", ");
+                try e.w(p.ident_raw);
+            }
+            try e.w("| ");
+        }
+        try e.emitCall(null, f, params);
     }
 
     /// The callback of a fold, which punkroc writes with the state last
@@ -4980,7 +5078,7 @@ pub const Emitter = struct {
                 // (`List.map` on its own): a lambda that reorders them.
                 if (try e.calleeArity(x)) |callee| {
                     if (callee.builtin and callee.f.order != .none and callee.f.arity >= 2) {
-                        return e.emitCall(x, &.{});
+                        return e.emitCall(null, x, &.{});
                     }
                 }
                 // `Set.empty` and `Dict.empty` are values in Elm and
@@ -5029,7 +5127,7 @@ pub const Emitter = struct {
                 try e.w(".");
                 try e.wFrom(f.name, try snake(e.a, f.name));
             },
-            .app => |app| try e.emitCall(app.func, app.args),
+            .app => |app| try e.emitCall(x, app.func, app.args),
             .binop => |b| {
                 try e.checkStringOrderOp(b.op, b.lhs, b.rhs);
                 const info = Parser.opInfo(b.op).?;

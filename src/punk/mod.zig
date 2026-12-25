@@ -65,6 +65,7 @@ pub fn resolverFor(arena: std.mem.Allocator, path: []const u8, reader: Reader) s
         .resolve_package_module = resolvePackageModule,
         .app_source = loadAppSource,
         .warnings = !reader.building,
+        .infer_arity = reader.infer_arity,
         .packages = try projectPackages(arena, path, ctx.dir, reader),
     };
 }
@@ -122,6 +123,10 @@ pub const Reader = struct {
     /// a host takes that for a failed build. What a warning is about still
     /// works for one release (ADR 0029).
     building: bool = false,
+    /// The type checker's arity in the translation (#432): off until the
+    /// ADR 0021 amendment's conditions hold. The compiler turns it on for
+    /// PUNK_INFER_ARITY=1, for the with-and-without-types check only.
+    infer_arity: bool = false,
     /// The version of this punk (its release's `VERSION` file), which
     /// `capabilities.json` records for the packages that came with it.
     /// Null for a punk built from source: "dev".
@@ -488,6 +493,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             .module_exists = moduleExists,
             .in_package = in_pkg,
             .warnings = !r.building,
+            .infer_arity = r.infer_arity,
             .packages = try projectPackages(arena.allocator(), path, dir, r),
         };
     }

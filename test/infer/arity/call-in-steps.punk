@@ -1,0 +1,17 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+add : I64 -> I64 -> I64
+add x y =
+    x + y
+
+
+apply : (I64 -> b) -> I64 -> b
+apply f n =
+    f n
+
+
+main! _ =
+    Stdout.line! (String.fromInt (apply add 1 2))

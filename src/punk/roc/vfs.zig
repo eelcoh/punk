@@ -118,6 +118,7 @@ fn readFile(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: Allocator
         .platform = findPlatform,
         .check_query_manifest = true,
         .building = !checking(),
+        .infer_arity = inferArity(),
     };
     // A syntax error is remembered by the translator; `report.zig` turns
     // the build's "could not read" into a report about it.
@@ -219,8 +220,17 @@ pub fn translateRaw(allocator: Allocator, io: std.Io, path: []const u8, source: 
         .platform = findPlatform,
         .check_query_manifest = true,
         .building = !checking(),
+        .infer_arity = inferArity(),
     };
     return try punk.toRocWith(allocator, path, source, reader);
+}
+
+/// Whether the translation uses the type checker's arity (#432): only for
+/// PUNK_INFER_ARITY=1, which the check of the translation with and without
+/// types sets. Off otherwise until the ADR 0021 amendment's conditions hold.
+fn inferArity() bool {
+    const value = std.c.getenv("PUNK_INFER_ARITY") orelse return false;
+    return std.mem.eql(u8, std.mem.span(value), "1");
 }
 
 /// Whether this is `punk check`: bin/punk sets PUNK_COMMAND for it. The

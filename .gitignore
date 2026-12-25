@@ -6,6 +6,7 @@ zig-pkg
 target
 # Executables from project-level punk build.
 /examples/**/build/
+/test/markdown/build/
 # Built hosts and libraries (test/setup.sh puts them in platforms/*/targets).
 *.a
 *.o

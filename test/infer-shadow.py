@@ -8,6 +8,11 @@ Every program in test/infer/fail/ has a type error, which it must find.
 Prints the share of names whose type it knew.
 
     python3 test/infer-shadow.py [zig-out]
+
+With INFER_SHADOW_RECORD=path it also writes the run's summary there as
+JSON, whether it passes or not: CI uploads it on every run of `main`, and
+the weekly job .github/workflows/infer-shadow-record.yml appends the week's
+result to an issue (the record of ADR 0021's amendment, #432).
 """
 
 import json
@@ -62,6 +67,20 @@ def main():
     total = known_names + unknown_names
     share = 100 * known_names / total if total else 0
     print(f"infer shadow: {len(rows)} files, {share:.1f}% of names typed ({known_names} of {total}), {len(known)} known differences")
+    record = os.environ.get("INFER_SHADOW_RECORD")
+    if record:
+        commit = os.environ.get("GITHUB_SHA") or subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+        with open(record, "w") as f:
+            json.dump({
+                "commit": commit,
+                "files": len(rows),
+                "names": total,
+                "typed": known_names,
+                "known": sorted(known),
+                "must_fail": sum(1 for r in rows if r["file"].startswith("test/infer/fail/")),
+                "failures": failures,
+            }, f, indent=2)
+            f.write("\n")
     if failures:
         print("\n".join(failures))
         sys.exit(1)

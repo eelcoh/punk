@@ -310,6 +310,18 @@ jobs:
           # The scheduled run fuzzes longer, with new cases each time.
           FUZZ_ITERATIONS: ${{ github.event_name == 'schedule' && '50000' || '3000' }}
           FUZZ_SEED: ${{ github.event_name == 'schedule' && github.run_number || '1' }}
+          # The type checker's shadow summary (test/infer-shadow.py), kept
+          # for runs of main (ADR 0021 amendment, #432).
+          INFER_SHADOW_RECORD: ${{ runner.temp }}/infer-shadow.json
+      - name: Keep the type checker's shadow summary
+        # Also when a later test failed: the summary is written before.
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # ratchet:actions/upload-artifact@v7.0.2
+        with:
+          name: infer-shadow
+          path: ${{ runner.temp }}/infer-shadow.json
+          if-no-files-found: ignore
+          retention-days: 90
 
   hosts:
     needs: [changes, build]

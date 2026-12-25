@@ -93,6 +93,14 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
   run `python3 src/punk/gen_llms.py` (it reads Roc's builtins from
   `zig-out/share/roc/Builtin.roc`, so `zig build` first).
 - To try a local Roc checkout: `zig build --fork=../roc`.
+- Environment switches of the compiler, for tests and debugging only (read
+  in `src/punk/roc/vfs.zig`):
+  - `PUNK_INFER_ARITY=1`: the translator uses the type checker's arity
+    (#432, ADR 0021 amendment; off until the amendment's conditions hold).
+  - `PUNK_INFER_SHUFFLE=seed`: the checker reads each module's definitions
+    in an order shuffled by `seed` (determinism check).
+  - `PUNK_DUMP_ROC=dir`: writes each module's Roc translation into `dir`,
+    named after its path (`test/infer-arity-corpus.sh` compares two runs).
 - The agent benchmark (roadmap K3) is in `bench/agent/`: after changing a
   task, its tests or a baseline app, run `python3 bench/agent/bench.py
   selftest` (see `bench/agent/README.md`).
@@ -183,6 +191,10 @@ Other workflows:
   lock file, manifest or `vendor/`, and weekly (updates one open issue).
   Accept a finding only in `.github/rust-audit-exceptions.toml`, with a
   reason and a review date; `sh test/rust-audit.sh` is its self-test.
+- `.github/workflows/infer-shadow-record.yml`: every Monday, appends the past
+  week's type checker shadow summaries (the `infer-shadow` artifact of each
+  `punk.yml` run on `main`) to the issue "Type checker shadow record
+  (weekly)" (ADR 0021 amendment, #432).
 - `.github/workflows/release.yml` is not a test tool for PRs (use `punk.yml`,
   including `linux-arm`, to test changes). Manual `workflow_dispatch` runs
   are for release trials (with an optional `runners` filter and dispatch-only

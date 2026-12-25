@@ -1,0 +1,87 @@
+name: infer-shadow-record
+
+# The weekly record of punk's type checker in shadow (ADR 0021 amendment,
+# #432). Every CI run of `main` uploads the shadow run's summary as the
+# artifact `infer-shadow` (punk.yml, compiler job). Once a week this job
+# reads the summaries of the past week's runs of `main` and appends one line
+# to an open issue, so that the amendment's "agreed with Roc on every run of
+# `main` for four weeks" can be read back.
+
+on:
+  schedule:
+    - cron: '41 6 * * 1' # Mondays 06:41 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: infer-shadow-record
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TITLE: Type checker shadow record (weekly)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Self-test the record script
+        run: python3 -I .github/scripts/infer_shadow_record.py self-test
+
+      - name: Read the week's summaries
+        run: |
+          set -eu
+          end=$(date -u +%F)
+          start=$(date -u -d '7 days ago' +%FT%TZ)
+          echo "END=$end" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/records"
+          # Completed pushes to main in the week (punk.yml's runs of `main`).
+          : > "$RUNNER_TEMP/runs.jsonl"
+          for page in 1 2 3 4 5; do
+            gh api "repos/$REPO/actions/workflows/punk.yml/runs?branch=main&event=push&status=completed&created=%3E%3D$start&per_page=100&page=$page" \
+              --jq '.workflow_runs[] | {id, conclusion, head_sha}' > "$RUNNER_TEMP/page.jsonl"
+            [ -s "$RUNNER_TEMP/page.jsonl" ] || break
+            cat "$RUNNER_TEMP/page.jsonl" >> "$RUNNER_TEMP/runs.jsonl"
+          done
+          jq -s . "$RUNNER_TEMP/runs.jsonl" > "$RUNNER_TEMP/runs.json"
+          for id in $(jq -r '.[].id' "$RUNNER_TEMP/runs.json"); do
+            artifact=$(gh api "repos/$REPO/actions/runs/$id/artifacts?name=infer-shadow" --jq '.artifacts[0].id // empty')
+            [ -n "$artifact" ] || continue
+            gh api "repos/$REPO/actions/artifacts/$artifact/zip" > "$RUNNER_TEMP/a.zip"
+            unzip -p "$RUNNER_TEMP/a.zip" infer-shadow.json > "$RUNNER_TEMP/records/$id.json"
+          done
+          echo "$(jq length "$RUNNER_TEMP/runs.json") runs of main, $(ls "$RUNNER_TEMP/records" | wc -l) with a summary"
+
+      - name: Append the week's line to the issue
+        run: |
+          set -eu
+          line=$(python3 -I .github/scripts/infer_shadow_record.py line "$RUNNER_TEMP/runs.json" "$RUNNER_TEMP/records" "$END")
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          number=""
+          for page in 1 2 3 4 5; do
+            number=$(gh api "repos/$REPO/issues?state=open&per_page=100&page=$page" \
+              --jq "map(select(.pull_request == null and .title == env.TITLE)) | .[0].number // empty")
+            [ -n "$number" ] && break
+          done
+          if [ -n "$number" ]; then
+            gh api "repos/$REPO/issues/$number" --jq .body > "$RUNNER_TEMP/old.md"
+          else
+            : > "$RUNNER_TEMP/old.md"
+          fi
+          python3 -I .github/scripts/infer_shadow_record.py body "$RUNNER_TEMP/old.md" "$line" > "$RUNNER_TEMP/body.md"
+          if [ -n "$number" ]; then
+            gh api -X PATCH "repos/$REPO/issues/$number" -F body=@"$RUNNER_TEMP/body.md" > /dev/null
+            echo "Updated #$number."
+          else
+            gh api -X POST "repos/$REPO/issues" -f title="$TITLE" -F body=@"$RUNNER_TEMP/body.md" --jq '"Opened #\(.number)"'
+          fi

@@ -1,0 +1,109 @@
+module Main exposing (main)
+
+{-| The app's own `Success` and `Failure` next to RemoteData's, written
+bare and with the module, in one function too: Roc picks each by its type,
+so test/browser.sh only builds this. The type checker in shadow takes the
+module's own tag for a bare name (test/infer/known.txt).
+-}
+
+import Platform.Cmd as Cmd
+import Platform.Element as Element
+import Platform.Http as Http
+import Platform.RemoteData as RemoteData exposing (RemoteData(..), WebData)
+import Platform.Sub as Sub
+
+
+type Outcome
+    = Success Int
+    | Failure Str
+
+
+type alias Model =
+    { data : WebData Str, outcome : Outcome }
+
+
+type Msg
+    = Got (WebData Str)
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ( { data = Loading, outcome = Success 1 }
+    , Http.get { url = "/x", expect = Http.expectString Got }
+    )
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        Got data ->
+            ({ model | data = data }, Cmd.none)
+
+
+both : Model -> Str
+both model =
+    remote model.data ++ own model.outcome ++ mixed model ++ unannotated model
+
+
+mixed : Model -> Str
+mixed model =
+    case (model.data, model.outcome) of
+        (Success t, Success n) ->
+            t ++ String.fromInt n
+
+        (RemoteData.Failure _, Failure s) ->
+            s
+
+        _ ->
+            "?"
+
+
+unannotated model =
+    case model.data of
+        RemoteData.Success t ->
+            case model.outcome of
+                Success n ->
+                    t ++ String.fromInt n
+
+                _ ->
+                    t
+
+        _ ->
+            ""
+
+
+remote : WebData Str -> Str
+remote data =
+    case data of
+        Success t ->
+            t
+
+        Failure _ ->
+            "f"
+
+        _ ->
+            "?"
+
+
+own : Outcome -> Str
+own outcome =
+    case outcome of
+        Success n ->
+            String.fromInt n
+
+        Failure s ->
+            s
+
+
+view : Model -> Element Msg
+view model =
+    Element.text (both model)
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.none

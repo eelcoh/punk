@@ -2677,7 +2677,9 @@ pub fn snake(a: Allocator, name: []const u8) Allocator.Error![]const u8 {
     return roc;
 }
 
-fn snakeCase(a: Allocator, name: []const u8) Allocator.Error![]const u8 {
+/// A lower name in snake_case, as SQL and the host write it: unlike `snake`,
+/// a word Roc reserves stays as it is (a column named `package`).
+pub fn snakeCase(a: Allocator, name: []const u8) Allocator.Error![]const u8 {
     var needs = false;
     for (name) |c| if (std.ascii.isUpper(c)) {
         needs = true;

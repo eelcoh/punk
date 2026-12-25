@@ -229,8 +229,12 @@ function run(module, root) {
     }
     // Then `Events.onKey` on the focused element and its ancestors, nearest
     // first, and last `Sub.onKey`.
-    const handlers = target === null ? [] : page.keyHandlers(target);
     const tab = key.code === 5 || key.code === 6;
+    if (tab && page.tabInTrap(key.code === 6)) {
+      event.preventDefault();
+      return;
+    }
+    const handlers = target === null ? [] : page.keyHandlers(target);
     if (handlers.length === 0 && (!keys || tab)) return;
     const step = send(STEP.KEY, [frame, key.code, key.mods, tab ? 1 : 0, ...handlers].join(" "), key.text);
     if (step !== null && step.used) event.preventDefault();
@@ -480,6 +484,41 @@ function plainText(tree, at) {
   return node.children.map((c) => plainText(tree, c)).join("");
 }
 
+/** The name an element's `Element.id` gives it, or null. */
+function nodeName(node) {
+  const id = attr(node, TAG.ID);
+  return id === null ? null : domId(id.text);
+}
+
+/**
+ * What Tab can reach in `box`, in tree order; with `all`, also what is
+ * inert behind a dialog (for where focus was before one opened).
+ */
+function focusables(box, all = false) {
+  return [...box.querySelectorAll("button, input, [tabindex]")].filter((el) => !el.disabled && el.tabIndex >= 0 && (all || el.closest("[inert]") === null) && el.getClientRects().length > 0);
+}
+
+/** The nearest element of the app above `el`, or null at `root`. */
+function punkParent(el, root) {
+  for (let at = el.parentElement; at !== null && at !== root; at = at.parentElement) {
+    if (at.__punk !== undefined) return at;
+  }
+  return null;
+}
+
+/** The app's elements right under `el` (through the shim's own wrappers), in order. */
+function punkChildren(el) {
+  const out = [];
+  const walk = (node) => {
+    for (const child of node.children) {
+      if (child.__punk !== undefined) out.push(child);
+      else walk(child);
+    }
+  };
+  walk(el);
+  return out;
+}
+
 class Page {
   constructor(root, event) {
     this.root = root;
@@ -487,6 +526,9 @@ class Page {
     this.event = event;
     this.inView = [];
     this.serial = 0;
+    this.trap = null;
+    this.scopes = [];
+    this.inert = [];
     root.replaceChildren();
     root.classList.add("punk-root");
   }
@@ -501,10 +543,147 @@ class Page {
 
   draw(tree) {
     this.inView = [];
+    // Where focus is, as a key that finds it again in the new frame.
+    const focused = this.focused();
+    const before = focused === null ? null : { key: this.keyOf(focused), index: focusables(this.root, true).indexOf(focused) };
     const current = this.root.firstElementChild;
     const drawn = this.patch(current !== null && current.__punk !== undefined ? current : null, tree, 0, "column", null);
     if (this.root.firstElementChild !== drawn || this.root.childElementCount !== 1) this.root.replaceChildren(drawn);
+    this.refocus(focused, before);
     for (const el of this.inView) el.scrollIntoView({ block: "nearest" });
+  }
+
+  /** The app's element that has focus, or null. */
+  focused() {
+    const active = this.doc.activeElement;
+    return active !== null && active !== this.root && this.root.contains(active) ? active : null;
+  }
+
+  /**
+   * How focus finds `el` again in the next frame, as the terminal does
+   * (`FocusKey` in platforms/tui/host/src/frame.rs): its `Element.id`, or
+   * else its path from the root.
+   */
+  keyOf(el) {
+    const owner = this.ownerOf(el);
+    if (owner === null) return null;
+    return owner.__punk.name !== null ? `id:${owner.__punk.name}` : `path:${this.pathOf(owner)}`;
+  }
+
+  /** The key of an `inFront` scope: its content's id, or its path. */
+  scopeKey(wrapper) {
+    const content = punkChildren(wrapper)[0] ?? null;
+    if (content !== null && content.__punk.name !== null) return `id:${content.__punk.name}`;
+    return `path:${this.pathOf(wrapper)}`;
+  }
+
+  /**
+   * The steps from the root to `el`: a regular child by its place among its
+   * parent's children, a nearby element by its placement and its place among
+   * those, so a change in one doesn't move the other.
+   */
+  pathOf(el) {
+    const steps = [];
+    for (let at = el; at !== null && at !== this.root;) {
+      const parent = punkParent(at, this.root);
+      if (parent === null) break;
+      const siblings = punkChildren(parent);
+      if (at.__punk.kind === KIND.NEARBY) {
+        const placement = at.dataset.placement;
+        steps.push(`${placement}${siblings.filter((c) => c.__punk.kind === KIND.NEARBY && c.dataset.placement === placement).indexOf(at)}`);
+      } else {
+        steps.push(String(siblings.filter((c) => c.__punk.kind !== KIND.NEARBY).indexOf(at)));
+      }
+      at = parent;
+    }
+    return steps.reverse().join("/");
+  }
+
+  /** The focusable element with `key` inside `box`, or null. */
+  find(key, box) {
+    if (key === null) return null;
+    return focusables(box, false).find((el) => this.keyOf(el) === key) ?? null;
+  }
+
+  /**
+   * ADR 0027's focus scopes (overlays amendment), as the terminal keeps them
+   * (`refocus` in platforms/tui/host/src/lib.rs). Every `inFront` element with
+   * something focusable in it is a scope; the last one is active, and the
+   * rest of the page is `inert` while it is there. A stack holds one saved
+   * focus per open scope: opening one moves focus to its first focusable
+   * element, closing one returns focus to what it saved (by id, then path,
+   * then the nearest preceding focusable element).
+   */
+  refocus(focused, before) {
+    for (const el of this.inert) el.inert = false;
+    this.inert = [];
+    const scopes = [...this.root.querySelectorAll(".punk-nearby[data-placement=inFront]")].filter((w) => focusables(w, true).length > 0).slice(0, MAX_DEPTH);
+    const keys = scopes.map((w) => this.scopeKey(w));
+    const oldTop = this.scopes.length > 0 ? this.scopes[this.scopes.length - 1].key : null;
+    let common = 0;
+    while (common < this.scopes.length && common < keys.length && this.scopes[common].key === keys[common]) common += 1;
+    const popped = this.scopes.length > common;
+    const lowestPopped = popped ? this.scopes[common].saved : undefined;
+    this.scopes.length = common;
+    const pushed = keys.length > common;
+    for (let k = common; k < keys.length; k += 1) {
+      const saved = k === common ? (lowestPopped !== undefined ? lowestPopped : before) : null;
+      this.scopes.push({ key: keys[k], saved });
+    }
+    const top = scopes.length > 0 ? scopes[scopes.length - 1] : null;
+    this.trap = top;
+    if (top !== null) {
+      for (let el = top; el !== this.root && el.parentElement !== null; el = el.parentElement) {
+        for (const sibling of el.parentElement.children) {
+          if (sibling !== el && !sibling.inert) {
+            sibling.inert = true;
+            this.inert.push(sibling);
+          }
+        }
+      }
+    }
+    const box = top ?? this.root;
+    const newTop = keys.length > 0 ? keys[keys.length - 1] : null;
+    if (pushed && newTop !== oldTop) {
+      focusables(box, false)[0]?.focus();
+      return;
+    }
+    if (popped && !pushed) {
+      if (lowestPopped === null) this.focused()?.blur();
+      else this.restore(lowestPopped, box);
+      return;
+    }
+    // The same scope: focus stays, or finds its element again if the
+    // element it was on went away.
+    if (before === null) return;
+    if (focused !== null && focused.isConnected && box.contains(focused)) {
+      if (this.focused() !== focused) focused.focus({ preventScroll: true });
+      return;
+    }
+    this.restore(before, box);
+  }
+
+  /** Focus `saved` again inside `box`: by its key, or the nearest focusable before where it was. */
+  restore(saved, box) {
+    const found = this.find(saved.key, box);
+    if (found !== null) {
+      found.focus({ preventScroll: true });
+      return;
+    }
+    const all = focusables(box, false);
+    const target = saved.index <= 0 ? all[0] : (all[saved.index - 1] ?? all[all.length - 1]);
+    target?.focus({ preventScroll: true });
+  }
+
+  /** Tab and Shift+Tab inside a dialog: round, never out of it. True when handled. */
+  tabInTrap(backwards) {
+    if (this.trap === null || !this.trap.isConnected) return false;
+    const list = focusables(this.trap);
+    if (list.length === 0) return false;
+    const at = list.indexOf(this.doc.activeElement);
+    const next = at < 0 ? 0 : (at + (backwards ? list.length - 1 : 1)) % list.length;
+    list[next].focus();
+    return true;
   }
 
   /** The DOM element that draws `tree[at]`: `dom` changed in place when it draws the same kind, or a new one. */
@@ -558,7 +737,7 @@ class Page {
   create(node, shape, titled) {
     const doc = this.doc;
     let dom;
-    const state = { kind: node.kind, shape, click: null, key: null, focus: null, blur: null, change: null, toggle: null, box: null, title: null, control: null, label: null };
+    const state = { kind: node.kind, shape, click: null, key: null, focus: null, blur: null, change: null, toggle: null, box: null, title: null, control: null, label: null, name: null };
     switch (node.kind) {
       case KIND.BUTTON:
         dom = doc.createElement("button");
@@ -671,6 +850,12 @@ class Page {
     const cross = direction === "row" ? height : width;
     const mainSize = direction === "row" ? "width" : "height";
     const crossSize = direction === "row" ? "height" : "width";
+    const alignX = attr(node, TAG.ALIGN_X);
+    const alignY = attr(node, TAG.ALIGN_Y);
+    const crossAlign = direction === "row" ? alignY : alignX;
+    // fill with a maximum, and aligned: as wide as it may be, then aligned in
+    // the room left over (elm-ui's `centerX, width (maximum 200 fill)`).
+    const crossBounded = cross !== null && cross.a === 1 && Number(cross.text.split(",")[1]) > 0 && crossAlign !== null;
     if (direction === "row" || direction === "column") {
       if (main !== null && main.a === 1) {
         style.setProperty("flex", `${main.b} 1 0px`);
@@ -679,7 +864,8 @@ class Page {
         style.setProperty("flex", "0 0 auto");
         if (main !== null && main.a === 2) style.setProperty(mainSize, px(main.b));
       }
-      if (cross !== null && cross.a === 1) style.setProperty("align-self", "stretch");
+      if (crossBounded) style.setProperty(crossSize, "100%");
+      else if (cross !== null && cross.a === 1) style.setProperty("align-self", "stretch");
       else if (cross !== null && cross.a === 2) style.setProperty(crossSize, px(cross.b));
     } else {
       // A cell of a table, or something inside a paragraph: sizes as given.
@@ -693,14 +879,12 @@ class Page {
       if (max > 0) style.setProperty(`max-${name}`, px(max));
     }
     // Alignment in the space the parent gives.
-    const alignX = attr(node, TAG.ALIGN_X);
-    const alignY = attr(node, TAG.ALIGN_Y);
     const self = ["flex-start", "center", "flex-end"];
     if (direction === "column") {
-      if (alignX !== null && !(width !== null && width.a === 1)) style.setProperty("align-self", self[alignX.a] ?? "flex-start");
+      if (alignX !== null && (crossBounded || !(width !== null && width.a === 1))) style.setProperty("align-self", self[alignX.a] ?? "flex-start");
       if (alignY !== null) this.autoMargins(style, alignY.a, "top", "bottom");
     } else if (direction === "row") {
-      if (alignY !== null && !(height !== null && height.a === 1)) style.setProperty("align-self", self[alignY.a] ?? "flex-start");
+      if (alignY !== null && (crossBounded || !(height !== null && height.a === 1))) style.setProperty("align-self", self[alignY.a] ?? "flex-start");
       if (alignX !== null) this.autoMargins(style, alignX.a, "left", "right");
     }
     const padding = attr(node, TAG.PADDING);
@@ -769,6 +953,7 @@ class Page {
     const id = attr(node, TAG.ID);
     const name = id === null ? null : domId(id.text);
     const target = dom.__punk.control ?? dom;
+    dom.__punk.name = name;
     if (name === null) target.removeAttribute("id");
     else target.id = name;
     if (dom.__punk.control !== null) dom.__punk.label.htmlFor = target.id;
@@ -796,7 +981,33 @@ class Page {
   /** The children of a node: patched in place where they draw the same kind. */
   children(box, tree, indices, direction, node, skip) {
     const existing = [...box.children].filter((c) => c !== skip && c.__punk !== undefined && c.__punk.kind !== KIND.NEARBY);
-    const drawn = indices.map((c, k) => this.patch(existing[k] ?? null, tree, c, direction, node));
+    // A child with an `Element.id` keeps its DOM element when it moves (its
+    // focus, scroll and text selection with it); the others go by position.
+    const wanted = new Set();
+    for (const c of indices) {
+      const name = nodeName(tree[c]);
+      if (name !== null) wanted.add(name);
+    }
+    const named = new Map();
+    const loose = [];
+    for (const el of existing) {
+      const name = el.__punk.name;
+      if (name !== null && wanted.has(name) && !named.has(name)) named.set(name, el);
+      else loose.push(el);
+    }
+    let next = 0;
+    const drawn = indices.map((c) => {
+      const name = nodeName(tree[c]);
+      let reuse = null;
+      if (name !== null && named.has(name)) {
+        reuse = named.get(name);
+        named.delete(name);
+      } else if (next < loose.length) {
+        reuse = loose[next];
+        next += 1;
+      }
+      return this.patch(reuse, tree, c, direction, node);
+    });
     // Put them in order after the title (when there is one), and remove the rest.
     let at = skip ?? null;
     for (const el of drawn) {

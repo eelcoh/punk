@@ -1,8 +1,14 @@
-// Runs in headless Chrome (test/browser.sh): starts the browser-counter
-// example and the hostile fixture with the platform's shim, drives them
-// and checks what the page shows, its layout, and that nothing from the
-// apps became markup, script or style. Writes PASS, or the failures, into
-// #verdict, which the script reads from the dumped DOM.
+// Runs in headless Chrome (test/browser.sh, through run.mjs). `?suite=`
+// picks what to check, one app per page since keys go to the whole page:
+//
+// - basic: the browser-counter example and the injection fixture: what the
+//   page shows, its layout, and that nothing from the apps became markup,
+//   script or style;
+// - inputs, nested-edit, layout: the conformance fixtures in test/ui, the
+//   same apps the tui platform's tests drive, with the behaviour those
+//   tests check (focus, keys, dialogs) checked here with real key presses.
+//
+// Writes PASS, or the failures, into #verdict.
 import { start, read, build } from "./browser.mjs";
 
 const failures = [];
@@ -18,6 +24,23 @@ function near(a, b, what) {
 }
 
 const $ = (id) => document.getElementById(`punk-app-${id}`);
+const focused = () => document.activeElement?.id.replace(/^punk-app-/, "") ?? "";
+
+// Real key presses, sent by run.mjs over the DevTools protocol.
+let pressSerial = 0;
+const pressWaiting = new Map();
+window.__punkPressed = (id) => {
+  pressWaiting.get(id)?.();
+  pressWaiting.delete(id);
+};
+function press(...keys) {
+  const id = pressSerial++;
+  return new Promise((resolve) => {
+    pressWaiting.set(id, resolve);
+    window.punkPress(JSON.stringify({ id, keys }));
+  });
+}
+const typed = (text) => press(...[...text]);
 
 async function counter() {
   const root = document.getElementById("counter");
@@ -82,6 +105,100 @@ async function hostile() {
   }
 }
 
+/** Items with ids keep their DOM element, and its focus, when they move. */
+async function reorder() {
+  const root = document.getElementById("app");
+  await start(fetch("reorder.wasm"), root);
+  const order = () => [...root.querySelectorAll("button")].map((b) => b.textContent).join("");
+  const b = $("item-b");
+  b.focus();
+  await press("r");
+  expect(order() === "dcba", `r reverses: ${order()}`);
+  expect($("item-b") === b, "item b is the same element after it moved");
+  expect(focused() === "item-b", `item b keeps focus when it moves: ${focused()}`);
+  await press("d");
+  expect(order() === "cba" && $("item-b") === b && focused() === "item-b", `d drops the first: ${order()} ${focused()}`);
+  await press("Enter");
+  expect($("picked").textContent === "b", `Enter presses the moved button: ${$("picked").textContent}`);
+}
+
+/**
+ * The focus-restore stack (ADR 0027 overlays amendment): one saved focus per
+ * open dialog, found again by id, then path, when its opener was drawn anew.
+ */
+async function dialogs() {
+  const root = document.getElementById("app");
+  await start(fetch("dialogs.wasm"), root);
+  const opener = $("opener");
+  opener.focus();
+  await press("Enter");
+  expect(focused() === "outer-first", `the outer dialog takes focus: ${focused()}`);
+  expect($("opener") !== opener, "the opener is drawn anew while the dialog is open");
+  await press("Enter");
+  expect(focused() === "inner-close", `the inner dialog takes focus: ${focused()}`);
+  expect($("outer-first").closest("[inert]") !== null, "the outer dialog is inert behind the inner one");
+  // Closing the inner dialog returns to where focus was in the outer one.
+  await press("Enter");
+  expect(focused() === "outer-first", `closing the inner dialog returns to the outer's opener: ${focused()}`);
+  await press("Enter");
+  expect(focused() === "inner-close", `the inner dialog again: ${focused()}`);
+  await press("Escape");
+  expect(focused() === "outer-first", `Esc on the inner returns to outer-first: ${focused()}`);
+  await press("Tab");
+  expect(focused() === "outer-close", `Tab in the outer dialog: ${focused()}`);
+  // Closing the outer dialog returns to the opener drawn anew, by id.
+  await press("Enter");
+  expect(document.activeElement === $("opener"), `focus returns to the new opener: ${focused()}`);
+  // An opener without an id is found by its path.
+  await press("Tab");
+  const second = document.activeElement;
+  expect(second?.textContent === "Open too", `Tab to the second opener: ${second?.textContent}`);
+  await press("Enter", "Enter", "Escape", "Escape");
+  expect(document.activeElement?.textContent === "Open too" && document.activeElement !== second, `focus returns to the second opener by its path: ${document.activeElement?.textContent}`);
+  expect(root.querySelector("[inert]") === null, "nothing is inert after the dialogs");
+}
+
+/**
+ * The host's input buffer at the edges (review of #459): sizes around the
+ * shim's 1 MiB cap and far past it, straight into a fresh module each time.
+ * A size the memory can hold is a normal step that leaves no allocation
+ * behind; a size it can't is a clean trap with a message, never a step.
+ */
+async function inputSizes() {
+  const module = await WebAssembly.compileStreaming(fetch("counter.wasm"));
+  const MiB = 1024 * 1024;
+  for (const size of [0, 1, MiB - 1, MiB, MiB + 1, 16 * MiB, 2 ** 31 - 1, 2 ** 32 - 1]) {
+    let crash = null;
+    let x = null;
+    x = (await WebAssembly.instantiate(module, { env: { punk_error(at, len) { crash = new TextDecoder().decode(new Uint8Array(x.memory.buffer, at, len)); } } })).exports;
+    x.punk_init();
+    x.punk_release();
+    const before = x.punk_live();
+    // An event for a handler the frame doesn't have: the app ignores it.
+    const head = new TextEncoder().encode("1 99 0\n");
+    let stepped = false;
+    try {
+      const to = x.punk_input(size);
+      if (size >= head.length) {
+        const bytes = new Uint8Array(x.memory.buffer, to, size);
+        bytes.fill(0x61);
+        bytes.set(head);
+      }
+      x.punk_step(1);
+      x.punk_release();
+      stepped = true;
+    } catch (e) {
+      expect(e instanceof WebAssembly.RuntimeError && crash !== null, `input of ${size} bytes traps with a message, not ${e}`);
+    }
+    if (size <= 16 * MiB) {
+      expect(stepped, `an input of ${size} bytes is a step: ${crash}`);
+      if (stepped) expect(x.punk_live() === before, `an input of ${size} bytes leaves no allocation: ${x.punk_live()} vs ${before}`);
+    } else {
+      expect(!stepped, `an input of ${size} bytes is refused`);
+    }
+  }
+}
+
 function frames() {
   // A frame over a bound, or of another version, is refused, not drawn.
   const tooDeep = Array.from({ length: 300 }, () => ({ kind: 1, size: 1, attrs: 0, text: "", bytes: 0 }));
@@ -97,10 +214,170 @@ function frames() {
   expect(refused, "a text longer than the step is refused");
 }
 
+/** The text of the app's element that `pattern` matches, or "". */
+function shown(root, pattern) {
+  return [...root.querySelectorAll(".punk-text")].map((el) => el.textContent).find((t) => pattern.test(t)) ?? "";
+}
+
+async function inputs() {
+  const root = document.getElementById("app");
+  await start(fetch("ui-inputs.wasm"), root);
+  const count = () => shown(root, /^-?[0-9]+$/);
+  const keys = () => shown(root, /^Keys: /);
+  expect(focused() === "plus", `Cmd.focus at init focuses plus, not ${focused()}`);
+  // Enter and Space press the focused button; other keys go on to Sub.onKey.
+  await press("Enter");
+  expect(count() === "4", `Enter presses +: ${count()}`);
+  await press("Space");
+  expect(count() === "5", `Space presses +: ${count()}`);
+  await press("x");
+  expect(keys() === "Keys: 1", `x goes to Sub.onKey: ${keys()}`);
+  // Tab moves focus in tree order.
+  await press("Tab");
+  expect(document.activeElement?.type === "checkbox", "Tab goes to the checkbox");
+  await press("Tab");
+  expect(focused() === "search", `then to the text input: ${focused()}`);
+  await press("Shift+Tab", "Shift+Tab");
+  expect(focused() === "plus", `Shift+Tab goes back: ${focused()}`);
+  // A text input edits where it is; typing doesn't reach Sub.onKey.
+  await press("/");
+  expect(focused() === "search", `/ focuses the input through Cmd.focus: ${focused()}`);
+  await typed("hello");
+  await press("ArrowLeft", "ArrowLeft", "Backspace");
+  expect($("search").value === "helo", `editing in the input: ${$("search").value}`);
+  expect(keys() === "Keys: 1", `typing doesn't go to Sub.onKey: ${keys()}`);
+  // Esc is the input's own Events.onKey: it clears the text.
+  await press("Escape");
+  expect($("search").value === "", `Esc clears the input: ${$("search").value}`);
+  // inFront with buttons is a dialog: focus goes in, Tab stays in, the rest is inert.
+  await press("Shift+Tab", "Shift+Tab");
+  expect(focused() === "plus", `back on plus: ${focused()}`);
+  await press("Ctrl+d");
+  expect(focused() === "dlg-no", `the dialog takes focus: ${focused()}`);
+  expect($("plus").closest("[inert]") !== null, "the page behind the dialog is inert");
+  await press("Tab");
+  expect(focused() === "dlg-yes", `Tab in the dialog: ${focused()}`);
+  await press("Tab");
+  expect(focused() === "dlg-no", `Tab goes round in the dialog: ${focused()}`);
+  await press("Shift+Tab");
+  expect(focused() === "dlg-yes", `Shift+Tab goes round too: ${focused()}`);
+  await press("x");
+  expect(keys() === "Keys: 1", `the app ignores x while the dialog is open: ${keys()}`);
+  // Esc closes it and focus returns to plus.
+  await press("Escape");
+  expect(focused() === "plus", `focus returns to plus: ${focused()}`);
+  expect(root.querySelector("[inert]") === null, "nothing is inert after the dialog");
+  // From the text input, with text in it: Esc in the dialog doesn't clear it.
+  await press("/");
+  await typed("abc");
+  await press("Ctrl+d");
+  expect(focused() === "dlg-no", `the dialog takes focus from the input: ${focused()}`);
+  await press("Escape");
+  expect(focused() === "search" && $("search").value === "abc", `focus and text return: ${focused()} ${$("search").value}`);
+  await typed("!");
+  expect($("search").value === "abc!", `typing goes on: ${$("search").value}`);
+  // Rows added behind the dialog keep focus where it is.
+  const before = Number(count());
+  await press("Ctrl+d", "Tab", "r", "r");
+  expect(focused() === "dlg-yes", `rows behind the dialog keep its focus: ${focused()}`);
+  await press("Enter");
+  expect(Number(count()) === before + 10, `Enter on Yes confirms: ${count()}`);
+  expect(focused() === "search", `focus returns to the input: ${focused()}`);
+}
+
+async function nestedEdit() {
+  const root = document.getElementById("app");
+  await start(fetch("ui-nested-edit.wasm"), root);
+  // #338's form, edited five times with long strings, through real keys.
+  for (let n = 1; n <= 5; n += 1) {
+    const title = `Dune Book Title Runtime String Number ${n}!`;
+    await press("e");
+    expect(focused() === "edit-title", `e opens the form on its title (${n}): ${focused()}`);
+    await press("Ctrl+u");
+    await typed(`Title ${n}`);
+    await press("ArrowDown");
+    expect(focused() === "edit-author", `Down goes to the author (${n}): ${focused()}`);
+    await press("Ctrl+u");
+    await typed(`Author ${n}`);
+    await press("Ctrl+e");
+    expect(root.textContent.includes("Save failed: runtime error message exceeding twenty four bytes."), `Ctrl+e shows the error (${n})`);
+    await press("Ctrl+s");
+    await press("Escape");
+    expect(shown(root, /^status=/).startsWith(`status=saving:b${n}|${title}|Title ${n}|Author ${n}|`), `saved (${n}): ${shown(root, /^status=/)}`);
+    expect(focused() === "", `Esc blurs (${n}): ${focused()}`);
+  }
+}
+
+async function layout() {
+  const root = document.getElementById("app");
+  await start(fetch("ui-layout.wasm"), root);
+  expect(root.querySelector(".punk-error") === null, `the layout fixture draws: ${root.querySelector(".punk-error")?.textContent}`);
+  const r = (id) => $(id).getBoundingClientRect();
+  // A fill child takes what its px sibling and the spacing leave.
+  near(r("fill-a").width, 80, "px 80");
+  near(r("fill-b").left - r("fill-a").right, 16, "spacing 16");
+  near(r("fill-b").right, r("fill-row").right, "fill takes the rest");
+  // fillPortion 1 and 3 share the width one to three.
+  near(r("portion-3").width, 3 * r("portion-1").width, "fillPortion 1 : 3");
+  near(r("portion-1").width + r("portion-3").width, r("portion-row").width, "portions fill the row");
+  // centerX: the same room on the left and the right.
+  near(r("center").left - r("center-box").left, r("center-box").right - r("center").right, "centerX");
+  near(r("center").width, 160, "px 160");
+  // alignRight: the right edges meet.
+  near(r("right").right, r("right-box").right, "alignRight");
+  // Padding is inside the box.
+  near(r("pad").left - r("pad-box").left, 16, "padding left");
+  near(r("pad-box").right - r("pad").right, 16, "padding right");
+  near(r("pad").top - r("pad-box").top, 16, "padding top");
+  // maximum and minimum bound a length.
+  near(r("max").width, 80, "maximum 80 fill");
+  near(r("min").width, 160, "minimum 160 shrink");
+  // In a column of a fixed height, the fill child takes the rest.
+  near(r("col").height, 96, "px 96");
+  near(r("col-a").height, 32, "px 32");
+  near(r("col-b").height, 64, "fill height");
+  // A shrinking text is as wide as it is; a narrow paragraph wraps.
+  expect(r("shrink").width < r("root").width / 2, "shrink is as wide as its text");
+  const line = r("shrink").height;
+  expect(r("wrap").height > 1.5 * line, `the paragraph wraps: ${r("wrap").height} for a line of ${line}`);
+  // Table: a px column is fixed, fillPortion columns share the rest 1 : 2.
+  near(r("tc-hdr-p").width, 80, "table px column");
+  near(r("tc-hdr-f2").width, 2 * r("tc-hdr-f1").width, "table fillPortion 1 : 2");
+  expect(r("tc-hdr-s").width >= r("tc-s-12345").width - 1, "a shrink column is as wide as its widest cell");
+  near(r("tc-s-6").left, r("tc-hdr-s").left, "table cells line up with their header");
+  // A wide cell stays in its column.
+  expect(r("tw-hdr-1").left >= r("tw-hdr-0").right, "wide text doesn't push the next column");
+  // scrollbarY with inView: the row is scrolled into sight, the box keeps its height.
+  near(r("table-scroll").height, 64, "scrollbarY box height");
+  expect(r("ts-r5").bottom <= r("table-scroll").bottom + 1, "inView scrolls the row into sight");
+  // inFront without anything focusable is not a dialog: nothing is inert.
+  expect(root.querySelector("[inert]") === null, "a plain inFront makes nothing inert");
+  const dlg = r("ov-dlg");
+  const box = r("table-overlay");
+  expect(dlg.width <= 201, `maximum 200 on the overlay: ${dlg.width}`);
+  near(dlg.left - box.left, box.right - dlg.right, "the overlay is centered");
+}
+
+const suite = new URLSearchParams(location.search).get("suite") ?? "basic";
 try {
-  await counter();
-  await hostile();
-  frames();
+  if (suite === "basic") {
+    await counter();
+    await hostile();
+    await inputSizes();
+    frames();
+  } else if (suite === "inputs") {
+    await inputs();
+  } else if (suite === "nested-edit") {
+    await nestedEdit();
+  } else if (suite === "dialogs") {
+    await dialogs();
+  } else if (suite === "reorder") {
+    await reorder();
+  } else if (suite === "layout") {
+    await layout();
+  } else {
+    failures.push(`no suite ${suite}`);
+  }
 } catch (e) {
   failures.push(`threw: ${e.stack ?? e}`);
 }

@@ -28,8 +28,11 @@ The pieces:
   `style.setProperty`, ids get the prefix `punk-app-`, and handlers are
   only `addEventListener`.
 
-`test/browser.sh` builds `examples/browser-counter` and the injection
-fixture `test/browser/hostile`, and checks them in headless Chrome.
+`test/browser.sh` builds `examples/browser-counter`, the injection fixture
+`test/browser/hostile`, the reordered list `test/browser/reorder`, and the
+conformance fixtures of `test/ui` (inputs, nested-edit, layout) as browser
+apps, and checks them in headless Chrome with real key presses
+(`test/browser/run.mjs` sends them over the DevTools protocol).
 
 ## The spike
 

@@ -44,12 +44,35 @@ build() {
 }
 build examples/browser-counter counter
 build test/browser/hostile hostile
+build test/browser/reorder reorder
+build test/browser/dialogs dialogs
+
+# The conformance fixtures of test/ui, written for the tui platform, as
+# browser apps: the same view and update code, with the browser's keys
+# module in place of the terminal's and no `Cmd.quit` (a page doesn't
+# quit). The rest of each app is unchanged.
+ui() {
+    mkdir -p "$work/ui-$1/src"
+    cp test/ui/$1/src/*.punk "$work/ui-$1/src/"
+    sed -i.orig -e 's/^import Platform\.Tui as Tui$/import Platform.Browser as Tui/' -e 's/Cmd\.quit/Cmd.none/g' "$work/ui-$1/src/Main.punk"
+    rm -f "$work/ui-$1/src/Main.punk.orig"
+    printf '[app]\nname = "ui-%s"\nplatform = "browser"\n' "$1" > "$work/ui-$1/punk.toml"
+    (cd "$work/ui-$1" && "$punk" build > "$work/ui-$1.log" 2>&1) || fail "punk build of test/ui/$1 as a browser app failed: $(cat "$work/ui-$1.log")"
+}
+for app in inputs nested-edit layout; do
+    ui "$app"
+done
 
 site="$work/site"
 mkdir "$site"
 cp "$work/counter/build/browser.mjs" "$work/counter/build/browser.css" "$site/"
 cp "$work/counter/build/app.wasm" "$site/counter.wasm"
 cp "$work/hostile/build/app.wasm" "$site/hostile.wasm"
+cp "$work/reorder/build/app.wasm" "$site/reorder.wasm"
+cp "$work/dialogs/build/app.wasm" "$site/dialogs.wasm"
+for app in inputs nested-edit layout; do
+    cp "$work/ui-$app/build/app.wasm" "$site/ui-$app.wasm"
+done
 cp test/browser/page.html test/browser/check.mjs "$site/"
 # punk build writes the page an app ships with.
 for file in index.html start.mjs browser.mjs browser.css app.wasm; do
@@ -64,8 +87,10 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
     sleep 0.5
 done
 
-verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/page.html" "$work/profile" 2> "$work/console.log") ||
-    fail "$verdict
+for suite in basic reorder dialogs inputs nested-edit layout; do
+    verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/page.html?suite=$suite" "$work/profile-$suite" 2> "$work/console.log") ||
+        fail "$suite: $verdict
 $(cat "$work/console.log")"
+done
 size=$(wc -c < "$work/counter/build/app.wasm")
-echo "browser.sh: the counter and the injection fixture pass in $(basename "$chrome") (counter: $size bytes of wasm)"
+echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs and test/ui inputs, nested-edit and layout pass in $(basename "$chrome") (counter: $size bytes of wasm)"

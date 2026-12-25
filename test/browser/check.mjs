@@ -291,6 +291,22 @@ async function storageSuite() {
   await ask("set", "saved", "unavailable");
   Storage.prototype.getItem = getItem;
   Storage.prototype.setItem = setItem;
+  // Apps `a` and `a:b` side by side: `punk build` percent-encodes `:` in a
+  // name (project_cli.zig), so `a` with key `b:x` is not `a:b` with key `x`.
+  for (const [prefix, key, value] of [["punk:a:", "b:x", "from a"], ["punk:a%3Ab:", "x", "from a:b"]]) {
+    app.stop();
+    root.replaceChildren();
+    app = await start(fetch("storage.wasm"), root, { storage: prefix });
+    type("key", key);
+    type("value", value);
+    await ask("set", "saved", "ok");
+  }
+  await ask("get", "got", "just from a:b");
+  app.stop();
+  root.replaceChildren();
+  app = await start(fetch("storage.wasm"), root, { storage: "punk:a:" });
+  type("key", "b:x");
+  await ask("get", "got", "just from a");
   // Without `storage = true` the page stores nothing.
   app.stop();
   root.replaceChildren();

@@ -37,6 +37,7 @@ The pieces:
 - `Storage` asks with commands 11 (get) and 12 (set), each with an id
   whose answer comes back as a step (kind 4), and removes with 13. The
   shim keeps the app's keys under `punk:<app name>:` in `localStorage`
+  (`%` and `:` in the name percent-encoded, so no prefix starts another)
   (`punk build` writes the prefix into `start.mjs` only with
   `storage = true`; without it nothing is stored), caps a key at 256
   bytes, a value at 64 KiB and the app's total at 1 MiB, and answers

@@ -561,10 +561,14 @@ function storage(win, prefix, reply) {
       try {
         ask = readAsk(arg);
       } catch {
+        // An ask that doesn't read still gets its answer, when its id reads.
+        const id = /^\d+/.exec(arg);
+        if (id !== null) later(Number(id[0]), kind === 12 ? 2 : 1, "");
         return;
       }
       if (kind === 11 && ask.texts.length === 1) get(ask.id, ask.texts[0]);
       else if (kind === 12 && ask.texts.length === 2) set(ask.id, ask.texts[0], ask.texts[1]);
+      else later(ask.id, kind === 12 ? 2 : 1, "");
     },
     stop() {
       stopped = true;

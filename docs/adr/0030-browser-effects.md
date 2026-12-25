@@ -1,0 +1,274 @@
+# ADR 0030: Browser Effects: HTTP as RemoteData, Fragment Routes, Storage, Scroll
+
+- **Status**: Proposed
+- **Context**: [#363](https://github.com/eelcoh/punk/issues/363) (this ADR), [#297](https://github.com/eelcoh/punk/issues/297) (the browser platform), the voetbalpool port (gap inventory, 2026-12-22)
+- **Related**: [ADR 0007](0007-browser-webassembly.md) (the browser platform and its capabilities), [ADR 0027](0027-shared-element-ui-layer.md) (`Element` + TEA, the web injection rules), [ADR 0028](0028-tui-host-commands-and-jobs.md) (typed host commands, with the encoder and decoder written in punk), [ADR 0025](0025-request-needs-and-middleware.md) (platforms don't depend on the `json` package), [ADR 0004](0004-deploy-capability-grants.md) (capabilities derived from the program)
+
+## Context
+
+The `browser` platform (#297) draws an `Element` app and sends events back,
+but the app can't do anything else: `Cmd` has only `focus`, `blur` and
+`batch`, `Sub` has `onKey` and `Clock.every`, and `punk.toml` refuses
+`[capabilities]` for a browser app. The first real app for the platform,
+the voetbalpool frontend (Elm, about 24k lines, nearly all elm-ui), needs
+four effects:
+
+1. **HTTP requests** for all its data, decoded with JSON decoders.
+2. **Routes** from the URL fragment (`#/...`), 14 of them, with a back
+   button that works.
+3. **Local storage**, for a small counter (how often the install banner was
+   shown).
+4. **Scroll to top**, on every step of the entry form.
+
+Eelco asked (on #363) that HTTP in punk work the way the
+[remotedata](https://package.elm-lang.org/packages/krisajenkins/remotedata/latest/)
+package does in Elm: a request's state is one value, `NotAsked`,
+`Loading`, `Failure e` or `Success a`, and the view handles each case.
+
+The constraints are the ones the platform already has. The app never
+touches the DOM, `fetch` or `localStorage` itself; it returns descriptions
+and the fixed shim runs them (as the TUI host runs ADR 0028's commands).
+ADR 0027's web rules hold: text is text, no URLs in the view, no
+`innerHTML`. ADR 0007 says what the page may reach comes from `punk.toml`,
+and the build writes the Content-Security-Policy from it. The platform
+doesn't depend on the `json` package (ADR 0025).
+
+## Options considered
+
+### HTTP results
+
+**A. Elm's `Http`: `Result Http.Error a`, RemoteData by hand.** The app
+converts each result with `RemoteData.fromResult`. That's what Elm
+programs do, and every program writes the same line.
+
+**B. The platform delivers `RemoteData Http.Error a` (chosen).** The
+`expect` of a request gives the app a `WebData a`
+(`RemoteData Http.Error a`), never `NotAsked` or `Loading`: those two are
+states the app sets itself, before it sends a request and while it waits.
+The model holds a `WebData a` per piece of data, and the view has one
+`case` for the four states. This is the RemoteData way Eelco asked for,
+with no conversion step to forget.
+
+**C. A request type that tracks its own state in the platform.** The
+platform would keep `Loading` for the app. That hides state the app needs
+in its model (and in its tests), so no.
+
+### Routes
+
+**A. Elm's `Browser.application`: `init` gets a `Url`, the app gets
+`onUrlRequest` and `onUrlChange`, links are `<a href>`.** That needs URLs
+in the view, which ADR 0027 rules out, and path routes need the server to
+serve `index.html` for every path.
+
+**B. Fragment routes as a subscription and commands (chosen).**
+`Nav.onFragment Route` is a subscription that sends the current fragment
+once at the start and again on every change, including the back and
+forward buttons. `Nav.push` and `Nav.replace` change it. The app's
+`main` record doesn't change, and a static host serves it as it is.
+
+### Where outbound origins are declared
+
+**A. A new browser-only table.**
+
+**B. The server's `[capabilities.http] allow = [...]` (chosen).** It
+already exists, the compiler already finds the origins of literal URLs in
+`HttpClient` calls and reports a missing one as P501, and the deploy
+already reads it. The browser uses the same table with the same rules.
+
+## Decision
+
+### HTTP: `Platform.Http` and `Platform.RemoteData`
+
+```elm
+import Platform.Http as Http
+import Platform.RemoteData as RemoteData exposing (RemoteData(..), WebData)
+import Json.Decode as D
+
+type alias Model =
+    { matches : WebData (List Match) }
+
+type Msg
+    = GotMatches (WebData (List Match))
+
+init =
+    ( { matches = Loading }
+    , Http.get
+        { url = "https://api.voetbalpool.example/matches"
+        , expect = Http.expectJson GotMatches (D.parse (D.list matchDecoder))
+        }
+    )
+
+view model =
+    case model.matches of
+        NotAsked -> Element.none
+        Loading -> Element.text "Loading…"
+        Failure err -> Element.text (Http.errorText err)
+        Success matches -> matchList matches
+```
+
+- `RemoteData e a = NotAsked | Loading | Failure e | Success a`, with
+  `WebData a = RemoteData Http.Error a`. The module has the remotedata
+  package's functions under the same names: `map`, `mapError`, `andMap`,
+  `succeed`, `withDefault`, `toMaybe`, `fromResult`, `fromMaybe`,
+  `isLoading`, `isSuccess`, `isFailure`, `isNotAsked`, `unwrap`, `append`.
+  It is pure punk and the same for every platform; the tui and server
+  platforms can take the same module later.
+- `Http.get { url, expect }`, `Http.post { url, body, expect }` and
+  `Http.request { method, headers, url, body, expect, timeout }` return a
+  `Cmd msg`. `body` is `Http.emptyBody`, `Http.jsonBody (Str)` or
+  `Http.stringBody mime text`. `Http.jsonBody` takes the JSON text from the
+  app's own encoder (`E.encode 0 value`), so the platform still doesn't
+  depend on `json`, as in ADR 0028.
+- `Http.expectJson toMsg decode` takes `decode : Str -> Result Str a`, which
+  is `D.parse decoder` from the `json` package. The app's server and its
+  browser app share their decoders. `Http.expectString toMsg` and
+  `Http.expectWhatever toMsg` (a `WebData {}`) cover the rest.
+- `Http.Error = BadUrl Str | NotAllowed Str | Timeout | NetworkError |
+  BadStatus Int Str | BadBody Str`. `BadStatus` carries the body, so the
+  app can show a server's error message. `NotAllowed` is an origin that
+  isn't in `allow`. `Http.errorText` writes a short English sentence for
+  each case.
+- A header is `Http.header name value`. The shim refuses `Cookie`,
+  `Host`, `Origin` and the other names browsers forbid, as a `BadUrl`
+  before anything is sent. A bearer token goes in `Authorization`.
+- The request runs with `credentials: "omit"`, `redirect: "error"`,
+  `cache: "no-store"` and `referrerPolicy: "no-referrer"`. The timeout
+  defaults to 30 seconds and goes through an `AbortController`. A
+  response body over 16 MiB is a `BadBody` and is not read further.
+
+**Origins.** `[capabilities.http] allow = ["https://api.example.com"]` in
+`punk.toml` lists the origins the app may call, and `"self"` stands for
+the page's own origin (a relative URL such as `"/api/matches"`). It is
+checked three times:
+
+1. **The compiler** finds the origin of every literal URL in an `Http`
+   call, as it does for the server's `HttpClient` today, and reports one
+   that isn't in `allow` as P501. `capabilities.json` lists them.
+2. **The shim** checks every request's origin against `allow` before it
+   calls `fetch`. A URL the app builds at run time is checked there, and a
+   miss is `Failure (NotAllowed origin)`.
+3. **The page's policy**: `connect-src` is `'self'` plus each origin in
+   `allow`, in `index.html` and in `build/_headers`. Even a bug in the shim
+   can't reach another origin.
+
+**On the wire.** An `Http` command reaches the shim as a host command of
+its own kind with the request's fields, as length-prefixed texts in the
+step format of #297, and an id. The app's `expect` stays in the wasm
+state, keyed by that id. The reply is a new step kind, carrying the id,
+the outcome (`ok`, `bad_url`, `not_allowed`, `timeout`, `network`,
+`bad_status`, `bad_body`), the status and the body text. `main.roc` runs
+the decoder and turns the result into a `WebData a` for `toMsg`. A reply
+for an id the state doesn't hold (an app that started again) is dropped.
+
+### Routes: `Platform.Nav`
+
+```elm
+subscriptions _ =
+    Nav.onFragment Route        -- "/matches/12" for #/matches/12
+
+update msg model =
+    case msg of
+        Route fragment -> ({ model | page = parseRoute fragment }, Cmd.none)
+        Open match -> (model, Nav.push ("/matches/" ++ String.fromInt match.id))
+```
+
+- `Nav.onFragment : (Str -> msg) -> Sub msg` sends the fragment, without
+  its `#` and percent-decoded, once when the app starts and again after
+  every change: `Nav.push`, `Nav.replace`, the back and forward buttons,
+  and a fragment the person types.
+- `Nav.push : Str -> Cmd msg` adds a history entry, and `Nav.replace`
+  replaces the current one. Both take the fragment without `#`. The shim
+  percent-encodes every character outside RFC 3986's fragment set and
+  calls `history.pushState` or `replaceState` with only a fragment, so the
+  page can never leave its own document. `Nav.back : Cmd msg` is
+  `history.back()`.
+- Parsing a fragment into a route is the app's own code (a `case` on
+  `String.split "/" fragment`). A route parser module can come later,
+  without a platform change.
+- Path routes (`/matches/12` without `#`) are out of scope: they need
+  every static host configured to serve `index.html` for unknown paths.
+- Links stay buttons. ADR 0027 keeps URLs out of the view, so there is no
+  `<a href>`; a button that runs `Nav.push` is the link. (A fragment-only
+  `Element.link` that opens in a new tab is a possible later amendment.)
+
+### Storage: `Platform.Storage`
+
+```elm
+init = ( model, Storage.get "banner-count" GotCount )
+
+update msg model =
+    case msg of
+        GotCount (Just text) -> ...
+        GotCount Nothing -> ...
+        BannerShown -> (model, Storage.set "banner-count" (String.fromInt n) Saved)
+```
+
+- `Storage.get : Str -> (Maybe Str -> msg) -> Cmd msg`,
+  `Storage.set : Str -> Str -> (Result Storage.Error {} -> msg) -> Cmd msg`
+  and `Storage.remove : Str -> Cmd msg`. Values are text; structure goes
+  through JSON, as elsewhere.
+- `[capabilities] storage = true` in `punk.toml` allows it (P501 without
+  it). The shim keeps the app's keys under the prefix `punk:<app name>:`,
+  so two punk apps on one origin don't see each other's keys.
+- Caps: a key is at most 256 bytes, a value at most 64 KiB, and all of an
+  app's keys and values together at most 1 MiB. A `set` past a cap, or a
+  browser that refuses storage (private mode, quota), is
+  `Err (Storage.TooLarge)` or `Err (Storage.Unavailable)`, and nothing is
+  written.
+- Storage is the page's `localStorage`: no `sessionStorage`, IndexedDB or
+  cookies in this ADR.
+
+### Scroll
+
+`Cmd.scrollToTop : Cmd msg` scrolls the page to the top, and
+`Cmd.scrollTo : Str -> Cmd msg` scrolls the element with that
+`Element.id` into view, as `Element.inView` does for a frame. Neither
+needs a capability. On the tui platform both are no-ops for now.
+
+### `punk.toml` for a browser app
+
+A browser app may have `[capabilities] storage = true` and
+`[capabilities.http] allow = [...]`. Every other capability stays an
+error with the message it has now. `[limits]` stays an error: request
+limits are a server concept.
+
+### Tests
+
+Every effect gets a headless check in `test/browser.sh`, against a small
+local server the script starts: an HTTP fixture with JSON, a slow
+endpoint (timeout), a 500 with a body (`BadStatus`), a body that fails
+the decoder (`BadBody`), a request to an origin outside `allow` (refused
+by the shim, never sent, and also blocked by the policy when the shim is
+bypassed), fragment routes with the back and forward buttons, storage with
+its caps and its prefix, and scroll. A test page with the generated policy
+checks that the declared origins work and the others don't.
+
+## Consequences
+
+- A browser app can load and save its data, have routes and a back
+  button, remember small things and scroll. That covers the voetbalpool
+  frontend's four gaps.
+- HTTP in punk is RemoteData from the start: models hold `WebData a`, and
+  the view's `case` makes every state visible.
+- One place says where the app may connect: `[capabilities.http]`. The
+  compiler, the shim and the browser's policy enforce it each on their own.
+- The `main` record and the `Element` layer don't change, and neither do
+  ADR 0027's web rules.
+- `Platform.RemoteData` is pure and could move to a package or to all
+  platforms later.
+- Not in this ADR: path routes, `<a href>` links, cookies and other
+  credentials, WebSockets, service workers and install prompts, file
+  upload and download, and the clipboard. Each would be its own decision.
+
+## Implementation steps
+
+After #297 is merged and this ADR is accepted:
+
+1. `Platform.RemoteData` and `Platform.Http`, the wire, the shim's
+   `fetch` with its checks, `[capabilities.http]` for browser apps with
+   P501 and `connect-src`, and their headless tests.
+2. `Platform.Nav` and the scroll commands, with tests.
+3. `Platform.Storage`, `storage = true`, its caps and tests.
+4. An example app that uses all four (a small list with detail routes,
+   loaded over HTTP), a tutorial page, the skill `punk-browser-app` and
+   llms.txt.

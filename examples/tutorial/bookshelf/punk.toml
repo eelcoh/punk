@@ -6,10 +6,10 @@
 name = "bookshelf"
 platform = "browser"
 
-# The page reads its books from its own origin.
-[capabilities.http]
-allow = ["self"]
-
 # It remembers which books you have read in the browser's storage.
 [capabilities]
 storage = true
+
+# The page reads its books from its own origin.
+[capabilities.http]
+allow = ["self"]

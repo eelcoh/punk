@@ -35,7 +35,12 @@ pub const Ty = union(enum) {
     /// A named type with its arguments (`List I64`, `Maybe a`, `Str`).
     con: struct { name: []const u8, args: []const *Ty },
     /// A function of one argument; `a -> b -> c` is `a -> (b -> c)`.
-    fun: struct { arg: *Ty, ret: *Ty },
+    /// `end` marks where Roc's function returns (#432): `add x y` is
+    /// Roc's `add(x, y)`, two arrows with `end` on the second; Roc's
+    /// `a -> b` (the callback of `List.map`) is one arrow with `end`, also
+    /// when `b` turns out to be a function. Unifying ignores it: it is how
+    /// the translator writes a function, not what the function is.
+    fun: struct { arg: *Ty, ret: *Ty, end: bool = true },
     /// A record: its fields, sorted by name, and the rest (a variable for
     /// an extensible record, null for a closed one).
     record: struct { fields: []const Field, rest: ?*Ty },
@@ -75,7 +80,39 @@ pub const Report = struct {
     unknown_names: []const []const u8,
     /// Each top-level definition with its inferred type, as text.
     types: []const Typed,
+    /// What the types say about Roc's arity (#432, ADR 0021 amendment).
+    arity: Arity = .{},
 };
+
+/// How many arguments Roc's functions take in their first call, where the
+/// inferred types say so (#432). The translator derives the same from the
+/// syntax; where the two differ, it rewrites (ADR 0021 amendment). A place
+/// whose type is not known has no entry: no type, no change.
+pub const Arity = struct {
+    /// Per call (an `.app` node): how many arguments the callee takes in
+    /// its first Roc call.
+    calls: std.AutoHashMapUnmanaged(*const Expr, u32) = .empty,
+    /// Per argument whose expected type is a function: how many
+    /// parameters the place expects that function to take in its first
+    /// Roc call (`List.map`'s callback: 1).
+    args: std.AutoHashMapUnmanaged(*const Expr, u32) = .empty,
+};
+
+/// How many arguments a function of type `ty` takes in its first Roc
+/// call: its arrows up to the first with `end`. Null when `ty` is not
+/// known to be a function.
+pub fn rocArity(ty: *Ty) ?u32 {
+    var cur = Checker.prune(ty);
+    if (cur.* != .fun) return null;
+    var n: u32 = 0;
+    while (cur.* == .fun) {
+        n += 1;
+        if (cur.fun.end) return n;
+        cur = Checker.prune(cur.fun.ret);
+    }
+    // The arrows stop before their end: a variable stands for the rest.
+    return null;
+}
 
 pub const Typed = struct { name: []const u8, ty: []const u8 };
 
@@ -130,6 +167,10 @@ pub const Checker = struct {
     /// The values of a platform's modules whose arguments punk rotates:
     /// those of known arity 2 or more (translate.zig, `boundaryOrder`).
     rotated: std.StringHashMapUnmanaged(void) = .empty,
+    /// The callee's type per call, and the expected type per argument, for
+    /// `Arity`; read once the module is checked (#432).
+    callee_types: std.AutoArrayHashMapUnmanaged(*const Expr, *Ty) = .empty,
+    expected_types: std.AutoArrayHashMapUnmanaged(*const Expr, *Ty) = .empty,
     /// Type names the checker knows: builtins, the module's own, the
     /// imports'. Another name (a platform's `Response`) is unknown, so a
     /// type that has it is a fresh variable rather than a false mismatch.
@@ -276,12 +317,7 @@ pub const Checker = struct {
                 };
                 params = reordered;
             };
-            var out = sg.ret;
-            var i = params.len;
-            while (i > 0) {
-                i -= 1;
-                out = try c.fun(params[i], out);
-            }
+            const out = try c.chain(params, sg.ret);
             c.generalize(out);
             ty = out;
         }
@@ -295,7 +331,7 @@ pub const Checker = struct {
         if (ty.* != .fun or ty.fun.ret.* != .fun) return ty;
         const state = ty.fun.arg;
         const item = ty.fun.ret.fun.arg;
-        return c.fun(item, try c.fun(state, ty.fun.ret.fun.ret));
+        return c.chain(&.{ item, state }, ty.fun.ret.fun.ret);
     }
 
     // Types
@@ -325,6 +361,18 @@ pub const Checker = struct {
 
     fn fun(c: *Checker, arg: *Ty, ret: *Ty) Error!*Ty {
         return c.mk(.{ .fun = .{ .arg = arg, .ret = ret } });
+    }
+
+    /// The function of `params` to `ret` that Roc calls with all of them at
+    /// once: `params[0] -> ... -> ret`, with `end` only on the last arrow.
+    fn chain(c: *Checker, params: []const *Ty, ret: *Ty) Error!*Ty {
+        var out = ret;
+        var i = params.len;
+        while (i > 0) {
+            i -= 1;
+            out = try c.mk(.{ .fun = .{ .arg = params[i], .ret = out, .end = i + 1 == params.len } });
+        }
+        return out;
     }
 
     fn prune(ty: *Ty) *Ty {
@@ -514,7 +562,7 @@ pub const Checker = struct {
                 for (k.args, 0..) |x, i| args[i] = try c.copy(x, map);
                 return c.mk(.{ .con = .{ .name = k.name, .args = args } });
             },
-            .fun => |f| return c.fun(try c.copy(f.arg, map), try c.copy(f.ret, map)),
+            .fun => |f| return c.mk(.{ .fun = .{ .arg = try c.copy(f.arg, map), .ret = try c.copy(f.ret, map), .end = f.end } }),
             .record => |r| {
                 const fields = try c.a.alloc(Field, r.fields.len);
                 for (r.fields, 0..) |f, i| fields[i] = .{ .name = f.name, .ty = try c.copy(f.ty, map) };
@@ -550,14 +598,19 @@ pub const Checker = struct {
                 return c.named(n, &.{}, vars, rigid);
             },
             .app => |ap| return c.named(ap.head, ap.args, vars, rigid),
-            .func => |f| {
-                var ret = try c.fromAst(f.ret, vars, rigid);
-                var i = f.args.len;
-                while (i > 0) {
-                    i -= 1;
-                    ret = try c.fun(try c.fromAst(f.args[i], vars, rigid), ret);
+            .func => {
+                // One Roc function of all the arrows, as the translator
+                // writes it (`A -> (B -> C)` is Roc's `A, B -> C`); `()`
+                // as the only argument is none.
+                var params: std.ArrayList(*Ty) = .empty;
+                var cur = ast;
+                while (true) {
+                    while (cur.* == .paren and cur.paren.* == .func) cur = cur.paren;
+                    if (cur.* != .func) break;
+                    for (cur.func.args) |arg| try params.append(c.a, try c.fromAst(arg, vars, rigid));
+                    cur = cur.func.ret;
                 }
-                return ret;
+                return c.chain(params.items, try c.fromAst(cur, vars, rigid));
             },
             .record => |r| {
                 const fields = try c.a.alloc(Field, r.fields.len);
@@ -670,12 +723,9 @@ pub const Checker = struct {
                         .app => |ap| .{ ap.head, ap.args },
                         else => continue,
                     };
-                    var ctor = result;
-                    var i = args.len;
-                    while (i > 0) {
-                        i -= 1;
-                        ctor = try c.fun(try c.fromAst(args[i], &vars, false), ctor);
-                    }
+                    const values = try c.a.alloc(*Ty, args.len);
+                    for (args, values) |arg, *v| v.* = try c.fromAst(arg, &vars, false);
+                    const ctor = try c.chain(values, result);
                     try c.putTag(qualifier, tag, ctor);
                 }
                 c.level -= 1;
@@ -737,12 +787,9 @@ pub const Checker = struct {
                 params[i] = try c.fresh();
                 try vars.put(c.a, p, params[i]);
             }
-            var ctor = try c.mk(.{ .con = .{ .name = canonical(tag.type_name), .args = params } });
-            var i = tag.args.len;
-            while (i > 0) {
-                i -= 1;
-                ctor = try c.fun(try c.fromAst(tag.args[i], &vars, false), ctor);
-            }
+            const values = try c.a.alloc(*Ty, tag.args.len);
+            for (tag.args, values) |arg, *v| v.* = try c.fromAst(arg, &vars, false);
+            const ctor = try c.chain(values, try c.mk(.{ .con = .{ .name = canonical(tag.type_name), .args = params } }));
             c.level -= 1;
             c.generalize(ctor);
             try c.putTag(alias, kv.key_ptr.*, ctor);
@@ -844,7 +891,16 @@ pub const Checker = struct {
             .unknown = c.unknown,
             .unknown_names = c.unknown_names.keys(),
             .types = types.items,
+            .arity = try c.arityOf(),
         };
+    }
+
+    /// The arity the final types give each call and function argument.
+    fn arityOf(c: *Checker) Error!Arity {
+        var out: Arity = .{};
+        for (c.callee_types.keys(), c.callee_types.values()) |e, ty| if (rocArity(ty)) |n| try out.calls.put(c.a, e, n);
+        for (c.expected_types.keys(), c.expected_types.values()) |e, ty| if (rocArity(ty)) |n| try out.args.put(c.a, e, n);
+        return out;
     }
 
     const Def = struct { name: ?[]const u8, pat: *Pattern, body: *Block };
@@ -981,19 +1037,14 @@ pub const Checker = struct {
         c.level -= 1;
         var ty: ?*Ty = null;
         if (parsed) |sg| {
-            var out = sg.ret;
             const n = sg.params.len;
+            var order = try c.a.dupe(*Ty, sg.params);
             if (t.rotate_roc_modules and n >= 2 and c.rotated.contains(roc_name)) {
-                out = try c.fun(sg.params[0], out);
-                var i = n - 1;
-                while (i > 0) : (i -= 1) out = try c.fun(sg.params[i], out);
-            } else {
-                var i = n;
-                while (i > 0) {
-                    i -= 1;
-                    out = try c.fun(sg.params[i], out);
-                }
+                // The first parameter goes last (`boundaryOrder`).
+                for (0..n - 1) |i| order[i] = sg.params[i + 1];
+                order[n - 1] = sg.params[0];
             }
+            const out = try c.chain(order, sg.ret);
             c.generalize(out);
             ty = out;
         }
@@ -1052,14 +1103,8 @@ pub const Checker = struct {
             }
         }
         const ret = try c.inferBlockExpect(&inner, lambda.body, if (params.len > 0) rest else null);
-        var ty = ret;
-        if (params.len == 0) return c.fun(try c.unit(), ty);
-        var i = params.len;
-        while (i > 0) {
-            i -= 1;
-            ty = try c.fun(params[i], ty);
-        }
-        return ty;
+        if (params.len == 0) return c.fun(try c.unit(), ret);
+        return c.chain(params, ret);
     }
 
     /// A block whose value must have the type `want`: checked at the
@@ -1172,22 +1217,30 @@ pub const Checker = struct {
             .app => |ap| {
                 var fn_ty = try c.infer(env, ap.func);
                 const whole = fn_ty;
+                try c.callee_types.put(c.a, e, whole);
                 for (ap.args, 0..) |arg, i| {
                     const arg_ty = try c.infer(env, arg);
                     c.at = exprPlace(c, arg) orelse exprPlace(c, ap.func);
                     const f = prune(fn_ty);
                     if (f.* == .fun) {
+                        try c.expected_types.put(c.a, arg, f.fun.arg);
                         try c.unifyOrReport(f.fun.arg, arg_ty, "argument {d} of {s}", .{ i + 1, exprName(ap.func) });
                         fn_ty = f.fun.ret;
                         continue;
                     }
+                    // Not known to be a function: it is one of the rest of
+                    // the arguments, all in one Roc call, as the
+                    // translator writes `f x y` for a local `f`.
+                    const rest = try c.a.alloc(*Ty, ap.args.len - i);
+                    rest[0] = arg_ty;
+                    for (ap.args[i + 1 ..], rest[1..]) |more, *r| r.* = try c.infer(env, more);
                     const ret = try c.fresh();
                     c.at = exprPlace(c, ap.func);
-                    c.unify(fn_ty, try c.fun(arg_ty, ret)) catch |err| switch (err) {
+                    c.unify(fn_ty, try c.chain(rest, ret)) catch |err| switch (err) {
                         error.OutOfMemory => return error.OutOfMemory,
                         error.Mismatch => return c.report("{s} is given {d} arguments, but its type is {s}", .{ exprName(ap.func), ap.args.len, try c.text(whole) }),
                     };
-                    fn_ty = ret;
+                    return ret;
                 }
                 return fn_ty;
             },
@@ -1213,15 +1266,10 @@ pub const Checker = struct {
                 var inner: Env = .{ .parent = env };
                 const params = try c.a.alloc(*Ty, l.params.len);
                 for (l.params, 0..) |p, i| params[i] = try c.inferPattern(&inner, p);
-                var ty = try c.inferBlock(&inner, l.body);
+                const ty = try c.inferBlock(&inner, l.body);
                 // `f! () = ...` takes `()`.
                 if (params.len == 0) return c.fun(try c.unit(), ty);
-                var i = params.len;
-                while (i > 0) {
-                    i -= 1;
-                    ty = try c.fun(params[i], ty);
-                }
-                return ty;
+                return c.chain(params, ty);
             },
             .if_ => |f| {
                 const cond = try c.infer(env, f.cond);
@@ -1695,6 +1743,72 @@ test "infer: the four cases of #355 have types" {
     });
 }
 
+/// The arity entries of `src` with a place, as `call name 2` and
+/// `arg name 1` (#432).
+fn expectArity(src: []const u8, want: []const []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: t.Diagnostic = .{};
+    const items = try t.parseItems(a, src, &diag);
+    var c = try Checker.init(a);
+    const r = try c.checkModule(src, items);
+    for (r.problems) |p| std.debug.print("problem: {s}\n", .{p.message});
+    try std.testing.expectEqual(@as(usize, 0), r.problems.len);
+    var got: std.ArrayList([]const u8) = .empty;
+    for ([_]*const std.AutoHashMapUnmanaged(*const Expr, u32){ &r.arity.calls, &r.arity.args }, [_][]const u8{ "call", "arg" }) |m, kind| {
+        var it = m.iterator();
+        while (it.next()) |kv| {
+            const at = exprPlace(&c, kv.key_ptr.*) orelse continue;
+            var end = at;
+            while (end < src.len and (std.ascii.isAlphanumeric(src[end]) or src[end] == '.')) end += 1;
+            const line = std.mem.count(u8, src[0..at], "\n") + 1;
+            try got.append(a, try std.fmt.allocPrint(a, "{s} {s} {d} line {d}", .{ kind, src[at..end], kv.value_ptr.*, line }));
+        }
+    }
+    for (want) |w| {
+        for (got.items) |g| {
+            if (std.mem.eql(u8, g, w)) break;
+        } else {
+            for (got.items) |g| std.debug.print("have {s}\n", .{g});
+            std.debug.print("no {s}\n", .{w});
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
+test "infer: Roc's arity from the types (#432)" {
+    try expectArity(
+        \\k : (Int -> b) -> Int -> b
+        \\k f n =
+        \\    f n
+        \\
+        \\add : Int -> Int -> Int
+        \\add a b =
+        \\    a + b
+        \\
+        \\r =
+        \\    k add 1 2
+        \\
+        \\adders =
+        \\    List.map add [ 1, 2, 3 ]
+        \\
+        \\local g =
+        \\    g 1 2
+        \\
+    , &.{
+        // `f` is a function of one argument in k's annotation.
+        "call f 1 line 3",
+        // k takes two at once; `add` is passed where one is expected.
+        "call k 2 line 10",
+        "arg add 1 line 10",
+        "call List.map 2 line 13",
+        "arg add 1 line 13",
+        // A local function given two arguments takes them at once.
+        "call g 2 line 16",
+    });
+}
+
 test "infer: type errors" {
     try expectProblem("f = 1 + \"a\"\n", "expected");
     try expectProblem("f : Int -> Str\nf n =\n    n\n", "doesn't fit the annotation");
@@ -1805,15 +1919,7 @@ const RocSig = struct {
         var params: std.ArrayList(*Ty) = .empty;
         try params.append(p.c.a, try p.app());
         while (p.eat(",")) try params.append(p.c.a, try p.app());
-        if (p.eat("->") or p.eat("=>")) {
-            var out = try p.ty();
-            var i = params.items.len;
-            while (i > 0) {
-                i -= 1;
-                out = try p.c.fun(params.items[i], out);
-            }
-            return out;
-        }
+        if (p.eat("->") or p.eat("=>")) return p.c.chain(params.items, try p.ty());
         if (params.items.len == 1) return params.items[0];
         return p.c.mk(.{ .tuple = params.items });
     }

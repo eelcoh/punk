@@ -72,16 +72,40 @@ Json = "https://github.com/eelcoh/punk-json/releases/download/v1.0.0/FA8DK1AmiXS
 
 `packages/json/` in this repository is the single source of truth;
 `eelcoh/punk-json` is built from it using the `punk new package` release
-workflow. `test/golden.sh` checks that `punk bundle packages/json/main.roc`
-matches the bundle filename in `packages/json/published.txt`.
+workflow.
 
-After changing `Value.punk`, `Decode.punk`, or `Encode.punk` here:
+Two checks keep them aligned without blocking PRs that edit `packages/json/`:
 
-1. Copy the updated `.punk` files verbatim into `src/` of `eelcoh/punk-json`
-   (and regenerate `src/main.roc` with `punk check --schema punk.toml` if
-   `exposes` changed).
-2. Run `punk bump`, commit, tag `v<version>`, and push `main` and the tag.
-   `.github/workflows/release.yml` runs `punk bump --check`, `punk fmt --check`,
-   `punk test test/PackageTest.punk`, `punk bundle`, and creates the release.
-3. Update `packages/json/published.txt`, this README, and `src/punk/llms.in.md`
-   (then run `python3 src/punk/gen_llms.py`) with the new release URL.
+- `test/golden.sh` checks that `packages/json/published.txt` is a well-formed
+  `eelcoh/punk-json` bundle URL and that its release version matches
+  `packages/json/punk.toml` (cheap and deterministic).
+- `.github/workflows/punk-json-drift.yml` runs weekly (Mondays 06:37 UTC, plus
+  manual `workflow_dispatch`), unpacks the published bundle, compares its
+  `main.roc` and `*.punk` source bytes against `packages/json/`, and opens or
+  updates the issue **"punk-json is behind packages/json"** when they drift.
+
+### Who releases, and where
+
+A maintainer with push access to `eelcoh/punk-json` (Eelco, or an agent when
+`eelcoh/punk-json` is attached to its GitHub token) copies the sources there
+and pushes the release tag in `eelcoh/punk-json`.
+
+To resolve a drift issue (or release a change to `Value.punk`, `Decode.punk`,
+or `Encode.punk`):
+
+1. Copy `packages/json/{Value,Decode,Encode}.punk` verbatim into `src/` of
+   `eelcoh/punk-json` (and regenerate `src/main.roc` with
+   `punk check --schema punk.toml` if `exposes` changed).
+2. In `eelcoh/punk-json`, run:
+   ```sh
+   find src test -type f -name '*.punk' -exec punk fmt --check {} +
+   punk test test/PackageTest.punk
+   ```
+3. Run `punk bump` in `eelcoh/punk-json`, commit `"Release <version>"`, tag
+   `v<version>`, and push `main` and `v<version>`.
+   `eelcoh/punk-json/.github/workflows/release.yml` runs `punk bump --check`,
+   `punk fmt --check`, `punk test test/PackageTest.punk`, `punk bundle`, and
+   attaches `<hash>.tar.zst` to the GitHub release.
+4. In `eelcoh/punk`, update `packages/json/punk.toml` (`version`),
+   `packages/json/published.txt`, this README, and `src/punk/llms.in.md`, then
+   run `python3 src/punk/gen_llms.py`.

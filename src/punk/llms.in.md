@@ -537,7 +537,8 @@ Json = "https://github.com/eelcoh/punk-json/releases/download/v1.0.0/FA8DK1AmiXS
 Apps get `Json` automatically without listing it. Packages that need JSON
 depend on [`eelcoh/punk-json`](https://github.com/eelcoh/punk-json) by its
 release URL (built from `packages/json/` using the `punk new package` release
-workflow; `test/golden.sh` checks it against `packages/json/published.txt`).
+workflow; `packages/json/published.txt` pins it and a weekly workflow checks
+for drift).
 
 `punk check --schema punk.toml` generates `src/main.roc` next to the
 modules. Its paths are relative to that header. The compiler checks that

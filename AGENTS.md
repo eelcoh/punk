@@ -195,6 +195,11 @@ Other workflows:
   week's type checker shadow summaries (the `infer-shadow` artifact of each
   `punk.yml` run on `main`) to the issue "Type checker shadow record
   (weekly)" (ADR 0021 amendment, #432).
+- `.github/workflows/punk-json-drift.yml`: every Monday (and on
+  `workflow_dispatch`), unpacks the published `eelcoh/punk-json` release named
+  in `packages/json/published.txt`, compares its source bytes against
+  `packages/json/`, and opens/updates "punk-json is behind packages/json" on
+  drift (#113; release steps in `packages/json/README.md`).
 - `.github/workflows/release.yml` is not a test tool for PRs (use `punk.yml`,
   including `linux-arm`, to test changes). Manual `workflow_dispatch` runs
   are for release trials (with an optional `runners` filter and dispatch-only

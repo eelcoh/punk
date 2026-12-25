@@ -1,7 +1,7 @@
 # ADR 0027: One elm-ui-Style UI Layer (`Element` + TEA) for the TUI and the Web
 
 - **Status**: Accepted (2026-12-19)
-- **Amended**: Nearby elements and overlays (accepted 2026-12-20, [#326](https://github.com/eelcoh/punk/issues/326)), see [Amendment: nearby elements and overlays](#amendment-nearby-elements-and-overlays)
+- **Amended**: Nearby elements and overlays (accepted 2026-12-20, [#326](https://github.com/eelcoh/punk/issues/326)), see [Amendment: nearby elements and overlays](#amendment-nearby-elements-and-overlays); links and images (accepted 2026-12-25, [#364](https://github.com/eelcoh/punk/issues/364)), see [Amendment: links and images](#amendment-links-and-images)
 - **Context**: [#293](https://github.com/eelcoh/punk/issues/293) (this ADR), the TUI round ([#226](https://github.com/eelcoh/punk/issues/226)), the web platform ([#287](https://github.com/eelcoh/punk/issues/287), web renderer [#297](https://github.com/eelcoh/punk/issues/297)), [ADR 0007](0007-browser-webassembly.md) (WebAssembly in the browser), [ADR 0023](0023-ambit-roc-platforms.md) (ambit as the base of the platforms)
 
 ## Context
@@ -278,7 +278,8 @@ CSS escapes, ids like `shim-root`):
   strings of HTML or CSS. `Font.family` names are written as quoted CSS
   strings with CSS escaping, and the generic families are enums.
 - v1 has no URLs at all: no links and no images. When they come, they get
-  their own scheme allowlist and a decision.
+  their own scheme allowlist and a decision (see [Amendment: links and
+  images](#amendment-links-and-images)).
 - `Element.id name` becomes a prefixed DOM id (`punk-app-<name>`, with the
   name restricted to `[A-Za-z0-9_-]`). So an app id can't collide with the
   shim's own elements.
@@ -724,3 +725,234 @@ covering:
   is open), `platforms/tui/README.md`, `src/punk/llms.in.md` (and `llms.txt`),
   and `CHANGELOG.md`.
 
+
+## Amendment: links and images
+
+- **Status**: Accepted 2026-12-25 by Eelco ([#364](https://github.com/eelcoh/punk/issues/364), [#478](https://github.com/eelcoh/punk/pull/478))
+
+### Context
+
+ADR 0027 kept URLs out of the shared layer: "v1 has no URLs at all: no
+links and no images. When they come, they get their own scheme allowlist
+and a decision." This amendment is that decision.
+
+Real apps need both. The voetbalpool app ([#364](https://github.com/eelcoh/punk/issues/364))
+has 7 links and shows flags and logos in 12 places. The Markdown package
+([#366](https://github.com/eelcoh/punk/issues/366)) reads links but can only
+show them as styled text.
+
+A URL is the one value in a view that can make the browser do something on
+its own: run script (`javascript:`), load from anywhere (`<img src>`), or
+send data in a request. So it needs the same treatment as the origins of
+`[capabilities.http]` ([ADR 0030](0030-browser-effects.md)): declared in
+`punk.toml`, checked by the compiler where it can, checked by the shim
+always, and enforced by the page's policy.
+
+### Options considered
+
+#### The type of a URL
+
+- **A. `Str`, as in elm-ui, with three checks (recommended).** `link`,
+  `newTabLink` and `image` take the URL as `Str`, as elm-ui does. The
+  compiler checks a literal URL against `punk.toml` (P501), the shim checks
+  every URL in every frame against the same rules before it writes it, and
+  the page's policy (`img-src`) refuses what slips past both. This is the
+  approach ADR 0030 takes for HTTP. Ported elm-ui code works unchanged.
+- **B. A typed `Url` (`Url.route "/teams"`, `Url.asset "flags/nl.svg"`,
+  `Url.external "https://..."`).** This catches more at compile time, but
+  only for literals, which A catches too. It differs from elm-ui in every
+  call, and a URL from data (an API's link) still needs a runtime check, so
+  the shim's check stays either way.
+
+#### Which link targets
+
+- **A. Declared origins (recommended).** A link may go to a fragment route
+  (`#/teams/3`), a path on the page's own origin (`/about`, `help.html`), or
+  an `https:` URL whose origin is in `[capabilities.links] allow`. This is fail-closed and matches `[capabilities.http]`:
+  a reviewer sees in `punk.toml` where the app can send its users.
+- **B. Any `https:` URL.** This is simpler, but a link can carry data in its
+  query to any site, and the app's `punk.toml` would no longer say where
+  its users go.
+
+#### `mailto:` links
+
+- **A. Behind `mailto = true` under `[capabilities.links]` (recommended).**
+  A `mailto:` link opens the user's mail program with an address, subject
+  and body the app chose. It sends nothing by itself, but it can carry data
+  out of the page to an address the app picked, so it is declared like any
+  other target. The flag covers every address, because listing addresses
+  would not fit contact links from data.
+- **B. Always allowed.** Simpler, and common on the web. The argument for it:
+  the user sees the mail before it is sent. Against it: `punk.toml` would
+  not say that the app can start mail.
+
+#### Where images come from
+
+- **A. Bundled assets, plus declared origins (recommended).** An image is a
+  file under the project's `[assets]` folder, which `punk build` copies into
+  `build/assets/`, or an `https:` URL whose origin is in
+  `[capabilities.images] allow`. `img-src` is `'self'` plus those origins.
+- **B. Bundled assets only.** This is the strictest option, but logos that
+  come from an API (a team's crest URL) could not be shown.
+
+### Decision
+
+Options A for each of the four choices (`mailto:` behind a flag).
+
+#### API (`Element`, as in elm-ui)
+
+```elm
+link : List (Attribute msg) -> { url : Str, label : Element msg } -> Element msg
+newTabLink : List (Attribute msg) -> { url : Str, label : Element msg } -> Element msg
+image : List (Attribute msg) -> { src : Str, description : Str } -> Element msg
+```
+
+`description` is the image's text for screen readers and for the terminal.
+`""` marks a decorative image (`alt=""`), as in elm-ui. `Input.button`
+stays the way to run a `Msg`: a link only navigates.
+
+#### What a URL may be
+
+One function decides this in the compiler (`src/punk/capabilities.zig`)
+and one in the shim (`browser.mjs`), with the same table of cases tested in
+both. A URL is at most 2048 bytes with no control characters, spaces,
+backslashes or `<`, `>`, `"`, `'` and `` ` ``.
+
+The check looks at the URL twice: as written, and as the browser resolves
+it (`new URL(raw, location.href)`). Both must pass, and the shim writes the
+resolved `href` or `src`, not the raw text, so what was checked is what the
+browser gets. A scheme is compared in lower case (`HTTPS://` is `https:`),
+and an absolute URL must start with `scheme://`: `https:evil.example`
+(no slashes), `//evil.example`, `/\evil.example` and percent-encoded
+slashes at the start of a path (`/%2F%2Fevil.example`) are refused, because
+browsers read some of them as another host.
+
+| URL | `link` / `newTabLink` | `image` |
+|-----|-----------------------|---------|
+| `#...` (a fragment route, [ADR 0030](0030-browser-effects.md)) | yes | no |
+| a relative path (`about.html`, `/help`, `?q=1`), no `..` segment, resolving to the page's own origin | yes | only `assets/...` without a leading `/` (`assets/flags/nl.svg`) |
+| `https://host[:port]/...` | if its origin is in `[capabilities.links] allow` | if its origin is in `[capabilities.images] allow` |
+| `http://localhost`, `127.0.0.1`, `[::1]` (development) | if listed | if listed |
+| `mailto:...` | only with `mailto = true` under `[capabilities.links]` | no |
+| anything else (`javascript:`, `data:`, `blob:`, `file:`, `vbscript:`, `//host`, `https:host` without `//`, `/\host`, `/%2F%2Fhost`, other schemes) | no | no |
+
+Cases in the shared table include, besides the rows above: `HTTPS://Allowed.example/x` (allowed, normalized), `https:evil.example`,
+`//evil.example`, `/\evil.example`, `/%2F%2Fevil.example`,
+`java\tscript:x`, ` javascript:x` (leading space), `assets/../secret.png`
+and `/assets/x.png` for an image (refused: an image path has no leading
+`/`, so it works whatever path the app is served under).
+
+**Relative links leave the app's document.** A link to `about.html` or
+`/help` loads another page from the same origin. The app has no say over
+that page: the static host must serve it, and if it doesn't, the user gets
+the host's 404. Only a fragment link (`#/...`) stays inside the app. The
+docs and the skill say so, and recommend fragment routes for the app's own
+screens.
+
+- The **compiler** checks every literal URL (the record field `url` or `src`
+  that is a string literal). A URL outside the rules is P501, as an HTTP
+  origin is. A literal image under `assets/` must exist as a file, or it is
+  P501 too. `capabilities.json` lists the declared origins.
+- The **shim** checks every URL in every frame. A URL that fails is not
+  written: a link becomes its label without `href`, and an image becomes its
+  description as text. The console gets one warning per URL, and the app
+  keeps running (ADR 0027: degrade, never fail at runtime).
+- The **policy** gets `img-src 'self'` plus the origins of
+  `[capabilities.images] allow`. It was `img-src 'none'`. Links need no
+  directive: the shim's check is the enforcement, as browsers don't
+  support `navigate-to`.
+
+#### `punk.toml`
+
+```toml
+[assets]
+dir = "assets"                      # copied to build/assets/
+
+[capabilities.links]
+allow = ["https://en.wikipedia.org"]
+mailto = true                       # mailto: links
+
+[capabilities.images]
+allow = ["https://crests.example.com"]
+```
+
+Origins are normalized as in `[capabilities.http]` (scheme, host, port; no
+path or wildcard). `[assets]` is for the browser platform, like `[fonts]`.
+The asset files go through the same name rules as fonts (letters, digits,
+`.`, `-`, `_` in each path segment) and the same checks: an image is a
+`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif` or `.svg` file whose first
+bytes match its type, at most 8 MiB. An SVG shown through `<img>` can't run
+script, so it is allowed.
+
+#### Web renderer
+
+- `link` is an `<a href>` with `referrerpolicy="no-referrer"`; its `href` is
+  the resolved URL that passed the check. `newTabLink`
+  adds `target="_blank"` and `rel="noopener noreferrer"`.
+- A fragment link changes the fragment, so `Nav.onFragment` sees it as it
+  sees the back button.
+- `image` is an `<img src alt>` with `referrerpolicy="no-referrer"`,
+  `loading="lazy"`, `decoding="async"` and no `crossorigin`. Its size comes
+  from `width`/`height` as for any element.
+- The shim writes `href` and `src` through the DOM properties after its
+  check, never by building markup.
+
+#### Terminal renderer
+
+- `link` and `newTabLink` draw their label underlined and are focusable,
+  like a button. Enter or Space on one hands the URL, after the same check,
+  to the program that runs the app (`App::on_link`, a new optional callback
+  in the tui host, outside ambit's core API). Without one, nothing happens.
+  A fragment link does nothing in the terminal, which has no fragment.
+- `image` draws its description, or nothing for a decorative image.
+
+#### Wire format
+
+- Node kind `12` is a link and `13` an image.
+- Attribute tag `67` carries a link's URL (`a` = 1 for a new tab), and `68`
+  an image's source with `69` its description.
+- If this lands before the next release, it is part of format version `4`,
+  since no released host reads version 4. Otherwise it is version `5`.
+- A host refuses a link without tag `67`, an image without `68`, and a URL
+  longer than 2048 bytes.
+
+#### Tests
+
+- The table of URL cases in one file, run against the compiler's check and
+  the shim's.
+- A hostile fixture in `test/browser`: `javascript:`, `data:`,
+  `JaVaScRiPt:` with control characters, `//evil.example`, `..` paths, a URL
+  from data outside `allow`, `"><script>` in a URL and in a description.
+  None may become an `href` or `src`, and the page under its built policy
+  logs no violation.
+- A conformance fixture in `test/ui`: a link that takes focus and is
+  activated in the sim (the callback receives the URL), and an image drawn
+  as its description.
+
+### Consequences
+
+- Apps can link to their own routes, their own pages and declared sites,
+  and show bundled and declared images, with the same three-layer checks as
+  HTTP.
+- `punk.toml` says where an app's users can be sent and where its images
+  come from. A reviewer reads it there, not in the code.
+- The page's policy loosens from `img-src 'none'` to `'self'` plus declared
+  origins, and only for images.
+- The Markdown package's links can become real links in apps that declare
+  their targets. A link to an undeclared site stays text, by the shim's
+  rule.
+- Icons are bundled images. There is still no inline SVG and no `Html`.
+
+### Implementation (after acceptance)
+
+In separate PRs, "Part of #364":
+
+1. The URL rules in `capabilities.zig` and the shim with their shared table
+   of cases, the `[assets]`, `[capabilities.links]` and
+   `[capabilities.images]` tables, P501 for literals, `img-src` in the
+   policy, and `punk build` copying the assets.
+2. `link`, `newTabLink` and `image` in `Element.roc` (synced), the wire
+   format, frame checks in both hosts, the web and terminal renderers, and
+   `App::on_link`.
+3. The hostile and conformance fixtures. The Markdown example uses real
+   links. Docs, llms.txt, the skills and the CHANGELOG.

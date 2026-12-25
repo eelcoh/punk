@@ -65,6 +65,9 @@ run_compiler() {
     sh test/check-all-errors.sh
     # The arity from the types (#432), with its switch on.
     sh test/infer-arity.sh
+    # ... which changes no program that Roc accepts without it, and doesn't
+    # depend on the order of the definitions or the files.
+    sh test/infer-arity-corpus.sh
     sh test/punk-fix.sh
     # A text module as WebAssembly, called from Node (ADR 0007).
     sh test/text-module.sh

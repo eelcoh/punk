@@ -66,6 +66,7 @@ pub fn resolverFor(arena: std.mem.Allocator, path: []const u8, reader: Reader) s
         .app_source = loadAppSource,
         .warnings = !reader.building,
         .infer_arity = reader.infer_arity,
+        .infer_shuffle = reader.infer_shuffle,
         .packages = try projectPackages(arena, path, ctx.dir, reader),
     };
 }
@@ -127,6 +128,9 @@ pub const Reader = struct {
     /// ADR 0021 amendment's conditions hold. The compiler turns it on for
     /// PUNK_INFER_ARITY=1, for the with-and-without-types check only.
     infer_arity: bool = false,
+    /// For the same check: non-zero shuffles the order in which the
+    /// checker reads a module's definitions (PUNK_INFER_SHUFFLE=seed).
+    infer_shuffle: u64 = 0,
     /// The version of this punk (its release's `VERSION` file), which
     /// `capabilities.json` records for the packages that came with it.
     /// Null for a punk built from source: "dev".
@@ -494,6 +498,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             .in_package = in_pkg,
             .warnings = !r.building,
             .infer_arity = r.infer_arity,
+            .infer_shuffle = r.infer_shuffle,
             .packages = try projectPackages(arena.allocator(), path, dir, r),
         };
     }

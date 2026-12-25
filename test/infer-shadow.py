@@ -34,6 +34,12 @@ def main():
     if result.returncode != 0:
         sys.exit(f"punk-project infer failed:\n{result.stderr}")
     rows = [json.loads(line) for line in result.stdout.splitlines()]
+    # The verdicts must not depend on the order of the files (#432).
+    backwards = subprocess.run([project, compiler, "infer", *reversed(files)], cwd=ROOT, capture_output=True, text=True)
+    if backwards.returncode != 0:
+        sys.exit(f"punk-project infer failed on the files in reverse order:\n{backwards.stderr}")
+    if sorted(backwards.stdout.splitlines()) != sorted(result.stdout.splitlines()):
+        sys.exit("infer shadow: the verdicts change when the files are read in reverse order")
     failures = []
     known_names = unknown_names = 0
     for r in rows:

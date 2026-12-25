@@ -784,7 +784,14 @@ pub const Symbol = struct {
     /// For a tag: how Roc writes it (`Ids.LinkId.LinkId` for the tag
     /// `Ids.LinkId` of a type in another punk module).
     roc: []const u8 = "",
+    /// What is wrong with the name, for the translator to report where it
+    /// writes it: P703 for a member its module doesn't expose.
+    problem: ?Problem = null,
 };
+
+/// An error about a name, found by the resolver and reported where the
+/// translator reaches the name (so errors keep their order).
+pub const Problem = struct { rule: rules.Rule, message: []const u8 };
 
 /// The symbol of every name in the module's expressions, and the arity each
 /// definition gets.
@@ -1005,30 +1012,9 @@ const Resolver = struct {
     fn resolve(r: *Resolver, x: *const Expr) Error!?Symbol {
         switch (x.*) {
             .ident => |raw| {
-                const snaked = try t.snakeQualified(r.a, raw);
-                const dot = std.mem.findScalarLast(u8, snaked, '.');
-                // An Elm name punk has a helper for, unless the file or an
-                // import has its own.
-                const own = if (dot) |d| r.e.modules.get(snaked[0..d]) != null else r.lookup(snaked) != null;
-                if (!own) if (elm.helper(snaked)) |h| return .{ .kind = .helper, .module = if (dot) |d| raw[0..d] else "", .name = raw, .arity = h.arity };
-                const name = stdlib.rocName(snaked);
-                if (std.mem.findScalarLast(u8, name, '.')) |d| {
-                    const module = name[0..d];
-                    if (r.e.modules.get(module)) |iface| {
-                        const member = name[d + 1 ..];
-                        const n = (iface.values.get(member) orelse null) orelse return .{ .kind = .module, .module = module, .name = member };
-                        const order = t.Emitter.boundaryOrder(iface.kind, n);
-                        return .{ .kind = .module, .module = module, .name = member, .arity = n, .order = order, .builtin = order != .none };
-                    }
-                    if (stdlib.lookup(name)) |f| return .{ .kind = .builtin, .module = module, .name = name[d + 1 ..], .arity = f.arity, .order = f.order, .builtin = true, .state_last = f.state_last };
-                    return switch (stdlib.member(name)) {
-                        .known => |arity| .{ .kind = .builtin, .module = module, .name = name[d + 1 ..], .arity = arity },
-                        .unknown, .not_builtin => .{ .kind = .unknown, .module = module, .name = name[d + 1 ..] },
-                    };
-                }
-                const b = r.lookup(name) orelse return .{ .kind = .unknown, .name = name };
-                const n = b.arity orelse return .{ .kind = b.kind, .name = name };
-                return .{ .kind = b.kind, .name = name, .arity = n, .order = b.order, .builtin = b.order != .none };
+                var sym = try r.lower(raw);
+                sym.problem = try r.exposure(raw);
+                return sym;
             },
             .upper => |raw| return try r.tag(raw),
             .paren => |inner| return r.resolve(inner),
@@ -1040,11 +1026,65 @@ const Resolver = struct {
         }
     }
 
+    /// What the lowercase name `raw` refers to in the current scope.
+    fn lower(r: *Resolver, raw: []const u8) Error!Symbol {
+        const snaked = try t.snakeQualified(r.a, raw);
+        const dot = std.mem.findScalarLast(u8, snaked, '.');
+        // An Elm name punk has a helper for, unless the file or an
+        // import has its own.
+        const own = if (dot) |d| r.e.modules.get(snaked[0..d]) != null else r.lookup(snaked) != null;
+        if (!own) if (elm.helper(snaked)) |h| return .{ .kind = .helper, .module = if (dot) |d| raw[0..d] else "", .name = raw, .arity = h.arity };
+        const name = stdlib.rocName(snaked);
+        if (std.mem.findScalarLast(u8, name, '.')) |d| {
+            const module = name[0..d];
+            if (r.e.modules.get(module)) |iface| {
+                const member = name[d + 1 ..];
+                const n = (iface.values.get(member) orelse null) orelse return .{ .kind = .module, .module = module, .name = member };
+                const order = t.Emitter.boundaryOrder(iface.kind, n);
+                return .{ .kind = .module, .module = module, .name = member, .arity = n, .order = order, .builtin = order != .none };
+            }
+            if (stdlib.lookup(name)) |f| return .{ .kind = .builtin, .module = module, .name = name[d + 1 ..], .arity = f.arity, .order = f.order, .builtin = true, .state_last = f.state_last };
+            return switch (stdlib.member(name)) {
+                .known => |arity| .{ .kind = .builtin, .module = module, .name = name[d + 1 ..], .arity = arity },
+                .unknown, .not_builtin => .{ .kind = .unknown, .module = module, .name = name[d + 1 ..] },
+            };
+        }
+        const b = r.lookup(name) orelse return .{ .kind = .unknown, .name = name };
+        const n = b.arity orelse return .{ .kind = b.kind, .name = name };
+        return .{ .kind = b.kind, .name = name, .arity = n, .order = b.order, .builtin = b.order != .none };
+    }
+
+    /// P703 or "has no" for a member of an imported punk module that it
+    /// doesn't expose or doesn't have (`Math.secret`, `Shape.Circle` without
+    /// `Shape(..)`); null when the name is fine.
+    fn exposure(r: *const Resolver, raw: []const u8) Error!?Problem {
+        const dot = std.mem.findScalarLast(u8, raw, '.') orelse return null;
+        const iface = r.e.modules.get(raw[0..dot]) orelse return null;
+        if (iface.kind != .punk) return null;
+        const module = raw[0..dot];
+        const member = raw[dot + 1 ..];
+        if (member.len == 0) return null;
+        if (std.ascii.isUpper(member[0])) {
+            if (iface.exposesUpper(member)) return null;
+            if (iface.tagType(member)) |ty|
+                return .{ .rule = .not_exposed, .message = try std.fmt.allocPrint(r.a, "{s} does not expose the tags of {s}: write {s}(..) in its exposing list", .{ module, ty, ty }) };
+            if (!iface.types.contains(member) and !iface.record_aliases.contains(member) and !iface.tables.contains(member))
+                return .{ .rule = .unknown_name, .message = try std.fmt.allocPrint(r.a, "{s} has no {s}", .{ module, member }) };
+            return .{ .rule = .not_exposed, .message = try std.fmt.allocPrint(r.a, "{s} does not expose {s}", .{ module, member }) };
+        }
+        const snaked = try t.snake(r.a, member);
+        if (!iface.values.contains(snaked))
+            return .{ .rule = .unknown_name, .message = try std.fmt.allocPrint(r.a, "{s} has no {s}", .{ module, member }) };
+        if (!iface.exposesValue(snaked))
+            return .{ .rule = .not_exposed, .message = try std.fmt.allocPrint(r.a, "{s} does not expose {s}", .{ module, member }) };
+        return null;
+    }
+
     /// The symbol of the tag `raw`: its arity (when it takes values) and how
     /// Roc writes it.
     fn tag(r: *const Resolver, raw: []const u8) Error!Symbol {
         const dot = std.mem.findScalarLast(u8, raw, '.');
-        var sym: Symbol = .{ .kind = .tag, .module = if (dot) |d| raw[0..d] else "", .name = if (dot) |d| raw[d + 1 ..] else raw, .roc = try r.tagRoc(raw) };
+        var sym: Symbol = .{ .kind = .tag, .module = if (dot) |d| raw[0..d] else "", .name = if (dot) |d| raw[d + 1 ..] else raw, .roc = try r.tagRoc(raw), .problem = try r.exposure(raw) };
         const n = r.tagArity(raw);
         if (n > 0 and n <= std.math.maxInt(u8)) sym.arity = @intCast(n);
         return sym;

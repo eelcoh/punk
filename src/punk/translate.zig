@@ -3638,7 +3638,6 @@ pub const Emitter = struct {
     }
 
     fn emitIdent(e: *Emitter, raw: []const u8) Error!void {
-        try e.checkExposed(raw);
         const name = stdlib.rocName(try snakeQualified(e.a, raw));
         // A builtin module's name that Roc doesn't have (#406); a module of
         // the program or an import of that name is not the builtin.
@@ -4578,6 +4577,30 @@ pub const Emitter = struct {
         return std.fmt.allocPrint(e.a, "{s}.{s}.{s}", .{ module, ty, raw[dot + 1 ..] });
     }
 
+    /// The resolver's error about the name `x` (P703 for a member its
+    /// module doesn't expose), reported here so that errors keep the order
+    /// in which the translator reaches them (#391).
+    fn checkName(e: *Emitter, x: *const Expr, raw: []const u8) Error!void {
+        const table = e.symbols orelse return e.checkExposed(raw);
+        return e.checkSymbol(table.of(x), raw);
+    }
+
+    fn checkSymbol(e: *Emitter, sym: ?resolve.Symbol, raw: []const u8) Error!void {
+        const s = sym orelse return e.checkExposed(raw);
+        if (e.checksSymbols()) {
+            const by_name = if (e.checkExposed(raw)) |_| false else |err| switch (err) {
+                error.ParseError => true,
+                else => return err,
+            };
+            if (by_name != (s.problem != null))
+                return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): the exposure of '{s}' is {s} to the translator, {s} to the symbol table", .{ raw, if (by_name) "an error" else "fine", if (s.problem != null) "an error" else "fine" }));
+        }
+        const p = s.problem orelse return;
+        return e.errAtRule(raw, p.rule, p.message);
+    }
+
+    /// The check of a member of an imported punk module by its text, for
+    /// the import's exposing list and names the resolver didn't see.
     fn checkExposed(e: *Emitter, raw: []const u8) Error!void {
         return e.checkExposedAt(raw, raw);
     }
@@ -4933,12 +4956,18 @@ pub const Emitter = struct {
         // `ops` (#414).
         if (f.* == .field or (f.* == .ident and isFieldPath(f.ident))) {
             try e.w("(");
-            if (f.* == .field) try e.emitExpr(f) else try e.emitValueIdent(f.ident);
+            if (f.* == .field) try e.emitExpr(f) else {
+                try e.checkName(f, f.ident);
+                try e.emitValueIdent(f.ident);
+            }
             return e.w(")");
         }
-        if (f.* == .ident) return e.emitValueIdent(f.ident);
+        if (f.* == .ident) {
+            try e.checkName(f, f.ident);
+            return e.emitValueIdent(f.ident);
+        }
         if (f.* == .upper) {
-            try e.checkExposed(f.upper);
+            try e.checkName(f, f.upper);
             return e.w(try e.tagRoc(f.upper, e.tagSymbol(f)));
         }
         if (f.* == .lambda or !isAtomic(f)) {
@@ -5085,18 +5114,21 @@ pub const Emitter = struct {
                 // platform): Roc gives a polymorphic value only as a function.
                 if (std.mem.findScalar(u8, name, '.') != null) {
                     if (stdlib.lookup(stdlib.rocName(try snakeQualified(e.a, name)))) |f| if (f.arity == 0) {
+                        try e.checkName(x, name);
                         try e.emitIdent(name);
                         return e.w("()");
                     };
                     if (name[name.len - 1] != '!') if (try e.calleeArity(x)) |c| if (c.f.arity == 0) {
+                        try e.checkName(x, name);
                         try e.emitIdent(name);
                         return e.w("()");
                     };
                 }
+                try e.checkName(x, name);
                 try e.emitValueIdent(name);
             },
             .upper => |raw_tag| {
-                try e.checkExposed(raw_tag);
+                try e.checkName(x, raw_tag);
                 const sym = e.tagSymbol(x);
                 const s = try e.tagRoc(raw_tag, sym);
                 // A tag with arguments on its own is a function that makes
@@ -5316,8 +5348,8 @@ pub const Emitter = struct {
             .ident => |name| try e.emitIdent(name),
             .underscore => |name| try e.wFrom(name, try snake(e.a, name)),
             .tag => |t| {
-                try e.checkExposed(t.name);
                 const sym = if (e.symbols) |table| table.pattern_tags.get(pat) else null;
+                try e.checkSymbol(sym, t.name);
                 try e.w(try e.tagRoc(t.name, sym));
                 if (t.args.len > 0) {
                     try e.w("(");

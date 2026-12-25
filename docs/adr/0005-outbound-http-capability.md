@@ -62,3 +62,95 @@ Adopt **Option A** for both:
 - **Defense-in-depth against SSRF and exfiltration**: Origin allow-listing is enforced both statically (for literal URLs) and dynamically in `punk-server-http`; DNS is resolved once with private/metadata IPs rejected; redirects are returned verbatim to the app rather than followed; Linux `Lockdown` restricts outbound TCP to only the allowed origin ports plus DNS.
 - **Deterministic testing**: `expect!` tests and `Sim` simulations stub outbound responses via `Sim.httpReply!` and inject outages via `Sim.down! HttpClient` without touching the network.
 - **Non-goals (v1)**: HTTP/2, connection pooling, and streaming responses larger than the configured byte cap.
+
+## Amendment for secret request headers
+
+- **Status**: Proposed (2026-12-26, [#362](https://github.com/eelcoh/punk/issues/362))
+- **Context**: Server HTTP egress and secret handling (security model T3, T5 and T7)
+
+### Context
+
+A server needs to authenticate outgoing requests to services such as
+SendGrid. The public `HttpClient.Request` stores headers as text pairs.
+A setting read through `Config.secret` produces an opaque `Secret`, which
+the app can pass to a capability. This proposal grants a specific HTTPS
+origin permission to receive that credential in one request header.
+
+### Options considered
+
+- **A. Permit secret headers at every HTTPS origin in the HTTP allow-list.**
+  This needs no extra manifest entry. Adding a regular HTTP destination
+  would also grant it access to the app's outbound credentials.
+- **B. Bind each outbound credential to exact HTTPS origins (proposed).**
+  The app declares which named setting each destination may receive.
+  Reviewers can see the grant independently of ordinary HTTP access.
+  Each credential needs one manifest entry.
+- **C. Give the app a string conversion or a general request interpolation
+  operation.** This would let ordinary application code copy credentials
+  into arbitrary text, including logs, error responses, URLs and bodies.
+
+### Decision
+
+Add an opaque `HttpClient.Header` with constructors
+`HttpClient.textHeader name value` and
+`HttpClient.secretHeader name prefix secret`. Add
+`HttpClient.sendWithHeaders! headers request` for attaching these fields
+to the existing request record. Ordinary `HttpClient.send!`, `get!`,
+`post!` and the request's text-pair headers keep their existing API.
+The prefix is public text supplied by the app. A typical call uses
+`HttpClient.secretHeader "Authorization" "Bearer " apiKey`.
+
+The optional manifest table declares grants by startup setting name.
+Each credential sent in a header requires an entry.
+
+```toml
+[capabilities.http]
+allow = ["https://api.sendgrid.com", "https://api.example.com"]
+
+[capabilities.http.secret-origins]
+SENDGRID_API_KEY = ["https://api.sendgrid.com"]
+```
+
+Normalize and validate each origin with the existing HTTP manifest rules.
+The bound origins must be HTTPS members of `allow`. Record these grants
+in the generated capabilities manifest and show new or widened grants
+as escalations in `punk review`. The grant carries setting names and
+origins. The host wiring still supplies values from its startup settings.
+
+A `Secret` created by a named settings decoder carries its setting name
+privately. The outbound host call carries the header name, the public
+prefix and that setting name. The host resolves the value from its own
+settings after authorizing the exact request origin. An unnamed secret,
+a missing setting or an unapproved destination returns `not_allowed`.
+Existing secret operations continue to use their current capability.
+This amendment covers request header values only.
+
+The client validates header names and values with its existing HTTP
+rules. Reject a case-insensitive duplicate involving a secret header
+with `invalid_request`. Malformed credential values produce a generic
+diagnostic. After origin checks, the existing client checks the resolved
+address and verifies TLS for the authorized host. Materialize the secret
+header for the wire only. Each subsequent request goes through the same
+authorization, including a request the app creates after receiving a
+redirect. The existing redirect policy returns the redirect to the app.
+[HTTP field values and redirect handling](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.5)
+
+### Consequences
+
+The native and Hermit hosts can send a credential only to a declared
+HTTPS origin. The destination is trusted with that value and controls
+its response. The app can still use the same outbound client for its
+ordinary requests.
+
+The host and simulations represent secret fields separately from
+ordinary text. Diagnostics, debug output, logs, traces and simulation
+output contain at most the field name and a redaction marker. Sim exposes
+enough request metadata for an assertion that a particular secret header
+was present. It keeps using deterministic stubs and makes no live request.
+
+Before merging the implementation, verify an authorized request with a
+synthetic credential at a test HTTPS receiver. Verify that HTTP, an
+unbound HTTPS origin, a missing setting and a duplicate field are refused.
+Exercise the simulated header assertion and check diagnostic, log and
+trace output for redaction. Include a regression for the existing
+text-pair request path and run the existing native and Hermit host checks.

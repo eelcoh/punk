@@ -233,6 +233,7 @@ fn browserApp(init: std.process.Init, compiler: []const u8, command: Command, ma
         const to = try std.fs.path.join(arena, &.{ "build", file });
         try std.Io.Dir.copyFile(cwd, from, cwd, to, io, .{});
     }
+    try cwd.writeFile(io, .{ .sub_path = "build/fonts.css", .data = try browserFonts(arena, io, manifest.fonts) });
     // start.mjs tells the shim the origins the app may call, which it
     // checks before every request (ADR 0030).
     const start = try cwd.readFileAlloc(io, try std.fs.path.join(arena, &.{ shim, "start.mjs" }), arena, .limited(64 * 1024));
@@ -247,6 +248,42 @@ fn browserApp(init: std.process.Init, compiler: []const u8, command: Command, ma
     const with_policy = try std.mem.replaceOwned(u8, arena, page, "@csp@", policy);
     try cwd.writeFile(io, .{ .sub_path = "build/index.html", .data = try std.mem.replaceOwned(u8, arena, with_policy, "@title@", title) });
     try cwd.writeFile(io, .{ .sub_path = "build/_headers", .data = try browserHeaders(arena, policy) });
+}
+
+/// The font files of `[fonts]` (#366) in build/fonts/, and build/fonts.css
+/// with their `@font-face` rules, which index.html links: the page loads
+/// fonts from its own origin only (`font-src 'self'`). A file that isn't
+/// the font its extension says, or is over 8 MiB, stops the build.
+fn browserFonts(arena: std.mem.Allocator, io: std.Io, fonts: []const capabilities.Font) ![]const u8 {
+    const cwd = std.Io.Dir.cwd();
+    cwd.deleteTree(io, "build/fonts") catch {};
+    var css: std.ArrayList(u8) = .empty;
+    try css.appendSlice(arena, "/* The fonts of punk.toml's [fonts], written by punk build. */\n");
+    if (fonts.len > 0) try cwd.createDirPath(io, "build/fonts");
+    for (fonts) |f| {
+        const data = cwd.readFileAlloc(io, f.file, arena, .limited(8 * 1024 * 1024)) catch |err| switch (err) {
+            error.FileNotFound => fail("punk.toml, line {d}: [fonts] names \"{s}\", and there is no such file", .{ f.line, f.file }),
+            error.StreamTooLong => fail("punk.toml, line {d}: \"{s}\" is over 8 MiB, which is too big for a page's font", .{ f.line, f.file }),
+            else => return err,
+        };
+        if (!fontMagic(f.format(), data)) fail("punk.toml, line {d}: \"{s}\" is not a {s} font file", .{ f.line, f.file, f.format() });
+        const name = std.fs.path.basename(f.file);
+        try cwd.writeFile(io, .{ .sub_path = try std.fs.path.join(arena, &.{ "build/fonts", name }), .data = data });
+        // capabilities.zig allowed only safe characters in the family and
+        // the file name, so neither needs escaping here.
+        try css.print(arena, "@font-face {{ font-family: \"{s}\"; src: url(\"fonts/{s}\") format(\"{s}\"); font-weight: {d}; font-style: {s}; font-display: swap; }}\n", .{ f.family, name, f.format(), f.weight, @tagName(f.style) });
+    }
+    return css.items;
+}
+
+/// Whether `data` starts the way a font of `format` does.
+fn fontMagic(format: []const u8, data: []const u8) bool {
+    if (data.len < 4) return false;
+    const head = data[0..4];
+    if (std.mem.eql(u8, format, "woff2")) return std.mem.eql(u8, head, "wOF2");
+    if (std.mem.eql(u8, format, "woff")) return std.mem.eql(u8, head, "wOFF");
+    if (std.mem.eql(u8, format, "opentype")) return std.mem.eql(u8, head, "OTTO");
+    return std.mem.eql(u8, head, "\x00\x01\x00\x00") or std.mem.eql(u8, head, "true");
 }
 
 /// The Content-Security-Policy of a browser app (ADR 0007): its own code

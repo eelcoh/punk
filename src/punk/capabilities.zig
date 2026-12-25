@@ -493,6 +493,9 @@ pub const Manifest = struct {
     limits: []const Limit = &.{},
     /// Null: no `[tui.commands]`, the app has no host commands.
     commands: ?[]const tui_commands.Command = null,
+    /// `[fonts]`: a browser app's font files (#366), which `punk build`
+    /// copies into build/fonts/ and declares with `@font-face`.
+    fonts: []const Font = &.{},
 
     fn command(m: Manifest, name: []const u8) ?tui_commands.Command {
         for (m.commands orelse return null) |c| if (std.mem.eql(u8, c.name, name)) return c;
@@ -540,9 +543,11 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     var grants: std.ArrayList(Grant) = .empty;
     var limit_list: std.ArrayList(Limit) = .empty;
     var packages: std.ArrayList(Package) = .empty;
-    const known_tables = [_][]const u8{ "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "capabilities.http", "limits", "tui.commands" };
+    const known_tables = [_][]const u8{ "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "capabilities.http", "limits", "tui.commands", "fonts" };
     var package_line: ?u32 = null;
     var commands_line: ?u32 = null;
+    var fonts_line: ?u32 = null;
+    var fonts: std.ArrayList(Font) = .empty;
     var commands: std.ArrayList(tui_commands.Command) = .empty;
     var app_line: ?u32 = null;
     // The first table that only an app has, for a package's error.
@@ -558,7 +563,7 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         const known = for (known_tables) |k| {
             if (std.mem.eql(u8, k, t.name)) break true;
         } else false;
-        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo], [capabilities.http], [limits] and [tui.commands]", .{t.name}));
+        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo], [capabilities.http], [limits], [tui.commands] and [fonts]", .{t.name}));
         if (std.mem.eql(u8, t.name, "package")) package_line = t.line;
         if (std.mem.eql(u8, t.name, "app")) app_line = t.line;
         if (app_only == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits") or std.mem.startsWith(u8, t.name, "tui"))) app_only = .{ .name = t.name, .line = t.line };
@@ -570,6 +575,8 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         if (std.mem.eql(u8, t.name, "capabilities.mongo")) m.mongo = &.{};
         if (std.mem.eql(u8, t.name, "capabilities.http")) m.http = &.{};
         if (std.mem.eql(u8, t.name, "tui.commands")) commands_line = t.line;
+        if (std.mem.eql(u8, t.name, "fonts")) fonts_line = t.line;
+        if (app_only == null and std.mem.eql(u8, t.name, "fonts")) app_only = .{ .name = t.name, .line = t.line };
     }
     for (doc.entries) |en| {
         const v = en.value;
@@ -693,7 +700,24 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
                 return invalid(problem, en.line, try std.fmt.allocPrint(a, "\"{s}\" and \"{s}\" (line {d}) are both the Rust method {s}: rename one", .{ c.name, prev.name, prev.line, m_new }));
             };
             try commands.append(a, c);
+        } else if (std.mem.eql(u8, en.table, "fonts")) {
+            const f = try fontEntry(a, en, problem);
+            for (fonts.items) |prev| {
+                if (std.mem.eql(u8, std.fs.path.basename(prev.file), std.fs.path.basename(f.file))) {
+                    return invalid(problem, en.line, try std.fmt.allocPrint(a, "\"{s}\" and \"{s}\" (line {d}) have the same file name, and both go to build/fonts/: rename one", .{ f.file, prev.file, prev.line }));
+                }
+                if (std.mem.eql(u8, prev.family, f.family) and prev.weight == f.weight and prev.style == f.style) {
+                    return invalid(problem, en.line, try std.fmt.allocPrint(a, "\"{s}\" at weight {d}, {s}, is \"{s}\" already (line {d})", .{ f.family, f.weight, @tagName(f.style), prev.file, prev.line }));
+                }
+            }
+            try fonts.append(a, f);
         }
+    }
+    if (fonts_line) |line| {
+        if (m.platform) |p| if (!std.mem.eql(u8, p, "browser")) {
+            return invalid(problem, line, try std.fmt.allocPrint(a, "[fonts] is for a browser app, and this one is on \"{s}\": a terminal draws in its own font", .{p}));
+        };
+        m.fonts = fonts.items;
     }
     if (commands_line) |line| {
         if (m.platform) |p| if (!std.mem.eql(u8, p, "tui")) {
@@ -777,6 +801,75 @@ fn isValidPackageVersion(s: []const u8) bool {
     }
     if (parts.next() != null) return false;
     return nums[0] >= 1;
+}
+
+/// A font file of a browser app (`[fonts]`, #366): a file in the
+/// project, and the family, weight and style `@font-face` gives it.
+pub const Font = struct {
+    file: []const u8,
+    family: []const u8,
+    weight: u16 = 400,
+    style: Style = .normal,
+    line: u32 = 0,
+
+    pub const Style = enum { normal, italic };
+
+    /// The format `@font-face` names, from the file's extension.
+    pub fn format(f: Font) []const u8 {
+        const ext = std.fs.path.extension(f.file);
+        for (font_formats) |ff| if (std.ascii.eqlIgnoreCase(ext, ff[0])) return ff[1];
+        unreachable;
+    }
+};
+
+const font_formats = [_][2][]const u8{ .{ ".woff2", "woff2" }, .{ ".woff", "woff" }, .{ ".ttf", "truetype" }, .{ ".otf", "opentype" } };
+
+/// CSS's generic families and keywords: a font of the app's own may not
+/// take their names.
+const css_family_keywords = [_][]const u8{ "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "math", "emoji", "fangsong", "inherit", "initial", "unset", "revert", "revert-layer", "default" };
+
+/// One line of `[fonts]`: `"fonts/Inter.woff2" = { family = "Inter" }`,
+/// with `weight = 700` and `style = "italic"` when the file is that face.
+fn fontEntry(a: Allocator, en: toml.Entry, problem: *toml.Problem) toml.Error!Font {
+    const example = "as in \"fonts/Inter.woff2\" = { family = \"Inter\", weight = 700 }";
+    if (std.mem.find(u8, en.key, "://") != null) {
+        return invalid(problem, en.line, try std.fmt.allocPrint(a, "a font is a file in the project, not a URL: download it into the project and name the file, {s}", .{example}));
+    }
+    if (!isProjectPath(en.key)) return invalid(problem, en.line, try std.fmt.allocPrint(a, "a font is a file relative to the project, {s}", .{example}));
+    const ext = std.fs.path.extension(en.key);
+    const known = for (font_formats) |ff| {
+        if (std.ascii.eqlIgnoreCase(ext, ff[0])) break true;
+    } else false;
+    if (!known) return invalid(problem, en.line, try std.fmt.allocPrint(a, "\"{s}\" is not a font file the browser reads: it is a .woff2, .woff, .ttf or .otf", .{en.key}));
+    for (std.fs.path.basename(en.key)) |c| if (!(std.ascii.isAlphanumeric(c) or c == '.' or c == '-' or c == '_')) {
+        return invalid(problem, en.line, try std.fmt.allocPrint(a, "the name of \"{s}\" has letters, digits, '.', '-' and '_' only, so it is the same address on every server", .{en.key}));
+    };
+    if (en.value != .table) return wrongKind(a, problem, en, try std.fmt.allocPrint(a, "a table in {{ }}, {s}", .{example}));
+    var f: Font = .{ .file = en.key, .family = "", .line = en.line };
+    for (en.value.table) |field| {
+        if (std.mem.eql(u8, field.key, "family")) {
+            if (field.value != .text) return invalid(problem, en.line, "family is a text, as in family = \"Inter\"");
+            f.family = field.value.text;
+        } else if (std.mem.eql(u8, field.key, "weight")) {
+            const w = if (field.value == .int) field.value.int else -1;
+            if (w < 100 or w > 900 or @mod(w, 100) != 0) return invalid(problem, en.line, "weight is a number from 100 to 900 in hundreds, as in weight = 700 (400 is regular, 700 bold)");
+            f.weight = @intCast(w);
+        } else if (std.mem.eql(u8, field.key, "style")) {
+            f.style = if (field.value == .text) std.meta.stringToEnum(Font.Style, field.value.text) orelse
+                return invalid(problem, en.line, "style is \"normal\" or \"italic\"") else return invalid(problem, en.line, "style is \"normal\" or \"italic\"");
+        } else {
+            return invalid(problem, en.line, try std.fmt.allocPrint(a, "a font has family, weight and style, not '{s}'", .{field.key}));
+        }
+    }
+    if (f.family.len == 0) return invalid(problem, en.line, try std.fmt.allocPrint(a, "a font says its family, {s}", .{example}));
+    const family_ok = f.family.len <= 64 and std.ascii.isAlphabetic(f.family[0]) and for (f.family) |c| {
+        if (!(std.ascii.isAlphanumeric(c) or c == ' ' or c == '-')) break false;
+    } else true;
+    if (!family_ok) return invalid(problem, en.line, try std.fmt.allocPrint(a, "a family name starts with a letter and has letters, digits, spaces and '-' (at most 64), not \"{s}\"", .{f.family}));
+    for (css_family_keywords) |k| if (std.ascii.eqlIgnoreCase(k, f.family)) {
+        return invalid(problem, en.line, try std.fmt.allocPrint(a, "\"{s}\" is one of CSS's own families: give the font a name of its own", .{f.family}));
+    };
+    return f;
 }
 
 fn isProjectPath(path: []const u8) bool {

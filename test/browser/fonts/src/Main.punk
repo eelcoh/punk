@@ -1,0 +1,53 @@
+module Main exposing (main)
+
+{-| A font of the app's own (`[fonts]` in punk.toml, #366), for
+test/browser.sh: the same word in that font and in the browser's
+monospace, under the page's own policy.
+-}
+
+import Platform.Cmd as Cmd
+import Platform.Element as Element
+import Platform.Font as Font
+import Platform.Sub as Sub
+
+
+type alias Model =
+    {}
+
+
+type Msg
+    = Never
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ({}, Cmd.none)
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update _ model =
+    (model, Cmd.none)
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.none
+
+
+view : Model -> Element Msg
+view _ =
+    Element.column [Element.spacing 8]
+        [ Element.el
+            [ Element.id "own"
+            , Font.family ["Punk Test", "monospace"]
+            , Font.size 20
+            ]
+            (Element.text "punk")
+        , Element.el
+            [Element.id "plain", Font.family ["monospace"], Font.size 20]
+            (Element.text "punk")
+        ]

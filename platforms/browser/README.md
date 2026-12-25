@@ -11,7 +11,13 @@ An `Element` + TEA app as a web page ([ADR 0027](../../docs/adr/0027-shared-elem
 - `_headers`: the same policy as HTTP headers, plus `frame-ancestors`,
   `nosniff`, `no-referrer` and `same-origin`, in the format of Netlify and
   Cloudflare Pages;
-- `browser.mjs`, `browser.css`: the fixed DOM shim (`shim/`).
+- `browser.mjs`, `browser.css`: the fixed DOM shim (`shim/`);
+- `fonts.css` and `fonts/`: the files of `[fonts]` in `punk.toml` and their
+  `@font-face` rules (`browserFonts` in `src/punk/project_cli.zig`), which
+  `index.html` links; the policy's `font-src 'self'` allows them and
+  nothing else. `punk.toml` refuses a URL, a path outside the project and a
+  family named as one of CSS's own; the build refuses a file that doesn't
+  start as the font its extension says, or is over 8 MiB.
 
 The pieces:
 

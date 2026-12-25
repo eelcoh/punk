@@ -92,14 +92,21 @@ headless Chrome.
    nothing. Values are text: store JSON with `E.encode 0` and decode it
    with `D.parse` when it comes back, and treat what comes back as input
    that may be old or wrong.
-10. **Build and serve.** `punk build` writes `build/` (`app.wasm`,
+10. **Fonts.** The page's own fonts are files in the project (download
+   them; a URL is refused), one line each under `[fonts]` in `punk.toml`:
+   `"fonts/Inter.woff2" = { family = "Inter" }`, with `weight = 700` or
+   `style = "italic"` for a file that is that face. Use them with
+   `Font.family ["Inter", "sans-serif"]`. Check the font's licence allows
+   shipping it with a web page.
+11. **Build and serve.** `punk build` writes `build/` (`app.wasm`,
    `index.html` with a strict Content-Security-Policy whose `connect-src`
-   is `allow`, `_headers` with the same policy as HTTP headers, `start.mjs`, `browser.mjs`, `browser.css`).
+   is `allow`, `_headers` with the same policy as HTTP headers, `start.mjs`, `browser.mjs`, `browser.css`,
+   `fonts.css` and `fonts/`).
    Serve it as static files, e.g. `python3 -m http.server --directory build`;
    a host that reads `_headers` (Netlify, Cloudflare Pages) sends the
    headers, any other server should send them too. `punk test` runs the
    `expect`s; there is no `punk run`.
-11. **Check** with `punk fmt`, `punk check --json src/Main.punk` and
+12. **Check** with `punk fmt`, `punk check --json src/Main.punk` and
    `punk test`, then click through the page.
 
 ## Limits

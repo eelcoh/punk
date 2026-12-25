@@ -4359,6 +4359,44 @@ test "capabilities: TUI host commands in [tui.commands] (ADR 0028)" {
     try std.testing.expect(std.mem.find(u8, problem.message, "only a browser app's allow has it") != null);
     // A server may still call http origins.
     _ = try parse(a, "[app]\nplatform = \"server\"\n\n[capabilities.http]\nallow = [\"http://api.example.com\"]\n", &problem);
+    // A browser app's own fonts (#366): files in the project, a family of
+    // their own, and the face each file is.
+    const typed = try parse(a, "[app]\nplatform = \"browser\"\n\n[fonts]\n\"fonts/Inter.woff2\" = { family = \"Inter\" }\n\"fonts/Inter-BoldItalic.ttf\" = { family = \"Inter\", weight = 700, style = \"italic\" }\n", &problem);
+    try std.testing.expectEqual(@as(usize, 2), typed.fonts.len);
+    try std.testing.expectEqual(@as(u16, 400), typed.fonts[0].weight);
+    try std.testing.expectEqualStrings("woff2", typed.fonts[0].format());
+    try std.testing.expectEqual(@as(u16, 700), typed.fonts[1].weight);
+    try std.testing.expectEqualStrings("truetype", typed.fonts[1].format());
+    const font_cases = [_]struct { toml: []const u8, message: []const u8 }{
+        .{ .toml = "\"https://fonts.example.com/a.woff2\" = { family = \"A\" }", .message = "not a URL" },
+        .{ .toml = "\"../a.woff2\" = { family = \"A\" }", .message = "a file relative to the project" },
+        .{ .toml = "\"/fonts/a.woff2\" = { family = \"A\" }", .message = "a file relative to the project" },
+        .{ .toml = "\"fonts/a.svg\" = { family = \"A\" }", .message = ".woff2, .woff, .ttf or .otf" },
+        .{ .toml = "\"fonts/a b.woff2\" = { family = \"A\" }", .message = "letters, digits, '.', '-' and '_' only" },
+        .{ .toml = "\"fonts/a.woff2\" = \"A\"", .message = "a table in { }" },
+        .{ .toml = "\"fonts/a.woff2\" = { weight = 400 }", .message = "a font says its family" },
+        .{ .toml = "\"fonts/a.woff2\" = { family = \"A\\\"; }\" }", .message = "a family name starts with a letter" },
+        .{ .toml = "\"fonts/a.woff2\" = { family = \"Monospace\" }", .message = "one of CSS's own families" },
+        .{ .toml = "\"fonts/a.woff2\" = { family = \"A\", weight = 750 }", .message = "weight is a number from 100 to 900" },
+        .{ .toml = "\"fonts/a.woff2\" = { family = \"A\", style = \"oblique\" }", .message = "style is \"normal\" or \"italic\"" },
+        .{ .toml = "\"fonts/a.woff2\" = { family = \"A\", src = \"x\" }", .message = "family, weight and style, not 'src'" },
+        .{ .toml = "\"a/x.woff2\" = { family = \"A\" }\n\"b/x.woff2\" = { family = \"B\" }", .message = "have the same file name" },
+        .{ .toml = "\"a.woff2\" = { family = \"A\" }\n\"b.woff2\" = { family = \"A\" }", .message = "is \"a.woff2\" already" },
+    };
+    for (font_cases) |c| {
+        const text = try std.fmt.allocPrint(a, "[app]\nplatform = \"browser\"\n\n[fonts]\n{s}\n", .{c.toml});
+        try std.testing.expectError(error.Invalid, parse(a, text, &problem));
+        if (std.mem.find(u8, problem.message, c.message) == null) {
+            std.debug.print("{s}\nwant: {s}\ngot:  {s}\n", .{ c.toml, c.message, problem.message });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // A terminal draws in its own font; a package names none.
+    try std.testing.expectError(error.Invalid, parse(a, "[app]\nplatform = \"tui\"\n\n[fonts]\n\"a.ttf\" = { family = \"A\" }\n", &problem));
+    try std.testing.expect(std.mem.find(u8, problem.message, "[fonts] is for a browser app") != null);
+    try std.testing.expectEqual(@as(u32, 4), problem.line);
+    try std.testing.expectError(error.Invalid, parse(a, "[package]\nname = \"p\"\nversion = \"1.0.0\"\nexposes = [\"P\"]\n\n[fonts]\n", &problem));
+    try std.testing.expect(std.mem.find(u8, problem.message, "a package has no [fonts]") != null);
 
     // With all of them listed, it compiles; capabilities.json records them,
     // and a listed command the code doesn't use is a warning.

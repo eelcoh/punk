@@ -89,6 +89,11 @@ html, body {
   min-width: 0;
 }
 
+/* Several lines: as many rows as the text has, and no handle to resize. */
+textarea.punk-input {
+  resize: none;
+}
+
 .punk-label {
   display: flex;
 }

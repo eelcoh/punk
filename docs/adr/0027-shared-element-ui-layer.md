@@ -588,6 +588,12 @@ web's `inert` attribute), just as the main ADR records text wrapping inside
 - Bump `format_version` in `Element.roc` and `VERSION` in
   `platforms/tui/host/src/frame.rs` from `2` to `3`.
 
+Format version `4` ([#365](https://github.com/eelcoh/punk/issues/365)) adds
+attribute tags `65` (a text input's kind: several lines, a current or a new
+password, with flags to show it and to check spelling) and `66` (its input
+mode, numeric or decimal). It is a new version because a host that skipped
+the tags would show a password in clear text.
+
 #### Web renderer mapping ([#297](https://github.com/eelcoh/punk/issues/297))
 
 - A parent with nearby elements establishes a containing block

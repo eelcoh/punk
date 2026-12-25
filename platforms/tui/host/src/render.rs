@@ -225,7 +225,17 @@ fn field_node(node: &Node, shrink: bool) -> layout::Node {
     } else {
         layout::Length::Fill(1)
     });
-    field.height = layout::Size::new(layout::Length::Px(16));
+    // A line, or as many as the text has over several lines.
+    let lines = if node.attr(tag::INPUT).is_some_and(|a| a.a == 1) {
+        node.text.split('\n').count()
+    } else {
+        1
+    };
+    field.height = layout::Size::new(layout::Length::Px(
+        16 * u32::try_from(lines)
+            .unwrap_or(u32::MAX / 16)
+            .min(u32::MAX / 16),
+    ));
     if let Some(a) = node.attr(tag::WIDTH)
         && !shrink
     {
@@ -482,7 +492,14 @@ impl Painter<'_> {
         buf: &mut Buffer,
     ) {
         let focused = self.focus.node == Some(at);
-        let chars: Vec<char> = node.text.chars().collect();
+        let input = node.attr(tag::INPUT);
+        // A password shows a dot for each character, unless it is shown.
+        let hidden = input.is_some_and(|a| (a.a == 2 || a.a == 3) && a.b & 1 == 0);
+        let chars: Vec<char> = if hidden {
+            node.text.chars().map(|_| '•').collect()
+        } else {
+            node.text.chars().collect()
+        };
         if chars.is_empty() && !focused {
             let shown = placeholder(self.frame, node);
             put(
@@ -496,21 +513,56 @@ impl Painter<'_> {
             return;
         }
         let cursor = self.focus.cursor.min(chars.len());
-        // Scroll the line so that the cursor stays in sight.
-        let w = content.w.max(1);
-        let mut start = 0;
-        while layout::width(&chars[start..cursor].iter().collect::<String>()) >= w && start < cursor
-        {
-            start += 1;
+        // Each line of the text: its first character and its end (one line
+        // unless it has several).
+        let multiline = input.is_some_and(|a| a.a == 1);
+        let mut lines = Vec::new();
+        let mut from = 0;
+        for (i, &c) in chars.iter().enumerate() {
+            if c == '\n' && multiline {
+                lines.push((from, i));
+                from = i + 1;
+            }
         }
-        let visible: String = chars[start..].iter().collect();
-        put(buf, content.x, content.y, &visible, clip, style);
+        lines.push((from, chars.len()));
+        let on = lines
+            .iter()
+            .rposition(|&(first, _)| first <= cursor)
+            .unwrap_or(0);
+        // Scroll down so that the cursor's line is in sight.
+        let rows = usize::try_from(content.h.max(1)).unwrap_or(1);
+        let top = (on + 1).saturating_sub(rows);
+        let w = content.w.max(1);
+        let mut cursor_x = content.x;
+        let mut cursor_y = content.y;
+        for (row, &(first, end)) in lines.iter().enumerate().skip(top).take(rows) {
+            let y = content.y + i32::try_from(row - top).unwrap_or(0);
+            // Scroll the cursor's line so that the cursor stays in sight.
+            // (From the cursor back, as many characters as fit before it.)
+            let mut start = first;
+            if row == on {
+                start = cursor;
+                let mut used = 0;
+                while start > first {
+                    let wide = layout::width(&chars[start - 1].to_string());
+                    if used + wide >= w {
+                        break;
+                    }
+                    used += wide;
+                    start -= 1;
+                }
+                cursor_x = content.x + used;
+                cursor_y = y;
+            }
+            let visible: String = chars[start..end].iter().collect();
+            put(buf, content.x, y, &visible, clip, style);
+        }
         if focused {
-            let x = content.x + layout::width(&chars[start..cursor].iter().collect::<String>());
-            let cell = layout::Rect::new(x, content.y, 1, 1).intersect(clip);
+            let (x, end) = (cursor_x, lines[on].1);
+            let cell = layout::Rect::new(x, cursor_y, 1, 1).intersect(clip);
             if !cell.is_empty() {
-                if cursor == chars.len() {
-                    put(buf, x, content.y, " ", clip, style);
+                if cursor == end {
+                    put(buf, x, cursor_y, " ", clip, style);
                 }
                 buf.set_style(
                     to_area(cell),

@@ -14,7 +14,7 @@
 // `addEventListener`. So the page needs no `unsafe-inline` in its CSP.
 //
 // After every step the app sends a whole frame (ADR 0027's wire format,
-// version 3). The shim checks it (version, bounds, shape) and draws nothing
+// version 4). The shim checks it (version, bounds, shape) and draws nothing
 // of a frame it refuses: it shows an error box instead, and the app keeps
 // running. A crash in the app (an integer overflow, out of memory) stops
 // it: the error box says why.
@@ -22,7 +22,7 @@
 /** The version of the module contract this shim speaks. */
 export const ABI = 1;
 /** The frame format version it reads (`Element.format_version`). */
-export const VERSION = 3;
+export const VERSION = 4;
 export const MAX_NODES = 65536;
 export const MAX_ATTRS = 64;
 export const MAX_TEXT = 64 * 1024;
@@ -74,7 +74,7 @@ export const TAG = Object.freeze({
   FONT_SIZE: 25, FONT_FAMILY: 26, TEXT_ALIGN: 27, BACKGROUND: 30,
   BORDER_WIDTH: 40, BORDER_COLOR: 41, ROUNDED: 42, TITLE: 43,
   ON_CLICK: 50, ON_KEY: 51, ON_FOCUS: 52, ON_LOSE_FOCUS: 53,
-  ON_CHANGE: 60, CHECKED: 62, ON_TOGGLE: 63, LABEL: 64,
+  ON_CHANGE: 60, CHECKED: 62, ON_TOGGLE: 63, LABEL: 64, INPUT: 65, INPUT_MODE: 66,
 });
 
 /** What a call into the app is about (`step_for_host` in `main.roc`). */
@@ -259,6 +259,12 @@ function run(module, root, options) {
     if (owner !== null) {
       const kind = owner.__punk.kind;
       if (kind === KIND.INPUT && ((key.code === 0 && key.mods === 0) || EDITING.has(key.code))) return;
+      // Several lines take Enter, and Up and Down except on the first and the last line.
+      if (kind === KIND.INPUT && target instanceof doc.defaultView.HTMLTextAreaElement && key.mods === 0) {
+        const before = target.value.slice(0, target.selectionStart);
+        const after = target.value.slice(target.selectionEnd);
+        if (key.code === 1 || (key.code === 7 && before.includes("\n")) || (key.code === 8 && after.includes("\n"))) return;
+      }
       if (kind === KIND.BUTTON && (key.code === 1 || (key.code === 0 && key.text === " "))) return;
       if (kind === KIND.CHECKBOX && key.code === 0 && key.text === " ") return;
       // Enter or Space on another element with `onClick` is a click.
@@ -861,6 +867,15 @@ export function domId(name) {
   return ID_NAME.test(name) ? `${ID_PREFIX}${name}` : null;
 }
 
+/** Set an attribute to `value`, or remove it for null; untouched when it is already so. */
+function setOrRemove(el, name, value) {
+  if (value === null) {
+    if (el.hasAttribute(name)) el.removeAttribute(name);
+  } else if (el.getAttribute(name) !== value) {
+    el.setAttribute(name, value);
+  }
+}
+
 /** The text of a subtree (a placeholder's). */
 function plainText(tree, at) {
   const node = tree[at];
@@ -1074,7 +1089,9 @@ class Page {
   patch(dom, tree, at, direction, parentNode) {
     const node = tree[at];
     const titled = attr(node, TAG.TITLE) !== null && (node.kind === KIND.EL || node.kind === KIND.ROW || node.kind === KIND.COLUMN);
-    const shape = `${node.kind}${titled ? "t" : ""}`;
+    // Several lines are a <textarea>, so a change to or from them is a new element.
+    const multiline = node.kind === KIND.INPUT && attr(node, TAG.INPUT)?.a === 1;
+    const shape = `${node.kind}${titled ? "t" : ""}${multiline ? "m" : ""}`;
     if (dom === null || dom.__punk.shape !== shape) dom = this.create(node, shape, titled);
     const state = dom.__punk;
     state.click = null;
@@ -1133,8 +1150,8 @@ class Page {
         dom.className = "punk-field";
         const label = doc.createElement("label");
         label.className = "punk-label";
-        const control = doc.createElement("input");
-        control.type = "text";
+        const control = doc.createElement(shape.endsWith("m") ? "textarea" : "input");
+        if (control.tagName === "INPUT") control.type = "text";
         control.className = "punk-input";
         control.id = `punk-shim-${(this.serial += 1)}`;
         label.htmlFor = control.id;
@@ -1410,6 +1427,23 @@ class Page {
     const control = state.control;
     if (control.value !== node.text) control.value = node.text;
     control.placeholder = plainText(tree, node.children[1]);
+    // The kind of text (#365): several lines, a password, a number.
+    const kind = attr(node, TAG.INPUT);
+    const flags = kind === null ? 0 : kind.b;
+    const password = kind !== null && (kind.a === 2 || kind.a === 3);
+    if (control.tagName === "INPUT") {
+      const type = password && (flags & 1) === 0 ? "password" : "text";
+      if (control.type !== type) control.type = type;
+    } else {
+      // As many rows as the text has lines, as the terminal draws it.
+      const rows = String(Math.min(node.text.split("\n").length, 1000));
+      if (control.getAttribute("rows") !== rows) control.setAttribute("rows", rows);
+    }
+    const complete = password ? (kind.a === 2 ? "current-password" : "new-password") : null;
+    setOrRemove(control, "autocomplete", complete);
+    if (control.tagName === "TEXTAREA") control.spellcheck = (flags & 2) !== 0;
+    const mode = attr(node, TAG.INPUT_MODE);
+    setOrRemove(control, "inputmode", mode === null ? null : mode.a === 1 ? "numeric" : mode.a === 2 ? "decimal" : null);
   }
 
   checkbox(dom, tree, node) {

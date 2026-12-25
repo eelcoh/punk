@@ -595,7 +595,8 @@ impl App {
                 if !plain {
                     return None;
                 }
-                let (text, cursor) = edit(&node.text, self.focus.cursor, key.code)?;
+                let multiline = node.attr(tag::INPUT).is_some_and(|a| a.a == 1);
+                let (text, cursor) = edit(&node.text, self.focus.cursor, key.code, multiline)?;
                 // A text input holds at most what a frame may carry.
                 if text.len() > frame::MAX_TEXT {
                     return Some(Cmd::None);
@@ -632,9 +633,16 @@ impl App {
         if node.kind != Kind::TextInput {
             return None;
         }
+        // Several lines keep their line breaks (`\r\n` and `\r` as `\n`).
+        let multiline = node.attr(tag::INPUT).is_some_and(|a| a.a == 1);
         let pasted: String = pasted
+            .replace("\r\n", "\n")
             .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
+            .map(|c| match c {
+                '\r' | '\n' if multiline => '\n',
+                c if c.is_control() => ' ',
+                c => c,
+            })
             .collect();
         let mut chars: Vec<char> = node.text.chars().collect();
         let cursor = self.focus.cursor.min(chars.len());
@@ -804,10 +812,42 @@ impl App {
 }
 
 /// A key on a text input: the new text and cursor, or `None` for a key it doesn't use.
-fn edit(text: &str, cursor: usize, code: KeyCode) -> Option<(String, usize)> {
+/// With several lines, Enter starts a new line, Up and Down move between lines (and
+/// go on to the app on the first and the last), and Home and End stay on the line.
+fn edit(text: &str, cursor: usize, code: KeyCode, multiline: bool) -> Option<(String, usize)> {
     let mut chars: Vec<char> = text.chars().collect();
     let cursor = cursor.min(chars.len());
+    // The start of the line the cursor is on, and its end.
+    let start = chars[..cursor]
+        .iter()
+        .rposition(|&c| c == '\n')
+        .map_or(0, |i| i + 1);
+    let end = chars[cursor..]
+        .iter()
+        .position(|&c| c == '\n')
+        .map_or(chars.len(), |i| cursor + i);
     let cursor = match code {
+        KeyCode::Enter if multiline => {
+            chars.insert(cursor, '\n');
+            cursor + 1
+        }
+        KeyCode::Up if multiline && start > 0 => {
+            let above = chars[..start - 1]
+                .iter()
+                .rposition(|&c| c == '\n')
+                .map_or(0, |i| i + 1);
+            (above + (cursor - start)).min(start - 1)
+        }
+        KeyCode::Down if multiline && end < chars.len() => {
+            let below = end + 1;
+            let below_end = chars[below..]
+                .iter()
+                .position(|&c| c == '\n')
+                .map_or(chars.len(), |i| below + i);
+            (below + (cursor - start)).min(below_end)
+        }
+        KeyCode::Home if multiline => start,
+        KeyCode::End if multiline => end,
         KeyCode::Char(c) if !c.is_control() => {
             chars.insert(cursor, c);
             cursor + 1

@@ -12,7 +12,8 @@
 use ambit_roc_abi::{Element, RocList, RocStr};
 
 /// The format's major version. Bumped when an old host would misread a frame.
-pub const VERSION: u64 = 3;
+/// 4 adds tags 65 and 66 (#365): a host that skipped them would show a password.
+pub const VERSION: u64 = 4;
 /// At most this many nodes in a frame.
 pub const MAX_NODES: usize = 65_536;
 /// At most this many attributes on one node.
@@ -172,6 +173,11 @@ pub mod tag {
     pub const ON_TOGGLE: u8 = 63;
     /// `a`: 0 left, 1 right, 2 above, 3 hidden (the text is the hidden label).
     pub const LABEL: u8 = 64;
+    /// On a text input, `a`: 1 several lines, 2 a current password, 3 a new
+    /// password (none: one line); `b`: 1 shows a password, 2 checks spelling.
+    pub const INPUT: u8 = 65;
+    /// On a text input, `a`: 1 numeric, 2 decimal. Only the browser uses it.
+    pub const INPUT_MODE: u8 = 66;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

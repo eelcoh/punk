@@ -2663,10 +2663,6 @@ pub const Emitter = struct {
     /// its nesting: `fn a = fn b = ...` passed as a value returns a
     /// function, as in Elm (#371).
     def_lambda: ?*const Expr = null,
-    /// The module's own type aliases without parameters, by name, so that
-    /// the generated `is_eq` and `to_hash` can see the record or tuple behind
-    /// a name (`emitEquality`).
-    local_alias_types: std.StringHashMapUnmanaged(*Type) = .empty,
     /// The source, to point at names in error messages.
     src: []const u8 = "",
     resolver: ?Resolver = null,
@@ -2688,9 +2684,6 @@ pub const Emitter = struct {
     own_nested: ?[]const u8 = null,
     /// Set while writing the type that carries a module's block.
     in_own_type: bool = false,
-    /// Type names an import exposes unqualified that are such an alias of
-    /// another module, with their Roc spelling (`Grid` is `Grid.GridAlias`).
-    exposed_aliases: std.StringHashMapUnmanaged([]const u8) = .empty,
     /// The imports of modules of one of punk's own platforms, by alias:
     /// their names are checked against `platform_members.zig` (#421).
     platform_imports: std.StringHashMapUnmanaged(PlatformModule) = .empty,
@@ -2704,9 +2697,6 @@ pub const Emitter = struct {
     /// A module defines them in its block, where Roc looks for what it
     /// exposes; an app after its imports.
     reexports_in_block: bool = false,
-    /// Record type aliases exposed unqualified by an import, so `table`
-    /// declarations in this module can use them as row types.
-    exposed_record_aliases: std.StringHashMapUnmanaged(ImportedRecord) = .empty,
     /// The names that mean the platform's `Sql.query` here (`Sql.query`,
     /// `Db.query` after `import pf.Sql as Db`, `query` when it is exposed):
     /// its SQL has to be written in the program (rule P301).
@@ -2964,10 +2954,7 @@ pub const Emitter = struct {
     /// that type carries the block.
     fn emitModule(e: *Emitter, items: []Item) Error!void {
         for (items) |item| switch (item.kind) {
-            .type_alias => |t| {
-                try e.local_types.put(e.a, t.name, {});
-                if (t.params.len == 0) try e.local_alias_types.put(e.a, t.name, t.ty);
-            },
+            .type_alias => |t| try e.local_types.put(e.a, t.name, {}),
             .type_nominal => |t| {
                 try e.local_types.put(e.a, t.name, {});
                 for (t.alts) |alt| if (tagOf(alt)) |tag| if (tag.n > 0) try e.tag_arity.put(e.a, tag.name, tag.n);
@@ -2976,7 +2963,6 @@ pub const Emitter = struct {
         };
         try e.findSqlQuery(items);
         try e.loadImports(items);
-        try e.checkTypes(true);
         try e.findReexports(items);
         try query.resolveTables(e, items);
         // The app's schema.sql holds the tables of the whole program, so
@@ -3065,11 +3051,16 @@ pub const Emitter = struct {
     /// How a type name is written in Roc. A type alias with the name of its
     /// module (`Grid` in `module Grid`) becomes `GridAlias`, because in Roc
     /// the module itself is the type `Grid`.
+    /// The resolver's type table; its absence is an internal error.
+    pub fn typeTable(e: *Emitter, at: []const u8) Error!*const resolve.Types {
+        return e.types orelse e.errAtText(at, "internal error (#391): the translator has no type table");
+    }
+
     fn rocTypeName(e: *Emitter, n: []const u8) Error![]const u8 {
         if (!e.local_types.contains(n)) if (elm.typeName(n)) |roc| return roc;
         if (e.own_alias) |own| if (std.mem.eql(u8, n, own)) return std.fmt.allocPrint(e.a, "{s}Alias", .{n});
         if (e.own_nested) |own| if (std.mem.eql(u8, n, own)) return std.fmt.allocPrint(e.a, "{s}.{s}", .{ n, n });
-        if (e.exposed_aliases.get(n)) |roc| return roc;
+        if ((try e.typeTable(n)).roc.get(n)) |roc| return roc;
         if (std.mem.findScalarLast(u8, n, '.')) |dot| {
             if (e.modules.get(n[0..dot])) |iface| if (iface.own_alias) |own| if (std.mem.eql(u8, n[dot + 1 ..], own)) {
                 return std.fmt.allocPrint(e.a, "{s}Alias", .{n});
@@ -3244,7 +3235,7 @@ pub const Emitter = struct {
                     try e.w(p);
                 }
                 try e.w(" : ");
-                try e.w(e.exposed_aliases.get(name) orelse try std.fmt.allocPrint(e.a, "{s}.{s}", .{ alias, name }));
+                try e.w((try e.typeTable(name)).roc.get(name) orelse try std.fmt.allocPrint(e.a, "{s}.{s}", .{ alias, name }));
                 for (params) |p| {
                     try e.w(" ");
                     try e.w(p);
@@ -3342,13 +3333,14 @@ pub const Emitter = struct {
 
     /// The record or tuple a type is, looking through parentheses and the
     /// module's own aliases; null for any other type.
-    fn structuralOf(e: *Emitter, ty: ?*Type) ?*Type {
+    fn structuralOf(e: *Emitter, ty: ?*Type) Error!?*Type {
         var t = ty orelse return null;
+        const types = e.types orelse return e.errAt0("internal error (#391): the translator has no type table");
         var hops: usize = 0;
         while (hops < 16) : (hops += 1) {
             switch (t.*) {
                 .paren => |inner| t = inner,
-                .name => |n| t = e.local_alias_types.get(n) orelse return null,
+                .name => |n| t = types.structural.get(n) orelse return null,
                 .tuple => return t,
                 .record => |r| return if (r.ext == null) t else null,
                 else => return null,
@@ -3359,9 +3351,9 @@ pub const Emitter = struct {
 
     /// The element type of a `List` whose elements are records, tuples or
     /// `Maybe`s.
-    fn structuralListElem(e: *Emitter, ty: ?*Type) ?*Type {
+    fn structuralListElem(e: *Emitter, ty: ?*Type) Error!?*Type {
         const elem = appArg(ty, "List") orelse return null;
-        return if (e.structuralOf(elem) != null or appArg(elem, "Maybe") != null) elem else null;
+        return if ((try e.structuralOf(elem)) != null or appArg(elem, "Maybe") != null) elem else null;
     }
 
     /// The argument of `head arg` (`Maybe Tree` gives `Tree`), looking
@@ -3411,7 +3403,7 @@ pub const Emitter = struct {
 
     /// Writes a Bool expression that compares `a` and `b` of type `ty`.
     fn emitEqOf(e: *Emitter, ty: ?*Type, a: []const u8, b: []const u8) Error!void {
-        if (e.structuralOf(ty)) |s| {
+        if (try e.structuralOf(ty)) |s| {
             e.fresh += 1;
             const pa = try e.partsPattern(s, try std.fmt.allocPrint(e.a, "punk_p{d}_", .{e.fresh}));
             const pb = try e.partsPattern(s, try std.fmt.allocPrint(e.a, "punk_q{d}_", .{e.fresh}));
@@ -3429,7 +3421,7 @@ pub const Emitter = struct {
             try e.buf.print(e.a, "match ({s}, {s}) {{ (Just({s}), Just({s})) => ", .{ a, b, x, y });
             try e.emitEqOf(inner, x, y);
             try e.w(", (Nothing, Nothing) => True, _ => False }");
-        } else if (e.structuralListElem(ty)) |elem| {
+        } else if (try e.structuralListElem(ty)) |elem| {
             e.fresh += 1;
             const id = e.fresh;
             const x = try std.fmt.allocPrint(e.a, "punk_x{d}", .{id});
@@ -3444,7 +3436,7 @@ pub const Emitter = struct {
 
     /// An expression that hashes `x` of type `ty` into the hasher `h`.
     fn hashOf(e: *Emitter, ty: ?*Type, x: []const u8, h: []const u8) Error![]const u8 {
-        if (e.structuralOf(ty)) |s| {
+        if (try e.structuralOf(ty)) |s| {
             e.fresh += 1;
             const p = try e.partsPattern(s, try std.fmt.allocPrint(e.a, "punk_p{d}_", .{e.fresh}));
             var inner = h;
@@ -3455,7 +3447,7 @@ pub const Emitter = struct {
             const y = try std.fmt.allocPrint(e.a, "punk_y{d}", .{e.fresh});
             const just = try e.hashOf(inner, y, try std.fmt.allocPrint(e.a, "Hasher.write_u64({s}, 1)", .{h}));
             return std.fmt.allocPrint(e.a, "match {s} {{ Just({s}) => {s}, Nothing => Hasher.write_u64({s}, 0) }}", .{ x, y, just, h });
-        } else if (e.structuralListElem(ty)) |elem| {
+        } else if (try e.structuralListElem(ty)) |elem| {
             e.fresh += 1;
             const g = try std.fmt.allocPrint(e.a, "punk_g{d}", .{e.fresh});
             const y = try std.fmt.allocPrint(e.a, "punk_y{d}", .{e.fresh});
@@ -3750,32 +3742,7 @@ pub const Emitter = struct {
         const table = try e.a.create(resolve.Types);
         table.* = try resolve.types(e, items);
         e.types = table;
-        loaded catch |err| return err;
-        try e.checkTypes(false);
-    }
-
-    /// Temporary cross-check (#391 step 6): the resolver's type table must
-    /// say what the translator's own maps say.
-    fn checkTypes(e: *Emitter, own: bool) Error!void {
-        const ty = e.types.?;
-        if (own) {
-            if (ty.structural.count() != e.local_alias_types.count()) return e.errAt0("internal error (#391): the type table has other aliases than the translator");
-            var it = e.local_alias_types.iterator();
-            while (it.next()) |kv| if (ty.structural.get(kv.key_ptr.*) != kv.value_ptr.*) return e.errAt0(try std.fmt.allocPrint(e.a, "internal error (#391): the alias {s} differs in the type table", .{kv.key_ptr.*}));
-            return;
-        }
-        if (ty.roc.count() != e.exposed_aliases.count()) return e.errAt0("internal error (#391): the type table has other exposed aliases than the translator");
-        var it = e.exposed_aliases.iterator();
-        while (it.next()) |kv| {
-            const other = ty.roc.get(kv.key_ptr.*) orelse return e.errAt0(try std.fmt.allocPrint(e.a, "internal error (#391): the type table lacks {s}", .{kv.key_ptr.*}));
-            if (!std.mem.eql(u8, other, kv.value_ptr.*)) return e.errAt0(try std.fmt.allocPrint(e.a, "internal error (#391): {s} is {s} to the translator, {s} to the type table", .{ kv.key_ptr.*, kv.value_ptr.*, other }));
-        }
-        if (ty.records.count() != e.exposed_record_aliases.count()) return e.errAt0("internal error (#391): the type table has other record aliases than the translator");
-        var rt = e.exposed_record_aliases.iterator();
-        while (rt.next()) |kv| {
-            const other = ty.records.get(kv.key_ptr.*) orelse return e.errAt0(try std.fmt.allocPrint(e.a, "internal error (#391): the type table lacks the record {s}", .{kv.key_ptr.*}));
-            if (!std.mem.eql(u8, other.alias, kv.value_ptr.alias) or (if (other.columns) |c| c.ptr else null) != (if (kv.value_ptr.columns) |c| c.ptr else null)) return e.errAt0(try std.fmt.allocPrint(e.a, "internal error (#391): the record {s} differs in the type table", .{kv.key_ptr.*}));
-        }
+        return loaded;
     }
 
     fn loadImportsOnly(e: *Emitter, items: []const Item) Error!void {
@@ -3865,19 +3832,12 @@ pub const Emitter = struct {
                     if (!iface.exposesValue(try snake(e.a, raw))) return e.errAtRule(raw, .not_exposed, try std.fmt.allocPrint(e.a, "{s} does not expose {s}", .{ imp.alias, raw }));
                     continue;
                 }
-                if (iface.record_aliases.get(raw)) |cols| {
+                if (iface.record_aliases.contains(raw)) {
                     if (!iface.exposesUpper(raw)) return e.errAtRule(raw, .not_exposed, try std.fmt.allocPrint(e.a, "{s} does not expose {s}", .{ imp.alias, raw }));
-                    try e.exposed_record_aliases.put(e.a, raw, .{ .alias = imp.alias, .columns = cols });
                 }
-                if (iface.own_alias) |own| if (std.mem.eql(u8, raw, own)) {
-                    try e.exposed_aliases.put(e.a, raw, try std.fmt.allocPrint(e.a, "{s}.{s}Alias", .{ imp.alias, own }));
-                    continue;
-                };
-                // The module's own custom type, put inside its block with
-                // other types: `Sequence.Sequence` in Roc (#371).
-                if (iface.own_nested) |own| if (std.mem.eql(u8, if (std.mem.endsWith(u8, raw, "(..)")) raw[0 .. raw.len - 4] else raw, own)) {
-                    try e.exposed_aliases.put(e.a, own, try std.fmt.allocPrint(e.a, "{s}.{s}", .{ imp.alias, own }));
-                };
+                // An alias with its module's name is written another way
+                // in Roc (the type table, `resolve.types`).
+                if (iface.own_alias) |own| if (std.mem.eql(u8, raw, own)) continue;
                 // `Msg(..)`: its tags with arguments can be passed as
                 // functions, as the module's own can (#343).
                 if (std.mem.endsWith(u8, raw, "(..)")) {
@@ -3961,7 +3921,7 @@ pub const Emitter = struct {
             // A table is not a value of the module in Roc.
             if (iface) |i| if (i.tables.contains(name)) continue;
             // An alias with the module's name is used as `Grid.GridAlias`.
-            if (e.exposed_aliases.contains(name)) continue;
+            if ((try e.typeTable(name)).roc.contains(name)) continue;
             // A type with the module's name is the module itself in Roc, which
             // the import brings without exposing it (#371).
             if (iface) |i| if (i.kind == .punk and i.own_nested == null and std.ascii.isUpper(name[0]) and std.mem.eql(u8, name, lastSegment(parsed.module)) and i.types.contains(name)) continue;

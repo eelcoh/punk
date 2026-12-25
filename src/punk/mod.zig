@@ -65,8 +65,6 @@ pub fn resolverFor(arena: std.mem.Allocator, path: []const u8, reader: Reader) s
         .resolve_package_module = resolvePackageModule,
         .app_source = loadAppSource,
         .warnings = !reader.building,
-        .check_symbols = reader.check_symbols,
-        .symbol_stats = reader.symbol_stats,
         .packages = try projectPackages(arena, path, ctx.dir, reader),
     };
 }
@@ -124,10 +122,6 @@ pub const Reader = struct {
     /// a host takes that for a failed build. What a warning is about still
     /// works for one release (ADR 0029).
     building: bool = false,
-    /// Check the translator's name lookups against the symbol table (#391,
-    /// `PUNK_CHECK_SYMBOLS=1`).
-    check_symbols: bool = false,
-    symbol_stats: bool = false,
     /// The version of this punk (its release's `VERSION` file), which
     /// `capabilities.json` records for the packages that came with it.
     /// Null for a punk built from source: "dev".
@@ -420,8 +414,6 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             .module_exists = moduleExists,
             .in_package = in_pkg,
             .warnings = !r.building,
-            .check_symbols = r.check_symbols,
-            .symbol_stats = r.symbol_stats,
             .packages = try projectPackages(arena.allocator(), path, dir, r),
         };
     }

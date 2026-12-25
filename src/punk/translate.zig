@@ -110,14 +110,6 @@ pub const Resolver = struct {
     /// unread module of a URL package is called as in Roc rather than
     /// failing; the compiler's translation reads it (#406).
     reads_url_packages: bool = false,
-    /// Whether the translator checks each name it looks up by its text
-    /// against the resolver's symbol table, and stops with an internal
-    /// error where they differ (#391). For the corpus run
-    /// (`PUNK_CHECK_SYMBOLS=1`); tests always check.
-    check_symbols: bool = false,
-    /// With `check_symbols`: write to stderr how many lookups were compared
-    /// and which were skipped (`PUNK_CHECK_SYMBOLS=stats`).
-    symbol_stats: bool = false,
     /// The source as the translator reads it: for the app that `punk.toml`
     /// names, its module header becomes an app header (`mod.appSource`).
     /// For `punk fmt`, which keeps the source as it is written.
@@ -253,8 +245,6 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
         .emit_query_ir = emit_query_ir,
     };
     try e.emitModule(items);
-    if (resolver) |r| if (r.symbol_stats and e.symbols != null)
-        symbolStats("punk-symbols: {d} compared, {d} skipped\n", .{ e.symbols_compared, e.symbols_skipped });
     // A server app without simulations has none: the platform asks for the list.
     // Imported ones the module defines again (emitReexports).
     if (simulations == .missing and !e.reexports.contains("simulations")) try e.w("\nsimulations = []\n");
@@ -700,6 +690,11 @@ fn punkInterfaceImpl(arena: Allocator, src: []const u8, diag: *Diagnostic, resol
         error.OutOfMemory => return error.OutOfMemory,
     };
     e.diag.* = .{};
+    {
+        const table = try arena.create(resolve.Symbols);
+        table.* = try resolve.definitions(&e, items);
+        e.symbols = table;
+    }
     try e.bindItems(items);
     var iface = try e.interfaceOf(items);
     if (tables_ok) {
@@ -2621,13 +2616,6 @@ pub fn snakeQualified(a: Allocator, name: []const u8) Allocator.Error![]const u8
     return std.fmt.allocPrint(a, "{s}{s}", .{ name[0 .. dot + 1], try snake(a, name[dot + 1 ..]) });
 }
 
-/// A line of `PUNK_CHECK_SYMBOLS=stats` on stderr. The browser's translator
-/// (wasm32-freestanding) has no stderr, and never sets `symbol_stats`.
-fn symbolStats(comptime fmt: []const u8, args: anytype) void {
-    if (comptime @import("builtin").target.os.tag == .freestanding) return;
-    std.debug.print(fmt, args);
-}
-
 /// The expression of a `${...}` part of a string, `inner` being the text
 /// between the braces.
 pub fn parseInterpolation(a: Allocator, src: []const u8, inner: []const u8, diag: *Diagnostic) Error!*Expr {
@@ -2684,16 +2672,10 @@ pub const Emitter = struct {
     resolver: ?Resolver = null,
     /// Imported modules punkroc could read, by the name the file uses for them.
     modules: std.StringHashMapUnmanaged(*const Interface) = .empty,
-    /// The resolver's symbol table, when the translator checks its own
-    /// lookups against it (#391; `Resolver.check_symbols`, and in tests).
+    /// The resolver's symbol table (#391): what every name in the module's
+    /// expressions refers to. Set in `emitModule` before anything is
+    /// written; a name without a symbol is an internal error.
     symbols: ?*const resolve.Symbols = null,
-    /// Above 0 while a definition is bound: lookups then see the scope of
-    /// the definition, not of its uses.
-    binding: u32 = 0,
-    /// Lookups compared with the symbol table, and skipped because the name
-    /// is not a piece of the source (#391).
-    symbols_compared: usize = 0,
-    symbols_skipped: usize = 0,
     /// Resolved flat Roc bindings for nested package imports, keyed by local alias
     /// (`DG` -> `Domain__Greeting`, ADR 0014).
     import_bindings: std.StringHashMapUnmanaged([]const u8) = .empty,
@@ -3578,8 +3560,8 @@ pub const Emitter = struct {
 
     /// A name used as a value: an Elm name punkroc has a helper for
     /// (`List.head`) becomes that helper, unless the file has its own.
-    fn emitValueIdent(e: *Emitter, raw: []const u8) Error!void {
-        if (try e.helperFor(raw)) |h| {
+    fn emitValueIdent(e: *Emitter, x: *const Expr, raw: []const u8) Error!void {
+        if (try e.helperFor(x, raw)) |h| {
             if (h.tmpl) |tmpl| {
                 // `|punk_t0| punk_t0.0`
                 try e.wFrom(raw, "(|");
@@ -3610,14 +3592,13 @@ pub const Emitter = struct {
         }
     }
 
-    /// The helper for the Elm name `raw` (see `elm.zig`), when the name
-    /// means that and not something of the file or one of its imports.
-    fn helperFor(e: *Emitter, raw: []const u8) Error!?elm.Helper {
-        const name = try snakeQualified(e.a, raw);
-        if (std.mem.findScalarLast(u8, name, '.')) |dot| {
-            if (e.modules.get(name[0..dot]) != null) return null;
-        } else if (e.lookupBinding(name) != null) return null;
-        return elm.helper(name);
+    /// The helper for the Elm name `x` (see `elm.zig`), when its symbol
+    /// says the name means that and not something of the file or one of
+    /// its imports.
+    fn helperFor(e: *Emitter, x: *const Expr, raw: []const u8) Error!?elm.Helper {
+        const s = try e.symbolOf(x, raw);
+        if (s.kind != .helper) return null;
+        return elm.helper(try snakeQualified(e.a, raw)) orelse e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): '{s}' is a helper to the symbol table, but punk has none", .{raw}));
     }
 
     /// `at` is where the file first uses it: errors in the helper point there.
@@ -3694,32 +3675,21 @@ pub const Emitter = struct {
         if (pat.* != .ident) return e.bindPattern(pat);
         const name = try snake(e.a, pat.ident);
         e.dropUnitParam(name, body);
-        // The arity the resolver gave the definition (#391), checked
-        // against the lookup by text with `check_symbols`.
-        if (e.symbols) |table| {
-            const arity = table.defs.get(pat) orelse return e.errAtText(pat.ident, try std.fmt.allocPrint(e.a, "internal error (#391): the symbol table has no definition '{s}'", .{pat.ident}));
-            if (e.checksSymbols()) {
-                const found = try e.defArityByName(name, pat, body);
-                if (found != arity) return e.errAtText(pat.ident, try std.fmt.allocPrint(e.a, "internal error (#391): '{s}' takes {?d} arguments, the symbol table says {?d}", .{ pat.ident, found, arity }));
-            }
-            return e.scope.append(e.a, .{ .name = name, .arity = arity });
-        }
-        try e.scope.append(e.a, .{ .name = name, .arity = try e.defArityByName(name, pat, body) });
+        // The arity the resolver gave the definition (#391).
+        const table = try e.symbolTable(pat.ident);
+        const arity = table.defs.get(pat) orelse return e.errAtText(pat.ident, try std.fmt.allocPrint(e.a, "internal error (#391): the symbol table has no definition '{s}'", .{pat.ident}));
+        try e.scope.append(e.a, .{ .name = name, .arity = arity });
     }
 
-    /// The arity of a definition from the names in scope: of its value, or
-    /// of its annotation when the value doesn't say or takes fewer
-    /// parameters.
-    fn defArityByName(e: *Emitter, name: []const u8, pat: *Pattern, body: *Block) Error!?u8 {
-        var arity: ?u8 = null;
-        e.binding += 1;
-        defer e.binding -= 1;
-        if (body.stmts.len == 0) if (body.result) |r| {
-            arity = try e.exprArity(r);
-        };
-        const anno = e.annoArity(name);
-        if (arity == null or (try e.etaExtra(pat, body)) > 0) arity = anno;
-        return arity;
+    /// The resolver's symbol table; its absence is an internal error.
+    fn symbolTable(e: *Emitter, at: []const u8) Error!*const resolve.Symbols {
+        return e.symbols orelse e.errAtText(at, "internal error (#391): the translator has no symbol table");
+    }
+
+    /// The symbol of the name `x` (written `raw`); an internal error when
+    /// the resolver gave it none.
+    fn symbolOf(e: *Emitter, x: *const Expr, raw: []const u8) Error!resolve.Symbol {
+        return (try e.symbolTable(raw)).of(x) orelse e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): the symbol table has no '{s}'", .{raw}));
     }
 
     /// `f : () -> a` with `f = fn _ = ...`, as Elm allows: the `_` stands
@@ -4352,8 +4322,8 @@ pub const Emitter = struct {
         return e.errAtText(op, try std.fmt.allocPrint(e.a, "'{s}' works on numbers, not strings. Use 'String.compare' for text, for example '{s}'.", .{ op, example }));
     }
 
-    fn checkStringOrderCall(e: *Emitter, name: []const u8, args: []*Expr) Error!void {
-        const h = (try e.helperFor(name)) orelse return;
+    fn checkStringOrderCall(e: *Emitter, x: *const Expr, name: []const u8, args: []*Expr) Error!void {
+        const h = (try e.helperFor(x, name)) orelse return;
         const is_compare = std.mem.eql(u8, h.name, "punk_compare");
         const is_minmax = std.mem.eql(u8, h.name, "punk_min") or std.mem.eql(u8, h.name, "punk_max");
         if (!is_compare and !is_minmax) return;
@@ -4531,80 +4501,22 @@ pub const Emitter = struct {
         return err;
     }
 
-    /// A qualified name of a punkroc module that it does not expose is an
-    /// error, as in Elm. Names of Roc modules are left to the Roc compiler.
-    /// A tag as Roc writes it. A tag of a type in another punk module is
-    /// `Ids.LinkId.LinkId` in Roc (the module, the type, the tag), where
-    /// punk writes `Ids.LinkId`; a tag of the module's own type stays
-    /// `Shape.Circle`.
-    /// How many arguments a tag takes: one of the module's own types, one
-    /// whose tags an import exposes (`Msg(..)`), or one of another module
-    /// by its module (`Catalog.Pressed`), from that module's interface.
-    fn tagArity(e: *Emitter, raw: []const u8) usize {
-        if (e.tag_arity.get(raw)) |n| return n;
-        const dot = std.mem.findScalarLast(u8, raw, '.') orelse return 0;
-        const iface = e.modules.get(raw[0..dot]) orelse return 0;
-        if (iface.kind != .punk) return 0;
-        const tag = iface.tags.get(raw[dot + 1 ..]) orelse return 0;
-        return tag.args.len;
-    }
-
-    /// A tag in an expression or a pattern as Roc writes it, from its
-    /// symbol (#391), checked against `tagName` with `check_symbols`.
-    fn tagRoc(e: *Emitter, raw: []const u8, sym: ?resolve.Symbol) Error![]const u8 {
-        const s = sym orelse return e.tagName(raw);
-        if (e.checksSymbols()) {
-            const by_name = try e.tagName(raw);
-            if (!std.mem.eql(u8, by_name, s.roc)) return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): the tag '{s}' is {s} to the translator, {s} to the symbol table", .{ raw, by_name, s.roc }));
-        }
-        return s.roc;
-    }
-
-    /// The symbol of the tag `x` in an expression.
-    fn tagSymbol(e: *const Emitter, x: *const Expr) ?resolve.Symbol {
-        const table = e.symbols orelse return null;
-        return table.of(x);
-    }
-
-    pub fn tagName(e: *Emitter, raw: []const u8) Error![]const u8 {
-        const dot = std.mem.findScalarLast(u8, raw, '.') orelse return raw;
-        const module = raw[0..dot];
-        const iface = e.modules.get(module) orelse return raw;
-        if (iface.kind != .punk) return raw;
-        const ty = iface.tagType(raw[dot + 1 ..]) orelse return raw;
-        const last = if (std.mem.findScalarLast(u8, module, '.')) |d| module[d + 1 ..] else module;
-        if (std.mem.eql(u8, ty, last) and iface.own_nested == null) return raw;
-        return std.fmt.allocPrint(e.a, "{s}.{s}.{s}", .{ module, ty, raw[dot + 1 ..] });
-    }
-
     /// The resolver's error about the name `x` (P703 for a member its
     /// module doesn't expose), reported here so that errors keep the order
     /// in which the translator reaches them (#391).
     fn checkName(e: *Emitter, x: *const Expr, raw: []const u8) Error!void {
-        const table = e.symbols orelse return e.checkExposed(raw);
-        return e.checkSymbol(table.of(x), raw);
+        return e.checkSymbol(try e.symbolOf(x, raw), raw);
     }
 
-    fn checkSymbol(e: *Emitter, sym: ?resolve.Symbol, raw: []const u8) Error!void {
-        const s = sym orelse return e.checkExposed(raw);
-        if (e.checksSymbols()) {
-            const by_name = if (e.checkExposed(raw)) |_| false else |err| switch (err) {
-                error.ParseError => true,
-                else => return err,
-            };
-            if (by_name != (s.problem != null))
-                return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): the exposure of '{s}' is {s} to the translator, {s} to the symbol table", .{ raw, if (by_name) "an error" else "fine", if (s.problem != null) "an error" else "fine" }));
-        }
+    fn checkSymbol(e: *Emitter, s: resolve.Symbol, raw: []const u8) Error!void {
         const p = s.problem orelse return;
         return e.errAtRule(raw, p.rule, p.message);
     }
 
-    /// The check of a member of an imported punk module by its text, for
-    /// the import's exposing list and names the resolver didn't see.
-    fn checkExposed(e: *Emitter, raw: []const u8) Error!void {
-        return e.checkExposedAt(raw, raw);
-    }
-
+    /// A name in an import's exposing list (`import Math exposing (add)`)
+    /// that the module doesn't expose is an error, as in Elm. Names of Roc
+    /// modules are left to the Roc compiler. A name the module uses goes
+    /// through its symbol (`checkName`).
     fn checkExposedAt(e: *Emitter, raw: []const u8, at: []const u8) Error!void {
         const dot = std.mem.findScalarLast(u8, raw, '.') orelse return;
         const iface = e.modules.get(raw[0..dot]) orelse return;
@@ -4711,79 +4623,12 @@ pub const Emitter = struct {
 
     const Callee = struct { f: stdlib.Fn, builtin: bool };
 
-    /// What the emitter knows about the function an expression names.
-    fn checksSymbols(e: *const Emitter) bool {
-        if (@import("builtin").is_test) return true;
-        const r = e.resolver orelse return false;
-        return r.check_symbols;
-    }
-
     /// What the emitter knows about the function an expression names. A
-    /// name or a tag reads its symbol (#391); a name the translator made
-    /// itself is still looked up by its text. With `check_symbols` a
-    /// name is also looked up by its text, and the two must agree.
+    /// name or a tag reads its symbol (#391).
     fn calleeArity(e: *Emitter, x: *const Expr) Error!?Callee {
-        const table = e.symbols orelse return e.calleeByName(x);
-        // While a definition is bound, its value sees the scope of the
-        // definition (`bindDef` reads the arity from the table, and looks
-        // it up by text only to check it).
-        if (e.binding > 0) return e.calleeByName(x);
         switch (x.*) {
-            .ident, .upper => |raw| {
-                const s = table.of(x) orelse {
-                    if (e.inSrc(raw) and e.checksSymbols())
-                        return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): the symbol table has no '{s}'", .{raw}));
-                    e.symbols_skipped += 1;
-                    if (e.resolver) |r| if (r.symbol_stats) symbolStats("punk-symbols: skipped '{s}'\n", .{raw});
-                    return e.calleeByName(x);
-                };
-                const own: ?Callee = if (s.arity) |n| .{ .f = .{ .arity = n, .order = s.order, .state_last = s.state_last }, .builtin = s.builtin } else null;
-                if (e.checksSymbols()) {
-                    const found = try e.calleeByName(x);
-                    const same = if (found) |c|
-                        s.arity == c.f.arity and s.order == c.f.order and s.state_last == c.f.state_last and s.builtin == c.builtin
-                    else
-                        s.arity == null;
-                    if (!same) return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): '{s}' is {any} to the translator, {any} to the symbol table", .{ raw, found, s }));
-                    e.symbols_compared += 1;
-                }
-                return own;
-            },
-            else => return e.calleeByName(x),
-        }
-    }
-
-    /// The translator's own lookup of `calleeArity`, by the name's text.
-    fn calleeByName(e: *Emitter, x: *const Expr) Error!?Callee {
-        switch (x.*) {
-            .ident => |raw| {
-                if (try e.helperFor(raw)) |h| return .{ .f = .{ .arity = h.arity, .order = .none }, .builtin = false };
-                const name = stdlib.rocName(try snakeQualified(e.a, raw));
-                if (std.mem.findScalarLast(u8, name, '.')) |dot| {
-                    if (e.modules.get(name[0..dot])) |iface| {
-                        const n = (iface.values.get(name[dot + 1 ..]) orelse return null) orelse return null;
-                        const order = boundaryOrder(iface.kind, n);
-                        return .{ .f = .{ .arity = n, .order = order }, .builtin = order != .none };
-                    }
-                    if (stdlib.lookup(name)) |f| return .{ .f = f, .builtin = true };
-                    // A builtin outside the Elm-order table keeps Roc's order.
-                    return switch (stdlib.member(name)) {
-                        .known => |arity| if (arity) |n| .{ .f = .{ .arity = n, .order = .none }, .builtin = false } else null,
-                        .unknown, .not_builtin => null,
-                    };
-                }
-                const b = e.lookupBinding(name) orelse return null;
-                const n = b.arity orelse return null;
-                return .{ .f = .{ .arity = n, .order = b.order }, .builtin = b.order != .none };
-            },
+            .ident, .upper => |raw| return calleeOf(try e.symbolOf(x, raw)),
             .paren => |inner| return e.calleeArity(inner),
-            // A tag with values is a function of them: `Set "a"` with one
-            // value of two is `|x| Set("a", x)` (#413).
-            .upper => |raw| {
-                const n = e.tagArity(raw);
-                if (n == 0 or n > std.math.maxInt(u8)) return null;
-                return .{ .f = .{ .arity = @intCast(n), .order = .none }, .builtin = false };
-            },
             // A lambda called where it is written takes its own
             // parameters; more arguments go to the function it returns.
             .lambda => |l| {
@@ -4792,6 +4637,16 @@ pub const Emitter = struct {
             },
             .ident_raw, .literal, .string, .unit, .underscore, .field, .app, .binop, .neg, .not, .try_, .if_, .case, .list, .tuple, .record, .kw => return null,
         }
+    }
+
+    /// A symbol as a function: null when it takes no arguments, or the
+    /// resolver doesn't know. A tag with values is a function of them
+    /// (`Set "a"` with one value of two is `|x| Set("a", x)`, #413); one
+    /// without is not.
+    fn calleeOf(s: resolve.Symbol) ?Callee {
+        const n = s.arity orelse return null;
+        if (s.kind == .tag and n == 0) return null;
+        return .{ .f = .{ .arity = n, .order = s.order, .state_last = s.state_last }, .builtin = s.builtin };
     }
 
     /// How many more arguments an expression takes before it is evaluated,
@@ -4861,8 +4716,8 @@ pub const Emitter = struct {
             return e.errAtRule(f_ident.ident, .mongo_schema, try std.fmt.allocPrint(e.a, "'{s}' belongs to the declaration of a collection, at the top of the app: links = Mongo.collection \"links\" |> {s} {s}", .{ f_ident.ident, f_ident.ident, example }));
         };
         if (f_ident.* == .ident) if (query.member(e, f_ident.ident)) |m| return query.emit(e, f_ident.ident, m, args);
-        if (f_ident.* == .ident) try e.checkStringOrderCall(f_ident.ident, args);
-        if (f_ident.* == .ident) if (try e.helperFor(f_ident.ident)) |h| if (h.tmpl) |tmpl| if (args.len == h.arity) {
+        if (f_ident.* == .ident) try e.checkStringOrderCall(f_ident, f_ident.ident, args);
+        if (f_ident.* == .ident) if (try e.helperFor(f_ident, f_ident.ident)) |h| if (h.tmpl) |tmpl| if (args.len == h.arity) {
             try e.markAt(f_ident.ident, 0);
             return e.emitTemplate(tmpl, args);
         };
@@ -4958,17 +4813,17 @@ pub const Emitter = struct {
             try e.w("(");
             if (f.* == .field) try e.emitExpr(f) else {
                 try e.checkName(f, f.ident);
-                try e.emitValueIdent(f.ident);
+                try e.emitValueIdent(f, f.ident);
             }
             return e.w(")");
         }
         if (f.* == .ident) {
             try e.checkName(f, f.ident);
-            return e.emitValueIdent(f.ident);
+            return e.emitValueIdent(f, f.ident);
         }
         if (f.* == .upper) {
             try e.checkName(f, f.upper);
-            return e.w(try e.tagRoc(f.upper, e.tagSymbol(f)));
+            return e.w((try e.symbolOf(f, f.upper)).roc);
         }
         if (f.* == .lambda or !isAtomic(f)) {
             try e.w("(");
@@ -5125,17 +4980,16 @@ pub const Emitter = struct {
                     };
                 }
                 try e.checkName(x, name);
-                try e.emitValueIdent(name);
+                try e.emitValueIdent(x, name);
             },
             .upper => |raw_tag| {
                 try e.checkName(x, raw_tag);
-                const sym = e.tagSymbol(x);
-                const s = try e.tagRoc(raw_tag, sym);
+                const sym = try e.symbolOf(x, raw_tag);
+                const s = sym.roc;
                 // A tag with arguments on its own is a function that makes
-                // it: `File.read path Loaded` is `|x| Loaded(x)`.
-                const n: usize = if (sym) |t| t.arity orelse 0 else e.tagArity(raw_tag);
-                if (sym != null and e.checksSymbols() and n != e.tagArity(raw_tag))
-                    return e.errAtText(raw_tag, try std.fmt.allocPrint(e.a, "internal error (#391): the tag '{s}' takes {d} values to the translator, {d} to the symbol table", .{ raw_tag, e.tagArity(raw_tag), n }));
+                // it: `File.read path Loaded` is `|x| Loaded(x)`. A tag's
+                // symbol always has its arity.
+                const n: usize = sym.arity.?;
                 if (n == 0) return e.w(s);
                 try e.w("|");
                 for (0..n) |i| try e.buf.print(e.a, "{s}punk_t{d}", .{ if (i > 0) ", " else "", i + 1 });
@@ -5323,8 +5177,12 @@ pub const Emitter = struct {
                 }
                 // The resolver's parse, whose names have their symbols.
                 const inner = raw[i + 2 .. j - 1];
-                const known = if (e.symbols) |table| table.interpolations.get(@intFromPtr(inner.ptr)) else null;
-                const parsed = known orelse try parseInterpolation(e.a, e.src, inner, e.diag);
+                // A part the resolver couldn't parse: parsing it again
+                // reports the syntax error.
+                const parsed = (try e.symbolTable(inner)).interpolations.get(@intFromPtr(inner.ptr)) orelse {
+                    _ = try parseInterpolation(e.a, e.src, inner, e.diag);
+                    return e.errAtText(inner, try std.fmt.allocPrint(e.a, "internal error (#391): the symbol table has no '${{{s}}}'", .{inner}));
+                };
                 try e.w("${");
                 try e.emitExpr(parsed);
                 try e.w("}");
@@ -5348,9 +5206,9 @@ pub const Emitter = struct {
             .ident => |name| try e.emitIdent(name),
             .underscore => |name| try e.wFrom(name, try snake(e.a, name)),
             .tag => |t| {
-                const sym = if (e.symbols) |table| table.pattern_tags.get(pat) else null;
+                const sym = (try e.symbolTable(t.name)).pattern_tags.get(pat) orelse return e.errAtText(t.name, try std.fmt.allocPrint(e.a, "internal error (#391): the symbol table has no tag '{s}'", .{t.name}));
                 try e.checkSymbol(sym, t.name);
-                try e.w(try e.tagRoc(t.name, sym));
+                try e.w(sym.roc);
                 if (t.args.len > 0) {
                     try e.w("(");
                     for (t.args, 0..) |arg, i| {

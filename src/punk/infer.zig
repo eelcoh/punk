@@ -457,10 +457,8 @@ pub const Checker = struct {
         if (only_y.items.len > 0 and rest_x == null) return error.Mismatch;
         if (only_x.items.len > 0 and rest_y == null) return error.Mismatch;
         const shared_rest: ?*Ty = if (rest_x != null and rest_y != null) try c.fresh() else null;
-        if (only_y.items.len > 0) try c.unify(rest_x.?, try c.mk(.{ .record = .{ .fields = only_y.items, .rest = shared_rest } }))
-        else if (rest_x) |r| try c.unify(r, shared_rest orelse try c.mk(.{ .record = .{ .fields = &.{}, .rest = null } }));
-        if (only_x.items.len > 0) try c.unify(rest_y.?, try c.mk(.{ .record = .{ .fields = only_x.items, .rest = shared_rest } }))
-        else if (rest_y) |r| try c.unify(r, shared_rest orelse try c.mk(.{ .record = .{ .fields = &.{}, .rest = null } }));
+        if (only_y.items.len > 0) try c.unify(rest_x.?, try c.mk(.{ .record = .{ .fields = only_y.items, .rest = shared_rest } })) else if (rest_x) |r| try c.unify(r, shared_rest orelse try c.mk(.{ .record = .{ .fields = &.{}, .rest = null } }));
+        if (only_x.items.len > 0) try c.unify(rest_y.?, try c.mk(.{ .record = .{ .fields = only_x.items, .rest = shared_rest } })) else if (rest_y) |r| try c.unify(r, shared_rest orelse try c.mk(.{ .record = .{ .fields = &.{}, .rest = null } }));
     }
 
     /// The fields of a record type, following its rest, sorted.
@@ -602,7 +600,7 @@ pub const Checker = struct {
     fn canonical(name: []const u8) []const u8 {
         const last = if (std.mem.findScalarLast(u8, name, '.')) |d| name[d + 1 ..] else name;
         const same = .{
-            .{ "Int", "I64" },      .{ "Float", "F64" },   .{ "String", "Str" },
+            .{ "Int", "I64" },       .{ "Float", "F64" },  .{ "String", "Str" },
             .{ "Result", "Result" }, .{ "Try", "Result" }, .{ "Char", "U32" },
         };
         inline for (same) |p| if (std.mem.eql(u8, last, p[0])) return p[1];

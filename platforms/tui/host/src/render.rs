@@ -232,7 +232,9 @@ fn field_node(node: &Node, shrink: bool) -> layout::Node {
         1
     };
     field.height = layout::Size::new(layout::Length::Px(
-        16 * u32::try_from(lines).unwrap_or(u32::MAX / 16).min(u32::MAX / 16),
+        16 * u32::try_from(lines)
+            .unwrap_or(u32::MAX / 16)
+            .min(u32::MAX / 16),
     ));
     if let Some(a) = node.attr(tag::WIDTH)
         && !shrink

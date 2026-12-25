@@ -17,7 +17,10 @@
 // - markdown: examples/markdown-preview, the markdown package's blocks as
 //   elements, and HTML in the text as text (#366);
 // - fonts: the fixture test/browser/fonts on the page `punk build` wrote,
-//   under its own policy: the font of its [fonts] loads and draws (#366).
+//   under its own policy: the font of its [fonts] loads and draws (#366);
+// - links: the fixture test/browser/links on the page `punk build` wrote,
+//   under its own policy: links and images that punk.toml allows, and URLs
+//   from data that no link or image may have, which stay text (#364).
 //
 // Writes PASS, or the failures, into #verdict.
 import { start, read, build } from "./browser.mjs";
@@ -183,6 +186,53 @@ async function fonts() {
   expect(face?.status === "loaded", `the face is loaded: ${face?.status}`);
   const sheet = [...document.styleSheets].find((s) => s.href?.endsWith("/fonts.css"));
   expect(sheet !== undefined, "index.html links fonts.css");
+}
+
+/** Links and images (ADR 0027, amendment "links and images", #364). */
+async function links() {
+  await until(() => $("home") !== null && $("pictures") !== null);
+  const home = $("home");
+  expect(home.tagName === "A" && home.href === `${location.origin}${location.pathname}${location.search}#/home`, `a fragment link: ${home.href}`);
+  expect(home.referrerPolicy === "no-referrer" && home.target === "" && home.rel === "", "a link has no referrer and stays in the tab");
+  expect($("help").href === `${location.origin}/help`, `a path of the site: ${$("help").href}`);
+  const wiki = $("wiki");
+  expect(wiki.href === "https://en.wikipedia.org/wiki/Punk_rock", `an allowed origin: ${wiki.href}`);
+  expect(wiki.target === "_blank" && wiki.rel === "noopener noreferrer", `newTabLink opens a new tab, without opener or referrer: ${wiki.target} ${wiki.rel}`);
+  expect($("mail").href === "mailto:info@example.com?subject=Hi", `mailto with mailto = true: ${$("mail").href}`);
+  // URLs from data that no link may have: no href, so text that doesn't go anywhere.
+  const bad = [...$("hostile").querySelectorAll("a")];
+  expect(bad.length === 13, `13 hostile links, not ${bad.length}`);
+  for (const a of bad) {
+    expect(!a.hasAttribute("href") && !a.hasAttribute("target"), `${a.textContent} has no href: ${a.getAttribute("href")}`);
+    expect(a.tabIndex < 0 || !a.matches("[href]"), `${a.textContent} can't take focus as a link`);
+  }
+  const before = location.href;
+  bad[0].click();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(location.href === before, `a refused link goes nowhere: ${location.href}`);
+  // Images: the app's own assets, with their description as alt text.
+  const dot = $("dot");
+  expect(dot.tagName === "IMG" && dot.src === new URL("assets/dot.png", location.href).href, `an asset: ${dot.src}`);
+  expect(dot.alt === "\"><script>alert(1)</script>", `markup in a description stays text: ${dot.alt}`);
+  expect(dot.referrerPolicy === "no-referrer" && dot.loading === "lazy" && dot.decoding === "async" && !dot.hasAttribute("crossorigin"), "an image has no referrer and loads lazily");
+  await until(() => dot.complete && $("flag").complete);
+  expect(dot.naturalWidth === 1, `the PNG of [assets] loads under img-src 'self': ${dot.naturalWidth}`);
+  expect($("flag").naturalWidth > 0, `the SVG of [assets] loads: ${$("flag").naturalWidth}`);
+  near(dot.getBoundingClientRect().width, 16, "an image is as wide as its width");
+  expect($("decor").alt === "", "a decorative image has an empty alt");
+  // Sources no image may have: their description, as text.
+  const pictures = [...$("pictures").children];
+  expect(pictures.length === 13 && pictures.every((p) => p.tagName === "DIV"), "refused images are text");
+  expect(pictures[0].textContent === "refused <b>javascript:alert(1)</b>", `a refused image shows its description: ${pictures[0].textContent}`);
+  // Nothing became markup or script.
+  const app = document.getElementById("app");
+  expect(app.querySelector("script, b, iframe") === null, "no markup from URLs or descriptions");
+  expect(app.querySelectorAll("img").length === 3, `three images: ${app.querySelectorAll("img").length}`);
+  // Enter on a fragment link follows it, as the browser does.
+  home.focus();
+  await press("Enter");
+  await until(() => location.hash === "#/home", 2000);
+  expect(location.hash === "#/home", `Enter follows a link: ${location.hash}`);
 }
 
 /** HTTP requests (ADR 0030): what each kind of answer becomes, and what the shim and the policy refuse. */
@@ -827,6 +877,8 @@ try {
     await markdown();
   } else if (suite === "fonts") {
     await fonts();
+  } else if (suite === "links") {
+    await links();
   } else {
     failures.push(`no suite ${suite}`);
   }

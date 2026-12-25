@@ -28,11 +28,13 @@ use ambit_tui::{Buffer, Cmd, Event, Key, KeyCode, Rect};
 mod colors;
 pub mod commands;
 pub mod frame;
+pub mod links;
 mod render;
 mod zone;
 pub use colors::Colors;
 pub use commands::{Cancel, Handlers, Job, NoCommands};
 pub use frame::Frame;
+pub use links::Links;
 pub use zone::Zone;
 
 use frame::{FocusKey, Index, Kind, RocAttr, RocNode, tag};
@@ -168,7 +170,12 @@ pub struct App {
     rects: std::cell::RefCell<HashMap<String, punk_ui_layout::Rect>>,
     /// The zone `Time.here` answers with, as text (UTC unless the program gives one).
     zone: Arc<str>,
+    /// Where links may go, and the program's callback that gets a followed link's URL.
+    links: Option<(Links, Follow)>,
 }
+
+/// The program's callback for a followed link (`App::on_link`).
+type Follow = Arc<dyn Fn(&str) + Send + Sync>;
 
 impl App {
     /// The app, with everything it may use: `folder` is what `File.read` and `File.list` see,
@@ -192,7 +199,19 @@ impl App {
             handlers: Arc::new(NoCommands),
             work: HashMap::new(),
             zone: Arc::from(Zone::utc().to_text()),
+            links: None,
         }
+    }
+
+    /// What Enter or Space on an `Element.link` does (ADR 0027, amendment "links and images"):
+    /// `follow` gets the link's URL when `links` (an app's `LINKS`, from `[capabilities.links]`
+    /// in its `punk.toml`) allows it: an `https://` URL of an allowed origin, or `mailto:` with
+    /// `mailto = true`. The program opens it as it sees fit, in a browser or a mail program.
+    /// Without this, or for any other URL, a link does nothing.
+    #[must_use]
+    pub fn on_link(mut self, links: Links, follow: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        self.links = Some((links, Arc::new(follow)));
+        self
     }
 
     /// The app in this zone (`Zone::from_tzif` of `/etc/localtime`), for `Time.here`; UTC by
@@ -624,6 +643,19 @@ impl App {
                 }
                 let handler = node.handler(tag::ON_CHANGE)?;
                 Some(self.event(handler, &text, false))
+            }
+            Kind::Link if press => {
+                let url = node.attr(tag::URL).map_or("", |a| a.text.as_str());
+                match &self.links {
+                    Some((links, follow)) => match links.check(url) {
+                        Some(checked) => follow(&checked),
+                        None => {
+                            tracing::warn!(url = %url.chars().take(200).collect::<String>(), "a link punk.toml doesn't allow, so it does nothing")
+                        }
+                    },
+                    None => tracing::debug!("a link, and the program gives no on_link"),
+                }
+                Some(Cmd::None)
             }
             Kind::Checkbox if plain && key.code == KeyCode::Char(' ') => {
                 let checked = node.attr(tag::CHECKED).is_some_and(|a| a.a == 1);

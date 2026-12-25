@@ -1,0 +1,114 @@
+module Main exposing (main)
+
+{-| Links and images (ADR 0027, amendment "links and images", #364), for
+test/browser.sh: allowed links and images, and URLs from data that no
+link or image may have, which must stay text.
+-}
+
+import Platform.Cmd as Cmd
+import Platform.Element as Element
+import Platform.Sub as Sub
+
+
+type alias Model =
+    { hostile : List Str }
+
+
+type Msg
+    = Never
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+{-| URLs from data, as an API could send them: the compiler can't see
+them, so the shim must refuse each.
+-}
+init : (Model, Cmd Msg)
+init =
+    ( { hostile =
+        [ "javascript:alert(1)"
+        , "JaVaScRiPt:alert(1)"
+        , "java\tscript:alert(1)"
+        , " javascript:alert(1)"
+        , "data:text/html,<script>alert(1)</script>"
+        , "//evil.example/"
+        , "/\\evil.example/"
+        , "/%2F%2Fevil.example/"
+        , "/shop/../admin"
+        , "https:evil.example"
+        , "https://evil.example/"
+        , "https://en.wikipedia.org@evil.example/"
+        , "\"><script>alert(1)</script>"
+        ]
+        }
+    , Cmd.none
+    )
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update _ model =
+    (model, Cmd.none)
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.none
+
+
+view : Model -> Element Msg
+view model =
+    Element.column [Element.spacing 8]
+        [ Element.link [Element.id "home"]
+            { url = "#/home"
+            , label = Element.text "Home"
+            }
+        , Element.link [Element.id "help"]
+            { url = "/help"
+            , label = Element.text "Help"
+            }
+        , Element.newTabLink [Element.id "wiki"]
+            { url = "https://en.wikipedia.org/wiki/Punk_rock"
+            , label = Element.text "Wikipedia"
+            }
+        , Element.link [Element.id "mail"]
+            { url = "mailto:info@example.com?subject=Hi"
+            , label = Element.text "Mail"
+            }
+        , Element.column [Element.id "hostile"]
+            (List.indexedMap
+                (fn i url =
+                    Element.link [Element.id ("bad" ++ String.fromInt i)]
+                        { url = url
+                        , label = Element.text ("bad " ++ String.fromInt i)
+                        }
+                )
+                model.hostile
+            )
+        , Element.image
+            [ Element.id "dot"
+            , Element.width (Element.px 16)
+            , Element.height (Element.px 16)
+            ]
+            { src = "assets/dot.png", description = "\"><script>alert(1)</script>" }
+        , Element.image
+            [ Element.id "flag"
+            , Element.width (Element.px 30)
+            ]
+            { src = "assets/flags/nl.svg", description = "The Dutch flag" }
+        , Element.image [Element.id "decor"]
+            { src = "assets/dot.png"
+            , description = ""
+            }
+        , Element.column [Element.id "pictures"]
+            (List.map
+                (fn url =
+                    Element.image []
+                        { src = url
+                        , description = "refused <b>" ++ url ++ "</b>"
+                        }
+                )
+                model.hostile
+            )
+        ]

@@ -97,6 +97,11 @@ pub const Kind = enum {
     command,
     /// A TUI host job, by its name in `Command.job "books.copy"`.
     job,
+    /// A literal URL of `Element.link` or `newTabLink` (ADR 0027,
+    /// amendment "links and images").
+    link_url,
+    /// A literal source of `Element.image`.
+    image_url,
 };
 
 /// Something a module does that a manifest has to allow.
@@ -224,7 +229,8 @@ fn platformNames(a: Allocator, items: []const Item) Allocator.Error![]const Plat
             if (std.mem.eql(u8, p, pkg)) break true;
         } else false;
         if (!is_platform) continue;
-        const known = for (platform_functions) |f| {
+        // Element too: its links and images (`checkUrlCall`).
+        const known = std.mem.eql(u8, imp.module, "Element") or for (platform_functions) |f| {
             if (std.mem.eql(u8, f.module, imp.module)) break true;
         } else false;
         if (!known) continue;
@@ -351,6 +357,35 @@ const Walker = struct {
         }
     }
 
+    /// `Element.link attrs { url = "...", label = ... }`, `newTabLink` and
+    /// `Element.image attrs { src = "...", description = ... }`: a literal
+    /// URL is checked against punk.toml (P501). One with `${...}` or an
+    /// escape in it is checked by the shim as it runs.
+    fn checkUrlCall(w: *Walker, func_in: *const Expr, args: []*Expr) Error!void {
+        var f = func_in;
+        while (f.* == .paren) f = f.paren;
+        if (f.* != .ident) return;
+        const resolved = w.resolvePlatform(f.ident) orelse return;
+        if (!std.mem.eql(u8, resolved.module, "Element")) return;
+        const image = std.mem.eql(u8, resolved.member, "image");
+        if (!image and !std.mem.eql(u8, resolved.member, "link") and !std.mem.eql(u8, resolved.member, "newTabLink")) return;
+        if (args.len < 2) return;
+        var config: *const Expr = args[1];
+        while (config.* == .paren) config = config.paren;
+        if (config.* != .record) return;
+        for (config.record.fields) |field| {
+            if (!std.mem.eql(u8, field.name, if (image) "src" else "url")) continue;
+            var v = field.value orelse return;
+            while (v.* == .paren) v = v.paren;
+            if (v.* != .string) return;
+            const raw = v.string;
+            if (raw.len < 2 or raw[0] != '"' or raw[raw.len - 1] != '"' or std.mem.startsWith(u8, raw, "\"\"\"")) return;
+            const inner = raw[1 .. raw.len - 1];
+            if (std.mem.find(u8, inner, "${") != null or std.mem.findScalar(u8, inner, '\\') != null) return;
+            try w.e.uses.append(w.e.a, .{ .kind = if (image) .image_url else .link_url, .name = inner, .what = f.ident, .at = raw });
+        }
+    }
+
     fn expr(w: *Walker, x: *const Expr) Error!void {
         switch (x.*) {
             .ident => |n| try w.ident(n),
@@ -358,6 +393,7 @@ const Walker = struct {
             .field => |f| try w.expr(f.target),
             .app => |app| {
                 try w.checkHttpCall(app.func, app.args);
+                try w.checkUrlCall(app.func, app.args);
                 if (!try w.commandCall(app.func, app.args)) try w.expr(app.func);
                 for (app.args) |arg| try w.expr(arg);
             },
@@ -1236,9 +1272,31 @@ pub fn check(e: *Emitter, m: Manifest) Error!void {
             else
                 try std.fmt.allocPrint(e.a, "punk.toml doesn't allow outbound HTTP to \"{s}\": add it to allow under [capabilities.http]", .{u.name}),
             .command, .job => try commandProblem(e.a, m, u),
+            .link_url, .image_url => try urlProblem(e.a, m, u),
         };
         if (why) |w| return e.errAtRule(u.at, .capability, try std.fmt.allocPrint(e.a, "{s}. punk.toml says what the app may do; a person reviews a change to it.", .{w}));
     }
+}
+
+/// A literal URL of a link or an image against the rule and `punk.toml`.
+fn urlProblem(a: Allocator, m: Manifest, u: Use) Allocator.Error!?[]const u8 {
+    const use: UrlUse = if (u.kind == .image_url) .image else .link;
+    const shown = if (u.name.len > 120) try std.fmt.allocPrint(a, "{s}...", .{u.name[0..120]}) else u.name;
+    const target = (try urlTarget(a, use, u.name)) orelse return switch (use) {
+        .link => try std.fmt.allocPrint(a, "{s} goes to \"{s}\", which no link may: a link goes to a fragment route (\"#/teams\"), a page of the app's own site (\"/help\"), mailto: or an https:// address, without spaces, quotes, '\\', '..' or encoded slashes", .{ u.what, shown }),
+        .image => try std.fmt.allocPrint(a, "{s} shows \"{s}\", which no image may: an image is a file of [assets] (\"assets/logo.png\", no '/' in front) or an https:// address", .{ u.what, shown }),
+    };
+    if (target == .asset and m.assets == null and std.mem.eql(u8, m.platform orelse "", "browser")) {
+        return try std.fmt.allocPrint(a, "{s} shows \"{s}\", and punk.toml has no [assets]: add it, with dir = \"assets\"", .{ u.what, shown });
+    }
+    if (urlAllowed(m, use, target)) return null;
+    return switch (target) {
+        .mailto => try std.fmt.allocPrint(a, "{s} goes to \"{s}\", and punk.toml doesn't allow mailto: links: add 'mailto = true' under [capabilities.links]", .{ u.what, shown }),
+        .origin => |o| try std.fmt.allocPrint(a, "{s} {s} \"{s}\", and punk.toml doesn't allow {s}: add \"{s}\" to allow under [capabilities.{s}]", .{ u.what, if (use == .link) "goes to" else "shows", shown, o, o, if (use == .link) "links" else "images" }),
+        // A link may not go to an asset, nor an image be a route: urlTarget
+        // only gives the targets of its use.
+        .fragment, .path, .asset => unreachable,
+    };
 }
 
 /// A host command against `[tui.commands]`: listed, by a name in quotes,
@@ -1281,6 +1339,11 @@ pub const Summary = struct {
     http: ?std.ArrayList([]const u8) = null,
     /// The host commands, by name, in the order they are first used.
     commands: std.ArrayList(struct { name: []const u8, job: bool }) = .empty,
+    /// The origins of literal link and image URLs, and whether a literal
+    /// link is `mailto:` (ADR 0027, amendment "links and images").
+    links: std.ArrayList([]const u8) = .empty,
+    mailto: bool = false,
+    images: std.ArrayList([]const u8) = .empty,
 
     pub fn add(s: *Summary, a: Allocator, u: Use) Allocator.Error!void {
         switch (u.kind) {
@@ -1328,8 +1391,27 @@ pub const Summary = struct {
                 for (s.commands.items) |c| if (std.mem.eql(u8, c.name, u.name)) return;
                 try s.commands.append(a, .{ .name = u.name, .job = u.kind == .job });
             },
+            .link_url, .image_url => {
+                const use: UrlUse = if (u.kind == .image_url) .image else .link;
+                switch ((try urlTarget(a, use, u.name)) orelse return) {
+                    .mailto => s.mailto = true,
+                    .origin => |o| {
+                        const list = if (use == .link) &s.links else &s.images;
+                        for (list.items) |prev| if (std.mem.eql(u8, prev, o)) return;
+                        try list.append(a, o);
+                    },
+                    else => {},
+                }
+            },
         }
     }
+};
+
+/// What `punk.toml` declares about links and images, for `capabilities.json`.
+pub const Declared = struct {
+    links: ?[]const []const u8 = null,
+    mailto: bool = false,
+    images: ?[]const []const u8 = null,
 };
 
 /// A use in a file of the program: `capabilities.json` lists the modules
@@ -1362,6 +1444,7 @@ pub fn json(
     manifest_http: ?[]const []const u8,
     packages: []const Package,
     punk_version: ?[]const u8,
+    declared: Declared,
 ) Allocator.Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     try out.appendSlice(a, "{\n  \"platform\": ");
@@ -1424,6 +1507,22 @@ pub fn json(
             try jsonString(a, &out, o);
         }
         try out.appendSlice(a, "] }");
+    }
+    // Where links may go and images come from: what punk.toml declares,
+    // or else what the code's literal URLs need.
+    for ([_]struct { []const u8, ?[]const []const u8, []const []const u8, bool }{
+        .{ "links", declared.links, summary.links.items, declared.mailto or summary.mailto },
+        .{ "images", declared.images, summary.images.items, false },
+    }) |t| {
+        const origins = t[1] orelse t[2];
+        if (t[1] == null and origins.len == 0 and !t[3]) continue;
+        try sep(a, &out, &first);
+        try out.print(a, "    \"{s}\": {{ \"allow\": [", .{t[0]});
+        for (origins, 0..) |o, i| {
+            if (i > 0) try out.appendSlice(a, ", ");
+            try jsonString(a, &out, o);
+        }
+        try out.appendSlice(a, if (t[3]) "], \"mailto\": true }" else "] }");
     }
     if (summary.commands.items.len > 0) {
         try sep(a, &out, &first);
@@ -1557,6 +1656,16 @@ pub fn capabilityText(a: Allocator, u: Use) Allocator.Error![]const u8 {
         .http_origin => try std.fmt.allocPrint(a, "http {s}", .{u.name}),
         .command => try std.fmt.allocPrint(a, "command {s}", .{u.name}),
         .job => try std.fmt.allocPrint(a, "job {s}", .{u.name}),
+        .link_url, .image_url => blk: {
+            const use: UrlUse = if (u.kind == .image_url) .image else .link;
+            const target = (try urlTarget(a, use, u.name)) orelse break :blk @tagName(use);
+            break :blk switch (target) {
+                .fragment, .path => "link self",
+                .mailto => "link mailto",
+                .asset => "image assets",
+                .origin => |o| try std.fmt.allocPrint(a, "{s} {s}", .{ @tagName(use), o }),
+            };
+        },
     };
 }
 

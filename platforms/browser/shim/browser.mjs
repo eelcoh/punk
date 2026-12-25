@@ -64,6 +64,7 @@ const EXPORTS = ["memory", "punk_abi", "punk_input", "punk_init", "punk_step", "
 export const KIND = Object.freeze({
   NONE: 0, EL: 1, ROW: 2, COLUMN: 3, PARAGRAPH: 4, TEXT: 5,
   BUTTON: 6, INPUT: 7, CHECKBOX: 8, TABLE: 9, NEARBY: 10, WRAPPED_ROW: 11,
+  LINK: 12, IMAGE: 13,
 });
 
 /** Attribute tags (`platforms/tui/host/src/frame.rs`). */
@@ -77,6 +78,7 @@ export const TAG = Object.freeze({
   BORDER_EACH: 44, BORDER_STYLE: 45, SHADOW: 46, STATE: 18,
   ON_CLICK: 50, ON_KEY: 51, ON_FOCUS: 52, ON_LOSE_FOCUS: 53,
   ON_CHANGE: 60, CHECKED: 62, ON_TOGGLE: 63, LABEL: 64, INPUT: 65, INPUT_MODE: 66,
+  URL: 67, SRC: 68, DESCRIPTION: 69,
 });
 
 /** What a call into the app is about (`step_for_host` in `main.roc`). */
@@ -118,7 +120,10 @@ export class PunkError extends Error {
  * `options.allow` lists the origins the app's requests may go to, as
  * `[capabilities.http] allow` in `punk.toml` (`"self"` for the page's own);
  * `punk build` writes them into start.mjs. Without it, every request is
- * refused.
+ * refused. `options.links`, `options.mailto` and `options.images` are
+ * `[capabilities.links]` and `[capabilities.images]` (ADR 0027, amendment
+ * "links and images"): without them, a link goes only to the page's own
+ * site and an image comes only from its assets.
  */
 export async function start(source, root, options = {}) {
   const module = await compile(await source);
@@ -171,6 +176,7 @@ function run(module, root, options) {
   page.request = (arg) => http.start(arg);
   const store = storage(doc.defaultView, options.storage ?? null, (id, outcome, body) => send(STEP.REPLY, `${id} ${outcome} 0`, body));
   page.store = store;
+  page.urls = { links: options.links ?? [], mailto: options.mailto === true, images: options.images ?? [] };
   // `Time.here` (#365): the page's zone, answered after the step that asked.
   page.zone = (arg) => {
     const id = /^\d+/.exec(arg);
@@ -277,6 +283,8 @@ function run(module, root, options) {
         if (key.code === 1 || (key.code === 7 && before.includes("\n")) || (key.code === 8 && after.includes("\n"))) return;
       }
       if (kind === KIND.BUTTON && (key.code === 1 || (key.code === 0 && key.text === " "))) return;
+      // Enter on a link follows it, as the browser does.
+      if (kind === KIND.LINK && key.code === 1 && key.mods === 0 && target.closest("a[href]") === owner) return;
       if (kind === KIND.CHECKBOX && key.code === 0 && key.text === " ") return;
       // Enter or Space on another element with `onClick` is a click.
       if (owner.__punk.click !== null && kind !== KIND.BUTTON && (key.code === 1 || (key.code === 0 && key.text === " " && key.mods === 0))) {
@@ -927,13 +935,30 @@ export function readRequest(arg) {
   return { id, timeout, method, url, mime, headers, body: body.t, bytes: body.n };
 }
 
+/**
+ * A link has its URL (tag 67) and an image its source (68), each once and
+ * at most MAX_URL bytes, and no other node has those tags or a
+ * description (69), as `frame::build` in the tui host checks.
+ */
+function addresses(i, kind, plain) {
+  const count = (tag) => plain.filter((a) => a.tag === tag).length;
+  const want = { [TAG.URL]: kind === KIND.LINK ? 1 : 0, [TAG.SRC]: kind === KIND.IMAGE ? 1 : 0 };
+  for (const [tag, n] of Object.entries(want)) {
+    if (count(Number(tag)) !== n) throw new Error(`node ${i} (kind ${kind}) has ${count(Number(tag))} attributes ${tag}, not ${n}`);
+  }
+  if (count(TAG.DESCRIPTION) > (kind === KIND.IMAGE ? 1 : 0)) throw new Error(`node ${i} (kind ${kind}) has a description it can't have`);
+  for (const a of plain) {
+    if ((a.tag === TAG.URL || a.tag === TAG.SRC) && a.bytes > MAX_URL) throw new Error(`node ${i} has a URL of ${a.bytes} bytes, more than ${MAX_URL}`);
+  }
+}
+
 /** Placements of a Nearby wrapper (ADR 0027 amendment). */
 const PLACEMENT = ["behindContent", "inFront", "above", "below", "onLeft", "onRight"];
 
 function allowedChildren(kind) {
   switch (kind) {
-    case KIND.NONE: case KIND.TEXT: return 0;
-    case KIND.EL: case KIND.BUTTON: case KIND.NEARBY: return 1;
+    case KIND.NONE: case KIND.TEXT: case KIND.IMAGE: return 0;
+    case KIND.EL: case KIND.BUTTON: case KIND.NEARBY: case KIND.LINK: return 1;
     case KIND.INPUT: case KIND.CHECKBOX: return 2;
     default: return null;
   }
@@ -959,7 +984,7 @@ export function build(nodes, attrs) {
   };
   nodes.forEach((wire, i) => {
     const { kind, size, attrs: count, text, bytes } = wire;
-    if (kind > KIND.WRAPPED_ROW || kind < 0) throw new Error(`node ${i} has an unknown kind ${kind}`);
+    if (kind > KIND.IMAGE || kind < 0) throw new Error(`node ${i} has an unknown kind ${kind}`);
     if (i > 0 && open.length === 0) throw new Error(`node ${i} is outside the root`);
     if (count > MAX_ATTRS) throw new Error(`node ${i} has ${count} attributes, more than ${MAX_ATTRS}`);
     if (bytes > MAX_TEXT) throw new Error(`node ${i} has a text of ${bytes} bytes, more than ${MAX_TEXT}`);
@@ -971,6 +996,7 @@ export function build(nodes, attrs) {
     }
     next = end;
     const { plain, states } = splitStates(i, own);
+    addresses(i, kind, plain);
     const top = open.length > 0 ? open[open.length - 1] : null;
     const parent = top === null ? null : top.at;
     let placement = null;
@@ -1104,7 +1130,7 @@ function nodeName(node) {
  * inert behind a dialog (for where focus was before one opened).
  */
 function focusables(box, all = false) {
-  return [...box.querySelectorAll("button, input, [tabindex]")].filter((el) => !el.disabled && el.tabIndex >= 0 && (all || el.closest("[inert]") === null) && el.getClientRects().length > 0);
+  return [...box.querySelectorAll("button, input, a[href], [tabindex]")].filter((el) => !el.disabled && el.tabIndex >= 0 && (all || el.closest("[inert]") === null) && el.getClientRects().length > 0);
 }
 
 /** The nearest element of the app above `el`, or null at `root`. */
@@ -1138,6 +1164,10 @@ class Page {
     this.trap = null;
     this.scopes = [];
     this.inert = [];
+    // Where links may go and images come from (`checkUrl`), and the URLs
+    // already refused, each warned about once.
+    this.urls = { links: [], mailto: false, images: [] };
+    this.refused = new Set();
     root.replaceChildren();
     root.classList.add("punk-root");
   }
@@ -1301,7 +1331,9 @@ class Page {
     const titled = attr(node, TAG.TITLE) !== null && (node.kind === KIND.EL || node.kind === KIND.ROW || node.kind === KIND.COLUMN);
     // Several lines are a <textarea>, so a change to or from them is a new element.
     const multiline = node.kind === KIND.INPUT && attr(node, TAG.INPUT)?.a === 1;
-    const shape = `${node.kind}${titled ? "t" : ""}${multiline ? "m" : ""}`;
+    // An image whose source is refused is its description as text.
+    const src = node.kind === KIND.IMAGE ? this.address(attr(node, TAG.SRC).text, "image") : null;
+    const shape = `${node.kind}${titled ? "t" : ""}${multiline ? "m" : ""}${node.kind === KIND.IMAGE && src === null ? "d" : ""}`;
     if (dom === null || dom.__punk.shape !== shape) dom = this.create(node, shape, titled);
     const state = dom.__punk;
     state.click = null;
@@ -1336,6 +1368,13 @@ class Page {
         break;
       case KIND.TABLE:
         this.table(dom, tree, node);
+        break;
+      case KIND.IMAGE:
+        this.image(dom, node, src);
+        break;
+      case KIND.LINK:
+        this.link(dom, node);
+        this.children(dom, tree, node.children, own, node, null);
         break;
       default:
         this.children(state.box ?? dom, tree, node.children, own, node, state.title);
@@ -1390,6 +1429,22 @@ class Page {
         dom = doc.createElement("div");
         dom.className = "punk-text";
         break;
+      case KIND.LINK:
+        dom = doc.createElement("a");
+        dom.className = "punk-node punk-link";
+        break;
+      case KIND.IMAGE:
+        if (shape.endsWith("d")) {
+          dom = doc.createElement("div");
+          dom.className = "punk-text punk-image-text";
+        } else {
+          dom = doc.createElement("img");
+          dom.className = "punk-image";
+          dom.referrerPolicy = "no-referrer";
+          dom.loading = "lazy";
+          dom.decoding = "async";
+        }
+        break;
       default:
         if (titled) {
           dom = doc.createElement("fieldset");
@@ -1406,6 +1461,48 @@ class Page {
     dom.__punk = state;
     this.listen(dom, state);
     return dom;
+  }
+
+  /**
+   * The URL a link (`use` "link") or an image ("image") may have, resolved
+   * against the page's address, or null: a refused URL is warned about
+   * once in the console, and the app goes on (ADR 0027: degrade, never
+   * fail at runtime).
+   */
+  address(raw, use) {
+    const href = checkUrl(raw, use, this.urls, this.doc.defaultView.location.href);
+    if (href === null && !this.refused.has(`${use} ${raw}`)) {
+      if (this.refused.size < 256) this.refused.add(`${use} ${raw}`);
+      console.warn(`punk: the ${use} URL ${JSON.stringify(raw.slice(0, 200))} is not one punk.toml allows, so it is left out`);
+    }
+    return href;
+  }
+
+  /** A link: its checked URL as the `href` property, or none, which leaves its label as text. */
+  link(dom, node) {
+    const url = attr(node, TAG.URL);
+    const href = this.address(url.text, "link");
+    if (href === null) dom.removeAttribute("href");
+    else if (dom.href !== href) dom.href = href;
+    dom.referrerPolicy = "no-referrer";
+    if (url.a === 1) {
+      dom.target = "_blank";
+      dom.rel = "noopener noreferrer";
+    } else {
+      dom.removeAttribute("target");
+      dom.removeAttribute("rel");
+    }
+  }
+
+  /** An image: its checked source and description as properties, or its description as text. */
+  image(dom, node, src) {
+    const description = attr(node, TAG.DESCRIPTION)?.text ?? "";
+    if (src === null) {
+      if (dom.textContent !== description) dom.textContent = description;
+      return;
+    }
+    if (dom.alt !== description) dom.alt = description;
+    if (dom.src !== src) dom.src = src;
   }
 
   /** Listeners, added once per element: they read the handler of the frame on the page when they fire. */

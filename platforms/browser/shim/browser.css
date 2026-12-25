@@ -67,6 +67,25 @@ html, body {
 }
 
 
+/* A link looks like its attributes too, as in elm-ui: an app underlines
+   it with `Font.underline`. Without an href (a refused URL) it is text. */
+.punk-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.punk-link[href] {
+  cursor: pointer;
+}
+
+/* An image fits the box its width and height give it, keeping its shape. */
+.punk-image {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  object-fit: contain;
+}
+
 /* A button looks like its attributes, as in elm-ui: no browser chrome. */
 .punk-button {
   background: none;

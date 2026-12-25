@@ -76,6 +76,10 @@ pub enum Kind {
     Nearby,
     /// A row that wraps its children to new lines (`Element.wrappedRow`).
     WrappedRow,
+    /// `Element.link` and `newTabLink`: its label, and its URL in tag 67.
+    Link,
+    /// `Element.image`: its source in tag 68 and its description in tag 69.
+    Image,
 }
 
 impl Kind {
@@ -93,6 +97,8 @@ impl Kind {
             9 => Kind::Table,
             10 => Kind::Nearby,
             11 => Kind::WrappedRow,
+            12 => Kind::Link,
+            13 => Kind::Image,
             _ => return None,
         })
     }
@@ -209,6 +215,12 @@ pub mod tag {
     pub const INPUT: u8 = 65;
     /// On a text input, `a`: 1 numeric, 2 decimal. Only the browser uses it.
     pub const INPUT_MODE: u8 = 66;
+    /// A link's URL in the text; `a`: 1 opens a new tab (the browser only).
+    pub const URL: u8 = 67;
+    /// An image's source in the text.
+    pub const SRC: u8 = 68;
+    /// An image's description in the text.
+    pub const DESCRIPTION: u8 = 69;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,10 +267,10 @@ impl Node {
         self.attr(tag::ID).map(|a| a.text.as_str())
     }
 
-    /// Whether Tab can move here: inputs, and elements with `onClick` or `onKey`.
+    /// Whether Tab can move here: inputs, links, and elements with `onClick` or `onKey`.
     pub fn focusable(&self) -> bool {
         match self.kind {
-            Kind::TextInput | Kind::Checkbox => true,
+            Kind::TextInput | Kind::Checkbox | Kind::Link => true,
             _ => self.has(tag::ON_CLICK) || self.has(tag::ON_KEY),
         }
     }
@@ -535,10 +547,43 @@ fn split_states(i: usize, attrs: Vec<Attr>) -> Result<(Vec<Attr>, Vec<State>), S
     Ok((own, states))
 }
 
+/// A link has its URL (tag 67) and an image its source (68), each once and at most
+/// `links::MAX_URL` bytes, and no other node has those tags or a description (69), as the
+/// browser's shim checks.
+fn addresses(i: usize, kind: Kind, attrs: &[Attr]) -> Result<(), String> {
+    let count = |t: u8| attrs.iter().filter(|a| a.tag == t).count();
+    for (t, want) in [
+        (tag::URL, usize::from(kind == Kind::Link)),
+        (tag::SRC, usize::from(kind == Kind::Image)),
+    ] {
+        if count(t) != want {
+            return Err(format!(
+                "node {i} ({kind:?}) has {} attributes {t}, not {want}",
+                count(t)
+            ));
+        }
+    }
+    if count(tag::DESCRIPTION) > usize::from(kind == Kind::Image) {
+        return Err(format!(
+            "node {i} ({kind:?}) has a description it can't have"
+        ));
+    }
+    if attrs
+        .iter()
+        .any(|a| (a.tag == tag::URL || a.tag == tag::SRC) && a.text.len() > crate::links::MAX_URL)
+    {
+        return Err(format!(
+            "node {i} has a URL over {} bytes",
+            crate::links::MAX_URL
+        ));
+    }
+    Ok(())
+}
+
 fn allowed_children(kind: Kind) -> Option<usize> {
     match kind {
-        Kind::None | Kind::Text => Some(0),
-        Kind::El | Kind::Button | Kind::Nearby => Some(1),
+        Kind::None | Kind::Text | Kind::Image => Some(0),
+        Kind::El | Kind::Button | Kind::Nearby | Kind::Link => Some(1),
         Kind::TextInput | Kind::Checkbox => Some(2),
         Kind::Row | Kind::WrappedRow | Kind::Column | Kind::Paragraph | Kind::Table => None,
     }
@@ -614,6 +659,7 @@ pub fn build(
         }
         next_attr = end;
         let (own, states) = split_states(i, own)?;
+        addresses(i, kind, &own)?;
         let parent = open.last().map(|&(p, _)| p);
         let placement = if kind == Kind::Nearby {
             let Some(p) = parent else {
@@ -779,6 +825,52 @@ mod tests {
         );
         // A wrapped row (11) is a kind like a row.
         assert!(build(&[(11, 1, 0, ""), (5, 0, 0, "a")], &[]).is_ok());
+        // A link (12) has one label and one URL; an image (13) no children, one source and
+        // at most one description; no other node has those tags (#364).
+        let link = build(
+            &[(12, 1, 1, ""), (5, 0, 0, "a")],
+            &[(tag::URL, 0, 0, "#/x")],
+        )
+        .unwrap();
+        assert!(link[0].focusable());
+        assert!(build(&[(12, 1, 0, ""), (5, 0, 0, "a")], &[]).is_err());
+        assert!(build(&[(12, 0, 1, "")], &[(tag::URL, 0, 0, "#/x")]).is_err());
+        assert!(
+            build(
+                &[(12, 1, 2, ""), (5, 0, 0, "a")],
+                &[(tag::URL, 0, 0, "#/x"), (tag::URL, 0, 0, "#/y")]
+            )
+            .is_err()
+        );
+        let long = format!("#{}", "x".repeat(crate::links::MAX_URL));
+        assert!(
+            build(
+                &[(12, 1, 1, ""), (5, 0, 0, "a")],
+                &[(tag::URL, 0, 0, long.as_str())]
+            )
+            .is_err()
+        );
+        assert!(
+            build(
+                &[(13, 0, 2, "")],
+                &[
+                    (tag::SRC, 0, 0, "assets/a.png"),
+                    (tag::DESCRIPTION, 0, 0, "A")
+                ]
+            )
+            .is_ok()
+        );
+        assert!(build(&[(13, 0, 1, "")], &[(tag::DESCRIPTION, 0, 0, "A")]).is_err());
+        assert!(
+            build(
+                &[(13, 1, 1, ""), (5, 0, 0, "a")],
+                &[(tag::SRC, 0, 0, "assets/a.png")]
+            )
+            .is_err()
+        );
+        assert!(build(&[(5, 0, 1, "a")], &[(tag::URL, 0, 0, "#/x")]).is_err());
+        assert!(build(&[(1, 1, 1, ""), (5, 0, 0, "a")], &[(tag::SRC, 0, 0, "x")]).is_err());
+        assert!(build(&[(5, 0, 1, "a")], &[(tag::DESCRIPTION, 0, 0, "x")]).is_err());
         // Leaves have no children, and an el has exactly one.
         assert!(build(&[(5, 1, 0, "a"), (5, 0, 0, "b")], &[]).is_err());
         assert!(build(&[(1, 2, 0, ""), (5, 0, 0, "a"), (5, 0, 0, "b")], &[]).is_err());

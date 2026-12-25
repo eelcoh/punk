@@ -1717,6 +1717,7 @@ Element.rgba255 : Int -> Int -> Int -> Float -> Element.Color
 Element.alpha : Float -> Element.Attribute msg -- opacity, the browser only
 Element.pointer : Element.Attribute msg -- a hand cursor, the browser only
 Element.clip, Element.clipX, Element.clipY : Element.Attribute msg -- the terminal always clips
+Element.mouseOver, Element.focused, Element.mouseDown : List (Element.Attribute msg) -> Element.Attribute msg -- decorations in that state (colours, shadows, alpha, font weight/slant/lines; others are left out); focused = it or something in it has focus, and in the terminal replaces the reversed focus; the mouse states are the browser only
 Font.bold, Font.italic, Font.underline, Font.strike : Element.Attribute msg
 Font.hairline, Font.extraLight, Font.light, Font.regular, Font.medium, Font.semiBold, Font.extraBold, Font.heavy : Element.Attribute msg -- weights; the terminal draws semiBold and up as bold
 Font.color : Element.Color -> Element.Attribute msg

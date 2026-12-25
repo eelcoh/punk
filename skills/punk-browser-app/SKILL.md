@@ -31,7 +31,10 @@ headless Chrome.
    elm-ui's too: `Element.rgba`, `Element.alpha`, `Element.pointer` on what
    is clickable, `Element.clip`, `Border.widthEach`, `Border.dashed`,
    `Border.shadow`/`glow`, `Font.medium` and the other weights,
-   `Font.letterSpacing`. There is no CSS: what elm-ui can't say, the page
+   `Font.letterSpacing`, and `Element.mouseOver`/`focused`/`mouseDown`
+   with decorations (colours, shadows, alpha, font weight). Unlike
+   elm-ui, `focused` also applies while something inside the element has
+   focus (CSS `:focus-within`), so it works on a row around an input. There is no CSS: what elm-ui can't say, the page
    can't either. Use
    `Input.button`, `Input.text` and `Input.checkbox` for controls: they
    become real `<button>`, `<input>` and `<label for>` elements, so the

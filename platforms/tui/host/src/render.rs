@@ -7,7 +7,7 @@ use ambit_tui::style::{Color, Modifier, Style};
 use ambit_tui::{Buffer, Rect};
 use punk_ui_layout as layout;
 
-use crate::frame::{Frame, Kind, Node, tag};
+use crate::frame::{Attr, Frame, Kind, Node, tag};
 
 /// What a node of the layout tree draws: which node of the frame, and which part of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -422,17 +422,23 @@ impl Painter<'_> {
             return;
         };
         let node = &self.frame.nodes[role.node];
+        // `Element.focused`: its decorations apply while the node or something in it has focus.
+        let focus_within = node.states.iter().any(|(s, _)| *s == 2)
+            && self
+                .focus
+                .node
+                .is_some_and(|f| self.frame.ancestry(f).contains(&role.node));
+        let attrs = looks(node, focus_within);
         let style =
             if role.part == Part::Wrapper || role.part == Part::Whole || role.part == Part::Field {
-                font(inherited, node)
+                font(inherited, &attrs)
             } else {
                 inherited
             };
         let clip = placed.clip;
         let lnode = self.nodes.get(&placed.id).copied();
         // A transparent background (alpha 0) is none; any other alpha is drawn opaque.
-        let bg = node
-            .attr(tag::BACKGROUND)
+        let bg = last(&attrs, tag::BACKGROUND)
             .filter(|_| role.part != Part::Wrapper)
             .and_then(|bg| rgb(bg.a));
         let sides = lnode.map_or(layout::Sides::NONE, |n| n.border);
@@ -444,7 +450,8 @@ impl Painter<'_> {
             fill(buf, clip, Style::default().bg(bg));
         }
         if sides.any() {
-            border(buf, placed.rect, clip, node, sides, style);
+            let color = last(&attrs, tag::BORDER_COLOR).and_then(|c| rgb(c.a));
+            border(buf, placed.rect, clip, node, sides, color, style);
         }
         // Behind-content nearby elements sit between own background/border and own text/children.
         for (placement, child) in &placed.nearby {
@@ -467,7 +474,9 @@ impl Painter<'_> {
                         };
                     for run in line {
                         let run_style = match (node.kind, node.children.get(run.span)) {
-                            (Kind::Paragraph, Some(&c)) => font(style, &self.frame.nodes[c]),
+                            (Kind::Paragraph, Some(&c)) => {
+                                font(style, &looks(&self.frame.nodes[c], false))
+                            }
                             _ => style,
                         };
                         put(buf, x, y, &run.text, clip, run_style);
@@ -480,8 +489,10 @@ impl Painter<'_> {
         for child in &placed.children {
             self.paint(child, style, child_in_overlay, buf);
         }
-        // The element with focus is drawn reversed (a text input shows its cursor instead).
+        // The element with focus is drawn reversed (a text input shows its cursor instead),
+        // unless its own `Element.focused` says how it looks then.
         if self.focus.node == Some(role.node)
+            && !focus_within
             && matches!(role.part, Part::Whole | Part::Icon)
             && !(role.part == Part::Whole && node.kind == Kind::Checkbox)
         {
@@ -620,9 +631,24 @@ fn content_rect(rect: layout::Rect, node: &layout::Node) -> layout::Rect {
     )
 }
 
-fn font(base: Style, node: &Node) -> Style {
+/// A node's attributes, then the decorations of its `focused` state when it applies: the later
+/// ones win.
+fn looks(node: &Node, focused: bool) -> Vec<&Attr> {
+    let states = node
+        .states
+        .iter()
+        .filter(|(s, _)| focused && *s == 2)
+        .flat_map(|(_, d)| d);
+    node.attrs.iter().chain(states).collect()
+}
+
+fn last<'a>(attrs: &[&'a Attr], tag: u8) -> Option<&'a Attr> {
+    attrs.iter().rev().find(|a| a.tag == tag).copied()
+}
+
+fn font(base: Style, attrs: &[&Attr]) -> Style {
     let mut style = base;
-    for a in &node.attrs {
+    for a in attrs {
         style = match a.tag {
             // The weight: semiBold (600) and up is bold; 0 is bold from an older Element.
             tag::BOLD if a.a == 0 || a.a >= 600 => style.add_modifier(Modifier::BOLD),
@@ -654,6 +680,7 @@ fn border(
     clip: layout::Rect,
     node: &Node,
     sides: layout::Sides,
+    color: Option<Color>,
     style: Style,
 ) {
     if rect.w < 1
@@ -663,7 +690,7 @@ fn border(
     {
         return;
     }
-    let style = match node.attr(tag::BORDER_COLOR).and_then(|c| rgb(c.a)) {
+    let style = match color {
         Some(c) => style.fg(c),
         None => style,
     };

@@ -7,6 +7,7 @@ import Platform.Element as Element
 import Platform.Border as Border
 import Platform.Background as Background
 import Platform.Font as Font
+import Platform.Input as Input
 
 
 {-| The styling fixture of the conformance suite (#366): elm-ui's look
@@ -20,6 +21,7 @@ type alias Model =
 
 type Msg
     = Pressed Tui.Key
+    | Go
 
 
 main =
@@ -36,6 +38,9 @@ update msg model =
     case msg of
         Pressed _ ->
             (model, Cmd.quit)
+
+        Go ->
+            (model, Cmd.none)
 
 
 subscriptions : Model -> Sub Msg
@@ -104,6 +109,22 @@ view _ =
                     ]
                     (Element.text "half")
                 ]
+        , -- States: focused also in the terminal (instead of reversed), the mouse
+            -- states in the browser only. Width and the like are not decorations.
+            Input.button
+                [ Element.focused
+                    [ Background.color (Element.rgb255 0 128 0)
+                    , Font.bold
+                    , Element.width (Element.px 400)
+                    ]
+                , Element.mouseOver [Background.color (Element.rgb255 200 0 0)]
+                , Element.mouseDown
+                    [ Font.color (Element.rgb255 0 0 200)
+                    , Font.underline
+                    ]
+                , Element.id "go"
+                ]
+                { onPress = Just Go, label = Element.text "go" }
         , -- The browser only: shadow, opacity, cursor, clipping, letter spacing.
             Element.el
                 [ Border.shadow

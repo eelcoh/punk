@@ -162,3 +162,30 @@ textarea.punk-input {
   white-space: pre-wrap;
   font-family: ui-monospace, monospace;
 }
+
+/* Element.mouseOver, focused and mouseDown: the shim sets a custom property and a class per
+   decoration, and these rules apply it in its state, over the element's own style. */
+.punk-hover-opacity:hover { opacity: var(--punk-hover-opacity) !important; }
+.punk-hover-weight:hover { font-weight: var(--punk-hover-weight) !important; }
+.punk-hover-style:hover { font-style: var(--punk-hover-style) !important; }
+.punk-hover-lines:hover { text-decoration-line: var(--punk-hover-lines) !important; }
+.punk-hover-color:hover { color: var(--punk-hover-color) !important; }
+.punk-hover-bg:hover { background-color: var(--punk-hover-bg) !important; }
+.punk-hover-border:hover { border-color: var(--punk-hover-border) !important; }
+.punk-hover-shadow:hover { box-shadow: var(--punk-hover-shadow) !important; }
+.punk-focus-opacity:focus-within { opacity: var(--punk-focus-opacity) !important; }
+.punk-focus-weight:focus-within { font-weight: var(--punk-focus-weight) !important; }
+.punk-focus-style:focus-within { font-style: var(--punk-focus-style) !important; }
+.punk-focus-lines:focus-within { text-decoration-line: var(--punk-focus-lines) !important; }
+.punk-focus-color:focus-within { color: var(--punk-focus-color) !important; }
+.punk-focus-bg:focus-within { background-color: var(--punk-focus-bg) !important; }
+.punk-focus-border:focus-within { border-color: var(--punk-focus-border) !important; }
+.punk-focus-shadow:focus-within { box-shadow: var(--punk-focus-shadow) !important; }
+.punk-down-opacity:active { opacity: var(--punk-down-opacity) !important; }
+.punk-down-weight:active { font-weight: var(--punk-down-weight) !important; }
+.punk-down-style:active { font-style: var(--punk-down-style) !important; }
+.punk-down-lines:active { text-decoration-line: var(--punk-down-lines) !important; }
+.punk-down-color:active { color: var(--punk-down-color) !important; }
+.punk-down-bg:active { background-color: var(--punk-down-bg) !important; }
+.punk-down-border:active { border-color: var(--punk-down-border) !important; }
+.punk-down-shadow:active { box-shadow: var(--punk-down-shadow) !important; }

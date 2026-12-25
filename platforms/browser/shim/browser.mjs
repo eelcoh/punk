@@ -74,7 +74,7 @@ export const TAG = Object.freeze({
   FONT_SIZE: 25, FONT_FAMILY: 26, TEXT_ALIGN: 27, LETTER_SPACING: 28, WORD_SPACING: 29,
   BACKGROUND: 30,
   BORDER_WIDTH: 40, BORDER_COLOR: 41, ROUNDED: 42, TITLE: 43,
-  BORDER_EACH: 44, BORDER_STYLE: 45, SHADOW: 46,
+  BORDER_EACH: 44, BORDER_STYLE: 45, SHADOW: 46, STATE: 18,
   ON_CLICK: 50, ON_KEY: 51, ON_FOCUS: 52, ON_LOSE_FOCUS: 53,
   ON_CHANGE: 60, CHECKED: 62, ON_TOGGLE: 63, LABEL: 64, INPUT: 65, INPUT_MODE: 66,
 });
@@ -846,6 +846,7 @@ export function build(nodes, attrs) {
       if (a.bytes > MAX_TEXT) throw new Error(`an attribute of node ${i} has a text over ${MAX_TEXT} bytes`);
     }
     next = end;
+    const { plain, states } = splitStates(i, own);
     const top = open.length > 0 ? open[open.length - 1] : null;
     const parent = top === null ? null : top.at;
     let placement = null;
@@ -854,8 +855,8 @@ export function build(nodes, attrs) {
       const pk = out[parent].kind;
       if (pk === KIND.NONE || pk === KIND.TEXT || pk === KIND.NEARBY) throw new Error(`node ${i} (Nearby) cannot attach to kind ${pk}`);
       if (size !== 1) throw new Error(`node ${i} (Nearby) must have 1 child, has ${size}`);
-      if (own.length !== 1 || own[0].tag !== TAG.NEARBY) throw new Error(`node ${i} (Nearby) must have exactly one NEARBY attribute`);
-      placement = own[0].a;
+      if (plain.length !== 1 || plain[0].tag !== TAG.NEARBY) throw new Error(`node ${i} (Nearby) must have exactly one NEARBY attribute`);
+      placement = plain[0].a;
       if (!(placement >= 0 && placement < PLACEMENT.length)) throw new Error(`node ${i} (Nearby) has invalid placement ${placement}`);
     }
     let nth = 0;
@@ -870,7 +871,7 @@ export function build(nodes, attrs) {
         out[parent].children.push(i);
       }
     }
-    out.push({ kind, text, attrs: own, children: [], nearby: [], parent, nth, placement });
+    out.push({ kind, text, attrs: plain, states, children: [], nearby: [], parent, nth, placement });
     if (size > 0) {
       if (size > MAX_NODES) throw new Error(`node ${i} has ${size} children`);
       open.push({ at: i, waiting: size });
@@ -883,6 +884,31 @@ export function build(nodes, attrs) {
   if (open.length > 0) throw new Error("the frame ends before all children came");
   if (next !== attrs.length) throw new Error("the frame has attributes that belong to no node");
   return out;
+}
+
+/** The tags a state may change, as `frame.rs`'s `tag::decoration`. */
+function decoration(tag) {
+  return tag === TAG.ALPHA || (tag >= TAG.BOLD && tag <= TAG.FONT_COLOR) || tag === TAG.BACKGROUND || tag === TAG.BORDER_COLOR || tag === TAG.SHADOW;
+}
+
+/** A node's attributes without its states, and the states: each marker with the decorations after it. */
+function splitStates(i, own) {
+  const plain = [];
+  const states = [];
+  for (let k = 0; k < own.length; k += 1) {
+    const a = own[k];
+    if (a.tag !== TAG.STATE) {
+      plain.push(a);
+      continue;
+    }
+    if (!(a.a >= 1 && a.a <= 3)) throw new Error(`node ${i} has a state ${a.a} that isn't one`);
+    if (!(a.b >= 0 && k + a.b < own.length)) throw new Error(`node ${i} has a state with more attributes than it has`);
+    const decorations = own.slice(k + 1, k + 1 + a.b);
+    for (const d of decorations) if (!decoration(d.tag)) throw new Error(`node ${i} has attribute ${d.tag} in a state, which isn't a decoration`);
+    states.push([a.a, decorations]);
+    k += a.b;
+  }
+  return { plain, states };
 }
 
 // --- Drawing --------------------------------------------------------------
@@ -1438,6 +1464,45 @@ class Page {
     if (decorations.length > 0) style.setProperty("text-decoration-line", decorations.join(" "));
     if (bordered) style.setProperty("border-style", borderStyle);
     if (shadows.length > 0) style.setProperty("box-shadow", shadows.join(", "));
+    this.states(dom, node);
+  }
+
+  /**
+   * `Element.mouseOver`, `focused` and `mouseDown`: each decoration a custom property and a
+   * class, which `browser.css` turns into `:hover`, `:focus-within` and `:active` rules.
+   */
+  states(dom, node) {
+    for (const name of [...dom.classList]) if (/^punk-(hover|focus|down)-/.test(name)) dom.classList.remove(name);
+    for (const [state, decorations] of node.states ?? []) {
+      const prefix = ["", "hover", "focus", "down"][state];
+      const props = new Map();
+      const lines = [];
+      const shadows = [];
+      for (const d of decorations) {
+        switch (d.tag) {
+          case TAG.ALPHA: props.set("opacity", String(Math.min(Math.max(d.a, 0), 1000) / 1000)); break;
+          case TAG.BOLD: props.set("weight", String(d.a >= 100 && d.a <= 900 ? Math.round(d.a / 100) * 100 : 700)); break;
+          case TAG.ITALIC: props.set("style", "italic"); break;
+          case TAG.UNDERLINE: lines.push("underline"); break;
+          case TAG.STRIKE: lines.push("line-through"); break;
+          case TAG.FONT_COLOR: props.set("color", color(d.a)); break;
+          case TAG.BACKGROUND: props.set("bg", color(d.a)); break;
+          case TAG.BORDER_COLOR: props.set("border", color(d.a)); break;
+          case TAG.SHADOW: {
+            const value = shadow(d);
+            if (value !== null) shadows.push(value);
+            break;
+          }
+          default: break;
+        }
+      }
+      if (lines.length > 0) props.set("lines", lines.join(" "));
+      if (shadows.length > 0) props.set("shadow", shadows.join(", "));
+      for (const [prop, value] of props) {
+        dom.style.setProperty(`--punk-${prefix}-${prop}`, value);
+        dom.classList.add(`punk-${prefix}-${prop}`);
+      }
+    }
   }
 
   identify(dom, node) {

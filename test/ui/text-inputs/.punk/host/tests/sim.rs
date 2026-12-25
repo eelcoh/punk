@@ -83,18 +83,30 @@ fn several_lines_take_enter_and_move_between_lines() {
     // The cursor starts at the end; Enter starts a third line, and the field grows.
     sim.key(KeyCode::Enter);
     typed(&mut sim, "three");
-    assert!(screen(&sim).starts_with("Notes\none\ntwo\nthree▓\n"), "{}", screen(&sim));
+    assert!(
+        screen(&sim).starts_with("Notes\none\ntwo\nthree▓\n"),
+        "{}",
+        screen(&sim)
+    );
     assert_eq!(echo(&sim), "|||13|0");
     // Up keeps the column (or the end of a shorter line); Home and End stay on the line.
     sim.key(KeyCode::Up);
     sim.key('!');
-    assert!(screen(&sim).starts_with("Notes\none\ntwo!▓\nthree\n"), "{}", screen(&sim));
+    assert!(
+        screen(&sim).starts_with("Notes\none\ntwo!▓\nthree\n"),
+        "{}",
+        screen(&sim)
+    );
     sim.key(KeyCode::Home);
     sim.key('>');
     sim.key(KeyCode::Up);
     sim.key(KeyCode::End);
     sim.key('.');
-    assert!(screen(&sim).starts_with("Notes\none.▓\n>two!\nthree\n"), "{}", screen(&sim));
+    assert!(
+        screen(&sim).starts_with("Notes\none.▓\n>two!\nthree\n"),
+        "{}",
+        screen(&sim)
+    );
     // Up on the first line, and Down on the last, go on to the app.
     sim.key(KeyCode::Up);
     assert!(echo(&sim).ends_with("|1"), "{}", echo(&sim));
@@ -124,7 +136,11 @@ fn a_password_is_dots_until_it_is_shown() {
     let mut sim = start();
     sim.key(KeyCode::Tab);
     typed(&mut sim, "hunter2");
-    assert!(screen(&sim).contains("Password •••••••▓"), "{}", screen(&sim));
+    assert!(
+        screen(&sim).contains("Password •••••••▓"),
+        "{}",
+        screen(&sim)
+    );
     sim.key(KeyCode::Tab);
     typed(&mut sim, "ü2");
     assert!(screen(&sim).contains("\n••▓\n"), "{}", screen(&sim));
@@ -135,7 +151,11 @@ fn a_password_is_dots_until_it_is_shown() {
     assert_eq!(echo(&sim), "hunter2|2||7|0");
     sim.key(KeyCode::Tab);
     sim.key(' ');
-    assert!(screen(&sim).contains("Password hunter2"), "{}", screen(&sim));
+    assert!(
+        screen(&sim).contains("Password hunter2"),
+        "{}",
+        screen(&sim)
+    );
     assert!(screen(&sim).contains("\n2\n"), "{}", screen(&sim));
 }
 

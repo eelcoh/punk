@@ -2668,7 +2668,16 @@ pub const Parser = struct {
 
 /// camelCase -> snake_case for lower identifiers. `toUTF8` -> `to_utf8`,
 /// `keepIf!` -> `keep_if!`. Already snake_case names are unchanged.
+/// A lower name as Roc writes it: snake_case, and a word Roc reserves with
+/// a `_` after it (`match` is `match_`), for a value, a function, an
+/// argument or a record field alike, so that a pun stays a pun.
 pub fn snake(a: Allocator, name: []const u8) Allocator.Error![]const u8 {
+    const roc = try snakeCase(a, name);
+    if (roc_keywords.has(roc)) return std.fmt.allocPrint(a, "{s}_", .{roc});
+    return roc;
+}
+
+fn snakeCase(a: Allocator, name: []const u8) Allocator.Error![]const u8 {
     var needs = false;
     for (name) |c| if (std.ascii.isUpper(c)) {
         needs = true;
@@ -2690,9 +2699,10 @@ pub fn snake(a: Allocator, name: []const u8) Allocator.Error![]const u8 {
     return out.items;
 }
 
-/// The words Roc reserves (`tokenize.zig`'s keywords): a record field
-/// with one of these names gets a `_` after it in Roc, so that a punk
-/// record can have Elm's field names (`Http.get { url, expect }`).
+/// The words Roc reserves (`tokenize.zig`'s keywords): a name that is one
+/// of these gets a `_` after it in Roc (`snake`), so that a punk record can
+/// have Elm's field names (`Http.get { url, expect }`) and a value can be
+/// named `match` or `where`.
 const roc_keywords = std.StaticStringMap(void).initComptime(.{
     .{"and"},       .{"app"},      .{"as"},         .{"crash"},  .{"dbg"},       .{"else"},
     .{"expect"},    .{"exposes"},  .{"exposing"},   .{"for"},    .{"generates"}, .{"has"},
@@ -2702,12 +2712,9 @@ const roc_keywords = std.StaticStringMap(void).initComptime(.{
     .{"where"},     .{"while"},    .{"with"},       .{"break"},
 });
 
-/// A record field's name in Roc: snake_case, and a word Roc reserves
-/// with a `_` after it (`expect` is `expect_`).
+/// A record field's name in Roc: as any lower name (`expect` is `expect_`).
 pub fn fieldName(a: Allocator, name: []const u8) Allocator.Error![]const u8 {
-    const roc = try snake(a, name);
-    if (roc_keywords.has(roc)) return std.fmt.allocPrint(a, "{s}_", .{roc});
-    return roc;
+    return snake(a, name);
 }
 
 /// Qualified lower names: only the last segment is converted (List.keepIf -> List.keep_if).

@@ -26,6 +26,15 @@ type alias Model =
     }
 
 
+{-| The app's own `Success` and `Failure`, next to RemoteData's: here the
+module's own are the bare names, and RemoteData's are written with the
+module (`RemoteData.Success`).
+-}
+type Count
+    = Success Int
+    | Failure Str
+
+
 type Msg
     = Url Str
     | GetText
@@ -50,7 +59,11 @@ subscriptions _ =
 
 init : (Model, Cmd Msg)
 init =
-    ( { url = "/api/text", result = NotAsked, items = Loading, sent = 0 }
+    ( { url = "/api/text"
+        , result = RemoteData.NotAsked
+        , items = RemoteData.Loading
+        , sent = 0
+        }
     , Http.get
         { url = "/api/items"
         , expect = Http.expectJson GotItems (D.parse items)
@@ -75,12 +88,12 @@ update msg model =
             ({ model | url = url }, Cmd.none)
 
         GetText ->
-            ( { model | result = Loading }
+            ( { model | result = RemoteData.Loading }
             , Http.get { url = model.url, expect = Http.expectString GotText }
             )
 
         GetJson ->
-            ( { model | items = Loading }
+            ( { model | items = RemoteData.Loading }
             , Http.get
                 { url = model.url
                 , expect = Http.expectJson GotItems (D.parse items)
@@ -88,7 +101,7 @@ update msg model =
             )
 
         Post ->
-            ( { model | result = Loading }
+            ( { model | result = RemoteData.Loading }
             , Http.request
                 { method = "PUT"
                 , headers =
@@ -103,7 +116,7 @@ update msg model =
             )
 
         Slow ->
-            ( { model | result = Loading }
+            ( { model | result = RemoteData.Loading }
             , Http.request
                 { method = "GET"
                 , headers = []
@@ -128,7 +141,7 @@ update msg model =
             )
 
         Forbidden ->
-            ( { model | result = Loading }
+            ( { model | result = RemoteData.Loading }
             , Http.request
                 { method = "GET"
                 , headers = [Http.header "Cookie" "a=b"]
@@ -169,7 +182,7 @@ identityError e =
 keepFailure : WebData Str -> WebData Str -> WebData Str
 keepFailure old new =
     case new of
-        Failure _ ->
+        RemoteData.Failure _ ->
             new
 
         _ ->
@@ -179,16 +192,16 @@ keepFailure old new =
 describe : WebData Str -> Str
 describe data =
     case data of
-        NotAsked ->
+        RemoteData.NotAsked ->
             "not asked"
 
-        Loading ->
+        RemoteData.Loading ->
             "loading"
 
-        Success text ->
+        RemoteData.Success text ->
             "ok " ++ text
 
-        Failure err ->
+        RemoteData.Failure err ->
             "failed " ++ errorName err ++ ": " ++ Http.errorText err
 
 
@@ -247,9 +260,35 @@ view model =
             [Element.id "items"]
             (Element.text (describe (RemoteData.map showItems model.items)))
         , Element.el
+            [Element.id "count"]
+            (Element.text (countText (countOf model.items)))
+        , Element.el
             [Element.id "sent"]
             (Element.text (String.fromInt model.sent))
         ]
+
+
+countOf : WebData (List Item) -> Count
+countOf data =
+    case data of
+        RemoteData.Success list ->
+            Success (List.length list)
+
+        RemoteData.Failure _ ->
+            Failure "no items"
+
+        _ ->
+            Failure "not yet"
+
+
+countText : Count -> Str
+countText c =
+    case c of
+        Success n ->
+            String.fromInt n ++ " items"
+
+        Failure why ->
+            why
 
 
 showItems : List Item -> Str

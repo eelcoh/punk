@@ -53,20 +53,28 @@ headless Chrome.
    before sending (an origin not in `allow`, a `Cookie` or other header
    the browser forbids, more than 64 at once); redirects fail as
    `NetworkError`, so call the final URL. No other `[capabilities]` and no
-   `[limits]`. `Cmd.focus`, `Cmd.blur`, `Sub.onKey` and `Clock.every` are
-   the rest of the platform.
-8. **Build and serve.** `punk build` writes `build/` (`app.wasm`,
+   `[limits]`.
+8. **Routes.** `import Platform.Nav as Nav`. Subscribe with
+   `Nav.onFragment Route`: the app gets the fragment (`"/matches/12"` for
+   `#/matches/12`, decoded) at the start and after every change, the back
+   button included. Parse it with your own `case` on
+   `String.split "/" fragment`, keep the page in the model, and go
+   somewhere with `Nav.push "/matches/12"` (a button is the link),
+   `Nav.replace` or `Nav.back`. `Cmd.scrollToTop` and
+   `Cmd.scrollTo "id"` scroll. `Cmd.focus`, `Cmd.blur`, `Sub.onKey` and
+   `Clock.every` are the rest of the platform.
+9. **Build and serve.** `punk build` writes `build/` (`app.wasm`,
    `index.html` with a strict Content-Security-Policy whose `connect-src`
    is `allow`, `_headers` with the same policy as HTTP headers, `start.mjs`, `browser.mjs`, `browser.css`).
    Serve it as static files, e.g. `python3 -m http.server --directory build`;
    a host that reads `_headers` (Netlify, Cloudflare Pages) sends the
    headers, any other server should send them too. `punk test` runs the
    `expect`s; there is no `punk run`.
-9. **Check** with `punk fmt`, `punk check --json src/Main.punk` and
+10. **Check** with `punk fmt`, `punk check --json src/Main.punk` and
    `punk test`, then click through the page.
 
 ## Limits
 
 Not yet in the browser: `Element.Region`, images, links, mouse-only events,
-routes, storage, scrolling (those come with ADR 0030's next steps). Report a missing feature as an issue rather than
+storage (it comes with ADR 0030's next step), path routes. Report a missing feature as an issue rather than
 working around it with JavaScript.

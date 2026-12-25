@@ -1491,8 +1491,28 @@ in, Tab stays in, the page behind is inert, and focus returns when it
 closes. Give the items of a list that changes order an `Element.id`, so each
 keeps its DOM element (and focus) when it moves.
 
-`Platform.Cmd` has `Cmd.none`, `Cmd.batch`, `Cmd.focus "id"` and
-`Cmd.blur`; `Platform.Sub` has `Sub.onKey` and `Clock.every`.
+`Platform.Cmd` has `Cmd.none`, `Cmd.batch`, `Cmd.focus "id"`,
+`Cmd.blur`, `Cmd.scrollToTop` and `Cmd.scrollTo "id"` (no-ops in the
+terminal); `Platform.Sub` has `Sub.onKey` and `Clock.every`.
+
+Routes are the URL's fragment (`#/matches/12`), through `Platform.Nav`
+instead of Elm's `Browser.application`:
+
+```elm
+subscriptions _ =
+    Nav.onFragment Route        -- "/matches/12" for #/matches/12
+
+update msg model =
+    case msg of
+        Route fragment -> ({ model | page = parseRoute fragment }, Cmd.none)
+        Open id -> (model, Nav.push ("/matches/" ++ String.fromInt id))
+```
+
+`Nav.onFragment` sends the fragment (without `#`, decoded) when the
+subscription becomes active and after every change: `Nav.push`,
+`Nav.replace`, `Nav.back`, the back and forward buttons, a typed fragment.
+Parse it yourself (`String.split "/"`). A link is a button that runs
+`Nav.push`; there are no URLs in the view and no path routes.
 
 HTTP is Elm's `Http` with the answer as RemoteData (ADR 0030):
 

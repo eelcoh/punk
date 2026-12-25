@@ -18,7 +18,7 @@ The pieces:
 - `*.roc`: the platform's API. `Element`, `Font`, `Background`, `Border`,
   `Events` and `Input` are copies of `platforms/ui/element/`, the same as
   the tui platform's (`test/ui/sync.sh` checks this). `Cmd`, `Sub`, `Clock`,
-  `Browser` (keys), `Http` and `RemoteData` are the browser's own
+  `Browser` (keys), `Http`, `RemoteData` and `Nav` are the browser's own
   ([ADR 0030](../../docs/adr/0030-browser-effects.md)).
 - An HTTP request goes to the shim as a command (kind 5, with an id), and
   the answer comes back as a step (kind 4); `main.roc` keeps what to do
@@ -29,6 +29,11 @@ The pieces:
   answer at 16 MiB. `punk build` writes the origins of
   `[capabilities.http] allow` into `start.mjs` and the policy's
   `connect-src`.
+- `Nav` sends the page's fragment to the app as a step (kind 5) when the
+  app starts to listen (a flag in each step) and after every change, and
+  pushes, replaces and goes back as commands (6, 7, 8) with
+  `history.pushState`/`replaceState` of a percent-encoded fragment only.
+  `Cmd.scrollToTop` and `Cmd.scrollTo` are commands 9 and 10.
 - `main.roc`: runs `init` and `update` and encodes each view as a frame
   (ADR 0027's wire format, as space-separated words with length-prefixed
   texts). The state between calls stays in wasm memory.
@@ -44,7 +49,7 @@ The pieces:
 
 `test/browser.sh` builds `examples/browser-counter`, the injection fixture
 `test/browser/hostile`, the reordered list `test/browser/reorder`, the HTTP
-fixture `test/browser/http`, and the conformance fixtures of `test/ui`
+fixture `test/browser/http`, the routes fixture `test/browser/nav`, and the conformance fixtures of `test/ui`
 (inputs, nested-edit, layout) as browser apps, and checks them in headless
 Chrome with real key presses (`test/browser/run.mjs` sends them over the
 DevTools protocol). `test/browser/server.py` serves them and answers the

@@ -7,6 +7,8 @@
 // - inputs, nested-edit, layout: the conformance fixtures in test/ui, the
 //   same apps the tui platform's tests drive, with the behaviour those
 //   tests check (focus, keys, dialogs) checked here with real key presses;
+// - nav: the fixture test/browser/nav: fragment routes with the history
+//   and the address bar, the subscription coming and going, and scrolling;
 // - http: the fixture test/browser/http on the page `punk build` wrote, under
 //   its own policy, against server.py on the page's origin and on `other`
 //   (allowed), with `denied` an origin it may not reach (ADR 0030).
@@ -170,6 +172,58 @@ async function http() {
   violations.splice(0, violations.length, ...violations.filter((v) => !expected.includes(v)));
   const log = await (await fetch(`${other}/api/log`)).json();
   expect(!log.some((p) => p.includes("refused") || p.includes("bypass")), `no refused request reached the server: ${log.join(" ")}`);
+}
+
+/** Fragment routes and scrolling (ADR 0030). The page starts at #/start. */
+async function nav() {
+  const root = document.getElementById("app");
+  await start(fetch("nav.wasm"), root);
+  const text = (id) => $(id)?.textContent ?? "";
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+  await until(() => text("routes") === "1");
+  expect(text("route") === "/start" && text("routes") === "1", `the fragment at the start: ${text("route")} (${text("routes")})`);
+  const length = history.length;
+  $("push").click();
+  await until(() => text("routes") === "2");
+  expect(text("route") === "/matches/12 ü#x", `Nav.push: ${text("route")}`);
+  expect(location.hash === "#/matches/12%20%C3%BC%23x", `the fragment is encoded in the URL: ${location.hash}`);
+  expect(history.length === length + 1, `Nav.push adds an entry: ${history.length} after ${length}`);
+  $("replace").click();
+  await until(() => text("routes") === "3");
+  expect(text("route") === "/replaced" && history.length === length + 1, `Nav.replace: ${text("route")}, ${history.length} entries`);
+  $("back").click();
+  await until(() => text("routes") === "4");
+  expect(text("route") === "/start", `Nav.back: ${text("route")}`);
+  history.forward();
+  await until(() => text("routes") === "5");
+  expect(text("route") === "/replaced", `the forward button: ${text("route")}`);
+  location.hash = "#/typed%2Fhere";
+  await until(() => text("routes") === "6");
+  expect(text("route") === "/typed/here", `a typed fragment, decoded: ${text("route")}`);
+  await settle();
+  expect(text("routes") === "6", `each change once: ${text("routes")}`);
+  // Off: no messages; on again: the fragment as it is then.
+  $("toggle").click();
+  location.hash = "#/while-off";
+  await settle();
+  expect(text("routes") === "6", `no route while not listening: ${text("routes")}`);
+  $("toggle").click();
+  await until(() => text("routes") === "7");
+  expect(text("route") === "/while-off", `listening again gives the fragment: ${text("route")}`);
+  // A fragment can't leave the document.
+  const path = location.pathname;
+  $("escape").click();
+  await until(() => text("routes") === "8");
+  expect(location.pathname === path && location.host === "127.0.0.1:" + location.port, `a pushed fragment stays in the document: ${location.href}`);
+  expect(text("route") === "//evil.example/x", `the fragment as text: ${text("route")}`);
+  // Scrolling.
+  $("bottom").click();
+  await settle();
+  const end = $("end").getBoundingClientRect();
+  expect(window.scrollY > 0 && end.top >= 0 && end.top < innerHeight, `Cmd.scrollTo "end": scrollY ${window.scrollY}, end at ${end.top}`);
+  $("end").click();
+  await settle();
+  expect(window.scrollY === 0, `Cmd.scrollToTop: scrollY ${window.scrollY}`);
 }
 
 /** Items with ids keep their DOM element, and its focus, when they move. */
@@ -459,6 +513,8 @@ try {
     await reorder();
   } else if (suite === "layout") {
     await layout();
+  } else if (suite === "nav") {
+    await nav();
   } else if (suite === "http") {
     await http();
   } else {

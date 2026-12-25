@@ -1,0 +1,109 @@
+module Main exposing (main)
+
+{-| Fragment routes and scrolling (ADR 0030), for test/browser.sh: buttons
+that push, replace and go back, a switch for the subscription, and a long
+page to scroll.
+-}
+
+import Platform.Border as Border
+import Platform.Cmd as Cmd
+import Platform.Element as Element
+import Platform.Input as Input
+import Platform.Nav as Nav
+import Platform.Sub as Sub
+
+
+type alias Model =
+    { route : Str
+    , routes : Int
+    , listening : Bool
+    }
+
+
+type Msg
+    = Route Str
+    | Push Str
+    | Replace Str
+    | Back
+    | Toggle
+    | Top
+    | Bottom
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ({ route = "", routes = 0, listening = True }, Cmd.none)
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        Route fragment ->
+            ({ model | route = fragment, routes = model.routes + 1 }, Cmd.none)
+
+        Push fragment ->
+            (model, Nav.push fragment)
+
+        Replace fragment ->
+            (model, Nav.replace fragment)
+
+        Back ->
+            (model, Nav.back)
+
+        Toggle ->
+            ({ model | listening = not model.listening }, Cmd.none)
+
+        Top ->
+            (model, Cmd.scrollToTop)
+
+        Bottom ->
+            (model, Cmd.scrollTo "end")
+
+
+subscriptions : Model -> Sub Msg
+subscriptions model =
+    if model.listening then
+        Nav.onFragment Route
+
+    else
+        Sub.none
+
+
+button : Str -> Msg -> Element Msg
+button name msg =
+    Input.button
+        [ Element.id name
+        , Border.width 1
+        ]
+        { onPress = Just msg, label = Element.text name }
+
+
+view : Model -> Element Msg
+view model =
+    Element.column [Element.spacing 8]
+        ([ Element.el [Element.id "route"] (Element.text model.route)
+            , Element.el
+                [Element.id "routes"]
+                (Element.text (String.fromInt model.routes))
+            , Element.row [Element.spacing 8]
+                [ button "push" (Push "/matches/12 ü#x")
+                , button "replace" (Replace "/replaced")
+                , button "escape" (Push "//evil.example/x")
+                , button "back" Back
+                , button "toggle" Toggle
+                , button "bottom" Bottom
+                ]
+            ]
+                ++ List.map
+                    (fn i =
+                        Element.el
+                            [Element.height (Element.px 40)]
+                            (Element.text (String.fromInt i))
+                    )
+                    (List.range 1 60)
+                ++ [button "end" Top]
+        )

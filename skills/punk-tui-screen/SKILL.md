@@ -50,7 +50,9 @@ models.
    or buttons that go on in a new line, `Border.widthEach` for a single
    line (a rule under a header), `Border.dashed`/`dotted`, and the weights
    (`Font.semiBold` and up draw bold). `Element.focused [Background.color ...]`
-   on a button draws it that way instead of reversed while it has focus. Shadows, `Element.alpha`,
+   on a button draws it that way instead of reversed while it has focus;
+   unlike elm-ui, it also applies while something inside the element has
+   focus (as CSS `:focus-within`), so it can mark a row around an input. Shadows, `Element.alpha`,
    `Element.pointer` and letter spacing only show in the browser, and a
    colour's alpha only as 0 (no colour) or opaque. Lengths are pixels: 8 px is a
    column, 16 px a row. Pick the screen with `case model.screen of`.

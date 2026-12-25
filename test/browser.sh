@@ -43,6 +43,9 @@ if [ -z "$chrome" ]; then
 fi
 [ -n "$chrome" ] || fail "no Chrome or Chromium found: set CHROME"
 
+# The shim's URL rule for links and images, against the compiler's cases.
+node test/browser/urls.mjs || fail "the shim's URL rule fails src/punk/url_cases.json"
+
 free_port() {
     python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
 }
@@ -61,6 +64,8 @@ build test/browser/dialogs dialogs
 build test/browser/nav nav
 build test/browser/storage storage
 build test/browser/fonts fonts
+# Images from the page's own origin ([assets]) and nowhere else (#364).
+grep -q "img-src 'self';" "$work/fonts/build/index.html" || fail "the fonts fixture's page doesn't allow img-src 'self' only"
 build examples/markdown-preview markdown
 build examples/tutorial/bookshelf bookshelf
 # A bare `Success` of the app's own type and of RemoteData in one module:

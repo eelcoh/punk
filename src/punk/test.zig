@@ -4546,6 +4546,41 @@ test "capabilities: TUI host commands in [tui.commands] (ADR 0028)" {
     try std.testing.expectEqual(@as(u32, 4), problem.line);
     try std.testing.expectError(error.Invalid, parse(a, "[package]\nname = \"p\"\nversion = \"1.0.0\"\nexposes = [\"P\"]\n\n[fonts]\n", &problem));
     try std.testing.expect(std.mem.find(u8, problem.message, "a package has no [fonts]") != null);
+    // Links and images (ADR 0027, amendment "links and images", #364):
+    // declared origins, mailto behind a flag, and a browser app's assets.
+    const urls = try parse(a, "[app]\nplatform = \"browser\"\n\n[capabilities.links]\nallow = [\"https://EN.wikipedia.org:443\", \"http://localhost:8080\"]\nmailto = true\n\n[capabilities.images]\nallow = [\"https://crests.example.com\"]\n\n[assets]\ndir = \"static/img\"\n", &problem);
+    try std.testing.expectEqualStrings("https://en.wikipedia.org", urls.links.?[0]);
+    try std.testing.expectEqualStrings("http://localhost:8080", urls.links.?[1]);
+    try std.testing.expect(urls.mailto);
+    try std.testing.expectEqualStrings("https://crests.example.com", urls.images.?[0]);
+    try std.testing.expectEqualStrings("static/img", urls.assets.?);
+    const plain = try parse(a, "[app]\nplatform = \"browser\"\n", &problem);
+    try std.testing.expect(plain.links == null and plain.images == null and plain.assets == null and !plain.mailto);
+    // A terminal app shares its views, so it may declare links and images.
+    _ = try parse(a, "[app]\nplatform = \"tui\"\n\n[capabilities.links]\nallow = [\"https://a.example\"]\n", &problem);
+    const url_toml_cases = [_]struct { toml: []const u8, message: []const u8 }{
+        .{ .toml = "platform = \"server\"\n\n[capabilities.links]\nallow = []\n", .message = "[capabilities.links] is for an app that draws Elements" },
+        .{ .toml = "platform = \"tui\"\n\n[assets]\ndir = \"assets\"\n", .message = "[assets] is for an app that draws Elements in a browser" },
+        .{ .toml = "platform = \"browser\"\n\n[capabilities.links]\nallow = [\"self\"]\n", .message = "\"self\" is not an origin" },
+        .{ .toml = "platform = \"browser\"\n\n[capabilities.links]\nallow = [\"https://a.example/wiki\"]\n", .message = "is not an origin" },
+        .{ .toml = "platform = \"browser\"\n\n[capabilities.images]\nallow = [\"https://*.example.com\"]\n", .message = "is not an origin" },
+        .{ .toml = "platform = \"browser\"\n\n[capabilities.images]\nallow = [\"http://img.example.com\"]\n", .message = "a link or an image goes over https" },
+        .{ .toml = "platform = \"browser\"\n\n[capabilities.images]\nmailto = true\n", .message = "[capabilities.images] has no 'mailto'; it has allow" },
+        .{ .toml = "platform = \"browser\"\n\n[capabilities.links]\nmailto = \"yes\"\n", .message = "mailto is true or false" },
+        .{ .toml = "platform = \"browser\"\n\n[assets]\ndir = \"../shared\"\n", .message = "dir is a folder relative to the project" },
+        .{ .toml = "platform = \"browser\"\n\n[assets]\nfolder = \"a\"\n", .message = "[assets] has no 'folder'; it has dir" },
+        .{ .toml = "platform = \"browser\"\n\n[assets]\ndir = \"build/assets\"\n", .message = "not in build/" },
+        .{ .toml = "platform = \"browser\"\n\n[assets]\n", .message = "[assets] names its folder" },
+    };
+    for (url_toml_cases) |c| {
+        const text = try std.fmt.allocPrint(a, "[app]\n{s}", .{c.toml});
+        try std.testing.expectError(error.Invalid, parse(a, text, &problem));
+        if (std.mem.find(u8, problem.message, c.message) == null) {
+            std.debug.print("{s}\nwant: {s}\ngot:  {s}\n", .{ c.toml, c.message, problem.message });
+            return error.TestUnexpectedResult;
+        }
+    }
+    try std.testing.expectError(error.Invalid, parse(a, "[package]\nname = \"p\"\nversion = \"1.0.0\"\nexposes = [\"P\"]\n\n[capabilities.links]\nallow = []\n", &problem));
 
     // With all of them listed, it compiles; capabilities.json records them,
     // and a listed command the code doesn't use is a warning.
@@ -7642,4 +7677,39 @@ test "a column named as a word Roc reserves keeps its name in SQL" {
     const s2 = try schemaOf(a, try std.mem.concat(a, u8, &.{ v2, "\nmigrate deps\n    fn old = { old | where = 0 }\n" }), s1);
     try std.testing.expect(std.mem.find(u8, s2[s1.len..], "ALTER TABLE deps ADD COLUMN \"where\" bigint;\nUPDATE deps SET \"where\" = 0;\n") != null);
     try std.testing.expect(std.mem.find(u8, s2, "where_") == null);
+}
+
+test "capabilities: the URL rules of links and images pass url_cases.json (#364)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const caps = @import("capabilities.zig");
+    const Cases = struct {
+        links: []const []const u8,
+        mailto: bool,
+        images: []const []const u8,
+        cases: []const struct { use: []const u8, url: []const u8, ok: bool },
+    };
+    const parsed = try std.json.parseFromSliceLeaky(Cases, a, @embedFile("url_cases.json"), .{ .ignore_unknown_fields = true });
+    const m: caps.Manifest = .{ .links = parsed.links, .mailto = parsed.mailto, .images = parsed.images };
+    var failed = false;
+    for (parsed.cases) |c| {
+        const use = std.meta.stringToEnum(caps.UrlUse, c.use).?;
+        const target = try caps.urlTarget(a, use, c.url);
+        const ok = if (target) |t| caps.urlAllowed(m, use, t) else false;
+        if (ok != c.ok) {
+            std.debug.print("{s} \"{s}\": want {}, got {}\n", .{ c.use, c.url, c.ok, ok });
+            failed = true;
+        }
+    }
+    if (failed) return error.TestUnexpectedResult;
+    // Without mailto = true, a mailto: link is refused.
+    const no_mail: caps.Manifest = .{ .links = parsed.links };
+    try std.testing.expect(!caps.urlAllowed(no_mail, .link, (try caps.urlTarget(a, .link, "mailto:a@b.example")).?));
+    // The longest URL, and one byte more.
+    const long = try a.alloc(u8, caps.max_url + 1);
+    @memset(long, 'a');
+    try std.testing.expect((try caps.urlTarget(a, .link, long[0..caps.max_url])) != null);
+    try std.testing.expect((try caps.urlTarget(a, .link, long)) == null);
+    try std.testing.expectEqualStrings("flags/nl.svg", (try caps.urlTarget(a, .image, "assets/flags/nl.svg")).?.asset);
 }

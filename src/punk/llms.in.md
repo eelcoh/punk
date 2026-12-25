@@ -1485,6 +1485,11 @@ view model =
         ]
 ```
 
+An `Element.inFront` with a button or input in it is a dialog: focus goes
+in, Tab stays in, the page behind is inert, and focus returns when it
+closes. Give the items of a list that changes order an `Element.id`, so each
+keeps its DOM element (and focus) when it moves.
+
 `Platform.Cmd` has `Cmd.none`, `Cmd.batch`, `Cmd.focus "id"` and
 `Cmd.blur`; `Platform.Sub` has `Sub.onKey` and `Clock.every`. A browser app
 has no effects yet, so `punk.toml` has no `[capabilities]` or `[limits]`

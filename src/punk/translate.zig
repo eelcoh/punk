@@ -2672,6 +2672,9 @@ pub const Emitter = struct {
     /// expressions refers to. Set in `emitModule` before anything is
     /// written; a name without a symbol is an internal error.
     symbols: ?*const resolve.Symbols = null,
+    /// The functions of punk's platform packages the module can name
+    /// (#391 step 6), set by `findSqlQuery`.
+    platform: resolve.Platform = .{},
     /// The resolver's type table (#391 step 6), set by `loadImports`.
     types: ?*const resolve.Types = null,
     /// Resolved flat Roc bindings for nested package imports, keyed by local alias
@@ -2697,32 +2700,11 @@ pub const Emitter = struct {
     /// A module defines them in its block, where Roc looks for what it
     /// exposes; an app after its imports.
     reexports_in_block: bool = false,
-    /// The names that mean the platform's `Sql.query` here (`Sql.query`,
-    /// `Db.query` after `import pf.Sql as Db`, `query` when it is exposed):
-    /// its SQL has to be written in the program (rule P301).
-    sql_query_names: std.ArrayList([]const u8) = .empty,
-    /// The names that mean the platform's `Secret.fromText` here (rule P105):
-    /// only allowed inside an `expect` or `expect!` test.
-    secret_from_text_names: std.ArrayList([]const u8) = .empty,
     /// Nesting depth inside `expect` tests while emitting.
     test_depth: usize = 0,
-    /// The names that mean a function of the platform's `Mongo`, `Filter`
-    /// or `Update` whose first argument names a collection or a field
-    /// (`Mongo.collection`, `Filter.equals`, `equals` when it is exposed):
-    /// that name has to be written in the program (rule P302).
-    mongo_names: std.ArrayList(MongoName) = .empty,
-    /// The names that mean `Mongo.collection`, `Mongo.index` and
-    /// `Mongo.unique`, and the calls of the last two that are part of a
+    /// The calls of `Mongo.index` and `Mongo.unique` that are part of a
     /// collection's declaration (mongo_schema.zig, rule P304).
-    mongo_schema_names: std.ArrayList(mongo_schema.Name) = .empty,
     mongo_schema_calls: std.AutoHashMapUnmanaged(*Expr, void) = .empty,
-    /// The names of the platform's `Doc` (`Doc`), and the members its
-    /// import exposes: `Mongo.validate` reads decoders made of them.
-    doc_aliases: std.ArrayList([]const u8) = .empty,
-    /// The names of the platform's `Mongo`, for the names in the arguments
-    /// of `Mongo.lookup` and `Mongo.group` (P302).
-    mongo_aliases: std.ArrayList([]const u8) = .empty,
-    doc_exposed: std.ArrayList([]const u8) = .empty,
     /// The name the file uses for the platform's `Db` module, whose
     /// `Db.filter`, `Db.all`, ... make the queries of query.zig.
     db_alias: ?[]const u8 = null,
@@ -4197,9 +4179,11 @@ pub const Emitter = struct {
         return iface;
     }
 
-    /// Finds the names of the platform's `Sql.query` in the imports: a
-    /// module `Sql` from a package (`import pf.Sql`, `import pf.Sql as Db`).
+    /// Reads the imports of punk's packages (`resolve.platform`), and the
+    /// names the module writes the query language's `Db` and the json
+    /// package's `Value` with.
     fn findSqlQuery(e: *Emitter, items: []const Item) Error!void {
+        e.platform = try resolve.platform(e.a, items);
         for (items) |item| {
             if (item.kind != .raw) continue;
             const imp = parseImport(item.kind.raw) orelse continue;
@@ -4210,54 +4194,20 @@ pub const Emitter = struct {
             if (imp.package == null and std.mem.endsWith(u8, imp.module, ".Value")) {
                 e.json_alias = if (std.mem.eql(u8, imp.alias, imp.module)) "Value" else imp.alias;
             }
-            if (imp.package != null) for (mongo_functions) |f| if (std.mem.eql(u8, imp.module, f.module)) {
-                const what: @FieldType(MongoName, "what") = if (std.mem.eql(u8, f.member, "collection")) .collection else .field;
-                try e.mongo_names.append(e.a, .{ .name = try std.fmt.allocPrint(e.a, "{s}.{s}", .{ imp.alias, f.member }), .what = what });
-                const list = imp.exposing orelse continue;
-                var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
-                while (names.next()) |n| if (std.mem.eql(u8, n, f.member)) try e.mongo_names.append(e.a, .{ .name = f.member, .what = what });
-            };
-            if (imp.package != null and std.mem.eql(u8, imp.module, "Mongo")) {
-                try e.mongo_aliases.append(e.a, imp.alias);
-                const members = [_]struct { []const u8, mongo_schema.Member }{ .{ "collection", .collection }, .{ "index", .index }, .{ "unique", .unique }, .{ "validate", .validate } };
-                for (members) |m| {
-                    try e.mongo_schema_names.append(e.a, .{ .name = try std.fmt.allocPrint(e.a, "{s}.{s}", .{ imp.alias, m[0] }), .member = m[1] });
-                    const list = imp.exposing orelse continue;
-                    var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
-                    while (names.next()) |n| if (std.mem.eql(u8, n, m[0])) try e.mongo_schema_names.append(e.a, .{ .name = m[0], .member = m[1] });
-                }
-            }
-            if (imp.package != null and std.mem.eql(u8, imp.module, "Doc")) {
-                try e.doc_aliases.append(e.a, imp.alias);
-                if (imp.exposing) |list| {
-                    var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
-                    while (names.next()) |n| try e.doc_exposed.append(e.a, n);
-                }
-            }
-            if (imp.package != null and std.mem.eql(u8, imp.module, "Secret")) {
-                try e.secret_from_text_names.append(e.a, try std.fmt.allocPrint(e.a, "{s}.fromText", .{imp.alias}));
-                try e.secret_from_text_names.append(e.a, try std.fmt.allocPrint(e.a, "{s}.from_text", .{imp.alias}));
-                if (imp.exposing) |list| {
-                    var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
-                    while (names.next()) |n| if (std.mem.eql(u8, n, "fromText") or std.mem.eql(u8, n, "from_text")) try e.secret_from_text_names.append(e.a, n);
-                }
-            }
-            if (imp.package == null or !std.mem.eql(u8, imp.module, "Sql")) continue;
-            try e.sql_query_names.append(e.a, try std.fmt.allocPrint(e.a, "{s}.query", .{imp.alias}));
-            const list = imp.exposing orelse continue;
-            var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
-            while (names.next()) |n| if (std.mem.eql(u8, n, "query")) try e.sql_query_names.append(e.a, "query");
         }
     }
 
+    /// Whether `name` is the platform's `Sql.query` (`Db.query` after
+    /// `import pf.Sql as Db`, `query` when exposed): its SQL has to be
+    /// written in the program (rule P301).
     fn isSqlQuery(e: *Emitter, name: []const u8) bool {
-        for (e.sql_query_names.items) |n| if (std.mem.eql(u8, n, name)) return true;
-        return false;
+        return e.platform.is(name, "Sql", "query");
     }
 
+    /// Whether `name` is the platform's `Secret.fromText` (rule P105): only
+    /// allowed inside an `expect` or `expect!` test.
     fn isSecretFromText(e: *Emitter, name: []const u8) bool {
-        for (e.secret_from_text_names.items) |n| if (std.mem.eql(u8, n, name)) return true;
-        return false;
+        return e.platform.is(name, "Secret", "fromText") or e.platform.is(name, "Secret", "from_text");
     }
 
     fn checkSecretFromText(e: *Emitter, name: []const u8) Error!void {
@@ -4305,8 +4255,14 @@ pub const Emitter = struct {
         return e.errAtText(name, try std.fmt.allocPrint(e.a, "'{s}' works on numbers, not strings. Use 'String.compare' for text (UTF-8 byte order: returns LT, EQ, or GT).", .{name}));
     }
 
+    /// A function of the platform's `Mongo`, `Filter` or `Update` whose
+    /// first argument names a collection or a field (`Mongo.collection`,
+    /// `Filter.equals`, `equals` when exposed): that name has to be written
+    /// in the program (rule P302).
     fn mongoName(e: *Emitter, name: []const u8) ?MongoName {
-        for (e.mongo_names.items) |n| if (std.mem.eql(u8, n.name, name)) return n;
+        const r = e.platform.ref(name) orelse return null;
+        for (mongo_functions) |f| if (std.mem.eql(u8, r.module, f.module) and std.mem.eql(u8, r.member, f.member))
+            return .{ .name = name, .what = if (std.mem.eql(u8, f.member, "collection")) .collection else .field };
         return null;
     }
 
@@ -4348,9 +4304,10 @@ pub const Emitter = struct {
     /// Rule P302 for the names inside the arguments of `Mongo.lookup` (the
     /// fields of its record) and `Mongo.group` (the names of the new fields).
     fn checkMongoStage(e: *Emitter, name: []const u8, args: []*Expr) Error!void {
-        const member = for (e.mongo_aliases.items) |alias| {
-            if (name.len > alias.len + 1 and std.mem.startsWith(u8, name, alias) and name[alias.len] == '.') break name[alias.len + 1 ..];
-        } else return;
+        // `Mongo.lookup` or `Mongo.group`, written with the module's alias.
+        const r = e.platform.ref(name) orelse return;
+        if (!r.qualified or !std.mem.eql(u8, r.module, "Mongo")) return;
+        const member = r.member;
         const is_lookup = std.mem.eql(u8, member, "lookup");
         const is_group = std.mem.eql(u8, member, "group");
         if (!is_lookup and !is_group) return;

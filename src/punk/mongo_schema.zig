@@ -63,13 +63,12 @@ pub const Property = struct { name: []const u8, schema: *const Schema, required:
 /// What a name of the file means, for the functions of this file.
 pub const Member = enum { collection, index, unique, validate };
 
-pub const Name = struct { name: []const u8, member: Member };
-
 /// The member of `Mongo` that `name` calls (`Mongo.index`, or `index` when
 /// the import exposes it), null when it is none of them.
 pub fn member(e: *const Emitter, name: []const u8) ?Member {
-    for (e.mongo_schema_names.items) |n| if (std.mem.eql(u8, n.name, name)) return n.member;
-    return null;
+    const r = e.platform.ref(name) orelse return null;
+    if (!std.mem.eql(u8, r.module, "Mongo")) return null;
+    return std.meta.stringToEnum(Member, r.member);
 }
 
 /// The collections of the app with indexes, in the order it declares them.
@@ -295,11 +294,9 @@ fn docMember(e: *const Emitter, name: []const u8) ?DocMember {
         .{ "map4", .map4 },          .{ "map5", .map5 },                    .{ "andThen", .and_then },
         .{ "oneOf", .one_of },
     };
-    const member_name = for (e.doc_aliases.items) |alias| {
-        if (name.len > alias.len + 1 and std.mem.startsWith(u8, name, alias) and name[alias.len] == '.') break name[alias.len + 1 ..];
-    } else for (e.doc_exposed.items) |exposed| {
-        if (std.mem.eql(u8, exposed, name)) break name;
-    } else return null;
+    const r = e.platform.ref(name) orelse return null;
+    if (!std.mem.eql(u8, r.module, "Doc")) return null;
+    const member_name = r.member;
     for (punk_names) |n| if (std.mem.eql(u8, n[0], member_name)) return n[1];
     return null;
 }

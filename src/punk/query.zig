@@ -579,12 +579,12 @@ const Member = enum { filter, map, join, leftJoin, groupBy, count, sum, min, max
 /// The query-language function `name` names (`Db.filter`), if it is one.
 pub fn member(e: *const Emitter, name: []const u8) ?Member {
     const alias = e.db_alias orelse return null;
-    if (name.len <= alias.len + 1 or !std.mem.startsWith(u8, name, alias) or name[alias.len] != '.') return null;
-    const rest = name[alias.len + 1 ..];
-    if (std.mem.eql(u8, rest, "runAs!")) return .runAs;
-    if (std.mem.eql(u8, rest, "transactionAs!")) return .transactionAs;
-    if (std.mem.eql(u8, rest, "runAs") or std.mem.eql(u8, rest, "transactionAs")) return null;
-    return std.meta.stringToEnum(Member, rest);
+    const r = e.platform.ref(name) orelse return null;
+    if (!r.qualified or !std.mem.eql(u8, r.module, "Db") or !std.mem.eql(u8, name[0 .. name.len - r.member.len - 1], alias)) return null;
+    if (std.mem.eql(u8, r.member, "runAs!")) return .runAs;
+    if (std.mem.eql(u8, r.member, "transactionAs!")) return .transactionAs;
+    if (std.mem.eql(u8, r.member, "runAs") or std.mem.eql(u8, r.member, "transactionAs")) return null;
+    return std.meta.stringToEnum(Member, r.member);
 }
 
 /// The error for a query-language function used other than at the end of

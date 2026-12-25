@@ -836,6 +836,54 @@ pub const Symbols = struct {
 };
 
 /// A name in scope where the walk is.
+/// The functions of punk's platform packages a module can name (#391 step
+/// 6): `Db.query` after `import pf.Sql as Db`, `query` when the import
+/// exposes it. One table instead of a list of names per function.
+pub const Platform = struct {
+    imports: std.ArrayList(Import) = .empty,
+
+    pub const Import = struct { alias: []const u8, module: []const u8, exposing: ?[]const u8 };
+    /// A platform function as the program names it: its package module
+    /// (`Sql`), its name there (`query`), and whether the program wrote it
+    /// with the module's alias (`Db.query`) or bare (`query`).
+    pub const Ref = struct { module: []const u8, member: []const u8, qualified: bool };
+
+    /// What the name `name`, as written, refers to among the imports of
+    /// punk's packages, if anything.
+    pub fn ref(p: *const Platform, name: []const u8) ?Ref {
+        if (std.mem.findScalarLast(u8, name, '.')) |dot| {
+            const alias = name[0..dot];
+            for (p.imports.items) |imp| if (std.mem.eql(u8, imp.alias, alias))
+                return .{ .module = imp.module, .member = name[dot + 1 ..], .qualified = true };
+            return null;
+        }
+        for (p.imports.items) |imp| {
+            const list = imp.exposing orelse continue;
+            var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
+            while (names.next()) |n| if (std.mem.eql(u8, n, name)) return .{ .module = imp.module, .member = name, .qualified = false };
+        }
+        return null;
+    }
+
+    /// Whether `name` is `module.member` (qualified or exposed).
+    pub fn is(p: *const Platform, name: []const u8, module: []const u8, member: []const u8) bool {
+        const r = p.ref(name) orelse return false;
+        return std.mem.eql(u8, r.module, module) and std.mem.eql(u8, r.member, member);
+    }
+};
+
+/// The imports of punk's packages (`import pf.Sql as Db`), in order.
+pub fn platform(a: Allocator, items: []const Item) Error!Platform {
+    var out: Platform = .{};
+    for (items) |item| {
+        if (item.kind != .raw) continue;
+        const imp = t.Emitter.parseImport(item.kind.raw) orelse continue;
+        if (imp.package == null) continue;
+        try out.imports.append(a, .{ .alias = imp.alias, .module = imp.module, .exposing = imp.exposing });
+    }
+    return out;
+}
+
 /// What the type names of a module mean (#391 step 6). Types have one
 /// namespace per module, without local scopes, so the table is by name:
 /// the names an import exposes and the module's own aliases.

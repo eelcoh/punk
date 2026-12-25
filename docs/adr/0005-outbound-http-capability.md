@@ -133,7 +133,7 @@ address and verifies TLS for the authorized host. Materialize the secret
 header for the wire only. Each subsequent request goes through the same
 authorization, including a request the app creates after receiving a
 redirect. The existing redirect policy returns the redirect to the app.
-[HTTP field values and redirect handling](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.5)
+[HTTP field values](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.5), [redirect handling](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4).
 
 ### Consequences
 

@@ -89,7 +89,7 @@ fn run(init: std.process.Init) !void {
         // The host crate's build.rs: the Rust of [tui.commands] (ADR 0028).
         if (!std.mem.eql(u8, manifest.platform orelse "", "tui")) fail("host commands are for an app on the tui platform", .{});
         const out = args[3];
-        const rust = try tui_commands.rust(arena, manifest.commands orelse &.{});
+        const rust = try std.mem.concat(arena, u8, &.{ try tui_commands.rust(arena, manifest.commands orelse &.{}), try tuiLinks(arena, manifest) });
         const old: ?[]const u8 = cwd.readFileAlloc(io, out, arena, .limited(16 * 1024 * 1024)) catch null;
         if (old != null and std.mem.eql(u8, old.?, rust)) return;
         return cwd.writeFile(io, .{ .sub_path = out, .data = rust });
@@ -280,6 +280,21 @@ fn browserFonts(arena: std.mem.Allocator, io: std.Io, fonts: []const capabilitie
         try css.print(arena, "@font-face {{ font-family: \"{s}\"; src: url(\"fonts/{s}\") format(\"{s}\"); font-weight: {d}; font-style: {s}; font-display: swap; }}\n", .{ f.family, name, f.format(), f.weight, @tagName(f.style) });
     }
     return css.items;
+}
+
+/// `links()` for a tui app's host crate, after its commands: where its
+/// links may go, from `[capabilities.links]` (ADR 0027, amendment "links
+/// and images"), for `App::on_link`.
+fn tuiLinks(arena: std.mem.Allocator, manifest: capabilities.Manifest) ![]const u8 {
+    return try std.fmt.allocPrint(arena,
+        \\
+        \\/// Where the app's links may go, from [capabilities.links] in punk.toml (ADR 0027):
+        \\/// `App::new(folder, clock).on_link(links(), |url| ...)` opens the ones it allows.
+        \\pub fn links() -> ::punk_tui::Links {{
+        \\    ::punk_tui::Links::new(&{s}, {})
+        \\}}
+        \\
+    , .{ try originList(arena, manifest.links orelse &.{}), manifest.mailto });
 }
 
 /// The files of `[assets] dir` in build/assets/, by the same path (ADR 0027,
@@ -498,6 +513,8 @@ test "a browser app's allowed origins reach its policy and start.mjs" {
     const pictures = try capabilities.parseManifest(arena, "[app]\nplatform = \"browser\"\n[capabilities.images]\nallow = [\"https://Crests.example.com\", \"http://localhost:9000\"]\n", &problem);
     try std.testing.expect(std.mem.find(u8, try browserPolicy(arena, pictures), "img-src 'self' https://crests.example.com http://localhost:9000;") != null);
     try std.testing.expectEqualStrings("[\"https://crests.example.com\", \"http://localhost:9000\"]", try originList(arena, pictures.images.?));
+    const terminal = try capabilities.parseManifest(arena, "[app]\nplatform = \"tui\"\n[capabilities.links]\nallow = [\"https://a.example\"]\nmailto = true\n", &problem);
+    try std.testing.expect(std.mem.find(u8, try tuiLinks(arena, terminal), "::punk_tui::Links::new(&[\"https://a.example\"], true)") != null);
     try std.testing.expect(imageMagic("png", "\x89PNG\r\n\x1a\nrest"));
     try std.testing.expect(!imageMagic("png", "GIF89a"));
     try std.testing.expect(imageMagic("jpeg", "\xff\xd8\xff\xe0"));

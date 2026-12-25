@@ -102,6 +102,27 @@ Element(msg) := [
     paragraph : List(Element(msg)), List(Element.Attribute(msg)) -> Element(msg)
     paragraph = |children, attrs| Node(4, attrs, children, "")
 
+    ## A link: its label, and the address it goes to (ADR 0027, amendment
+    ## "links and images"). The address is a fragment route (`#/teams/3`),
+    ## a page of the app's own site (`/help`), `mailto:...` when punk.toml
+    ## says `mailto = true`, or an `https://` address whose origin is in
+    ## `[capabilities.links] allow`. Any other address leaves the label as
+    ## text. In the terminal, Enter on a link hands its address to the
+    ## program that runs the app.
+    link : { label : Element(msg), url : Str }, List(Element.Attribute(msg)) -> Element(msg)
+    link = |config, attrs| Node(12, List.append(attrs, Plain(67, 0, 0, config.url)), [config.label], "")
+
+    ## A link that opens in a new tab of the browser.
+    new_tab_link : { label : Element(msg), url : Str }, List(Element.Attribute(msg)) -> Element(msg)
+    new_tab_link = |config, attrs| Node(12, List.append(attrs, Plain(67, 1, 0, config.url)), [config.label], "")
+
+    ## An image: a file of `[assets]` (`assets/flags/nl.svg`) or an
+    ## `https://` address whose origin is in `[capabilities.images] allow`.
+    ## The description is for screen readers and for the terminal, which
+    ## draws it in place of the image; `""` marks a decorative image.
+    image : { description : Str, src : Str }, List(Element.Attribute(msg)) -> Element(msg)
+    image = |config, attrs| Node(13, List.concat(attrs, [Plain(68, 0, 0, config.src), Plain(69, 0, 0, config.description)]), [], "")
+
     ## A column definition for `Element.table`.
     Column(record, msg) : { header : Element(msg), view : record -> Element(msg), width : Element.Length }
 
@@ -405,11 +426,12 @@ Element(msg) := [
     ## its kind, its number of children, its number of attributes and its
     ## text), the attributes of all nodes in the same order, and the handlers
     ## that event attributes point to by index. The format is version 4 of
-    ## ADR 0027 (4 adds the text input tags 65 and 66, #365):
+    ## ADR 0027 (4 adds the text input tags 65 and 66, #365, and links and
+    ## images, #364):
     ##
     ## - kinds: 0 none, 1 el, 2 row, 3 column, 4 paragraph, 5 text,
     ##   6 button, 7 text input, 8 checkbox, 9 table, 10 nearby,
-    ##   11 wrapped row;
+    ##   11 wrapped row, 12 link, 13 image;
     ## - attribute tags: see `platforms/tui/host/src/frame.rs`.
     frame : Element(msg) -> { attrs : List({ a : I64, b : I64, tag : U8, text : Str }), handlers : List(Element.Handler(msg)), nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }), version : U64 }
     frame = |element| {

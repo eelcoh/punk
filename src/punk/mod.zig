@@ -1182,17 +1182,17 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
             error.OutOfMemory => return error.OutOfMemory,
             // The build reports it (P502).
             error.Invalid => return .{
-                .json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), &.{}, null, &.{}, reader.punk_version),
+                .json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), &.{}, null, &.{}, reader.punk_version, .{}),
                 .starter = null,
                 .unused = &.{},
                 .queries = queries.items,
                 .located = located.items,
             },
         };
-        const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), parsed.limits, parsed.http, parsed.packages, reader.punk_version);
+        const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), parsed.limits, parsed.http, parsed.packages, reader.punk_version, .{ .links = parsed.links, .mailto = parsed.mailto, .images = parsed.images });
         return .{ .json = json, .starter = null, .unused = try capabilities.unused(arena, parsed, summary), .queries = queries.items, .located = located.items };
     }
-    const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), &.{}, null, &.{}, reader.punk_version);
+    const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), &.{}, null, &.{}, reader.punk_version, .{});
     const stem = std.fs.path.stem(std.fs.path.basename(dir));
     return .{ .json = json, .starter = try capabilities.starter(arena, if (stem.len > 0 and !std.mem.eql(u8, stem, ".")) stem else "app", summary), .unused = &.{}, .queries = queries.items, .located = located.items };
 }

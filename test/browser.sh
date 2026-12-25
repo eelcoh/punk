@@ -64,6 +64,7 @@ build test/browser/dialogs dialogs
 build test/browser/nav nav
 build test/browser/storage storage
 build test/browser/fonts fonts
+build test/browser/links links
 # Images from the page's own origin ([assets]) and nowhere else (#364).
 grep -q "img-src 'self';" "$work/fonts/build/index.html" || fail "the fonts fixture's page doesn't allow img-src 'self' only"
 build examples/markdown-preview markdown
@@ -148,6 +149,31 @@ cp -R test/browser/fonts "$work/fonts-fake"
 echo "<script>" > "$work/fonts-fake/fonts/PunkTest.woff2"
 if (cd "$work/fonts-fake" && "$punk" build > "$work/fonts-fake.log" 2>&1); then fail "a file that isn't a font passed punk build"; fi
 grep -q "is not a woff2 font file" "$work/fonts-fake.log" || fail "a file that isn't a font should be refused: $(cat "$work/fonts-fake.log")"
+# The links fixture as punk build wrote it (#364), under its own policy:
+# its assets copied, and its image origins in img-src.
+[ -s "$work/links/build/assets/flags/nl.svg" ] || fail "punk build didn't copy [assets] into build/assets/"
+grep -q "img-src 'self' https://crests.example.com;" "$work/links/build/index.html" || fail "the links fixture's page doesn't allow its image origins"
+grep -q 'links: \["https://en.wikipedia.org"\], mailto: true, images: \["https://crests.example.com"\]' "$work/links/build/start.mjs" || fail "start.mjs doesn't pass the links fixture's links and images"
+cp -R "$work/links/build" "$site/links-app"
+sed -i.orig -e 's#</head>#<script type="module" src="../check.mjs"></script></head>#' -e 's#<body>#<body><pre id="verdict">RUNNING</pre>#' "$site/links-app/index.html"
+# A literal URL punk.toml doesn't allow is P501, for links and for images.
+p501() {
+    rm -rf "$work/links-p501"
+    cp -R test/browser/links "$work/links-p501"
+    rm -rf "$work/links-p501/build"
+    sed -i.orig "$1" "$work/links-p501/src/Main.punk"
+    if (cd "$work/links-p501" && "$punk" build > "$work/links-p501.log" 2>&1); then fail "$2 passed punk build"; fi
+    grep -q "P501" "$work/links-p501.log" || fail "$2 should be P501: $(cat "$work/links-p501.log")"
+}
+p501 's#"\#/home"#"javascript:alert(1)"#' "a javascript: link"
+p501 's#"https://en.wikipedia.org/wiki/Punk_rock"#"https://evil.example/"#' "a link to an origin outside allow"
+p501 's#"assets/flags/nl.svg"#"/assets/flags/nl.svg"#' "an image path with a / in front"
+p501 's#"assets/flags/nl.svg"#"https://evil.example/nl.svg"#' "an image from an origin outside allow"
+cp -R test/browser/links "$work/links-nomail"
+rm -rf "$work/links-nomail/build"
+sed -i.orig 's#^mailto = true##' "$work/links-nomail/punk.toml"
+if (cd "$work/links-nomail" && "$punk" build > "$work/links-nomail.log" 2>&1); then fail "a mailto: link without mailto = true passed punk build"; fi
+grep -q "add 'mailto = true' under \[capabilities.links\]" "$work/links-nomail.log" || fail "a mailto: link needs mailto = true: $(cat "$work/links-nomail.log")"
 # examples/tutorial/bookshelf as the tutorial serves it: build/ with the
 # example's api/ beside it, on its own origin, under its own policy.
 port3=$(free_port)
@@ -198,6 +224,9 @@ $(cat "$work/console.log")"
 verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/fonts-app/index.html?suite=fonts" "$work/profile-fonts" 2> "$work/console.log") ||
     fail "fonts: $verdict
 $(cat "$work/console.log")"
+verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/links-app/index.html?suite=links" "$work/profile-links" 2> "$work/console.log") ||
+    fail "links: $verdict
+$(cat "$work/console.log")"
 verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port3/index.html?suite=bookshelf" "$work/profile-bookshelf" 2> "$work/console.log") ||
     fail "bookshelf: $verdict
 $(cat "$work/console.log")"
@@ -205,4 +234,4 @@ verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/http-app/i
     fail "http: $verdict
 $(cat "$work/console.log")"
 size=$(wc -c < "$work/counter/build/app.wasm")
-echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, nested-edit, layout, text-inputs, styling and time, HTTP requests, fragment routes and scrolling, storage, the app's own fonts, Markdown, the bookshelf example, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"
+echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, nested-edit, layout, text-inputs, styling and time, HTTP requests, fragment routes and scrolling, storage, the app's own fonts, links and images, Markdown, the bookshelf example, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"

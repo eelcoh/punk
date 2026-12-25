@@ -186,6 +186,22 @@ sim.key('s').keys("/guin");
 assert!(sim.screen().contains("Library · 2 of 6"));
 ```
 
+A link (`Element.link`, `newTabLink`) is underlined and takes focus. Enter
+or Space on it hands its URL to the program, which opens it as it sees fit,
+but only an `https://` URL whose origin is in `[capabilities.links] allow`,
+or `mailto:` with `mailto = true` (ADR 0027, amendment "links and images").
+`links()` in the generated `commands.rs` is that list:
+
+```rust
+let app = init(folder, clock).on_link(links(), |url| {
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+});
+```
+
+A fragment route or a path of a web site has no meaning in a terminal, so
+those links do nothing; nor does any link without `on_link`. An image
+(`Element.image`) draws its description.
+
 Examples:
 
 - `examples/counter/`: the counter above, with `src/Main.punk` and

@@ -547,6 +547,30 @@ else
     failed=$((failed + 1))
 fi
 
+# packages/json/published.txt pins the published eelcoh/punk-json release
+# bundle; fail if packages/json/ drifts from that bundle (#113).
+json_bundle_dir="$work/json-bundle"
+mkdir -p "$json_bundle_dir"
+published_url=$(tr -d '\r\n' < packages/json/published.txt)
+published_bundle=$(basename "$published_url")
+if "$roc" bundle --output-dir "$json_bundle_dir" packages/json/main.roc >"$work/json-bundle.out" 2>&1; then
+    actual_bundle=$(cd "$json_bundle_dir" && ls -- *.tar.zst)
+    if [ "$actual_bundle" = "$published_bundle" ]; then
+        echo "ok   packages/json bundle matches published punk-json"
+        passed=$((passed + 1))
+    else
+        echo "FAIL packages/json bundle drifted from packages/json/published.txt:"
+        echo "     actual:    $actual_bundle"
+        echo "     published: $published_bundle"
+        echo "     sync packages/json/ to eelcoh/punk-json, tag a release, and update packages/json/published.txt"
+        failed=$((failed + 1))
+    fi
+else
+    echo "FAIL packages/json bundle failed:"
+    cat "$work/json-bundle.out" | sed 's/^/     /'
+    failed=$((failed + 1))
+fi
+
 [ "$update" = yes ] && exit 0
 echo
 echo "$passed passed, $failed failed"

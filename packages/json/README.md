@@ -56,3 +56,32 @@ and a server handles a request on a 256 KiB stack: without the limit an
 800-byte body of `[[[[...` would overflow it and stop the server.
 
 `examples/json/json.punk` shows all of it and is a golden test.
+
+## Using from another package
+
+Apps keep `Json` automatically without listing it. Another punk package that
+needs JSON depends on the published [`eelcoh/punk-json`](https://github.com/eelcoh/punk-json)
+release by URL and hash (pinned in `packages/json/published.txt`):
+
+```toml
+[packages]
+Json = "https://github.com/eelcoh/punk-json/releases/download/v1.0.0/FA8DK1AmiXSuYnfanj9Po5aqmhAhgmksmj7Z9uZSjZyT.tar.zst"
+```
+
+## Publishing updates
+
+`packages/json/` in this repository is the single source of truth;
+`eelcoh/punk-json` is built from it using the `punk new package` release
+workflow. `test/golden.sh` checks that `punk bundle packages/json/main.roc`
+matches the bundle filename in `packages/json/published.txt`.
+
+After changing `Value.punk`, `Decode.punk`, or `Encode.punk` here:
+
+1. Copy the updated `.punk` files verbatim into `src/` of `eelcoh/punk-json`
+   (and regenerate `src/main.roc` with `punk check --schema punk.toml` if
+   `exposes` changed).
+2. Run `punk bump`, commit, tag `v<version>`, and push `main` and the tag.
+   `.github/workflows/release.yml` runs `punk bump --check`, `punk fmt --check`,
+   `punk test test/PackageTest.punk`, `punk bundle`, and creates the release.
+3. Update `packages/json/published.txt`, this README, and `src/punk/llms.in.md`
+   (then run `python3 src/punk/gen_llms.py`) with the new release URL.

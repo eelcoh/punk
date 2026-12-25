@@ -485,8 +485,13 @@ source-dir = "src"
 exposes = ["Greeting"]
 
 [packages]
-Json = "src/vendor/json/main.roc"
+Json = "https://github.com/eelcoh/punk-json/releases/download/v1.0.0/FA8DK1AmiXSuYnfanj9Po5aqmhAhgmksmj7Z9uZSjZyT.tar.zst"
 ```
+
+Apps get `Json` automatically without listing it. Packages that need JSON
+depend on [`eelcoh/punk-json`](https://github.com/eelcoh/punk-json) by its
+release URL (built from `packages/json/` using the `punk new package` release
+workflow; `test/golden.sh` checks it against `packages/json/published.txt`).
 
 `punk check --schema punk.toml` generates `src/main.roc` next to the
 modules. Its paths are relative to that header. The compiler checks that

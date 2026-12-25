@@ -4334,8 +4334,10 @@ test "capabilities: TUI host commands in [tui.commands] (ADR 0028)" {
     // A browser app may reach origins (ADR 0030), and nothing else of the
     // server's, and can pick its build mode.
     const parse = @import("capabilities.zig").parseManifest;
-    try std.testing.expectError(error.Invalid, parse(a, "[app]\nplatform = \"browser\"\n\n[capabilities]\nclock = true\n", &problem));
-    try std.testing.expect(std.mem.find(u8, problem.message, "a browser app's [capabilities] has only storage") != null);
+    try std.testing.expectError(error.Invalid, parse(a, "[app]\nplatform = \"browser\"\n\n[capabilities]\nrandom = true\n", &problem));
+    try std.testing.expect(std.mem.find(u8, problem.message, "a browser app's [capabilities] has only clock and storage") != null);
+    // A page may read the time and its zone (#470).
+    try std.testing.expect((try parse(a, "[app]\nplatform = \"browser\"\n\n[capabilities]\nclock = true\n", &problem)).clock);
     try std.testing.expectEqual(@as(u32, 4), problem.line);
     // The browser's storage is a browser app's, and only when asked for.
     try std.testing.expect((try parse(a, "[app]\nplatform = \"browser\"\n\n[capabilities]\nstorage = true\n", &problem)).storage);
@@ -7231,6 +7233,41 @@ fn expectHas(text: []const u8, part: []const u8) !void {
     if (std.mem.find(u8, text, part) == null) {
         std.debug.print("no {s} in:\n{s}\n", .{ part, text });
         return error.TestUnexpectedResult;
+    }
+}
+
+test "Time.here needs clock = true, in the terminal and the browser (#365, #470)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const app =
+        \\module App exposing (main)
+        \\
+        \\import Platform.Time as Time
+        \\
+        \\type Msg
+        \\    = GotZone Time.Zone
+        \\
+        \\here : Cmd Msg
+        \\here =
+        \\    Time.here GotZone
+        \\
+        \\hour : Time.Zone -> Int
+        \\hour zone =
+        \\    Time.toHour zone (Time.millisToPosix 0)
+        \\
+    ;
+    inline for (.{ "tui", "browser" }) |platform| {
+        const without = "[app]\nplatform = \"" ++ platform ++ "\"\nmain = \"App.punk\"\n";
+        const fs = Files{ .entries = &.{ .{ platform ++ "/punk.toml", without }, .{ platform ++ "/App.punk", app } } };
+        try std.testing.expectError(error.ParseError, mod.toRocWith(a, platform ++ "/App.punk", app, .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read }));
+        const msg = (try mod.syntaxError(a, platform ++ "/App.punk")).?;
+        try std.testing.expect(std.mem.find(u8, msg, "P501:") != null);
+        try std.testing.expect(std.mem.find(u8, msg, "Time.here") != null);
+        const with = without ++ "\n[capabilities]\nclock = true\n";
+        const fs2 = Files{ .entries = &.{ .{ platform ++ "2/punk.toml", with }, .{ platform ++ "2/App.punk", app } } };
+        const out = try mod.toRocWith(a, platform ++ "2/App.punk", app, .{ .ctx = @ptrCast(@constCast(&fs2)), .read = Files.read });
+        try std.testing.expect(std.mem.find(u8, out, "Time.here(") != null);
     }
 }
 

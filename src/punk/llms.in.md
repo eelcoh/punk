@@ -527,6 +527,7 @@ use the bundle's URL.
 | `Html`, `Browser` | use the CLI, server or TUI platforms for app APIs. The browser counter exercises the Wasm host as a spike. See [ADR 0007](https://github.com/eelcoh/punk/blob/main/docs/adr/0007-browser-webassembly.md). |
 | `Cmd`, `Sub`, `Browser.element` | the tui platform: `init`, `update`, `view`, `subscriptions`, `Cmd` and `Sub` (see "The tui platform") |
 | `port`, `Task` | effects are `!` functions |
+| `Time.here` gives the current offset only | `Time.here` gives the zone's offsets 1970-2100 with its summer time, so `toHour zone t` is right for a `t` in winter seen in summer; needs `clock = true` |
 | `type alias Model = {...}` | same |
 | `/=` | same (`!=` works too; write `/=`) |
 | `compare "a" "b"`, `"a" < "b"` | `String.compare "a" "b"` (`compare`, `<`, `>`, `min`, `max` are for numbers; `String.compare` uses UTF-8 byte order — not locale collation: `"é"` sorts after `"z"`, uppercase before lowercase) |
@@ -1494,6 +1495,9 @@ keeps its DOM element (and focus) when it moves.
 `Platform.Cmd` has `Cmd.none`, `Cmd.batch`, `Cmd.focus "id"`,
 `Cmd.blur`, `Cmd.scrollToTop` and `Cmd.scrollTo "id"` (no-ops in the
 terminal); `Platform.Sub` has `Sub.onKey` and `Clock.every`.
+`Platform.Time` is the terminal's (`Time.here`, `toHour zone posix`, ...):
+the page's zone, with `clock = true` under `[capabilities]`, the only other
+capability a browser app may have.
 
 Routes are the URL's fragment (`#/matches/12`), through `Platform.Nav`
 instead of Elm's `Browser.application`:
@@ -1576,8 +1580,8 @@ past a key of 256 bytes, a value of 64 KiB or 1 MiB for the app in all,
 and `Err Storage.Unavailable` when the browser refuses. Values are text:
 store JSON and decode it again. Keys are the app's own (the page stores
 them under `punk:<app name>:`). Without `storage = true`, a use of
-`Storage` is P501. A browser app has no other `[capabilities]` and no
-`[limits]`. `punk build`
+`Storage` is P501. Besides `storage` and `clock` (for `Clock.every` and
+`Time.here`), a browser app has no `[capabilities]`, and no `[limits]`. `punk build`
 writes `build/` with `app.wasm`, `index.html` (with a strict
 Content-Security-Policy), `_headers` (the same policy as HTTP headers, for
 Netlify and Cloudflare Pages), `start.mjs`, `browser.mjs` and `browser.css`:
@@ -1667,6 +1671,13 @@ File.read : Str -> (Result Str Str -> msg) -> Cmd msg -- only in the app's folde
 File.list : Str -> (Result (List Str) Str -> msg) -> Cmd msg -- "" is the folder; folders end in /
 Clock.now : (Int -> msg) -> Cmd msg -- milliseconds since 1970
 Clock.every : Int -> (Int -> msg) -> Sub msg -- every this many milliseconds, with the time
+Time.here : (Time.Zone -> msg) -> Cmd msg -- the zone, with its summer time 1970-2100; needs clock = true (tui and browser)
+Time.utc : Time.Zone
+Time.customZone : Int -> List { start : Int, offset : Int } -> Time.Zone -- minutes; the changes newest first, as Elm
+Time.millisToPosix : Int -> Time.Posix -- and Time.posixToMillis
+Time.toYear, Time.toDay, Time.toHour, Time.toMinute, Time.toSecond, Time.toMillis : Time.Zone -> Time.Posix -> Int
+Time.toMonth : Time.Zone -> Time.Posix -> Time.Month -- Jan .. Dec
+Time.toWeekday : Time.Zone -> Time.Posix -> Time.Weekday -- Mon .. Sun; names in the app's language are the app's
 Cmd.focus : Str -> Cmd msg -- focus the element with this Element.id
 Cmd.blur : Cmd msg
 -- Host commands (ADR 0028): work the program that runs the app does; JSON text both ways.

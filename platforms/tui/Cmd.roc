@@ -77,6 +77,10 @@ Cmd(msg) := [None, Quit, Focus(Str), Blur, Batch(List(Cmd(msg))), Work({ name : 
     work : Str, Str, Str, (U8, Str -> [Msg(msg), Skip]) -> Cmd(msg)
     work = |name, arg, key, reply| Work({ name, arg, key, reply })
 
+    ## The zone the program gives the app, as text (for `Time.here`).
+    zone : (Str -> msg) -> Cmd(msg)
+    zone = |to_msg| Work({ name: ":zone", arg: "", key: "", reply: |phase, text| if phase == 0 Skip else Msg(to_msg(text)) })
+
     ## Stop the job with this key (see `Command.cancel`).
     cancel : Str -> Cmd(msg)
     cancel = |key| Cancel(key)

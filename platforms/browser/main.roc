@@ -7,7 +7,7 @@ platform ""
             subscriptions : model -> Sub(msg),
         }
     }
-    exposes [Browser, Cmd, Sub, Clock, Element, Font, Background, Border, Events, Input, Http, RemoteData, Nav, Storage]
+    exposes [Browser, Cmd, Sub, Clock, Element, Font, Background, Border, Events, Input, Http, RemoteData, Nav, Storage, Time]
     packages {}
     provides {
         "roc_browser_init": init_for_host,
@@ -35,6 +35,7 @@ import Http
 import RemoteData
 import Nav
 import Storage
+import Time
 
 ## The app as the host holds it between calls: its model, and the handlers
 ## of the frame on the page (ADR 0027). The page names a handler by its

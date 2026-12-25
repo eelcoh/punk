@@ -61,7 +61,7 @@ headless Chrome.
    before sending (an origin not in `allow`, a `Cookie` or other header
    the browser forbids, more than 64 at once); redirects fail as
    `NetworkError`, so call the final URL. No `[limits]`; the only other
-   capability is storage (step 9).
+   capabilities are storage (step 9) and the clock (step 8).
 8. **Routes.** `import Platform.Nav as Nav`. Subscribe with
    `Nav.onFragment Route`: the app gets the fragment (`"/matches/12"` for
    `#/matches/12`, decoded) at the start and after every change, the back
@@ -70,7 +70,12 @@ headless Chrome.
    somewhere with `Nav.push "/matches/12"` (a button is the link),
    `Nav.replace` or `Nav.back`. `Cmd.scrollToTop` and
    `Cmd.scrollTo "id"` scroll. `Cmd.focus`, `Cmd.blur`, `Sub.onKey` and
-   `Clock.every` are the rest of the platform.
+   `Clock.every` are the rest of the platform. For times on the wall
+   (a match at 20:45), ask `Time.here GotZone` in `init`, keep the
+   `Time.Zone` in the model, and show `Time.toHour zone posix` and so on;
+   the zone knows summer time. Both need `clock = true` under
+   `[capabilities]`. Weekday and month names are yours, in the page's
+   language: a `case` on `Time.Mon` ... and `Time.Jan` ....
 9. **Storage.** `import Platform.Storage as Storage` and
    `storage = true` under `[capabilities]`. `Storage.get "key" Got` gives
    `Got (Maybe Str)` (`Nothing` also when the browser stores nothing),

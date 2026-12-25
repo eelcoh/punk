@@ -169,6 +169,15 @@ function run(module, root, options) {
   page.request = (arg) => http.start(arg);
   const store = storage(doc.defaultView, options.storage ?? null, (id, outcome, body) => send(STEP.REPLY, `${id} ${outcome} 0`, body));
   page.store = store;
+  // `Time.here` (#365): the page's zone, answered after the step that asked.
+  page.zone = (arg) => {
+    const id = /^\d+/.exec(arg);
+    if (id === null) return;
+    const text = zoneText(doc.defaultView.Date);
+    doc.defaultView.setTimeout(() => {
+      if (!stopped) send(STEP.REPLY, `${Number(id[0])} 0 0`, text);
+    }, 0);
+  };
   const nav = fragments(doc.defaultView, (fragment) => send(STEP.FRAGMENT, "0", fragment));
   page.nav = nav;
   let frame = 0;
@@ -580,6 +589,42 @@ function storage(win, prefix, reply) {
       stopped = true;
     },
   };
+}
+
+/**
+ * The page's zone as `Time.here` reads it: the offset before 1970 in
+ * minutes east of UTC, then `start offset` for each change of it up to
+ * 2100, newest first (`start` in minutes since 1970). The browser knows the
+ * offset of any moment; the changes are found by looking once a month and
+ * searching to the minute between two months that differ.
+ */
+export function zoneText(DateType) {
+  const offsetAt = (minutes) => -new DateType(minutes * 60000).getTimezoneOffset();
+  const end = Date.UTC(2100, 0, 1) / 60000;
+  const eras = [];
+  let at = 0;
+  let offset = offsetAt(0);
+  const first = offset;
+  while (at < end) {
+    const next = Math.min(at + 28 * 1440, end);
+    const there = offsetAt(next);
+    if (there !== offset) {
+      // The first minute after `at` with another offset.
+      let low = at;
+      let high = next;
+      while (high - low > 1) {
+        const mid = Math.floor((low + high) / 2);
+        if (offsetAt(mid) === offset) low = mid;
+        else high = mid;
+      }
+      offset = offsetAt(high);
+      eras.push(`${high} ${offset}`);
+      at = high;
+    } else {
+      at = next;
+    }
+  }
+  return [String(first), ...eras.reverse()].join(" ");
 }
 
 /** A command that is answered, as `step` in `main.roc` writes it: `id`, then its texts. */
@@ -1522,6 +1567,8 @@ class Page {
       this.request?.(cmd.arg);
     } else if (cmd.kind >= 11 && cmd.kind <= 13) {
       this.store?.command(cmd.kind, cmd.arg);
+    } else if (cmd.kind === 14) {
+      this.zone?.(cmd.arg);
     } else if (cmd.kind >= 6 && cmd.kind <= 8) {
       this.nav?.command(cmd.kind, cmd.arg);
     } else if (cmd.kind === 9) {

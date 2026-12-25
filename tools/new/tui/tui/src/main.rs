@@ -15,8 +15,10 @@ fn colors() -> punk_tui::Colors {
     punk_tui::Colors::detect_env(no_color.as_deref(), colorterm.as_deref(), term.as_deref())
 }
 
-/// The zone of this machine, for `Time.here`: the one `TZ` names (under
-/// `/usr/share/zoneinfo`), else `/etc/localtime`; UTC when neither reads as one.
+/// The zone of this machine, for `Time.here`: the one `TZ` names, else `/etc/localtime`; UTC
+/// when neither reads as one. A name such as `Europe/Amsterdam` is read under
+/// `/usr/share/zoneinfo`; an absolute path (`TZ=:/etc/zone`) is read as it is, as glibc does.
+/// The variable is the user's own, and its bytes only ever become a zone.
 fn zone() -> punk_tui::Zone {
     let path = match std::env::var("TZ") {
         Ok(name) if !name.is_empty() => {

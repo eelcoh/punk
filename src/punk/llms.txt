@@ -528,6 +528,7 @@ use the bundle's URL.
 | `Html`, `Browser` | use the CLI, server or TUI platforms for app APIs. The browser counter exercises the Wasm host as a spike. See [ADR 0007](https://github.com/eelcoh/punk/blob/main/docs/adr/0007-browser-webassembly.md). |
 | `Cmd`, `Sub`, `Browser.element` | the tui platform: `init`, `update`, `view`, `subscriptions`, `Cmd` and `Sub` (see "The tui platform") |
 | `port`, `Task` | effects are `!` functions |
+| `Time.here` gives the current offset only | `Time.here` gives the zone's offsets 1970-2100 with its summer time, so `toHour zone t` is right for a `t` in winter seen in summer; needs `clock = true` |
 | `type alias Model = {...}` | same |
 | `/=` | same (`!=` works too; write `/=`) |
 | `compare "a" "b"`, `"a" < "b"` | `String.compare "a" "b"` (`compare`, `<`, `>`, `min`, `max` are for numbers; `String.compare` uses UTF-8 byte order — not locale collation: `"é"` sorts after `"z"`, uppercase before lowercase) |

@@ -27,9 +27,9 @@ use ambit_tui::{Buffer, Cmd, Event, Key, KeyCode, Rect};
 
 mod colors;
 pub mod commands;
-mod zone;
 pub mod frame;
 mod render;
+mod zone;
 pub use colors::Colors;
 pub use commands::{Cancel, Handlers, Job, NoCommands};
 pub use frame::Frame;

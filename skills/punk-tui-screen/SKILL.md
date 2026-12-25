@@ -61,7 +61,9 @@ models.
 6. **Check.** Run the skill `punk-check-loop` until it is clean.
 7. **Test.** Drive the app on ambit's sim terminal. Send keys, then assert
    on the rendered screen text. The generated simulator tests live in
-   `.punk/host/tests/`. Run `punk test` from the project directory. Existing
+   `.punk/host/tests/`. In the sim, `Time.here` answers UTC unless the test
+   gives one (`app.with_zone(&Zone { offset: 60, eras: vec![] })`), so
+   assert on UTC times or pass one. Run `punk test` from the project directory. Existing
    projects with a `tui/` host can use the same command.
 
 ## Rules

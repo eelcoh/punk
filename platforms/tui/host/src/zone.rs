@@ -24,7 +24,7 @@ impl Zone {
     pub fn from_tzif(bytes: &[u8]) -> Option<Self> {
         let first = Header::read(bytes)?;
         let (header, body, wide) = if first.version >= b'2' {
-            let rest = bytes.get(first.len(4)..)?;
+            let rest = bytes.get(first.len(4)?..)?;
             (Header::read(rest)?, &rest[44..], true)
         } else {
             (first, &bytes[44..], false)
@@ -52,9 +52,12 @@ impl Zone {
         let standard = (0..header.typecnt)
             .find(|&i| types.get(i * 6 + 4) == Some(&0))
             .unwrap_or(0);
-        let mut zone = Zone { offset: offset_of(standard).unwrap_or(0) / 60, eras };
+        let mut zone = Zone {
+            offset: offset_of(standard).unwrap_or(0) / 60,
+            eras,
+        };
         if wide {
-            let footer_at = header.len(8) - 44;
+            let footer_at = header.len(8)? - 44;
             if let Some(footer) = body.get(footer_at..)
                 && let Some(text) = footer
                     .strip_prefix(b"\n")
@@ -78,7 +81,11 @@ impl Zone {
             return;
         };
         let last = self.eras.last().map_or(i64::MIN, |&(s, _)| s);
-        let first_year = if last == i64::MIN { 1970 } else { year_of(last) };
+        let first_year = if last == i64::MIN {
+            1970
+        } else {
+            year_of(last)
+        };
         for year in first_year..UNTIL_YEAR {
             // On standard time, summer time starts; on summer time, it ends.
             let on = day_of(year, &dst.start) * 1440 + dst.start.minutes - rule.std_offset;
@@ -139,14 +146,19 @@ impl Header {
     }
 
     /// The header and its data block, with times `width` bytes wide.
-    fn len(&self, width: usize) -> usize {
-        44 + self.timecnt * width
-            + self.timecnt
-            + self.typecnt * 6
-            + self.charcnt
-            + self.leapcnt * (width + 4)
-            + self.isstdcnt
-            + self.isutcnt
+    /// `None` when the counts add up past the address space (on a 32-bit machine).
+    fn len(&self, width: usize) -> Option<usize> {
+        [
+            Some(44),
+            self.timecnt.checked_mul(width + 1),
+            self.typecnt.checked_mul(6),
+            Some(self.charcnt),
+            self.leapcnt.checked_mul(width + 4),
+            Some(self.isstdcnt),
+            Some(self.isutcnt),
+        ]
+        .into_iter()
+        .try_fold(0usize, |sum, n| sum.checked_add(n?))
     }
 }
 
@@ -178,7 +190,10 @@ impl Rule {
         let (std_west, after) = clock(rest)?;
         rest = after;
         if rest.is_empty() {
-            return Some(Rule { std_offset: -std_west, dst: None });
+            return Some(Rule {
+                std_offset: -std_west,
+                dst: None,
+            });
         }
         rest = skip_name(rest)?;
         let (dst_west, after) = if rest.starts_with(',') {
@@ -189,7 +204,14 @@ impl Rule {
         let mut parts = after.strip_prefix(',')?.split(',');
         let start = When::parse(parts.next()?)?;
         let end = When::parse(parts.next()?)?;
-        Some(Rule { std_offset: -std_west, dst: Some(Dst { offset: -dst_west, start, end }) })
+        Some(Rule {
+            std_offset: -std_west,
+            dst: Some(Dst {
+                offset: -dst_west,
+                start,
+                end,
+            }),
+        })
     }
 }
 
@@ -208,7 +230,12 @@ impl When {
             None => 120,
         };
         ((1..=12).contains(&month) && (1..=5).contains(&week) && (0..=6).contains(&weekday))
-            .then_some(When { month, week, weekday, minutes })
+            .then_some(When {
+                month,
+                week,
+                weekday,
+                minutes,
+            })
     }
 }
 
@@ -217,7 +244,9 @@ fn skip_name(text: &str) -> Option<&str> {
     if let Some(rest) = text.strip_prefix('<') {
         return Some(&rest[rest.find('>')? + 1..]);
     }
-    let end = text.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(text.len());
+    let end = text
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(text.len());
     (end >= 3).then(|| &text[end..])
 }
 
@@ -234,6 +263,16 @@ fn clock(text: &str) -> Option<(i64, &str)> {
     let mut parts = digits[..end].split(':');
     let hours: i64 = parts.next()?.parse().ok()?;
     let minutes: i64 = parts.next().map_or(Some(0), |m| m.parse().ok())?;
+    let seconds: i64 = parts.next().map_or(Some(0), |s| s.parse().ok())?;
+    // POSIX: hours up to 167 (a week, for the `/time` of a change), minutes and seconds to 59.
+    // Anything else isn't a rule, so the zone falls back instead of overflowing.
+    if !(0..=167).contains(&hours)
+        || !(0..=59).contains(&minutes)
+        || !(0..=59).contains(&seconds)
+        || parts.next().is_some()
+    {
+        return None;
+    }
     Some((sign * (hours * 60 + minutes), &digits[end..]))
 }
 
@@ -282,7 +321,10 @@ mod tests {
 
     fn amsterdam() -> Zone {
         // CET/CEST with no listed changes: everything from the footer rule.
-        let mut z = Zone { offset: 60, eras: Vec::new() };
+        let mut z = Zone {
+            offset: 60,
+            eras: Vec::new(),
+        };
         z.extend(&Rule::parse("CET-1CEST,M3.5.0,M10.5.0/3").unwrap());
         z
     }
@@ -322,8 +364,78 @@ mod tests {
         assert_eq!(offset(&z, days_from_civil(2026, 1, 15) * 1440), -300);
         assert_eq!(offset(&z, days_from_civil(2026, 7, 15) * 1440), -240);
         // A fixed zone, and an odd one.
-        assert!(Rule::parse("<+0530>-5:30").is_some_and(|r| r.std_offset == 330 && r.dst.is_none()));
+        assert!(
+            Rule::parse("<+0530>-5:30").is_some_and(|r| r.std_offset == 330 && r.dst.is_none())
+        );
         assert!(Rule::parse("nonsense").is_none());
+    }
+
+    /// A small version 2 TZif file: three changes between CET and CEST, then the footer rule.
+    fn sample() -> Vec<u8> {
+        fn header(out: &mut Vec<u8>, version: u8, timecnt: u32, typecnt: u32, charcnt: u32) {
+            out.extend_from_slice(b"TZif");
+            out.push(version);
+            out.extend_from_slice(&[0; 15]);
+            for n in [0, 0, 0, timecnt, typecnt, charcnt] {
+                out.extend_from_slice(&n.to_be_bytes());
+            }
+        }
+        let mut out = Vec::new();
+        // Version 1 block: one type, no changes.
+        header(&mut out, b'2', 0, 1, 4);
+        out.extend_from_slice(&3600i32.to_be_bytes());
+        out.extend_from_slice(&[0, 0]);
+        out.extend_from_slice(b"CET\0");
+        // Version 2 block.
+        header(&mut out, b'2', 3, 2, 9);
+        for at in [1_774_746_000i64, 1_792_890_000, 1_806_195_600] {
+            out.extend_from_slice(&at.to_be_bytes());
+        }
+        out.extend_from_slice(&[1, 0, 1]);
+        out.extend_from_slice(&3600i32.to_be_bytes());
+        out.extend_from_slice(&[0, 0]);
+        out.extend_from_slice(&7200i32.to_be_bytes());
+        out.extend_from_slice(&[1, 4]);
+        out.extend_from_slice(b"CET\0CEST\0");
+        out.extend_from_slice(b"\nCET-1CEST,M3.5.0,M10.5.0/3\n");
+        out
+    }
+
+    #[test]
+    fn odd_bytes_give_a_zone_or_none_and_never_panic() {
+        let mut files = vec![sample()];
+        if let Ok(bytes) = std::fs::read("/usr/share/zoneinfo/Europe/Amsterdam") {
+            files.push(bytes);
+        }
+        let z = Zone::from_tzif(&files[0]).unwrap();
+        // The last listed change starts summer 2027; the rule adds its end, then 2028 to 2099.
+        assert_eq!(z.eras.len(), 3 + 1 + 2 * (2100 - 2028), "{z:?}");
+        for bytes in &files {
+            for end in 0..bytes.len() {
+                let _ = Zone::from_tzif(&bytes[..end]);
+            }
+            // Deterministic byte flips: a linear congruential generator picks place and bits.
+            let mut seed: u64 = 0x5eed;
+            for _ in 0..500 {
+                let mut flipped = bytes.clone();
+                for _ in 0..3 {
+                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    let at = (seed >> 33) as usize % flipped.len();
+                    flipped[at] ^= (seed >> 25) as u8 | 1;
+                }
+                let _ = Zone::from_tzif(&flipped);
+            }
+        }
+    }
+
+    #[test]
+    fn rule_clocks_out_of_range_are_not_rules() {
+        assert!(Rule::parse("X99999999999999999").is_none());
+        assert!(Rule::parse("XXX168").is_none());
+        assert!(Rule::parse("XXX1:60").is_none());
+        assert!(Rule::parse("CET-1CEST,M3.5.0/99999999999999999,M10.5.0/3").is_none());
+        assert!(Rule::parse("XXX167").is_some_and(|r| r.std_offset == -167 * 60));
+        assert!(Rule::parse("<-03>3<-02>,M3.5.0/-2,M10.5.0/-1").is_some());
     }
 
     #[test]

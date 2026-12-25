@@ -536,15 +536,20 @@ impl Painter<'_> {
         for (row, &(first, end)) in lines.iter().enumerate().skip(top).take(rows) {
             let y = content.y + i32::try_from(row - top).unwrap_or(0);
             // Scroll the cursor's line so that the cursor stays in sight.
+            // (From the cursor back, as many characters as fit before it.)
             let mut start = first;
             if row == on {
-                while layout::width(&chars[start..cursor].iter().collect::<String>()) >= w
-                    && start < cursor
-                {
-                    start += 1;
+                start = cursor;
+                let mut used = 0;
+                while start > first {
+                    let wide = layout::width(&chars[start - 1].to_string());
+                    if used + wide >= w {
+                        break;
+                    }
+                    used += wide;
+                    start -= 1;
                 }
-                cursor_x =
-                    content.x + layout::width(&chars[start..cursor].iter().collect::<String>());
+                cursor_x = content.x + used;
                 cursor_y = y;
             }
             let visible: String = chars[start..end].iter().collect();

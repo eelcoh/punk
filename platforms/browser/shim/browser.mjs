@@ -14,7 +14,7 @@
 // `addEventListener`. So the page needs no `unsafe-inline` in its CSP.
 //
 // After every step the app sends a whole frame (ADR 0027's wire format,
-// version 3). The shim checks it (version, bounds, shape) and draws nothing
+// version 4). The shim checks it (version, bounds, shape) and draws nothing
 // of a frame it refuses: it shows an error box instead, and the app keeps
 // running. A crash in the app (an integer overflow, out of memory) stops
 // it: the error box says why.
@@ -22,7 +22,7 @@
 /** The version of the module contract this shim speaks. */
 export const ABI = 1;
 /** The frame format version it reads (`Element.format_version`). */
-export const VERSION = 3;
+export const VERSION = 4;
 export const MAX_NODES = 65536;
 export const MAX_ATTRS = 64;
 export const MAX_TEXT = 64 * 1024;

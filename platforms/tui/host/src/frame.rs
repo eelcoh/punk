@@ -12,7 +12,8 @@
 use ambit_roc_abi::{Element, RocList, RocStr};
 
 /// The format's major version. Bumped when an old host would misread a frame.
-pub const VERSION: u64 = 3;
+/// 4 adds tags 65 and 66 (#365): a host that skipped them would show a password.
+pub const VERSION: u64 = 4;
 /// At most this many nodes in a frame.
 pub const MAX_NODES: usize = 65_536;
 /// At most this many attributes on one node.

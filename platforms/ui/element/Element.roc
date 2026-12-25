@@ -25,7 +25,7 @@ Element(msg) := [
 ].{
 
     ## Something about an element: its size, its look, or what it does.
-    Attribute(msg) : [Plain(U8, I64, I64, Str), Event(U8, Element.Handler(msg)), Nearby(I64, Element(msg))]
+    Attribute(msg) : [Plain(U8, I64, I64, Str), Event(U8, Element.Handler(msg)), Nearby(I64, Element(msg)), State(I64, List({ a : I64, b : I64, tag : U8, text : Str }))]
 
     ## What an event attribute turns into a message: plain (a click), the new
     ## text of an input, the new state of a checkbox, or a key it may use.
@@ -153,6 +153,7 @@ Element(msg) := [
         Plain(tag, a, b, t) => Plain(tag, a, b, t)
         Event(tag, h) => Event(tag, map_handler(h, f))
         Nearby(slot, elem) => Nearby(slot, map(elem, f))
+        State(state, decos) => State(state, decos)
     }
 
     map_handler : Element.Handler(a), (a -> b) -> Element.Handler(b)
@@ -347,6 +348,40 @@ Element(msg) := [
     clip_y : () -> Element.Attribute(msg)
     clip_y = || Plain(17, 2, 0, "")
 
+    # --- States ------------------------------------------------------------
+
+    ## Attributes that apply while the mouse is over the element (the
+    ## browser only), as elm-ui's `mouseOver`. Only decorations count:
+    ## colours, `Border.shadow` and its kin, `Element.alpha`, the font's
+    ## weight, slant and lines. Others are left out.
+    mouse_over : List(Element.Attribute(msg)) -> Element.Attribute(msg)
+    mouse_over = |attrs| State(1, decorations(attrs))
+
+    ## Attributes that apply while the element, or something in it, has the
+    ## focus: in the terminal too.
+    focused : List(Element.Attribute(msg)) -> Element.Attribute(msg)
+    focused = |attrs| State(2, decorations(attrs))
+
+    ## Attributes that apply while the mouse button is down on the element
+    ## (the browser only).
+    mouse_down : List(Element.Attribute(msg)) -> Element.Attribute(msg)
+    mouse_down = |attrs| State(3, decorations(attrs))
+
+    decorations : List(Element.Attribute(msg)) -> List({ a : I64, b : I64, tag : U8, text : Str })
+    decorations = |attrs| List.keep_oks(
+        attrs,
+        |attr| match attr {
+            Plain(tag, x, y, t) =>
+                if decoration(tag) Ok({ a: x, b: y, tag, text: t }) else Err({})
+            _ => Err({})
+        },
+    )
+
+    ## The tags a state may change: alpha 15, font 20-24, background 30,
+    ## border colour 41, shadow 46.
+    decoration : U8 -> Bool
+    decoration = |tag| tag == 15 or (tag >= 20 and tag <= 24) or tag == 30 or tag == 41 or tag == 46
+
     # --- For the other modules of the layer ---------------------------------
 
     ## An attribute with plain values (see the tags in `frame`).
@@ -394,9 +429,10 @@ Element(msg) := [
         Node(kind, attrs, children, t) => {
             split = List.fold(
                 attrs,
-                { regular: [], nearby: [] },
+                { regular: [], nearby: [], extra: 0 },
                 |s, attr| match attr {
                     Nearby(slot, elem) => { ..s, nearby: List.append(s.nearby, { slot, elem }) }
+                    State(_, decos) => { ..s, regular: List.append(s.regular, attr), extra: s.extra + List.len(decos) }
                     _ => { ..s, regular: List.append(s.regular, attr) }
                 },
             )
@@ -406,7 +442,7 @@ Element(msg) := [
                     ..acc,
                     nodes: List.append(
                         acc.nodes,
-                        { attrs: List.len(split.regular), kind, size: List.len(children) + List.len(split.nearby), text: t },
+                        { attrs: List.len(split.regular) + split.extra, kind, size: List.len(children) + List.len(split.nearby), text: t },
                     ),
                 },
                 |a, attr| match attr {
@@ -417,6 +453,15 @@ Element(msg) := [
                         nodes: a.nodes,
                     }
                     Nearby(_, _) => a
+                    # A state is a marker (tag 18: `a` the state, `b` how many follow) and
+                    # the decorations it applies.
+                    State(state, decos) => {
+                        ..a,
+                        attrs: List.concat(
+                            List.append(a.attrs, { a: state, b: List.len(decos).to_i64_wrap(), tag: 18, text: "" }),
+                            decos,
+                        ),
+                    }
                 },
             )
             with_children = List.fold(children, with_attrs, |a, child| encode(child, a))

@@ -66,3 +66,17 @@ fn browser_only_attributes_change_nothing_in_the_terminal() {
     assert_eq!(cell.bg, Color::Reset);
     assert!(cell.modifier.is_empty());
 }
+
+#[test]
+fn focused_decorations_replace_the_reversed_focus() {
+    // The button is the only element that takes focus.
+    let mut sim = start();
+    sim.key(ambit_tui::KeyCode::Tab);
+    let at = find(&sim, "go");
+    let cell = &sim.buffer()[at];
+    assert_eq!(cell.bg, Color::Rgb(0, 128, 0), "{}", sim.screen());
+    assert!(cell.modifier.contains(Modifier::BOLD));
+    assert!(!cell.modifier.contains(Modifier::REVERSED));
+    // `Element.width` is not a decoration: the button keeps its size.
+    assert_eq!(lines(&sim)[at.1 as usize].trim(), "go");
+}

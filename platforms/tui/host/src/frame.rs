@@ -157,6 +157,18 @@ pub mod tag {
     pub const POINTER: u8 = 16;
     /// `a`: 1 clipX, 2 clipY, 3 both (the terminal always clips).
     pub const CLIP: u8 = 17;
+    /// A state (`Element.mouseOver` 1, `focused` 2, `mouseDown` 3) in `a`; the `b` attributes
+    /// after it are the decorations that apply in that state.
+    pub const STATE: u8 = 18;
+
+    /// The tags a state may change: alpha, the font's weight, slant, lines and colour, the
+    /// background, the border's colour and shadows.
+    pub fn decoration(tag: u8) -> bool {
+        matches!(
+            tag,
+            ALPHA | BOLD..=FONT_COLOR | BACKGROUND | BORDER_COLOR | SHADOW
+        )
+    }
     /// The weight: `a` 100 to 900 (0 from an older Element: bold).
     pub const BOLD: u8 = 20;
     pub const ITALIC: u8 = 21;
@@ -207,11 +219,16 @@ pub struct Attr {
     pub text: String,
 }
 
+/// A state (1 mouse over, 2 focused, 3 mouse down) and the decorations that apply in it.
+pub type State = (i64, Vec<Attr>);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
     pub kind: Kind,
     pub text: String,
     pub attrs: Vec<Attr>,
+    /// The decorations of `Element.mouseOver` (1), `focused` (2) and `mouseDown` (3), by state.
+    pub states: Vec<State>,
     pub children: Vec<usize>,
     /// Nearby wrapper nodes attached to this node: `(placement, wrapper_node_index)`.
     pub nearby: Vec<(Placement, usize)>,
@@ -483,6 +500,41 @@ fn path_step(node: &Node) -> usize {
     node.nth
 }
 
+/// A node's attributes without its states, and the states: each marker with the decorations
+/// after it. A count past the node's attributes, a marker inside a state, an unknown state or
+/// an attribute that isn't a decoration refuses the frame.
+fn split_states(i: usize, attrs: Vec<Attr>) -> Result<(Vec<Attr>, Vec<State>), String> {
+    let mut own = Vec::with_capacity(attrs.len());
+    let mut states = Vec::new();
+    let mut rest = attrs.into_iter();
+    while let Some(attr) = rest.next() {
+        if attr.tag != tag::STATE {
+            own.push(attr);
+            continue;
+        }
+        if !(1..=3).contains(&attr.a) {
+            return Err(format!("node {i} has a state {} that isn't one", attr.a));
+        }
+        let count = usize::try_from(attr.b)
+            .map_err(|_| format!("node {i} has a state of {} attributes", attr.b))?;
+        let mut decorations = Vec::with_capacity(count.min(MAX_ATTRS));
+        for _ in 0..count {
+            let d = rest
+                .next()
+                .ok_or_else(|| format!("node {i} has a state with more attributes than it has"))?;
+            if !tag::decoration(d.tag) {
+                return Err(format!(
+                    "node {i} has attribute {} in a state, which isn't a decoration",
+                    d.tag
+                ));
+            }
+            decorations.push(d);
+        }
+        states.push((attr.a, decorations));
+    }
+    Ok((own, states))
+}
+
 fn allowed_children(kind: Kind) -> Option<usize> {
     match kind {
         Kind::None | Kind::Text => Some(0),
@@ -561,6 +613,7 @@ pub fn build(
             });
         }
         next_attr = end;
+        let (own, states) = split_states(i, own)?;
         let parent = open.last().map(|&(p, _)| p);
         let placement = if kind == Kind::Nearby {
             let Some(p) = parent else {
@@ -613,6 +666,7 @@ pub fn build(
             kind,
             text: text.to_string(),
             attrs: own,
+            states,
             children: Vec::new(),
             nearby: Vec::new(),
             parent,
@@ -666,11 +720,63 @@ mod tests {
     }
 
     #[test]
+    fn states_are_kept_apart_from_the_attributes() {
+        let attrs = [
+            (tag::BACKGROUND, 1, 0, ""),
+            (tag::STATE, 2, 2, ""),
+            (tag::BACKGROUND, 2, 0, ""),
+            (tag::BOLD, 700, 0, ""),
+            (tag::STATE, 1, 0, ""),
+            (tag::ID, 0, 0, "x"),
+        ];
+        let tree = build(&[(1, 1, 6, ""), (5, 0, 0, "a")], &attrs).unwrap();
+        let node = &tree[0];
+        assert_eq!(node.attr(tag::BACKGROUND).map(|a| a.a), Some(1));
+        assert_eq!(node.attrs.len(), 2);
+        assert_eq!(node.states.len(), 2);
+        assert_eq!(node.states[0].0, 2);
+        assert_eq!(
+            node.states[0].1.iter().map(|a| a.tag).collect::<Vec<_>>(),
+            [tag::BACKGROUND, tag::BOLD]
+        );
+        assert!(node.states[1].1.is_empty());
+    }
+
+    #[test]
     fn refuses_broken_frames() {
         assert!(build(&[], &[]).is_err());
         assert!(build(&[(3, 2, 0, ""), (5, 0, 0, "a")], &[]).is_err());
         assert!(build(&[(5, 0, 0, "a"), (5, 0, 0, "b")], &[]).is_err());
         assert!(build(&[(12, 0, 0, "")], &[]).is_err());
+        // States: a count past the node's attributes, a non-decoration, an unknown state.
+        assert!(
+            build(
+                &[(5, 0, 2, "a")],
+                &[(tag::STATE, 1, 2, ""), (tag::BACKGROUND, 1, 0, "")]
+            )
+            .is_err()
+        );
+        assert!(
+            build(
+                &[(5, 0, 2, "a")],
+                &[(tag::STATE, 1, 1, ""), (tag::WIDTH, 1, 0, "")]
+            )
+            .is_err()
+        );
+        assert!(
+            build(
+                &[(5, 0, 2, "a")],
+                &[(tag::STATE, 4, 1, ""), (tag::BACKGROUND, 1, 0, "")]
+            )
+            .is_err()
+        );
+        assert!(
+            build(
+                &[(5, 0, 2, "a")],
+                &[(tag::STATE, 1, 1, ""), (tag::STATE, 1, 0, "")]
+            )
+            .is_err()
+        );
         // A wrapped row (11) is a kind like a row.
         assert!(build(&[(11, 1, 0, ""), (5, 0, 0, "a")], &[]).is_ok());
         // Leaves have no children, and an el has exactly one.

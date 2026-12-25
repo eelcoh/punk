@@ -407,6 +407,15 @@ async function styling() {
   expect(look.opacity === "0.5" && look.cursor === "pointer" && look.overflowX === "hidden" && look.overflowY !== "hidden", `alpha, pointer, clipX: ${look.opacity} ${look.cursor} ${look.overflowX} ${look.overflowY}`);
   expect(look.letterSpacing === "1.5px" && look.wordSpacing === "2px", `letter and word spacing: ${look.letterSpacing} ${look.wordSpacing}`);
   expect(look.boxShadow === "rgba(0, 0, 0, 0.25) 2px 3px 4px 1px, rgb(255, 0, 0) 0px 0px 4px 2px inset", `shadows: ${look.boxShadow}`);
+  // States: a class and a custom property per decoration; focus shows them, width is no decoration.
+  const go = $("go");
+  const classes = [...go.classList].filter((c) => /^punk-(hover|focus|down)-/.test(c)).sort().join(" ");
+  expect(classes === "punk-down-color punk-down-lines punk-focus-bg punk-focus-weight punk-hover-bg", `state classes: ${classes}`);
+  expect(go.style.getPropertyValue("--punk-hover-bg") === "#c80000", `mouseOver's colour: ${go.style.getPropertyValue("--punk-hover-bg")}`);
+  expect(getComputedStyle(go).backgroundColor !== "rgb(0, 128, 0)", "not green before focus");
+  go.focus();
+  expect(getComputedStyle(go).backgroundColor === "rgb(0, 128, 0)" && getComputedStyle(go).fontWeight === "700", `focused: ${getComputedStyle(go).backgroundColor} ${getComputedStyle(go).fontWeight}`);
+  expect(go.getBoundingClientRect().width < 100, `focused doesn't set the width: ${go.getBoundingClientRect().width}`);
 }
 
 /** test/ui/text-inputs (#365): several lines, passwords and a number, with real keys. */

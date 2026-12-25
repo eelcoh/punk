@@ -51,6 +51,11 @@ Cmd(msg) := [None, Focus(Str), Blur, Batch(List(Cmd(msg))), Fetch(Cmd.Request(ms
     ask : U8, List(Str), (U8, U64, Str -> msg) -> Cmd(msg)
     ask = |kind, texts, on_reply| Ask(kind, texts, on_reply)
 
+    ## The page's zone, as text (for `Time.here`): the browser answers
+    ## an ask of kind 14.
+    zone : (Str -> msg) -> Cmd(msg)
+    zone = |to_msg| Ask(14, [], |_, _, text| to_msg(text))
+
     ## Something else the page does, by its kind (for `Nav`).
     page : U8, Str -> Cmd(msg)
     page = |kind, arg| Page(kind, arg)

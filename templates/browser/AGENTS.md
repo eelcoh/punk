@@ -30,7 +30,8 @@ See **Style** in that reference for module boundaries and readable functions.
   `[capabilities.http] allow` (`"self"` for the page's own).
 - What the page keeps between visits goes through `Platform.Storage`, with
   `storage = true` under `[capabilities]`; values are text (JSON), and
-  what comes back is input to check. No other `[capabilities]`.
+  what comes back is input to check. `clock = true` allows `Clock.every`
+  and `Time.here`. No other `[capabilities]`.
 - Keep the rules of the domain in modules that don't know where they run,
   with `expect` tests, so a `tui` or `cli` app can share them.
 

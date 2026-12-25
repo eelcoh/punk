@@ -27,11 +27,13 @@ use ambit_tui::{Buffer, Cmd, Event, Key, KeyCode, Rect};
 
 mod colors;
 pub mod commands;
+mod zone;
 pub mod frame;
 mod render;
 pub use colors::Colors;
 pub use commands::{Cancel, Handlers, Job, NoCommands};
 pub use frame::Frame;
+pub use zone::Zone;
 
 use frame::{FocusKey, Index, Kind, RocAttr, RocNode, tag};
 use render::Focus;
@@ -164,6 +166,8 @@ pub struct App {
     work: HashMap<u64, commands::Run>,
     /// Where the elements with an `Element.id` were at the last draw.
     rects: std::cell::RefCell<HashMap<String, punk_ui_layout::Rect>>,
+    /// The zone `Time.here` answers with, as text (UTC unless the program gives one).
+    zone: Arc<str>,
 }
 
 impl App {
@@ -187,7 +191,16 @@ impl App {
             rects: std::cell::RefCell::new(HashMap::new()),
             handlers: Arc::new(NoCommands),
             work: HashMap::new(),
+            zone: Arc::from(Zone::utc().to_text()),
         }
+    }
+
+    /// The app in this zone (`Zone::from_tzif` of `/etc/localtime`), for `Time.here`; UTC by
+    /// default.
+    #[must_use]
+    pub fn with_zone(mut self, zone: &Zone) -> Self {
+        self.zone = Arc::from(zone.to_text());
+        self
     }
 
     /// The app with the embedding program's host commands (ADR 0028), by name. An app's host
@@ -338,6 +351,10 @@ impl App {
                     };
                     done(Ok(ms.to_string()))
                 });
+            }
+            ":zone" => {
+                let zone = self.zone.clone();
+                return Cmd::task(move || done(Ok(zone.to_string())));
             }
             ":read" => {
                 let folder = self.folder.clone();

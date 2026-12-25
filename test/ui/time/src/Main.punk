@@ -1,0 +1,208 @@
+module Main exposing (Model, Msg, main)
+
+import Platform.Tui as Tui
+import Platform.Cmd as Cmd
+import Platform.Sub as Sub
+import Platform.Element as Element
+import Platform.Time as Time
+
+
+{-| Time zones (#365): moments on both sides of a change to summer time,
+in the zone of `Time.here` and in UTC. The fixture of the conformance
+suite for `Time`, in the terminal and in the browser.
+-}
+
+type alias Model =
+    { zone : Maybe Time.Zone }
+
+
+type Msg
+    = GotZone Time.Zone
+    | Pressed Tui.Key
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ({ zone = Nothing }, Time.here GotZone)
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        GotZone zone ->
+            ({ model | zone = Just zone }, Cmd.none)
+
+        Pressed (Ctrl "c") ->
+            (model, Cmd.quit)
+
+        Pressed _ ->
+            (model, Cmd.none)
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.onKey Pressed
+
+
+{-| 2026-01-15 12:00, 2026-03-29 00:59 and 01:00 (Europe's change to
+summer time), 2026-07-15 12:00, 2026-10-25 00:59 and 01:00, all UTC.
+-}
+moments : List Int
+moments =
+    [ 1768478400000
+    , 1774745940000
+    , 1774746000000
+    , 1784116800000
+    , 1792889940000
+    , 1792890000000
+    ]
+
+
+weekday : Time.Weekday -> Str
+weekday day =
+    case day of
+        Time.Mon ->
+            "Mon"
+
+        Time.Tue ->
+            "Tue"
+
+        Time.Wed ->
+            "Wed"
+
+        Time.Thu ->
+            "Thu"
+
+        Time.Fri ->
+            "Fri"
+
+        Time.Sat ->
+            "Sat"
+
+        Time.Sun ->
+            "Sun"
+
+
+month : Time.Month -> Int
+month m =
+    case m of
+        Time.Jan ->
+            1
+
+        Time.Feb ->
+            2
+
+        Time.Mar ->
+            3
+
+        Time.Apr ->
+            4
+
+        Time.May ->
+            5
+
+        Time.Jun ->
+            6
+
+        Time.Jul ->
+            7
+
+        Time.Aug ->
+            8
+
+        Time.Sep ->
+            9
+
+        Time.Oct ->
+            10
+
+        Time.Nov ->
+            11
+
+        Time.Dec ->
+            12
+
+
+two : Int -> Str
+two n =
+    if n < 10 then
+        "0" ++ String.fromInt n
+
+    else
+        String.fromInt n
+
+
+{-| A moment on the wall clock of `zone`: "Thu 2026-01-15 13:00:00.000".
+-}
+show : Time.Zone -> Int -> Str
+show zone millis =
+    posix =
+        Time.millisToPosix millis
+
+    String.join ""
+        [ weekday (Time.toWeekday zone posix)
+        , " "
+        , String.fromInt (Time.toYear zone posix)
+        , "-"
+        , two (month (Time.toMonth zone posix))
+        , "-"
+        , two (Time.toDay zone posix)
+        , " "
+        , two (Time.toHour zone posix)
+        , ":"
+        , two (Time.toMinute zone posix)
+        , ":"
+        , two (Time.toSecond zone posix)
+        ]
+
+
+view : Model -> Element Msg
+view model =
+    case model.zone of
+        Nothing ->
+            Element.text "asking"
+
+        Just zone ->
+            Element.column [Element.id "times"]
+                (List.map
+                    (fn m =
+                        Element.text (show zone m ++ " | " ++ show Time.utc m)
+                    )
+                    moments
+                )
+
+
+-- Tests next to the code: a zone of its own, as Elm's customZone.
+cet =
+    Time.customZone 60
+        [ { start = 29881500, offset = 60 }
+        , { start = 29579100, offset = 120 }
+        ]
+
+
+expect show cet 1768478400000 == "Thu 2026-01-15 13:00:00"
+
+
+expect show cet 1774745940000 == "Sun 2026-03-29 01:59:00"
+
+
+expect show cet 1774746000000 == "Sun 2026-03-29 03:00:00"
+
+
+expect show cet 1784116800000 == "Wed 2026-07-15 14:00:00"
+
+
+expect show cet 1792889940000 == "Sun 2026-10-25 02:59:00"
+
+
+expect show cet 1792890000000 == "Sun 2026-10-25 02:00:00"
+
+
+expect show Time.utc -1 == "Wed 1969-12-31 23:59:59"
+
+
+expect Time.posixToMillis (Time.millisToPosix 5) == 5

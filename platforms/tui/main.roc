@@ -7,7 +7,7 @@ platform ""
             subscriptions : model -> Sub(msg),
         }
     }
-    exposes [Tui, Cmd, Sub, File, Clock, Command, Element, Font, Background, Border, Events, Input]
+    exposes [Tui, Cmd, Sub, File, Clock, Command, Element, Font, Background, Border, Events, Input, Time]
     packages {}
     provides {
         "roc_tui_init": init_for_host,
@@ -39,6 +39,7 @@ import Background
 import Border
 import Events
 import Input
+import Time
 
 ## The app as the host holds it: its model, the messages still to come
 ## for work the host is doing, under the ids the host was given, and the

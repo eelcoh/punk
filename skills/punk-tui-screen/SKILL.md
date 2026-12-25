@@ -53,7 +53,11 @@ models.
    Enter) come through `Events.onKey`. A button is `Input.button`, a
    checkbox `Input.checkbox`. `Input.multiline` takes several lines (Enter
    is a new line there, so submit with a button or a Ctrl key), and
-   `Input.currentPassword`/`Input.newPassword` show dots unless `show`. Tab moves the focus between them.
+   `Input.currentPassword`/`Input.newPassword` show dots unless `show`.
+   Times on the wall come from `Time.here GotZone` (with `clock = true`)
+   and `Time.toHour zone posix` etc.; the program that runs the app
+   gives the zone (`.with_zone(&zone())` in `.punk/host/src/main.rs`,
+   UTC without it). Tab moves the focus between them.
 6. **Check.** Run the skill `punk-check-loop` until it is clean.
 7. **Test.** Drive the app on ambit's sim terminal. Send keys, then assert
    on the rendered screen text. The generated simulator tests live in

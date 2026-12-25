@@ -118,6 +118,9 @@ pub const Use = struct {
 /// two platforms share (`Http`).
 const platform_functions = [_]struct { module: []const u8, member: ?[]const u8, kind: Kind, platform: ?[]const u8 = null }{
     .{ .module = "Clock", .member = null, .kind = .clock },
+    // Where the app runs, for the wall clock (#365).
+    .{ .module = "Time", .member = "here", .kind = .clock, .platform = "tui" },
+    .{ .module = "Time", .member = "here", .kind = .clock, .platform = "browser" },
     .{ .module = "Random", .member = null, .kind = .random },
     // A new id is made from the time and two random numbers.
     .{ .module = "Uuid", .member = "generate!", .kind = .clock },
@@ -709,8 +712,11 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         // page's.
         return invalid(problem, t.line, try std.fmt.allocPrint(a, "a browser app has no [{s}]: what a page may reach is [capabilities.http] allow = [...], and storage = true under [capabilities]", .{t.name}));
     };
-    if (browser and (m.clock or m.random or m.log or m.kv or m.files != .none)) {
-        return invalid(problem, capabilities_line, "a browser app's [capabilities] has only storage: the clock, randomness, the log, kv and files are the server's and the terminal's");
+    // A page may read the time and its zone (`Clock.every`, `Time.here`,
+    // #470) and keep data (ADR 0030); the rest is the server's and the
+    // terminal's.
+    if (browser and (m.random or m.log or m.kv or m.files != .none)) {
+        return invalid(problem, capabilities_line, "a browser app's [capabilities] has only clock and storage: randomness, the log, kv and files are the server's and the terminal's");
     }
     if (!browser and m.storage) {
         return invalid(problem, capabilities_line, "storage is the browser's: only an app with platform = \"browser\" has it");

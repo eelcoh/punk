@@ -364,6 +364,23 @@ async function bookshelf() {
   await new Promise(() => {});
 }
 
+/** test/ui/time (#365): Time.here in Europe/Amsterdam (run.mjs gets TZ), across summer time. */
+async function time() {
+  const root = document.getElementById("app");
+  await start(fetch("ui-time.wasm"), root);
+  await until(() => $("times") !== null);
+  const lines = [...$("times").querySelectorAll(".punk-text")].map((el) => el.textContent);
+  const want = [
+    "Thu 2026-01-15 13:00:00 | Thu 2026-01-15 12:00:00",
+    "Sun 2026-03-29 01:59:00 | Sun 2026-03-29 00:59:00",
+    "Sun 2026-03-29 03:00:00 | Sun 2026-03-29 01:00:00",
+    "Wed 2026-07-15 14:00:00 | Wed 2026-07-15 12:00:00",
+    "Sun 2026-10-25 02:59:00 | Sun 2026-10-25 00:59:00",
+    "Sun 2026-10-25 02:00:00 | Sun 2026-10-25 01:00:00",
+  ];
+  expect(JSON.stringify(lines) === JSON.stringify(want), `the page's zone across summer time:\n${lines.join("\n")}`);
+}
+
 /** test/ui/text-inputs (#365): several lines, passwords and a number, with real keys. */
 async function textInputs() {
   const root = document.getElementById("app");
@@ -694,6 +711,8 @@ try {
     await layout();
   } else if (suite === "nav") {
     await nav();
+  } else if (suite === "time") {
+    await time();
   } else if (suite === "text-inputs") {
     await textInputs();
   } else if (suite === "storage") {

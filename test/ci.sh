@@ -159,6 +159,8 @@ run_examples() {
     (cd test/ui/commands/.punk/host && cargo test --locked)
     (cd test/ui/nested-edit/.punk/host && cargo test --locked)
     (cd test/ui/text-inputs/.punk/host && cargo test --locked)
+    (cd test/ui/time/.punk/host && cargo test --locked)
+    (cd test/ui/time && "$root/zig-out/bin/punk" test src/Main.punk)
     # The shopping list of the tutorial's terminal app.
     (cd examples/tutorial/shopping/.punk/host && PUNK="$root/zig-out/bin/punk" cargo test --locked)
 }

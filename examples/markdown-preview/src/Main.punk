@@ -38,7 +38,9 @@ sample =
     """# Markdown in punk
 
 A paragraph with *emphasis*, **strong text**, `code` and a
-[link](https://example.com), which shows as underlined text for now.
+[link](https://en.wikipedia.org/wiki/Markdown). A link to a site
+punk.toml doesn't list, like [this one](https://example.com), stays
+text.
 
 ## Lists
 
@@ -173,11 +175,19 @@ listItem marker blocks =
         ]
 
 
--- A run of text in its style. A link is underlined text for now: punk has
--- no links yet (#364).
+-- A run of text in its style. A link is an `Element.link`: the page goes
+-- there only when punk.toml allows it, and otherwise shows its text (#364).
 inline : Inline -> Element Msg
 inline run =
-    Element.el (styles run) (Element.text run.text)
+    case run.link of
+        Just url ->
+            Element.link (styles run)
+                { url = url
+                , label = Element.text run.text
+                }
+
+        Nothing ->
+            Element.el (styles run) (Element.text run.text)
 
 
 styles : Inline -> List (Element.Attribute Msg)

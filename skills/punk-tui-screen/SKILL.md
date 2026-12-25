@@ -54,7 +54,12 @@ models.
    unlike elm-ui, it also applies while something inside the element has
    focus (as CSS `:focus-within`), so it can mark a row around an input. Shadows, `Element.alpha`,
    `Element.pointer` and letter spacing only show in the browser, and a
-   colour's alpha only as 0 (no colour) or opaque. Lengths are pixels: 8 px is a
+   colour's alpha only as 0 (no colour) or opaque. `Element.link [] { url, label }`
+   is underlined and takes focus; Enter hands an `https://` URL whose origin
+   is under `[capabilities.links] allow` (or `mailto:` with `mailto = true`)
+   to the program, through `App::on_link(links(), |url| ...)` in the host
+   crate, and does nothing else. `Element.image` draws its `description`.
+   Lengths are pixels: 8 px is a
    column, 16 px a row. Pick the screen with `case model.screen of`.
    Typed text is an `Input.text [Element.id "search"] { onChange = Searched, ... }`,
    focused with `Cmd.focus "search"`; its keys that are not text (Esc,

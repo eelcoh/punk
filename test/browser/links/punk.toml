@@ -1,0 +1,15 @@
+[app]
+name = "links"
+platform = "browser"
+
+# Links and images (ADR 0027, amendment "links and images", #364): where
+# links may go and images come from, and the images of the app's own.
+[assets]
+dir = "assets"
+
+[capabilities.links]
+allow = ["https://en.wikipedia.org"]
+mailto = true
+
+[capabilities.images]
+allow = ["https://crests.example.com"]

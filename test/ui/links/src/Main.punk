@@ -1,0 +1,65 @@
+module Main exposing (main)
+
+{-| Links and images in the terminal (ADR 0027, amendment "links and
+images", #364): a link is underlined and takes focus, Enter hands its URL
+to the program when punk.toml allows it, and an image is its description.
+-}
+
+import Platform.Cmd as Cmd
+import Platform.Element as Element
+import Platform.Sub as Sub
+
+
+type alias Model =
+    { fromData : Str }
+
+
+type Msg
+    = Never
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ({ fromData = "https://evil.example/" }, Cmd.none)
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update _ model =
+    (model, Cmd.none)
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.none
+
+
+view : Model -> Element Msg
+view model =
+    Element.column []
+        [ Element.newTabLink [Element.id "wiki"]
+            { url = "https://en.wikipedia.org/wiki/Punk_rock"
+            , label = Element.text "Wikipedia"
+            }
+        , Element.link [Element.id "mail"]
+            { url = "mailto:info@example.com"
+            , label = Element.text "Mail"
+            }
+        , Element.link [Element.id "home"]
+            { url = "#/home"
+            , label = Element.text "Home"
+            }
+        , Element.link [Element.id "evil"]
+            { url = model.fromData
+            , label = Element.text "Evil"
+            }
+        , Element.image []
+            { src = "https://en.wikipedia.org/logo.png"
+            , description = "A logo"
+            }
+        , Element.image [] { src = "https://en.wikipedia.org/line.png", description = "" }
+        , Element.text "end"
+        ]

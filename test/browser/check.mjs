@@ -17,7 +17,10 @@
 // - markdown: examples/markdown-preview, the markdown package's blocks as
 //   elements, and HTML in the text as text (#366);
 // - fonts: the fixture test/browser/fonts on the page `punk build` wrote,
-//   under its own policy: the font of its [fonts] loads and draws (#366).
+//   under its own policy: the font of its [fonts] loads and draws (#366);
+// - links: the fixture test/browser/links on the page `punk build` wrote,
+//   under its own policy: links and images that punk.toml allows, and URLs
+//   from data that no link or image may have, which stay text (#364).
 //
 // Writes PASS, or the failures, into #verdict.
 import { start, read, build } from "./browser.mjs";
@@ -133,7 +136,8 @@ async function until(ok, ms = 10000) {
  */
 async function markdown() {
   const root = document.getElementById("app");
-  await start(fetch("markdown.wasm"), root);
+  // The example's [capabilities.links], as punk build writes them into start.mjs.
+  await start(fetch("markdown.wasm"), root, { links: ["https://en.wikipedia.org"] });
   const preview = $("preview");
   expect(preview !== null, "the preview is drawn");
   const runs = (want) => [...preview.querySelectorAll("*")].filter((e) => e.children.length === 0 && e.textContent === want);
@@ -146,20 +150,28 @@ async function markdown() {
   // A text decoration isn't inherited: look for it on the run's elements.
   const underlined = (el) => el !== null && el !== preview && (getComputedStyle(el).textDecorationLine.includes("underline") || underlined(el.parentElement));
   expect(runs("link").length === 1 && underlined(runs("link")[0]), "a link is underlined");
+  // A link to an allowed site is an <a>; one to another site is text (#364).
+  const anchors = [...preview.querySelectorAll("a")];
+  expect(anchors.length === 2, `two links: ${anchors.length}`);
+  expect(anchors[0]?.href === "https://en.wikipedia.org/wiki/Markdown" && anchors[0]?.textContent === "link", `the allowed link: ${anchors[0]?.href}`);
+  expect(anchors[1] !== undefined && !anchors[1].hasAttribute("href") && anchors[1].textContent === "this one", "a link to a site punk.toml doesn't list has no href");
   expect(runs("•").length === 3, `three bullets: ${runs("•").length}`);
   expect(runs("2.").length === 1, "the ordered list counts");
   expect(runs("    Element.text model.name").length === 1, "a code block keeps its lines and their indent");
   // HTML in the text is text: nothing became an element.
-  expect(root.querySelector("script, img, iframe, a") === null, "no element from the document's HTML");
+  expect(root.querySelector("script, img, iframe") === null, "no element from the document's HTML");
   expect(preview.textContent.includes("<script>tag</script>"), "the tag is shown as text");
   // An edit is drawn again.
   const source = $("source");
-  source.value = "## Changed\n\n<img src=x onerror=alert(1)> *done*";
+  source.value = "## Changed\n\n<img src=x onerror=alert(1)> *done* [run](javascript:alert(1))";
   source.dispatchEvent(new Event("input", { bubbles: true }));
   await until(() => runs("Changed").length === 1);
   expect(style("Changed")?.fontSize === "24px", "a level 2 heading is 24px");
   expect(style("done")?.fontStyle === "italic", "the edit's emphasis is italic");
   expect(root.querySelector("img") === null && preview.textContent.includes("<img src=x onerror=alert(1)>"), "an <img> in the text is text");
+  await until(() => runs("run").length === 1);
+  const typed = [...preview.querySelectorAll("a")];
+  expect(typed.length === 1 && !typed[0].hasAttribute("href"), "a javascript: link typed in the document goes nowhere");
 }
 
 /**
@@ -183,6 +195,53 @@ async function fonts() {
   expect(face?.status === "loaded", `the face is loaded: ${face?.status}`);
   const sheet = [...document.styleSheets].find((s) => s.href?.endsWith("/fonts.css"));
   expect(sheet !== undefined, "index.html links fonts.css");
+}
+
+/** Links and images (ADR 0027, amendment "links and images", #364). */
+async function links() {
+  await until(() => $("home") !== null && $("pictures") !== null);
+  const home = $("home");
+  expect(home.tagName === "A" && home.href === `${location.origin}${location.pathname}${location.search}#/home`, `a fragment link: ${home.href}`);
+  expect(home.referrerPolicy === "no-referrer" && home.target === "" && home.rel === "", "a link has no referrer and stays in the tab");
+  expect($("help").href === `${location.origin}/help`, `a path of the site: ${$("help").href}`);
+  const wiki = $("wiki");
+  expect(wiki.href === "https://en.wikipedia.org/wiki/Punk_rock", `an allowed origin: ${wiki.href}`);
+  expect(wiki.target === "_blank" && wiki.rel === "noopener noreferrer", `newTabLink opens a new tab, without opener or referrer: ${wiki.target} ${wiki.rel}`);
+  expect($("mail").href === "mailto:info@example.com?subject=Hi", `mailto with mailto = true: ${$("mail").href}`);
+  // URLs from data that no link may have: no href, so text that doesn't go anywhere.
+  const bad = [...$("hostile").querySelectorAll("a")];
+  expect(bad.length === 13, `13 hostile links, not ${bad.length}`);
+  for (const a of bad) {
+    expect(!a.hasAttribute("href") && !a.hasAttribute("target"), `${a.textContent} has no href: ${a.getAttribute("href")}`);
+    expect(a.tabIndex < 0 || !a.matches("[href]"), `${a.textContent} can't take focus as a link`);
+  }
+  const before = location.href;
+  bad[0].click();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(location.href === before, `a refused link goes nowhere: ${location.href}`);
+  // Images: the app's own assets, with their description as alt text.
+  const dot = $("dot");
+  expect(dot.tagName === "IMG" && dot.src === new URL("assets/dot.png", location.href).href, `an asset: ${dot.src}`);
+  expect(dot.alt === "\"><script>alert(1)</script>", `markup in a description stays text: ${dot.alt}`);
+  expect(dot.referrerPolicy === "no-referrer" && dot.loading === "lazy" && dot.decoding === "async" && !dot.hasAttribute("crossorigin"), "an image has no referrer and loads lazily");
+  await until(() => dot.complete && $("flag").complete);
+  expect(dot.naturalWidth === 1, `the PNG of [assets] loads under img-src 'self': ${dot.naturalWidth}`);
+  expect($("flag").naturalWidth > 0, `the SVG of [assets] loads: ${$("flag").naturalWidth}`);
+  near(dot.getBoundingClientRect().width, 16, "an image is as wide as its width");
+  expect($("decor").alt === "", "a decorative image has an empty alt");
+  // Sources no image may have: their description, as text.
+  const pictures = [...$("pictures").children];
+  expect(pictures.length === 13 && pictures.every((p) => p.tagName === "DIV"), "refused images are text");
+  expect(pictures[0].textContent === "refused <b>javascript:alert(1)</b>", `a refused image shows its description: ${pictures[0].textContent}`);
+  // Nothing became markup or script.
+  const app = document.getElementById("app");
+  expect(app.querySelector("script, b, iframe") === null, "no markup from URLs or descriptions");
+  expect(app.querySelectorAll("img").length === 3, `three images: ${app.querySelectorAll("img").length}`);
+  // Enter on a fragment link follows it, as the browser does.
+  home.focus();
+  await press("Enter");
+  await until(() => location.hash === "#/home", 2000);
+  expect(location.hash === "#/home", `Enter follows a link: ${location.hash}`);
 }
 
 /** HTTP requests (ADR 0030): what each kind of answer becomes, and what the shim and the policy refuse. */
@@ -827,6 +886,8 @@ try {
     await markdown();
   } else if (suite === "fonts") {
     await fonts();
+  } else if (suite === "links") {
+    await links();
   } else {
     failures.push(`no suite ${suite}`);
   }

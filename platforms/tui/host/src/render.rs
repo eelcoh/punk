@@ -125,6 +125,20 @@ fn convert(frame: &Frame, at: usize, roles: &mut Vec<Role>) -> layout::Node {
             out.nearby = convert_nearby(frame, node, roles);
             out
         }
+        Kind::Image => {
+            // The terminal draws an image's description, or nothing for a decorative one.
+            roles.push(role(Part::Whole));
+            let description = node.attr(tag::DESCRIPTION).map_or("", |a| a.text.as_str());
+            let kind = if description.is_empty() {
+                layout::Kind::None
+            } else {
+                layout::Kind::Text(description.to_string())
+            };
+            let mut out = layout::Node::new(kind, Vec::new());
+            styled(&mut out, node);
+            out.nearby = convert_nearby(frame, node, roles);
+            out
+        }
         _ => {
             roles.push(role(Part::Whole));
             let kind = match node.kind {
@@ -435,6 +449,12 @@ impl Painter<'_> {
             } else {
                 inherited
             };
+        // A link's label is underlined in the terminal, where it has no pointer to show it.
+        let style = if node.kind == Kind::Link {
+            style.add_modifier(Modifier::UNDERLINED)
+        } else {
+            style
+        };
         let clip = placed.clip;
         let lnode = self.nodes.get(&placed.id).copied();
         // A transparent background (alpha 0) is none; any other alpha is drawn opaque.

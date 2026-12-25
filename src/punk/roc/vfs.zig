@@ -119,13 +119,19 @@ fn readFile(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: Allocator
         .check_query_manifest = true,
         .building = !checking(),
         .infer_arity = inferArity(),
+        .infer_shuffle = inferShuffle(),
     };
     // A syntax error is remembered by the translator; `report.zig` turns
     // the build's "could not read" into a report about it.
-    return punk.toRocWith(allocator, punk_path, data, reader) catch |err| switch (err) {
+    const out = punk.toRocWith(allocator, punk_path, data, reader) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.ParseError => error.IoError,
     };
+    // For tests: PUNK_DUMP_ROC=dir writes each module's translation there,
+    // named after its path, so that two translations of the corpus can be
+    // compared byte for byte (test/infer-arity-corpus.sh, #432).
+    if (std.c.getenv("PUNK_DUMP_ROC")) |dir| dumpRoc(std.mem.span(dir), punk_path, out);
+    return out;
 }
 
 fn readFileInto(ctx: ?*anyopaque, io: std.Io, path: []const u8, buffer: []u8) CoreCtx.ReadError!usize {
@@ -221,6 +227,7 @@ pub fn translateRaw(allocator: Allocator, io: std.Io, path: []const u8, source: 
         .check_query_manifest = true,
         .building = !checking(),
         .infer_arity = inferArity(),
+        .infer_shuffle = inferShuffle(),
     };
     return try punk.toRocWith(allocator, path, source, reader);
 }
@@ -231,6 +238,27 @@ pub fn translateRaw(allocator: Allocator, io: std.Io, path: []const u8, source: 
 fn inferArity() bool {
     const value = std.c.getenv("PUNK_INFER_ARITY") orelse return false;
     return std.mem.eql(u8, std.mem.span(value), "1");
+}
+
+/// Writes `roc` to `dir`, in a file named after the module's `path` (its
+/// slashes as underscores). A test aid: a failure is left out quietly.
+fn dumpRoc(dir: []const u8, path: []const u8, roc: []const u8) void {
+    var name: [std.fs.max_path_bytes]u8 = undefined;
+    const file = std.fmt.bufPrintSentinel(&name, "{s}/{s}.roc", .{ dir, path }, 0) catch return;
+    for (file[dir.len + 1 ..]) |*c| if (c.* == '/') {
+        c.* = '_';
+    };
+    const f = std.c.fopen(file.ptr, "w") orelse return;
+    _ = std.c.fwrite(roc.ptr, 1, roc.len, f);
+    _ = std.c.fclose(f);
+}
+
+/// PUNK_INFER_SHUFFLE=seed: the type checker reads a module's
+/// definitions in a shuffled order, for the test that the arity it gives
+/// doesn't depend on the order (#432).
+fn inferShuffle() u64 {
+    const value = std.c.getenv("PUNK_INFER_SHUFFLE") orelse return 0;
+    return std.fmt.parseInt(u64, std.mem.span(value), 10) catch 0;
 }
 
 /// Whether this is `punk check`: bin/punk sets PUNK_COMMAND for it. The

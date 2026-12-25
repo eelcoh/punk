@@ -7084,8 +7084,12 @@ fn noInterface(_: ?*anyopaque, _: std.mem.Allocator, _: punk.Import) punk.Error!
 
 /// The translation of `src` with the type checker's arity on or off (#432).
 fn translateTyped(a: std.mem.Allocator, src: []const u8, on: bool) ![]const u8 {
+    return translateShuffled(a, src, on, 0);
+}
+
+fn translateShuffled(a: std.mem.Allocator, src: []const u8, on: bool, shuffle: u64) ![]const u8 {
     var diag: punk.Diagnostic = .{};
-    return punk.translateWith(a, src, &diag, .{ .ctx = null, .load = noInterface, .infer_arity = on }) catch |err| {
+    return punk.translateWith(a, src, &diag, .{ .ctx = null, .load = noInterface, .infer_arity = on, .infer_shuffle = shuffle }) catch |err| {
         std.debug.print("{d}:{d}: {s}\n", .{ diag.line, diag.col, diag.message });
         return err;
     };
@@ -7150,6 +7154,51 @@ test "arity from types: wrap and call in steps (#432)" {
     // A type error anywhere: nothing changes, and Roc reports it.
     const bad = "module M exposing (oops)\n\nadd : I64 -> I64 -> I64\nadd x y =\n    x + y\n\nadders =\n    List.map add [ 1, 2, 3 ]\n\noops : I64\noops =\n    1 + \"a\"\n";
     try std.testing.expectEqualStrings(try translateTyped(a, bad, false), try translateTyped(a, bad, true));
+}
+
+test "arity from types doesn't depend on the order of the definitions (#432)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Unannotated helpers too: a function passed to one whose parameter
+    // has no declared type gets its arity from the first use the checker
+    // reads (a flex arrow), so the order could matter.
+    const src =
+        \\module M exposing (adders, applied, viaTwice, pairs)
+        \\
+        \\add : I64 -> I64 -> I64
+        \\add x y =
+        \\    x + y
+        \\
+        \\adders : List (I64 -> I64)
+        \\adders =
+        \\    List.map add [ 1, 2, 3 ]
+        \\
+        \\apply f n =
+        \\    f n
+        \\
+        \\applied : I64
+        \\applied =
+        \\    apply add 1 2
+        \\
+        \\twice f x =
+        \\    f (f x)
+        \\
+        \\viaTwice : I64
+        \\viaTwice =
+        \\    twice (add 1) 5
+        \\
+        \\pairs : List I64
+        \\pairs =
+        \\    List.map2 add [ 1 ] [ 2 ]
+        \\
+    ;
+    const want = try translateShuffled(a, src, true, 0);
+    try expectHas(want, "List.map([1, 2, 3], |punk_w");
+    var seed: u64 = 1;
+    while (seed <= 32) : (seed += 1) {
+        try std.testing.expectEqualStrings(want, try translateShuffled(a, src, true, seed));
+    }
 }
 
 fn expectHas(text: []const u8, part: []const u8) !void {

@@ -126,6 +126,10 @@ pub const Resolver = struct {
     /// 0021 amendment): off until the amendment's four conditions hold,
     /// except in its own tests.
     infer_arity: bool = false,
+    /// Non-zero: the checker reads the module's definitions in an order
+    /// shuffled by this seed, for the test that the arity doesn't depend
+    /// on the order (test/infer-arity-corpus.sh).
+    infer_shuffle: u64 = 0,
 
     pub fn noManifest(_: ?*anyopaque, _: Allocator, _: bool) ?[]const u8 {
         return null;
@@ -283,7 +287,7 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
     var arity: ?infer.Arity = null;
     if (name_errors == null) if (resolver) |r| if (r.infer_arity) {
         var copy = r;
-        arity = try infer.arityFor(arena, src, items, &copy);
+        arity = try infer.arityFor(arena, src, items, &copy, r.infer_shuffle);
     };
     try renamePackages(arena, items, resolver);
     const simulations = try exposeSimulations(arena, src, items);

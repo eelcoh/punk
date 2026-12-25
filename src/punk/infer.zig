@@ -1804,7 +1804,11 @@ fn collectExpr(a: Allocator, e: *const Expr, own: *const std.StringHashMapUnmana
 /// yet, so their names stay unknown and nothing that depends on them
 /// changes. Null when the checker finds a type error anywhere in the
 /// module: then nothing changes at all, and Roc reports the error.
-pub fn arityFor(a: Allocator, src: []const u8, items: []const Item, resolver: ?*const t.Resolver) Error!?Arity {
+/// A non-zero `shuffle` reads the definitions and annotations in an order
+/// shuffled by that seed: the arity must not change (the determinism
+/// check of test/infer-arity-corpus.sh).
+pub fn arityFor(a: Allocator, src: []const u8, items_in: []const Item, resolver: ?*const t.Resolver, shuffle: u64) Error!?Arity {
+    const items = if (shuffle == 0) items_in else try shuffled(a, items_in, shuffle);
     var c = try Checker.init(a);
     try c.loadBundledBuiltins();
     if (resolver) |r| for (items) |item| {
@@ -1842,6 +1846,26 @@ pub fn arityFor(a: Allocator, src: []const u8, items: []const Item, resolver: ?*
     const report = try c.checkModule(src, items);
     if (report.problems.len > 0) return null;
     return report.arity;
+}
+
+/// `items` with its definitions and annotations in an order shuffled by
+/// `seed`; types, imports and the rest keep their places.
+fn shuffled(a: Allocator, items: []const Item, seed: u64) Error![]const Item {
+    const out = try a.dupe(Item, items);
+    var at: std.ArrayList(usize) = .empty;
+    for (out, 0..) |item, i| switch (item.kind) {
+        .def, .anno => try at.append(a, i),
+        else => {},
+    };
+    var prng = std.Random.DefaultPrng.init(seed);
+    const random = prng.random();
+    var k = at.items.len;
+    while (k > 1) {
+        k -= 1;
+        const j = random.uintLessThan(usize, k + 1);
+        std.mem.swap(Item, &out[at.items[k]], &out[at.items[j]]);
+    }
+    return out;
 }
 
 pub fn checkSource(a: Allocator, src: []const u8) (Error || error{ParseError})!Report {

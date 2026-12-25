@@ -1,0 +1,121 @@
+module Main exposing (Model, Msg, main)
+
+import Platform.Tui as Tui
+import Platform.Cmd as Cmd
+import Platform.Sub as Sub
+import Platform.Element as Element
+import Platform.Input as Input
+
+
+{-| The kinds of text input (#365): several lines, a current and a new
+password with a switch to show them, and a number. The fixture of the
+conformance suite for them, in the terminal and in the browser.
+-}
+
+type alias Model =
+    { notes : Str
+    , password : Str
+    , newPassword : Str
+    , show : Bool
+    , score : Str
+    , keys : Int
+    }
+
+
+type Msg
+    = Notes Str
+    | Password Str
+    | NewPassword Str
+    | Show Bool
+    | Score Str
+    | Pressed Tui.Key
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ( { notes = "one\ntwo"
+        , password = ""
+        , newPassword = ""
+        , show = False
+        , score = ""
+        , keys = 0
+        }
+    , Cmd.focus "notes"
+    )
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        Notes text ->
+            ({ model | notes = text }, Cmd.none)
+
+        Password text ->
+            ({ model | password = text }, Cmd.none)
+
+        NewPassword text ->
+            ({ model | newPassword = text }, Cmd.none)
+
+        Show show ->
+            ({ model | show = show }, Cmd.none)
+
+        Score text ->
+            ({ model | score = text }, Cmd.none)
+
+        Pressed (Ctrl "c") ->
+            (model, Cmd.quit)
+
+        Pressed _ ->
+            ({ model | keys = model.keys + 1 }, Cmd.none)
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.onKey Pressed
+
+
+view : Model -> Element Msg
+view model =
+    Element.column [Element.width Element.fill, Element.spacing 16]
+        [ Input.multiline [Element.id "notes"]
+            { onChange = Notes
+            , text = model.notes
+            , placeholder = Nothing
+            , label = Input.labelAbove [] (Element.text "Notes")
+            , spellcheck = True
+            }
+        , Input.currentPassword [Element.id "password"]
+            { onChange = Password
+            , text = model.password
+            , placeholder = Just (Input.placeholder [] (Element.text "secret"))
+            , label = Input.labelLeft [] (Element.text "Password")
+            , show = model.show
+            }
+        , Input.newPassword [Element.id "new-password"]
+            { onChange = NewPassword
+            , text = model.newPassword
+            , placeholder = Nothing
+            , label = Input.labelHidden "New password"
+            , show = model.show
+            }
+        , Input.checkbox [Element.id "show"]
+            { onChange = Show
+            , icon = Input.defaultCheckbox
+            , checked = model.show
+            , label = Input.labelRight [] (Element.text "Show")
+            }
+        , Input.text [Element.id "score", Input.numeric]
+            { onChange = Score
+            , text = model.score
+            , placeholder = Nothing
+            , label = Input.labelLeft [] (Element.text "Score")
+            }
+        , Element.el [Element.id "echo"]
+            (Element.text
+                (String.join "|" [ model.password, model.newPassword, model.score, String.fromInt (String.length model.notes), String.fromInt model.keys ])
+            )
+        ]

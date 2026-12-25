@@ -29,7 +29,12 @@ headless Chrome.
    `height`, `padding`, `spacing` and `align*`, as in elm-ui. Use
    `Input.button`, `Input.text` and `Input.checkbox` for controls: they
    become real `<button>`, `<input>` and `<label for>` elements, so the
-   keyboard and screen readers work. Give each control a label;
+   keyboard and screen readers work. `Input.multiline` is a `<textarea>`,
+   `Input.currentPassword` and `Input.newPassword` are password fields the
+   browser's password manager knows (with `show` to reveal them), and
+   `Input.numeric` (or `Input.decimal`) on an `Input.text` gives a phone
+   its keyboard of digits; the number is still text, so parse it with
+   `String.toInt`. Give each control a label;
    `Input.labelHidden "..."` when it must not show.
 4. **Ids.** `Element.id "save"` is `punk-app-save` in the DOM; only
    `[A-Za-z0-9_-]` is kept. `Cmd.focus "save"` and tests use the short name.

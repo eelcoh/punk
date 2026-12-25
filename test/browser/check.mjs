@@ -364,6 +364,47 @@ async function bookshelf() {
   await new Promise(() => {});
 }
 
+/** test/ui/text-inputs (#365): several lines, passwords and a number, with real keys. */
+async function textInputs() {
+  const root = document.getElementById("app");
+  await start(fetch("ui-text-inputs.wasm"), root);
+  const echo = () => shown(root, /\|/);
+  const notes = $("notes");
+  expect(notes?.tagName === "TEXTAREA" && focused() === "notes", `several lines are a focused <textarea>: ${notes?.tagName} ${focused()}`);
+  expect(notes.rows === 2 && notes.spellcheck, `rows as lines, spellcheck on: ${notes.rows} ${notes.spellcheck}`);
+  expect(echo() === "|||7|0", `start: ${echo()}`);
+  // Enter starts a line; Up and Down move inside, and go to the app on the first and last line.
+  notes.setSelectionRange(7, 7);
+  await press("Enter", "t", "h", "r", "e", "e");
+  expect(echo() === "|||13|0" && notes.value === "one\ntwo\nthree", `Enter in several lines: ${echo()} ${JSON.stringify(notes.value)}`);
+  expect($("notes").rows === 3, `the field grows: ${$("notes").rows}`);
+  await press("ArrowUp");
+  expect(echo().endsWith("|0"), `Up on the third line stays: ${echo()}`);
+  $("notes").setSelectionRange(0, 0);
+  await press("ArrowUp");
+  expect(echo().endsWith("|1"), `Up on the first line goes to the app: ${echo()}`);
+  // Passwords: hidden, with the browser's autocomplete names.
+  await press("Tab");
+  const password = $("password");
+  expect(focused() === "password" && password.type === "password" && password.autocomplete === "current-password", `the current password: ${focused()} ${password.type} ${password.autocomplete}`);
+  await press("h", "u", "n", "t", "e", "r", "2");
+  await press("Tab");
+  const fresh = $("new-password");
+  expect(fresh.type === "password" && fresh.autocomplete === "new-password" && fresh.getAttribute("aria-label") === "New password", `the new password: ${fresh.type} ${fresh.autocomplete}`);
+  await press("x");
+  expect(echo() === "hunter2|x||13|1", `typed into both: ${echo()}`);
+  // Show turns both into text, in the same elements.
+  await press("Tab", "Space");
+  expect($("password") === password && password.type === "text" && fresh.type === "text", `shown: ${password.type} ${fresh.type}`);
+  // A number: only a hint for the keyboard.
+  await press("Tab");
+  const score = $("score");
+  expect(focused() === "score" && score.getAttribute("inputmode") === "numeric" && score.type === "text", `a number: ${score.getAttribute("inputmode")} ${score.type}`);
+  await press("3", "a");
+  expect(echo() === "hunter2|x|3a|13|1", `the number field takes any text: ${echo()}`);
+  expect(password.getAttribute("inputmode") === null && notes.getAttribute("autocomplete") === null, "the others get no hints");
+}
+
 /** Items with ids keep their DOM element, and its focus, when they move. */
 async function reorder() {
   const root = document.getElementById("app");
@@ -653,6 +694,8 @@ try {
     await layout();
   } else if (suite === "nav") {
     await nav();
+  } else if (suite === "text-inputs") {
+    await textInputs();
   } else if (suite === "storage") {
     await storageSuite();
   } else if (suite === "bookshelf") {

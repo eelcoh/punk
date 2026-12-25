@@ -51,7 +51,9 @@ models.
    Typed text is an `Input.text [Element.id "search"] { onChange = Searched, ... }`,
    focused with `Cmd.focus "search"`; its keys that are not text (Esc,
    Enter) come through `Events.onKey`. A button is `Input.button`, a
-   checkbox `Input.checkbox`. Tab moves the focus between them.
+   checkbox `Input.checkbox`. `Input.multiline` takes several lines (Enter
+   is a new line there, so submit with a button or a Ctrl key), and
+   `Input.currentPassword`/`Input.newPassword` show dots unless `show`. Tab moves the focus between them.
 6. **Check.** Run the skill `punk-check-loop` until it is clean.
 7. **Test.** Drive the app on ambit's sim terminal. Send keys, then assert
    on the rendered screen text. The generated simulator tests live in

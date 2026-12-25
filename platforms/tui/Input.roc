@@ -33,14 +33,45 @@ Input := [].{
     ## A line of text to edit. Every change is a message with the new text;
     ## the model keeps it and gives it back as `text`.
     text : { label : Input.Label(msg), on_change : Str -> msg, placeholder : [Just(Input.Placeholder(msg)), Nothing], text : Str }, List(Element.Attribute(msg)) -> Element(msg)
-    text = |t, attrs| {
+    text = |t, attrs| field(0, 0, t, attrs)
+
+    ## Text over several lines, such as a comment. Enter starts a new line;
+    ## `spellcheck` asks the browser to mark misspelled words (the terminal
+    ## has none). It grows with its text unless it has a height.
+    multiline : { label : Input.Label(msg), on_change : Str -> msg, placeholder : [Just(Input.Placeholder(msg)), Nothing], spellcheck : Bool, text : Str }, List(Element.Attribute(msg)) -> Element(msg)
+    multiline = |t, attrs| field(1, if t.spellcheck 2 else 0, { label: t.label, on_change: t.on_change, placeholder: t.placeholder, text: t.text }, attrs)
+
+    ## A password the user already has, to log in. Its characters are
+    ## hidden unless `show` is true. A browser may offer the saved one.
+    current_password : { label : Input.Label(msg), on_change : Str -> msg, placeholder : [Just(Input.Placeholder(msg)), Nothing], show : Bool, text : Str }, List(Element.Attribute(msg)) -> Element(msg)
+    current_password = |t, attrs| field(2, if t.show 1 else 0, { label: t.label, on_change: t.on_change, placeholder: t.placeholder, text: t.text }, attrs)
+
+    ## A password the user makes up now, to sign up or change it. A browser
+    ## may suggest a strong one.
+    new_password : { label : Input.Label(msg), on_change : Str -> msg, placeholder : [Just(Input.Placeholder(msg)), Nothing], show : Bool, text : Str }, List(Element.Attribute(msg)) -> Element(msg)
+    new_password = |t, attrs| field(3, if t.show 1 else 0, { label: t.label, on_change: t.on_change, placeholder: t.placeholder, text: t.text }, attrs)
+
+    ## On a text input: the text is a number, so a phone shows its keyboard
+    ## of digits. Only a hint: the user can still type anything, and the
+    ## terminal ignores it. `decimal` adds the decimal point.
+    numeric : Element.Attribute(msg)
+    numeric = Element.attribute(66, 1, 0, "")
+
+    decimal : Element.Attribute(msg)
+    decimal = Element.attribute(66, 2, 0, "")
+
+    ## A text input: `kind` 0 a line, 1 several lines, 2 a current password,
+    ## 3 a new one; `flags` 1 shows a password, 2 checks the spelling.
+    field : U8, U8, { label : Input.Label(msg), on_change : Str -> msg, placeholder : [Just(Input.Placeholder(msg)), Nothing], text : Str }, List(Element.Attribute(msg)) -> Element(msg)
+    field = |kind, flags, t, attrs| {
         shown = match t.placeholder {
             Just(p) => Element.el(p.element, p.attrs)
             Nothing => Element.none()
         }
+        kind_attrs = if kind == 0 [] else [Element.attribute(65, kind.to_i64(), flags.to_i64(), "")]
         Element.node(
             7,
-            List.concat(attrs, [Element.event(60, Change(t.on_change)), label_attribute(t.label)]),
+            List.concat(attrs, List.concat(kind_attrs, [Element.event(60, Change(t.on_change)), label_attribute(t.label)])),
             [label_element(t.label), shown],
             t.text,
         )

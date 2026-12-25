@@ -1,4 +1,37 @@
-# Browser counter
+# The browser platform
+
+An `Element` + TEA app as a web page ([ADR 0027](../../docs/adr/0027-shared-element-ui-layer.md),
+[ADR 0007](../../docs/adr/0007-browser-webassembly.md)). An app sets
+`platform = "browser"` in its `punk.toml`; `punk build` writes `build/`:
+
+- `app.wasm`: the app (`main.roc` here) linked with the host;
+- `index.html`, `start.mjs`: a page with a strict Content-Security-Policy
+  that loads the app;
+- `browser.mjs`, `browser.css`: the fixed DOM shim (`shim/`).
+
+The pieces:
+
+- `*.roc`: the platform's API. `Element`, `Font`, `Background`, `Border`,
+  `Events` and `Input` are copies of `platforms/ui/element/`, the same as
+  the tui platform's (`test/ui/sync.sh` checks this). `Cmd`, `Sub`, `Clock`
+  and `Browser` (keys) are the browser's own.
+- `main.roc`: runs `init` and `update` and encodes each view as a frame
+  (ADR 0027's wire format, as space-separated words with length-prefixed
+  texts). The state between calls stays in wasm memory.
+- `host/`: a Rust `no_std` crate with no dependencies, built for wasm32 by
+  `host/build.sh` (`sh test/setup.sh` runs it). It exports `punk_init`,
+  `punk_step`, `punk_input`, `punk_output_len`, `punk_release`, `punk_live`
+  and `punk_abi`, and imports only `env.punk_error`.
+- `shim/browser.mjs`: checks the module's imports and exports, validates
+  each frame against ADR 0027's bounds, patches the DOM, and sends events
+  back. Text goes only into `textContent` and `value`, styles only through
+  `style.setProperty`, ids get the prefix `punk-app-`, and handlers are
+  only `addEventListener`.
+
+`test/browser.sh` builds `examples/browser-counter` and the injection
+fixture `test/browser/hostile`, and checks them in headless Chrome.
+
+## The spike
 
 Build the example from the repository root with the Zig version in
 `build.zig.zon`.

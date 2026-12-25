@@ -1,0 +1,16 @@
+# Level 2 enforcement: which crate may use which API, checked by cackle (`cargo acl`).
+#
+# Host of punk's browser platform (`punk-browser-host`, a relocatable wasm object linked by Roc with
+# the compiled app). It has no dependencies and uses no operating system: in the module it only
+# grows wasm memory and calls its one import, `env.punk_error`. Its own unsafe code (the
+# allocator and the Roc ABI) is allowed here; the unit tests run the allocator natively.
+
+[common]
+version = 2
+import_std = ["fs", "net", "process", "env", "terminate"]
+
+[sandbox]
+kind = "Bubblewrap"
+
+[pkg.punk-browser-host]
+allow_unsafe = true

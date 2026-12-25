@@ -71,6 +71,8 @@ run_compiler() {
     sh test/punk-fix.sh
     # A text module as WebAssembly, called from Node (ADR 0007).
     sh test/text-module.sh
+    # An Element app in headless Chrome, through the fixed DOM shim (#297).
+    sh test/browser.sh
     sh test/capabilities-place.sh
     # Roc bugs punk works around must still crash Roc; a sync that fixes
     # one fails here, so the workaround can go (#439).

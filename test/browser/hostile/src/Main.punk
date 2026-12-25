@@ -1,0 +1,70 @@
+module Main exposing (Model, Msg, main)
+
+import Platform.Cmd as Cmd
+import Platform.Sub as Sub
+import Platform.Element as Element
+import Platform.Font as Font
+import Platform.Border as Border
+import Platform.Input as Input
+
+
+{-| ADR 0027's injection fixtures: texts, ids and font names an attacker
+might put in a view. test/browser.sh checks that the page shows them as
+text and builds no element or style from them.
+-}
+
+type alias Model =
+    { typed : Str
+    }
+
+
+type Msg
+    = Typed Str
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ({ typed = "\"><img src=x onerror=alert(1)>" }, Cmd.none)
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg _ =
+    case msg of
+        Typed text ->
+            ({ typed = text }, Cmd.none)
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.none
+
+
+view : Model -> Element Msg
+view model =
+    Element.column [Element.spacing 8, Element.id "list"]
+        [ Element.el [Element.id "script"] (Element.text "<script>alert(1)</script>")
+        , Element.el [Element.id "\"><img src=x onerror=alert(1)>"] (Element.text "bad id")
+        , Element.el [Element.id "shim-root"] (Element.text "javascript:alert(1)")
+        , Element.el
+            [ Element.id "font"
+            , Font.family ["\"; } body { color: red", "monospace"]
+            ]
+            (Element.text "\\\" ) url(x)")
+        , Element.el
+            [ Border.title "</legend><script>alert(1)</script>"
+            , Border.width 1
+            , Element.id "titled"
+            ]
+            (Element.text "framed")
+        , Input.text [Element.id "field"]
+            { onChange = Typed
+            , text = model.typed
+            , placeholder =
+                Just (Input.placeholder [] (Element.text "<b>placeholder</b>"))
+            , label = Input.labelAbove [] (Element.text "<i>label</i>")
+            }
+        ]

@@ -652,6 +652,20 @@ verifyToken! settings now token =
     Jwt.finish settings.policy now verified unchecked
 ```
 
+An app that issues its own tokens signs them with the same key.
+`Secret.signHmacSha256! input key` is the 32-byte HMAC-SHA256 of `input`,
+computed in the host with the same code as `Sim.signedToken!`; a key shorter
+than 32 bytes gives an empty list. The jwt package (v0.2.0 and later) builds
+the token around it, and a `Jwt.Grant` always has an expiry:
+
+```
+signToken! : Settings -> Jwt.Grant => Result Str Jwt.Error
+signToken! settings grant =
+    unsigned = try Jwt.unsigned settings.policy grant
+    mac = Secret.signHmacSha256! (Jwt.toSign unsigned) settings.jwtKey
+    Jwt.signed unsigned mac
+```
+
 ## What the app can do
 
 Only what the platform hands it, as in ambit: a clock, randomness, one

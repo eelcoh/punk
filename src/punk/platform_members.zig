@@ -75,6 +75,8 @@ pub const members = std.StaticStringMap(?u8).initComptime(.{
     .{ "server/Secret.difference", 4 },
     .{ "server/Secret.from_text", 1 },
     .{ "server/Secret.matches", 2 },
+    .{ "server/Secret.sign_hmac_sha256!", 2 },
+    .{ "server/Secret.sign_hmac_sha256_host!", 2 },
     .{ "server/Secret.to_inspect", 1 },
     .{ "server/Secret.verify_hmac_sha256!", 3 },
     .{ "server/Secret.verify_hmac_sha256_host!", 3 },

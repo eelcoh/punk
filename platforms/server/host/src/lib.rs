@@ -89,6 +89,7 @@ ambit_roc_abi::host_entry_shims!(
         roc_clock_now,
         roc_random_u64,
         roc_secret_verify_hmac_sha256,
+        roc_secret_sign_hmac_sha256,
         roc_config_settings,
         roc_kv_get,
         roc_kv_put,
@@ -1070,8 +1071,58 @@ pub extern "C" fn roc_secret_verify_hmac_sha256(
     ))
 }
 
-/// The smallest key `Secret.verifyHmacSha256!` takes: the size of SHA-256's output.
+/// `Secret.sign_hmac_sha256_host!`: the 32-byte HMAC-SHA256 of `input` with `key`, or an empty
+/// list for a key shorter than 32 bytes (RFC 7518, section 3.2), which `Jwt.signed` refuses. The
+/// key never leaves the host.
+#[cfg_attr(
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
+    ),
+    unsafe(export_name = "__ambit_roc_host_roc_secret_sign_hmac_sha256")
+)]
+#[cfg_attr(
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
+    )),
+    unsafe(no_mangle)
+)]
+pub extern "C" fn roc_secret_sign_hmac_sha256(key: RocStr, input: RocList<u8>) -> RocList<u8> {
+    let _hosted = ambit_roc_abi::request::hosted();
+    match sign_hmac_sha256(key.as_bytes(), input.as_slice()) {
+        Some(mac) => RocList::from_bytes(&mac),
+        None => RocList::from_bytes(&[]),
+    }
+}
+
+/// The smallest key `Secret.verifyHmacSha256!` and `Secret.signHmacSha256!` take: the size of
+/// SHA-256's output.
 const MIN_KEY_BYTES: usize = 32;
+
+/// The HMAC-SHA256 of `input` with `key`, or `None` for a key shorter than `MIN_KEY_BYTES`.
+fn sign_hmac_sha256(key: &[u8], input: &[u8]) -> Option<[u8; 32]> {
+    if key.len() < MIN_KEY_BYTES {
+        return None;
+    }
+    Some(hmac_sha256(key, input))
+}
+
+/// The HMAC-SHA256 of `input` with a key of any length: the one implementation behind
+/// `Secret.signHmacSha256!` and `Sim.signedToken!`.
+pub(crate) fn hmac_sha256(key: &[u8], input: &[u8]) -> [u8; 32] {
+    use hmac::{Hmac, KeyInit, Mac};
+    let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(key)
+        .expect("HMAC takes a key of any length");
+    mac.update(input);
+    mac.finalize().into_bytes().into()
+}
 
 fn verify_hmac_sha256(key: &[u8], input: &[u8], mac: &[u8]) -> bool {
     use hmac::{Hmac, KeyInit, Mac};
@@ -1930,7 +1981,7 @@ pub extern "C" fn roc_mongo_run(
 
 #[cfg(test)]
 mod tests {
-    use super::verify_hmac_sha256;
+    use super::{sign_hmac_sha256, verify_hmac_sha256};
 
     fn hex(text: &str) -> Vec<u8> {
         (0..text.len())
@@ -1950,6 +2001,28 @@ mod tests {
     fn rfc_4231_vectors_verify() {
         assert!(verify_hmac_sha256(&KEY, INPUT_6, &hex(MAC_6)));
         assert!(verify_hmac_sha256(&KEY, INPUT_7, &hex(MAC_7)));
+    }
+
+    #[test]
+    fn rfc_4231_vectors_sign_and_verify_round_trip() {
+        assert_eq!(
+            sign_hmac_sha256(&KEY, INPUT_6).unwrap().to_vec(),
+            hex(MAC_6)
+        );
+        assert_eq!(
+            sign_hmac_sha256(&KEY, INPUT_7).unwrap().to_vec(),
+            hex(MAC_7)
+        );
+        let input = b"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZGEifQ";
+        let mac = sign_hmac_sha256(&KEY[..32], input).unwrap();
+        assert!(verify_hmac_sha256(&KEY[..32], input, &mac));
+        assert!(!verify_hmac_sha256(&KEY[..33], input, &mac));
+    }
+
+    #[test]
+    fn a_key_shorter_than_32_bytes_signs_nothing() {
+        assert_eq!(sign_hmac_sha256(&KEY[..31], INPUT_6), None);
+        assert_eq!(sign_hmac_sha256(b"", INPUT_6), None);
     }
 
     #[test]

@@ -59,6 +59,12 @@ fn hmac_sha256_input_mac_and_secret_cross_the_abi() {
 }
 
 #[test]
+fn hmac_sha256_signing_crosses_the_abi_and_verifies() {
+    let app = app();
+    assert_response(&app, "/sign", 200, "signed");
+}
+
+#[test]
 fn a_short_signing_key_stops_the_app() {
     let error = App::new(
         SimClock::at(UNIX_EPOCH),

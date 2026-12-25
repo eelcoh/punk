@@ -123,7 +123,9 @@ Sim := [].{
     ## what an app that checks tokens with `Secret.verifyHmacSha256!` (or
     ## the `jwt` package) takes. In punk
     ## `Sim.signedToken! key "{\"sub\": \"ada\", \"exp\": 1700003600}"`.
-    ## The test gives the app the same key in its settings.
+    ## The test gives the app the same key in its settings. The MAC is
+    ## computed as `Secret.signHmacSha256!` does, but with a key of any
+    ## length, so a test can also make a token with a key the app refuses.
     signed_token! : Str, Str => Str
 
     part_code : [KvStore, KvWrites, Database, Documents, HttpClient] -> U8

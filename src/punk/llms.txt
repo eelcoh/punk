@@ -948,6 +948,7 @@ Config.decode : Config.Decoder a -> List (Str, Str) -> Result a Str -- for tests
 Config.decodeWithArgs : Config.Decoder a -> List Str -> List (Str, Str) -> Result a Str
 Secret.matches : Str -> Secret -> Bool -- constant time: Secret.matches token config.apiKey
 Secret.verifyHmacSha256! : List U8 -> List U8 -> Secret => Bool -- input, MAC, key; HS256 JWTs via the jwt package
+Secret.signHmacSha256! : List U8 -> Secret => List U8 -- input, key: the 32-byte MAC (empty for a key under 32 bytes); sign with Jwt.unsigned, Jwt.toSign, Jwt.signed (jwt v0.2.0)
 Secret.fromText : Str -> Secret -- only in expect/expect! tests (P105); import Platform.Secret
 ```
 

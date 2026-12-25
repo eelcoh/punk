@@ -2689,8 +2689,6 @@ pub const Emitter = struct {
     /// Type names an import exposes unqualified that are such an alias of
     /// another module, with their Roc spelling (`Grid` is `Grid.GridAlias`).
     exposed_aliases: std.StringHashMapUnmanaged([]const u8) = .empty,
-    /// The alias of every import of the module, read or not (`loadImports`).
-    import_aliases: std.StringHashMapUnmanaged(void) = .empty,
     /// The imports of modules of one of punk's own platforms, by alias:
     /// their names are checked against `platform_members.zig` (#421).
     platform_imports: std.StringHashMapUnmanaged(PlatformModule) = .empty,
@@ -3574,7 +3572,7 @@ pub const Emitter = struct {
             try e.useHelper(h, raw);
             return e.wFrom(raw, h.name);
         }
-        return e.emitIdent(raw);
+        return e.emitIdent(raw, try e.symbolOf(x, raw));
     }
 
     /// A helper written in place: `$0.0` with the arguments, or with
@@ -3618,43 +3616,13 @@ pub const Emitter = struct {
         }
     }
 
-    fn emitIdent(e: *Emitter, raw: []const u8) Error!void {
-        const name = stdlib.rocName(try snakeQualified(e.a, raw));
-        // A builtin module's name that Roc doesn't have (#406); a module of
-        // the program or an import of that name is not the builtin.
-        if (std.mem.findScalarLast(u8, name, '.')) |dot| if (!e.modules.contains(name[0..dot])) if (stdlib.member(name) == .unknown) {
-            const raw_dot = std.mem.findScalarLast(u8, raw, '.') orelse dot;
-            return e.errAtRule(raw, .unknown_name, try std.fmt.allocPrint(e.a, "{s} has no {s}", .{ raw[0..raw_dot], raw[raw_dot + 1 ..] }));
-        };
-        if (e.resolver != null) if (std.mem.findScalarLast(u8, name, '.')) |dot| {
-            const m = name[0..dot];
-            if (!e.modules.contains(m) and !e.import_aliases.contains(m) and stdlib.member(name) == .not_builtin and !isBuiltinModule(m))
-                return e.notImported(raw, raw[0 .. std.mem.findScalarLast(u8, raw, '.') orelse raw.len]);
-            // An Elm module that Roc doesn't have (`Maybe`, `Result`): its
-            // names are punk's helpers (elm.zig), so any other name of it
-            // has no symbol and would only reach Roc as "not found".
-            if (!e.modules.contains(m) and !e.import_aliases.contains(m) and isElmOnlyModule(m) and stdlib.member(name) == .not_builtin) {
-                const raw_dot = std.mem.findScalarLast(u8, raw, '.') orelse dot;
-                return e.errAtRule(raw, .unknown_name, try std.fmt.allocPrint(e.a, "{s} has no {s}", .{ raw[0..raw_dot], raw[raw_dot + 1 ..] }));
-            }
-            if (e.platform_imports.get(m)) |pm| {
-                const key = try std.fmt.allocPrint(e.a, "{s}/{s}.{s}", .{ pm.platform, pm.module, name[dot + 1 ..] });
-                if (!platform_members.members.has(key)) {
-                    const raw_dot = std.mem.findScalarLast(u8, raw, '.') orelse dot;
-                    return e.errAtRule(raw, .unknown_name, try std.fmt.allocPrint(e.a, "{s} has no {s}", .{ raw[0..raw_dot], raw[raw_dot + 1 ..] }));
-                }
-            }
-        };
-        try e.wFrom(raw, name);
-    }
-
-    /// Modules of Elm's core that Roc's builtins don't have: punk gives
-    /// their names as helpers (elm.zig), or maps them to Roc's (`String`
-    /// is `Str`).
-    fn isElmOnlyModule(module: []const u8) bool {
-        const elm_only = [_][]const u8{ "String", "Maybe", "Result", "Char", "Int", "Float", "Num" };
-        for (elm_only) |b| if (std.mem.eql(u8, b, module)) return true;
-        return false;
+    /// A name as Roc writes it. `sym` is its symbol when it is a name in an
+    /// expression: what it lacks (`Symbol.missing`: its module is not
+    /// imported, or has no such member) is reported here, where the name
+    /// itself is written (#391).
+    fn emitIdent(e: *Emitter, raw: []const u8, sym: ?resolve.Symbol) Error!void {
+        if (sym) |s| if (s.missing) |p| return if (p.not_imported) |m| e.notImported(raw, m) else e.errAtRule(raw, p.rule, p.message);
+        try e.wFrom(raw, stdlib.rocName(try snakeQualified(e.a, raw)));
     }
 
     // currying
@@ -3783,7 +3751,6 @@ pub const Emitter = struct {
         for (items) |item| {
             if (item.kind != .raw) continue;
             const imp = parseImport(item.kind.raw) orelse continue;
-            try e.import_aliases.put(e.a, imp.alias, {});
             var package_path: ?[]const u8 = null;
             if (imp.package) |pkg| for (packages) |known| {
                 if (std.mem.eql(u8, known.alias, pkg)) package_path = known.path;
@@ -3914,7 +3881,7 @@ pub const Emitter = struct {
 
     /// The modules every program has without an import, in punk's and in
     /// Roc's spelling (P701 says so instead of looking for a file).
-    fn isBuiltinModule(module: []const u8) bool {
+    pub fn isBuiltinModule(module: []const u8) bool {
         const builtin = [_][]const u8{
             "Str",  "String",  "List",   "Dict",   "Set", "Num", "Int", "Float", "Bool", "Result", "Maybe", "Box", "Char",
             "Hash", "Inspect", "Encode", "Decode", "Try", "U8",  "U16", "U32",   "U64",  "U128",   "I8",    "I16", "I32",
@@ -4970,12 +4937,12 @@ pub const Emitter = struct {
                 if (std.mem.findScalar(u8, name, '.') != null) {
                     if (stdlib.lookup(stdlib.rocName(try snakeQualified(e.a, name)))) |f| if (f.arity == 0) {
                         try e.checkName(x, name);
-                        try e.emitIdent(name);
+                        try e.emitIdent(name, try e.symbolOf(x, name));
                         return e.w("()");
                     };
                     if (name[name.len - 1] != '!') if (try e.calleeArity(x)) |c| if (c.f.arity == 0) {
                         try e.checkName(x, name);
-                        try e.emitIdent(name);
+                        try e.emitIdent(name, try e.symbolOf(x, name));
                         return e.w("()");
                     };
                 }
@@ -5147,7 +5114,7 @@ pub const Emitter = struct {
                         try e.w(name);
                         try e.w(": ");
                         try e.emitItem(v);
-                    } else try e.emitIdent(f.name);
+                    } else try e.emitIdent(f.name, null);
                 }
                 try e.w(" }");
             },
@@ -5203,7 +5170,7 @@ pub const Emitter = struct {
 
     fn emitPattern(e: *Emitter, pat: *Pattern) Error!void {
         switch (pat.*) {
-            .ident => |name| try e.emitIdent(name),
+            .ident => |name| try e.emitIdent(name, null),
             .underscore => |name| try e.wFrom(name, try snake(e.a, name)),
             .tag => |t| {
                 const sym = (try e.symbolTable(t.name)).pattern_tags.get(pat) orelse return e.errAtText(t.name, try std.fmt.allocPrint(e.a, "internal error (#391): the symbol table has no tag '{s}'", .{t.name}));

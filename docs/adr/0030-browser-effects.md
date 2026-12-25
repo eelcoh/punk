@@ -124,22 +124,46 @@ view model =
   browser app share their decoders. `Http.expectString toMsg` and
   `Http.expectWhatever toMsg` (a `WebData {}`) cover the rest.
 - `Http.Error = BadUrl Str | NotAllowed Str | Timeout | NetworkError |
-  BadStatus Int Str | BadBody Str`. `BadStatus` carries the body, so the
-  app can show a server's error message. `NotAllowed` is an origin that
-  isn't in `allow`. `Http.errorText` writes a short English sentence for
-  each case.
-- A header is `Http.header name value`. The shim refuses `Cookie`,
-  `Host`, `Origin` and the other names browsers forbid, as a `BadUrl`
-  before anything is sent. A bearer token goes in `Authorization`.
+  BadStatus Int Str | BadBody Str`. `BadUrl` is a URL that doesn't parse.
+  `NotAllowed` is a request the platform refused before sending anything,
+  with the reason: an origin that isn't in `allow`, a forbidden header,
+  a body over the cap, or too many requests in flight (see below).
+  `BadStatus` carries the body, so the app can show a server's error
+  message. `Http.errorText` writes a short English sentence for each case.
+- A header is `Http.header name value`. The shim refuses the names the
+  Fetch standard forbids (its
+  [forbidden request-header](https://fetch.spec.whatwg.org/#forbidden-request-header)
+  list: `Cookie`, `Host`, `Origin`, `Referer`, `Connection`, the `Proxy-`
+  and `Sec-` prefixes and the rest) as `NotAllowed "header Cookie"`,
+  before anything is sent, so the docs and the shim name the same list
+  instead of the browser dropping a header silently. A bearer token goes
+  in `Authorization`.
 - The request runs with `credentials: "omit"`, `redirect: "error"`,
   `cache: "no-store"` and `referrerPolicy: "no-referrer"`. The timeout
-  defaults to 30 seconds and goes through an `AbortController`. A
-  response body over 16 MiB is a `BadBody` and is not read further.
+  defaults to 30 seconds and goes through an `AbortController`.
+- `redirect: "error"` means an API that redirects (a trailing slash added,
+  `http:` to `https:`, a moved endpoint) fails as `NetworkError`, because
+  the browser doesn't say more. The docs say so, with the fix: call the
+  final URL. Following redirects would let an allowed origin send the
+  request on to one that isn't.
+- Caps: a request body over 16 MiB is refused as `NotAllowed "body over
+  16 MiB"`, and a response body over 16 MiB is a `BadBody` and is not
+  read further. At most 64 requests are in flight at once; one more is
+  refused as `NotAllowed "too many requests"`, so a bug in `update` can't
+  flood the network.
 
 **Origins.** `[capabilities.http] allow = ["https://api.example.com"]` in
-`punk.toml` lists the origins the app may call, and `"self"` stands for
-the page's own origin (a relative URL such as `"/api/matches"`). It is
-checked three times:
+`punk.toml` lists the origins the app may call. Every entry is an exact
+origin: a scheme, a host and an optional port, with no path and no
+wildcard, normalized as `capabilities.zig` already does for the server, so
+the compiler, the shim and the policy compare the same strings. The
+scheme is `https:`, except `http://localhost`, `http://127.0.0.1` and
+`http://[::1]` (with any port) for development; any other `http:` origin
+is an error in `punk.toml`. `"self"` stands for the page's own origin (a
+relative URL such as `"/api/matches"`). It is valid only for a browser
+app (a server's `allow` with `"self"` is an error, since a server has no
+origin of its own), and it becomes `'self'` in the policy and
+`location.origin` in the shim. The list is checked three times:
 
 1. **The compiler** finds the origin of every literal URL in an `Http`
    call, as it does for the server's `HttpClient` today, and reports one
@@ -173,9 +197,15 @@ update msg model =
 ```
 
 - `Nav.onFragment : (Str -> msg) -> Sub msg` sends the fragment, without
-  its `#` and percent-decoded, once when the app starts and again after
-  every change: `Nav.push`, `Nav.replace`, the back and forward buttons,
-  and a fragment the person types.
+  its `#` and percent-decoded, when the subscription becomes active, and
+  again after every change while it is active: `Nav.push`, `Nav.replace`,
+  the back and forward buttons, and a fragment the person types. "Becomes
+  active" follows TEA: the first time `subscriptions` returns it (at the
+  start, for most apps), and again whenever it comes back after
+  `subscriptions` stopped returning it, so an app that listens only on
+  some pages still learns the current route. It doesn't send again while
+  `subscriptions` keeps returning it. Two `onFragment` subscriptions both
+  get every fragment, as two `Clock.every` both tick.
 - `Nav.push : Str -> Cmd msg` adds a history entry, and `Nav.replace`
   replaces the current one. Both take the fragment without `#`. The shim
   percent-encodes every character outside RFC 3986's fragment set and
@@ -203,8 +233,12 @@ update msg model =
         BannerShown -> (model, Storage.set "banner-count" (String.fromInt n) Saved)
 ```
 
-- `Storage.get : Str -> (Maybe Str -> msg) -> Cmd msg`,
-  `Storage.set : Str -> Str -> (Result Storage.Error {} -> msg) -> Cmd msg`
+- `Storage.get : Str -> (Maybe Str -> msg) -> Cmd msg` answers `Nothing`
+  both for a key that isn't there and for storage the browser refuses
+  (private mode, storage turned off). That keeps `get` small, as Elm's
+  APIs are, and an app that needs to know whether storage works finds
+  out from `set`. The docs say so.
+- `Storage.set : Str -> Str -> (Result Storage.Error {} -> msg) -> Cmd msg`,
   and `Storage.remove : Str -> Cmd msg`. Values are text; structure goes
   through JSON, as elsewhere.
 - `[capabilities] storage = true` in `punk.toml` allows it (P501 without
@@ -231,6 +265,24 @@ A browser app may have `[capabilities] storage = true` and
 `[capabilities.http] allow = [...]`. Every other capability stays an
 error with the message it has now. `[limits]` stays an error: request
 limits are a server concept.
+
+### Deviations from Elm
+
+Elm programmers will find `Http`, `Browser.Navigation` and RemoteData
+close to what they know, with these differences, which llms.txt and the
+skill point to:
+
+- An `expect` delivers `WebData a` (`RemoteData Http.Error a`), not
+  `Result Http.Error a`.
+- `Http.expectJson` takes `Str -> Result Str a` (`D.parse decoder`), not a
+  `Decoder`, because the platform doesn't depend on the `json` package.
+- `Http.Error` adds `NotAllowed Str` (refused by the platform before
+  sending), and `BadStatus` carries the response body.
+- Redirects are not followed (`NetworkError`).
+- Routes are fragments only, through `Nav.onFragment` and `Nav.push`,
+  instead of `Browser.application`'s `Url`, `onUrlRequest` and links.
+- Storage is a platform module, behind a capability; Elm has it only
+  through ports.
 
 ### Tests
 

@@ -1,0 +1,7 @@
+[app]
+name = "http"
+platform = "browser"
+
+# test/browser.sh adds the other test server's origin before it builds.
+[capabilities.http]
+allow = ["self"]

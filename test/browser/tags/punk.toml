@@ -1,0 +1,6 @@
+[app]
+name = "tags"
+platform = "browser"
+
+[capabilities.http]
+allow = ["self"]

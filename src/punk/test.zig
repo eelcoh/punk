@@ -4331,10 +4331,27 @@ test "capabilities: TUI host commands in [tui.commands] (ADR 0028)" {
     try std.testing.expectEqual(@as(u32, 3), problem.line);
     try std.testing.expectError(error.Invalid, @import("capabilities.zig").parseManifest(a, "[app]\nplatform = \"cli\"\nmain = \"src/Main.punk\"\nopt = \"size\"\n", &problem));
     try std.testing.expect(std.mem.find(u8, problem.message, "opt is for WebAssembly") != null);
-    // A browser app has no effects yet either (#297), and can pick its build mode.
-    try std.testing.expectError(error.Invalid, @import("capabilities.zig").parseManifest(a, "[app]\nplatform = \"browser\"\n\n[capabilities]\nclock = true\n", &problem));
-    try std.testing.expect(std.mem.find(u8, problem.message, "a browser app has no effects yet") != null);
-    _ = try @import("capabilities.zig").parseManifest(a, "[app]\nplatform = \"browser\"\nopt = \"size\"\n", &problem);
+    // A browser app may reach origins (ADR 0030), and nothing else of the
+    // server's, and can pick its build mode.
+    const parse = @import("capabilities.zig").parseManifest;
+    try std.testing.expectError(error.Invalid, parse(a, "[app]\nplatform = \"browser\"\n\n[capabilities]\nclock = true\n", &problem));
+    try std.testing.expect(std.mem.find(u8, problem.message, "a browser app has no [capabilities]") != null);
+    try std.testing.expectError(error.Invalid, parse(a, "[app]\nplatform = \"browser\"\n\n[limits]\nmemory = \"1Mi\"\n", &problem));
+    try std.testing.expect(std.mem.find(u8, problem.message, "a browser app has no [limits]") != null);
+    _ = try parse(a, "[app]\nplatform = \"browser\"\nopt = \"size\"\n", &problem);
+    const page = try parse(a, "[app]\nplatform = \"browser\"\n\n[capabilities.http]\nallow = [\"self\", \"https://API.example.com\", \"http://localhost:8080\", \"http://127.0.0.1\", \"http://[::1]:3000\"]\n", &problem);
+    try std.testing.expectEqualStrings("self", page.http.?[0]);
+    try std.testing.expectEqualStrings("https://api.example.com", page.http.?[1]);
+    // http only for the loopback names, for development.
+    try std.testing.expectError(error.Invalid, parse(a, "[app]\nplatform = \"browser\"\n\n[capabilities.http]\nallow = [\"http://api.example.com\"]\n", &problem));
+    try std.testing.expectEqual(@as(u32, 4), problem.line);
+    try std.testing.expect(std.mem.find(u8, problem.message, "over https, not http") != null);
+    try std.testing.expectError(error.Invalid, parse(a, "[app]\nplatform = \"browser\"\n\n[capabilities.http]\nallow = [\"http://localhost.example.com\"]\n", &problem));
+    // "self" is a page's own origin: a server has none.
+    try std.testing.expectError(error.Invalid, parse(a, "[app]\nplatform = \"server\"\n\n[capabilities.http]\nallow = [\"self\"]\n", &problem));
+    try std.testing.expect(std.mem.find(u8, problem.message, "only a browser app's allow has it") != null);
+    // A server may still call http origins.
+    _ = try parse(a, "[app]\nplatform = \"server\"\n\n[capabilities.http]\nallow = [\"http://api.example.com\"]\n", &problem);
 
     // With all of them listed, it compiles; capabilities.json records them,
     // and a listed command the code doesn't use is a warning.
@@ -7210,4 +7227,150 @@ fn expectHas(text: []const u8, part: []const u8) !void {
         std.debug.print("no {s} in:\n{s}\n", .{ part, text });
         return error.TestUnexpectedResult;
     }
+}
+
+test "a browser app's Http: Elm's field and tag names, origins checked (ADR 0030)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const app =
+        \\module App exposing (main)
+        \\
+        \\import Platform.Http as Http
+        \\import Platform.RemoteData as RemoteData exposing (RemoteData(..), WebData)
+        \\
+        \\type Msg
+        \\    = Got (WebData Str)
+        \\
+        \\load : Str -> Cmd Msg
+        \\load url =
+        \\    Http.get { url = "/api/items", expect = Http.expectString Got }
+        \\
+        \\far =
+        \\    Http.get { url = "https://api.example.com/x", expect = Http.expectString Got }
+        \\
+        \\describe : WebData Str -> Str
+        \\describe data =
+        \\    case data of
+        \\        Failure (Http.BadStatus code _) -> "status"
+        \\        Failure Http.Timeout -> "slow"
+        \\        RemoteData.Success text -> text
+        \\        _ -> "other"
+        \\
+        \\pick r =
+        \\    r.expect
+        \\
+    ;
+    const allow_both =
+        \\[app]
+        \\platform = "browser"
+        \\main = "App.punk"
+        \\
+        \\[capabilities.http]
+        \\allow = ["self", "https://api.example.com"]
+        \\
+    ;
+    const fs = Files{ .entries = &.{ .{ "b/punk.toml", allow_both }, .{ "b/App.punk", app } } };
+    const out = try mod.toRocWith(a, "b/App.punk", app, .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read });
+    // `expect` is a field Roc reserves: `expect_` there.
+    // `RemoteData` is the module's own type: not exposed again.
+    // A platform module's tags are Roc's without the module.
+    inline for (.{ "expect_: Http.expect_string(", "r.expect_", "import pf.RemoteData as RemoteData exposing [WebData]", "Failure(BadStatus(code, _))", "Failure(Timeout)", "Success(text) =>" }) |part| {
+        if (std.mem.find(u8, out, part) == null) {
+            std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ part, out });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // An origin that isn't allowed is P501; a relative URL is "self".
+    const only_self =
+        \\[app]
+        \\platform = "browser"
+        \\main = "App.punk"
+        \\
+        \\[capabilities.http]
+        \\allow = ["self"]
+        \\
+    ;
+    const fs2 = Files{ .entries = &.{ .{ "c/punk.toml", only_self }, .{ "c/App.punk", app } } };
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "c/App.punk", app, .{ .ctx = @ptrCast(@constCast(&fs2)), .read = Files.read }));
+    const msg = (try mod.syntaxError(a, "c/App.punk")).?;
+    try std.testing.expect(std.mem.find(u8, msg, "P501:") != null);
+    try std.testing.expect(std.mem.find(u8, msg, "https://api.example.com") != null);
+    const no_http =
+        \\[app]
+        \\platform = "browser"
+        \\main = "App.punk"
+        \\
+    ;
+    const fs3 = Files{ .entries = &.{ .{ "d/punk.toml", no_http }, .{ "d/App.punk", app } } };
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "d/App.punk", app, .{ .ctx = @ptrCast(@constCast(&fs3)), .read = Files.read }));
+    const msg3 = (try mod.syntaxError(a, "d/App.punk")).?;
+    try std.testing.expect(std.mem.find(u8, msg3, "\"self\"") != null);
+}
+
+test "a field named expect needs its value or type" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: punk.Diagnostic = .{};
+    // A field named as a word Roc reserves gets a `_` in Roc.
+    const out = try punk.translate(a, "f : { expect : Int, match : Int } -> Int\nf r =\n    r.expect + r.match\n\ng =\n    { expect = 1, match = 2 }\n\nh { expect = e } =\n    e\n", &diag);
+    inline for (.{ "f : { expect_ : I64, match_ : I64 } -> I64", "r.expect_ + r.match_", "{ expect_: 1, match_: 2 }", "{ expect_: e }" }) |part| {
+        if (std.mem.find(u8, out, part) == null) {
+            std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ part, out });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // Any name Roc reserves gets the `_`, a value too, so puns stay puns.
+    const puns = try punk.translate(a, "make match =\n    { match }\n\nread { match } =\n    match\n\nnear where =\n    or = where + 1\n    or\n", &diag);
+    inline for (.{ "make = |match_| { match_ }", "read = |{ match_ }| match_", "near = |where_|", "or_ = where_ + 1" }) |part| {
+        if (std.mem.find(u8, puns, part) == null) {
+            std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ part, puns });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // `expect` is no value, so no pun.
+    try std.testing.expectError(error.ParseError, punk.translate(a, "h { expect } =\n    1\n", &diag));
+    try std.testing.expect(std.mem.find(u8, diag.message, "a field named expect needs its value") != null);
+}
+
+test "a column named as a word Roc reserves keeps its name in SQL" {
+    const v1 =
+        \\app [main!] { pf: platform "p.roc" }
+        \\
+        \\import pf.Db as Q
+        \\
+        \\type alias Dep =
+        \\    { name : Str
+        \\    , match : Str
+        \\    }
+        \\
+        \\table deps : Dep
+        \\    key name
+        \\    read everyone
+        \\    insert everyone
+        \\    update nobody
+        \\    delete everyone
+        \\
+        \\q p = deps |> Q.filter (fn d = d.match == p) |> Q.sortBy .match |> Q.all
+        \\
+    ;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: punk.Diagnostic = .{};
+    const out = punk.translateSqlReference(a, v1, &diag, null) catch |err| {
+        std.debug.print("{d}:{d} {s}\n", .{ diag.line, diag.col, diag.message });
+        return err;
+    };
+    // Roc's field is `match_`, the column stays `match`.
+    try std.testing.expect(std.mem.find(u8, out, "\"SELECT name, match FROM deps WHERE match = $1 ORDER BY match ASC\", Q.field(Q.read_text, \"name\", |punk_c1| Q.field(Q.read_text, \"match\", |punk_c2| Q.done({ name: punk_c1, match_: punk_c2 })))") != null);
+    try std.testing.expect(std.mem.find(u8, out, "Dep : { name : Str, match_ : Str }") != null);
+    const s1 = try schemaOf(a, v1, null);
+    try std.testing.expect(std.mem.find(u8, s1, "    match text NOT NULL\n") != null);
+    try std.testing.expect(std.mem.find(u8, s1, "match_") == null);
+    const v2 = try std.mem.replaceOwned(u8, a, v1, "    , match : Str\n", "    , match : Str\n    , where : Int\n");
+    const s2 = try schemaOf(a, try std.mem.concat(a, u8, &.{ v2, "\nmigrate deps\n    fn old = { old | where = 0 }\n" }), s1);
+    try std.testing.expect(std.mem.find(u8, s2[s1.len..], "ALTER TABLE deps ADD COLUMN \"where\" bigint;\nUPDATE deps SET \"where\" = 0;\n") != null);
+    try std.testing.expect(std.mem.find(u8, s2, "where_") == null);
 }

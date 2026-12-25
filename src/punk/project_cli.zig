@@ -228,13 +228,17 @@ fn browserApp(init: std.process.Init, compiler: []const u8, command: Command, ma
         .exited => |code| if (code != 0) std.process.exit(code),
         else => fail("the build was interrupted", .{}),
     }
-    for ([_][]const u8{ "browser.mjs", "browser.css", "start.mjs" }) |file| {
+    for ([_][]const u8{ "browser.mjs", "browser.css" }) |file| {
         const from = try std.fs.path.join(arena, &.{ shim, file });
         const to = try std.fs.path.join(arena, &.{ "build", file });
         try std.Io.Dir.copyFile(cwd, from, cwd, to, io, .{});
     }
-    // The page and the server's headers carry the same policy: fixed for
-    // now, until a capability that reaches out adds its origins.
+    // start.mjs tells the shim the origins the app may call, which it
+    // checks before every request (ADR 0030).
+    const start = try cwd.readFileAlloc(io, try std.fs.path.join(arena, &.{ shim, "start.mjs" }), arena, .limited(64 * 1024));
+    try cwd.writeFile(io, .{ .sub_path = "build/start.mjs", .data = try std.mem.replaceOwned(u8, arena, start, "@allow@", try browserAllow(arena, manifest)) });
+    // The page and the server's headers carry the same policy, with the
+    // same origins in connect-src.
     const policy = try browserPolicy(arena, manifest);
     const page = try cwd.readFileAlloc(io, try std.fs.path.join(arena, &.{ shim, "index.html" }), arena, .limited(64 * 1024));
     const title = try htmlText(arena, try appName(arena, io, manifest));
@@ -244,15 +248,32 @@ fn browserApp(init: std.process.Init, compiler: []const u8, command: Command, ma
 }
 
 /// The Content-Security-Policy of a browser app (ADR 0007): its own code
-/// only, no inline script or style, no eval except WebAssembly's compile,
-/// no other origin. `connect-src 'self'` is the fetch of app.wasm. A
-/// capability that reaches out (HTTP, when the platform has it) adds its
-/// origins here, from punk.toml, and nowhere else.
+/// only, no inline script or style, no eval except WebAssembly's compile.
+/// `connect-src` is `'self'` (the fetch of app.wasm) and the origins of
+/// `[capabilities.http] allow` (ADR 0030), and nothing else.
 fn browserPolicy(arena: std.mem.Allocator, manifest: capabilities.Manifest) ![]const u8 {
-    // A browser app has no capabilities yet: capabilities.zig refuses them.
-    _ = manifest;
-    return try arena.dupe(u8, "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; " ++
-        "style-src 'self'; img-src 'none'; font-src 'self'; base-uri 'none'; form-action 'none'");
+    var connect: std.ArrayList(u8) = .empty;
+    try connect.appendSlice(arena, "'self'");
+    for (manifest.http orelse &.{}) |origin| {
+        if (std.mem.eql(u8, origin, "self")) continue;
+        try connect.print(arena, " {s}", .{origin});
+    }
+    return try std.fmt.allocPrint(arena, "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src {s}; " ++
+        "style-src 'self'; img-src 'none'; font-src 'self'; base-uri 'none'; form-action 'none'", .{connect.items});
+}
+
+/// The origins of `[capabilities.http] allow` as a JavaScript array, for
+/// start.mjs. capabilities.zig normalized them: scheme, host and port, so
+/// no character in them needs escaping.
+fn browserAllow(arena: std.mem.Allocator, manifest: capabilities.Manifest) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.append(arena, '[');
+    for (manifest.http orelse &.{}, 0..) |origin, i| {
+        if (i > 0) try out.appendSlice(arena, ", ");
+        try out.print(arena, "\"{s}\"", .{origin});
+    }
+    try out.append(arena, ']');
+    return out.items;
 }
 
 /// build/_headers: the policy as HTTP headers, in the format static hosts
@@ -297,6 +318,25 @@ test "a browser app's policy and headers" {
     const headers = try browserHeaders(arena, policy);
     try std.testing.expect(std.mem.find(u8, headers, "frame-ancestors 'none'") != null);
     try std.testing.expectEqualStrings("a&lt;b&gt;&amp;&quot;&#39;", try htmlText(arena, "a<b>&\"'"));
+}
+
+test "a browser app's allowed origins reach its policy and start.mjs" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var problem: toml.Problem = .{ .line = 0, .message = "" };
+    const manifest = try capabilities.parseManifest(arena,
+        \\[app]
+        \\platform = "browser"
+        \\[capabilities.http]
+        \\allow = ["self", "https://API.example.com:443", "http://localhost:8080"]
+        \\
+    , &problem);
+    const policy = try browserPolicy(arena, manifest);
+    try std.testing.expect(std.mem.find(u8, policy, "connect-src 'self' https://api.example.com http://localhost:8080;") != null);
+    try std.testing.expectEqualStrings("[\"self\", \"https://api.example.com\", \"http://localhost:8080\"]", try browserAllow(arena, manifest));
+    const none = try capabilities.parseManifest(arena, "[app]\nplatform = \"browser\"\n", &problem);
+    try std.testing.expectEqualStrings("[]", try browserAllow(arena, none));
 }
 
 /// `[app] name`, by default the name of the project's folder, where this

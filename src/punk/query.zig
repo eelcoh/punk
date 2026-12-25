@@ -211,7 +211,7 @@ pub fn recordColumns(a: Allocator, items: []const tr.Item, ty: *const tr.Type) A
     var columns: std.ArrayList(Column) = .empty;
     for (inner.record.fields) |f| {
         const col_ty = columnType(items, f.ty) orelse return null;
-        const plain = try tr.snake(a, f.name);
+        const plain = try tr.snakeCase(a, f.name);
         try columns.append(a, .{ .name = f.name, .sql = try sqlIdent(a, plain), .plain = plain, .ty = col_ty });
     }
     return columns.items;
@@ -256,7 +256,7 @@ fn resolveTable(e: *Emitter, items: []const tr.Item, decl: TableDecl) Error!*Tab
             if (col_ty.base == .json and e.json_alias == null) {
                 return e.errAtRule(f.name, .table_decl, try std.fmt.allocPrint(a, "the column '{s}' is JSON, a Value of the json package: add 'import Json.Value' (and 'Json: \"json\"' to the packages of the app)", .{f.name}));
             }
-            const plain = try tr.snake(a, f.name);
+            const plain = try tr.snakeCase(a, f.name);
             try columns.append(a, .{ .name = f.name, .sql = try sqlIdent(a, plain), .plain = plain, .ty = col_ty });
         }
     } else if (try importedRowColumns(e, decl)) |imported| {
@@ -271,7 +271,7 @@ fn resolveTable(e: *Emitter, items: []const tr.Item, decl: TableDecl) Error!*Tab
     }
 
     var table = try a.create(Table);
-    const plain_name = try tr.snake(a, decl.name);
+    const plain_name = try tr.snakeCase(a, decl.name);
     table.* = .{ .decl = decl, .sql = try sqlIdent(a, plain_name), .columns = columns.items, .key = null, .access = undefined };
     var seen = [4]bool{ false, false, false, false };
     for (decl.lines) |line| {
@@ -362,7 +362,7 @@ fn userField(e: *Emitter, name: []const u8, ty: ColType) Error!*const UserField 
         }
         return f;
     };
-    try e.db_user.append(a, .{ .name = name, .setting = try std.fmt.allocPrint(a, "punk.user_{s}", .{try tr.snake(a, name)}), .ty = ty });
+    try e.db_user.append(a, .{ .name = name, .setting = try std.fmt.allocPrint(a, "punk.user_{s}", .{try tr.snakeCase(a, name)}), .ty = ty });
     return &e.db_user.items[e.db_user.items.len - 1];
 }
 
@@ -1544,7 +1544,7 @@ fn mapOut(e: *Emitter, table: *const Table, bound: []const Bound, scope: ?*const
         try captureExpression(&q, value, previous_params)
     else
         null;
-    return .{ .field = field, .sql = out.items, .plain = try tr.snake(a, field), .ty = ty, .expression = expression };
+    return .{ .field = field, .sql = out.items, .plain = try tr.snakeCase(a, field), .ty = ty, .expression = expression };
 }
 
 fn updateSet(e: *Emitter, table: *const Table, f: *Expr, sql: *std.ArrayList(u8), params: *std.ArrayList(Param)) Error!?UpdateIr {

@@ -29,6 +29,31 @@ export const MAX_TEXT = 64 * 1024;
 export const MAX_DEPTH = 256;
 /** The largest input the shim hands the app (an input's text). */
 const MAX_INPUT = 1024 * 1024;
+/** The largest request or response body (ADR 0030). */
+export const MAX_BODY = 16 * 1024 * 1024;
+/** The most requests on their way at once (ADR 0030). */
+export const MAX_REQUESTS = 64;
+/** The most headers of one request. */
+const MAX_HEADERS = 64;
+/** A request's timeout when the app gives none, in milliseconds. */
+const DEFAULT_TIMEOUT = 30000;
+
+/**
+ * The request headers the Fetch standard forbids
+ * (https://fetch.spec.whatwg.org/#forbidden-request-header): the shim
+ * refuses them before sending, so the browser never drops one silently.
+ */
+const FORBIDDEN_HEADERS = new Set([
+  "accept-charset", "accept-encoding", "access-control-request-headers", "access-control-request-method",
+  "connection", "content-length", "cookie", "cookie2", "date", "dnt", "expect", "host", "keep-alive",
+  "origin", "referer", "set-cookie", "te", "trailer", "transfer-encoding", "upgrade", "via",
+  "x-http-method", "x-http-method-override", "x-method-override",
+]);
+const FORBIDDEN_METHODS = new Set(["CONNECT", "TRACE", "TRACK"]);
+const TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
+/** How a request ended, as `Http.result` in `Http.roc` reads it. */
+const OUTCOME = Object.freeze({ OK: 0, BAD_URL: 1, NOT_ALLOWED: 2, TIMEOUT: 3, NETWORK: 4, BAD_STATUS: 5, BAD_BODY: 6 });
 const EXPORTS = ["memory", "punk_abi", "punk_input", "punk_init", "punk_step", "punk_output_len", "punk_release", "punk_live"];
 
 /** Node kinds (`Element.frame`). */
@@ -49,7 +74,7 @@ export const TAG = Object.freeze({
 });
 
 /** What a call into the app is about (`step_for_host` in `main.roc`). */
-const STEP = Object.freeze({ EVENT: 1, KEY: 2, TICK: 3 });
+const STEP = Object.freeze({ EVENT: 1, KEY: 2, TICK: 3, REPLY: 4 });
 
 /** Key codes as the app reads them (`Browser.key_from_host`). */
 const KEYS = new Map([
@@ -83,11 +108,16 @@ export class PunkError extends Error {
  * Starts the app in `source` (a URL, a `fetch` promise or Response, bytes, or
  * a compiled WebAssembly.Module) inside the element `root`, and returns a
  * handle: `{ stop(), live() }`.
+ *
+ * `options.allow` lists the origins the app's requests may go to, as
+ * `[capabilities.http] allow` in `punk.toml` (`"self"` for the page's own);
+ * `punk build` writes them into start.mjs. Without it, every request is
+ * refused.
  */
-export async function start(source, root) {
+export async function start(source, root, options = {}) {
   const module = await compile(await source);
   check(module);
-  return run(module, root);
+  return run(module, root, options);
 }
 
 async function compile(source) {
@@ -111,7 +141,7 @@ function check(module) {
   if (missing.length > 0) throw new PunkError(`not a punk browser app: it doesn't export ${missing.join(", ")}`, "load");
 }
 
-function run(module, root) {
+function run(module, root, options) {
   const encoder = new TextEncoder();
   const lenient = new TextDecoder("utf-8");
   let crash = null;
@@ -131,6 +161,8 @@ function run(module, root) {
   const doc = root.ownerDocument;
   const page = new Page(root, (handler, text, checked) => send(STEP.EVENT, `${frame} ${handler} ${checked ? 1 : 0}`, text));
   const timers = new Map();
+  const http = requests(doc.defaultView, options.allow ?? [], (id, outcome, status, body) => send(STEP.REPLY, `${id} ${outcome} ${status}`, body));
+  page.request = (arg) => http.start(arg);
   let frame = 0;
   let keys = false;
   let stopped = false;
@@ -144,7 +176,7 @@ function run(module, root) {
         at = x.punk_init();
       } else {
         const input = encoder.encode(`${head}\n${text ?? ""}`);
-        if (input.length > MAX_INPUT) return null;
+        if (input.length > (kind === STEP.REPLY ? MAX_BODY + 64 : MAX_INPUT)) return null;
         const to = x.punk_input(input.length);
         if (input.length > 0) new Uint8Array(x.memory.buffer, to, input.length).set(input);
         at = x.punk_step(kind);
@@ -242,6 +274,7 @@ function run(module, root) {
 
   function stop() {
     stopped = true;
+    http.stop();
     for (const id of timers.values()) clearInterval(id);
     timers.clear();
     doc.removeEventListener("keydown", onKey);
@@ -254,6 +287,134 @@ function run(module, root) {
     /** How many allocations the app holds between calls, for tests. */
     live: () => x.punk_live(),
   };
+}
+
+/**
+ * The app's HTTP requests (ADR 0030): each is checked before it is sent
+ * (its URL, its origin against `allow`, its method, headers and body, the
+ * number on their way), sent without cookies, referrer or cache, with
+ * redirects refused, and answered through `reply(id, outcome, status,
+ * body)` later, never during the step that asked for it.
+ */
+function requests(win, allow, reply) {
+  const origins = new Set(allow.map((o) => (o === "self" ? win.location.origin : o)));
+  const flying = new Map();
+  let stopped = false;
+  const answer = (id, outcome, status, body) => {
+    flying.delete(id);
+    if (!stopped) reply(id, outcome, status, body);
+  };
+  const later = (id, outcome, body) => {
+    flying.set(id, null);
+    win.setTimeout(() => answer(id, outcome, 0, body), 0);
+  };
+
+  function start(arg) {
+    let r;
+    try {
+      r = readRequest(arg);
+    } catch {
+      // Only a broken app sends one; its id can't be read, so nothing waits.
+      return;
+    }
+    if (flying.has(r.id)) return;
+    if (flying.size >= MAX_REQUESTS) return later(r.id, OUTCOME.NOT_ALLOWED, "too many requests");
+    let url;
+    try {
+      url = new URL(r.url, win.location.href);
+    } catch {
+      return later(r.id, OUTCOME.BAD_URL, r.url);
+    }
+    if (url.protocol !== "https:" && url.protocol !== "http:") return later(r.id, OUTCOME.BAD_URL, r.url);
+    if (!origins.has(url.origin)) return later(r.id, OUTCOME.NOT_ALLOWED, `origin ${url.origin}`);
+    const method = r.method.toUpperCase();
+    if (!TOKEN.test(r.method) || FORBIDDEN_METHODS.has(method)) return later(r.id, OUTCOME.NOT_ALLOWED, `method ${r.method}`);
+    const headers = new win.Headers();
+    for (const [name, value] of r.headers) {
+      const lower = name.toLowerCase();
+      if (FORBIDDEN_HEADERS.has(lower) || lower.startsWith("proxy-") || lower.startsWith("sec-")) {
+        return later(r.id, OUTCOME.NOT_ALLOWED, `header ${name}`);
+      }
+      try {
+        headers.append(name, value);
+      } catch {
+        return later(r.id, OUTCOME.NOT_ALLOWED, `header ${name}`);
+      }
+    }
+    if (r.mime !== "" && !headers.has("content-type")) headers.set("content-type", r.mime);
+    if (r.bytes > MAX_BODY) return later(r.id, OUTCOME.NOT_ALLOWED, "body over 16 MiB");
+    const hasBody = r.bytes > 0 || r.mime !== "";
+    if (hasBody && (method === "GET" || method === "HEAD")) return later(r.id, OUTCOME.NOT_ALLOWED, `a ${method} request has no body`);
+
+    const abort = new win.AbortController();
+    let timedOut = false;
+    const timer = win.setTimeout(() => {
+      timedOut = true;
+      abort.abort();
+    }, r.timeout > 0 ? r.timeout : DEFAULT_TIMEOUT);
+    flying.set(r.id, abort);
+    const done = (outcome, status, body) => {
+      win.clearTimeout(timer);
+      if (flying.get(r.id) === abort) answer(r.id, outcome, status, body);
+    };
+    win.fetch(url.href, {
+      method,
+      headers,
+      body: hasBody ? r.body : undefined,
+      credentials: "omit",
+      redirect: "error",
+      cache: "no-store",
+      referrerPolicy: "no-referrer",
+      mode: "cors",
+      signal: abort.signal,
+    }).then(async (response) => {
+      const body = await readBody(response, abort);
+      if (body === null) return done(OUTCOME.BAD_BODY, response.status, "body over 16 MiB");
+      if (body === undefined) return done(OUTCOME.BAD_BODY, response.status, "body is not UTF-8 text");
+      done(response.ok ? OUTCOME.OK : OUTCOME.BAD_STATUS, response.status, body);
+    }).catch(() => done(timedOut ? OUTCOME.TIMEOUT : OUTCOME.NETWORK, 0, ""));
+  }
+
+  return {
+    start,
+    stop() {
+      stopped = true;
+      for (const abort of flying.values()) abort?.abort();
+      flying.clear();
+    },
+  };
+}
+
+/**
+ * A response's body as text: null when it is over MAX_BODY (it is not read
+ * further), undefined when it isn't UTF-8.
+ */
+async function readBody(response, abort) {
+  if (response.body === null) return "";
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > MAX_BODY) {
+      abort.abort();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    bytes.set(c, at);
+    at += c.length;
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
 }
 
 /** The key the app gets for a keydown, or null for one it doesn't see (a lone Shift). */
@@ -276,6 +437,48 @@ function describe(event) {
  * texts as `<bytes>:<text>`.
  */
 export function read(bytes) {
+  const { int, text, word, end } = reader(bytes);
+  if (word() !== "punk-browser") throw new Error("not a step of a punk browser app");
+  if (int() !== 1) throw new Error("a step of another version");
+  const frame = int();
+  const version = int();
+  const used = int() === 1;
+  const nodeCount = int();
+  const attrCount = int();
+  const cmdCount = int();
+  const keys = int() === 1;
+  const timerCount = int();
+  if (nodeCount > MAX_NODES) throw new Error(`the frame has ${nodeCount} nodes, more than ${MAX_NODES}`);
+  if (attrCount > MAX_NODES * MAX_ATTRS) throw new Error(`the frame has ${attrCount} attributes, more than ${MAX_NODES * MAX_ATTRS}`);
+  const nodes = [];
+  for (let k = 0; k < nodeCount; k += 1) {
+    const kind = int();
+    const size = int();
+    const attrs = int();
+    const { t, n } = text();
+    nodes.push({ kind, size, attrs, text: t, bytes: n });
+  }
+  const attrs = [];
+  for (let k = 0; k < attrCount; k += 1) {
+    const tag = int();
+    const a = int();
+    const b = int();
+    const { t, n } = text();
+    attrs.push({ tag, a, b, text: t, bytes: n });
+  }
+  const cmds = [];
+  for (let k = 0; k < cmdCount; k += 1) cmds.push({ kind: int(), arg: text().t });
+  const timers = [];
+  for (let k = 0; k < timerCount; k += 1) timers.push(int());
+  if (!end()) throw new Error("the step has more than it says");
+  return { frame, version, used, nodes, attrs, cmds, keys, timers };
+}
+
+/**
+ * Reads numbers and texts as `encode` in `main.roc` writes them: words
+ * separated by one space, texts as `<bytes>:<text>`.
+ */
+function reader(bytes) {
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   let i = 0;
   const space = () => {
@@ -330,40 +533,27 @@ export function read(bytes) {
     space();
     return w;
   };
-  if (word() !== "punk-browser") throw new Error("not a step of a punk browser app");
-  if (int() !== 1) throw new Error("a step of another version");
-  const frame = int();
-  const version = int();
-  const used = int() === 1;
-  const nodeCount = int();
-  const attrCount = int();
-  const cmdCount = int();
-  const keys = int() === 1;
-  const timerCount = int();
-  if (nodeCount > MAX_NODES) throw new Error(`the frame has ${nodeCount} nodes, more than ${MAX_NODES}`);
-  if (attrCount > MAX_NODES * MAX_ATTRS) throw new Error(`the frame has ${attrCount} attributes, more than ${MAX_NODES * MAX_ATTRS}`);
-  const nodes = [];
-  for (let k = 0; k < nodeCount; k += 1) {
-    const kind = int();
-    const size = int();
-    const attrs = int();
-    const { t, n } = text();
-    nodes.push({ kind, size, attrs, text: t, bytes: n });
-  }
-  const attrs = [];
-  for (let k = 0; k < attrCount; k += 1) {
-    const tag = int();
-    const a = int();
-    const b = int();
-    const { t, n } = text();
-    attrs.push({ tag, a, b, text: t, bytes: n });
-  }
-  const cmds = [];
-  for (let k = 0; k < cmdCount; k += 1) cmds.push({ kind: int(), arg: text().t });
-  const timers = [];
-  for (let k = 0; k < timerCount; k += 1) timers.push(int());
-  if (i !== bytes.length) throw new Error("the step has more than it says");
-  return { frame, version, used, nodes, attrs, cmds, keys, timers };
+  return { int, text, word, end: () => i === bytes.length };
+}
+
+/**
+ * An HTTP request as `request` in `main.roc` writes it: `id timeout method
+ * url mime headers (name value)... body`.
+ */
+export function readRequest(arg) {
+  const { int, text, end } = reader(new TextEncoder().encode(arg));
+  const id = int();
+  const timeout = int();
+  const method = text().t;
+  const url = text().t;
+  const mime = text().t;
+  const count = int();
+  if (count > MAX_HEADERS) throw new Error(`the request has ${count} headers, more than ${MAX_HEADERS}`);
+  const headers = [];
+  for (let k = 0; k < count; k += 1) headers.push([text().t, text().t]);
+  const body = text();
+  if (!end()) throw new Error("the request has more than it says");
+  return { id, timeout, method, url, mime, headers, body: body.t, bytes: body.n };
 }
 
 /** Placements of a Nearby wrapper (ADR 0027 amendment). */
@@ -1098,9 +1288,11 @@ class Page {
     for (const c of existing) if (!drawn.includes(c)) c.remove();
   }
 
-  /** What `Cmd.focus` and `Cmd.blur` ask. */
+  /** What `Cmd.focus`, `Cmd.blur` and `Http` ask. */
   command(cmd) {
-    if (cmd.kind === 3) {
+    if (cmd.kind === 5) {
+      this.request?.(cmd.arg);
+    } else if (cmd.kind === 3) {
       const id = domId(cmd.arg);
       const target = id === null ? null : this.doc.getElementById(id);
       if (target !== null && this.root.contains(target)) target.focus();

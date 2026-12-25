@@ -6,7 +6,10 @@
 //   script or style;
 // - inputs, nested-edit, layout: the conformance fixtures in test/ui, the
 //   same apps the tui platform's tests drive, with the behaviour those
-//   tests check (focus, keys, dialogs) checked here with real key presses.
+//   tests check (focus, keys, dialogs) checked here with real key presses;
+// - http: the fixture test/browser/http on the page `punk build` wrote, under
+//   its own policy, against server.py on the page's origin and on `other`
+//   (allowed), with `denied` an origin it may not reach (ADR 0030).
 //
 // Writes PASS, or the failures, into #verdict.
 import { start, read, build } from "./browser.mjs";
@@ -103,6 +106,70 @@ async function hostile() {
   for (const el of root.querySelectorAll("*")) {
     for (const a of el.attributes) expect(!a.name.startsWith("on"), `no inline handler (${a.name})`);
   }
+}
+
+/** Waits until `ok()` holds, for at most `ms`. */
+async function until(ok, ms = 10000) {
+  const end = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > end) return false;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return true;
+}
+
+/** HTTP requests (ADR 0030): what each kind of answer becomes, and what the shim and the policy refuse. */
+async function http() {
+  const params = new URLSearchParams(location.search);
+  const other = params.get("other");
+  const denied = params.get("denied");
+  const text = (id) => $(id)?.textContent ?? "";
+  await until(() => $("url") !== null);
+  // The request in `init`, to "/api/items" ("self").
+  await until(() => text("items") !== "loading");
+  expect(text("items") === "ok a=1,b=2", `init loads the items: ${text("items")}`);
+  expect(text("count") === "2 items", `the app's own Success next to RemoteData's: ${text("count")}`);
+  async function run(url, button, want, field = "result") {
+    $("url").value = url;
+    $("url").dispatchEvent(new Event("input", { bubbles: true }));
+    $(button).click();
+    expect(text(field) === "loading", `${button} ${url} shows loading first: ${text(field)}`);
+    await until(() => text(field) !== "loading");
+    expect(want(text(field)), `${button} ${url}: ${text(field)}`);
+  }
+  await run("/api/text", "text", (t) => t === "ok hello");
+  await run(`${other}/api/text`, "text", (t) => t === "ok hello");
+  // Method, body, its type and headers arrive; no cookie or referrer is sent.
+  await run(`${other}/api/echo`, "put", (t) => t === "ok PUT text/plain yes Bearer abc None None hello, ünïcode");
+  await run("/api/fail", "text", (t) => t.startsWith("failed BadStatus 500 broken: The server answered with status 500."));
+  await run("/api/bad", "json", (t) => t.startsWith("failed BadBody ") && t.includes("name"), "items");
+  await run("/api/slow", "slow", (t) => t.startsWith("failed Timeout"));
+  await run("/api/redirect", "text", (t) => t.startsWith("failed NetworkError"));
+  await run("/api/big", "text", (t) => t.startsWith("failed BadBody body over 16 MiB"));
+  await run("http://[", "text", (t) => t.startsWith("failed BadUrl http://["));
+  await run("/api/text", "cookie", (t) => t.startsWith("failed NotAllowed header Cookie"));
+  await run(`${denied}/api/text?refused`, "text", (t) => t.startsWith(`failed NotAllowed origin ${denied}`));
+  // 70 at once: 64 go, 6 are refused.
+  $("url").value = "/api/text";
+  $("url").dispatchEvent(new Event("input", { bubbles: true }));
+  $("many").click();
+  await until(() => text("sent") === "70");
+  expect(text("sent") === "70", `70 requests answered: ${text("sent")}`);
+  expect(text("result").startsWith("failed NotAllowed too many requests"), `more than 64 at once are refused: ${text("result")}`);
+  // The policy stops a request that doesn't go through the shim.
+  let blocked = false;
+  try {
+    await fetch(`${denied}/api/text?bypass`);
+  } catch {
+    blocked = true;
+  }
+  expect(blocked, "the page's policy blocks a fetch to an origin outside allow");
+  await until(() => violations.some((v) => v.startsWith("connect-src")), 2000);
+  const expected = violations.filter((v) => v.startsWith("connect-src") && v.includes(denied.replace(/^http:\/\//, "")));
+  expect(expected.length === 1, `the bypass is the one connect-src violation: ${violations.join(", ")}`);
+  violations.splice(0, violations.length, ...violations.filter((v) => !expected.includes(v)));
+  const log = await (await fetch(`${other}/api/log`)).json();
+  expect(!log.some((p) => p.includes("refused") || p.includes("bypass")), `no refused request reached the server: ${log.join(" ")}`);
 }
 
 /** Items with ids keep their DOM element, and its focus, when they move. */
@@ -392,6 +459,8 @@ try {
     await reorder();
   } else if (suite === "layout") {
     await layout();
+  } else if (suite === "http") {
+    await http();
   } else {
     failures.push(`no suite ${suite}`);
   }

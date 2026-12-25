@@ -1,8 +1,10 @@
 #!/bin/sh
 # The browser platform (ADR 0027, #297) in a real browser: builds
-# examples/browser-counter and the injection fixture test/browser/hostile,
-# serves them with the platform's shim on localhost, and runs
-# test/browser/check.mjs in headless Chrome or Chromium. test/browser/run.mjs
+# examples/browser-counter, the injection fixture test/browser/hostile and
+# the other fixtures, serves them with the platform's shim on localhost
+# (test/browser/server.py, which also answers the HTTP fixture's requests,
+# on a second port too), and runs test/browser/check.mjs in headless Chrome
+# or Chromium. test/browser/run.mjs
 # reads the page's verdict over the DevTools protocol with Node's built-in
 # WebSocket, so no npm package is needed.
 #
@@ -15,8 +17,10 @@ root=$(pwd)
 punk=${PUNK:-$root/zig-out/bin/punk}
 work=$(mktemp -d)
 server=""
+other=""
 cleanup() {
     if [ -n "$server" ]; then kill "$server" 2> /dev/null || true; fi
+    if [ -n "$other" ]; then kill "$other" 2> /dev/null || true; fi
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -37,6 +41,12 @@ if [ -z "$chrome" ]; then
 fi
 [ -n "$chrome" ] || fail "no Chrome or Chromium found: set CHROME"
 
+free_port() {
+    python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
+}
+port=$(free_port)
+port2=$(free_port)
+
 build() {
     cp -R "$1" "$work/$2"
     rm -rf "$work/$2/build"
@@ -46,6 +56,25 @@ build examples/browser-counter counter
 build test/browser/hostile hostile
 build test/browser/reorder reorder
 build test/browser/dialogs dialogs
+# A bare `Success` of the app's own type and of RemoteData in one module:
+# Roc picks each by its type. Built only.
+build test/browser/tags tags
+# The HTTP fixture may call its own origin and the second server, as
+# localhost; 127.0.0.1 on that port is an origin it may not reach.
+cp -R test/browser/http "$work/http"
+rm -rf "$work/http/build"
+sed -i.orig "s#^allow = \[\"self\"\]#allow = [\"self\", \"http://localhost:$port2\"]#" "$work/http/punk.toml"
+grep -q "localhost:$port2" "$work/http/punk.toml" || fail "could not add the second origin to the HTTP fixture's punk.toml"
+(cd "$work/http" && "$punk" build > "$work/http.log" 2>&1) || fail "punk build of test/browser/http failed: $(cat "$work/http.log")"
+grep -q "connect-src 'self' http://localhost:$port2;" "$work/http/build/index.html" || fail "the HTTP fixture's page doesn't allow its origins in connect-src"
+grep -q "allow: \[\"self\", \"http://localhost:$port2\"\]" "$work/http/build/start.mjs" || fail "the HTTP fixture's start.mjs doesn't pass its origins"
+# A literal URL whose origin isn't allowed is P501 (ADR 0030).
+cp -R "$work/http" "$work/http-p501"
+sed -i.orig 's#"/api/items"#"https://elsewhere.example/api/items"#' "$work/http-p501/src/Main.punk"
+if (cd "$work/http-p501" && "$punk" check src/Main.punk > "$work/http-p501.log" 2>&1); then
+    fail "a request to an origin outside allow passed punk check"
+fi
+grep -q "doesn't allow outbound HTTP to \"https://elsewhere.example\"" "$work/http-p501.log" || fail "a request outside allow should be P501: $(cat "$work/http-p501.log")"
 # The app `punk new browser` makes, a small form.
 (cd "$work" && "$punk" new browser form > /dev/null && cd form && "$punk" build > "$work/form.log" 2>&1) || fail "punk new browser: $(cat "$work/form.log")"
 
@@ -82,11 +111,16 @@ for file in index.html start.mjs browser.mjs browser.css app.wasm; do
     [ -s "$work/counter/build/$file" ] || fail "punk build didn't write build/$file"
 done
 
-port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-python3 -m http.server "$port" --bind 127.0.0.1 --directory "$site" > "$work/server.log" 2>&1 &
+# The HTTP fixture as punk build wrote it, under its own policy, with the
+# checks of check.mjs added (from the same origin, which the policy allows).
+cp -R "$work/http/build" "$site/http-app"
+sed -i.orig -e 's#</head>#<script type="module" src="../check.mjs"></script></head>#' -e 's#<body>#<body><pre id="verdict">RUNNING</pre>#' "$site/http-app/index.html"
+python3 test/browser/server.py "$port" "$site" > "$work/server.log" 2>&1 &
 server=$!
+python3 test/browser/server.py "$port2" "$site" > "$work/server2.log" 2>&1 &
+other=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-    if python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:$port/page.html')" 2> /dev/null; then break; fi
+    if python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:$port/page.html'); urllib.request.urlopen('http://127.0.0.1:$port2/api/log')" 2> /dev/null; then break; fi
     sleep 0.5
 done
 
@@ -113,5 +147,8 @@ for suite in basic form reorder dialogs inputs nested-edit layout; do
         fail "$suite: $verdict
 $(cat "$work/console.log")"
 done
+verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/http-app/index.html?suite=http&other=http://localhost:$port2&denied=http://127.0.0.1:$port2" "$work/profile-http" 2> "$work/console.log") ||
+    fail "http: $verdict
+$(cat "$work/console.log")"
 size=$(wc -c < "$work/counter/build/app.wasm")
-echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, nested-edit and layout, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"
+echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, nested-edit and layout, HTTP requests, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"

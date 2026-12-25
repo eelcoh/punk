@@ -38,12 +38,26 @@ headless Chrome.
    `Sub.onKey` (`Esc`) and from its buttons.
 6. **No escape hatch.** There is no HTML, no URL, no inline style or
    script: every string is text. Don't build markup in a `Str`.
-7. **Effects.** None yet: `[capabilities]` and `[limits]` are errors.
-   `Cmd.focus`, `Cmd.blur`, `Sub.onKey` and `Clock.every` are what the
-   platform has.
+7. **HTTP.** `import Platform.Http as Http` and
+   `import Platform.RemoteData as RemoteData exposing (RemoteData(..), WebData)`
+   ([ADR 0030](../../docs/adr/0030-browser-effects.md)). Keep a
+   `WebData a` in the model per piece of data, set it to `Loading` when you
+   send, and `case` on all four states in the view:
+   `Http.get { url = "/api/items", expect = Http.expectJson GotItems (D.parse decoder) }`.
+   `Http.post` and `Http.request` (method, headers, body, timeout) work the
+   same; `Http.errorText err` is a sentence to show. List every origin the
+   page calls under `[capabilities.http] allow = ["self", "https://api.example.com"]`
+   (`"self"` is the page's own; `http:` only for localhost). Not in Elm:
+   the answer is `WebData a`, not a `Result`; `expectJson` takes
+   `D.parse decoder`; `Http.NotAllowed` is a request the page refused
+   before sending (an origin not in `allow`, a `Cookie` or other header
+   the browser forbids, more than 64 at once); redirects fail as
+   `NetworkError`, so call the final URL. No other `[capabilities]` and no
+   `[limits]`. `Cmd.focus`, `Cmd.blur`, `Sub.onKey` and `Clock.every` are
+   the rest of the platform.
 8. **Build and serve.** `punk build` writes `build/` (`app.wasm`,
-   `index.html` with a strict Content-Security-Policy, `_headers` with the
-   same policy as HTTP headers, `start.mjs`, `browser.mjs`, `browser.css`).
+   `index.html` with a strict Content-Security-Policy whose `connect-src`
+   is `allow`, `_headers` with the same policy as HTTP headers, `start.mjs`, `browser.mjs`, `browser.css`).
    Serve it as static files, e.g. `python3 -m http.server --directory build`;
    a host that reads `_headers` (Netlify, Cloudflare Pages) sends the
    headers, any other server should send them too. `punk test` runs the
@@ -54,5 +68,5 @@ headless Chrome.
 ## Limits
 
 Not yet in the browser: `Element.Region`, images, links, mouse-only events,
-effects (HTTP, storage). Report a missing feature as an issue rather than
+routes, storage, scrolling (those come with ADR 0030's next steps). Report a missing feature as an issue rather than
 working around it with JavaScript.

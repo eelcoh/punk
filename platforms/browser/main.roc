@@ -7,7 +7,7 @@ platform ""
             subscriptions : model -> Sub(msg),
         }
     }
-    exposes [Browser, Cmd, Sub, Clock, Element, Font, Background, Border, Events, Input]
+    exposes [Browser, Cmd, Sub, Clock, Element, Font, Background, Border, Events, Input, Http, RemoteData]
     packages {}
     provides {
         "roc_browser_init": init_for_host,
@@ -31,14 +31,19 @@ import Background
 import Border
 import Events
 import Input
+import Http
+import RemoteData
 
 ## The app as the host holds it between calls: its model, and the handlers
 ## of the frame on the page (ADR 0027). The page names a handler by its
-## index in that frame.
+## index in that frame. `pending` holds what to do with the answer of each
+## HTTP request on its way, by its id (`next` is the next id).
 State : {
     frame : U64,
     handlers : List(Element.Handler(Msg)),
     model : Model,
+    next : U64,
+    pending : List({ id : U64, on_reply : (U8, U64, Str -> Msg) }),
 }
 
 ## What a call gives the host: the new state, and what the shim does with it
@@ -50,7 +55,7 @@ Out : { out : Str, state : Box(State) }
 init_for_host : Str -> Out
 init_for_host = |_| {
     (model, cmd) = main.init
-    step({ frame: 0, handlers: [], model }, [], cmd, True)
+    step({ frame: 0, handlers: [], model, next: 1, pending: [] }, [], cmd, True)
 }
 
 ## Something happened on the page. `kind` says what, and `input` holds its
@@ -65,6 +70,9 @@ init_for_host = |_| {
 ##   when none uses it to `Sub.onKey`; but when `focus_takes` (Tab) it goes
 ##   back unused, for the browser to move the focus.
 ## - 3, a timer: `ms now`.
+## - 4, the answer to an HTTP request: `id outcome status`, then the body
+##   (or why it failed; see `Http.result`). An id the state doesn't hold
+##   changes nothing.
 step_for_host : Box(State), U8, Str -> Out
 step_for_host = |boxed, kind, input| {
     state = Box.unbox(boxed)
@@ -117,6 +125,16 @@ step_for_host = |boxed, kind, input| {
             now = at(1).to_i64_wrap()
             update_all(state, Sub.tick_msgs((main.subscriptions)(state.model), ms, now))
         }
+        4 => {
+            id = at(0)
+            match List.find_first(state.pending, |p| p.id == id) {
+                Ok(p) => {
+                    pending = List.keep_if(state.pending, |q| q.id != id)
+                    update_all({ ..state, pending }, [(p.on_reply)(at(1).to_u8_wrap(), at(2), text)])
+                }
+                Err(_) => step(state, [], Cmd.none(), False)
+            }
+        }
         _ => step(state, [], Cmd.none(), False)
     }
 }
@@ -137,11 +155,25 @@ step = |state, cmds, cmd, used| {
     frame = state.frame + 1
     shown = Element.frame((main.view)(state.model))
     subs = (main.subscriptions)(state.model)
-    host = List.join(List.map(List.append(cmds, cmd), Cmd.to_host))
+    outs = List.join(List.map(List.append(cmds, cmd), Cmd.to_host))
+    (next, pending, host) = List.fold(outs, (state.next, state.pending, []), |(id, waiting, acc), out| match out {
+        Run(c) => (id, waiting, List.append(acc, c))
+        Request(r) => (id + 1, List.append(waiting, { id, on_reply: r.on_reply }), List.append(acc, { kind: 5, arg: request(id, r) }))
+    })
     {
         out: encode(frame, shown, host, subs, used),
-        state: Box.box({ ..state, frame, handlers: shown.handlers }),
+        state: Box.box({ ..state, frame, handlers: shown.handlers, next, pending }),
     }
+}
+
+## An HTTP request as the shim reads it (`request` in `shim/browser.mjs`), in
+## the step's own format: `id timeout method url mime headers (name value)...
+## body`, texts length-prefixed.
+request : U64, Cmd.Request(Msg) -> Str
+request = |id, r| {
+    head = [id.to_str(), r.timeout.to_str(), text(r.method), text(r.url), text(r.mime), List.len(r.headers).to_str()]
+    headers = List.map(r.headers, |(name, value)| "${text(name)} ${text(value)}")
+    Str.join_with(List.join([head, headers, [text(r.body)]]), " ")
 }
 
 ## The step as the shim reads it (`read` in `shim/browser.mjs`): words separated
@@ -151,7 +183,7 @@ step = |state, cmds, cmd, used| {
 ##     punk-browser 1 frame version used nodes attrs cmds keys timers
 ##     kind size attrs len:text      (each node, in tree order)
 ##     tag a b len:text              (each attribute, in node order)
-##     kind len:arg                  (each command)
+##     kind len:arg                  (each command; 5 is a request, see `request`)
 ##     ms                            (each timer)
 ##
 ## `used` is 1 when the step came from something the app used; `keys` is 1

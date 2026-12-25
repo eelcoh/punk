@@ -17,8 +17,18 @@ The pieces:
 
 - `*.roc`: the platform's API. `Element`, `Font`, `Background`, `Border`,
   `Events` and `Input` are copies of `platforms/ui/element/`, the same as
-  the tui platform's (`test/ui/sync.sh` checks this). `Cmd`, `Sub`, `Clock`
-  and `Browser` (keys) are the browser's own.
+  the tui platform's (`test/ui/sync.sh` checks this). `Cmd`, `Sub`, `Clock`,
+  `Browser` (keys), `Http` and `RemoteData` are the browser's own
+  ([ADR 0030](../../docs/adr/0030-browser-effects.md)).
+- An HTTP request goes to the shim as a command (kind 5, with an id), and
+  the answer comes back as a step (kind 4); `main.roc` keeps what to do
+  with each answer by its id. The shim checks the request before `fetch`
+  (URL, origin against `allow`, method, headers the Fetch standard
+  forbids, a 16 MiB body cap, at most 64 at once), sends it without
+  cookies, referrer or cache and with redirects refused, and caps the
+  answer at 16 MiB. `punk build` writes the origins of
+  `[capabilities.http] allow` into `start.mjs` and the policy's
+  `connect-src`.
 - `main.roc`: runs `init` and `update` and encodes each view as a frame
   (ADR 0027's wire format, as space-separated words with length-prefixed
   texts). The state between calls stays in wasm memory.
@@ -33,10 +43,12 @@ The pieces:
   only `addEventListener`.
 
 `test/browser.sh` builds `examples/browser-counter`, the injection fixture
-`test/browser/hostile`, the reordered list `test/browser/reorder`, and the
-conformance fixtures of `test/ui` (inputs, nested-edit, layout) as browser
-apps, and checks them in headless Chrome with real key presses
-(`test/browser/run.mjs` sends them over the DevTools protocol).
+`test/browser/hostile`, the reordered list `test/browser/reorder`, the HTTP
+fixture `test/browser/http`, and the conformance fixtures of `test/ui`
+(inputs, nested-edit, layout) as browser apps, and checks them in headless
+Chrome with real key presses (`test/browser/run.mjs` sends them over the
+DevTools protocol). `test/browser/server.py` serves them and answers the
+HTTP fixture, on the page's origin and on a second one.
 
 ## The spike
 

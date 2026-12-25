@@ -496,6 +496,16 @@ pub const Manifest = struct {
     /// `[fonts]`: a browser app's font files (#366), which `punk build`
     /// copies into build/fonts/ and declares with `@font-face`.
     fonts: []const Font = &.{},
+    /// Null: no `[capabilities.links]`. Otherwise the normalized origins
+    /// a link may go to (ADR 0027, amendment "links and images").
+    links: ?[]const []const u8 = null,
+    /// `mailto = true` under `[capabilities.links]`.
+    mailto: bool = false,
+    /// Null: no `[capabilities.images]`. Otherwise the normalized origins
+    /// an image may come from.
+    images: ?[]const []const u8 = null,
+    /// `[assets] dir`: the folder `punk build` copies into build/assets/.
+    assets: ?[]const u8 = null,
 
     fn command(m: Manifest, name: []const u8) ?tui_commands.Command {
         for (m.commands orelse return null) |c| if (std.mem.eql(u8, c.name, name)) return c;
@@ -543,7 +553,7 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     var grants: std.ArrayList(Grant) = .empty;
     var limit_list: std.ArrayList(Limit) = .empty;
     var packages: std.ArrayList(Package) = .empty;
-    const known_tables = [_][]const u8{ "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "capabilities.http", "limits", "tui.commands", "fonts" };
+    const known_tables = [_][]const u8{ "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "capabilities.http", "limits", "tui.commands", "fonts", "capabilities.links", "capabilities.images", "assets" };
     var package_line: ?u32 = null;
     var commands_line: ?u32 = null;
     var fonts_line: ?u32 = null;
@@ -559,16 +569,19 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     var browser_refused: ?struct { name: []const u8, line: u32 } = null;
     var http_line: u32 = 0;
     var capabilities_line: u32 = 0;
+    // The first table about links and images, and where [assets] is.
+    var url_table: ?struct { name: []const u8, line: u32 } = null;
+    var assets_line: ?u32 = null;
     for (doc.tables) |t| {
         const known = for (known_tables) |k| {
             if (std.mem.eql(u8, k, t.name)) break true;
         } else false;
-        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo], [capabilities.http], [limits], [tui.commands] and [fonts]", .{t.name}));
+        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo], [capabilities.http], [capabilities.links], [capabilities.images], [limits], [tui.commands], [fonts] and [assets]", .{t.name}));
         if (std.mem.eql(u8, t.name, "package")) package_line = t.line;
         if (std.mem.eql(u8, t.name, "app")) app_line = t.line;
         if (app_only == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits") or std.mem.startsWith(u8, t.name, "tui"))) app_only = .{ .name = t.name, .line = t.line };
         if (effects == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits"))) effects = .{ .name = t.name, .line = t.line };
-        if (browser_refused == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits")) and !std.mem.eql(u8, t.name, "capabilities.http") and !std.mem.eql(u8, t.name, "capabilities")) browser_refused = .{ .name = t.name, .line = t.line };
+        if (browser_refused == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits")) and !std.mem.eql(u8, t.name, "capabilities.http") and !std.mem.eql(u8, t.name, "capabilities") and !isUrlTable(t.name)) browser_refused = .{ .name = t.name, .line = t.line };
         if (std.mem.eql(u8, t.name, "capabilities")) capabilities_line = t.line;
         if (std.mem.eql(u8, t.name, "capabilities.http")) http_line = t.line;
         if (std.mem.eql(u8, t.name, "capabilities.postgres")) m.postgres = &.{};
@@ -577,6 +590,11 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         if (std.mem.eql(u8, t.name, "tui.commands")) commands_line = t.line;
         if (std.mem.eql(u8, t.name, "fonts")) fonts_line = t.line;
         if (app_only == null and std.mem.eql(u8, t.name, "fonts")) app_only = .{ .name = t.name, .line = t.line };
+        if (app_only == null and std.mem.eql(u8, t.name, "assets")) app_only = .{ .name = t.name, .line = t.line };
+        if (url_table == null and (isUrlTable(t.name) or std.mem.eql(u8, t.name, "assets"))) url_table = .{ .name = t.name, .line = t.line };
+        if (std.mem.eql(u8, t.name, "capabilities.links")) m.links = &.{};
+        if (std.mem.eql(u8, t.name, "capabilities.images")) m.images = &.{};
+        if (std.mem.eql(u8, t.name, "assets")) assets_line = t.line;
     }
     for (doc.entries) |en| {
         const v = en.value;
@@ -670,6 +688,35 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
                 if (!dup) try origins.append(a, norm);
             }
             m.http = origins.items;
+        } else if (std.mem.eql(u8, en.table, "capabilities.links") or std.mem.eql(u8, en.table, "capabilities.images")) {
+            const links = std.mem.eql(u8, en.table, "capabilities.links");
+            if (links and std.mem.eql(u8, en.key, "mailto")) {
+                if (v != .boolean) return wrongKind(a, problem, en, "true or false");
+                m.mailto = v.boolean;
+                continue;
+            }
+            if (!std.mem.eql(u8, en.key, "allow")) return invalid(problem, en.line, try std.fmt.allocPrint(a, "[{s}] has no '{s}'; it has allow{s}", .{ en.table, en.key, if (links) " and mailto" else "" }));
+            if (v != .list) return wrongKind(a, problem, en, "a list of origins, as in [\"https://en.wikipedia.org\"]");
+            var origins: std.ArrayList([]const u8) = .empty;
+            for (v.list) |raw_origin| {
+                const norm = (try normalizeOrigin(a, raw_origin)) orelse {
+                    return invalid(problem, en.line, try std.fmt.allocPrint(a, "\"{s}\" is not an origin: write scheme and host (and optional port) without a path, query or wildcard, as in \"https://en.wikipedia.org\"; the page's own paths need no entry", .{raw_origin}));
+                };
+                if (std.mem.startsWith(u8, norm, "http://") and !isLoopbackOrigin(norm)) {
+                    return invalid(problem, en.line, try std.fmt.allocPrint(a, "\"{s}\" is http: a link or an image goes over https, and only http://localhost, http://127.0.0.1 and http://[::1] (for development) may be http", .{raw_origin}));
+                }
+                const dup = for (origins.items) |prev| {
+                    if (std.mem.eql(u8, prev, norm)) break true;
+                } else false;
+                if (!dup) try origins.append(a, norm);
+            }
+            if (links) m.links = origins.items else m.images = origins.items;
+        } else if (std.mem.eql(u8, en.table, "assets")) {
+            if (!std.mem.eql(u8, en.key, "dir")) return invalid(problem, en.line, try std.fmt.allocPrint(a, "[assets] has no '{s}'; it has dir", .{en.key}));
+            if (v != .text) return wrongKind(a, problem, en, "a folder of the project, as in dir = \"assets\"");
+            if (!isProjectPath(v.text)) return invalid(problem, en.line, "dir is a folder relative to the project, as in dir = \"assets\"");
+            if (std.mem.eql(u8, v.text, "build") or std.mem.startsWith(u8, v.text, "build/")) return invalid(problem, en.line, "dir is a folder of the app's own files, not in build/, which punk build writes");
+            m.assets = v.text;
         } else if (std.mem.eql(u8, en.table, "limits")) {
             const limit = for (limits) |l| {
                 if (std.mem.eql(u8, l.key, en.key)) break l;
@@ -719,6 +766,12 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         };
         m.fonts = fonts.items;
     }
+    if (url_table) |t| if (m.platform) |p| if (!std.mem.eql(u8, p, "browser") and !(std.mem.eql(u8, p, "tui") and isUrlTable(t.name))) {
+        return invalid(problem, t.line, try std.fmt.allocPrint(a, "[{s}] is for an app that draws Elements{s}, and this one is on \"{s}\"", .{ t.name, if (isUrlTable(t.name)) " (platform = \"browser\" or \"tui\")" else " in a browser (platform = \"browser\")", p }));
+    };
+    if (assets_line) |line| if (m.assets == null) {
+        return invalid(problem, line, "[assets] names its folder, as in dir = \"assets\"");
+    };
     if (commands_line) |line| {
         if (m.platform) |p| if (!std.mem.eql(u8, p, "tui")) {
             return invalid(problem, line, try std.fmt.allocPrint(a, "[tui.commands] is for an app on the tui platform, and this one is on \"{s}\"", .{p}));
@@ -1046,6 +1099,108 @@ fn extractUrlOrigin(a: Allocator, url: []const u8) Allocator.Error!?[]const u8 {
 fn browserUrlOrigin(a: Allocator, url: []const u8) Allocator.Error!?[]const u8 {
     if (std.mem.startsWith(u8, url, "/") and !std.mem.startsWith(u8, url, "//")) return "self";
     return extractUrlOrigin(a, url);
+}
+
+fn isUrlTable(name: []const u8) bool {
+    return std.mem.eql(u8, name, "capabilities.links") or std.mem.eql(u8, name, "capabilities.images");
+}
+
+// Links and images (ADR 0027, amendment "links and images", #364)
+
+/// The longest URL a link or an image may have, in bytes.
+pub const max_url = 2048;
+
+/// What a URL is for: `Element.link` and `newTabLink`, or `Element.image`.
+pub const UrlUse = enum { link, image };
+
+/// Where a URL that has the form of one goes. `checkUrl` says whether
+/// `punk.toml` allows it.
+pub const UrlTarget = union(enum) {
+    /// `#/teams/3`: a fragment route of the app (links only).
+    fragment,
+    /// `/help`, `about.html`, `?q=1`: a page of the app's own origin
+    /// (links only).
+    path,
+    /// `assets/flags/nl.svg`: a file of `[assets]`, by its path in that
+    /// folder (`flags/nl.svg`; images only).
+    asset: []const u8,
+    /// `https://host/...`: by its normalized origin.
+    origin: []const u8,
+    /// `mailto:...` (links only).
+    mailto,
+};
+
+/// The form of a URL, before `punk.toml` has a say: null when no link
+/// (or image) may have it. The shim's `urlTarget` in browser.mjs is the
+/// same rule, and src/punk/url_cases.json the cases both pass. The rule
+/// is strict about the form, so that where the browser resolves the URL
+/// is where this says it goes.
+pub fn urlTarget(a: Allocator, use: UrlUse, raw: []const u8) Allocator.Error!?UrlTarget {
+    if (raw.len == 0 or raw.len > max_url) return null;
+    for (raw) |c| switch (c) {
+        0...0x20, 0x7f, '\\', '<', '>', '"', '\'', '`' => return null,
+        else => {},
+    };
+    if (raw[0] == '#') return if (use == .link) .fragment else null;
+    if (startsWithIgnoreCase(raw, "mailto:")) return if (use == .link and raw.len > "mailto:".len) .mailto else null;
+    if (startsWithIgnoreCase(raw, "https://") or startsWithIgnoreCase(raw, "http://")) {
+        const after = (std.mem.find(u8, raw, "://") orelse unreachable) + 3;
+        const end = after + (std.mem.findAny(u8, raw[after..], "/?#") orelse raw.len - after);
+        const origin = (try normalizeOrigin(a, raw[0..end])) orelse return null;
+        if (!pathIsPlain(raw[end..])) return null;
+        return .{ .origin = origin };
+    }
+    // A scheme of any other kind (`javascript:`, `data:`, `https:host`):
+    // a ':' before the first '/', '?' or '#'.
+    const first = std.mem.findAny(u8, raw, "/?#") orelse raw.len;
+    if (std.mem.findScalar(u8, raw[0..first], ':') != null) return null;
+    // `//host` is another host.
+    if (std.mem.startsWith(u8, raw, "//")) return null;
+    if (!pathIsPlain(raw)) return null;
+    if (use == .link) return .path;
+    if (!std.mem.startsWith(u8, raw, "assets/")) return null;
+    const file = raw["assets/".len..];
+    if (file.len == 0) return null;
+    var parts = std.mem.splitScalar(u8, file, '/');
+    while (parts.next()) |part| {
+        if (part.len == 0 or part[0] == '.') return null;
+        for (part) |c| if (!(std.ascii.isAlphanumeric(c) or c == '.' or c == '-' or c == '_')) return null;
+    }
+    return .{ .asset = file };
+}
+
+/// The path part of a URL (up to `?` or `#`) has no `.` or `..` segment
+/// and no percent-encoded dot, slash or backslash, which browsers read as
+/// those.
+fn pathIsPlain(rest: []const u8) bool {
+    const path = rest[0 .. std.mem.findAny(u8, rest, "?#") orelse rest.len];
+    var i: usize = 0;
+    while (std.mem.findScalarPos(u8, path, i, '%')) |at| : (i = at + 1) {
+        if (at + 2 >= path.len) return false;
+        const code = path[at + 1 .. at + 3];
+        for ([_][]const u8{ "2e", "2f", "5c" }) |bad| if (std.ascii.eqlIgnoreCase(code, bad)) return false;
+    }
+    var parts = std.mem.splitScalar(u8, path, '/');
+    while (parts.next()) |part| {
+        if (std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
+    }
+    return true;
+}
+
+fn startsWithIgnoreCase(s: []const u8, prefix: []const u8) bool {
+    return s.len >= prefix.len and std.ascii.eqlIgnoreCase(s[0..prefix.len], prefix);
+}
+
+/// Whether `punk.toml` lets a link (or an image) go to `target`.
+pub fn urlAllowed(m: Manifest, use: UrlUse, target: UrlTarget) bool {
+    return switch (target) {
+        .fragment, .path => use == .link,
+        .asset => use == .image,
+        .mailto => use == .link and m.mailto,
+        .origin => |o| for ((if (use == .link) m.links else m.images) orelse return false) |allowed| {
+            if (std.mem.eql(u8, allowed, o)) break true;
+        } else false,
+    };
 }
 
 /// Rule P501: every use of the module is in the manifest. The first one

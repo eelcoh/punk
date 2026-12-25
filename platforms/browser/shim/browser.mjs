@@ -663,6 +663,130 @@ export function decodeFragment(fragment) {
   }
 }
 
+// Links and images (ADR 0027, amendment "links and images", #364). The
+// same rule as `urlTarget` and `urlAllowed` in src/punk/capabilities.zig,
+// with the same cases (src/punk/url_cases.json, test/browser/urls.mjs).
+
+/** The longest URL of a link or an image, in UTF-8 bytes. */
+export const MAX_URL = 2048;
+const URL_REFUSED = /[\x00-\x20\x7f\\<>"'`]/;
+const HOST = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$/;
+const ASSET_PART = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
+
+/**
+ * `scheme://host[:port]` as punk.toml's origins are written (lower case,
+ * no default port), or null when it isn't one: no userinfo, wildcard,
+ * path or percent sign, so that this is the origin the browser reads.
+ */
+export function normalizeOrigin(raw) {
+  const m = /^(https?):\/\/(.*)$/i.exec(raw);
+  if (!m || /[\x00-\x20\x7f-\uffff]/.test(raw)) return null;
+  const scheme = m[1].toLowerCase();
+  const authority = m[2];
+  if (authority === "" || /[/?#@*\\]/.test(authority)) return null;
+  let host = authority;
+  let port = null;
+  if (authority.startsWith("[")) {
+    const close = authority.indexOf("]");
+    if (close <= 1 || !/^[0-9A-Fa-f:.]+$/.test(authority.slice(1, close))) return null;
+    host = authority.slice(0, close + 1);
+    const rest = authority.slice(close + 1);
+    if (rest !== "") {
+      if (rest[0] !== ":") return null;
+      port = rest.slice(1);
+    }
+  } else {
+    const colon = authority.indexOf(":");
+    if (colon >= 0) {
+      host = authority.slice(0, colon);
+      port = authority.slice(colon + 1);
+    }
+    if (!HOST.test(host) || host.startsWith("-") || host.endsWith("-")) return null;
+  }
+  if (port !== null && !/^[1-9][0-9]{0,4}$/.test(port)) return null;
+  const n = port === null ? null : Number(port);
+  if (n !== null && n > 65535) return null;
+  const lower = host.toLowerCase();
+  return n === null || n === (scheme === "https" ? 443 : 80) ? `${scheme}://${lower}` : `${scheme}://${lower}:${n}`;
+}
+
+/** The path (up to `?` or `#`) has no `.` or `..` segment and no encoded dot, slash or backslash. */
+function pathIsPlain(rest) {
+  const end = rest.search(/[?#]/);
+  const path = end < 0 ? rest : rest.slice(0, end);
+  for (let at = path.indexOf("%"); at >= 0; at = path.indexOf("%", at + 1)) {
+    if (at + 2 >= path.length) return false;
+    if (["2e", "2f", "5c"].includes(path.slice(at + 1, at + 3).toLowerCase())) return false;
+  }
+  return !path.split("/").some((part) => part === "." || part === "..");
+}
+
+/**
+ * Where a link's (`use` "link") or an image's ("image") URL goes, by its
+ * form alone: `{ kind: "fragment" | "path" | "asset" | "origin" | "mailto",
+ * origin? }`, or null when nothing may have that form.
+ */
+export function urlTarget(raw, use) {
+  if (typeof raw !== "string" || raw === "") return null;
+  if (new TextEncoder().encode(raw).length > MAX_URL || URL_REFUSED.test(raw)) return null;
+  if (raw[0] === "#") return use === "link" ? { kind: "fragment" } : null;
+  const lower = raw.slice(0, 8).toLowerCase();
+  if (lower.startsWith("mailto:")) return use === "link" && raw.length > 7 ? { kind: "mailto" } : null;
+  if (lower.startsWith("https://") || lower.startsWith("http://")) {
+    const after = raw.indexOf("://") + 3;
+    const stop = raw.slice(after).search(/[/?#]/);
+    const end = stop < 0 ? raw.length : after + stop;
+    const origin = normalizeOrigin(raw.slice(0, end));
+    if (origin === null || !pathIsPlain(raw.slice(end))) return null;
+    return { kind: "origin", origin };
+  }
+  const stop = raw.search(/[/?#]/);
+  if ((stop < 0 ? raw : raw.slice(0, stop)).includes(":")) return null;
+  if (raw.startsWith("//") || !pathIsPlain(raw)) return null;
+  if (use === "link") return { kind: "path" };
+  if (!raw.startsWith("assets/")) return null;
+  const file = raw.slice("assets/".length);
+  if (file === "" || !file.split("/").every((part) => ASSET_PART.test(part))) return null;
+  return { kind: "asset", file };
+}
+
+/**
+ * The URL a link or an image may have, as the browser resolves it against
+ * `base` (the page's address), or null when `policy` (`{ links, mailto,
+ * images }` from punk.toml) doesn't allow it. The form is checked as
+ * written and as resolved, and what is returned is the resolved `href`,
+ * so what was checked is what the browser gets.
+ */
+export function checkUrl(raw, use, policy, base) {
+  const target = urlTarget(raw, use);
+  if (target === null) return null;
+  const allowed = {
+    fragment: use === "link",
+    path: use === "link",
+    asset: use === "image",
+    mailto: use === "link" && policy.mailto === true,
+    origin: (use === "link" ? policy.links : policy.images)?.includes(target.origin) === true,
+  }[target.kind];
+  if (!allowed) return null;
+  let url;
+  let page;
+  try {
+    page = new URL(base);
+    url = new URL(raw, page);
+  } catch {
+    return null;
+  }
+  const same = url.origin === page.origin && url.username === "" && url.password === "";
+  const fits = {
+    fragment: same && url.pathname === page.pathname && url.search === page.search,
+    path: same,
+    asset: same,
+    mailto: url.protocol === "mailto:",
+    origin: url.origin === target.origin && url.username === "" && url.password === "",
+  }[target.kind];
+  return fits ? url.href : null;
+}
+
 /** The key the app gets for a keydown, or null for one it doesn't see (a lone Shift). */
 function describe(event) {
   const mods = event.ctrlKey ? 1 : event.altKey ? 2 : 0;

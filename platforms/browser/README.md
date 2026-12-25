@@ -18,6 +18,18 @@ An `Element` + TEA app as a web page ([ADR 0027](../../docs/adr/0027-shared-elem
   nothing else. `punk.toml` refuses a URL, a path outside the project and a
   family named as one of CSS's own; the build refuses a file that doesn't
   start as the font its extension says, or is over 8 MiB.
+- `assets/`: the images under `[assets] dir` in `punk.toml`, by the same
+  paths (`browserAssets` in `src/punk/project_cli.zig`), for
+  `Element.image` with `src = "assets/..."`. The build refuses a file that
+  isn't a `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif` or `.svg`, that
+  doesn't start as one, that is over 8 MiB or that has a name with
+  characters other than letters, digits, `.`, `-` and `_`; it leaves out
+  names that start with `.`. The policy's `img-src` is `'self'` plus the
+  origins of `[capabilities.images] allow`, and `start.mjs` gets those and
+  `[capabilities.links]` (`allow`, `mailto`) for the shim's URL check
+  (`checkUrl` in `shim/browser.mjs`, the same rule as `urlTarget` in
+  `src/punk/capabilities.zig`, both tested against
+  `src/punk/url_cases.json`; ADR 0027, amendment "links and images").
 
 The pieces:
 

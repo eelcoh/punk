@@ -234,10 +234,16 @@ fn browserApp(init: std.process.Init, compiler: []const u8, command: Command, ma
         try std.Io.Dir.copyFile(cwd, from, cwd, to, io, .{});
     }
     try cwd.writeFile(io, .{ .sub_path = "build/fonts.css", .data = try browserFonts(arena, io, manifest.fonts) });
+    try browserAssets(arena, io, manifest.assets);
     // start.mjs tells the shim the origins the app may call, which it
     // checks before every request (ADR 0030).
     const start = try cwd.readFileAlloc(io, try std.fs.path.join(arena, &.{ shim, "start.mjs" }), arena, .limited(64 * 1024));
-    const with_allow = try std.mem.replaceOwned(u8, arena, start, "@allow@", try browserAllow(arena, manifest));
+    var with_allow = try std.mem.replaceOwned(u8, arena, start, "@allow@", try browserAllow(arena, manifest));
+    // And where its links may go and its images come from (ADR 0027,
+    // amendment "links and images"), which it checks in every frame.
+    with_allow = try std.mem.replaceOwned(u8, arena, with_allow, "@links@", try originList(arena, manifest.links orelse &.{}));
+    with_allow = try std.mem.replaceOwned(u8, arena, with_allow, "@mailto@", if (manifest.mailto) "true" else "false");
+    with_allow = try std.mem.replaceOwned(u8, arena, with_allow, "@images@", try originList(arena, manifest.images orelse &.{}));
     const storage = if (manifest.storage) try jsString(arena, try storagePrefix(arena, try appName(arena, io, manifest))) else "null";
     try cwd.writeFile(io, .{ .sub_path = "build/start.mjs", .data = try std.mem.replaceOwned(u8, arena, with_allow, "@storage@", storage) });
     // The page and the server's headers carry the same policy, with the
@@ -276,6 +282,72 @@ fn browserFonts(arena: std.mem.Allocator, io: std.Io, fonts: []const capabilitie
     return css.items;
 }
 
+/// The files of `[assets] dir` in build/assets/, by the same path (ADR 0027,
+/// amendment "links and images"): images only, each the type its
+/// extension says and at most 8 MiB, with names that are the same address
+/// on every server. A file that breaks a rule stops the build; one whose
+/// name starts with '.' (`.DS_Store`) is left out.
+fn browserAssets(arena: std.mem.Allocator, io: std.Io, assets: ?[]const u8) !void {
+    const cwd = std.Io.Dir.cwd();
+    cwd.deleteTree(io, "build/assets") catch {};
+    const dir_name = assets orelse return;
+    var dir = cwd.openDir(io, dir_name, .{ .iterate = true }) catch |err| switch (err) {
+        error.FileNotFound => fail("punk.toml: [assets] dir is \"{s}\", and there is no such folder", .{dir_name}),
+        error.NotDir => fail("punk.toml: [assets] dir \"{s}\" is a file, not a folder", .{dir_name}),
+        else => return err,
+    };
+    defer dir.close(io);
+    var walker = try dir.walk(arena);
+    defer walker.deinit();
+    var count: usize = 0;
+    while (try walker.next(io)) |entry| {
+        const hidden = std.mem.startsWith(u8, entry.basename, ".");
+        if (entry.kind == .directory) {
+            if (hidden) walker.leave(io);
+            continue;
+        }
+        if (hidden) continue;
+        const shown = try std.fs.path.join(arena, &.{ dir_name, entry.path });
+        if (entry.kind != .file) fail("{s}: an asset is a file, not a link or a device: copy the file into {s}", .{ shown, dir_name });
+        count += 1;
+        if (count > max_assets) fail("{s} has more than {d} files, which is too many for a page's assets", .{ dir_name, max_assets });
+        const url = try std.fmt.allocPrint(arena, "assets/{s}", .{entry.path});
+        std.mem.replaceScalar(u8, url, '\\', '/');
+        if ((try capabilities.urlTarget(arena, .image, url)) == null) {
+            fail("{s}: an asset's name has letters, digits, '.', '-' and '_' only, so it is the same address on every server", .{shown});
+        }
+        const ext = std.fs.path.extension(entry.basename);
+        const kind = for (image_types) |t| {
+            if (std.ascii.eqlIgnoreCase(ext, t[0])) break t[1];
+        } else fail("{s}: an asset is an image, a .png, .jpg, .jpeg, .gif, .webp, .avif or .svg file", .{shown});
+        const data = dir.readFileAlloc(io, entry.path, arena, .limited(8 * 1024 * 1024)) catch |err| switch (err) {
+            error.StreamTooLong => fail("{s} is over 8 MiB, which is too big for a page's image", .{shown}),
+            else => return err,
+        };
+        if (!imageMagic(kind, data)) fail("{s} is not the {s} image its name says", .{ shown, kind });
+        const to = try std.fs.path.join(arena, &.{ "build", url });
+        if (std.fs.path.dirname(to)) |parent| try cwd.createDirPath(io, parent);
+        try cwd.writeFile(io, .{ .sub_path = to, .data = data });
+    }
+}
+
+const max_assets = 4096;
+
+const image_types = [_][2][]const u8{ .{ ".png", "png" }, .{ ".jpg", "jpeg" }, .{ ".jpeg", "jpeg" }, .{ ".gif", "gif" }, .{ ".webp", "webp" }, .{ ".avif", "avif" }, .{ ".svg", "svg" } };
+
+/// Whether `data` starts the way an image of `kind` does. An SVG is text
+/// with an `<svg` element near its start; through `<img>` it runs no script.
+fn imageMagic(kind: []const u8, data: []const u8) bool {
+    if (std.mem.eql(u8, kind, "png")) return std.mem.startsWith(u8, data, "\x89PNG\r\n\x1a\n");
+    if (std.mem.eql(u8, kind, "jpeg")) return std.mem.startsWith(u8, data, "\xff\xd8\xff");
+    if (std.mem.eql(u8, kind, "gif")) return std.mem.startsWith(u8, data, "GIF87a") or std.mem.startsWith(u8, data, "GIF89a");
+    if (std.mem.eql(u8, kind, "webp")) return data.len >= 12 and std.mem.eql(u8, data[0..4], "RIFF") and std.mem.eql(u8, data[8..12], "WEBP");
+    if (std.mem.eql(u8, kind, "avif")) return data.len >= 12 and std.mem.eql(u8, data[4..8], "ftyp") and (std.mem.eql(u8, data[8..12], "avif") or std.mem.eql(u8, data[8..12], "avis"));
+    const head = data[0..@min(data.len, 4096)];
+    const start = std.mem.trimStart(u8, if (std.mem.startsWith(u8, head, "\xef\xbb\xbf")) head[3..] else head, " \t\r\n");
+    return std.mem.startsWith(u8, start, "<") and std.mem.find(u8, head, "<svg") != null;
+}
+
 /// Whether `data` starts the way a font of `format` does.
 fn fontMagic(format: []const u8, data: []const u8) bool {
     if (data.len < 4) return false;
@@ -289,7 +361,9 @@ fn fontMagic(format: []const u8, data: []const u8) bool {
 /// The Content-Security-Policy of a browser app (ADR 0007): its own code
 /// only, no inline script or style, no eval except WebAssembly's compile.
 /// `connect-src` is `'self'` (the fetch of app.wasm) and the origins of
-/// `[capabilities.http] allow` (ADR 0030), and nothing else.
+/// `[capabilities.http] allow` (ADR 0030), and nothing else. `img-src` is
+/// `'self'` (the files of `[assets]`) and the origins of
+/// `[capabilities.images] allow` (ADR 0027, amendment "links and images").
 fn browserPolicy(arena: std.mem.Allocator, manifest: capabilities.Manifest) ![]const u8 {
     var connect: std.ArrayList(u8) = .empty;
     try connect.appendSlice(arena, "'self'");
@@ -297,8 +371,11 @@ fn browserPolicy(arena: std.mem.Allocator, manifest: capabilities.Manifest) ![]c
         if (std.mem.eql(u8, origin, "self")) continue;
         try connect.print(arena, " {s}", .{origin});
     }
+    var img: std.ArrayList(u8) = .empty;
+    try img.appendSlice(arena, "'self'");
+    for (manifest.images orelse &.{}) |origin| try img.print(arena, " {s}", .{origin});
     return try std.fmt.allocPrint(arena, "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src {s}; " ++
-        "style-src 'self'; img-src 'none'; font-src 'self'; base-uri 'none'; form-action 'none'", .{connect.items});
+        "style-src 'self'; img-src {s}; font-src 'self'; base-uri 'none'; form-action 'none'", .{ connect.items, img.items });
 }
 
 /// Where an app keeps its keys in the browser's storage (ADR 0030):
@@ -342,9 +419,15 @@ fn jsString(arena: std.mem.Allocator, text: []const u8) ![]const u8 {
 /// start.mjs. capabilities.zig normalized them: scheme, host and port, so
 /// no character in them needs escaping.
 fn browserAllow(arena: std.mem.Allocator, manifest: capabilities.Manifest) ![]const u8 {
+    return originList(arena, manifest.http orelse &.{});
+}
+
+/// Origins as a JavaScript array. They are normalized origins (letters,
+/// digits, `.`, `-`, `:`, `/`, `[`, `]`), so none needs escaping.
+fn originList(arena: std.mem.Allocator, origins: []const []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     try out.append(arena, '[');
-    for (manifest.http orelse &.{}, 0..) |origin, i| {
+    for (origins, 0..) |origin, i| {
         if (i > 0) try out.appendSlice(arena, ", ");
         try out.print(arena, "\"{s}\"", .{origin});
     }
@@ -411,6 +494,18 @@ test "a browser app's allowed origins reach its policy and start.mjs" {
     const policy = try browserPolicy(arena, manifest);
     try std.testing.expect(std.mem.find(u8, policy, "connect-src 'self' https://api.example.com http://localhost:8080;") != null);
     try std.testing.expectEqualStrings("[\"self\", \"https://api.example.com\", \"http://localhost:8080\"]", try browserAllow(arena, manifest));
+    try std.testing.expect(std.mem.find(u8, policy, "img-src 'self';") != null);
+    const pictures = try capabilities.parseManifest(arena, "[app]\nplatform = \"browser\"\n[capabilities.images]\nallow = [\"https://Crests.example.com\", \"http://localhost:9000\"]\n", &problem);
+    try std.testing.expect(std.mem.find(u8, try browserPolicy(arena, pictures), "img-src 'self' https://crests.example.com http://localhost:9000;") != null);
+    try std.testing.expectEqualStrings("[\"https://crests.example.com\", \"http://localhost:9000\"]", try originList(arena, pictures.images.?));
+    try std.testing.expect(imageMagic("png", "\x89PNG\r\n\x1a\nrest"));
+    try std.testing.expect(!imageMagic("png", "GIF89a"));
+    try std.testing.expect(imageMagic("jpeg", "\xff\xd8\xff\xe0"));
+    try std.testing.expect(imageMagic("webp", "RIFF\x00\x00\x00\x00WEBPVP8 "));
+    try std.testing.expect(imageMagic("avif", "\x00\x00\x00\x1cftypavif"));
+    try std.testing.expect(imageMagic("svg", "\xef\xbb\xbf<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>"));
+    try std.testing.expect(!imageMagic("svg", "<html><body>no</body></html>"));
+    try std.testing.expect(!imageMagic("svg", ""));
     const none = try capabilities.parseManifest(arena, "[app]\nplatform = \"browser\"\n", &problem);
     try std.testing.expectEqualStrings("[]", try browserAllow(arena, none));
     try std.testing.expectEqualStrings("punk:a:", try storagePrefix(arena, "a"));

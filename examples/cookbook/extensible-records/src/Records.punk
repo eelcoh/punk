@@ -1,0 +1,55 @@
+module Records exposing
+    ( Named
+    , addCount
+    , bump
+    , greet
+    , sameName
+    , summary
+    )
+
+
+{-| An extensible record alias: any record that has a `name : Str` field. -}
+type alias Named a =
+    { a | name : Str }
+
+
+{-| Read a common field from any record that has `name : Str`. -}
+greet : { a | name : Str } -> Str
+greet r =
+    "Hello, ${r.name}!"
+
+
+{-| Update a field while preserving every extra field the caller's record has. -}
+bump : { a | count : Int } -> { a | count : Int }
+bump r =
+    { r | count = r.count + 1 }
+
+
+{-| Multi-argument update that works in pipelines (`record |> addCount 2`). -}
+addCount : Int -> { a | count : Int } -> { a | count : Int }
+addCount n r =
+    { r | count = r.count + n }
+
+
+{-| Require more than one field on the caller's record. -}
+summary : { a | name : Str, count : Int } -> Str
+summary r =
+    "${r.name}: ${String.fromInt r.count}"
+
+
+{-| Separate row variables (`a`, `b`) allow two records with different extra fields. -}
+sameName : { a | name : Str } -> { b | name : Str } -> Bool
+sameName left right =
+    left.name == right.name
+
+
+expect greet { name = "Ada", role = "author" } == "Hello, Ada!"
+
+
+expect (bump { count = 1, label = "visits" }).label == "visits"
+
+
+expect (bump { count = 1, label = "visits" }).count == 2
+
+
+expect sameName { name = "Ada", role = "author" } { name = "Ada", pages = 300 }

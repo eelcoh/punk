@@ -1,0 +1,71 @@
+module Main exposing (main!)
+
+import Platform.Stdout as Stdout
+import Records exposing (Named, addCount, bump, greet)
+
+
+type alias User =
+    Named { email : Str, count : Int }
+
+
+type alias Book =
+    { name : Str, pages : Int, count : Int }
+
+
+describeNamed : Named a -> Str
+describeNamed r =
+    greet r
+
+
+main! _ =
+    user : User
+    user =
+        { name = "Ada", email = "ada@example.com", count = 1 }
+
+    book : Book
+    book =
+        { name = "Elements", pages = 300, count = 5 }
+
+    bumpedUser =
+        bump user
+
+    bumpedBook =
+        book |> addCount 2
+
+    Stdout.line! (greet user)
+    Stdout.line! (greet book)
+    Stdout.line! (describeNamed book)
+    Stdout.line! "${bumpedUser.email} -> ${String.fromInt bumpedUser.count}"
+    Stdout.line! "${String.fromInt bumpedBook.pages} -> ${String.fromInt bumpedBook.count}"
+    Stdout.line! (Records.summary bumpedUser)
+    Stdout.line! (Str.inspect (Records.sameName user book))
+
+
+expect greet
+    { name = "Ada"
+    , email = "ada@example.com"
+    , count = 1
+    }
+    == "Hello, Ada!"
+
+
+expect greet { name = "Elements", pages = 300, count = 5 } == "Hello, Elements!"
+
+
+expect (bump { name = "Ada", email = "ada@example.com", count = 1 }).email == "ada@example.com"
+
+
+expect (bump { name = "Ada", email = "ada@example.com", count = 1 }).count == 2
+
+
+expect ({ name = "Elements", pages = 300, count = 5 } |> addCount 2).pages == 300
+
+
+expect ({ name = "Elements", pages = 300, count = 5 } |> addCount 2).count == 7
+
+
+expect Records.sameName
+    { name = "Ada"
+    , email = "a@b"
+    }
+    { name = "Ada", pages = 300 }

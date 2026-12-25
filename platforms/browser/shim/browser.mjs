@@ -63,16 +63,18 @@ const EXPORTS = ["memory", "punk_abi", "punk_input", "punk_init", "punk_step", "
 /** Node kinds (`Element.frame`). */
 export const KIND = Object.freeze({
   NONE: 0, EL: 1, ROW: 2, COLUMN: 3, PARAGRAPH: 4, TEXT: 5,
-  BUTTON: 6, INPUT: 7, CHECKBOX: 8, TABLE: 9, NEARBY: 10,
+  BUTTON: 6, INPUT: 7, CHECKBOX: 8, TABLE: 9, NEARBY: 10, WRAPPED_ROW: 11,
 });
 
 /** Attribute tags (`platforms/tui/host/src/frame.rs`). */
 export const TAG = Object.freeze({
   WIDTH: 1, HEIGHT: 2, PADDING: 7, SPACING: 8, ALIGN_X: 9, ALIGN_Y: 10,
-  SCROLL_Y: 11, IN_VIEW: 12, ID: 13, NEARBY: 14,
+  SCROLL_Y: 11, IN_VIEW: 12, ID: 13, NEARBY: 14, ALPHA: 15, POINTER: 16, CLIP: 17,
   BOLD: 20, ITALIC: 21, UNDERLINE: 22, STRIKE: 23, FONT_COLOR: 24,
-  FONT_SIZE: 25, FONT_FAMILY: 26, TEXT_ALIGN: 27, BACKGROUND: 30,
+  FONT_SIZE: 25, FONT_FAMILY: 26, TEXT_ALIGN: 27, LETTER_SPACING: 28, WORD_SPACING: 29,
+  BACKGROUND: 30,
   BORDER_WIDTH: 40, BORDER_COLOR: 41, ROUNDED: 42, TITLE: 43,
+  BORDER_EACH: 44, BORDER_STYLE: 45, SHADOW: 46,
   ON_CLICK: 50, ON_KEY: 51, ON_FOCUS: 52, ON_LOSE_FOCUS: 53,
   ON_CHANGE: 60, CHECKED: 62, ON_TOGGLE: 63, LABEL: 64, INPUT: 65, INPUT_MODE: 66,
 });
@@ -833,7 +835,7 @@ export function build(nodes, attrs) {
   };
   nodes.forEach((wire, i) => {
     const { kind, size, attrs: count, text, bytes } = wire;
-    if (kind > KIND.NEARBY || kind < 0) throw new Error(`node ${i} has an unknown kind ${kind}`);
+    if (kind > KIND.WRAPPED_ROW || kind < 0) throw new Error(`node ${i} has an unknown kind ${kind}`);
     if (i > 0 && open.length === 0) throw new Error(`node ${i} is outside the root`);
     if (count > MAX_ATTRS) throw new Error(`node ${i} has ${count} attributes, more than ${MAX_ATTRS}`);
     if (bytes > MAX_TEXT) throw new Error(`node ${i} has a text of ${bytes} bytes, more than ${MAX_TEXT}`);
@@ -894,8 +896,21 @@ function px(n) {
   return `${n}px`;
 }
 
-function color(n) {
-  return `#${(n & 0xffffff).toString(16).padStart(6, "0")}`;
+/** A colour `0xTTRRGGBB`, `TT` its transparency (255 minus alpha): `#rrggbb` when opaque. */
+export function color(n) {
+  const v = Math.min(Math.max(Math.trunc(n), 0), 0xffffffff);
+  const rgb = v % 0x1000000;
+  const alpha = 255 - Math.floor(v / 0x1000000);
+  if (alpha === 255) return `#${rgb.toString(16).padStart(6, "0")}`;
+  return `rgba(${Math.floor(rgb / 65536)}, ${Math.floor(rgb / 256) % 256}, ${rgb % 256}, ${Math.round((alpha / 255) * 1000) / 1000})`;
+}
+
+/** `Border.shadow` and its kin as a CSS shadow: `a` the colour, `b` 1 inside, the text `x,y,size,blur`. */
+export function shadow(a) {
+  const parts = a.text.split(",").map(Number);
+  if (parts.length !== 4 || parts.some((p) => !Number.isFinite(p))) return null;
+  const [x, y, size, blur] = parts;
+  return `${a.b === 1 ? "inset " : ""}${px(x)} ${px(y)} ${px(Math.max(blur, 0))} ${px(size)} ${color(a.a)}`;
 }
 
 /** `Font.family`: generic families as keywords, other names as CSS strings with every risky character escaped. */
@@ -1273,7 +1288,7 @@ class Page {
 
   direction(node) {
     switch (node.kind) {
-      case KIND.ROW: return "row";
+      case KIND.ROW: case KIND.WRAPPED_ROW: return "row";
       case KIND.PARAGRAPH: return "inline";
       case KIND.TABLE: return "grid";
       default: return "column";
@@ -1288,6 +1303,12 @@ class Page {
       return;
     }
     if (node.kind === KIND.ROW) style.setProperty("flex-direction", "row");
+    if (node.kind === KIND.WRAPPED_ROW) {
+      style.setProperty("flex-direction", "row");
+      style.setProperty("flex-wrap", "wrap");
+    }
+    // In a wrapped row a child keeps its own width: `fill` counts as `shrink`, as in the terminal.
+    const inWrapped = parentNode !== null && parentNode !== undefined && parentNode.kind === KIND.WRAPPED_ROW;
     if (node.kind === KIND.PARAGRAPH) style.setProperty("display", "block");
     else if (direction === "inline" && node.kind !== KIND.TEXT) style.setProperty("display", "inline-flex");
     const width = attr(node, TAG.WIDTH);
@@ -1303,7 +1324,7 @@ class Page {
     // the room left over (elm-ui's `centerX, width (maximum 200 fill)`).
     const crossBounded = cross !== null && cross.a === 1 && Number(cross.text.split(",")[1]) > 0 && crossAlign !== null;
     if (direction === "row" || direction === "column") {
-      if (main !== null && main.a === 1) {
+      if (main !== null && main.a === 1 && !inWrapped) {
         style.setProperty("flex", `${main.b} 1 0px`);
         style.setProperty(`min-${mainSize}`, "0");
       } else {
@@ -1345,6 +1366,7 @@ class Page {
     const spacing = attr(node, TAG.SPACING);
     if (spacing !== null) {
       if (node.kind === KIND.ROW) style.setProperty("column-gap", px(spacing.a));
+      else if (node.kind === KIND.WRAPPED_ROW) style.setProperty("gap", `${px(spacing.b)} ${px(spacing.a)}`);
       else if (node.kind === KIND.TABLE) style.setProperty("gap", `${px(spacing.b)} ${px(spacing.a)}`);
       else if (node.kind === KIND.PARAGRAPH) style.setProperty("line-height", `calc(1.2em + ${px(spacing.b)})`);
       else style.setProperty("row-gap", px(spacing.b));
@@ -1372,9 +1394,12 @@ class Page {
   look(dom, node) {
     const style = dom.style;
     const decorations = [];
+    const shadows = [];
+    let borderStyle = "solid";
+    let bordered = false;
     for (const a of node.attrs) {
       switch (a.tag) {
-        case TAG.BOLD: style.setProperty("font-weight", "700"); break;
+        case TAG.BOLD: style.setProperty("font-weight", String(a.a >= 100 && a.a <= 900 ? Math.round(a.a / 100) * 100 : 700)); break;
         case TAG.ITALIC: style.setProperty("font-style", "italic"); break;
         case TAG.UNDERLINE: decorations.push("underline"); break;
         case TAG.STRIKE: decorations.push("line-through"); break;
@@ -1382,17 +1407,37 @@ class Page {
         case TAG.FONT_SIZE: style.setProperty("font-size", px(a.a)); break;
         case TAG.FONT_FAMILY: style.setProperty("font-family", fontFamily(a.text)); break;
         case TAG.TEXT_ALIGN: style.setProperty("text-align", ["left", "center", "right"][a.a] ?? "left"); break;
+        case TAG.LETTER_SPACING: style.setProperty("letter-spacing", px(a.a / 100)); break;
+        case TAG.WORD_SPACING: style.setProperty("word-spacing", px(a.a / 100)); break;
         case TAG.BACKGROUND: style.setProperty("background-color", color(a.a)); break;
+        case TAG.ALPHA: style.setProperty("opacity", String(Math.min(Math.max(a.a, 0), 1000) / 1000)); break;
+        case TAG.POINTER: style.setProperty("cursor", "pointer"); break;
+        case TAG.CLIP:
+          if (a.a & 1) style.setProperty("overflow-x", "hidden");
+          if (a.a & 2) style.setProperty("overflow-y", "hidden");
+          break;
         case TAG.BORDER_WIDTH:
-          style.setProperty("border-style", "solid");
+          bordered = true;
           style.setProperty("border-width", px(a.a));
           break;
+        case TAG.BORDER_EACH:
+          bordered = true;
+          style.setProperty("border-width", [Math.floor(a.a / 2097152), a.a % 2097152, Math.floor(a.b / 2097152), a.b % 2097152].map(px).join(" "));
+          break;
+        case TAG.BORDER_STYLE: borderStyle = ["solid", "dashed", "dotted"][a.a] ?? "solid"; break;
+        case TAG.SHADOW: {
+          const value = shadow(a);
+          if (value !== null) shadows.push(value);
+          break;
+        }
         case TAG.BORDER_COLOR: style.setProperty("border-color", color(a.a)); break;
         case TAG.ROUNDED: style.setProperty("border-radius", px(a.a)); break;
         default: break;
       }
     }
     if (decorations.length > 0) style.setProperty("text-decoration-line", decorations.join(" "));
+    if (bordered) style.setProperty("border-style", borderStyle);
+    if (shadows.length > 0) style.setProperty("box-shadow", shadows.join(", "));
   }
 
   identify(dom, node) {

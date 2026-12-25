@@ -46,7 +46,12 @@ models.
    header when combined with `Element.scrollbarY`),
    `Element.inFront`, `behindContent`, `above`, `below`, `onLeft`, and
    `onRight` for overlays and anchored popups,
-   `Font.color (Element.rgb255 0 205 0)`. Lengths are pixels: 8 px is a
+   `Font.color (Element.rgb255 0 205 0)`, `Element.wrappedRow` for tags
+   or buttons that go on in a new line, `Border.widthEach` for a single
+   line (a rule under a header), `Border.dashed`/`dotted`, and the weights
+   (`Font.semiBold` and up draw bold). Shadows, `Element.alpha`,
+   `Element.pointer` and letter spacing only show in the browser, and a
+   colour's alpha only as 0 (no colour) or opaque. Lengths are pixels: 8 px is a
    column, 16 px a row. Pick the screen with `case model.screen of`.
    Typed text is an `Input.text [Element.id "search"] { onChange = Searched, ... }`,
    focused with `Cmd.focus "search"`; its keys that are not text (Esc,

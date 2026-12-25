@@ -381,6 +381,34 @@ async function time() {
   expect(JSON.stringify(lines) === JSON.stringify(want), `the page's zone across summer time:\n${lines.join("\n")}`);
 }
 
+/** test/ui/styling (#366): elm-ui's look attributes and `wrappedRow`, as computed styles. */
+async function styling() {
+  const root = document.getElementById("app");
+  await start(fetch("ui-styling.wasm"), root);
+  const css = (id) => getComputedStyle($(id));
+  // wrappedRow: five words in 120 px, two on the first line and the third below, 16 px apart.
+  const words = [...$("wrapped").children].map((c) => c.getBoundingClientRect());
+  expect(words.length === 5, `five words: ${words.length}`);
+  expect(words[1].top === words[0].top && words[2].top > words[0].bottom, `the third word wraps: ${words.map((r) => r.top).join(" ")}`);
+  expect(Math.round(words[2].top - words[0].bottom) === 16, `16 px between lines: ${words[2].top - words[0].bottom}`);
+  expect(words.every((r) => r.right <= $("wrapped").getBoundingClientRect().right + 0.5), "no word outside the row");
+  expect(css("wrapped").flexWrap === "wrap", `flex-wrap: ${css("wrapped").flexWrap}`);
+  // Border sides and styles.
+  const under = css("underlined");
+  expect(under.borderBottomWidth === "1px" && under.borderTopWidth === "0px" && under.borderLeftWidth === "0px" && under.borderBottomStyle === "solid", `widthEach: ${under.borderWidth} ${under.borderStyle}`);
+  expect(css("dashed").borderTopStyle === "dashed" && css("dotted").borderTopStyle === "dotted", `dashed and dotted: ${css("dashed").borderTopStyle} ${css("dotted").borderTopStyle}`);
+  // Weights, the last one winning.
+  expect(css("medium").fontWeight === "500" && css("semibold").fontWeight === "600" && css("regular").fontWeight === "400", `weights: ${css("medium").fontWeight} ${css("semibold").fontWeight} ${css("regular").fontWeight}`);
+  // Colours with alpha.
+  expect(css("clear").backgroundColor === "rgba(255, 0, 0, 0)", `alpha 0: ${css("clear").backgroundColor}`);
+  expect(css("half").backgroundColor === "rgba(0, 0, 255, 0.5)", `alpha 0.5: ${css("half").backgroundColor}`);
+  // The browser-only ones.
+  const look = css("browser-only");
+  expect(look.opacity === "0.5" && look.cursor === "pointer" && look.overflowX === "hidden" && look.overflowY !== "hidden", `alpha, pointer, clipX: ${look.opacity} ${look.cursor} ${look.overflowX} ${look.overflowY}`);
+  expect(look.letterSpacing === "1.5px" && look.wordSpacing === "2px", `letter and word spacing: ${look.letterSpacing} ${look.wordSpacing}`);
+  expect(look.boxShadow === "rgba(0, 0, 0, 0.25) 2px 3px 4px 1px, rgb(255, 0, 0) 0px 0px 4px 2px inset", `shadows: ${look.boxShadow}`);
+}
+
 /** test/ui/text-inputs (#365): several lines, passwords and a number, with real keys. */
 async function textInputs() {
   const root = document.getElementById("app");
@@ -715,6 +743,8 @@ try {
     await time();
   } else if (suite === "text-inputs") {
     await textInputs();
+  } else if (suite === "styling") {
+    await styling();
   } else if (suite === "storage") {
     await storageSuite();
   } else if (suite === "bookshelf") {

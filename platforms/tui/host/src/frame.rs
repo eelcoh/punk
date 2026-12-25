@@ -74,6 +74,8 @@ pub enum Kind {
     Checkbox,
     Table,
     Nearby,
+    /// A row that wraps its children to new lines (`Element.wrappedRow`).
+    WrappedRow,
 }
 
 impl Kind {
@@ -90,6 +92,7 @@ impl Kind {
             8 => Kind::Checkbox,
             9 => Kind::Table,
             10 => Kind::Nearby,
+            11 => Kind::WrappedRow,
             _ => return None,
         })
     }
@@ -148,20 +151,36 @@ pub mod tag {
     pub const ID: u8 = 13;
     /// `a`: 0 behindContent, 1 inFront, 2 above, 3 below, 4 onLeft, 5 onRight.
     pub const NEARBY: u8 = 14;
+    /// `Element.alpha`: `a` in thousandths (the browser only).
+    pub const ALPHA: u8 = 15;
+    /// `Element.pointer` (the browser only).
+    pub const POINTER: u8 = 16;
+    /// `a`: 1 clipX, 2 clipY, 3 both (the terminal always clips).
+    pub const CLIP: u8 = 17;
+    /// The weight: `a` 100 to 900 (0 from an older Element: bold).
     pub const BOLD: u8 = 20;
     pub const ITALIC: u8 = 21;
     pub const UNDERLINE: u8 = 22;
     pub const STRIKE: u8 = 23;
-    /// `a` = 0xRRGGBB.
+    /// `a` = 0xTTRRGGBB, `TT` the transparency (255 minus alpha): an opaque colour is 0xRRGGBB.
     pub const FONT_COLOR: u8 = 24;
     pub const FONT_SIZE: u8 = 25;
     pub const FONT_FAMILY: u8 = 26;
     pub const TEXT_ALIGN: u8 = 27;
+    /// `a` in hundredths of a pixel (the browser only).
+    pub const LETTER_SPACING: u8 = 28;
+    pub const WORD_SPACING: u8 = 29;
     pub const BACKGROUND: u8 = 30;
     pub const BORDER_WIDTH: u8 = 40;
     pub const BORDER_COLOR: u8 = 41;
     pub const ROUNDED: u8 = 42;
     pub const TITLE: u8 = 43;
+    /// `Border.widthEach`: `a` = top << 21 | right, `b` = bottom << 21 | left.
+    pub const BORDER_EACH: u8 = 44;
+    /// `a`: 0 solid, 1 dashed, 2 dotted.
+    pub const BORDER_STYLE: u8 = 45;
+    /// `a` the colour, `b` 1 inside, the text `x,y,size,blur` in pixels (the browser only).
+    pub const SHADOW: u8 = 46;
     /// Events: `a` is the handler's index.
     pub const ON_CLICK: u8 = 50;
     pub const ON_KEY: u8 = 51;
@@ -469,7 +488,7 @@ fn allowed_children(kind: Kind) -> Option<usize> {
         Kind::None | Kind::Text => Some(0),
         Kind::El | Kind::Button | Kind::Nearby => Some(1),
         Kind::TextInput | Kind::Checkbox => Some(2),
-        Kind::Row | Kind::Column | Kind::Paragraph | Kind::Table => None,
+        Kind::Row | Kind::WrappedRow | Kind::Column | Kind::Paragraph | Kind::Table => None,
     }
 }
 
@@ -651,7 +670,9 @@ mod tests {
         assert!(build(&[], &[]).is_err());
         assert!(build(&[(3, 2, 0, ""), (5, 0, 0, "a")], &[]).is_err());
         assert!(build(&[(5, 0, 0, "a"), (5, 0, 0, "b")], &[]).is_err());
-        assert!(build(&[(11, 0, 0, "")], &[]).is_err());
+        assert!(build(&[(12, 0, 0, "")], &[]).is_err());
+        // A wrapped row (11) is a kind like a row.
+        assert!(build(&[(11, 1, 0, ""), (5, 0, 0, "a")], &[]).is_ok());
         // Leaves have no children, and an el has exactly one.
         assert!(build(&[(5, 1, 0, "a"), (5, 0, 0, "b")], &[]).is_err());
         assert!(build(&[(1, 2, 0, ""), (5, 0, 0, "a"), (5, 0, 0, "b")], &[]).is_err());

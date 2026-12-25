@@ -29,7 +29,7 @@ fn paint(n: &Node, p: &Placed, grid: &mut [Vec<char>]) {
         }
     };
     let r = p.rect;
-    if n.border && r.w >= 2 && r.h >= 2 {
+    if n.border.any() && r.w >= 2 && r.h >= 2 {
         for x in r.x + 1..r.x + r.w - 1 {
             put(x, r.y, '─');
             put(x, r.y + r.h - 1, '─');
@@ -254,7 +254,7 @@ fn very_narrow_areas_never_panic() {
         |c| {
             c.width = Size::new(fill());
             c.padding = Edges::all(16);
-            c.border = true;
+            c.border = Sides::ALL;
         },
         vec![row(
             |r| r.spacing_x = 64,
@@ -347,7 +347,7 @@ fn the_adr_example() {
     let button = |label: &str| {
         el(
             |b| {
-                b.border = true;
+                b.border = Sides::ALL;
                 b.padding = Edges::xy(8, 0);
             },
             Node::text(label),
@@ -457,6 +457,7 @@ fn random_trees_lay_out() {
                     1 => Node::new(Kind::El, children),
                     2 => Node::new(Kind::Row, children),
                     3 => Node::new(Kind::Column, children),
+                    5 => Node::new(Kind::WrappedRow, children),
                     4 => Node::new(
                         Kind::Paragraph,
                         (0..next(4)).map(|_| Node::text("word and more")).collect(),
@@ -470,7 +471,11 @@ fn random_trees_lay_out() {
                 n.spacing_x = big(next);
                 n.spacing_y = big(next);
                 n.padding = Edges::all(big(next));
-                n.border = next(2) == 0;
+                n.border = if next(2) == 0 {
+                    Sides::ALL
+                } else {
+                    Sides::NONE
+                };
                 n.scroll_y = next(3) == 0;
                 n.in_view = next(5) == 0;
                 n
@@ -658,7 +663,7 @@ fn nearby_does_not_change_parent_size_and_places_all_six_positions() {
             e.width = Size::new(Length::Px(48)); // 6 cols
             e.height = Size::new(Length::Px(32)); // 2 rows
             e.padding = Edges::all(8);
-            e.border = true;
+            e.border = Sides::ALL;
         },
         Node::text("ok"),
     );
@@ -774,4 +779,78 @@ fn nearby_on_narrow_screen_never_panics() {
             let _ = layout(&parent, Rect::new(0, 0, w, h), &mut Scroll::new());
         }
     }
+}
+
+fn wrapped(attrs: impl FnOnce(&mut Node), children: Vec<Node>) -> Node {
+    let mut n = Node::new(Kind::WrappedRow, children);
+    attrs(&mut n);
+    n
+}
+
+#[test]
+fn a_wrapped_row_starts_a_new_line_where_the_next_child_does_not_fit() {
+    let words = ["alpha", "beta", "gamma", "delta", "epsilon"];
+    let n = wrapped(
+        |r| {
+            r.width = Size::new(fill());
+            r.spacing_x = 8;
+            r.spacing_y = 16;
+        },
+        words.iter().map(|w| Node::text(*w)).collect(),
+    );
+    assert_eq!(draw(&n, 15, 6), "alpha beta\n\ngamma delta\n\nepsilon");
+    assert_eq!(draw(&n, 16, 6), "alpha beta gamma\n\ndelta epsilon");
+    // Wide enough for all: one line, as a row.
+    assert_eq!(draw(&n, 40, 2), "alpha beta gamma delta epsilon");
+    // Its natural height in a column counts the lines and the gaps between them.
+    let c = column(
+        |_| {},
+        vec![sized(n.clone(), Length::Px(120)), Node::text("after")],
+    );
+    assert_eq!(
+        draw(&c, 30, 8),
+        "alpha beta\n\ngamma delta\n\nepsilon\nafter"
+    );
+}
+
+#[test]
+fn a_wrapped_row_keeps_fill_children_at_their_content_and_wraps_a_too_wide_text() {
+    let n = wrapped(
+        |r| r.width = Size::new(fill()),
+        vec![
+            sized(Node::text("ab"), fill()),
+            Node::text("much too long"),
+            Node::text("cd"),
+        ],
+    );
+    assert_eq!(draw(&n, 8, 4), "ab\nmuch too\nlong\ncd");
+}
+
+#[test]
+fn a_wrapped_row_aligns_children_in_their_line() {
+    let n = wrapped(
+        |_| {},
+        vec![
+            tall(Node::text("hi"), Length::Px(48)),
+            el(|e| e.align_y = AlignY::Bottom, Node::text("lo")),
+        ],
+    );
+    assert_eq!(draw(&n, 10, 3), "hi\n\n  lo");
+}
+
+#[test]
+fn border_sides_take_one_cell_each_only_where_drawn() {
+    let mut n = el(|_| {}, Node::text("x"));
+    n.border = Sides {
+        top: false,
+        right: false,
+        bottom: true,
+        left: true,
+    };
+    let c = column(|_| {}, vec![n, Node::text("y")]);
+    let placed = layout(&c, Rect::new(0, 0, 10, 4), &mut Scroll::new());
+    let framed = &placed.children[0];
+    assert_eq!(framed.rect, Rect::new(0, 0, 2, 2));
+    assert_eq!(framed.children[0].rect, Rect::new(1, 0, 1, 1));
+    assert_eq!(placed.children[1].rect.y, 2);
 }

@@ -130,6 +130,7 @@ fn convert(frame: &Frame, at: usize, roles: &mut Vec<Role>) -> layout::Node {
             let kind = match node.kind {
                 Kind::None => layout::Kind::None,
                 Kind::Row => layout::Kind::Row,
+                Kind::WrappedRow => layout::Kind::WrappedRow,
                 Kind::Column => layout::Kind::Column,
                 Kind::Paragraph => layout::Kind::Paragraph,
                 Kind::Text => layout::Kind::Text(node.text.clone()),
@@ -291,7 +292,21 @@ fn boxed(out: &mut layout::Node, node: &Node) {
                     left: px(a.b & 0x1F_FFFF),
                 }
             }
-            tag::BORDER_WIDTH => out.border = a.a >= 1,
+            tag::BORDER_WIDTH => {
+                out.border = if a.a >= 1 {
+                    layout::Sides::ALL
+                } else {
+                    layout::Sides::NONE
+                }
+            }
+            tag::BORDER_EACH => {
+                out.border = layout::Sides {
+                    top: a.a >> 21 >= 1,
+                    right: a.a & 0x1F_FFFF >= 1,
+                    bottom: a.b >> 21 >= 1,
+                    left: a.b & 0x1F_FFFF >= 1,
+                }
+            }
             _ => {}
         }
     }
@@ -415,20 +430,21 @@ impl Painter<'_> {
             };
         let clip = placed.clip;
         let lnode = self.nodes.get(&placed.id).copied();
-        let has_bg = node.attr(tag::BACKGROUND).is_some() && role.part != Part::Wrapper;
-        let has_border = lnode.is_some_and(|n| n.border);
-        let cleared = in_overlay && (has_bg || has_border);
+        // A transparent background (alpha 0) is none; any other alpha is drawn opaque.
+        let bg = node
+            .attr(tag::BACKGROUND)
+            .filter(|_| role.part != Part::Wrapper)
+            .and_then(|bg| rgb(bg.a));
+        let sides = lnode.map_or(layout::Sides::NONE, |n| n.border);
+        let cleared = in_overlay && (bg.is_some() || sides.any());
         if cleared {
-            let clear_style = node
-                .attr(tag::BACKGROUND)
-                .filter(|_| role.part != Part::Wrapper)
-                .map_or(Style::default(), |bg| Style::default().bg(rgb(bg.a)));
+            let clear_style = bg.map_or(Style::default(), |bg| Style::default().bg(bg));
             clear_rect(buf, clip, clear_style);
-        } else if has_bg && let Some(bg) = node.attr(tag::BACKGROUND) {
-            fill(buf, clip, Style::default().bg(rgb(bg.a)));
+        } else if let Some(bg) = bg {
+            fill(buf, clip, Style::default().bg(bg));
         }
-        if has_border {
-            border(buf, placed.rect, clip, node, style);
+        if sides.any() {
+            border(buf, placed.rect, clip, node, sides, style);
         }
         // Behind-content nearby elements sit between own background/border and own text/children.
         for (placement, child) in &placed.nearby {
@@ -591,11 +607,11 @@ fn placeholder(frame: &Frame, node: &Node) -> String {
 }
 
 fn content_rect(rect: layout::Rect, node: &layout::Node) -> layout::Rect {
-    let b = i32::from(node.border);
-    let top = b + layout::rows(node.padding.top);
-    let bottom = b + layout::rows(node.padding.bottom);
-    let left = b + layout::cols(node.padding.left);
-    let right = b + layout::cols(node.padding.right);
+    let b = node.border;
+    let top = i32::from(b.top) + layout::rows(node.padding.top);
+    let bottom = i32::from(b.bottom) + layout::rows(node.padding.bottom);
+    let left = i32::from(b.left) + layout::cols(node.padding.left);
+    let right = i32::from(b.right) + layout::cols(node.padding.right);
     layout::Rect::new(
         rect.x + left,
         rect.y + top,
@@ -608,29 +624,47 @@ fn font(base: Style, node: &Node) -> Style {
     let mut style = base;
     for a in &node.attrs {
         style = match a.tag {
-            tag::BOLD => style.add_modifier(Modifier::BOLD),
+            // The weight: semiBold (600) and up is bold; 0 is bold from an older Element.
+            tag::BOLD if a.a == 0 || a.a >= 600 => style.add_modifier(Modifier::BOLD),
+            tag::BOLD => style.remove_modifier(Modifier::BOLD),
             tag::ITALIC => style.add_modifier(Modifier::ITALIC),
             tag::UNDERLINE => style.add_modifier(Modifier::UNDERLINED),
             tag::STRIKE => style.add_modifier(Modifier::CROSSED_OUT),
-            tag::FONT_COLOR => style.fg(rgb(a.a)),
-            tag::BACKGROUND => style.bg(rgb(a.a)),
+            tag::FONT_COLOR => rgb(a.a).map_or(style, |c| style.fg(c)),
+            tag::BACKGROUND => rgb(a.a).map_or(style, |c| style.bg(c)),
             _ => style,
         };
     }
     style
 }
 
-fn rgb(value: i64) -> Color {
-    let v = value.clamp(0, 0xFF_FFFF) as u32;
-    Color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+/// A colour `0xTTRRGGBB`: `None` when fully transparent; any other alpha draws opaque, as a
+/// terminal cell has no alpha.
+fn rgb(value: i64) -> Option<Color> {
+    let v = value.clamp(0, 0xFFFF_FFFF) as u32;
+    if v >> 24 == 0xFF {
+        return None;
+    }
+    Some(Color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8))
 }
 
-fn border(buf: &mut Buffer, rect: layout::Rect, clip: layout::Rect, node: &Node, style: Style) {
-    if rect.w < 2 || rect.h < 2 {
+fn border(
+    buf: &mut Buffer,
+    rect: layout::Rect,
+    clip: layout::Rect,
+    node: &Node,
+    sides: layout::Sides,
+    style: Style,
+) {
+    if rect.w < 1
+        || rect.h < 1
+        || (sides.top && sides.bottom && rect.h < 2)
+        || (sides.left && sides.right && rect.w < 2)
+    {
         return;
     }
-    let style = match node.attr(tag::BORDER_COLOR) {
-        Some(c) => style.fg(rgb(c.a)),
+    let style = match node.attr(tag::BORDER_COLOR).and_then(|c| rgb(c.a)) {
+        Some(c) => style.fg(c),
         None => style,
     };
     let rounded = node.attr(tag::ROUNDED).is_some_and(|a| a.a > 0);
@@ -639,23 +673,50 @@ fn border(buf: &mut Buffer, rect: layout::Rect, clip: layout::Rect, node: &Node,
     } else {
         ("┌", "┐", "└", "┘")
     };
+    // `Border.dashed` and `Border.dotted` as the box characters with gaps.
+    let (h, v) = match node.attr(tag::BORDER_STYLE).map_or(0, |a| a.a) {
+        1 => ("┄", "┆"),
+        2 => ("┈", "┊"),
+        _ => ("─", "│"),
+    };
     let (x0, y0) = (rect.x, rect.y);
     let (x1, y1) = (rect.x + rect.w - 1, rect.y + rect.h - 1);
-    for x in x0 + 1..x1 {
-        put(buf, x, y0, "─", clip, style);
-        put(buf, x, y1, "─", clip, style);
+    for x in x0..=x1 {
+        if sides.top {
+            put(buf, x, y0, h, clip, style);
+        }
+        if sides.bottom {
+            put(buf, x, y1, h, clip, style);
+        }
     }
-    for y in y0 + 1..y1 {
-        put(buf, x0, y, "│", clip, style);
-        put(buf, x1, y, "│", clip, style);
+    for y in y0..=y1 {
+        if sides.left {
+            put(buf, x0, y, v, clip, style);
+        }
+        if sides.right {
+            put(buf, x1, y, v, clip, style);
+        }
     }
-    put(buf, x0, y0, tl, clip, style);
-    put(buf, x1, y0, tr, clip, style);
-    put(buf, x0, y1, bl, clip, style);
-    put(buf, x1, y1, br, clip, style);
-    if let Some(title) = node.attr(tag::TITLE) {
-        let title = layout::truncate(&one_line(&title.text), rect.w - 2);
-        put(buf, x0 + 1, y0, &title, clip, style);
+    // Corners only where two sides meet.
+    for (on, x, y, corner) in [
+        (sides.top && sides.left, x0, y0, tl),
+        (sides.top && sides.right, x1, y0, tr),
+        (sides.bottom && sides.left, x0, y1, bl),
+        (sides.bottom && sides.right, x1, y1, br),
+    ] {
+        if on {
+            put(buf, x, y, corner, clip, style);
+        }
+    }
+    if sides.top
+        && let Some(title) = node.attr(tag::TITLE)
+    {
+        let inset = i32::from(sides.left);
+        let title = layout::truncate(
+            &one_line(&title.text),
+            rect.w - inset - i32::from(sides.right),
+        );
+        put(buf, x0 + inset, y0, &title, clip, style);
     }
 }
 

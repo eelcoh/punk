@@ -13,7 +13,9 @@
 //   app's prefix, the caps, and a browser that refuses;
 // - http: the fixture test/browser/http on the page `punk build` wrote, under
 //   its own policy, against server.py on the page's origin and on `other`
-//   (allowed), with `denied` an origin it may not reach (ADR 0030).
+//   (allowed), with `denied` an origin it may not reach (ADR 0030);
+// - fonts: the fixture test/browser/fonts on the page `punk build` wrote,
+//   under its own policy: the font of its [fonts] loads and draws (#366).
 //
 // Writes PASS, or the failures, into #verdict.
 import { start, read, build } from "./browser.mjs";
@@ -120,6 +122,29 @@ async function until(ok, ms = 10000) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   return true;
+}
+
+/**
+ * A font of the app's own (#366): build/fonts.css declares it, the page
+ * loads it from its own origin under `font-src 'self'`, and the text in it
+ * has the font's widths (every letter is 1 em wide), not monospace's.
+ */
+async function fonts() {
+  await until(() => $("own") !== null);
+  const width = (id) => {
+    const range = document.createRange();
+    range.selectNodeContents($(id));
+    return range.getBoundingClientRect().width;
+  };
+  await document.fonts.load('20px "Punk Test"');
+  await until(() => Math.abs(width("own") - 80) <= 1);
+  expect(document.fonts.check('20px "Punk Test"'), "the font of [fonts] is loaded");
+  near(width("own"), 80, "\"punk\" in Punk Test is 4 em wide");
+  near(width("plain"), 48, "\"punk\" in monospace at 20px");
+  const face = [...document.fonts].find((f) => f.family.replace(/"/g, "") === "Punk Test");
+  expect(face?.status === "loaded", `the face is loaded: ${face?.status}`);
+  const sheet = [...document.styleSheets].find((s) => s.href?.endsWith("/fonts.css"));
+  expect(sheet !== undefined, "index.html links fonts.css");
 }
 
 /** HTTP requests (ADR 0030): what each kind of answer becomes, and what the shim and the policy refuse. */
@@ -760,6 +785,8 @@ try {
     await bookshelf();
   } else if (suite === "http") {
     await http();
+  } else if (suite === "fonts") {
+    await fonts();
   } else {
     failures.push(`no suite ${suite}`);
   }

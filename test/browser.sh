@@ -60,6 +60,7 @@ build test/browser/reorder reorder
 build test/browser/dialogs dialogs
 build test/browser/nav nav
 build test/browser/storage storage
+build test/browser/fonts fonts
 build examples/tutorial/bookshelf bookshelf
 # A bare `Success` of the app's own type and of RemoteData in one module:
 # Roc picks each by its type. Built only.
@@ -126,6 +127,20 @@ done
 # checks of check.mjs added (from the same origin, which the policy allows).
 cp -R "$work/http/build" "$site/http-app"
 sed -i.orig -e 's#</head>#<script type="module" src="../check.mjs"></script></head>#' -e 's#<body>#<body><pre id="verdict">RUNNING</pre>#' "$site/http-app/index.html"
+# The fonts fixture as punk build wrote it (#366), under its own policy.
+[ -s "$work/fonts/build/fonts/PunkTest.woff2" ] || fail "punk build didn't copy the font of [fonts] into build/fonts/"
+grep -q '@font-face { font-family: "Punk Test"; src: url("fonts/PunkTest.woff2") format("woff2"); font-weight: 400; font-style: normal;' "$work/fonts/build/fonts.css" || fail "build/fonts.css doesn't declare the font: $(cat "$work/fonts/build/fonts.css")"
+cp -R "$work/fonts/build" "$site/fonts-app"
+sed -i.orig -e 's#</head>#<script type="module" src="../check.mjs"></script></head>#' -e 's#<body>#<body><pre id="verdict">RUNNING</pre>#' "$site/fonts-app/index.html"
+# A font that is a URL, or a file that isn't the font it says, stops it.
+cp -R test/browser/fonts "$work/fonts-url"
+sed -i.orig 's#^"fonts/PunkTest.woff2"#"https://fonts.example.com/Inter.woff2"#' "$work/fonts-url/punk.toml"
+if (cd "$work/fonts-url" && "$punk" build > "$work/fonts-url.log" 2>&1); then fail "a font URL in [fonts] passed punk build"; fi
+grep -q "a font is a file in the project, not a URL" "$work/fonts-url.log" || fail "a font URL should be refused: $(cat "$work/fonts-url.log")"
+cp -R test/browser/fonts "$work/fonts-fake"
+echo "<script>" > "$work/fonts-fake/fonts/PunkTest.woff2"
+if (cd "$work/fonts-fake" && "$punk" build > "$work/fonts-fake.log" 2>&1); then fail "a file that isn't a font passed punk build"; fi
+grep -q "is not a woff2 font file" "$work/fonts-fake.log" || fail "a file that isn't a font should be refused: $(cat "$work/fonts-fake.log")"
 # examples/tutorial/bookshelf as the tutorial serves it: build/ with the
 # example's api/ beside it, on its own origin, under its own policy.
 port3=$(free_port)
@@ -173,6 +188,9 @@ $(cat "$work/console.log")"
 verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/page.html?suite=nav#/start" "$work/profile-nav" 2> "$work/console.log") ||
     fail "nav: $verdict
 $(cat "$work/console.log")"
+verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/fonts-app/index.html?suite=fonts" "$work/profile-fonts" 2> "$work/console.log") ||
+    fail "fonts: $verdict
+$(cat "$work/console.log")"
 verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port3/index.html?suite=bookshelf" "$work/profile-bookshelf" 2> "$work/console.log") ||
     fail "bookshelf: $verdict
 $(cat "$work/console.log")"
@@ -180,4 +198,4 @@ verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/http-app/i
     fail "http: $verdict
 $(cat "$work/console.log")"
 size=$(wc -c < "$work/counter/build/app.wasm")
-echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, nested-edit, layout, text-inputs, styling and time, HTTP requests, fragment routes and scrolling, storage, the bookshelf example, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"
+echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, nested-edit, layout, text-inputs, styling and time, HTTP requests, fragment routes and scrolling, storage, the app's own fonts, the bookshelf example, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"

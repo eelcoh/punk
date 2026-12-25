@@ -51,7 +51,8 @@ Font := [].{
     size : I64 -> Element.Attribute(msg)
     size = |n| Element.attribute(25, Element.clamp(n, 1, 1024), 0, "")
 
-    ## The fonts to try, in order (the browser only).
+    ## The fonts to try, in order (the browser only): a family of the
+    ## app's `[fonts]` in punk.toml, or a generic one such as "monospace".
     family : List(Str) -> Element.Attribute(msg)
     family = |names| Element.attribute(26, 0, 0, Str.join_with(names, ","))
 

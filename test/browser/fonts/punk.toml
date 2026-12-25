@@ -1,0 +1,8 @@
+[app]
+name = "fonts"
+platform = "browser"
+
+# The app's own font (#366): punk build copies it to build/fonts/ and
+# declares it in build/fonts.css. fonts/make.py made it.
+[fonts]
+"fonts/PunkTest.woff2" = { family = "Punk Test" }

@@ -40,7 +40,11 @@ pub const Ty = union(enum) {
     /// `a -> b` (the callback of `List.map`) is one arrow with `end`, also
     /// when `b` turns out to be a function. Unifying ignores it: it is how
     /// the translator writes a function, not what the function is.
-    fun: struct { arg: *Ty, ret: *Ty, end: bool = true },
+    /// `conflict` is set on both arrows when two that unify disagree on
+    /// `end` (`A, B -> C` and `A -> (B -> C)`): which one a variable ends
+    /// up bound to depends on the order of unifying, so such a function's
+    /// arity is not known.
+    fun: struct { arg: *Ty, ret: *Ty, end: bool = true, conflict: bool = false },
     /// A record: its fields, sorted by name, and the rest (a variable for
     /// an extensible record, null for a closed one).
     record: struct { fields: []const Field, rest: ?*Ty },
@@ -98,6 +102,19 @@ pub const Arity = struct {
     args: std.AutoHashMapUnmanaged(*const Expr, u32) = .empty,
 };
 
+/// Whether an arrow of the spine of `ty` has an arity conflict.
+fn hasConflict(ty: *Ty) bool {
+    var cur = Checker.prune(ty);
+    while (cur.* == .fun) : (cur = Checker.prune(cur.fun.ret)) if (cur.fun.conflict) return true;
+    return false;
+}
+
+/// Marks the arrows of the spine of `ty` as in conflict.
+fn markConflict(ty: *Ty) void {
+    var cur = Checker.prune(ty);
+    while (cur.* == .fun) : (cur = Checker.prune(cur.fun.ret)) cur.fun.conflict = true;
+}
+
 /// How many arguments a function of type `ty` takes in its first Roc
 /// call: its arrows up to the first with `end`. Null when `ty` is not
 /// known to be a function.
@@ -106,6 +123,7 @@ pub fn rocArity(ty: *Ty) ?u32 {
     if (cur.* != .fun) return null;
     var n: u32 = 0;
     while (cur.* == .fun) {
+        if (cur.fun.conflict) return null;
         n += 1;
         if (cur.fun.end) return n;
         cur = Checker.prune(cur.fun.ret);
@@ -170,6 +188,9 @@ pub const Checker = struct {
     /// The callee's type per call, and the expected type per argument, for
     /// `Arity`; read once the module is checked (#432).
     callee_types: std.AutoArrayHashMapUnmanaged(*const Expr, *Ty) = .empty,
+    /// True while unifying a function argument with its parameter: their
+    /// arrows may end at other places (`unify`).
+    spine: bool = false,
     expected_types: std.AutoArrayHashMapUnmanaged(*const Expr, *Ty) = .empty,
     /// Type names the checker knows: builtins, the module's own, the
     /// imports'. Another name (a platform's `Response`) is unknown, so a
@@ -446,6 +467,10 @@ pub const Checker = struct {
     }
 
     pub fn unify(c: *Checker, x_in: *Ty, y_in: *Ty) (Error || Mismatch)!void {
+        // `spine` holds only for the arrows of the outermost functions.
+        const spine = c.spine;
+        c.spine = false;
+        defer c.spine = spine;
         const x = prune(x_in);
         const y = prune(y_in);
         if (x == y) return;
@@ -461,7 +486,15 @@ pub const Checker = struct {
             },
             .fun => |fx| {
                 if (y.* != .fun) return error.Mismatch;
+                // On the spine of an argument and the parameter it is
+                // passed to, a different `end` is what the translator
+                // rewrites (wrap); anywhere else it is a conflict.
+                if (!spine and (fx.end != y.fun.end or fx.conflict or y.fun.conflict)) {
+                    x.fun.conflict = true;
+                    y.fun.conflict = true;
+                }
                 try c.unify(fx.arg, y.fun.arg);
+                c.spine = spine;
                 try c.unify(fx.ret, y.fun.ret);
             },
             .tuple => |xs| {
@@ -562,7 +595,7 @@ pub const Checker = struct {
                 for (k.args, 0..) |x, i| args[i] = try c.copy(x, map);
                 return c.mk(.{ .con = .{ .name = k.name, .args = args } });
             },
-            .fun => |f| return c.mk(.{ .fun = .{ .arg = try c.copy(f.arg, map), .ret = try c.copy(f.ret, map), .end = f.end } }),
+            .fun => |f| return c.mk(.{ .fun = .{ .arg = try c.copy(f.arg, map), .ret = try c.copy(f.ret, map), .end = f.end, .conflict = f.conflict } }),
             .record => |r| {
                 const fields = try c.a.alloc(Field, r.fields.len);
                 for (r.fields, 0..) |f, i| fields[i] = .{ .name = f.name, .ty = try c.copy(f.ty, map) };
@@ -868,6 +901,9 @@ pub const Checker = struct {
                         // variables rigid.
                         c.at = std.mem.indexOf(u8, src, n);
                         c.unifyOrReport(dt, body, "the definition of {s} doesn't match its annotation", .{n}) catch {};
+                        // The uses see the annotation's own copy: an
+                        // arity conflict with the body holds for them too.
+                        if (hasConflict(dt)) if (c.globals.get(n)) |g| markConflict(g);
                     } else {
                         c.at = std.mem.indexOf(u8, src, n);
                         c.unifyOrReport(c.globals.get(n).?, body, "the uses of {s} don't fit its definition", .{n}) catch {};
@@ -1083,7 +1119,6 @@ pub const Checker = struct {
     /// one: a function's parameters take the declared argument types first,
     /// and its result is checked where it is written.
     fn inferDef(c: *Checker, env: *const Env, body: *const Block, declared: ?*Ty) InferError!*Ty {
-        const want = declared orelse return c.inferBlock(env, body);
         if (body.stmts.len > 0) return c.inferBlock(env, body);
         const result = body.result orelse return c.inferBlock(env, body);
         const lambda = switch (result.*) {
@@ -1091,18 +1126,33 @@ pub const Checker = struct {
             .paren => |x| if (x.* == .lambda) x.lambda else return c.inferBlock(env, body),
             else => return c.inferBlock(env, body),
         };
+        // A definition's own lambda takes the parameters of the lambdas
+        // that are its whole body too (`f = fn a = fn b = ...` is Roc's
+        // `|a, b|`), as the translator writes it (`flatLambda`, #371).
+        var all: std.ArrayList(*Pattern) = .empty;
+        var inner_body = lambda.body;
+        try all.appendSlice(c.a, lambda.params);
+        while (inner_body.stmts.len == 0) {
+            const r = inner_body.result orelse break;
+            if (r.* != .lambda) break;
+            try all.appendSlice(c.a, r.lambda.params);
+            inner_body = r.lambda.body;
+        }
         var inner: Env = .{ .parent = env };
-        var rest = want;
-        const params = try c.a.alloc(*Ty, lambda.params.len);
-        for (lambda.params, 0..) |p, i| {
+        var rest = declared;
+        const params = try c.a.alloc(*Ty, all.items.len);
+        for (all.items, 0..) |p, i| {
             params[i] = try c.inferPattern(&inner, p);
-            const r = prune(rest);
+            const r = prune(rest orelse continue);
             if (r.* == .fun) {
                 try c.unifyOrReport(r.fun.arg, params[i], "parameter {d} doesn't fit the annotation", .{i + 1});
                 rest = r.fun.ret;
             }
         }
-        const ret = try c.inferBlockExpect(&inner, lambda.body, if (params.len > 0) rest else null);
+        const ret = if (declared != null)
+            try c.inferBlockExpect(&inner, inner_body, if (params.len > 0) rest else null)
+        else
+            try c.inferBlock(&inner, inner_body);
         if (params.len == 0) return c.fun(try c.unit(), ret);
         return c.chain(params, ret);
     }
@@ -1224,6 +1274,8 @@ pub const Checker = struct {
                     const f = prune(fn_ty);
                     if (f.* == .fun) {
                         try c.expected_types.put(c.a, arg, f.fun.arg);
+                        c.spine = true;
+                        defer c.spine = false;
                         try c.unifyOrReport(f.fun.arg, arg_ty, "argument {d} of {s}", .{ i + 1, exprName(ap.func) });
                         fn_ty = f.fun.ret;
                         continue;
@@ -1807,6 +1859,68 @@ test "infer: Roc's arity from the types (#432)" {
         // A local function given two arguments takes them at once.
         "call g 2 line 16",
     });
+    // A definition's own lambda takes the parameters of the lambdas that
+    // are its whole body; a lambda elsewhere keeps its own.
+    try expectArity(
+        \\twoStep =
+        \\    fn a = fn b = a + b
+        \\
+        \\x =
+        \\    twoStep 1 2
+        \\
+        \\steps =
+        \\    List.map (fn a = fn b = a + b) [ 1, 2 ]
+        \\
+    , &.{
+        "call twoStep 2 line 5",
+        "call List.map 2 line 8",
+    });
+    // An annotation of one Roc function of two arguments, and a body that
+    // is a function returning a function: the arity depends on which of
+    // the two a use is unified with first, so it is not known.
+    try expectArity(
+        \\pick : Int -> Int -> Int
+        \\pick =
+        \\    fn a = (fn b = a + b)
+        \\
+        \\y =
+        \\    pick 1 2
+        \\
+    , &.{});
+    try expectNoArity(
+        \\pick : Int -> Int -> Int
+        \\pick =
+        \\    fn a = (fn b = a + b)
+        \\
+        \\y =
+        \\    pick 1 2
+        \\
+    , "call pick");
+}
+
+/// No arity entry of `src` starts with `prefix`.
+fn expectNoArity(src: []const u8, prefix: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: t.Diagnostic = .{};
+    const items = try t.parseItems(a, src, &diag);
+    var c = try Checker.init(a);
+    const r = try c.checkModule(src, items);
+    try std.testing.expectEqual(@as(usize, 0), r.problems.len);
+    for ([_]*const std.AutoHashMapUnmanaged(*const Expr, u32){ &r.arity.calls, &r.arity.args }, [_][]const u8{ "call", "arg" }) |m, kind| {
+        var it = m.iterator();
+        while (it.next()) |kv| {
+            const at = exprPlace(&c, kv.key_ptr.*) orelse continue;
+            var end = at;
+            while (end < src.len and (std.ascii.isAlphanumeric(src[end]) or src[end] == '.')) end += 1;
+            const entry = try std.fmt.allocPrint(a, "{s} {s}", .{ kind, src[at..end] });
+            if (std.mem.startsWith(u8, entry, prefix)) {
+                std.debug.print("unexpected {s} {d}\n", .{ entry, kv.value_ptr.* });
+                return error.TestUnexpectedResult;
+            }
+        }
+    }
 }
 
 test "infer: type errors" {

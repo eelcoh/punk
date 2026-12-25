@@ -229,7 +229,7 @@ fn importedRowColumns(e: *Emitter, decl: TableDecl) Error!?[]Column {
         const cols = iface.record_aliases.get(type_name) orelse return null;
         break :blk .{ .alias = mod_alias, .cols = cols };
     } else blk: {
-        const rec = e.exposed_record_aliases.get(decl.row_type) orelse return null;
+        const rec = (try e.typeTable(decl.row_type)).records.get(decl.row_type) orelse return null;
         break :blk .{ .alias = rec.alias, .cols = rec.columns };
     };
     const cols = found.cols orelse {

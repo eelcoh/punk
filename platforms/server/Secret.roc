@@ -50,6 +50,21 @@ Secret :: { value : Str }.{
     ## the key, the input, the MAC.
     verify_hmac_sha256_host! : Str, List(U8), List(U8) => U8
 
+    ## The HMAC-SHA256 of `input` with this secret as the key, in punk
+    ## `Secret.signHmacSha256! input key`: the signature of an HS256 JSON Web
+    ## Token, whose `input` is `header.payload` (see the jwt package's
+    ## `Jwt.unsigned`, `Jwt.toSign` and `Jwt.signed`). The host computes it
+    ## with the same code as `Sim.signedToken!`; the key never leaves it. A
+    ## key shorter than 32 bytes gives an empty list, which `Jwt.signed`
+    ## refuses: read the key with `Config.signingKey`, which refuses such a
+    ## key when the server starts.
+    sign_hmac_sha256! : Secret, List(U8) => List(U8)
+    sign_hmac_sha256! = |secret, input| sign_hmac_sha256_host!(secret.value, input)
+
+    ## What the host gives: the 32-byte MAC, or an empty list for a short
+    ## key. Roc's order: the key, the input.
+    sign_hmac_sha256_host! : Str, List(U8) => List(U8)
+
     ## What `Str.inspect` and `dbg` show.
     to_inspect : Secret -> Str
     to_inspect = |_| "<secret>"

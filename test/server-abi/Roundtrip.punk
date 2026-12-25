@@ -36,6 +36,9 @@ handle! config req =
         "/hmac" ->
             hmac! config.jwtKey req.query
 
+        "/sign" ->
+            sign! config.jwtKey
+
         "/sql/rows" ->
             sqlResponse (sqlRows! req.query)
 
@@ -332,28 +335,48 @@ mongoResponse result =
 {-| The HMAC-SHA256 of "header.payload" with the key of `app()` in
 roundtrip.rs, computed with Python's `hmac`; "changed" flips its last bit.
 -}
+goodMac : List U8
+goodMac =
+    [ 187, 137, 87, 0, 69, 35, 176, 61, 18, 242, 230, 152, 74, 141, 57, 241
+    , 127, 28, 87, 253, 76, 56, 179, 174, 119, 225, 184, 67, 156, 138, 211, 17
+    ]
+
+
 hmac! : Secret -> Str => Response
 hmac! key which =
-    good =
-        [ 187, 137, 87, 0, 69, 35, 176, 61, 18, 242, 230, 152, 74, 141, 57, 241
-        , 127, 28, 87, 253, 76, 56, 179, 174, 119, 225, 184, 67, 156, 138, 211, 17
-        ]
-
     mac =
         case which of
             "changed" ->
-                List.map (fn b = if b == 17 then 16 else b) good
+                List.map (fn b = if b == 17 then 16 else b) goodMac
 
             "short" ->
-                List.take 16 good
+                List.take 16 goodMac
 
             _ ->
-                good
+                goodMac
 
     verified =
         Secret.verifyHmacSha256! (Str.toUtf8 "header.payload") mac key
 
     text 200 (if verified then "verified" else "refused")
+
+
+{-| `Secret.signHmacSha256!` gives the MAC that `hmac!` takes as good, and
+`Secret.verifyHmacSha256!` accepts it.
+-}
+sign! : Secret => Response
+sign! key =
+    input =
+        Str.toUtf8 "header.payload"
+
+    mac =
+        Secret.signHmacSha256! input key
+
+    if mac == goodMac && Secret.verifyHmacSha256! input mac key then
+        text 200 "signed"
+
+    else
+        text 200 "refused"
 
 
 text : U16 -> Str -> Response

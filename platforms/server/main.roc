@@ -36,6 +36,7 @@ platform ""
         "roc_pg_rollback": Postgres.rollback_host!,
         "roc_pg_run": Postgres.run_host!,
         "roc_random_u64": Random.u64!,
+        "roc_secret_sign_hmac_sha256": Secret.sign_hmac_sha256_host!,
         "roc_secret_verify_hmac_sha256": Secret.verify_hmac_sha256_host!,
         "roc_sim_advance": Sim.advance!,
         "roc_sim_down": Sim.down_host!,

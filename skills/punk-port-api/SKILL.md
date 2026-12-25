@@ -55,7 +55,8 @@ Stop and report a gap if the source app requires any of these (`server` platform
   (handlers only answer incoming requests).
 - **Crypto & middleware gaps:** asymmetric JWTs (RS256/ES256/JWKS), password
   hashing (bcrypt/Argon2), sessions/cookies, CORS, or rate limiting. *(HS256
-  JWTs work via `Config.signingKey` + `Secret.verifyHmacSha256!` + `punk-jwt`;
+  JWTs work via `Config.signingKey` + `Secret.verifyHmacSha256!` + `punk-jwt`,
+  and an app issues its own with `Secret.signHmacSha256!` + `Jwt.unsigned`/`Jwt.signed`;
   outbound HTTP works via `HttpClient` + `[capabilities.http]` with SSRF rules.)*
 - **Unsupported stores/protocols:** only Postgres, Mongo, and `Kv` exist (no
   MySQL, SQLite, Redis, gRPC, GraphQL; `Kv` lacks scans and Hermit persistence;

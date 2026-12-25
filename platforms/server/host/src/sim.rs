@@ -527,17 +527,15 @@ pub extern "C" fn roc_sim_signed_token(claims: RocStr, key: RocStr) -> RocStr {
 /// A compact JSON Web Token: the header `{"alg":"HS256","typ":"JWT"}`, these claims, and the
 /// HMAC-SHA256 of both with `key` (RFC 7519), each in base64url without padding.
 fn signed_token(key: &str, claims: &str) -> String {
-    use hmac::{Hmac, KeyInit, Mac};
     let input = format!(
         "{}.{}",
         base64url(br#"{"alg":"HS256","typ":"JWT"}"#),
         base64url(claims.as_bytes())
     );
-    // HMAC takes a key of any length; the app decides which it accepts.
-    let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(key.as_bytes())
-        .expect("HMAC takes a key of any length");
-    mac.update(input.as_bytes());
-    format!("{input}.{}", base64url(&mac.finalize().into_bytes()))
+    // Any key length: the app decides which it accepts. The same HMAC as
+    // `Secret.signHmacSha256!`.
+    let mac = crate::hmac_sha256(key.as_bytes(), input.as_bytes());
+    format!("{input}.{}", base64url(&mac))
 }
 
 fn base64url(bytes: &[u8]) -> String {

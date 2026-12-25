@@ -1486,7 +1486,8 @@ fn resolvePackageModule(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, imp: tra
 /// Finds the source root directory of the package containing `dir`, if `dir`
 /// is inside a package (either a bundle/source-dir with a `package [...]`
 /// `main.roc`, or a checkout with `[package]` in `punk.toml`). Returns null
-/// for apps and platforms.
+/// for apps, platforms, and directories outside a package's `source-dir`
+/// (such as `test/`).
 pub fn packageRootDir(reader: Reader, arena: std.mem.Allocator, dir: []const u8) std.mem.Allocator.Error!?[]const u8 {
     if (findProjectFile(reader, arena, dir, package_main_name, null)) |found| {
         if (package_modules.hasPackageHeader(found.text)) return found.dir;
@@ -1495,7 +1496,10 @@ pub fn packageRootDir(reader: Reader, arena: std.mem.Allocator, dir: []const u8)
         var problem: toml.Problem = .{ .line = 0, .message = "" };
         if (capabilities.parseManifest(arena, found.text, &problem)) |m| {
             if (m.exposes != null) {
-                return if (m.source_dir) |sd| try std.fs.path.join(arena, &.{ found.dir, sd }) else found.dir;
+                const pkg_root = if (m.source_dir) |sd| try std.fs.path.join(arena, &.{ found.dir, sd }) else found.dir;
+                const dir_resolved = try std.fs.path.resolve(arena, &.{dir});
+                const root_resolved = try std.fs.path.resolve(arena, &.{pkg_root});
+                return if (project.within(dir_resolved, root_resolved)) pkg_root else null;
             }
         } else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
     }

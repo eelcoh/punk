@@ -111,6 +111,31 @@ sh "$root/tools/new/new.sh" package my-library checkout/my-library
     "$punk" check --schema src/main.roc | grep -q 'src/main.roc is up to date'
     "$punk" check --json test/PackageTest.punk
     "$punk" test test/PackageTest.punk
+    # Sibling helper module inside test/ must resolve from test/, not src/ (#484).
+    cat > test/Vectors.punk <<'EOF'
+module Vectors exposing (name)
+
+name : Str
+name =
+    "punk"
+EOF
+    cat > test/SiblingTest.punk <<'EOF'
+app [main!] { Platform: platform "cli", Library: "../src/main.roc" }
+
+import Library.Greeting as Greeting
+import Vectors
+
+
+main! : List Str => {}
+main! _ =
+    {}
+
+
+expect Greeting.forName Vectors.name == "Hello, punk!"
+EOF
+    "$punk" check --json test/SiblingTest.punk
+    "$punk" test test/SiblingTest.punk
+    rm -f test/Vectors.punk test/SiblingTest.punk
     "$punk" docs > "$work/package-api.md"
     grep -Fxq '## Greeting' "$work/package-api.md"
     grep -Fxq 'forName : Str -> Str' "$work/package-api.md"

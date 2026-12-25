@@ -11,7 +11,7 @@ import Browser
 ##             ]
 ##
 ## (In this file the arguments are in Roc's order, as in `Cmd.roc`.)
-Sub(msg) := [None, Batch(List(Sub(msg))), OnKey(Browser.Key -> msg), Every(I64, (I64 -> msg))].{
+Sub(msg) := [None, Batch(List(Sub(msg))), OnKey(Browser.Key -> msg), Every(I64, (I64 -> msg)), OnFragment(Str -> msg)].{
 
     ## Nothing. (A function here, so that it can be a `Sub` of any message:
     ## punk writes `Sub.none`.)
@@ -35,6 +35,27 @@ Sub(msg) := [None, Batch(List(Sub(msg))), OnKey(Browser.Key -> msg), Every(I64, 
         Batch(subs) => Batch(List.map(subs, |s| map(s, f)))
         OnKey(g) => OnKey(|key| f(g(key)))
         Every(ms, g) => Every(ms, |now| f(g(now)))
+        OnFragment(g) => OnFragment(|fragment| f(g(fragment)))
+    }
+
+    ## The page's fragment, for `Nav.onFragment`.
+    on_fragment : (Str -> msg) -> Sub(msg)
+    on_fragment = |to_msg| OnFragment(to_msg)
+
+    ## Whether it listens to the fragment.
+    listens_to_fragment : Sub(msg) -> Bool
+    listens_to_fragment = |sub| match sub {
+        OnFragment(_) => True
+        Batch(subs) => List.any(subs, listens_to_fragment)
+        _ => False
+    }
+
+    ## The messages for the fragment.
+    fragment_msgs : Sub(msg), Str -> List(msg)
+    fragment_msgs = |sub, fragment| match sub {
+        OnFragment(f) => [f(fragment)]
+        Batch(subs) => List.join(List.map(subs, |s| fragment_msgs(s, fragment)))
+        _ => []
     }
 
     ## A message every `ms` milliseconds, with the time then, for

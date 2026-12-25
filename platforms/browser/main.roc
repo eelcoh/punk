@@ -7,7 +7,7 @@ platform ""
             subscriptions : model -> Sub(msg),
         }
     }
-    exposes [Browser, Cmd, Sub, Clock, Element, Font, Background, Border, Events, Input, Http, RemoteData]
+    exposes [Browser, Cmd, Sub, Clock, Element, Font, Background, Border, Events, Input, Http, RemoteData, Nav]
     packages {}
     provides {
         "roc_browser_init": init_for_host,
@@ -33,6 +33,7 @@ import Events
 import Input
 import Http
 import RemoteData
+import Nav
 
 ## The app as the host holds it between calls: its model, and the handlers
 ## of the frame on the page (ADR 0027). The page names a handler by its
@@ -73,6 +74,8 @@ init_for_host = |_| {
 ## - 4, the answer to an HTTP request: `id outcome status`, then the body
 ##   (or why it failed; see `Http.result`). An id the state doesn't hold
 ##   changes nothing.
+## - 5, the page's fragment, after the numbers' line (`0`): for
+##   `Nav.onFragment`.
 step_for_host : Box(State), U8, Str -> Out
 step_for_host = |boxed, kind, input| {
     state = Box.unbox(boxed)
@@ -135,6 +138,7 @@ step_for_host = |boxed, kind, input| {
                 Err(_) => step(state, [], Cmd.none(), False)
             }
         }
+        5 => update_all(state, Sub.fragment_msgs((main.subscriptions)(state.model), text))
         _ => step(state, [], Cmd.none(), False)
     }
 }
@@ -180,14 +184,14 @@ request = |id, r| {
 ## by one space, and every text as its length in bytes, a colon and the
 ## bytes, so no text needs escaping:
 ##
-##     punk-browser 1 frame version used nodes attrs cmds keys timers
+##     punk-browser 1 frame version used nodes attrs cmds keys timers nav
 ##     kind size attrs len:text      (each node, in tree order)
 ##     tag a b len:text              (each attribute, in node order)
 ##     kind len:arg                  (each command; 5 is a request, see `request`)
 ##     ms                            (each timer)
 ##
 ## `used` is 1 when the step came from something the app used; `keys` is 1
-## when the app listens to keys.
+## when the app listens to keys, `nav` when it listens to the fragment.
 encode : U64, { attrs : List({ a : I64, b : I64, tag : U8, text : Str }), handlers : List(Element.Handler(msg)), nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }), version : U64 }, List(Cmd.Host), Sub(Msg), Bool -> Str
 encode = |frame, shown, host, subs, used| {
     timers = Sub.intervals(subs, [])
@@ -202,6 +206,7 @@ encode = |frame, shown, host, subs, used| {
         List.len(host).to_str(),
         if Sub.listens_to_keys(subs) "1" else "0",
         List.len(timers).to_str(),
+        if Sub.listens_to_fragment(subs) "1" else "0",
     ]
     nodes = List.map(shown.nodes, |n| "${n.kind.to_str()} ${n.size.to_str()} ${n.attrs.to_str()} ${text(n.text)}")
     attrs = List.map(shown.attrs, |a| "${a.tag.to_str()} ${a.a.to_str()} ${a.b.to_str()} ${text(a.text)}")

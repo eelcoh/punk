@@ -8,7 +8,7 @@
 ##
 ## Work that answers with a message, such as `Http.get`, comes from its own
 ## module and is a `Cmd` like these.
-Cmd(msg) := [None, Focus(Str), Blur, Batch(List(Cmd(msg))), Fetch(Cmd.Request(msg))].{
+Cmd(msg) := [None, Focus(Str), Blur, Batch(List(Cmd(msg))), Fetch(Cmd.Request(msg)), Page(U8, Str)].{
 
     ## An HTTP request as `Http` makes it: `timeout` 0 is the default (30 s),
     ## and `on_reply` turns the shim's answer into a message.
@@ -37,6 +37,19 @@ Cmd(msg) := [None, Focus(Str), Blur, Batch(List(Cmd(msg))), Fetch(Cmd.Request(ms
     focus : Str -> Cmd(msg)
     focus = |id| Focus(id)
 
+    ## Scroll the page to its top (ADR 0030), as for a new step of a form.
+    scroll_to_top : () -> Cmd(msg)
+    scroll_to_top = || Page(9, "")
+
+    ## Scroll the element with this `Element.id` into view. Nothing happens
+    ## when there is no such element.
+    scroll_to : Str -> Cmd(msg)
+    scroll_to = |id| Page(10, id)
+
+    ## Something else the page does, by its kind (for `Nav`).
+    page : U8, Str -> Cmd(msg)
+    page = |kind, arg| Page(kind, arg)
+
     ## Take focus away: no element has it.
     blur : () -> Cmd(msg)
     blur = || Blur
@@ -53,12 +66,15 @@ Cmd(msg) := [None, Focus(Str), Blur, Batch(List(Cmd(msg))), Fetch(Cmd.Request(ms
         Focus(id) => Focus(id)
         Blur => Blur
         Batch(cmds) => Batch(List.map(cmds, |c| map(c, f)))
+        Page(kind, arg) => Page(kind, arg)
         Fetch(r) => Fetch({ body: r.body, headers: r.headers, method: r.method, mime: r.mime, timeout: r.timeout, url: r.url, on_reply: |outcome, status, body| f((r.on_reply)(outcome, status, body)) })
     }
 
     ## What the shim is told to do, in order: `kind` 3 focuses the element
     ## `arg`, 4 takes the focus away (the terminal's numbers); 5 is an HTTP
-    ## request, which `main.roc` gives an id and writes out.
+    ## request, which `main.roc` gives an id and writes out; 6 pushes the
+    ## fragment `arg`, 7 replaces it, 8 goes back; 9 scrolls to the top and
+    ## 10 to the element `arg`.
     Host : { arg : Str, kind : U8 }
 
     ## The commands in order: those the shim only runs, and the requests
@@ -74,6 +90,7 @@ Cmd(msg) := [None, Focus(Str), Blur, Batch(List(Cmd(msg))), Fetch(Cmd.Request(ms
         Focus(id) => List.append(acc, Run({ arg: id, kind: 3 }))
         Blur => List.append(acc, Run({ arg: "", kind: 4 }))
         Batch(cmds) => List.fold(cmds, acc, |a, c| collect(c, a))
+        Page(kind, arg) => List.append(acc, Run({ arg, kind }))
         Fetch(r) => List.append(acc, Request(r))
     }
 }

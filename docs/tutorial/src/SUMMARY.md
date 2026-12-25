@@ -32,6 +32,10 @@
 - [A shopping list in the terminal](tui.md)
 - [Ask the host: a catalog of files](tui-commands.md)
 
+# A web page
+
+- [A web page that loads data](browser.md)
+
 # Reference
 
 - [Language reference](reference.md)

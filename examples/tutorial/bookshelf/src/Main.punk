@@ -1,0 +1,354 @@
+module Main exposing (main)
+
+{-| A bookshelf in the browser: the app of the tutorial page "A web page
+that loads data" (docs/tutorial). The list and each book come over HTTP,
+each book has its own address (`#/books/3`), and the books you have read
+stay ticked between visits.
+-}
+
+import Platform.Background as Background
+import Platform.Border as Border
+import Platform.Cmd as Cmd
+import Platform.Element as Element
+import Platform.Font as Font
+import Platform.Http as Http
+import Platform.Input as Input
+import Platform.Nav as Nav
+import Platform.RemoteData as RemoteData exposing (RemoteData(..), WebData)
+import Platform.Storage as Storage
+import Platform.Sub as Sub
+import Json.Decode as D
+import Json.Encode as E
+
+
+-- ANCHOR: model
+type alias Book =
+    { id : Int, title : Str, author : Str }
+
+
+type alias Details =
+    { book : Book, year : Int, summary : Str }
+
+
+type Page
+    = Shelf
+    | ShowBook Int
+    | NotFound Str
+
+
+type alias Model =
+    { page : Page
+    , books : WebData (List Book)
+    , details : WebData Details
+    , read : List Int
+    , problem : Str
+    }
+
+
+type Msg
+    = Route Str
+    | GotBooks (WebData (List Book))
+    | GotDetails (WebData Details)
+    | GotRead (Maybe Str)
+    | Open Int
+    | GoBack
+    | Toggle Int
+    | Saved (Result {} Storage.Error)
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+-- ANCHOR_END: model
+
+-- ANCHOR: load
+init : (Model, Cmd Msg)
+init =
+    ( { page = Shelf
+        , books = Loading
+        , details = NotAsked
+        , read = []
+        , problem = ""
+        }
+    , Cmd.batch
+        [ Http.get
+            { url = "/api/books.json"
+            , expect = Http.expectJson GotBooks (D.parse (D.list book))
+            }
+        , Storage.get "read" GotRead
+        ]
+    )
+
+
+book : D.Decoder Book
+book =
+    D.map3
+        (fn id title author = { id = id, title = title, author = author })
+        (D.field "id" D.int)
+        (D.field "title" D.string)
+        (D.field "author" D.string)
+
+
+details : D.Decoder Details
+details =
+    D.map3
+        (fn b year summary = { book = b, year = year, summary = summary })
+        book
+        (D.field "year" D.int)
+        (D.field "summary" D.string)
+
+
+-- ANCHOR_END: load
+
+-- ANCHOR: routes
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Nav.onFragment Route
+
+
+{-| The page a fragment names: `""` and `"/"` are the shelf, `"/books/3"`
+is book 3.
+-}
+pageOf : Str -> Page
+pageOf fragment =
+    case String.split "/" fragment of
+        [""] ->
+            Shelf
+
+        ["", ""] ->
+            Shelf
+
+        ["", "books", id] ->
+            case String.toInt id of
+                Just n ->
+                    ShowBook n
+
+                Nothing ->
+                    NotFound fragment
+
+        _ ->
+            NotFound fragment
+
+
+-- ANCHOR_END: routes
+
+-- ANCHOR: update
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        Route fragment ->
+            case pageOf fragment of
+                ShowBook id ->
+                    ( { model | page = ShowBook id, details = Loading }
+                    , Cmd.batch
+                        [ Http.get
+                            { url =
+                                "/api/books/" ++ String.fromInt id ++ ".json"
+                            , expect =
+                                Http.expectJson GotDetails (D.parse details)
+                            }
+                        , Cmd.scrollToTop
+                        ]
+                    )
+
+                page ->
+                    ({ model | page = page }, Cmd.none)
+
+        GotBooks books ->
+            ({ model | books = books }, Cmd.none)
+
+        GotDetails loaded ->
+            ({ model | details = loaded }, Cmd.none)
+
+        GotRead stored ->
+            ({ model | read = readFrom stored }, Cmd.none)
+
+        Open id ->
+            (model, Nav.push ("/books/" ++ String.fromInt id))
+
+        GoBack ->
+            (model, Nav.back)
+
+        Toggle id ->
+            read =
+                toggle id model.read
+
+            ( { model | read = read }
+            , Storage.set "read" (E.encode 0 (E.list E.int read)) Saved
+            )
+
+        Saved (Ok _) ->
+            ({ model | problem = "" }, Cmd.none)
+
+        Saved (Err Storage.TooLarge) ->
+            ({ model | problem = "Too many books to remember." }, Cmd.none)
+
+        Saved (Err Storage.Unavailable) ->
+            ({ model | problem = "This browser doesn't keep what you have read." }, Cmd.none)
+
+
+{-| What the storage holds is input like any other: an old or broken
+value is an empty list, not a crash.
+-}
+readFrom : Maybe Str -> List Int
+readFrom stored =
+    case stored of
+        Just text ->
+            case D.decodeString (D.list D.int) text of
+                Ok ids ->
+                    ids
+
+                Err _ ->
+                    []
+
+        Nothing ->
+            []
+
+
+toggle : Int -> List Int -> List Int
+toggle id ids =
+    if List.member id ids then
+        List.filter (fn other = other /= id) ids
+
+    else
+        ids ++ [id]
+
+
+-- ANCHOR_END: update
+
+-- ANCHOR: view
+view : Model -> Element Msg
+view model =
+    Element.column
+        [ Element.spacing 16
+        , Element.padding 24
+        , Element.width Element.fill
+        ]
+        [ Element.el [Font.bold, Font.size 24] (Element.text "Bookshelf")
+        , case model.page of
+            Shelf ->
+                shelf model
+
+            ShowBook _ ->
+                bookPage model
+
+            NotFound fragment ->
+                Element.text ("There is no page " ++ fragment ++ ".")
+        , Element.el [Font.color red] (Element.text model.problem)
+        ]
+
+
+shelf : Model -> Element Msg
+shelf model =
+    case model.books of
+        NotAsked ->
+            Element.none
+
+        Loading ->
+            Element.text "Loading the books…"
+
+        Failure err ->
+            Element.text ("The books didn't load: " ++ Http.errorText err)
+
+        Success books ->
+            Element.column
+                [Element.spacing 8]
+                (List.map (bookRow model.read) books)
+
+
+bookRow : List Int -> Book -> Element Msg
+bookRow read b =
+    Element.row [Element.spacing 12]
+        [ Input.checkbox [Element.id ("read-" ++ String.fromInt b.id)]
+            { onChange = fn _ = Toggle b.id
+            , icon = Input.defaultCheckbox
+            , checked = List.member b.id read
+            , label = Input.labelHidden ("Read " ++ b.title)
+            }
+        , Input.button
+            [ Element.id ("book-" ++ String.fromInt b.id)
+            , Font.color blue
+            ]
+            { onPress = Just (Open b.id), label = Element.text b.title }
+        , Element.el [Font.color gray] (Element.text b.author)
+        ]
+
+
+bookPage : Model -> Element Msg
+bookPage model =
+    Element.column [Element.spacing 12]
+        [ Input.button [Element.id "back", Border.width 1, Element.padding 4]
+            { onPress = Just GoBack, label = Element.text "← All books" }
+        , case model.details of
+            NotAsked ->
+                Element.none
+
+            Loading ->
+                Element.text "Loading…"
+
+            Failure err ->
+                Element.text ("This book didn't load: " ++ Http.errorText err)
+
+            Success d ->
+                Element.column [Element.spacing 8, Element.id "details"]
+                    [ Element.el [Font.bold] (Element.text d.book.title)
+                    , Element.text
+                        (d.book.author ++ ", " ++ String.fromInt d.year)
+                    , Element.paragraph [] [Element.text d.summary]
+                    , Element.el [Background.color paper, Element.padding 4]
+                        (Element.text
+                            (readNote (List.member d.book.id model.read))
+                        )
+                    ]
+        ]
+
+
+readNote : Bool -> Str
+readNote read =
+    if read then
+        "You have read this one."
+
+    else
+        "Not read yet."
+
+
+blue =
+    Element.rgb255 30 90 200
+
+
+gray =
+    Element.rgb255 110 110 110
+
+
+red =
+    Element.rgb255 180 30 30
+
+
+paper =
+    Element.rgb255 245 240 225
+
+
+-- ANCHOR_END: view
+
+-- ANCHOR: tests
+expect pageOf "" == Shelf
+
+
+expect pageOf "/books/3" == ShowBook 3
+
+
+expect pageOf "/books/three" == NotFound "/books/three"
+
+
+expect readFrom (Just "[1,4]") == [1, 4]
+
+
+expect readFrom (Just "not json") == []
+
+
+expect toggle 2 (toggle 1 []) == [1, 2]
+
+
+expect toggle 1 [1, 2] == [2]
+-- ANCHOR_END: tests

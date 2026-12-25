@@ -318,6 +318,52 @@ async function storageSuite() {
   localStorage.clear();
 }
 
+/**
+ * examples/tutorial/bookshelf as `punk build` wrote it, under its own
+ * policy: the list over HTTP, a book's own address, the back button, a book
+ * that isn't there, and what was read kept in storage: the page loads
+ * again at the end, and the second visit has the tick.
+ */
+async function bookshelf() {
+  const again = sessionStorage.getItem("bookshelf") === "again";
+  const text = (id) => $(id)?.textContent ?? "";
+  const shows = (part) => document.body.textContent.includes(part);
+  await until(() => $("book-5") !== null);
+  expect([1, 2, 3, 4, 5, 6].map((n) => $(`book-${n}`) !== null).join() === "true,true,true,true,true,false", "the shelf lists the five books");
+  if (again) {
+    await until(() => $("read-2").checked);
+    expect($("read-2").checked && !$("read-1").checked, "a second visit remembers what was read");
+    return;
+  }
+  expect(localStorage.getItem("punk:bookshelf:read") === null, "nothing stored before a tick");
+  $("read-2").click();
+  await until(() => localStorage.getItem("punk:bookshelf:read") !== null);
+  expect(localStorage.getItem("punk:bookshelf:read") === "[2]", `ticks are stored as JSON: ${localStorage.getItem("punk:bookshelf:read")}`);
+  $("book-3").click();
+  await until(() => $("details") !== null);
+  expect(location.hash === "#/books/3", `a book has its own address: ${location.hash}`);
+  expect(shows("The Remains of the Day") && shows("Kazuo Ishiguro, 1989") && shows("Not read yet."), `the book's details: ${text("details")}`);
+  $("back").click();
+  await until(() => $("book-1") !== null);
+  expect(location.hash === "" || location.hash === "#", `back to the shelf: ${location.hash}`);
+  location.hash = "#/books/2";
+  await until(() => $("details") !== null);
+  expect(shows("Kindred") === false && shows("Invisible Cities") && shows("You have read this one."), `a typed address loads its book: ${text("details")}`);
+  location.hash = "#/books/9";
+  await until(() => shows("This book didn't load"));
+  expect(shows("status 404"), "a missing book says why");
+  location.hash = "#/nowhere";
+  await until(() => shows("There is no page /nowhere."));
+  history.back();
+  await until(() => shows("This book didn't load"));
+  // The second visit, with no verdict before it.
+  if (failures.length > 0) return;
+  sessionStorage.setItem("bookshelf", "again");
+  location.hash = "";
+  location.reload();
+  await new Promise(() => {});
+}
+
 /** Items with ids keep their DOM element, and its focus, when they move. */
 async function reorder() {
   const root = document.getElementById("app");
@@ -609,6 +655,8 @@ try {
     await nav();
   } else if (suite === "storage") {
     await storageSuite();
+  } else if (suite === "bookshelf") {
+    await bookshelf();
   } else if (suite === "http") {
     await http();
   } else {

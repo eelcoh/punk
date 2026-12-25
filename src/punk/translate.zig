@@ -5390,11 +5390,12 @@ pub const Emitter = struct {
             .record => |fields| {
                 if (fields.len == 0) return e.w("{}");
                 try e.w("{ ");
+                var has_rest = false;
                 for (fields, 0..) |f, i| {
                     if (i > 0) try e.w(", ");
-                    // `..` only comes from folds, which unpack some of the accumulators
                     if (std.mem.eql(u8, f.name, "..")) {
                         try e.w("..");
+                        has_rest = true;
                         continue;
                     }
                     try e.wFrom(f.name, try fieldName(e.a, f.name));
@@ -5403,6 +5404,9 @@ pub const Emitter = struct {
                         try e.emitPattern(sub);
                     }
                 }
+                // In Elm a record pattern is open: `{ name }` matches any record
+                // that has `name`. Emit Roc's open pattern `{ name, .. }` (#482).
+                if (!has_rest) try e.w(", ..");
                 try e.w(" }");
             },
             .list, .tuple => |items| {

@@ -241,8 +241,8 @@ type alias Named a =
 
 
 greet : { a | name : Str } -> Str
-greet r =
-    "Hello, ${r.name}!"
+greet { name } =
+    "Hello, ${name}!"
 
 
 bump : { a | count : Int } -> { a | count : Int }
@@ -267,13 +267,15 @@ sameName left right =
 
 Extend an alias by applying it to a record type: `type alias User = Named { email : Str, count : Int }`.
 Use separate row variables (`a`, `b`) when two arguments may have different
-extra fields; reusing `a` forces both records to have the same shape.
+extra fields; reusing `a` forces both records to have the same shape. Record
+patterns such as `{ name }` are open, as in Elm: they match any record that
+has `name` (in function arguments, `case` branches, and local destructuring),
+and `{ name, .. }` is not punk syntax.
 
 Limits and errors today:
 
 - Record updates cannot add new fields (`You cannot add new fields to a record with the record update syntax.`) or change a field's type (`You cannot change the type of a record field with the record update syntax.`).
 - Missing fields and wrong field types fail at the call site with `type mismatch` (and `Hint: This record is missing the field: ...` when a field is absent).
-- Record destructuring patterns (`{ name }`) are currently closed and cannot match extensible records (and `{ name, .. }` is rejected by the parser); bind the record (`r`) and read `r.name` instead (tracked in #482).
 
 ### Numbers and characters
 
@@ -3695,8 +3697,8 @@ type alias Named a =
 
 {-| Read a common field from any record that has `name : Str`. -}
 greet : { a | name : Str } -> Str
-greet r =
-    "Hello, ${r.name}!"
+greet { name } =
+    "Hello, ${name}!"
 
 
 {-| Update a field while preserving every extra field the caller's record has. -}

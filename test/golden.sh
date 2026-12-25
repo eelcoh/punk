@@ -595,6 +595,76 @@ main! _ =
     Stdout.line! (Str.inspect (Records.sameShape user book))
 EOF
 
+# Open record patterns (#482): `{ name }` matches extensible and closed records
+# in function parameters, `case` branches, and local destructuring.
+cat >"$ext_dir/src/Main.punk" <<'EOF'
+module Main exposing (main!)
+
+import Platform.Stdout as Stdout
+
+
+type alias Closed =
+    { name : Str }
+
+
+greetClosed : Closed -> Str
+greetClosed { name } =
+    name
+
+
+fromCase : { a | name : Str } -> Str
+fromCase r =
+    case r of
+        { name } ->
+            name
+
+
+fromLet : { a | name : Str } -> Str
+fromLet r =
+    { name } =
+        r
+
+    name
+
+
+main! _ =
+    closed : Closed
+    closed =
+        { name = "Ada" }
+
+    user =
+        { name = "Ada", role = "author" }
+
+    book =
+        { name = "Elements", pages = 300 }
+
+    Stdout.line! (greetClosed closed)
+    Stdout.line! (fromCase user)
+    Stdout.line! (fromCase book)
+    Stdout.line! (fromLet user)
+    Stdout.line! (fromLet book)
+
+
+expect greetClosed { name = "Ada" } == "Ada"
+
+expect fromCase { name = "Ada", role = "author" } == "Ada"
+
+expect fromCase { name = "Elements", pages = 300 } == "Elements"
+
+expect fromLet { name = "Ada", role = "author" } == "Ada"
+
+expect fromLet { name = "Elements", pages = 300 } == "Elements"
+EOF
+if "$roc" check "$ext_dir/src/Main.punk" >"$work/ext-open-pat.out" 2>&1 &&
+    "$roc" test "$ext_dir/src/Main.punk" >>"$work/ext-open-pat.out" 2>&1; then
+    echo "ok   extensible-records open-record-patterns"
+    passed=$((passed + 1))
+else
+    echo "FAIL extensible-records open-record-patterns"
+    cat "$work/ext-open-pat.out"
+    failed=$((failed + 1))
+fi
+
 # Every other app in examples/ (single-file or punk.toml CLI) needs at least
 # one case in test/golden/cases.txt and must pass `punk check`.
 cli_apps=$( (cd examples &&

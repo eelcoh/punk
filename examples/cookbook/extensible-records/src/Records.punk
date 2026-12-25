@@ -15,8 +15,8 @@ type alias Named a =
 
 {-| Read a common field from any record that has `name : Str`. -}
 greet : { a | name : Str } -> Str
-greet r =
-    "Hello, ${r.name}!"
+greet { name } =
+    "Hello, ${name}!"
 
 
 {-| Update a field while preserving every extra field the caller's record has. -}

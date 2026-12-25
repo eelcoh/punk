@@ -1,0 +1,77 @@
+module ParenArg exposing (f, g, h, k, m, total)
+
+
+f : Bool -> Str
+f read =
+    String.toUpper
+        (if read then
+            "yes"
+
+         else
+            "no"
+        )
+
+
+g : Bool -> Bool -> Str
+g a b =
+    String.toUpper
+        (if a
+            && b
+         then
+            "both"
+
+         else if a then
+            "only a"
+
+         else
+            "no"
+        )
+
+
+h : Maybe Str -> Str
+h maybe =
+    String.toUpper
+        (case maybe of
+            Just s ->
+                trimmed = String.trim s
+
+                trimmed
+
+            Nothing ->
+                "none"
+        )
+
+
+k : Maybe Str -> Str
+k maybe =
+    String.toUpper
+        (case
+            maybe
+         of
+            Just s ->
+                s
+
+            Nothing ->
+                "none"
+        )
+
+
+m : List Str -> List Str
+m xs =
+    List.map
+        (fn s =
+            trimmed = String.trim s
+
+            String.toUpper trimmed
+        )
+        xs
+
+
+total : List Int -> Int
+total xs =
+    max 0
+        (fold x in xs into acc = 0
+            next = acc + x
+
+            next
+        )

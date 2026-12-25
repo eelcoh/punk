@@ -490,9 +490,33 @@ function nodeName(node) {
   return id === null ? null : domId(id.text);
 }
 
-/** What Tab can reach in `box`, in tree order. */
-function focusables(box) {
-  return [...box.querySelectorAll("button, input, [tabindex]")].filter((el) => !el.disabled && !el.inert && el.tabIndex >= 0 && el.getClientRects().length > 0);
+/**
+ * What Tab can reach in `box`, in tree order; with `all`, also what is
+ * inert behind a dialog (for where focus was before one opened).
+ */
+function focusables(box, all = false) {
+  return [...box.querySelectorAll("button, input, [tabindex]")].filter((el) => !el.disabled && el.tabIndex >= 0 && (all || el.closest("[inert]") === null) && el.getClientRects().length > 0);
+}
+
+/** The nearest element of the app above `el`, or null at `root`. */
+function punkParent(el, root) {
+  for (let at = el.parentElement; at !== null && at !== root; at = at.parentElement) {
+    if (at.__punk !== undefined) return at;
+  }
+  return null;
+}
+
+/** The app's elements right under `el` (through the shim's own wrappers), in order. */
+function punkChildren(el) {
+  const out = [];
+  const walk = (node) => {
+    for (const child of node.children) {
+      if (child.__punk !== undefined) out.push(child);
+      else walk(child);
+    }
+  };
+  walk(el);
+  return out;
 }
 
 class Page {
@@ -503,7 +527,7 @@ class Page {
     this.inView = [];
     this.serial = 0;
     this.trap = null;
-    this.returnTo = null;
+    this.scopes = [];
     this.inert = [];
     root.replaceChildren();
     root.classList.add("punk-root");
@@ -519,13 +543,13 @@ class Page {
 
   draw(tree) {
     this.inView = [];
+    // Where focus is, as a key that finds it again in the new frame.
     const focused = this.focused();
+    const before = focused === null ? null : { key: this.keyOf(focused), index: focusables(this.root, true).indexOf(focused) };
     const current = this.root.firstElementChild;
     const drawn = this.patch(current !== null && current.__punk !== undefined ? current : null, tree, 0, "column", null);
     if (this.root.firstElementChild !== drawn || this.root.childElementCount !== 1) this.root.replaceChildren(drawn);
-    // Moving an element in the DOM takes its focus away: give it back.
-    if (focused !== null && focused.isConnected && this.focused() === null) focused.focus({ preventScroll: true });
-    this.confine(focused);
+    this.refocus(focused, before);
     for (const el of this.inView) el.scrollIntoView({ block: "nearest" });
   }
 
@@ -536,38 +560,119 @@ class Page {
   }
 
   /**
-   * An `inFront` element with something focusable in it is a dialog (ADR
-   * 0027 amendment): the rest of the page is `inert` while it is there, focus
-   * goes into it, and Tab stays in it. When it goes, focus returns to where
-   * it was before it came.
+   * How focus finds `el` again in the next frame, as the terminal does
+   * (`FocusKey` in platforms/tui/host/src/frame.rs): its `Element.id`, or
+   * else its path from the root.
    */
-  confine(focused) {
-    let trap = null;
-    for (const wrapper of this.root.querySelectorAll(".punk-nearby[data-placement=inFront]")) {
-      if (focusables(wrapper).length > 0) trap = wrapper;
+  keyOf(el) {
+    const owner = this.ownerOf(el);
+    if (owner === null) return null;
+    return owner.__punk.name !== null ? `id:${owner.__punk.name}` : `path:${this.pathOf(owner)}`;
+  }
+
+  /** The key of an `inFront` scope: its content's id, or its path. */
+  scopeKey(wrapper) {
+    const content = punkChildren(wrapper)[0] ?? null;
+    if (content !== null && content.__punk.name !== null) return `id:${content.__punk.name}`;
+    return `path:${this.pathOf(wrapper)}`;
+  }
+
+  /**
+   * The steps from the root to `el`: a regular child by its place among its
+   * parent's children, a nearby element by its placement and its place among
+   * those, so a change in one doesn't move the other.
+   */
+  pathOf(el) {
+    const steps = [];
+    for (let at = el; at !== null && at !== this.root;) {
+      const parent = punkParent(at, this.root);
+      if (parent === null) break;
+      const siblings = punkChildren(parent);
+      if (at.__punk.kind === KIND.NEARBY) {
+        const placement = at.dataset.placement;
+        steps.push(`${placement}${siblings.filter((c) => c.__punk.kind === KIND.NEARBY && c.dataset.placement === placement).indexOf(at)}`);
+      } else {
+        steps.push(String(siblings.filter((c) => c.__punk.kind !== KIND.NEARBY).indexOf(at)));
+      }
+      at = parent;
     }
+    return steps.reverse().join("/");
+  }
+
+  /** The focusable element with `key` inside `box`, or null. */
+  find(key, box) {
+    if (key === null) return null;
+    return focusables(box, false).find((el) => this.keyOf(el) === key) ?? null;
+  }
+
+  /**
+   * ADR 0027's focus scopes (overlays amendment), as the terminal keeps them
+   * (`refocus` in platforms/tui/host/src/lib.rs). Every `inFront` element with
+   * something focusable in it is a scope; the last one is active, and the
+   * rest of the page is `inert` while it is there. A stack holds one saved
+   * focus per open scope: opening one moves focus to its first focusable
+   * element, closing one returns focus to what it saved (by id, then path,
+   * then the nearest preceding focusable element).
+   */
+  refocus(focused, before) {
     for (const el of this.inert) el.inert = false;
     this.inert = [];
-    if (trap === null) {
-      if (this.trap !== null) {
-        this.trap = null;
-        const back = this.returnTo;
-        this.returnTo = null;
-        if (back !== null && back.isConnected && this.focused() === null) back.focus({ preventScroll: true });
-      }
-      return;
+    const scopes = [...this.root.querySelectorAll(".punk-nearby[data-placement=inFront]")].filter((w) => focusables(w, true).length > 0).slice(0, MAX_DEPTH);
+    const keys = scopes.map((w) => this.scopeKey(w));
+    const oldTop = this.scopes.length > 0 ? this.scopes[this.scopes.length - 1].key : null;
+    let common = 0;
+    while (common < this.scopes.length && common < keys.length && this.scopes[common].key === keys[common]) common += 1;
+    const popped = this.scopes.length > common;
+    const lowestPopped = popped ? this.scopes[common].saved : undefined;
+    this.scopes.length = common;
+    const pushed = keys.length > common;
+    for (let k = common; k < keys.length; k += 1) {
+      const saved = k === common ? (lowestPopped !== undefined ? lowestPopped : before) : null;
+      this.scopes.push({ key: keys[k], saved });
     }
-    for (let el = trap; el !== this.root && el.parentElement !== null; el = el.parentElement) {
-      for (const sibling of el.parentElement.children) {
-        if (sibling !== el && !sibling.inert) {
-          sibling.inert = true;
-          this.inert.push(sibling);
+    const top = scopes.length > 0 ? scopes[scopes.length - 1] : null;
+    this.trap = top;
+    if (top !== null) {
+      for (let el = top; el !== this.root && el.parentElement !== null; el = el.parentElement) {
+        for (const sibling of el.parentElement.children) {
+          if (sibling !== el && !sibling.inert) {
+            sibling.inert = true;
+            this.inert.push(sibling);
+          }
         }
       }
     }
-    if (this.trap === null) this.returnTo = focused;
-    this.trap = trap;
-    if (!trap.contains(this.doc.activeElement)) focusables(trap)[0].focus();
+    const box = top ?? this.root;
+    const newTop = keys.length > 0 ? keys[keys.length - 1] : null;
+    if (pushed && newTop !== oldTop) {
+      focusables(box, false)[0]?.focus();
+      return;
+    }
+    if (popped && !pushed) {
+      if (lowestPopped === null) this.focused()?.blur();
+      else this.restore(lowestPopped, box);
+      return;
+    }
+    // The same scope: focus stays, or finds its element again if the
+    // element it was on went away.
+    if (before === null) return;
+    if (focused !== null && focused.isConnected && box.contains(focused)) {
+      if (this.focused() !== focused) focused.focus({ preventScroll: true });
+      return;
+    }
+    this.restore(before, box);
+  }
+
+  /** Focus `saved` again inside `box`: by its key, or the nearest focusable before where it was. */
+  restore(saved, box) {
+    const found = this.find(saved.key, box);
+    if (found !== null) {
+      found.focus({ preventScroll: true });
+      return;
+    }
+    const all = focusables(box, false);
+    const target = saved.index <= 0 ? all[0] : (all[saved.index - 1] ?? all[all.length - 1]);
+    target?.focus({ preventScroll: true });
   }
 
   /** Tab and Shift+Tab inside a dialog: round, never out of it. True when handled. */

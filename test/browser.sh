@@ -45,6 +45,7 @@ build() {
 build examples/browser-counter counter
 build test/browser/hostile hostile
 build test/browser/reorder reorder
+build test/browser/dialogs dialogs
 
 # The conformance fixtures of test/ui, written for the tui platform, as
 # browser apps: the same view and update code, with the browser's keys
@@ -68,6 +69,7 @@ cp "$work/counter/build/browser.mjs" "$work/counter/build/browser.css" "$site/"
 cp "$work/counter/build/app.wasm" "$site/counter.wasm"
 cp "$work/hostile/build/app.wasm" "$site/hostile.wasm"
 cp "$work/reorder/build/app.wasm" "$site/reorder.wasm"
+cp "$work/dialogs/build/app.wasm" "$site/dialogs.wasm"
 for app in inputs nested-edit layout; do
     cp "$work/ui-$app/build/app.wasm" "$site/ui-$app.wasm"
 done
@@ -85,10 +87,10 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
     sleep 0.5
 done
 
-for suite in basic reorder inputs nested-edit layout; do
+for suite in basic reorder dialogs inputs nested-edit layout; do
     verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/page.html?suite=$suite" "$work/profile-$suite" 2> "$work/console.log") ||
         fail "$suite: $verdict
 $(cat "$work/console.log")"
 done
 size=$(wc -c < "$work/counter/build/app.wasm")
-echo "browser.sh: the counter, the injection fixture, keyed children and test/ui inputs, nested-edit and layout pass in $(basename "$chrome") (counter: $size bytes of wasm)"
+echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs and test/ui inputs, nested-edit and layout pass in $(basename "$chrome") (counter: $size bytes of wasm)"

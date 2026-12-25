@@ -123,6 +123,42 @@ async function reorder() {
 }
 
 /**
+ * The focus-restore stack (ADR 0027 overlays amendment): one saved focus per
+ * open dialog, found again by id, then path, when its opener was drawn anew.
+ */
+async function dialogs() {
+  const root = document.getElementById("app");
+  await start(fetch("dialogs.wasm"), root);
+  const opener = $("opener");
+  opener.focus();
+  await press("Enter");
+  expect(focused() === "outer-first", `the outer dialog takes focus: ${focused()}`);
+  expect($("opener") !== opener, "the opener is drawn anew while the dialog is open");
+  await press("Enter");
+  expect(focused() === "inner-close", `the inner dialog takes focus: ${focused()}`);
+  expect($("outer-first").closest("[inert]") !== null, "the outer dialog is inert behind the inner one");
+  // Closing the inner dialog returns to where focus was in the outer one.
+  await press("Enter");
+  expect(focused() === "outer-first", `closing the inner dialog returns to the outer's opener: ${focused()}`);
+  await press("Enter");
+  expect(focused() === "inner-close", `the inner dialog again: ${focused()}`);
+  await press("Escape");
+  expect(focused() === "outer-first", `Esc on the inner returns to outer-first: ${focused()}`);
+  await press("Tab");
+  expect(focused() === "outer-close", `Tab in the outer dialog: ${focused()}`);
+  // Closing the outer dialog returns to the opener drawn anew, by id.
+  await press("Enter");
+  expect(document.activeElement === $("opener"), `focus returns to the new opener: ${focused()}`);
+  // An opener without an id is found by its path.
+  await press("Tab");
+  const second = document.activeElement;
+  expect(second?.textContent === "Open too", `Tab to the second opener: ${second?.textContent}`);
+  await press("Enter", "Enter", "Escape", "Escape");
+  expect(document.activeElement?.textContent === "Open too" && document.activeElement !== second, `focus returns to the second opener by its path: ${document.activeElement?.textContent}`);
+  expect(root.querySelector("[inert]") === null, "nothing is inert after the dialogs");
+}
+
+/**
  * The host's input buffer at the edges (review of #459): sizes around the
  * shim's 1 MiB cap and far past it, straight into a fresh module each time.
  * A size the memory can hold is a normal step that leaves no allocation
@@ -333,6 +369,8 @@ try {
     await inputs();
   } else if (suite === "nested-edit") {
     await nestedEdit();
+  } else if (suite === "dialogs") {
+    await dialogs();
   } else if (suite === "reorder") {
     await reorder();
   } else if (suite === "layout") {

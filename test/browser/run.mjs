@@ -15,8 +15,10 @@ const browser = spawn(chrome, [
 
 function finish(code, message) {
   console.log(message);
+  // Exit once Chrome has, so its profile folder can be removed.
+  browser.once("exit", () => process.exit(code));
   browser.kill();
-  process.exit(code);
+  setTimeout(() => process.exit(code), 5000).unref();
 }
 setTimeout(() => finish(1, "no verdict within 60 s"), 60000).unref();
 

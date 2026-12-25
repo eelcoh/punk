@@ -53,8 +53,9 @@ headless Chrome.
    dialog, as in the terminal: focus goes in, Tab stays in, the page
    behind is inert, and focus returns when it closes. Close it from
    `Sub.onKey` (`Esc`) and from its buttons.
-6. **No escape hatch.** There is no HTML, no URL, no inline style or
-   script: every string is text. Don't build markup in a `Str`.
+6. **No escape hatch.** There is no HTML, no inline style or script:
+   every string is text. Don't build markup in a `Str`. The only URLs are
+   those of links and images (step 12), which punk.toml lists.
 7. **HTTP.** `import Platform.Http as Http` and
    `import Platform.RemoteData as RemoteData exposing (RemoteData(..), WebData)`
    ([ADR 0030](../../docs/adr/0030-browser-effects.md)). Keep a
@@ -76,7 +77,8 @@ headless Chrome.
    `#/matches/12`, decoded) at the start and after every change, the back
    button included. Parse it with your own `case` on
    `String.split "/" fragment`, keep the page in the model, and go
-   somewhere with `Nav.push "/matches/12"` (a button is the link),
+   somewhere with `Element.link [] { url = "#/matches/12", label = ... }`
+   or, from `update`, `Nav.push "/matches/12"`,
    `Nav.replace` or `Nav.back`. `Cmd.scrollToTop` and
    `Cmd.scrollTo "id"` scroll. `Cmd.focus`, `Cmd.blur`, `Sub.onKey` and
    `Clock.every` are the rest of the platform. For times on the wall
@@ -106,19 +108,38 @@ headless Chrome.
    `style = "italic"` for a file that is that face. Use them with
    `Font.family ["Inter", "sans-serif"]`. Check the font's licence allows
    shipping it with a web page.
-12. **Build and serve.** `punk build` writes `build/` (`app.wasm`,
+12. **Links and images.** As in elm-ui:
+   `Element.link [] { url = "#/teams/3", label = Element.text "Team" }`,
+   `Element.newTabLink` for a new tab, and
+   `Element.image [Element.width (Element.px 24)] { src = "assets/flags/nl.svg", description = "Netherlands" }`
+   (`description = ""` for a decorative image). A link may go to a
+   fragment route, to a page of the app's own site (`/help`: a full page
+   load, which the static host must serve), to `mailto:` with
+   `mailto = true`, and to an `https://` site whose origin is under
+   `[capabilities.links] allow = ["https://en.wikipedia.org"]`. Prefer
+   fragment routes for the app's own screens. An image is a file of the
+   folder `[assets] dir = "assets"` (`punk build` copies it to
+   `build/assets/`; png, jpeg, gif, webp, avif or svg, at most 8 MiB, names
+   of letters, digits, `.`, `-`, `_`), written `assets/...` without a `/`
+   in front, or an `https://` URL whose origin is under
+   `[capabilities.images] allow`. A literal URL outside these is P501; a
+   URL from data that isn't allowed leaves the link as its label and the
+   image as its description, with a warning in the console. Use
+   `Input.button` for actions: a link only navigates.
+13. **Build and serve.** `punk build` writes `build/` (`app.wasm`,
    `index.html` with a strict Content-Security-Policy whose `connect-src`
    is `allow`, `_headers` with the same policy as HTTP headers, `start.mjs`, `browser.mjs`, `browser.css`,
-   `fonts.css` and `fonts/`).
+   `fonts.css` and `fonts/`, and `assets/`; `img-src` is `'self'` plus
+   the image origins).
    Serve it as static files, e.g. `python3 -m http.server --directory build`;
    a host that reads `_headers` (Netlify, Cloudflare Pages) sends the
    headers, any other server should send them too. `punk test` runs the
    `expect`s; there is no `punk run`.
-13. **Check** with `punk fmt`, `punk check --json src/Main.punk` and
+14. **Check** with `punk fmt`, `punk check --json src/Main.punk` and
    `punk test`, then click through the page.
 
 ## Limits
 
-Not yet in the browser: `Element.Region`, images, links, mouse-only events,
-path routes. Report a missing feature as an issue rather than
+Not yet in the browser: `Element.Region`, mouse-only events, path routes,
+inline SVG. Report a missing feature as an issue rather than
 working around it with JavaScript.

@@ -119,7 +119,7 @@ view model =
   `Http.stringBody mime text`. `Http.jsonBody` takes the JSON text from the
   app's own encoder (`E.encode 0 value`), so the platform still doesn't
   depend on `json`, as in ADR 0028.
-- `Http.expectJson toMsg decode` takes `decode : Str -> Result Str a`, which
+- `Http.expectJson toMsg decode` takes `decode : Str -> Result a Str`, which
   is `D.parse decoder` from the `json` package. The app's server and its
   browser app share their decoders. `Http.expectString toMsg` and
   `Http.expectWhatever toMsg` (a `WebData {}`) cover the rest.
@@ -238,7 +238,7 @@ update msg model =
   (private mode, storage turned off). That keeps `get` small, as Elm's
   APIs are, and an app that needs to know whether storage works finds
   out from `set`. The docs say so.
-- `Storage.set : Str -> Str -> (Result Storage.Error {} -> msg) -> Cmd msg`,
+- `Storage.set : Str -> Str -> (Result {} Storage.Error -> msg) -> Cmd msg`,
   and `Storage.remove : Str -> Cmd msg`. Values are text; structure goes
   through JSON, as elsewhere.
 - `[capabilities] storage = true` in `punk.toml` allows it (P501 without
@@ -274,7 +274,7 @@ skill point to:
 
 - An `expect` delivers `WebData a` (`RemoteData Http.Error a`), not
   `Result Http.Error a`.
-- `Http.expectJson` takes `Str -> Result Str a` (`D.parse decoder`), not a
+- `Http.expectJson` takes `Str -> Result a Str` (`D.parse decoder`), not a
   `Decoder`, because the platform doesn't depend on the `json` package.
 - `Http.Error` adds `NotAllowed Str` (refused by the platform before
   sending), and `BadStatus` carries the response body.

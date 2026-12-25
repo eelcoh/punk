@@ -7077,3 +7077,84 @@ test "modules: an imported tag passed as a function (ADR 0029, #343)" {
     try has(out, "List.map([1, 2], |punk_t1, punk_t2| M.Msg.Moved(punk_t1, punk_t2))");
     try has(out, "quit = Quit\n");
 }
+
+fn noInterface(_: ?*anyopaque, _: std.mem.Allocator, _: punk.Import) punk.Error!?*const @import("interface.zig").Interface {
+    return null;
+}
+
+/// The translation of `src` with the type checker's arity on or off (#432).
+fn translateTyped(a: std.mem.Allocator, src: []const u8, on: bool) ![]const u8 {
+    var diag: punk.Diagnostic = .{};
+    return punk.translateWith(a, src, &diag, .{ .ctx = null, .load = noInterface, .infer_arity = on }) catch |err| {
+        std.debug.print("{d}:{d}: {s}\n", .{ diag.line, diag.col, diag.message });
+        return err;
+    };
+}
+
+test "arity from types: wrap and call in steps (#432)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src =
+        \\module M exposing (adders, applied)
+        \\
+        \\add : I64 -> I64 -> I64
+        \\add x y =
+        \\    x + y
+        \\
+        \\adders : List (I64 -> I64)
+        \\adders =
+        \\    List.map add [ 1, 2, 3 ]
+        \\
+        \\apply : (I64 -> b) -> I64 -> b
+        \\apply f n =
+        \\    f n
+        \\
+        \\applied : I64
+        \\applied =
+        \\    apply add 1 2
+        \\
+    ;
+    const off = try translateTyped(a, src, false);
+    const on = try translateTyped(a, src, true);
+    // Without the types: what Roc rejects.
+    try expectHas(off, "List.map([1, 2, 3], add)");
+    try expectHas(off, "apply(add, 1)(2)");
+    // With them: `add` wrapped to the one parameter the place expects.
+    try expectHas(on, "List.map([1, 2, 3], |punk_w1| |punk_w2| add(punk_w1, punk_w2))");
+    try expectHas(on, "apply(|punk_w3| |punk_w4| add(punk_w3, punk_w4), 1)(2)");
+    const src2 =
+        \\module M exposing (user)
+        \\
+        \\andMap : Maybe a -> Maybe (a -> b) -> Maybe b
+        \\andMap ma mf =
+        \\    case mf of
+        \\        Just f ->
+        \\            Maybe.map f ma
+        \\
+        \\        Nothing ->
+        \\            Nothing
+        \\
+        \\makeUser : Str -> I64 -> { name : Str, age : I64 }
+        \\makeUser name age =
+        \\    { name = name, age = age }
+        \\
+        \\user : Maybe { name : Str, age : I64 }
+        \\user =
+        \\    Just makeUser |> andMap (Just "Ann") |> andMap (Just 7)
+        \\
+    ;
+    // A function in a Maybe, as an andMap pipeline applies it.
+    try expectHas(try translateTyped(a, src2, false), "Just(make_user)");
+    try expectHas(try translateTyped(a, src2, true), "Just(|punk_w1| |punk_w2| make_user(punk_w1, punk_w2))");
+    // A type error anywhere: nothing changes, and Roc reports it.
+    const bad = "module M exposing (oops)\n\nadd : I64 -> I64 -> I64\nadd x y =\n    x + y\n\nadders =\n    List.map add [ 1, 2, 3 ]\n\noops : I64\noops =\n    1 + \"a\"\n";
+    try std.testing.expectEqualStrings(try translateTyped(a, bad, false), try translateTyped(a, bad, true));
+}
+
+fn expectHas(text: []const u8, part: []const u8) !void {
+    if (std.mem.find(u8, text, part) == null) {
+        std.debug.print("no {s} in:\n{s}\n", .{ part, text });
+        return error.TestUnexpectedResult;
+    }
+}

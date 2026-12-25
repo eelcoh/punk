@@ -527,6 +527,16 @@ else
     failed=$((failed + 1))
 fi
 
+# src/punk/builtin_sigs.roc holds the signatures of the same Builtin.roc,
+# for the type checker in the translator (#432).
+if zig run src/punk/gen_builtin_sigs.zig -- "$root/zig-out/share/roc/Builtin.roc" | cmp -s - src/punk/builtin_sigs.roc; then
+    echo "ok   builtin_sigs.roc up to date"
+    passed=$((passed + 1))
+else
+    echo "FAIL builtin_sigs.roc: run zig run src/punk/gen_builtin_sigs.zig -- zig-out/share/roc/Builtin.roc > src/punk/builtin_sigs.roc"
+    failed=$((failed + 1))
+fi
+
 # src/punk/platform_members.zig is generated from the platforms' .roc
 # files: a change there must regenerate it (#421).
 if python3 src/punk/gen_platform_members.py | cmp -s - src/punk/platform_members.zig; then

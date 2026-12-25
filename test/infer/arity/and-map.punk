@@ -1,0 +1,37 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+andMap : Maybe a -> Maybe (a -> b) -> Maybe b
+andMap ma mf =
+    case mf of
+        Just f ->
+            Maybe.map f ma
+
+        Nothing ->
+            Nothing
+
+
+makeUser : Str -> I64 -> { name : Str, age : I64 }
+makeUser name age =
+    { name = name, age = age }
+
+
+user : Maybe { name : Str, age : I64 }
+user =
+    Just makeUser |> andMap (Just "Ann") |> andMap (Just 7)
+
+
+describe : Maybe { name : Str, age : I64 } -> Str
+describe found =
+    case found of
+        Just u ->
+            "${u.name} is ${String.fromInt u.age}"
+
+        Nothing ->
+            "none"
+
+
+main! _ =
+    Stdout.line! (describe user)

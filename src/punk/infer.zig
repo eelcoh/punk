@@ -44,7 +44,11 @@ pub const Ty = union(enum) {
     /// `end` (`A, B -> C` and `A -> (B -> C)`): which one a variable ends
     /// up bound to depends on the order of unifying, so such a function's
     /// arity is not known.
-    fun: struct { arg: *Ty, ret: *Ty, end: bool = true, conflict: bool = false },
+    /// `flex`: where the arrow ends is not known yet. A function passed
+    /// where any value fits (`Just makeUser`) is held by such a copy of
+    /// its arrows; the first place that says where they end decides, so
+    /// that the argument can be wrapped to fit it (#432).
+    fun: struct { arg: *Ty, ret: *Ty, end: bool = true, conflict: bool = false, flex: bool = false },
     /// A record: its fields, sorted by name, and the rest (a variable for
     /// an extensible record, null for a closed one).
     record: struct { fields: []const Field, rest: ?*Ty },
@@ -94,13 +98,36 @@ pub const Report = struct {
 /// whose type is not known has no entry: no type, no change.
 pub const Arity = struct {
     /// Per call (an `.app` node): how many arguments the callee takes in
-    /// its first Roc call.
-    calls: std.AutoHashMapUnmanaged(*const Expr, u32) = .empty,
+    /// each Roc call, as far as its type says: `[2, 1]` for a function of
+    /// two that returns a function of one.
+    calls: std.AutoHashMapUnmanaged(*const Expr, []const u32) = .empty,
     /// Per argument whose expected type is a function: how many
     /// parameters the place expects that function to take in its first
     /// Roc call (`List.map`'s callback: 1).
     args: std.AutoHashMapUnmanaged(*const Expr, u32) = .empty,
 };
+
+/// What `loadRoc` reads in `roc_source`, as a smaller Roc source that it
+/// reads the same way: Roc's builtins without their bodies (#432).
+pub fn compactRoc(a: Allocator, roc_source: []const u8) Error![]const u8 {
+    var c: Checker = .{ .a = a };
+    var out: std.ArrayList(u8) = .empty;
+    try c.readRoc(roc_source, &out);
+    return out.items;
+}
+
+/// How many arguments each Roc call of a function of type `ty` takes, as
+/// far as its type says (`rocArity` for each in turn). Empty when the
+/// first is not known.
+pub fn rocGroups(a: Allocator, ty: *Ty) Error![]const u32 {
+    var out: std.ArrayList(u32) = .empty;
+    var cur = Checker.prune(ty);
+    while (rocArity(cur)) |n| {
+        try out.append(a, n);
+        for (0..n) |_| cur = Checker.prune(cur.fun.ret);
+    }
+    return out.items;
+}
 
 /// Whether an arrow of the spine of `ty` has an arity conflict.
 fn hasConflict(ty: *Ty) bool {
@@ -123,7 +150,7 @@ pub fn rocArity(ty: *Ty) ?u32 {
     if (cur.* != .fun) return null;
     var n: u32 = 0;
     while (cur.* == .fun) {
-        if (cur.fun.conflict) return null;
+        if (cur.fun.conflict or cur.fun.flex) return null;
         n += 1;
         if (cur.fun.end) return n;
         cur = Checker.prune(cur.fun.ret);
@@ -212,6 +239,14 @@ pub const Checker = struct {
     /// value of a module (`List := ... .{`), at any depth, with its
     /// signature, and the module's types. A signature may span lines.
     pub fn loadRoc(c: *Checker, roc_source: []const u8) Error!void {
+        return c.readRoc(roc_source, null);
+    }
+
+    /// `loadRoc`, and with `compact`, the lines it read written there, so
+    /// that reading them gives the same: type headers, signatures on one
+    /// line, and a `}` for another line that ends a type's block
+    /// (`compactRoc`).
+    fn readRoc(c: *Checker, roc_source: []const u8, compact: ?*std.ArrayList(u8)) Error!void {
         var stack: std.ArrayList(struct { depth: usize, name: []const u8 }) = .empty;
         var lines: std.ArrayList([]const u8) = .empty;
         var it = std.mem.splitScalar(u8, roc_source, '\n');
@@ -224,28 +259,57 @@ pub const Checker = struct {
             while (k < line.len and (line[k] == '\t' or line[k] == ' ')) : (k += 1) depth += if (line[k] == '\t') 4 else 1;
             const rest = std.mem.trimEnd(u8, line[k..], " \r");
             if (rest.len == 0 or rest[0] == '#') continue;
+            const pops = stack.items.len > 0 and stack.items[stack.items.len - 1].depth >= depth;
             while (stack.items.len > 0 and stack.items[stack.items.len - 1].depth >= depth) _ = stack.pop();
+            // A line `compact` leaves out: still a `}` where it ends a block.
+            const skip = struct {
+                fn f(out: ?*std.ArrayList(u8), a: Allocator, d: usize, popped: bool) Error!void {
+                    const o = out orelse return;
+                    if (!popped) return;
+                    try o.appendNTimes(a, ' ', d);
+                    try o.appendSlice(a, "}\n");
+                }
+            }.f;
             var end: usize = 0;
             while (end < rest.len and (std.ascii.isAlphanumeric(rest[end]) or rest[end] == '_' or rest[end] == '!')) end += 1;
-            if (end == 0) continue;
+            if (end == 0) {
+                try skip(compact, c.a, depth, pops);
+                continue;
+            }
             const name = rest[0..end];
             if (std.ascii.isUpper(rest[0]) and (std.mem.indexOf(u8, rest, " := ") != null or std.mem.indexOf(u8, rest, " :: ") != null)) {
                 try c.known_types.put(c.a, name, {});
                 try stack.append(c.a, .{ .depth = depth, .name = name });
+                if (compact) |o| {
+                    try o.appendNTimes(c.a, ' ', depth);
+                    try o.print(c.a, "{s} := []\n", .{name});
+                }
                 continue;
             }
-            if (stack.items.len == 0) continue;
+            if (stack.items.len == 0) {
+                try skip(compact, c.a, depth, pops);
+                continue;
+            }
             // `name : signature`, or `Name : type` (an alias), maybe with
             // parameters (`Name(a) : ...`).
-            const colon = std.mem.indexOf(u8, rest, " : ") orelse continue;
-            if (std.ascii.isUpper(rest[0]) and end != colon and rest[end] != '(') continue;
-            if (std.ascii.isLower(rest[0]) and end != colon) continue;
+            const colon = std.mem.indexOf(u8, rest, " : ") orelse {
+                try skip(compact, c.a, depth, pops);
+                continue;
+            };
+            if ((std.ascii.isUpper(rest[0]) and end != colon and rest[end] != '(') or (std.ascii.isLower(rest[0]) and end != colon)) {
+                try skip(compact, c.a, depth, pops);
+                continue;
+            }
             var sig: std.ArrayList(u8) = .empty;
             try sig.appendSlice(c.a, rest[colon + 3 ..]);
             while (unbalanced(sig.items) and li + 1 < lines.items.len) {
                 li += 1;
                 try sig.append(c.a, ' ');
                 try sig.appendSlice(c.a, std.mem.trim(u8, lines.items[li], " \t\r"));
+            }
+            if (compact) |o| {
+                try o.appendNTimes(c.a, ' ', depth);
+                try o.print(c.a, "{s} : {s}\n", .{ rest[0..colon], sig.items });
             }
             if (std.ascii.isUpper(rest[0])) {
                 if (rest[end] == '(') continue; // an alias with parameters: left out
@@ -279,6 +343,13 @@ pub const Checker = struct {
 
     pub fn loadBuiltins(c: *Checker, roc_source: []const u8) Error!void {
         return c.loadRoc(roc_source);
+    }
+
+    /// Roc's builtins as `compactRoc` keeps them, in the source
+    /// (`builtin_sigs.roc`, generated by `gen_builtin_sigs.zig`), for the
+    /// translator, which has no `share/roc` next to it (#432).
+    pub fn loadBundledBuiltins(c: *Checker) Error!void {
+        return c.loadRoc(@embedFile("builtin_sigs.roc"));
     }
 
     /// A module of the platform: its values and types, and which of its
@@ -388,6 +459,15 @@ pub const Checker = struct {
         return c.mk(.{ .fun = .{ .arg = arg, .ret = ret } });
     }
 
+    /// A copy of the arrows of the function `ty`, with the same argument
+    /// and result types, whose ends are not known (`flex`).
+    fn flexSpine(c: *Checker, ty: *Ty) Error!*Ty {
+        const f = prune(ty);
+        if (f.* != .fun) return f;
+        const ret = prune(f.fun.ret);
+        return c.mk(.{ .fun = .{ .arg = f.fun.arg, .ret = if (ret.* == .fun) try c.flexSpine(ret) else ret, .flex = true } });
+    }
+
     /// The function of `params` to `ret` that Roc calls with all of them at
     /// once: `params[0] -> ... -> ret`, with `end` only on the last arrow.
     fn chain(c: *Checker, params: []const *Ty, ret: *Ty) Error!*Ty {
@@ -493,7 +573,17 @@ pub const Checker = struct {
                 // On the spine of an argument and the parameter it is
                 // passed to, a different `end` is what the translator
                 // rewrites (wrap); anywhere else it is a conflict.
-                if (!spine and (fx.end != y.fun.end or fx.conflict or y.fun.conflict)) {
+                if (!spine) {
+                    // An arrow whose end is not known takes the other's.
+                    if (fx.flex and !y.fun.flex) {
+                        x.fun.end = y.fun.end;
+                        x.fun.flex = false;
+                    } else if (y.fun.flex and !fx.flex) {
+                        y.fun.end = fx.end;
+                        y.fun.flex = false;
+                    }
+                }
+                if (!spine and (x.fun.end != y.fun.end or x.fun.conflict or y.fun.conflict)) {
                     x.fun.conflict = true;
                     y.fun.conflict = true;
                 }
@@ -599,7 +689,7 @@ pub const Checker = struct {
                 for (k.args, 0..) |x, i| args[i] = try c.copy(x, map);
                 return c.mk(.{ .con = .{ .name = k.name, .args = args } });
             },
-            .fun => |f| return c.mk(.{ .fun = .{ .arg = try c.copy(f.arg, map), .ret = try c.copy(f.ret, map), .end = f.end, .conflict = f.conflict } }),
+            .fun => |f| return c.mk(.{ .fun = .{ .arg = try c.copy(f.arg, map), .ret = try c.copy(f.ret, map), .end = f.end, .conflict = f.conflict, .flex = f.flex } }),
             .record => |r| {
                 const fields = try c.a.alloc(Field, r.fields.len);
                 for (r.fields, 0..) |f, i| fields[i] = .{ .name = f.name, .ty = try c.copy(f.ty, map) };
@@ -938,7 +1028,10 @@ pub const Checker = struct {
     /// The arity the final types give each call and function argument.
     fn arityOf(c: *Checker) Error!Arity {
         var out: Arity = .{};
-        for (c.callee_types.keys(), c.callee_types.values()) |e, ty| if (rocArity(ty)) |n| try out.calls.put(c.a, e, n);
+        for (c.callee_types.keys(), c.callee_types.values()) |e, ty| {
+            const groups = try rocGroups(c.a, ty);
+            if (groups.len > 0) try out.calls.put(c.a, e, groups);
+        }
         for (c.expected_types.keys(), c.expected_types.values()) |e, ty| if (rocArity(ty)) |n| try out.args.put(c.a, e, n);
         return out;
     }
@@ -1278,6 +1371,15 @@ pub const Checker = struct {
                     const f = prune(fn_ty);
                     if (f.* == .fun) {
                         try c.expected_types.put(c.a, arg, f.fun.arg);
+                        // A function passed where any value fits: the
+                        // place holds a copy of its arrows, whose ends the
+                        // uses of the place decide.
+                        const want = prune(f.fun.arg);
+                        if (want.* == .v and want.v.rigid == null and prune(arg_ty).* == .fun)
+                            c.bind(want.v, try c.flexSpine(arg_ty)) catch |err| switch (err) {
+                                error.OutOfMemory => return error.OutOfMemory,
+                                error.Mismatch => {},
+                            };
                         c.spine = true;
                         defer c.spine = false;
                         try c.unifyOrReport(f.fun.arg, arg_ty, "argument {d} of {s}", .{ i + 1, exprName(ap.func) });
@@ -1695,6 +1797,53 @@ fn collectExpr(a: Allocator, e: *const Expr, own: *const std.StringHashMapUnmana
 }
 
 /// Infers the module `src` on its own (no imports): for tests.
+/// The arity the types give the calls and function arguments of the
+/// module `items` of `src`, for the translator (#432, ADR 0021
+/// amendment): Roc's builtins and the punk modules it imports are known
+/// (through `resolver`); a platform's or a Roc package's modules are not
+/// yet, so their names stay unknown and nothing that depends on them
+/// changes. Null when the checker finds a type error anywhere in the
+/// module: then nothing changes at all, and Roc reports the error.
+pub fn arityFor(a: Allocator, src: []const u8, items: []const Item, resolver: ?*const t.Resolver) Error!?Arity {
+    var c = try Checker.init(a);
+    try c.loadBundledBuiltins();
+    if (resolver) |r| for (items) |item| {
+        if (item.kind != .raw) continue;
+        var imp = t.Emitter.parseImport(item.kind.raw) orelse continue;
+        if (imp.package == null) if (std.mem.findScalar(u8, imp.module, '.')) |dot| {
+            const first = imp.module[0..dot];
+            const is_package = std.mem.eql(u8, first, "Platform") or for (r.packages orelse &.{}) |known| {
+                if (std.mem.eql(u8, known.alias, first)) break true;
+            } else false;
+            if (is_package) {
+                imp.package = first;
+                imp.module = imp.module[dot + 1 ..];
+            }
+        };
+        const last = if (std.mem.findScalarLast(u8, imp.module, '.')) |d| imp.module[d + 1 ..] else imp.module;
+        var package_path: ?[]const u8 = null;
+        if (imp.package) |pkg| for (r.packages orelse &.{}) |known| {
+            if (std.mem.eql(u8, known.alias, pkg)) package_path = known.path;
+        };
+        if (imp.package != null and package_path == null) {
+            try c.module_of.put(a, imp.alias, last);
+            continue;
+        }
+        const iface = (r.load(r.ctx, a, .{ .package = imp.package, .package_path = package_path, .module = imp.module }) catch null) orelse {
+            if (imp.package != null) try c.module_of.put(a, imp.alias, last);
+            continue;
+        };
+        if (iface.kind != .punk) {
+            try c.module_of.put(a, imp.alias, last);
+            continue;
+        }
+        try c.addInterface(imp.alias, iface, imp.exposing);
+    };
+    const report = try c.checkModule(src, items);
+    if (report.problems.len > 0) return null;
+    return report.arity;
+}
+
 pub fn checkSource(a: Allocator, src: []const u8) (Error || error{ParseError})!Report {
     var diag: t.Diagnostic = .{};
     const items = try t.parseItems(a, src, &diag);
@@ -1799,6 +1948,37 @@ test "infer: the four cases of #355 have types" {
     });
 }
 
+/// The entries of `arity` with a place in `src`: `call name 2,1 line 3`
+/// (the groups of a call) and `arg name 1 line 3`.
+fn arityEntries(a: Allocator, c: *Checker, src: []const u8, arity: Arity, with_line: bool) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    const Entry = struct { at: usize, text: []const u8 };
+    var raw: std.ArrayList(Entry) = .empty;
+    var calls = arity.calls.iterator();
+    while (calls.next()) |kv| {
+        const at = exprPlace(c, kv.key_ptr.*) orelse continue;
+        var groups: std.ArrayList(u8) = .empty;
+        for (kv.value_ptr.*, 0..) |g, i| try groups.print(a, "{s}{d}", .{ if (i > 0) "," else "", g });
+        try raw.append(a, .{ .at = at, .text = try std.fmt.allocPrint(a, "call {s} {s}", .{ nameAt(src, at), groups.items }) });
+    }
+    var args = arity.args.iterator();
+    while (args.next()) |kv| {
+        const at = exprPlace(c, kv.key_ptr.*) orelse continue;
+        try raw.append(a, .{ .at = at, .text = try std.fmt.allocPrint(a, "arg {s} {d}", .{ nameAt(src, at), kv.value_ptr.* }) });
+    }
+    for (raw.items) |r| {
+        const line = std.mem.count(u8, src[0..r.at], "\n") + 1;
+        try out.append(a, if (with_line) try std.fmt.allocPrint(a, "{s} line {d}", .{ r.text, line }) else r.text);
+    }
+    return out.items;
+}
+
+fn nameAt(src: []const u8, at: usize) []const u8 {
+    var end = at;
+    while (end < src.len and (std.ascii.isAlphanumeric(src[end]) or src[end] == '.')) end += 1;
+    return src[at..end];
+}
+
 /// The arity entries of `src` with a place, as `call name 2` and
 /// `arg name 1` (#432).
 fn expectArity(src: []const u8, want: []const []const u8) !void {
@@ -1812,16 +1992,7 @@ fn expectArity(src: []const u8, want: []const []const u8) !void {
     for (r.problems) |p| std.debug.print("problem: {s}\n", .{p.message});
     try std.testing.expectEqual(@as(usize, 0), r.problems.len);
     var got: std.ArrayList([]const u8) = .empty;
-    for ([_]*const std.AutoHashMapUnmanaged(*const Expr, u32){ &r.arity.calls, &r.arity.args }, [_][]const u8{ "call", "arg" }) |m, kind| {
-        var it = m.iterator();
-        while (it.next()) |kv| {
-            const at = exprPlace(&c, kv.key_ptr.*) orelse continue;
-            var end = at;
-            while (end < src.len and (std.ascii.isAlphanumeric(src[end]) or src[end] == '.')) end += 1;
-            const line = std.mem.count(u8, src[0..at], "\n") + 1;
-            try got.append(a, try std.fmt.allocPrint(a, "{s} {s} {d} line {d}", .{ kind, src[at..end], kv.value_ptr.*, line }));
-        }
-    }
+    try got.appendSlice(a, try arityEntries(a, &c, src, r.arity, true));
     for (want) |w| {
         for (got.items) |g| {
             if (std.mem.eql(u8, g, w)) break;
@@ -1856,7 +2027,7 @@ test "infer: Roc's arity from the types (#432)" {
         // `f` is a function of one argument in k's annotation.
         "call f 1 line 3",
         // k takes two at once; `add` is passed where one is expected.
-        "call k 2 line 10",
+        "call k 2,1 line 10",
         "arg add 1 line 10",
         "call List.map 2 line 13",
         "arg add 1 line 13",
@@ -1912,19 +2083,10 @@ fn expectNoArity(src: []const u8, prefix: []const u8) !void {
     var c = try Checker.init(a);
     const r = try c.checkModule(src, items);
     try std.testing.expectEqual(@as(usize, 0), r.problems.len);
-    for ([_]*const std.AutoHashMapUnmanaged(*const Expr, u32){ &r.arity.calls, &r.arity.args }, [_][]const u8{ "call", "arg" }) |m, kind| {
-        var it = m.iterator();
-        while (it.next()) |kv| {
-            const at = exprPlace(&c, kv.key_ptr.*) orelse continue;
-            var end = at;
-            while (end < src.len and (std.ascii.isAlphanumeric(src[end]) or src[end] == '.')) end += 1;
-            const entry = try std.fmt.allocPrint(a, "{s} {s}", .{ kind, src[at..end] });
-            if (std.mem.startsWith(u8, entry, prefix)) {
-                std.debug.print("unexpected {s} {d}\n", .{ entry, kv.value_ptr.* });
-                return error.TestUnexpectedResult;
-            }
-        }
-    }
+    for (try arityEntries(a, &c, src, r.arity, false)) |entry| if (std.mem.startsWith(u8, entry, prefix)) {
+        std.debug.print("unexpected {s}\n", .{entry});
+        return error.TestUnexpectedResult;
+    };
 }
 
 test "infer: type errors" {

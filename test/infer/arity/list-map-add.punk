@@ -1,0 +1,17 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+add : I64 -> I64 -> I64
+add x y =
+    x + y
+
+
+adders : List (I64 -> I64)
+adders =
+    List.map add [1, 2, 3]
+
+
+main! _ =
+    Stdout.line! (String.fromInt (List.sum (List.map (fn f = f 10) adders)))

@@ -26,7 +26,13 @@ headless Chrome.
    nothing about the platform, with `expect`s, so a tui or cli app can
    share them.
 3. **View.** Lay out with `row`, `column`, `el`, `paragraph`, `width`,
-   `height`, `padding`, `spacing` and `align*`, as in elm-ui. Use
+   `height`, `padding`, `spacing` and `align*`, as in elm-ui, and
+   `wrappedRow` for chips or buttons that go on in a new line. The look is
+   elm-ui's too: `Element.rgba`, `Element.alpha`, `Element.pointer` on what
+   is clickable, `Element.clip`, `Border.widthEach`, `Border.dashed`,
+   `Border.shadow`/`glow`, `Font.medium` and the other weights,
+   `Font.letterSpacing`. There is no CSS: what elm-ui can't say, the page
+   can't either. Use
    `Input.button`, `Input.text` and `Input.checkbox` for controls: they
    become real `<button>`, `<input>` and `<label for>` elements, so the
    keyboard and screen readers work. `Input.multiline` is a `<textarea>`,

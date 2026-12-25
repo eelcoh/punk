@@ -105,6 +105,34 @@ pub enum AlignY {
     Bottom,
 }
 
+/// The sides of a node that draw a one-cell line (`Border.width`, `Border.widthEach`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Sides {
+    pub top: bool,
+    pub right: bool,
+    pub bottom: bool,
+    pub left: bool,
+}
+
+impl Sides {
+    pub const ALL: Sides = Sides {
+        top: true,
+        right: true,
+        bottom: true,
+        left: true,
+    };
+    pub const NONE: Sides = Sides {
+        top: false,
+        right: false,
+        bottom: false,
+        left: false,
+    };
+
+    pub fn any(self) -> bool {
+        self.top || self.right || self.bottom || self.left
+    }
+}
+
 /// Padding in CSS pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Edges {
@@ -137,6 +165,9 @@ pub enum Kind {
     /// One child.
     El,
     Row,
+    /// A row that starts a new line where the next child doesn't fit; children keep their own
+    /// width (`fill` counts as `shrink`), lines are `spacing_y` apart.
+    WrappedRow,
     Column,
     /// Its children are texts that flow as one, wrapped at the paragraph's width.
     Paragraph,
@@ -176,8 +207,8 @@ pub struct Node {
     pub spacing_y: u32,
     pub align_x: AlignX,
     pub align_y: AlignY,
-    /// A one-cell frame around the content (any `Border.width` of 1 px or more).
-    pub border: bool,
+    /// A one-cell line on these sides (any `Border.width` of 1 px or more).
+    pub border: Sides,
     pub scroll_y: bool,
     pub in_view: bool,
     pub children: Vec<Node>,
@@ -314,12 +345,12 @@ pub fn truncate(text: &str, w: i32) -> String {
 // --- measuring ----------------------------------------------------------------------------
 
 fn frame(n: &Node) -> (i32, i32, i32, i32) {
-    let b = i32::from(n.border);
+    let b = n.border;
     (
-        rows(n.padding.top) + b,
-        cols(n.padding.right) + b,
-        rows(n.padding.bottom) + b,
-        cols(n.padding.left) + b,
+        rows(n.padding.top) + i32::from(b.top),
+        cols(n.padding.right) + i32::from(b.right),
+        rows(n.padding.bottom) + i32::from(b.bottom),
+        cols(n.padding.left) + i32::from(b.left),
     )
 }
 
@@ -345,7 +376,7 @@ fn natural_w(n: &Node) -> i32 {
         Kind::Text(t) => t.lines().map(width).max().unwrap_or(0),
         Kind::Paragraph => total(n.children.iter().map(span_text).map(|t| width(&t))),
         Kind::El => n.children.first().map_or(0, natural_w),
-        Kind::Row => {
+        Kind::Row | Kind::WrappedRow => {
             let gaps = gaps(n.children.len(), cols(n.spacing_x));
             total(n.children.iter().map(natural_w).chain([gaps]))
         }
@@ -470,6 +501,13 @@ fn natural_h(n: &Node, w: i32, wrap: bool, in_table: bool) -> i32 {
                     .chain([gaps]),
             )
         }
+        Kind::WrappedRow => {
+            let (widths, lines) = wrapped_lines(n, inner);
+            let heights = lines
+                .iter()
+                .map(|line| line_height(n, line.clone(), &widths, in_table));
+            total(heights.chain([gaps(lines.len(), rows(n.spacing_y))]))
+        }
         Kind::Row => {
             let widths = main_sizes(n, inner, 0, true, in_table);
             n.children
@@ -491,6 +529,63 @@ fn natural_h(n: &Node, w: i32, wrap: bool, in_table: bool) -> i32 {
         }
     };
     clamp(total([content, t, b]), n.height, rows)
+}
+
+/// The width of each child of a wrapped row in `avail` cells, and its lines as ranges of
+/// children: a child goes on the next line when it doesn't fit after the one before.
+fn wrapped_lines(n: &Node, avail: i32) -> (Vec<i32>, Vec<std::ops::Range<usize>>) {
+    let spacing = cols(n.spacing_x);
+    let widths: Vec<i32> = n
+        .children
+        .iter()
+        .map(|c| {
+            let w = match c.width.length {
+                Length::Px(px) => cols(px),
+                Length::Shrink | Length::Fill(_) => natural_w(c),
+            };
+            clamp(w, c.width, cols).min(avail.max(0))
+        })
+        .collect();
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut x = 0;
+    for (i, &w) in widths.iter().enumerate() {
+        if i == 0 {
+            x = w;
+            continue;
+        }
+        let next = total([x, spacing, w]);
+        if next > avail {
+            lines.push(start..i);
+            start = i;
+            x = w;
+        } else {
+            x = next;
+        }
+    }
+    if !widths.is_empty() {
+        lines.push(start..widths.len());
+    }
+    (widths, lines)
+}
+
+/// The height of a child of a wrapped row at width `w`: its own, or its content's.
+fn item_height(c: &Node, n: &Node, w: i32, in_table: bool) -> i32 {
+    match c.height.length {
+        Length::Px(px) => clamp(rows(px), c.height, rows),
+        Length::Shrink | Length::Fill(_) => clamp(
+            natural_h(c, w, wraps(c, n, in_table), in_table),
+            c.height,
+            rows,
+        ),
+    }
+}
+
+/// The height of one line of a wrapped row: its tallest child.
+fn line_height(n: &Node, line: std::ops::Range<usize>, widths: &[i32], in_table: bool) -> i32 {
+    line.map(|i| item_height(&n.children[i], n, widths[i], in_table))
+        .max()
+        .unwrap_or(0)
 }
 
 fn gaps(children: usize, spacing: i32) -> i32 {
@@ -774,6 +869,33 @@ fn place(
                 let y = inner.y + offset_y(c.align_y, inner.h - h);
                 let child = place(c, Rect::new(x, y, w, h), content_clip, wrap, in_table, ctx);
                 placed.children.push(child);
+            }
+        }
+        Kind::WrappedRow => {
+            let (widths, lines) = wrapped_lines(n, inner.w);
+            let (spacing_x, spacing_y) = (cols(n.spacing_x), rows(n.spacing_y));
+            let mut y = inner.y;
+            for line in lines {
+                let h = line_height(n, line.clone(), &widths, in_table);
+                let mut x = inner.x;
+                for i in line {
+                    let c = &n.children[i];
+                    let w = widths[i];
+                    let ch = item_height(c, n, w, in_table);
+                    let cy = total([y, offset_y(c.align_y, h - ch)]);
+                    let wrap = wraps(c, n, in_table);
+                    let child = place(
+                        c,
+                        Rect::new(x, cy, w, ch),
+                        content_clip,
+                        wrap,
+                        in_table,
+                        ctx,
+                    );
+                    placed.children.push(child);
+                    x = total([x, w, spacing_x]);
+                }
+                y = total([y, h, spacing_y]);
             }
         }
         Kind::Column => {

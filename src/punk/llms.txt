@@ -1693,6 +1693,7 @@ Command.Error = Failed Str | BadReply Str | Cancelled
 -- Lengths are pixels: the terminal draws 8 px as a column and 16 px as a row.
 Element.el : List (Element.Attribute msg) -> Element msg -> Element msg
 Element.row, Element.column, Element.paragraph : List (Element.Attribute msg) -> List (Element msg) -> Element msg
+Element.wrappedRow : List (Element.Attribute msg) -> List (Element msg) -> Element msg -- a row that goes on in a new line where full; spacingXY x y; children keep their own width (fill counts as shrink)
 Element.table : List (Element.Attribute msg) -> { data : List record, columns : List (Element.Column record msg) } -> Element msg
 Element.indexedTable : List (Element.Attribute msg) -> { data : List record, columns : List (Element.IndexedColumn record msg) } -> Element msg -- aligned columns; header stays pinned under scrollbarY
 Element.text : Str -> Element msg -- wraps in a fill parent, else is cut with …
@@ -1712,12 +1713,24 @@ Element.behindContent, Element.inFront, Element.above, Element.below, Element.on
 Element.id : Str -> Element.Attribute msg -- for Cmd.focus, and to keep focus
 Element.rgb255 : Int -> Int -> Int -> Element.Color
 Element.rgb : Float -> Float -> Float -> Element.Color -- 0 to 1
+Element.rgba : Float -> Float -> Float -> Float -> Element.Color -- the last is alpha, 0 to 1; the terminal draws alpha 0 as no colour, any other opaque
+Element.rgba255 : Int -> Int -> Int -> Float -> Element.Color
+Element.alpha : Float -> Element.Attribute msg -- opacity, the browser only
+Element.pointer : Element.Attribute msg -- a hand cursor, the browser only
+Element.clip, Element.clipX, Element.clipY : Element.Attribute msg -- the terminal always clips
 Font.bold, Font.italic, Font.underline, Font.strike : Element.Attribute msg
+Font.hairline, Font.extraLight, Font.light, Font.regular, Font.medium, Font.semiBold, Font.extraBold, Font.heavy : Element.Attribute msg -- weights; the terminal draws semiBold and up as bold
 Font.color : Element.Color -> Element.Attribute msg
 Font.size : Int -> Element.Attribute msg -- the browser only
+Font.letterSpacing, Font.wordSpacing : Float -> Element.Attribute msg -- pixels, the browser only
 Font.alignLeft, Font.center, Font.alignRight : Element.Attribute msg
 Background.color : Element.Color -> Element.Attribute msg
 Border.width, Border.rounded : Int -> Element.Attribute msg
+Border.widthEach : { top : Int, right : Int, bottom : Int, left : Int } -> Element.Attribute msg -- the terminal draws each side of 1 or more as a line
+Border.widthXY : Int -> Int -> Element.Attribute msg
+Border.solid, Border.dashed, Border.dotted : Element.Attribute msg -- the terminal uses ┄ ┆ and ┈ ┊
+Border.shadow, Border.innerShadow : { offset : (Float, Float), size : Float, blur : Float, color : Element.Color } -> Element.Attribute msg -- the browser only
+Border.glow, Border.innerGlow : Element.Color -> Float -> Element.Attribute msg -- the browser only
 Border.color : Element.Color -> Element.Attribute msg
 Border.title : Str -> Element.Attribute msg -- a title in the top of the frame
 Events.onClick, Events.onFocus, Events.onLoseFocus : msg -> Element.Attribute msg

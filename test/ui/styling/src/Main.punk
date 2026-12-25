@@ -1,0 +1,129 @@
+module Main exposing (Model, Msg, main)
+
+import Platform.Tui as Tui
+import Platform.Cmd as Cmd
+import Platform.Sub as Sub
+import Platform.Element as Element
+import Platform.Border as Border
+import Platform.Background as Background
+import Platform.Font as Font
+
+
+{-| The styling fixture of the conformance suite (#366): elm-ui's look
+attributes and `wrappedRow`, one element each with an id. The terminal checks
+what it draws (lines, dashes, bold), the browser the computed styles.
+-}
+
+type alias Model =
+    {}
+
+
+type Msg
+    = Pressed Tui.Key
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ({}, Cmd.none)
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        Pressed _ ->
+            (model, Cmd.quit)
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.onKey Pressed
+
+
+view : Model -> Element Msg
+view _ =
+    Element.column [Element.spacing 16, Element.id "root"]
+        [ -- Five words in 15 columns (120 px): two lines and a third, 16 px apart.
+            Element.wrappedRow
+                [ Element.width (Element.px 120)
+                , Element.spacingXY 8 16
+                , Element.id "wrapped"
+                ]
+                (List.map word ["alpha", "beta", "gamma", "delta", "epsilon"])
+        , -- A line under the text only.
+            Element.el
+                [ Border.widthEach { top = 0, right = 0, bottom = 1, left = 0 }
+                , Element.id "underlined"
+                ]
+                (Element.text "rule")
+        , Element.row [Element.spacing 8]
+            [ Element.el
+                [ Border.width 1
+                , Border.dashed
+                , Element.id "dashed"
+                ]
+                (Element.text "dash")
+            , Element.el
+                [ Border.width 1
+                , Border.dotted
+                , Element.id "dotted"
+                ]
+                (Element.text "dot")
+            ]
+        , Element.row [Element.spacing 8]
+            [ Element.el
+                [ Font.medium
+                , Element.id "medium"
+                ]
+                (Element.text "medium")
+            , Element.el
+                [ Font.semiBold
+                , Element.id "semibold"
+                ]
+                (Element.text "semi")
+            , Element.el
+                [ Font.bold
+                , Font.regular
+                , Element.id "regular"
+                ]
+                (Element.text "plain")
+            ]
+        , -- Alpha 0 is no background; a half alpha is drawn opaque in the terminal.
+            Element.row [Element.spacing 8]
+                [ Element.el
+                    [ Background.color (Element.rgba 1 0 0 0)
+                    , Element.id "clear"
+                    ]
+                    (Element.text "clear")
+                , Element.el
+                    [ Background.color (Element.rgba255 0 0 255 0.5)
+                    , Element.id "half"
+                    ]
+                    (Element.text "half")
+                ]
+        , -- The browser only: shadow, opacity, cursor, clipping, letter spacing.
+            Element.el
+                [ Border.shadow
+                    { offset = (2, 3)
+                    , size = 1
+                    , blur = 4
+                    , color = Element.rgba 0 0 0 0.25
+                    }
+                , Border.innerGlow (Element.rgb255 255 0 0) 2
+                , Element.alpha 0.5
+                , Element.pointer
+                , Element.clipX
+                , Font.letterSpacing 1.5
+                , Font.wordSpacing 2
+                , Element.id "browser-only"
+                ]
+                (Element.text "look")
+        ]
+
+
+word : Str -> Element Msg
+word w =
+    Element.el [Element.width Element.fill] (Element.text w)

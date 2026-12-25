@@ -40,8 +40,9 @@ Element(msg) := [
     ## `minimum` and a `maximum` (in pixels; 0 is none).
     Length : { kind : I64, max : I64, min : I64, value : I64 }
 
-    ## A colour, as `rgb255 r g b`.
-    Color : { blue : I64, green : I64, red : I64 }
+    ## A colour, as `rgb255 r g b` or `rgba r g b alpha` (alpha from 0,
+    ## invisible, to 255, opaque).
+    Color : { alpha : I64, blue : I64, green : I64, red : I64 }
 
     ## A key. `Char "a"` is a character with shift already applied (`"A"`,
     ## not `"a"` and shift), `Ctrl "c"` and `Alt "x"` a character with that
@@ -87,6 +88,11 @@ Element(msg) := [
     ## Elements beside each other.
     row : List(Element(msg)), List(Element.Attribute(msg)) -> Element(msg)
     row = |children, attrs| Node(2, attrs, children, "")
+
+    ## Elements beside each other that wrap to a new line where the row is
+    ## full (as elm-ui's `wrappedRow`; `spacingXY x y` spaces the lines).
+    wrapped_row : List(Element(msg)), List(Element.Attribute(msg)) -> Element(msg)
+    wrapped_row = |children, attrs| Node(11, attrs, children, "")
 
     ## Elements above each other.
     column : List(Element(msg)), List(Element.Attribute(msg)) -> Element(msg)
@@ -288,11 +294,19 @@ Element(msg) := [
 
     ## A colour from three numbers from 0 to 255.
     rgb255 : I64, I64, I64 -> Element.Color
-    rgb255 = |blue, red, green| { red: clamp(red, 0, 255), green: clamp(green, 0, 255), blue: clamp(blue, 0, 255) }
+    rgb255 = |blue, red, green| { red: clamp(red, 0, 255), green: clamp(green, 0, 255), blue: clamp(blue, 0, 255), alpha: 255 }
+
+    ## A colour from three numbers from 0 to 255 and an alpha from 0 to 1.
+    rgba255 : F64, I64, I64, I64 -> Element.Color
+    rgba255 = |opacity, red, green, blue| { ..rgb255(blue, red, green), alpha: unit(opacity) }
 
     ## A colour from three numbers from 0 to 1.
     rgb : F64, F64, F64 -> Element.Color
     rgb = |blue, red, green| rgb255(unit(blue), unit(red), unit(green))
+
+    ## A colour from four numbers from 0 to 1, the last its alpha.
+    rgba : F64, F64, F64, F64 -> Element.Color
+    rgba = |opacity, red, green, blue| { ..rgb(blue, red, green), alpha: unit(opacity) }
 
     unit : F64 -> I64
     unit = |x| if x <= 0.0 0 else if x >= 1.0 255 else match (x * 255.0).round_to_i64_try() {
@@ -300,9 +314,38 @@ Element(msg) := [
         Err(_) => 0
     }
 
-    ## The colour as one number, `0xRRGGBB`.
+    ## The colour as one number, `0xTTRRGGBB` with `TT` its transparency
+    ## (255 minus alpha), so that an opaque colour is `0xRRGGBB`.
     color_value : Element.Color -> I64
-    color_value = |c| c.red * 65536 + c.green * 256 + c.blue
+    color_value = |c| (255 - clamp(c.alpha, 0, 255)) * 16777216 + c.red * 65536 + c.green * 256 + c.blue
+
+    ## Pixels as a whole number, saturating.
+    whole : F64 -> I64
+    whole = |x| if x <= -1048576.0 -1048576 else if x >= 1048576.0 1048576 else match x.round_to_i64_try() {
+        Ok(n) => n
+        Err(_) => 0
+    }
+
+    ## How opaque the element is, from 0 (invisible) to 1 (the browser
+    ## only; the terminal draws it as it is).
+    alpha : F64 -> Element.Attribute(msg)
+    alpha = |x| Plain(15, clamp(whole(x * 1000.0), 0, 1000), 0, "")
+
+    ## A pointer (hand) as the mouse cursor over the element (the browser
+    ## only).
+    pointer : () -> Element.Attribute(msg)
+    pointer = || Plain(16, 0, 0, "")
+
+    ## Cut off what the content draws outside the element. The terminal
+    ## always does.
+    clip : () -> Element.Attribute(msg)
+    clip = || Plain(17, 3, 0, "")
+
+    clip_x : () -> Element.Attribute(msg)
+    clip_x = || Plain(17, 1, 0, "")
+
+    clip_y : () -> Element.Attribute(msg)
+    clip_y = || Plain(17, 2, 0, "")
 
     # --- For the other modules of the layer ---------------------------------
 
@@ -330,7 +373,8 @@ Element(msg) := [
     ## ADR 0027 (4 adds the text input tags 65 and 66, #365):
     ##
     ## - kinds: 0 none, 1 el, 2 row, 3 column, 4 paragraph, 5 text,
-    ##   6 button, 7 text input, 8 checkbox, 9 table, 10 nearby;
+    ##   6 button, 7 text input, 8 checkbox, 9 table, 10 nearby,
+    ##   11 wrapped row;
     ## - attribute tags: see `platforms/tui/host/src/frame.rs`.
     frame : Element(msg) -> { attrs : List({ a : I64, b : I64, tag : U8, text : Str }), handlers : List(Element.Handler(msg)), nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }), version : U64 }
     frame = |element| {

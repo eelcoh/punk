@@ -4,3 +4,6 @@ platform = "cli"
 
 [packages]
 Markdown = "markdown"
+
+[capabilities]
+clock = true

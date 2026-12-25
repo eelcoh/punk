@@ -58,6 +58,10 @@ Content-Security-Policy. `connect-src` admits only declared origins and the
 app's own origin when explicitly needed. The policy prohibits inline scripts
 and JavaScript `unsafe-eval`. Wasm compilation may use `wasm-unsafe-eval`
 where required. The policy and host grants ship with the first application.
+Fonts come only from files in the project, listed under `[fonts]` in
+`punk.toml`: the build copies them next to the page and declares them in a
+stylesheet of its own, and the policy's `font-src` is `'self'`. A page never
+loads a font from another origin ([#366](https://github.com/eelcoh/punk/issues/366)).
 [Content Security Policy Level 3](https://www.w3.org/TR/CSP3/#directive-script-src)
 
 ## First Milestone

@@ -142,7 +142,16 @@ reserved for something that can't work on any renderer. v1 has no such case.
 |-----------|-----|-----|
 | `px n` lengths, padding, spacing | `n / 8` columns, `n / 16` rows, rounded half up, at least 1 when `n > 0` | CSS pixels |
 | `fill`, `shrink`, `fillPortion`, min/max | the shared rules, in cells | flexbox, per the same rules |
-| `Font.size`, `Font.family` | ignored (one font) | as given |
+| `Font.size`, `Font.family` | ignored (one font) | as given; a family is generic or one of the app's `[fonts]` ([ADR 0007](0007-browser-webassembly.md)) |
+| `Font.hairline` … `Font.heavy` (weights) | `semiBold` (600) and up bold, lighter plain | the CSS weight |
+| `Font.letterSpacing`, `Font.wordSpacing`, `Element.alpha`, `Element.pointer`, `Border.shadow`/`innerShadow`/`glow`/`innerGlow` | ignored | as given |
+| colours with alpha (`rgba`) | alpha 0 is no colour, any other alpha opaque | as given |
+| `Border.widthEach`, `Border.widthXY` | a line on each side of width 1 or more, corners where two sides meet | per side |
+| `Border.dashed`, `Border.dotted` | dashed (`┄┆`) and dotted (`┈┊`) box characters | as given |
+| `Element.clip`, `clipX`, `clipY` | what doesn't fit is cut (as everywhere in the cell grid) | `overflow: hidden` |
+| `wrappedRow` | the shared rules: children keep their width and go on in a new line where the row is full | flexbox with `flex-wrap` |
+| `Element.focused [...]` | its decorations replace the reversed focus while the element or something in it has focus | the same, as `:focus-within` |
+| `Element.mouseOver`, `Element.mouseDown` | ignored (no mouse yet) | `:hover`, `:active` |
 | `Font.bold`/`italic`/`underline`/`strike` | the terminal attribute if it has it, else ignored | as given |
 | `rgb` colours | truecolor if the terminal reports it, else the nearest of 256, else of the 16 | as given |
 | `Border.width n` | a one-cell box-drawing frame for any `n >= 1` | `n` px |
@@ -593,6 +602,26 @@ attribute tags `65` (a text input's kind: several lines, a current or a new
 password, with flags to show it and to check spelling) and `66` (its input
 mode, numeric or decimal). It is a new version because a host that skipped
 the tags would show a password in clear text.
+
+Format version `4` also carries elm-ui's look
+([#366](https://github.com/eelcoh/punk/issues/366)), since no host from an
+earlier release reads version 4 frames:
+
+- Node kind `11`: a wrapped row (`wrappedRow`), laid out by the shared rules.
+- A colour is `0xTTRRGGBB` with `TT = 255 - alpha`, so an opaque colour keeps
+  its version 3 value.
+- Attribute tags `15` (alpha, in thousandths), `16` (pointer), `17` (clip:
+  `a` = 1 x, 2 y, 3 both), `28` and `29` (letter and word spacing, in
+  hundredths of a pixel), `44` (border width per side, packed as padding:
+  `a = top << 21 | right`, `b = bottom << 21 | left`), `45` (border style:
+  0 solid, 1 dashed, 2 dotted) and `46` (shadow: `a` the colour, `b` 1 for
+  inset, the text `x,y,size,blur`).
+- Tag `20` carries the weight in `a` (100 to 900; 0 is bold, as before).
+- Tag `18` marks a state (`a` = 1 `mouseOver`, 2 `focused`, 3 `mouseDown`)
+  and is followed by its `b` decorations, which count in the node's
+  attributes. Only the decoration tags (`15`, `20`–`24`, `30`, `41`, `46`)
+  may follow; a host refuses a frame with any other, or with a state past
+  the node's attributes.
 
 #### Web renderer mapping ([#297](https://github.com/eelcoh/punk/issues/297))
 

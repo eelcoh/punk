@@ -228,11 +228,74 @@ fn browserApp(init: std.process.Init, compiler: []const u8, command: Command, ma
         .exited => |code| if (code != 0) std.process.exit(code),
         else => fail("the build was interrupted", .{}),
     }
-    for ([_][]const u8{ "browser.mjs", "browser.css", "start.mjs", "index.html" }) |file| {
+    for ([_][]const u8{ "browser.mjs", "browser.css", "start.mjs" }) |file| {
         const from = try std.fs.path.join(arena, &.{ shim, file });
         const to = try std.fs.path.join(arena, &.{ "build", file });
         try std.Io.Dir.copyFile(cwd, from, cwd, to, io, .{});
     }
+    // The page and the server's headers carry the same policy, from punk.toml.
+    const policy = try browserPolicy(arena, manifest);
+    const page = try cwd.readFileAlloc(io, try std.fs.path.join(arena, &.{ shim, "index.html" }), arena, .limited(64 * 1024));
+    const title = try htmlText(arena, try appName(arena, io, manifest));
+    const with_policy = try std.mem.replaceOwned(u8, arena, page, "@csp@", policy);
+    try cwd.writeFile(io, .{ .sub_path = "build/index.html", .data = try std.mem.replaceOwned(u8, arena, with_policy, "@title@", title) });
+    try cwd.writeFile(io, .{ .sub_path = "build/_headers", .data = try browserHeaders(arena, policy) });
+}
+
+/// The Content-Security-Policy of a browser app (ADR 0007): its own code
+/// only, no inline script or style, no eval except WebAssembly's compile,
+/// no other origin. `connect-src 'self'` is the fetch of app.wasm. A
+/// capability that reaches out (HTTP, when the platform has it) adds its
+/// origins here, from punk.toml, and nowhere else.
+fn browserPolicy(arena: std.mem.Allocator, manifest: capabilities.Manifest) ![]const u8 {
+    // A browser app has no capabilities yet: capabilities.zig refuses them.
+    _ = manifest;
+    return try arena.dupe(u8, "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; " ++
+        "style-src 'self'; img-src 'none'; font-src 'self'; base-uri 'none'; form-action 'none'");
+}
+
+/// build/_headers: the policy as HTTP headers, in the format static hosts
+/// read (Netlify, Cloudflare Pages), with what only a header can say.
+fn browserHeaders(arena: std.mem.Allocator, policy: []const u8) ![]const u8 {
+    return try std.fmt.allocPrint(arena,
+        \# Headers for every file of this app, in the format of Netlify and
+        \# Cloudflare Pages. Other servers: send the same headers.
+        \/*
+        \  Content-Security-Policy: {s}; frame-ancestors 'none'
+        \  X-Content-Type-Options: nosniff
+        \  Referrer-Policy: no-referrer
+        \  Cross-Origin-Opener-Policy: same-origin
+        \
+    , .{policy});
+}
+
+/// `text` safe in HTML text and attribute values.
+fn htmlText(arena: std.mem.Allocator, text: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (text) |c| switch (c) {
+        '&' => try out.appendSlice(arena, "&amp;"),
+        '<' => try out.appendSlice(arena, "&lt;"),
+        '>' => try out.appendSlice(arena, "&gt;"),
+        '"' => try out.appendSlice(arena, "&quot;"),
+        '\'' => try out.appendSlice(arena, "&#39;"),
+        else => try out.append(arena, c),
+    };
+    return out.items;
+}
+
+test "a browser app's policy and headers" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var problem: capabilities.Problem = undefined;
+    const manifest = try capabilities.parseManifest(arena, "[app]\nplatform = \"browser\"\n", &problem);
+    const policy = try browserPolicy(arena, manifest);
+    try std.testing.expect(std.mem.find(u8, policy, "default-src 'none'") != null);
+    try std.testing.expect(std.mem.find(u8, policy, "unsafe-inline") == null);
+    try std.testing.expect(std.mem.find(u8, policy, "'unsafe-eval'") == null);
+    const headers = try browserHeaders(arena, policy);
+    try std.testing.expect(std.mem.find(u8, headers, "frame-ancestors 'none'") != null);
+    try std.testing.expectEqualStrings("a&lt;b&gt;&amp;&quot;&#39;", try htmlText(arena, "a<b>&\"'"));
 }
 
 /// `[app] name`, by default the name of the project's folder, where this

@@ -9,6 +9,8 @@
 //   tests check (focus, keys, dialogs) checked here with real key presses;
 // - nav: the fixture test/browser/nav: fragment routes with the history
 //   and the address bar, the subscription coming and going, and scrolling;
+// - storage: the fixture test/browser/storage: get, set and remove under the
+//   app's prefix, the caps, and a browser that refuses;
 // - http: the fixture test/browser/http on the page `punk build` wrote, under
 //   its own policy, against server.py on the page's origin and on `other`
 //   (allowed), with `denied` an origin it may not reach (ADR 0030).
@@ -224,6 +226,80 @@ async function nav() {
   $("end").click();
   await settle();
   expect(window.scrollY === 0, `Cmd.scrollToTop: scrollY ${window.scrollY}`);
+}
+
+/** The browser's storage (ADR 0030), under the prefix `punk:storage:`. */
+async function storageSuite() {
+  localStorage.clear();
+  localStorage.setItem("count", "not the app's");
+  localStorage.setItem("punk:other:count", "another app's");
+  const root = document.getElementById("app");
+  let app = await start(fetch("storage.wasm"), root, { storage: "punk:storage:" });
+  const text = (id) => $(id)?.textContent ?? "";
+  const type = (id, value) => {
+    $(id).value = value;
+    $(id).dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  async function ask(button, field, want) {
+    if ($(button) === null) throw new Error(`no ${button}: ${root.textContent.slice(0, 300)}`);
+    $(button).click();
+    await until(() => text(field) !== "asking" && text(field) !== "saving");
+    expect(text(field) === want, `${button} ${$("key").value}: ${text(field)}, not ${want}`);
+  }
+  await ask("get", "got", "nothing");
+  type("value", "5 ü");
+  await ask("set", "saved", "ok");
+  expect(localStorage.getItem("punk:storage:count") === "5 ü", `stored under the prefix: ${localStorage.getItem("punk:storage:count")}`);
+  expect(localStorage.getItem("count") === "not the app's" && localStorage.getItem("punk:other:count") === "another app's", "other keys stay as they are");
+  await ask("get", "got", "just 5 ü");
+  $("remove").click();
+  await until(() => localStorage.getItem("punk:storage:count") === null);
+  await ask("get", "got", "nothing");
+  // The caps: a key of 256 bytes, a value of 64 KiB, 1 MiB in all.
+  type("key", "k".repeat(257));
+  await ask("set", "saved", "too large");
+  await ask("get", "got", "nothing");
+  type("key", "big");
+  $("big").click();
+  await ask("set", "saved", "too large");
+  $("large").click();
+  let refused = 0;
+  for (let k = 0; k < 20; k += 1) {
+    type("key", `fill${k}`);
+    $("set").click();
+    await until(() => text("saved") !== "saving");
+    if (text("saved") === "too large") refused += 1;
+  }
+  let total = 0;
+  for (let i = 0; i < localStorage.length; i += 1) {
+    const key = localStorage.key(i);
+    if (key.startsWith("punk:storage:")) total += new TextEncoder().encode(key.slice(13) + localStorage.getItem(key)).length;
+  }
+  expect(refused === 3 && total <= 1024 * 1024, `1 MiB in all: ${refused} refused, ${total} bytes stored`);
+  // A browser that refuses: get is Nothing, set is Unavailable.
+  const { getItem, setItem } = Storage.prototype;
+  Storage.prototype.getItem = () => {
+    throw new DOMException("refused", "SecurityError");
+  };
+  Storage.prototype.setItem = () => {
+    throw new DOMException("full", "QuotaExceededError");
+  };
+  type("key", "fill0");
+  await ask("get", "got", "nothing");
+  type("key", "other");
+  type("value", "v");
+  await ask("set", "saved", "unavailable");
+  Storage.prototype.getItem = getItem;
+  Storage.prototype.setItem = setItem;
+  // Without `storage = true` the page stores nothing.
+  app.stop();
+  root.replaceChildren();
+  app = await start(fetch("storage.wasm"), root);
+  type("key", "fill0");
+  await ask("get", "got", "nothing");
+  type("value", "v");
+  await ask("set", "saved", "unavailable");
+  localStorage.clear();
 }
 
 /** Items with ids keep their DOM element, and its focus, when they move. */
@@ -515,6 +591,8 @@ try {
     await layout();
   } else if (suite === "nav") {
     await nav();
+  } else if (suite === "storage") {
+    await storageSuite();
   } else if (suite === "http") {
     await http();
   } else {

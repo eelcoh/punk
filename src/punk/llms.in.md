@@ -1555,8 +1555,29 @@ allow = ["self", "https://api.example.com"]
 `"self"` is the page's own origin (a URL such as `"/api/items"`); `http:`
 only for `localhost`, `127.0.0.1` and `[::1]`. A literal URL outside
 `allow` is P501, the page checks every request before it sends it, and the
-page's `connect-src` allows only these. A browser app has no other
-`[capabilities]` and no `[limits]`. `punk build`
+page's `connect-src` allows only these.
+
+The browser's storage (`localStorage`) is `Platform.Storage`, with
+`storage = true` under `[capabilities]`:
+
+```elm
+init = ( model, Storage.get "settings" GotSettings )   -- GotSettings (Maybe Str)
+
+update msg model =
+    case msg of
+        Save -> ( model, Storage.set "settings" (E.encode 0 (encode model)) Saved )
+        Saved (Err Storage.TooLarge) -> ...       -- Saved (Result {} Storage.Error)
+        Forget -> ( model, Storage.remove "settings" )
+```
+
+`Storage.get` gives `Nothing` when there is no value, or when the browser
+stores nothing for the page; `Storage.set` answers `Err Storage.TooLarge`
+past a key of 256 bytes, a value of 64 KiB or 1 MiB for the app in all,
+and `Err Storage.Unavailable` when the browser refuses. Values are text:
+store JSON and decode it again. Keys are the app's own (the page stores
+them under `punk:<app name>:`). Without `storage = true`, a use of
+`Storage` is P501. A browser app has no other `[capabilities]` and no
+`[limits]`. `punk build`
 writes `build/` with `app.wasm`, `index.html` (with a strict
 Content-Security-Policy), `_headers` (the same policy as HTTP headers, for
 Netlify and Cloudflare Pages), `start.mjs`, `browser.mjs` and `browser.css`:

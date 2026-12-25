@@ -18,7 +18,7 @@ The pieces:
 - `*.roc`: the platform's API. `Element`, `Font`, `Background`, `Border`,
   `Events` and `Input` are copies of `platforms/ui/element/`, the same as
   the tui platform's (`test/ui/sync.sh` checks this). `Cmd`, `Sub`, `Clock`,
-  `Browser` (keys), `Http`, `RemoteData` and `Nav` are the browser's own
+  `Browser` (keys), `Http`, `RemoteData`, `Nav` and `Storage` are the browser's own
   ([ADR 0030](../../docs/adr/0030-browser-effects.md)).
 - An HTTP request goes to the shim as a command (kind 5, with an id), and
   the answer comes back as a step (kind 4); `main.roc` keeps what to do
@@ -34,6 +34,13 @@ The pieces:
   pushes, replaces and goes back as commands (6, 7, 8) with
   `history.pushState`/`replaceState` of a percent-encoded fragment only.
   `Cmd.scrollToTop` and `Cmd.scrollTo` are commands 9 and 10.
+- `Storage` asks with commands 11 (get) and 12 (set), each with an id
+  whose answer comes back as a step (kind 4), and removes with 13. The
+  shim keeps the app's keys under `punk:<app name>:` in `localStorage`
+  (`punk build` writes the prefix into `start.mjs` only with
+  `storage = true`; without it nothing is stored), caps a key at 256
+  bytes, a value at 64 KiB and the app's total at 1 MiB, and answers
+  "unavailable" when the browser refuses.
 - `main.roc`: runs `init` and `update` and encodes each view as a frame
   (ADR 0027's wire format, as space-separated words with length-prefixed
   texts). The state between calls stays in wasm memory.

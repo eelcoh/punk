@@ -4335,7 +4335,12 @@ test "capabilities: TUI host commands in [tui.commands] (ADR 0028)" {
     // server's, and can pick its build mode.
     const parse = @import("capabilities.zig").parseManifest;
     try std.testing.expectError(error.Invalid, parse(a, "[app]\nplatform = \"browser\"\n\n[capabilities]\nclock = true\n", &problem));
-    try std.testing.expect(std.mem.find(u8, problem.message, "a browser app has no [capabilities]") != null);
+    try std.testing.expect(std.mem.find(u8, problem.message, "a browser app's [capabilities] has only storage") != null);
+    try std.testing.expectEqual(@as(u32, 4), problem.line);
+    // The browser's storage is a browser app's, and only when asked for.
+    try std.testing.expect((try parse(a, "[app]\nplatform = \"browser\"\n\n[capabilities]\nstorage = true\n", &problem)).storage);
+    try std.testing.expect(!(try parse(a, "[app]\nplatform = \"browser\"\n", &problem)).storage);
+    try std.testing.expectError(error.Invalid, parse(a, "[app]\nplatform = \"server\"\n\n[capabilities]\nstorage = true\n", &problem));
     try std.testing.expectError(error.Invalid, parse(a, "[app]\nplatform = \"browser\"\n\n[limits]\nmemory = \"1Mi\"\n", &problem));
     try std.testing.expect(std.mem.find(u8, problem.message, "a browser app has no [limits]") != null);
     _ = try parse(a, "[app]\nplatform = \"browser\"\nopt = \"size\"\n", &problem);
@@ -7227,6 +7232,46 @@ fn expectHas(text: []const u8, part: []const u8) !void {
         std.debug.print("no {s} in:\n{s}\n", .{ part, text });
         return error.TestUnexpectedResult;
     }
+}
+
+test "a browser app's Storage needs storage = true (ADR 0030)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const app =
+        \\module App exposing (main)
+        \\
+        \\import Platform.Storage as Storage
+        \\
+        \\type Msg
+        \\    = Got (Maybe Str)
+        \\    | Saved (Result {} Storage.Error)
+        \\
+        \\load : Cmd Msg
+        \\load =
+        \\    Storage.get "count" Got
+        \\
+        \\save : Str -> Cmd Msg
+        \\save value =
+        \\    Storage.set "count" value Saved
+        \\
+    ;
+    const allowed = "[app]\nplatform = \"browser\"\nmain = \"App.punk\"\n\n[capabilities]\nstorage = true\n";
+    const fs = Files{ .entries = &.{ .{ "s/punk.toml", allowed }, .{ "s/App.punk", app } } };
+    const out = try mod.toRocWith(a, "s/App.punk", app, .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read });
+    // The order of the arguments in Roc is checked by test/browser.sh,
+    // where the platform's own .roc files are read.
+    inline for (.{ "import pf.Storage as Storage", "Storage.get(", "Storage.set(" }) |part| {
+        if (std.mem.find(u8, out, part) == null) {
+            std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ part, out });
+            return error.TestUnexpectedResult;
+        }
+    }
+    const fs2 = Files{ .entries = &.{ .{ "t/punk.toml", "[app]\nplatform = \"browser\"\nmain = \"App.punk\"\n" }, .{ "t/App.punk", app } } };
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "t/App.punk", app, .{ .ctx = @ptrCast(@constCast(&fs2)), .read = Files.read }));
+    const msg = (try mod.syntaxError(a, "t/App.punk")).?;
+    try std.testing.expect(std.mem.find(u8, msg, "P501:") != null);
+    try std.testing.expect(std.mem.find(u8, msg, "add 'storage = true' under [capabilities]") != null);
 }
 
 test "a browser app's Http: Elm's field and tag names, origins checked (ADR 0030)" {

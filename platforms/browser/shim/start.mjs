@@ -1,10 +1,11 @@
 // Starts the app of this page: `punk build` copies this file next to
 // app.wasm (an inline script would need 'unsafe-inline' in the CSP), with
-// the origins of `[capabilities.http] allow` in punk.toml.
+// the origins of `[capabilities.http] allow` in punk.toml, and the prefix
+// of the app's stored keys when it has `storage = true` (null when not).
 import { start } from "./browser.mjs";
 
 const root = document.getElementById("app");
-start(fetch("app.wasm"), root, { allow: @allow@ }).catch((error) => {
+start(fetch("app.wasm"), root, { allow: @allow@, storage: @storage@ }).catch((error) => {
   const box = document.createElement("div");
   box.className = "punk-error";
   box.setAttribute("role", "alert");

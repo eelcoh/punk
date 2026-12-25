@@ -7,7 +7,7 @@ platform ""
             subscriptions : model -> Sub(msg),
         }
     }
-    exposes [Browser, Cmd, Sub, Clock, Element, Font, Background, Border, Events, Input, Http, RemoteData, Nav]
+    exposes [Browser, Cmd, Sub, Clock, Element, Font, Background, Border, Events, Input, Http, RemoteData, Nav, Storage]
     packages {}
     provides {
         "roc_browser_init": init_for_host,
@@ -34,6 +34,7 @@ import Input
 import Http
 import RemoteData
 import Nav
+import Storage
 
 ## The app as the host holds it between calls: its model, and the handlers
 ## of the frame on the page (ADR 0027). The page names a handler by its
@@ -71,9 +72,9 @@ init_for_host = |_| {
 ##   when none uses it to `Sub.onKey`; but when `focus_takes` (Tab) it goes
 ##   back unused, for the browser to move the focus.
 ## - 3, a timer: `ms now`.
-## - 4, the answer to an HTTP request: `id outcome status`, then the body
-##   (or why it failed; see `Http.result`). An id the state doesn't hold
-##   changes nothing.
+## - 4, the answer to an HTTP request or a stored value: `id outcome
+##   status`, then the body (or why it failed; see `Http.result` and
+##   `Storage`). An id the state doesn't hold changes nothing.
 ## - 5, the page's fragment, after the numbers' line (`0`): for
 ##   `Nav.onFragment`.
 step_for_host : Box(State), U8, Str -> Out
@@ -163,6 +164,7 @@ step = |state, cmds, cmd, used| {
     (next, pending, host) = List.fold(outs, (state.next, state.pending, []), |(id, waiting, acc), out| match out {
         Run(c) => (id, waiting, List.append(acc, c))
         Request(r) => (id + 1, List.append(waiting, { id, on_reply: r.on_reply }), List.append(acc, { kind: 5, arg: request(id, r) }))
+        Ask(kind, texts, on_reply) => (id + 1, List.append(waiting, { id, on_reply }), List.append(acc, { kind, arg: Str.join_with(List.prepend(List.map(texts, text), id.to_str()), " ") }))
     })
     {
         out: encode(frame, shown, host, subs, used),

@@ -429,6 +429,7 @@ pub const members = std.StaticStringMap(?u8).initComptime(.{
     .{ "tui/Input.placeholder", 2 },
     .{ "tui/Input.text", 2 },
     .{ "browser/Browser.key_from_host", 3 },
+    .{ "browser/Cmd.ask", 3 },
     .{ "browser/Cmd.batch", 1 },
     .{ "browser/Cmd.blur", 0 },
     .{ "browser/Cmd.collect", 2 },
@@ -566,4 +567,7 @@ pub const members = std.StaticStringMap(?u8).initComptime(.{
     .{ "browser/Nav.on_fragment", 1 },
     .{ "browser/Nav.push", 1 },
     .{ "browser/Nav.replace", 1 },
+    .{ "browser/Storage.get", 2 },
+    .{ "browser/Storage.remove", 1 },
+    .{ "browser/Storage.set", 3 },
 });

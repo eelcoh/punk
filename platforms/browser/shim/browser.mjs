@@ -35,6 +35,10 @@ export const MAX_BODY = 16 * 1024 * 1024;
 export const MAX_REQUESTS = 64;
 /** The most headers of one request. */
 const MAX_HEADERS = 64;
+/** Storage's caps (ADR 0030): a key, a value, and all of an app's keys and values, in UTF-8 bytes. */
+export const MAX_KEY = 256;
+export const MAX_VALUE = 64 * 1024;
+export const MAX_STORED = 1024 * 1024;
 /** A request's timeout when the app gives none, in milliseconds. */
 const DEFAULT_TIMEOUT = 30000;
 
@@ -163,6 +167,8 @@ function run(module, root, options) {
   const timers = new Map();
   const http = requests(doc.defaultView, options.allow ?? [], (id, outcome, status, body) => send(STEP.REPLY, `${id} ${outcome} ${status}`, body));
   page.request = (arg) => http.start(arg);
+  const store = storage(doc.defaultView, options.storage ?? null, (id, outcome, body) => send(STEP.REPLY, `${id} ${outcome} 0`, body));
+  page.store = store;
   const nav = fragments(doc.defaultView, (fragment) => send(STEP.FRAGMENT, "0", fragment));
   page.nav = nav;
   let frame = 0;
@@ -279,6 +285,7 @@ function run(module, root, options) {
     stopped = true;
     http.stop();
     nav.stop();
+    store.stop();
     for (const id of timers.values()) clearInterval(id);
     timers.clear();
     doc.removeEventListener("keydown", onKey);
@@ -480,6 +487,98 @@ function fragments(win, deliver) {
       win.removeEventListener("hashchange", changed);
     },
   };
+}
+
+/**
+ * The app's stored values (ADR 0030), in `localStorage` under `prefix`
+ * (`punk:<app>:`; null when the app has no `storage = true`, and then
+ * nothing is stored). `Storage.get` (11) answers 0 and the value, or 1
+ * when there is none or the browser refuses; `Storage.set` (12) answers 0,
+ * 1 when a cap is passed, or 2 when the browser refuses; `Storage.remove`
+ * (13) doesn't answer. Answers come after the step that asked.
+ */
+function storage(win, prefix, reply) {
+  let stopped = false;
+  const encoder = new TextEncoder();
+  const size = (text) => encoder.encode(text).length;
+  const area = () => {
+    try {
+      return win.localStorage;
+    } catch {
+      return null;
+    }
+  };
+  const later = (id, outcome, body) => win.setTimeout(() => {
+    if (!stopped) reply(id, outcome, body);
+  }, 0);
+  /** The bytes the app's keys and values take, without `except`. */
+  const stored = (store, except) => {
+    let total = 0;
+    for (let i = 0; i < store.length; i += 1) {
+      const full = store.key(i);
+      if (full === null || !full.startsWith(prefix) || full === except) continue;
+      total += size(full.slice(prefix.length)) + size(store.getItem(full) ?? "");
+    }
+    return total;
+  };
+
+  function get(id, key) {
+    const store = area();
+    if (prefix === null || store === null || size(key) > MAX_KEY) return later(id, 1, "");
+    try {
+      const value = store.getItem(prefix + key);
+      return value === null ? later(id, 1, "") : later(id, 0, value);
+    } catch {
+      return later(id, 1, "");
+    }
+  }
+
+  function set(id, key, value) {
+    const store = area();
+    if (prefix === null || store === null) return later(id, 2, "");
+    if (size(key) > MAX_KEY || size(value) > MAX_VALUE) return later(id, 1, "");
+    try {
+      if (stored(store, prefix + key) + size(key) + size(value) > MAX_STORED) return later(id, 1, "");
+      store.setItem(prefix + key, value);
+      return later(id, 0, "");
+    } catch {
+      return later(id, 2, "");
+    }
+  }
+
+  return {
+    command(kind, arg) {
+      if (kind === 13) {
+        if (prefix === null || size(arg) > MAX_KEY) return;
+        try {
+          area()?.removeItem(prefix + arg);
+        } catch {
+          // Nothing stored, nothing to remove.
+        }
+        return;
+      }
+      let ask;
+      try {
+        ask = readAsk(arg);
+      } catch {
+        return;
+      }
+      if (kind === 11 && ask.texts.length === 1) get(ask.id, ask.texts[0]);
+      else if (kind === 12 && ask.texts.length === 2) set(ask.id, ask.texts[0], ask.texts[1]);
+    },
+    stop() {
+      stopped = true;
+    },
+  };
+}
+
+/** A command that is answered, as `step` in `main.roc` writes it: `id`, then its texts. */
+function readAsk(arg) {
+  const { int, text, end } = reader(new TextEncoder().encode(arg));
+  const id = int();
+  const texts = [];
+  while (!end()) texts.push(text().t);
+  return { id, texts };
 }
 
 /** The characters a fragment may hold as they are (RFC 3986): every other one is percent-encoded. */
@@ -1379,10 +1478,12 @@ class Page {
     for (const c of existing) if (!drawn.includes(c)) c.remove();
   }
 
-  /** What `Cmd.focus`, `Cmd.blur`, `Cmd.scrollTo`, `Http` and `Nav` ask. */
+  /** What `Cmd.focus`, `Cmd.blur`, `Cmd.scrollTo`, `Http`, `Nav` and `Storage` ask. */
   command(cmd) {
     if (cmd.kind === 5) {
       this.request?.(cmd.arg);
+    } else if (cmd.kind >= 11 && cmd.kind <= 13) {
+      this.store?.command(cmd.kind, cmd.arg);
     } else if (cmd.kind >= 6 && cmd.kind <= 8) {
       this.nav?.command(cmd.kind, cmd.arg);
     } else if (cmd.kind === 9) {

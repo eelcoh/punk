@@ -1,0 +1,138 @@
+module Main exposing (main)
+
+{-| The browser's storage (ADR 0030), for test/browser.sh: a key and a
+value typed in, buttons to get, set and remove, and what came back.
+-}
+
+import Platform.Border as Border
+import Platform.Cmd as Cmd
+import Platform.Element as Element
+import Platform.Input as Input
+import Platform.Storage as Storage
+import Platform.Sub as Sub
+
+
+type alias Model =
+    { key : Str
+    , value : Str
+    , got : Str
+    , saved : Str
+    , saves : Int
+    }
+
+
+type Msg
+    = Key Str
+    | Value Str
+    | Get
+    | Set
+    | Remove
+    | Fill Int
+    | Got (Maybe Str)
+    | Saved (Result {} Storage.Error)
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ({ key = "count", value = "", got = "", saved = "", saves = 0 }, Cmd.none)
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        Key key ->
+            ({ model | key = key }, Cmd.none)
+
+        Value value ->
+            ({ model | value = value }, Cmd.none)
+
+        Get ->
+            ({ model | got = "asking" }, Storage.get model.key Got)
+
+        Set ->
+            ( { model | saved = "saving" }
+            , Storage.set model.key model.value Saved
+            )
+
+        Fill n ->
+            ({ model | value = String.repeat n "x" }, Cmd.none)
+
+        Remove ->
+            (model, Storage.remove model.key)
+
+        Got (Just value) ->
+            ({ model | got = "just " ++ value }, Cmd.none)
+
+        Got Nothing ->
+            ({ model | got = "nothing" }, Cmd.none)
+
+        Saved result ->
+            ( { model | saved = savedText result, saves = model.saves + 1 }
+            , Cmd.none
+            )
+
+
+savedText : Result {} Storage.Error -> Str
+savedText result =
+    case result of
+        Ok _ ->
+            "ok"
+
+        Err Storage.TooLarge ->
+            "too large"
+
+        Err Storage.Unavailable ->
+            "unavailable"
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.none
+
+
+button : Str -> Msg -> Element Msg
+button name msg =
+    Input.button
+        [ Element.id name
+        , Border.width 1
+        ]
+        { onPress = Just msg, label = Element.text name }
+
+
+view : Model -> Element Msg
+view model =
+    Element.column [Element.spacing 8]
+        [ Input.text [Element.id "key"]
+            { onChange = Key
+            , text = model.key
+            , placeholder = Nothing
+            , label = Input.labelLeft [] (Element.text "Key")
+            }
+        , Input.text [Element.id "value"]
+            { onChange = Value
+            , text =
+                if String.length model.value > 1000 then
+                    ""
+
+                else
+                    model.value
+            , placeholder = Nothing
+            , label = Input.labelLeft [] (Element.text "Value")
+            }
+        , Element.row [Element.spacing 8]
+            [ button "get" Get
+            , button "set" Set
+            , button "remove" Remove
+            , button "big" (Fill (64 * 1024 + 1))
+            , button "large" (Fill 60000)
+            ]
+        , Element.el [Element.id "got"] (Element.text model.got)
+        , Element.el [Element.id "saved"] (Element.text model.saved)
+        , Element.el
+            [Element.id "saves"]
+            (Element.text (String.fromInt model.saves))
+        ]

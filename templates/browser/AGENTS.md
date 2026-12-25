@@ -27,8 +27,10 @@ See **Style** in that reference for module boundaries and readable functions.
   `Sub.onKey` (`Esc`) and from its buttons.
 - HTTP goes through `Platform.Http`, with a `WebData a` in the model per
   piece of data; every origin it calls is in `punk.toml` under
-  `[capabilities.http] allow` (`"self"` for the page's own). No other
-  `[capabilities]`.
+  `[capabilities.http] allow` (`"self"` for the page's own).
+- What the page keeps between visits goes through `Platform.Storage`, with
+  `storage = true` under `[capabilities]`; values are text (JSON), and
+  what comes back is input to check. No other `[capabilities]`.
 - Keep the rules of the domain in modules that don't know where they run,
   with `expect` tests, so a `tui` or `cli` app can share them.
 

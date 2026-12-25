@@ -236,7 +236,9 @@ fn browserApp(init: std.process.Init, compiler: []const u8, command: Command, ma
     // start.mjs tells the shim the origins the app may call, which it
     // checks before every request (ADR 0030).
     const start = try cwd.readFileAlloc(io, try std.fs.path.join(arena, &.{ shim, "start.mjs" }), arena, .limited(64 * 1024));
-    try cwd.writeFile(io, .{ .sub_path = "build/start.mjs", .data = try std.mem.replaceOwned(u8, arena, start, "@allow@", try browserAllow(arena, manifest)) });
+    const with_allow = try std.mem.replaceOwned(u8, arena, start, "@allow@", try browserAllow(arena, manifest));
+    const storage = if (manifest.storage) try jsString(arena, try std.fmt.allocPrint(arena, "punk:{s}:", .{try appName(arena, io, manifest)})) else "null";
+    try cwd.writeFile(io, .{ .sub_path = "build/start.mjs", .data = try std.mem.replaceOwned(u8, arena, with_allow, "@storage@", storage) });
     // The page and the server's headers carry the same policy, with the
     // same origins in connect-src.
     const policy = try browserPolicy(arena, manifest);
@@ -260,6 +262,27 @@ fn browserPolicy(arena: std.mem.Allocator, manifest: capabilities.Manifest) ![]c
     }
     return try std.fmt.allocPrint(arena, "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src {s}; " ++
         "style-src 'self'; img-src 'none'; font-src 'self'; base-uri 'none'; form-action 'none'", .{connect.items});
+}
+
+/// `text` as a JavaScript string in double quotes, for start.mjs: every
+/// character outside printable ASCII, and `"`, `\` and `<`, as `\uXXXX`.
+fn jsString(arena: std.mem.Allocator, text: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.append(arena, '"');
+    const view = try std.unicode.Utf8View.init(text);
+    var it = view.iterator();
+    while (it.nextCodepoint()) |c| {
+        if (c >= 0x20 and c < 0x7f and c != '"' and c != '\\' and c != '<') {
+            try out.append(arena, @intCast(c));
+        } else if (c < 0x10000) {
+            try out.print(arena, "\\u{x:0>4}", .{c});
+        } else {
+            const v = c - 0x10000;
+            try out.print(arena, "\\u{x:0>4}\\u{x:0>4}", .{ 0xd800 + (v >> 10), 0xdc00 + (v & 0x3ff) });
+        }
+    }
+    try out.append(arena, '"');
+    return out.items;
 }
 
 /// The origins of `[capabilities.http] allow` as a JavaScript array, for
@@ -337,6 +360,7 @@ test "a browser app's allowed origins reach its policy and start.mjs" {
     try std.testing.expectEqualStrings("[\"self\", \"https://api.example.com\", \"http://localhost:8080\"]", try browserAllow(arena, manifest));
     const none = try capabilities.parseManifest(arena, "[app]\nplatform = \"browser\"\n", &problem);
     try std.testing.expectEqualStrings("[]", try browserAllow(arena, none));
+    try std.testing.expectEqualStrings("\"punk:a\\u0022b\\u005c\\u003c/x\\u00e9\\ud83d\\ude00:\"", try jsString(arena, "punk:a\"b\\</xé😀:"));
 }
 
 /// `[app] name`, by default the name of the project's folder, where this

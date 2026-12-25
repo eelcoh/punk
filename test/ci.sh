@@ -57,9 +57,7 @@ run_compiler() {
     zig test src/punk/test.zig
     ensure_compiler
     ensure_cli_host
-    # The translator checks each name it looks up by its text against the
-    # resolver's symbol table (#391), here and in the conformance run.
-    PUNK_CHECK_SYMBOLS=1 sh test/golden.sh
+    sh test/golden.sh
     # The README's samples are copies of checked files, and its app runs.
     sh test/readme.sh
     # `punk check` on a module of an app checks the app (#342).
@@ -73,7 +71,7 @@ run_compiler() {
     sh test/roc-known-failing.sh
     # Every project again with its imports re-aliased and its main module
     # split: names must mean the same (ADR 0029 section 9).
-    PUNK_CHECK_SYMBOLS=1 python3 -I test/conformance.py zig-out/bin/punk
+    python3 -I test/conformance.py zig-out/bin/punk
     # punk's own type checker in shadow (#355): it must agree with Roc on
     # every program here and find the errors in test/infer/fail/.
     python3 -I test/infer-shadow.py zig-out

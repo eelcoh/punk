@@ -20,12 +20,10 @@
 //!   its uses.
 //!
 //! It also builds the symbol table (ADR 0029 section 2, #391): what each
-//! name in an expression refers to, and how many arguments it takes. The
-//! translator still looks names up by their text; with
-//! `Resolver.check_symbols` (`PUNK_CHECK_SYMBOLS=1`, and always in tests)
-//! it compares each lookup with the table and stops with an internal error
-//! where they differ. The next steps of #391 make the translator read the
-//! table instead.
+//! name in an expression refers to, how many arguments it takes, how Roc
+//! writes a tag, and what is wrong with a name (P703). The translator reads
+//! a name's symbol wherever it writes one; a name without a symbol is an
+//! internal error, never a guess from its text.
 //!
 //! It knows punk's syntax tree and the interfaces of the imports only,
 //! nothing of Roc.
@@ -840,18 +838,21 @@ const Bound = struct {
 /// so that a name means what the translator finds for it.
 pub fn symbols(e: *const t.Emitter, items: []const Item) Error!Symbols {
     var r: Resolver = .{ .a = e.a, .e = e };
-    try r.imports(items);
-    for (items) |item| switch (item.kind) {
-        .anno => |an| try r.bindAnno(an.name, an.ty),
-        .def => |d| try r.bindDef(d.pat, d.body),
-        else => {},
-    };
+    try r.topLevel(items);
     for (items) |item| switch (item.kind) {
         .def => |d| try r.def(d.pat, d.body),
         .expect => |b| try r.body(b),
         .expect_fx => |x| try r.body(x.body),
         else => {},
     };
+    return r.out;
+}
+
+/// Only the arity of each top-level definition (`Symbols.defs`), for a
+/// module's interface: what its importers see, without walking its bodies.
+pub fn definitions(e: *const t.Emitter, items: []const Item) Error!Symbols {
+    var r: Resolver = .{ .a = e.a, .e = e };
+    try r.topLevel(items);
     return r.out;
 }
 
@@ -863,6 +864,17 @@ const Resolver = struct {
     /// Lambdas whose `_` parameter stands for the `()` of an annotation
     /// (`f : () -> a` with `f = fn _ = ...`): they take no parameters.
     unit_lambdas: std.AutoHashMapUnmanaged(*const Expr, void) = .empty,
+
+    /// The import-exposed names, then the top-level annotations and
+    /// definitions, as the translator binds them.
+    fn topLevel(r: *Resolver, items: []const Item) Error!void {
+        try r.imports(items);
+        for (items) |item| switch (item.kind) {
+            .anno => |an| try r.bindAnno(an.name, an.ty),
+            .def => |d| try r.bindDef(d.pat, d.body),
+            else => {},
+        };
+    }
 
     /// The names the `exposing` lists of the imports bring in.
     fn imports(r: *Resolver, items: []const Item) Error!void {

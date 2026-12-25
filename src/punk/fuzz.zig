@@ -5,7 +5,8 @@
 //!
 //! - the translator, the schema (`schema.sql`), the check against a
 //!   `punk.toml` (P501) and the formatter never crash or hang: a source is
-//!   either translated or gets an error with its place;
+//!   either translated or gets an error with its place, never an internal
+//!   error;
 //! - a syntax error has a place in the source and a message;
 //! - a source that translates formats, `punk fmt` is idempotent, and the
 //!   formatted source translates to the same Roc (`format` checks the last);
@@ -302,6 +303,9 @@ pub fn checkCase(a: Allocator, src: []const u8, stats: *Stats) Allocator.Error!?
         error.ParseError => {
             stats.errors += 1;
             if (try badDiagnostic(a, src, diag)) |p| return p;
+            // A name the resolver gave no symbol, or another bug of the
+            // translator's own (#391).
+            if (std.mem.find(u8, diag.message, "internal error") != null) return try std.fmt.allocPrint(a, "an internal error: {s}", .{diag.message});
             if (diag.fix) |fix| {
                 stats.with_fix += 1;
                 if (try checkFix(a, src, diag, fix)) |p| return p;

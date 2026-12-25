@@ -168,7 +168,15 @@ fn skipSpace(s: []const u8, i: *usize) bool {
     return i.* > start;
 }
 
-const Level = struct { orig: u32, new: u32 };
+const Level = struct {
+    orig: u32,
+    new: u32,
+    /// Base column that lines indented deeper than `orig` step from.
+    /// Normally `new`; for `(if`/`(case`/`(fold` (and `, case`/`, fold`),
+    /// `new` aligns continuation keywords (`else`, `then`, `of`) with the
+    /// keyword while `child_base` keeps bodies on the enclosing 4-space grid.
+    child_base: u32,
+};
 
 const Renderer = struct {
     a: Allocator,
@@ -208,8 +216,8 @@ const Renderer = struct {
         const top = r.stack.items[r.stack.items.len - 1];
         if (top.orig == col) return top.new;
         if (col < top.orig) return top.new; // only the column-1 level is left
-        const new = top.new + indent_width;
-        try r.stack.append(r.a, .{ .orig = col, .new = new });
+        const new = top.child_base + indent_width;
+        try r.stack.append(r.a, .{ .orig = col, .new = new, .child_base = new });
         return new;
     }
 
@@ -251,7 +259,7 @@ const Renderer = struct {
 
     fn run(r: *Renderer) Error![]const u8 {
         try r.markLeadingCommas();
-        try r.stack.append(r.a, .{ .orig = 1, .new = 1 });
+        try r.stack.append(r.a, .{ .orig = 1, .new = 1, .child_base = 1 });
         const Bracket = struct { tag: Tag, comma_col: ?u32 };
         var brackets: std.ArrayList(Bracket) = .empty;
         var pending_comma = false;
@@ -336,12 +344,25 @@ const Renderer = struct {
                 i = j + 1;
                 continue;
             }
-            if (t.tag == .kw_if) {
-                const after_prefix = moved_comma or (!t.first_on_line and prev != null and prev.?.first_on_line and
-                    std.mem.trim(u8, gap, " \r").len == 0 and
+            if (t.tag == .kw_if or t.tag == .kw_case or t.tag == .kw_fold) {
+                const no_comment = std.mem.trim(u8, gap, " \r").len == 0;
+                const after_spaced_prefix = moved_comma or (!t.first_on_line and prev != null and prev.?.first_on_line and
+                    no_comment and
                     (prev.?.tag == .comma or ((prev.?.tag == .lbrack or prev.?.tag == .lparen) and r.spans_lines[i - 1])));
-                if (after_prefix and t.col > r.stack.items[r.stack.items.len - 1].orig) {
-                    try r.stack.append(r.a, .{ .orig = t.col, .new = r.new_indent + 2 });
+                const after_tight_open = !moved_comma and !t.first_on_line and prev != null and
+                    no_comment and (prev.?.tag == .lparen or prev.?.tag == .lbrack) and !r.spans_lines[i - 1] and
+                    blk: {
+                        const c = closing(r.toks, i - 1);
+                        break :blk c == null or r.toks[c.?].line > t.line;
+                    };
+                if (after_spaced_prefix and t.col > r.stack.items[r.stack.items.len - 1].orig) {
+                    const col = r.new_indent + 2;
+                    const child_base = if (t.tag == .kw_if) col else r.new_indent;
+                    try r.stack.append(r.a, .{ .orig = t.col, .new = col, .child_base = child_base });
+                } else if (after_tight_open and t.col > r.stack.items[r.stack.items.len - 1].orig) {
+                    const line_start = if (std.mem.findScalarLast(u8, r.out.items, '\n')) |nl| nl + 1 else 0;
+                    const cur_col: u32 = @intCast(r.out.items.len - line_start + 1);
+                    try r.stack.append(r.a, .{ .orig = t.col, .new = cur_col, .child_base = cur_col - 1 });
                 }
             }
             if (isOpen(t.tag)) {

@@ -3005,14 +3005,24 @@ pub const Emitter = struct {
         }
     }
 
-    /// After an error in a top-level definition: keep it, and go on with
-    /// the next definition (#436). Any other error stops the module.
-    fn keepGoing(e: *Emitter, err: Error, indent: @FieldType(Emitter, "indent"), test_depth: @FieldType(Emitter, "test_depth")) Error!void {
+    /// Where the walk was before a top-level definition.
+    const Saved = struct { indent: @FieldType(Emitter, "indent"), test_depth: usize, scope: usize };
+
+    fn save(e: *const Emitter) Saved {
+        return .{ .indent = e.indent, .test_depth = e.test_depth, .scope = e.scope.items.len };
+    }
+
+    /// After an error in a top-level definition: keep it, put the walk back
+    /// where it was before the definition (the local names it bound go out
+    /// of scope), and go on with the next definition (#436). Any other
+    /// error stops the module.
+    fn keepGoing(e: *Emitter, err: Error, saved: Saved) Error!void {
         if (err != error.ParseError) return err;
         try e.errors.append(e.a, e.diag.*);
         e.diag.* = .{};
-        e.indent = indent;
-        e.test_depth = test_depth;
+        e.indent = saved.indent;
+        e.test_depth = saved.test_depth;
+        e.scope.shrinkRetainingCapacity(saved.scope);
     }
 
     fn skipped(e: *const Emitter, body: *const Block) bool {
@@ -3173,9 +3183,8 @@ pub const Emitter = struct {
                     try e.emitType(an.ty, false);
                 },
                 .def => |d| if (!e.skipped(d.body)) {
-                    const indent = e.indent;
-                    const test_depth = e.test_depth;
-                    e.emitDef(d.pat, d.body) catch |err| try e.keepGoing(err, indent, test_depth);
+                    const saved = e.save();
+                    e.emitDef(d.pat, d.body) catch |err| try e.keepGoing(err, saved);
                 },
                 .type_alias => |ta| {
                     try e.emitTypeHead(try e.rocTypeName(ta.name), ta.params);

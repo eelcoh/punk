@@ -6614,6 +6614,21 @@ test "names: errors in every top-level definition are reported together (#436)" 
     try std.testing.expectEqual(0, none.len);
 }
 
+test "an error in one definition leaves the next one as it was (#436)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var diag: punk.Diagnostic = .{};
+    // `a` binds local names and fails inside them; `b` fails on its own,
+    // at its own place, with the walk back where it was before `a`.
+    const src = "app [main] { Platform: platform \"server\" }\n\nimport Platform.Secret as Secret\n\na =\n    pick x y =\n        Secret.fromText x\n    pick \"p\" 1\n\nb =\n    Secret.fromText \"q\"\n";
+    try std.testing.expectError(error.ParseError, punk.translate(arena.allocator(), src, &diag));
+    try std.testing.expectEqual(7, diag.line);
+    try std.testing.expectEqual(1, diag.more.len);
+    try std.testing.expectEqual(11, diag.more[0].line);
+    try std.testing.expectEqual(5, diag.more[0].col);
+    try std.testing.expectEqualStrings("P105", diag.more[0].code);
+}
+
 test "names: P708 for a name that is not defined" {
     try checkError("app [main!] { Platform: platform \"cli\" }\n\nf x =\n    y + x\n", 4, "P708: 'y' is not defined");
     // A typo gets a fix when one name in scope is close.

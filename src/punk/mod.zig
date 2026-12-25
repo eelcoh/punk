@@ -268,6 +268,79 @@ fn fixText(a: std.mem.Allocator, file: []const u8, src: []const u8, fix: transla
     return .{ .title = fix.title, .edits = edits };
 }
 
+/// The errors after the first in the last translation of a file (#436),
+/// each as `path:line:col: message` with its fix, by path.
+const syntax_more = struct {
+    var mutex: std.atomic.Mutex = .unlocked;
+    var map: std.StringHashMapUnmanaged([]const MoreError) = .empty;
+    const gpa = std.heap.page_allocator;
+
+    fn lock() void {
+        while (!mutex.tryLock()) std.atomic.spinLoopHint();
+    }
+
+    fn set(path: []const u8, more: []const MoreError) void {
+        lock();
+        defer mutex.unlock();
+        if (map.fetchRemove(path)) |old| {
+            gpa.free(old.key);
+            freeMore(gpa, old.value);
+        }
+        if (more.len == 0) return;
+        const key = gpa.dupe(u8, path) catch return;
+        const value = dupeMore(gpa, more) catch {
+            gpa.free(key);
+            return;
+        };
+        map.put(gpa, key, value) catch {
+            gpa.free(key);
+            freeMore(gpa, value);
+        };
+    }
+};
+
+/// One of the errors of a file after the first (#436).
+pub const MoreError = struct {
+    /// `path:line:col: message`, as `syntaxError` gives the first.
+    message: []const u8,
+    fix: ?FixText,
+};
+
+fn dupeMore(a: std.mem.Allocator, more: []const MoreError) std.mem.Allocator.Error![]MoreError {
+    const out = try a.alloc(MoreError, more.len);
+    var done: usize = 0;
+    errdefer freeMore(a, out[0..done]);
+    for (more, out) |m, *o| {
+        const message = try a.dupe(u8, m.message);
+        o.* = .{ .message = message, .fix = if (m.fix) |f| f.dupe(a) catch |err| {
+            a.free(message);
+            return err;
+        } else null };
+        done += 1;
+    }
+    return out;
+}
+
+/// Frees what `syntaxMore` returned.
+pub fn freeMore(a: std.mem.Allocator, more: []const MoreError) void {
+    for (more) |m| {
+        a.free(m.message);
+        if (m.fix) |f| f.deinit(a);
+    }
+    a.free(more);
+}
+
+/// The errors after the first in the last translation of `path`, in
+/// source order, owned by `allocator` (free with `freeMore`). The checks
+/// go on after an error in one top-level definition, so that one run of
+/// `punk check` shows those of the others too.
+pub fn syntaxMore(allocator: std.mem.Allocator, path: []const u8) std.mem.Allocator.Error![]MoreError {
+    syntax_more.lock();
+    defer syntax_more.mutex.unlock();
+    const more = syntax_more.map.get(path) orelse return &.{};
+    return dupeMore(allocator, more);
+}
+
 /// The fixes of the syntax errors in `syntax_errors`, by path.
 const syntax_fixes = struct {
     var mutex: std.atomic.Mutex = .unlocked;
@@ -395,6 +468,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             .problem => |p| {
                 syntax_errors.set(path, try std.fmt.allocPrint(arena.allocator(), "{s}:{d}:{d}: {s}", .{ path, p.line, p.col, p.message }));
                 syntax_fixes.set(path, null);
+                syntax_more.set(path, &.{});
                 source_maps.set(path, src, "", &.{});
                 return error.ParseError;
             },
@@ -420,11 +494,13 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
     if (reader) |r| if (try packageProblem(arena.allocator(), path, src, r)) |message| {
         syntax_errors.set(path, try std.fmt.allocPrint(arena.allocator(), "{s}:1:1: {s}", .{ path, message }));
         syntax_fixes.set(path, null);
+        syntax_more.set(path, &.{});
         source_maps.set(path, src, "", &.{});
         return error.ParseError;
     };
     if (reader) |r| if (try missingServerManifest(arena.allocator(), path, src_in, r)) |miss| {
         syntax_errors.set(path, try std.fmt.allocPrint(arena.allocator(), "{s}:{d}:1: {s}", .{ path, miss.line, miss.message }));
+        syntax_more.set(path, &.{});
         syntax_fixes.set(path, .{
             .title = "Create minimal punk.toml with no capabilities",
             .edits = &.{.{
@@ -450,6 +526,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
                 };
                 syntax_errors.set(path, msg);
                 syntax_fixes.set(path, null);
+                syntax_more.set(path, &.{});
                 source_maps.set(path, src, "", &.{});
                 return error.ParseError;
             }
@@ -461,6 +538,12 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             const msg = try std.fmt.allocPrint(arena.allocator(), "{s}:{d}:{d}: {s}", .{ path, diag.line, diag.col, diag.message });
             syntax_errors.set(path, msg);
             syntax_fixes.set(path, if (diag.fix) |fix| try fixText(arena.allocator(), src_in, src, fix) else null);
+            const more = try arena.allocator().alloc(MoreError, diag.more.len);
+            for (diag.more, more) |d, *m| m.* = .{
+                .message = try std.fmt.allocPrint(arena.allocator(), "{s}:{d}:{d}: {s}", .{ path, d.line, d.col, d.message }),
+                .fix = if (d.fix) |fix| try fixText(arena.allocator(), src_in, src, fix) else null,
+            };
+            syntax_more.set(path, more);
             // Kept so the report can show the line.
             source_maps.set(path, src, "", &.{});
             return error.ParseError;
@@ -474,6 +557,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
                 path, @max(lineOf(src, missing.at), 1), translate_mod.Rule.stale_query_manifest.code(), missing.manifest,
             }));
             syntax_fixes.set(path, null);
+            syntax_more.set(path, &.{});
             source_maps.set(path, src, "", &.{});
             return error.ParseError;
         }
@@ -486,6 +570,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             if (!problem.warning) {
                 syntax_errors.set(path, try std.fmt.allocPrint(a, "{s}:1:1: {s}", .{ path, problem.message }));
                 syntax_fixes.set(path, null);
+                syntax_more.set(path, &.{});
                 source_maps.set(path, src, "", &.{});
                 return error.ParseError;
             }
@@ -500,6 +585,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
     };
     syntax_errors.set(path, null);
     syntax_fixes.set(path, null);
+    syntax_more.set(path, &.{});
     source_maps.set(path, src, roc, mapped.marks);
     var found: std.ArrayList(Warning) = .empty;
     if (place_warning) |w| try found.append(arena.allocator(), w);
@@ -651,6 +737,11 @@ fn dupeWarnings(a: std.mem.Allocator, warnings: []const Warning) std.mem.Allocat
 /// `syntaxFix` gave.
 pub fn freeFixText(a: std.mem.Allocator, f: FixText) void {
     f.deinit(a);
+}
+
+/// A copy of `f`, owned by `a`.
+pub fn dupeFixText(a: std.mem.Allocator, f: FixText) std.mem.Allocator.Error!FixText {
+    return f.dupe(a);
 }
 
 /// The warnings of the last translation of `path`, owned by `allocator`.

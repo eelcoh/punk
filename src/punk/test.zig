@@ -33,11 +33,13 @@ fn checkError(src: []const u8, line: u32, msg_part: []const u8) error{ TestExpec
         std.debug.print("expected an error, got:\n{s}\n", .{out});
         return error.TestUnexpectedResult;
     } else |_| {}
+    // The error, or one of the errors in other definitions after it (#436).
+    if (diag.line == line and std.mem.find(u8, diag.message, msg_part) != null) return;
+    for (diag.more) |d| if (d.line == line and std.mem.find(u8, d.message, msg_part) != null) return;
     try std.testing.expectEqual(line, diag.line);
-    if (std.mem.find(u8, diag.message, msg_part) == null) {
-        std.debug.print("message was: {s}\n", .{diag.message});
-        return error.TestUnexpectedResult;
-    }
+    std.debug.print("message was: {s}\n", .{diag.message});
+    for (diag.more) |d| std.debug.print("and on line {d}: {s}\n", .{ d.line, d.message });
+    return error.TestUnexpectedResult;
 }
 
 test "snake case" {
@@ -6580,6 +6582,36 @@ test "names: P704 when an exposed name has two meanings" {
 test "names: P704 for an exposed type with two meanings" {
     try checkError("module Main exposing (f)\n\nimport State exposing (Model)\n\ntype alias Model = { n : Int }\n\nf : Int\nf =\n    1\n", 3, "P704: the import of State exposes the type 'Model', and this module defines a type 'Model' itself (line 5)");
     try checkError("module Main exposing (f)\n\nimport Shapes exposing (Shape(..))\nimport Other exposing (Shape)\n\nf : Int\nf =\n    1\n", 4, "P704: both Shapes and Other are imported exposing the type 'Shape' (line 3 and here)");
+}
+
+test "names: errors in every top-level definition are reported together (#436)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var diag: punk.Diagnostic = .{};
+    const src = "app [main!] { Platform: platform \"cli\" }\n\na =\n    first\n\nb =\n    1\n\nc =\n    second\n\nd =\n    third\n";
+    try std.testing.expectError(error.ParseError, punk.translate(arena.allocator(), src, &diag));
+    try std.testing.expectEqual(4, diag.line);
+    try std.testing.expect(std.mem.find(u8, diag.message, "'first'") != null);
+    try std.testing.expectEqual(2, diag.more.len);
+    try std.testing.expectEqual(10, diag.more[0].line);
+    try std.testing.expect(std.mem.find(u8, diag.more[0].message, "'second'") != null);
+    try std.testing.expectEqual(13, diag.more[1].line);
+    try std.testing.expect(std.mem.find(u8, diag.more[1].message, "'third'") != null);
+
+    // The compiler gets them all, each with its place.
+    const a = std.testing.allocator;
+    try std.testing.expectError(error.ParseError, mod.toRoc(a, "many.punk", src));
+    const more = try mod.syntaxMore(a, "many.punk");
+    defer mod.freeMore(a, more);
+    try std.testing.expectEqual(2, more.len);
+    try std.testing.expect(std.mem.startsWith(u8, more[0].message, "many.punk:10:5: P708: 'second'"));
+    try std.testing.expect(std.mem.startsWith(u8, more[1].message, "many.punk:13:5: P708: 'third'"));
+    // A clean translation forgets them.
+    const out = try mod.toRoc(a, "many.punk", "x = 1\n");
+    defer a.free(out);
+    const none = try mod.syntaxMore(a, "many.punk");
+    defer mod.freeMore(a, none);
+    try std.testing.expectEqual(0, none.len);
 }
 
 test "names: P708 for a name that is not defined" {

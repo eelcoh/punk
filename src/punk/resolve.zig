@@ -483,8 +483,13 @@ fn isNameChar(ch: u8) bool {
     return std.ascii.isAlphanumeric(ch) or ch == '_';
 }
 
-/// Checks P704, P708 and P709 for the module `items` of `src`.
-pub fn checkNames(a: Allocator, src: []const u8, items: []const Item, diag: *t.Diagnostic) Error!void {
+/// The bodies of the top-level definitions and tests with an error.
+pub const Failed = std.AutoHashMapUnmanaged(*const t.Block, void);
+
+/// Checks P704, P708 and P709 for the module `items` of `src`. The body of
+/// each top-level definition or test with an error goes into `failed`, so
+/// that the translator can leave it out and still check the others.
+pub fn checkNames(a: Allocator, src: []const u8, items: []const Item, diag: *t.Diagnostic, failed: *Failed) Error!void {
     var c: Checker = .{ .a = a, .src = src, .diag = diag };
     // P708 needs the whole module: a fragment without a header (as the
     // translator's own tests use) leaves its free names to Roc.
@@ -492,16 +497,32 @@ pub fn checkNames(a: Allocator, src: []const u8, items: []const Item, diag: *t.D
         (std.mem.startsWith(u8, items[0].kind.raw, "module ") or std.mem.startsWith(u8, items[0].kind.raw, "app "));
     c.check_undefined = header;
     try c.collect(items);
-    for (items) |item| switch (item.kind) {
-        .def => |d| {
+    // Every top-level definition is checked, also after an error in one
+    // before it, so that one run reports all of them (#436).
+    var found: std.ArrayList(t.Diagnostic) = .empty;
+    for (items) |item| {
+        const body: *const t.Block = switch (item.kind) {
             // A top-level pattern other than a name binds its names at the
             // top: nothing to shadow there.
-            try c.block(d.body);
-        },
-        .expect => |b| try c.block(b),
-        .expect_fx => |x| try c.block(x.body),
-        else => {},
-    };
+            .def => |d| d.body,
+            .expect => |b| b,
+            .expect_fx => |x| x.body,
+            else => continue,
+        };
+        c.block(body) catch |err| switch (err) {
+            error.ParseError => {
+                try failed.put(a, body, {});
+                try found.append(a, diag.*);
+                diag.* = .{};
+                c.locals.clearRetainingCapacity();
+            },
+            else => return err,
+        };
+    }
+    if (try t.collected(a, found.items)) |d| {
+        diag.* = d;
+        return error.ParseError;
+    }
 }
 
 // Imports as in Elm (ADR 0029 section 4)
@@ -849,7 +870,10 @@ pub const Platform = struct {
     pub const Ref = struct { module: []const u8, member: []const u8, qualified: bool };
 
     /// What the name `name`, as written, refers to among the imports of
-    /// punk's packages, if anything.
+    /// punk's packages, if anything. A bare name is the first import's
+    /// that exposes it: this relies on P704, which rejects two imports
+    /// exposing the same name. Were P704 relaxed, `query` from another
+    /// package could stand in for `Sql.query` here and slip past P303.
     pub fn ref(p: *const Platform, name: []const u8) ?Ref {
         if (std.mem.findScalarLast(u8, name, '.')) |dot| {
             const alias = name[0..dot];

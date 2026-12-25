@@ -54,6 +54,7 @@
 const std = @import("std");
 const punk = @import("punk");
 const reporting = @import("reporting");
+const report_mod = @import("report.zig");
 
 const Allocator = std.mem.Allocator;
 const Report = reporting.Report;
@@ -150,11 +151,53 @@ pub fn write(
 ) (Allocator.Error || error{WriteFailed})!void {
     try w.writeAll("{\n  \"file\": ");
     try writeString(w, path);
-    try w.print(",\n  \"errors\": {d},\n  \"warnings\": {d},\n  \"problems\": [", .{ errors, warnings });
+    // The compiler counts one error for a `.punk` file it could not read;
+    // its report holds all of the file's errors, each a problem here (#436).
+    var extra: usize = 0;
+    for (modules) |module| for (module.reports) |*report| {
+        if (syntaxFile(report)) |f| extra += (try report_mod.syntaxReports(a, f)).len -| 1;
+    };
+    try w.print(",\n  \"errors\": {d},\n  \"warnings\": {d},\n  \"problems\": [", .{ errors + extra, warnings });
     var first = true;
     for (modules) |module| for (module.reports) |*report| {
-        try w.writeAll(if (first) "\n    {" else ",\n    {");
-        first = false;
+        if (syntaxFile(report)) |f| {
+            const each = try report_mod.syntaxReports(a, f);
+            if (each.len > 1) {
+                for (each) |*p| {
+                    try writeProblem(a, w, path, &p.report, .{ .given = p.fix }, &first, config);
+                }
+                continue;
+            }
+        }
+        try writeProblem(a, w, path, report, .find, &first, config);
+    };
+    try w.writeAll(if (first) "]\n}\n" else "\n  ]\n}\n");
+}
+
+/// The `.punk` file of `report` when it is the report of the file's
+/// syntax errors (report.zig `syntaxReport`).
+fn syntaxFile(report: *const Report) ?[]const u8 {
+    if (!report.severity.isError()) return null;
+    const loc = locationOf(&report.headline) orelse locationOf(&report.document);
+    const file = (if (loc) |l| l.file else null) orelse report.file orelse return null;
+    if (!std.mem.endsWith(u8, file, ".punk")) return null;
+    return file;
+}
+
+const FixFrom = union(enum) { find, given: ?punk.FixText };
+
+fn writeProblem(
+    a: Allocator,
+    w: *std.Io.Writer,
+    path: []const u8,
+    report: *const Report,
+    fix_from: FixFrom,
+    first: *bool,
+    config: reporting.ReportingConfig,
+) (Allocator.Error || error{WriteFailed})!void {
+    {
+        try w.writeAll(if (first.*) "\n    {" else ",\n    {");
+        first.* = false;
         const headline = try renderPlain(a, &report.headline, config);
         const body = try renderPlain(a, &report.document, config);
         const message = if (headline.len == 0) body else if (body.len == 0) headline else try std.fmt.allocPrint(a, "{s}\n\n{s}", .{ headline, body });
@@ -179,13 +222,12 @@ pub fn write(
         try w.writeAll(",\n      \"message\": ");
         try writeString(w, message);
         try w.writeAll(",\n      \"fix\": ");
-        const fix = if (code.len == 4 and code[0] == 'P')
+        const fix = if (fix_from == .given) fix_from.given else if (code.len == 4 and code[0] == 'P')
             (if (file) |f| (if (report.severity.isError()) try punk.syntaxFix(a, f) else try punk.warningFix(a, f, code)) else null)
         else if (loc) |l| (if (l.file) |f| try punk.reportFix(a, f, code, l.line, l.column, l.end_line, l.end_column, message) else null) else null;
         if (fix) |f| try writeFix(a, w, f, machineApplicable(code), if (file) |p| try reporting.displayPath(a, p, config.source_path_base) else null, config) else try w.writeAll("null");
         try w.writeAll("\n    }");
-    };
-    try w.writeAll(if (first) "]\n}\n" else "\n  ]\n}\n");
+    }
 }
 
 /// Whether `punk fix` applies the fix of a problem with `code` by itself:

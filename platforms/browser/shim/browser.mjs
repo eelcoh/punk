@@ -280,6 +280,11 @@ export function read(bytes) {
       i += 1;
     }
   };
+  // Numbers are read as JavaScript numbers: exact up to 2^53, rounded above.
+  // That is safe here. Counts and sizes are compared against ADR 0027's
+  // bounds (65536 nodes, 64 attrs, 64 KiB text), so a huge, rounded value is
+  // still refused; attribute values the shim uses (packed padding up to
+  // 2^42, colors, pixels, handler indexes) stay below 2^53.
   const int = () => {
     const start = i;
     let negative = false;

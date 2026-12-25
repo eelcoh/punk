@@ -103,6 +103,9 @@ run_hosts() {
     python3 test/query-parity.py "$CARGO_TARGET_DIR/debug/punk-render-query" "$CARGO_TARGET_DIR/query-parity" "$root/zig-out/bin/punk"
     (cd platforms/server/mongo && cargo test --locked)
     (cd platforms/tui/host && cargo test --locked)
+    # The wasm hosts' allocator, natively (heap.rs).
+    (cd platforms/text/host && cargo test --locked)
+    (cd platforms/browser/host && cargo test --locked)
     # The Element layer (ADR 0027): its layout rules, and the copies of its
     # modules in each UI platform.
     (cd platforms/ui/layout && cargo test --locked)

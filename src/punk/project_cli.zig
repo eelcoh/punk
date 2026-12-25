@@ -233,7 +233,8 @@ fn browserApp(init: std.process.Init, compiler: []const u8, command: Command, ma
         const to = try std.fs.path.join(arena, &.{ "build", file });
         try std.Io.Dir.copyFile(cwd, from, cwd, to, io, .{});
     }
-    // The page and the server's headers carry the same policy, from punk.toml.
+    // The page and the server's headers carry the same policy: fixed for
+    // now, until a capability that reaches out adds its origins.
     const policy = try browserPolicy(arena, manifest);
     const page = try cwd.readFileAlloc(io, try std.fs.path.join(arena, &.{ shim, "index.html" }), arena, .limited(64 * 1024));
     const title = try htmlText(arena, try appName(arena, io, manifest));

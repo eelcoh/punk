@@ -1,13 +1,18 @@
 // Opens test/browser/page.html in headless Chrome over the DevTools protocol
 // and waits for the page's verdict. Node 22's built-in WebSocket is the only
-// client, so no npm package is needed. Usage: node run.mjs CHROME URL PROFILE
+// client, so no npm package is needed. Usage: node run.mjs CHROME URL PROFILE [app]
+//
+// With `app`, URL is a page as `punk build` writes it (no #verdict): the
+// verdict is PASS once the app has drawn with no error box, and FAIL on any
+// Content-Security-Policy violation, which a listener installed before the
+// page's own scripts collects.
 //
 // The page presses keys with `await press("Tab", "a", "Ctrl+d")`: a binding
 // asks this script, which sends them as real keyboard input (so Tab moves
 // focus and Enter presses a button, as for a person), then answers.
 import { spawn } from "node:child_process";
 
-const [chrome, url, profile] = process.argv.slice(2);
+const [chrome, url, profile, mode] = process.argv.slice(2);
 const browser = spawn(chrome, [
   "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run",
   "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank",
@@ -96,10 +101,29 @@ function send(method, params = {}) {
 }
 await send("Runtime.enable");
 await send("Runtime.addBinding", { name: "punkPress" });
+await send("Page.enable");
+await send("Page.addScriptToEvaluateOnNewDocument", {
+  source: `window.__punkViolations = [];
+document.addEventListener("securitypolicyviolation", (e) => window.__punkViolations.push(e.violatedDirective + " " + (e.blockedURI || "inline")));`,
+});
 await send("Page.navigate", { url });
+const VERDICT = mode === "app"
+  ? `(() => {
+      const v = window.__punkViolations ?? [];
+      if (v.length > 0) return "FAIL\\n" + v.map((x) => "CSP violation: " + x).join("\\n");
+      const root = document.getElementById("app");
+      const error = root?.querySelector(".punk-error");
+      if (error) return "FAIL\\n" + error.textContent;
+      return root?.querySelector("[id^=punk-app-]") ? "PASS" : "RUNNING";
+    })()`
+  : "document.getElementById('verdict')?.textContent ?? 'RUNNING'";
+let passes = 0;
 for (;;) {
   await new Promise((resolve) => setTimeout(resolve, 200));
-  const reply = await send("Runtime.evaluate", { expression: "document.getElementById('verdict')?.textContent ?? 'RUNNING'" });
+  const reply = await send("Runtime.evaluate", { expression: VERDICT });
   const verdict = reply.result?.result?.value ?? "RUNNING";
-  if (verdict !== "RUNNING") finish(verdict === "PASS" ? 0 : 1, verdict);
+  if (verdict === "RUNNING") continue;
+  // A page as built passes only once it has stayed clean for a second.
+  if (mode === "app" && verdict === "PASS" && ++passes < 5) continue;
+  finish(verdict === "PASS" ? 0 : 1, verdict);
 }

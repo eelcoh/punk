@@ -90,10 +90,28 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
     sleep 0.5
 done
 
+# The page `punk build` writes, under its own Content-Security-Policy: the
+# app must draw with no violation (wasm compile, module scripts, browser.css,
+# the shim's style writes). The same page with an inline <style> must fail,
+# so the check can fail.
+cp -R "$work/form/build" "$site/built"
+cp -R "$work/form/build" "$site/built-inline"
+sed -i.orig 's#</head>#<style>body { color: red }</style></head>#' "$site/built-inline/index.html"
+verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/built/index.html" "$work/profile-built" app 2> "$work/console.log") ||
+    fail "the page punk build writes: $verdict
+$(cat "$work/console.log")"
+if verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/built-inline/index.html" "$work/profile-inline" app 2> "$work/console.log"); then
+    fail "an inline <style> passed the policy check: $verdict"
+fi
+case "$verdict" in
+    *"CSP violation: style-src"*) ;;
+    *) fail "an inline <style> should be a style-src violation: $verdict" ;;
+esac
+
 for suite in basic form reorder dialogs inputs nested-edit layout; do
     verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/page.html?suite=$suite" "$work/profile-$suite" 2> "$work/console.log") ||
         fail "$suite: $verdict
 $(cat "$work/console.log")"
 done
 size=$(wc -c < "$work/counter/build/app.wasm")
-echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form and test/ui inputs, nested-edit and layout pass in $(basename "$chrome") (counter: $size bytes of wasm)"
+echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, nested-edit and layout, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"

@@ -768,12 +768,23 @@ always, and enforced by the page's policy.
 
 - **A. Declared origins (recommended).** A link may go to a fragment route
   (`#/teams/3`), a path on the page's own origin (`/about`, `help.html`), or
-  an `https:` URL whose origin is in `[capabilities.links] allow`. `mailto:`
-  needs no declaration. This is fail-closed and matches `[capabilities.http]`:
+  an `https:` URL whose origin is in `[capabilities.links] allow`. This is fail-closed and matches `[capabilities.http]`:
   a reviewer sees in `punk.toml` where the app can send its users.
 - **B. Any `https:` URL.** This is simpler, but a link can carry data in its
   query to any site, and the app's `punk.toml` would no longer say where
   its users go.
+
+#### `mailto:` links (a choice for Eelco)
+
+- **A. Behind `mailto = true` under `[capabilities.links]` (recommended).**
+  A `mailto:` link opens the user's mail program with an address, subject
+  and body the app chose. It sends nothing by itself, but it can carry data
+  out of the page to an address the app picked, so it is declared like any
+  other target. The flag covers every address, because listing addresses
+  would not fit contact links from data.
+- **B. Always allowed.** Simpler, and common on the web. The argument for it:
+  the user sees the mail before it is sent. Against it: `punk.toml` would
+  not say that the app can start mail.
 
 #### Where images come from
 
@@ -786,7 +797,7 @@ always, and enforced by the page's policy.
 
 ### Decision
 
-Options A, A and A.
+Options A for each of the four choices (`mailto:` behind a flag).
 
 #### API (`Element`, as in elm-ui)
 
@@ -807,14 +818,36 @@ and one in the shim (`browser.mjs`), with the same table of cases tested in
 both. A URL is at most 2048 bytes with no control characters, spaces,
 backslashes or `<`, `>`, `"`, `'` and `` ` ``.
 
+The check looks at the URL twice: as written, and as the browser resolves
+it (`new URL(raw, location.href)`). Both must pass, and the shim writes the
+resolved `href` or `src`, not the raw text, so what was checked is what the
+browser gets. A scheme is compared in lower case (`HTTPS://` is `https:`),
+and an absolute URL must start with `scheme://`: `https:evil.example`
+(no slashes), `//evil.example`, `/\evil.example` and percent-encoded
+slashes at the start of a path (`/%2F%2Fevil.example`) are refused, because
+browsers read some of them as another host.
+
 | URL | `link` / `newTabLink` | `image` |
 |-----|-----------------------|---------|
 | `#...` (a fragment route, [ADR 0030](0030-browser-effects.md)) | yes | no |
-| a relative path (`about.html`, `/help`, `?q=1`), no `..` segment | yes | only under `assets/` (`assets/flags/nl.svg`) |
+| a relative path (`about.html`, `/help`, `?q=1`), no `..` segment, resolving to the page's own origin | yes | only `assets/...` without a leading `/` (`assets/flags/nl.svg`) |
 | `https://host[:port]/...` | if its origin is in `[capabilities.links] allow` | if its origin is in `[capabilities.images] allow` |
 | `http://localhost`, `127.0.0.1`, `[::1]` (development) | if listed | if listed |
-| `mailto:...` | yes | no |
-| anything else (`javascript:`, `data:`, `blob:`, `file:`, `vbscript:`, `//host`, other schemes) | no | no |
+| `mailto:...` | only with `mailto = true` under `[capabilities.links]` | no |
+| anything else (`javascript:`, `data:`, `blob:`, `file:`, `vbscript:`, `//host`, `https:host` without `//`, `/\host`, `/%2F%2Fhost`, other schemes) | no | no |
+
+Cases in the shared table include, besides the rows above: `HTTPS://Allowed.example/x` (allowed, normalized), `https:evil.example`,
+`//evil.example`, `/\evil.example`, `/%2F%2Fevil.example`,
+`java\tscript:x`, ` javascript:x` (leading space), `assets/../secret.png`
+and `/assets/x.png` for an image (refused: an image path has no leading
+`/`, so it works whatever path the app is served under).
+
+**Relative links leave the app's document.** A link to `about.html` or
+`/help` loads another page from the same origin. The app has no say over
+that page: the static host must serve it, and if it doesn't, the user gets
+the host's 404. Only a fragment link (`#/...`) stays inside the app. The
+docs and the skill say so, and recommend fragment routes for the app's own
+screens.
 
 - The **compiler** checks every literal URL (the record field `url` or `src`
   that is a string literal). A URL outside the rules is P501, as an HTTP
@@ -837,6 +870,7 @@ dir = "assets"                      # copied to build/assets/
 
 [capabilities.links]
 allow = ["https://en.wikipedia.org"]
+mailto = true                       # mailto: links
 
 [capabilities.images]
 allow = ["https://crests.example.com"]
@@ -852,7 +886,8 @@ script, so it is allowed.
 
 #### Web renderer
 
-- `link` is an `<a href>` with `referrerpolicy="no-referrer"`. `newTabLink`
+- `link` is an `<a href>` with `referrerpolicy="no-referrer"`; its `href` is
+  the resolved URL that passed the check. `newTabLink`
   adds `target="_blank"` and `rel="noopener noreferrer"`.
 - A fragment link changes the fragment, so `Nav.onFragment` sees it as it
   sees the back button.

@@ -1,0 +1,72 @@
+module Renderer exposing (Renderer, render)
+
+{-| Turns the blocks of `Block.parse` into a view: `Element msg` in an
+app, or anything else (#366). The package can't make an `Element` itself,
+since a package doesn't see the platform, so the app says how each kind of
+block and run looks:
+
+    import Markdown.Block as Markdown
+    import Markdown.Renderer as Renderer
+
+    renderer : Renderer.Renderer (Element msg)
+    renderer =
+        { heading = fn level children = Element.paragraph [Font.size (28 - 4 * level), Font.bold] children
+        , paragraph = fn children = Element.paragraph [] children
+        , ...
+        , inline = fn run = Element.el (if run.strong then [Font.bold] else []) (Element.text run.text)
+        }
+
+    Element.column [Element.spacing 12] (Renderer.render renderer (Markdown.parse text))
+
+The view only holds what the renderer makes: text stays text, so a
+document can't add markup, script or style to a page.
+-}
+
+import Block exposing (Block(..), Inline)
+
+
+{-| How each kind of block looks, given its children's views.
+`codeBlock` gets the language (empty when none) and the code; a list
+gets one list of views per item; `inline` makes one run of text.
+-}
+type alias Renderer view =
+    { heading : Int -> List view -> view
+    , paragraph : List view -> view
+    , codeBlock : Str -> Str -> view
+    , blockQuote : List view -> view
+    , bulletList : List (List view) -> view
+    , orderedList : Int -> List (List view) -> view
+    , thematicBreak : view
+    , inline : Inline -> view
+    }
+
+
+{-| The view of each block, in order. -}
+render : Renderer view -> List Block -> List view
+render renderer blocks =
+    List.map (fn b = block renderer b) blocks
+
+
+block : Renderer view -> Block -> view
+block renderer b =
+    case b of
+        Heading level runs ->
+            renderer.heading level (List.map renderer.inline runs)
+
+        Paragraph runs ->
+            renderer.paragraph (List.map renderer.inline runs)
+
+        CodeBlock language code ->
+            renderer.codeBlock language code
+
+        BlockQuote inner ->
+            renderer.blockQuote (render renderer inner)
+
+        BulletList items ->
+            renderer.bulletList (List.map (fn item = render renderer item) items)
+
+        OrderedList first items ->
+            renderer.orderedList first (List.map (fn item = render renderer item) items)
+
+        ThematicBreak ->
+            renderer.thematicBreak

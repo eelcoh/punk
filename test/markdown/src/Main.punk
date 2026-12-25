@@ -1,0 +1,107 @@
+module Main exposing (main!)
+
+{-| The tests of the markdown package (packages/markdown, #366): what
+`Block.parse` makes of each kind of block and run, and of text that is
+only almost Markdown. `punk test test/markdown/src/Main.punk` runs them.
+-}
+
+import Platform.Stdout as Stdout
+import Markdown.Block as Markdown exposing (Block(..), Inline)
+import Markdown.Renderer as Renderer
+
+
+main! _ =
+    Stdout.line! (md "# Hi\n\nSome *words*.")
+
+
+-- A renderer to text, so a test can say what a document became in one line.
+text : Renderer.Renderer Str
+text =
+    { heading = fn level children = "h${String.fromInt level}(${String.concat children})"
+    , paragraph = fn children = "p(${String.concat children})"
+    , codeBlock = fn language code = "code[${language}](${code})"
+    , blockQuote = fn children = "quote(${String.join " " children})"
+    , bulletList = fn items = "ul(${String.join " | " (List.map (fn item = String.join " " item) items)})"
+    , orderedList = fn first items = "ol${String.fromInt first}(${String.join " | " (List.map (fn item = String.join " " item) items)})"
+    , thematicBreak = "hr"
+    , inline = run
+    }
+
+
+run : Inline -> Str
+run r =
+    styled =
+        if r.code then
+            "`${r.text}`"
+
+        else if r.strong && r.emphasis then
+            "<bi>${r.text}</bi>"
+
+        else if r.strong then
+            "<b>${r.text}</b>"
+
+        else if r.emphasis then
+            "<i>${r.text}</i>"
+
+        else
+            r.text
+
+    case r.link of
+        Just url ->
+            "[${styled}->${url}]"
+
+        Nothing ->
+            styled
+
+
+md : Str -> Str
+md source =
+    String.join " " (Renderer.render text (Markdown.parse source))
+
+
+expect md "" == ""
+expect md "Just text." == "p(Just text.)"
+expect md "one\ntwo\n\nthree" == "p(one two) p(three)"
+expect md "# One\n## Two\n###### Six\n####### Seven" == "h1(One) h2(Two) h6(Six) p(####### Seven)"
+expect md "#hashtag" == "p(#hashtag)"
+expect md "## Closed ##" == "h2(Closed)"
+expect md "Title\n=====\n\nSub\n---" == "h1(Title) h2(Sub)"
+expect md "*em* and _em_ and **strong** and __strong__" == "p(<i>em</i> and <i>em</i> and <b>strong</b> and <b>strong</b>)"
+expect md "**bold *both* bold**" == "p(<b>bold </b><bi>both</bi><b> bold</b>)"
+expect md "snake_case_name and 2 * 3 * 4" == "p(snake_case_name and 2 * 3 * 4)"
+expect md "**not closed" == "p(**not closed)"
+expect md "a `code *not em*` b" == "p(a `code *not em*` b)"
+expect md "``a ` b``" == "p(`a ` b`)"
+expect md "`not closed" == "p(`not closed)"
+expect md "[punk](https://example.com/punk) site" == "p([punk->https://example.com/punk] site)"
+expect md "[*em* link](/a \"Title\")" == "p([<i>em</i>->/a][ link->/a])"
+expect md "<https://example.com> and <b>tag</b>" == "p([https://example.com->https://example.com] and <b>tag</b>)"
+expect md "![alt text](cat.png)" == "p(alt text)"
+expect md "[no link] here" == "p([no link] here)"
+expect md "\\*not em\\* and \\[x\\]" == "p(*not em* and [x])"
+expect md "&lt;script&gt; &amp; &copy;" == "p(<script> & &copy;)"
+expect md "```elm\nx = 1\n\ny = 2\n```\nafter" == "code[elm](x = 1\n\ny = 2) p(after)"
+expect md "~~~\nnot closed" == "code[](not closed)"
+expect md "  ```\n  indented\n    more\n  ```" == "code[](indented\n  more)"
+expect md "---\n***\n_ _ _" == "hr hr hr"
+expect md "> quoted\n> more\nlazy\n\nout" == "quote(p(quoted more lazy)) p(out)"
+expect md "> # Head\n> > inner" == "quote(h1(Head) quote(p(inner)))"
+expect md "- one\n- two\n* three" == "ul(p(one) | p(two)) ul(p(three))"
+expect md "- one\n  more\n\n  second\n- two\nlazy" == "ul(p(one more) p(second) | p(two lazy))"
+expect md "- a\n  - b\n  - c\n- d" == "ul(p(a) ul(p(b) | p(c)) | p(d))"
+expect md "3. three\n4. four" == "ol3(p(three) | p(four))"
+expect md "1) one\n2. two" == "ol1(p(one)) ol2(p(two))"
+expect md "The year\n2024. was long" == "p(The year 2024. was long)"
+expect md "Text\n1. starts a list" == "p(Text) ol1(p(starts a list))"
+expect md "-not a list" == "p(-not a list)"
+expect md "a\r\nb" == "p(a b)"
+
+
+-- Hostile input: nesting stops at 16 levels, and runs of brackets,
+-- stars and backticks with no closer stay text.
+expect String.contains "quote(p(> > > > deep))" (md (String.repeat 20 "> " ++ "deep"))
+expect String.contains "ul(p(- - - deep))" (md (String.concat (List.map (fn n = String.repeat (2 * n) " " ++ "- \n") (List.range 0 15)) ++ String.repeat 32 " " ++ "- - - deep"))
+expect String.length (md (String.repeat 3000 "[")) == 3003
+expect String.length (md (String.repeat 3000 "*a ")) == 9002
+expect String.length (md (String.repeat 3000 "`a")) == 6003
+expect String.length (md (String.repeat 40 "**a " ++ "b")) > 0

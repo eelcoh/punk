@@ -1,0 +1,1257 @@
+module Block exposing (Block(..), Inline, parse)
+
+
+{-| Markdown as data: `parse` reads a CommonMark subset into blocks, and
+`Renderer.render` turns them into a view (#366).
+
+    import Markdown.Block as Markdown
+
+    Markdown.parse "# Hi\n\nSome *words*."
+    -- [ Heading 1 [ { text = "Hi", ... } ]
+    --   , Paragraph [ { text = "Some ", ... }, { text = "words", emphasis = True, ... }, ... ] ]
+
+What it reads: paragraphs, ATX headings (`#` to `######`) and setext
+headings (a line of `===` or `---` under one), `*emphasis*` and
+`_emphasis_`, `**strong**` and `__strong__`, `` `code` ``, links
+(`[text](url)` and `<https://...>`), fenced code blocks (```` ``` ```` or
+`~~~`, with a language), block quotes, bullet lists (`-`, `*`, `+`),
+ordered lists (`1.` or `1)`), thematic breaks, backslash escapes and the
+entities `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&#39;` and `&nbsp;` (as a space).
+
+What it doesn't: HTML (shown as the text it is), images (their text is
+shown), reference links, indented code blocks, tables and hard line
+breaks (a line break is a space). Any text parses: what isn't Markdown is
+text. Quotes and lists nest 16 deep and emphasis and links 16 deep; deeper
+is text, so a hostile input can't exhaust the stack.
+-}
+
+{-| A block of a Markdown document. A list item is a list of blocks. -}
+type Block
+    = Heading Int (List Inline)
+    | Paragraph (List Inline)
+    | CodeBlock Str Str
+    | BlockQuote (List Block)
+    | BulletList (List (List Block))
+    | OrderedList Int (List (List Block))
+    | ThematicBreak
+
+
+{-| A run of text in one style. `link` is the link's address, as written;
+whether and how to show it is the renderer's. Emphasis in a link, or a
+link in strong text, is one run with both.
+-}
+type alias Inline =
+    { text : Str
+    , emphasis : Bool
+    , strong : Bool
+    , code : Bool
+    , link : Maybe Str
+    }
+
+
+{-| Reads Markdown. -}
+parse : Str -> List Block
+parse text =
+    text
+        |> String.replace "\r\n" "\n"
+        |> String.replace "\r" "\n"
+        |> String.replace "\t" "    "
+        |> String.split "\n"
+        |> blocks 0
+
+
+-- How deep quotes, lists, emphasis and links nest.
+maxDepth : U64
+maxDepth =
+    16
+
+
+-- Bytes ---------------------------------------------------------------------
+
+-- The byte at `i`, or 0 past the end.
+at : List U8 -> U64 -> U8
+at bytes i =
+    case List.get i bytes of
+        Ok b ->
+            b
+
+        Err _ ->
+            0
+
+
+-- The first index from `i` that isn't a space.
+spaces : List U8 -> U64 -> U64
+spaces bytes i =
+    if at bytes i == ' ' then
+        spaces bytes (i + 1)
+
+    else
+        i
+
+
+-- The first index from `i` that isn't `b`.
+runEnd : List U8 -> U64 -> U8 -> U64
+runEnd bytes i b =
+    if i < List.len bytes && at bytes i == b then
+        runEnd bytes (i + 1) b
+
+    else
+        i
+
+
+-- The bytes from `from` up to `to`, as text. Cuts fall next to ASCII, so
+-- the text stays valid UTF-8.
+slice : List U8 -> U64 -> U64 -> Str
+slice bytes from to =
+    if to <= from then
+        ""
+
+    else
+        case Str.fromUtf8 (List.sublist { start = from, len = to - from } bytes) of
+            Ok s ->
+                s
+
+            Err _ ->
+                ""
+
+
+-- `line` without its first `n` bytes (spaces, or a marker and its space).
+dropBytes : U64 -> Str -> Str
+dropBytes n line =
+    bytes =
+        Str.toUtf8 line
+
+    slice bytes n (List.len bytes)
+
+
+isDigit : U8 -> Bool
+isDigit b =
+    b >= '0' && b <= '9'
+
+
+isSpace : U8 -> Bool
+isSpace b =
+    b == ' ' || b == '\n' || b == 0
+
+
+isAlphaNum : U8 -> Bool
+isAlphaNum b =
+    isDigit b || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b >= 128
+
+
+isPunctuation : U8 -> Bool
+isPunctuation b =
+    (b >= '!' && b <= '/')
+        || (b >= ':' && b <= '@')
+        || (b >= '[' && b <= '`')
+        || (b >= '{' && b <= '~')
+
+
+isBlank : Str -> Bool
+isBlank line =
+    String.trim line == ""
+
+
+indentOf : Str -> U64
+indentOf line =
+    spaces (Str.toUtf8 line) 0
+
+
+-- How a line starts ---------------------------------------------------------
+
+type Start
+    = Fence U8 U64 U64 Str
+    | Atx U64 Str
+    | Rule
+    | Quote
+    | Bullet U8 U64 Bool
+    | Ordered Int U8 U64 Bool
+    | Plain
+
+
+-- What block a line starts. A list marker's column is where its content
+-- starts; the Bool says whether the item has text on the marker's line.
+start : Str -> Start
+start line =
+    bytes =
+        Str.toUtf8 line
+
+    i =
+        spaces bytes 0
+
+    b =
+        at bytes i
+
+    if i > 3 || i >= List.len bytes then
+        Plain
+
+    else if b == '`' || b == '~' then
+        fence bytes i b
+
+    else if b == '#' then
+        atx bytes i
+
+    else if isRule bytes i then
+        Rule
+
+    else if b == '>' then
+        Quote
+
+    else if b == '-' || b == '*' || b == '+' then
+        bullet bytes i b
+
+    else if isDigit b then
+        ordered bytes i
+
+    else
+        Plain
+
+
+fence : List U8 -> U64 -> U8 -> Start
+fence bytes i b =
+    end =
+        runEnd bytes i b
+
+    info =
+        String.trim (slice bytes end (List.len bytes))
+
+    if end - i < 3 then
+        Plain
+
+    else if b == '`' && List.contains '`' (Str.toUtf8 info) then
+        Plain
+
+    else
+        Fence b (end - i) i (firstWord info)
+
+
+firstWord : Str -> Str
+firstWord text =
+    case List.head (String.split " " text) of
+        Just word ->
+            word
+
+        Nothing ->
+            ""
+
+
+atx : List U8 -> U64 -> Start
+atx bytes i =
+    end =
+        runEnd bytes i '#'
+
+    if end - i > 6 then
+        Plain
+
+    else if end < List.len bytes && at bytes end != ' ' then
+        Plain
+
+    else
+        Atx (end - i) (headingText (slice bytes end (List.len bytes)))
+
+
+-- A heading's text without a closing run of `#` (one after a space).
+headingText : Str -> Str
+headingText text =
+    trimmed =
+        Str.toUtf8 (String.trim text)
+
+    end =
+        hashesFrom trimmed (List.len trimmed)
+
+    if end == 0 then
+        ""
+
+    else if at trimmed (end - 1) == ' ' then
+        String.trim (slice trimmed 0 end)
+
+    else
+        String.trim (slice trimmed 0 (List.len trimmed))
+
+
+-- Where a run of `#` that ends the bytes starts.
+hashesFrom : List U8 -> U64 -> U64
+hashesFrom bytes end =
+    if end > 0 && at bytes (end - 1) == '#' then
+        hashesFrom bytes (end - 1)
+
+    else
+        end
+
+
+-- Three or more of one of `-`, `*` and `_`, with spaces between.
+isRule : List U8 -> U64 -> Bool
+isRule bytes i =
+    b =
+        at bytes i
+
+    (b == '-' || b == '*' || b == '_') && ruleCount bytes i b 0 >= 3
+
+
+ruleCount : List U8 -> U64 -> U8 -> U64 -> U64
+ruleCount bytes i b n =
+    if i >= List.len bytes then
+        n
+
+    else if at bytes i == b then
+        ruleCount bytes (i + 1) b (n + 1)
+
+    else if at bytes i == ' ' then
+        ruleCount bytes (i + 1) b n
+
+    else
+        0
+
+
+bullet : List U8 -> U64 -> U8 -> Start
+bullet bytes i b =
+    after =
+        i + 1
+
+    if after >= List.len bytes then
+        Bullet b (after + 1) False
+
+    else if at bytes after == ' ' then
+        Bullet b (contentColumn bytes after) True
+
+    else
+        Plain
+
+
+ordered : List U8 -> U64 -> Start
+ordered bytes i =
+    end =
+        digitsEnd bytes i
+
+    delimiter =
+        at bytes end
+
+    number =
+        case I64.fromStr (slice bytes i end) of
+            Ok n ->
+                n
+
+            Err _ ->
+                1
+
+    if end - i > 9 || (delimiter != '.' && delimiter != ')') then
+        Plain
+
+    else if end + 1 >= List.len bytes then
+        Ordered number delimiter (end + 1) False
+
+    else if at bytes (end + 1) == ' ' then
+        Ordered number delimiter (contentColumn bytes (end + 1)) True
+
+    else
+        Plain
+
+
+digitsEnd : List U8 -> U64 -> U64
+digitsEnd bytes i =
+    if isDigit (at bytes i) then
+        digitsEnd bytes (i + 1)
+
+    else
+        i
+
+
+-- After a marker, at the space after it: one to four spaces belong to the
+-- marker; with more, the content starts after the first.
+contentColumn : List U8 -> U64 -> U64
+contentColumn bytes i =
+    end =
+        spaces bytes i
+
+    if end - i > 4 || end >= List.len bytes then
+        i + 1
+
+    else
+        end
+
+
+-- Blocks --------------------------------------------------------------------
+
+blocks : U64 -> List Str -> List Block
+blocks depth lines =
+    collect depth lines 0 []
+
+
+collect : U64 -> List Str -> U64 -> List Block -> List Block
+collect depth lines i acc =
+    case List.get i lines of
+        Err _ ->
+            acc
+
+        Ok line ->
+            if isBlank line then
+                collect depth lines (i + 1) acc
+
+            else
+                (block, next) =
+                    blockAt depth lines i line
+
+                collect depth lines next (List.append block acc)
+
+
+-- The block that starts at line `i`, and the line after it.
+blockAt : U64 -> List Str -> U64 -> Str -> (Block, U64)
+blockAt depth lines i line =
+    nested =
+        depth < maxDepth
+
+    case start line of
+        Fence b n indent info ->
+            codeBlock lines (i + 1) b n indent info []
+
+        Atx level text ->
+            (Heading (U64.toI64Wrap level) (inlines text), i + 1)
+
+        Rule ->
+            (ThematicBreak, i + 1)
+
+        Quote ->
+            if nested then
+                quote depth lines i []
+
+            else
+                paragraph lines i []
+
+        Bullet b column _ ->
+            if nested then
+                list depth lines i (sameBullet b) column [] []
+
+            else
+                paragraph lines i []
+
+        Ordered number delimiter column _ ->
+            if nested then
+                (items, next) =
+                    listItems depth lines i (sameOrdered delimiter) column [] []
+
+                (OrderedList number items, next)
+
+            else
+                paragraph lines i []
+
+        Plain ->
+            paragraph lines i []
+
+
+codeBlock : List Str -> U64 -> U8 -> U64 -> U64 -> Str -> List Str -> (Block, U64)
+codeBlock lines i b n indent info body =
+    case List.get i lines of
+        Err _ ->
+            (CodeBlock info (Str.joinWith "\n" body), i)
+
+        Ok line ->
+            if closesFence line b n then
+                (CodeBlock info (Str.joinWith "\n" body), i + 1)
+
+            else
+                codeBlock
+                    lines
+                    (i + 1)
+                    b
+                    n
+                    indent
+                    info
+                    (List.append
+                        (dropBytes (min indent (indentOf line)) line)
+                        body
+                    )
+
+
+closesFence : Str -> U8 -> U64 -> Bool
+closesFence line b n =
+    bytes =
+        Str.toUtf8 line
+
+    i =
+        spaces bytes 0
+
+    end =
+        runEnd bytes i b
+
+    i <= 3 && end - i >= n && spaces bytes end >= List.len bytes
+
+
+-- A paragraph runs until a blank line or another block. A line of `===` or
+-- `---` under it makes it a heading.
+paragraph : List Str -> U64 -> List Str -> (Block, U64)
+paragraph lines i text =
+    done =
+        Paragraph (inlines (Str.joinWith "\n" text))
+
+    case List.get i lines of
+        Err _ ->
+            (done, i)
+
+        Ok line ->
+            if List.isEmpty text then
+                paragraph lines (i + 1) [String.trim line]
+
+            else if isBlank line then
+                (done, i)
+
+            else
+                case setext line of
+                    Just level ->
+                        ( Heading level (inlines (Str.joinWith "\n" text))
+                        , i + 1
+                        )
+
+                    Nothing ->
+                        if interrupts line then
+                            (done, i)
+
+                        else
+                            paragraph
+                                lines
+                                (i + 1)
+                                (List.append (String.trim line) text)
+
+
+setext : Str -> Maybe Int
+setext line =
+    bytes =
+        Str.toUtf8 line
+
+    i =
+        spaces bytes 0
+
+    b =
+        at bytes i
+
+    end =
+        runEnd bytes i b
+
+    if i <= 3
+        && (b == '=' || b == '-')
+        && spaces bytes end >= List.len bytes
+    then
+        if b == '=' then
+            Just 1
+
+        else
+            Just 2
+
+    else
+        Nothing
+
+
+-- Whether a line ends a paragraph: an ordered list interrupts one only when
+-- it starts at 1, and no list item interrupts one without text.
+interrupts : Str -> Bool
+interrupts line =
+    case start line of
+        Plain ->
+            False
+
+        Bullet _ _ text ->
+            text
+
+        Ordered number _ _ text ->
+            text && number == 1
+
+        _ ->
+            True
+
+
+-- Quotes --------------------------------------------------------------------
+
+quote : U64 -> List Str -> U64 -> List Str -> (Block, U64)
+quote depth lines i inner =
+    done =
+        BlockQuote (blocks (depth + 1) inner)
+
+    case List.get i lines of
+        Err _ ->
+            (done, i)
+
+        Ok line ->
+            case start line of
+                Quote ->
+                    quote depth lines (i + 1) (List.append (unquote line) inner)
+
+                Plain ->
+                    if isBlank line
+                        || List.isEmpty inner
+                        || isBlank (lastOr "" inner)
+                    then
+                        (done, i)
+
+                    else
+                        -- A lazy line goes on the quote's paragraph.
+                        quote depth lines (i + 1) (List.append line inner)
+
+                _ ->
+                    (done, i)
+
+
+-- A quoted line without its `>` and the space after it.
+unquote : Str -> Str
+unquote line =
+    bytes =
+        Str.toUtf8 line
+
+    i =
+        spaces bytes 0
+
+    if at bytes (i + 1) == ' ' then
+        slice bytes (i + 2) (List.len bytes)
+
+    else
+        slice bytes (i + 1) (List.len bytes)
+
+
+lastOr : Str -> List Str -> Str
+lastOr default xs =
+    case List.last xs of
+        Ok x ->
+            x
+
+        Err _ ->
+            default
+
+
+-- Lists ---------------------------------------------------------------------
+
+sameBullet : U8 -> Start -> Maybe U64
+sameBullet b s =
+    case s of
+        Bullet other column _ ->
+            if other == b then
+                Just column
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+sameOrdered : U8 -> Start -> Maybe U64
+sameOrdered delimiter s =
+    case s of
+        Ordered _ other column _ ->
+            if other == delimiter then
+                Just column
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+list : U64 -> List Str -> U64 -> (Start -> Maybe U64) -> U64 -> List Str -> List (List Block) -> (Block, U64)
+list depth lines i marker column item items =
+    (all, next) =
+        listItems depth lines i marker column item items
+
+    (BulletList all, next)
+
+
+-- The items of a list from line `i`, the first line of an item. `marker`
+-- says whether a line starts another item of the same list, and where its
+-- content starts.
+listItems : U64 -> List Str -> U64 -> (Start -> Maybe U64) -> U64 -> List Str -> List (List Block) -> (List (List Block), U64)
+listItems depth lines i marker column item items =
+    case List.get i lines of
+        Err _ ->
+            (List.append (blocks (depth + 1) item) items, i)
+
+        Ok line ->
+            if List.isEmpty item then
+                -- The first line of an item: its marker's line.
+                listItems
+                    depth
+                    lines
+                    (i + 1)
+                    marker
+                    column
+                    [dropBytes column line]
+                    items
+
+            else if isBlank line then
+                if continues lines (i + 1) marker column then
+                    listItems
+                        depth
+                        lines
+                        (i + 1)
+                        marker
+                        column
+                        (List.append "" item)
+                        items
+
+                else
+                    (List.append (blocks (depth + 1) item) items, i)
+
+            else if indentOf line >= column then
+                listItems
+                    depth
+                    lines
+                    (i + 1)
+                    marker
+                    column
+                    (List.append (dropBytes column line) item)
+                    items
+
+            else
+                case marker (start line) of
+                    Just next ->
+                        listItems
+                            depth
+                            lines
+                            i
+                            marker
+                            next
+                            []
+                            (List.append (blocks (depth + 1) item) items)
+
+                    Nothing ->
+                        if start line == Plain
+                            && not (isBlank (lastOr "" item))
+                        then
+                            -- A lazy line goes on the item's paragraph.
+                            listItems
+                                depth
+                                lines
+                                (i + 1)
+                                marker
+                                column
+                                (List.append (String.trim line) item)
+                                items
+
+                        else
+                            (List.append (blocks (depth + 1) item) items, i)
+
+
+-- After blank lines, whether the list goes on: the next line that isn't
+-- blank is indented into the item, or starts another item.
+continues : List Str -> U64 -> (Start -> Maybe U64) -> U64 -> Bool
+continues lines i marker column =
+    case List.get i lines of
+        Err _ ->
+            False
+
+        Ok line ->
+            if isBlank line then
+                continues lines (i + 1) marker column
+
+            else
+                indentOf line >= column || marker (start line) != Nothing
+
+
+-- Inlines -------------------------------------------------------------------
+
+plain : Inline
+plain =
+    { text = ""
+    , emphasis = False
+    , strong = False
+    , code = False
+    , link = Nothing
+    }
+
+
+inlines : Str -> List Inline
+inlines text =
+    scan 0 plain (Str.toUtf8 text) 0 [] []
+
+
+-- Reads `bytes` from `i` in `style`, with the text so far in `buf` and the
+-- runs so far in `out`.
+scan : U64 -> Inline -> List U8 -> U64 -> List U8 -> List Inline -> List Inline
+scan depth style bytes i buf out =
+    b =
+        at bytes i
+
+    if i >= List.len bytes then
+        flush style buf out
+
+    else if b == '\\' && isPunctuation (at bytes (i + 1)) then
+        scan depth style bytes (i + 2) (List.append (at bytes (i + 1)) buf) out
+
+    else if b == '\n' then
+        scan depth style bytes (i + 1) (List.append ' ' (trimEnd buf)) out
+
+    else if b == '`' then
+        codeSpan depth style bytes i buf out
+
+    else if (b == '*' || b == '_') && depth < maxDepth then
+        emphasis depth style bytes i buf out
+
+    else if b == '[' && depth < maxDepth then
+        link depth style bytes i (i + 1) buf out
+
+    else if b == '!' && at bytes (i + 1) == '[' && depth < maxDepth then
+        -- An image: its text, as text.
+        link depth style bytes i (i + 2) buf out
+
+    else if b == '<' then
+        autolink depth style bytes i buf out
+
+    else if b == '&' then
+        entity depth style bytes i buf out
+
+    else
+        scan depth style bytes (i + 1) (List.append b buf) out
+
+
+-- The runs with the text in `buf` added, in `style`.
+flush : Inline -> List U8 -> List Inline -> List Inline
+flush style buf out =
+    if List.isEmpty buf then
+        out
+
+    else
+        case Str.fromUtf8 buf of
+            Ok text ->
+                List.append { style | text = text } out
+
+            Err _ ->
+                out
+
+
+trimEnd : List U8 -> List U8
+trimEnd buf =
+    case List.last buf of
+        Ok ' ' ->
+            trimEnd (List.dropLast 1 buf)
+
+        _ ->
+            buf
+
+
+codeSpan : U64 -> Inline -> List U8 -> U64 -> List U8 -> List Inline -> List Inline
+codeSpan depth style bytes i buf out =
+    end =
+        runEnd bytes i '`'
+
+    n =
+        end - i
+
+    case closingTicks bytes end n of
+        Just close ->
+            content =
+                String.replace "\n" " " (slice bytes end close)
+
+            trimmed =
+                if String.length content >= 2
+                    && String.startsWith " " content
+                    && String.endsWith " " content
+                    && String.trim content != ""
+                then
+                    String.slice 1 (String.length content - 1) content
+
+                else
+                    content
+
+            scan
+                depth
+                style
+                bytes
+                (close + n)
+                []
+                (List.append
+                    { style | text = trimmed, code = True }
+                    (flush style buf out)
+                )
+
+        Nothing ->
+            scan
+                depth
+                style
+                bytes
+                end
+                (buf ++ List.sublist { start = i, len = n } bytes)
+                out
+
+
+-- Where a run of exactly `n` backticks starts, from `i`.
+closingTicks : List U8 -> U64 -> U64 -> Maybe U64
+closingTicks bytes i n =
+    if i >= List.len bytes then
+        Nothing
+
+    else if at bytes i == '`' then
+        end =
+            runEnd bytes i '`'
+
+        if end - i == n then
+            Just i
+
+        else
+            closingTicks bytes end n
+
+    else
+        closingTicks bytes (i + 1) n
+
+
+-- `*`, `**`, `_` or `__`: emphasis or strong, when a closer follows.
+emphasis : U64 -> Inline -> List U8 -> U64 -> List U8 -> List Inline -> List Inline
+emphasis depth style bytes i buf out =
+    b =
+        at bytes i
+
+    end =
+        runEnd bytes i b
+
+    double =
+        end - i >= 2
+
+    width =
+        if double then
+            2
+
+        else
+            1
+
+    opens =
+        not (isSpace (at bytes (i + width)))
+            && (b == '*' || i == 0 || not (isAlphaNum (at bytes (i - 1))))
+
+    closer =
+        if opens then
+            findCloser bytes (i + width) b width
+
+        else
+            Nothing
+
+    case closer of
+        Just close ->
+            inner =
+                if double then
+                    { style | strong = True }
+
+                else
+                    { style | emphasis = True }
+
+            content =
+                List.sublist
+                    { start = i + width
+                    , len = close - (i + width)
+                    }
+                    bytes
+
+            scan
+                depth
+                style
+                bytes
+                (close + width)
+                []
+                (flush style buf out ++ scan (depth + 1) inner content 0 [] [])
+
+        Nothing ->
+            if double && opens then
+                -- `**` without a closer may still open a single one.
+                case findCloser bytes (i + 1) b 1 of
+                    Just _ ->
+                        scan depth style bytes (i + 1) (List.append b buf) out
+
+                    Nothing ->
+                        scan
+                            depth
+                            style
+                            bytes
+                            end
+                            (buf ++ List.sublist { start = i, len = end - i } bytes)
+                            out
+
+            else
+                scan
+                    depth
+                    style
+                    bytes
+                    end
+                    (buf ++ List.sublist { start = i, len = end - i } bytes)
+                    out
+
+
+-- Where a closing run of `width` of `b` starts: after text that isn't a
+-- space, and for `_` not inside a word. A single closer skips runs of two
+-- or more, which are another emphasis.
+findCloser : List U8 -> U64 -> U8 -> U64 -> Maybe U64
+findCloser bytes i b width =
+    if i >= List.len bytes then
+        Nothing
+
+    else if at bytes i == '\\' then
+        findCloser bytes (i + 2) b width
+
+    else if at bytes i == '`' then
+        end =
+            runEnd bytes i '`'
+
+        case closingTicks bytes end (end - i) of
+            Just close ->
+                findCloser bytes (close + (end - i)) b width
+
+            Nothing ->
+                findCloser bytes end b width
+
+    else if at bytes i == b then
+        end =
+            runEnd bytes i b
+
+        run =
+            end - i
+
+        closes =
+            i > 0
+                && not (isSpace (at bytes (i - 1)))
+                && (b == '*' || not (isAlphaNum (at bytes (i + width))))
+
+        if closes && run == width then
+            Just i
+
+        else if closes && width == 2 && run == 3 then
+            Just i
+
+        else
+            findCloser bytes end b width
+
+    else
+        findCloser bytes (i + 1) b width
+
+
+-- `[text](url)`, from `i` at the `[` (or `!`), with the text from `from`.
+link : U64 -> Inline -> List U8 -> U64 -> U64 -> List U8 -> List Inline -> List Inline
+link depth style bytes i from buf out =
+    image =
+        at bytes i == '!'
+
+    case closingBracket bytes from 0 of
+        Just close ->
+            if at bytes (close + 1) == '(' then
+                case destination bytes (close + 2) of
+                    Just (url, after) ->
+                        inner =
+                            if image then
+                                style
+
+                            else
+                                { style | link = Just url }
+
+                        content =
+                            List.sublist
+                                { start = from
+                                , len = close - from
+                                }
+                                bytes
+
+                        scan
+                            depth
+                            style
+                            bytes
+                            after
+                            []
+                            (flush style buf out ++ scan (depth + 1) inner content 0 [] [])
+
+                    Nothing ->
+                        scan
+                            depth
+                            style
+                            bytes
+                            from
+                            (buf ++ List.sublist { start = i, len = from - i } bytes)
+                            out
+
+            else
+                scan
+                    depth
+                    style
+                    bytes
+                    from
+                    (buf ++ List.sublist { start = i, len = from - i } bytes)
+                    out
+
+        Nothing ->
+            scan
+                depth
+                style
+                bytes
+                from
+                (buf ++ List.sublist { start = i, len = from - i } bytes)
+                out
+
+
+-- The `]` that closes a link's text, with brackets in it balanced.
+closingBracket : List U8 -> U64 -> U64 -> Maybe U64
+closingBracket bytes i open =
+    b =
+        at bytes i
+
+    if i >= List.len bytes then
+        Nothing
+
+    else if b == '\\' then
+        closingBracket bytes (i + 2) open
+
+    else if b == '[' then
+        closingBracket bytes (i + 1) (open + 1)
+
+    else if b == ']' then
+        if open == 0 then
+            Just i
+
+        else
+            closingBracket bytes (i + 1) (open - 1)
+
+    else
+        closingBracket bytes (i + 1) open
+
+
+-- A link's address in `(...)`, from just after the `(`: `<url>` or text
+-- without spaces, then an optional title in quotes, which is dropped.
+destination : List U8 -> U64 -> Maybe (Str, U64)
+destination bytes i =
+    start0 =
+        spaces bytes i
+
+    if at bytes start0 == '<' then
+        case findByte bytes (start0 + 1) '>' of
+            Just close ->
+                afterTitle bytes (close + 1) (slice bytes (start0 + 1) close)
+
+            Nothing ->
+                Nothing
+
+    else
+        end =
+            urlEnd bytes start0 0
+
+        afterTitle bytes end (slice bytes start0 end)
+
+
+urlEnd : List U8 -> U64 -> U64 -> U64
+urlEnd bytes i open =
+    b =
+        at bytes i
+
+    if i >= List.len bytes || isSpace b then
+        i
+
+    else if b == '(' then
+        urlEnd bytes (i + 1) (open + 1)
+
+    else if b == ')' then
+        if open == 0 then
+            i
+
+        else
+            urlEnd bytes (i + 1) (open - 1)
+
+    else
+        urlEnd bytes (i + 1) open
+
+
+afterTitle : List U8 -> U64 -> Str -> Maybe (Str, U64)
+afterTitle bytes i url =
+    j =
+        spaces bytes i
+
+    b =
+        at bytes j
+
+    if b == ')' then
+        Just (url, j + 1)
+
+    else if b == '"' || b == '\'' then
+        case findByte bytes (j + 1) b of
+            Just close ->
+                if at bytes (spaces bytes (close + 1)) == ')' then
+                    Just (url, spaces bytes (close + 1) + 1)
+
+                else
+                    Nothing
+
+            Nothing ->
+                Nothing
+
+    else
+        Nothing
+
+
+findByte : List U8 -> U64 -> U8 -> Maybe U64
+findByte bytes i b =
+    if i >= List.len bytes then
+        Nothing
+
+    else if at bytes i == b then
+        Just i
+
+    else
+        findByte bytes (i + 1) b
+
+
+-- `<https://example.com>` is a link to itself; any other `<` is text.
+autolink : U64 -> Inline -> List U8 -> U64 -> List U8 -> List Inline -> List Inline
+autolink depth style bytes i buf out =
+    case findByte bytes (i + 1) '>' of
+        Just close ->
+            url =
+                slice bytes (i + 1) close
+
+            if isAutolink url then
+                scan
+                    depth
+                    style
+                    bytes
+                    (close + 1)
+                    []
+                    (List.append
+                        { style | text = url, link = Just url }
+                        (flush style buf out)
+                    )
+
+            else
+                scan depth style bytes (i + 1) (List.append '<' buf) out
+
+        Nothing ->
+            scan depth style bytes (i + 1) (List.append '<' buf) out
+
+
+isAutolink : Str -> Bool
+isAutolink url =
+    (String.startsWith "https://" url || String.startsWith "http://" url || String.startsWith "mailto:" url)
+        && not (String.contains " " url)
+        && not (String.contains "<" url)
+
+
+entity : U64 -> Inline -> List U8 -> U64 -> List U8 -> List Inline -> List Inline
+entity depth style bytes i buf out =
+    named =
+        [ ("&amp;", "&")
+        , ("&lt;", "<")
+        , ("&gt;", ">")
+        , ("&quot;", "\"")
+        , ("&#39;", "'")
+        , ("&nbsp;", " ")
+        ]
+
+    found =
+        List.keepIf (fn (name, _) = startsWith bytes i name) named
+
+    case List.head found of
+        Just (name, char) ->
+            scan
+                depth
+                style
+                bytes
+                (i + List.len (Str.toUtf8 name))
+                (buf ++ Str.toUtf8 char)
+                out
+
+        Nothing ->
+            scan depth style bytes (i + 1) (List.append '&' buf) out
+
+
+startsWith : List U8 -> U64 -> Str -> Bool
+startsWith bytes i word =
+    want =
+        Str.toUtf8 word
+
+    List.sublist { start = i, len = List.len want } bytes == want

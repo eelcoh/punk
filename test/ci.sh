@@ -75,6 +75,10 @@ run_compiler() {
     sh test/browser.sh
     # The tutorial's web page: its expect tests (browser.sh clicks through it).
     (cd examples/tutorial/bookshelf && "$root/zig-out/bin/punk" test)
+    # The markdown package (#366): its tests, and the example that uses it
+    # (browser.sh draws it).
+    (cd test/markdown && "$root/zig-out/bin/punk" test)
+    (cd examples/markdown-preview && "$root/zig-out/bin/punk" test)
     sh test/capabilities-place.sh
     # Roc bugs punk works around must still crash Roc; a sync that fixes
     # one fails here, so the workaround can go (#439).

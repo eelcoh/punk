@@ -1,0 +1,6 @@
+[app]
+name = "markdown-preview"
+platform = "browser"
+
+[packages]
+Markdown = "markdown"

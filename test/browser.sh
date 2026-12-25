@@ -61,6 +61,7 @@ build test/browser/dialogs dialogs
 build test/browser/nav nav
 build test/browser/storage storage
 build test/browser/fonts fonts
+build examples/markdown-preview markdown
 build examples/tutorial/bookshelf bookshelf
 # A bare `Success` of the app's own type and of RemoteData in one module:
 # Roc picks each by its type. Built only.
@@ -111,6 +112,7 @@ cp "$work/reorder/build/app.wasm" "$site/reorder.wasm"
 cp "$work/dialogs/build/app.wasm" "$site/dialogs.wasm"
 cp "$work/nav/build/app.wasm" "$site/nav.wasm"
 cp "$work/storage/build/app.wasm" "$site/storage.wasm"
+cp "$work/markdown/build/app.wasm" "$site/markdown.wasm"
 grep -q 'storage: "punk:storage:"' "$work/storage/build/start.mjs" || fail "the storage fixture's start.mjs doesn't pass its prefix"
 grep -q "storage: null" "$work/counter/build/start.mjs" || fail "an app without storage = true gets a prefix in start.mjs"
 cp "$work/form/build/app.wasm" "$site/form.wasm"
@@ -176,7 +178,7 @@ case "$verdict" in
     *) fail "an inline <style> should be a style-src violation: $verdict" ;;
 esac
 
-for suite in basic form reorder dialogs inputs nested-edit layout text-inputs styling storage; do
+for suite in basic form reorder dialogs inputs nested-edit layout text-inputs styling storage markdown; do
     verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/page.html?suite=$suite" "$work/profile-$suite" 2> "$work/console.log") ||
         fail "$suite: $verdict
 $(cat "$work/console.log")"
@@ -198,4 +200,4 @@ verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/http-app/i
     fail "http: $verdict
 $(cat "$work/console.log")"
 size=$(wc -c < "$work/counter/build/app.wasm")
-echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, nested-edit, layout, text-inputs, styling and time, HTTP requests, fragment routes and scrolling, storage, the app's own fonts, the bookshelf example, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"
+echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, nested-edit, layout, text-inputs, styling and time, HTTP requests, fragment routes and scrolling, storage, the app's own fonts, Markdown, the bookshelf example, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"

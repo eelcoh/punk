@@ -94,13 +94,19 @@ headless Chrome.
    nothing. Values are text: store JSON with `E.encode 0` and decode it
    with `D.parse` when it comes back, and treat what comes back as input
    that may be old or wrong.
-10. **Fonts.** The page's own fonts are files in the project (download
+10. **Markdown.** For text with formatting (help, notes), add
+   `Markdown = "markdown"` under `[packages]`, `Markdown.parse` the text,
+   and `Renderer.render renderer blocks` with a renderer record that says
+   how each block and run looks as an `Element` (see
+   `examples/markdown-preview`). Never build markup from text: there is
+   no HTML, and Markdown's HTML stays text.
+11. **Fonts.** The page's own fonts are files in the project (download
    them; a URL is refused), one line each under `[fonts]` in `punk.toml`:
    `"fonts/Inter.woff2" = { family = "Inter" }`, with `weight = 700` or
    `style = "italic"` for a file that is that face. Use them with
    `Font.family ["Inter", "sans-serif"]`. Check the font's licence allows
    shipping it with a web page.
-11. **Build and serve.** `punk build` writes `build/` (`app.wasm`,
+12. **Build and serve.** `punk build` writes `build/` (`app.wasm`,
    `index.html` with a strict Content-Security-Policy whose `connect-src`
    is `allow`, `_headers` with the same policy as HTTP headers, `start.mjs`, `browser.mjs`, `browser.css`,
    `fonts.css` and `fonts/`).
@@ -108,7 +114,7 @@ headless Chrome.
    a host that reads `_headers` (Netlify, Cloudflare Pages) sends the
    headers, any other server should send them too. `punk test` runs the
    `expect`s; there is no `punk run`.
-12. **Check** with `punk fmt`, `punk check --json src/Main.punk` and
+13. **Check** with `punk fmt`, `punk check --json src/Main.punk` and
    `punk test`, then click through the page.
 
 ## Limits

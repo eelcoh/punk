@@ -50,7 +50,7 @@ main! _ =
 
 `platform "cli"` names one of the platforms that come with punk: `cli`,
 `server` or `tui`. In the same way `Json: "json"` names a package that comes
-with punk (now only `json`). (A path to a platform's or package's `main.roc`,
+with punk (`json` and `markdown`). (A path to a platform's or package's `main.roc`,
 relative to the `.punk` file, works too.) A file is an `app`
 (it has `main!`) or a `module` (see "Modules").
 
@@ -1609,6 +1609,41 @@ browser <name>` starts one (a small form). See `examples/browser-counter`,
 `examples/tutorial/bookshelf` (Http, routes, storage and scrolling in one
 app, with its tutorial page "A web page that loads data") and the skill
 `punk-browser-app`.
+
+### Markdown: the `markdown` package
+
+A CommonMark subset as data, for help texts, notes and comments in an
+`Element` app (browser or tui). It comes with punk: add
+`Markdown = "markdown"` under `[packages]`. `Markdown.parse` makes
+blocks; `Renderer.render` turns them into views with a record of functions
+the app writes, since a package can't make an `Element` itself:
+
+```elm
+import Markdown.Block as Markdown exposing (Inline)
+import Markdown.Renderer as Renderer
+
+Element.column [Element.spacing 12] (Renderer.render renderer (Markdown.parse text))
+
+renderer : Renderer.Renderer (Element Msg)
+renderer =
+    { heading = fn level children = Element.paragraph [Font.size (32 - 4 * level), Font.bold] children
+    , paragraph = fn children = Element.paragraph [] children
+    , codeBlock = fn language code = Element.column [Font.family ["monospace"]] (List.map Element.text (String.lines code))
+    , blockQuote = fn children = Element.column [Element.paddingXY 12 0] children
+    , bulletList = fn items = Element.column [] (List.map (fn item = Element.row [Element.spacing 8] [Element.text "•", Element.column [] item]) items)
+    , orderedList = fn first items = Element.column [] (List.indexedMap (fn i item = Element.row [Element.spacing 8] [Element.text (String.fromInt (first + i) ++ "."), Element.column [] item]) items)
+    , thematicBreak = Element.el [Element.width Element.fill, Border.widthEach { top = 1, right = 0, bottom = 0, left = 0 }] Element.none
+    , inline = fn run = Element.el (if run.strong then [Font.bold] else []) (Element.text run.text)
+    }
+```
+
+A run (`Inline`) is `{ text, emphasis, strong, code, link : Maybe Str }`.
+Blocks: `Heading Int (List Inline)`, `Paragraph`, `CodeBlock language code`,
+`BlockQuote`, `BulletList`, `OrderedList first items`, `ThematicBreak`.
+It reads headings, emphasis, strong, code spans and blocks, links, quotes,
+nested lists and rules; HTML stays text, images show their text, and
+tables, reference links and indented code are not read. Show a link as
+styled text until punk has links (#364). See `examples/markdown-preview`.
 
 ### The tui platform
 

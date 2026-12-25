@@ -44,6 +44,7 @@ const dictionary = [_][]const u8{
     "Foo",        "\t",     "\r\n",         "\x00",
     "é",
     "\xff",
+    "(if ",       "(case ", "(fn ",         "(fold ", "\n         else\n",
 };
 
 /// A crash says which case it was, so `--seed S --case K` shows it.
@@ -377,4 +378,196 @@ fn checkFix(a: Allocator, src: []const u8, diag: translate.Diagnostic, fix: tran
             return try std.fmt.allocPrint(a, "the fix '{s}' leaves the error it fixes: {s}", .{ fix.title, diag.message }),
     };
     return null;
+}
+
+fn appendSpaces(a: Allocator, out: *std.ArrayList(u8), n: usize) Allocator.Error!void {
+    try out.appendNTimes(a, ' ', n);
+}
+
+fn appendParenIf(a: Allocator, out: *std.ArrayList(u8), r: std.Random, col: usize, depth: usize) Allocator.Error!void {
+    const step: usize = if (r.boolean()) 4 else 2;
+    const extra_space = r.boolean();
+    const multiline_cond = r.boolean();
+    const with_else_if = r.boolean();
+    const with_nested = depth == 0 and r.boolean();
+    const with_local = r.boolean();
+    const blank_before_else = r.boolean();
+    const comment_before_else = r.boolean();
+    const kw_col = col + 1 + @intFromBool(extra_space);
+    const body_col = if (extra_space and step == 2) kw_col + step else col + step;
+
+    try out.appendSlice(a, if (extra_space) "( if " else "(if ");
+    if (multiline_cond) {
+        try out.appendSlice(a, "a\n");
+        try appendSpaces(a, out, kw_col + step);
+        try out.appendSlice(a, "&& b");
+        if (r.boolean()) {
+            try out.appendSlice(a, "\n");
+            try appendSpaces(a, out, kw_col);
+            try out.appendSlice(a, "then\n");
+        } else {
+            try out.appendSlice(a, " then\n");
+        }
+    } else {
+        try out.appendSlice(a, "a then\n");
+    }
+    try appendSpaces(a, out, body_col);
+    if (with_local) {
+        try out.appendSlice(a, "t = \"yes\"\n");
+        try appendSpaces(a, out, body_col);
+        try out.appendSlice(a, "t");
+    } else {
+        try out.appendSlice(a, "\"yes\"");
+    }
+    if (with_else_if) {
+        try out.appendSlice(a, if (blank_before_else) "\n\n" else "\n");
+        if (comment_before_else) {
+            try appendSpaces(a, out, kw_col);
+            try out.appendSlice(a, "-- middle branch\n");
+        }
+        try appendSpaces(a, out, kw_col);
+        try out.appendSlice(a, "else if b then\n");
+        try appendSpaces(a, out, body_col);
+        try out.appendSlice(a, "\"mid\"");
+    }
+    try out.appendSlice(a, if (blank_before_else) "\n\n" else "\n");
+    if (comment_before_else) {
+        try appendSpaces(a, out, kw_col);
+        try out.appendSlice(a, "-- fallback\n");
+    }
+    try appendSpaces(a, out, kw_col);
+    try out.appendSlice(a, "else\n");
+    try appendSpaces(a, out, body_col);
+    if (with_nested) {
+        try out.appendSlice(a, "String.trim\n");
+        try appendSpaces(a, out, body_col + step);
+        try appendParenIf(a, out, r, body_col + step, depth + 1);
+    } else {
+        try out.appendSlice(a, "\"no\"");
+    }
+    try out.appendSlice(a, "\n");
+    try appendSpaces(a, out, col);
+    try out.appendSlice(a, ")");
+}
+
+fn appendParenCase(a: Allocator, out: *std.ArrayList(u8), r: std.Random, col: usize) Allocator.Error!void {
+    const step: usize = if (r.boolean()) 4 else 2;
+    const multiline_subject = r.boolean();
+    const with_local = r.boolean();
+    const kw_col = col + 1;
+    const arm_col = col + step;
+    const body_col = arm_col + step;
+
+    if (multiline_subject) {
+        try out.appendSlice(a, "(case\n");
+        try appendSpaces(a, out, arm_col);
+        try out.appendSlice(a, "m\n");
+        try appendSpaces(a, out, kw_col);
+        try out.appendSlice(a, "of\n");
+    } else {
+        try out.appendSlice(a, "(case m of\n");
+    }
+    try appendSpaces(a, out, arm_col);
+    try out.appendSlice(a, "Just s ->\n");
+    try appendSpaces(a, out, body_col);
+    if (with_local) {
+        try out.appendSlice(a, "trimmed = String.trim s\n");
+        try appendSpaces(a, out, body_col);
+        try out.appendSlice(a, "trimmed\n\n");
+    } else {
+        try out.appendSlice(a, "s\n\n");
+    }
+    try appendSpaces(a, out, arm_col);
+    try out.appendSlice(a, "Nothing ->\n");
+    try appendSpaces(a, out, body_col);
+    try out.appendSlice(a, "\"none\"\n");
+    try appendSpaces(a, out, col);
+    try out.appendSlice(a, ")");
+}
+
+fn appendParenFn(a: Allocator, out: *std.ArrayList(u8), r: std.Random, col: usize) Allocator.Error!void {
+    const step: usize = if (r.boolean()) 4 else 2;
+    const two_locals = r.boolean();
+    const body_col = col + step;
+
+    try out.appendSlice(a, "(fn s =\n");
+    try appendSpaces(a, out, body_col);
+    try out.appendSlice(a, "t = String.trim s\n");
+    if (two_locals) {
+        try appendSpaces(a, out, body_col);
+        try out.appendSlice(a, "u = String.toUpper t\n");
+        try appendSpaces(a, out, body_col);
+        try out.appendSlice(a, "u\n");
+    } else {
+        try appendSpaces(a, out, body_col);
+        try out.appendSlice(a, "String.toUpper t\n");
+    }
+    try appendSpaces(a, out, col);
+    try out.appendSlice(a, ")");
+}
+
+fn appendParenFold(a: Allocator, out: *std.ArrayList(u8), r: std.Random, col: usize) Allocator.Error!void {
+    const step: usize = if (r.boolean()) 4 else 2;
+    const with_local = r.boolean();
+    const body_col = col + step;
+
+    try out.appendSlice(a, "(fold x in xs into acc = 0\n");
+    try appendSpaces(a, out, body_col);
+    if (with_local) {
+        try out.appendSlice(a, "next = acc + x\n");
+        try appendSpaces(a, out, body_col);
+        try out.appendSlice(a, "next\n");
+    } else {
+        try out.appendSlice(a, "acc + x\n");
+    }
+    try appendSpaces(a, out, col);
+    try out.appendSlice(a, ")");
+}
+
+test "fmt fuzz: parenthesised multi-line expressions as arguments" {
+    var prng = std.Random.DefaultPrng.init(466);
+    const r = prng.random();
+    var case: usize = 0;
+    while (case < 300) : (case += 1) {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const base_step: usize = if (r.boolean()) 4 else 2;
+        const arg_col = base_step * 2;
+        const arg_count: usize = 1 + @as(usize, @intFromBool(r.boolean()));
+
+        var src: std.ArrayList(u8) = .empty;
+        try src.appendSlice(a, "module FuzzParen exposing (f)\n\n\nf : a -> b -> Bool -> Bool -> Maybe Str -> List Int -> Str\nf show pair a b m xs =\n");
+        try appendSpaces(a, &src, base_step);
+        try src.appendSlice(a, if (arg_count == 1) "show\n" else "pair\n");
+        var k: usize = 0;
+        while (k < arg_count) : (k += 1) {
+            try appendSpaces(a, &src, arg_col);
+            switch (r.uintLessThan(u8, 4)) {
+                0 => try appendParenIf(a, &src, r, arg_col, 0),
+                1 => try appendParenCase(a, &src, r, arg_col),
+                2 => try appendParenFn(a, &src, r, arg_col),
+                else => try appendParenFold(a, &src, r, arg_col),
+            }
+            try src.appendSlice(a, "\n");
+        }
+
+        var diag: translate.Diagnostic = .{};
+        _ = translate.translate(a, src.items, &diag) catch |err| {
+            std.debug.print("case {d} failed to translate ({s} at {d}:{d}: {s}):\n{s}\n", .{ case, @errorName(err), diag.line, diag.col, diag.message, src.items });
+            return error.TestUnexpectedResult;
+        };
+        const once = punk.format.format(a, src.items, &diag) catch |err| {
+            std.debug.print("case {d} failed to format ({s} at {d}:{d}: {s}):\n{s}\n", .{ case, @errorName(err), diag.line, diag.col, diag.message, src.items });
+            return error.TestUnexpectedResult;
+        };
+        const twice = punk.format.format(a, once, &diag) catch |err| {
+            std.debug.print("case {d} not idempotent format ({s} at {d}:{d}: {s}):\n--- once ---\n{s}\n", .{ case, @errorName(err), diag.line, diag.col, diag.message, once });
+            return error.TestUnexpectedResult;
+        };
+        if (!std.mem.eql(u8, once, twice)) {
+            std.debug.print("case {d} format not idempotent:\n--- once ---\n{s}\n--- twice ---\n{s}\n", .{ case, once, twice });
+            return error.TestUnexpectedResult;
+        }
+    }
 }

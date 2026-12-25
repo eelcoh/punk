@@ -2676,6 +2676,8 @@ pub const Emitter = struct {
     /// expressions refers to. Set in `emitModule` before anything is
     /// written; a name without a symbol is an internal error.
     symbols: ?*const resolve.Symbols = null,
+    /// The resolver's type table (#391 step 6), set by `loadImports`.
+    types: ?*const resolve.Types = null,
     /// Resolved flat Roc bindings for nested package imports, keyed by local alias
     /// (`DG` -> `Domain__Greeting`, ADR 0014).
     import_bindings: std.StringHashMapUnmanaged([]const u8) = .empty,
@@ -2974,6 +2976,7 @@ pub const Emitter = struct {
         };
         try e.findSqlQuery(items);
         try e.loadImports(items);
+        try e.checkTypes(true);
         try e.findReexports(items);
         try query.resolveTables(e, items);
         // The app's schema.sql holds the tables of the whole program, so
@@ -3740,7 +3743,42 @@ pub const Emitter = struct {
 
     /// Reads the interfaces of the imported modules, and binds the names an
     /// import exposes unqualified (`import Math exposing [double]`).
+    /// Loads the imports, then the resolver's type table (#391 step 6),
+    /// also after an import that fails, from the modules read so far.
     fn loadImports(e: *Emitter, items: []const Item) Error!void {
+        const loaded = e.loadImportsOnly(items);
+        const table = try e.a.create(resolve.Types);
+        table.* = try resolve.types(e, items);
+        e.types = table;
+        loaded catch |err| return err;
+        try e.checkTypes(false);
+    }
+
+    /// Temporary cross-check (#391 step 6): the resolver's type table must
+    /// say what the translator's own maps say.
+    fn checkTypes(e: *Emitter, own: bool) Error!void {
+        const ty = e.types.?;
+        if (own) {
+            if (ty.structural.count() != e.local_alias_types.count()) return e.errAt0("internal error (#391): the type table has other aliases than the translator");
+            var it = e.local_alias_types.iterator();
+            while (it.next()) |kv| if (ty.structural.get(kv.key_ptr.*) != kv.value_ptr.*) return e.errAt0(try std.fmt.allocPrint(e.a, "internal error (#391): the alias {s} differs in the type table", .{kv.key_ptr.*}));
+            return;
+        }
+        if (ty.roc.count() != e.exposed_aliases.count()) return e.errAt0("internal error (#391): the type table has other exposed aliases than the translator");
+        var it = e.exposed_aliases.iterator();
+        while (it.next()) |kv| {
+            const other = ty.roc.get(kv.key_ptr.*) orelse return e.errAt0(try std.fmt.allocPrint(e.a, "internal error (#391): the type table lacks {s}", .{kv.key_ptr.*}));
+            if (!std.mem.eql(u8, other, kv.value_ptr.*)) return e.errAt0(try std.fmt.allocPrint(e.a, "internal error (#391): {s} is {s} to the translator, {s} to the type table", .{ kv.key_ptr.*, kv.value_ptr.*, other }));
+        }
+        if (ty.records.count() != e.exposed_record_aliases.count()) return e.errAt0("internal error (#391): the type table has other record aliases than the translator");
+        var rt = e.exposed_record_aliases.iterator();
+        while (rt.next()) |kv| {
+            const other = ty.records.get(kv.key_ptr.*) orelse return e.errAt0(try std.fmt.allocPrint(e.a, "internal error (#391): the type table lacks the record {s}", .{kv.key_ptr.*}));
+            if (!std.mem.eql(u8, other.alias, kv.value_ptr.alias) or (if (other.columns) |c| c.ptr else null) != (if (kv.value_ptr.columns) |c| c.ptr else null)) return e.errAt0(try std.fmt.allocPrint(e.a, "internal error (#391): the record {s} differs in the type table", .{kv.key_ptr.*}));
+        }
+    }
+
+    fn loadImportsOnly(e: *Emitter, items: []const Item) Error!void {
         const resolver = e.resolver orelse return;
         // An app header says where its packages are; any other module of a
         // project has the project's (project.zig).

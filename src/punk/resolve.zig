@@ -836,6 +836,55 @@ pub const Symbols = struct {
 };
 
 /// A name in scope where the walk is.
+/// What the type names of a module mean (#391 step 6). Types have one
+/// namespace per module, without local scopes, so the table is by name:
+/// the names an import exposes and the module's own aliases.
+pub const Types = struct {
+    /// Type names an import exposes unqualified that Roc writes another way:
+    /// an alias with its module's name (`Grid` is `Grid.GridAlias`), or a
+    /// type that carries its module's block (`Sequence` is
+    /// `Sequence.Sequence`, #371).
+    roc: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// The module's own type aliases without parameters, so that the
+    /// generated `is_eq` and `to_hash` can see the record or tuple behind a
+    /// name.
+    structural: std.StringHashMapUnmanaged(*t.Type) = .empty,
+    /// Record type aliases an import exposes unqualified, usable as the row
+    /// type of a `table` declaration.
+    records: std.StringHashMapUnmanaged(t.Emitter.ImportedRecord) = .empty,
+};
+
+/// The type table of a module, after its imports are loaded (an import
+/// that could not be read adds nothing).
+pub fn types(e: *const t.Emitter, items: []const Item) Error!Types {
+    const a = e.a;
+    var out: Types = .{};
+    for (items) |item| switch (item.kind) {
+        .type_alias => |ta| if (ta.params.len == 0) try out.structural.put(a, ta.name, ta.ty),
+        .raw => |raw| {
+            const imp = t.Emitter.parseImport(raw) orelse continue;
+            const iface = e.modules.get(imp.alias) orelse continue;
+            const list = imp.exposing orelse continue;
+            var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
+            while (names.next()) |name| {
+                if (iface.tables.contains(name)) continue;
+                if (iface.record_aliases.get(name)) |cols| if (iface.exposesUpper(name)) {
+                    try out.records.put(a, name, .{ .alias = imp.alias, .columns = cols });
+                };
+                if (iface.own_alias) |own| if (std.mem.eql(u8, name, own)) {
+                    try out.roc.put(a, name, try std.fmt.allocPrint(a, "{s}.{s}Alias", .{ imp.alias, own }));
+                    continue;
+                };
+                if (iface.own_nested) |own| if (std.mem.eql(u8, if (std.mem.endsWith(u8, name, "(..)")) name[0 .. name.len - 4] else name, own)) {
+                    try out.roc.put(a, own, try std.fmt.allocPrint(a, "{s}.{s}", .{ imp.alias, own }));
+                };
+            }
+        },
+        else => {},
+    };
+    return out;
+}
+
 const Bound = struct {
     name: []const u8,
     arity: ?u8,

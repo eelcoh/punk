@@ -873,6 +873,8 @@ const Resolver = struct {
     e: *const t.Emitter,
     scope: std.ArrayList(Bound) = .empty,
     out: Symbols = .{},
+    /// The alias of every import, whether its module could be read or not.
+    import_aliases: std.StringHashMapUnmanaged(void) = .empty,
     /// Lambdas whose `_` parameter stands for the `()` of an annotation
     /// (`f : () -> a` with `f = fn _ = ...`): they take no parameters.
     unit_lambdas: std.AutoHashMapUnmanaged(*const Expr, void) = .empty,
@@ -893,6 +895,7 @@ const Resolver = struct {
         for (items) |item| {
             if (item.kind != .raw) continue;
             const imp = t.Emitter.parseImport(item.kind.raw) orelse continue;
+            try r.import_aliases.put(r.a, imp.alias, {});
             const iface = r.e.modules.get(imp.alias) orelse continue;
             const list = imp.exposing orelse continue;
             var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
@@ -1120,17 +1123,26 @@ const Resolver = struct {
         const known = r.e.modules.contains(m);
         if (!known and stdlib.member(name) == .unknown) return has_no;
         if (r.e.resolver == null) return null;
-        const imported = known or r.e.import_aliases.contains(m);
+        const imported = known or r.import_aliases.contains(m);
         if (!imported and stdlib.member(name) == .not_builtin and !t.Emitter.isBuiltinModule(m)) {
             const module = raw[0 .. std.mem.findScalarLast(u8, raw, '.') orelse raw.len];
             return .{ .rule = .unknown_name, .message = try std.fmt.allocPrint(r.a, "{s} is not imported", .{module}), .not_imported = module };
         }
-        if (!imported and t.Emitter.isElmOnlyModule(m) and stdlib.member(name) == .not_builtin) return has_no;
+        if (!imported and isElmOnlyModule(m) and stdlib.member(name) == .not_builtin) return has_no;
         if (r.e.platform_imports.get(m)) |pm| {
             const key = try std.fmt.allocPrint(r.a, "{s}/{s}.{s}", .{ pm.platform, pm.module, name[dot + 1 ..] });
             if (!platform_members.members.has(key)) return has_no;
         }
         return null;
+    }
+
+    /// Modules of Elm's core that Roc's builtins don't have: punk gives
+    /// their names as helpers (elm.zig), or maps them to Roc's (`String`
+    /// is `Str`).
+    fn isElmOnlyModule(module: []const u8) bool {
+        const elm_only = [_][]const u8{ "String", "Maybe", "Result", "Char", "Int", "Float", "Num" };
+        for (elm_only) |b| if (std.mem.eql(u8, b, module)) return true;
+        return false;
     }
 
     /// The symbol of the tag `raw`: its arity (when it takes values) and how

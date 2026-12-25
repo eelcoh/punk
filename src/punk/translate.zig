@@ -2689,8 +2689,6 @@ pub const Emitter = struct {
     /// Type names an import exposes unqualified that are such an alias of
     /// another module, with their Roc spelling (`Grid` is `Grid.GridAlias`).
     exposed_aliases: std.StringHashMapUnmanaged([]const u8) = .empty,
-    /// The alias of every import of the module, read or not (`loadImports`).
-    import_aliases: std.StringHashMapUnmanaged(void) = .empty,
     /// The imports of modules of one of punk's own platforms, by alias:
     /// their names are checked against `platform_members.zig` (#421).
     platform_imports: std.StringHashMapUnmanaged(PlatformModule) = .empty,
@@ -3619,60 +3617,12 @@ pub const Emitter = struct {
     }
 
     /// A name as Roc writes it. `sym` is its symbol when it is a name in an
-    /// expression: what it lacks (`Symbol.missing`) is reported here.
+    /// expression: what it lacks (`Symbol.missing`: its module is not
+    /// imported, or has no such member) is reported here, where the name
+    /// itself is written (#391).
     fn emitIdent(e: *Emitter, raw: []const u8, sym: ?resolve.Symbol) Error!void {
-        if (sym) |s| {
-            // Temporary cross-check (#391 step 6): the resolver's verdict
-            // must be the one of the lookup by text, rule and message.
-            const by_text: ?[]const u8 = if (e.checkImportedByText(raw)) |_| null else |err| switch (err) {
-                error.ParseError => e.diag.message,
-                else => return err,
-            };
-            const by_symbol: ?[]const u8 = if (s.missing) |p| try std.fmt.allocPrint(e.a, "{s}: {s}", .{ p.rule.code(), p.message }) else null;
-            const same = if (by_text) |n| (if (by_symbol) |b| std.mem.endsWith(u8, n, b) else false) else by_symbol == null;
-            if (!same)
-                return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): '{s}' is '{s}' to the translator, '{s}' to the symbol table", .{ raw, by_text orelse "fine", by_symbol orelse "fine" }));
-            if (s.missing) |p| return if (p.not_imported) |m| e.notImported(raw, m) else e.errAtRule(raw, p.rule, p.message);
-        } else try e.checkImportedByText(raw);
+        if (sym) |s| if (s.missing) |p| return if (p.not_imported) |m| e.notImported(raw, m) else e.errAtRule(raw, p.rule, p.message);
         try e.wFrom(raw, stdlib.rocName(try snakeQualified(e.a, raw)));
-    }
-
-    fn checkImportedByText(e: *Emitter, raw: []const u8) Error!void {
-        const name = stdlib.rocName(try snakeQualified(e.a, raw));
-        // A builtin module's name that Roc doesn't have (#406); a module of
-        // the program or an import of that name is not the builtin.
-        if (std.mem.findScalarLast(u8, name, '.')) |dot| if (!e.modules.contains(name[0..dot])) if (stdlib.member(name) == .unknown) {
-            const raw_dot = std.mem.findScalarLast(u8, raw, '.') orelse dot;
-            return e.errAtRule(raw, .unknown_name, try std.fmt.allocPrint(e.a, "{s} has no {s}", .{ raw[0..raw_dot], raw[raw_dot + 1 ..] }));
-        };
-        if (e.resolver != null) if (std.mem.findScalarLast(u8, name, '.')) |dot| {
-            const m = name[0..dot];
-            if (!e.modules.contains(m) and !e.import_aliases.contains(m) and stdlib.member(name) == .not_builtin and !isBuiltinModule(m))
-                return e.notImported(raw, raw[0 .. std.mem.findScalarLast(u8, raw, '.') orelse raw.len]);
-            // An Elm module that Roc doesn't have (`Maybe`, `Result`): its
-            // names are punk's helpers (elm.zig), so any other name of it
-            // has no symbol and would only reach Roc as "not found".
-            if (!e.modules.contains(m) and !e.import_aliases.contains(m) and isElmOnlyModule(m) and stdlib.member(name) == .not_builtin) {
-                const raw_dot = std.mem.findScalarLast(u8, raw, '.') orelse dot;
-                return e.errAtRule(raw, .unknown_name, try std.fmt.allocPrint(e.a, "{s} has no {s}", .{ raw[0..raw_dot], raw[raw_dot + 1 ..] }));
-            }
-            if (e.platform_imports.get(m)) |pm| {
-                const key = try std.fmt.allocPrint(e.a, "{s}/{s}.{s}", .{ pm.platform, pm.module, name[dot + 1 ..] });
-                if (!platform_members.members.has(key)) {
-                    const raw_dot = std.mem.findScalarLast(u8, raw, '.') orelse dot;
-                    return e.errAtRule(raw, .unknown_name, try std.fmt.allocPrint(e.a, "{s} has no {s}", .{ raw[0..raw_dot], raw[raw_dot + 1 ..] }));
-                }
-            }
-        };
-    }
-
-    /// Modules of Elm's core that Roc's builtins don't have: punk gives
-    /// their names as helpers (elm.zig), or maps them to Roc's (`String`
-    /// is `Str`).
-    pub fn isElmOnlyModule(module: []const u8) bool {
-        const elm_only = [_][]const u8{ "String", "Maybe", "Result", "Char", "Int", "Float", "Num" };
-        for (elm_only) |b| if (std.mem.eql(u8, b, module)) return true;
-        return false;
     }
 
     // currying
@@ -3801,7 +3751,6 @@ pub const Emitter = struct {
         for (items) |item| {
             if (item.kind != .raw) continue;
             const imp = parseImport(item.kind.raw) orelse continue;
-            try e.import_aliases.put(e.a, imp.alias, {});
             var package_path: ?[]const u8 = null;
             if (imp.package) |pkg| for (packages) |known| {
                 if (std.mem.eql(u8, known.alias, pkg)) package_path = known.path;

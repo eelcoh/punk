@@ -34,6 +34,7 @@ const t = @import("translate.zig");
 const rules = @import("rules.zig");
 const elm = @import("elm.zig");
 const stdlib = @import("stdlib.zig");
+const platform_members = @import("platform_members.zig");
 
 const Expr = t.Expr;
 const Pattern = t.Pattern;
@@ -786,11 +787,22 @@ pub const Symbol = struct {
     /// What is wrong with the name, for the translator to report where it
     /// writes it: P703 for a member its module doesn't expose.
     problem: ?Problem = null,
+    /// For a qualified value: its module is not imported, or has no such
+    /// member (a builtin module, an Elm module Roc lacks, a platform
+    /// module). Reported where the translator writes the name itself, not
+    /// a helper or a query in its place.
+    missing: ?Problem = null,
 };
 
 /// An error about a name, found by the resolver and reported where the
 /// translator reaches the name (so errors keep their order).
-pub const Problem = struct { rule: rules.Rule, message: []const u8 };
+pub const Problem = struct {
+    rule: rules.Rule,
+    message: []const u8,
+    /// For "M is not imported": the module, so the translator can offer
+    /// to import it from the platform.
+    not_imported: ?[]const u8 = null,
+};
 
 /// The symbol of every name in the module's expressions, and the arity each
 /// definition gets.
@@ -1027,6 +1039,7 @@ const Resolver = struct {
             .ident => |raw| {
                 var sym = try r.lower(raw);
                 sym.problem = try r.exposure(raw);
+                if (sym.kind != .helper) sym.missing = try r.missingMember(raw);
                 return sym;
             },
             .upper => |raw| return try r.tag(raw),
@@ -1090,6 +1103,33 @@ const Resolver = struct {
             return .{ .rule = .unknown_name, .message = try std.fmt.allocPrint(r.a, "{s} has no {s}", .{ module, member }) };
         if (!iface.exposesValue(snaked))
             return .{ .rule = .not_exposed, .message = try std.fmt.allocPrint(r.a, "{s} does not expose {s}", .{ module, member }) };
+        return null;
+    }
+
+    /// What `raw` lacks when it is qualified by a module the program doesn't
+    /// have: `Foo.bar` without `import Foo` (when the translator reads the
+    /// imports), `List.frobnicate` of a builtin module, `Maybe.frob` of an
+    /// Elm module Roc lacks (its names are punk's helpers), `Http.frob` of
+    /// a platform module (#406, #421).
+    fn missingMember(r: *const Resolver, raw: []const u8) Error!?Problem {
+        const name = stdlib.rocName(try t.snakeQualified(r.a, raw));
+        const dot = std.mem.findScalarLast(u8, name, '.') orelse return null;
+        const m = name[0..dot];
+        const raw_dot = std.mem.findScalarLast(u8, raw, '.') orelse dot;
+        const has_no: Problem = .{ .rule = .unknown_name, .message = try std.fmt.allocPrint(r.a, "{s} has no {s}", .{ raw[0..raw_dot], raw[raw_dot + 1 ..] }) };
+        const known = r.e.modules.contains(m);
+        if (!known and stdlib.member(name) == .unknown) return has_no;
+        if (r.e.resolver == null) return null;
+        const imported = known or r.e.import_aliases.contains(m);
+        if (!imported and stdlib.member(name) == .not_builtin and !t.Emitter.isBuiltinModule(m)) {
+            const module = raw[0 .. std.mem.findScalarLast(u8, raw, '.') orelse raw.len];
+            return .{ .rule = .unknown_name, .message = try std.fmt.allocPrint(r.a, "{s} is not imported", .{module}), .not_imported = module };
+        }
+        if (!imported and t.Emitter.isElmOnlyModule(m) and stdlib.member(name) == .not_builtin) return has_no;
+        if (r.e.platform_imports.get(m)) |pm| {
+            const key = try std.fmt.allocPrint(r.a, "{s}/{s}.{s}", .{ pm.platform, pm.module, name[dot + 1 ..] });
+            if (!platform_members.members.has(key)) return has_no;
+        }
         return null;
     }
 

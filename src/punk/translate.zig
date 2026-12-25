@@ -3574,7 +3574,7 @@ pub const Emitter = struct {
             try e.useHelper(h, raw);
             return e.wFrom(raw, h.name);
         }
-        return e.emitIdent(raw);
+        return e.emitIdent(raw, try e.symbolOf(x, raw));
     }
 
     /// A helper written in place: `$0.0` with the arguments, or with
@@ -3618,7 +3618,26 @@ pub const Emitter = struct {
         }
     }
 
-    fn emitIdent(e: *Emitter, raw: []const u8) Error!void {
+    /// A name as Roc writes it. `sym` is its symbol when it is a name in an
+    /// expression: what it lacks (`Symbol.missing`) is reported here.
+    fn emitIdent(e: *Emitter, raw: []const u8, sym: ?resolve.Symbol) Error!void {
+        if (sym) |s| {
+            // Temporary cross-check (#391 step 6): the resolver's verdict
+            // must be the one of the lookup by text, rule and message.
+            const by_text: ?[]const u8 = if (e.checkImportedByText(raw)) |_| null else |err| switch (err) {
+                error.ParseError => e.diag.message,
+                else => return err,
+            };
+            const by_symbol: ?[]const u8 = if (s.missing) |p| try std.fmt.allocPrint(e.a, "{s}: {s}", .{ p.rule.code(), p.message }) else null;
+            const same = if (by_text) |n| (if (by_symbol) |b| std.mem.endsWith(u8, n, b) else false) else by_symbol == null;
+            if (!same)
+                return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): '{s}' is '{s}' to the translator, '{s}' to the symbol table", .{ raw, by_text orelse "fine", by_symbol orelse "fine" }));
+            if (s.missing) |p| return if (p.not_imported) |m| e.notImported(raw, m) else e.errAtRule(raw, p.rule, p.message);
+        } else try e.checkImportedByText(raw);
+        try e.wFrom(raw, stdlib.rocName(try snakeQualified(e.a, raw)));
+    }
+
+    fn checkImportedByText(e: *Emitter, raw: []const u8) Error!void {
         const name = stdlib.rocName(try snakeQualified(e.a, raw));
         // A builtin module's name that Roc doesn't have (#406); a module of
         // the program or an import of that name is not the builtin.
@@ -3645,13 +3664,12 @@ pub const Emitter = struct {
                 }
             }
         };
-        try e.wFrom(raw, name);
     }
 
     /// Modules of Elm's core that Roc's builtins don't have: punk gives
     /// their names as helpers (elm.zig), or maps them to Roc's (`String`
     /// is `Str`).
-    fn isElmOnlyModule(module: []const u8) bool {
+    pub fn isElmOnlyModule(module: []const u8) bool {
         const elm_only = [_][]const u8{ "String", "Maybe", "Result", "Char", "Int", "Float", "Num" };
         for (elm_only) |b| if (std.mem.eql(u8, b, module)) return true;
         return false;
@@ -3914,7 +3932,7 @@ pub const Emitter = struct {
 
     /// The modules every program has without an import, in punk's and in
     /// Roc's spelling (P701 says so instead of looking for a file).
-    fn isBuiltinModule(module: []const u8) bool {
+    pub fn isBuiltinModule(module: []const u8) bool {
         const builtin = [_][]const u8{
             "Str",  "String",  "List",   "Dict",   "Set", "Num", "Int", "Float", "Bool", "Result", "Maybe", "Box", "Char",
             "Hash", "Inspect", "Encode", "Decode", "Try", "U8",  "U16", "U32",   "U64",  "U128",   "I8",    "I16", "I32",
@@ -4970,12 +4988,12 @@ pub const Emitter = struct {
                 if (std.mem.findScalar(u8, name, '.') != null) {
                     if (stdlib.lookup(stdlib.rocName(try snakeQualified(e.a, name)))) |f| if (f.arity == 0) {
                         try e.checkName(x, name);
-                        try e.emitIdent(name);
+                        try e.emitIdent(name, try e.symbolOf(x, name));
                         return e.w("()");
                     };
                     if (name[name.len - 1] != '!') if (try e.calleeArity(x)) |c| if (c.f.arity == 0) {
                         try e.checkName(x, name);
-                        try e.emitIdent(name);
+                        try e.emitIdent(name, try e.symbolOf(x, name));
                         return e.w("()");
                     };
                 }
@@ -5147,7 +5165,7 @@ pub const Emitter = struct {
                         try e.w(name);
                         try e.w(": ");
                         try e.emitItem(v);
-                    } else try e.emitIdent(f.name);
+                    } else try e.emitIdent(f.name, null);
                 }
                 try e.w(" }");
             },
@@ -5203,7 +5221,7 @@ pub const Emitter = struct {
 
     fn emitPattern(e: *Emitter, pat: *Pattern) Error!void {
         switch (pat.*) {
-            .ident => |name| try e.emitIdent(name),
+            .ident => |name| try e.emitIdent(name, null),
             .underscore => |name| try e.wFrom(name, try snake(e.a, name)),
             .tag => |t| {
                 const sym = (try e.symbolTable(t.name)).pattern_tags.get(pat) orelse return e.errAtText(t.name, try std.fmt.allocPrint(e.a, "internal error (#391): the symbol table has no tag '{s}'", .{t.name}));

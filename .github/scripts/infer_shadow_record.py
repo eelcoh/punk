@@ -25,12 +25,14 @@ HEADER = """## Type checker shadow record
 One line per week: the CI runs of `main` in that week, and what punk's own
 type checker (in shadow, `test/infer-shadow.py`) said on each. "Agreed" means
 the run's shadow check passed: no type error in a program Roc accepts outside
-`test/infer/known.txt`, every must-fail program caught. A run without a
+`test/infer/known.txt`, every must-fail program caught, and every variant of
+`test/conformance.py` (new import aliases, main module split) with a type
+error exactly when its original has one. A run without a
 summary stopped before the shadow check. The next step out of the shadow
 (ADR 0021 amendment) needs four weeks in a row where every run agreed.
 
-| Week ending | Runs of `main` | Agreed | Disagreed | No summary | Names typed | Known differences | Must-fail programs |
-|---|---|---|---|---|---|---|---|
+| Week ending | Runs of `main` | Agreed | Disagreed | No summary | Names typed | Known differences | Must-fail programs | Conformance variants agreeing |
+|---|---|---|---|---|---|---|---|---|
 """
 
 FOOTER_MARK = "\n— Agent: infer-shadow-record workflow"
@@ -42,6 +44,7 @@ def week_line(runs, records, end_date):
     shares = []
     known = set()
     must_fail = set()
+    variants = set()
     for run in runs:
         summary = records.get(run["id"])
         if summary is None:
@@ -55,6 +58,9 @@ def week_line(runs, records, end_date):
             shares.append(100 * summary["typed"] / summary["names"])
         known.add(len(summary["known"]))
         must_fail.add(summary["must_fail"])
+        # Summaries from before #456 have no variants.
+        if "variants" in summary:
+            variants.add(f"{summary['variants_agreed']} of {summary['variants']}")
 
     def span(values, fmt):
         if not values:
@@ -62,7 +68,7 @@ def week_line(runs, records, end_date):
         lo, hi = min(values), max(values)
         return fmt(lo) if lo == hi else f"{fmt(lo)} to {fmt(hi)}"
 
-    return "| {} | {} | {} | {} | {} | {} | {} | {} |".format(
+    return "| {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
         end_date,
         len(runs),
         agreed,
@@ -71,6 +77,7 @@ def week_line(runs, records, end_date):
         span(shares, lambda x: f"{x:.1f}%"),
         span(known, str),
         span(must_fail, str),
+        ", ".join(sorted(variants)) or "-",
     )
 
 
@@ -90,11 +97,15 @@ def self_test():
     bad = dict(summary, typed=81, failures=["f.punk:1:1: oops"])
     runs = [{"id": 1}, {"id": 2}, {"id": 3}]
     line = week_line(runs, {1: summary, 2: bad}, "2026-12-28")
-    assert line == "| 2026-12-28 | 3 | 1 | 1 | 1 | 80.0% to 81.0% | 1 | 12 |", line
-    assert week_line([], {}, "2027-01-04") == "| 2027-01-04 | 0 | 0 | 0 | 0 | - | - | - |"
+    assert line == "| 2026-12-28 | 3 | 1 | 1 | 1 | 80.0% to 81.0% | 1 | 12 | - |", line
+    split = dict(summary, variants=51, variants_agreed=51)
+    split_bad = dict(summary, variants=51, variants_agreed=50, failures=["split x"])
+    line2 = week_line([{"id": 1}, {"id": 2}], {1: split, 2: split_bad}, "2027-01-11")
+    assert line2 == "| 2027-01-11 | 2 | 1 | 1 | 0 | 80.0% | 1 | 12 | 50 of 51, 51 of 51 |", line2
+    assert week_line([], {}, "2027-01-04") == "| 2027-01-04 | 0 | 0 | 0 | 0 | - | - | - | - |"
     first = append_line("", line)
     assert first.count("| 2026-12-28 |") == 1 and first.startswith(HEADER), first
-    second = append_line(first, "| 2027-01-04 | 0 | 0 | 0 | 0 | - | - | - |")
+    second = append_line(first, "| 2027-01-04 | 0 | 0 | 0 | 0 | - | - | - | - |")
     assert second.index("| 2026-12-28 |") < second.index("| 2027-01-04 |"), second
     assert second.count(FOOTER_MARK) == 1, second
     # Reading the records back from a directory, as the workflow does.

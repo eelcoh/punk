@@ -79,7 +79,8 @@ run_compiler() {
     # split: names must mean the same (ADR 0029 section 9).
     python3 -I test/conformance.py zig-out/bin/punk
     # punk's own type checker in shadow (#355): it must agree with Roc on
-    # every program here and find the errors in test/infer/fail/.
+    # every program here and on the conformance variants above (#456), and
+    # find the errors in test/infer/fail/.
     python3 -I test/infer-shadow.py zig-out
     # Its weekly record (.github/workflows/infer-shadow-record.yml).
     python3 -I .github/scripts/infer_shadow_record.py self-test

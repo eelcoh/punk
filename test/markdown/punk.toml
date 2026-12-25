@@ -1,0 +1,9 @@
+[app]
+name = "markdown-tests"
+platform = "cli"
+
+[packages]
+Markdown = "markdown"
+
+[capabilities]
+clock = true

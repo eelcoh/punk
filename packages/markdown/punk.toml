@@ -1,0 +1,4 @@
+[package]
+name = "markdown"
+version = "1.0.0"
+exposes = ["Block", "Renderer"]

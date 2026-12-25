@@ -107,6 +107,7 @@ cp -R platforms/browser/targets "$stage/platforms/browser/targets"
 mkdir -p "$stage/platforms/browser/shim"
 cp platforms/browser/shim/browser.mjs platforms/browser/shim/browser.css platforms/browser/shim/start.mjs platforms/browser/shim/index.html "$stage/platforms/browser/shim/"
 copy_api packages/json
+copy_api packages/markdown
 
 sh tools/release/vendor-hosts.sh "$stage/share/punk/vendor"
 

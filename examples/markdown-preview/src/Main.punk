@@ -1,0 +1,211 @@
+module Main exposing (main)
+
+{-| Markdown on a page (#366): type Markdown on the left and see it on the
+right. The `markdown` package reads the text into blocks; `renderer` here
+says how each block looks as an `Element`. HTML in the text stays text.
+-}
+
+import Platform.Background as Background
+import Platform.Border as Border
+import Platform.Cmd as Cmd
+import Platform.Element as Element
+import Platform.Font as Font
+import Platform.Input as Input
+import Platform.Sub as Sub
+import Markdown.Block as Markdown exposing (Inline)
+import Markdown.Renderer as Renderer
+
+
+type alias Model =
+    { source : Str }
+
+
+type Msg
+    = Edited Str
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ({ source = sample }, Cmd.none)
+
+
+sample : Str
+sample =
+    """# Markdown in punk
+
+A paragraph with *emphasis*, **strong text**, `code` and a
+[link](https://example.com), which shows as underlined text for now.
+
+## Lists
+
+- one
+- two, with **bold *and italic***
+  - nested
+
+1. first
+2. second
+
+> A quote, with a <script>tag</script> that stays text.
+
+```elm
+view model =
+    Element.text model.name
+```
+
+---
+
+The end."""
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        Edited source ->
+            ({ model | source = source }, Cmd.none)
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.none
+
+
+view : Model -> Element Msg
+view model =
+    Element.row
+        [ Element.spacing 24
+        , Element.padding 24
+        , Element.width Element.fill
+        ]
+        [ Input.multiline
+            [ Element.id "source"
+            , Element.width (Element.fillPortion 1)
+            , Font.family ["monospace"]
+            ]
+            { onChange = Edited
+            , text = model.source
+            , placeholder = Nothing
+            , label = Input.labelAbove [] (Element.text "Markdown")
+            , spellcheck = False
+            }
+        , Element.column
+            [ Element.id "preview"
+            , Element.width (Element.fillPortion 1)
+            , Element.spacing 12
+            , Element.alignTop
+            ]
+            (Renderer.render renderer (Markdown.parse model.source))
+        ]
+
+
+-- How each kind of block looks. The package can't make an Element (a
+-- package doesn't see the platform), so the app says it here.
+renderer : Renderer.Renderer (Element Msg)
+renderer =
+    { heading =
+        fn level children =
+            Element.paragraph
+                [ Font.size (headingSize level)
+                , Font.bold
+                ]
+                children
+    , paragraph = fn children = Element.paragraph [] children
+    , codeBlock = codeBlock
+    , blockQuote =
+        fn children =
+            Element.column
+                [ Element.spacing 8
+                , Element.paddingXY 12 0
+                , Border.widthEach { top = 0, right = 0, bottom = 0, left = 3 }
+                , Border.color grey
+                , Font.color darkGrey
+                ]
+                children
+    , bulletList =
+        fn items =
+            Element.column
+                [Element.spacing 4]
+                (List.map (fn item = listItem "•" item) items)
+    , orderedList =
+        fn first items =
+            Element.column [Element.spacing 4]
+                (List.indexedMap
+                    (fn i item =
+                        listItem (String.fromInt (first + i) ++ ".") item
+                    )
+                    items
+                )
+    , thematicBreak =
+        Element.el
+            [ Element.width Element.fill
+            , Border.widthEach { top = 1, right = 0, bottom = 0, left = 0 }
+            , Border.color grey
+            ]
+            Element.none
+    , inline = inline
+    }
+
+
+headingSize : Int -> Int
+headingSize level =
+    max 16 (32 - 4 * level)
+
+
+codeBlock : Str -> Str -> Element Msg
+codeBlock _ code =
+    Element.column
+        [ Element.width Element.fill
+        , Element.padding 8
+        , Background.color (Element.rgb255 240 240 240)
+        , Font.family ["monospace"]
+        ]
+        (List.map Element.text (String.lines code))
+
+
+listItem : Str -> List (Element Msg) -> Element Msg
+listItem marker blocks =
+    Element.row [Element.spacing 8, Element.width Element.fill]
+        [ Element.el [Element.alignTop] (Element.text marker)
+        , Element.column [Element.spacing 8, Element.width Element.fill] blocks
+        ]
+
+
+-- A run of text in its style. A link is underlined text for now: punk has
+-- no links yet (#364).
+inline : Inline -> Element Msg
+inline run =
+    Element.el (styles run) (Element.text run.text)
+
+
+styles : Inline -> List (Element.Attribute Msg)
+styles run =
+    (if run.strong then [Font.bold] else [])
+        ++ (if run.emphasis then [Font.italic] else [])
+        ++ (if run.code then [Font.family ["monospace"], Background.color (Element.rgb255 240 240 240)] else [])
+        ++ linkStyle run.link
+
+
+linkStyle : Maybe Str -> List (Element.Attribute Msg)
+linkStyle link =
+    case link of
+        Just _ ->
+            [Font.underline, Font.color (Element.rgb255 0 85 170)]
+
+        Nothing ->
+            []
+
+
+grey : Element.Color
+grey =
+    Element.rgb255 200 200 200
+
+
+darkGrey : Element.Color
+darkGrey =
+    Element.rgb255 90 90 90
+
+
+expect List.length (Markdown.parse sample) == 9

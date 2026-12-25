@@ -14,6 +14,8 @@
 // - http: the fixture test/browser/http on the page `punk build` wrote, under
 //   its own policy, against server.py on the page's origin and on `other`
 //   (allowed), with `denied` an origin it may not reach (ADR 0030);
+// - markdown: examples/markdown-preview, the markdown package's blocks as
+//   elements, and HTML in the text as text (#366);
 // - fonts: the fixture test/browser/fonts on the page `punk build` wrote,
 //   under its own policy: the font of its [fonts] loads and draws (#366).
 //
@@ -122,6 +124,42 @@ async function until(ok, ms = 10000) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   return true;
+}
+
+/**
+ * examples/markdown-preview (#366): the markdown package's blocks drawn by
+ * the app's renderer, an edit drawn again, and HTML in the text kept as
+ * text.
+ */
+async function markdown() {
+  const root = document.getElementById("app");
+  await start(fetch("markdown.wasm"), root);
+  const preview = $("preview");
+  expect(preview !== null, "the preview is drawn");
+  const runs = (want) => [...preview.querySelectorAll("*")].filter((e) => e.children.length === 0 && e.textContent === want);
+  const style = (want) => (runs(want)[0] === undefined ? null : getComputedStyle(runs(want)[0]));
+  expect(style("Markdown in punk")?.fontWeight === "700", "the heading is bold");
+  expect(style("Markdown in punk")?.fontSize === "28px", `a level 1 heading is 28px: ${style("Markdown in punk")?.fontSize}`);
+  expect(style("emphasis")?.fontStyle === "italic", "emphasis is italic");
+  expect(style("strong text")?.fontWeight === "700", "strong text is bold");
+  expect(style("code")?.fontFamily.includes("monospace"), "a code span is monospace");
+  // A text decoration isn't inherited: look for it on the run's elements.
+  const underlined = (el) => el !== null && el !== preview && (getComputedStyle(el).textDecorationLine.includes("underline") || underlined(el.parentElement));
+  expect(runs("link").length === 1 && underlined(runs("link")[0]), "a link is underlined");
+  expect(runs("•").length === 3, `three bullets: ${runs("•").length}`);
+  expect(runs("2.").length === 1, "the ordered list counts");
+  expect(runs("    Element.text model.name").length === 1, "a code block keeps its lines and their indent");
+  // HTML in the text is text: nothing became an element.
+  expect(root.querySelector("script, img, iframe, a") === null, "no element from the document's HTML");
+  expect(preview.textContent.includes("<script>tag</script>"), "the tag is shown as text");
+  // An edit is drawn again.
+  const source = $("source");
+  source.value = "## Changed\n\n<img src=x onerror=alert(1)> *done*";
+  source.dispatchEvent(new Event("input", { bubbles: true }));
+  await until(() => runs("Changed").length === 1);
+  expect(style("Changed")?.fontSize === "24px", "a level 2 heading is 24px");
+  expect(style("done")?.fontStyle === "italic", "the edit's emphasis is italic");
+  expect(root.querySelector("img") === null && preview.textContent.includes("<img src=x onerror=alert(1)>"), "an <img> in the text is text");
 }
 
 /**
@@ -785,6 +823,8 @@ try {
     await bookshelf();
   } else if (suite === "http") {
     await http();
+  } else if (suite === "markdown") {
+    await markdown();
   } else if (suite === "fonts") {
     await fonts();
   } else {

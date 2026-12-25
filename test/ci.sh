@@ -75,6 +75,15 @@ run_compiler() {
     sh test/browser.sh
     # The tutorial's web page: its expect tests (browser.sh clicks through it).
     (cd examples/tutorial/bookshelf && "$root/zig-out/bin/punk" test)
+    # The markdown package (#366): its tests, and the example that uses it
+    # (browser.sh draws it).
+    (cd test/markdown && "$root/zig-out/bin/punk" test)
+    # ... and hostile input within a time budget, as a built program (a live
+    # preview reparses on every key): it prints "slow" for one over budget.
+    (cd test/markdown && "$root/zig-out/bin/punk" build > /dev/null && ./build/markdown-tests > build/timings.txt) || { echo "ci.sh: test/markdown didn't build or run"; exit 1; }
+    cat test/markdown/build/timings.txt
+    if grep -q '^slow' test/markdown/build/timings.txt; then echo "ci.sh: the markdown package took too long on hostile input"; exit 1; fi
+    (cd examples/markdown-preview && "$root/zig-out/bin/punk" test)
     sh test/capabilities-place.sh
     # Roc bugs punk works around must still crash Roc; a sync that fixes
     # one fails here, so the workaround can go (#439).

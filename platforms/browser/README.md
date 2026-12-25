@@ -6,7 +6,11 @@ An `Element` + TEA app as a web page ([ADR 0027](../../docs/adr/0027-shared-elem
 
 - `app.wasm`: the app (`main.roc` here) linked with the host;
 - `index.html`, `start.mjs`: a page with a strict Content-Security-Policy
-  that loads the app;
+  that loads the app (`shim/index.html` with the policy and title filled in
+  by `browserPolicy` in `src/punk/project_cli.zig`);
+- `_headers`: the same policy as HTTP headers, plus `frame-ancestors`,
+  `nosniff`, `no-referrer` and `same-origin`, in the format of Netlify and
+  Cloudflare Pages;
 - `browser.mjs`, `browser.css`: the fixed DOM shim (`shim/`).
 
 The pieces:

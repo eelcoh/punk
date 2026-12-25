@@ -122,6 +122,21 @@ async function reorder() {
   expect($("picked").textContent === "b", `Enter presses the moved button: ${$("picked").textContent}`);
 }
 
+/** The app `punk new browser` makes: a form, used with the keyboard only. */
+async function form() {
+  const root = document.getElementById("app");
+  await start(fetch("form.wasm"), root);
+  const r = (id) => $(id).getBoundingClientRect();
+  expect(focused() === "name", `the form starts on its name: ${focused()}`);
+  const label = document.querySelector(`label[for="${$("name").id}"]`);
+  expect(label?.textContent === "Your name", `the input has its label: ${label?.textContent}`);
+  await typed("Ada");
+  await press("Tab", "Space", "Tab", "Enter");
+  expect($("news").checked, "Space ticks the checkbox");
+  expect($("thanks")?.textContent === "Thanks, Ada! News is on its way.", `Enter on Send: ${$("thanks")?.textContent}`);
+  expect(r("send").width < r("name").width, "the button is as wide as its label");
+}
+
 /**
  * The focus-restore stack (ADR 0027 overlays amendment): one saved focus per
  * open dialog, found again by id, then path, when its opener was drawn anew.
@@ -369,6 +384,8 @@ try {
     await inputs();
   } else if (suite === "nested-edit") {
     await nestedEdit();
+  } else if (suite === "form") {
+    await form();
   } else if (suite === "dialogs") {
     await dialogs();
   } else if (suite === "reorder") {

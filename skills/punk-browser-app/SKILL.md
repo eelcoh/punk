@@ -13,7 +13,8 @@ headless Chrome.
 
 ## Steps
 
-1. **Start.** A `punk.toml` with `[app]`, `name` and `platform = "browser"`,
+1. **Start.** `punk new browser <name>` (a small form), or a `punk.toml`
+   with `[app]`, `name` and `platform = "browser"`,
    and `src/Main.punk` with `module Main exposing (Model, Msg, main)` and
    `main = { init = init, update = update, view = view, subscriptions = subscriptions }`.
    Import what you use with `as`: `import Platform.Element as Element`,
@@ -41,9 +42,11 @@ headless Chrome.
    `Cmd.focus`, `Cmd.blur`, `Sub.onKey` and `Clock.every` are what the
    platform has.
 8. **Build and serve.** `punk build` writes `build/` (`app.wasm`,
-   `index.html` with a strict Content-Security-Policy, `start.mjs`,
-   `browser.mjs`, `browser.css`). Serve it as static files, e.g.
-   `python3 -m http.server --directory build`. `punk test` runs the
+   `index.html` with a strict Content-Security-Policy, `_headers` with the
+   same policy as HTTP headers, `start.mjs`, `browser.mjs`, `browser.css`).
+   Serve it as static files, e.g. `python3 -m http.server --directory build`;
+   a host that reads `_headers` (Netlify, Cloudflare Pages) sends the
+   headers, any other server should send them too. `punk test` runs the
    `expect`s; there is no `punk run`.
 9. **Check** with `punk fmt`, `punk check --json src/Main.punk` and
    `punk test`, then click through the page.

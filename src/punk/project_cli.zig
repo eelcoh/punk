@@ -138,7 +138,7 @@ fn run(init: std.process.Init) !void {
     }
     if (std.mem.eql(u8, platform, "browser")) {
         const opt = if (command == .build and app_args.len == 1) app_args[0]["--opt=".len..] else manifest.opt orelse "speed";
-        return browserApp(init, compiler, command, main_file, opt);
+        return browserApp(init, compiler, command, manifest, main_file, opt);
     }
     if (!std.mem.eql(u8, platform, "cli")) fail("the {s} platform uses its host to {s} the app", .{ platform, command_name });
 
@@ -199,7 +199,7 @@ fn textModule(init: std.process.Init, compiler: []const u8, command: Command, ma
 /// A browser app (ADR 0007, ADR 0027, #297): its `Element` view as `build/app.wasm`, with
 /// the platform's DOM shim and page next to it (`browser.mjs`, `browser.css`,
 /// `index.html`). Serve `build/` as it is.
-fn browserApp(init: std.process.Init, compiler: []const u8, command: Command, main_file: []const u8, opt: []const u8) !void {
+fn browserApp(init: std.process.Init, compiler: []const u8, command: Command, manifest: capabilities.Manifest, main_file: []const u8, opt: []const u8) !void {
     const arena = init.arena.allocator();
     const io = init.io;
     const entry = try std.fmt.allocPrint(arena, "./{s}", .{main_file});
@@ -258,14 +258,14 @@ fn browserPolicy(arena: std.mem.Allocator, manifest: capabilities.Manifest) ![]c
 /// read (Netlify, Cloudflare Pages), with what only a header can say.
 fn browserHeaders(arena: std.mem.Allocator, policy: []const u8) ![]const u8 {
     return try std.fmt.allocPrint(arena,
-        \# Headers for every file of this app, in the format of Netlify and
-        \# Cloudflare Pages. Other servers: send the same headers.
-        \/*
-        \  Content-Security-Policy: {s}; frame-ancestors 'none'
-        \  X-Content-Type-Options: nosniff
-        \  Referrer-Policy: no-referrer
-        \  Cross-Origin-Opener-Policy: same-origin
-        \
+        \\# Headers for every file of this app, in the format of Netlify and
+        \\# Cloudflare Pages. Other servers: send the same headers.
+        \\/*
+        \\  Content-Security-Policy: {s}; frame-ancestors 'none'
+        \\  X-Content-Type-Options: nosniff
+        \\  Referrer-Policy: no-referrer
+        \\  Cross-Origin-Opener-Policy: same-origin
+        \\
     , .{policy});
 }
 
@@ -287,7 +287,7 @@ test "a browser app's policy and headers" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    var problem: capabilities.Problem = undefined;
+    var problem: toml.Problem = .{ .line = 0, .message = "" };
     const manifest = try capabilities.parseManifest(arena, "[app]\nplatform = \"browser\"\n", &problem);
     const policy = try browserPolicy(arena, manifest);
     try std.testing.expect(std.mem.find(u8, policy, "default-src 'none'") != null);

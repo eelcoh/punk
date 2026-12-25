@@ -87,6 +87,21 @@ EOF
     ! "$punk" run 2> /dev/null || { echo "new.sh: a text module has nothing to run"; exit 1; }
 )
 
+"$punk" new browser hello-page
+(
+    cd hello-page
+    ! grep -q '^\[capabilities\]' punk.toml || { echo "new.sh: a browser app has no [capabilities]"; exit 1; }
+    "$punk" fmt --check src/Main.punk
+    "$punk" check --json src/Main.punk
+    "$punk" test
+    "$punk" build
+    for f in index.html _headers app.wasm start.mjs browser.mjs browser.css; do test -s "build/$f"; done
+    grep -q "Content-Security-Policy\" content=\"default-src 'none'" build/index.html || { echo "new.sh: index.html has no policy"; exit 1; }
+    grep -q "<title>hello-page</title>" build/index.html || { echo "new.sh: index.html has no title"; exit 1; }
+    grep -q "frame-ancestors 'none'" build/_headers || { echo "new.sh: _headers has no frame-ancestors"; exit 1; }
+    ! "$punk" run 2> /dev/null || { echo "new.sh: a browser app has nothing to run"; exit 1; }
+)
+
 sh "$root/tools/new/new.sh" package my-library checkout/my-library
 (
     cd checkout/my-library

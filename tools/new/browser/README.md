@@ -23,8 +23,10 @@ Pages. Another server should send those headers too.
 
 To load data, use `Platform.Http` with `Platform.RemoteData`, and list the
 origins the page calls in `punk.toml` under `[capabilities.http] allow`
-(`"self"` for its own); the skill `punk-browser-app` shows how. Besides
-HTTP, `Cmd.focus`, `Cmd.blur`, `Sub.onKey` and `Clock.every` are what the
+(`"self"` for its own); the skill `punk-browser-app` shows how. To keep
+something between visits, use `Platform.Storage` with `storage = true`
+under `[capabilities]`. Besides HTTP, routes (`Platform.Nav`) and storage,
+`Cmd.focus`, `Cmd.blur`, `Sub.onKey` and `Clock.every` are what the
 platform gives. There is no HTML: every string is text.
 
 `AGENTS.md` is for coding agents, and `.claude/skills/` has punk's skills.

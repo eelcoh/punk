@@ -73,6 +73,8 @@ pub const empty_manifest =
 
 pub const Kind = enum {
     clock,
+    /// The browser's storage (`Storage.get`, `Storage.set`, `Storage.remove`).
+    storage,
     random,
     log,
     kv,
@@ -149,6 +151,7 @@ const platform_functions = [_]struct { module: []const u8, member: ?[]const u8, 
     .{ .module = "Http", .member = "get", .kind = .http, .platform = "browser" },
     .{ .module = "Http", .member = "post", .kind = .http, .platform = "browser" },
     .{ .module = "Http", .member = "request", .kind = .http, .platform = "browser" },
+    .{ .module = "Storage", .member = null, .kind = .storage, .platform = "browser" },
     // The tui platform's host commands, by the name they are given.
     .{ .module = "Command", .member = "define", .kind = .command },
     .{ .module = "Command", .member = "job", .kind = .job },
@@ -475,6 +478,8 @@ pub const Manifest = struct {
     random: bool = false,
     log: bool = false,
     kv: bool = false,
+    /// `storage = true`: a browser app's `Storage` (ADR 0030).
+    storage: bool = false,
     files: Files = .none,
     /// Null: no `[capabilities.postgres]`, the app may not use Postgres.
     postgres: ?[]const Grant = null,
@@ -545,6 +550,7 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     // where [capabilities.http] is.
     var browser_refused: ?struct { name: []const u8, line: u32 } = null;
     var http_line: u32 = 0;
+    var capabilities_line: u32 = 0;
     for (doc.tables) |t| {
         const known = for (known_tables) |k| {
             if (std.mem.eql(u8, k, t.name)) break true;
@@ -554,7 +560,8 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         if (std.mem.eql(u8, t.name, "app")) app_line = t.line;
         if (app_only == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits") or std.mem.startsWith(u8, t.name, "tui"))) app_only = .{ .name = t.name, .line = t.line };
         if (effects == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits"))) effects = .{ .name = t.name, .line = t.line };
-        if (browser_refused == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits")) and !std.mem.eql(u8, t.name, "capabilities.http")) browser_refused = .{ .name = t.name, .line = t.line };
+        if (browser_refused == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits")) and !std.mem.eql(u8, t.name, "capabilities.http") and !std.mem.eql(u8, t.name, "capabilities")) browser_refused = .{ .name = t.name, .line = t.line };
+        if (std.mem.eql(u8, t.name, "capabilities")) capabilities_line = t.line;
         if (std.mem.eql(u8, t.name, "capabilities.http")) http_line = t.line;
         if (std.mem.eql(u8, t.name, "capabilities.postgres")) m.postgres = &.{};
         if (std.mem.eql(u8, t.name, "capabilities.mongo")) m.mongo = &.{};
@@ -614,7 +621,7 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
             }
             try packages.append(a, .{ .name = en.key, .source = v.text });
         } else if (std.mem.eql(u8, en.table, "capabilities")) {
-            const flag: ?*bool = if (std.mem.eql(u8, en.key, "clock")) &m.clock else if (std.mem.eql(u8, en.key, "random")) &m.random else if (std.mem.eql(u8, en.key, "log")) &m.log else if (std.mem.eql(u8, en.key, "kv")) &m.kv else null;
+            const flag: ?*bool = if (std.mem.eql(u8, en.key, "clock")) &m.clock else if (std.mem.eql(u8, en.key, "random")) &m.random else if (std.mem.eql(u8, en.key, "log")) &m.log else if (std.mem.eql(u8, en.key, "kv")) &m.kv else if (std.mem.eql(u8, en.key, "storage")) &m.storage else null;
             if (flag) |f| {
                 if (v != .boolean) return wrongKind(a, problem, en, "true or false");
                 f.* = v.boolean;
@@ -622,7 +629,7 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
                 if (v != .text) return wrongKind(a, problem, en, "\"none\", \"read\" or \"write\"");
                 m.files = std.meta.stringToEnum(Files, v.text) orelse return invalid(problem, en.line, try std.fmt.allocPrint(a, "files is \"none\", \"read\" or \"write\", not \"{s}\"", .{v.text}));
             } else {
-                return invalid(problem, en.line, try std.fmt.allocPrint(a, "[capabilities] has no '{s}'; it has clock, random, log, kv and files, and the tables [capabilities.postgres], [capabilities.mongo] and [capabilities.http]", .{en.key}));
+                return invalid(problem, en.line, try std.fmt.allocPrint(a, "[capabilities] has no '{s}'; it has clock, random, log, kv, files and storage (for a browser app), and the tables [capabilities.postgres], [capabilities.mongo] and [capabilities.http]", .{en.key}));
             }
         } else if (std.mem.eql(u8, en.table, "capabilities.postgres")) {
             if (v != .list) return wrongKind(a, problem, en, "a list of operations, as in [\"read\", \"insert\"]");
@@ -700,8 +707,14 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         // ADR 0030: a page may reach the origins in [capabilities.http];
         // the server's other capabilities and its request limits are no
         // page's.
-        return invalid(problem, t.line, try std.fmt.allocPrint(a, "a browser app has no [{s}]: what a page may reach is [capabilities.http] allow = [...]", .{t.name}));
+        return invalid(problem, t.line, try std.fmt.allocPrint(a, "a browser app has no [{s}]: what a page may reach is [capabilities.http] allow = [...], and storage = true under [capabilities]", .{t.name}));
     };
+    if (browser and (m.clock or m.random or m.log or m.kv or m.files != .none)) {
+        return invalid(problem, capabilities_line, "a browser app's [capabilities] has only storage: the clock, randomness, the log, kv and files are the server's and the terminal's");
+    }
+    if (!browser and m.storage) {
+        return invalid(problem, capabilities_line, "storage is the browser's: only an app with platform = \"browser\" has it");
+    }
     if (m.http) |origins| for (origins) |o| {
         if (std.mem.eql(u8, o, "self")) {
             if (!browser) return invalid(problem, http_line, "\"self\" is a page's own origin, so only a browser app's allow has it: a server names every origin it calls");
@@ -945,6 +958,7 @@ pub fn check(e: *Emitter, m: Manifest) Error!void {
             .random => if (m.random) null else try std.fmt.allocPrint(e.a, "{s} uses randomness, and punk.toml doesn't allow that: add 'random = true' under [capabilities]", .{u.what}),
             .log => if (m.log) null else try std.fmt.allocPrint(e.a, "{s} writes to the log, and punk.toml doesn't allow that: add 'log = true' under [capabilities]", .{u.what}),
             .kv => if (m.kv) null else try std.fmt.allocPrint(e.a, "{s} uses the key-value store, and punk.toml doesn't allow that: add 'kv = true' under [capabilities]", .{u.what}),
+            .storage => if (m.storage) null else try std.fmt.allocPrint(e.a, "{s} uses the browser's storage, and punk.toml doesn't allow that: add 'storage = true' under [capabilities]", .{u.what}),
             .files_read, .files_write => if (m.files.allows(u.kind)) null else try std.fmt.allocPrint(e.a, "{s} {s} files, and punk.toml allows files = \"{s}\": set 'files = \"{s}\"' under [capabilities]", .{ u.what, if (u.kind == .files_read) "reads" else "writes", @tagName(m.files), if (u.kind == .files_read) "read" else "write" }),
             .postgres => if (m.postgres != null) null else try std.fmt.allocPrint(e.a, "{s} uses Postgres, and punk.toml has no [capabilities.postgres]: add it, with the tables the app may use", .{u.what}),
             .table => blk: {
@@ -1006,6 +1020,7 @@ pub const Summary = struct {
     random: bool = false,
     log: bool = false,
     kv: bool = false,
+    storage: bool = false,
     files: Files = .none,
     postgres: ?std.ArrayList(Grant) = null,
     mongo: ?std.ArrayList([]const u8) = null,
@@ -1019,6 +1034,7 @@ pub const Summary = struct {
             .random => s.random = true,
             .log => s.log = true,
             .kv => s.kv = true,
+            .storage => s.storage = true,
             .files_read => if (s.files == .none) {
                 s.files = .read;
             },
@@ -1110,7 +1126,7 @@ pub fn json(
     }
     try out.appendSlice(a, ",\n  \"capabilities\": {");
     var first = true;
-    const flags = [_]struct { []const u8, bool }{ .{ "clock", summary.clock }, .{ "random", summary.random }, .{ "log", summary.log }, .{ "kv", summary.kv } };
+    const flags = [_]struct { []const u8, bool }{ .{ "clock", summary.clock }, .{ "random", summary.random }, .{ "log", summary.log }, .{ "kv", summary.kv }, .{ "storage", summary.storage } };
     for (flags) |f| if (f[1]) {
         try sep(a, &out, &first);
         try out.print(a, "    \"{s}\": true", .{f[0]});
@@ -1279,7 +1295,7 @@ fn sep(a: Allocator, out: *std.ArrayList(u8), first: *bool) Allocator.Error!void
 /// `postgres notes delete`, `mongo links`, `http https://api.example.com`.
 pub fn capabilityText(a: Allocator, u: Use) Allocator.Error![]const u8 {
     return switch (u.kind) {
-        .clock, .random, .log, .kv, .postgres, .mongo, .http => @tagName(u.kind),
+        .clock, .storage, .random, .log, .kv, .postgres, .mongo, .http => @tagName(u.kind),
         .files_read => "files read",
         .files_write => "files write",
         .table => try std.fmt.allocPrint(a, "postgres {s} {s}", .{ u.name, u.op.verb() }),
@@ -1361,7 +1377,7 @@ pub fn starter(a: Allocator, name: []const u8, summary: Summary) Allocator.Error
 /// manifest that is wider than the code is a warning, not an error.
 pub fn unused(a: Allocator, m: Manifest, s: Summary) Allocator.Error![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
-    const flags = [_]struct { []const u8, bool, bool }{ .{ "clock", m.clock, s.clock }, .{ "random", m.random, s.random }, .{ "log", m.log, s.log }, .{ "kv", m.kv, s.kv } };
+    const flags = [_]struct { []const u8, bool, bool }{ .{ "clock", m.clock, s.clock }, .{ "random", m.random, s.random }, .{ "log", m.log, s.log }, .{ "kv", m.kv, s.kv }, .{ "storage", m.storage, s.storage } };
     for (flags) |f| if (f[1] and !f[2]) try out.append(a, try std.fmt.allocPrint(a, "{s} = true, and the app doesn't use it", .{f[0]}));
     if (@backingInt(m.files) > @backingInt(s.files)) try out.append(a, try std.fmt.allocPrint(a, "files = \"{s}\", and the app only needs \"{s}\"", .{ @tagName(m.files), @tagName(s.files) }));
     if (m.postgres) |grants| {

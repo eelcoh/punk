@@ -33,6 +33,16 @@ Cmd(msg) := [None, Quit, Focus(Str), Blur, Batch(List(Cmd(msg))), Work({ name : 
     focus : Str -> Cmd(msg)
     focus = |id| Focus(id)
 
+    ## Scroll to the top: nothing in the terminal for now (the browser
+    ## scrolls its page, ADR 0030).
+    scroll_to_top : () -> Cmd(msg)
+    scroll_to_top = || None
+
+    ## Scroll the element with this id into view: nothing in the terminal
+    ## for now.
+    scroll_to : Str -> Cmd(msg)
+    scroll_to = |_| None
+
     ## Take focus away: no element has it.
     blur : () -> Cmd(msg)
     blur = || Blur

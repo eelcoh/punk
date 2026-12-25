@@ -35,6 +35,10 @@ export const MAX_BODY = 16 * 1024 * 1024;
 export const MAX_REQUESTS = 64;
 /** The most headers of one request. */
 const MAX_HEADERS = 64;
+/** Storage's caps (ADR 0030): a key, a value, and all of an app's keys and values, in UTF-8 bytes. */
+export const MAX_KEY = 256;
+export const MAX_VALUE = 64 * 1024;
+export const MAX_STORED = 1024 * 1024;
 /** A request's timeout when the app gives none, in milliseconds. */
 const DEFAULT_TIMEOUT = 30000;
 
@@ -74,7 +78,7 @@ export const TAG = Object.freeze({
 });
 
 /** What a call into the app is about (`step_for_host` in `main.roc`). */
-const STEP = Object.freeze({ EVENT: 1, KEY: 2, TICK: 3, REPLY: 4 });
+const STEP = Object.freeze({ EVENT: 1, KEY: 2, TICK: 3, REPLY: 4, FRAGMENT: 5 });
 
 /** Key codes as the app reads them (`Browser.key_from_host`). */
 const KEYS = new Map([
@@ -163,6 +167,10 @@ function run(module, root, options) {
   const timers = new Map();
   const http = requests(doc.defaultView, options.allow ?? [], (id, outcome, status, body) => send(STEP.REPLY, `${id} ${outcome} ${status}`, body));
   page.request = (arg) => http.start(arg);
+  const store = storage(doc.defaultView, options.storage ?? null, (id, outcome, body) => send(STEP.REPLY, `${id} ${outcome} 0`, body));
+  page.store = store;
+  const nav = fragments(doc.defaultView, (fragment) => send(STEP.FRAGMENT, "0", fragment));
+  page.nav = nav;
   let frame = 0;
   let keys = false;
   let stopped = false;
@@ -220,6 +228,7 @@ function run(module, root, options) {
     if (tree !== null) page.draw(tree);
     for (const cmd of step.cmds) page.command(cmd);
     syncTimers(step.timers);
+    nav.listen(step.nav);
     return step;
   }
 
@@ -275,6 +284,8 @@ function run(module, root, options) {
   function stop() {
     stopped = true;
     http.stop();
+    nav.stop();
+    store.stop();
     for (const id of timers.values()) clearInterval(id);
     timers.clear();
     doc.removeEventListener("keydown", onKey);
@@ -417,6 +428,188 @@ async function readBody(response, abort) {
   }
 }
 
+/**
+ * The page's fragment for `Nav` (ADR 0030): `listen(on)` after every step
+ * says whether the app listens; when it starts to, it gets the fragment,
+ * and while it does, every change (`Nav.push` and `Nav.replace`, the back
+ * and forward buttons, a fragment typed into the address bar). The app
+ * always gets it after the step that caused it, never during it.
+ */
+function fragments(win, deliver) {
+  let active = false;
+  let stopped = false;
+  let last = null;
+  const current = () => decodeFragment(win.location.hash.replace(/^#/, ""));
+  // One delivery at a time: a push and the start in one step send once.
+  let queued = false;
+  let forced = false;
+  const later = (always) => {
+    forced ||= always;
+    if (queued) return;
+    queued = true;
+    win.setTimeout(() => {
+      queued = false;
+      const always_ = forced;
+      forced = false;
+      if (stopped || !active) return;
+      const fragment = current();
+      if (!always_ && fragment === last) return;
+      last = fragment;
+      deliver(fragment);
+    }, 0);
+  };
+  const changed = () => later(false);
+  win.addEventListener("popstate", changed);
+  win.addEventListener("hashchange", changed);
+  return {
+    listen(on) {
+      if (on && !active) {
+        active = true;
+        later(true);
+      } else if (!on) {
+        active = false;
+      }
+    },
+    /** `Nav.push` (6), `Nav.replace` (7), `Nav.back` (8). */
+    command(kind, fragment) {
+      if (kind === 8) {
+        win.history.back();
+        return;
+      }
+      const url = `#${encodeFragment(fragment)}`;
+      if (kind === 6) win.history.pushState(null, "", url);
+      else win.history.replaceState(null, "", url);
+      later(true);
+    },
+    stop() {
+      stopped = true;
+      win.removeEventListener("popstate", changed);
+      win.removeEventListener("hashchange", changed);
+    },
+  };
+}
+
+/**
+ * The app's stored values (ADR 0030), in `localStorage` under `prefix`
+ * (`punk:<app>:`; null when the app has no `storage = true`, and then
+ * nothing is stored). `Storage.get` (11) answers 0 and the value, or 1
+ * when there is none or the browser refuses; `Storage.set` (12) answers 0,
+ * 1 when a cap is passed, or 2 when the browser refuses; `Storage.remove`
+ * (13) doesn't answer. Answers come after the step that asked.
+ */
+function storage(win, prefix, reply) {
+  let stopped = false;
+  const encoder = new TextEncoder();
+  const size = (text) => encoder.encode(text).length;
+  const area = () => {
+    try {
+      return win.localStorage;
+    } catch {
+      return null;
+    }
+  };
+  const later = (id, outcome, body) => win.setTimeout(() => {
+    if (!stopped) reply(id, outcome, body);
+  }, 0);
+  /** The bytes the app's keys and values take, without `except`. */
+  const stored = (store, except) => {
+    let total = 0;
+    for (let i = 0; i < store.length; i += 1) {
+      const full = store.key(i);
+      if (full === null || !full.startsWith(prefix) || full === except) continue;
+      total += size(full.slice(prefix.length)) + size(store.getItem(full) ?? "");
+    }
+    return total;
+  };
+
+  function get(id, key) {
+    const store = area();
+    if (prefix === null || store === null || size(key) > MAX_KEY) return later(id, 1, "");
+    try {
+      const value = store.getItem(prefix + key);
+      return value === null ? later(id, 1, "") : later(id, 0, value);
+    } catch {
+      return later(id, 1, "");
+    }
+  }
+
+  function set(id, key, value) {
+    const store = area();
+    if (prefix === null || store === null) return later(id, 2, "");
+    if (size(key) > MAX_KEY || size(value) > MAX_VALUE) return later(id, 1, "");
+    try {
+      if (stored(store, prefix + key) + size(key) + size(value) > MAX_STORED) return later(id, 1, "");
+      store.setItem(prefix + key, value);
+      return later(id, 0, "");
+    } catch {
+      return later(id, 2, "");
+    }
+  }
+
+  return {
+    command(kind, arg) {
+      if (kind === 13) {
+        if (prefix === null || size(arg) > MAX_KEY) return;
+        try {
+          area()?.removeItem(prefix + arg);
+        } catch {
+          // Nothing stored, nothing to remove.
+        }
+        return;
+      }
+      let ask;
+      try {
+        ask = readAsk(arg);
+      } catch {
+        // An ask that doesn't read still gets its answer, when its id reads.
+        const id = /^\d+/.exec(arg);
+        if (id !== null) later(Number(id[0]), kind === 12 ? 2 : 1, "");
+        return;
+      }
+      if (kind === 11 && ask.texts.length === 1) get(ask.id, ask.texts[0]);
+      else if (kind === 12 && ask.texts.length === 2) set(ask.id, ask.texts[0], ask.texts[1]);
+      else later(ask.id, kind === 12 ? 2 : 1, "");
+    },
+    stop() {
+      stopped = true;
+    },
+  };
+}
+
+/** A command that is answered, as `step` in `main.roc` writes it: `id`, then its texts. */
+function readAsk(arg) {
+  const { int, text, end } = reader(new TextEncoder().encode(arg));
+  const id = int();
+  const texts = [];
+  while (!end()) texts.push(text().t);
+  return { id, texts };
+}
+
+/** The characters a fragment may hold as they are (RFC 3986): every other one is percent-encoded. */
+const FRAGMENT_CHAR = /[A-Za-z0-9\-._~!$&'()*+,;=:@/?]/;
+
+/** `text` as a fragment, so the URL can only ever name a place in this document. */
+export function encodeFragment(text) {
+  let out = "";
+  for (const ch of text) {
+    if (FRAGMENT_CHAR.test(ch)) {
+      out += ch;
+    } else {
+      for (const byte of new TextEncoder().encode(ch)) out += `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+    }
+  }
+  return out;
+}
+
+/** A fragment as text: percent-decoded, or as it is when it doesn't decode. */
+export function decodeFragment(fragment) {
+  try {
+    return decodeURIComponent(fragment);
+  } catch {
+    return fragment;
+  }
+}
+
 /** The key the app gets for a keydown, or null for one it doesn't see (a lone Shift). */
 function describe(event) {
   const mods = event.ctrlKey ? 1 : event.altKey ? 2 : 0;
@@ -448,6 +641,7 @@ export function read(bytes) {
   const cmdCount = int();
   const keys = int() === 1;
   const timerCount = int();
+  const nav = int() === 1;
   if (nodeCount > MAX_NODES) throw new Error(`the frame has ${nodeCount} nodes, more than ${MAX_NODES}`);
   if (attrCount > MAX_NODES * MAX_ATTRS) throw new Error(`the frame has ${attrCount} attributes, more than ${MAX_NODES * MAX_ATTRS}`);
   const nodes = [];
@@ -471,7 +665,7 @@ export function read(bytes) {
   const timers = [];
   for (let k = 0; k < timerCount; k += 1) timers.push(int());
   if (!end()) throw new Error("the step has more than it says");
-  return { frame, version, used, nodes, attrs, cmds, keys, timers };
+  return { frame, version, used, nodes, attrs, cmds, keys, timers, nav };
 }
 
 /**
@@ -1288,10 +1482,20 @@ class Page {
     for (const c of existing) if (!drawn.includes(c)) c.remove();
   }
 
-  /** What `Cmd.focus`, `Cmd.blur` and `Http` ask. */
+  /** What `Cmd.focus`, `Cmd.blur`, `Cmd.scrollTo`, `Http`, `Nav` and `Storage` ask. */
   command(cmd) {
     if (cmd.kind === 5) {
       this.request?.(cmd.arg);
+    } else if (cmd.kind >= 11 && cmd.kind <= 13) {
+      this.store?.command(cmd.kind, cmd.arg);
+    } else if (cmd.kind >= 6 && cmd.kind <= 8) {
+      this.nav?.command(cmd.kind, cmd.arg);
+    } else if (cmd.kind === 9) {
+      this.doc.defaultView.scrollTo(0, 0);
+    } else if (cmd.kind === 10) {
+      const id = domId(cmd.arg);
+      const target = id === null ? null : this.doc.getElementById(id);
+      if (target !== null && this.root.contains(target)) target.scrollIntoView({ block: "start" });
     } else if (cmd.kind === 3) {
       const id = domId(cmd.arg);
       const target = id === null ? null : this.doc.getElementById(id);

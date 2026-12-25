@@ -56,6 +56,8 @@ build examples/browser-counter counter
 build test/browser/hostile hostile
 build test/browser/reorder reorder
 build test/browser/dialogs dialogs
+build test/browser/nav nav
+build test/browser/storage storage
 # A bare `Success` of the app's own type and of RemoteData in one module:
 # Roc picks each by its type. Built only.
 build test/browser/tags tags
@@ -101,6 +103,10 @@ cp "$work/counter/build/app.wasm" "$site/counter.wasm"
 cp "$work/hostile/build/app.wasm" "$site/hostile.wasm"
 cp "$work/reorder/build/app.wasm" "$site/reorder.wasm"
 cp "$work/dialogs/build/app.wasm" "$site/dialogs.wasm"
+cp "$work/nav/build/app.wasm" "$site/nav.wasm"
+cp "$work/storage/build/app.wasm" "$site/storage.wasm"
+grep -q 'storage: "punk:storage:"' "$work/storage/build/start.mjs" || fail "the storage fixture's start.mjs doesn't pass its prefix"
+grep -q "storage: null" "$work/counter/build/start.mjs" || fail "an app without storage = true gets a prefix in start.mjs"
 cp "$work/form/build/app.wasm" "$site/form.wasm"
 for app in inputs nested-edit layout; do
     cp "$work/ui-$app/build/app.wasm" "$site/ui-$app.wasm"
@@ -142,13 +148,16 @@ case "$verdict" in
     *) fail "an inline <style> should be a style-src violation: $verdict" ;;
 esac
 
-for suite in basic form reorder dialogs inputs nested-edit layout; do
+for suite in basic form reorder dialogs inputs nested-edit layout storage; do
     verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/page.html?suite=$suite" "$work/profile-$suite" 2> "$work/console.log") ||
         fail "$suite: $verdict
 $(cat "$work/console.log")"
 done
+verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/page.html?suite=nav#/start" "$work/profile-nav" 2> "$work/console.log") ||
+    fail "nav: $verdict
+$(cat "$work/console.log")"
 verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/http-app/index.html?suite=http&other=http://localhost:$port2&denied=http://127.0.0.1:$port2" "$work/profile-http" 2> "$work/console.log") ||
     fail "http: $verdict
 $(cat "$work/console.log")"
 size=$(wc -c < "$work/counter/build/app.wasm")
-echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, nested-edit and layout, HTTP requests, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"
+echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, nested-edit and layout, HTTP requests, fragment routes and scrolling, storage, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"

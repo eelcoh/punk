@@ -7,6 +7,10 @@
 // - inputs, nested-edit, layout: the conformance fixtures in test/ui, the
 //   same apps the tui platform's tests drive, with the behaviour those
 //   tests check (focus, keys, dialogs) checked here with real key presses;
+// - nav: the fixture test/browser/nav: fragment routes with the history
+//   and the address bar, the subscription coming and going, and scrolling;
+// - storage: the fixture test/browser/storage: get, set and remove under the
+//   app's prefix, the caps, and a browser that refuses;
 // - http: the fixture test/browser/http on the page `punk build` wrote, under
 //   its own policy, against server.py on the page's origin and on `other`
 //   (allowed), with `denied` an origin it may not reach (ADR 0030).
@@ -170,6 +174,148 @@ async function http() {
   violations.splice(0, violations.length, ...violations.filter((v) => !expected.includes(v)));
   const log = await (await fetch(`${other}/api/log`)).json();
   expect(!log.some((p) => p.includes("refused") || p.includes("bypass")), `no refused request reached the server: ${log.join(" ")}`);
+}
+
+/** Fragment routes and scrolling (ADR 0030). The page starts at #/start. */
+async function nav() {
+  const root = document.getElementById("app");
+  await start(fetch("nav.wasm"), root);
+  const text = (id) => $(id)?.textContent ?? "";
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+  await until(() => text("routes") === "1");
+  expect(text("route") === "/start" && text("routes") === "1", `the fragment at the start: ${text("route")} (${text("routes")})`);
+  const length = history.length;
+  $("push").click();
+  await until(() => text("routes") === "2");
+  expect(text("route") === "/matches/12 ü#x", `Nav.push: ${text("route")}`);
+  expect(location.hash === "#/matches/12%20%C3%BC%23x", `the fragment is encoded in the URL: ${location.hash}`);
+  expect(history.length === length + 1, `Nav.push adds an entry: ${history.length} after ${length}`);
+  $("replace").click();
+  await until(() => text("routes") === "3");
+  expect(text("route") === "/replaced" && history.length === length + 1, `Nav.replace: ${text("route")}, ${history.length} entries`);
+  $("back").click();
+  await until(() => text("routes") === "4");
+  expect(text("route") === "/start", `Nav.back: ${text("route")}`);
+  history.forward();
+  await until(() => text("routes") === "5");
+  expect(text("route") === "/replaced", `the forward button: ${text("route")}`);
+  location.hash = "#/typed%2Fhere";
+  await until(() => text("routes") === "6");
+  expect(text("route") === "/typed/here", `a typed fragment, decoded: ${text("route")}`);
+  await settle();
+  expect(text("routes") === "6", `each change once: ${text("routes")}`);
+  // Off: no messages; on again: the fragment as it is then.
+  $("toggle").click();
+  location.hash = "#/while-off";
+  await settle();
+  expect(text("routes") === "6", `no route while not listening: ${text("routes")}`);
+  $("toggle").click();
+  await until(() => text("routes") === "7");
+  expect(text("route") === "/while-off", `listening again gives the fragment: ${text("route")}`);
+  // A fragment can't leave the document.
+  const path = location.pathname;
+  $("escape").click();
+  await until(() => text("routes") === "8");
+  expect(location.pathname === path && location.host === "127.0.0.1:" + location.port, `a pushed fragment stays in the document: ${location.href}`);
+  expect(text("route") === "//evil.example/x", `the fragment as text: ${text("route")}`);
+  // Scrolling.
+  $("bottom").click();
+  await settle();
+  const end = $("end").getBoundingClientRect();
+  expect(window.scrollY > 0 && end.top >= 0 && end.top < innerHeight, `Cmd.scrollTo "end": scrollY ${window.scrollY}, end at ${end.top}`);
+  $("end").click();
+  await settle();
+  expect(window.scrollY === 0, `Cmd.scrollToTop: scrollY ${window.scrollY}`);
+}
+
+/** The browser's storage (ADR 0030), under the prefix `punk:storage:`. */
+async function storageSuite() {
+  localStorage.clear();
+  localStorage.setItem("count", "not the app's");
+  localStorage.setItem("punk:other:count", "another app's");
+  const root = document.getElementById("app");
+  let app = await start(fetch("storage.wasm"), root, { storage: "punk:storage:" });
+  const text = (id) => $(id)?.textContent ?? "";
+  const type = (id, value) => {
+    $(id).value = value;
+    $(id).dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  async function ask(button, field, want) {
+    if ($(button) === null) throw new Error(`no ${button}: ${root.textContent.slice(0, 300)}`);
+    $(button).click();
+    await until(() => text(field) !== "asking" && text(field) !== "saving");
+    expect(text(field) === want, `${button} ${$("key").value}: ${text(field)}, not ${want}`);
+  }
+  await ask("get", "got", "nothing");
+  type("value", "5 ü");
+  await ask("set", "saved", "ok");
+  expect(localStorage.getItem("punk:storage:count") === "5 ü", `stored under the prefix: ${localStorage.getItem("punk:storage:count")}`);
+  expect(localStorage.getItem("count") === "not the app's" && localStorage.getItem("punk:other:count") === "another app's", "other keys stay as they are");
+  await ask("get", "got", "just 5 ü");
+  $("remove").click();
+  await until(() => localStorage.getItem("punk:storage:count") === null);
+  await ask("get", "got", "nothing");
+  // The caps: a key of 256 bytes, a value of 64 KiB, 1 MiB in all.
+  type("key", "k".repeat(257));
+  await ask("set", "saved", "too large");
+  await ask("get", "got", "nothing");
+  type("key", "big");
+  $("big").click();
+  await ask("set", "saved", "too large");
+  $("large").click();
+  let refused = 0;
+  for (let k = 0; k < 20; k += 1) {
+    type("key", `fill${k}`);
+    $("set").click();
+    await until(() => text("saved") !== "saving");
+    if (text("saved") === "too large") refused += 1;
+  }
+  let total = 0;
+  for (let i = 0; i < localStorage.length; i += 1) {
+    const key = localStorage.key(i);
+    if (key.startsWith("punk:storage:")) total += new TextEncoder().encode(key.slice(13) + localStorage.getItem(key)).length;
+  }
+  expect(refused === 3 && total <= 1024 * 1024, `1 MiB in all: ${refused} refused, ${total} bytes stored`);
+  // A browser that refuses: get is Nothing, set is Unavailable.
+  const { getItem, setItem } = Storage.prototype;
+  Storage.prototype.getItem = () => {
+    throw new DOMException("refused", "SecurityError");
+  };
+  Storage.prototype.setItem = () => {
+    throw new DOMException("full", "QuotaExceededError");
+  };
+  type("key", "fill0");
+  await ask("get", "got", "nothing");
+  type("key", "other");
+  type("value", "v");
+  await ask("set", "saved", "unavailable");
+  Storage.prototype.getItem = getItem;
+  Storage.prototype.setItem = setItem;
+  // Apps `a` and `a:b` side by side: `punk build` percent-encodes `:` in a
+  // name (project_cli.zig), so `a` with key `b:x` is not `a:b` with key `x`.
+  for (const [prefix, key, value] of [["punk:a:", "b:x", "from a"], ["punk:a%3Ab:", "x", "from a:b"]]) {
+    app.stop();
+    root.replaceChildren();
+    app = await start(fetch("storage.wasm"), root, { storage: prefix });
+    type("key", key);
+    type("value", value);
+    await ask("set", "saved", "ok");
+  }
+  await ask("get", "got", "just from a:b");
+  app.stop();
+  root.replaceChildren();
+  app = await start(fetch("storage.wasm"), root, { storage: "punk:a:" });
+  type("key", "b:x");
+  await ask("get", "got", "just from a");
+  // Without `storage = true` the page stores nothing.
+  app.stop();
+  root.replaceChildren();
+  app = await start(fetch("storage.wasm"), root);
+  type("key", "fill0");
+  await ask("get", "got", "nothing");
+  type("value", "v");
+  await ask("set", "saved", "unavailable");
+  localStorage.clear();
 }
 
 /** Items with ids keep their DOM element, and its focus, when they move. */
@@ -459,6 +605,10 @@ try {
     await reorder();
   } else if (suite === "layout") {
     await layout();
+  } else if (suite === "nav") {
+    await nav();
+  } else if (suite === "storage") {
+    await storageSuite();
   } else if (suite === "http") {
     await http();
   } else {

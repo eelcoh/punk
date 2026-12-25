@@ -4550,6 +4550,23 @@ pub const Emitter = struct {
         return tag.args.len;
     }
 
+    /// A tag in an expression or a pattern as Roc writes it, from its
+    /// symbol (#391), checked against `tagName` with `check_symbols`.
+    fn tagRoc(e: *Emitter, raw: []const u8, sym: ?resolve.Symbol) Error![]const u8 {
+        const s = sym orelse return e.tagName(raw);
+        if (e.checksSymbols()) {
+            const by_name = try e.tagName(raw);
+            if (!std.mem.eql(u8, by_name, s.roc)) return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): the tag '{s}' is {s} to the translator, {s} to the symbol table", .{ raw, by_name, s.roc }));
+        }
+        return s.roc;
+    }
+
+    /// The symbol of the tag `x` in an expression.
+    fn tagSymbol(e: *const Emitter, x: *const Expr) ?resolve.Symbol {
+        const table = e.symbols orelse return null;
+        return table.of(x);
+    }
+
     pub fn tagName(e: *Emitter, raw: []const u8) Error![]const u8 {
         const dot = std.mem.findScalarLast(u8, raw, '.') orelse return raw;
         const module = raw[0..dot];
@@ -4679,8 +4696,8 @@ pub const Emitter = struct {
     }
 
     /// What the emitter knows about the function an expression names. A
-    /// name reads its symbol (#391); a tag, and a name the translator made
-    /// itself, are still looked up by their text. With `check_symbols` a
+    /// name or a tag reads its symbol (#391); a name the translator made
+    /// itself is still looked up by its text. With `check_symbols` a
     /// name is also looked up by its text, and the two must agree.
     fn calleeArity(e: *Emitter, x: *const Expr) Error!?Callee {
         const table = e.symbols orelse return e.calleeByName(x);
@@ -4707,8 +4724,6 @@ pub const Emitter = struct {
                     if (!same) return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): '{s}' is {any} to the translator, {any} to the symbol table", .{ raw, found, s }));
                     e.symbols_compared += 1;
                 }
-                // Tags read their symbol in step 3 of #391.
-                if (x.* == .upper) return e.calleeByName(x);
                 return own;
             },
             else => return e.calleeByName(x),
@@ -4924,7 +4939,7 @@ pub const Emitter = struct {
         if (f.* == .ident) return e.emitValueIdent(f.ident);
         if (f.* == .upper) {
             try e.checkExposed(f.upper);
-            return e.w(try e.tagName(f.upper));
+            return e.w(try e.tagRoc(f.upper, e.tagSymbol(f)));
         }
         if (f.* == .lambda or !isAtomic(f)) {
             try e.w("(");
@@ -5082,10 +5097,13 @@ pub const Emitter = struct {
             },
             .upper => |raw_tag| {
                 try e.checkExposed(raw_tag);
-                const s = try e.tagName(raw_tag);
+                const sym = e.tagSymbol(x);
+                const s = try e.tagRoc(raw_tag, sym);
                 // A tag with arguments on its own is a function that makes
                 // it: `File.read path Loaded` is `|x| Loaded(x)`.
-                const n = e.tagArity(raw_tag);
+                const n: usize = if (sym) |t| t.arity orelse 0 else e.tagArity(raw_tag);
+                if (sym != null and e.checksSymbols() and n != e.tagArity(raw_tag))
+                    return e.errAtText(raw_tag, try std.fmt.allocPrint(e.a, "internal error (#391): the tag '{s}' takes {d} values to the translator, {d} to the symbol table", .{ raw_tag, e.tagArity(raw_tag), n }));
                 if (n == 0) return e.w(s);
                 try e.w("|");
                 for (0..n) |i| try e.buf.print(e.a, "{s}punk_t{d}", .{ if (i > 0) ", " else "", i + 1 });
@@ -5299,7 +5317,8 @@ pub const Emitter = struct {
             .underscore => |name| try e.wFrom(name, try snake(e.a, name)),
             .tag => |t| {
                 try e.checkExposed(t.name);
-                try e.w(try e.tagName(t.name));
+                const sym = if (e.symbols) |table| table.pattern_tags.get(pat) else null;
+                try e.w(try e.tagRoc(t.name, sym));
                 if (t.args.len > 0) {
                     try e.w("(");
                     for (t.args, 0..) |arg, i| {

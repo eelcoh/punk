@@ -4588,12 +4588,15 @@ pub const Emitter = struct {
     fn checkSymbol(e: *Emitter, sym: ?resolve.Symbol, raw: []const u8) Error!void {
         const s = sym orelse return e.checkExposed(raw);
         if (e.checksSymbols()) {
-            const by_name = if (e.checkExposed(raw)) |_| false else |err| switch (err) {
-                error.ParseError => true,
+            // The text check's error, without its place: "P703: ...".
+            const by_name: ?[]const u8 = if (e.checkExposed(raw)) |_| null else |err| switch (err) {
+                error.ParseError => e.diag.message,
                 else => return err,
             };
-            if (by_name != (s.problem != null))
-                return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): the exposure of '{s}' is {s} to the translator, {s} to the symbol table", .{ raw, if (by_name) "an error" else "fine", if (s.problem != null) "an error" else "fine" }));
+            const by_symbol: ?[]const u8 = if (s.problem) |p| try std.fmt.allocPrint(e.a, "{s}: {s}", .{ p.rule.code(), p.message }) else null;
+            const same = if (by_name) |n| (if (by_symbol) |b| std.mem.endsWith(u8, n, b) else false) else by_symbol == null;
+            if (!same)
+                return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): the exposure of '{s}' is '{s}' to the translator, '{s}' to the symbol table", .{ raw, by_name orelse "fine", by_symbol orelse "fine" }));
         }
         const p = s.problem orelse return;
         return e.errAtRule(raw, p.rule, p.message);
@@ -4737,13 +4740,13 @@ pub const Emitter = struct {
                     if (e.resolver) |r| if (r.symbol_stats) symbolStats("punk-symbols: skipped '{s}'\n", .{raw});
                     return e.calleeByName(x);
                 };
-                const own: ?Callee = if (s.arity) |n| .{ .f = .{ .arity = n, .order = s.order, .state_last = s.state_last }, .builtin = s.builtin } else null;
+                const own = calleeOf(s);
                 if (e.checksSymbols()) {
                     const found = try e.calleeByName(x);
-                    const same = if (found) |c|
-                        s.arity == c.f.arity and s.order == c.f.order and s.state_last == c.f.state_last and s.builtin == c.builtin
+                    const same = if (found) |c| (if (own) |o|
+                        o.f.arity == c.f.arity and o.f.order == c.f.order and o.f.state_last == c.f.state_last and o.builtin == c.builtin
                     else
-                        s.arity == null;
+                        false) else own == null;
                     if (!same) return e.errAtText(raw, try std.fmt.allocPrint(e.a, "internal error (#391): '{s}' is {any} to the translator, {any} to the symbol table", .{ raw, found, s }));
                     e.symbols_compared += 1;
                 }
@@ -4751,6 +4754,14 @@ pub const Emitter = struct {
             },
             else => return e.calleeByName(x),
         }
+    }
+
+    /// A symbol as a function: null when it takes no arguments, or the
+    /// resolver doesn't know (a tag without values is not a function).
+    fn calleeOf(s: resolve.Symbol) ?Callee {
+        const n = s.arity orelse return null;
+        if (s.kind == .tag and n == 0) return null;
+        return .{ .f = .{ .arity = n, .order = s.order, .state_last = s.state_last }, .builtin = s.builtin };
     }
 
     /// The translator's own lookup of `calleeArity`, by the name's text.
@@ -5133,7 +5144,7 @@ pub const Emitter = struct {
                 const s = try e.tagRoc(raw_tag, sym);
                 // A tag with arguments on its own is a function that makes
                 // it: `File.read path Loaded` is `|x| Loaded(x)`.
-                const n: usize = if (sym) |t| t.arity orelse 0 else e.tagArity(raw_tag);
+                const n: usize = if (sym) |t| t.arity.? else e.tagArity(raw_tag);
                 if (sym != null and e.checksSymbols() and n != e.tagArity(raw_tag))
                     return e.errAtText(raw_tag, try std.fmt.allocPrint(e.a, "internal error (#391): the tag '{s}' takes {d} values to the translator, {d} to the symbol table", .{ raw_tag, e.tagArity(raw_tag), n }));
                 if (n == 0) return e.w(s);

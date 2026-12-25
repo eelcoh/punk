@@ -781,7 +781,8 @@ pub const Symbol = struct {
     /// For a builtin fold: the parameters of its callback, which gets the
     /// state last (`stdlib.Fn.state_last`).
     state_last: u8 = 0,
-    /// For a tag: how Roc writes it (`Ids.LinkId.LinkId` for the tag
+    /// For a tag, `arity` is always set: how many values it takes, 0 for
+    /// none. For a tag: how Roc writes it (`Ids.LinkId.LinkId` for the tag
     /// `Ids.LinkId` of a type in another punk module).
     roc: []const u8 = "",
     /// What is wrong with the name, for the translator to report where it
@@ -1085,8 +1086,9 @@ const Resolver = struct {
     fn tag(r: *const Resolver, raw: []const u8) Error!Symbol {
         const dot = std.mem.findScalarLast(u8, raw, '.');
         var sym: Symbol = .{ .kind = .tag, .module = if (dot) |d| raw[0..d] else "", .name = if (dot) |d| raw[d + 1 ..] else raw, .roc = try r.tagRoc(raw), .problem = try r.exposure(raw) };
-        const n = r.tagArity(raw);
-        if (n > 0 and n <= std.math.maxInt(u8)) sym.arity = @intCast(n);
+        // Always set for a tag, 0 when it takes no values, so that a tag
+        // the resolver knows is never mistaken for an unknown name.
+        sym.arity = std.math.cast(u8, r.tagArity(raw)) orelse std.math.maxInt(u8);
         return sym;
     }
 

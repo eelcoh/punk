@@ -403,10 +403,8 @@ mod tests {
 
     #[test]
     fn odd_bytes_give_a_zone_or_none_and_never_panic() {
-        let mut files = vec![sample()];
-        if let Ok(bytes) = std::fs::read("/usr/share/zoneinfo/Europe/Amsterdam") {
-            files.push(bytes);
-        }
+        // The crate may not touch the file system (cackle), not even in tests: built bytes only.
+        let files = [sample()];
         let z = Zone::from_tzif(&files[0]).unwrap();
         // The last listed change starts summer 2027; the rule adds its end, then 2028 to 2099.
         assert_eq!(z.eras.len(), 3 + 1 + 2 * (2100 - 2028), "{z:?}");
@@ -440,9 +438,7 @@ mod tests {
 
     #[test]
     fn a_tzif_file() {
-        let Ok(bytes) = std::fs::read("/usr/share/zoneinfo/Europe/Amsterdam") else {
-            return;
-        };
+        let bytes = sample();
         let z = Zone::from_tzif(&bytes).unwrap();
         assert_eq!(offset(&z, days_from_civil(2026, 1, 15) * 1440), 60);
         assert_eq!(offset(&z, days_from_civil(2026, 7, 15) * 1440), 120);
@@ -452,6 +448,6 @@ mod tests {
         assert!(Zone::from_tzif(b"not a zone").is_none());
         assert!(Zone::from_tzif(&bytes[..60]).is_none());
         let text = z.to_text();
-        assert!(text.starts_with("19 "), "{}", &text[..40]);
+        assert!(text.starts_with("60 "), "{}", &text[..40]);
     }
 }

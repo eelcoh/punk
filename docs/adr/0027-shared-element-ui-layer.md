@@ -1,7 +1,7 @@
 # ADR 0027: One elm-ui-Style UI Layer (`Element` + TEA) for the TUI and the Web
 
 - **Status**: Accepted (2026-12-19)
-- **Amended**: Nearby elements and overlays (accepted 2026-12-20, [#326](https://github.com/eelcoh/punk/issues/326)), see [Amendment: nearby elements and overlays](#amendment-nearby-elements-and-overlays); links and images (proposed, [#364](https://github.com/eelcoh/punk/issues/364)), see [Amendment: links and images](#amendment-links-and-images)
+- **Amended**: Nearby elements and overlays (accepted 2026-12-20, [#326](https://github.com/eelcoh/punk/issues/326)), see [Amendment: nearby elements and overlays](#amendment-nearby-elements-and-overlays); links and images (accepted 2026-12-25, [#364](https://github.com/eelcoh/punk/issues/364)), see [Amendment: links and images](#amendment-links-and-images)
 - **Context**: [#293](https://github.com/eelcoh/punk/issues/293) (this ADR), the TUI round ([#226](https://github.com/eelcoh/punk/issues/226)), the web platform ([#287](https://github.com/eelcoh/punk/issues/287), web renderer [#297](https://github.com/eelcoh/punk/issues/297)), [ADR 0007](0007-browser-webassembly.md) (WebAssembly in the browser), [ADR 0023](0023-ambit-roc-platforms.md) (ambit as the base of the platforms)
 
 ## Context
@@ -728,7 +728,7 @@ covering:
 
 ## Amendment: links and images
 
-- **Status**: Proposed ([#364](https://github.com/eelcoh/punk/issues/364))
+- **Status**: Accepted 2026-12-25 by Eelco ([#364](https://github.com/eelcoh/punk/issues/364), [#478](https://github.com/eelcoh/punk/pull/478))
 
 ### Context
 
@@ -774,7 +774,7 @@ always, and enforced by the page's policy.
   query to any site, and the app's `punk.toml` would no longer say where
   its users go.
 
-#### `mailto:` links (a choice for Eelco)
+#### `mailto:` links
 
 - **A. Behind `mailto = true` under `[capabilities.links]` (recommended).**
   A `mailto:` link opens the user's mail program with an address, subject

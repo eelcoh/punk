@@ -957,6 +957,28 @@ Secret.signHmacSha256! : List U8 -> Secret => List U8 -- input, key: the 32-byte
 Secret.fromText : Str -> Secret -- only in expect/expect! tests (P105); import Platform.Secret
 ```
 
+#### Outbound HTTP with credentials
+
+Import `Platform.HttpClient as HttpClient` in a server app and read the
+credential with a named decoder such as `Config.secret "API_KEY"`. Pass
+`HttpClient.secretHeader "Authorization" "Bearer " config.apiKey` in the
+list given to `HttpClient.sendWithHeaders! headers request`.
+`HttpClient.textHeader name value` adds a public field to the same list.
+
+```toml
+[capabilities.http]
+allow = ["https://api.example.com"]
+
+[capabilities.http.secret-origins]
+API_KEY = ["https://api.example.com"]
+```
+
+Each credential destination is an exact HTTPS origin from the ordinary
+allow-list. The host resolves the startup setting after authorizing
+the origin. The prefix is public text. Use `Sim.httpReply!` for a test
+reply and `Sim.hasSecretHeader! Get url "authorization"` to check the
+field by name. See [ADR 0005](https://github.com/eelcoh/punk/blob/main/docs/adr/0005-outbound-http-capability.md#amendment-for-secret-request-headers).
+
 #### Tests with effects: `expect!` and simulations
 
 A server app tests its API in punk itself, next to the code, never in Rust.

@@ -1,6 +1,6 @@
 # ADR 0033: `punk repl`, a Native Runner for Pure punk Expressions
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-26)
 - **Context**: [#142](https://github.com/eelcoh/punk/issues/142) (tooling, goal G)
 - **Related**: [ADR 0008](0008-editable-examples.md) (the runner interface for docs, playground and notebooks), [ADR 0021](0021-keep-roc-as-backend.md) (Roc stays the backend), [ADR 0029](0029-project-model-and-name-resolution.md) (one project model, resolved names)
 

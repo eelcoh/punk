@@ -5,12 +5,14 @@ Rules (see AGENTS.md, "How work flows"):
 - A pull request (not a draft) whose body says `Closes #N` / `Fixes #N` /
   `Resolves #N` moves issue N to `status: in review`. A draft PR, or a PR
   closed without merging, moves it back to `status: in progress`.
-- `Part of #N` (also `part of: #N`) does the same while the PR is open. When
+- `Part of #N` (also `part of: #N`) does the same while the PR is open. A
+  draft never takes an issue out of review while a ready PR refers to it. When
   such a PR is merged or closed, the issue stays open for its other parts
   and goes back to `status: in progress`, unless another open PR (not a
   draft) still refers to it with `Part of` or a closing keyword.
 - A plain mention (`#N`, `after #N`, `see #N`) moves nothing.
-- The daily full pass also goes through the open PRs this way.
+- The daily full pass also goes through the open PRs: one status per issue,
+  `in review` when any ready PR refers to it.
 - A closed issue that was on the board (it has a status label) gets
   `status: done` instead, and goes to Done, whether it was completed or not
   planned. Closed issues without a status label stay off the board.
@@ -75,9 +77,27 @@ def pr_statuses(pr):
         for n in parts:
             out[n] = "in review" if open_pr_refers(n, pr["number"]) else "in progress"
     else:
-        status = "in progress" if pr.get("draft") else "in review"
         for n in closes | parts:
-            out[n] = status
+            if not pr.get("draft"):
+                out[n] = "in review"
+            else:
+                # A draft doesn't take the issue out of review while a ready
+                # PR still refers to it.
+                out[n] = "in review" if open_pr_refers(n, pr["number"]) else "in progress"
+    return out
+
+
+def open_pr_statuses(prs):
+    """{issue number: status} over all these open PRs: `in review` when any
+    of them that refers to the issue is ready, else `in progress`."""
+    out = {}
+    for pr in prs:
+        closes, parts = references(pr.get("body"))
+        for n in closes | parts:
+            if not pr.get("draft"):
+                out[n] = "in review"
+            else:
+                out.setdefault(n, "in progress")
     return out
 
 
@@ -232,9 +252,9 @@ def reorder(board):
     print(f"ordered: {todo_order()}")
 
 
-def follow_pr(board, pr):
-    """Move the issues this pull request refers to."""
-    for n, status in sorted(pr_statuses(pr).items()):
+def move(board, statuses):
+    """Give these open issues these statuses."""
+    for n, status in sorted(statuses.items()):
         if n == ORDER_ISSUE:
             continue
         issue = rest(f"repos/{REPO}/issues/{n}")
@@ -264,7 +284,7 @@ def main():
         sync(board, issue)
 
     elif event_name in ("pull_request", "pull_request_target"):
-        follow_pr(board, event["pull_request"])
+        move(board, pr_statuses(event["pull_request"]))
 
     else:  # schedule / workflow_dispatch: full pass
         page = 1
@@ -278,14 +298,14 @@ def main():
             page += 1
         # Then the open PRs, so issues whose PR opened before a change to
         # these rules catch up too.
-        page = 1
+        prs, page = [], 1
         while True:
             batch = rest(f"repos/{REPO}/pulls?state=open&per_page=100&page={page}")
-            for pr in batch:
-                follow_pr(board, pr)
+            prs += batch
             if len(batch) < 100:
                 break
             page += 1
+        move(board, open_pr_statuses(prs))
         reorder(board)
 
 

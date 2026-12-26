@@ -95,9 +95,26 @@ class PullRequestEvents(unittest.TestCase):
             os.unlink(f.name)
         return github.statuses
 
+    def run_pass(self, github):
+        ps.rest, ps.set_status = github.rest, github.set_status
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump({}, f)
+        try:
+            os.environ["GITHUB_EVENT_NAME"] = "workflow_dispatch"
+            os.environ["GITHUB_EVENT_PATH"] = f.name
+            ps.main()
+        finally:
+            os.unlink(f.name)
+
     def test_open_part_of_pr_moves_to_in_review(self):
         github = Github({331: issue(331, labels=("status: todo",))})
         self.assertEqual(self.run_event(github, pr(492, "Part of #331")), {331: "in review"})
+
+    def test_a_draft_does_not_undo_a_ready_pr(self):
+        github = Github({331: issue(331, labels=("status: in review",))},
+                        [pr(493, "Part of #331"), pr(494, "Part of #331", draft=True)])
+        self.assertEqual(self.run_event(github, pr(494, "Part of #331", draft=True)),
+                         {331: "in review"})
 
     def test_draft_part_of_pr_moves_to_in_progress(self):
         github = Github({331: issue(331, labels=("status: backlog",))})
@@ -154,16 +171,16 @@ class PullRequestEvents(unittest.TestCase):
     def test_a_full_pass_follows_the_open_prs(self):
         github = Github({331: issue(331, labels=("status: in progress",)), 12: issue(12)},
                         [pr(492, "Part of #331"), pr(493, "after #12", draft=True)])
-        ps.rest, ps.set_status = github.rest, github.set_status
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump({}, f)
-        try:
-            os.environ["GITHUB_EVENT_NAME"] = "workflow_dispatch"
-            os.environ["GITHUB_EVENT_PATH"] = f.name
-            ps.main()
-        finally:
-            os.unlink(f.name)
+        self.run_pass(github)
         self.assertEqual(github.statuses, {331: "in review"})
+
+    def test_a_full_pass_takes_the_most_advanced_status_in_any_order(self):
+        for order in ([0, 1], [1, 0]):
+            prs = [pr(493, "Part of #331"), pr(494, "Part of #331", draft=True)]
+            github = Github({331: issue(331), 12: issue(12, labels=("status: todo",))},
+                            [prs[i] for i in order] + [pr(495, "Closes #12", draft=True)])
+            self.run_pass(github)
+            self.assertEqual(github.statuses, {331: "in review", 12: "in progress"}, order)
 
     def test_a_plain_mention_moves_nothing(self):
         github = Github({159: issue(159), 12: issue(12, labels=("status: backlog",))})

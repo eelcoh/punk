@@ -31,13 +31,21 @@ error exactly when its original has one. "Skipped" counts runs where the
 `compiler` job did not run (skipped by the path filter or cancelled before
 reaching the shadow check). "No summary" counts runs where `compiler` ran and
 stopped before writing a summary. The next step out of the shadow (ADR 0021
-amendment) needs four weeks in a row where every run agreed.
+amendment) needs four weeks in a row where every run agreed. Rows from earlier
+table formats (before the `infer-shadow` artifact existed) are omitted.
 
 | Week ending | Runs of `main` | Agreed | Disagreed | Skipped | No summary | Names typed | Known differences | Must-fail programs | Conformance variants agreeing |
 |---|---|---|---|---|---|---|---|---|---|
 """
 
 FOOTER_MARK = "\n— Agent: infer-shadow-record workflow"
+
+
+def row_cells(row):
+    return [c.strip() for c in row.strip().strip("|").split("|")]
+
+
+HEADER_COLUMNS = len(row_cells(next(r for r in HEADER.splitlines() if r.startswith("| Week ending"))))
 
 
 def is_skipped(run):
@@ -101,7 +109,11 @@ def append_line(old_body, line):
         rows = []
     else:
         table = old_body.split(FOOTER_MARK)[0]
-        rows = [r for r in table.splitlines() if r.startswith("| ") and not r.startswith("| Week ending")]
+        rows = [
+            r
+            for r in table.splitlines()
+            if r.startswith("| ") and not r.startswith("| Week ending") and len(row_cells(r)) == HEADER_COLUMNS
+        ]
     rows.append(line)
     return HEADER + "\n".join(rows) + "\n" + FOOTER_MARK + "\n"
 
@@ -133,6 +145,21 @@ def self_test():
     second = append_line(first, "| 2027-01-04 | 0 | 0 | 0 | 0 | 0 | - | - | - | - |")
     assert second.index("| 2026-12-28 |") < second.index("| 2027-01-04 |"), second
     assert second.count(FOOTER_MARK) == 1, second
+    old_8col = (
+        "## Type checker shadow record\n\n"
+        "| Week ending | Runs of `main` | Agreed | Disagreed | No summary | Names typed | Known differences | Must-fail programs |\n"
+        "|---|---|---|---|---|---|---|---|\n"
+        "| 2026-12-25 | 108 | 0 | 0 | 108 | - | - | - |\n"
+        + FOOTER_MARK
+        + "\n"
+    )
+    migrated = append_line(old_8col, line)
+    assert migrated.count("| Week ending |") == 1, migrated
+    assert "| 2026-12-25 |" not in migrated, migrated
+    data_rows = [
+        r for r in migrated.split(FOOTER_MARK)[0].splitlines() if r.startswith("| ") and not r.startswith("| Week ending")
+    ]
+    assert len(data_rows) == 1 and all(len(row_cells(r)) == 10 for r in data_rows), migrated
     # Reading the records back from a directory, as the workflow does.
     with tempfile.TemporaryDirectory() as d:
         with open(os.path.join(d, "1.json"), "w") as f:

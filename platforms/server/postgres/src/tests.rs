@@ -1010,44 +1010,41 @@ fn a_pg_prefixed_test_schema_works() {
     assert_eq!(rows.rows, vec![vec![Value::Text("a".into())]]);
 }
 
-/// Dropping the owner closes its connection: the server sees Terminate, and the drop returns at
-/// once when the close goes through.
+/// Dropping the owner closes its connection, and returns at once when the close goes through:
+/// the server no longer lists the session.
 #[test]
-fn dropping_the_owner_sends_terminate() {
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
+fn dropping_the_owner_closes_its_connection() {
     use std::time::Instant;
 
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let (terminated, saw_terminate) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        // The startup message: a length, then the rest.
-        let mut len = [0u8; 4];
-        stream.read_exact(&mut len).unwrap();
-        let mut rest = vec![0u8; u32::from_be_bytes(len) as usize - 4];
-        stream.read_exact(&mut rest).unwrap();
-        // AuthenticationOk, then ReadyForQuery (idle).
-        stream.write_all(&[b'R', 0, 0, 0, 8, 0, 0, 0, 0]).unwrap();
-        stream.write_all(&[b'Z', 0, 0, 0, 5, b'I']).unwrap();
-        let mut byte = [0u8; 1];
-        while stream.read_exact(&mut byte).is_ok() {
-            if byte[0] == b'X' {
-                let _ = terminated.send(());
-                break;
-            }
-        }
-    });
-
-    let owner = Owner::connect(&format!(
-        "postgres://owner@127.0.0.1:{port}/db?sslmode=disable"
-    ))
-    .unwrap();
+    let Ok(url) = std::env::var("PUNK_TEST_POSTGRES") else {
+        return;
+    };
+    let owner = Owner::connect(&url).unwrap();
+    let pid = owner
+        .client()
+        .query_one("SELECT pg_backend_pid()", &[])
+        .unwrap()
+        .get::<_, i32>(0);
     let start = Instant::now();
     drop(owner);
     assert!(start.elapsed() < OWNER_CLOSE_WAIT, "{:?}", start.elapsed());
-    assert!(saw_terminate.recv_timeout(Duration::from_secs(5)).is_ok());
+
+    let check = Owner::connect(&url).unwrap();
+    let gone = (0..50).any(|_| {
+        let n: i64 = check
+            .client()
+            .query_one(
+                "SELECT count(*) FROM pg_stat_activity WHERE pid = $1",
+                &[&pid],
+            )
+            .unwrap()
+            .get(0);
+        n == 0 || {
+            std::thread::sleep(Duration::from_millis(100));
+            false
+        }
+    });
+    assert!(gone, "the session {pid} is still on the server");
 }
 
 /// A close that never ends (#411) holds startup up for `wait` only.

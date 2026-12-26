@@ -10,6 +10,7 @@ Rules (see AGENTS.md, "How work flows"):
   and goes back to `status: in progress`, unless another open PR (not a
   draft) still refers to it with `Part of` or a closing keyword.
 - A plain mention (`#N`, `after #N`, `see #N`) moves nothing.
+- The daily full pass also goes through the open PRs this way.
 - A closed issue that was on the board (it has a status label) gets
   `status: done` instead, and goes to Done, whether it was completed or not
   planned. Closed issues without a status label stay off the board.
@@ -231,6 +232,16 @@ def reorder(board):
     print(f"ordered: {todo_order()}")
 
 
+def follow_pr(board, pr):
+    """Move the issues this pull request refers to."""
+    for n, status in sorted(pr_statuses(pr).items()):
+        if n == ORDER_ISSUE:
+            continue
+        issue = rest(f"repos/{REPO}/issues/{n}")
+        if issue["state"] == "open" and not issue.get("pull_request"):
+            sync(board, set_status(n, status))
+
+
 def main():
     board = Board() if os.environ.get("PROJECT_TOKEN") else None
     if board is None:
@@ -253,12 +264,7 @@ def main():
         sync(board, issue)
 
     elif event_name in ("pull_request", "pull_request_target"):
-        for n, status in sorted(pr_statuses(event["pull_request"]).items()):
-            if n == ORDER_ISSUE:
-                continue
-            issue = rest(f"repos/{REPO}/issues/{n}")
-            if issue["state"] == "open" and not issue.get("pull_request"):
-                sync(board, set_status(n, status))
+        follow_pr(board, event["pull_request"])
 
     else:  # schedule / workflow_dispatch: full pass
         page = 1
@@ -268,6 +274,16 @@ def main():
                 if issue["state"] == "open" or status_labels(issue):
                     sync(board, issue)
             if len(batch) < 100 or page >= 5:
+                break
+            page += 1
+        # Then the open PRs, so issues whose PR opened before a change to
+        # these rules catch up too.
+        page = 1
+        while True:
+            batch = rest(f"repos/{REPO}/pulls?state=open&per_page=100&page={page}")
+            for pr in batch:
+                follow_pr(board, pr)
+            if len(batch) < 100:
                 break
             page += 1
         reorder(board)

@@ -43,11 +43,14 @@ class Github:
         self.issues = issues
         self.open_prs = list(open_prs)
         self.statuses = {}
+        self.listing = []
 
     def rest(self, path, method="GET", body=None):
         if path.startswith(f"repos/{ps.REPO}/pulls?state=open"):
             page = int(path.rsplit("page=", 1)[1])
             return self.open_prs[(page - 1) * 100:page * 100]
+        if path.startswith(f"repos/{ps.REPO}/issues?state=all"):
+            return self.listing
         if path.startswith(f"repos/{ps.REPO}/issues/"):
             return self.issues[int(path.rsplit("/", 1)[1])]
         raise AssertionError(f"unexpected call {method} {path}")
@@ -147,6 +150,20 @@ class PullRequestEvents(unittest.TestCase):
         })
         body = f"Part of #12, part of #13, part of #{ps.ORDER_ISSUE}"
         self.assertEqual(self.run_event(github, pr(5, body)), {})
+
+    def test_a_full_pass_follows_the_open_prs(self):
+        github = Github({331: issue(331, labels=("status: in progress",)), 12: issue(12)},
+                        [pr(492, "Part of #331"), pr(493, "after #12", draft=True)])
+        ps.rest, ps.set_status = github.rest, github.set_status
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump({}, f)
+        try:
+            os.environ["GITHUB_EVENT_NAME"] = "workflow_dispatch"
+            os.environ["GITHUB_EVENT_PATH"] = f.name
+            ps.main()
+        finally:
+            os.unlink(f.name)
+        self.assertEqual(github.statuses, {331: "in review"})
 
     def test_a_plain_mention_moves_nothing(self):
         github = Github({159: issue(159), 12: issue(12, labels=("status: backlog",))})

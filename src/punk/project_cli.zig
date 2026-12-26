@@ -26,15 +26,19 @@ fn mainOf(arena: std.mem.Allocator, io: std.Io, file: []const u8) !void {
     };
     var fs: Fs = .{ .io = io };
     const reader: mod.Reader = .{ .ctx = &fs, .read = Fs.read };
-    // From an absolute path, so that the search for punk.toml can go up
-    // from a file in the current folder.
+    // From a real absolute path, so that searching for punk.toml works from
+    // any folder and symlinked directories (e.g. macOS /var, /tmp) resolve to
+    // the single spelling Roc expects (#505).
+    const cwd_dir = std.Io.Dir.cwd();
     const cwd = try std.process.currentPathAlloc(io, arena);
     const abs = try std.fs.path.resolve(arena, &.{ cwd, file });
+    const real = cwd_dir.realPathFileAlloc(io, abs, arena) catch abs;
     var out = file;
-    if (try mod.project.locate(arena, abs, reader)) |loc| if (loc.role == .module) {
+    if (try mod.project.locate(arena, real, reader)) |loc| if (loc.role == .module) {
         if (loc.project.manifest) |m| if (m.main) |main_file| {
             const main_abs = try std.fs.path.resolve(arena, &.{ loc.project.dir, main_file });
-            out = try std.fs.path.relativeAlloc(arena, cwd, null, cwd, main_abs);
+            const main_real = cwd_dir.realPathFileAlloc(io, main_abs, arena) catch main_abs;
+            out = try std.fs.path.relativeAlloc(arena, cwd, null, cwd, main_real);
         };
     };
     var buffer: [std.fs.max_path_bytes + 1]u8 = undefined;

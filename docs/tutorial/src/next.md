@@ -18,4 +18,5 @@ Some things to try next:
   Go, Node/TypeScript, Flask, Rust, Gleam, and Roc APIs onto punk, and pairs
   with the `punk-port-api` agent skill.
 
-Next in this tutorial: [a terminal app](tui.md) on the `tui` platform.
+Next in this tutorial: [a terminal app](tui.md) on the `tui` platform, and
+[a web page](browser.md) on the `browser` platform.

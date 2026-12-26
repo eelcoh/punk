@@ -23,7 +23,9 @@ for notes, with its notes in Postgres:
    TLS to it.
 
 It takes about half an hour, most of it waiting for downloads. After that,
-[a terminal app](tui.md) shows the Elm architecture on the `tui` platform.
+[a terminal app](tui.md) shows the Elm architecture on the `tui` platform,
+and [a web page that loads data](browser.md) the same on the `browser`
+platform.
 
 Every program in this tutorial is in the punk repository
 ([`examples/tutorial`](https://github.com/eelcoh/punk/tree/main/examples/tutorial)),

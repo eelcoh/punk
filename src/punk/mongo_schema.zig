@@ -1,5 +1,5 @@
 //! Mongo's side of the schema (rule P304): the indexes of a collection are
-//! declared with it, at the top of the app,
+//! declared with it, at the top of a module,
 //!
 //!     links : Mongo.Collection
 //!     links =
@@ -42,6 +42,9 @@ pub const Collection = struct {
     name: []const u8,
     /// Where the program declares it, for errors.
     at: []const u8,
+    /// Module and binding declaring it (e.g. `Store.visits`, `Domain.Store.links`,
+    /// or `this app (mine)` for an `app [...]` header), for cross-module errors.
+    where: []const u8 = "",
     indexes: []const Index,
     /// The documents it takes, from `Mongo.validate decoder`.
     validator: ?*const Schema = null,
@@ -130,9 +133,33 @@ pub fn collect(e: *Emitter, items: []const tr.Item) Error![]const Collection {
             };
             try indexes.append(a, .{ .keys = keys, .unique = s.member == .unique });
         }
-        try out.append(a, .{ .name = coll, .at = steps.items[0].func.ident, .indexes = indexes.items, .validator = validator });
+        const where = try declPlace(a, items, def.pat);
+        try out.append(a, .{ .name = coll, .at = steps.items[0].func.ident, .where = where, .indexes = indexes.items, .validator = validator });
     }
     return out.items;
+}
+
+/// Full module name from a `module Foo.Bar exposing (...)` header, or null
+/// for an `app [...]` header.
+fn fullModuleName(items: []const tr.Item) ?[]const u8 {
+    if (items.len == 0) return null;
+    const raw = switch (items[0].kind) {
+        .raw => |r| r,
+        .anno, .def, .type_alias, .type_nominal, .expect, .expect_fx, .table, .migrate => return null,
+    };
+    if (!std.mem.startsWith(u8, raw, "module ")) return null;
+    const rest = std.mem.trimStart(u8, raw["module ".len..], " ");
+    const end = std.mem.findAny(u8, rest, " \n") orelse rest.len;
+    if (end == 0 or !std.ascii.isUpper(rest[0])) return null;
+    return rest[0..end];
+}
+
+fn declPlace(a: Allocator, items: []const tr.Item, pat: *const tr.Pattern) Allocator.Error![]const u8 {
+    const binding = if (pat.* == .ident) pat.ident else null;
+    if (fullModuleName(items)) |mod_name| {
+        return if (binding) |b| try std.fmt.allocPrint(a, "{s}.{s}", .{ mod_name, b }) else mod_name;
+    }
+    return if (binding) |b| try std.fmt.allocPrint(a, "this app ({s})", .{b}) else "this app";
 }
 
 const Step = struct { func: *Expr, arg: *Expr, member: Member };
@@ -162,7 +189,7 @@ const Reader = struct {
 
     fn cannot(r: *Reader, x: *Expr) Error {
         const at = query.exprText(x) orelse r.at;
-        return r.e.errAtRule(at, .mongo_schema, "punk can't tell which documents this decoder reads, so it can't be a validator: it reads decoders made of Doc.field, Doc.optionalField, Doc.map, Doc.map2 .. Doc.map5, Doc.andThen, Doc.oneOf, Doc.list, Doc.nullable, Doc.succeed and Doc.text, Doc.int, Doc.float, Doc.bool, Doc.objectId, Doc.time, and decoders defined at the top of the app");
+        return r.e.errAtRule(at, .mongo_schema, "punk can't tell which documents this decoder reads, so it can't be a validator: it reads decoders made of Doc.field, Doc.optionalField, Doc.map, Doc.map2 .. Doc.map5, Doc.andThen, Doc.oneOf, Doc.list, Doc.nullable, Doc.succeed and Doc.text, Doc.int, Doc.float, Doc.bool, Doc.objectId, Doc.time, and decoders defined at the top of the module");
     }
 
     fn read(r: *Reader, x_in: *Expr, depth: u32) Error!*const Schema {
@@ -180,7 +207,7 @@ const Reader = struct {
                 .time => r.leaf(&.{"date"}),
                 else => r.cannot(x),
             };
-            // A decoder defined at the top of the app.
+            // A decoder defined at the top of this module.
             for (r.items) |item| if (item.kind == .def) {
                 const d = item.kind.def;
                 if (d.pat.* != .ident or !std.mem.eql(u8, d.pat.ident, x.ident)) continue;

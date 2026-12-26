@@ -499,7 +499,7 @@ visit! id =
   stages made. Every name is written in the program (P302). The shortener's
   `GET /stats/urls` groups and `GET /removed/<id>` looks up.
 - **Indexes and validators in the program.** A collection declares its
-  indexes, and the decoder of its documents, at the top of the app (P304):
+  indexes, and the decoder of its documents, at the top of a module (P304):
 
   ```
   links : Mongo.Collection
@@ -512,7 +512,7 @@ visit! id =
 
   punk reads the decoder (`Doc.field`, `Doc.optionalField`, `Doc.map` ..
   `Doc.map5`, `Doc.andThen`, `Doc.oneOf`, `Doc.list`, `Doc.nullable`, the
-  leaf decoders and decoders defined at the top of the app) and makes the
+  leaf decoders and decoders defined at the top of that module) and makes the
   JSON schema of the documents it reads: the collection's validator. A
   document the app couldn't read back is refused when it is written (error
   "121"), from the app or from anyone else, instead of turning up later as
@@ -809,11 +809,11 @@ deployment. [ADR 0010](../../docs/adr/0010-incoming-request-timeout.md)
   all replace bundled roots. Hermit DNS + TLS verification is covered in
   `test/hermit.sh`, and so are client certificates through the secret
   channel. See [Hermit notes](hermit/README.md).
-- **Mongo aggregation and schemas.** `Mongo.group` groups on one field.
-  Index and validator declarations belong to the app entry point (P304).
-  Composite or computed group keys, additional stages such as `$unwind`,
-  and declarations in imported modules are tracked in
-  [#162](https://github.com/eelcoh/punk/issues/162).
+- **Mongo aggregation.** `Mongo.group` groups on one field. Composite or
+  computed group keys and additional stages such as `$unwind` are tracked in
+  [#162](https://github.com/eelcoh/punk/issues/162). Index and validator
+  declarations work in any module of the program (P304); a validator decoder
+  must be defined in the same module as the collection.
 
 - **Key-value storage.** `Kv` exposes get, put, and delete. The Hermit
   example uses an in-memory store. Scans and persistent storage on Hermit

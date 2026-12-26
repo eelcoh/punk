@@ -43,7 +43,7 @@ Mongo := [].{
 
     ## An index of the collection on these fields, in punk
     ## `Mongo.collection "links" |> Mongo.index ["owner", "created"]`, at the
-    ## top of the app. `punk check --schema` writes it to `mongo.json`, which
+    ## top of a module. `punk check --schema` writes it to `mongo.json`, which
     ## the wiring applies when the server starts: here it changes nothing.
     index : Collection, List(Str) -> Collection
     index = |coll, _fields| coll

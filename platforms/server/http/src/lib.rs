@@ -373,7 +373,18 @@ impl HttpClient for Client {
         {
             punk_server::mark_request_timeout();
         }
-        result
+        result.map_err(|error| {
+            if secret_headers.is_empty() {
+                error
+            } else {
+                // A server can echo a received field in a malformed response. Keep its
+                // raw HTTP bytes out of diagnostics for requests that carried credentials.
+                HttpError::new(
+                    error.code,
+                    "outbound HTTP request with secret headers failed",
+                )
+            }
+        })
     }
 }
 

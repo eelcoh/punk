@@ -1190,7 +1190,7 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
             },
         };
         const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), parsed.limits, parsed.http, parsed.packages, reader.punk_version, .{
-            .http_secret_origins = parsed.http_secret_origins,
+            .http_secret_origins = if (std.mem.eql(u8, platform_name, "server")) parsed.http_secret_origins else &.{},
             .links = parsed.links,
             .mailto = parsed.mailto,
             .images = parsed.images,

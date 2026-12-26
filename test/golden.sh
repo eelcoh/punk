@@ -26,7 +26,9 @@ if [ ! -x "$roc" ]; then
     exit 1
 fi
 
-work=$(mktemp -d)
+# The real path: on macOS /var is a link to /private/var, and Roc compares a
+# module's path with the filesystem's spelling.
+work=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$work"' EXIT
 
 failed=0
@@ -462,7 +464,9 @@ sameShape : { a | name : Str } -> { a | name : Str } -> Bool
 sameShape left right =
     left.name == right.name
 EOF
-sed -i 's/, summary$/, sameShape, summary/' "$ext_dir/src/Records.punk"
+# Not `sed -i`: macOS's takes the next argument as a suffix.
+sed 's/, summary$/, sameShape, summary/' "$ext_dir/src/Records.punk" >"$work/Records.punk"
+mv "$work/Records.punk" "$ext_dir/src/Records.punk"
 
 check_extensible_err() {
     name=$1

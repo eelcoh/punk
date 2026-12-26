@@ -4,6 +4,8 @@
 
 ### Tooling
 
+- **One Postgres SQL renderer ([#346](https://github.com/eelcoh/punk/issues/346)).** `Db.toSql`, `punk review --queries` and the server now use the same renderer. Building the compiler from source requires Rust. Upgrade server hosts to v0.1.13 for the new query IR.
+
 - **`punk fix --check` ([#507](https://github.com/eelcoh/punk/issues/507)).** It changes nothing and exits with 1 when `punk fix` would change something or code of an older release is left (P502, P601, P602, P603), so a project's CI can check that it is written for the punk it builds with. `punk fix` and `punk fix --check` in a package check each module it exposes. punk's own CI runs it in every project of the repository (`test/fix-check.sh`). The tutorial's install page says how to upgrade: install the new release, follow its upgrade steps, run `punk fix`, then `punk fix --check`.
 - **`punk check`, `run`, `build` and `test` work on a file reached through a symlinked folder**, such as macOS `/tmp` and `/var` ([#505](https://github.com/eelcoh/punk/issues/505)).
 

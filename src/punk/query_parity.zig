@@ -1,4 +1,4 @@
-//! Emit a project manifest and every generated Postgres query site for parity.
+//! Emit a project manifest and every generated Postgres query site's IR.
 const std = @import("std");
 const punk = @import("mod.zig");
 

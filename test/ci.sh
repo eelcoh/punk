@@ -133,10 +133,9 @@ run_hosts() {
     (cd platforms/server/http && cargo test --locked)
     test_http_secret_headers
     (cd platforms/server/postgres && cargo test --locked)
-    (cd platforms/server/postgres && cargo build --locked --bin punk-render-query)
     ensure_compiler
     zig build-exe -O ReleaseSmall src/punk/query_parity.zig -femit-bin="$CARGO_TARGET_DIR/query-parity"
-    python3 test/query-parity.py "$CARGO_TARGET_DIR/debug/punk-render-query" "$CARGO_TARGET_DIR/query-parity" "$root/zig-out/bin/punk"
+    python3 test/query-parity.py "$root/zig-out/libexec/punk-render-query" "$CARGO_TARGET_DIR/query-parity" "$root/zig-out/bin/punk"
     (cd platforms/server/mongo && cargo test --locked)
     (cd platforms/tui/host && cargo test --locked)
     # The wasm hosts' allocator, natively (heap.rs).

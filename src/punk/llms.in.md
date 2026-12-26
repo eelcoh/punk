@@ -17,7 +17,7 @@ Everything not listed there works as in Elm.
 | `punk check --uses [--json] [app.punk]` | The place (file, line, column) of each use of a capability: what `.punk/capabilities.json` lists per module. Without a file: the app of `punk.toml`. |
 | `punk fmt app.punk ...` | Lay files out in the one canonical form. `--check` only lists files that are not formatted. |
 | `punk fix [app.punk]` | Apply every fix that `punk check --json` marks `machineApplicable` (such as the `as` of an import, P602) in the app and the modules it imports, then format the changed files. It only changes files inside the current directory. Without a file: the app of `punk.toml`, or each module a package exposes. |
-| `punk fix --check [app.punk]` | Change nothing; exit with 1 if `punk fix` would change something or code of an older release is left (P502, P601, P602, P603). For CI after an upgrade. |
+| `punk fix --check [app.punk]` | Change nothing; exit with 1 if `punk fix` would change something or code of an older release is left (P502, P601, P602, P603). For CI after an upgrade, next to `punk check`, which it doesn't replace (a type error passes it). |
 | `punk fmt --stdin --path app.punk` | Format stdin to stdout, resolving imports relative to `app.punk` and leaving it untouched. |
 | `punk run [-- ARGS...]` | Run the app in the current project, passing the arguments after `--` to it. |
 | `punk build` | Build the current app into `build/<app-name>`. |
@@ -665,6 +665,7 @@ types), and then for every definition too. A syntax error the parser finds
 | `P503` | a `server` app with an inline `app [...]` header has no `punk.toml` next to it (ADR 0012): apply the fix to create a minimal zero-capability `punk.toml`, or run `punk check --schema <file>` |
 | `P504` | a Postgres query needs an IR entry in `.punk/capabilities.json`. Run `punk check --schema` on the app's entry file |
 | `P505` | there is a `capabilities.json` in both places: `.punk/capabilities.json` and the old one next to the app. Delete the old one (or run `punk check --schema`) |
+| `P506` | the compiler could not render the app's Postgres queries. Check the installed renderer and run `punk review --queries` to inspect the manifest |
 | `P601` | the module imports the tui platform's `View`, which was removed in v0.1.11. Write the view as an `Element msg` with `Platform.Element`; the message says what each `View` function becomes |
 | `P602` | the file calls an import by its last part (`Element.text`) without `as`. Write `import Platform.Element as Element`; the fix does it, and `punk fix` does it for the whole app |
 | `P603` | a warning: `capabilities.json` is in its old place next to the app. Run `punk check --schema`, which moves it to `.punk/capabilities.json`; the old place stops working in the next release |
@@ -1231,7 +1232,7 @@ Db.run! : Db.Query a => Result a _ -- errors: PgErr { code, message }, RowErr St
 Db.runAs! : user -> Db.Query a => Result a _ -- as the user, for the policies; 42501 when one refuses
 Db.transaction! : ({} => Result a e) => Result a e -- Ok commits, Err rolls back
 Db.transactionAs! : user -> ({} => Result a e) => Result a e
-Db.toSql : Db.Query a -> Str -- the compiler's SQL for comparison
+Db.toSql : Db.Query a -> Str -- the Postgres renderer's SQL template, with placeholders
 ```
 
 Joins, sorting and paging stay one SQL statement. The steps come in this

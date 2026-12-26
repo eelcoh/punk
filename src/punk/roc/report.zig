@@ -125,9 +125,10 @@ fn reportOf(gpa: Allocator, path: []const u8, full: []const u8, count: usize) Al
     const capability_error = std.mem.startsWith(u8, message, "P501:");
     const missing_manifest = std.mem.startsWith(u8, message, "P503:");
     const stale_queries = std.mem.startsWith(u8, message, "P504:") or std.mem.startsWith(u8, message, "P505:");
-    const title = if (capability_error) "Capability Denied" else if (missing_manifest) "Missing Manifest" else if (stale_queries) "Stale Query Manifest" else "Syntax Error";
+    const query_render_error = std.mem.startsWith(u8, message, "P506:");
+    const title = if (capability_error) "Capability Denied" else if (missing_manifest) "Missing Manifest" else if (stale_queries) "Stale Query Manifest" else if (query_render_error) "Query Renderer Error" else "Syntax Error";
     var count_buf: [48]u8 = undefined;
-    const explanation = if (capability_error) "The project restricts an operation in " else if (missing_manifest) "A server app requires a punk.toml next to " else if (stale_queries) "Regenerate capabilities.json for " else if (count > 1)
+    const explanation = if (capability_error) "The project restricts an operation in " else if (missing_manifest) "A server app requires a punk.toml next to " else if (stale_queries) "Regenerate capabilities.json for " else if (query_render_error) "The Postgres query renderer could not process " else if (count > 1)
         std.fmt.bufPrint(&count_buf, "There are {d} errors in ", .{count}) catch unreachable
     else
         "There is a syntax error in ";

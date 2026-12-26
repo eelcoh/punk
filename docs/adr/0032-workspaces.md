@@ -54,7 +54,7 @@ pool/
 ```
 
 The root manifest lists directories explicitly. It has no app, platform
-or grants. A member has exactly one of `[app]` and `[library]`.
+or grants. A member has exactly one of `[app]` and `[package]`.
 
 ```toml
 # pool/punk.toml
@@ -64,7 +64,7 @@ members = ["apps/server", "apps/browser", "libs/contract"]
 
 ```toml
 # libs/contract/punk.toml
-[library]
+[package]
 exposes = ["Prediction"]
 ```
 
@@ -76,6 +76,10 @@ platform = "server"
 [packages]
 Contract = { path = "../../libs/contract" }
 ```
+
+A local package can omit its version and uses the existing source-dir and
+exposes rules. Only members of the same workspace can use a path edge.
+Reject it in standalone projects.
 
 The browser declares the same package and selects its own platform.
 Both import `Contract.Prediction as Prediction`. That module defines the
@@ -95,12 +99,23 @@ packages. They have no entry point, platform imports or grants, even
 transitively. A local dependency selects the checked-out source directly.
 Version selection stays with [#110](https://github.com/eelcoh/punk/issues/110).
 
+The browser lists the public server origins in `[capabilities.http] allow`.
+A reverse proxy can keep one origin after a split. Add both origins if
+the browser contacts two hosts directly.
+
 ### One server first
+
+Without `[routes]`, existing servers (including Notes and Users) keep
+their own Main router. To opt in, move registrations into group modules
+and export `Main.wrap` for the shared middleware. In this mode a generated
+entry point replaces the handwritten router. Reject a second entry point
+or a missing wrapper. A server without middleware exports an identity
+wrapper. Require route groups before accepting deployment assignments.
 
 The server declares its route groups once in its manifest. Each names a
 module exporting a route table. The compiler generates the registration
 code for the selected tables and passes the combined table to the common
-server entry point. The starter registers both groups.
+generated entry point. The starter registers both groups.
 
 ```toml
 # apps/server/punk.toml, continued
@@ -123,14 +138,17 @@ groups = ["scores"]
 
 Require a complete partition. Reject empty units, unknown groups, repeated
 or missing assignments and conflicting public routes across all tables.
+Two routes conflict if their methods match and any path can match both,
+even in different units. For example, GET /scores/:id and GET /scores/latest
+overlap. Compare the patterns using the router’s segment rules.
 Validate unit names as single safe directory names. A group cannot import
 another group's handlers. Extract shared logic into ordinary modules.
 A direct call cannot silently become an HTTP request. Groups that depend
 on shared in-memory state or one transaction must stay together until
 that dependency is removed.
 
-Apply the same authentication middleware and error boundary to each
-generated table. Each handler still declares its request needs under
+Apply `Main.wrap` to each generated table inside the same error boundary.
+Include the wrapper and its dependencies in every unit's closure. Each handler still declares its request needs under
 [ADR 0025](0025-request-needs-and-middleware.md). A scores handler does
 not acquire a user merely because predictions requires one. These are
 code boundaries. Groups in one process share its memory, failure domain
@@ -145,7 +163,7 @@ identities for editor checks, translation and capability analysis.
 
 | Command | At the workspace root | In a member |
 | --- | --- | --- |
-| `punk check` | Check libraries before their consumers and validate every deployment | Check this member and its dependencies in context |
+| `punk check` | Check libraries before their consumers and validate every deployment, failing on stale records | Check this member and its dependencies in context |
 | `punk build` | Build each server unit and the browser assets | Build this app's units, or validate a library's exports without emitting an executable |
 | `punk test` | Run every member suite once, including contract fixtures | Run this member's suite with its dependencies available |
 | `punk fmt`, `punk fix` | Visit each member's sources once | Edit only the selected member |
@@ -159,7 +177,10 @@ cross-app tests separately against the built artifacts.
 For each server unit, start at its generated entry point and follow the
 reachable modules, including common middleware. Derive rights, queries
 and package origins from that closure. Record a local origin by
-workspace-relative member path. Check uses against the app's ceiling
+workspace-relative member path and SHA-256 of its manifest and sources.
+Hash files in relative path order, prefixing each path and file body
+with its byte length as an unsigned 64-bit big-endian integer. Use
+UTF-8 paths with slash separators and exclude generated outputs. Check uses against the app's ceiling
 (P501), and grant only the rights computed for that unit. An unresolved
 edge fails the build. A read-only scores unit must never inherit a write
 query reachable only from predictions.
@@ -170,6 +191,19 @@ query reachable only from predictions.
 Each host build consumes only its own record and has a separate output
 directory. Libraries have no deployment record. Browser assets keep
 their platform's checks and receive no server grants.
+
+Each explicit unit produces `build/<app>-<unit>` for the selected container
+or Hermit target. Inherit the app's `[limits]` and `[telemetry]`. Select
+only settings, secrets and allowed secret origins used by the unit,
+including middleware and enabled host features.
+
+For explicit Postgres deployments, run a separate `punk migrate` job once
+per database before rollout. Only that job gets owner credentials. It
+applies the app's schema.sql and grants each runtime role its unit's
+privileges and read access to the schema version. Stop rollout on failure.
+At startup each database consumer checks for the exact bundled version,
+refusing missing, older or newer versions without applying SQL as owner.
+Keep startup migration for the default single unit.
 
 CI runs formatting checks, check, test and build from the root. Regenerate
 schemas in a clean checkout and compare the exact set of expected records
@@ -184,8 +218,7 @@ the same integration tests in either layout.
 The workspace can share a contract without publishing a package. A
 contract change requires testing all consumers. Independently deployed
 clients still need compatible wire changes. Splitting adds routing,
-credential provisioning and rollout coordination. Run migrations once
-per database before rolling out its consumers.
+credential provisioning and rollout coordination.
 
 After acceptance, separate PRs add the project model, scaffolding and
 commands, then deployment grouping and per-unit records. A golden test

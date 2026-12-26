@@ -30,7 +30,7 @@ Check it:
 
 ```sh
 punk version
-# punk-lang v0.1.10
+# punk-lang v0.1.12
 ```
 
 To update later, run the same `curl` line again. Each version gets its own

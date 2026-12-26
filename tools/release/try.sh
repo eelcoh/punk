@@ -30,6 +30,28 @@ cd "$work"
     cmp src/Main.punk "$work/formatted.punk"
 )
 
+# The WebAssembly platforms: their hosts, shim and loaders come with the
+# release, so building needs neither Rust nor a network.
+"$punk" new browser my-page
+(
+    cd my-page
+    "$punk" test
+    "$punk" build
+    for f in index.html app.wasm start.mjs browser.mjs browser.css _headers; do
+        test -s "build/$f" || { echo "try.sh: punk build made no build/$f:"; ls build; exit 1; }
+    done
+)
+
+"$punk" new text greeter
+(
+    cd greeter
+    "$punk" test
+    "$punk" build
+    for f in greeter.wasm greeter.mjs greeter.cjs; do
+        test -s "build/$f" || { echo "try.sh: punk build made no build/$f:"; ls build; exit 1; }
+    done
+)
+
 "$punk" new package my-library
 (
     cd my-library

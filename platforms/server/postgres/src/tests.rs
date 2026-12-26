@@ -1009,3 +1009,60 @@ fn a_pg_prefixed_test_schema_works() {
     let rows = db.run("SELECT id FROM things", &[]).unwrap();
     assert_eq!(rows.rows, vec![vec![Value::Text("a".into())]]);
 }
+
+/// Dropping the owner closes its connection: the server sees Terminate, and the drop returns at
+/// once when the close goes through.
+#[test]
+fn dropping_the_owner_sends_terminate() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::Instant;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (terminated, saw_terminate) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        // The startup message: a length, then the rest.
+        let mut len = [0u8; 4];
+        stream.read_exact(&mut len).unwrap();
+        let mut rest = vec![0u8; u32::from_be_bytes(len) as usize - 4];
+        stream.read_exact(&mut rest).unwrap();
+        // AuthenticationOk, then ReadyForQuery (idle).
+        stream.write_all(&[b'R', 0, 0, 0, 8, 0, 0, 0, 0]).unwrap();
+        stream.write_all(&[b'Z', 0, 0, 0, 5, b'I']).unwrap();
+        let mut byte = [0u8; 1];
+        while stream.read_exact(&mut byte).is_ok() {
+            if byte[0] == b'X' {
+                let _ = terminated.send(());
+                break;
+            }
+        }
+    });
+
+    let owner = Owner::connect(&format!(
+        "postgres://owner@127.0.0.1:{port}/db?sslmode=disable"
+    ))
+    .unwrap();
+    let start = Instant::now();
+    drop(owner);
+    assert!(start.elapsed() < OWNER_CLOSE_WAIT, "{:?}", start.elapsed());
+    assert!(saw_terminate.recv_timeout(Duration::from_secs(5)).is_ok());
+}
+
+/// A close that never ends (#411) holds startup up for `wait` only.
+#[test]
+fn a_close_that_hangs_is_given_up_on() {
+    use std::time::Instant;
+
+    let start = Instant::now();
+    assert!(!within(Duration::from_millis(200), || std::thread::sleep(
+        Duration::from_secs(60)
+    )));
+    let took = start.elapsed();
+    assert!(
+        took >= Duration::from_millis(200) && took < Duration::from_secs(5),
+        "{took:?}"
+    );
+    assert!(within(Duration::from_secs(5), || {}));
+}

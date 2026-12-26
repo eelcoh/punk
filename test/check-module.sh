@@ -23,6 +23,8 @@ grep -q "is a module of the app src/Main.punk" "$work/err" || fail "no note that
 (cd src && "$punk" check View.punk > /dev/null 2>&1) || fail "a clean module failed from its own folder"
 "$punk" check src/Main.punk > /dev/null 2> "$work/err" || fail "the main module failed"
 if grep -q "is a module of the app" "$work/err"; then fail "the main module is checked as itself"; fi
+"$punk" check --json src/Main.punk > "$work/json" 2> "$work/err" || fail "json check on main failed: $(cat "$work/json" "$work/err")"
+grep -q '"file": "src/Main.punk"' "$work/json" || fail "main file JSON path is not relative: $(cat "$work/json")"
 
 sed 's/Element.width Element.fill/Element.widthh Element.fill/' src/View.punk > "$work/View.punk"
 cmp -s src/View.punk "$work/View.punk" && fail "could not break src/View.punk"

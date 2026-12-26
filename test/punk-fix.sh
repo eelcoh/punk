@@ -37,6 +37,16 @@ if "$punk" build --output="$work/libapp.a" src/Main.punk > "$work/build.txt" 2>&
 fi
 grep -q P602 "$work/build.txt" || { echo "punk-fix: punk build fails without P602" >&2; cat "$work/build.txt" >&2; exit 1; }
 
+# punk fix --check finds it, fails and changes nothing (#507).
+cp -R . "$work/before"
+if "$punk" fix --check > "$work/fixcheck.txt" 2>&1; then
+    echo "punk-fix: punk fix --check passes an app with P602" >&2
+    exit 1
+fi
+grep -q "P602" "$work/fixcheck.txt" || { echo "punk-fix: punk fix --check doesn't name P602" >&2; cat "$work/fixcheck.txt" >&2; exit 1; }
+diff -r "$work/before" . > /dev/null || { echo "punk-fix: punk fix --check changed the app" >&2; exit 1; }
+rm -rf "$work/before"
+
 "$punk" fix > "$work/fix.txt" 2>&1 || { cat "$work/fix.txt" >&2; exit 1; }
 cd - > /dev/null
 if ! diff -ru examples/catalog "$work/app"; then
@@ -47,6 +57,7 @@ fi
 cd "$work/app"
 "$punk" check src/Main.punk > "$work/check.txt" 2>&1 || { echo "punk-fix: the fixed app doesn't check clean" >&2; cat "$work/check.txt" >&2; exit 1; }
 "$punk" fix 2>&1 | grep -q "nothing to fix" || { echo "punk-fix: a second punk fix still found something" >&2; exit 1; }
+"$punk" fix --check > "$work/fixcheck.txt" 2>&1 || { echo "punk-fix: punk fix --check fails on the fixed app" >&2; cat "$work/fixcheck.txt" >&2; exit 1; }
 # A fix outside the directory punk fix runs in is refused, and changes nothing.
 mkdir "$work/elsewhere"
 sed 's/^import Platform.Element as Element$/import Platform.Element/' src/View.punk > src/View.tmp

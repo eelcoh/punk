@@ -1,4 +1,4 @@
-# ADR 0032: `punk repl`, a Native Runner for Pure punk Expressions
+# ADR 0033: `punk repl`, a Native Runner for Pure punk Expressions
 
 - **Status**: Proposed
 - **Context**: [#142](https://github.com/eelcoh/punk/issues/142) (tooling, goal G)

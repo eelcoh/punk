@@ -97,6 +97,8 @@ run_compiler() {
     python3 -I test/infer-shadow.py zig-out
     # Its weekly record (.github/workflows/infer-shadow-record.yml).
     python3 -I .github/scripts/infer_shadow_record.py self-test
+    # The board sync (.github/workflows/project.yml): which issues a PR moves.
+    python3 -I -m unittest discover -s .github/scripts -p 'test_*.py'
     sh test/migration-history.sh
     # Fuzz the translator, formatter, fixes, JSON package and Postgres query IR.
     sh test/fuzz.sh

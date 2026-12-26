@@ -5,6 +5,11 @@ Rules (see AGENTS.md, "How work flows"):
 - A pull request (not a draft) whose body says `Closes #N` / `Fixes #N` /
   `Resolves #N` moves issue N to `status: in review`. A draft PR, or a PR
   closed without merging, moves it back to `status: in progress`.
+- `Part of #N` (also `part of: #N`) does the same while the PR is open. When
+  such a PR is merged or closed, the issue stays open for its other parts
+  and goes back to `status: in progress`, unless another open PR (not a
+  draft) still refers to it with `Part of` or a closing keyword.
+- A plain mention (`#N`, `after #N`, `see #N`) moves nothing.
 - A closed issue that was on the board (it has a status label) gets
   `status: done` instead, and goes to Done, whether it was completed or not
   planned. Closed issues without a status label stay off the board.
@@ -30,6 +35,49 @@ STATUSES = ["backlog", "todo", "in progress", "in review", "done"]
 PREFIX = "status: "
 ORDER_ISSUE = int(os.environ.get("ORDER_ISSUE", "159"))  # "Roadmap: Todo order"
 CLOSING = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b", re.I)
+PART_OF = re.compile(r"\bpart\s+of\s*:?\s*#(\d+)\b", re.I)
+
+
+def references(body):
+    """The issues a PR body closes, and those it is a part of."""
+    body = body or ""
+    closes = {int(n) for n in CLOSING.findall(body)}
+    parts = {int(n) for n in PART_OF.findall(body)} - closes
+    return closes, parts
+
+
+def open_pr_refers(number, exclude):
+    """Whether an open PR other than `exclude`, not a draft, refers to issue
+    `number` with `Part of` or a closing keyword."""
+    page = 1
+    while True:
+        batch = rest(f"repos/{REPO}/pulls?state=open&per_page=100&page={page}")
+        for pr in batch:
+            if pr["number"] == exclude or pr.get("draft"):
+                continue
+            closes, parts = references(pr.get("body"))
+            if number in closes or number in parts:
+                return True
+        if len(batch) < 100:
+            return False
+        page += 1
+
+
+def pr_statuses(pr):
+    """{issue number: status} that this pull request event asks for."""
+    closes, parts = references(pr.get("body"))
+    out = {}
+    if pr["state"] == "closed":
+        for n in closes:
+            if not pr.get("merged"):
+                out[n] = "in progress"
+        for n in parts:
+            out[n] = "in review" if open_pr_refers(n, pr["number"]) else "in progress"
+    else:
+        status = "in progress" if pr.get("draft") else "in review"
+        for n in closes | parts:
+            out[n] = status
+    return out
 
 
 def call(url, token, method="GET", body=None):
@@ -205,17 +253,12 @@ def main():
         sync(board, issue)
 
     elif event_name in ("pull_request", "pull_request_target"):
-        pr = event["pull_request"]
-        numbers = sorted({int(n) for n in CLOSING.findall(pr.get("body") or "")})
-        if pr["state"] == "closed":
-            status = None if pr.get("merged") else "in progress"
-        else:
-            status = "in progress" if pr.get("draft") else "in review"
-        for n in numbers:
-            if status:
-                issue = rest(f"repos/{REPO}/issues/{n}")
-                if issue["state"] == "open" and not issue.get("pull_request"):
-                    sync(board, set_status(n, status))
+        for n, status in sorted(pr_statuses(event["pull_request"]).items()):
+            if n == ORDER_ISSUE:
+                continue
+            issue = rest(f"repos/{REPO}/issues/{n}")
+            if issue["state"] == "open" and not issue.get("pull_request"):
+                sync(board, set_status(n, status))
 
     else:  # schedule / workflow_dispatch: full pass
         page = 1

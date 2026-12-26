@@ -46,9 +46,12 @@ The roadmap lives as issues in this repository, shown on the project board
   the issue instead of guessing.
 - When you start: assign yourself and set `status: in progress` (the other
   status labels are removed for you).
-- Work on a branch, open a PR into `main` whose body says `Closes #N`. The
-  issue moves to `status: in review` by itself (back to in progress while
-  the PR is a draft).
+- Work on a branch, open a PR into `main` whose body says `Closes #N`, or
+  `Part of #N` when the issue takes more than one PR. The issue moves to
+  `status: in review` by itself (back to in progress while the PR is a
+  draft). When a `Part of` PR is merged, the issue goes back to in progress
+  for its next part, unless another open PR still refers to it. A plain
+  mention (`#N`, `after #N`) moves nothing.
 - Claude (architect) reviews. Address every point with new commits (merge
   `main` in, don't rebase or force-push a branch under review), then ask for
   another review. **Never merge your own PR**: Claude merges once the review

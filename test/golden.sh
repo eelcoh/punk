@@ -704,6 +704,28 @@ else
     failed=$((failed + 1))
 fi
 
+# packages/json/published.txt pins the published eelcoh/punk-json release URL;
+# keep this check cheap and deterministic (URL format + punk.toml version).
+# Actual source drift is checked weekly by .github/workflows/punk-json-drift.yml
+# so PRs changing packages/json/ are never blocked (#113).
+published_url=$(tr -d '\r\n' < packages/json/published.txt)
+published_re='^https://github\.com/eelcoh/punk-json/releases/download/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)/[1-9A-HJ-NP-Za-km-z]{40,50}\.tar\.zst$'
+toml_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' packages/json/punk.toml | head -n 1)
+if ! printf '%s\n' "$published_url" | grep -qE "$published_re"; then
+    echo "FAIL packages/json/published.txt is not a valid eelcoh/punk-json bundle URL:"
+    echo "     $published_url"
+    failed=$((failed + 1))
+else
+    published_version=$(printf '%s\n' "$published_url" | sed -E 's#^.*/download/v([^/]+)/.*$#\1#')
+    if [ "$published_version" = "$toml_version" ]; then
+        echo "ok   packages/json/published.txt matches punk.toml version"
+        passed=$((passed + 1))
+    else
+        echo "FAIL packages/json/published.txt version ($published_version) does not match packages/json/punk.toml ($toml_version)"
+        failed=$((failed + 1))
+    fi
+fi
+
 [ "$update" = yes ] && exit 0
 echo
 echo "$passed passed, $failed failed"

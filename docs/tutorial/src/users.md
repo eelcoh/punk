@@ -28,7 +28,7 @@ it. Packages come by URL, under `[packages]` in `punk.toml`:
 
 ```toml
 [packages]
-Tokens = "https://github.com/eelcoh/punk-jwt/releases/download/v0.1.0/Dpt5H63guS1JC2Ked1dFXsVSk6fJCfN5FEUYSvZGkKFT.tar.zst"
+Tokens = "https://github.com/eelcoh/punk-jwt/releases/download/v0.2.0/B9WchNmg7SMa1pnS2ZRR41QCuuBW5jgJvWUoe7fVCnwr.tar.zst"
 ```
 
 The file name in the URL is the BLAKE3 hash of the package. The compiler
@@ -200,6 +200,17 @@ checks these cases:
 
 ```punk
 {{#include ../../../examples/tutorial/notes-users/src/Main.punk:expect-token}}
+```
+
+This API takes tokens from another service. An app that issues its own signs
+them with the same key: `Jwt.unsigned` checks a `Jwt.Grant` (which always has
+an expiry) and gives the bytes to sign, `Secret.signHmacSha256!` computes the
+MAC in the server, so the key stays out of the app's code, and `Jwt.signed`
+puts the token together. The last test signs a token that way and the app
+accepts it:
+
+```punk
+{{#include ../../../examples/tutorial/notes-users/src/Main.punk:expect-signed}}
 ```
 
 ```sh

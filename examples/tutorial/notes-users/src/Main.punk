@@ -568,6 +568,46 @@ expect! "writing needs a valid token"
 
 -- ANCHOR_END: expect-token
 
+-- ANCHOR: expect-signed
+-- A token made with the jwt package and `Secret.signHmacSha256!`, as an app
+-- that issues its own tokens would sign it, is one this app accepts.
+expect! "a token signed with Jwt.signed is accepted"
+    token =
+        signToken!
+            (Secret.fromText testKey)
+            { subject = "bea", issuedAt = testNow, expiresAt = testNow + 3600 }
+
+    created =
+        Sim.request!
+            (withHeader
+                "Bearer ${token}"
+                "POST"
+                "/notes"
+                (noteJson "Signed" "by the app")
+            )
+
+    Sim.equal! 201 created.status
+    Sim.check!
+        "bea owns it"
+        (String.contains "\"owner\":\"bea\"" (bodyText created))
+
+
+signToken! : Secret -> Jwt.Grant => Str
+signToken! key grant =
+    policy =
+        { issuer = "https://auth.example", audience = "notes", tokenType = "JWT" }
+
+    case Jwt.unsigned policy grant of
+        Ok pending ->
+            Jwt.signed pending (Secret.signHmacSha256! (Jwt.toSign pending) key)
+                |> Result.withDefault "not signed"
+
+        Err _ ->
+            "not signed"
+
+
+-- ANCHOR_END: expect-signed
+
 expect! "a user removes only their own notes"
     path =
         "/notes/${idOf (Sim.request! (as! "ada" "POST" "/notes" (noteJson "Ada's" "mine")))}"

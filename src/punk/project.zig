@@ -88,7 +88,7 @@ pub fn locate(arena: std.mem.Allocator, path: []const u8, reader: mod.Reader) st
 /// Whether the folder `dir` is `root` or below it. Both are resolved, so
 /// relative ones are relative to the same folder (`.` holds every relative
 /// folder that doesn't start with `..`).
-fn within(dir: []const u8, root: []const u8) bool {
+pub fn within(dir: []const u8, root: []const u8) bool {
     if (std.mem.eql(u8, root, ".")) return !std.fs.path.isAbsolute(dir) and !std.mem.startsWith(u8, dir, "..");
     if (!std.mem.startsWith(u8, dir, root)) return false;
     return dir.len == root.len or std.fs.path.isSep(dir[root.len]) or root.len == 1;

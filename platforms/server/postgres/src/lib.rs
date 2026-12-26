@@ -518,7 +518,43 @@ fn checked(mut client: Client, statement_timeout: Option<Duration>) -> Result<Cl
 /// for the wiring, not for the app. It applies the schema punk made (`punk check --schema`) and
 /// lets the app's role use the tables; the policies say which rows.
 pub struct Owner {
-    client: Mutex<Client>,
+    // `None` only while it is dropped.
+    client: Option<Mutex<Client>>,
+}
+
+/// How long dropping an [`Owner`] waits for the server to close its connection.
+const OWNER_CLOSE_WAIT: Duration = Duration::from_secs(5);
+
+impl Drop for Owner {
+    /// Closes the connection, but waits at most [`OWNER_CLOSE_WAIT`] for it. `postgres` closes a
+    /// client by writing Terminate, flushing and shutting the socket down, with no limit on any
+    /// of them. On Hermit a startup has stopped right there, after the last migration, with the
+    /// server's session already gone (#411), so the app never listened. Past the limit the close
+    /// goes on in a thread of its own and startup carries on.
+    fn drop(&mut self) {
+        let Some(client) = self.client.take() else {
+            return;
+        };
+        if !within(OWNER_CLOSE_WAIT, move || drop(client)) {
+            tracing::warn!(
+                "the owner connection did not close within {} s; going on without waiting",
+                OWNER_CLOSE_WAIT.as_secs()
+            );
+        }
+    }
+}
+
+/// Runs `work` in a thread of its own and waits at most `wait` for it: whether it finished. A
+/// thread that can't be started counts as not finished, and `work` is then not run.
+fn within(wait: Duration, work: impl FnOnce() + Send + 'static) -> bool {
+    let (done, finished) = std::sync::mpsc::channel();
+    let started = std::thread::Builder::new()
+        .name("owner-close".into())
+        .spawn(move || {
+            work();
+            let _ = done.send(());
+        });
+    started.is_ok() && finished.recv_timeout(wait).is_ok()
 }
 
 impl Owner {
@@ -571,13 +607,21 @@ impl Owner {
         config.keepalives(false);
         let client = config.connect(tls).map_err(db_error)?;
         Ok(Self {
-            client: Mutex::new(client),
+            client: Some(Mutex::new(client)),
         })
+    }
+
+    fn client(&self) -> std::sync::MutexGuard<'_, Client> {
+        self.client
+            .as_ref()
+            .expect("the owner connection is open until the Owner is dropped")
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     /// Runs SQL without parameters: the schema, or anything else the wiring sets up.
     pub fn batch(&self, sql: &str) -> Result<(), DbError> {
-        let mut client = self.client.lock().unwrap_or_else(|e| e.into_inner());
+        let mut client = self.client();
         client.batch_execute(sql).map_err(db_error)
     }
 
@@ -590,7 +634,7 @@ impl Owner {
     pub fn migrate(&self, schema: &str) -> Result<Vec<u32>, DbError> {
         let versions = versions(schema)?;
         let expected = versions.last().map_or(0, |&(version, _)| version);
-        let mut client = self.client.lock().unwrap_or_else(|e| e.into_inner());
+        let mut client = self.client();
         let mut setup = migration_transaction(&mut client)?;
         setup
             .batch_execute(
@@ -673,7 +717,7 @@ impl Owner {
     }
 
     fn schema(&self) -> Result<String, DbError> {
-        let mut client = self.client.lock().unwrap_or_else(|e| e.into_inner());
+        let mut client = self.client();
         let row = client
             .query_one("SELECT current_schema()::text", &[])
             .map_err(db_error)?;

@@ -91,6 +91,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Logged on both sides, so a startup that stops here says where (#411).
     tracing::info!("granting table privileges to {app_role}");
     owner.grant_from_capabilities(&app_role, @crate@::CAPABILITIES)?;
+    // Waits a few seconds at most for the server to close the connection (#411).
     drop(owner);
 
     tracing::info!("@app@ listens on http://{}", listen.addr);

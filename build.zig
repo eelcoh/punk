@@ -22,6 +22,25 @@ pub fn build(b: *std.Build) void {
     b.getInstallStep().dependOn(&b.addInstallFileWithDir(rocBinary(roc), libexec, "punk").step);
     b.getInstallStep().dependOn(&b.addInstallBinFile(b.path("tools/release/punk.sh"), "punk").step);
 
+    // Compile the Postgres renderer for this computer. The same Rust sources
+    // are used by the host; the helper needs only Rust's standard library.
+    if (target.result.cpu.arch == b.graph.host.result.cpu.arch and
+        target.result.os.tag == b.graph.host.result.os.tag)
+    renderer_step: {
+        if (b.findProgram(.{ .names = &.{"rustc"} }) == null) {
+            b.getInstallStep().dependOn(&b.addFail("Building punk-render-query requires rustc on PATH. Install Rust with rustup (see platforms/cli/host/rust-toolchain.toml).").step);
+            break :renderer_step;
+        }
+        const renderer = b.addSystemCommand(&.{ "rustc", "--edition=2024", "-O", "--crate-name", "punk_render_query" });
+        renderer.addFileArg(b.path("platforms/server/postgres/src/standalone_render.rs"));
+        renderer.addFileInput(b.path("platforms/server/postgres/src/query_ir.rs"));
+        renderer.addFileInput(b.path("platforms/server/postgres/src/render_query_cli.rs"));
+        renderer.addFileInput(b.path("platforms/server/host/src/capabilities.rs"));
+        renderer.addArg("-o");
+        const binary = renderer.addOutputFileArg("punk-render-query");
+        b.getInstallStep().dependOn(&b.addInstallFileWithDir(binary, libexec, "punk-render-query").step);
+    }
+
     // Buffer formatting uses punk's formatter directly, with the file's import context.
     const fmt_stdin = b.addExecutable(.{ .name = "punk-fmt", .root_module = b.createModule(.{
         .root_source_file = b.path("src/punk/fmt_stdin.zig"),

@@ -14,10 +14,8 @@
 //!             |> Db.filter (fn link = link.id == id)
 //!             |> Db.first
 //!
-//! The translator sees the whole pipeline, so it writes the SQL
-//! (`SELECT id, url, created FROM links WHERE id = $1 LIMIT 1`), the values
-//! that go in as parameters (`Db.param_text(id)`) and a decoder for the
-//! rows, and gives them to the platform's `Db` module (platforms/server/Db.roc).
+//! The translator lowers each pipeline to query IR with typed parameters and
+//! a decoder for its rows. The Postgres host renders the IR to SQL at startup.
 //! What can't run in the database, a column the table doesn't have, a value
 //! of the wrong type and an operation the table's policy forbids are errors
 //! with a rule code (P401..P404, see rules.zig). The parameters are typed by
@@ -613,18 +611,16 @@ const Shape = union(enum) {
 
     const Out = struct {
         field: []const u8,
-        sql: []const u8,
         plain: []const u8,
         ty: ColType,
         expression: ?*const ExpressionIr = null,
     };
 };
 
-/// A table a query reads, with the name SQL gives it when the query has a
-/// join (`t0`, `t1`, ...).
+/// A table a query reads. Joins qualify every source by its position.
 const Source = struct {
     table: *const Table,
-    alias: ?[]const u8,
+    qualified: bool = false,
     /// The table of a `Db.leftJoin`: its row may be missing, so the steps
     /// after it see it as a `Maybe`.
     maybe: bool = false,
@@ -716,7 +712,7 @@ const FilterFields = struct {
 
 const ReadProjection = struct { column: []const u8, alias: []const u8 };
 
-fn readProjection(e: *Emitter, table: *const Table, shape: Shape) Allocator.Error!?[]const ReadProjection {
+fn readProjection(e: *Emitter, shape: Shape) Allocator.Error!?[]const ReadProjection {
     const outputs = switch (shape) {
         .row => return null,
         .single => |out| &[_]Shape.Out{out},
@@ -725,10 +721,9 @@ fn readProjection(e: *Emitter, table: *const Table, shape: Shape) Allocator.Erro
     if (outputs.len == 0) return null;
     const projected = try e.a.alloc(ReadProjection, outputs.len);
     for (outputs, projected) |out, *projection| {
-        const column = for (table.columns) |column| {
-            if (std.mem.eql(u8, out.sql, column.sql)) break column;
-        } else return null;
-        projection.* = .{ .column = column.plain, .alias = out.plain };
+        const expression = out.expression orelse return null;
+        if (expression.* != .column) return null;
+        projection.* = .{ .column = expression.column, .alias = out.plain };
     }
     return projected;
 }
@@ -769,11 +764,10 @@ const TableQueryIr = struct {
     offset: ?usize,
 };
 
-/// One compiler emission, before the legacy SQL is escaped for Roc.
+/// The canonical IR of a checked table query and its source location.
 pub const EmittedQuery = struct {
     at: []const u8,
-    encoded: ?[]const u8,
-    sql: []const u8,
+    encoded: []const u8,
 };
 
 fn encodeTableQuery(a: Allocator, table: *const Table, operation: QueryOperation, first: bool, projection: ?[]const ReadProjection, assignments: ?UpdateIr, filters: []const FilterFields, orders: []const ReadOrder, limit: ?usize, offset: ?usize) Allocator.Error![]const u8 {
@@ -841,7 +835,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         .runAs, .transactionAs => unreachable,
     };
     if (args.len != want) {
-        return e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(a, "'{s}' needs {d} argument{s} here, the last one the query before it: punk turns the whole query into SQL, so it can't be applied partly", .{ name, want, if (want == 1) "" else "s" }));
+        return e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(a, "'{s}' needs {d} argument{s} here, the last one the query before it: punk compiles the whole query together, so it can't be applied partly", .{ name, want, if (want == 1) "" else "s" }));
     }
 
     if (m == .insert or m == .insertIfNew) return emitInsert(e, name, m, args[0], args[1]);
@@ -908,7 +902,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     // The steps come in their order, each kind at most once where one is enough.
     var last_phase: u8 = 0;
     var sources: std.ArrayList(Source) = .empty;
-    try sources.append(a, .{ .table = table, .alias = null });
+    try sources.append(a, .{ .table = table });
     var joins: std.ArrayList(Step) = .empty;
     var filters: std.ArrayList(Step) = .empty;
     var sorts: std.ArrayList(Step) = .empty;
@@ -928,7 +922,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         switch (s.kind) {
             .join, .leftJoin => {
                 try joins.append(a, s);
-                try sources.append(a, .{ .table = s.table.?, .alias = null, .maybe = s.kind == .leftJoin });
+                try sources.append(a, .{ .table = s.table.?, .maybe = s.kind == .leftJoin });
             },
             .filter => try (if (having) &havings else &filters).append(a, s),
             .sortBy, .sortByDescending => try sorts.append(a, s),
@@ -944,8 +938,8 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
             },
         }
     }
-    if (joins.items.len > 0) for (sources.items, 0..) |*s, i| {
-        s.alias = try std.fmt.allocPrint(a, "t{d}", .{i});
+    if (joins.items.len > 0) for (sources.items) |*source| {
+        source.qualified = true;
     };
 
     const op: Op = switch (m) {
@@ -988,18 +982,15 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     var group: ?Group = null;
     if (group_by) |g| {
         const lam = try rowLambda(e, g.arg, g.name, sources.items.len);
-        var key_sql: std.ArrayList(u8) = .empty;
-        var q: Sql = .{ .e = e, .table = table, .row = null, .out = &key_sql, .params = &params_early, .bound = try bind(a, sources.items, lam.rows) };
+        var q: Sql = .{ .e = e, .table = table, .row = null, .params = &params_early, .bound = try bind(a, sources.items, lam.rows) };
         const previous_params = params.items.len;
         const key_ty = try q.expr(lam.body, null, 0);
         group = .{
-            .key_sql = key_sql.items,
             .key_ty = key_ty,
             .expression = if (capture_plan) try captureExpression(&q, lam.body, previous_params) else null,
         };
     }
 
-    var sql: std.ArrayList(u8) = .empty;
     var shape: Shape = .row;
     var projection: ?[]const ReadProjection = null;
     var assignments: ?UpdateIr = null;
@@ -1009,7 +1000,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
             if (map) |s| {
                 shape = try mapShape(e, sources.items, s.arg, params, group);
                 if (!capture_plan) {
-                    projection = try readProjection(e, table, shape);
+                    projection = try readProjection(e, shape);
                     capture_plan = shape != .row and projection == null;
                 }
             }
@@ -1017,69 +1008,42 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
                 key.* = try rowLambda(e, s.arg, s.name, if (group != null) 2 else sources.items.len);
                 capture_plan = capture_plan or directSortColumn(table, key.*) == null;
             }
-            try sql.appendSlice(a, "SELECT ");
-            switch (shape) {
-                .row => for (table.columns, 0..) |c, i| {
-                    if (i > 0) try sql.appendSlice(a, ", ");
-                    try sql.appendSlice(a, c.sql);
-                },
-                .single => |out| try selectOut(a, &sql, out),
-                .record => |outs| for (outs, 0..) |out, i| {
-                    if (i > 0) try sql.appendSlice(a, ", ");
-                    try selectOut(a, &sql, out);
-                },
-            }
-            try sql.print(a, " FROM {s}", .{table.sql});
-            if (sources.items[0].alias) |t0| try sql.print(a, " {s}", .{t0});
             for (joins.items, 1..) |j, i| {
-                try sql.print(a, " {s} {s} {s} ON ", .{ if (j.kind == .leftJoin) "LEFT JOIN" else "JOIN", j.table.?.sql, sources.items[i].alias.? });
                 // In its own condition the joined row is there.
                 const on = try a.dupe(Source, sources.items[0 .. i + 1]);
                 on[i].maybe = false;
-                if (try boolStep(e, on, j, &sql, params, false, if (capture_plan) .plan else .none)) |filter| {
+                if (try boolStep(e, on, j, params, false, .plan)) |filter| {
                     try plan_joins.append(a, .{ .table = j.table.?.plain(), .left = j.kind == .leftJoin, .on = filter.predicate.expression });
                 }
             }
         },
-        .delete => try sql.print(a, "DELETE FROM {s}", .{table.sql}),
-        .update => {
-            try sql.print(a, "UPDATE {s} SET ", .{table.sql});
-            assignments = try updateSet(e, table, args[0], &sql, params);
-        },
+        .delete => {},
+        .update => assignments = try updateSet(e, table, args[0], params),
         else => unreachable,
     }
     var direct_filters: std.ArrayList(FilterFields) = .empty;
-    if (filters.items.len > 0) {
-        try sql.appendSlice(a, " WHERE ");
-        for (filters.items, 0..) |f, i| {
-            if (i > 0) try sql.appendSlice(a, " AND ");
-            const capture: PredicateCapture = if (capture_plan)
-                .plan
-            else if (m != .update or assignments != null)
-                .direct
-            else
-                .none;
-            if (try boolStep(e, sources.items, f, &sql, params, filters.items.len > 1, capture)) |filter| {
-                if (capture_plan) {
-                    try plan_filters.append(a, filter.predicate);
-                } else {
-                    try direct_filters.append(a, FilterFields.from(filter));
-                }
+    for (filters.items) |f| {
+        const capture: PredicateCapture = if (capture_plan)
+            .plan
+        else if (m != .update or assignments != null)
+            .direct
+        else
+            .none;
+        if (try boolStep(e, sources.items, f, params, filters.items.len > 1, capture)) |filter| {
+            if (capture_plan) {
+                try plan_filters.append(a, filter.predicate);
+            } else {
+                try direct_filters.append(a, FilterFields.from(filter));
             }
         }
     }
-    if (group) |g| try sql.print(a, " GROUP BY {s}", .{g.key_sql});
     if (havings.items.len > 0) {
-        try sql.appendSlice(a, " HAVING ");
-        for (havings.items, 0..) |h, i| {
-            if (i > 0) try sql.appendSlice(a, " AND ");
+        for (havings.items) |h| {
             const lam = try rowLambda(e, h.arg, h.name, 2);
             const many = havings.items.len > 1 and lam.body.* == .binop and std.mem.eql(u8, lam.body.binop.op, "||");
-            if (many) try sql.appendSlice(a, "(");
-            var q: Sql = .{ .e = e, .table = table, .row = null, .out = &sql, .params = params, .group = try groupFor(a, group, sources.items, lam.rows) };
+            var q: Sql = .{ .e = e, .table = table, .row = null, .params = params, .group = try groupFor(a, group, sources.items, lam.rows) };
             const previous_params = params.items.len;
             const ty = try q.expr(lam.body, .{ .base = .bool }, 0);
-            if (many) try sql.appendSlice(a, ")");
             if (ty.base != .bool or ty.nullable) {
                 return e.errAtRule(lam.at, .query_type, try std.fmt.allocPrint(a, "a filter after a groupBy gives a Bool, true for the groups to keep, but this one gives {s}", .{try ty.an(a)}));
             }
@@ -1096,13 +1060,12 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     if (sorts.items.len > 0) {
         // As with List.sortBy, the last sort decides first: it sorts what
         // the ones before it sorted.
-        try sql.appendSlice(a, " ORDER BY ");
         var i = sorts.items.len;
         while (i > 0) {
             i -= 1;
             const s = sorts.items[i];
             const lam = sort_keys[i];
-            var q: Sql = .{ .e = e, .table = table, .row = null, .out = &sql, .params = params, .bound = if (group != null) &.{} else try bind(a, sources.items, lam.rows), .group = try groupFor(a, group, sources.items, lam.rows) };
+            var q: Sql = .{ .e = e, .table = table, .row = null, .params = params, .bound = if (group != null) &.{} else try bind(a, sources.items, lam.rows), .group = try groupFor(a, group, sources.items, lam.rows) };
             const previous_params = params.items.len;
             const ty = try q.expr(lam.body, null, 0);
             if (ty.base == .bool) return e.errAtRule(exprText(s.arg) orelse lam.at, .query_type, "a sort key is a Str, an Int or a Float: Bool has no order in Elm");
@@ -1117,20 +1080,11 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
                     try plan_orders.append(a, .{ .expression = expression, .descending = s.kind == .sortByDescending });
                 }
             }
-            try sql.appendSlice(a, if (s.kind == .sortByDescending) " DESC" else " ASC");
-            if (i > 0) try sql.appendSlice(a, ", ");
         }
     }
-    if (take) |s| {
-        try sql.appendSlice(a, " LIMIT ");
-        try countParam(e, s, &sql, params);
-    }
+    if (take) |step| try countParam(e, step, params);
     const limit_slot = if (take != null) params.items.len else null;
-    if (drop) |s| {
-        try sql.appendSlice(a, " OFFSET ");
-        try countParam(e, s, &sql, params);
-    }
-    if (m == .first) try sql.appendSlice(a, " LIMIT 1");
+    if (drop) |step| try countParam(e, step, params);
 
     const supported = simple_read and read_orders.items.len == sorts.items.len and
         (m != .update or assignments != null) and (m != .first or take == null);
@@ -1171,53 +1125,46 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         read_orders.items,
         limit_slot,
         offset_slot,
-    ) else null;
-    if (e.queries) |entries| try entries.append(a, .{ .at = name, .encoded = encoded, .sql = sql.items });
+    ) else return e.errAtRule(name, .not_in_database, "this pipeline has no Postgres query IR encoding");
+    if (e.queries) |entries| try entries.append(a, .{ .at = name, .encoded = encoded });
 
     try e.markAt(name, 0);
     try beginQuery(e, switch (m) {
         .all => ".all_rows(",
         .first => ".first_row(",
         else => ".changes(",
-    }, encoded);
-    try emitParams(e, params.items);
-    try e.w(", ");
-    try emitSqlString(e, sql.items);
+    }, encoded, params.items);
     if (m == .all or m == .first) {
         try e.w(", ");
         try emitDecoder(e, table, shape);
     }
-    try endQuery(e, encoded);
+    try e.w(")");
 }
 
 const PredicateCapture = enum { none, direct, plan };
 
-/// The SQL of a filter or the condition of a join: a Bool of the rows.
-fn boolStep(e: *Emitter, sources: []const Source, s: Step, sql: *std.ArrayList(u8), params: *std.ArrayList(Param), paren_or: bool, capture: PredicateCapture) Error!?ReadFilter {
+/// Check the filter or join condition and capture its IR.
+fn boolStep(e: *Emitter, sources: []const Source, s: Step, params: *std.ArrayList(Param), paren_or: bool, capture: PredicateCapture) Error!?ReadFilter {
     const a = e.a;
     const lam = try rowLambda(e, s.arg, s.name, sources.len);
-    var q: Sql = .{ .e = e, .table = sources[0].table, .row = null, .out = sql, .params = params, .bound = try bind(a, sources, lam.rows) };
+    var q: Sql = .{ .e = e, .table = sources[0].table, .row = null, .params = params, .bound = try bind(a, sources, lam.rows) };
     const many = paren_or and lam.body.* == .binop and std.mem.eql(u8, lam.body.binop.op, "||");
-    if (many) try sql.appendSlice(a, "(");
-    const start = sql.items.len;
     const previous_params = params.items.len;
     const ty = try q.expr(lam.body, .{ .base = .bool }, 0);
-    if (many) try sql.appendSlice(a, ")");
     if (ty.base != .bool or ty.nullable) {
         const what = if (s.kind == .join) "the function of a join gives a Bool, true for the pairs of rows that go together" else "the function of a filter gives a Bool, true for the rows to keep";
         return e.errAtRule(lam.at, .query_type, try std.fmt.allocPrint(a, "{s}, but this one gives {s}", .{ what, try ty.an(a) }));
     }
     if (capture == .none) return null;
     if (capture == .direct) {
-        if (try directFilter(&q, lam.body, sql.items[start..], previous_params)) |filter| return filter;
+        if (directFilter(&q, lam.body, previous_params)) |filter| return filter;
     }
     const expression = (try captureExpression(&q, lam.body, previous_params)) orelse return null;
     return .{ .predicate = .{ .expression = expression, .grouped = many } };
 }
 
-fn directFilter(q: *Sql, body: *Expr, sql: []const u8, previous_params: usize) Allocator.Error!?ReadFilter {
+fn directFilter(q: *Sql, body: *Expr, previous_params: usize) ?ReadFilter {
     if (body.* != .binop) return null;
-    const a = q.e.a;
     const params = q.params;
     const op = sqlOp(body.binop.op);
     const lhs_nothing = isNothing(body.binop.lhs);
@@ -1227,8 +1174,6 @@ fn directFilter(q: *Sql, body: *Expr, sql: []const u8, previous_params: usize) A
         const column = q.table.column(operand.field.name) orelse return null;
         if (!column.ty.nullable) return null;
         const negated = std.mem.eql(u8, op, "<>");
-        const expected = try std.fmt.allocPrint(a, "{s} IS {s}NULL", .{ column.sql, if (negated) "NOT " else "" });
-        if (!std.mem.eql(u8, sql, expected)) return null;
         return .{ .null_test = .{ .column = column.plain, .negated = negated } };
     }
     if (params.items.len != previous_params + 1) return null;
@@ -1240,10 +1185,6 @@ fn directFilter(q: *Sql, body: *Expr, sql: []const u8, previous_params: usize) A
     const param_type = params.items[previous_params].ty.storage();
     if (!column.ty.storage().eql(param_type) or param_type.base == .json) return null;
     if (column.ty.nullable and operator != null and operator != .ne) return null;
-    const sql_op = if (!column.ty.nullable) op else if (operator == null) "IS NOT DISTINCT FROM" else "IS DISTINCT FROM";
-    // Keep expressions with casts or any extra SQL on the legacy path.
-    const expected = try std.fmt.allocPrint(a, "{s} {s} ${d}", .{ column.sql, sql_op, previous_params + 1 });
-    if (!std.mem.eql(u8, sql, expected)) return null;
     return .{ .parameter = .{ .column = column.plain, .slot = previous_params + 1, .type = param_type.base, .operator = operator } };
 }
 
@@ -1334,7 +1275,7 @@ fn captureNode(q: *Sql, body: *Expr, next: *usize, depth: u8) Error!?*const Expr
 }
 
 fn columnExpression(bound: Bound, column: Column) ExpressionIr {
-    return if (bound.alias != null)
+    return if (bound.qualified)
         .{ .source_column = .{ .source = bound.source, .column = column.plain } }
     else
         .{ .column = column.plain };
@@ -1355,17 +1296,16 @@ fn directSortColumn(table: *const Table, key: RowLambda) ?[]const u8 {
 }
 
 /// The number of `Db.take` or `Db.drop`, a parameter.
-fn countParam(e: *Emitter, s: Step, sql: *std.ArrayList(u8), params: *std.ArrayList(Param)) Error!void {
+fn countParam(e: *Emitter, s: Step, params: *std.ArrayList(Param)) Error!void {
     const ty: ColType = .{ .base = .int };
     try checkLiteral(e, s.arg, ty, try std.fmt.allocPrint(e.a, "the number of {s}", .{s.name}));
     try params.append(e.a, .{ .expr = s.arg, .ty = ty });
-    try sql.print(e.a, "GREATEST(${d}::bigint, 0)", .{params.items.len});
 }
 
 /// The rows of a function in a query, by the names its parameters give them.
 fn bind(a: Allocator, sources: []const Source, rows: []const ?[]const u8) Allocator.Error![]const Bound {
     var out = try a.alloc(Bound, rows.len);
-    for (rows, 0..) |r, i| out[i] = .{ .row = r, .table = sources[i].table, .alias = sources[i].alias, .maybe = sources[i].maybe, .source = i };
+    for (rows, 0..) |r, i| out[i] = .{ .row = r, .table = sources[i].table, .qualified = sources[i].qualified, .maybe = sources[i].maybe, .source = i };
     return out;
 }
 
@@ -1373,15 +1313,14 @@ fn bind(a: Allocator, sources: []const Source, rows: []const ?[]const u8) Alloca
 pub const Bound = struct {
     row: ?[]const u8,
     table: *const Table,
-    alias: ?[]const u8,
+    qualified: bool = false,
     /// The row of a `Db.leftJoin`, a `Maybe` here.
     maybe: bool = false,
     source: usize = 0,
 };
 
-/// The key of a `Db.groupBy`, as SQL.
+/// The typed key of a `Db.groupBy`.
 const Group = struct {
-    key_sql: []const u8,
     key_ty: ColType,
     expression: ?*const ExpressionIr,
 };
@@ -1390,7 +1329,6 @@ const Group = struct {
 pub const GroupScope = struct {
     key: ?[]const u8,
     rows: ?[]const u8,
-    key_sql: []const u8,
     key_ty: ColType,
     /// The tables the rows of a group come from: one, or each of a join.
     sources: []const Source,
@@ -1399,7 +1337,7 @@ pub const GroupScope = struct {
 fn groupFor(a: Allocator, group: ?Group, sources: []const Source, names: []const ?[]const u8) Allocator.Error!?*const GroupScope {
     const g = group orelse return null;
     const scope = try a.create(GroupScope);
-    scope.* = .{ .key = names[0], .rows = names[1], .key_sql = g.key_sql, .key_ty = g.key_ty, .sources = sources };
+    scope.* = .{ .key = names[0], .rows = names[1], .key_ty = g.key_ty, .sources = sources };
     return scope;
 }
 
@@ -1468,16 +1406,6 @@ fn checkAccess(e: *Emitter, table: *const Table, op: Op, at: []const u8) Error!v
     try @import("capabilities.zig").useTable(e, table, op, at, at);
     if (table.access[@backingInt(op)] != .nobody) return;
     return e.errAtRule(at, .not_allowed, try std.fmt.allocPrint(e.a, "the table '{s}' doesn't allow anyone to {s} its rows ('{s} nobody' in its declaration)", .{ table.decl.name, op.verb(), op.verb() }));
-}
-
-fn selectOut(a: Allocator, sql: *std.ArrayList(u8), out: Shape.Out) Allocator.Error!void {
-    try sql.appendSlice(a, out.sql);
-    const quoted_same_name = out.sql.len == out.plain.len + 2 and
-        out.sql[0] == '"' and out.sql[out.sql.len - 1] == '"' and
-        std.mem.eql(u8, out.sql[1 .. out.sql.len - 1], out.plain);
-    if (!std.mem.eql(u8, out.sql, out.plain) and !quoted_same_name) {
-        try sql.print(a, " AS {s}", .{try sqlIdent(a, out.plain)});
-    }
 }
 
 const RowLambda = struct { rows: []const ?[]const u8, body: *Expr, at: []const u8 };
@@ -1557,15 +1485,14 @@ fn mapOut(e: *Emitter, table: *const Table, bound: []const Bound, scope: ?*const
     if (!from_row) {
         return e.errAtRule(exprText(value) orelse field, .not_in_database, "a map in a query gives values from the row, such as link.url: a value that doesn't come from the row is easier to add after the query");
     }
-    var out: std.ArrayList(u8) = .empty;
-    var q: Sql = .{ .e = e, .table = table, .row = null, .out = &out, .params = params, .bound = bound, .group = scope };
+    var q: Sql = .{ .e = e, .table = table, .row = null, .params = params, .bound = bound, .group = scope };
     const previous_params = params.items.len;
     const ty = try q.expr(value, null, 0);
     const expression = try captureExpression(&q, value, previous_params);
-    return .{ .field = field, .sql = out.items, .plain = try tr.snakeCase(a, field), .ty = ty, .expression = expression };
+    return .{ .field = field, .plain = try tr.snakeCase(a, field), .ty = ty, .expression = expression };
 }
 
-fn updateSet(e: *Emitter, table: *const Table, f: *Expr, sql: *std.ArrayList(u8), params: *std.ArrayList(Param)) Error!?UpdateIr {
+fn updateSet(e: *Emitter, table: *const Table, f: *Expr, params: *std.ArrayList(Param)) Error!?UpdateIr {
     const a = e.a;
     const alias = e.db_alias orelse "Db";
     const lam1 = try rowLambda(e, f, try std.fmt.allocPrint(a, "{s}.update", .{alias}), 1);
@@ -1586,10 +1513,8 @@ fn updateSet(e: *Emitter, table: *const Table, f: *Expr, sql: *std.ArrayList(u8)
         if (table.key != null and &table.columns[table.key.?] == col) {
             return e.errAtRule(fld.name, .not_in_database, try std.fmt.allocPrint(a, "'{s}' is the key of the table '{s}': a row keeps its key", .{ fld.name, table.decl.name }));
         }
-        if (i > 0) try sql.appendSlice(a, ", ");
-        try sql.print(a, "{s} = ", .{col.sql});
         const value = fld.value orelse return e.errAtRule(fld.name, .not_in_database, try std.fmt.allocPrint(a, "write the new value of '{s}': {{ {s} | {s} = ... }}", .{ fld.name, lam.row.?, fld.name }));
-        var q: Sql = .{ .e = e, .table = table, .row = lam.row, .out = sql, .params = params };
+        var q: Sql = .{ .e = e, .table = table, .row = lam.row, .params = params };
         const previous_params = params.items.len;
         const ty = try q.expr(value, col.ty, 0);
         try q.expectType(value, ty, col.ty, fld.name);
@@ -1625,20 +1550,6 @@ fn emitInsert(e: *Emitter, name: []const u8, m: Member, row_expr: *Expr, table_e
     try checkAccess(e, table, .insert, name);
 
     var params: std.ArrayList(Param) = .empty;
-    var sql: std.ArrayList(u8) = .empty;
-    try sql.print(a, "INSERT INTO {s} (", .{table.sql});
-    for (table.columns, 0..) |c, i| {
-        if (i > 0) try sql.appendSlice(a, ", ");
-        try sql.appendSlice(a, c.sql);
-    }
-    try sql.appendSlice(a, ") VALUES (");
-    for (table.columns, 0..) |_, i| {
-        if (i > 0) try sql.appendSlice(a, ", ");
-        try sql.print(a, "${d}", .{i + 1});
-    }
-    try sql.appendSlice(a, ")");
-    if (m == .insertIfNew) try sql.appendSlice(a, " ON CONFLICT DO NOTHING");
-
     const columns = try a.alloc([]const u8, table.columns.len);
     const slots = try a.alloc(usize, table.columns.len);
     for (table.columns, 0..) |column, i| {
@@ -1653,7 +1564,7 @@ fn emitInsert(e: *Emitter, name: []const u8, m: Member, row_expr: *Expr, table_e
         .slots = slots,
         .ignore_conflict = m == .insertIfNew,
     }, .{});
-    if (e.queries) |entries| try entries.append(a, .{ .at = name, .encoded = encoded, .sql = sql.items });
+    if (e.queries) |entries| try entries.append(a, .{ .at = name, .encoded = encoded });
 
     var row = row_expr;
     while (row.* == .paren) row = row.paren;
@@ -1671,11 +1582,8 @@ fn emitInsert(e: *Emitter, name: []const u8, m: Member, row_expr: *Expr, table_e
             try checkLiteral(e, value, c.ty, try std.fmt.allocPrint(a, "the column '{s}'", .{c.name}));
             try params.append(a, .{ .expr = value, .ty = c.ty });
         }
-        try beginQuery(e, ".changes(", encoded);
-        try emitParams(e, params.items);
-        try e.w(", ");
-        try emitSqlString(e, sql.items);
-        try endQuery(e, encoded);
+        try beginQuery(e, ".changes(", encoded, params.items);
+        try e.w(")");
         return;
     }
     // Another expression: compute it once, then its fields are the parameters.
@@ -1692,11 +1600,8 @@ fn emitInsert(e: *Emitter, name: []const u8, m: Member, row_expr: *Expr, table_e
     try e.w(" = ");
     try e.emitExpr(row_expr);
     try e.nl();
-    try beginQuery(e, ".changes(", encoded);
-    try emitParams(e, params.items);
-    try e.w(", ");
-    try emitSqlString(e, sql.items);
-    try endQuery(e, encoded);
+    try beginQuery(e, ".changes(", encoded, params.items);
+    try e.w(")");
     e.indent -= 1;
     try e.nl();
     try e.w("}");
@@ -1786,31 +1691,21 @@ fn emitParams(e: *Emitter, params: []const Param) Error!void {
     try e.w("]");
 }
 
-fn beginQuery(e: *Emitter, constructor: []const u8, encoded: ?[]const u8) Error!void {
-    const alias = e.db_alias.?;
-    if (e.emit_query_ir and encoded != null) {
-        try e.w(alias);
-        try e.w(".with_ir(");
-    }
-    try e.w(alias);
+fn beginQuery(e: *Emitter, constructor: []const u8, encoded: []const u8, params: []const Param) Error!void {
+    try e.w(e.db_alias.?);
     try e.w(constructor);
+    try emitParams(e, params);
+    try e.w(", ");
+    const statement = try std.mem.concat(e.a, u8, &.{ "punk-query-ir:", encoded });
+    try emitRocString(e, statement);
+    try e.w(", ");
+    const sql = if (e.resolver) |r| if (r.query_sql) |render| try render(r.ctx, e.a, encoded) else "" else "";
+    try emitRocString(e, sql);
 }
 
-fn endQuery(e: *Emitter, encoded: ?[]const u8) Error!void {
-    try e.w(")");
-    if (!e.emit_query_ir) return;
-    if (encoded) |ir| {
-        try e.w(", ");
-        // The text argument keeps the existing hosted ABI. The prefix selects the
-        // host's manifest lookup rather than the raw SQL path.
-        try emitSqlString(e, try std.mem.concat(e.a, u8, &.{ "punk-query-ir:", ir }));
-        try e.w(")");
-    }
-}
-
-fn emitSqlString(e: *Emitter, sql: []const u8) Error!void {
+fn emitRocString(e: *Emitter, value: []const u8) Error!void {
     try e.w("\"");
-    for (sql) |c| switch (c) {
+    for (value) |c| switch (c) {
         '"' => try e.w("\\\""),
         '\\' => try e.w("\\\\"),
         else => try e.buf.append(e.a, c),
@@ -1909,13 +1804,13 @@ fn checkLiteral(e: *Emitter, value: *Expr, ty: ColType, column: []const u8) Erro
     return e.errAtRule(exprText(v) orelse column, .query_type, try std.fmt.allocPrint(e.a, "this value doesn't fit {s}, which is {s}", .{ column, try ty.an(e.a) }));
 }
 
-/// Writes the SQL for an expression in a query's function, whose row is
-/// called `row`.
+/// Checks expression types and collects parameters. Policies and migrations
+/// also use the checker to write their schema SQL.
 pub const Sql = struct {
     e: *Emitter,
     table: *const Table,
     row: ?[]const u8,
-    out: *std.ArrayList(u8),
+    out: ?*std.ArrayList(u8) = null,
     params: *std.ArrayList(Param),
     /// In a policy: the name of the user (`fn user link = ...`). A policy
     /// has no parameters: its values are the row, the user and constants.
@@ -1932,7 +1827,7 @@ pub const Sql = struct {
     depth: u8 = 0,
 
     fn w(q: *Sql, s: []const u8) Allocator.Error!void {
-        try q.out.appendSlice(q.e.a, s);
+        if (q.out) |out| try out.appendSlice(q.e.a, s);
     }
 
     /// The type an expression has in SQL, when it can tell without context:
@@ -1948,7 +1843,7 @@ pub const Sql = struct {
                 const mark = q.params.items.len;
                 defer q.params.items.len = mark;
                 const saved = q.out;
-                q.out = &scratch;
+                q.out = if (saved != null) &scratch else null;
                 defer q.out = saved;
                 return try q.expr(x, null, 0);
             },
@@ -1980,7 +1875,7 @@ pub const Sql = struct {
         }
         const row = q.row orelse return null;
         if (!std.mem.eql(u8, x.ident, row)) return null;
-        return .{ .row = row, .table = q.table, .alias = null };
+        return .{ .row = row, .table = q.table };
     }
 
     fn isRow(q: *Sql, x: *Expr) bool {
@@ -2000,9 +1895,8 @@ pub const Sql = struct {
         return mentions(x, row);
     }
 
-    /// Writes the SQL of `x` and gives its type. `want` is the type the
-    /// place it is in asks for (a parameter takes it); `prec` the precedence
-    /// of the operator around it.
+    /// Checks the type of `x` and collects parameters. `want` gives their
+    /// expected type. `prec` sets parenthesis precedence in schema SQL.
     pub fn expr(q: *Sql, x: *Expr, want: ?ColType, prec: u8) Error!ColType {
         const a = q.e.a;
         const parameter = !q.policy and !q.mentionsRow(x);
@@ -2027,14 +1921,12 @@ pub const Sql = struct {
             };
             try checkLiteral(q.e, v, ty, "the column it meets");
             try q.params.append(a, .{ .expr = x, .ty = ty });
-            try q.out.print(a, "${d}", .{q.params.items.len});
             return ty;
         }
         switch (x.*) {
             .paren => |inner| return q.expr(inner, want, prec),
             .ident => |n| if (q.group) |g| {
                 if (g.key != null and std.mem.eql(u8, n, g.key.?)) {
-                    try q.w(g.key_sql);
                     return g.key_ty;
                 }
                 if (g.rows != null and std.mem.eql(u8, n, g.rows.?)) {
@@ -2045,7 +1937,7 @@ pub const Sql = struct {
                 return q.e.errAtRule(n, .query_type, try std.fmt.allocPrint(a, "'{s}' comes from a leftJoin, so it is a Maybe: Maybe.map .name {s}, or {s} == Nothing", .{ n, n, n }));
             },
             .app => |app| {
-                if (try q.aggregate(x, app.func, app.args)) |ty| return ty;
+                if (try q.aggregate(app.func, app.args)) |ty| return ty;
                 if (try q.maybeField(app.func, app.args)) |ty| return ty;
                 if (try q.posixConstant(app.func, app.args)) |ty| return ty;
             },
@@ -2055,10 +1947,6 @@ pub const Sql = struct {
                     return q.e.errAtRule(f.name, .query_type, try std.fmt.allocPrint(a, "'{s}' comes from a leftJoin, so it is a Maybe: Maybe.map .{s} {s}", .{ row, f.name, row }));
                 }
                 const col = b.table.column(f.name) orelse return unknownColumn(q.e, b.table, f.name);
-                if (b.alias) |t| {
-                    try q.w(t);
-                    try q.w(".");
-                }
                 try q.w(col.sql);
                 return col.ty;
             },
@@ -2112,7 +2000,7 @@ pub const Sql = struct {
                     .dec => "::numeric",
                     .json => "::jsonb",
                 };
-                try q.out.print(a, "NULLIF(current_setting('{s}', true), ''){s}", .{ field.setting, cast });
+                try q.out.?.print(a, "NULLIF(current_setting('{s}', true), ''){s}", .{ field.setting, cast });
                 return ty;
             },
             .upper => |u| {
@@ -2129,7 +2017,7 @@ pub const Sql = struct {
                 try q.w("'");
                 for (s[1 .. s.len - 1]) |c| {
                     if (c == '\'') try q.w("'");
-                    try q.out.append(a, c);
+                    try q.out.?.append(a, c);
                 }
                 try q.w("'");
                 const ty: ColType = .{ .base = .str };
@@ -2145,7 +2033,7 @@ pub const Sql = struct {
                     try checkLiteral(q.e, x, w_ty.storage(), "the column it meets");
                     if (w_ty.wrap != null or w_ty.base == .dec) ty = w_ty.storage();
                 }
-                for (l) |c| if (c != '_') try q.out.append(a, c);
+                for (l) |c| if (c != '_') try q.out.?.append(a, c);
                 return ty;
             },
             .ident => return q.notInPolicy(x),
@@ -2155,7 +2043,7 @@ pub const Sql = struct {
 
     /// `Db.count rows`, `Db.sum .amount rows`, `Db.min`, `Db.max`, `Db.avg`
     /// on the rows of a group. Null when `func` is none of them.
-    fn aggregate(q: *Sql, x: *Expr, func_in: *Expr, args: []*Expr) Error!?ColType {
+    fn aggregate(q: *Sql, func_in: *Expr, args: []*Expr) Error!?ColType {
         const a = q.e.a;
         const func = unparen(func_in);
         if (func.* != .ident) return null;
@@ -2176,10 +2064,7 @@ pub const Sql = struct {
             const rows = g.rows orelse "rows";
             return q.e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(a, "'{s}' takes {s}the rows of the group: {s}", .{ name, if (m == .count) "" else "a function of a row and ", if (m == .count) try std.fmt.allocPrint(a, "{s} {s}", .{ name, rows }) else try std.fmt.allocPrint(a, "{s} .amount {s}", .{ name, rows }) }));
         }
-        if (m == .count) {
-            try q.w("COUNT(*)");
-            return .{ .base = .int };
-        }
+        if (m == .count) return .{ .base = .int };
         if (g.sources.len > 1) {
             const f = unparen(args[0]);
             if (f.* != .lambda or f.lambda.params.len != g.sources.len) {
@@ -2188,17 +2073,7 @@ pub const Sql = struct {
         }
         const lam = try rowLambda(q.e, args[0], name, g.sources.len);
         var inner: Sql = .{ .e = q.e, .table = g.sources[0].table, .row = null, .out = q.out, .params = q.params, .bound = try bind(a, g.sources, lam.rows), .depth = q.depth };
-        const fn_name = switch (m) {
-            .sum => "SUM",
-            .min => "MIN",
-            .max => "MAX",
-            .avg => "AVG",
-            else => unreachable,
-        };
-        try q.w(fn_name);
-        try q.w("(");
         const ty = try inner.expr(lam.body, null, 0);
-        try q.w(")");
         const at = exprText(lam.body) orelse name;
         if (ty.nullable) return q.e.errAtRule(at, .query_type, try std.fmt.allocPrint(a, "'{s}' takes a value every row has: this one is {s}", .{ name, try ty.an(a) }));
         switch (m) {
@@ -2207,11 +2082,7 @@ pub const Sql = struct {
                 // Postgres sums and averages numerics as numeric.
                 if (ty.base == .dec) return ty;
                 // It sums bigints as numeric and averages as numeric.
-                if (m == .avg or ty.base == .float) {
-                    try q.w("::double precision");
-                    return .{ .base = .float };
-                }
-                try q.w("::bigint");
+                if (m == .avg or ty.base == .float) return .{ .base = .float };
                 return .{ .base = .int };
             },
             .min, .max => {
@@ -2221,7 +2092,6 @@ pub const Sql = struct {
             },
             else => unreachable,
         }
-        _ = x;
     }
 
     /// `Maybe.map .name person` (a column every row has) or
@@ -2249,11 +2119,6 @@ pub const Sql = struct {
             const err = q.e.errAtRule(name, .query_type, try std.fmt.allocPrint(a, "'{s}' is {s}, not a Maybe: use Maybe.map .{s} {s}", .{ name, try col.ty.an(a), name, row }));
             return q.e.withFixAt(err, func.ident, "Use Maybe.map", "Maybe.map");
         }
-        if (b.alias) |t| {
-            try q.w(t);
-            try q.w(".");
-        }
-        try q.w(col.sql);
         return .{ .base = col.ty.base, .nullable = true };
     }
 
@@ -2275,7 +2140,9 @@ pub const Sql = struct {
         }
         try q.w("to_timestamp(");
         if (negative) try q.w("-");
-        for (arg.literal) |c| if (c != '_') try q.out.append(q.e.a, c);
+        if (q.out) |out| for (arg.literal) |c| {
+            if (c != '_') try out.append(q.e.a, c);
+        };
         try q.w("::double precision / 1000)");
         return .{ .base = .posix };
     }
@@ -2292,7 +2159,9 @@ pub const Sql = struct {
         const info = tr.Parser.opInfo(op) orelse return q.notInDatabase(x);
         const paren = info.prec < outer;
         if (paren) try q.w("(");
-        defer if (paren) q.out.appendSlice(a, ")") catch {};
+        defer if (paren) {
+            if (q.out) |out| out.appendSlice(a, ")") catch {};
+        };
 
         if (std.mem.eql(u8, op, "&&") or std.mem.eql(u8, op, "||")) {
             const lt = try q.expr(lhs, .{ .base = .bool }, info.prec);
@@ -2313,15 +2182,9 @@ pub const Sql = struct {
                     if (q.depth == expression_depth_limit) return expressionTooDeep(q.e, side);
                     const negate = std.mem.eql(u8, op, "/=") or std.mem.eql(u8, op, "!=");
                     if (!negate and !std.mem.eql(u8, op, "==")) return q.e.errAtRule(op, .query_type, "compare with Nothing using == or /=");
-                    const key = if (b.table.key) |k| b.table.columns[k] else {
+                    if (b.table.key == null) {
                         return q.e.errAtRule(exprText(side) orelse op, .query_type, try std.fmt.allocPrint(a, "the table '{s}' has no key, so punk can't tell whether a row of it was found", .{b.table.decl.name}));
-                    };
-                    if (b.alias) |t| {
-                        try q.w(t);
-                        try q.w(".");
                     }
-                    try q.w(key.sql);
-                    try q.w(if (negate) " IS NOT NULL" else " IS NULL");
                     return .{ .base = .bool };
                 };
                 const ty = (try q.typeOf(side)) orelse return q.notInDatabase(x);
@@ -2536,15 +2399,15 @@ test "computed single-table reads have query IR" {
         return err;
     };
     try std.testing.expectEqual(@as(usize, 5), mapped.queries.len);
-    const projection = mapped.queries[0].encoded orelse return error.TestUnexpectedResult;
-    const ordered = mapped.queries[1].encoded orelse return error.TestUnexpectedResult;
-    const direct = mapped.queries[2].encoded orelse return error.TestUnexpectedResult;
+    const projection = mapped.queries[0].encoded;
+    const ordered = mapped.queries[1].encoded;
+    const direct = mapped.queries[2].encoded;
     try std.testing.expect(std.mem.find(u8, projection, "\"plan\":{\"projection\":[{\"alias\":\"value\",\"expression\":{\"binary\":{\"op\":\"add\"") != null);
     try std.testing.expect(std.mem.find(u8, ordered, "\"projection\":[{\"alias\":\"id\",\"expression\":{\"column\":\"id\"}},{\"alias\":\"score\",\"expression\":{\"column\":\"score\"}},{\"alias\":\"adjustment\",\"expression\":{\"column\":\"adjustment\"}}]") != null);
     try std.testing.expect(std.mem.find(u8, ordered, "\"op\":\"negate\"") != null);
     try std.testing.expect(std.mem.find(u8, direct, "\"plan\"") == null);
-    const optional = mapped.queries[3].encoded orelse return error.TestUnexpectedResult;
+    const optional = mapped.queries[3].encoded;
     try std.testing.expect(std.mem.find(u8, optional, "\"op\":\"negate\",\"operand\":{\"column\":\"adjustment\"}") != null);
-    const empty = mapped.queries[4].encoded orelse return error.TestUnexpectedResult;
+    const empty = mapped.queries[4].encoded;
     try std.testing.expect(std.mem.find(u8, empty, "\"projection\":[]") != null);
 }

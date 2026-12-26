@@ -103,10 +103,9 @@ fn run(init: std.process.Init) !void {
 fn renderQueries(init: std.process.Init, manifest: []const u8) !void {
     const io = init.io;
     const arena = init.arena.allocator();
-    const path = try std.process.executablePathAlloc(io, arena);
-    const libexec = std.fs.path.dirname(path) orelse ".";
     const override = init.environ_map.get("PUNK_QUERY_RENDERER");
-    const renderer = override orelse try std.fs.path.join(arena, &.{ libexec, "punk-render-query" });
+    const renderer = override orelse try punk.query_renderer.installedPath(io, arena);
+    const libexec = std.fs.path.dirname(renderer) orelse ".";
     const direct = [_][]const u8{renderer};
     var options: std.process.SpawnOptions = .{ .argv = &direct, .stdin = .pipe };
     if (override == null) {

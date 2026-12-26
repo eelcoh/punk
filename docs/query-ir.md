@@ -1,8 +1,8 @@
 # Query IR for Postgres
 
 This specification implements stage 1 of [ADR 0024](adr/0024-query-ir-rendered-by-platform.md).
-It describes the checked operations in a table pipeline. The original SQL
-emitter remains the reference during the parity stage.
+It describes the checked operations in a table pipeline. The compiler
+records query IR and the Postgres host renders it to SQL at startup.
 
 ## Boundary
 
@@ -18,8 +18,8 @@ a storage `type` (`str`, `int`, `float`, `bool`, `posix`, `uuid`, `dec`,
 or `json`) and a `nullable` boolean. The compiler omits the field when
 there are no declared Postgres tables.
 
-At each query site with an IR encoding the compiler embeds the same
-canonical IR string as in the startup list. The host indexes the rendered
+At each query site the compiler embeds the same canonical IR string as in
+the startup list. The host indexes the rendered
 queries by content hash and confirms exact IR equality on lookup. An
 absent entry is an internal error. The request path never parses or
 renders an unlisted query.
@@ -128,9 +128,10 @@ prepared-statement cache. An unlisted IR fails with `P0502`. Regenerate
 `capabilities.json` with `punk check --schema` when a query changes.
 Compilation reports `P504` if an emitted IR is absent from the app's manifest.
 
-The compiler still emits reference SQL for parity checks and `Db.toSql`.
-Queries whose shape has no IR encoding still use compiler SQL during this
-stage.
+The compiler uses the same renderer to include a SQL template in the
+compiled query for the pure `Db.toSql` API. `punk review --queries src/Main.punk`
+shows the same template for each listed query. Query execution uses the IR
+and bound parameters.
 
 Canonical direct-read JSON is compact UTF-8 with the keys in this order:
 `version`, `operation`, `table`, `columns`, `first`. Every key is present,
@@ -183,8 +184,8 @@ after its own join condition.
 
 `group_key` references the compiled key, `count` renders `COUNT(*)`, and
 `aggregate` names a fixed operation (`sum`, `min`, `max`, or `avg`) and
-its typed `operand`. Aggregate results use the same fixed casts as the
-legacy compiler SQL. Slot numbering visits the group key once, then
+its typed `operand`. The renderer chooses the casts for aggregate
+results. Slot numbering visits the group key once, then
 projection, join conditions, filters, having predicates, orders, and
 pagination. Group-key references reuse the key's SQL and slots.
 
@@ -198,8 +199,8 @@ selects any required conversions from fixed rules for the slot type and
 expression context. The IR provides no cast text. The current ordinary
 slot renders as `$n`. Casts used in RLS policy generation, including
 `::uuid`, `::numeric`, and `::jsonb` for session settings, remain in
-`schema.sql`. The parity renderer also preserves fixed casts used in
-query expression lowering, such as aggregate result conversions.
+`schema.sql`. The query renderer emits the casts required for aggregate
+result conversions.
 
 | Form | Accepted variants |
 | --- | --- |
@@ -216,22 +217,21 @@ Type checks apply within each form. The host rejects unknown variants.
 The renderer keeps the existing order of sort keys, which gives the last
 pipeline sort first priority.
 
-## Parity and execution
+## Golden SQL and execution
 
-The renderer belongs to the Postgres capability crate in `ambit-roc`.
-The `punk-render-query` helper exposes the same renderer for the golden
-checks and `punk review --queries src/Main.punk`. It reads a capabilities manifest from stdin
+The renderer is part of the [Postgres capability crate](../platforms/server/postgres).
+The `punk-render-query` helper exposes it for the compiler, the golden
+checks and `punk review --queries src/Main.punk`. A native `zig build` builds
+the helper with `rustc` using Rust's standard library. The helper reads a
+capabilities manifest from stdin
 and writes one tab-separated pair per query in manifest order. Each pair
 contains the canonical IR string and the rendered SQL. If validation fails,
 the helper exits with an error before writing any pairs.
 
-During the parity stage, CI compares the Postgres render byte for byte
-against compiler SQL at every covered query site in the golden cases,
-examples, and benchmark apps. A pipeline left on compiler SQL fails the
-check with its source file and line. Raw `Sql.query` calls use their existing
-path outside this report. Keep the direct-read fixture with the `user`
-column in this corpus to verify that the renderer quotes the PostgreSQL
-keyword as `"user"`.
+CI checks the renderer's output against the golden SQL fixture and
+renders the IR for every query in the golden apps, examples and benchmark
+references. The golden fixture includes a column named `user` to check
+PostgreSQL keyword quoting. Raw SQL has its own `Sql.query` path and tests.
 The benchmark references also run through `punk test` with a real Postgres
 in CI. Invalid versions, unknown
 operations, undeclared identifiers, and inconsistent parameter slots

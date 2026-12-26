@@ -22,7 +22,8 @@ loop is clean.
    definition, so problems in other definitions are usually independent:
    you may fix several of those in one pass. A problem whose `fix` has
    `"machineApplicable": true` can be fixed with `punk fix` (all such fixes
-   of the app at once).
+   of the app at once). After an upgrade of punk, `punk fix --check` fails
+   while anything of an older release is left.
 5. When there are no errors and no warnings (a warning also fails a build),
    run `punk test File.punk` for `expect`s. For a terminal app, run
    `punk test` from the project directory for its simulation tests. For a

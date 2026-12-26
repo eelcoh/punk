@@ -61,7 +61,9 @@ translates `.punk` files. The compiler itself is Roc, from eelcoh/roc's
 marked `// punkroc:`, where it calls the seam (`build.zig`,
 `src/build/modules.zig`, `src/cli/main.zig`, `src/cli/cli_args.zig`,
 `src/compile/compile_build.zig`). On its own that Roc builds with a stand-in
-seam; `zig build` here builds it with `-Dpunk=src/`.
+seam; `zig build` here builds it with `-Dpunk=src/`. A native build also
+uses `rustc` on PATH for the Postgres query renderer. The toolchain in
+`platforms/cli/host/rust-toolchain.toml` works for both steps.
 
 ```
 zig build

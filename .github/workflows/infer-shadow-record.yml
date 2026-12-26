@@ -46,21 +46,33 @@ jobs:
           echo "END=$end" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/records"
           # Completed pushes to main in the week (punk.yml's runs of `main`).
-          : > "$RUNNER_TEMP/runs.jsonl"
+          : > "$RUNNER_TEMP/runs.raw.jsonl"
           for page in 1 2 3 4 5; do
             gh api "repos/$REPO/actions/workflows/punk.yml/runs?branch=main&event=push&status=completed&created=%3E%3D$start&per_page=100&page=$page" \
               --jq '.workflow_runs[] | {id, conclusion, head_sha}' > "$RUNNER_TEMP/page.jsonl"
             [ -s "$RUNNER_TEMP/page.jsonl" ] || break
-            cat "$RUNNER_TEMP/page.jsonl" >> "$RUNNER_TEMP/runs.jsonl"
+            cat "$RUNNER_TEMP/page.jsonl" >> "$RUNNER_TEMP/runs.raw.jsonl"
           done
-          jq -s . "$RUNNER_TEMP/runs.jsonl" > "$RUNNER_TEMP/runs.json"
-          for id in $(jq -r '.[].id' "$RUNNER_TEMP/runs.json"); do
-            artifact=$(gh api "repos/$REPO/actions/runs/$id/artifacts?name=infer-shadow" --jq '.artifacts[0].id // empty')
+          : > "$RUNNER_TEMP/runs.jsonl"
+          skipped=0
+          while IFS= read -r run; do
+            [ -n "$run" ] || continue
+            id=$(printf '%s\n' "$run" | jq -r .id)
+            run_conclusion=$(printf '%s\n' "$run" | jq -r .conclusion)
+            compiler_conclusion=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" < /dev/null \
+              --jq '[.jobs[] | select(.name == "compiler")][0].conclusion // empty')
+            printf '%s\n' "$run" | jq -c --arg cc "$compiler_conclusion" '. + {compiler_conclusion: (if $cc == "" then null else $cc end)}' >> "$RUNNER_TEMP/runs.jsonl"
+            if [ "$compiler_conclusion" = "skipped" ] || [ "$compiler_conclusion" = "cancelled" ] || { [ -z "$compiler_conclusion" ] && [ "$run_conclusion" = "cancelled" ]; }; then
+              skipped=$((skipped + 1))
+              continue
+            fi
+            artifact=$(gh api "repos/$REPO/actions/runs/$id/artifacts?name=infer-shadow" < /dev/null --jq '.artifacts[0].id // empty')
             [ -n "$artifact" ] || continue
-            gh api "repos/$REPO/actions/artifacts/$artifact/zip" > "$RUNNER_TEMP/a.zip"
+            gh api "repos/$REPO/actions/artifacts/$artifact/zip" < /dev/null > "$RUNNER_TEMP/a.zip"
             unzip -p "$RUNNER_TEMP/a.zip" infer-shadow.json > "$RUNNER_TEMP/records/$id.json"
-          done
-          echo "$(jq length "$RUNNER_TEMP/runs.json") runs of main, $(ls "$RUNNER_TEMP/records" | wc -l) with a summary"
+          done < "$RUNNER_TEMP/runs.raw.jsonl"
+          jq -s . "$RUNNER_TEMP/runs.jsonl" > "$RUNNER_TEMP/runs.json"
+          echo "$(jq length "$RUNNER_TEMP/runs.json") runs of main ($skipped skipped/cancelled), $(ls "$RUNNER_TEMP/records" | wc -l) with a summary"
 
       - name: Append the week's line to the issue
         run: |

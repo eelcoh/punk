@@ -408,12 +408,7 @@ pub fn inspectAt(
                 return error.ParseError;
             },
         };
-        for (cap_res.queries) |site| {
-            if (site.encoded != null) {
-                query_manifest = cap_res.json;
-                break;
-            }
-        }
+        if (cap_res.queries.len > 0) query_manifest = cap_res.json;
         break :blk try capTokens(arena, cap_res.located);
     } else &.{};
 

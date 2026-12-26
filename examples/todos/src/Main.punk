@@ -153,6 +153,9 @@ expect toRoute (Http.request Put "/todos/t7") == Just (UpdateTodo "t7")
 expect toRoute (Http.request Patch "/todos/t7") == Nothing
 
 
+expect Db.toSql Store.allTodos == "SELECT id, title, done, estimate, details FROM todos ORDER BY title ASC"
+
+
 -- ANCHOR_END: routes
 
 -- ANCHOR: handlers

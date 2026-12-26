@@ -26,15 +26,19 @@ fn mainOf(arena: std.mem.Allocator, io: std.Io, file: []const u8) !void {
     };
     var fs: Fs = .{ .io = io };
     const reader: mod.Reader = .{ .ctx = &fs, .read = Fs.read };
-    // From an absolute path, so that the search for punk.toml can go up
-    // from a file in the current folder.
+    // From a real absolute path, so that searching for punk.toml works from
+    // any folder and symlinked directories (e.g. macOS /var, /tmp) resolve to
+    // the single spelling Roc expects (#505).
+    const cwd_dir = std.Io.Dir.cwd();
     const cwd = try std.process.currentPathAlloc(io, arena);
     const abs = try std.fs.path.resolve(arena, &.{ cwd, file });
+    const real = cwd_dir.realPathFileAlloc(io, abs, arena) catch abs;
     var out = file;
-    if (try mod.project.locate(arena, abs, reader)) |loc| if (loc.role == .module) {
+    if (try mod.project.locate(arena, real, reader)) |loc| if (loc.role == .module) {
         if (loc.project.manifest) |m| if (m.main) |main_file| {
             const main_abs = try std.fs.path.resolve(arena, &.{ loc.project.dir, main_file });
-            out = try std.fs.path.relativeAlloc(arena, cwd, null, cwd, main_abs);
+            const main_real = cwd_dir.realPathFileAlloc(io, main_abs, arena) catch main_abs;
+            out = try std.fs.path.relativeAlloc(arena, cwd, null, cwd, main_real);
         };
     };
     var buffer: [std.fs.max_path_bytes + 1]u8 = undefined;
@@ -647,7 +651,8 @@ fn newArguments(host: Host, manifest: capabilities.Manifest) []const u8 {
 ///
 /// v0.1.12: frame version 4 and `Links` (#364, #365), `Secret.signHmacSha256!`
 /// (#361), secret headers (#362), and computed reads in query IR (#346).
-const oldest_host: std.SemanticVersion = .{ .major = 0, .minor = 1, .patch = 12 };
+/// v0.1.13: Db.Query carries query IR and the rendered SQL template (#346).
+const oldest_host: std.SemanticVersion = .{ .major = 0, .minor = 1, .patch = 13 };
 
 fn hostIsTooOld(version: []const u8) bool {
     const text = if (std.mem.startsWith(u8, version, "v")) version[1..] else version;
@@ -658,12 +663,13 @@ fn hostIsTooOld(version: []const u8) bool {
     return parsed.order(oldest_host) == .lt;
 }
 
-test "a host from before v0.1.12 is too old" {
+test "a host from before v0.1.13 is too old" {
     try std.testing.expect(hostIsTooOld("v0.1.10"));
     try std.testing.expect(hostIsTooOld("0.1.9"));
     try std.testing.expect(hostIsTooOld("v0.1.11"));
-    try std.testing.expect(!hostIsTooOld("v0.1.12"));
-    try std.testing.expect(!hostIsTooOld("v0.1.12-test"));
+    try std.testing.expect(hostIsTooOld("v0.1.12"));
+    try std.testing.expect(!hostIsTooOld("v0.1.13"));
+    try std.testing.expect(!hostIsTooOld("v0.1.13-test"));
     try std.testing.expect(!hostIsTooOld("v0.2.0"));
     // Not a release.
     try std.testing.expect(!hostIsTooOld("v0.0.0-1234567"));

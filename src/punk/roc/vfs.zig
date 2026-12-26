@@ -117,6 +117,7 @@ fn readFile(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: Allocator
         .packageDir = packageDir,
         .platform = findPlatform,
         .check_query_manifest = true,
+        .render_queries = renderQueries,
         .building = !checking(),
         .infer_arity = inferArity(),
         .infer_shuffle = inferShuffle(),
@@ -225,11 +226,18 @@ pub fn translateRaw(allocator: Allocator, io: std.Io, path: []const u8, source: 
         .packageDir = packageDir,
         .platform = findPlatform,
         .check_query_manifest = true,
+        .render_queries = renderQueries,
         .building = !checking(),
         .infer_arity = inferArity(),
         .infer_shuffle = inferShuffle(),
     };
     return try punk.toRocWith(allocator, path, source, reader);
+}
+
+fn renderQueries(ctx_ptr: ?*anyopaque, allocator: Allocator, manifest: []const u8) Allocator.Error!punk.query_renderer.Result {
+    const raw: *Raw = @ptrCast(@alignCast(ctx_ptr.?));
+    const override = if (std.c.getenv("PUNK_QUERY_RENDERER")) |path| std.mem.span(path) else null;
+    return punk.query_renderer.run(raw.io, allocator, override, manifest);
 }
 
 /// Whether the translation uses the type checker's arity (#432): only for

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare PostgreSQL rendering and report query sites that still use SQL only."""
+"""Check golden SQL and render each compiled Postgres query in the corpus."""
 
 import json
 import os
@@ -28,38 +28,34 @@ def check_renderer_fixture(renderer):
         raise SystemExit(f"expected version error without output: {invalid}")
 
 
-def compare_app(renderer, collector, entry, cwd=None):
+def render_app(renderer, collector, entry, cwd=None):
     record = json.loads(subprocess.check_output([collector, entry], cwd=cwd))
-    expected_sql = {}
-    sql_only = 0
+    expected = {}
     for query in record["queries"]:
-        location = f'{query["file"]}:{query["line"]}'
-        encoded, sql = query["encoded"], query["sql"]
-        if encoded is None:
-            print(f"  {location}: SQL only: {sql}")
-            sql_only += 1
-        elif expected_sql.setdefault(encoded, sql) != sql:
-            raise SystemExit(f"{location}: identical query IR has different compiler SQL")
-    expected = "".join(f"{ir}\t{sql}\n" for ir, sql in expected_sql.items()).encode()
-    actual = subprocess.run(
+        encoded = query["encoded"]
+        if not encoded:
+            location = f'{query["file"]}:{query["line"]}'
+            raise SystemExit(f"{location}: compiled query has no IR")
+        expected.setdefault(encoded.encode(), None)
+
+    rendered = subprocess.run(
         [renderer], input=record["manifest"].encode(), capture_output=True
     )
-    if actual.returncode:
-        raise SystemExit(f"{entry}: {actual.stderr.decode(errors='replace')}")
-    if actual.stdout != expected:
-        raise SystemExit(f"{entry}: SQL parity mismatch\nexpected {expected!r}\nactual {actual.stdout!r}")
-    return len(record["queries"]) - sql_only, sql_only
+    if rendered.returncode:
+        raise SystemExit(f"{entry}: {rendered.stderr.decode(errors='replace')}")
+    pairs = [line.partition(b"\t") for line in rendered.stdout.splitlines()]
+    if any(not separator or not sql for _, separator, sql in pairs):
+        raise SystemExit(f"{entry}: expected an IR and its SQL on each renderer output line")
+    if [ir for ir, _, _ in pairs] != list(expected):
+        raise SystemExit(f"{entry}: renderer output differs from the compiled query IR list")
+    return len(record["queries"])
 
 
-def compare_corpus(renderer, collector, label, entries, cwd=None):
-    print(f"Query IR parity: {label}")
-    covered = sql_only = 0
-    for entry in entries:
-        passed, missing = compare_app(renderer, collector, entry, cwd)
-        covered += passed
-        sql_only += missing
-    print(f"  Apps scanned {len(entries)}. Matching IR sites {covered}. SQL-only sites {sql_only}.")
-    return covered, sql_only
+def render_corpus(renderer, collector, label, entries, cwd=None):
+    print(f"Query IR rendering: {label}")
+    covered = sum(render_app(renderer, collector, entry, cwd) for entry in entries)
+    print(f"  Apps scanned {len(entries)}. Rendered query sites {covered}.")
+    return covered
 
 
 def test_benchmark(punk, app, platforms):
@@ -76,7 +72,8 @@ def check_review(punk, renderer):
     app = Path("examples/shortener-postgres/src/Main.punk")
     manifest = Path("examples/shortener-postgres/.punk/capabilities.json").read_bytes()
     expected = subprocess.check_output([renderer], input=manifest)
-    env = dict(os.environ, PUNK_QUERY_RENDERER=str(renderer))
+    env = dict(os.environ)
+    env.pop("PUNK_QUERY_RENDERER", None)
     actual = subprocess.check_output([punk, "review", "--queries", app], env=env)
     if not expected or actual != expected:
         raise SystemExit("punk review --queries differs from the Postgres renderer")
@@ -105,7 +102,8 @@ def check_build_manifest(punk):
             if result.returncode == 0 or "P504:" not in result.stdout or "Store.punk" not in result.stdout:
                 raise SystemExit(f"punk {command} did not report the missing query IR in Store:\n{result.stdout}")
         subprocess.run([punk, "check", "--schema", "src/Main.punk"], cwd=app, check=True)
-        subprocess.run([punk, "check", "src/Main.punk"], cwd=app, check=True)
+        # Run the pure Db.toSql expectation with the regenerated IR.
+        subprocess.run([punk, "test", "src/Main.punk"], cwd=app, check=True)
 
 
 def app_of(project):
@@ -123,6 +121,17 @@ def main(renderer, collector, punk=None):
     punk = Path(punk).resolve() if punk else None
     check_renderer_fixture(renderer)
     if punk:
+        # A query-free CLI app must work even without the Postgres helper.
+        with tempfile.TemporaryDirectory() as directory:
+            env = dict(os.environ, PUNK_QUERY_RENDERER=str(Path(directory) / "missing"))
+            subprocess.run([punk, "check", "examples/elm.punk"], env=env, check=True)
+            # Exercise the same override on a real query to catch silent fallback.
+            result = subprocess.run(
+                [punk, "test", "examples/todos/src/Main.punk"], env=env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )
+            if result.returncode == 0 or "P506:" not in result.stdout:
+                raise SystemExit(f"expected a missing renderer diagnostic:\n{result.stdout}")
         check_review(punk, renderer)
         check_build_manifest(punk)
 
@@ -131,17 +140,15 @@ def main(renderer, collector, punk=None):
         fields = line.split()
         if fields and not fields[0].startswith("#"):
             golden.add(Path("examples") / fields[1])
-    _, missing = compare_corpus(renderer, collector, "golden apps", sorted(golden))
+    render_corpus(renderer, collector, "golden apps", sorted(golden))
 
     manifests = subprocess.check_output(
         ["git", "ls-files", "-z", "--", "examples/**/capabilities.json"]
     ).decode().split("\0")
     # .punk/capabilities.json of a project: its app is the main of its punk.toml.
     examples = sorted({app_of(Path(path).parent.parent) for path in manifests if path} - golden)
-    covered, example_missing = compare_corpus(renderer, collector, "other example apps", examples)
-    if not covered:
-        raise SystemExit("no example queries were compared")
-    missing += example_missing
+    if not render_corpus(renderer, collector, "other example apps", examples):
+        raise SystemExit("no example queries were rendered")
 
     patches = sorted(Path("bench/agent/reference/punk").glob("*.patch"))
     if not patches:
@@ -154,14 +161,11 @@ def main(renderer, collector, punk=None):
                 baseline, app, ignore=shutil.ignore_patterns("target", "zig-out", ".zig-cache")
             )
             subprocess.run(["git", "apply", str(patch.resolve())], cwd=app, check=True)
-            _, benchmark_missing = compare_corpus(
+            render_corpus(
                 renderer, collector, f"benchmark {patch.stem}", ["src/Main.punk"], cwd=app
             )
-            missing += benchmark_missing
             if punk:
                 test_benchmark(punk, app, Path("platforms").resolve())
-    if missing:
-        raise SystemExit(f"{missing} query sites in the parity corpus are missing IR")
 
 
 if __name__ == "__main__":

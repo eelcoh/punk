@@ -23,6 +23,8 @@ grep -q "is a module of the app src/Main.punk" "$work/err" || fail "no note that
 (cd src && "$punk" check View.punk > /dev/null 2>&1) || fail "a clean module failed from its own folder"
 "$punk" check src/Main.punk > /dev/null 2> "$work/err" || fail "the main module failed"
 if grep -q "is a module of the app" "$work/err"; then fail "the main module is checked as itself"; fi
+"$punk" check --json src/Main.punk > "$work/json" 2> "$work/err" || fail "json check on main failed: $(cat "$work/json" "$work/err")"
+grep -q '"file": "src/Main.punk"' "$work/json" || fail "main file JSON path is not relative: $(cat "$work/json")"
 
 sed 's/Element.width Element.fill/Element.widthh Element.fill/' src/View.punk > "$work/View.punk"
 cmp -s src/View.punk "$work/View.punk" && fail "could not break src/View.punk"
@@ -30,4 +32,20 @@ cp "$work/View.punk" src/View.punk
 if "$punk" check --json src/View.punk > "$work/json" 2> "$work/err"; then fail "a broken module passed"; fi
 grep -q '"file": "src/View.punk"' "$work/json" || fail "the problem is not reported in src/View.punk: $(cat "$work/json")"
 grep -q 'widthh' "$work/json" || fail "the problem is not the broken name: $(cat "$work/json")"
+# Absolute paths through a symlinked directory (#505): macOS /var and /tmp sit
+# behind symlinks, and Roc checks directory-entry spelling against the root path.
+# Reset the broken edit above first so we check a clean project through the link.
+cp "$root/examples/catalog/src/View.punk" src/View.punk
+ln -s "$work/app" "$work/link"
+mkdir -p "$work/elsewhere"
+(
+    cd "$work/elsewhere"
+    "$punk" check "$work/link/src/Main.punk" > "$work/out" 2> "$work/err" || fail "main through symlink failed: $(cat "$work/out" "$work/err")"
+    if grep -q "import path case mismatch" "$work/err"; then fail "symlink caused import path case mismatch: $(cat "$work/err")"; fi
+    if grep -q "is a module of the app" "$work/err"; then fail "main through symlink treated as submodule: $(cat "$work/err")"; fi
+    "$punk" check "$work/link/src/View.punk" > "$work/out" 2> "$work/err" || fail "module through symlink failed: $(cat "$work/out" "$work/err")"
+    grep -q "is a module of the app .*Main.punk" "$work/err" || fail "no note for module through symlink: $(cat "$work/err")"
+    "$punk" check --json "$work/link/src/Main.punk" > "$work/json" 2> "$work/err" || fail "json check through symlink failed: $(cat "$work/json" "$work/err")"
+    grep -q '"errors": 0' "$work/json" || fail "unexpected errors checking through symlink: $(cat "$work/json")"
+)
 echo "check-module.sh: a module is checked through its app"

@@ -106,6 +106,9 @@ pub const Resolver = struct {
     module_exists: ?*const fn (ctx: ?*anyopaque, arena: Allocator, imp: Import, up: usize) Allocator.Error!bool = null,
     /// True when translating a module inside a punk package (ADR 0014 §5.5).
     in_package: bool = false,
+    /// SQL from the native IR renderer, for the pure inspection API.
+    /// Analysis that does not build an app leaves this unset.
+    query_sql: ?*const fn (ctx: ?*anyopaque, arena: Allocator, encoded: []const u8) Allocator.Error![]const u8 = null,
     /// Whether the resolver can find where a URL package is (the Roc
     /// package cache). Without it (`punk fmt`, `punk check --schema`), an
     /// unread module of a URL package is called as in Roc rather than
@@ -231,11 +234,6 @@ pub fn translateWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resol
     return (try translateMapped(arena, src, diag, resolver)).roc;
 }
 
-/// Translates the reference SQL form used by the parity-stage snapshots.
-pub fn translateSqlReference(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: ?Resolver) Error![]const u8 {
-    return (try translateMappedWithQueries(arena, src, diag, resolver, false)).roc;
-}
-
 /// Where a piece of the Roc translation came from in the punkroc source:
 /// `roc_len` bytes at `roc` in the translation were written for the
 /// `punk_len` bytes at `punk` in the source (a name, a literal, an operator).
@@ -256,10 +254,6 @@ pub const Mapped = struct {
 /// literal and operator in the translation came from, so the compiler can
 /// point at the `.punk` file in its error messages.
 pub fn translateMapped(arena: Allocator, src_in: []const u8, diag: *Diagnostic, resolver: ?Resolver) Error!Mapped {
-    return translateMappedWithQueries(arena, src_in, diag, resolver, true);
-}
-
-fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagnostic, resolver: ?Resolver, emit_query_ir: bool) Error!Mapped {
     const src = if (resolver) |r| if (r.app_source) |f| try f(r.ctx, arena, src_in, diag) else src_in else src_in;
     const toks = try lex(arena, src, diag);
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
@@ -297,8 +291,7 @@ fn translateMappedWithQueries(arena: Allocator, src_in: []const u8, diag: *Diagn
         .diag = diag,
         .src = src,
         .resolver = resolver,
-        .queries = if (emit_query_ir) &queries else null,
-        .emit_query_ir = emit_query_ir,
+        .queries = &queries,
         .skip = &failed,
         .arity = if (arity) |*x| x else null,
     };
@@ -2838,7 +2831,6 @@ pub const Emitter = struct {
     program_tables: std.ArrayListUnmanaged(ProgramTable) = .empty,
     /// Collect checked query sites during program capability analysis.
     queries: ?*std.ArrayList(query.EmittedQuery) = null,
-    emit_query_ir: bool = true,
     /// The migrations of the tables of imported modules.
     imported_migrations: std.ArrayListUnmanaged(migrate.MigrateDecl) = .empty,
     /// The Mongo collections the imports declare (`Interface.collections`).

@@ -763,6 +763,164 @@ test -f my-links/.punk/capabilities.json
     "$punk" test
     "$punk" build
     test -x build/my-links
+
+    # Collection index, unique index, and validator declared in an imported module (#497).
+    sed -i.bak 's/^collections = \[\]$/collections = ["links"]/' punk.toml
+    rm -f punk.toml.bak
+    cat > src/Store.punk <<'EOF'
+module Store exposing (links)
+
+import Platform.Doc as Doc
+import Platform.Mongo as Mongo
+
+
+type alias Link =
+    { id : Str, code : Str, url : Str }
+
+
+linkDecoder : Doc.Decoder Link
+linkDecoder =
+    Doc.map3 (fn id code url = { id, code, url })
+        (Doc.field "_id" Doc.text)
+        (Doc.field "code" Doc.text)
+        (Doc.field "url" Doc.text)
+
+
+links : Mongo.Collection
+links =
+    Mongo.collection "links"
+        |> Mongo.validate linkDecoder
+        |> Mongo.index ["url"]
+        |> Mongo.unique ["code"]
+EOF
+    cat > src/Main.punk <<'EOF'
+module Main exposing (Settings, main)
+
+import Json.Encode as E
+import Platform.Bson as Bson
+import Platform.Config as Config
+import Platform.Http as Http exposing [Request, Response]
+import Platform.Mongo as Mongo
+import Platform.Sim as Sim exposing [Simulation]
+import Store
+
+
+main =
+    { settings = Config.succeed {}, handle! = handle! }
+
+
+type alias Settings =
+    {}
+
+
+handle! : Settings -> Request => Response
+handle! _ req =
+    case (Http.method req, Http.segments req) of
+        (Post, ["valid"]) ->
+            insertCode!
+                (Bson.object
+                    [ ("_id", Bson.text "a")
+                    , ("code", Bson.text "abc")
+                    , ("url", Bson.text "https://a.test")
+                    ]
+                )
+
+        (Post, ["dup"]) ->
+            insertCode!
+                (Bson.object
+                    [ ("_id", Bson.text "b")
+                    , ("code", Bson.text "abc")
+                    , ("url", Bson.text "https://b.test")
+                    ]
+                )
+
+        (Post, ["invalid"]) ->
+            insertCode!
+                (Bson.object
+                    [ ("_id", Bson.text "c")
+                    , ("code", Bson.text "def")
+                    , ("url", Bson.int 5)
+                    ]
+                )
+
+        _ ->
+            Http.problem 404 "not found"
+
+
+insertCode! : Bson.Value => Response
+insertCode! doc =
+    case Mongo.insert! doc Store.links of
+        Ok _ ->
+            Http.json 201 (E.encode 0 (E.string "ok"))
+
+        Err (MongoErr e) ->
+            Http.json 409 (E.encode 0 (E.string e.code))
+
+        Err (DocErr e) ->
+            Http.problem 500 e
+
+
+testSettings : List (Str, Str)
+testSettings =
+    []
+
+
+expect! "module collection index and validator are applied"
+    first =
+        Sim.request! (Http.request Post "/valid")
+
+    second =
+        Sim.request! (Http.request Post "/dup")
+
+    third =
+        Sim.request! (Http.request Post "/invalid")
+
+    Sim.equal! (201, "\"ok\"") (first.status, bodyText first)
+    Sim.equal! (409, "\"11000\"") (second.status, bodyText second)
+    Sim.equal! (409, "\"121\"") (third.status, bodyText third)
+
+
+bodyText : Response -> Str
+bodyText response =
+    Str.fromUtf8 response.body
+        |> Result.withDefault "(not UTF-8)"
+
+
+simulations : List Simulation
+simulations =
+    []
+EOF
+    "$punk" fmt src/Store.punk src/Main.punk
+    "$punk" check --schema src/Main.punk
+    grep -q '"name": "links"' src/mongo.json
+    grep -q '{ "keys": \["url"\], "unique": false }' src/mongo.json
+    grep -q '{ "keys": \["code"\], "unique": true }' src/mongo.json
+    grep -q '"title": "punk"' src/mongo.json
+    "$punk" check src/Main.punk
+    "$punk" test
+    "$punk" build
+
+    # Declaring the same collection in a second module fails P304 naming both places.
+    cat > src/Store2.punk <<'EOF'
+module Store2 exposing (more)
+
+import Platform.Mongo as Mongo
+
+
+more : Mongo.Collection
+more =
+    Mongo.collection "links"
+        |> Mongo.index ["created"]
+EOF
+    awk 'NR == 4 { print "import Store2" } { print }' src/Main.punk > src/Main.punk.tmp
+    mv src/Main.punk.tmp src/Main.punk
+    if dup_out=$("$punk" check --schema src/Main.punk 2>&1); then
+        echo "expected P304 for duplicate collection across Store and Store2" >&2
+        exit 1
+    fi
+    printf '%s\n' "$dup_out" | grep -q 'P304'
+    printf '%s\n' "$dup_out" | grep -q 'Store.links'
+    printf '%s\n' "$dup_out" | grep -q 'Store2.more'
 )
 
 "$punk" new tui counter

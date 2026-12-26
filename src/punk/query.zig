@@ -819,7 +819,6 @@ fn planProjection(a: Allocator, table: *const Table, shape: Shape) Allocator.Err
         .single => |output| &[_]Shape.Out{output},
         .record => |fields| fields,
     };
-    if (outputs.len == 0) return null;
     const projection = try a.alloc(OutputIr, outputs.len);
     for (projection, outputs) |*field, output| {
         field.* = .{ .alias = output.plain, .expression = output.expression orelse return null };
@@ -2516,7 +2515,7 @@ test "computed single-table reads have query IR" {
         \\import Platform.Db as Db
         \\
         \\type alias Item =
-        \\    { id : Int, score : Int }
+        \\    { id : Int, score : Int, adjustment : Maybe Int }
         \\
         \\table items : Item
         \\    key id
@@ -2528,18 +2527,24 @@ test "computed single-table reads have query IR" {
         \\mapped delta = items |> Db.map (fn item = item.score + delta) |> Db.all
         \\ordered = items |> Db.sortBy (fn item = -item.score) |> Db.all
         \\direct = items |> Db.sortBy (fn item = item.score) |> Db.all
+        \\optional = items |> Db.map (fn item = -item.adjustment) |> Db.all
+        \\empty = items |> Db.map (fn _ = {}) |> Db.all
         \\
     ;
     const mapped = tr.translateMapped(arena.allocator(), source, &diag, null) catch |err| {
         std.debug.print("{d}:{d} {s}\n", .{ diag.line, diag.col, diag.message });
         return err;
     };
-    try std.testing.expectEqual(@as(usize, 3), mapped.queries.len);
+    try std.testing.expectEqual(@as(usize, 5), mapped.queries.len);
     const projection = mapped.queries[0].encoded orelse return error.TestUnexpectedResult;
     const ordered = mapped.queries[1].encoded orelse return error.TestUnexpectedResult;
     const direct = mapped.queries[2].encoded orelse return error.TestUnexpectedResult;
     try std.testing.expect(std.mem.find(u8, projection, "\"plan\":{\"projection\":[{\"alias\":\"value\",\"expression\":{\"binary\":{\"op\":\"add\"") != null);
-    try std.testing.expect(std.mem.find(u8, ordered, "\"projection\":[{\"alias\":\"id\",\"expression\":{\"column\":\"id\"}},{\"alias\":\"score\",\"expression\":{\"column\":\"score\"}}]") != null);
+    try std.testing.expect(std.mem.find(u8, ordered, "\"projection\":[{\"alias\":\"id\",\"expression\":{\"column\":\"id\"}},{\"alias\":\"score\",\"expression\":{\"column\":\"score\"}},{\"alias\":\"adjustment\",\"expression\":{\"column\":\"adjustment\"}}]") != null);
     try std.testing.expect(std.mem.find(u8, ordered, "\"op\":\"negate\"") != null);
     try std.testing.expect(std.mem.find(u8, direct, "\"plan\"") == null);
+    const optional = mapped.queries[3].encoded orelse return error.TestUnexpectedResult;
+    try std.testing.expect(std.mem.find(u8, optional, "\"op\":\"negate\",\"operand\":{\"column\":\"adjustment\"}") != null);
+    const empty = mapped.queries[4].encoded orelse return error.TestUnexpectedResult;
+    try std.testing.expect(std.mem.find(u8, empty, "\"projection\":[]") != null);
 }

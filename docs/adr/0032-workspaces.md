@@ -59,6 +59,7 @@ or grants. A member has exactly one of `[app]` and `[package]`.
 ```toml
 # pool/punk.toml
 [workspace]
+punk = "v0.1.12" # example release pin
 members = ["apps/server", "apps/browser", "libs/contract"]
 ```
 
@@ -102,6 +103,45 @@ Version selection stays with [#110](https://github.com/eelcoh/punk/issues/110).
 The browser lists the public server origins in `[capabilities.http] allow`.
 A reverse proxy can keep one origin after a split. Add both origins if
 the browser contacts two hosts directly.
+
+### Rust host crates
+
+In a mixed repository, give Cargo its own root at `rust/Cargo.toml`.
+Run `cargo ambit` there. Its app rules apply to `rust/apps/*`, while
+`apps/*` at the repository root contains punk members. A generated
+`.punk/host` is outside those Rust app checks. CI must build and audit
+that host separately. A pure punk workspace needs no `rust/` directory.
+
+Keep the default host at the member's `.punk/host` and preserve legacy
+server and TUI lookup. For an embedded app, allow an explicit crate
+directory relative to the member manifest. For example, an app under
+`apps/ui` can reuse the existing Rust host with this manifest:
+
+```toml
+[app]
+platform = "tui"
+host = "../../rust/ui-host"
+```
+
+Resolve the path through symlinks and require a crate manifest inside
+the workspace. Reject a missing or invalid explicit host without falling
+back or generating a second crate. Pass the member root and selected
+unit's capability record to the host build independently of Cargo's
+working directory. The host path grants no additional capabilities.
+
+The root `[workspace].punk` pins one exact release for all members.
+Scaffolding writes the creating release. Member commands and CI read
+the same pin, reject member overrides and report a mismatched compiler
+before building. A host invoked directly by Cargo follows the member
+manifest to the workspace root and checks the same pin. Standalone
+projects keep their current version rules.
+
+As a follow-up, ship a shared `punk-build` crate for host build scripts
+to locate the workspace, check the compiler version, compile the selected
+unit and emit Cargo link and rebuild instructions. Keep this integration
+in the host crate outside `rust/apps/`. Ambit forbids build scripts on
+app crates. An audited Rust app can depend on the host library under
+its normal dependency rules.
 
 ### One server first
 

@@ -1,11 +1,16 @@
 //! `punk fix [FILE.punk]` (ADR 0029): checks the app, applies the fix of
 //! the first problem that `punk check --json` marks as machine-applicable,
 //! and checks again, until no such problem is left. Then it formats the
-//! files it changed. Without a file it fixes the app of the `punk.toml` in
-//! the current directory.
+//! files it changed. Without a file it fixes the app, or each module of the
+//! package, of the `punk.toml` in the current directory.
 //!
 //! It is the loop an agent would run by hand, so it applies the same JSON:
 //! edits by line and column (in bytes), each with the text it replaces.
+//!
+//! `punk fix --check` changes nothing: it exits with 1 when `punk fix` would
+//! change something, or when a construct of an older release is left (the
+//! codes in `deprecated`), so CI can keep a project on the current release
+//! (#507).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -40,26 +45,59 @@ const Report = struct { problems: []const Problem };
 /// at most this many before something is wrong.
 const max_rounds = 500;
 
+/// Problems that mean the code is written for an older release: the
+/// migration rules of src/punk/rules.zig (P601-P603) and the app header of a
+/// project that has a punk.toml (P502).
+const deprecated = [_][]const u8{ "P502", "P601", "P602", "P603" };
+
+fn isDeprecated(code: []const u8) bool {
+    for (deprecated) |d| if (std.mem.eql(u8, code, d)) return true;
+    return false;
+}
+
 pub fn run(init: std.process.Init, compiler: []const u8, args: []const []const u8) !void {
     const arena = init.arena.allocator();
     const io = init.io;
     const cwd = std.Io.Dir.cwd();
-    const entry = switch (args.len) {
-        0 => try appMain(arena, io),
-        1 => if (std.mem.eql(u8, args[0], "--help") or std.mem.eql(u8, args[0], "-h")) {
+    var check_only = false;
+    var given: ?[]const u8 = null;
+    for (args) |arg| {
+        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
             try writeOut(io, usage);
             return;
-        } else args[0],
-        else => fail("expected at most one .punk file\n\n" ++ usage, .{}),
-    };
+        } else if (std.mem.eql(u8, arg, "--check")) {
+            check_only = true;
+        } else if (std.mem.startsWith(u8, arg, "-")) {
+            fail("unknown option {s}\n\n" ++ usage, .{arg});
+        } else if (given == null) {
+            given = arg;
+        } else fail("expected at most one .punk file\n\n" ++ usage, .{});
+    }
+    const entries: []const []const u8 = if (given) |g| &.{g} else try projectFiles(arena, io);
+    if (check_only) return checkOnly(arena, io, init.environ_map, compiler, entries);
     // Fixes only write inside the directory punk fix runs in: the project.
     const root = cwd.realPathFileAlloc(io, ".", arena) catch |err| fail("the current directory: {s}", .{@errorName(err)});
     var changed: std.StringArrayHashMapUnmanaged(void) = .empty;
     var applied: usize = 0;
     var left: usize = 0;
+    for (entries) |entry| left += try fixEntry(arena, io, init.environ_map, compiler, root, entry, &changed, &applied);
+    for (changed.keys()) |file| if (std.mem.endsWith(u8, file, ".punk")) try format(io, init.environ_map, compiler, file);
+    if (applied == 0) {
+        std.debug.print("punk fix: nothing to fix\n", .{});
+    } else {
+        std.debug.print("punk fix: {d} {s} in {d} {s}\n", .{ applied, plural(applied, "fix", "fixes"), changed.count(), plural(changed.count(), "file", "files") });
+    }
+    if (left > 0) std.debug.print("punk fix: {d} {s} left without a fix punk can apply by itself; run punk check\n", .{ left, plural(left, "problem", "problems") });
+}
+
+/// Applies the fixes for one entry file, round by round: what is left
+/// after the last round, counted in problems.
+fn fixEntry(arena: Allocator, io: std.Io, env: anytype, compiler: []const u8, root: []const u8, entry: []const u8, changed: *std.StringArrayHashMapUnmanaged(void), applied: *usize) !usize {
+    const cwd = std.Io.Dir.cwd();
+    var left: usize = 0;
     var round: usize = 0;
     while (round < max_rounds) : (round += 1) {
-        const report = try check(arena, io, init.environ_map, compiler, entry);
+        const report = try check(arena, io, env, compiler, entry);
         left = report.problems.len;
         const problem = for (report.problems) |p| {
             if (p.fix) |f| if (f.machineApplicable) break p;
@@ -91,15 +129,9 @@ pub fn run(init: std.process.Init, compiler: []const u8, args: []const []const u
         }
         if (!any) fail("the fix '{s}' changes nothing; run punk check", .{fix.title});
         std.debug.print("fixed {s}: {s} ({s})\n", .{ problem.file orelse entry, fix.title, problem.code });
-        applied += 1;
+        applied.* += 1;
     } else fail("stopped after {d} fixes; run punk check", .{max_rounds});
-    for (changed.keys()) |file| if (std.mem.endsWith(u8, file, ".punk")) try format(io, init.environ_map, compiler, file);
-    if (applied == 0) {
-        std.debug.print("punk fix: nothing to fix\n", .{});
-    } else {
-        std.debug.print("punk fix: {d} {s} in {d} {s}\n", .{ applied, plural(applied, "fix", "fixes"), changed.count(), plural(changed.count(), "file", "files") });
-    }
-    if (left > 0) std.debug.print("punk fix: {d} {s} left without a fix punk can apply by itself; run punk check\n", .{ left, plural(left, "problem", "problems") });
+    return left;
 }
 
 /// Whether `target` (relative to the current directory, or absolute) is
@@ -128,14 +160,39 @@ fn within(root: []const u8, path: []const u8) bool {
     return path[root.len] == '/' or (root.len > 0 and root[root.len - 1] == '/');
 }
 
+/// `punk fix --check`: lists what `punk fix` would change and the
+/// constructs of an older release, and exits with 1 if there is any.
+fn checkOnly(arena: Allocator, io: std.Io, env: anytype, compiler: []const u8, entries: []const []const u8) !void {
+    var found: usize = 0;
+    for (entries) |entry| for ((try check(arena, io, env, compiler, entry)).problems) |p| {
+        const fixable = if (p.fix) |f| f.machineApplicable else false;
+        if (!fixable and !isDeprecated(p.code)) continue;
+        found += 1;
+        const what = if (fixable) "punk fix would change this" else "written for an older release";
+        std.debug.print("{s}: {s} ({s})\n", .{ p.file orelse entry, what, p.code });
+    };
+    if (found == 0) {
+        std.debug.print("punk fix --check: up to date\n", .{});
+        return;
+    }
+    std.debug.print("punk fix --check: {d} {s}; run punk fix, then punk check\n", .{ found, plural(found, "problem", "problems") });
+    std.process.exit(1);
+}
+
 const usage =
-    \\Usage: punk fix               Fix the app of punk.toml
-    \\       punk fix FILE.punk     Fix a .punk file and the modules it imports
+    \\Usage: punk fix                       Fix the app (or package) of punk.toml
+    \\       punk fix FILE.punk             Fix a .punk file and the modules it imports
+    \\       punk fix --check [FILE.punk]   Change nothing; exit with 1 if punk fix
+    \\                                      would change something or code of an
+    \\                                      older release is left
     \\
     \\Applies every fix that `punk check --json` marks as machine-applicable
     \\(such as `as` for an import used by its short name, P602), then formats
     \\the files it changed. It only changes files inside the current
     \\directory: run it in the project.
+    \\
+    \\--check is for CI after a release upgrade: it fails on a fix punk can
+    \\apply and on P502, P601, P602 and P603, whether or not they have a fix.
     \\
 ;
 
@@ -143,8 +200,10 @@ fn plural(n: usize, one: []const u8, more: []const u8) []const u8 {
     return if (n == 1) one else more;
 }
 
-/// The app's main module, from the `punk.toml` in the current directory.
-fn appMain(arena: Allocator, io: std.Io) ![]const u8 {
+/// The files to check from the `punk.toml` in the current directory: the
+/// app's main module, or each module a package exposes (`Json.Decode` is
+/// `Json/Decode.punk` in its source directory).
+fn projectFiles(arena: Allocator, io: std.Io) ![]const []const u8 {
     const text = std.Io.Dir.cwd().readFileAlloc(io, capabilities.file_name, arena, .limited(1024 * 1024)) catch |err| switch (err) {
         error.FileNotFound => fail("run `punk fix` in a project directory with a punk.toml, or pass a .punk file", .{}),
         else => fail("{s}: {s}", .{ capabilities.file_name, @errorName(err) }),
@@ -154,7 +213,16 @@ fn appMain(arena: Allocator, io: std.Io) ![]const u8 {
         error.Invalid => fail("{s}:{d}: {s}", .{ capabilities.file_name, problem.line, problem.message }),
         else => return err,
     };
-    return manifest.main orelse fail("set [app].main in {s} to the app's .punk file", .{capabilities.file_name});
+    if (manifest.main) |main| return try arena.dupe([]const u8, &.{main});
+    const exposes = manifest.exposes orelse
+        fail("set [app].main in {s} to the app's .punk file", .{capabilities.file_name});
+    const files = try arena.alloc([]const u8, exposes.len);
+    for (exposes, files) |module, *file| {
+        const path = try std.mem.replaceOwned(u8, arena, module, ".", "/");
+        const name = try std.fmt.allocPrint(arena, "{s}.punk", .{path});
+        file.* = if (manifest.source_dir) |dir| try std.fs.path.join(arena, &.{ dir, name }) else name;
+    }
+    return files;
 }
 
 /// `punk check --json entry`, parsed.

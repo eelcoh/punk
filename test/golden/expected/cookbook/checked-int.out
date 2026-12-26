@@ -1,0 +1,10 @@
+money: 266 each, 2 left
+money overflow: overflow
+money div0: division by zero
+page 3: 60
+page overflow: overflow
+div MIN/-1: overflow
+rem MIN/-1: overflow
+rem 7/2: 1
+rem 7/0: division by zero
+exit 0

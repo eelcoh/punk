@@ -1,0 +1,45 @@
+module Main exposing (main!)
+
+import CheckedInt exposing (ArithError(..))
+import Platform.Stdout as Stdout
+
+
+describe : Result Int ArithError -> Str
+describe result =
+    case result of
+        Ok n ->
+            String.fromInt n
+
+        Err DivByZero ->
+            "division by zero"
+
+        Err Overflow ->
+            "overflow"
+
+
+describeMoney : Result { perPerson : Int, leftover : Int } ArithError -> Str
+describeMoney result =
+    case result of
+        Ok share ->
+            "${String.fromInt share.perPerson} each, ${String.fromInt share.leftover} left"
+
+        Err DivByZero ->
+            "division by zero"
+
+        Err Overflow ->
+            "overflow"
+
+
+main! _ =
+    lines =
+        [{ qty = 2, unitCents = 350 }, { qty = 1, unitCents = 150 }]
+
+    Stdout.line! "money: ${describeMoney (CheckedInt.moneySummary lines 50 3)}"
+    Stdout.line! "money overflow: ${describeMoney (CheckedInt.moneySummary [{ qty = 2, unitCents = I64.highest }] 0 2)}"
+    Stdout.line! "money div0: ${describeMoney (CheckedInt.moneySummary [{ qty = 1, unitCents = 100 }] 0 0)}"
+    Stdout.line! "page 3: ${describe (CheckedInt.paginationOffset 3 25 10)}"
+    Stdout.line! "page overflow: ${describe (CheckedInt.paginationOffset 2 I64.highest 10)}"
+    Stdout.line! "div MIN/-1: ${describe (I64.lowest |> CheckedInt.checkedDiv -1)}"
+    Stdout.line! "rem MIN/-1: ${describe (I64.lowest |> CheckedInt.checkedRem -1)}"
+    Stdout.line! "rem 7/2: ${describe (7 |> CheckedInt.checkedRem 2)}"
+    Stdout.line! "rem 7/0: ${describe (7 |> CheckedInt.checkedRem 0)}"

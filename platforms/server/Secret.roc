@@ -1,3 +1,5 @@
+import SecretSetting
+
 ## A secret: a password, a key, a token. The app gets one from its settings
 ## (`Config.secret "API_KEY"`) and can only hand it to the platform or compare
 ## a value with it: there is no way back to text, so a secret can't end up
@@ -6,11 +8,19 @@
 ##
 ## (In this file the arguments are in Roc's order: punk passes the secret
 ## last.)
-Secret :: { value : Str }.{
+Secret :: { source : SecretSetting }.{
     ## A secret made in the program. For tests: a real secret comes from the
     ## settings, not from the source code.
     from_text : Str -> Secret
-    from_text = |text| { value: text }
+    from_text = |text| { source: SecretSetting.unnamed(text) }
+
+    ## The platform's configuration decoder supplies the opaque setting reference.
+    from_setting : SecretSetting -> Secret
+    from_setting = |reference| { source: reference }
+
+    ## The opaque reference a hosted capability can use to look up this setting.
+    setting : Secret -> SecretSetting
+    setting = |secret| secret.source
 
     ## The text is the secret, in punk `Secret.matches token apiKey`. Every
     ## byte is compared, also after the first difference, so the time it
@@ -18,7 +28,7 @@ Secret :: { value : Str }.{
     ## differ).
     matches : Secret, Str -> Bool
     matches = |secret, text| {
-        a = Str.to_utf8(secret.value)
+        a = Str.to_utf8(SecretSetting.value(secret.source))
         b = Str.to_utf8(text)
         if List.len(a) != List.len(b) {
             False
@@ -44,7 +54,7 @@ Secret :: { value : Str }.{
     ## least the size of the hash): read it with `Config.signingKey`, which
     ## refuses such a key when the server starts.
     verify_hmac_sha256! : Secret, List(U8), List(U8) => Bool
-    verify_hmac_sha256! = |secret, input, mac| verify_hmac_sha256_host!(secret.value, input, mac) == 1
+    verify_hmac_sha256! = |secret, input, mac| verify_hmac_sha256_host!(SecretSetting.value(secret.source), input, mac) == 1
 
     ## What the host gives: 1 when the MAC fits, 0 otherwise. Roc's order:
     ## the key, the input, the MAC.
@@ -59,7 +69,7 @@ Secret :: { value : Str }.{
     ## refuses: read the key with `Config.signingKey`, which refuses such a
     ## key when the server starts.
     sign_hmac_sha256! : Secret, List(U8) => List(U8)
-    sign_hmac_sha256! = |secret, input| sign_hmac_sha256_host!(secret.value, input)
+    sign_hmac_sha256! = |secret, input| sign_hmac_sha256_host!(SecretSetting.value(secret.source), input)
 
     ## What the host gives: the 32-byte MAC, or an empty list for a short
     ## key. Roc's order: the key, the input.

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.12 (2026-12-26)
 
 The web release. `punk new browser` starts a web page in the same Elm
 architecture and with the same `Element` layer as a terminal app, with HTTP,

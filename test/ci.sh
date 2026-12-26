@@ -102,11 +102,29 @@ run_compiler() {
     sh test/fuzz.sh
 }
 
+test_http_secret_headers() (
+    umask 077
+    certs=$(mktemp -d)
+    trap 'rm -rf "$certs"' EXIT
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+        -days 2 -subj '/CN=punk HTTP loopback test CA' \
+        -keyout "$certs/ca.key" -out "$certs/ca.pem"
+    openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+        -subj '/CN=127.0.0.1' -keyout "$certs/server.key" -out "$certs/server.csr"
+    printf '%s\n' 'subjectAltName=IP:127.0.0.1' 'extendedKeyUsage=serverAuth' > "$certs/server.ext"
+    openssl x509 -req -in "$certs/server.csr" -CA "$certs/ca.pem" \
+        -CAkey "$certs/ca.key" -CAcreateserial -days 2 -extfile "$certs/server.ext" \
+        -out "$certs/server.pem"
+    PUNK_TEST_HTTP_TLS_DIR="$certs" cargo test --locked --manifest-path platforms/server/http/Cargo.toml \
+        sends_the_credential_to_the_authorized_https_receiver_and_redacts_errors -- --ignored
+)
+
 run_hosts() {
     mkdir -p "$CARGO_TARGET_DIR"
     (cd platforms/cli/host && cargo test --locked)
     (cd platforms/server/host && cargo test --locked)
     (cd platforms/server/http && cargo test --locked)
+    test_http_secret_headers
     (cd platforms/server/postgres && cargo test --locked)
     (cd platforms/server/postgres && cargo build --locked --bin punk-render-query)
     ensure_compiler

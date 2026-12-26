@@ -40,7 +40,6 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 
 /// A connection string, read with `str::parse` and changed with its setters.
 pub use postgres::Config;
-use punk_server::capabilities::Json;
 use punk_server::{Database, DbError, QuerySql, Rows, Transaction, Value};
 
 pub mod query_ir;

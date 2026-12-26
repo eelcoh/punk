@@ -1,9 +1,8 @@
 //! The same query renderer, built without the server host's dependencies.
-#[allow(dead_code)]
-#[path = "../../host/src/capabilities.rs"]
-mod capabilities;
+extern crate self as punk_server;
 
-use capabilities::Json;
+#[path = "../../host/src/capabilities.rs"]
+pub mod capabilities;
 
 mod query_ir;
 mod render_query_cli;

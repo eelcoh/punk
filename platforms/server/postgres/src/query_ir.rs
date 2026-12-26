@@ -1,5 +1,5 @@
 //! Validate and render the table query subset of query IR v1.
-use super::Json;
+use punk_server::capabilities::Json;
 
 /// Return each original encoding and its SQL, in manifest order.
 /// A missing list is valid for apps compiled before query IR.

@@ -119,6 +119,8 @@ pub const Reader = struct {
     platform: ?*const fn (ctx: ?*anyopaque, allocator: std.mem.Allocator, app_path: []const u8, kind: NameKind, name: []const u8) ?[]const u8 = null,
     /// Native compilation requires each emitted query IR to be in the app's manifest.
     check_query_manifest: bool = false,
+    /// Render a capabilities manifest to the renderer's IR/SQL pairs.
+    render_queries: ?*const fn (ctx: ?*anyopaque, allocator: std.mem.Allocator, manifest: []const u8) std.mem.Allocator.Error!query_renderer.Result = null,
     /// A build, a run or a test, not `punk check`: no warnings (P602, P603),
     /// since the compiler exits with 2 on any warning, and the `build.rs` of
     /// a host takes that for a failed build. What a warning is about still
@@ -136,6 +138,8 @@ pub const Reader = struct {
     /// Null for a punk built from source: "dev".
     punk_version: ?[]const u8 = null,
 };
+
+pub const query_renderer = @import("query_renderer.zig");
 
 /// Finds the directory of URL packages for `Reader.packageDir`.
 pub const PackageFinder = struct {
@@ -495,6 +499,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             .package_header = readPackageHeader,
             .resolve_package_module = resolvePackageModule,
             .module_exists = moduleExists,
+            .query_sql = if (r.check_query_manifest and r.render_queries != null) loadQuerySql else null,
             .in_package = in_pkg,
             .warnings = !r.building,
             .infer_arity = r.infer_arity,
@@ -544,6 +549,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             src = found.src;
         }
     }
+    if (reader != null) load_ctx.query_source = src;
     const mapped = translate_mod.translateMapped(arena.allocator(), src, &diag, resolver) catch |err| switch (err) {
         error.ParseError => {
             const msg = try std.fmt.allocPrint(arena.allocator(), "{s}:{d}:{d}: {s}", .{ path, diag.line, diag.col, diag.message });
@@ -563,7 +569,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
     };
     if (reader) |r| if (r.check_query_manifest) {
         const a = arena.allocator();
-        if (try missingQueryManifestEntry(a, r, path, src, mapped.queries)) |missing| {
+        if (try missingQueryManifestEntry(a, &load_ctx, mapped.queries)) |missing| {
             syntax_errors.set(path, try std.fmt.allocPrint(a, "{s}:{d}:1: {s}: {s} has no IR entry for this query. Run `punk check --schema` on the app's entry file.", .{
                 path, @max(lineOf(src, missing.at), 1), translate_mod.Rule.stale_query_manifest.code(), missing.manifest,
             }));
@@ -573,6 +579,19 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             return error.ParseError;
         }
     };
+    if (reader != null) {
+        if (load_ctx.query_render_problem) |problem| {
+            const a = arena.allocator();
+            const line = lineOf(src, mapped.queries[0].at);
+            syntax_errors.set(path, try std.fmt.allocPrint(a, "{s}:{d}:1: {s}: {s}", .{
+                path, @max(line, 1), translate_mod.Rule.query_render.code(), problem,
+            }));
+            syntax_fixes.set(path, null);
+            syntax_more.set(path, &.{});
+            source_maps.set(path, src, "", &.{});
+            return error.ParseError;
+        }
+    }
     var roc = mapped.roc;
     var place_warning: ?Warning = null;
     if (reader) |r| if (r.check_query_manifest) {
@@ -613,39 +632,71 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
 
 fn missingQueryManifestEntry(
     a: std.mem.Allocator,
-    reader: Reader,
-    path: []const u8,
-    src: []const u8,
+    ctx: *LoadCtx,
     queries: []const query.EmittedQuery,
 ) std.mem.Allocator.Error!?struct { at: []const u8, manifest: []const u8 } {
-    const first = for (queries) |site| {
-        if (site.encoded != null) break site;
-    } else return null;
-
-    const app_path = (try appPathOf(a, path, src, reader)) orelse path;
-    const place = try capabilitiesPlace(a, app_path, reader);
-    // The old place, for one release (P603 says so).
-    var manifest = place.path;
-    const text = reader.read(reader.ctx, a, place.path) orelse blk: {
-        manifest = place.old;
-        break :blk reader.read(reader.ctx, a, place.old);
-    } orelse return .{ .at = first.at, .manifest = place.path };
-    const parsed = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{}) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => return .{ .at = first.at, .manifest = manifest },
-    };
-    const list = if (parsed == .object) parsed.object.get("postgres_query_ir") orelse .null else .null;
-    if (list != .array) return .{ .at = first.at, .manifest = manifest };
-    var listed: std.StringHashMapUnmanaged(void) = .empty;
-    for (list.array.items) |entry| {
-        if (entry == .string) try listed.put(a, entry.string, {});
-    }
+    if (queries.len == 0) return null;
+    const manifest = try queryManifest(a, ctx);
     for (queries) |site| {
-        if (site.encoded) |encoded| {
-            if (!listed.contains(encoded)) return .{ .at = site.at, .manifest = manifest };
-        }
+        if (!manifest.entries.contains(site.encoded)) return .{ .at = site.at, .manifest = manifest.path };
     }
     return null;
+}
+
+const QueryManifest = struct {
+    path: []const u8,
+    text: ?[]const u8 = null,
+    entries: std.StringHashMapUnmanaged(void) = .empty,
+};
+
+fn queryManifest(a: std.mem.Allocator, ctx: *LoadCtx) std.mem.Allocator.Error!QueryManifest {
+    if (ctx.query_manifest) |manifest| return manifest;
+    const app_path = (try appPathOf(a, ctx.path, ctx.query_source, ctx.reader)) orelse ctx.path;
+    const place = try capabilitiesPlace(a, app_path, ctx.reader);
+    var manifest: QueryManifest = .{ .path = place.path };
+    manifest.text = ctx.reader.read(ctx.reader.ctx, a, place.path) orelse blk: {
+        const old = ctx.reader.read(ctx.reader.ctx, a, place.old) orelse break :blk null;
+        manifest.path = place.old;
+        break :blk old;
+    };
+    if (manifest.text) |text| {
+        const parsed = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{}) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => .null,
+        };
+        const list = if (parsed == .object) parsed.object.get("postgres_query_ir") orelse .null else .null;
+        if (list == .array) for (list.array.items) |entry| {
+            if (entry == .string) try manifest.entries.put(a, entry.string, {});
+        };
+    }
+    ctx.query_manifest = manifest;
+    return manifest;
+}
+
+fn loadQuerySql(ctx_ptr: ?*anyopaque, a: std.mem.Allocator, encoded: []const u8) std.mem.Allocator.Error![]const u8 {
+    const ctx: *LoadCtx = @ptrCast(@alignCast(ctx_ptr.?));
+    const manifest = try queryManifest(a, ctx);
+    // The usual manifest check reports P504 at the first missing site.
+    if (!manifest.entries.contains(encoded)) return "";
+    if (ctx.query_sql.count() == 0 and ctx.query_render_problem == null) {
+        switch (try ctx.reader.render_queries.?(ctx.reader.ctx, a, manifest.text.?)) {
+            .problem => |problem| ctx.query_render_problem = problem,
+            .tsv => |tsv| {
+                var lines = std.mem.tokenizeScalar(u8, tsv, '\n');
+                while (lines.next()) |line| {
+                    const tab = std.mem.findScalar(u8, line, '\t') orelse {
+                        ctx.query_render_problem = "the Postgres query renderer returned a line without an IR key";
+                        break;
+                    };
+                    try ctx.query_sql.put(a, line[0..tab], line[tab + 1 ..]);
+                }
+            },
+        }
+    }
+    if (ctx.query_render_problem != null) return "";
+    const sql = ctx.query_sql.get(encoded) orelse "";
+    if (sql.len == 0) ctx.query_render_problem = "the Postgres query renderer returned no SQL for a compiled query";
+    return sql;
 }
 
 /// The main file of the app `path` is part of: `path` itself for an app,
@@ -950,6 +1001,10 @@ const LoadCtx = struct {
     reader: Reader,
     dir: []const u8,
     depth: u8 = 0,
+    query_source: []const u8 = "",
+    query_manifest: ?QueryManifest = null,
+    query_sql: std.StringHashMapUnmanaged([]const u8) = .empty,
+    query_render_problem: ?[]const u8 = null,
     /// The file being translated, for `loadAppSource`.
     path: []const u8 = "",
     /// The modules being read, from the one being translated down to the
@@ -1100,12 +1155,11 @@ pub fn capabilitiesPlace(arena: std.mem.Allocator, app_path: []const u8, reader:
     };
 }
 
-/// One compiled Postgres query pipeline, whether or not it has IR yet.
+/// One compiled Postgres query pipeline.
 pub const QuerySite = struct {
     file: []const u8,
     line: u32,
-    encoded: ?[]const u8,
-    sql: []const u8,
+    encoded: []const u8,
 };
 
 /// Reads the app at `path` and the modules of the program it imports, and
@@ -1136,12 +1190,11 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
         file.* = m.file;
         const result = try translate_mod.usesWith(arena, src, diag, .{ .ctx = ctx, .load = load, .reads_url_packages = reader.packageDir != null, .resolve_package_module = resolvePackageModule, .packages = try projectPackages(arena, m.path, dir, reader) });
         for (result.queries) |entry| {
-            if (entry.encoded) |encoded| try query_ir.put(arena, encoded, {});
+            try query_ir.put(arena, entry.encoded, {});
             try queries.append(arena, .{
                 .file = m.path,
                 .line = lineOf(src, entry.at),
                 .encoded = entry.encoded,
-                .sql = entry.sql,
             });
         }
         for (result.uses) |u| {

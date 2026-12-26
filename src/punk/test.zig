@@ -1255,10 +1255,10 @@ test "modules: tables shared between modules" {
     // A table is not a value of the module in Roc, so it isn't imported.
     try has(out, "import Tables exposing [Link, LinkId]\n");
     // The id is the module's type: `Tables.LinkId.LinkId` in Roc.
-    try has(out, "find = |id| Db.with_ir(Db.first_row([Db.param_text(match id { Tables.LinkId.LinkId(punk_w) => punk_w })], \"SELECT id, url, owner FROM links WHERE id = $1 LIMIT 1\"");
+    try has(out, "find = |id| Db.first_row([Db.param_text(match id { Tables.LinkId.LinkId(punk_w) => punk_w })], \"punk-query-ir:");
     try has(out, "Db.read_wrap(Db.read_text, |punk_w| Tables.LinkId.LinkId(punk_w))");
-    try has(out, "all = Db.with_ir(Db.all_rows([], \"SELECT id, url, owner FROM links\"");
-    try has(out, "\"SELECT id, link FROM clicks\"");
+    try has(out, "all = Db.all_rows([], \"punk-query-ir:");
+    try has(out, "\\\"table\\\":\\\"clicks\\\",\\\"columns\\\":[\\\"id\\\",\\\"link\\\"]");
     // The policy of the module's table looks at the user's name.
     try has(out, "Db.run_as!([Db.setting_text(\"punk.user_name\", punk_user9.name)]");
 
@@ -1378,9 +1378,9 @@ test "modules: nested modules (Domain.Activity) and imported table row aliases" 
     defer std.testing.allocator.free(out);
     try std.testing.expect(std.mem.indexOf(u8, out, "prefixed = |punk_a1| Activity.label(\"note\", punk_a1)") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "find : ActivityId -> Db.Query([Just(Activity.ActivityAlias), Nothing])") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "SELECT id, body FROM activities WHERE id = $1 LIMIT 1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\\\"table\\\":\\\"activities\\\",\\\"columns\\\":[\\\"id\\\",\\\"body\\\"]") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "Db.read_wrap(Db.read_text, |punk_w| Activity.ActivityId.ActivityId(punk_w))") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "SELECT id, title FROM summaries") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\\\"table\\\":\\\"summaries\\\",\\\"columns\\\":[\\\"id\\\",\\\"title\\\"]") != null);
 
     // Unexposed or unstorable imported row aliases fail with P401 / exposing error.
     const hidden = mod.toRocWith(std.testing.allocator, "app/App.punk",
@@ -2849,13 +2849,26 @@ const query_head =
     \\
 ;
 
+/// Keep the parameter and decoder wiring readable in translation snapshots.
+/// The query IR tests check the statement bytes and the SQL the host renders.
+fn queryRocSnapshot(a: std.mem.Allocator, source: []const u8, diag: *punk.Diagnostic) ![]const u8 {
+    const mapped = try punk.translateMapped(a, source, diag, null);
+    var roc = mapped.roc;
+    for (mapped.queries) |site| {
+        const statement = try std.mem.concat(a, u8, &.{ "punk-query-ir:", site.encoded });
+        const literal = try std.json.Stringify.valueAlloc(a, statement, .{});
+        roc = try std.mem.replaceOwned(u8, a, roc, literal, "\"<query IR>\"");
+    }
+    return roc;
+}
+
 /// The Roc a query on `query_head`'s table translates to (the line of the
 /// definition `q`), without the head.
 fn checkQuery(comptime src: []const u8, expected: []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var diag: punk.Diagnostic = .{};
-    const out = punk.translateSqlReference(arena.allocator(), query_head ++ src, &diag, null) catch |err| {
+    const out = queryRocSnapshot(arena.allocator(), query_head ++ src, &diag) catch |err| {
         std.debug.print("error at {d}:{d}: {s}\n", .{ diag.line, diag.col, diag.message });
         return err;
     };
@@ -2871,18 +2884,19 @@ test "queries: execution carries the same IR as the capabilities manifest" {
     const source = query_head ++ "q id = links |> Db.filter (fn link = link.id == id) |> Db.first\n";
     const uses = try punk.usesWith(a, source, &diag, null);
     try std.testing.expectEqual(1, uses.queries.len);
-    const encoded = uses.queries[0].encoded.?;
+    const encoded = uses.queries[0].encoded;
     const text = try std.mem.concat(a, u8, &.{ "punk-query-ir:", encoded });
     const literal = try std.json.Stringify.valueAlloc(a, text, .{});
     const out = try punk.translate(a, source, &diag);
-    try std.testing.expect(std.mem.find(u8, out, "Db.with_ir(Db.first_row(") != null);
+    try std.testing.expect(std.mem.find(u8, out, "Db.first_row(") != null);
+    try std.testing.expect(std.mem.find(u8, out, "SELECT ") == null);
     try std.testing.expect(std.mem.find(u8, out, literal) != null);
 }
 
 test "queries: a pipeline from a table is one SQL statement" {
     // The whole row, the first one: a decoder for every column.
     try checkQuery("q id = links |> Db.filter (fn link = link.id == id) |> Db.first\n",
-        \\q = |id| Db.first_row([Db.param_text(id)], "SELECT id, url, created, note FROM links WHERE id = $1 LIMIT 1", Db.field(Db.read_text, "id", |punk_c1| Db.field(Db.read_text, "url", |punk_c2| Db.field(Db.read_int, "created", |punk_c3| Db.field(Db.read_nullable(Db.read_text), "note", |punk_c4| Db.done({ id: punk_c1, url: punk_c2, created: punk_c3, note: punk_c4 }))))))
+        \\q = |id| Db.first_row([Db.param_text(id)], "<query IR>", "", Db.field(Db.read_text, "id", |punk_c1| Db.field(Db.read_text, "url", |punk_c2| Db.field(Db.read_int, "created", |punk_c3| Db.field(Db.read_nullable(Db.read_text), "note", |punk_c4| Db.done({ id: punk_c1, url: punk_c2, created: punk_c3, note: punk_c4 }))))))
         \\
     );
     // One column; values from outside the query are parameters, typed by
@@ -2896,17 +2910,17 @@ test "queries: a pipeline from a table is one SQL statement" {
         \\        |> Db.all
         \\
     ,
-        \\q = |cutoff| Db.all_rows([Db.param_int(cutoff + 5), Db.param_text("x")], "SELECT url FROM links WHERE created < $1 AND (note IS NULL OR url <> $2) AND NOT (note IS NOT NULL)", Db.field(Db.read_text, "url", Db.done))
+        \\q = |cutoff| Db.all_rows([Db.param_int(cutoff + 5), Db.param_text("x")], "<query IR>", "", Db.field(Db.read_text, "url", Db.done))
         \\
     );
     // A record of values, with SQL expressions.
     try checkQuery("q = links |> Db.map (fn l = { url = l.url, later = l.created * 2 }) |> Db.all\n",
-        \\q = Db.all_rows([Db.param_int(2)], "SELECT url, created * $1 AS later FROM links", Db.field(Db.read_text, "url", |punk_c1| Db.field(Db.read_int, "later", |punk_c2| Db.done({ url: punk_c1, later: punk_c2 }))))
+        \\q = Db.all_rows([Db.param_int(2)], "<query IR>", "", Db.field(Db.read_text, "url", |punk_c1| Db.field(Db.read_int, "later", |punk_c2| Db.done({ url: punk_c1, later: punk_c2 }))))
         \\
     );
     // A Maybe column compared with a value.
     try checkQuery("q n = links |> Db.filter (fn l = l.note == n) |> Db.all\n",
-        \\q = |n| Db.all_rows([Db.param_nullable(n, Db.param_text)], "SELECT id, url, created, note FROM links WHERE note IS NOT DISTINCT FROM $1", Db.field(Db.read_text, "id", |punk_c1| Db.field(Db.read_text, "url", |punk_c2| Db.field(Db.read_int, "created", |punk_c3| Db.field(Db.read_nullable(Db.read_text), "note", |punk_c4| Db.done({ id: punk_c1, url: punk_c2, created: punk_c3, note: punk_c4 }))))))
+        \\q = |n| Db.all_rows([Db.param_nullable(n, Db.param_text)], "<query IR>", "", Db.field(Db.read_text, "id", |punk_c1| Db.field(Db.read_text, "url", |punk_c2| Db.field(Db.read_int, "created", |punk_c3| Db.field(Db.read_nullable(Db.read_text), "note", |punk_c4| Db.done({ id: punk_c1, url: punk_c2, created: punk_c3, note: punk_c4 }))))))
         \\
     );
 }
@@ -2914,19 +2928,19 @@ test "queries: a pipeline from a table is one SQL statement" {
 test "queries: insert and update" {
     // A record written in the query: a parameter per column.
     try checkQuery("q id url = Db.insert { id, url, created = 5, note = Nothing } links\n",
-        \\q = |id, url| Db.changes([Db.param_text(id), Db.param_text(url), Db.param_int(5), Db.param_nullable(Nothing, Db.param_text)], "INSERT INTO links (id, url, created, note) VALUES ($1, $2, $3, $4)")
+        \\q = |id, url| Db.changes([Db.param_text(id), Db.param_text(url), Db.param_int(5), Db.param_nullable(Nothing, Db.param_text)], "<query IR>", "")
         \\
     );
     // Any other row is computed once.
     try checkQuery("q link = Db.insertIfNew link links\n",
         \\q = |link| {
         \\    punk_row1 = link
-        \\    Db.changes([Db.param_text(punk_row1.id), Db.param_text(punk_row1.url), Db.param_int(punk_row1.created), Db.param_nullable(punk_row1.note, Db.param_text)], "INSERT INTO links (id, url, created, note) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING")
+        \\    Db.changes([Db.param_text(punk_row1.id), Db.param_text(punk_row1.url), Db.param_int(punk_row1.created), Db.param_nullable(punk_row1.note, Db.param_text)], "<query IR>", "")
         \\}
         \\
     );
     try checkQuery("q id url = links |> Db.filter (fn l = l.id == id) |> Db.update (fn l = { l | url = url, created = l.created + 1 })\n",
-        \\q = |id, url| Db.changes([Db.param_text(url), Db.param_int(1), Db.param_text(id)], "UPDATE links SET url = $1, created = created + $2 WHERE id = $3")
+        \\q = |id, url| Db.changes([Db.param_text(url), Db.param_int(1), Db.param_text(id)], "<query IR>", "")
         \\
     );
 }
@@ -2958,8 +2972,8 @@ test "queries: keywords as names, and the schema" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var diag: punk.Diagnostic = .{};
-    const out = try punk.translateSqlReference(arena.allocator(), src, &diag, null);
-    try std.testing.expect(std.mem.find(u8, out, "q = |u| Q.changes([Q.param_text(u)], \"DELETE FROM \\\"order\\\" WHERE \\\"user\\\" = $1 AND paid\")") != null);
+    const out = try queryRocSnapshot(arena.allocator(), src, &diag);
+    try std.testing.expect(std.mem.find(u8, out, "q = |u| Q.changes([Q.param_text(u)], \"<query IR>\", \"\")") != null);
     try std.testing.expectEqualStrings(
         \\-- Made by `punk check --schema` from the tables of the program: one version
         \\-- for each change of the tables. The wiring applies each version once, in
@@ -3026,7 +3040,7 @@ test "queries: own types, Posix and Uuid as columns" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var diag: punk.Diagnostic = .{};
-    const out = punk.translateSqlReference(arena.allocator(), src, &diag, null) catch |err| {
+    const out = queryRocSnapshot(arena.allocator(), src, &diag) catch |err| {
         std.debug.print("error at {d}:{d}: {s}\n", .{ diag.line, diag.col, diag.message });
         return err;
     };
@@ -3040,9 +3054,9 @@ test "queries: own types, Posix and Uuid as columns" {
     }.f;
     // A value of an own type goes in as the value it holds, and comes out
     // wrapped again.
-    try has(out, "find = |id| Db.first_row([Db.param_uuid(match id { NoteId(punk_w) => punk_w })], \"SELECT id, owner, created, ref, editor FROM notes WHERE id = $1 LIMIT 1\", Db.field(Db.read_wrap(Db.read_uuid, |punk_w| NoteId(punk_w)), \"id\", |punk_c1| Db.field(Db.read_wrap(Db.read_text, |punk_w| Owner(punk_w)), \"owner\", |punk_c2| Db.field(Db.read_posix, \"created\", |punk_c3| Db.field(Db.read_nullable(Db.read_uuid), \"ref\", |punk_c4| Db.field(Db.read_nullable(Db.read_wrap(Db.read_text, |punk_w| Owner(punk_w))), \"editor\", |punk_c5| Db.done({ id: punk_c1, owner: punk_c2, created: punk_c3, ref: punk_c4, editor: punk_c5 }))))))");
-    try has(out, "since = |t, e| Db.all_rows([Db.param_posix(t), Db.param_nullable(e, |punk_v| Db.param_text(match punk_v { Owner(punk_w) => punk_w }))], \"SELECT owner FROM notes WHERE created > $1 AND editor IS NOT DISTINCT FROM $2 ORDER BY created DESC\", Db.field(Db.read_wrap(Db.read_text, |punk_w| Owner(punk_w)), \"owner\", Db.done))");
-    try has(out, "Db.changes([Db.param_uuid(match NoteId(id) { NoteId(punk_w) => punk_w }), Db.param_text(match Owner(\"a\") { Owner(punk_w) => punk_w }), Db.param_posix(Time.millis_to_posix(0)), Db.param_nullable(Nothing, Db.param_uuid), Db.param_nullable(Nothing, |punk_v| Db.param_text(match punk_v { Owner(punk_w) => punk_w }))], \"INSERT INTO notes (id, owner, created, ref, editor) VALUES ($1, $2, $3, $4, $5)\")");
+    try has(out, "find = |id| Db.first_row([Db.param_uuid(match id { NoteId(punk_w) => punk_w })], \"<query IR>\", \"\", Db.field(Db.read_wrap(Db.read_uuid, |punk_w| NoteId(punk_w)), \"id\", |punk_c1| Db.field(Db.read_wrap(Db.read_text, |punk_w| Owner(punk_w)), \"owner\", |punk_c2| Db.field(Db.read_posix, \"created\", |punk_c3| Db.field(Db.read_nullable(Db.read_uuid), \"ref\", |punk_c4| Db.field(Db.read_nullable(Db.read_wrap(Db.read_text, |punk_w| Owner(punk_w))), \"editor\", |punk_c5| Db.done({ id: punk_c1, owner: punk_c2, created: punk_c3, ref: punk_c4, editor: punk_c5 }))))))");
+    try has(out, "since = |t, e| Db.all_rows([Db.param_posix(t), Db.param_nullable(e, |punk_v| Db.param_text(match punk_v { Owner(punk_w) => punk_w }))], \"<query IR>\", \"\", Db.field(Db.read_wrap(Db.read_text, |punk_w| Owner(punk_w)), \"owner\", Db.done))");
+    try has(out, "Db.changes([Db.param_uuid(match NoteId(id) { NoteId(punk_w) => punk_w }), Db.param_text(match Owner(\"a\") { Owner(punk_w) => punk_w }), Db.param_posix(Time.millis_to_posix(0)), Db.param_nullable(Nothing, Db.param_uuid), Db.param_nullable(Nothing, |punk_v| Db.param_text(match punk_v { Owner(punk_w) => punk_w }))], \"<query IR>\", \"\")");
     // The user's field has the type of the column it meets.
     try has(out, "Db.run_as!([Db.setting_text(\"punk.user_name\", match punk_user6.name { Owner(punk_w) => punk_w })]");
     // The database stores what the own type holds.
@@ -3094,7 +3108,7 @@ test "queries: Dec and JSON columns" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var diag: punk.Diagnostic = .{};
-    const out = punk.translateSqlReference(arena.allocator(), src, &diag, null) catch |err| {
+    const out = queryRocSnapshot(arena.allocator(), src, &diag) catch |err| {
         std.debug.print("error at {d}:{d}: {s}\n", .{ diag.line, diag.col, diag.message });
         return err;
     };
@@ -3108,11 +3122,14 @@ test "queries: Dec and JSON columns" {
     }.f;
     // A JSON column is read with the json package's parser and written with
     // its encoder; a Dec is a numeric.
-    try has(out, "big = |limit| Db.all_rows([Db.param_dec(limit)], \"SELECT meta FROM orders WHERE total > $1 AND extra IS NOT NULL ORDER BY total ASC\", Db.field(Db.read_try(Db.read_json, |punk_t| Value.parse(punk_t)), \"meta\", Db.done))");
+    try has(out, "big = |limit| Db.all_rows([Db.param_dec(limit)], \"<query IR>\", \"\", Db.field(Db.read_try(Db.read_json, |punk_t| Value.parse(punk_t)), \"meta\", Db.done))");
     try has(out, "Db.param_dec(punk_row1.total), Db.param_json(Value.encode(0, punk_row1.meta)), Db.param_nullable(punk_row1.extra, |punk_v| Db.param_json(Value.encode(0, punk_v)))]");
-    try has(out, "raise = Db.changes([Db.param_dec(1.1)], \"UPDATE orders SET total = total * $1\")");
+    try has(out, "raise = Db.changes([Db.param_dec(1.1)], \"<query IR>\", \"\")");
     // Sums and averages of a numeric stay numeric.
-    try has(out, "\"SELECT owner, SUM(total) AS sum, AVG(total) AS avg FROM orders GROUP BY owner\"");
+    const uses = try punk.usesWith(arena.allocator(), src, &diag, null);
+    const total = uses.queries[uses.queries.len - 1].encoded;
+    try has(total, "\"aggregate\":{\"op\":\"sum\",");
+    try has(total, "\"aggregate\":{\"op\":\"avg\",");
     try has(out, "Db.field(Db.read_dec, \"sum\", |punk_c");
     const schema = (punk.schema(arena.allocator(), src, null, &diag) catch |err| {
         std.debug.print("error at {d}:{d}: {s}\n", .{ diag.line, diag.col, diag.message });
@@ -3201,25 +3218,25 @@ test "policies: functions of the user and the row are row-level security" {
     , policies);
 
     // `Db.runAs!` gives the fields of the user that the policies look at.
-    const out = try punk.translateSqlReference(arena.allocator(), policy_head ++ "main! u = Db.runAs! u (notes |> Db.all)\n", &diag, null);
+    const out = try queryRocSnapshot(arena.allocator(), policy_head ++ "main! u = Db.runAs! u (notes |> Db.all)\n", &diag);
     const start = std.mem.find(u8, out, "main! = ").?;
     try std.testing.expectEqualStrings(
         \\main! = |u| {
         \\    punk_user1 = u
-        \\    Db.run_as!([Db.setting_text("punk.user_id", punk_user1.id), Db.setting_bool("punk.user_is_admin", punk_user1.is_admin), Db.setting_int("punk.user_level", punk_user1.level)], Db.all_rows([], "SELECT id, owner, level, public, memo FROM notes", Db.field(Db.read_text, "id", |punk_c2| Db.field(Db.read_text, "owner", |punk_c3| Db.field(Db.read_int, "level", |punk_c4| Db.field(Db.read_bool, "public", |punk_c5| Db.field(Db.read_nullable(Db.read_text), "memo", |punk_c6| Db.done({ id: punk_c2, owner: punk_c3, level: punk_c4, public: punk_c5, memo: punk_c6 }))))))))
+        \\    Db.run_as!([Db.setting_text("punk.user_id", punk_user1.id), Db.setting_bool("punk.user_is_admin", punk_user1.is_admin), Db.setting_int("punk.user_level", punk_user1.level)], Db.all_rows([], "<query IR>", "", Db.field(Db.read_text, "id", |punk_c2| Db.field(Db.read_text, "owner", |punk_c3| Db.field(Db.read_int, "level", |punk_c4| Db.field(Db.read_bool, "public", |punk_c5| Db.field(Db.read_nullable(Db.read_text), "memo", |punk_c6| Db.done({ id: punk_c2, owner: punk_c3, level: punk_c4, public: punk_c5, memo: punk_c6 }))))))))
         \\}
         \\
     , out[start..]);
 
     // `Db.transactionAs!` gives them to the transaction of a function.
-    const tx = try punk.translateSqlReference(arena.allocator(), policy_head ++ "main! u = Db.transactionAs! u (fn _ = Db.runAs! u (notes |> Db.delete))\n", &diag, null);
+    const tx = try queryRocSnapshot(arena.allocator(), policy_head ++ "main! u = Db.transactionAs! u (fn _ = Db.runAs! u (notes |> Db.delete))\n", &diag);
     const tx_start = std.mem.find(u8, tx, "main! = ").?;
     try std.testing.expectEqualStrings(
         \\main! = |u| {
         \\    punk_user1 = u
         \\    Db.transaction_as!([Db.setting_text("punk.user_id", punk_user1.id), Db.setting_bool("punk.user_is_admin", punk_user1.is_admin), Db.setting_int("punk.user_level", punk_user1.level)], (|_| {
         \\        punk_user2 = u
-        \\        Db.run_as!([Db.setting_text("punk.user_id", punk_user2.id), Db.setting_bool("punk.user_is_admin", punk_user2.is_admin), Db.setting_int("punk.user_level", punk_user2.level)], Db.changes([], "DELETE FROM notes"))
+        \\        Db.run_as!([Db.setting_text("punk.user_id", punk_user2.id), Db.setting_bool("punk.user_is_admin", punk_user2.is_admin), Db.setting_int("punk.user_level", punk_user2.level)], Db.changes([], "<query IR>", ""))
         \\    }))
         \\}
         \\
@@ -3621,11 +3638,11 @@ test "queries: sorting, take and drop" {
         \\        |> Db.all
         \\
     ,
-        \\q = |n| Db.all_rows([Db.param_int(5), Db.param_int(2), Db.param_int(10), Db.param_int((n * 10))], "SELECT url FROM links WHERE created > $1 ORDER BY created * $2 DESC, url ASC LIMIT GREATEST($3::bigint, 0) OFFSET GREATEST($4::bigint, 0)", Db.field(Db.read_text, "url", Db.done))
+        \\q = |n| Db.all_rows([Db.param_int(5), Db.param_int(2), Db.param_int(10), Db.param_int((n * 10))], "<query IR>", "", Db.field(Db.read_text, "url", Db.done))
         \\
     );
     try checkQuery("q = links |> Db.sortBy .created |> Db.first\n",
-        \\q = Db.first_row([], "SELECT id, url, created, note FROM links ORDER BY created ASC LIMIT 1", Db.field(Db.read_text, "id", |punk_c1| Db.field(Db.read_text, "url", |punk_c2| Db.field(Db.read_int, "created", |punk_c3| Db.field(Db.read_nullable(Db.read_text), "note", |punk_c4| Db.done({ id: punk_c1, url: punk_c2, created: punk_c3, note: punk_c4 }))))))
+        \\q = Db.first_row([], "<query IR>", "", Db.field(Db.read_text, "id", |punk_c1| Db.field(Db.read_text, "url", |punk_c2| Db.field(Db.read_int, "created", |punk_c3| Db.field(Db.read_nullable(Db.read_text), "note", |punk_c4| Db.done({ id: punk_c1, url: punk_c2, created: punk_c3, note: punk_c4 }))))))
         \\
     );
 }
@@ -3678,18 +3695,18 @@ test "queries: a join is one SQL statement" {
         \\        |> Db.all
         \\
     ;
-    const out = punk.translateSqlReference(arena.allocator(), src, &diag, null) catch |err| {
+    const out = queryRocSnapshot(arena.allocator(), src, &diag) catch |err| {
         std.debug.print("error at {d}:{d}: {s}\n", .{ diag.line, diag.col, diag.message });
         return err;
     };
     const start = std.mem.find(u8, out, "q = ").?;
     try std.testing.expectEqualStrings(
-        \\q = |min| Db.all_rows([Db.param_text(min)], "SELECT t0.url AS url, t1.name AS name FROM links t0 JOIN users t1 ON t0.owner = t1.id WHERE t1.active AND t1.name > $1 ORDER BY t0.url ASC", Db.field(Db.read_text, "url", |punk_c1| Db.field(Db.read_text, "name", |punk_c2| Db.done({ url: punk_c1, name: punk_c2 }))))
+        \\q = |min| Db.all_rows([Db.param_text(min)], "<query IR>", "", Db.field(Db.read_text, "url", |punk_c1| Db.field(Db.read_text, "name", |punk_c2| Db.done({ url: punk_c1, name: punk_c2 }))))
         \\
     , out[start..]);
 }
 
-test "queries: generated SQL always parameterizes values" {
+test "queries: generated IR keeps values in parameters" {
     const sentinel = "SENTINEL_SQLI_DROP_TABLE";
     const cases = [_][]const u8{
         "q = links |> Db.filter (fn l = l.url == \"'; DROP TABLE links; -- SENTINEL_SQLI_DROP_TABLE\") |> Db.all\n",
@@ -3721,40 +3738,13 @@ test "queries: generated SQL always parameterizes values" {
     for (cases) |body| {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
+        const a = arena.allocator();
         var diag: punk.Diagnostic = .{};
-        const out = try punk.translate(arena.allocator(), try std.mem.concat(arena.allocator(), u8, &.{ head, body }), &diag);
-        // The SQL string literal inside Db.all_rows / Db.first_row / Db.exec_rows must
-        // contain `$1` and never contain the sentinel value.
-        const markers = [_][]const u8{ "Db.all_rows(", "Db.first_row(", "Db.changes(" };
-        var checked = false;
-        for (markers) |m| if (std.mem.find(u8, out, m)) |at| {
-            // Walk past the parameter list `[...]` to the SQL string literal.
-            var i = at + m.len;
-            var depth: usize = 0;
-            while (i < out.len) : (i += 1) {
-                if (out[i] == '"') {
-                    i += 1;
-                    while (i < out.len and out[i] != '"') : (i += 1) {
-                        if (out[i] == '\\') i += 1;
-                    }
-                } else if (out[i] == '[') {
-                    depth += 1;
-                } else if (out[i] == ']') {
-                    depth -= 1;
-                    if (depth == 0) break;
-                }
-            }
-            const sql_open = std.mem.findScalarPos(u8, out, i + 1, '"').?;
-            var sql_close = sql_open + 1;
-            while (sql_close < out.len and out[sql_close] != '"') : (sql_close += 1) {
-                if (out[sql_close] == '\\') sql_close += 1;
-            }
-            const sql = out[sql_open + 1 .. sql_close];
-            try std.testing.expect(std.mem.find(u8, sql, "$1") != null);
-            try std.testing.expect(std.mem.find(u8, sql, sentinel) == null);
-            checked = true;
-        };
-        try std.testing.expect(checked);
+        const source = try std.mem.concat(a, u8, &.{ head, body });
+        const translated = try punk.translateMapped(a, source, &diag, null);
+        try std.testing.expectEqual(@as(usize, 1), translated.queries.len);
+        try std.testing.expect(std.mem.find(u8, translated.roc, sentinel) != null);
+        try std.testing.expect(std.mem.find(u8, translated.queries[0].encoded, sentinel) == null);
     }
 }
 
@@ -3763,7 +3753,7 @@ fn queryOut(src: []const u8) ![]const u8 {
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     var diag: punk.Diagnostic = .{};
-    const out = punk.translateSqlReference(arena.allocator(), src, &diag, null) catch |err| {
+    const out = queryRocSnapshot(arena.allocator(), src, &diag) catch |err| {
         std.debug.print("error at {d}:{d}: {s}\n", .{ diag.line, diag.col, diag.message });
         return err;
     };
@@ -3782,7 +3772,7 @@ test "queries: a left join gives the other row as a Maybe" {
     );
     defer std.testing.allocator.free(out);
     try std.testing.expectEqualStrings(
-        \\q = Db.all_rows([], "SELECT t0.url AS url, t1.name AS name FROM links t0 LEFT JOIN users t1 ON t0.owner = t1.id WHERE t1.id IS NULL", Db.field(Db.read_text, "url", |punk_c1| Db.field(Db.read_nullable(Db.read_text), "name", |punk_c2| Db.done({ url: punk_c1, name: punk_c2 }))))
+        \\q = Db.all_rows([], "<query IR>", "", Db.field(Db.read_text, "url", |punk_c1| Db.field(Db.read_nullable(Db.read_text), "name", |punk_c2| Db.done({ url: punk_c1, name: punk_c2 }))))
         \\
     , out);
 }
@@ -3800,7 +3790,7 @@ test "queries: groupBy with count, sum, min, max and avg" {
     );
     defer std.testing.allocator.free(out);
     try std.testing.expectEqualStrings(
-        \\q = |host| Db.all_rows([Db.param_text(host)], "SELECT owner, COUNT(*) AS n, MIN(url) AS first FROM links WHERE url <> $1 GROUP BY owner ORDER BY COUNT(*) DESC", Db.field(Db.read_text, "owner", |punk_c1| Db.field(Db.read_int, "n", |punk_c2| Db.field(Db.read_text, "first", |punk_c3| Db.done({ owner: punk_c1, n: punk_c2, first: punk_c3 })))))
+        \\q = |host| Db.all_rows([Db.param_text(host)], "<query IR>", "", Db.field(Db.read_text, "owner", |punk_c1| Db.field(Db.read_int, "n", |punk_c2| Db.field(Db.read_text, "first", |punk_c3| Db.done({ owner: punk_c1, n: punk_c2, first: punk_c3 })))))
         \\
     , out);
 }
@@ -3821,7 +3811,7 @@ test "queries: groupBy on a join, and filters of groups (HAVING)" {
     );
     defer std.testing.allocator.free(out);
     try std.testing.expectEqualStrings(
-        \\q = |least| Db.all_rows([Db.param_int(least), Db.param_text("root"), Db.param_text("x")], "SELECT t1.name AS name, COUNT(*) AS n, MAX(t0.url) AS last FROM links t0 JOIN users t1 ON t0.owner = t1.id WHERE t1.active GROUP BY t1.name HAVING COUNT(*) >= $1 AND (t1.name <> $2 OR MAX(t0.url) = $3) ORDER BY t1.name ASC", Db.field(Db.read_text, "name", |punk_c1| Db.field(Db.read_int, "n", |punk_c2| Db.field(Db.read_text, "last", |punk_c3| Db.done({ name: punk_c1, n: punk_c2, last: punk_c3 })))))
+        \\q = |least| Db.all_rows([Db.param_int(least), Db.param_text("root"), Db.param_text("x")], "<query IR>", "", Db.field(Db.read_text, "name", |punk_c1| Db.field(Db.read_int, "n", |punk_c2| Db.field(Db.read_text, "last", |punk_c3| Db.done({ name: punk_c1, n: punk_c2, last: punk_c3 })))))
         \\
     , out);
 }
@@ -4071,7 +4061,7 @@ test "fixes: the cases fuzzing found are translated or refused, and formatted" {
     }
 }
 
-test "query IR: direct queries preserve canonical encoding and SQL" {
+test "query IR: direct queries preserve canonical encoding" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var diag: punk.Diagnostic = .{};
@@ -4180,19 +4170,12 @@ test "query IR: direct queries preserve canonical encoding and SQL" {
     ;
     const result = try punk.usesWith(arena.allocator(), source, &diag, null);
     var cases = std.mem.tokenizeScalar(u8, @embedFile("query-ir-direct.tsv"), '\n');
-    var sql_only: usize = 0;
     for (result.queries) |emitted| {
-        const encoded = emitted.encoded orelse {
-            sql_only += 1;
-            continue;
-        };
         const line = cases.next() orelse return error.TestUnexpectedResult;
         const separator = std.mem.indexOfScalar(u8, line, '\t').?;
-        try std.testing.expectEqualStrings(line[0..separator], encoded);
-        try std.testing.expectEqualStrings(line[separator + 1 ..], emitted.sql);
+        try std.testing.expectEqualStrings(line[0..separator], emitted.encoded);
     }
     try std.testing.expectEqual(null, cases.next());
-    try std.testing.expectEqual(@as(usize, 0), sql_only);
     const a = arena.allocator();
     const app = try std.mem.concat(a, u8, &.{
         "app [main] { Platform: platform \"p.roc\" }",
@@ -4306,17 +4289,13 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
     try std.testing.expectEqual(@as(usize, 4), encoded.len);
     const queries = project.queries;
     try std.testing.expectEqual(@as(usize, 5), queries.len);
-    try std.testing.expectEqualStrings("SELECT id, title FROM notes", queries[0].sql);
-    try std.testing.expectEqualStrings("DELETE FROM notes WHERE id = $1", queries[1].sql);
-    try std.testing.expectEqualStrings(queries[0].encoded.?, queries[2].encoded.?);
-    try std.testing.expectEqualStrings("SELECT id, title FROM notes LIMIT 1", queries[3].sql);
+    try std.testing.expectEqualStrings(queries[0].encoded, queries[2].encoded);
     try std.testing.expectEqualStrings("app/Notes.punk", queries[4].file);
     try std.testing.expectEqual(std.mem.count(u8, notes, "\n") + 3, queries[4].line);
-    try std.testing.expectEqualStrings(queries[4].encoded.?, encoded[3].string);
+    try std.testing.expectEqualStrings(queries[4].encoded, encoded[3].string);
     try std.testing.expectEqualStrings(
         \\{"version":1,"operation":"select","table":"notes","columns":["id","title"],"first":false,"plan":{"projection":[{"alias":"value","expression":{"binary":{"op":"concat","left":{"column":"title"},"right":{"parameter":{"slot":1,"type":"str","nullable":false}}}}}],"joins":[],"filters":[],"having":[],"orders":[]}}
     , encoded[3].string);
-    try std.testing.expectEqualStrings("SELECT title || $1 AS value FROM notes", queries[4].sql);
     try std.testing.expectEqualStrings(
         \\{"version":1,"operation":"select","table":"notes","columns":["id","title"],"first":false}
     , encoded[0].string);
@@ -7756,12 +7735,12 @@ test "a column named as a word Roc reserves keeps its name in SQL" {
     defer arena.deinit();
     const a = arena.allocator();
     var diag: punk.Diagnostic = .{};
-    const out = punk.translateSqlReference(a, v1, &diag, null) catch |err| {
+    const out = queryRocSnapshot(a, v1, &diag) catch |err| {
         std.debug.print("{d}:{d} {s}\n", .{ diag.line, diag.col, diag.message });
         return err;
     };
     // Roc's field is `match_`, the column stays `match`.
-    try std.testing.expect(std.mem.find(u8, out, "\"SELECT name, match FROM deps WHERE match = $1 ORDER BY match ASC\", Q.field(Q.read_text, \"name\", |punk_c1| Q.field(Q.read_text, \"match\", |punk_c2| Q.done({ name: punk_c1, match_: punk_c2 })))") != null);
+    try std.testing.expect(std.mem.find(u8, out, "\"<query IR>\", \"\", Q.field(Q.read_text, \"name\", |punk_c1| Q.field(Q.read_text, \"match\", |punk_c2| Q.done({ name: punk_c1, match_: punk_c2 })))") != null);
     try std.testing.expect(std.mem.find(u8, out, "Dep : { name : Str, match_ : Str }") != null);
     const s1 = try schemaOf(a, v1, null);
     try std.testing.expect(std.mem.find(u8, s1, "    match text NOT NULL\n") != null);

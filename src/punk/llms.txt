@@ -665,6 +665,7 @@ types), and then for every definition too. A syntax error the parser finds
 | `P503` | a `server` app with an inline `app [...]` header has no `punk.toml` next to it (ADR 0012): apply the fix to create a minimal zero-capability `punk.toml`, or run `punk check --schema <file>` |
 | `P504` | a Postgres query needs an IR entry in `.punk/capabilities.json`. Run `punk check --schema` on the app's entry file |
 | `P505` | there is a `capabilities.json` in both places: `.punk/capabilities.json` and the old one next to the app. Delete the old one (or run `punk check --schema`) |
+| `P506` | the compiler could not render the app's Postgres queries. Check the installed renderer and run `punk review --queries` to inspect the manifest |
 | `P601` | the module imports the tui platform's `View`, which was removed in v0.1.11. Write the view as an `Element msg` with `Platform.Element`; the message says what each `View` function becomes |
 | `P602` | the file calls an import by its last part (`Element.text`) without `as`. Write `import Platform.Element as Element`; the fix does it, and `punk fix` does it for the whole app |
 | `P603` | a warning: `capabilities.json` is in its old place next to the app. Run `punk check --schema`, which moves it to `.punk/capabilities.json`; the old place stops working in the next release |
@@ -1209,7 +1210,7 @@ Db.run! : Db.Query a => Result a _ -- errors: PgErr { code, message }, RowErr St
 Db.runAs! : user -> Db.Query a => Result a _ -- as the user, for the policies; 42501 when one refuses
 Db.transaction! : ({} => Result a e) => Result a e -- Ok commits, Err rolls back
 Db.transactionAs! : user -> ({} => Result a e) => Result a e
-Db.toSql : Db.Query a -> Str -- the compiler's SQL for comparison
+Db.toSql : Db.Query a -> Str -- the Postgres renderer's SQL template, with placeholders
 ```
 
 Joins, sorting and paging stay one SQL statement. The steps come in this

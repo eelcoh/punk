@@ -113,7 +113,8 @@ characters, `punk.toml` is shorter, and Postgres runs the typed queries that
 - **Postgres pagination follows Elm ([#309](https://github.com/eelcoh/punk/issues/309)).** `Db.take` with a nonpositive count gives an empty list. `Db.drop` with a nonpositive count leaves the rows intact.
 - **Query IR covers joins and grouped queries ([#348](https://github.com/eelcoh/punk/pull/348)).** The compiler records these queries as typed data in `capabilities.json`.
 - **Postgres validates query IR at startup ([#346](https://github.com/eelcoh/punk/issues/346)).** Invalid query IR in `capabilities.json` stops the server with `P0502`, including when the database grants are managed separately.
-- **Postgres executes query IR ([#346](https://github.com/eelcoh/punk/issues/346)).** The server and simulations use the SQL rendered at startup for queries with an IR encoding. A stale manifest fails compilation with `P504`. Run `punk check --schema` after changing a query so the next build includes its IR.
+- **Postgres executes query IR ([#346](https://github.com/eelcoh/punk/issues/346)).** The server and simulations use the SQL rendered at startup from the compiler's query IR. A stale manifest fails compilation with `P504`. Run `punk check --schema` after changing a query so the next build includes its IR.
+- **Keep pure SQL inspection after removing compiler SQL emission ([#346](https://github.com/eelcoh/punk/issues/346)).** `Db.toSql` returns the SQL from the same Postgres IR renderer used at startup and by `punk review --queries`.
 - **Review rendered Postgres queries.** `punk review --queries src/Main.punk` prints each query IR and the SQL the Postgres host renders from it.
 
 ### TUI

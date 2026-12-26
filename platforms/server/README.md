@@ -363,6 +363,8 @@ Hand-wired hosts must call `with_capabilities_json` with the generated
 manifest to execute compiled query IR.
 Run `punk check --schema` after changing a query so the next build includes
 its IR in `capabilities.json`. A stale manifest fails compilation with `P504`.
+Use the pure `Db.toSql query` in a test or log, or `punk review --queries
+src/Main.punk` to see the rendered SQL for the app.
 
 **TLS.** The connection string decides, as with libpq: `sslmode=disable`,
 `prefer` or `require` (also `verify-ca` and `verify-full`). Without

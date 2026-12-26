@@ -805,9 +805,17 @@ fn queryColumns(a: Allocator, table: *const Table) Allocator.Error![]const []con
     return columns;
 }
 
-fn planProjection(a: Allocator, shape: Shape) Allocator.Error!?[]const OutputIr {
+fn planProjection(a: Allocator, table: *const Table, shape: Shape) Allocator.Error!?[]const OutputIr {
     const outputs = switch (shape) {
-        .row => return null,
+        .row => {
+            const projection = try a.alloc(OutputIr, table.columns.len);
+            for (projection, table.columns) |*output, column| {
+                const expression = try a.create(ExpressionIr);
+                expression.* = .{ .column = column.plain };
+                output.* = .{ .alias = column.plain, .expression = expression };
+            }
+            return projection;
+        },
         .single => |output| &[_]Shape.Out{output},
         .record => |fields| fields,
     };
@@ -971,7 +979,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     // The conditions of the joins first: a map reads the rows they give.
     for (joins.items, 2..) |j, n| _ = try rowLambda(e, j.arg, j.name, n);
 
-    const capture_plan = joins.items.len > 0 or group_by != null;
+    var capture_plan = joins.items.len > 0 or group_by != null;
     var plan_joins: std.ArrayList(JoinIr) = .empty;
     var plan_filters: std.ArrayList(PredicateIr) = .empty;
     var plan_havings: std.ArrayList(PredicateIr) = .empty;
@@ -994,10 +1002,22 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
 
     var sql: std.ArrayList(u8) = .empty;
     var shape: Shape = .row;
+    var projection: ?[]const ReadProjection = null;
     var assignments: ?UpdateIr = null;
+    const sort_keys = try a.alloc(RowLambda, sorts.items.len);
     switch (m) {
         .all, .first => {
-            if (map) |s| shape = try mapShape(e, sources.items, s.arg, params, group);
+            if (map) |s| {
+                shape = try mapShape(e, sources.items, s.arg, params, group);
+                if (!capture_plan) {
+                    projection = try readProjection(e, table, shape);
+                    capture_plan = shape != .row and projection == null;
+                }
+            }
+            for (sort_keys, sorts.items) |*key, s| {
+                key.* = try rowLambda(e, s.arg, s.name, if (group != null) 2 else sources.items.len);
+                capture_plan = capture_plan or directSortColumn(table, key.*) == null;
+            }
             try sql.appendSlice(a, "SELECT ");
             switch (shape) {
                 .row => for (table.columns, 0..) |c, i| {
@@ -1072,10 +1092,6 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         }
     }
     var read_orders: std.ArrayList(ReadOrder) = .empty;
-    const projection = if (map != null and sources.items.len == 1 and group == null)
-        try readProjection(e, table, shape)
-    else
-        null;
     const supported_map = map != null and (shape == .row or projection != null);
     const simple_read = steps.items.len == sorts.items.len + @as(usize, @intFromBool(take != null)) + @as(usize, @intFromBool(drop != null)) + direct_filters.items.len + @intFromBool(supported_map);
     if (sorts.items.len > 0) {
@@ -1086,18 +1102,15 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         while (i > 0) {
             i -= 1;
             const s = sorts.items[i];
-            const lam = try rowLambda(e, s.arg, s.name, if (group != null) 2 else sources.items.len);
+            const lam = sort_keys[i];
             var q: Sql = .{ .e = e, .table = table, .row = null, .out = &sql, .params = params, .bound = if (group != null) &.{} else try bind(a, sources.items, lam.rows), .group = try groupFor(a, group, sources.items, lam.rows) };
             const previous_params = params.items.len;
             const ty = try q.expr(lam.body, null, 0);
             if (ty.base == .bool) return e.errAtRule(exprText(s.arg) orelse lam.at, .query_type, "a sort key is a Str, an Int or a Float: Bool has no order in Elm");
             if (ty.base == .json) return e.errAtRule(exprText(s.arg) orelse lam.at, .query_type, "a sort key is a Str, an Int or a Float: JSON has no order");
-            if (simple_read and lam.body.* == .field) {
-                const field = lam.body.field;
-                if (q.boundOf(field.target)) |bound| {
-                    if (bound.table.column(field.name)) |column| {
-                        try read_orders.append(a, .{ .column = column.plain, .descending = s.kind == .sortByDescending });
-                    }
+            if (simple_read and !capture_plan) {
+                if (directSortColumn(table, lam)) |column| {
+                    try read_orders.append(a, .{ .column = column, .descending = s.kind == .sortByDescending });
                 }
             }
             if (capture_plan) {
@@ -1130,7 +1143,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     const complete_plan = capture_plan and plan_joins.items.len == joins.items.len and
         plan_filters.items.len == filters.items.len and plan_havings.items.len == havings.items.len and
         plan_orders.items.len == sorts.items.len and (group == null or group.?.expression != null);
-    const plan_projection = if (complete_plan) try planProjection(a, shape) else null;
+    const plan_projection = if (complete_plan) try planProjection(a, table, shape) else null;
     const offset_slot = if (drop != null) params.items.len else null;
     const encoded = if (plan_projection) |outputs| try std.json.Stringify.valueAlloc(a, .{
         .version = @as(u8, 1),
@@ -1334,6 +1347,15 @@ fn expressionTooDeep(e: *Emitter, body: *Expr) Error {
 }
 
 /// The number of `Db.take` or `Db.drop`, a parameter.
+fn directSortColumn(table: *const Table, key: RowLambda) ?[]const u8 {
+    if (key.body.* != .field) return null;
+    const field = key.body.field;
+    const row = key.rows[0] orelse return null;
+    const target = unparen(field.target);
+    if (target.* != .ident or !std.mem.eql(u8, target.ident, row)) return null;
+    return (table.column(field.name) orelse return null).plain;
+}
+
 fn countParam(e: *Emitter, s: Step, sql: *std.ArrayList(u8), params: *std.ArrayList(Param)) Error!void {
     const ty: ColType = .{ .base = .int };
     try checkLiteral(e, s.arg, ty, try std.fmt.allocPrint(e.a, "the number of {s}", .{s.name}));
@@ -1540,10 +1562,7 @@ fn mapOut(e: *Emitter, table: *const Table, bound: []const Bound, scope: ?*const
     var q: Sql = .{ .e = e, .table = table, .row = null, .out = &out, .params = params, .bound = bound, .group = scope };
     const previous_params = params.items.len;
     const ty = try q.expr(value, null, 0);
-    const expression = if (scope != null or bound.len > 1)
-        try captureExpression(&q, value, previous_params)
-    else
-        null;
+    const expression = try captureExpression(&q, value, previous_params);
     return .{ .field = field, .sql = out.items, .plain = try tr.snakeCase(a, field), .ty = ty, .expression = expression };
 }
 
@@ -2485,4 +2504,42 @@ fn mentionsBlock(b: *const Block, name: []const u8) bool {
     };
     if (b.result) |r| return mentions(r, name);
     return false;
+}
+
+test "computed single-table reads have query IR" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var diag: tr.Diagnostic = .{};
+    const source =
+        \\module Queries exposing (Item)
+        \\
+        \\import Platform.Db as Db
+        \\
+        \\type alias Item =
+        \\    { id : Int, score : Int }
+        \\
+        \\table items : Item
+        \\    key id
+        \\    read everyone
+        \\    insert everyone
+        \\    update everyone
+        \\    delete everyone
+        \\
+        \\mapped delta = items |> Db.map (fn item = item.score + delta) |> Db.all
+        \\ordered = items |> Db.sortBy (fn item = -item.score) |> Db.all
+        \\direct = items |> Db.sortBy (fn item = item.score) |> Db.all
+        \\
+    ;
+    const mapped = tr.translateMapped(arena.allocator(), source, &diag, null) catch |err| {
+        std.debug.print("{d}:{d} {s}\n", .{ diag.line, diag.col, diag.message });
+        return err;
+    };
+    try std.testing.expectEqual(@as(usize, 3), mapped.queries.len);
+    const projection = mapped.queries[0].encoded orelse return error.TestUnexpectedResult;
+    const ordered = mapped.queries[1].encoded orelse return error.TestUnexpectedResult;
+    const direct = mapped.queries[2].encoded orelse return error.TestUnexpectedResult;
+    try std.testing.expect(std.mem.find(u8, projection, "\"plan\":{\"projection\":[{\"alias\":\"value\",\"expression\":{\"binary\":{\"op\":\"add\"") != null);
+    try std.testing.expect(std.mem.find(u8, ordered, "\"projection\":[{\"alias\":\"id\",\"expression\":{\"column\":\"id\"}},{\"alias\":\"score\",\"expression\":{\"column\":\"score\"}}]") != null);
+    try std.testing.expect(std.mem.find(u8, ordered, "\"op\":\"negate\"") != null);
+    try std.testing.expect(std.mem.find(u8, direct, "\"plan\"") == null);
 }

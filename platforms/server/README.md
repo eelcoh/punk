@@ -926,3 +926,39 @@ them, enforces timeouts and response size caps, and grants only the allowed
 ports plus DNS in `Lockdown`. In `expect!` tests and `simulations`, stub
 responses with `Sim.httpReply!` and inject outages with `Sim.down! HttpClient`.
 
+#### Authenticate an outbound request
+
+Read the credential with a startup decoder such as
+`Config.secret "API_KEY"`. Use the opaque `HttpClient.Header` constructors
+when adding fields to an existing request.
+
+```punk
+HttpClient.sendWithHeaders!
+    [ HttpClient.secretHeader "Authorization" "Bearer " config.apiKey
+    , HttpClient.textHeader "Accept" "application/json"
+    ]
+    request
+```
+
+Add the destination to the app's HTTP allow-list and bind the setting to
+that exact HTTPS origin.
+
+```toml
+[capabilities.http]
+allow = ["https://api.example.com"]
+
+[capabilities.http.secret-origins]
+API_KEY = ["https://api.example.com"]
+```
+
+Generate `.punk/capabilities.json` with `punk check --schema`, then review
+the new grant in `punk review`. The client checks the setting and origin
+before building the wire request. It rejects duplicate field names that
+involve a secret header. A request to a new destination after a redirect
+must pass its own origin check.
+
+In a simulation, register a reply with `Sim.httpReply!` and check for the
+credential field with `Sim.hasSecretHeader! Get url "Authorization"`.
+The assertion uses the last stubbed request for that method and URL and
+sees only the field name.
+

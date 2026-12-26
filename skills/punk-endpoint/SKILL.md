@@ -60,3 +60,13 @@ from `(Http.method req, Http.segments req)`. Models to copy from are
   you don't need.
 - Keep SQL out of strings. Use the query language, and `Sql.query` with
   parameters only for what it can't do (see `llms.txt`).
+
+## Outbound API credentials
+
+Read the setting with `Config.secret` and pass
+`HttpClient.secretHeader "Authorization" "Bearer " config.apiKey` in the
+list given to `HttpClient.sendWithHeaders!`. The prefix is public.
+Name the exact HTTPS destination in `[capabilities.http] allow` and
+`[capabilities.http.secret-origins]` for that setting when requesting
+a grant. Stub the reply with `Sim.httpReply!` and verify the field name
+with `Sim.hasSecretHeader!`.

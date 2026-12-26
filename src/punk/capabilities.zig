@@ -152,6 +152,7 @@ const platform_functions = [_]struct { module: []const u8, member: ?[]const u8, 
     .{ .module = "Mongo", .member = "delete!", .kind = .mongo },
     .{ .module = "Mongo", .member = "transaction!", .kind = .mongo },
     .{ .module = "HttpClient", .member = "send!", .kind = .http },
+    .{ .module = "HttpClient", .member = "sendWithHeaders!", .kind = .http },
     .{ .module = "HttpClient", .member = "get!", .kind = .http },
     .{ .module = "HttpClient", .member = "post!", .kind = .http },
     // The browser platform's requests (ADR 0030); the server's `Http` is
@@ -328,8 +329,10 @@ const Walker = struct {
             };
         } else if (std.mem.eql(u8, resolved.member, "get!") or std.mem.eql(u8, resolved.member, "post!")) {
             url_expr = args[0];
-        } else if (std.mem.eql(u8, resolved.member, "send!")) {
-            var a0: *const Expr = args[0];
+        } else if (std.mem.eql(u8, resolved.member, "send!") or std.mem.eql(u8, resolved.member, "sendWithHeaders!")) {
+            const request_index: usize = if (std.mem.eql(u8, resolved.member, "send!")) 0 else 1;
+            if (request_index >= args.len) return;
+            var a0: *const Expr = args[request_index];
             while (a0.* == .paren) a0 = a0.paren;
             if (a0.* == .record) {
                 for (a0.record.fields) |field| {
@@ -859,8 +862,11 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         return m;
     }
     if (secret_origins_line) |line| {
-        if (!std.mem.eql(u8, m.platform orelse "", "server")) {
-            return invalid(problem, line, "[capabilities.http.secret-origins] is only for a server app");
+        // A manifest without [app] is also used with an explicit server app header.
+        if (m.platform) |platform| {
+            if (!std.mem.eql(u8, platform, "server")) {
+                return invalid(problem, line, "[capabilities.http.secret-origins] is only for a server app");
+            }
         }
         m.http_secret_origins = try parseHttpSecretOrigins(a, doc, m, problem);
     }

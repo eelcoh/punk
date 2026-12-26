@@ -102,7 +102,8 @@ def check_build_manifest(punk):
             if result.returncode == 0 or "P504:" not in result.stdout or "Store.punk" not in result.stdout:
                 raise SystemExit(f"punk {command} did not report the missing query IR in Store:\n{result.stdout}")
         subprocess.run([punk, "check", "--schema", "src/Main.punk"], cwd=app, check=True)
-        subprocess.run([punk, "check", "src/Main.punk"], cwd=app, check=True)
+        # Run the pure Db.toSql expectation with the regenerated IR.
+        subprocess.run([punk, "test", "src/Main.punk"], cwd=app, check=True)
 
 
 def app_of(project):

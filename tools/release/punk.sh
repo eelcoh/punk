@@ -42,6 +42,29 @@ run_project() {
     fi
     exec "$prefix/libexec/punk-project" "$compiler" "$@"
 }
+# Resolve directory and file symlinks so Roc sees one canonical spelling for
+# the entry file and its sibling modules (e.g. macOS /var -> /private/var, #505).
+real_path() {
+    p=$1
+    n=0
+    while [ -L "$p" ] && [ "$n" -lt 40 ]; do
+        link=$(readlink "$p")
+        case "$link" in
+            /*) p=$link ;;
+            *) p=$(dirname "$p")/$link ;;
+        esac
+        n=$((n + 1))
+    done
+    case "$p" in
+        /*) d=$(dirname "$p") ;;
+        *) d=$(dirname "./$p") ;;
+    esac
+    if [ -d "$d" ]; then
+        (cd "$d" 2>/dev/null && printf '%s/%s\n' "$(pwd -P)" "$(basename "$p")") || printf '%s\n' "$1"
+    else
+        printf '%s\n' "$1"
+    fi
+}
 case "${1:-}" in
     -h | --help | help)
         if [ "$#" -eq 1 ]; then
@@ -112,6 +135,11 @@ Usage: punk run [-- ARGS...]    Run the app from punk.toml
        punk run FILE.punk [ARGS...]
 EOF
                 exit 0 ;;
+            *:*.punk)
+                shift
+                f=$(real_path "$1")
+                shift
+                exec "$compiler" run "$f" "$@" ;;
         esac ;;
     build)
         case "$#:${2:-}" in
@@ -124,11 +152,28 @@ Usage: punk build               Build the app into build/<app-name>
        punk build [--output=PATH] FILE.punk
 EOF
                 exit 0 ;;
+            *)
+                replaced=no
+                for arg do
+                    shift
+                    case "$replaced:$arg" in
+                        no:*.punk) set -- "$@" "$(real_path "$arg")"; replaced=yes ;;
+                        *) set -- "$@" "$arg" ;;
+                    esac
+                done ;;
         esac ;;
     test)
         if [ "$#" -eq 1 ]; then
             run_project test
-        fi ;;
+        fi
+        replaced=no
+        for arg do
+            shift
+            case "$replaced:$arg" in
+                no:*.punk) set -- "$@" "$(real_path "$arg")"; replaced=yes ;;
+                *) set -- "$@" "$arg" ;;
+            esac
+        done ;;
     version | --version)
         if [ -f "$prefix/VERSION" ]; then
             echo "punk-lang $(cat "$prefix/VERSION")"
@@ -161,15 +206,23 @@ EOF
                 *.punk) file=$arg ;;
             esac
         done
-        if [ "$schema" = no ] && [ -n "$file" ] && [ -x "$prefix/libexec/punk-project" ]; then
-            main=$("$prefix/libexec/punk-project" "$compiler" main-of "$file" 2>/dev/null) || main=$file
-            if [ -n "$main" ] && [ "$main" != "$file" ]; then
-                if [ "$json" = no ]; then
-                    echo "punk: $file is a module of the app $main; checking the app, with $file in it" >&2
+        if [ -n "$file" ]; then
+            real_file=$(real_path "$file")
+            target=$real_file
+            if [ "$schema" = no ] && [ -x "$prefix/libexec/punk-project" ]; then
+                main=$("$prefix/libexec/punk-project" "$compiler" main-of "$file" 2>/dev/null) || main=$file
+                real_main=$(real_path "$main")
+                if [ -n "$main" ] && [ "$real_main" != "$real_file" ]; then
+                    if [ "$json" = no ]; then
+                        echo "punk: $file is a module of the app $main; checking the app, with $file in it" >&2
+                    fi
+                    target=$real_main
                 fi
+            fi
+            if [ "$target" != "$file" ]; then
                 for arg do
                     shift
-                    if [ "$arg" = "$file" ]; then set -- "$@" "$main"; else set -- "$@" "$arg"; fi
+                    if [ "$arg" = "$file" ]; then set -- "$@" "$target"; else set -- "$@" "$arg"; fi
                 done
             fi
         fi ;;

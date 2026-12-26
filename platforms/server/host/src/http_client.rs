@@ -493,7 +493,9 @@ pub fn resolve_secret_headers<'request, 'settings>(
     secrets
         .iter()
         .map(|header| {
-            let value = setting(&header.setting)
+            let value = (!header.setting.is_empty())
+                .then(|| setting(&header.setting))
+                .flatten()
                 .filter(|value| !value.is_empty())
                 .ok_or_else(|| {
                     HttpError::new(
@@ -522,8 +524,13 @@ pub fn resolve_secret_headers<'request, 'settings>(
 /// `Err(HttpError { code: "not_allowed", .. })`; setting `down` returns `code = "network"`.
 #[derive(Clone, Default)]
 pub struct SimHttpClient {
-    replies: Arc<Mutex<HashMap<(String, String), OutboundResponse>>>,
+    replies: Arc<Mutex<HashMap<(String, String), SimReply>>>,
     down: Arc<AtomicBool>,
+}
+
+struct SimReply {
+    response: OutboundResponse,
+    secret_headers: Vec<String>,
 }
 
 impl SimHttpClient {
@@ -537,12 +544,32 @@ impl SimHttpClient {
 
     pub fn set_reply(&self, method: &str, url: &str, response: OutboundResponse) {
         let mut map = self.replies.lock().unwrap_or_else(|e| e.into_inner());
-        map.insert((method.to_ascii_uppercase(), url.to_owned()), response);
+        map.insert(
+            (method.to_ascii_uppercase(), url.to_owned()),
+            SimReply {
+                response,
+                secret_headers: Vec::new(),
+            },
+        );
     }
-}
 
-impl HttpClient for SimHttpClient {
-    fn send(&self, request: &OutboundRequest) -> Result<OutboundResponse, HttpError> {
+    /// Whether the last stubbed response for this method and URL was sent a named secret field.
+    pub fn has_secret_header(&self, method: &str, url: &str, name: &str) -> bool {
+        let map = self.replies.lock().unwrap_or_else(|e| e.into_inner());
+        map.get(&(method.to_ascii_uppercase(), url.to_owned()))
+            .is_some_and(|reply| {
+                reply
+                    .secret_headers
+                    .iter()
+                    .any(|header| header.eq_ignore_ascii_case(name))
+            })
+    }
+
+    fn reply(
+        &self,
+        request: &OutboundRequest,
+        secrets: &[SecretHeader],
+    ) -> Result<OutboundResponse, HttpError> {
         if self.down.load(Ordering::SeqCst) {
             return Err(HttpError::new(
                 "network",
@@ -551,9 +578,9 @@ impl HttpClient for SimHttpClient {
         }
         // Validate URL format in Sim too so malformed URLs fail identically to production.
         let _ = parse_url(&request.url)?;
-        let map = self.replies.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self.replies.lock().unwrap_or_else(|e| e.into_inner());
         let key = (request.method.to_ascii_uppercase(), request.url.clone());
-        map.get(&key).cloned().ok_or_else(|| {
+        let reply = map.get_mut(&key).ok_or_else(|| {
             HttpError::new(
                 "not_allowed",
                 format!(
@@ -561,7 +588,34 @@ impl HttpClient for SimHttpClient {
                     key.0, key.1
                 ),
             )
-        })
+        })?;
+        reply.secret_headers = secrets.iter().map(|header| header.name.clone()).collect();
+        Ok(reply.response.clone())
+    }
+}
+
+impl HttpClient for SimHttpClient {
+    fn send(&self, request: &OutboundRequest) -> Result<OutboundResponse, HttpError> {
+        self.reply(request, &[])
+    }
+
+    fn send_with_secrets<'a>(
+        &self,
+        request: &OutboundRequest,
+        secrets: &[SecretHeader],
+        setting: &dyn Fn(&str) -> Option<&'a str>,
+    ) -> Result<OutboundResponse, HttpError> {
+        if !secrets.is_empty() {
+            if parse_url(&request.url)?.origin.scheme != Scheme::Https {
+                return Err(HttpError::new(
+                    "not_allowed",
+                    "outbound secret headers require HTTPS",
+                ));
+            }
+            validate_headers(&request.headers)?;
+            let _ = resolve_secret_headers(&request.headers, secrets, setting)?;
+        }
+        self.reply(request, secrets)
     }
 }
 
@@ -679,6 +733,43 @@ mod tests {
         ] {
             assert!(parse_origin(bad).is_err(), "expected error for {bad:?}");
         }
+    }
+
+    #[test]
+    fn simulated_secret_headers_expose_only_their_names() {
+        let url = "https://api.example.com";
+        let client = SimHttpClient::new();
+        client.set_reply(
+            "GET",
+            url,
+            OutboundResponse {
+                status: 201,
+                headers: vec![],
+                body: vec![],
+            },
+        );
+        let request = OutboundRequest {
+            method: "GET".into(),
+            url: url.into(),
+            headers: vec![("X-Plain".into(), "visible".into())],
+            body: vec![],
+        };
+        let headers = [SecretHeader {
+            name: "Authorization".into(),
+            prefix: "Bearer ".into(),
+            setting: "API_KEY".into(),
+        }];
+        assert!(!client.has_secret_header("GET", url, "Authorization"));
+        client
+            .send_with_secrets(&request, &headers, &|_| Some("synthetic-value"))
+            .unwrap();
+        assert!(client.has_secret_header("get", url, "AUTHORIZATION"));
+        assert!(!client.has_secret_header("GET", url, "X-Plain"));
+        assert!(!client.has_secret_header("GET", url, "API_KEY"));
+        assert!(!client.has_secret_header("GET", url, "synthetic-value"));
+
+        client.send(&request).unwrap();
+        assert!(!client.has_secret_header("GET", url, "Authorization"));
     }
 
     #[test]

@@ -65,7 +65,7 @@ Adopt **Option A** for both:
 
 ## Amendment for secret request headers
 
-- **Status**: Proposed (2026-12-26, [#362](https://github.com/eelcoh/punk/issues/362))
+- **Status**: Accepted (2026-12-26, [#362](https://github.com/eelcoh/punk/issues/362))
 - **Context**: Server HTTP egress and secret handling (security model T3, T5 and T7)
 
 ### Context

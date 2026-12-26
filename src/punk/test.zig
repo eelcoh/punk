@@ -4303,7 +4303,7 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
     const project = try mod.capabilitiesAt(a, "app/main.punk", app, null, &diag, &file, .{ .ctx = @ptrCast(@constCast(&project_files)), .read = Files.read });
     const parsed = try std.json.parseFromSlice(std.json.Value, a, project.json, .{});
     const encoded = parsed.value.object.get("postgres_query_ir").?.array.items;
-    try std.testing.expectEqual(@as(usize, 3), encoded.len);
+    try std.testing.expectEqual(@as(usize, 4), encoded.len);
     const queries = project.queries;
     try std.testing.expectEqual(@as(usize, 5), queries.len);
     try std.testing.expectEqualStrings("SELECT id, title FROM notes", queries[0].sql);
@@ -4312,7 +4312,10 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
     try std.testing.expectEqualStrings("SELECT id, title FROM notes LIMIT 1", queries[3].sql);
     try std.testing.expectEqualStrings("app/Notes.punk", queries[4].file);
     try std.testing.expectEqual(std.mem.count(u8, notes, "\n") + 3, queries[4].line);
-    try std.testing.expectEqual(null, queries[4].encoded);
+    try std.testing.expectEqualStrings(queries[4].encoded.?, encoded[3].string);
+    try std.testing.expectEqualStrings(
+        \\{"version":1,"operation":"select","table":"notes","columns":["id","title"],"first":false,"plan":{"projection":[{"alias":"value","expression":{"binary":{"op":"concat","left":{"column":"title"},"right":{"parameter":{"slot":1,"type":"str","nullable":false}}}}}],"joins":[],"filters":[],"having":[],"orders":[]}}
+    , encoded[3].string);
     try std.testing.expectEqualStrings("SELECT title || $1 AS value FROM notes", queries[4].sql);
     try std.testing.expectEqualStrings(
         \\{"version":1,"operation":"select","table":"notes","columns":["id","title"],"first":false}
@@ -5022,6 +5025,82 @@ test "packages: a source directory places the header and rebases local dependenc
     const escaping = (try mod.packageMain(a, "[package]\nsource-dir = \"../elsewhere\"\nexposes = [\"Greeting\"]\n")).?;
     try std.testing.expect(escaping == .problem);
     try std.testing.expect(std.mem.startsWith(u8, escaping.problem.message, "source-dir must be a directory relative to the project"));
+}
+
+test "packages: test/ sibling imports stay in test/ while source-dir resolves from source-dir (#484)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const manifest =
+        \\[package]
+        \\name = "tokens"
+        \\version = "1.0.0"
+        \\source-dir = "src"
+        \\exposes = ["Jwt"]
+        \\
+    ;
+    const header = (try mod.packageMain(a, manifest)).?.header.text;
+    const vectors_src = "module Vectors exposing (sample)\n\nsample : Str\nsample = \"ok\"\n";
+    const helper_src = "module Helper exposing (suffix)\n\nsuffix : Str\nsuffix = \"!\"\n";
+    const pkg_files = Files{
+        .entries = &.{
+            .{ "pkg/punk.toml", manifest },
+            .{ "pkg/src/main.roc", header },
+            .{ "pkg/src/Jwt.punk", "module Jwt exposing (tag)\n\nimport Helper\n\ntag : Str\ntag = \"jwt${Helper.suffix}\"\n" },
+            .{ "pkg/src/Helper.punk", helper_src },
+            .{ "pkg/src/Sub/Mod.punk", "module Sub.Mod exposing (val)\n\nimport Helper\n\nval : Str\nval = Helper.suffix\n" },
+            .{ "pkg/test/Vectors.punk", vectors_src },
+        },
+    };
+    const Resolved = struct {
+        inner: *const Files,
+        fn read(ctx: ?*anyopaque, alloc: std.mem.Allocator, path: []const u8) ?[]u8 {
+            const self: *const @This() = @ptrCast(@alignCast(ctx.?));
+            const norm = std.fs.path.resolvePosix(alloc, &.{path}) catch return null;
+            return Files.read(@ptrCast(@constCast(self.inner)), alloc, norm);
+        }
+    };
+    const resolved = Resolved{ .inner = &pkg_files };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&resolved)), .read = Resolved.read };
+
+    // Only directories inside source-dir are redirected to pkg/src.
+    try std.testing.expect((try mod.packageRootDir(reader, a, "pkg/test")) == null);
+    try std.testing.expect((try mod.packageRootDir(reader, a, "pkg/src2")) == null);
+    try std.testing.expect((try mod.packageRootDir(reader, a, "pkg")) == null);
+    try std.testing.expectEqualStrings("pkg/src", (try mod.packageRootDir(reader, a, "pkg/src")).?);
+    try std.testing.expectEqualStrings("pkg/src", (try mod.packageRootDir(reader, a, "pkg/src/Sub")).?);
+
+    // test/PackageTest.punk resolves its sibling Vectors.punk from test/ (no P701).
+    const test_app =
+        \\app [main!] { Platform: platform "cli", Tokens: "../src/main.roc" }
+        \\
+        \\import Tokens.Jwt as Jwt
+        \\import Vectors
+        \\
+        \\main! : List Str => {}
+        \\main! _ = {}
+        \\
+        \\expect "${Jwt.tag}:${Vectors.sample}" == "jwt!:ok"
+        \\
+    ;
+    _ = try mod.toRocWith(a, "pkg/test/PackageTest.punk", test_app, reader);
+
+    // Fail-closed stays: a missing module in test/ is still P701.
+    const missing_app =
+        \\app [main!] { Platform: platform "cli", Tokens: "../src/main.roc" }
+        \\
+        \\import NoSuch
+        \\
+        \\main! : List Str => {}
+        \\main! _ = {}
+        \\
+    ;
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "pkg/test/PackageTest.punk", missing_app, reader));
+    try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "pkg/test/PackageTest.punk")).?, "P701: there is no module NoSuch") != null);
+
+    // Regression: a module inside source-dir/Sub still resolves Helper from source-dir.
+    const sub_mod = "module Sub.Mod exposing (val)\n\nimport Helper\n\nval : Str\nval = Helper.suffix\n";
+    _ = try mod.toRocWith(a, "pkg/src/Sub/Mod.punk", sub_mod, reader);
 }
 
 test "packages: nested public modules, collision-free bindings, interface lookup, and semver (ADR 0014)" {

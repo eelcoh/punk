@@ -1,0 +1,101 @@
+name: punk-json-drift
+
+# Weekly check that the published eelcoh/punk-json release bundle named in
+# packages/json/published.txt matches the unpacked sources in packages/json/
+# (#113). Runs on a schedule and manually only — never blocks PRs.
+
+on:
+  schedule:
+    - cron: '37 6 * * 1' # Mondays 06:37 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: punk-json-drift-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      status: ${{ steps.drift.outputs.status }}
+      report: ${{ steps.drift.outputs.report }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check punk-json against packages/json
+        id: drift
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          python3 .github/scripts/punk_json_drift.py --report "$RUNNER_TEMP/report.md"
+          status=$?
+          set -e
+          [ -s "$RUNNER_TEMP/report.md" ] || echo "The drift check failed before it wrote a report (exit $status)." > "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "report=$(base64 -w0 "$RUNNER_TEMP/report.md")" >> "$GITHUB_OUTPUT"
+
+      - name: Fail on drift
+        if: steps.drift.outputs.status != '0'
+        run: |
+          echo "::error::punk-json drift check failed (exit ${{ steps.drift.outputs.status }}); see the job summary."
+          exit 1
+
+  # Keep one open issue up to date so drift doesn't depend on someone reading a red run.
+  report:
+    needs: check
+    if: always() && needs.check.result != 'cancelled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      STATUS: ${{ needs.check.outputs.status }}
+      REPORT: ${{ needs.check.outputs.report }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      TITLE: punk-json is behind packages/json
+    steps:
+      - name: Update the drift issue
+        run: |
+          if [ -z "$STATUS" ]; then
+            STATUS=2
+            printf '## punk-json drift check\n\nThe check could not run: the check job failed before it wrote a report. See the run.\n' > report.md
+          else
+            printf '%s' "$REPORT" | base64 -d > report.md
+          fi
+          printf '\n[Drift run](%s). Release steps: `packages/json/README.md`; check: `.github/workflows/punk-json-drift.yml`.\n\n— Agent: punk-json-drift workflow\n' "$RUN_URL" >> report.md
+          number=""
+          for page in 1 2 3 4 5; do
+            number=$(gh api "repos/$REPO/issues?state=open&per_page=100&page=$page" \
+              --jq "map(select(.pull_request == null and .title == env.TITLE)) | .[0].number // empty")
+            [ -n "$number" ] && break
+          done
+          if [ "$STATUS" = 0 ]; then
+            if [ -n "$number" ]; then
+              gh api -X POST "repos/$REPO/issues/$number/comments" -F body=@report.md > /dev/null
+              gh api -X PATCH "repos/$REPO/issues/$number" -f state=closed -f state_reason=completed > /dev/null
+              echo "Closed #$number: punk-json is back in sync."
+            fi
+            exit 0
+          fi
+          if [ -z "$number" ]; then
+            gh api -X POST "repos/$REPO/issues" -f title="$TITLE" -F body=@report.md --jq '"Opened #\(.number)"'
+            exit 0
+          fi
+          old=$(gh api "repos/$REPO/issues/$number" --jq .body | sed '1d;/^\[Drift run\]/d')
+          new=$(sed '1d;/^\[Drift run\]/d' report.md)
+          gh api -X PATCH "repos/$REPO/issues/$number" -F body=@report.md > /dev/null
+          if [ "$old" != "$new" ]; then
+            gh api -X POST "repos/$REPO/issues/$number/comments" -f body="The drift changed; the issue body has the new list. $RUN_URL" > /dev/null
+          fi
+          echo "Updated #$number."

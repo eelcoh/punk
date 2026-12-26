@@ -629,11 +629,7 @@ fn render_scoped_expression<'a>(
                 let (op, prefix) = match text(value.get("op")) {
                     Some("not") if operand.ty == ValueType::BOOL => ("not", "NOT "),
                     // A second leading minus would form a SQL comment.
-                    Some("negate")
-                        if operand.ty.numeric()
-                            && !operand.ty.nullable
-                            && !operand.sql.starts_with('-') =>
-                    {
+                    Some("negate") if operand.ty.numeric() && !operand.sql.starts_with('-') => {
                         ("negate", "-")
                     }
                     _ => return Err("unsupported unary expression or operand type".into()),
@@ -834,9 +830,6 @@ fn render_read_plan(
 ) -> Result<String, String> {
     let joins = array(plan, "joins")?;
     let group_by = plan.get("group_by");
-    if joins.is_empty() && group_by.is_none() {
-        return Err("a read plan needs a join or group_by".into());
-    }
     let mut sources = vec![QuerySource {
         columns: declared,
         left: false,
@@ -881,9 +874,6 @@ fn render_read_plan(
     };
 
     let outputs = array(plan, "projection")?;
-    if outputs.is_empty() {
-        return Err("a read plan requires at least one output".into());
-    }
     let mut projection_ir = Vec::new();
     let mut projection_sql = Vec::new();
     for output in outputs {
@@ -1142,6 +1132,38 @@ mod tests {
         for line in include_str!("../tests/fixtures/query-ir-direct.tsv").lines() {
             let (encoded, legacy_sql) = line.split_once('\t').unwrap();
             assert_eq!(render_query(encoded, Some(&schema)).unwrap(), legacy_sql);
+        }
+    }
+
+    #[test]
+    fn renders_a_computed_projection_and_order_for_one_table() {
+        let schema = Json::parse(r#"{"items":{"score":{"type":"int","nullable":false}}}"#).unwrap();
+        let encoded = concat!(
+            r#"{"version":1,"operation":"select","table":"items","columns":["score"],"first":false,"plan":{"#,
+            r#""projection":[{"alias":"next","expression":{"binary":{"op":"add","left":{"column":"score"},"right":{"parameter":{"slot":1,"type":"int","nullable":false}}}}}],"#,
+            r#""joins":[],"filters":[],"having":[],"orders":[{"expression":{"unary":{"op":"negate","operand":{"column":"score"}}},"descending":false}]}}"#,
+        );
+        assert_eq!(
+            render_query(encoded, Some(&schema)).unwrap(),
+            "SELECT score + $1 AS next FROM items ORDER BY -score ASC"
+        );
+    }
+
+    #[test]
+    fn renders_nullable_negation_and_an_empty_projection() {
+        let schema = Json::parse(r#"{"items":{"score":{"type":"int","nullable":true}}}"#).unwrap();
+        let base = r#"{"version":1,"operation":"select","table":"items","columns":["score"],"first":false,"plan":{"#;
+        for (projection, sql) in [
+            (
+                r#"[{"alias":"next","expression":{"unary":{"op":"negate","operand":{"column":"score"}}}}]"#,
+                "SELECT -score AS next FROM items",
+            ),
+            ("[]", "SELECT  FROM items"),
+        ] {
+            let encoded = format!(
+                r#"{base}"projection":{projection},"joins":[],"filters":[],"having":[],"orders":[]}}}}"#,
+            );
+            assert_eq!(render_query(&encoded, Some(&schema)).unwrap(), sql);
         }
     }
 

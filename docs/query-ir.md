@@ -169,10 +169,12 @@ levels of a query. Parentheses are transparent. A value computed outside
 the query takes one parameter node. `punk check` reports P402 when an
 expression exceeds the limit.
 
-Reads with joins or grouping use `plan` after `first` and before any
-pagination slots. The plan contains `projection`, `joins`, `filters`, an
+Reads with joins, grouping, or a computed projection or sort key use
+`plan` after `first` and before any pagination slots. The plan contains `projection`, `joins`, `filters`, an
 optional `group_by` expression, `having`, and `orders`, in that order.
-Outputs carry `alias` and `expression`. Joins carry `table`, a `left`
+Outputs carry `alias` and `expression`. An empty projection represents
+one empty record per selected row. [PostgreSQL SELECT](https://www.postgresql.org/docs/current/sql-select.html)
+Joins carry `table`, a `left`
 flag, and a boolean `on` expression. Each join sees its own table and
 the preceding sources. A reference in a join uses `source_column` with
 a zero-based `source` index and a declared `column`; the renderer names

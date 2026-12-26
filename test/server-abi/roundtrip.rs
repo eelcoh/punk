@@ -9,7 +9,11 @@ use punk_server::{
     Search, Settings, Value, thread_live_bytes,
 };
 
+// Strong references to every runtime and hosted symbol declared by `platforms/server/main.roc` (#504).
+include!(concat!(env!("OUT_DIR"), "/hosted_symbols.rs"));
+
 fn app() -> App {
+    let _ = core::hint::black_box(&REQUIRED_HOST_SYMBOLS);
     App::new(
         SimClock::at(UNIX_EPOCH),
         SeededRandom::new(1),

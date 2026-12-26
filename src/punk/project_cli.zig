@@ -10,7 +10,7 @@ const toml = @import("toml.zig");
 const tui_commands = @import("tui_commands.zig");
 const mod = @import("mod.zig");
 
-const Command = enum { run, build, @"test", @"scaffold-name", @"platform-name", @"tui-commands", @"main-of" };
+const Command = enum { run, build, @"test", @"scaffold-name", @"platform-name", @"tui-commands", @"main-of", @"hosted-symbols" };
 const Host = enum { server, tui };
 
 /// `punk check FILE` checks a module of an app through its app (#342,
@@ -64,6 +64,10 @@ fn run(init: std.process.Init) !void {
     if (command == .@"main-of") {
         if (args.len != 4) fail("expected the path of a .punk file", .{});
         return mainOf(arena, io, args[3]);
+    }
+    if (command == .@"hosted-symbols") {
+        if (args.len != 4) fail("expected a platform name (server or tui)", .{});
+        return hostedSymbols(arena, io, args[3]);
     }
     if (command == .@"tui-commands") {
         if (args.len != 4) fail("expected the path of the commands.rs to write", .{});
@@ -740,6 +744,149 @@ fn buildHost(init: std.process.Init, host_manifest: []const u8, host_dir: []cons
         executable = artifact;
     }
     return executable orelse fail("cargo did not report an app executable", .{});
+}
+
+const runtime_symbols = [_][]const u8{
+    "roc_alloc",
+    "roc_crashed",
+    "roc_dbg",
+    "roc_dealloc",
+    "roc_expect_failed",
+    "roc_realloc",
+};
+
+/// Lists every C symbol the platform's host must export (the 6 runtime hooks
+/// plus every key in `hosted { ... }` of `platforms/<name>/main.roc`), sorted
+/// and deduplicated, so host build scripts fail at link time if any symbol is
+/// missing instead of letting Roc's weak reference resolve to null (#504).
+fn hostedSymbols(arena: std.mem.Allocator, io: std.Io, platform: []const u8) !void {
+    if (std.meta.stringToEnum(Host, platform) == null) {
+        fail("hosted-symbols expects platform server or tui, not {s}", .{platform});
+    }
+    const exe = try std.process.executablePathAlloc(io, arena);
+    const real_exe = std.Io.Dir.realPathFileAbsoluteAlloc(io, exe, arena) catch exe;
+    const libexec = std.fs.path.dirname(real_exe) orelse fail("expected punk-project directory", .{});
+    const prefix = std.fs.path.dirname(libexec) orelse fail("expected punk prefix", .{});
+    const cwd = std.Io.Dir.cwd();
+    const rel = try std.fmt.allocPrint(arena, "platforms/{s}/main.roc", .{platform});
+    const alt = try std.fmt.allocPrint(arena, "../platforms/{s}/main.roc", .{platform});
+    const src = for ([_][]const u8{ rel, alt }) |sub| {
+        const candidate = try std.fs.path.join(arena, &.{ prefix, sub });
+        break cwd.readFileAlloc(io, candidate, arena, .limited(4 * 1024 * 1024)) catch |err| switch (err) {
+            error.FileNotFound => continue,
+            else => fail("{s}: {s}", .{ candidate, @errorName(err) }),
+        };
+    } else fail("the {s} platform's main.roc is missing from {s}/{s}", .{ platform, prefix, rel });
+
+    const symbols = parseHostedSymbols(arena, src) catch |err| switch (err) {
+        error.MissingHostedBlock => fail("{s}/main.roc has no valid hosted {{ ... }} block", .{platform}),
+        error.OutOfMemory => return err,
+    };
+    var buffer: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
+    for (symbols) |sym| try stdout.interface.print("{s}\n", .{sym});
+    return stdout.interface.flush();
+}
+
+/// Parses every quoted symbol key from a platform `main.roc`'s `hosted { ... }`
+/// block and merges the 6 core runtime hooks, returning a sorted, unique slice.
+fn parseHostedSymbols(arena: std.mem.Allocator, src: []const u8) error{ MissingHostedBlock, OutOfMemory }![]const []const u8 {
+    var set: std.StringHashMapUnmanaged(void) = .empty;
+    for (runtime_symbols) |sym| try set.put(arena, sym, {});
+
+    var i: usize = 0;
+    const block_start: usize = while (i < src.len) {
+        // Skip `# ...` line comments.
+        if (src[i] == '#') {
+            while (i < src.len and src[i] != '\n') : (i += 1) {}
+            continue;
+        }
+        if (src[i] == '"') {
+            i += 1;
+            while (i < src.len and src[i] != '"') : (i += 1) {
+                if (src[i] == '\\' and i + 1 < src.len) i += 1;
+            }
+            if (i < src.len) i += 1;
+            continue;
+        }
+        if (std.mem.startsWith(u8, src[i..], "hosted")) {
+            const before_ok = i == 0 or (!std.ascii.isAlphanumeric(src[i - 1]) and src[i - 1] != '_');
+            const after = i + "hosted".len;
+            const after_ok = after < src.len and (src[after] == ' ' or src[after] == '\t' or src[after] == '\n' or src[after] == '\r' or src[after] == '{');
+            if (before_ok and after_ok) {
+                var j = after;
+                while (j < src.len and (src[j] == ' ' or src[j] == '\t' or src[j] == '\n' or src[j] == '\r')) : (j += 1) {}
+                if (j < src.len and src[j] == '{') break j + 1;
+            }
+        }
+        i += 1;
+    } else return error.MissingHostedBlock;
+
+    i = block_start;
+    var closed = false;
+    while (i < src.len) {
+        if (src[i] == '#') {
+            while (i < src.len and src[i] != '\n') : (i += 1) {}
+            continue;
+        }
+        if (src[i] == '}') {
+            closed = true;
+            break;
+        }
+        if (src[i] == '"') {
+            const start = i + 1;
+            i = start;
+            while (i < src.len and src[i] != '"') : (i += 1) {
+                if (src[i] == '\\' and i + 1 < src.len) i += 1;
+            }
+            if (i >= src.len) return error.MissingHostedBlock;
+            const sym = src[start..i];
+            if (sym.len > 0) try set.put(arena, sym, {});
+            i += 1;
+            continue;
+        }
+        i += 1;
+    }
+    if (!closed) return error.MissingHostedBlock;
+
+    var list: std.ArrayList([]const u8) = .empty;
+    var it = set.keyIterator();
+    while (it.next()) |key| try list.append(arena, key.*);
+    std.mem.sort([]const u8, list.items, {}, struct {
+        fn less(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.order(u8, a, b) == .lt;
+        }
+    }.less);
+    return list.items;
+}
+
+test "parseHostedSymbols extracts hosted keys and runtime hooks" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const server_like =
+        \\platform ""
+        \\    # hosted { "roc_commented": x }
+        \\    provides { "roc_handle": handle! }
+        \\    hosted {
+        \\        "roc_clock_now": Clock.now!,
+        \\        # "roc_ignored": Ignored.f!,
+        \\        "roc_secret_sign_hmac_sha256": Secret.sign!,
+        \\        "roc_clock_now": Clock.dup!,
+        \\    }
+    ;
+    const server = try parseHostedSymbols(arena, server_like);
+    try std.testing.expectEqualStrings("roc_alloc", server[0]);
+    try std.testing.expectEqualStrings("roc_clock_now", server[1]);
+    try std.testing.expectEqualStrings("roc_secret_sign_hmac_sha256", server[server.len - 1]);
+    try std.testing.expectEqual(@as(usize, 8), server.len);
+
+    const tui = try parseHostedSymbols(arena, "platform \"\"\n    hosted {}\n");
+    try std.testing.expectEqual(@as(usize, 6), tui.len);
+
+    try std.testing.expectError(error.MissingHostedBlock, parseHostedSymbols(arena, "platform \"\"\n"));
+    try std.testing.expectError(error.MissingHostedBlock, parseHostedSymbols(arena, "platform \"\"\n hosted {\n \"roc_x\": x\n"));
 }
 
 fn fail(comptime fmt: []const u8, args: anytype) noreturn {

@@ -51,4 +51,50 @@ fn main() {
     println!("cargo:rustc-env=PUNK_APP_ARCHIVE={}", archive.display());
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=app");
+    write_hosted_symbols(&repo.join("zig-out/libexec/punk-project"), &punk, &out);
+}
+
+fn write_hosted_symbols(
+    project_cli: &std::path::Path,
+    punk: &std::path::Path,
+    out: &std::path::Path,
+) {
+    let output = Command::new(project_cli)
+        .arg(punk)
+        .arg("hosted-symbols")
+        .arg("server")
+        .output()
+        .unwrap_or_else(|e| {
+            panic!(
+                "could not run {} hosted-symbols ({e})",
+                project_cli.display()
+            )
+        });
+    assert!(
+        output.status.success(),
+        "punk-project hosted-symbols server failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let list = String::from_utf8(output.stdout).expect("hosted-symbols output is not UTF-8");
+    let symbols: Vec<&str> = list
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    assert!(
+        !symbols.is_empty(),
+        "punk-project hosted-symbols server returned no symbols"
+    );
+    let mut rust = String::from("unsafe extern \"C\" {\n");
+    for sym in &symbols {
+        rust.push_str(&format!("    fn {sym}();\n"));
+    }
+    rust.push_str("}\n\n#[used]\nstatic REQUIRED_HOST_SYMBOLS: [unsafe extern \"C\" fn(); ");
+    rust.push_str(&symbols.len().to_string());
+    rust.push_str("] = [\n");
+    for sym in &symbols {
+        rust.push_str(&format!("    {sym},\n"));
+    }
+    rust.push_str("];\n");
+    std::fs::write(out.join("hosted_symbols.rs"), rust).unwrap();
 }

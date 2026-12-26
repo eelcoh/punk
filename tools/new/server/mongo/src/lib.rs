@@ -26,7 +26,11 @@ pub fn init(
     documents: impl Documents,
     settings: Settings,
 ) -> Result<impl Handler, BadSettings> {
+    let _ = core::hint::black_box(&REQUIRED_HOST_SYMBOLS);
     Ok(punk_server::App::new(clock, random, NoKv, settings)?
         .with_documents(documents)
         .with_capabilities_json(CAPABILITIES)?)
 }
+
+// Strong references to every runtime and hosted symbol declared by `platforms/server/main.roc` (#504).
+include!(concat!(env!("OUT_DIR"), "/hosted_symbols.rs"));

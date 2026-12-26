@@ -1,4 +1,6 @@
 import Http
+import Secret
+import SecretSetting
 
 ## Outbound HTTP requests, gated by `[capabilities.http]` in `punk.toml`.
 ##
@@ -21,6 +23,20 @@ HttpClient := [].{
         body : List(U8),
     }
 
+    ## A field for an outbound request. Secret fields carry a setting reference.
+    Header :: [TextHeader((Str, Str)), SecretReference((Str, Str, Str))].{
+        to_inspect : Header -> Str
+        to_inspect = |_| "<header>"
+    }
+
+    ## Adds an ordinary text header: `HttpClient.textHeader name value`.
+    text_header : Str, Str -> Header
+    text_header = |value, name| TextHeader((name, value))
+
+    ## Adds a secret header: `HttpClient.secretHeader name prefix secret`.
+    secret_header : Secret, Str, Str -> Header
+    secret_header = |secret, name, prefix| SecretReference((name, prefix, SecretSetting.name(Secret.setting(secret))))
+
     ## Why an outbound HTTP request failed. `code` is one of:
     ## - `"not_allowed"`: origin is not in `[capabilities.http].allow`, or no client is configured
     ## - `"ssrf"`: destination resolved to a private, loopback, or link-local IP address
@@ -32,8 +48,20 @@ HttpClient := [].{
 
     ## Sends an outbound HTTP request: in punk `HttpClient.send! req`.
     send! : Request => Try(Http.Response, HttpErr)
-    send! = |req| {
-        result = send_host!(method_text(req.method), req.url, req.headers, req.body)
+    send! = |req| response(send_host!(method_text(req.method), req.url, req.headers, req.body))
+
+    ## Sends a request with additional fields: `HttpClient.sendWithHeaders! headers request`.
+    send_with_headers! : Request, List(Header) => Try(Http.Response, HttpErr)
+    send_with_headers! = |req, headers| {
+        fields = List.fold(headers, { text: req.headers, secrets: [] }, |all, header| match header {
+            TextHeader(pair) => { ..all, text: List.append(all.text, pair) }
+            SecretReference(reference) => { ..all, secrets: List.append(all.secrets, reference) }
+        })
+        response(send_with_secrets_host!(method_text(req.method), req.url, fields.text, req.body, fields.secrets))
+    }
+
+    response : HostResult -> Try(Http.Response, HttpErr)
+    response = |result| {
         if result.ok {
             Ok({ status: result.status, headers: result.headers, body: result.body })
         } else {
@@ -64,7 +92,7 @@ HttpClient := [].{
 
     ## What the host gives: fields of the same alignment in alphabetical order,
     ## `status` (U16) next, `ok` (Bool) last.
-    send_host! : Str, Str, List((Str, Str)), List(U8) => {
+    HostResult : {
         body : List(U8),
         error_code : Str,
         error_message : Str,
@@ -72,4 +100,7 @@ HttpClient := [].{
         ok : Bool,
         status : U16,
     }
+
+    send_host! : Str, Str, List((Str, Str)), List(U8) => HostResult
+    send_with_secrets_host! : Str, Str, List((Str, Str)), List(U8), List((Str, Str, Str)) => HostResult
 }

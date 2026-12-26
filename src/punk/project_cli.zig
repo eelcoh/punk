@@ -594,15 +594,24 @@ fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manif
     const project_dir = try std.process.currentPathAlloc(io, arena);
     const entry = try std.fs.path.join(arena, &.{ project_dir, manifest.main.? });
     const env = init.environ_map;
-    if (!env.contains("PUNK")) try env.put("PUNK", compiler);
-    const host_compiler = env.get("PUNK").?;
-    // A relative override with a directory was resolved from the Rust host.
-    // Resolve it once so the preflight can report paths from the project root.
-    if (std.fs.path.dirname(host_compiler) != null and !std.fs.path.isAbsolute(host_compiler)) {
-        try env.put("PUNK", try std.fs.path.join(arena, &.{ host_dir, host_compiler }));
+    if (env.get("PUNK")) |override| {
+        // Cargo resolves relative overrides from the Rust host. Use the same
+        // executable for the preflight from the project root.
+        if (std.fs.path.dirname(override) != null and !std.fs.path.isAbsolute(override)) {
+            try env.put("PUNK", try std.fs.path.join(arena, &.{ host_dir, override }));
+        }
     }
     try env.put("PUNK_ENTRY", entry);
-    try project_run.check(io, env.get("PUNK").?, entry, env);
+    try project_run.check(io, env.get("PUNK") orelse compiler, entry, env);
+
+    // Hosts can check the release with --version. Only the public command
+    // knows it. Its file-form build delegates to the compiler without Cargo.
+    if (!env.contains("PUNK")) {
+        const prefix = std.fs.path.dirname(std.fs.path.dirname(compiler) orelse
+            fail("expected an installed Punk compiler path", .{})) orelse
+            fail("expected an installed Punk compiler path", .{});
+        try env.put("PUNK", try std.fs.path.join(arena, &.{ prefix, "bin/punk" }));
+    }
 
     if (command == .@"test") {
         // Zig 0.17.1's process replacement honors its cwd option on Darwin only.

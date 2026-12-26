@@ -107,4 +107,26 @@ grep -qF 'punk-server-mongo = { path = "vendor/platforms/server/mongo" }' my-lin
 "$punk" new tui counter
 test -f counter/.punk/host/Cargo.toml
 "$punk" check counter/src/Main.punk
+# Build the embedded UI against the archive's vendored TUI dependencies.
+# Keep the scaffold's binary to link the library. The example build script
+# checks the version of the command Cargo actually receives (#517).
+"$punk" new tui embed-ui
+(
+    cd embed-ui
+    unset PUNK
+    ui="$root/examples/embed/ui"
+    cp "$ui/punk.toml" .
+    cp "$ui/src/Main.punk" src/
+    cp "$ui/.punk/host/build.rs" .punk/host/
+    cp "$ui/.punk/host/src/lib.rs" .punk/host/src/
+    "$punk" check --schema src/Main.punk
+    version=$(cat "$work/punk/current/VERSION")
+    if PUNK_VERSION_PIN=wrong "$punk" build >pin.log 2>&1; then
+        echo "try.sh: embedded host accepted the wrong compiler version" >&2
+        exit 1
+    fi
+    grep -Fq "expected wrong, found $version (" pin.log || { cat pin.log >&2; exit 1; }
+    PUNK_VERSION_PIN="$version" "$punk" build
+    test -x build/embed-ui
+)
 echo "try.sh: $(basename "$archive") installs and its scaffolds check"

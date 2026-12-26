@@ -194,7 +194,7 @@ each release): highlighting, `punk fmt` on save, and the problems of
 | Server or TUI app developer | punk and the Rust toolchain pinned in `.punk/host/rust-toolchain.toml` |
 | Hermit deployment | The server tools, the Hermit Rust standard library, and QEMU |
 | Container deployment | Docker in addition to the project tools |
-| Compiler contributor | Zig 0.17.1 and Rust for host tests, with Postgres or Mongo for database tests |
+| Compiler contributor | Zig 0.17.1 and Rust for the compiler’s SQL renderer and host tests, with Postgres or Mongo for database tests |
 | Host-only contributor | The pinned Rust toolchain and a punk release selected with `PUNK` |
 
 Run `punk doctor` in a project to check its tools. Use `punk setup` to

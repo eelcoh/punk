@@ -77,6 +77,9 @@ The roadmap lives as issues in this repository, shown on the project board
 
 ## Build and test
 
+Native compiler builds need `rustc` (Rust 2024 edition) on PATH to build
+`punk-render-query`. Use the Rust version in platforms/cli/host/rust-toolchain.toml.
+
 ```
 zig build                  # compiler -> zig-out/bin/punk
 zig build test             # translator unit tests (or: zig test src/punk/test.zig)

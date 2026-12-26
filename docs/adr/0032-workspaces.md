@@ -1,0 +1,197 @@
+# ADR 0032: Workspaces and Deployment Units
+
+- **Status**: Proposed
+- **Context**: [#508](https://github.com/eelcoh/punk/issues/508), before the [voetbalpool port](https://github.com/eelcoh/punk/issues/367)
+- **Amends**: [ADR 0029](0029-project-model-and-name-resolution.md), sections 1, 6 and 7
+
+## Context
+
+The voetbalpool has three Go services, an Elm client and one CI pipeline.
+When we port it, we want to change a prediction's JSON representation in
+one place. We also want to start with one server and decide later whether
+serving scores deserves a separate deployment. Today a project has one
+app, one platform and one reviewable record of its rights. Which of those
+belongs to the repository, and which belongs to a running program?
+
+## Options considered
+
+1. **Independent projects and a root Makefile.** This works for running
+   commands. An editor checking a shared file still cannot tell which
+   projects consume it, and each server needs its own route wiring.
+2. **One app with multiple entry points.** A browser and a server would
+   share a platform context or require exceptions throughout name
+   resolution. A single capability record would hide which binary gets
+   database access.
+3. **A workspace of projects, with deployment units inside a server app
+   (chosen).** The workspace owns membership. Each app owns its platform
+   and allowed effects. Each deployed unit accounts for its own use.
+
+## Decision
+
+### Membership and imports
+
+`punk new workspace pool` creates this starting tree. The last three
+directories are for the team to fill in. Existing single projects and
+scripts retain the rules of ADR 0029.
+
+```text
+pool/
+  punk.toml
+  apps/server/
+    punk.toml
+    src/Main.punk
+    src/Predictions.punk
+    src/Scores.punk
+  apps/browser/
+    punk.toml
+    src/Main.punk
+  libs/contract/
+    punk.toml
+    src/Prediction.punk
+  infra/                 Terraform and routing
+  tools/                 repository scripts
+  tests/                 cross-app integration tests
+```
+
+The root manifest lists directories explicitly. It has no app, platform
+or grants. A member has exactly one of `[app]` and `[library]`.
+
+```toml
+# pool/punk.toml
+[workspace]
+members = ["apps/server", "apps/browser", "libs/contract"]
+```
+
+```toml
+# libs/contract/punk.toml
+[library]
+exposes = ["Prediction"]
+```
+
+```toml
+# apps/server/punk.toml
+[app]
+platform = "server"
+
+[packages]
+Contract = { path = "../../libs/contract" }
+```
+
+The browser declares the same package and selects its own platform.
+Both import `Contract.Prediction as Prediction`. That module defines the
+wire type and both JSON codecs. The server decodes a submitted prediction
+with the same codec the browser tests against its encoder. Keep database
+rows and UI state private to their apps. Test a round trip, a fixed JSON
+fixture for older clients and rejection of malformed input in the library.
+A round trip alone would miss a field renamed on both sides.
+
+Resolve member paths from the root and package paths from the declaring
+manifest. Canonicalize through symlinks before checking containment and
+identity. Reject missing, duplicate, nested or escaping members, nested
+workspaces, undeclared targets, dependencies on apps and cycles. Report
+the offending path or cycle at its manifest. Only exposed modules cross
+a member boundary. Libraries can depend on other libraries and pure
+packages. They have no entry point, platform imports or grants, even
+transitively. A local dependency selects the checked-out source directly.
+Version selection stays with [#110](https://github.com/eelcoh/punk/issues/110).
+
+### One server first
+
+The server declares its route groups once in its manifest. Each names a
+module exporting a route table. The compiler generates the registration
+code for the selected tables and passes the combined table to the common
+server entry point. The starter registers both groups.
+
+```toml
+# apps/server/punk.toml, continued
+[routes]
+predictions = "Predictions"
+scores = "Scores"
+```
+
+With no deployment section, one unit named `server` serves every group.
+To split it, add only this configuration and route the same public paths
+to the corresponding artifacts in infrastructure.
+
+```toml
+[deploy.writes]
+groups = ["predictions"]
+
+[deploy.reads]
+groups = ["scores"]
+```
+
+Require a complete partition. Reject empty units, unknown groups, repeated
+or missing assignments and conflicting public routes across all tables.
+Validate unit names as single safe directory names. A group cannot import
+another group's handlers. Extract shared logic into ordinary modules.
+A direct call cannot silently become an HTTP request. Groups that depend
+on shared in-memory state or one transaction must stay together until
+that dependency is removed.
+
+Apply the same authentication middleware and error boundary to each
+generated table. Each handler still declares its request needs under
+[ADR 0025](0025-request-needs-and-middleware.md). A scores handler does
+not acquire a user merely because predictions requires one. These are
+code boundaries. Groups in one process share its memory, failure domain
+and host grants. Use separate deployments and credentials when process
+isolation matters.
+
+### Commands and review
+
+Find the nearest member manifest and its enclosing workspace. Build the
+member graph once per command. Use the same resolved member and module
+identities for editor checks, translation and capability analysis.
+
+| Command | At the workspace root | In a member |
+| --- | --- | --- |
+| `punk check` | Check libraries before their consumers and validate every deployment | Check this member and its dependencies in context |
+| `punk build` | Build each server unit and the browser assets | Build this app's units, or validate a library's exports without emitting an executable |
+| `punk test` | Run every member suite once, including contract fixtures | Run this member's suite with its dependencies available |
+| `punk fmt`, `punk fix` | Visit each member's sources once | Edit only the selected member |
+
+Explicit file arguments keep their owning member's context. Traverse
+independent members in manifest order, qualify diagnostics by member and
+fail the command if any selected target fails. Never walk into generated
+outputs, infrastructure or undeclared directories. The root CI job runs
+cross-app tests separately against the built artifacts.
+
+For each server unit, start at its generated entry point and follow the
+reachable modules, including common middleware. Derive rights, queries
+and package origins from that closure. Record a local origin by
+workspace-relative member path. Check uses against the app's ceiling
+(P501), and grant only the rights computed for that unit. An unresolved
+edge fails the build. A read-only scores unit must never inherit a write
+query reachable only from predictions.
+
+`punk check --schema` writes the default server's committed
+`.punk/capabilities.json` as today. For explicit units it writes
+`.punk/units/<name>/capabilities.json` relative to the app instead.
+Each host build consumes only its own record and has a separate output
+directory. Libraries have no deployment record. Browser assets keep
+their platform's checks and receive no server grants.
+
+CI runs formatting checks, check, test and build from the root. Regenerate
+schemas in a clean checkout and compare the exact set of expected records
+and their contents with Git, including missing, untracked and obsolete
+records. Reject stale records before packaging. Review a split as the
+removal of the old record and the addition of both new ones. Publish each
+artifact with its matching record. Exercise both public routes through
+the same integration tests in either layout.
+
+## Consequences
+
+The workspace can share a contract without publishing a package. A
+contract change requires testing all consumers. Independently deployed
+clients still need compatible wire changes. Splitting adds routing,
+credential provisioning and rollout coordination. Run migrations once
+per database before rolling out its consumers.
+
+After acceptance, separate PRs add the project model, scaffolding and
+commands, then deployment grouping and per-unit records. A golden test
+creates the workspace, checks, builds and tests it, splits the server
+without touching source and verifies the two records and identical route
+behavior. Negative cases cover path escapes, cyclic imports, platform
+leakage and stale grants. Ship the guide, `llms.txt` and workspace skill
+with the commands. No changes to ambit core, upstream Roc or the
+voetbalpool checkout are required for this decision.

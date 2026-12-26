@@ -4303,7 +4303,7 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
     const project = try mod.capabilitiesAt(a, "app/main.punk", app, null, &diag, &file, .{ .ctx = @ptrCast(@constCast(&project_files)), .read = Files.read });
     const parsed = try std.json.parseFromSlice(std.json.Value, a, project.json, .{});
     const encoded = parsed.value.object.get("postgres_query_ir").?.array.items;
-    try std.testing.expectEqual(@as(usize, 3), encoded.len);
+    try std.testing.expectEqual(@as(usize, 4), encoded.len);
     const queries = project.queries;
     try std.testing.expectEqual(@as(usize, 5), queries.len);
     try std.testing.expectEqualStrings("SELECT id, title FROM notes", queries[0].sql);
@@ -4312,7 +4312,10 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
     try std.testing.expectEqualStrings("SELECT id, title FROM notes LIMIT 1", queries[3].sql);
     try std.testing.expectEqualStrings("app/Notes.punk", queries[4].file);
     try std.testing.expectEqual(std.mem.count(u8, notes, "\n") + 3, queries[4].line);
-    try std.testing.expectEqual(null, queries[4].encoded);
+    try std.testing.expectEqualStrings(queries[4].encoded.?, encoded[3].string);
+    try std.testing.expectEqualStrings(
+        \\{"version":1,"operation":"select","table":"notes","columns":["id","title"],"first":false,"plan":{"projection":[{"alias":"value","expression":{"binary":{"op":"concat","left":{"column":"title"},"right":{"parameter":{"slot":1,"type":"str","nullable":false}}}}}],"joins":[],"filters":[],"having":[],"orders":[]}}
+    , encoded[3].string);
     try std.testing.expectEqualStrings("SELECT title || $1 AS value FROM notes", queries[4].sql);
     try std.testing.expectEqualStrings(
         \\{"version":1,"operation":"select","table":"notes","columns":["id","title"],"first":false}

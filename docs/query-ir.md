@@ -169,8 +169,8 @@ levels of a query. Parentheses are transparent. A value computed outside
 the query takes one parameter node. `punk check` reports P402 when an
 expression exceeds the limit.
 
-Reads with joins or grouping use `plan` after `first` and before any
-pagination slots. The plan contains `projection`, `joins`, `filters`, an
+Reads with joins, grouping, or a computed projection or sort key use
+`plan` after `first` and before any pagination slots. The plan contains `projection`, `joins`, `filters`, an
 optional `group_by` expression, `having`, and `orders`, in that order.
 Outputs carry `alias` and `expression`. Joins carry `table`, a `left`
 flag, and a boolean `on` expression. Each join sees its own table and

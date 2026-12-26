@@ -526,6 +526,8 @@ pub const Manifest = struct {
     mongo: ?[]const []const u8 = null,
     /// Null: no `[capabilities.http]`. Otherwise normalized allowed origins (`https://api.example.com`).
     http: ?[]const []const u8 = null,
+    /// Origins authorized to receive a setting as an outbound HTTP header.
+    http_secret_origins: []const HttpSecretGrant = &.{},
     limits: []const Limit = &.{},
     /// Null: no `[tui.commands]`, the app has no host commands.
     commands: ?[]const tui_commands.Command = null,
@@ -589,7 +591,7 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     var grants: std.ArrayList(Grant) = .empty;
     var limit_list: std.ArrayList(Limit) = .empty;
     var packages: std.ArrayList(Package) = .empty;
-    const known_tables = [_][]const u8{ "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "capabilities.http", "limits", "tui.commands", "fonts", "capabilities.links", "capabilities.images", "assets" };
+    const known_tables = [_][]const u8{ "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "capabilities.http", "capabilities.http.secret-origins", "limits", "tui.commands", "fonts", "capabilities.links", "capabilities.images", "assets" };
     var package_line: ?u32 = null;
     var commands_line: ?u32 = null;
     var fonts_line: ?u32 = null;
@@ -604,6 +606,7 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     // where [capabilities.http] is.
     var browser_refused: ?struct { name: []const u8, line: u32 } = null;
     var http_line: u32 = 0;
+    var secret_origins_line: ?u32 = null;
     var capabilities_line: u32 = 0;
     // The first table about links and images, and where [assets] is.
     var url_table: ?struct { name: []const u8, line: u32 } = null;
@@ -612,7 +615,7 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         const known = for (known_tables) |k| {
             if (std.mem.eql(u8, k, t.name)) break true;
         } else false;
-        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo], [capabilities.http], [capabilities.links], [capabilities.images], [limits], [tui.commands], [fonts] and [assets]", .{t.name}));
+        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo], [capabilities.http], [capabilities.http.secret-origins], [capabilities.links], [capabilities.images], [limits], [tui.commands], [fonts] and [assets]", .{t.name}));
         if (std.mem.eql(u8, t.name, "package")) package_line = t.line;
         if (std.mem.eql(u8, t.name, "app")) app_line = t.line;
         if (app_only == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits") or std.mem.startsWith(u8, t.name, "tui"))) app_only = .{ .name = t.name, .line = t.line };
@@ -620,6 +623,7 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         if (browser_refused == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits")) and !std.mem.eql(u8, t.name, "capabilities.http") and !std.mem.eql(u8, t.name, "capabilities") and !isUrlTable(t.name)) browser_refused = .{ .name = t.name, .line = t.line };
         if (std.mem.eql(u8, t.name, "capabilities")) capabilities_line = t.line;
         if (std.mem.eql(u8, t.name, "capabilities.http")) http_line = t.line;
+        if (std.mem.eql(u8, t.name, "capabilities.http.secret-origins")) secret_origins_line = t.line;
         if (std.mem.eql(u8, t.name, "capabilities.postgres")) m.postgres = &.{};
         if (std.mem.eql(u8, t.name, "capabilities.mongo")) m.mongo = &.{};
         if (std.mem.eql(u8, t.name, "capabilities.http")) m.http = &.{};
@@ -854,6 +858,12 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         if (m.exposes == null) return invalid(problem, line, "[package] says which modules the package exposes, as in exposes = [\"Greeting\"]");
         return m;
     }
+    if (secret_origins_line) |line| {
+        if (!std.mem.eql(u8, m.platform orelse "", "server")) {
+            return invalid(problem, line, "[capabilities.http.secret-origins] is only for a server app");
+        }
+        m.http_secret_origins = try parseHttpSecretOrigins(a, doc, m, problem);
+    }
     if (m.packages.len > 0 and m.platform == null) return invalid(problem, appLine(doc), "[packages] belongs to an app whose platform is in punk.toml, or to a package: add platform and main under [app], or a [package]");
     if (m.platform != null) {
         if (m.main == null) m.main = default_main;
@@ -870,6 +880,30 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         m.packages = packages.items;
     }
     return m;
+}
+
+/// Read credential grants after the ordinary allow-list, in either TOML order.
+fn parseHttpSecretOrigins(a: Allocator, doc: toml.Doc, m: Manifest, problem: *toml.Problem) toml.Error![]const HttpSecretGrant {
+    var grants: std.ArrayList(HttpSecretGrant) = .empty;
+    for (doc.entries) |entry| {
+        if (!std.mem.eql(u8, entry.table, "capabilities.http.secret-origins")) continue;
+        if (entry.value != .list) return wrongKind(a, problem, entry, "a list of HTTPS origins");
+        var origins: std.ArrayList([]const u8) = .empty;
+        for (entry.value.list) |raw| {
+            const origin = (try normalizeOrigin(a, raw)) orelse {
+                return invalid(problem, entry.line, try std.fmt.allocPrint(a, "\"{s}\" is not an HTTPS origin: use a host and an optional port, without a path, query or wildcard", .{raw}));
+            };
+            if (!std.mem.startsWith(u8, origin, "https://") or !m.allowsOrigin(origin)) {
+                return invalid(problem, entry.line, try std.fmt.allocPrint(a, "\"{s}\" must be an HTTPS origin listed in [capabilities.http] allow", .{raw}));
+            }
+            const duplicate = for (origins.items) |previous| {
+                if (std.mem.eql(u8, previous, origin)) break true;
+            } else false;
+            if (!duplicate) try origins.append(a, origin);
+        }
+        try grants.append(a, .{ .setting = entry.key, .origins = origins.items });
+    }
+    return grants.items;
 }
 
 fn capitalized(a: Allocator, name: []const u8) Allocator.Error![]const u8 {
@@ -1407,8 +1441,15 @@ pub const Summary = struct {
     }
 };
 
-/// What `punk.toml` declares about links and images, for `capabilities.json`.
+/// An exact HTTPS origin grant for a named startup setting.
+pub const HttpSecretGrant = struct {
+    setting: []const u8,
+    origins: []const []const u8,
+};
+
+/// Declared grants that go in `capabilities.json` alongside the uses.
 pub const Declared = struct {
+    http_secret_origins: []const HttpSecretGrant = &.{},
     links: ?[]const []const u8 = null,
     mailto: bool = false,
     images: ?[]const []const u8 = null,
@@ -1498,15 +1539,30 @@ pub fn json(
         }
         try out.appendSlice(a, "] }");
     }
-    if (summary.http != null) {
-        const origins: []const []const u8 = manifest_http orelse summary.http.?.items;
+    if (summary.http != null or declared.http_secret_origins.len > 0) {
+        const origins: []const []const u8 = manifest_http orelse if (summary.http) |inferred| inferred.items else &.{};
         try sep(a, &out, &first);
         try out.appendSlice(a, "    \"http\": { \"allow\": [");
         for (origins, 0..) |o, i| {
             if (i > 0) try out.appendSlice(a, ", ");
             try jsonString(a, &out, o);
         }
-        try out.appendSlice(a, "] }");
+        try out.appendSlice(a, "]");
+        if (declared.http_secret_origins.len > 0) {
+            try out.appendSlice(a, ", \"secret_origins\": {");
+            for (declared.http_secret_origins, 0..) |grant, i| {
+                if (i > 0) try out.appendSlice(a, ", ");
+                try jsonString(a, &out, grant.setting);
+                try out.appendSlice(a, ": [");
+                for (grant.origins, 0..) |origin, j| {
+                    if (j > 0) try out.appendSlice(a, ", ");
+                    try jsonString(a, &out, origin);
+                }
+                try out.appendSlice(a, "]");
+            }
+            try out.appendSlice(a, "}");
+        }
+        try out.appendSlice(a, " }");
     }
     // Where links may go and images come from: what punk.toml declares,
     // or else what the code's literal URLs need.
@@ -1774,4 +1830,66 @@ pub fn unused(a: Allocator, m: Manifest, s: Summary) Allocator.Error![]const []c
         if (!used) try out.append(a, try std.fmt.allocPrint(a, "the command \"{s}\", and the app doesn't use it", .{c.name}));
     }
     return out.items;
+}
+
+test "capabilities: secret header destinations require an exact allowed HTTPS origin" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var problem: toml.Problem = undefined;
+    const valid =
+        \\[app]
+        \\platform = "server"
+        \\[capabilities.http.secret-origins]
+        \\SENDGRID_API_KEY = ["HTTPS://API.example.com:443", "https://api.example.com"]
+        \\OTHER_API_KEY = ["https://api.example.com:8443"]
+        \\[capabilities.http]
+        \\allow = ["https://api.example.com", "https://api.example.com:8443"]
+    ;
+    const manifest = try parseManifest(a, valid, &problem);
+    try std.testing.expectEqual(@as(usize, 2), manifest.http_secret_origins.len);
+    const first = manifest.http_secret_origins[0];
+    try std.testing.expectEqualStrings("SENDGRID_API_KEY", first.setting);
+    try std.testing.expectEqual(@as(usize, 1), first.origins.len);
+    try std.testing.expectEqualStrings("https://api.example.com", first.origins[0]);
+    try std.testing.expectEqualStrings("https://api.example.com:8443", manifest.http_secret_origins[1].origins[0]);
+
+    const metadata = try json(a, "server", .{}, &.{}, &.{}, &.{}, &.{}, manifest.http, &.{}, null, .{
+        .http_secret_origins = manifest.http_secret_origins,
+    });
+    try std.testing.expect(std.mem.find(u8, metadata,
+        \\"secret_origins": {"SENDGRID_API_KEY": ["https://api.example.com"], "OTHER_API_KEY": ["https://api.example.com:8443"]}
+    ) != null);
+
+    const allow =
+        \\[app]
+        \\platform = "server"
+        \\[capabilities.http]
+        \\allow = ["https://api.example.com", "http://api.example.com"]
+        \\[capabilities.http.secret-origins]
+        \\
+    ;
+    const invalid_grants = [_][]const u8{
+        "SENDGRID_API_KEY = [\"http://api.example.com\"]",
+        "SENDGRID_API_KEY = [\"https://other.example.com\"]",
+        "SENDGRID_API_KEY = [\"https://api.example.com:8443\"]",
+        "SENDGRID_API_KEY = [\"https://api.example.com/private\"]",
+        "SENDGRID_API_KEY = \"https://api.example.com\"",
+    };
+    for (invalid_grants) |grant| {
+        const input = try std.mem.concat(a, u8, &.{ allow, grant });
+        try std.testing.expectError(error.Invalid, parseManifest(a, input, &problem));
+        try std.testing.expectEqual(@as(u32, 6), problem.line);
+    }
+
+    const browser =
+        \\[app]
+        \\platform = "browser"
+        \\[capabilities.http]
+        \\allow = ["https://api.example.com"]
+        \\[capabilities.http.secret-origins]
+        \\SENDGRID_API_KEY = ["https://api.example.com"]
+    ;
+    try std.testing.expectError(error.Invalid, parseManifest(a, browser, &problem));
+    try std.testing.expectEqual(@as(u32, 5), problem.line);
 }

@@ -1345,7 +1345,6 @@ fn expressionTooDeep(e: *Emitter, body: *Expr) Error {
     return e.errAtRule(exprText(body) orelse "", .not_in_database, message);
 }
 
-/// The number of `Db.take` or `Db.drop`, a parameter.
 fn directSortColumn(table: *const Table, key: RowLambda) ?[]const u8 {
     if (key.body.* != .field) return null;
     const field = key.body.field;
@@ -1355,6 +1354,7 @@ fn directSortColumn(table: *const Table, key: RowLambda) ?[]const u8 {
     return (table.column(field.name) orelse return null).plain;
 }
 
+/// The number of `Db.take` or `Db.drop`, a parameter.
 fn countParam(e: *Emitter, s: Step, sql: *std.ArrayList(u8), params: *std.ArrayList(Param)) Error!void {
     const ty: ColType = .{ .base = .int };
     try checkLiteral(e, s.arg, ty, try std.fmt.allocPrint(e.a, "the number of {s}", .{s.name}));

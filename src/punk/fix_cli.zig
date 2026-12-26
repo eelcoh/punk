@@ -193,6 +193,8 @@ const usage =
     \\
     \\--check is for CI after a release upgrade: it fails on a fix punk can
     \\apply and on P502, P601, P602 and P603, whether or not they have a fix.
+    \\It doesn't replace punk check: a type error passes --check, so run
+    \\both in CI.
     \\
 ;
 

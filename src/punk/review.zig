@@ -1160,12 +1160,54 @@ fn declaredCapTokens(a: Allocator, m: capabilities.Manifest) Allocator.Error![]c
             try out.append(a, try std.fmt.allocPrint(a, "http {s}", .{origin}));
         }
     }
+    for (m.http_secret_origins) |grant| {
+        for (grant.origins) |origin| {
+            try out.append(a, try std.fmt.allocPrint(a, "http secret header {s} {s}", .{ grant.setting, origin }));
+        }
+    }
     std.mem.sort([]const u8, out.items, {}, struct {
         fn lt(_: void, x: []const u8, y: []const u8) bool {
             return std.mem.order(u8, x, y) == .lt;
         }
     }.lt);
     return out.items;
+}
+
+test "review: widening a setting's HTTPS destinations is a capability escalation" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var base: Snapshot = .{
+        .entry = "src/Main.punk",
+        .platform = "server",
+        .has_manifest = true,
+        .packages = &.{},
+        .limits = &.{},
+        .declared_capabilities = &.{},
+        .capabilities = &.{},
+        .tables = &.{},
+        .modules = &.{},
+        .expect_count = 0,
+        .expect_fx_count = 0,
+    };
+    const origins = &.{ "https://api.example.com", "https://hooks.example.com" };
+    base.declared_capabilities = try declaredCapTokens(a, .{
+        .http = origins,
+        .http_secret_origins = &.{.{ .setting = "API_KEY", .origins = &.{"https://api.example.com"} }},
+    });
+    var head = base;
+    head.declared_capabilities = try declaredCapTokens(a, .{
+        .http = origins,
+        .http_secret_origins = &.{.{ .setting = "API_KEY", .origins = origins }},
+    });
+    const widened = try diff(a, base, head);
+    try std.testing.expectEqual(@as(usize, 1), widened.escalations.len);
+    try std.testing.expectEqualStrings(
+        "Declared capability granted in punk.toml: `http secret header API_KEY https://hooks.example.com`",
+        widened.escalations[0],
+    );
+    const narrowed = try diff(a, head, base);
+    try std.testing.expectEqual(@as(usize, 0), narrowed.escalations.len);
 }
 
 /// Parses a limit value (`128Mi`, `5s`, `500ms`, `2m`, `1024`) to a comparable

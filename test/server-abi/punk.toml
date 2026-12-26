@@ -15,3 +15,6 @@ collections = ["abi_roundtrip", "timeout_items", "slow"]
 
 [capabilities.http]
 allow = ["https://api.example.com"]
+
+[capabilities.http.secret-origins]
+JWT_KEY = ["https://api.example.com"]

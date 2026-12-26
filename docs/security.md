@@ -179,13 +179,17 @@ A key, password or token ends up in a log, an error message or a response.
 
 - **Promise.** A secret read from the settings (`Config.secret`,
   `Config.signingKey`) is a `Secret`: an opaque type with no way back to text.
-  `Str.inspect` and `dbg` show `<secret>`. It can only be compared in constant
-  time (`Secret.matches`, which does reveal whether the lengths differ) or
-  handed to the host (`Secret.verifyHmacSha256!`, where the key stays in
-  Rust). A signing key shorter than 32 bytes stops the server at start. The
-  app sees only the environment variables its `Settings` names, nothing else
-  of the environment. The connection strings stay in the wiring; the app never
-  sees them.
+  `Str.inspect` and `dbg` show `<secret>`. A named secret can be used in an
+  outbound HTTP header when `[capabilities.http.secret-origins]` grants its
+  setting to that exact HTTPS origin. The host resolves the credential
+  after authorizing the origin and materializes it for the wire request.
+  Diagnostics omit credential values, and simulated requests record only
+  the names of secret fields. The authorized service receives the
+  credential and controls its response. [ADR 0005](adr/0005-outbound-http-capability.md#amendment-for-secret-request-headers)
+  `Secret.matches` compares a secret with candidate text. HMAC signing and
+  verification keep the key in the host. A signing key shorter than
+  32 bytes stops the server at start. The app sees the variables that its
+  `Settings` names. The connection strings stay in the wiring.
 - **Not covered.** A token the *client* sends (a bearer token) is a plain
   `Str` and can be logged by mistake. The process environment holds the
   secrets in clear text, readable by the same OS user (`/proc/<pid>/environ`).

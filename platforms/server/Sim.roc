@@ -81,6 +81,11 @@ Sim := [].{
     http_reply! = |response, how, url|
         http_reply_host!(method_text(how), url, response.status, response.headers, response.body)
 
+    ## Whether the last stubbed outbound request had this secret header.
+    ## In punk: `Sim.hasSecretHeader! Get "https://api.example.com" "Authorization"`.
+    has_secret_header! : Str, Http.Method, Str => Bool
+    has_secret_header! = |name, how, url| has_secret_header_host!(method_text(how), url, name) == 1
+
     ## The simulation fails unless the two are equal: in punk
     ## `Sim.equal! expected actual`. It goes on either way, so one run
     ## reports all that went wrong.
@@ -156,4 +161,5 @@ Sim := [].{
     up_host! : U8 => {}
     failed_host! : Str => {}
     http_reply_host! : Str, Str, U16, List((Str, Str)), List(U8) => {}
+    has_secret_header_host! : Str, Str, Str => U8
 }

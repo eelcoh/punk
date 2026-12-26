@@ -36,10 +36,11 @@ pub use http_client::{
 
 use ambit_caps::{Clock, Kv, Random};
 use ambit_roc_abi::request::Trap;
-use ambit_roc_abi::{RocList, RocPair, RocStr, RocTry, sanitize_log};
+use ambit_roc_abi::{Element, RocList, RocPair, RocStr, RocTry, sanitize_log};
 pub use ambit_roc_abi::{live_bytes, thread_live_bytes};
 use ambit_server::http::{HeaderName, HeaderValue, StatusCode, header};
 pub use ambit_server::{Handler, Request, Response};
+use http_client::SecretHeader;
 
 /// Default incoming request timeout when `[limits] request-timeout` is not declared (ADR 0010).
 pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -98,6 +99,7 @@ ambit_roc_abi::host_entry_shims!(
         roc_log_warn,
         roc_log_error,
         roc_http_send,
+        roc_http_send_with_secrets,
         roc_pg_run,
         roc_pg_begin,
         roc_pg_commit,
@@ -112,6 +114,7 @@ ambit_roc_abi::host_entry_shims!(
         roc_sim_down,
         roc_sim_up,
         roc_sim_http_reply,
+        roc_sim_has_secret_header,
         roc_sim_failed,
         roc_sim_seed,
         roc_sim_migrate,
@@ -251,6 +254,19 @@ pub struct RocHttpResult {
     headers: RocList<RocPair>,
     status: u16,
     ok: bool,
+}
+
+/// Roc's `(Str, Str, Str)` for a credential reference and its public prefix.
+#[repr(C)]
+pub struct RocSecretHeader {
+    name: RocStr,
+    prefix: RocStr,
+    setting: RocStr,
+}
+
+// SAFETY: the three Roc strings are stored in tuple order and hold references.
+unsafe impl Element for RocSecretHeader {
+    const REFCOUNTED: bool = true;
 }
 
 /// A punk app with its capabilities: an ambit server [`Handler`].
@@ -1409,6 +1425,47 @@ pub extern "C" fn roc_http_send(
     body: RocList<u8>,
 ) -> RocHttpResult {
     let _hosted = ambit_roc_abi::request::hosted();
+    send_http(method, url, headers, body, &[])
+}
+
+#[cfg_attr(
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
+    ),
+    unsafe(export_name = "__ambit_roc_host_roc_http_send_with_secrets")
+)]
+#[cfg_attr(
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
+    )),
+    unsafe(no_mangle)
+)]
+pub extern "C" fn roc_http_send_with_secrets(
+    method: RocStr,
+    url: RocStr,
+    headers: RocList<RocPair>,
+    body: RocList<u8>,
+    secrets: RocList<RocSecretHeader>,
+) -> RocHttpResult {
+    let _hosted = ambit_roc_abi::request::hosted();
+    send_http(method, url, headers, body, secrets.as_slice())
+}
+
+fn send_http(
+    method: RocStr,
+    url: RocStr,
+    headers: RocList<RocPair>,
+    body: RocList<u8>,
+    secrets: &[RocSecretHeader],
+) -> RocHttpResult {
     if request_timed_out() {
         return RocHttpResult {
             body: RocList::empty(),
@@ -1429,7 +1486,27 @@ pub extern "C" fn roc_http_send(
             .collect(),
         body: body.as_slice().to_vec(),
     };
-    app(|app| match app.http_client.send(&request) {
+    let result = app(|app| {
+        if secrets.is_empty() {
+            return app.http_client.send(&request);
+        }
+        let secrets: Vec<SecretHeader> = secrets
+            .iter()
+            .map(|header| SecretHeader {
+                name: header.name.as_str().to_owned(),
+                prefix: header.prefix.as_str().to_owned(),
+                setting: header.setting.as_str().to_owned(),
+            })
+            .collect();
+        app.http_client
+            .send_with_secrets(&request, &secrets, &|name| {
+                app.settings
+                    .pairs
+                    .iter()
+                    .find_map(|(key, value)| (key == name).then_some(value.as_str()))
+            })
+    });
+    match result {
         Ok(resp) => RocHttpResult {
             body: RocList::from_bytes(&resp.body),
             error_code: RocStr::empty(),
@@ -1459,7 +1536,7 @@ pub extern "C" fn roc_http_send(
                 ok: false,
             }
         }
-    })
+    }
 }
 
 /// `Postgres.run_host!`: runs one query on the app's database, with the settings of its

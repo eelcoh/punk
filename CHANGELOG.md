@@ -31,6 +31,8 @@
 
 ### Server apps
 
+- **Use a named setting in an outbound HTTP header ([#362](https://github.com/eelcoh/punk/issues/362)).** `HttpClient.sendWithHeaders!` accepts `HttpClient.secretHeader` and `HttpClient.textHeader` fields. The host resolves the credential only for exact HTTPS origins listed under `[capabilities.http.secret-origins]`. `punk review` reports added grants, and `Sim.hasSecretHeader!` checks the field by name.
+
 - **Sign JSON Web Tokens with a `Secret` ([#361](https://github.com/eelcoh/punk/issues/361)).** `Secret.signHmacSha256! input key` gives the HMAC-SHA256 of `input`. The host computes it with the same code as `Sim.signedToken!`, so the key never reaches app code, and a key under 32 bytes gives an empty list. The jwt package (`eelcoh/punk-jwt` v0.2.0) adds `Jwt.sign` and the steps `Jwt.unsigned`, `Jwt.toSign` and `Jwt.signed`. Their `Jwt.Grant` always has `expiresAt`, so a token without `exp` doesn't compile. The tutorial's `notes-users` uses jwt v0.2.0 and signs a token in an `expect!` (part 2).
 
 ### Compiler

@@ -357,6 +357,43 @@ pub extern "C" fn roc_sim_up(part: u8) {
         ),
         all(target_os = "hermit", target_arch = "x86_64")
     ),
+    unsafe(export_name = "__ambit_roc_host_roc_sim_has_secret_header")
+)]
+#[cfg_attr(
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
+    )),
+    unsafe(no_mangle)
+)]
+pub extern "C" fn roc_sim_has_secret_header(method: RocStr, url: RocStr, name: RocStr) -> u8 {
+    let _hosted = ambit_roc_abi::request::hosted();
+    #[cfg(feature = "sim")]
+    {
+        u8::from(world::has_secret_header(
+            method.as_str(),
+            url.as_str(),
+            name.as_str(),
+        ))
+    }
+    #[cfg(not(feature = "sim"))]
+    {
+        let _ = (method, url, name);
+        0
+    }
+}
+
+#[cfg_attr(
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
+    ),
     unsafe(export_name = "__ambit_roc_host_roc_sim_http_reply")
 )]
 #[cfg_attr(
@@ -732,6 +769,10 @@ mod world {
             (4, _) => w.http_client.set_down(down),
             _ => {}
         }
+    }
+
+    pub(super) fn has_secret_header(method: &str, url: &str, name: &str) -> bool {
+        world().is_some_and(|w| w.http_client.has_secret_header(method, url, name))
     }
 
     pub(super) fn http_reply(

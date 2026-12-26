@@ -108,6 +108,7 @@ test_http_secret_headers() (
     trap 'rm -rf "$certs"' EXIT
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
         -days 2 -subj '/CN=punk HTTP loopback test CA' \
+        -addext "basicConstraints=critical,CA:TRUE" \
         -keyout "$certs/ca.key" -out "$certs/ca.pem"
     openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
         -subj '/CN=127.0.0.1' -keyout "$certs/server.key" -out "$certs/server.csr"
@@ -115,8 +116,10 @@ test_http_secret_headers() (
     openssl x509 -req -in "$certs/server.csr" -CA "$certs/ca.pem" \
         -CAkey "$certs/ca.key" -CAcreateserial -days 2 -extfile "$certs/server.ext" \
         -out "$certs/server.pem"
-    PUNK_TEST_HTTP_TLS_DIR="$certs" cargo test --locked --manifest-path platforms/server/http/Cargo.toml \
-        sends_the_credential_to_the_authorized_https_receiver_and_redacts_errors -- --ignored
+    # Give the test PEM through stdin to keep the HTTP crate free of filesystem and environment APIs.
+    cat "$certs/ca.pem" "$certs/server.pem" "$certs/server.key" > "$certs/test.pem"
+    cargo test --locked --manifest-path platforms/server/http/Cargo.toml \
+        sends_the_credential_to_the_authorized_https_receiver_and_redacts_errors -- --ignored < "$certs/test.pem"
 )
 
 run_hosts() {

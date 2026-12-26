@@ -1189,7 +1189,12 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
                 .located = located.items,
             },
         };
-        const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), parsed.limits, parsed.http, parsed.packages, reader.punk_version, .{ .links = parsed.links, .mailto = parsed.mailto, .images = parsed.images });
+        const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), parsed.limits, parsed.http, parsed.packages, reader.punk_version, .{
+            .http_secret_origins = if (std.mem.eql(u8, platform_name, "server")) parsed.http_secret_origins else &.{},
+            .links = parsed.links,
+            .mailto = parsed.mailto,
+            .images = parsed.images,
+        });
         return .{ .json = json, .starter = null, .unused = try capabilities.unused(arena, parsed, summary), .queries = queries.items, .located = located.items };
     }
     const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), &.{}, null, &.{}, reader.punk_version, .{});

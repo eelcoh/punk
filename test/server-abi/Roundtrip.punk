@@ -66,6 +66,9 @@ handle! config req =
         "/http/get" ->
             httpGet! ()
 
+        "/http/secret" ->
+            httpSecret! config.jwtKey
+
         "/count" ->
             count! ()
 
@@ -427,6 +430,23 @@ httpGet! () =
             text 502 "${problem.code}:${problem.message}"
 
 
+httpSecret! : Secret => Response
+httpSecret! key =
+    result =
+        HttpClient.sendWithHeaders!
+            [ HttpClient.secretHeader "Authorization" "Bearer " key
+            , HttpClient.textHeader "X-Source" "simulation"
+            ]
+            { method = Get, url = "https://api.example.com/hello", headers = [], body = [] }
+
+    case result of
+        Ok response ->
+            response
+
+        Err (HttpErr problem) ->
+            text 502 problem.code
+
+
 simulations : List Simulation
 simulations =
     [ { name = "the world", settings = settings, run! = world! }
@@ -496,6 +516,13 @@ world! () =
     Sim.equal!
         "200:x-from=a heap-allocated sim header value:a heap-allocated sim response body"
         (body (Sim.request! (get "/http/get")))
+    Sim.equal! 200 (Sim.request! (get "/http/secret")).status
+    Sim.check!
+        "the simulated HTTP request sent a secret Authorization header"
+        (Sim.hasSecretHeader! Get "https://api.example.com/hello" "authorization")
+    Sim.check!
+        "the simulation reports only secret header names"
+        (not (Sim.hasSecretHeader! Get "https://api.example.com/hello" "x-source"))
     -- A failure is reported, and the simulation goes on.
     Sim.equal! "expected" "actual"
     Sim.check! "it goes on" False

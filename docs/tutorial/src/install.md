@@ -30,11 +30,26 @@ Check it:
 
 ```sh
 punk version
-# punk-lang v0.1.10
+# punk-lang v0.1.12
 ```
 
 To update later, run the same `curl` line again. Each version gets its own
 folder in `~/.punk/versions`, and `~/.punk/current` is the one you use.
+
+### Upgrading an app to a new release
+
+1. Install the new release with the same `curl` line.
+2. Read the "Upgrading an app" steps of that release in the
+   [changelog](https://github.com/eelcoh/punk/blob/main/CHANGELOG.md). A
+   release that changes what the host runs says there to take a new
+   `.punk/host` from `punk new`.
+3. In the app's folder, run `punk fix`. It applies every fix punk can make by
+   itself, such as the `as` of an import.
+4. Run `punk fix --check`. It changes nothing, and fails while something of
+   an older release is left; `punk check` says what. Put it in the app's CI
+   too, so the app stays on the release it builds with.
+5. If something pins the punk version, such as `PINNED_PUNK_VERSION` in a
+   Rust program that embeds a punk app, set it to the new version.
 
 ## VS Code and the punk extension
 

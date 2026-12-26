@@ -1885,10 +1885,10 @@ test "Mongo indexes: declared with the collection, written to mongo.json (P304)"
     try std.testing.expectEqualStrings(json, whole);
     const with_split = Files{ .entries = try std.mem.concat(a, [2][]const u8, &.{ split.entries, &.{.{ "app/mongo.json", whole }} }) };
     _ = try mod.toRocWith(a, "app/main.punk", app, .{ .ctx = @ptrCast(@constCast(&with_split)), .read = Files.read });
-    // A collection declared in two modules is one declaration too many.
+    // A collection declared in two modules is one declaration too many, and names both places.
     const twice = head ++ "import Store exposing (visits)\n\nmine : Mongo.Collection\nmine = Mongo.index [\"day\"] (Mongo.collection \"visits\")\n";
     try std.testing.expectError(error.ParseError, mod.mongoSchemaAt(a, "app/main.punk", twice, null, &diag, split_reader));
-    try std.testing.expect(std.mem.find(u8, diag.message, "declared in two modules") != null);
+    try std.testing.expect(std.mem.find(u8, diag.message, "declared in two modules of the program (this app (mine) and Store.visits)") != null);
     // At the app's own declaration of it...
     try std.testing.expectEqual(@as(u32, @intCast(std.mem.count(u8, twice[0..std.mem.find(u8, twice, "mine =").?], "\n") + 1)), diag.line);
     // ...or, when both come from imports, at the import of the second.
@@ -1897,8 +1897,42 @@ test "Mongo indexes: declared with the collection, written to mongo.json (P304)"
     const both_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&both)), .read = Files.read };
     const imports_twice = head ++ "import Store exposing (visits)\nimport Store2 exposing (more)\n";
     try std.testing.expectError(error.ParseError, mod.mongoSchemaAt(a, "app/main.punk", imports_twice, null, &diag, both_reader));
-    try std.testing.expect(std.mem.find(u8, diag.message, "declared in two modules") != null);
+    try std.testing.expect(std.mem.find(u8, diag.message, "declared in two modules of the program (Store.visits and Store2.more)") != null);
     try std.testing.expectEqual(@as(u32, @intCast(std.mem.count(u8, imports_twice[0..std.mem.find(u8, imports_twice, "import Store2").?], "\n") + 1)), diag.line);
+    // Nested module with index, unique index, and validator.
+    const nested =
+        \\module Domain.Items exposing (items)
+        \\
+        \\import Platform.Doc as Doc
+        \\import Platform.Mongo as Mongo
+        \\
+        \\itemDecoder =
+        \\    Doc.map2 (fn id url = { id, url })
+        \\        (Doc.field "_id" Doc.text)
+        \\        (Doc.field "url" Doc.text)
+        \\
+        \\items : Mongo.Collection
+        \\items =
+        \\    Mongo.collection "items"
+        \\        |> Mongo.validate itemDecoder
+        \\        |> Mongo.index ["created"]
+        \\        |> Mongo.unique ["url"]
+        \\
+    ;
+    const with_nested = Files{ .entries = try std.mem.concat(a, [2][]const u8, &.{ files.entries, &.{.{ "app/Domain/Items.punk", nested }} }) };
+    const nested_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&with_nested)), .read = Files.read };
+    const nested_app = head ++ "import Domain.Items exposing (items)\n";
+    const nested_json = (try mod.mongoSchemaAt(a, "app/main.punk", nested_app, null, &diag, nested_reader)).?;
+    try std.testing.expect(std.mem.find(u8, nested_json, "\"name\": \"items\"") != null);
+    try std.testing.expect(std.mem.find(u8, nested_json, "\"keys\": [\"created\"], \"unique\": false") != null);
+    try std.testing.expect(std.mem.find(u8, nested_json, "\"keys\": [\"url\"], \"unique\": true") != null);
+    try std.testing.expect(std.mem.find(u8, nested_json, "\"title\": \"punk\"") != null);
+    try std.testing.expect(std.mem.find(u8, nested_json, "\"required\": [\"_id\", \"url\"]") != null);
+    const with_nested_json = Files{ .entries = try std.mem.concat(a, [2][]const u8, &.{ with_nested.entries, &.{.{ "app/mongo.json", nested_json }} }) };
+    _ = try mod.toRocWith(a, "app/main.punk", nested_app, .{ .ctx = @ptrCast(@constCast(&with_nested_json)), .read = Files.read });
+    const dup_nested = nested_app ++ "dup = Mongo.index [\"day\"] (Mongo.collection \"items\")\n";
+    try std.testing.expectError(error.ParseError, mod.mongoSchemaAt(a, "app/main.punk", dup_nested, null, &diag, nested_reader));
+    try std.testing.expect(std.mem.find(u8, diag.message, "(this app (dup) and Domain.Items.items)") != null);
 }
 
 test "Mongo validators: the JSON schema of a decoder (P304)" {

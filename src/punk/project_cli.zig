@@ -572,13 +572,23 @@ fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manif
         error.FileNotFound => false,
         else => return err,
     };
-    if (offline and host == .server and manifest.postgres != null) {
+    if (offline) {
         const version = std.mem.trim(u8, try cwd.readFileAlloc(io, vendor_marker, arena, .limited(256)), " \t\r\n");
-        if (hostSendsQueryIrAsSql(version)) fail(
-            "{s} is the host of punk {s}, which can't run the Postgres queries this punk writes: every query would fail. " ++
-                "Make a new app with this punk, `punk new server --db postgres {s} <another folder>`, and put its .punk/host in place of this one, " ++
+        if (hostIsTooOld(version)) fail(
+            "{s} is the host of punk {s}, and this punk needs a newer one: {s}. " ++
+                "Make a new app with this punk, `punk new {s} {s} <another folder>`, and put its .punk/host in place of this one, " ++
                 "with your own changes to it. Or build with punk {s}",
-            .{ host_dir, version, try appName(arena, io, manifest), version },
+            .{
+                host_dir,
+                version,
+                switch (host) {
+                    .server => "an older host lacks functions this platform calls, and can't render every Postgres query",
+                    .tui => "an older host can't draw the frames this platform sends",
+                },
+                newArguments(host, manifest),
+                try appName(arena, io, manifest),
+                version,
+            },
         );
     }
     const project_dir = try std.process.currentPathAlloc(io, arena);
@@ -613,27 +623,65 @@ fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manif
     }
 }
 
-/// Since v0.1.11 the compiler gives a server its Postgres queries as query
-/// IR, which the host renders. The host of an earlier punk (`punk new`
-/// writes the version it is from) sends that text to Postgres as SQL.
-fn hostSendsQueryIrAsSql(version: []const u8) bool {
+/// What `punk new` takes to make an app with the same kind of host.
+fn newArguments(host: Host, manifest: capabilities.Manifest) []const u8 {
+    return switch (host) {
+        .tui => "tui",
+        .server => if (manifest.postgres != null)
+            "server --db postgres"
+        else if (manifest.mongo != null)
+            "server --db mongo"
+        else
+            "server",
+    };
+}
+
+/// The first release whose hosts work with this compiler. `punk new` copies
+/// the host's crates into the app, so an app keeps the host of the punk that
+/// made it. Raise this when the compiler or a platform's `.roc` files need
+/// something of the host that the last release's doesn't have:
+///
+/// - a hosted function: the program links without it, and crashes at the call;
+/// - a frame version, or something in the generated Rust (the tui platform);
+/// - a form of query IR.
+///
+/// v0.1.12: frame version 4 and `Links` (#364, #365), `Secret.signHmacSha256!`
+/// (#361), secret headers (#362), and computed reads in query IR (#346).
+const oldest_host: std.SemanticVersion = .{ .major = 0, .minor = 1, .patch = 12 };
+
+fn hostIsTooOld(version: []const u8) bool {
     const text = if (std.mem.startsWith(u8, version, "v")) version[1..] else version;
     var parsed = std.SemanticVersion.parse(text) catch return false;
     parsed.pre = null;
     // An unreleased build (release.yml without a tag).
     if (parsed.major == 0 and parsed.minor == 0 and parsed.patch == 0) return false;
-    return parsed.order(.{ .major = 0, .minor = 1, .patch = 11 }) == .lt;
+    return parsed.order(oldest_host) == .lt;
 }
 
-test "a host from before v0.1.11 can't run query IR" {
-    try std.testing.expect(hostSendsQueryIrAsSql("v0.1.10"));
-    try std.testing.expect(hostSendsQueryIrAsSql("0.1.9"));
-    try std.testing.expect(!hostSendsQueryIrAsSql("v0.1.11"));
-    try std.testing.expect(!hostSendsQueryIrAsSql("v0.1.11-test"));
-    try std.testing.expect(!hostSendsQueryIrAsSql("v0.2.0"));
+test "a host from before v0.1.12 is too old" {
+    try std.testing.expect(hostIsTooOld("v0.1.10"));
+    try std.testing.expect(hostIsTooOld("0.1.9"));
+    try std.testing.expect(hostIsTooOld("v0.1.11"));
+    try std.testing.expect(!hostIsTooOld("v0.1.12"));
+    try std.testing.expect(!hostIsTooOld("v0.1.12-test"));
+    try std.testing.expect(!hostIsTooOld("v0.2.0"));
     // Not a release.
-    try std.testing.expect(!hostSendsQueryIrAsSql("v0.0.0-1234567"));
-    try std.testing.expect(!hostSendsQueryIrAsSql("main"));
+    try std.testing.expect(!hostIsTooOld("v0.0.0-1234567"));
+    try std.testing.expect(!hostIsTooOld("main"));
+}
+
+test "the new app for a host has the same database" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var problem: toml.Problem = .{ .line = 0, .message = "" };
+    const plain = try capabilities.parseManifest(arena, "[app]\nplatform = \"server\"\n", &problem);
+    try std.testing.expectEqualStrings("server", newArguments(.server, plain));
+    const postgres = try capabilities.parseManifest(arena, "[app]\nplatform = \"server\"\n[capabilities.postgres]\nnotes = [\"read\"]\n", &problem);
+    try std.testing.expectEqualStrings("server --db postgres", newArguments(.server, postgres));
+    const mongo = try capabilities.parseManifest(arena, "[app]\nplatform = \"server\"\n[capabilities.mongo]\ncollections = [\"links\"]\n", &problem);
+    try std.testing.expectEqualStrings("server --db mongo", newArguments(.server, mongo));
+    try std.testing.expectEqualStrings("tui", newArguments(.tui, plain));
 }
 
 const CargoMessage = struct {

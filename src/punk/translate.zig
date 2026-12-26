@@ -2891,7 +2891,9 @@ pub const Emitter = struct {
                     if (o.at.ptr == prev.at.ptr) break true;
                 } else false;
                 const at = if (is_own) prev.at else import_at;
-                return e.errAtRule(at, .mongo_schema, try std.fmt.allocPrint(e.a, "the indexes and validator of the collection \"{s}\" are declared in two modules of the program: declare them in one place", .{c.name}));
+                const first = if (prev.where.len > 0) prev.where else prev.at;
+                const second = if (c.where.len > 0) c.where else c.at;
+                return e.errAtRule(at, .mongo_schema, try std.fmt.allocPrint(e.a, "the indexes and validator of the collection \"{s}\" are declared in two modules of the program ({s} and {s}): declare them in one place", .{ c.name, first, second }));
             }
             try all.append(e.a, c);
         }
@@ -4816,7 +4818,7 @@ pub const Emitter = struct {
         if (f_ident.* == .ident) try e.checkMongoStage(f_ident.ident, args);
         if (f_ident.* == .ident) if (mongo_schema.member(e, f_ident.ident)) |m| if (m != .collection and !e.mongo_schema_calls.contains(f_ident)) {
             const example = if (m == .validate) "linkDecoder" else "[\"created\"]";
-            return e.errAtRule(f_ident.ident, .mongo_schema, try std.fmt.allocPrint(e.a, "'{s}' belongs to the declaration of a collection, at the top of the app: links = Mongo.collection \"links\" |> {s} {s}", .{ f_ident.ident, f_ident.ident, example }));
+            return e.errAtRule(f_ident.ident, .mongo_schema, try std.fmt.allocPrint(e.a, "'{s}' belongs to the declaration of a collection, at the top of a module: links = Mongo.collection \"links\" |> {s} {s}", .{ f_ident.ident, f_ident.ident, example }));
         };
         if (f_ident.* == .ident) if (query.member(e, f_ident.ident)) |m| return query.emit(e, f_ident.ident, m, args);
         if (f_ident.* == .ident) try e.checkStringOrderCall(f_ident, f_ident.ident, args);

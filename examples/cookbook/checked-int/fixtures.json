@@ -1,0 +1,42 @@
+{
+  "schema": "punk-checked-int-fixtures/v1",
+  "width": "I64",
+  "min": "-9223372036854775808",
+  "max": "9223372036854775807",
+  "argument_order": "right-first (left |> op right)",
+  "cases": [
+    { "id": "add-basic", "op": "checkedAdd", "left": "4", "right": "3", "expect": { "ok": "7" }, "kind": "RUNTIME" },
+    { "id": "add-max-zero", "op": "checkedAdd", "left": "9223372036854775807", "right": "0", "expect": { "ok": "9223372036854775807" }, "kind": "RUNTIME" },
+    { "id": "add-max-min", "op": "checkedAdd", "left": "-9223372036854775808", "right": "9223372036854775807", "expect": { "ok": "-1" }, "kind": "RUNTIME" },
+    { "id": "add-overflow-pos", "op": "checkedAdd", "left": "9223372036854775807", "right": "1", "expect": { "err": "Overflow" }, "kind": "RUNTIME" },
+    { "id": "add-overflow-neg", "op": "checkedAdd", "left": "-9223372036854775808", "right": "-1", "expect": { "err": "Overflow" }, "kind": "RUNTIME" },
+
+    { "id": "sub-order", "op": "checkedSub", "left": "7", "right": "2", "expect": { "ok": "5" }, "kind": "RUNTIME", "note": "7 |> checkedSub 2 == Ok 5" },
+    { "id": "sub-underflow", "op": "checkedSub", "left": "-9223372036854775808", "right": "1", "expect": { "err": "Overflow" }, "kind": "RUNTIME" },
+    { "id": "sub-overflow-pos", "op": "checkedSub", "left": "9223372036854775807", "right": "-1", "expect": { "err": "Overflow" }, "kind": "RUNTIME" },
+    { "id": "sub-zero-minus-min", "op": "checkedSub", "left": "0", "right": "-9223372036854775808", "expect": { "err": "Overflow" }, "kind": "RUNTIME" },
+    { "id": "sub-min-minus-min", "op": "checkedSub", "left": "-9223372036854775808", "right": "-9223372036854775808", "expect": { "ok": "0" }, "kind": "RUNTIME" },
+
+    { "id": "mul-basic", "op": "checkedMul", "left": "6", "right": "7", "expect": { "ok": "42" }, "kind": "RUNTIME" },
+    { "id": "mul-max-two", "op": "checkedMul", "left": "9223372036854775807", "right": "2", "expect": { "err": "Overflow" }, "kind": "RUNTIME" },
+    { "id": "mul-min-two", "op": "checkedMul", "left": "-9223372036854775808", "right": "2", "expect": { "err": "Overflow" }, "kind": "RUNTIME" },
+    { "id": "mul-min-neg-one", "op": "checkedMul", "left": "-9223372036854775808", "right": "-1", "expect": { "err": "Overflow" }, "kind": "RUNTIME" },
+    { "id": "mul-min-zero", "op": "checkedMul", "left": "-9223372036854775808", "right": "0", "expect": { "ok": "0" }, "kind": "RUNTIME" },
+    { "id": "mul-max-neg-one", "op": "checkedMul", "left": "9223372036854775807", "right": "-1", "expect": { "ok": "-9223372036854775807" }, "kind": "RUNTIME" },
+
+    { "id": "div-order", "op": "checkedDiv", "left": "7", "right": "2", "expect": { "ok": "3" }, "kind": "RUNTIME", "note": "7 |> checkedDiv 2 == Ok 3 (truncates toward zero)" },
+    { "id": "div-neg-dividend", "op": "checkedDiv", "left": "-7", "right": "2", "expect": { "ok": "-3" }, "kind": "RUNTIME" },
+    { "id": "div-by-zero", "op": "checkedDiv", "left": "7", "right": "0", "expect": { "err": "DivByZero" }, "kind": "RUNTIME" },
+    { "id": "div-zero-by-zero", "op": "checkedDiv", "left": "0", "right": "0", "expect": { "err": "DivByZero" }, "kind": "RUNTIME" },
+    { "id": "div-min-neg-one", "op": "checkedDiv", "left": "-9223372036854775808", "right": "-1", "expect": { "err": "Overflow" }, "kind": "RUNTIME" },
+    { "id": "div-min-one", "op": "checkedDiv", "left": "-9223372036854775808", "right": "1", "expect": { "ok": "-9223372036854775808" }, "kind": "RUNTIME" },
+
+    { "id": "rem-order", "op": "checkedRem", "left": "7", "right": "2", "expect": { "ok": "1" }, "kind": "RUNTIME" },
+    { "id": "rem-neg-dividend", "op": "checkedRem", "left": "-7", "right": "3", "expect": { "ok": "-1" }, "kind": "RUNTIME", "note": "truncating remainder keeps dividend sign" },
+    { "id": "rem-neg-divisor", "op": "checkedRem", "left": "7", "right": "-3", "expect": { "ok": "1" }, "kind": "RUNTIME" },
+    { "id": "rem-by-zero", "op": "checkedRem", "left": "7", "right": "0", "expect": { "err": "DivByZero" }, "kind": "RUNTIME" },
+    { "id": "rem-zero-by-zero", "op": "checkedRem", "left": "0", "right": "0", "expect": { "err": "DivByZero" }, "kind": "RUNTIME" },
+    { "id": "rem-neg-one", "op": "checkedRem", "left": "5", "right": "-1", "expect": { "ok": "0" }, "kind": "RUNTIME" },
+    { "id": "rem-min-neg-one", "op": "checkedRem", "left": "-9223372036854775808", "right": "-1", "expect": { "err": "Overflow" }, "kind": "RUNTIME", "note": "matches Rust i64::checked_rem(-1); alternative policy under #45 is Ok 0" }
+  ]
+}

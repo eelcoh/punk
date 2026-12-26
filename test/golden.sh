@@ -26,7 +26,9 @@ if [ ! -x "$roc" ]; then
     exit 1
 fi
 
-work=$(mktemp -d)
+# The real path: on macOS /var is a link to /private/var, and Roc compares a
+# module's path with the filesystem's spelling.
+work=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$work"' EXIT
 
 failed=0
@@ -440,7 +442,7 @@ check_shadowing parameter-shadowing 7:8 'render message ='
 
 # Extensible records across modules (#55): inline expects in both modules, and
 # negative cases verifying the diagnostics reported today.
-for f in cookbook/extensible-records/src/Records.punk cookbook/extensible-records/src/Main.punk; do
+for f in cookbook/extensible-records/src/Records.punk cookbook/extensible-records/src/Main.punk cookbook/checked-int/src/CheckedInt.punk; do
     if "$roc" test "examples/$f" >"$work/ext-test.out" 2>&1; then
         echo "ok   test $f"
         passed=$((passed + 1))
@@ -462,7 +464,9 @@ sameShape : { a | name : Str } -> { a | name : Str } -> Bool
 sameShape left right =
     left.name == right.name
 EOF
-sed -i 's/, summary$/, sameShape, summary/' "$ext_dir/src/Records.punk"
+# Not `sed -i`: macOS's takes the next argument as a suffix.
+sed 's/, summary$/, sameShape, summary/' "$ext_dir/src/Records.punk" >"$work/Records.punk"
+mv "$work/Records.punk" "$ext_dir/src/Records.punk"
 
 check_extensible_err() {
     name=$1

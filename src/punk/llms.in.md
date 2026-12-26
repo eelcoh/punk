@@ -16,7 +16,8 @@ Everything not listed there works as in Elm.
 | `punk check --json app.punk` | Type-check without building. Problems as JSON on stdout (see "Errors"). Exit code 1 when there are errors. Fast (under a second). |
 | `punk check --uses [--json] [app.punk]` | The place (file, line, column) of each use of a capability: what `.punk/capabilities.json` lists per module. Without a file: the app of `punk.toml`. |
 | `punk fmt app.punk ...` | Lay files out in the one canonical form. `--check` only lists files that are not formatted. |
-| `punk fix [app.punk]` | Apply every fix that `punk check --json` marks `machineApplicable` (such as the `as` of an import, P602) in the app and the modules it imports, then format the changed files. It only changes files inside the current directory. Without a file: the app of `punk.toml`. |
+| `punk fix [app.punk]` | Apply every fix that `punk check --json` marks `machineApplicable` (such as the `as` of an import, P602) in the app and the modules it imports, then format the changed files. It only changes files inside the current directory. Without a file: the app of `punk.toml`, or each module a package exposes. |
+| `punk fix --check [app.punk]` | Change nothing; exit with 1 if `punk fix` would change something or code of an older release is left (P502, P601, P602, P603). For CI after an upgrade. |
 | `punk fmt --stdin --path app.punk` | Format stdin to stdout, resolving imports relative to `app.punk` and leaving it untouched. |
 | `punk run [-- ARGS...]` | Run the app in the current project, passing the arguments after `--` to it. |
 | `punk build` | Build the current app into `build/<app-name>`. |
@@ -653,7 +654,7 @@ types), and then for every definition too. A syntax error the parser finds
 | `P301` | the SQL of `Sql.query` is not a string literal: pass values as parameters (`$1`) |
 | `P303` | the SQL of `Sql.query` names a table the module doesn't declare or a column it doesn't have, gives a parameter of another type than its column (`hits > $1` wants `Sql.int`), or the list doesn't have `$1` up to the last parameter; or the SQL changes settings or the role (`SET`, `RESET`, `set_config`, `DO`, `'punk.user_id'`) |
 | `P302` | a Mongo collection or field name (`Mongo.collection`, `Filter.*`, `Update.*`, `Mongo.sortBy`, `Mongo.lookup`, `Mongo.group`, `Mongo.sum`, ...) is not a string literal, or is empty or starts with `$` |
-| `P304` | `Mongo.index`/`Mongo.unique`/`Mongo.validate` outside the declaration of a collection at the top of a module, the same collection declared in two modules, a field list that isn't literal names, a decoder punk can't read for a validator, or indexes and validators that differ from the app's `mongo.json`: run `punk check --schema` |
+| `P304` | `Mongo.index`/`Mongo.unique`/`Mongo.validate` outside the declaration of a collection at the top of a module, the same collection declared in two modules (the error names both), a field list that isn't literal names, a decoder punk can't read for a validator, or indexes and validators that differ from the app's `mongo.json`: run `punk check --schema` |
 | `P401` | a `table` declaration: its row type is not a record of storable columns, its key is not a column, or a policy line is missing |
 | `P402` | a query that can't run in the database: not a pipeline from a table to `Db.all`/`first`/`update`/`delete`, or a function the database can't run |
 | `P403` | a query uses a column the table doesn't have, or a value of the wrong type |

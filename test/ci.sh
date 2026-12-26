@@ -69,6 +69,8 @@ run_compiler() {
     # depend on the order of the definitions or the files.
     sh test/infer-arity-corpus.sh
     sh test/punk-fix.sh
+    # Every project here is written for this release (#507).
+    sh test/fix-check.sh
     # A text module as WebAssembly, called from Node (ADR 0007).
     sh test/text-module.sh
     # An Element app in headless Chrome, through the fixed DOM shim (#297).

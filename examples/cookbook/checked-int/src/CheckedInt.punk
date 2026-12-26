@@ -1,0 +1,263 @@
+module CheckedInt exposing
+    ( ArithError(..)
+    , checkedAdd
+    , checkedSub
+    , checkedMul
+    , checkedDiv
+    , checkedRem
+    , moneySummary
+    , paginationOffset
+    )
+
+
+{-| Prototype library module for #53: explicit checked integer arithmetic
+returning `Result Int ArithError` (punk's `Result ok err` order).
+
+All binary operations take the **right** operand first so pipelines read
+left-to-right:
+
+    7 |> CheckedInt.checkedSub 2  -- Ok 5
+    7 |> CheckedInt.checkedDiv 2  -- Ok 3
+    7 |> CheckedInt.checkedRem 2  -- Ok 1
+
+`checkedAdd`, `checkedSub`, `checkedMul`, and `checkedDiv` wrap the existing
+`Int.checked*` helpers (which delegate to Roc's `I64.*_try` builtins). Roc has
+no `rem_try` builtin yet, so `checkedRem` guards `divisor == 0` and
+`I64.lowest % -1` in punk (returning `Err Overflow` to match Rust's
+`i64::checked_rem(-1)`; see the issue #53 report for the `Ok 0` alternative).
+-}
+
+type ArithError
+    = DivByZero
+    | Overflow
+
+
+toArithError : Result Int (DivByZero | Overflow) -> Result Int ArithError
+toArithError result =
+    case result of
+        Ok n ->
+            Ok n
+
+        Err DivByZero ->
+            Err DivByZero
+
+        Err Overflow ->
+            Err Overflow
+
+
+{-| Checked addition: `left |> checkedAdd right` computes `left + right`. -}
+checkedAdd : Int -> Int -> Result Int ArithError
+checkedAdd right left =
+    Int.checkedAdd right left
+        |> toArithError
+
+
+{-| Checked subtraction: `left |> checkedSub right` computes `left - right`. -}
+checkedSub : Int -> Int -> Result Int ArithError
+checkedSub right left =
+    Int.checkedSub right left
+        |> toArithError
+
+
+{-| Checked multiplication: `left |> checkedMul right` computes `left * right`. -}
+checkedMul : Int -> Int -> Result Int ArithError
+checkedMul right left =
+    Int.checkedMul right left
+        |> toArithError
+
+
+{-| Checked truncating division: `dividend |> checkedDiv divisor`. -}
+checkedDiv : Int -> Int -> Result Int ArithError
+checkedDiv divisor dividend =
+    Int.checkedDiv divisor dividend
+        |> toArithError
+
+
+{-| Checked truncating remainder: `dividend |> checkedRem divisor`.
+
+Returns `Err DivByZero` for divisor `0`, and `Err Overflow` for
+`I64.lowest` with divisor `-1` (matching Rust's `i64::checked_rem`).
+-}
+checkedRem : Int -> Int -> Result Int ArithError
+checkedRem divisor dividend =
+    if divisor == 0 then
+        Err DivByZero
+
+    else if divisor == -1 && dividend == I64.lowest then
+        Err Overflow
+
+    else if divisor == -1 then
+        Ok 0
+
+    else
+        Ok (dividend % divisor)
+
+
+{-| Realistic snippet 1: sum invoice lines in cents, subtract a discount,
+then split across `people` returning `{ perPerson, leftover }`.
+-}
+moneySummary : List { qty : Int, unitCents : Int } -> Int -> Int -> Result { perPerson : Int, leftover : Int } ArithError
+moneySummary lines discount people =
+    subtotal =
+        fold lines into (Ok 0) with fn line acc =
+            running =
+                try acc
+
+            lineTotal =
+                try (checkedMul line.unitCents line.qty)
+
+            checkedAdd lineTotal running
+
+    total =
+        (try subtotal)
+            |> checkedSub discount
+
+    amount =
+        try total
+
+    perPerson =
+        try (checkedDiv people amount)
+
+    leftover =
+        try (checkedRem people amount)
+
+    Ok { perPerson, leftover }
+
+
+{-| Realistic snippet 2: compute a 0-based SQL/API pagination offset from a
+1-based `page`, `pageSize`, and leading `headerOffset` using pipelines.
+-}
+paginationOffset : Int -> Int -> Int -> Result Int ArithError
+paginationOffset page pageSize headerOffset =
+    page
+        |> checkedSub 1
+        |> Result.andThen (checkedMul pageSize)
+        |> Result.andThen (checkedAdd headerOffset)
+
+
+-- checkedAdd edge cases
+expect checkedAdd 3 4 == Ok 7
+
+
+expect (4 |> checkedAdd 3) == Ok 7
+
+
+expect checkedAdd 0 I64.highest == Ok I64.highest
+
+
+expect checkedAdd I64.highest I64.lowest == Ok -1
+
+
+expect checkedAdd 1 I64.highest == Err Overflow
+
+
+expect checkedAdd -1 I64.lowest == Err Overflow
+
+
+-- checkedSub edge cases (verify pipeline argument order: 7 - 2 == 5)
+expect (7 |> checkedSub 2) == Ok 5
+
+
+expect checkedSub 2 7 == Ok 5
+
+
+expect checkedSub 1 I64.lowest == Err Overflow
+
+
+expect checkedSub -1 I64.highest == Err Overflow
+
+
+expect checkedSub I64.lowest 0 == Err Overflow
+
+
+expect checkedSub I64.lowest I64.lowest == Ok 0
+
+
+-- checkedMul edge cases
+expect (6 |> checkedMul 7) == Ok 42
+
+
+expect checkedMul 2 I64.highest == Err Overflow
+
+
+expect checkedMul 2 I64.lowest == Err Overflow
+
+
+expect checkedMul -1 I64.lowest == Err Overflow
+
+
+expect checkedMul 0 I64.lowest == Ok 0
+
+
+expect checkedMul -1 I64.highest == Ok (I64.lowest + 1)
+
+
+-- checkedDiv edge cases (verify pipeline order, zero divisor, MIN / -1)
+expect (7 |> checkedDiv 2) == Ok 3
+
+
+expect (-7 |> checkedDiv 2) == Ok -3
+
+
+expect (7 |> checkedDiv 0) == Err DivByZero
+
+
+expect (0 |> checkedDiv 0) == Err DivByZero
+
+
+expect (I64.lowest |> checkedDiv -1) == Err Overflow
+
+
+expect (I64.lowest |> checkedDiv 1) == Ok I64.lowest
+
+
+-- checkedRem edge cases (verify pipeline order, signs, zero divisor, MIN % -1)
+expect (7 |> checkedRem 2) == Ok 1
+
+
+expect (-7 |> checkedRem 3) == Ok -1
+
+
+expect (7 |> checkedRem -3) == Ok 1
+
+
+expect (7 |> checkedRem 0) == Err DivByZero
+
+
+expect (0 |> checkedRem 0) == Err DivByZero
+
+
+expect (5 |> checkedRem -1) == Ok 0
+
+
+expect (I64.lowest |> checkedRem -1) == Err Overflow
+
+
+-- Realistic snippet 1: money summary
+expect moneySummary
+    [ { qty = 2, unitCents = 350 }
+    , { qty = 1, unitCents = 150 }
+    ]
+    50 3 == Ok { perPerson = 266, leftover = 2 }
+
+
+expect moneySummary [{ qty = 2, unitCents = I64.highest }] 0 2 == Err Overflow
+
+
+expect moneySummary [{ qty = 1, unitCents = 100 }] 0 0 == Err DivByZero
+
+
+expect moneySummary [{ qty = 1, unitCents = I64.lowest }] 0 -1 == Err Overflow
+
+
+-- Realistic snippet 2: pagination offset with pipelines
+expect paginationOffset 3 25 10 == Ok 60
+
+
+expect paginationOffset 1 25 0 == Ok 0
+
+
+expect paginationOffset I64.lowest 1 0 == Err Overflow
+
+
+expect paginationOffset 2 I64.highest 10 == Err Overflow

@@ -118,7 +118,8 @@ removeNote id =
 | `cli` | command-line programs and scripts | ready |
 | `server` | JSON APIs on Postgres or Mongo, as a container or a Hermit unikernel ([security](docs/security.md), [ADR 0020](docs/adr/0020-microvm-deployment.md)) | ready |
 | `tui` | terminal apps in The Elm Architecture, drawn with an `Element` layer ported from elm-ui ([ADR 0027](docs/adr/0027-shared-element-ui-layer.md)) | ready |
-| web | the same `Element` layer in the browser, through WebAssembly | planned; a [notebook prototype](docs/tutorial/src/notebook.md) runs punk in the browser today |
+| `browser` | web pages with the same `Element` layer, as WebAssembly: HTTP, routes, storage, links and images, under a strict Content-Security-Policy ([ADR 0030](docs/adr/0030-browser-effects.md), [tutorial](docs/tutorial/src/browser.md)) | new in v0.1.12 |
+| `text` | one pure function from text to text as WebAssembly, for Node, VS Code extensions and web pages ([README](platforms/text/README.md)) | new in v0.1.12 |
 
 ## Install
 
@@ -162,6 +163,8 @@ and how to migrate CLI apps that use `main! ()`.
 commands and need Rust for their hosts. The server starts with a JSON
 endpoint and no database. Choose `punk new server --db postgres notes` for
 Postgres wiring, migrations and database-backed tests.
+`punk new browser my-page` starts a web page; `punk build` writes it to
+`build/` as static files, and it needs only punk.
 `punk new package my-library` creates a library with a public API test.
 `punk new text greeter` creates a text module: one pure function from text
 to text as WebAssembly, with a loader for Node, VS Code extensions and web
@@ -176,7 +179,7 @@ each release): highlighting, `punk fmt` on save, and the problems of
 
 - [The tutorial](docs/tutorial/src/introduction.md) goes from zero to a JSON
   API on Postgres, in a container and as a unikernel, and then to a terminal
-  app.
+  app and a web page.
 - [`llms.txt`](src/punk/llms.txt) is the language reference for agents; a
   release installs it as `~/.punk/llms.txt`.
 - [`skills/`](skills/README.md) holds an agent skill per kind of task, and
@@ -187,7 +190,7 @@ each release): highlighting, `punk fmt` on save, and the problems of
 
 | Role | Tools |
 | --- | --- |
-| CLI app or package developer | The punk release |
+| CLI app, web page, text module or package developer | The punk release |
 | Server or TUI app developer | punk and the Rust toolchain pinned in `.punk/host/rust-toolchain.toml` |
 | Hermit deployment | The server tools, the Hermit Rust standard library, and QEMU |
 | Container deployment | Docker in addition to the project tools |
@@ -222,8 +225,9 @@ zig-out/bin/punk fmt examples/elm.punk
 | `src/punk/llms.txt` | the language reference for agents |
 | `platforms/cli`, `server`, `tui` | the platforms: their API and their Rust host |
 | `platforms/ui` | the `Element` layer the UI platforms share: its modules and the layout rules |
-| `platforms/browser` | an early browser platform (WebAssembly): a counter, and what the notebook prototype runs on |
+| `platforms/browser`, `text` | the WebAssembly platforms: their API, their Rust host, and the DOM shim or the JavaScript loaders |
 | `packages/json` | Elm-style `Json.Decode` / `Json.Encode` |
+| `packages/markdown` | Markdown to blocks, and to views with a renderer the app writes |
 | `examples/` | example apps, and the golden tests' programs |
 | `skills/`, `templates/` | agent skills per task (`SKILL.md`), and an `AGENTS.md` per platform for new apps |
 | `docs/adr/` | the architecture decisions |

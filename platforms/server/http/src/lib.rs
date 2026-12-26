@@ -1039,6 +1039,109 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "test/ci.sh generates a fresh loopback TLS certificate and test key"]
+    fn sends_the_credential_to_the_authorized_https_receiver_and_redacts_errors() {
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+        use rustls::{ServerConfig, ServerConnection};
+        use std::io::{BufRead, BufReader};
+
+        let tls_dir = std::env::var_os("PUNK_TEST_HTTP_TLS_DIR").unwrap();
+        let tls_dir = std::path::Path::new(&tls_dir);
+        let ca = std::fs::read(tls_dir.join("ca.pem")).unwrap();
+        let certificate = std::fs::read(tls_dir.join("server.pem")).unwrap();
+        let key = std::fs::read(tls_dir.join("server.key")).unwrap();
+        let mut trust = RootCertStore::empty();
+        trust
+            .add(CertificateDer::from_pem_slice(&ca).unwrap())
+            .unwrap();
+        let server_config = Arc::new(
+            ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![CertificateDer::from_pem_slice(&certificate).unwrap()],
+                    PrivateKeyDer::from_pem_slice(&key).unwrap(),
+                )
+                .unwrap(),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("https://{}", listener.local_addr().unwrap());
+        let json = format!(
+            r#"{{"platform":"server","capabilities":{{"http":{{"allow":["{origin}"],"secret_origins":{{"API_KEY":["{origin}"]}}}}}}}}"#,
+        );
+        let mut client = Client::from_capabilities_json(&json)
+            .unwrap()
+            .allow_private_ips(true);
+        client.tls = Arc::new(
+            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(trust)
+                .with_no_client_auth(),
+        );
+
+        let credential = "synthetic-loopback-credential";
+        let receiver = thread::spawn(move || {
+            for response in [
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_owned(),
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {credential}\r\n\r\n"),
+            ] {
+                let (stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let tls = StreamOwned::new(
+                    ServerConnection::new(Arc::clone(&server_config)).unwrap(),
+                    stream,
+                );
+                let mut reader = BufReader::new(tls);
+                let mut authorization = String::new();
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if line.starts_with("Authorization:") {
+                        authorization = line;
+                    }
+                }
+                assert_eq!(
+                    authorization,
+                    format!("Authorization: Bearer {credential}\r\n")
+                );
+                let mut tls = reader.into_inner();
+                tls.write_all(response.as_bytes()).unwrap();
+                tls.flush().unwrap();
+            }
+        });
+
+        let request = OutboundRequest {
+            method: "GET".into(),
+            url: format!("{origin}/receive"),
+            headers: vec![],
+            body: vec![],
+        };
+        let fields = [SecretHeader {
+            name: "Authorization".into(),
+            prefix: "Bearer ".into(),
+            setting: "API_KEY".into(),
+        }];
+        let resolve = |_: &str| Some(credential);
+        let response = client
+            .send_with_secrets(&request, &fields, &resolve)
+            .unwrap();
+        assert_eq!(response.body, b"ok");
+        let error = client
+            .send_with_secrets(&request, &fields, &resolve)
+            .unwrap_err();
+        assert_eq!(error.code, "network");
+        assert!(!error.to_string().contains(credential));
+        receiver.join().unwrap();
+    }
+
+    #[test]
     fn writes_secret_fields_to_the_wire_without_changing_request_metadata() {
         let origin = parse_origin("https://api.example.com").unwrap();
         let request = OutboundRequest {

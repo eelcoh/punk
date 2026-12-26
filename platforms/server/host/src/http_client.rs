@@ -7,6 +7,7 @@
 //! Real outbound requests are provided by the separate `punk-server-http` crate; tests and
 //! simulations use [`SimHttpClient`].
 
+use crate::capabilities::Json;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +20,20 @@ pub struct OutboundRequest {
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+}
+
+/// A secret header supplied by the app. It carries a setting name and a public prefix.
+pub struct SecretHeader {
+    pub name: String,
+    pub prefix: String,
+    pub setting: String,
+}
+
+/// A validated secret header with the credential borrowed from the host's startup settings.
+pub struct ResolvedSecretHeader<'request, 'settings> {
+    pub name: &'request str,
+    pub prefix: &'request str,
+    pub value: &'settings str,
 }
 
 /// An outbound HTTP response returned to the punk app (`Http.Response`).
@@ -56,11 +71,37 @@ impl std::error::Error for HttpError {}
 /// The outbound HTTP capability: sends one request and returns its response or an [`HttpError`].
 pub trait HttpClient: Send + Sync + 'static {
     fn send(&self, request: &OutboundRequest) -> Result<OutboundResponse, HttpError>;
+
+    /// Opt in to receiving credential references with an outbound request.
+    fn send_with_secrets<'a>(
+        &self,
+        request: &OutboundRequest,
+        secrets: &[SecretHeader],
+        _setting: &dyn Fn(&str) -> Option<&'a str>,
+    ) -> Result<OutboundResponse, HttpError> {
+        if secrets.is_empty() {
+            self.send(request)
+        } else {
+            Err(HttpError::new(
+                "not_allowed",
+                "this HTTP client does not send secret headers",
+            ))
+        }
+    }
 }
 
 impl<C: HttpClient> HttpClient for Arc<C> {
     fn send(&self, request: &OutboundRequest) -> Result<OutboundResponse, HttpError> {
         (**self).send(request)
+    }
+
+    fn send_with_secrets<'a>(
+        &self,
+        request: &OutboundRequest,
+        secrets: &[SecretHeader],
+        setting: &dyn Fn(&str) -> Option<&'a str>,
+    ) -> Result<OutboundResponse, HttpError> {
+        (**self).send_with_secrets(request, secrets, setting)
     }
 }
 
@@ -137,6 +178,71 @@ impl Origin {
         } else {
             format!("{host}:{}", self.port)
         }
+    }
+}
+
+/// Exact HTTPS destinations authorized to receive a named setting.
+#[derive(Clone, Default)]
+pub struct SecretHeaderGrants(HashMap<String, Vec<Origin>>);
+
+impl SecretHeaderGrants {
+    /// Reads the optional per-setting grants and checks them against the client's ordinary
+    /// allow-list before accepting the capabilities manifest.
+    pub fn from_capabilities_json(json: &str, allowed: &[Origin]) -> Result<Self, HttpError> {
+        let doc = Json::parse(json).map_err(|error| HttpError::new("invalid_request", error))?;
+        let Some(grants) = doc
+            .get("capabilities")
+            .and_then(|caps| caps.get("http"))
+            .and_then(|http| http.get("secret_origins"))
+        else {
+            return Ok(Self::default());
+        };
+        let Json::Object(fields) = grants else {
+            return Err(HttpError::new(
+                "invalid_request",
+                "capabilities.json: HTTP secret_origins must be an object",
+            ));
+        };
+        let mut result = HashMap::new();
+        for (setting, destinations) in fields {
+            let Json::Array(items) = destinations else {
+                return Err(HttpError::new(
+                    "invalid_request",
+                    "capabilities.json: HTTP secret_origins entries must be lists of origins",
+                ));
+            };
+            let mut origins = Vec::new();
+            for item in items {
+                let Json::String(raw) = item else {
+                    return Err(HttpError::new(
+                        "invalid_request",
+                        "capabilities.json: HTTP secret origins must be text",
+                    ));
+                };
+                let origin = parse_origin(raw)?;
+                if origin.scheme != Scheme::Https || !allowed.contains(&origin) {
+                    return Err(HttpError::new(
+                        "invalid_request",
+                        "capabilities.json: each HTTP secret origin must be an allowed HTTPS origin",
+                    ));
+                }
+                origins.push(origin);
+            }
+            if setting.is_empty() || result.insert(setting.clone(), origins).is_some() {
+                return Err(HttpError::new(
+                    "invalid_request",
+                    "capabilities.json: HTTP secret settings must have unique nonempty names",
+                ));
+            }
+        }
+        Ok(Self(result))
+    }
+
+    /// Whether this credential may leave the host for this exact HTTPS origin.
+    pub fn permits(&self, setting: &str, origin: &Origin) -> bool {
+        self.0
+            .get(setting)
+            .is_some_and(|destinations| destinations.contains(origin))
     }
 }
 
@@ -299,6 +405,117 @@ pub fn parse_url(raw: &str) -> Result<ParsedUrl, HttpError> {
     Ok(ParsedUrl { origin, target })
 }
 
+pub fn is_tchar(b: u8) -> bool {
+    b.is_ascii_alphanumeric()
+        || matches!(
+            b,
+            b'!' | b'#'
+                | b'$'
+                | b'%'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'+'
+                | b'-'
+                | b'.'
+                | b'^'
+                | b'_'
+                | b'`'
+                | b'|'
+                | b'~'
+        )
+}
+
+pub fn validate_headers(headers: &[(String, String)]) -> Result<(), HttpError> {
+    for (name, value) in headers {
+        validate_header_name(name)?;
+        if value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
+            return Err(HttpError::new(
+                "invalid_request",
+                format!("header {name:?} value contains CR, LF, or NUL"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_header_name(name: &str) -> Result<(), HttpError> {
+    if name.is_empty() || !name.bytes().all(is_tchar) {
+        return Err(HttpError::new(
+            "invalid_request",
+            format!("invalid HTTP header name: {name:?}"),
+        ));
+    }
+    if ["host", "content-length", "transfer-encoding", "connection"]
+        .iter()
+        .any(|managed| name.eq_ignore_ascii_case(managed))
+    {
+        return Err(HttpError::new(
+            "invalid_request",
+            format!("header {name:?} is managed by the HTTP client and may not be set directly"),
+        ));
+    }
+    Ok(())
+}
+
+fn valid_secret_field_value(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|b| b == b'\t' || (b >= 0x20 && b != 0x7f))
+}
+
+/// Resolves the credentials only after the caller authorizes the request origin.
+pub fn resolve_secret_headers<'request, 'settings>(
+    plain: &[(String, String)],
+    secrets: &'request [SecretHeader],
+    setting: &dyn Fn(&str) -> Option<&'settings str>,
+) -> Result<Vec<ResolvedSecretHeader<'request, 'settings>>, HttpError> {
+    for (i, header) in secrets.iter().enumerate() {
+        validate_header_name(&header.name)?;
+        if !valid_secret_field_value(&header.prefix) {
+            return Err(HttpError::new(
+                "invalid_request",
+                "an outbound secret header prefix contains an invalid byte",
+            ));
+        }
+        let duplicate = plain
+            .iter()
+            .map(|(name, _)| name)
+            .chain(secrets[..i].iter().map(|previous| &previous.name))
+            .any(|name| name.eq_ignore_ascii_case(&header.name));
+        if duplicate {
+            return Err(HttpError::new(
+                "invalid_request",
+                format!("duplicate HTTP header {:?}", header.name),
+            ));
+        }
+    }
+    secrets
+        .iter()
+        .map(|header| {
+            let value = setting(&header.setting)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| {
+                    HttpError::new(
+                        "not_allowed",
+                        "an outbound secret header is missing its setting",
+                    )
+                })?;
+            if !valid_secret_field_value(value) {
+                return Err(HttpError::new(
+                    "invalid_request",
+                    "an outbound secret header credential contains an invalid byte",
+                ));
+            }
+            Ok(ResolvedSecretHeader {
+                name: &header.name,
+                prefix: &header.prefix,
+                value,
+            })
+        })
+        .collect()
+}
+
 /// Deterministic simulated outbound HTTP client used in `expect!` tests and `Sim` simulations.
 ///
 /// Stubs are keyed by `(UPPERCASE_METHOD, exact_url)`. Calling an unstubbed URL returns
@@ -351,6 +568,89 @@ impl HttpClient for SimHttpClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authorizes_settings_only_for_their_exact_https_destinations() {
+        let default_port = parse_origin("https://api.example.com").unwrap();
+        let other_port = parse_origin("https://api.example.com:8443").unwrap();
+        let plain = parse_origin("http://api.example.com").unwrap();
+        let allowed = [default_port.clone(), other_port.clone(), plain.clone()];
+        let grants = SecretHeaderGrants::from_capabilities_json(
+            r#"{"capabilities":{"http":{"secret_origins":{
+                "API_KEY":["https://API.example.com:443"],
+                "OTHER_KEY":["https://api.example.com:8443"]
+            }}}}"#,
+            &allowed,
+        )
+        .unwrap();
+        assert!(grants.permits("API_KEY", &default_port));
+        assert!(grants.permits("OTHER_KEY", &other_port));
+        assert!(!grants.permits("API_KEY", &other_port));
+        assert!(!grants.permits("API_KEY", &plain));
+        assert!(!grants.permits("MISSING_KEY", &default_port));
+
+        let no_grants = SecretHeaderGrants::from_capabilities_json("{}", &allowed).unwrap();
+        assert!(!no_grants.permits("API_KEY", &default_port));
+        for malformed in [
+            r#"{"API_KEY":["http://api.example.com"]}"#,
+            r#"{"API_KEY":["https://other.example.com"]}"#,
+            r#"{"API_KEY":["https://api.example.com/"]}"#,
+            r#"{"API_KEY":[false]}"#,
+            r#"{"API_KEY":"https://api.example.com"}"#,
+            r#"{"API_KEY":[],"API_KEY":["https://api.example.com"]}"#,
+            "[]",
+        ] {
+            let json = format!(r#"{{"capabilities":{{"http":{{"secret_origins":{malformed}}}}}}}"#);
+            assert!(SecretHeaderGrants::from_capabilities_json(&json, &allowed).is_err());
+        }
+    }
+
+    #[test]
+    fn validates_secret_header_prefix_and_duplicates_before_resolving_credentials() {
+        let no_lookup = |_: &str| panic!("the credential must not be resolved");
+        let header = SecretHeader {
+            name: "Authorization".to_owned(),
+            prefix: "Bearer ".to_owned(),
+            setting: "API_KEY".to_owned(),
+        };
+        let duplicates = vec![("AUTHORIZATION".to_owned(), "public".to_owned())];
+        let error = resolve_secret_headers(&duplicates, std::slice::from_ref(&header), &no_lookup)
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "invalid_request");
+
+        let bad_prefix = SecretHeader {
+            prefix: "Bearer \r\n".to_owned(),
+            ..header
+        };
+        let error = resolve_secret_headers(&[], &[bad_prefix], &no_lookup)
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "invalid_request");
+    }
+
+    #[test]
+    fn reports_missing_or_malformed_credentials_without_their_values() {
+        let headers = [SecretHeader {
+            name: "Authorization".to_owned(),
+            prefix: "Bearer ".to_owned(),
+            setting: "API_KEY".to_owned(),
+        }];
+        let missing = resolve_secret_headers(&[], &headers, &|_| None)
+            .err()
+            .unwrap();
+        assert_eq!(missing.code, "not_allowed");
+        let malformed = resolve_secret_headers(&[], &headers, &|_| Some("synthetic-value\0"))
+            .err()
+            .unwrap();
+        assert_eq!(malformed.code, "invalid_request");
+        assert!(!malformed.to_string().contains("synthetic-value"));
+
+        let resolved = resolve_secret_headers(&[], &headers, &|_| Some("synthetic-value")).unwrap();
+        assert_eq!(resolved[0].name, "Authorization");
+        assert_eq!(resolved[0].prefix, "Bearer ");
+        assert_eq!(resolved[0].value, "synthetic-value");
+    }
 
     #[test]
     fn origin_and_url_parsing_normalizes_and_rejects_bad_inputs() {

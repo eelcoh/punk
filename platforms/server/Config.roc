@@ -1,3 +1,4 @@
+import SecretSetting
 import Secret
 
 ## The app's settings, typed. The wiring gives the app named settings as text
@@ -82,7 +83,7 @@ Config := [].{
                 if Str.is_empty(value) {
                     Err([Wrong("${name} is empty")])
                 } else {
-                    Ok(Secret.from_text(value))
+                    Ok(Secret.from_setting(SecretSetting.named(name, value)))
                 }
         },
     }
@@ -100,7 +101,7 @@ Config := [].{
                 if Str.count_utf8_bytes(value) < 32 {
                     Err([Wrong("${name} should be a key of at least 32 bytes")])
                 } else {
-                    Ok(Secret.from_text(value))
+                    Ok(Secret.from_setting(SecretSetting.named(name, value)))
                 }
         },
     }

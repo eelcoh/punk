@@ -26,7 +26,11 @@ pub fn build(b: *std.Build) void {
     // are used by the host; the helper needs only Rust's standard library.
     if (target.result.cpu.arch == b.graph.host.result.cpu.arch and
         target.result.os.tag == b.graph.host.result.os.tag)
-    {
+    renderer_step: {
+        if (b.findProgram(.{ .names = &.{"rustc"} }) == null) {
+            b.getInstallStep().dependOn(&b.addFail("Building punk-render-query requires rustc on PATH. Install Rust with rustup (see platforms/cli/host/rust-toolchain.toml).").step);
+            break :renderer_step;
+        }
         const renderer = b.addSystemCommand(&.{ "rustc", "--edition=2024", "-O", "--crate-name", "punk_render_query" });
         renderer.addFileArg(b.path("platforms/server/postgres/src/standalone_render.rs"));
         renderer.addFileInput(b.path("platforms/server/postgres/src/query_ir.rs"));

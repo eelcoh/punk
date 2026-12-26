@@ -121,6 +121,17 @@ def main(renderer, collector, punk=None):
     punk = Path(punk).resolve() if punk else None
     check_renderer_fixture(renderer)
     if punk:
+        # A query-free CLI app must work even without the Postgres helper.
+        with tempfile.TemporaryDirectory() as directory:
+            env = dict(os.environ, PUNK_QUERY_RENDERER=str(Path(directory) / "missing"))
+            subprocess.run([punk, "check", "examples/elm.punk"], env=env, check=True)
+            # Exercise the same override on a real query to catch silent fallback.
+            result = subprocess.run(
+                [punk, "test", "examples/todos/src/Main.punk"], env=env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )
+            if result.returncode == 0 or "P506:" not in result.stdout:
+                raise SystemExit(f"expected a missing renderer diagnostic:\n{result.stdout}")
         check_review(punk, renderer)
         check_build_manifest(punk)
 

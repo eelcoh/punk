@@ -4,6 +4,8 @@
 
 ### Tooling
 
+- **One Postgres SQL renderer ([#346](https://github.com/eelcoh/punk/issues/346)).** `Db.toSql`, `punk review --queries` and the server now use the same renderer. Building the compiler from source requires Rust. Upgrade server hosts to v0.1.13 for the new query IR.
+
 - **`punk fix --check` ([#507](https://github.com/eelcoh/punk/issues/507)).** It changes nothing and exits with 1 when `punk fix` would change something or code of an older release is left (P502, P601, P602, P603), so a project's CI can check that it is written for the punk it builds with. `punk fix` and `punk fix --check` in a package check each module it exposes. punk's own CI runs it in every project of the repository (`test/fix-check.sh`). The tutorial's install page says how to upgrade: install the new release, follow its upgrade steps, run `punk fix`, then `punk fix --check`.
 
 ## v0.1.12 (2026-12-26)
@@ -142,8 +144,7 @@ characters, `punk.toml` is shorter, and Postgres runs the typed queries that
 - **Postgres pagination follows Elm ([#309](https://github.com/eelcoh/punk/issues/309)).** `Db.take` with a nonpositive count gives an empty list. `Db.drop` with a nonpositive count leaves the rows intact.
 - **Query IR covers joins and grouped queries ([#348](https://github.com/eelcoh/punk/pull/348)).** The compiler records these queries as typed data in `capabilities.json`.
 - **Postgres validates query IR at startup ([#346](https://github.com/eelcoh/punk/issues/346)).** Invalid query IR in `capabilities.json` stops the server with `P0502`, including when the database grants are managed separately.
-- **Postgres executes query IR ([#346](https://github.com/eelcoh/punk/issues/346)).** The server and simulations use the SQL rendered at startup from the compiler's query IR. A stale manifest fails compilation with `P504`. Run `punk check --schema` after changing a query so the next build includes its IR.
-- **Keep pure SQL inspection after removing compiler SQL emission ([#346](https://github.com/eelcoh/punk/issues/346)).** `Db.toSql` returns the SQL from the same Postgres IR renderer used at startup and by `punk review --queries`.
+- **Postgres executes query IR ([#346](https://github.com/eelcoh/punk/issues/346)).** The server and simulations use the SQL rendered at startup for queries with an IR encoding. A stale manifest fails compilation with `P504`. Run `punk check --schema` after changing a query so the next build includes its IR.
 - **Review rendered Postgres queries.** `punk review --queries src/Main.punk` prints each query IR and the SQL the Postgres host renders from it.
 
 ### TUI

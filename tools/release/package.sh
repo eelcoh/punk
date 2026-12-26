@@ -36,6 +36,11 @@ set -eu
 
 version=${1:?usage: sh tools/release/package.sh <version>}
 
+if ! test -x zig-out/libexec/punk-render-query; then
+    echo "package.sh: missing executable punk-render-query. Build natively before packaging." >&2
+    exit 1
+fi
+
 case "$(uname -s)" in
     Linux) os=linux ;;
     Darwin) os=macos ;;

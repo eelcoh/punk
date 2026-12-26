@@ -26,6 +26,10 @@ use std::time::{Duration, Instant};
 
 #[cfg(not(target_os = "hermit"))]
 use ambit_lockdown::{Grant, Grants};
+use punk_server::http_client::{
+    ResolvedSecretHeader, SecretHeader, SecretHeaderGrants, is_tchar, resolve_secret_headers,
+    validate_headers,
+};
 use punk_server::{
     HttpClient, HttpError, Limits, Origin, OutboundRequest, OutboundResponse, Scheme, parse_origin,
     parse_url,
@@ -46,6 +50,7 @@ const MAX_HEADER_BYTES: usize = 64 * 1024;
 #[derive(Clone)]
 pub struct Client {
     allowed: Vec<Origin>,
+    secret_origins: SecretHeaderGrants,
     tls: Arc<ClientConfig>,
     timeout: Duration,
     max_response_bytes: usize,
@@ -76,6 +81,8 @@ impl Client {
             .map_err(|e| HttpError::new("invalid_request", e))?;
         let origin_refs: Vec<&str> = raw_origins.iter().map(String::as_str).collect();
         let mut client = Self::new(&origin_refs)?;
+        client.secret_origins =
+            SecretHeaderGrants::from_capabilities_json(capabilities_json, &client.allowed)?;
         let limits = Limits::from_capabilities_json(capabilities_json)
             .map_err(|e| HttpError::new("invalid_request", e))?;
         if let Some(request_timeout) = limits.request_timeout {
@@ -97,6 +104,7 @@ impl Client {
         }
         Ok(Self {
             allowed,
+            secret_origins: SecretHeaderGrants::default(),
             tls: default_tls_config(),
             timeout: DEFAULT_TIMEOUT,
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
@@ -253,6 +261,15 @@ impl Write for DeadlineStream {
 
 impl HttpClient for Client {
     fn send(&self, request: &OutboundRequest) -> Result<OutboundResponse, HttpError> {
+        self.send_with_secrets(request, &[], &|_| None)
+    }
+
+    fn send_with_secrets<'a>(
+        &self,
+        request: &OutboundRequest,
+        secrets: &[SecretHeader],
+        setting: &dyn Fn(&str) -> Option<&'a str>,
+    ) -> Result<OutboundResponse, HttpError> {
         validate_method(&request.method)?;
         validate_headers(&request.headers)?;
         let parsed = parse_url(&request.url)?;
@@ -265,6 +282,17 @@ impl HttpClient for Client {
                 ),
             ));
         }
+
+        if secrets
+            .iter()
+            .any(|header| !self.secret_origins.permits(&header.setting, &parsed.origin))
+        {
+            return Err(HttpError::new(
+                "not_allowed",
+                "the request origin is not approved for an outbound secret header",
+            ));
+        }
+        let secret_headers = resolve_secret_headers(&request.headers, secrets, setting)?;
 
         let now = Instant::now();
         let mut deadline = now + self.timeout;
@@ -303,7 +331,8 @@ impl HttpClient for Client {
             })?;
 
             let deadline_stream = DeadlineStream { stream, deadline };
-            let wire_req = build_http1_request(request, &parsed.origin, &parsed.target);
+            let wire_req =
+                build_http1_request(request, &parsed.origin, &parsed.target, &secret_headers);
             let head_method = request.method.eq_ignore_ascii_case("HEAD");
 
             match parsed.origin.scheme {
@@ -496,27 +525,6 @@ fn is_private_or_special_v6(ip: Ipv6Addr) -> bool {
         || (segs[0] == 0x3fff && (segs[1] & 0xf000) == 0x0000)
 }
 
-fn is_tchar(b: u8) -> bool {
-    b.is_ascii_alphanumeric()
-        || matches!(
-            b,
-            b'!' | b'#'
-                | b'$'
-                | b'%'
-                | b'&'
-                | b'\''
-                | b'*'
-                | b'+'
-                | b'-'
-                | b'.'
-                | b'^'
-                | b'_'
-                | b'`'
-                | b'|'
-                | b'~'
-        )
-}
-
 fn validate_method(method: &str) -> Result<(), HttpError> {
     if method.is_empty() || !method.bytes().all(is_tchar) {
         return Err(HttpError::new(
@@ -527,37 +535,12 @@ fn validate_method(method: &str) -> Result<(), HttpError> {
     Ok(())
 }
 
-fn validate_headers(headers: &[(String, String)]) -> Result<(), HttpError> {
-    for (name, value) in headers {
-        if name.is_empty() || !name.bytes().all(is_tchar) {
-            return Err(HttpError::new(
-                "invalid_request",
-                format!("invalid HTTP header name: {name:?}"),
-            ));
-        }
-        if name.eq_ignore_ascii_case("host")
-            || name.eq_ignore_ascii_case("content-length")
-            || name.eq_ignore_ascii_case("transfer-encoding")
-            || name.eq_ignore_ascii_case("connection")
-        {
-            return Err(HttpError::new(
-                "invalid_request",
-                format!(
-                    "header {name:?} is managed by the HTTP client and may not be set directly"
-                ),
-            ));
-        }
-        if value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
-            return Err(HttpError::new(
-                "invalid_request",
-                format!("header {name:?} value contains CR, LF, or NUL"),
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn build_http1_request(req: &OutboundRequest, origin: &Origin, target: &str) -> Vec<u8> {
+fn build_http1_request(
+    req: &OutboundRequest,
+    origin: &Origin,
+    target: &str,
+    secret_headers: &[ResolvedSecretHeader<'_, '_>],
+) -> Vec<u8> {
     let mut buf = Vec::with_capacity(256 + req.body.len());
     let _ = write!(
         buf,
@@ -575,6 +558,13 @@ fn build_http1_request(req: &OutboundRequest, origin: &Origin, target: &str) -> 
     }
     for (name, value) in &req.headers {
         let _ = write!(buf, "{name}: {value}\r\n");
+    }
+    for header in secret_headers {
+        let _ = write!(
+            buf,
+            "{}: {}{}\r\n",
+            header.name, header.prefix, header.value
+        );
     }
     buf.extend_from_slice(b"\r\n");
     buf.extend_from_slice(&req.body);
@@ -1000,6 +990,66 @@ mod tests {
 
         // Empty `{}` without `"platform"` is refused.
         assert!(Client::from_capabilities_json("{}").is_err());
+    }
+
+    #[test]
+    fn refuses_secret_headers_before_dns_or_setting_lookup_when_origin_is_unbound() {
+        let json = r#"{
+            "platform":"server",
+            "capabilities":{"http":{
+                "allow":["https://api.example.com","https://other.example.com","http://api.example.com"],
+                "secret_origins":{"API_KEY":["https://api.example.com"]}
+            }}
+        }"#;
+        let client = Client::from_capabilities_json(json).unwrap();
+        let secret = SecretHeader {
+            name: "Authorization".into(),
+            prefix: "Bearer ".into(),
+            setting: "API_KEY".into(),
+        };
+        let request = |url: &str| OutboundRequest {
+            method: "GET".into(),
+            url: url.into(),
+            headers: vec![],
+            body: vec![],
+        };
+        for origin in ["https://other.example.com", "http://api.example.com"] {
+            let error = client
+                .send_with_secrets(&request(origin), std::slice::from_ref(&secret), &|_| {
+                    panic!("an unapproved origin cannot resolve a setting")
+                })
+                .unwrap_err();
+            assert_eq!(error.code, "not_allowed");
+        }
+        let error = client
+            .send_with_secrets(&request("https://api.example.com"), &[secret], &|_| None)
+            .unwrap_err();
+        assert_eq!(error.code, "not_allowed");
+    }
+
+    #[test]
+    fn writes_secret_fields_to_the_wire_without_changing_request_metadata() {
+        let origin = parse_origin("https://api.example.com").unwrap();
+        let request = OutboundRequest {
+            method: "POST".into(),
+            url: "https://api.example.com/submit".into(),
+            headers: vec![("X-Source".into(), "test".into())],
+            body: b"body".to_vec(),
+        };
+        let secret_headers = [SecretHeader {
+            name: "Authorization".into(),
+            prefix: "Bearer ".into(),
+            setting: "API_KEY".into(),
+        }];
+        let resolved = resolve_secret_headers(&request.headers, &secret_headers, &|_| {
+            Some("synthetic-value")
+        })
+        .unwrap();
+        let wire = build_http1_request(&request, &origin, "/submit", &resolved);
+        let wire = std::str::from_utf8(&wire).unwrap();
+        assert!(wire.contains("X-Source: test\r\nAuthorization: Bearer synthetic-value\r\n"));
+        assert!(!format!("{request:?}").contains("synthetic-value"));
+        assert!(wire.ends_with("\r\n\r\nbody"));
     }
 
     #[test]

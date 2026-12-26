@@ -47,7 +47,8 @@ folder in `~/.punk/versions`, and `~/.punk/current` is the one you use.
    itself, such as the `as` of an import.
 4. Run `punk fix --check`. It changes nothing, and fails while something of
    an older release is left; `punk check` says what. Put it in the app's CI
-   too, so the app stays on the release it builds with.
+   next to `punk check`, so the app stays on the release it builds with. It
+   doesn't replace `punk check`: a type error passes it.
 5. If something pins the punk version, such as `PINNED_PUNK_VERSION` in a
    Rust program that embeds a punk app, set it to the new version.
 

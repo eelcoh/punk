@@ -4,6 +4,15 @@
 - **Context**: [#508](https://github.com/eelcoh/punk/issues/508), before the [voetbalpool port](https://github.com/eelcoh/punk/issues/367)
 - **Amends**: [ADR 0029](0029-project-model-and-name-resolution.md), sections 1, 6 and 7
 
+## Summary
+
+A workspace lets the server and browser share a package. By default,
+the server runs as one process and keeps its router in `Main`. To split
+it, move its route registrations into modules and list those modules
+under `[deploy.<name>]`. Each section names one server with its own
+capability record. The same layout can
+build for a container or a Hermit microVM.
+
 ## Context
 
 The voetbalpool has three Go services, an Elm client and one CI pipeline.
@@ -143,57 +152,94 @@ in the host crate outside `rust/apps/`. Ambit forbids build scripts on
 app crates. An audited Rust app can depend on the host library under
 its normal dependency rules.
 
-### One server first
+### From one server to two
 
-Without `[routes]`, existing servers (including Notes and Users) keep
-their own Main router. To opt in, move registrations into group modules
-and export `Main.wrap` for the shared middleware. In this mode a generated
-entry point replaces the handwritten router. Reject a second entry point
-or a missing wrapper. A server without middleware exports an identity
-wrapper. Require route groups before accepting deployment assignments.
+With no `[deploy.<name>]` sections, the voetbalpool has one server.
+Its router in `Main` registers `POST /predictions` and `GET /scores`,
+using handlers in `Predictions` and `Scores`. The process gets the
+grants used by both handlers, including the prediction insert and
+the scores read. Existing apps also keep this layout.
 
-The server declares its route groups once in its manifest. Each names a
-module exporting a route table. The compiler generates the registration
-code for the selected tables and passes the combined table to the common
-generated entry point. The starter registers both groups.
-
-```toml
-# apps/server/punk.toml, continued
-[routes]
-predictions = "Predictions"
-scores = "Scores"
-```
-
-With no deployment section, one unit named `server` serves every group.
-To split it, add only this configuration and route the same public paths
-to the corresponding artifacts in infrastructure.
+To split it, move the registrations into the handler modules. Each
+exports a table named `routes` of type `Http.Routes`. Keep the middleware
+in `Main.wrap` and use an identity wrapper if there is no middleware.
+Then add these sections to the app manifest:
 
 ```toml
-[deploy.writes]
-groups = ["predictions"]
+[deploy.entry]
+routes = ["Predictions"]
 
-[deploy.reads]
-groups = ["scores"]
+[deploy.standings]
+routes = ["Scores"]
 ```
 
-Require a complete partition. Reject empty units, unknown groups, repeated
-or missing assignments and conflicting public routes across all tables.
-Two routes conflict if their methods match and any path can match both,
-even in different units. For example, GET /scores/:id and GET /scores/latest
-overlap. Compare the patterns using the router’s segment rules.
-Validate unit names as single safe directory names. A group cannot import
-another group's handlers. Extract shared logic into ordinary modules.
-A direct call cannot silently become an HTTP request. Groups that depend
-on shared in-memory state or one transaction must stay together until
-that dependency is removed.
+`entry` and `standings` are names chosen by the team. Each must be a
+single safe directory name. Each `routes` list names app modules directly.
+Here, `"Predictions"` refers to `src/Predictions.punk` and its exported
+`routes` value. The compiler generates a router for each server. The
+`entry` unit serves `POST /predictions` with the prediction insert grant.
+The `standings` unit serves `GET /scores` with the scores read grant.
+The handlers and public paths stay the same.
+
+With any deployment section, discover route tables in the app's own
+source tree, including modules that nothing imports yet. Exclude package
+sources, tests and generated files. An exported value named `routes`
+in that tree must have type `Http.Routes`. Every module exporting such a
+table must be listed exactly once across all units. Report the module
+by name if its assignment is missing or repeated, or if a listed module
+is unknown or fails to export the required table. Reject empty units.
+In this mode, `Main` supplies the shared wrapper for routing. If it
+still supplies a hand-written server entry point or exports a route
+table, report an error that tells the author to move its registrations
+into route modules and export `Main.wrap`.
+
+Check for conflicting public routes across all tables. Two routes
+conflict if their methods match and any path can match both, even in
+different units. For example, `GET /scores/:id` and `GET /scores/latest`
+overlap. Compare the patterns using the router's segment rules. Route
+modules share code through ordinary modules and cannot import each
+other's handlers. A direct call cannot silently become an HTTP request.
+Routes that rely on shared in-memory state or one transaction must stay
+together until that dependency is removed.
 
 Apply `Main.wrap` to each generated table inside the same error boundary.
-Include the wrapper and its dependencies in every unit's closure. Each handler still declares its request needs under
+Include the wrapper and its dependencies in every unit's closure. Each
+handler declares its request needs under
 [ADR 0025](0025-request-needs-and-middleware.md). A scores handler does
-not acquire a user merely because predictions requires one. These are
-code boundaries. Groups in one process share its memory, failure domain
-and host grants. Use separate deployments and credentials when process
-isolation matters.
+not acquire a user merely because predictions requires one. Routes in
+one process share memory, the failure domain and host grants. Use
+separate deployments and credentials when process isolation matters.
+
+### Runtime and infrastructure
+
+The deployment sections select what runs together. At build time,
+`punk build --runtime=container` or `punk build --runtime=hermit` selects
+how the server runs. Use `--runtime` because `--target` already selects
+the compiler target. The container is the default and uses the existing
+Linux server build and container packaging. The Hermit artifact runs on
+Firecracker under [ADR 0020](0020-microvm-deployment.md).
+
+Initially, the Hermit build delegates to `unikernel.sh` in the resolved
+host crate (`.punk/host/unikernel.sh` for generated hosts). The CLI passes
+the selected entry point, capability record and output location. Each
+explicit unit uses its own output directory at `build/<app>-<unit>` for
+either runtime. The app code, unit layout, grants and capability records
+are identical for both builds. A single checkout can build and publish
+both artifacts by publishing each result before reusing its output
+directory.
+
+The team maintains its Terraform or equivalent in `infra/`. It records
+the hosting platform and runtime for each server per environment, which
+build artifact and capability record to deploy, and where public URL
+paths are routed. It also provisions the databases and configures the
+separate `punk migrate` job for a split. The build emits a `routes.json`
+file in each explicit unit's output directory with HTTP methods and path
+patterns from its validated route tables. Infra can check its public
+routing against these lists.
+
+The first voetbalpool deployment uses a Cloud Run container with
+Postgres. Prove the Hermit artifact separately on a Firecracker host
+with KVM.
 
 ### Commands and review
 
@@ -214,8 +260,9 @@ fail the command if any selected target fails. Never walk into generated
 outputs, infrastructure or undeclared directories. The root CI job runs
 cross-app tests separately against the built artifacts.
 
-For each server unit, start at its generated entry point and follow the
-reachable modules, including common middleware. Derive rights, queries
+For each server unit, start at its entry point (`Main` for the default
+server, generated for an explicit unit) and follow its reachable modules,
+including common middleware. Derive rights, queries
 and package origins from that closure. Record a local origin by
 workspace-relative member path and SHA-256 of its manifest and sources.
 Hash files in relative path order, prefixing each path and file body
@@ -232,8 +279,7 @@ Each host build consumes only its own record and has a separate output
 directory. Libraries have no deployment record. Browser assets keep
 their platform's checks and receive no server grants.
 
-Each explicit unit produces `build/<app>-<unit>` for the selected container
-or Hermit target. Inherit the app's `[limits]` and `[telemetry]`. Select
+Each explicit unit inherits the app's `[limits]` and `[telemetry]`. Select
 only settings, secrets and allowed secret origins used by the unit,
 including middleware and enabled host features.
 
@@ -260,11 +306,19 @@ contract change requires testing all consumers. Independently deployed
 clients still need compatible wire changes. Splitting adds routing,
 credential provisioning and rollout coordination.
 
-After acceptance, separate PRs add the project model, scaffolding and
-commands, then deployment grouping and per-unit records. A golden test
-creates the workspace, checks, builds and tests it, splits the server
-without touching source and verifies the two records and identical route
-behavior. Negative cases cover path escapes, cyclic imports, platform
-leakage and stale grants. Ship the guide, `llms.txt` and workspace skill
-with the commands. No changes to ambit core, upstream Roc or the
-voetbalpool checkout are required for this decision.
+The first implementation PRs add workspace and member discovery, local
+`path` dependencies, `punk new workspace` and the root and member commands.
+Ship the guide, `llms.txt` and workspace skill with those commands. A
+golden test creates, checks, builds and tests a workspace with one server,
+a browser and a shared contract. This is the scope the voetbalpool port
+needs first. Negative cases cover path escapes, cyclic imports and
+platform leakage.
+
+Later PRs add deployment sections, generated routers, per-unit records
+and route lists, runtime selection and `punk migrate`. Extend the golden
+test by moving the registrations into route modules and adding the two
+deployment sections. Verify the same behavior on both public paths and
+the expected grants in each unit's record. Add failure cases for missing
+or repeated assignments, overlapping routes and stale records. No changes
+to ambit core, upstream Roc or the voetbalpool checkout are required for
+this decision.

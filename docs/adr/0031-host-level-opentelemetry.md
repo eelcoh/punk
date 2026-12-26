@@ -1,6 +1,6 @@
 # ADR 0031: Host-Level OpenTelemetry (OTLP) Instrumentation
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-26)
 - **Context**: [#331](https://github.com/eelcoh/punk/issues/331) (operability line after web, roadmap [#159](https://github.com/eelcoh/punk/issues/159)); followed by [#332](https://github.com/eelcoh/punk/issues/332) (business events) and [#333](https://github.com/eelcoh/punk/issues/333) (readiness and flags)
 - **Related**: [ADR 0005](0005-outbound-http-capability.md) (outbound HTTP client and SSRF rules), [ADR 0006](0006-startup-arguments.md) (host configuration), [ADR 0009](0009-request-isolation.md) (request boundary and traps), [ADR 0010](0010-incoming-request-timeout.md) (request timeouts), [ADR 0023](0023-ambit-roc-platforms.md) (ambit as foundation), [ADR 0024](0024-query-ir-rendered-by-platform.md) (canonical query IR), [ADR 0026](0026-hermit-secret-channel.md) (Hermit secret channel), [ADR 0029](0029-project-model-and-name-resolution.md) (one project model from `punk.toml`), `docs/security.md` (T3, T4, T5)
 
@@ -325,23 +325,21 @@ the raw request path.
   `punk-server-http` already uses) plus direct `tracing-subscriber` usage in
   `punk-server` (already present in the server lockfiles).
 
-### Open questions for Eelco
+### Decisions (Eelco, 2026-12-26)
 
-1. **Exporter choice**: confirm Option B (small in-house OTLP/HTTP JSON
-   exporter on `punk-server-http`, verified against the official OpenTelemetry
-   Collector in CI) over Option A (`opentelemetry` + `opentelemetry-otlp`).
-2. **Subscriber installation (ADR 0023)**: confirm having `punk-server` build
-   its own `tracing_subscriber::registry()` when `otel` is enabled (no ambit
-   API change) over adding `init_tracing_with(layer)` to `ambit`.
-3. **Default in `punk new server`**: should `punk new server` write
-   `[telemetry]\notlp = true` by default (still a runtime no-op when
-   `OTEL_EXPORTER_OTLP_ENDPOINT` is unset) or keep it opt-in?
-4. **Loopback/private collector flag**: confirm `OTEL_ALLOW_PRIVATE_ENDPOINT`
-   (default `false`, metadata always blocked, plain `http://` allowed only for
-   private/loopback with this flag on) for sidecar collectors.
-5. **Follow-up for `http.route` patterns**: confirm keeping `http.route`
-   bounded/`UNMATCHED` in #331 and attaching real patterns once #224 (endpoints
-   as data) or a compiler route hint lands.
+1. **Exporter choice**: Option B — the small in-house OTLP/HTTP JSON exporter
+   on `punk-server-http`, verified against the official OpenTelemetry Collector
+   in CI.
+2. **Subscriber installation (ADR 0023)**: `punk-server` builds its own
+   `tracing_subscriber::registry()` when `otel` is on. No `ambit` API change.
+3. **Default in `punk new server`**: opt-in — `punk new server` does **not**
+   write `[telemetry] otlp = true`.
+4. **Loopback/private collector flag**: `OTEL_ALLOW_PRIVATE_ENDPOINT` as
+   proposed (`false` by default). Plain `http://` is accepted only for a
+   private or loopback address with the flag set, and metadata addresses are
+   always blocked.
+5. **Follow-up for `http.route` patterns**: `http.route` stays `UNMATCHED` in
+   #331, and real patterns come with #224.
 
 ## Acceptance criteria for #331 implementation
 

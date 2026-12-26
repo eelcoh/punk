@@ -36,4 +36,4 @@ sequentially, following the format of [ADR 0009](0009-request-isolation.md).
 | [0028](0028-tui-host-commands-and-jobs.md) | Typed Host Commands and Streaming Jobs for the TUI | Accepted (2026-12-20) | [#295](https://github.com/eelcoh/punk/issues/295), [#226](https://github.com/eelcoh/punk/issues/226) |
 | [0029](0029-project-model-and-name-resolution.md) | One Project Model and Resolved Names, Failing Closed | Accepted (2026-12-22) | [#340](https://github.com/eelcoh/punk/issues/340), [#342](https://github.com/eelcoh/punk/issues/342), [#343](https://github.com/eelcoh/punk/issues/343) |
 | [0030](0030-browser-effects.md) | Browser Effects: HTTP as RemoteData, Fragment Routes, Storage, Scroll | Accepted (2026-12-25) | [#363](https://github.com/eelcoh/punk/issues/363), [#297](https://github.com/eelcoh/punk/issues/297) |
-| [0031](0031-host-level-opentelemetry.md) | Host-Level OpenTelemetry (OTLP) Instrumentation | Proposed | [#331](https://github.com/eelcoh/punk/issues/331) |
+| [0031](0031-host-level-opentelemetry.md) | Host-Level OpenTelemetry (OTLP) Instrumentation | Accepted (2026-12-26) | [#331](https://github.com/eelcoh/punk/issues/331) |

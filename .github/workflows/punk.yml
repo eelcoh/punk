@@ -73,6 +73,7 @@ jobs:
               - 'test/*.sh'
             compiler:
               - 'src/**'
+              - '.github/scripts/**'
               - 'build.zig'
               - 'build.zig.zon'
               - 'tools/release/punk.sh'

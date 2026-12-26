@@ -1046,24 +1046,20 @@ mod tests {
         use rustls::{ServerConfig, ServerConnection};
         use std::io::{BufRead, BufReader};
 
-        let tls_dir = std::env::var_os("PUNK_TEST_HTTP_TLS_DIR").unwrap();
-        let tls_dir = std::path::Path::new(&tls_dir);
-        let ca = std::fs::read(tls_dir.join("ca.pem")).unwrap();
-        let certificate = std::fs::read(tls_dir.join("server.pem")).unwrap();
-        let key = std::fs::read(tls_dir.join("server.key")).unwrap();
+        let mut pem = Vec::new();
+        std::io::stdin().read_to_end(&mut pem).unwrap();
+        let mut certificates = CertificateDer::pem_slice_iter(&pem);
+        let ca = certificates.next().unwrap().unwrap();
+        let certificate = certificates.next().unwrap().unwrap();
+        let key = PrivateKeyDer::from_pem_slice(&pem).unwrap();
         let mut trust = RootCertStore::empty();
-        trust
-            .add(CertificateDer::from_pem_slice(&ca).unwrap())
-            .unwrap();
+        trust.add(ca).unwrap();
         let server_config = Arc::new(
             ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
                 .with_safe_default_protocol_versions()
                 .unwrap()
                 .with_no_client_auth()
-                .with_single_cert(
-                    vec![CertificateDer::from_pem_slice(&certificate).unwrap()],
-                    PrivateKeyDer::from_pem_slice(&key).unwrap(),
-                )
+                .with_single_cert(vec![certificate], key)
                 .unwrap(),
         );
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

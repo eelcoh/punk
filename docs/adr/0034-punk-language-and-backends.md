@@ -17,9 +17,9 @@ The main costs below are estimates, not comparative benchmark results.
 
 Keep strict evaluation with explicit laziness and reference counting, with no tracing GC by default.
 Promise memory-safe programs given a correct compiler/runtime, and defined failures with the documented platform limits.
-This proposal changes no checker authority or numeric semantics; Eelco must still accept it.
+This decision changes no checker authority or numeric semantics; later stages need their own acceptance.
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-27)
 - **Context**: [#510](https://github.com/eelcoh/punk/issues/510), horizon 2 direction (2026-12-26), general-purpose goal [#520](https://github.com/eelcoh/punk/issues/520), [Eelco's request for a fuller comparison](https://github.com/eelcoh/punk/pull/527#pullrequestreview-6521760442) (2026-12-27)
 - **Related**: [ADR 0021](0021-keep-roc-as-backend.md) (retain Roc and earn each step out of shadow), [ADR 0029](0029-project-model-and-name-resolution.md) (resolved names), [ADR 0024](0024-query-ir-rendered-by-platform.md) (query IR), [ADR 0028](0028-tui-host-commands-and-jobs.md) (host boundary)
 
@@ -457,6 +457,29 @@ cheapest short-term repair. Neither trigger bypasses #439 or acceptance gates.
    both backends in CI through staged migration; remove Roc only after
    conformance, platform safety and operational evidence are accepted. No
    benchmark budget or production switch is pre-approved here.
+
+### Layers between punk and Roc
+
+- **punk, ours today:** syntax/parser, project model and resolved names
+  (ADR 0029), P-code rules, query language/IR (ADR 0024), formatting and
+  diagnostics. Its type checker stays in shadow under ADR 0021's amendment.
+- **Boundary: Roc source text.** Keep it while Roc is the backend. A later
+  owned typed program IR (Punk Core) comes before it: generate Roc text from
+  that IR, or another backend's input if #50 selects one.
+- **Roc backend:** specialization/monomorphization, closures, reference
+  counting and in-place reuse, builtins, and code generation through LLVM.
+- **Hosts:** Rust on ambit for HTTP, databases and terminal work, with
+  browser glue, behind the platform ABI.
+
+After a separately accepted move to owned type diagnostics, Roc's parser,
+canonicalization and checker duplicate punk's frontend work in purpose.
+They still run: a Roc frontend rejection then means an internal punk bug. Until that
+handoff, back-translated Roc errors remain today's migration debt.
+Do not bypass those stages by feeding Roc canonical IR or a later internal
+representation. Any compile-time saving is unmeasured; that deeper seam
+would couple `src/punk/roc/` to changing internals and lose a second check.
+The back half cannot be skipped while Roc is the backend; it is the work
+Roc saves us. Keep the text boundary and make Roc less visible behind it.
 
 ## Consequences
 

@@ -9,6 +9,10 @@ const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 
+/// The most `punk repl` reads of one answer. A larger one (a huge list or
+/// string) stops the engine; the session is replayed into a new one.
+pub const max_answer = 16 * 1024 * 1024;
+
 pub const Engine = struct {
     gpa: Allocator,
     io: std.Io,
@@ -27,6 +31,8 @@ pub const Engine = struct {
         interrupted,
         /// The engine ended or could not be started.
         died,
+        /// The answer is longer than `max_answer`.
+        too_large,
     };
 
     pub fn deinit(e: *Engine) void {
@@ -82,6 +88,7 @@ pub const Engine = struct {
             const n = std.posix.read(fd, &buffer) catch return e.fail(.died);
             if (n == 0) return e.fail(.died);
             try e.pending.appendSlice(e.gpa, buffer[0..n]);
+            if (e.pending.items.len > max_answer and std.mem.indexOfScalar(u8, e.pending.items, '\n') == null) return e.fail(.too_large);
         }
     }
 

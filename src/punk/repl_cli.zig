@@ -22,7 +22,8 @@ const std = @import("std");
 const punk = @import("translate.zig");
 const mod = @import("mod.zig");
 const repl = @import("repl.zig");
-const Engine = @import("roc/repl_engine.zig").Engine;
+const repl_engine = @import("roc/repl_engine.zig");
+const Engine = repl_engine.Engine;
 
 const Allocator = std.mem.Allocator;
 
@@ -50,6 +51,8 @@ const Repl = struct {
     /// The Roc text of the session the engine holds, or "" when it holds
     /// nothing we know of (after a failure or a restart).
     sent: []const u8 = "",
+    /// The Roc text of the last expression's `repl_answer = ...`.
+    answer_roc: []const u8 = "",
     cwd: []const u8,
     scratch_dir: ?[]const u8 = null,
 
@@ -154,14 +157,14 @@ const Repl = struct {
                 for (results) |res| if (res.name) |rn| if (std.mem.eql(u8, rn, roc_name) and res.type != null) {
                     shown = res.type;
                 };
-                try r.out.print("{s} : {s}\n", .{ n, try r.typeText(a, shown) });
+                try r.out.print("{s} : {s}\n", .{ n, try r.typeText(a, shown, .variable) });
             }
         }
     }
 
-    fn typeText(r: *Repl, a: Allocator, roc: ?[]const u8) ![]const u8 {
+    fn typeText(r: *Repl, a: Allocator, roc: ?[]const u8, numbers: repl.Numbers) ![]const u8 {
         const t = roc orelse return "?";
-        return (try repl.punkType(a, t, r.session)) orelse try std.fmt.allocPrint(a, "?  (Roc's type {s} has no punk name yet)", .{t});
+        return (try repl.punkType(a, t, r.session, numbers)) orelse try std.fmt.allocPrint(a, "?  (Roc's type {s} has no punk name yet)", .{t});
     }
 
     fn expression(r: *Repl, a: Allocator, text: []const u8, with_value: bool) !void {
@@ -173,14 +176,38 @@ const Repl = struct {
         for (results) |res| if (res.name) |n| if (std.mem.eql(u8, n, repl.answer_roc)) {
             type_roc = res.type;
         };
-        if (!with_value) return r.out.print("{s}\n", .{try r.typeText(a, type_roc)});
+        if (!with_value and !std.mem.startsWith(u8, r.answer_roc, repl.answer_roc ++ " =")) {
+            return r.out.print("{s}\n", .{try r.typeText(a, type_roc, .variable)});
+        }
+        if (!with_value) {
+            // The type of the expression itself: bound to a name, a number
+            // literal would already be Dec.
+            const rhs = std.mem.trim(u8, r.answer_roc[repl.answer_roc.len + " =".len ..], " \r\n");
+            var request: std.Io.Writer.Allocating = .init(a);
+            try request.writer.writeAll("{\"type\":");
+            try std.json.Stringify.encodeJsonString(rhs, .{}, &request.writer);
+            try request.writer.writeAll("}");
+            const reply = try r.engine.ask(a, request.written(), limit_ms, &interrupted);
+            const typed: ?[]const u8 = switch (reply) {
+                .line => |line| blk: {
+                    const parsed = std.json.parseFromSliceLeaky(struct { type: ?[]const u8 = null }, a, line, .{ .ignore_unknown_fields = true }) catch break :blk null;
+                    break :blk parsed.type;
+                },
+                else => blk: {
+                    r.sent = "";
+                    break :blk null;
+                },
+            };
+            return r.out.print("{s}\n", .{try r.typeText(a, typed orelse type_roc, .variable)});
+        }
         const answer = (try r.ask(a, "{\"entry\":\"" ++ repl.answer_roc ++ "\"}")) orelse return;
         if (answer.len != 1 or answer[0].value == null) {
             r.sent = "";
             return r.printEngineProblem(answer);
         }
         const res = answer[0];
-        const type_shown = try r.typeText(a, res.type orelse type_roc);
+        // An evaluated number literal is Dec in Roc's REPL (ADR 0033).
+        const type_shown = try r.typeText(a, res.type orelse type_roc, .dec);
         var value = (try repl.punkValue(a, res.value.?, type_shown)) orelse
             try std.fmt.allocPrint(a, "?  (punk can't print Roc's value {s} yet)", .{res.value.?});
         if (value.len > max_value) value = try std.fmt.allocPrint(a, "{s} ... (cut at 64 KiB)", .{value[0..max_value]});
@@ -217,6 +244,7 @@ const Repl = struct {
             },
         };
         const parts = try repl.arrange(a, roc);
+        r.answer_roc = parts.answer;
         var send: []const u8 = undefined;
         if (r.sent.len > 0 and std.mem.startsWith(u8, parts.session, r.sent)) {
             send = try std.mem.concat(a, u8, &.{ parts.session[r.sent.len..], parts.answer });
@@ -262,6 +290,7 @@ const Repl = struct {
             },
             .timeout => try r.out.print("Stopped after {d} seconds. The session is kept.\n", .{limit_ms / 1000}),
             .interrupted => try r.out.print("Interrupted. The session is kept.\n", .{}),
+            .too_large => try r.out.print("The value is too large to show (more than {d} MiB). The session is kept.\n", .{repl_engine.max_answer / (1024 * 1024)}),
             // Ctrl-C reaches the engine too, which may end before we see the flag.
             .died => if (interrupted.load(.acquire)) try r.out.print("Interrupted. The session is kept.\n", .{}) else try r.out.print("The engine ({s} repl --json) stopped. The session is kept; try again.\n", .{r.compiler}),
         }
@@ -341,9 +370,26 @@ const Repl = struct {
         r.io.random(&random);
         const name = try std.fmt.allocPrint(a, "punk-repl-{x}", .{random});
         const dir = try std.fs.path.join(r.keep, &.{ base, name });
-        try std.Io.Dir.cwd().createDir(r.io, dir, .default_dir);
+        // Only this user reads the session's text.
+        try std.Io.Dir.cwd().createDir(r.io, dir, std.Io.File.Permissions.fromMode(0o700));
         r.scratch_dir = dir;
         return dir;
+    }
+
+    /// Folders of REPLs that ended without cleaning up (killed, or the
+    /// terminal closed), older than a day.
+    fn sweep(r: *Repl) void {
+        const base = if (r.environ_map) |env| env.get("TMPDIR") orelse "/tmp" else "/tmp";
+        var dir = std.Io.Dir.cwd().openDir(r.io, base, .{ .iterate = true }) catch return;
+        defer dir.close(r.io);
+        const now = std.Io.Clock.real.now(r.io).nanoseconds;
+        var it = dir.iterate();
+        while (it.next(r.io) catch null) |e| {
+            if (e.kind != .directory or !std.mem.startsWith(u8, e.name, "punk-repl-")) continue;
+            const stat = dir.statFile(r.io, e.name, .{}) catch continue;
+            if (now - stat.mtime.nanoseconds < std.time.ns_per_day) continue;
+            dir.deleteTree(r.io, e.name) catch {};
+        }
     }
 
     fn cleanup(r: *Repl) void {
@@ -386,8 +432,24 @@ const help =
     \\  :quit        leave (also :q, or Ctrl-D)
     \\
     \\Ctrl-C stops an evaluation and keeps the session; so does a limit of 5 seconds.
+    \\At the prompt, Ctrl-C drops what you typed of the entry.
     \\
 ;
+
+/// Waits until stdin has a line to read: false when Ctrl-C came first.
+fn waitForInput(io: std.Io, in: *std.Io.Reader) !bool {
+    _ = io;
+    if (in.bufferedLen() > 0) return true;
+    while (true) {
+        if (interrupted.load(.acquire)) return false;
+        var fds = [_]std.posix.pollfd{.{ .fd = std.posix.STDIN_FILENO, .events = std.posix.POLL.IN, .revents = 0 }};
+        const ready = std.posix.poll(&fds, 100) catch |err| switch (err) {
+            error.SystemResources => return error.OutOfMemory,
+            else => return true,
+        };
+        if (ready > 0) return true;
+    }
+}
 
 fn nextIndented(in: *std.Io.Reader) bool {
     const c = in.peekByte() catch return false;
@@ -481,6 +543,7 @@ pub fn run(init: std.process.Init, compiler: []const u8, args: []const []const u
         .cwd = try std.process.currentPathAlloc(io, keep_arena.allocator()),
     };
     defer r.cleanup();
+    r.sweep();
 
     if (tty) try r.out.writeAll("punk repl. :help for help, :quit to leave.\n");
 
@@ -497,6 +560,14 @@ pub fn run(init: std.process.Init, compiler: []const u8, args: []const []const u
             try r.out.writeAll(if (entry.items.len == 0) "> " else "| ");
         }
         try r.out.flush();
+        if (tty and !try waitForInput(io, &stdin.interface)) {
+            // Ctrl-C at the prompt drops what was typed of the entry.
+            interrupted.store(false, .release);
+            entry.clearRetainingCapacity();
+            continued = false;
+            try r.out.writeAll("\n");
+            continue;
+        }
         const raw = stdin.interface.takeDelimiterInclusive('\n') catch |err| switch (err) {
             error.EndOfStream => blk: {
                 const rest = stdin.interface.buffered();

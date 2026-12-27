@@ -224,10 +224,16 @@ jobs:
           if [ "$EVENT_NAME" != "pull_request" ] || [ "$F_CI" = "true" ]; then
             memcheck=true
           fi
-          release_linux=$F_RELEASE_LINUX
-          if [ "$EVENT_NAME" != "pull_request" ] || [ "$F_CI" = "true" ]; then
-            release_linux=true
-          fi
+          # Two uncached ReleaseSafe builds: validate release changes on PRs
+          # and periodically, rather than repeating them on every main push.
+          case "$EVENT_NAME" in
+            pull_request)
+              release_linux=$F_RELEASE_LINUX
+              if [ "$F_CI" = "true" ]; then release_linux=true; fi
+              ;;
+            schedule | workflow_dispatch) release_linux=true ;;
+            *) release_linux=false ;;
+          esac
           build=false
           if [ "$compiler" = "true" ] || [ "$hosts" = "true" ] || [ "$examples" = "true" ] || [ "$new" = "true" ] || [ "$hermit" = "true" ] || [ "$container" = "true" ] || [ "$memcheck" = "true" ]; then
             build=true

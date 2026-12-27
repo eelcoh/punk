@@ -665,6 +665,11 @@ mv "$work/Cargo.toml.tmp" "$work/missing-host-app/.punk/host/Cargo.toml"
         printf '%s\n' "$missing_out" >&2
         exit 1
     }
+    printf '%s\n' "$missing_out" | grep -q 'is older than the compiler' || {
+        echo "new.sh: link failure did not explain that the host is older than the compiler:" >&2
+        printf '%s\n' "$missing_out" >&2
+        exit 1
+    }
 )
 
 "$punk" new server add-db-http

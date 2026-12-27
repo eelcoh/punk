@@ -21,6 +21,7 @@ pub struct Config {
 
 /// The app's capabilities: this signature is everything it can do.
 pub fn init(clock: impl Clock, random: impl Random, kv: impl Kv, config: Config) -> impl Handler {
+    let _ = core::hint::black_box(&REQUIRED_HOST_SYMBOLS);
     // What the punk app's `settings` decoder reads.
     let settings = punk_server::Settings::new()
         .set("BASE_URL", config.base_url)
@@ -30,3 +31,6 @@ pub fn init(clock: impl Clock, random: impl Random, kv: impl Kv, config: Config)
         .with_capabilities_json(CAPABILITIES)
         .expect("capabilities.json is written by `punk check --schema`")
 }
+
+// Strong references to every runtime and hosted symbol declared by `platforms/server/main.roc` (#504).
+include!(concat!(env!("OUT_DIR"), "/hosted_symbols.rs"));

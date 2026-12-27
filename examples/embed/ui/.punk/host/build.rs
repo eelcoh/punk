@@ -89,7 +89,13 @@ fn main() {
     );
 
     println!("cargo:rustc-link-search=native={}", out.display());
-    println!("cargo:rustc-link-lib=static=app");
+    if target == "arm64glibc" {
+        // GNU ld on Linux ARM64 scans archives once left-to-right, and cargo:rustc-link-arg
+        // does not propagate through an rlib to downstream binaries (`examples/embed`).
+        println!("cargo:rustc-link-lib=static:+whole-archive,-bundle=app");
+    } else {
+        println!("cargo:rustc-link-lib=static=app");
+    }
     write_hosted_symbols(&punk, &out);
 }
 
@@ -184,6 +190,17 @@ fn write_hosted_symbols(punk: &Path, out: &Path) {
         !symbols.is_empty(),
         "punk-project hosted-symbols tui returned no symbols"
     );
+    for sym in &symbols {
+        let mut bytes = sym.bytes();
+        let valid = bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        assert!(
+            valid,
+            "punk-project hosted-symbols tui returned an invalid symbol name: {sym:?}"
+        );
+    }
     let mut rust = String::from("unsafe extern \"C\" {\n");
     for sym in &symbols {
         rust.push_str(&format!("    fn {sym}();\n"));

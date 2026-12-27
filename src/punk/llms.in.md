@@ -723,6 +723,13 @@ with 0 and counts them in `warnings`. A warning
 Some type-checker messages mention Roc syntax (`.toStr()`, `List.len`): read
 them as the punk spelling (`String.fromInt`, `List.length`).
 
+A link error naming `undefined symbol: roc_*` or `undefined reference to 'roc_*'`
+when building a server or terminal app means `.punk/host` (or a pinned
+`punk-server` / `punk-tui` crate) is older than the compiler and lacks a hosted
+function the platform calls. Make a new app of the same kind with this punk
+(`punk new ...`), put its `.punk/host` in place of yours (keeping local edits
+such as `SETTINGS`), or bump the pinned host crate.
+
 ## punk.toml: what the app may do
 
 Next to an app, `punk.toml` says what it may do. The compiler checks every

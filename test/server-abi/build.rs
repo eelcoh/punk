@@ -51,6 +51,12 @@ fn main() {
     println!("cargo:rustc-env=PUNK_APP_ARCHIVE={}", archive.display());
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=app");
+    if target == "arm64glibc" {
+        // Rust uses GNU ld on Linux ARM64, which scans archives once left-to-right.
+        // `REQUIRED_HOST_SYMBOLS` and the test harness pull in `punk-server` after
+        // `libapp.a`, and it references Roc entry points back in `libapp.a`.
+        println!("cargo:rustc-link-arg={}", archive.display());
+    }
     write_hosted_symbols(&repo.join("zig-out/libexec/punk-project"), &punk, &out);
 }
 
@@ -85,6 +91,17 @@ fn write_hosted_symbols(
         !symbols.is_empty(),
         "punk-project hosted-symbols server returned no symbols"
     );
+    for sym in &symbols {
+        let mut bytes = sym.bytes();
+        let valid = bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        assert!(
+            valid,
+            "punk-project hosted-symbols server returned an invalid symbol name: {sym:?}"
+        );
+    }
     let mut rust = String::from("unsafe extern \"C\" {\n");
     for sym in &symbols {
         rust.push_str(&format!("    fn {sym}();\n"));

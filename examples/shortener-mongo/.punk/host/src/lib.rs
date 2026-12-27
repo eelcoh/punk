@@ -39,6 +39,7 @@ pub fn init(
     documents: impl Documents,
     config: Config,
 ) -> impl Handler {
+    let _ = core::hint::black_box(&REQUIRED_HOST_SYMBOLS);
     // What the punk app's `settings` decoder reads.
     let settings = punk_server::Settings::new()
         .set("BASE_URL", config.base_url)
@@ -71,3 +72,6 @@ impl ambit_caps::Kv for NoKv {
 fn no_kv() -> ambit_caps::KvError {
     ambit_caps::KvError::new("this app has no key-value store")
 }
+
+// Strong references to every runtime and hosted symbol declared by `platforms/server/main.roc` (#504).
+include!(concat!(env!("OUT_DIR"), "/hosted_symbols.rs"));

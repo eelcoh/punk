@@ -139,13 +139,12 @@ fn main() {
 
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=app");
-    if platform == "server" && target == "arm64glibc" {
-        // Rust uses GNU ld on Linux ARM64. The x86-64 Linux default is
-        // rust-lld, and macOS uses ld64, which can revisit earlier archives.
-        // GNU ld scans archives in order. The server test harness reaches the
-        // Roc entries through punk-server, after it scans the app crate.
-        // List the archive again at the end of the integration test link.
-        println!("cargo:rustc-link-arg-tests={}", archive.display());
+    if target == "arm64glibc" {
+        // Rust uses GNU ld on Linux ARM64, which scans archives once left-to-right.
+        // `REQUIRED_HOST_SYMBOLS` (and the test harnesses) pull in `punk-server` /
+        // `punk-tui` after `libapp.a`, and those crates reference Roc entry points
+        // back in `libapp.a`. Pass the archive again at the end of every link.
+        println!("cargo:rustc-link-arg={}", archive.display());
     }
     write_hosted_symbols(&punk, platform, &out);
 }
@@ -286,6 +285,17 @@ fn write_hosted_symbols(punk: &std::path::Path, platform: &str, out: &std::path:
         !symbols.is_empty(),
         "punk-project hosted-symbols {platform} returned no symbols"
     );
+    for sym in &symbols {
+        let mut bytes = sym.bytes();
+        let valid = bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        assert!(
+            valid,
+            "punk-project hosted-symbols {platform} returned an invalid symbol name: {sym:?}"
+        );
+    }
     let mut rust = String::from("unsafe extern \"C\" {\n");
     for sym in &symbols {
         rust.push_str(&format!("    fn {sym}();\n"));

@@ -87,10 +87,10 @@ fn route(e: *t.Emitter, subject: *const t.Expr, pat: *const t.Pattern, m: Manife
     }
     const segments = if (s.* == .app) blk: {
         const f = unparen(s.app.func);
-        break :blk f.* == .ident and s.app.args.len == 1 and e.platform.is(f.ident, "Http", "segments");
+        break :blk f.* == .ident and s.app.args.len == 1 and isSegments(e, f.ident);
     } else if (s.* == .binop and std.mem.eql(u8, s.binop.op, "|>")) blk: {
         const f = unparen(s.binop.rhs);
-        break :blk f.* == .ident and e.platform.is(f.ident, "Http", "segments");
+        break :blk f.* == .ident and isSegments(e, f.ident);
     } else false;
     if (!segments or pat.* != .list) return;
     for ([_][]const u8{ m.liveness, m.readiness }, [_][]const u8{ "liveness", "readiness" }) |path, key| {
@@ -104,6 +104,27 @@ fn route(e: *t.Emitter, subject: *const t.Expr, pat: *const t.Pattern, m: Manife
             if (parts.next() == null) return collision(e, at, path, key);
         }
     }
+}
+
+// Only the server platform's Http module owns HTTP path segments. A package
+// may also expose an unrelated Http.segments function.
+fn isSegments(e: *const t.Emitter, name: []const u8) bool {
+    const reference = e.platform.ref(name) orelse return false;
+    if (!std.mem.eql(u8, reference.module, "Http") or !std.mem.eql(u8, reference.member, "segments")) return false;
+    for (e.platform.imports.items) |imp| {
+        if (reference.qualified) {
+            const dot = std.mem.findScalarLast(u8, name, '.') orelse return false;
+            if (!std.mem.eql(u8, imp.alias, name[0..dot])) continue;
+        } else {
+            var exposed = std.mem.tokenizeAny(u8, imp.exposing orelse continue, ", \t\r\n");
+            while (exposed.next()) |member| {
+                if (std.mem.eql(u8, member, name)) break;
+            } else continue;
+        }
+        const platform = e.platform_imports.get(imp.alias) orelse return false;
+        return std.mem.eql(u8, platform.platform, "server") and std.mem.eql(u8, platform.module, "Http");
+    }
+    return false;
 }
 
 // Route patterns use literal path segments.

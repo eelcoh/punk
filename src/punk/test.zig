@@ -7834,11 +7834,14 @@ test "server probes: configuration and explicit route collisions (P507)" {
         "[app]\nplatform = \"server\"\n[server]\nliveness = \"/readyz\"\n",
         "[app]\nplatform = \"server\"\n[server]\nreadiness = \"/a?b\"\n",
     }) |bad| try std.testing.expectError(error.Invalid, caps.parseManifest(a, bad, &problem));
-    const Case = struct { body: []const u8, collision: bool, configured: bool = false };
+    const Case = struct { body: []const u8, collision: bool, configured: bool = false, platform: bool = true };
     for ([_]Case{
         .{ .body = "case (H.method req, H.segments req) of\n        (Get, [\"livez\"]) -> True\n        _ -> False", .collision = true },
         .{ .body = "case H.segments req of\n        [\"readyz\"] -> True\n        _ -> False", .collision = true },
         .{ .body = "case req |> H.segments of\n        [\"health\", \"ready\"] -> True\n        _ -> False", .collision = true, .configured = true },
+        .{ .body = "case segments req of\n        [\"readyz\"] -> True\n        _ -> False", .collision = true },
+        .{ .body = "case H.segments req of\n        [\"readyz\"] -> True\n        _ -> False", .collision = false, .platform = false },
+        .{ .body = "case segments req of\n        [\"readyz\"] -> True\n        _ -> False", .collision = false, .platform = false },
         .{ .body = "req.path == \"/readyz\"", .collision = true },
         .{ .body = "\"/livez\" == req.path", .collision = true },
         .{ .body = "req.path == \"/livez\"", .collision = false, .configured = true },
@@ -7846,12 +7849,13 @@ test "server probes: configuration and explicit route collisions (P507)" {
         .{ .body = "case H.segments req of\n        [\"notes\"] -> True\n        _ -> False", .collision = false },
         .{ .body = "case [\"readyz\"] of\n        [\"readyz\"] -> True\n        _ -> False", .collision = false },
     }) |c| {
-        const source = try std.fmt.allocPrint(a, "module Routes exposing (route)\nimport pf.Http as H\nroute : Request -> Bool\nroute req =\n    {s}\n", .{c.body});
+        const source = try std.fmt.allocPrint(a, "module Routes exposing (route)\nimport pf.Http as H exposing [segments]\nroute : Request -> Bool\nroute req =\n    {s}\n", .{c.body});
         var diag: punk.Diagnostic = .{};
         const toks = try punk.lex(a, source, &diag);
         var parser: punk.Parser = .{ .a = a, .src = source, .toks = toks, .diag = &diag };
         const items = try parser.parseModule();
         var emitter: punk.Emitter = .{ .a = a, .diag = &diag, .src = source, .platform = try @import("resolve.zig").platform(a, items) };
+        if (c.platform) try emitter.platform_imports.put(a, "H", .{ .platform = "server", .module = "Http" });
         const result = @import("health_routes.zig").check(&emitter, items, if (c.configured) custom else defaults);
         if (c.collision) {
             if (result) |_| std.debug.print("missed route: {s}\n", .{c.body}) else |_| {}

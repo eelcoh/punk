@@ -51,17 +51,38 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mongo = Mongo::connect(&url, &database)
         .map_err(|e| format!("MONGO_URL: {e}"))?
         .allow_from_capabilities(@crate@::CAPABILITIES)?;
+
+    // The listener has its own lockdown before it starts workers. Startup work
+    // and its original main-thread lockdown keep their existing order.
+    let server_port = listen.addr.port();
+    let server_addr = listen.addr;
+    let startup = punk_server::health::Startup::new(@crate@::CAPABILITIES)?;
+    let pending = startup.clone();
+    let server_database = mongo.clone();
+    let server = std::thread::Builder::new()
+        .name("http-startup".into())
+        .spawn(move || -> Result<(), String> {
+            Lockdown::new()
+                .allow(&server_database)
+                .allow(&Grant::Listen(server_port))
+                .apply_or_warn("@app@")
+                .map_err(|e| e.to_string())?;
+            punk_server::install_request_stacks(listen.threads)?;
+            ambit_server_native::serve(pending, listen).map_err(|e| e.to_string())
+        })?;
     mongo.apply(@crate@::MONGO_SCHEMA)?;
 
     Lockdown::new()
         .allow(&mongo)
-        .allow(&Grant::Listen(listen.addr.port()))
+        .allow(&Grant::Listen(server_port))
         .apply_or_warn("@app@")?;
 
-    tracing::info!("@app@ listens on http://{}", listen.addr);
+    tracing::info!("@app@ listens on http://{}", server_addr);
     let settings = Settings::from_process(@crate@::SETTINGS)?;
     let app = @crate@::init(StdClock::new(), OsRandom, mongo, settings)?;
-    punk_server::install_request_stacks(listen.threads)?;
-    ambit_server_native::serve(app, listen)?;
+    startup.publish(app)?;
+    server
+        .join()
+        .map_err(|_| "HTTP listener thread panicked")??;
     Ok(())
 }

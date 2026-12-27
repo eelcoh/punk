@@ -24,10 +24,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .get_user()
         .ok_or("DATABASE_URL names no user")?
         .to_owned();
-    let owner = Owner::connect(&owner_url)?;
-    owner.migrate(notes::SCHEMA)?;
-    owner.grant_from_capabilities(&app_role, notes::CAPABILITIES)?;
-    drop(owner);
 
     let listen = Listen {
         addr: ([127, 0, 0, 1], 8080).into(),
@@ -36,14 +32,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let database = Postgres::new(&url, listen.threads)?;
 
+    // The listener has its own lockdown before it starts workers. Startup work
+    // and its original main-thread lockdown keep their existing order.
+    let server_port = listen.addr.port();
+    let startup = punk_server::health::Startup::new(notes::CAPABILITIES)?;
+    let pending = startup.clone();
+    let server_database = database.clone();
+    let server = std::thread::Builder::new()
+        .name("http-startup".into())
+        .spawn(move || -> Result<(), String> {
+            Lockdown::new()
+                .allow(&server_database)
+                .allow(&Grant::Listen(server_port))
+                .apply_or_warn("punk-notes")
+                .map_err(|e| e.to_string())?;
+            punk_server::install_request_stacks(listen.threads)?;
+            ambit_server_native::serve(pending, listen).map_err(|e| e.to_string())
+        })?;
+    let owner = Owner::connect(&owner_url)?;
+    owner.migrate(notes::SCHEMA)?;
+    owner.grant_from_capabilities(&app_role, notes::CAPABILITIES)?;
+    drop(owner);
+
     Lockdown::new()
         .allow(&database)
-        .allow(&Grant::Listen(listen.addr.port()))
+        .allow(&Grant::Listen(server_port))
         .apply_or_warn("punk-notes")?;
 
     let settings = Settings::from_env(notes::SETTINGS);
     let app = notes::init(StdClock::new(), OsRandom, database, settings)?;
-    punk_server::install_request_stacks(listen.threads)?;
-    ambit_server_native::serve(app, listen)?;
+    startup.publish(app)?;
+    server
+        .join()
+        .map_err(|_| "HTTP listener thread panicked")??;
     Ok(())
 }

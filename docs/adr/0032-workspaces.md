@@ -8,7 +8,7 @@
 
 A workspace lets the server and browser share a package. By default,
 the server runs as one process and keeps its router in `Main`. To split
-it, move its route registrations into modules and list those modules
+it, rewrite its `case` branches as declarative route tables and list their modules
 under `[deploy.<name>]`. Each section names one server with its own
 capability record. The same layout can
 build for a container or a Hermit microVM.
@@ -155,12 +155,12 @@ its normal dependency rules.
 ### From one server to two
 
 With no `[deploy.<name>]` sections, the voetbalpool has one server.
-Its router in `Main` registers `POST /predictions` and `GET /scores`,
+Its `case` router in `Main` matches `POST /predictions` and `GET /scores`,
 using handlers in `Predictions` and `Scores`. The process gets the
 grants used by both handlers, including the prediction insert and
 the scores read. Existing apps also keep this layout.
 
-To split it, move the registrations into the handler modules. Each
+To split it, rewrite the router as tables in the handler modules. Each
 exports a table named `routes` of type `Http.Routes`. Keep the middleware
 in `Main.wrap` and use an identity wrapper if there is no middleware.
 Then add these sections to the app manifest:
@@ -190,19 +190,53 @@ by name if its assignment is missing or repeated, or if a listed module
 is unknown or fails to export the required table. Reject empty units.
 In this mode, `Main` supplies the shared wrapper for routing. If it
 still supplies a hand-written server entry point or exports a route
-table, report an error that tells the author to move its registrations
-into route modules and export `Main.wrap`.
+table, report an error that tells the author to convert the router
+to tables in route modules and export `Main.wrap`.
 
-Check for conflicting public routes across all tables. Two routes
-conflict if their methods match and any path can match both, even in
-different units. For example, `GET /scores/:id` and `GET /scores/latest`
-overlap. Compare the patterns using the router's segment rules. Route
+### Route tables for split servers
+
+`Http.Routes` is a proposed server API. A single server without deployment
+sections keeps its existing `case` on `(Http.method req, Http.segments req)`.
+The compiler cannot infer a complete path inventory from arbitrary code.
+For split servers it reads a static list of method, pattern and handler
+entries, for example (proposed syntax):
+
+```punk
+routes : Http.Routes
+routes =
+    [ Http.get "/scores/latest" latest!
+    , Http.get "/scores/:id" byId!
+    ]
+```
+
+A literal matches one exact segment. A whole segment named `:param`
+captures one nonempty segment from `Http.segments` as a `Str`. The
+generated dispatcher passes captures in path order, then the request.
+Here `latest!` takes a `Request` and `byId!` takes a `Str` and a `Request`.
+Both return `Result Response e` with the server's error type. Check the
+handler signature against the pattern at build time. The route adapter
+parses captures (returning 400 for invalid input) and applies
+`Http.with!` or `Http.with2!` to the request for any required user or
+body before calling the domain handler. Generate dispatch and
+`routes.json` from the same checked entries.
+
+Within a unit, match the method and complete path first. Among matches,
+prefer a literal at the first segment where one pattern has a literal
+and the other a parameter. Thus `GET /scores/latest` wins over
+`GET /scores/:id` regardless of module order. Reject ties, including
+patterns differing only in capture names. Across units reject any
+same-method overlap, including that pair, because the proxy must be
+able to assign each request to one unit. Reserve the host probes
+`/livez` and `/readyz` (#525, P507) in every unit. Reject patterns that
+can match either path, including `/:id`.
+
+Route
 modules share code through ordinary modules and cannot import each
 other's handlers. A direct call cannot silently become an HTTP request.
 Routes that rely on shared in-memory state or one transaction must stay
 together until that dependency is removed.
 
-Apply `Main.wrap` to each generated table inside the same error boundary.
+Apply `Main.wrap` to each generated dispatcher inside the same error boundary.
 Include the wrapper and its dependencies in every unit's closure. Each
 handler declares its request needs under
 [ADR 0025](0025-request-needs-and-middleware.md). A scores handler does
@@ -316,9 +350,10 @@ platform leakage.
 
 Later PRs add deployment sections, generated routers, per-unit records
 and route lists, runtime selection and `punk migrate`. Extend the golden
-test by moving the registrations into route modules and adding the two
+test by rewriting the case branches as tables and adding the two
 deployment sections. Verify the same behavior on both public paths and
 the expected grants in each unit's record. Add failure cases for missing
-or repeated assignments, overlapping routes and stale records. No changes
+or repeated assignments, cross-unit overlaps, reserved probes and stale
+records. Test literal precedence within a unit and reject ambiguous ties. No changes
 to ambit core, upstream Roc or the voetbalpool checkout are required for
 this decision.

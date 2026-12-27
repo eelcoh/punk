@@ -31,17 +31,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .get_user()
         .ok_or("DATABASE_URL names no user")?
         .to_owned();
+
+    // One connection per server thread: no request waits for a connection.
+    let database = Postgres::new(&url, listen.threads)?;
+
+    // The listener has its own lockdown before it starts workers. Startup work
+    // and its original main-thread lockdown keep their existing order.
+    let server_port = listen.addr.port();
+    let startup = punk_server::health::Startup::new(shortener::CAPABILITIES)?;
+    let pending = startup.clone();
+    let server_database = database.clone();
+    let server = std::thread::Builder::new()
+        .name("http-startup".into())
+        .spawn(move || -> Result<(), String> {
+            Lockdown::new()
+                .allow(&server_database)
+                .allow(&Grant::Listen(server_port))
+                .apply_or_warn("punk-shortener-postgres")
+                .map_err(|e| e.to_string())?;
+            punk_server::install_request_stacks(listen.threads)?;
+            ambit_server_native::serve(pending, listen).map_err(|e| e.to_string())
+        })?;
     let owner = Owner::connect(&owner_url)?;
     owner.migrate(shortener::SCHEMA)?;
     owner.grant_from_capabilities(&app_role, shortener::CAPABILITIES)?;
     drop(owner);
 
-    // One connection per server thread: no request waits for a connection.
-    let database = Postgres::new(&url, listen.threads)?;
-
     Lockdown::new()
         .allow(&database)
-        .allow(&Grant::Listen(listen.addr.port()))
+        .allow(&Grant::Listen(server_port))
         .apply_or_warn("punk-shortener-postgres")?;
 
     let config = shortener::Config {
@@ -49,7 +67,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ttl: Duration::from_secs(7 * 24 * 3600),
     };
     let app = shortener::init(StdClock::new(), OsRandom, database, config);
-    punk_server::install_request_stacks(listen.threads)?;
-    ambit_server_native::serve(app, listen)?;
+    startup.publish(app)?;
+    server
+        .join()
+        .map_err(|_| "HTTP listener thread panicked")??;
     Ok(())
 }

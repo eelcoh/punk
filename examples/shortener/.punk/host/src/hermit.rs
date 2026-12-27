@@ -13,6 +13,22 @@ use ambit_server_hermit::{EphemeralKv, HermitRandom, Listen, StdClock};
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     ambit_server_hermit::init_tracing();
 
+    let listen = Listen {
+        addr: ([0, 0, 0, 0], 8080).into(),
+        threads: 4,
+        queue: 64,
+    };
+    let startup = punk_server::health::Startup::new(shortener::CAPABILITIES)?;
+    let pending = startup.clone();
+    let server = std::thread::Builder::new()
+        .name("http-startup".into())
+        .spawn(move || -> Result<(), String> {
+            punk_server::install_request_stacks(listen.threads)?;
+            let pending = punk_server::microvm::guest::Draining::new(pending)
+                .stop_on_shutdown_line()
+                .map_err(|e| e.to_string())?;
+            ambit_server_hermit::serve(pending, listen).map_err(|e| e.to_string())
+        })?;
     let config = shortener::Config {
         base_url: "http://localhost:8080".into(),
         ttl: Duration::from_secs(7 * 24 * 3600),
@@ -21,16 +37,9 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let kv = EphemeralKv::new();
     let app = shortener::init(StdClock::new(), HermitRandom::new()?, kv, config);
 
-    let listen = Listen {
-        addr: ([0, 0, 0, 0], 8080).into(),
-        threads: 4,
-        queue: 64,
-    };
-    // Request stacks with a guard: a stack overflow ends only its request (ADR 0011).
-    punk_server::install_request_stacks(listen.threads)?;
-    // A graceful stop when the microVM runtime asks for one: new requests get 503, running
-    // ones finish, then the guest exits 0 (ADR 0020).
-    let app = punk_server::microvm::guest::Draining::new(app).stop_on_shutdown_line()?;
-    ambit_server_hermit::serve(app, listen)?;
+    startup.publish(app)?;
+    server
+        .join()
+        .map_err(|_| "HTTP listener thread panicked")??;
     Ok(())
 }

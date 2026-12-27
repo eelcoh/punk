@@ -177,11 +177,21 @@ elif [ "$database" = mongo ]; then
     mongo=true
 fi
 
+# Readiness must also check a database declared before the app uses it.
+server_config=
+if [ -n "$database" ]; then
+    server_config="  \"server\": { \"liveness\": \"/livez\", \"readiness\": \"/readyz\", \"postgres\": $postgres, \"mongo\": $mongo },"
+fi
+
 # Copies a template, filling in the names.
 fill() {
     mkdir -p "$(dirname "$2")"
     sed -e "/^@unikernel-env@\$/r $unikernel_env" -e '/^@unikernel-env@$/d' "$1" |
-    sed -e "s|@App@|$Name|g" \
+    sed -e "/^@server-config@\$/ {
+s|.*|$server_config|
+/^$/d
+}" \
+        -e "s|@App@|$Name|g" \
         -e "s|@app@|$app|g" \
         -e "s|@crate@|$crate|g" \
         -e "s|@ambit@|$ambit|g" \

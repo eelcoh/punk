@@ -38,3 +38,4 @@ sequentially, following the format of [ADR 0009](0009-request-isolation.md).
 | [0030](0030-browser-effects.md) | Browser Effects: HTTP as RemoteData, Fragment Routes, Storage, Scroll | Accepted (2026-12-25) | [#363](https://github.com/eelcoh/punk/issues/363), [#297](https://github.com/eelcoh/punk/issues/297) |
 | [0031](0031-host-level-opentelemetry.md) | Host-Level OpenTelemetry (OTLP) Instrumentation | Accepted (2026-12-26) | [#331](https://github.com/eelcoh/punk/issues/331) |
 | [0032](0032-workspaces.md) | Workspaces and Deployment Units | Proposed | [#508](https://github.com/eelcoh/punk/issues/508) |
+| [0033](0033-punk-repl.md) | `punk repl`, a Native Runner for Pure punk Expressions | Accepted (2026-12-26) | [#142](https://github.com/eelcoh/punk/issues/142) |

@@ -43,8 +43,8 @@ app_pw="app-secret"
 owner_pw="owner-secret-7b31"
 api_key="hermit-key"
 owner_auth="notes_hermit_owner:$owner_pw"
-port=8089
-tls_port=8090
+port=${HERMIT_HTTP_PORT:-8089}
+tls_port=${HERMIT_TLS_PORT:-8090}
 work=$(mktemp -d)
 log="$work/plain.log"
 pid=""
@@ -196,7 +196,7 @@ base="http://localhost:$port"
 up=no
 started=$(date +%s)
 while before_deadline; do
-    curl -s -o /dev/null -m 1 "$base/notes" && { up=yes; break; }
+    curl -fs -o /dev/null -m 1 "$base/readyz" && { up=yes; break; }
     kill -0 "$pid" 2>/dev/null || break
     sleep 1
 done
@@ -556,7 +556,7 @@ base="http://127.0.0.1:$TLS_PORT"
 up=no
 started=$(date +%s)
 for _ in $(seq 90); do
-    curl -s -o /dev/null -m 1 "$base/notes" && { up=yes; break; }
+    curl -fs -o /dev/null -m 1 "$base/readyz" && { up=yes; break; }
     kill -0 "$vm_pid" 2>/dev/null || break
     sleep 1
 done
@@ -675,7 +675,7 @@ vm_pid=$!
 unset DATABASE_CLIENT_CERT DATABASE_CLIENT_KEY
 up=no
 for _ in $(seq 90); do
-    curl -s -o /dev/null -m 1 "$base/notes" && { up=yes; break; }
+    curl -fs -o /dev/null -m 1 "$base/readyz" && { up=yes; break; }
     kill -0 "$vm_pid" 2>/dev/null || break
     sleep 1
 done

@@ -10,13 +10,22 @@
 //!     {"entry": "<Roc source>"}   one or more statements, in order
 //!     {"type": "<Roc expression>"} the expression's type; nothing is evaluated
 //!     {"reset": true}             forget every definition
+//!     {"module": {"name": "Notes", "source": "<Roc>"}}
+//!                                 keeps one module for the next `modules`
+//!                                 request, so a project larger than one
+//!                                 request line can be sent a module a line
+//!     {"modules": [{"name": "Notes", "source": "<Roc>"}, ...]}
+//!                                 the modules an `import` finds (the
+//!                                 project's, translated): the kept ones and
+//!                                 these; forgets every definition, as a
+//!                                 reset does, and the kept modules
 //!
 //! Answers:
 //!
 //!     {"results": [<result>, ...]}  for an entry, one result per statement
 //!     {"type": "<type>"}            for a type request, or
 //!     {"diagnostic": "compile", "message": "<report>"} when it doesn't check
-//!     {"ok": true}                  for a reset
+//!     {"ok": true}                  for a reset, module or modules
 //!     {"error": "<message>"}        for a request that isn't one of these
 //!
 //! A request line longer than 1 MiB gets an `error` answer, and then the
@@ -37,10 +46,32 @@ const reporting = @import("reporting");
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 
+const Module = struct { name: []const u8, source: []const u8 };
+
 const Request = struct {
     entry: ?[]const u8 = null,
     type: ?[]const u8 = null,
     reset: bool = false,
+    module: ?Module = null,
+    modules: ?[]const Module = null,
+};
+
+/// Modules kept by `module` requests until the next `modules` request.
+pub const Kept = struct {
+    modules: std.ArrayList(Module) = .empty,
+
+    pub fn deinit(k: *Kept, gpa: Allocator) void {
+        k.clear(gpa);
+        k.modules.deinit(gpa);
+    }
+
+    fn clear(k: *Kept, gpa: Allocator) void {
+        for (k.modules.items) |m| {
+            gpa.free(m.name);
+            gpa.free(m.source);
+        }
+        k.modules.clearRetainingCapacity();
+    }
 };
 
 /// The longest request line read.
@@ -52,6 +83,8 @@ pub fn serve(gpa: Allocator, io: std.Io, stdout: *Writer, session: anytype) !voi
     defer gpa.free(buffer);
     var stdin = std.Io.File.stdin().readerStreaming(io, buffer);
     const report_config = plainReports();
+    var kept: Kept = .{};
+    defer kept.deinit(gpa);
 
     while (true) {
         const line = stdin.interface.takeDelimiterInclusive('\n') catch |err| switch (err) {
@@ -71,7 +104,7 @@ pub fn serve(gpa: Allocator, io: std.Io, stdout: *Writer, session: anytype) !voi
         };
         if (std.mem.trim(u8, line, " \t\r\n").len == 0) continue;
 
-        try answer(gpa, session, line, report_config, stdout);
+        try answer(gpa, session, &kept, line, report_config, stdout);
         try stdout.writeAll("\n");
         try stdout.flush();
     }
@@ -83,9 +116,9 @@ fn plainReports() reporting.ReportingConfig {
 }
 
 /// Writes the answer to one request line, without the newline.
-pub fn answer(gpa: Allocator, session: anytype, line: []const u8, report_config: reporting.ReportingConfig, out: *Writer) !void {
+pub fn answer(gpa: Allocator, session: anytype, kept: *Kept, line: []const u8, report_config: reporting.ReportingConfig, out: *Writer) !void {
     const parsed = std.json.parseFromSlice(Request, gpa, line, .{ .ignore_unknown_fields = true }) catch {
-        return writeError(out, "The request is not a JSON object with \"entry\", \"type\" or \"reset\".");
+        return writeError(out, "The request is not a JSON object with \"entry\", \"type\", \"reset\", \"module\" or \"modules\".");
     };
     defer parsed.deinit();
     const request = parsed.value;
@@ -100,11 +133,40 @@ pub fn answer(gpa: Allocator, session: anytype, line: []const u8, report_config:
             else => writeError(out, "The session can't name this expression's type."),
         };
     }
+    if (request.module) |module| {
+        try kept.modules.ensureUnusedCapacity(gpa, 1);
+        const name = try gpa.dupe(u8, module.name);
+        errdefer gpa.free(name);
+        kept.modules.appendAssumeCapacity(.{ .name = name, .source = try gpa.dupe(u8, module.source) });
+        return out.writeAll("{\"ok\":true}");
+    }
+    if (request.modules) |modules| {
+        defer kept.clear(gpa);
+        return answerModules(gpa, session, kept.modules.items, modules, out);
+    }
     if (request.reset) {
         session.clear();
         return out.writeAll("{\"ok\":true}");
     }
-    return writeError(out, "The request is not a JSON object with \"entry\", \"type\" or \"reset\".");
+    return writeError(out, "The request is not a JSON object with \"entry\", \"type\", \"reset\", \"module\" or \"modules\".");
+}
+
+/// Gives the session its virtual modules. `session` is a `*ReplSession`;
+/// its `ModuleSource` is read off `replaceVirtualModules`.
+fn answerModules(gpa: Allocator, session: anytype, first: []const Module, modules: []const Module, out: *Writer) !void {
+    const Session = std.meta.Child(@TypeOf(session));
+    const Sources = @typeInfo(@TypeOf(Session.replaceVirtualModules)).@"fn".param_types[1].?;
+    const Source = std.meta.Elem(Sources);
+    const sources = try gpa.alloc(Source, first.len + modules.len);
+    defer gpa.free(sources);
+    for (sources[0..first.len], first) |*source, module| source.* = .{ .name = module.name, .source = module.source };
+    for (sources[first.len..], modules) |*source, module| source.* = .{ .name = module.name, .source = module.source };
+    session.replaceVirtualModules(sources) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.DuplicateVirtualModule => return writeError(out, "Two modules have the same name."),
+        error.ReservedVirtualModule => return writeError(out, "A module has a name the REPL reserves."),
+    };
+    return out.writeAll("{\"ok\":true}");
 }
 
 fn answerEntry(gpa: Allocator, session: anytype, entry: []const u8, report_config: reporting.ReportingConfig, out: *Writer) !void {

@@ -27,6 +27,59 @@ const Engine = repl_engine.Engine;
 
 const Allocator = std.mem.Allocator;
 
+const Module = struct { name: []const u8, source: []const u8 };
+
+/// `{"module": {"name": ..., "source": ...}}`, one module for the engine.
+fn moduleRequest(a: Allocator, m: Module) ![]const u8 {
+    var request: std.Io.Writer.Allocating = .init(a);
+    try request.writer.writeAll("{\"module\":{\"name\":");
+    try std.json.Stringify.encodeJsonString(m.name, .{}, &request.writer);
+    try request.writer.writeAll(",\"source\":");
+    try std.json.Stringify.encodeJsonString(m.source, .{}, &request.writer);
+    try request.writer.writeAll("}}");
+    return request.written();
+}
+
+/// Whether a module has an `import Platform...` line: its code has
+/// effects or needs the host, which the REPL doesn't run.
+fn importsPlatform(text: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        if (!std.mem.startsWith(u8, line, "import ")) continue;
+        const target = std.mem.trimStart(u8, line["import ".len..], " ");
+        if (std.mem.startsWith(u8, target, "Platform") and (target.len == "Platform".len or target["Platform".len] == '.' or target["Platform".len] == ' ')) return true;
+    }
+    return false;
+}
+
+/// Whether a module has an `import <name>` line (with or without `as` or
+/// `exposing`).
+fn importsModule(text: []const u8, name: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        if (!std.mem.startsWith(u8, line, "import ")) continue;
+        const target = std.mem.trimStart(u8, line["import ".len..], " ");
+        const end = std.mem.indexOfAny(u8, target, " \r") orelse target.len;
+        if (std.mem.eql(u8, target[0..end], name)) return true;
+    }
+    return false;
+}
+
+test importsModule {
+    try std.testing.expect(importsModule("import Fx as F\n", "Fx"));
+    try std.testing.expect(importsModule("import Fx\n", "Fx"));
+    try std.testing.expect(!importsModule("import Fxx\n", "Fx"));
+}
+
+test importsPlatform {
+    try std.testing.expect(importsPlatform("module A exposing (x)\n\nimport Platform.Http as Http\n"));
+    try std.testing.expect(importsPlatform("import Platform\n"));
+    try std.testing.expect(!importsPlatform("import PlatformTools\n-- import Platform\n"));
+}
+
+/// The engine's longest request line (src/punk/roc/repl.zig `max_request`).
+const max_request = 1 << 20;
+
 /// How long one evaluation may take (ADR 0033, point 8).
 const limit_ms = 5000;
 /// The most a value prints (ADR 0033, point 10).
@@ -55,10 +108,138 @@ const Repl = struct {
     answer_roc: []const u8 = "",
     cwd: []const u8,
     scratch_dir: ?[]const u8 = null,
+    /// Inside a project: its folder and the folder of its main module,
+    /// where the session's module sits as `Repl.punk` (ADR 0033, point 7).
+    project_dir: ?[]const u8 = null,
+    source_dir: ?[]const u8 = null,
+    main_path: []const u8 = "",
+    /// The project's modules, translated, for the engine's imports.
+    modules: []const Module = &.{},
+    /// A copy of the project's folders in the scratch folder, with links to
+    /// its files, where `punk check` sees `Repl.punk` among them.
+    mirror: ?[]const u8 = null,
+    /// Entries the copy lacks (a link or copy that failed).
+    mirror_missing: usize = 0,
+    /// The copy lacked files: check in the plain scratch folder instead.
+    mirror_failed: bool = false,
+
+    fn replPath(r: *Repl, a: Allocator) ![]const u8 {
+        return std.fs.path.join(a, &.{ r.source_dir orelse r.cwd, "Repl.punk" });
+    }
+
+    fn reader(r: *Repl) mod.Reader {
+        return .{ .ctx = r, .read = read };
+    }
 
     fn resolver(r: *Repl, a: Allocator) !punk.Resolver {
-        const path = try std.fs.path.join(a, &.{ r.cwd, "Repl.punk" });
-        return mod.resolverFor(a, path, .{ .ctx = r, .read = read });
+        return mod.resolverFor(a, try r.replPath(a), r.reader());
+    }
+
+    /// The project around the current folder, if any: the folder of its
+    /// main module holds the modules an entry can import.
+    fn findProject(r: *Repl) !void {
+        const file = mod.nearestManifest(r.reader(), r.keep, r.cwd) orelse return;
+        var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
+        const manifest = @import("capabilities.zig").parseManifest(r.keep, file.text, &problem) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Invalid => return,
+        };
+        const main = manifest.main orelse return;
+        r.project_dir = file.dir;
+        r.main_path = try std.fs.path.resolve(r.keep, &.{ file.dir, main });
+        r.source_dir = std.fs.path.dirname(r.main_path) orelse file.dir;
+    }
+
+    /// Translates every module of the project but its main module, for the
+    /// engine (`{"modules": ...}`). A module that doesn't translate, or
+    /// that reaches the platform through its imports, is left out, and named.
+    fn loadModules(r: *Repl, a: Allocator) !void {
+        const source_dir = r.source_dir orelse return;
+        const Found = struct { path: []const u8, rel: []const u8, name: []const u8, text: []const u8, why: ?[]const u8 = null };
+        var found: std.ArrayList(Found) = .empty;
+        {
+            var dir = std.Io.Dir.cwd().openDir(r.io, source_dir, .{ .iterate = true }) catch return;
+            defer dir.close(r.io);
+            var walker = try dir.walk(a);
+            defer walker.deinit();
+            while (try walker.next(r.io)) |e| {
+                if (e.kind != .file or !std.mem.endsWith(u8, e.path, ".punk")) continue;
+                const path = try std.fs.path.join(a, &.{ source_dir, e.path });
+                if (std.mem.eql(u8, path, r.main_path) or std.mem.eql(u8, e.path, "Repl.punk")) continue;
+                if (e.path[0] == '.' or std.mem.indexOf(u8, e.path, "/.") != null) continue;
+                const text = dir.readFileAlloc(r.io, e.path, a, .limited(16 * 1024 * 1024)) catch continue;
+                const rel = try a.dupe(u8, e.path);
+                const name = try r.keep.dupe(u8, rel[0 .. rel.len - ".punk".len]);
+                for (name) |*c| if (c.* == '/' or c.* == '\\') {
+                    c.* = '.';
+                };
+                try found.append(a, .{ .path = path, .rel = rel, .name = name, .text = text, .why = if (importsPlatform(text)) "imports the platform" else null });
+            }
+        }
+        // A module that imports a left-out module is left out too.
+        var changed = true;
+        while (changed) {
+            changed = false;
+            for (found.items) |*f| {
+                if (f.why != null) continue;
+                for (found.items) |g| {
+                    if (g.why == null or !importsModule(f.text, g.name)) continue;
+                    f.why = try std.fmt.allocPrint(a, "imports {s}, which reaches the platform", .{g.name});
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        var modules: std.ArrayList(Module) = .empty;
+        for (found.items) |f| {
+            if (f.why) |why| {
+                try r.out.print("{s} {s}, so it can't be imported here: the REPL runs pure code only.\n", .{ f.rel, why });
+                continue;
+            }
+            const roc = mod.toRocWith(r.keep, f.path, f.text, r.reader()) catch {
+                try r.out.print("{s} doesn't check, so it can't be imported here; run punk check on it.\n", .{f.rel});
+                continue;
+            };
+            const m: Module = .{ .name = f.name, .source = roc };
+            if ((try moduleRequest(a, m)).len >= max_request) {
+                try r.out.print("{s} is too large for the REPL (more than 1 MiB translated), so it can't be imported here.\n", .{f.rel});
+                continue;
+            }
+            try modules.append(r.keep, m);
+        }
+        r.modules = modules.items;
+    }
+
+    /// `:reload`: read the project's modules again and re-check the
+    /// session, keeping each declaration that still checks.
+    fn reload(r: *Repl, a: Allocator) !void {
+        if (r.mirror) |m| std.Io.Dir.cwd().deleteTree(r.io, m) catch {};
+        r.mirror = null;
+        r.mirror_failed = false;
+        try r.loadModules(a);
+        r.sent = "";
+        var kept: repl.Session = .{};
+        var dropped: std.ArrayList([]const u8) = .empty;
+        const quiet = r.out;
+        var discard = std.Io.Writer.Discarding.init(&.{});
+        for (r.session.decls.items) |d| {
+            var trial: repl.Session = .{};
+            try trial.decls.appendSlice(r.keep, kept.decls.items);
+            try trial.decls.append(r.keep, d);
+            r.out = &discard.writer;
+            const result = try r.evaluate(a, trial, null, null);
+            r.out = quiet;
+            if (result == .ok) {
+                kept = trial;
+            } else {
+                for (d.values) |n| try dropped.append(a, n);
+                for (d.types) |n| try dropped.append(a, n);
+            }
+        }
+        r.session = kept;
+        r.sent = "";
+        try r.out.print("Reloaded {d} module{s}.\n", .{ r.modules.len, if (r.modules.len == 1) "" else "s" });
+        for (dropped.items) |n| try r.out.print("{s} no longer checks, so it was dropped. Enter it again to see why.\n", .{n});
     }
 
     fn read(ctx: ?*anyopaque, allocator: Allocator, path: []const u8) ?[]u8 {
@@ -249,7 +430,7 @@ const Repl = struct {
         if (r.sent.len > 0 and std.mem.startsWith(u8, parts.session, r.sent)) {
             send = try std.mem.concat(a, u8, &.{ parts.session[r.sent.len..], parts.answer });
         } else {
-            _ = (try r.ask(a, "{\"reset\":true}")) orelse return .stopped;
+            if (!try r.newSession(a)) return .stopped;
             r.sent = "";
             send = try std.mem.concat(a, u8, &.{ parts.session, parts.answer });
         }
@@ -269,6 +450,16 @@ const Repl = struct {
         };
         r.sent = try r.keep.dupe(u8, parts.session);
         return .{ .ok = results };
+    }
+
+    /// A new session in the engine: with the project's modules, or empty.
+    /// The modules go one request line each (`module`), since a project
+    /// can be larger than the engine's 1 MiB line; `modules` then starts
+    /// the session with them. False when the engine stopped.
+    fn newSession(r: *Repl, a: Allocator) !bool {
+        if (r.modules.len == 0) return (try r.ask(a, "{\"reset\":true}")) != null;
+        for (r.modules) |m| _ = (try r.ask(a, try moduleRequest(a, m))) orelse return false;
+        return (try r.ask(a, "{\"modules\":[]}")) != null;
     }
 
     /// Sends one request; null when the engine stopped (and says why).
@@ -352,7 +543,7 @@ const Repl = struct {
 
     /// `punk check --json` on the session's module, in a private folder.
     fn check(r: *Repl, a: Allocator, text: []const u8) !Report {
-        const dir = try r.scratch(a);
+        const dir = try r.checkDir(a);
         const path = try std.fs.path.join(a, &.{ dir, "Repl.punk" });
         try std.Io.Dir.cwd().writeFile(r.io, .{ .sub_path = path, .data = text });
         var child = try std.process.spawn(r.io, .{
@@ -367,6 +558,65 @@ const Repl = struct {
         const out = try stdout.interface.allocRemaining(a, .limited(16 * 1024 * 1024));
         _ = try child.wait(r.io);
         return std.json.parseFromSliceLeaky(Report, a, out, .{ .ignore_unknown_fields = true });
+    }
+
+    /// Where `punk check` reads the session's module: the scratch folder,
+    /// or, in a project, the copy of the project's folders in it, so that
+    /// imports and `punk.toml` mean what they mean to the translator.
+    fn checkDir(r: *Repl, a: Allocator) ![]const u8 {
+        const base = try r.scratch(a);
+        const project_dir = r.project_dir orelse return base;
+        const source_dir = r.source_dir.?;
+        const rel = try std.fs.path.relative(a, r.cwd, null, project_dir, source_dir);
+        if (r.mirror == null) {
+            const mirror = try std.fs.path.join(r.keep, &.{ base, "project" });
+            std.Io.Dir.cwd().deleteTree(r.io, mirror) catch {};
+            try std.Io.Dir.cwd().createDir(r.io, mirror, std.Io.File.Permissions.fromMode(0o700));
+            r.mirror_missing = 0;
+            try r.mirrorDir(a, project_dir, mirror, rel);
+            r.mirror = mirror;
+            if (r.mirror_missing > 0) {
+                try r.out.print("Warning: {d} file{s} of the project could not be placed next to the session, so its errors are checked without the project around them.\n", .{ r.mirror_missing, if (r.mirror_missing == 1) "" else "s" });
+                std.Io.Dir.cwd().deleteTree(r.io, mirror) catch {};
+                r.mirror_failed = true;
+            }
+        }
+        if (r.mirror_failed) return base;
+        return std.fs.path.join(a, &.{ r.mirror.?, rel });
+    }
+
+    /// Links each entry of `real` into `copy`, except the first folder of
+    /// `rel`, which is made again the same way for the rest of `rel`. In
+    /// the folder `rel` ends in, the modules are copied, not linked: the
+    /// checker follows a link to the real file, which lies outside the copy.
+    fn mirrorDir(r: *Repl, a: Allocator, real: []const u8, copy: []const u8, rel: []const u8) !void {
+        const sep = std.mem.indexOfAny(u8, rel, "/\\");
+        const first = if (sep) |i| rel[0..i] else rel;
+        const rest = if (sep) |i| rel[i + 1 ..] else "";
+        const in_source = first.len == 0 or std.mem.eql(u8, first, ".");
+        var dir = try std.Io.Dir.cwd().openDir(r.io, real, .{ .iterate = true });
+        defer dir.close(r.io);
+        var it = dir.iterate();
+        while (try it.next(r.io)) |e| {
+            const from = try std.fs.path.join(a, &.{ real, e.name });
+            const to = try std.fs.path.join(a, &.{ copy, e.name });
+            const descend = e.kind == .directory and if (in_source) e.name[0] != '.' else std.mem.eql(u8, e.name, first);
+            if (descend) {
+                try std.Io.Dir.cwd().createDir(r.io, to, std.Io.File.Permissions.fromMode(0o700));
+                try r.mirrorDir(a, from, to, if (in_source) "" else rest);
+                continue;
+            }
+            if (std.mem.eql(u8, e.name, "Repl.punk")) continue;
+            if (in_source and e.kind == .file and std.mem.endsWith(u8, e.name, ".punk")) {
+                std.Io.Dir.cwd().copyFile(from, std.Io.Dir.cwd(), to, r.io, .{}) catch {
+                    r.mirror_missing += 1;
+                };
+                continue;
+            }
+            std.Io.Dir.cwd().symLink(r.io, from, to, .{ .is_directory = e.kind == .directory }) catch {
+                r.mirror_missing += 1;
+            };
+        }
     }
 
     fn scratch(r: *Repl, a: Allocator) ![]const u8 {
@@ -413,6 +663,8 @@ const Repl = struct {
             if (arg.len == 0) {
                 try r.out.print(":type needs an expression, as in :type List.map\n", .{});
             } else try r.expression(a, arg, false);
+        } else if (eql(name, ":reload") or eql(name, ":r")) {
+            try r.reload(a);
         } else if (eql(name, ":reset")) {
             r.session = .{};
             r.sent = "";
@@ -430,9 +682,11 @@ const Repl = struct {
 const help =
     \\Type an expression to see its value and type, or a definition to keep
     \\it for the next entries (f x = x + 1, type Shape = ..., import ...).
+    \\In a project (a folder with punk.toml), its modules can be imported.
     \\An entry goes on over several lines while it is open; an empty line ends it.
     \\
     \\  :type EXPR   the type of EXPR, without evaluating it (also :t)
+    \\  :reload      read the project's modules again and re-check the session (also :r)
     \\  :reset       forget every definition
     \\  :help        this text
     \\  :quit        leave (also :q, or Ctrl-D)
@@ -558,6 +812,13 @@ pub fn run(init: std.process.Init, compiler: []const u8, args: []const []const u
     };
     defer r.cleanup();
     r.sweep();
+    try r.findProject();
+    {
+        var load_arena = std.heap.ArenaAllocator.init(gpa);
+        defer load_arena.deinit();
+        try r.loadModules(load_arena.allocator());
+        if (r.project_dir != null) try r.out.print("Loaded {d} module{s}.\n", .{ r.modules.len, if (r.modules.len == 1) "" else "s" });
+    }
 
     if (tty) try r.out.writeAll("punk repl. :help for help, :quit to leave.\n");
 

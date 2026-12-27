@@ -32,8 +32,9 @@ loop is clean.
 To try a small expression before putting it in a file (what does
 `String.split "," "a,b"` give, which type has this helper?), use
 `punk repl`: it prints the value and its type, keeps definitions between
-entries, and reports the same errors as `punk check`. It runs pure code
-only, and an unannotated number is `Dec` there.
+entries, and reports the same errors as `punk check`. Inside a project it
+can `import` the project's modules (`:reload` after you edit one). It runs
+pure code only, and an unannotated number is `Dec` there.
 
 ## Readability pass
 

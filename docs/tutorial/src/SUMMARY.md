@@ -44,6 +44,7 @@
 
 # Try punk-lang
 
+- [Try an expression: punk repl](repl.md)
 - [What’s left to buy?](first-notebook.md)
 - [Playground](playground.md)
 - [Notebook prototype](notebook.md)

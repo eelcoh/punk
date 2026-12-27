@@ -100,7 +100,14 @@ fn main() {
     );
 
     println!("cargo:rustc-link-search=native={}", out.display());
-    println!("cargo:rustc-link-lib=static=app");
+    if target == "arm64glibc" {
+        // GNU ld on Linux ARM64 scans archives once left-to-right, and cargo:rustc-link-arg
+        // does not propagate through an rlib to downstream binaries (`examples/embed`).
+        println!("cargo:rustc-link-lib=static:+whole-archive,-bundle=app");
+    } else {
+        println!("cargo:rustc-link-lib=static=app");
+    }
+    write_hosted_symbols(&punk, &out);
 }
 
 /// Checks `punk --version` against the pinned release version so a mismatched compiler fails
@@ -161,4 +168,60 @@ fn punk_project(punk: &Path) -> PathBuf {
     } else {
         dir.join("../libexec/punk-project")
     }
+}
+
+/// Generates `$OUT_DIR/hosted_symbols.rs` with strong references to every runtime
+/// and hosted symbol declared by `platforms/tui/main.roc` (#504). Because this
+/// crate is a library (`rlib`), a `#[used]` table propagates to downstream
+/// binaries (`examples/embed`), unlike `cargo:rustc-link-arg`.
+fn write_hosted_symbols(punk: &Path, out: &Path) {
+    let output = Command::new(punk_project(punk))
+        .arg(punk)
+        .arg("hosted-symbols")
+        .arg("tui")
+        .output()
+        .unwrap_or_else(|e| {
+            panic!(
+                "could not run punk-project hosted-symbols next to {} ({e})",
+                punk.display()
+            )
+        });
+    assert!(
+        output.status.success(),
+        "punk-project hosted-symbols tui failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let list = String::from_utf8(output.stdout).expect("hosted-symbols output is not UTF-8");
+    let symbols: Vec<&str> = list
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    assert!(
+        !symbols.is_empty(),
+        "punk-project hosted-symbols tui returned no symbols"
+    );
+    for sym in &symbols {
+        let mut bytes = sym.bytes();
+        let valid = bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        assert!(
+            valid,
+            "punk-project hosted-symbols tui returned an invalid symbol name: {sym:?}"
+        );
+    }
+    let mut rust = String::from("unsafe extern \"C\" {\n");
+    for sym in &symbols {
+        rust.push_str(&format!("    fn {sym}();\n"));
+    }
+    rust.push_str("}\n\n#[used]\nstatic REQUIRED_HOST_SYMBOLS: [unsafe extern \"C\" fn(); ");
+    rust.push_str(&symbols.len().to_string());
+    rust.push_str("] = [\n");
+    for sym in &symbols {
+        rust.push_str(&format!("    {sym},\n"));
+    }
+    rust.push_str("];\n");
+    std::fs::write(out.join("hosted_symbols.rs"), rust).unwrap();
 }

@@ -420,3 +420,22 @@ On Apple Silicon, the normal `punk test` (HTTP and Postgres) and
 `punk build` (Postgres) passed with only system directories on `PATH`.
 The built Postgres app also passed its database smoke
 ([GitHub Actions](https://github.com/eelcoh/punk/actions/runs/49860062264/job/153680126048)).
+
+### Hosted symbol check at link time (#504)
+
+Roc emits references to platform hosted functions as weak externals (`w` in
+`nm`), so a host that omits a hosted function (for example an older host lacking
+`roc_secret_sign_hmac_sha256`) still links and crashes at the call.
+`punk-project hosted-symbols <server|tui>` lists the 6 core runtime hooks plus
+every key declared in `hosted { ... }` of `platforms/<name>/main.roc`.
+`tools/new/build.rs`, `test/server-abi/build.rs`, and
+`examples/embed/ui/.punk/host/build.rs` generate `$OUT_DIR/hosted_symbols.rs`
+containing a `#[used]` table of `unsafe extern "C" fn()` pointers to every
+listed symbol, included from `lib.rs` (or `roundtrip.rs`) and touched in
+`init()` via `core::hint::black_box`. Unlike `-Wl,-u,<sym>` (which `rust-lld`
+silently accepts when an app does not reference the symbol) or
+`cargo:rustc-link-arg` (which does not propagate through an `rlib`), the
+`#[used]` table fails at link time on every linker and for downstream
+embedders even when the app does not call the missing function yet.
+`oldest_host` in `project_cli.zig` remains only for pre-v0.1.13 offline hosts
+and non-symbol ABI changes (query IR, frame versions).

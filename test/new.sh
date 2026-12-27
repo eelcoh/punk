@@ -639,6 +639,39 @@ with subprocess.Popen(command, env=env) as server:
 PY
 )
 
+# A host missing a hosted symbol declared in main.roc must fail at link time,
+# not link silently and crash on the call (#504).
+cp -R hello-http "$work/missing-host-app"
+cp -R "$root/platforms/server/host" "$work/missing-server-host"
+sed -e 's/^[[:space:]]*roc_secret_sign_hmac_sha256,$//' \
+    -e 's/__ambit_roc_host_roc_secret_sign_hmac_sha256/__ambit_roc_host_removed_sign_hmac_sha256/' \
+    -e 's/pub extern "C" fn roc_secret_sign_hmac_sha256(/pub extern "C" fn removed_sign_hmac_sha256(/' \
+    "$work/missing-server-host/src/lib.rs" > "$work/lib.rs.tmp"
+mv "$work/lib.rs.tmp" "$work/missing-server-host/src/lib.rs"
+! grep -q 'roc_secret_sign_hmac_sha256' "$work/missing-server-host/src/lib.rs" || {
+    echo "new.sh: failed to strip roc_secret_sign_hmac_sha256 from test host" >&2
+    exit 1
+}
+sed "s|$root/platforms/server/host|$work/missing-server-host|" "$work/missing-host-app/.punk/host/Cargo.toml" > "$work/Cargo.toml.tmp"
+mv "$work/Cargo.toml.tmp" "$work/missing-host-app/.punk/host/Cargo.toml"
+(
+    cd "$work/missing-host-app"
+    if missing_out=$("$punk" build 2>&1); then
+        echo "new.sh: build succeeded even though roc_secret_sign_hmac_sha256 is missing" >&2
+        exit 1
+    fi
+    printf '%s\n' "$missing_out" | grep -q 'roc_secret_sign_hmac_sha256' || {
+        echo "new.sh: link failure did not name roc_secret_sign_hmac_sha256:" >&2
+        printf '%s\n' "$missing_out" >&2
+        exit 1
+    }
+    printf '%s\n' "$missing_out" | grep -q 'is older than the compiler' || {
+        echo "new.sh: link failure did not explain that the host is older than the compiler:" >&2
+        printf '%s\n' "$missing_out" >&2
+        exit 1
+    }
+)
+
 "$punk" new server add-db-http
 (
     cd add-db-http

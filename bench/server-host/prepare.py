@@ -65,6 +65,19 @@ def prepare(app: Path, output: Path, variant: str, app_data_only: bool, test_hos
             '        return 1;\n'
             '    }\n'
         )
+    # The prebuilt static host drops build.rs and links against the matching release's app archive,
+    # so OUT_DIR/hosted_symbols.rs is not generated here (#504).
+    source = replace_once(
+        source,
+        "    let _ = core::hint::black_box(&REQUIRED_HOST_SYMBOLS);\n",
+        "",
+    )
+    source = replace_once(
+        source,
+        '\n// Strong references to every runtime and hosted symbol declared by `platforms/server/main.roc` (#504).\n'
+        'include!(concat!(env!("OUT_DIR"), "/hosted_symbols.rs"));\n',
+        "",
+    )
 
     if test_host:
         tests = (output / "tests" / "punk.rs").read_text()

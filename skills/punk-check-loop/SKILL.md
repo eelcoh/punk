@@ -79,6 +79,7 @@ Before handing off a change, read the changed code using **Style** in
 | `P708` | a name that isn't defined anywhere in scope: often a typo, or a function of another module without the module in front | take the fix when there is one (a close name is a guess: check it); else write `Module.name` or add it to the import's `exposing` |
 | `roc/type-mismatch` | the types don't agree; the message shows both in punk syntax | read the expected type; often an argument order (value last, as in Elm) |
 | `roc/name-not-in-scope` | a typo, a missing `import`, or a Roc name (`keep_if`) instead of punk's (`List.filter`) | use the names in `llms.txt` |
+| `undefined symbol: roc_*` (link error) | `.punk/host` (or a pinned `punk-server` / `punk-tui` crate) is older than the compiler and lacks a hosted function | upgrade `.punk/host` from a fresh `punk new` app (keeping local edits such as `SETTINGS`), or bump the pinned host crate |
 
 ## Don't
 

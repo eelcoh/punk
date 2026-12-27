@@ -111,4 +111,91 @@ fn main() {
 
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=app");
+    if target == "arm64glibc" {
+        // Rust uses GNU ld on Linux ARM64, which scans archives once left-to-right.
+        // `REQUIRED_HOST_SYMBOLS` (and the test harnesses) pull in `punk-server` /
+        // `punk-tui` after `libapp.a`, and those crates reference Roc entry points
+        // back in `libapp.a`. Pass the archive again at the end of every link.
+        println!("cargo:rustc-link-arg={}", archive.display());
+    }
+    write_hosted_symbols(&punk, "server", &out);
+}
+
+/// `punk-project`, which writes the host commands and symbol list: next to the compiler
+/// (`libexec/punk`), or in `../libexec` of the `punk` command (`bin/punk`, also when found on PATH).
+fn punk_project(punk: &std::path::Path) -> PathBuf {
+    let found = if punk.components().count() > 1 {
+        punk.to_path_buf()
+    } else {
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|dir| dir.join(punk))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| punk.to_path_buf())
+    };
+    let real = found.canonicalize().unwrap_or(found);
+    let dir = real
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .to_path_buf();
+    let sibling = dir.join("punk-project");
+    if sibling.is_file() {
+        sibling
+    } else {
+        dir.join("../libexec/punk-project")
+    }
+}
+
+/// Generates `$OUT_DIR/hosted_symbols.rs` with a `#[used]` table of strong
+/// references to every runtime and hosted symbol declared in the platform's
+/// `main.roc` (#504).
+fn write_hosted_symbols(punk: &std::path::Path, platform: &str, out: &std::path::Path) {
+    let output = Command::new(punk_project(punk))
+        .arg(punk)
+        .arg("hosted-symbols")
+        .arg(platform)
+        .output()
+        .unwrap_or_else(|e| {
+            panic!(
+                "could not run punk-project hosted-symbols next to {} ({e})",
+                punk.display()
+            )
+        });
+    assert!(
+        output.status.success(),
+        "punk-project hosted-symbols {platform} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let list = String::from_utf8(output.stdout).expect("hosted-symbols output is not UTF-8");
+    let symbols: Vec<&str> = list
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    assert!(
+        !symbols.is_empty(),
+        "punk-project hosted-symbols {platform} returned no symbols"
+    );
+    for sym in &symbols {
+        let mut bytes = sym.bytes();
+        let valid = bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        assert!(
+            valid,
+            "punk-project hosted-symbols {platform} returned an invalid symbol name: {sym:?}"
+        );
+    }
+    let mut rust = String::from("unsafe extern \"C\" {\n");
+    for sym in &symbols {
+        rust.push_str(&format!("    fn {sym}();\n"));
+    }
+    rust.push_str("}\n\n#[used]\nstatic REQUIRED_HOST_SYMBOLS: [unsafe extern \"C\" fn(); ");
+    rust.push_str(&symbols.len().to_string());
+    rust.push_str("] = [\n");
+    for sym in &symbols {
+        rust.push_str(&format!("    {sym},\n"));
+    }
+    rust.push_str("];\n");
+    std::fs::write(out.join("hosted_symbols.rs"), rust).unwrap();
 }

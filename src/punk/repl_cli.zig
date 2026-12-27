@@ -52,6 +52,25 @@ fn importsPlatform(text: []const u8) bool {
     return false;
 }
 
+/// Whether a module has an `import <name>` line (with or without `as` or
+/// `exposing`).
+fn importsModule(text: []const u8, name: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        if (!std.mem.startsWith(u8, line, "import ")) continue;
+        const target = std.mem.trimStart(u8, line["import ".len..], " ");
+        const end = std.mem.indexOfAny(u8, target, " \r") orelse target.len;
+        if (std.mem.eql(u8, target[0..end], name)) return true;
+    }
+    return false;
+}
+
+test importsModule {
+    try std.testing.expect(importsModule("import Fx as F\n", "Fx"));
+    try std.testing.expect(importsModule("import Fx\n", "Fx"));
+    try std.testing.expect(!importsModule("import Fxx\n", "Fx"));
+}
+
 test importsPlatform {
     try std.testing.expect(importsPlatform("module A exposing (x)\n\nimport Platform.Http as Http\n"));
     try std.testing.expect(importsPlatform("import Platform\n"));
@@ -101,6 +120,8 @@ const Repl = struct {
     mirror: ?[]const u8 = null,
     /// Entries the copy lacks (a link or copy that failed).
     mirror_missing: usize = 0,
+    /// The copy lacked files: check in the plain scratch folder instead.
+    mirror_failed: bool = false,
 
     fn replPath(r: *Repl, a: Allocator) ![]const u8 {
         return std.fs.path.join(a, &.{ r.source_dir orelse r.cwd, "Repl.punk" });
@@ -130,36 +151,58 @@ const Repl = struct {
     }
 
     /// Translates every module of the project but its main module, for the
-    /// engine (`{"modules": ...}`). A module that doesn't translate is left
-    /// out, and named.
+    /// engine (`{"modules": ...}`). A module that doesn't translate, or
+    /// that reaches the platform through its imports, is left out, and named.
     fn loadModules(r: *Repl, a: Allocator) !void {
         const source_dir = r.source_dir orelse return;
+        const Found = struct { path: []const u8, rel: []const u8, name: []const u8, text: []const u8, why: ?[]const u8 = null };
+        var found: std.ArrayList(Found) = .empty;
+        {
+            var dir = std.Io.Dir.cwd().openDir(r.io, source_dir, .{ .iterate = true }) catch return;
+            defer dir.close(r.io);
+            var walker = try dir.walk(a);
+            defer walker.deinit();
+            while (try walker.next(r.io)) |e| {
+                if (e.kind != .file or !std.mem.endsWith(u8, e.path, ".punk")) continue;
+                const path = try std.fs.path.join(a, &.{ source_dir, e.path });
+                if (std.mem.eql(u8, path, r.main_path) or std.mem.eql(u8, e.path, "Repl.punk")) continue;
+                if (e.path[0] == '.' or std.mem.indexOf(u8, e.path, "/.") != null) continue;
+                const text = dir.readFileAlloc(r.io, e.path, a, .limited(16 * 1024 * 1024)) catch continue;
+                const rel = try a.dupe(u8, e.path);
+                const name = try r.keep.dupe(u8, rel[0 .. rel.len - ".punk".len]);
+                for (name) |*c| if (c.* == '/' or c.* == '\\') {
+                    c.* = '.';
+                };
+                try found.append(a, .{ .path = path, .rel = rel, .name = name, .text = text, .why = if (importsPlatform(text)) "imports the platform" else null });
+            }
+        }
+        // A module that imports a left-out module is left out too.
+        var changed = true;
+        while (changed) {
+            changed = false;
+            for (found.items) |*f| {
+                if (f.why != null) continue;
+                for (found.items) |g| {
+                    if (g.why == null or !importsModule(f.text, g.name)) continue;
+                    f.why = try std.fmt.allocPrint(a, "imports {s}, which reaches the platform", .{g.name});
+                    changed = true;
+                    break;
+                }
+            }
+        }
         var modules: std.ArrayList(Module) = .empty;
-        var dir = std.Io.Dir.cwd().openDir(r.io, source_dir, .{ .iterate = true }) catch return;
-        defer dir.close(r.io);
-        var walker = try dir.walk(a);
-        defer walker.deinit();
-        while (try walker.next(r.io)) |e| {
-            if (e.kind != .file or !std.mem.endsWith(u8, e.path, ".punk")) continue;
-            const path = try std.fs.path.join(a, &.{ source_dir, e.path });
-            if (std.mem.eql(u8, path, r.main_path) or std.mem.eql(u8, e.path, "Repl.punk")) continue;
-            if (e.path[0] == '.' or std.mem.indexOf(u8, e.path, "/.") != null) continue;
-            const text = dir.readFileAlloc(r.io, e.path, a, .limited(16 * 1024 * 1024)) catch continue;
-            if (importsPlatform(text)) {
-                try r.out.print("{s} imports the platform, so it can't be imported here: the REPL runs pure code only.\n", .{e.path});
+        for (found.items) |f| {
+            if (f.why) |why| {
+                try r.out.print("{s} {s}, so it can't be imported here: the REPL runs pure code only.\n", .{ f.rel, why });
                 continue;
             }
-            const roc = mod.toRocWith(r.keep, path, text, r.reader()) catch {
-                try r.out.print("{s} doesn't check, so it can't be imported here; run punk check on it.\n", .{e.path});
+            const roc = mod.toRocWith(r.keep, f.path, f.text, r.reader()) catch {
+                try r.out.print("{s} doesn't check, so it can't be imported here; run punk check on it.\n", .{f.rel});
                 continue;
             };
-            const name = try r.keep.dupe(u8, e.path[0 .. e.path.len - ".punk".len]);
-            for (name) |*c| if (c.* == '/' or c.* == '\\') {
-                c.* = '.';
-            };
-            const m: Module = .{ .name = name, .source = roc };
+            const m: Module = .{ .name = f.name, .source = roc };
             if ((try moduleRequest(a, m)).len >= max_request) {
-                try r.out.print("{s} is too large for the REPL (more than 1 MiB translated), so it can't be imported here.\n", .{e.path});
+                try r.out.print("{s} is too large for the REPL (more than 1 MiB translated), so it can't be imported here.\n", .{f.rel});
                 continue;
             }
             try modules.append(r.keep, m);
@@ -172,6 +215,7 @@ const Repl = struct {
     fn reload(r: *Repl, a: Allocator) !void {
         if (r.mirror) |m| std.Io.Dir.cwd().deleteTree(r.io, m) catch {};
         r.mirror = null;
+        r.mirror_failed = false;
         try r.loadModules(a);
         r.sent = "";
         var kept: repl.Session = .{};
@@ -531,8 +575,13 @@ const Repl = struct {
             r.mirror_missing = 0;
             try r.mirrorDir(a, project_dir, mirror, rel);
             r.mirror = mirror;
-            if (r.mirror_missing > 0) try r.out.print("Warning: {d} file{s} of the project could not be placed next to the session, so its errors may differ from punk check's.\n", .{ r.mirror_missing, if (r.mirror_missing == 1) "" else "s" });
+            if (r.mirror_missing > 0) {
+                try r.out.print("Warning: {d} file{s} of the project could not be placed next to the session, so its errors are checked without the project around them.\n", .{ r.mirror_missing, if (r.mirror_missing == 1) "" else "s" });
+                std.Io.Dir.cwd().deleteTree(r.io, mirror) catch {};
+                r.mirror_failed = true;
+            }
         }
+        if (r.mirror_failed) return base;
         return std.fs.path.join(a, &.{ r.mirror.?, rel });
     }
 

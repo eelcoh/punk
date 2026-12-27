@@ -225,7 +225,9 @@ with tempfile.TemporaryDirectory() as tmp:
             f"module Big{n} exposing (text)\n\n\ntext : Str\ntext =\n    \"" + "a" * 400_000 + "\"\n")
     (project / "src" / "Fx.punk").write_text(
         "module Fx exposing (greet!)\n\nimport Platform.Stdout as Stdout\n\n\ngreet! : Str => {}\ngreet! name =\n    Stdout.line! name\n")
-    modules = len(list((project / "src").glob("*.punk"))) - 2  # not Main, not Fx
+    (project / "src" / "Hello.punk").write_text(
+        "module Hello exposing (hello!)\n\nimport Fx\n\n\nhello! : {} => {}\nhello! _ =\n    Fx.greet! \"hello\"\n")
+    modules = len(list((project / "src").glob("*.punk"))) - 3  # not Main, Fx or Hello
     expect_lines("a large project", """\
 import Big1
 
@@ -237,6 +239,7 @@ Math.double 21
 """, [
         f"Loaded {modules} modules.",
         "Fx.punk imports the platform, so it can't be imported here: the REPL runs pure code only.",
+        "Hello.punk imports Fx, which reaches the platform, so it can't be imported here: the REPL runs pure code only.",
         "400000 : Int",
         "42 : Int",
     ], cwd=project)

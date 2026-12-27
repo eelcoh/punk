@@ -60,6 +60,7 @@ jobs:
       linux-arm: ${{ steps.plan.outputs.linux-arm }}
       prebuilt-server: ${{ steps.plan.outputs.prebuilt-server }}
       memcheck: ${{ steps.plan.outputs.memcheck }}
+      release-linux: ${{ steps.plan.outputs.release-linux }}
     steps:
       - name: Detect changed paths
         if: github.event_name == 'pull_request'
@@ -67,6 +68,10 @@ jobs:
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # ratchet:dorny/paths-filter@v4.0.3
         with:
           filters: |
+            release-linux:
+              - 'tools/release/**'
+              - 'install.sh'
+              - '.github/workflows/release.yml'
             ci:
               - '.github/workflows/punk.yml'
               - '.github/actions/**'
@@ -152,6 +157,7 @@ jobs:
         id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
+          F_RELEASE_LINUX: ${{ steps.filter.outputs.release-linux || 'false' }}
           F_CI: ${{ steps.filter.outputs.ci || 'false' }}
           F_COMPILER: ${{ steps.filter.outputs.compiler || 'false' }}
           F_GOLDEN: ${{ steps.filter.outputs.golden || 'false' }}
@@ -218,6 +224,16 @@ jobs:
           if [ "$EVENT_NAME" != "pull_request" ] || [ "$F_CI" = "true" ]; then
             memcheck=true
           fi
+          # Two uncached ReleaseSafe builds: validate release changes on PRs
+          # and periodically, rather than repeating them on every main push.
+          case "$EVENT_NAME" in
+            pull_request)
+              release_linux=$F_RELEASE_LINUX
+              if [ "$F_CI" = "true" ]; then release_linux=true; fi
+              ;;
+            schedule | workflow_dispatch) release_linux=true ;;
+            *) release_linux=false ;;
+          esac
           build=false
           if [ "$compiler" = "true" ] || [ "$hosts" = "true" ] || [ "$examples" = "true" ] || [ "$new" = "true" ] || [ "$hermit" = "true" ] || [ "$container" = "true" ] || [ "$memcheck" = "true" ]; then
             build=true
@@ -242,6 +258,7 @@ jobs:
             echo "linux-arm=$linux_arm"
             echo "prebuilt-server=$prebuilt_server"
             echo "memcheck=$memcheck"
+            echo "release-linux=$release_linux"
           } >> "$GITHUB_OUTPUT"
           echo "Plan: build=$build compiler=$compiler hosts=$hosts examples=$examples new=$new hermit=$hermit container=$container ambit=$ambit linux-arm=$linux_arm prebuilt-server=$prebuilt_server memcheck=$memcheck"
 
@@ -729,9 +746,30 @@ jobs:
           PUNK_MACOS_POSTGRES_BIN="$(brew --prefix postgresql@16)/bin" \
             sh bench/server-host/macos.sh "$RUNNER_TEMP/prebuilt-macos"
 
+  release-linux:
+    needs: changes
+    if: needs.changes.outputs.release-linux == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+      - uses: ./.github/actions/setup-zig
+        with:
+          use-cache: 'false'
+      - name: Test installer compatibility checks
+        run: sh test/install.sh
+      - name: Build and test a Debian 12 release archive
+        run: sh tools/release/linux.sh v0.0.0-ci
+
   ci-ok:
     if: always()
-    needs: [changes, build, compiler, hosts, examples, new, hermit, container, ambit, linux-arm, prebuilt-macos, memcheck]
+    needs: [changes, build, compiler, hosts, examples, new, hermit, container, ambit, linux-arm, prebuilt-macos, memcheck, release-linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

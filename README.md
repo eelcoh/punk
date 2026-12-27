@@ -126,7 +126,11 @@ removeNote id =
 ## Install
 
 Prebuilt releases are published for **Linux (x86-64 and arm64)** and **macOS on
-Apple silicon**, without Zig or Rust:
+Apple silicon**, without Zig or Rust. Linux requires **glibc 2.36 or newer**
+(Debian 12 or later), on both architectures. The installer checks this before
+downloading or changing an installation; musl-only distributions need a source
+build. Linux release tools are built on Debian 12 and tested there with a
+fresh CLI app:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/eelcoh/punk/main/install.sh | sh

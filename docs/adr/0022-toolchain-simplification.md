@@ -439,3 +439,20 @@ silently accepts when an app does not reference the symbol) or
 embedders even when the app does not call the missing function yet.
 `oldest_host` in `project_cli.zig` remains only for pre-v0.1.13 offline hosts
 and non-symbol ABI changes (query IR, frame versions).
+
+## Linux release compatibility (#519)
+
+Linux x86-64 and arm64 release tools use one glibc floor: **2.36** (Debian
+12). The release builds the Zig compiler and helpers, the standalone Rust
+Postgres renderer and the Rust microVM runtime in a pinned Bookworm build
+image. Zig also receives an explicit `*-linux-gnu.2.36` target. No artifacts
+from a newer host sysroot are reused. The CLI host remains static musl, as
+do the proposed prebuilt server hosts; this does not change the spike or
+per-app Cargo build decisions above. The app Dockerfile remains unchanged.
+
+`install.sh` rejects older or missing glibc before changing the install.
+`tools/release/linux.sh` builds on each native architecture, then runs
+`tools/release/try.sh --linux-smoke` in a clean Debian 12 container without
+Rust or Zig: installed version, compiler startup, a fresh CLI app's build,
+run, tests and formatter, and startup of both Rust release tools. The same
+check runs in PR CI and before publishing a release.

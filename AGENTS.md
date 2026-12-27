@@ -116,7 +116,8 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
 `.github/workflows/punk.yml` splits CI into:
 
 - `changes`: classifies PRs via `dorny/paths-filter`. Pushes to `main` and
-  scheduled/manual runs always enable every job.
+  scheduled/manual runs enable the regular test stages. Release archive
+  checks use the separate triggers described under `release-linux` below.
 - `build`: builds `zig-out/` once using `.github/actions/setup-zig` (caching
   `.zig-cache` and `$ZIG_GLOBAL_CACHE_DIR`, shared with `docs.yml`) and
   uploads it as the `zig-out` artifact.
@@ -160,6 +161,18 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
 - `ci-ok`: always-reporting gate job (`if: always()`). Fails if any needed job
   failed or was cancelled, and succeeds when jobs are skipped by the filter.
   Branch protection should require only `ci-ok`.
+- `release-linux` (native x86-64 and arm64): builds and packages all Linux
+  release tools on pinned Debian 12 with a glibc 2.36 floor, then installs
+  and exercises the archive in a clean Debian 12 container. Runs for release
+  scripts, installer and release workflow changes, all-job CI changes, and
+  scheduled/manual runs. Main pushes skip these two release builds; the
+  release workflow also runs them before publishing. Use
+  `sh tools/release/linux.sh v0.0.0-local`
+  with Docker and the pinned Zig to reproduce; `PUNK_CONTAINER_ENGINE=podman`
+  selects Podman. With rootful Docker, the build container creates root-owned
+  build outputs (`target/release-*`, `.zig-cache-release-linux`, `zig-out`
+  and `dist`); use a disposable checkout or rootless Docker/Podman for local
+  trials. `sh test/install.sh` checks installer libc rejection.
 - `upstream`: runs on `schedule` / `workflow_dispatch` to merge upstream Roc
   into `eelcoh/roc`'s `punkroc` branch (it runs `test/ci.sh` and
   `test/memcheck.sh` before it pins the new Roc).

@@ -14,9 +14,13 @@
 //! Answers:
 //!
 //!     {"results": [<result>, ...]}  for an entry, one result per statement
-//!     {"type": "<type>"}            for a type request
+//!     {"type": "<type>"}            for a type request, or
+//!     {"diagnostic": "compile", "message": "<report>"} when it doesn't check
 //!     {"ok": true}                  for a reset
 //!     {"error": "<message>"}        for a request that isn't one of these
+//!
+//! A request line longer than 1 MiB gets an `error` answer, and then the
+//! engine exits: it reads no further requests.
 //!
 //! A result is one of:
 //!
@@ -92,7 +96,7 @@ pub fn answer(gpa: Allocator, session: anytype, line: []const u8, report_config:
         defer result.deinit(gpa);
         return switch (result) {
             .output => |text| writeObject(out, &.{.{ "type", text }}),
-            .diagnostic => |text| writeError(out, text),
+            .diagnostic => |text| writeObject(out, &.{ .{ "diagnostic", "compile" }, .{ "message", text } }),
             else => writeError(out, "The session can't name this expression's type."),
         };
     }

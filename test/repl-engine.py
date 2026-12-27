@@ -72,6 +72,10 @@ error = only(ask({"entry": 'name + "a"'}))
 expect("a type error", error, kind="diagnostic", diagnostic="compile")
 if "type mismatch" not in error.get("message", "") or "\x1b[" in error.get("message", ""):
     failures.append(f"a type error: expected a plain-text TYPE MISMATCH report, got {error!r}")
+type_error = ask({"type": 'name + "a"'})
+expect("a type request that doesn't check", type_error, diagnostic="compile")
+if "type mismatch" not in type_error.get("message", ""):
+    failures.append(f"a type request that doesn't check: expected its report, got {type_error!r}")
 expect("a parse error", only(ask({"entry": "1 +"})), kind="diagnostic")
 # The REPL evaluates while it compiles, so a crash is a compile-time report.
 crash = only(ask({"entry": '{ crash "boom" }'}))

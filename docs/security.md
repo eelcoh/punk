@@ -241,11 +241,12 @@ A client makes the server slow, or stops it.
   [ADR 0010](adr/0010-incoming-request-timeout.md) ·
   [ADR 0011](adr/0011-linux-request-stack-overflow.md)
 - **Bounded operations.** JSON nesting is capped at 128 levels. Integer
-  `+`, `-` and `*` trap on overflow. `Int.checkedAdd` and related functions
-  return errors the app can handle. Division and remainder by zero return
-  0, `MIN // -1` returns `MAX`, and `% -1` returns 0. Nonpositive counts
-  give an empty list for `List.take`, the original list for `List.drop`,
-  and empty text for `String.repeat`.
+  `+`, `-`, `*`, `//`, `%`, `modBy` and `remainderBy` trap on overflow or a
+  zero divisor, and `MIN // -1` traps too (ending only that request with a
+  500 under ADR 0009); `MIN % -1` returns 0. `Int.checkedAdd`, `checkedSub`,
+  `checkedMul`, `checkedDiv` and `checkedRem` return errors the app can
+  handle. Nonpositive counts give an empty list for `List.take`, the original
+  list for `List.drop`, and empty text for `String.repeat`.
   [JSON nesting #74](https://github.com/eelcoh/punk/issues/74) ·
   [Arithmetic and counts #100](https://github.com/eelcoh/punk/issues/100)
 - **Limits.** On Linux x86-64 and AArch64, native servers preallocate a 2 MiB

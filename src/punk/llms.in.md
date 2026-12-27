@@ -206,8 +206,10 @@ total =
 
 `+ - * /` (`/` on floats), `//` (integer division), `%` (remainder),
 `== /= < <= > >=`, `&& ||`, `not x`, `++` (lists and strings), `|>`, `<|`.
-A range of numbers is `List.range 1 5` (`[1, 2, 3, 4, 5]`). Dividing an
-integer by zero gives 0, as in Elm.
+A range of numbers is `List.range 1 5` (`[1, 2, 3, 4, 5]`). Dividing or
+taking a remainder by zero traps, and `I64.lowest // -1` traps too
+(`I64.lowest % -1` is `0`; use `Int.checkedDiv` / `Int.checkedRem` for a
+`Result`).
 
 ### Types
 
@@ -302,12 +304,19 @@ functions of the source type:
 | may not fit | `I64.toU8Try n` (a `Result`), or `I64.toU8Wrap n` (wraps around) |
 | to and from text | `I64.toStr n`, `U64.fromStr s` (a `Result`), `String.fromInt`, `String.toInt` (a `Maybe`) |
 
-Use `Int.checkedAdd`, `Int.checkedSub`, `Int.checkedMul` and `Int.checkedDiv`
-when arithmetic can fail. They take the right operand first, so
-`7 |> Int.checkedSub 2` gives `Ok 5` and `7 |> Int.checkedDiv 2` gives `Ok 3`.
-Division truncates toward zero. All four return `Err Overflow` when the
-result does not fit in `Int`; division returns `Err DivByZero` for a zero
-divisor. Match on the result or propagate the error with `try`.
+Ordinary `+`, `-`, `*`, `//`, `%`, `modBy` and `remainderBy` trap on
+overflow or a zero divisor (on the server, a trap ends only that request with
+a 500, ADR 0009). `I64.lowest // -1` traps too; `I64.lowest % -1` is `0`.
+Division truncates toward zero and `%` keeps the sign of the dividend
+(`-7 // 2 == -3`, `-7 % 3 == -1`).
+
+Use `Int.checkedAdd`, `Int.checkedSub`, `Int.checkedMul`, `Int.checkedDiv`
+and `Int.checkedRem` when arithmetic can fail. They take the right operand
+first, so `7 |> Int.checkedSub 2` gives `Ok 5` and `7 |> Int.checkedDiv 2`
+gives `Ok 3`. Add, subtract and multiply return `Err Overflow`; division
+returns `Err DivByZero` or `Err Overflow`; remainder returns `Err DivByZero`
+(`I64.lowest |> Int.checkedRem -1` is `Ok 0`). Match on the result or
+propagate the error with `try`.
 
 A character literal `'a'` is a number (its code). `Str.toUtf8 s` gives the
 bytes of a string as `List U8`, and `'0'` compares with them, so the digit of
@@ -584,6 +593,7 @@ use the bundle's URL.
 | `String.toList`, `String.uncons` give `Char`s | punk has no `Char`: a character is a one-code-point `Str`, so `String.toList "ab"` is `["a", "b"]` and `String.uncons` gives `Maybe (Str, Str)` |
 | `String.lines` | same: splits on `\n`, `\r\n` and `\r` |
 | `Int` is JS-sized | `Int` is 64-bit; `List.len`, `List.get`, `List.countIf`, `Dict.len` use `U64` (convert with `toInt` / `fromInt`) |
+| `x // 0 == 0` | `//`, `%`, `modBy`, `remainderBy` trap on a zero divisor, and `I64.lowest // -1` traps too (`I64.lowest % -1 == 0`); use `Int.checkedDiv` / `Int.checkedRem` for `Result` |
 | `"a" ++ String.fromInt n` | works, but `"a${String.fromInt n}"` is the usual way |
 | `Debug.log` | `dbg`, only inside `expect` |
 | `Maybe` everywhere | Roc's functions return `Result` (`List.first`, `List.get`, `Dict.get`); the Elm-only ones return `Maybe` (`List.head`, `String.toInt`) |

@@ -37,6 +37,6 @@
     { "id": "rem-by-zero", "op": "checkedRem", "left": "7", "right": "0", "expect": { "err": "DivByZero" }, "kind": "RUNTIME" },
     { "id": "rem-zero-by-zero", "op": "checkedRem", "left": "0", "right": "0", "expect": { "err": "DivByZero" }, "kind": "RUNTIME" },
     { "id": "rem-neg-one", "op": "checkedRem", "left": "5", "right": "-1", "expect": { "ok": "0" }, "kind": "RUNTIME" },
-    { "id": "rem-min-neg-one", "op": "checkedRem", "left": "-9223372036854775808", "right": "-1", "expect": { "err": "Overflow" }, "kind": "RUNTIME", "note": "matches Rust i64::checked_rem(-1); alternative policy under #45 is Ok 0" }
+    { "id": "rem-min-neg-one", "op": "checkedRem", "left": "-9223372036854775808", "right": "-1", "expect": { "ok": "0" }, "kind": "RUNTIME", "note": "remainder is representable (#45 / #534 decision)" }
   ]
 }

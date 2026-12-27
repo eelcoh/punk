@@ -632,11 +632,9 @@ test "operators" {
         \\d = first.concat(second)
         \\e = f(-1)
         \\g = x - 1
-        \\h = List.from_iter(Iter.keep_if(1..=punk_int_div(n, 2), |k| punk_int_rem(n, k) == 0))
+        \\h = List.from_iter(Iter.keep_if(1..=(n // 2), |k| punk_int_rem(n, k) == 0))
         \\
-        \\punk_int_div = |a, b| if b == 0 { 0 } else if b < 0 and b + 1 == 0 and a < 0 and a.minus_overflows(1) { a.minus_wrap(1) } else { a // b }
-        \\
-        \\punk_int_rem = |a, b| if b == 0 or (b < 0 and b + 1 == 0) { 0 } else { a % b }
+        \\punk_int_rem = |a, b| if b < 0 and b + 1 == 0 { 0 } else { a % b }
         \\
     );
 }
@@ -2026,26 +2024,24 @@ test "rules: what a module exposes has a type annotation" {
     try check("double x = x * 2\n", "double = |x| x * 2\n");
 }
 
-test "numbers: dividing by zero and MIN // -1 never crash" {
+test "numbers: division traps on zero and MIN // -1 while remainder guards MIN % -1" {
     try check("a = x // y\n",
-        \\a = punk_int_div(x, y)
-        \\
-        \\punk_int_div = |a, b| if b == 0 { 0 } else if b < 0 and b + 1 == 0 and a < 0 and a.minus_overflows(1) { a.minus_wrap(1) } else { a // b }
+        \\a = x // y
         \\
     );
     try check("a = (x + 1) % 2 == 0\n",
         \\a = punk_int_rem(x + 1, 2) == 0
         \\
-        \\punk_int_rem = |a, b| if b == 0 or (b < 0 and b + 1 == 0) { 0 } else { a % b }
+        \\punk_int_rem = |a, b| if b < 0 and b + 1 == 0 { 0 } else { a % b }
         \\
     );
     try check("a = modBy 3 x\nb = List.map (remainderBy 2) xs\n",
         \\a = punk_mod_by(3, x)
         \\b = List.map(xs, |punk_a1| punk_remainder_by(2, punk_a1))
         \\
-        \\punk_mod_by = |n, x| if n == 0 or (n < 0 and n + 1 == 0) { 0 } else { if x % n != 0 and (x % n < 0) != (n < 0) { x % n + n } else { x % n } }
+        \\punk_mod_by = |n, x| if n < 0 and n + 1 == 0 { 0 } else { if x % n != 0 and (x % n < 0) != (n < 0) { x % n + n } else { x % n } }
         \\
-        \\punk_remainder_by = |n, x| if n == 0 or (n < 0 and n + 1 == 0) { 0 } else { x % n }
+        \\punk_remainder_by = |n, x| if n < 0 and n + 1 == 0 { 0 } else { x % n }
         \\
     );
     try check("a = String.repeat n \"x\"\nb = List.take n xs\nc = List.drop n xs\n",
@@ -2063,13 +2059,16 @@ test "numbers: dividing by zero and MIN // -1 never crash" {
 }
 
 test "numbers: checked integer helpers accept pipelines and partial application" {
-    try check("subtractFee = Int.checkedSub fee\nperPerson total = total |> Int.checkedDiv people\n",
+    try check("subtractFee = Int.checkedSub fee\nperPerson total = total |> Int.checkedDiv people\nleftover total = total |> Int.checkedRem people\n",
         \\subtract_fee = |punk_a1| punk_int_checked_sub(fee, punk_a1)
         \\per_person = |total| punk_int_checked_div(people, total)
+        \\leftover = |total| punk_int_checked_rem(people, total)
         \\
         \\punk_int_checked_sub = |right, left| I64.minus_try(left, right)
         \\
         \\punk_int_checked_div = |right, left| I64.div_try(left, right)
+        \\
+        \\punk_int_checked_rem = |right, left| if right == 0 { Err(DivByZero) } else if right == -1 { Ok(0) } else { Ok(I64.rem_by(left, right)) }
         \\
     );
 }

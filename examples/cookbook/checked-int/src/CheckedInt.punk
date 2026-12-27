@@ -20,11 +20,9 @@ left-to-right:
     7 |> CheckedInt.checkedDiv 2  -- Ok 3
     7 |> CheckedInt.checkedRem 2  -- Ok 1
 
-`checkedAdd`, `checkedSub`, `checkedMul`, and `checkedDiv` wrap the existing
-`Int.checked*` helpers (which delegate to Roc's `I64.*_try` builtins). Roc has
-no `rem_try` builtin yet, so `checkedRem` guards `divisor == 0` and
-`I64.lowest % -1` in punk (returning `Err Overflow` to match Rust's
-`i64::checked_rem(-1)`; see the issue #53 report for the `Ok 0` alternative).
+`checkedAdd`, `checkedSub`, `checkedMul`, `checkedDiv`, and `checkedRem` wrap
+the standard `Int.checked*` helpers (`I64.lowest |> checkedRem -1 == Ok 0` per
+the #45 / #534 decision).
 -}
 
 type ArithError
@@ -75,22 +73,13 @@ checkedDiv divisor dividend =
 
 {-| Checked truncating remainder: `dividend |> checkedRem divisor`.
 
-Returns `Err DivByZero` for divisor `0`, and `Err Overflow` for
-`I64.lowest` with divisor `-1` (matching Rust's `i64::checked_rem`).
+Returns `Err DivByZero` for divisor `0`, and `Ok 0` for `I64.lowest` with
+divisor `-1` (#45 / #534).
 -}
 checkedRem : Int -> Int -> Result Int ArithError
 checkedRem divisor dividend =
-    if divisor == 0 then
-        Err DivByZero
-
-    else if divisor == -1 && dividend == I64.lowest then
-        Err Overflow
-
-    else if divisor == -1 then
-        Ok 0
-
-    else
-        Ok (dividend % divisor)
+    Int.checkedRem divisor dividend
+        |> toArithError
 
 
 {-| Realistic snippet 1: sum invoice lines in cents, subtract a discount,
@@ -230,7 +219,7 @@ expect (0 |> checkedRem 0) == Err DivByZero
 expect (5 |> checkedRem -1) == Ok 0
 
 
-expect (I64.lowest |> checkedRem -1) == Err Overflow
+expect (I64.lowest |> checkedRem -1) == Ok 0
 
 
 -- Realistic snippet 1: money summary

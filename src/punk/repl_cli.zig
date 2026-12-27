@@ -400,7 +400,13 @@ const Repl = struct {
             },
             .timeout => try r.out.print("Stopped after {d} seconds. The session is kept.\n", .{limit_ms / 1000}),
             .interrupted => try r.out.print("Interrupted. The session is kept.\n", .{}),
-            .too_large => try r.out.print("The value is too large to show (more than {d} MiB). The session is kept.\n", .{repl_engine.max_answer / (1024 * 1024)}),
+            .too_large => {
+                const limit = r.engine.answer_limit;
+                if (limit >= 1024 * 1024)
+                    try r.out.print("The value is too large to show (more than {d} MiB). The session is kept.\n", .{limit / (1024 * 1024)})
+                else
+                    try r.out.print("The value is too large to show (more than {d} KiB). The session is kept.\n", .{limit / 1024});
+            },
             // Ctrl-C reaches the engine too, which may end before we see the flag.
             .died => if (interrupted.load(.acquire)) try r.out.print("Interrupted. The session is kept.\n", .{}) else try r.out.print("The engine ({s} repl --json) stopped. The session is kept; try again.\n", .{r.compiler}),
         }
@@ -670,6 +676,14 @@ fn relocate(a: Allocator, message: []const u8, src: repl.Source, in_entry: bool)
     return out.items;
 }
 
+/// `PUNK_REPL_ANSWER_LIMIT` (bytes) lowers the answer limit, so a test can
+/// reach it without building 16 MiB on a slow machine. It can't raise it.
+fn answerLimit(env: ?*const std.process.Environ.Map) usize {
+    const text = (env orelse return repl_engine.max_answer).get("PUNK_REPL_ANSWER_LIMIT") orelse return repl_engine.max_answer;
+    const limit = std.fmt.parseInt(usize, text, 10) catch return repl_engine.max_answer;
+    return @min(limit, repl_engine.max_answer);
+}
+
 pub fn run(init: std.process.Init, compiler: []const u8, args: []const []const u8) !void {
     const io = init.io;
     const gpa = init.gpa;
@@ -701,7 +715,7 @@ pub fn run(init: std.process.Init, compiler: []const u8, args: []const []const u
         .environ_map = init.environ_map,
         .out = &stdout.interface,
         .keep = keep_arena.allocator(),
-        .engine = .{ .gpa = gpa, .io = io, .compiler = compiler, .environ_map = init.environ_map },
+        .engine = .{ .gpa = gpa, .io = io, .compiler = compiler, .environ_map = init.environ_map, .answer_limit = answerLimit(init.environ_map) },
         .cwd = try std.process.currentPathAlloc(io, keep_arena.allocator()),
     };
     defer r.cleanup();

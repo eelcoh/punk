@@ -16,7 +16,6 @@ pub fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let secrets = HermitSecrets::load(false, @crate@::SETTINGS)?;
     let port: u16 = std::env::var("PORT")
         .unwrap_or_else(|_| "8080".into())
         .parse()
@@ -26,15 +25,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         threads: 4,
         queue: 64,
     };
+    // Serve probes before fetching secrets and applying migrations.
+    let server_addr = listen.addr;
+    let startup = punk_server::health::Startup::new(@crate@::CAPABILITIES)?;
+    let pending = startup.clone();
+    let server = std::thread::Builder::new()
+        .name("http-startup".into())
+        .spawn(move || -> Result<(), String> {
+            punk_server::install_request_stacks(listen.threads)?;
+            let pending = punk_server::microvm::guest::Draining::new(pending)
+                .stop_on_shutdown_line()
+                .map_err(|e| e.to_string())?;
+            ambit_server_hermit::serve(pending, listen).map_err(|e| e.to_string())
+        })?;
 
-    tracing::info!("@app@ listens on http://{}", listen.addr);
+    let secrets = HermitSecrets::load(false, @crate@::SETTINGS)?;
+
+    tracing::info!("@app@ listens on http://{}", server_addr);
     let settings = secrets.settings(@crate@::SETTINGS)?;
     let app = @crate@::init(StdClock::new(), HermitRandom::new()?, settings)?;
-    // Request stacks with a guard: a stack overflow ends only its request (ADR 0011).
-    punk_server::install_request_stacks(listen.threads)?;
-    // A graceful stop when the microVM runtime asks for one: new requests get 503, running
-    // ones finish, then the guest exits 0 (ADR 0020).
-    let app = punk_server::microvm::guest::Draining::new(app).stop_on_shutdown_line()?;
-    ambit_server_hermit::serve(app, listen)?;
+    startup.publish(app)?;
+    server
+        .join()
+        .map_err(|_| "HTTP listener thread panicked")??;
     Ok(())
 }

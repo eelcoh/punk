@@ -88,6 +88,24 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .ok_or("DATABASE_URL names no user")?
         .to_owned();
 
+    // The listener has its own lockdown before it starts workers. Startup work
+    // and its original main-thread lockdown keep their existing order.
+    let server_port = listen.addr.port();
+    let server_addr = listen.addr;
+    let startup = punk_server::health::Startup::new(@crate@::CAPABILITIES)?;
+    let pending = startup.clone();
+    let server_database = database.clone();
+    let server = std::thread::Builder::new()
+        .name("http-startup".into())
+        .spawn(move || -> Result<(), String> {
+            Lockdown::new()
+                .allow(&server_database)
+                .allow(&Grant::Listen(server_port))
+                .apply_or_warn("@app@")
+                .map_err(|e| e.to_string())?;
+            punk_server::install_request_stacks(listen.threads)?;
+            ambit_server_native::serve(pending, listen).map_err(|e| e.to_string())
+        })?;
     let owner = Owner::connect_with_client_identity(&owner_url, ca.as_deref(), identity)
         .map_err(|e| format!("DATABASE_OWNER_URL (the role that owns the tables): {e}"))?;
     let applied = owner.migrate(@crate@::SCHEMA)?;
@@ -99,13 +117,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     Lockdown::new()
         .allow(&database)
-        .allow(&Grant::Listen(listen.addr.port()))
+        .allow(&Grant::Listen(server_port))
         .apply_or_warn("@app@")?;
 
-    tracing::info!("@app@ listens on http://{}", listen.addr);
+    tracing::info!("@app@ listens on http://{}", server_addr);
     let settings = Settings::from_process(@crate@::SETTINGS)?;
     let app = @crate@::init(StdClock::new(), OsRandom, database, settings)?;
-    punk_server::install_request_stacks(listen.threads)?;
-    ambit_server_native::serve(app, listen)?;
+    startup.publish(app)?;
+    server
+        .join()
+        .map_err(|_| "HTTP listener thread panicked")??;
     Ok(())
 }

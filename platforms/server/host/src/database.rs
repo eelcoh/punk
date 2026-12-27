@@ -132,6 +132,10 @@ impl std::error::Error for DbError {}
 /// A database the app may run queries on. One app, one database: which one is up to the
 /// wiring.
 pub trait Database: Send + Sync + 'static {
+    /// Host readiness check, with the caller's short request deadline.
+    fn ping(&self) -> Result<(), DbError> {
+        self.run("SELECT 1", &[]).map(|_| ())
+    }
     /// Validates the database-specific declarations in the app's manifest during startup.
     fn validate_capabilities(&self, _json: &str) -> Result<(), DbError> {
         Ok(())
@@ -185,6 +189,9 @@ pub trait Transaction {
 }
 
 impl<T: Database + ?Sized> Database for std::sync::Arc<T> {
+    fn ping(&self) -> Result<(), DbError> {
+        (**self).ping()
+    }
     fn validate_capabilities(&self, json: &str) -> Result<(), DbError> {
         (**self).validate_capabilities(json)
     }
@@ -212,6 +219,9 @@ impl<T: Database + ?Sized> Database for std::sync::Arc<T> {
 }
 
 impl<T: Database + ?Sized> Database for Box<T> {
+    fn ping(&self) -> Result<(), DbError> {
+        (**self).ping()
+    }
     fn validate_capabilities(&self, json: &str) -> Result<(), DbError> {
         (**self).validate_capabilities(json)
     }

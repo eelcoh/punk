@@ -33,6 +33,31 @@ pub fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let port: u16 = std::env::var("PORT")
+        .unwrap_or("8080".to_owned())
+        .parse()
+        .map_err(|e| format!("PORT: {e}"))?;
+
+    let listen = Listen {
+        addr: ([0, 0, 0, 0], port).into(),
+        threads: 4,
+        queue: 64,
+    };
+    // Serve probes before fetching secrets and applying migrations.
+    let server_addr = listen.addr;
+    let server_threads = listen.threads;
+    let startup = punk_server::health::Startup::new(notes::CAPABILITIES)?;
+    let pending = startup.clone();
+    let server = std::thread::Builder::new()
+        .name("http-startup".into())
+        .spawn(move || -> Result<(), String> {
+            punk_server::install_request_stacks(listen.threads)?;
+            let pending = punk_server::microvm::guest::Draining::new(pending)
+                .stop_on_shutdown_line()
+                .map_err(|e| e.to_string())?;
+            ambit_server_hermit::serve(pending, listen).map_err(|e| e.to_string())
+        })?;
+
     let secrets = HermitSecrets::load(true, notes::SETTINGS)?;
     // The client certificate comes with its key through the secret bundle, never on the
     // kernel command line, whose 4 KiB a certificate chain would fill (#195).
@@ -56,20 +81,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .into(),
         );
     }
-    let port: u16 = std::env::var("PORT")
-        .unwrap_or("8080".to_owned())
-        .parse()
-        .map_err(|e| format!("PORT: {e}"))?;
 
-    let listen = Listen {
-        addr: ([0, 0, 0, 0], port).into(),
-        threads: 4,
-        queue: 64,
-    };
     let database = if !EMBEDDED_CA.is_empty() {
-        Postgres::new_with_ca_pem_and_identity(url, listen.threads, Some(EMBEDDED_CA), identity)
+        Postgres::new_with_ca_pem_and_identity(url, server_threads, Some(EMBEDDED_CA), identity)
     } else {
-        Postgres::new_with_client_identity(url, listen.threads, runtime_ca.as_deref(), identity)
+        Postgres::new_with_client_identity(url, server_threads, runtime_ca.as_deref(), identity)
     }
     .map_err(|e| format!("DATABASE_URL: {e}"))?;
     let app_role = database
@@ -93,14 +109,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Waits a few seconds at most for the server to close the connection (#411).
     drop(owner);
 
-    tracing::info!("notes listens on http://{}", listen.addr);
+    tracing::info!("notes listens on http://{}", server_addr);
     let settings = secrets.settings(notes::SETTINGS)?;
     let app = notes::init(StdClock::new(), HermitRandom::new()?, database, settings)?;
-    // Request stacks with a guard: a stack overflow ends only its request (ADR 0011).
-    punk_server::install_request_stacks(listen.threads)?;
-    // A graceful stop when the microVM runtime asks for one: new requests get 503, running
-    // ones finish, then the guest exits 0 (ADR 0020).
-    let app = punk_server::microvm::guest::Draining::new(app).stop_on_shutdown_line()?;
-    ambit_server_hermit::serve(app, listen)?;
+    startup.publish(app)?;
+    server
+        .join()
+        .map_err(|_| "HTTP listener thread panicked")??;
     Ok(())
 }

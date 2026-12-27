@@ -70,3 +70,17 @@ Name the exact HTTPS destination in `[capabilities.http] allow` and
 `[capabilities.http.secret-origins]` for that setting when requesting
 a grant. Stub the reply with `Sim.httpReply!` and verify the field name
 with `Sim.hasSecretHeader!`.
+
+## Host probe paths
+
+The host handles `/livez` and `/readyz` before the app router, with empty
+200/503 bodies. App routes receive no requests until startup (settings,
+secrets and migrations) succeeds. Readiness then checks every declared
+database, with a shared one-second cache and automatic recovery.
+
+Keep app endpoints off these paths. P507 rejects explicit literal route
+patterns and path comparisons in every app module; catch-all and dynamic
+routes remain allowed but never see reserved probe paths. When an app
+needs one of these paths, change `[server] liveness` or `readiness` in
+`punk.toml`, run `punk check --schema`, and rebuild. Use the resulting
+readiness path for container-orchestrator and Hermit HTTP readiness probes.

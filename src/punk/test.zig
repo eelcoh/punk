@@ -7819,3 +7819,49 @@ test "capabilities: the URL rules of links and images pass url_cases.json (#364)
     try std.testing.expect((try caps.urlTarget(a, .link, long)) == null);
     try std.testing.expectEqualStrings("flags/nl.svg", (try caps.urlTarget(a, .image, "assets/flags/nl.svg")).?.asset);
 }
+
+test "server probes: configuration and explicit route collisions (P507)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const caps = @import("capabilities.zig");
+    var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
+    const defaults = try caps.parseManifest(a, "[app]\nplatform = \"server\"\n", &problem);
+    try std.testing.expectEqualStrings("/livez", defaults.liveness);
+    const custom = try caps.parseManifest(a, "[app]\nplatform = \"server\"\n[server]\nliveness = \"/health/live\"\nreadiness = \"/health/ready\"\n", &problem);
+    for ([_][]const u8{
+        "[app]\nplatform = \"cli\"\n[server]\n",
+        "[app]\nplatform = \"server\"\n[server]\nliveness = \"/readyz\"\n",
+        "[app]\nplatform = \"server\"\n[server]\nreadiness = \"/a?b\"\n",
+    }) |bad| try std.testing.expectError(error.Invalid, caps.parseManifest(a, bad, &problem));
+    const Case = struct { body: []const u8, collision: bool, configured: bool = false, platform: bool = true };
+    for ([_]Case{
+        .{ .body = "case (H.method req, H.segments req) of\n        (Get, [\"livez\"]) -> True\n        _ -> False", .collision = true },
+        .{ .body = "case H.segments req of\n        [\"readyz\"] -> True\n        _ -> False", .collision = true },
+        .{ .body = "case req |> H.segments of\n        [\"health\", \"ready\"] -> True\n        _ -> False", .collision = true, .configured = true },
+        .{ .body = "case segments req of\n        [\"readyz\"] -> True\n        _ -> False", .collision = true },
+        .{ .body = "case H.segments req of\n        [\"readyz\"] -> True\n        _ -> False", .collision = false, .platform = false },
+        .{ .body = "case segments req of\n        [\"readyz\"] -> True\n        _ -> False", .collision = false, .platform = false },
+        .{ .body = "req.path == \"/readyz\"", .collision = true },
+        .{ .body = "\"/livez\" == req.path", .collision = true },
+        .{ .body = "req.path == \"/livez\"", .collision = false, .configured = true },
+        .{ .body = "case H.segments req of\n        [id] -> True\n        _ -> False", .collision = false },
+        .{ .body = "case H.segments req of\n        [\"notes\"] -> True\n        _ -> False", .collision = false },
+        .{ .body = "case [\"readyz\"] of\n        [\"readyz\"] -> True\n        _ -> False", .collision = false },
+    }) |c| {
+        const source = try std.fmt.allocPrint(a, "module Routes exposing (route)\nimport pf.Http as H exposing [segments]\nroute : Request -> Bool\nroute req =\n    {s}\n", .{c.body});
+        var diag: punk.Diagnostic = .{};
+        const toks = try punk.lex(a, source, &diag);
+        var parser: punk.Parser = .{ .a = a, .src = source, .toks = toks, .diag = &diag };
+        const items = try parser.parseModule();
+        var emitter: punk.Emitter = .{ .a = a, .diag = &diag, .src = source, .platform = try @import("resolve.zig").platform(a, items) };
+        if (c.platform) try emitter.platform_imports.put(a, "H", .{ .platform = "server", .module = "Http" });
+        const result = @import("health_routes.zig").check(&emitter, items, if (c.configured) custom else defaults);
+        if (c.collision) {
+            if (result) |_| std.debug.print("missed route: {s}\n", .{c.body}) else |_| {}
+            try std.testing.expectError(error.ParseError, result);
+            try std.testing.expectEqualStrings("P507", diag.code);
+            try std.testing.expect(std.mem.find(u8, diag.message, "punk.toml") != null);
+        } else try result;
+    }
+}

@@ -423,7 +423,6 @@ fn checkManifest(e: *Emitter, items: []const Item, r: Resolver) Error!void {
     const is_app = for (items) |item| {
         if (item.kind == .raw and std.mem.startsWith(u8, item.kind.raw, "app")) break true;
     } else false;
-    if (e.uses.items.len == 0 and !is_app) return;
     const text = r.manifest(r.ctx, e.a, is_app) orelse return;
     var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
     const m = capabilities.parseManifest(e.a, text, &problem) catch |err| switch (err) {
@@ -431,6 +430,7 @@ fn checkManifest(e: *Emitter, items: []const Item, r: Resolver) Error!void {
         error.Invalid => return failRule(e.a, e.diag, 1, 1, .manifest, try std.fmt.allocPrint(e.a, "punk.toml, line {d}: {s}", .{ problem.line, problem.message })),
     };
     try capabilities.check(e, m);
+    try @import("health_routes.zig").check(e, items, m);
 }
 
 /// What the module at `src` does that a manifest has to allow (K6,

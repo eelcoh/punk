@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Server
+
+- **Liveness and readiness probes ([#502](https://github.com/eelcoh/punk/issues/502)).** `/livez` and `/readyz` are now reserved by the host: an app that served either path must move its route or set `[server] liveness` / `readiness` in `punk.toml`. After updating the host dependency, projects created before this release answer the probes, but do not get the startup gate until their `.punk/host/src/main.rs` follows the new scaffold.
+
 ### Tooling
 
 - **One Postgres SQL renderer ([#346](https://github.com/eelcoh/punk/issues/346)).** `Db.toSql`, `punk review --queries` and the server now use the same renderer. Building the compiler from source requires Rust. Upgrade server hosts to v0.1.13 for the new query IR.

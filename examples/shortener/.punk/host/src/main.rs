@@ -40,8 +40,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .allow(&Grant::Listen(listen.addr.port()))
         .apply_or_warn("punk-shortener")?;
 
+    let startup = punk_server::health::Startup::new(shortener::CAPABILITIES)?;
+    let pending = startup.clone();
+    let server = std::thread::Builder::new()
+        .name("http-startup".into())
+        .spawn(move || -> Result<(), String> {
+            punk_server::install_request_stacks(listen.threads)?;
+            ambit_server_native::serve(pending, listen).map_err(|e| e.to_string())
+        })?;
     let app = shortener::init(StdClock::new(), OsRandom, kv, config);
-    punk_server::install_request_stacks(listen.threads)?;
-    ambit_server_native::serve(app, listen)?;
+    startup.publish(app)?;
+    server
+        .join()
+        .map_err(|_| "HTTP listener thread panicked")??;
     Ok(())
 }

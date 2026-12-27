@@ -40,6 +40,9 @@ RUN target="$(uname -m)-unknown-linux-musl" host=.punk/host \
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 COPY --from=build /@app@ /@app@
 ENV HOST=0.0.0.0 PORT=8080
+# Configure external HTTP probes: /livez (liveness), /readyz (readiness).
+# Both have empty bodies. Startup and database outages give readiness 503.
+# This image contains no shell or HTTP client for an in-image HEALTHCHECK.
 EXPOSE 8080
 USER nonroot
 ENTRYPOINT ["/@app@"]

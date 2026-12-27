@@ -125,3 +125,30 @@ and `Sim.down!`/`Sim.up!` (outages), each run with 20 seeds. `punk test` runs th
 The server applies new versions of `src/schema.sql` when it starts.
 
 `AGENTS.md` is for coding agents, and `.claude/skills/` has punk's skills.
+
+## Host probes
+
+The host reserves `/livez` and `/readyz` before the app router. Both return
+an empty body: liveness is 200 while the listener answers, and readiness
+is 503 during startup, then 200 when settings and secrets are loaded,
+migrations are complete, and every declared database answers a ping.
+Database failures make readiness 503; recovery restores 200 without a
+restart. Results are shared across workers for one second, including
+failures, so probe bursts do not flood the database. While startup is
+pending, all app paths return an empty 503. Startup errors still terminate
+the process with the original error.
+
+Change the paths in `punk.toml`, then run `punk check --schema` and rebuild:
+
+```toml
+[server]
+liveness = "/health/live"
+readiness = "/health/ready"
+```
+
+Paths must differ and be absolute, without escapes, empty segments, query
+or fragment. `punk check` reports P507 for explicit literal route patterns
+or path comparisons that collide. Dynamic routes and catch-all branches
+are allowed, but never receive the host's reserved paths. The same probes
+work in containers and on Hermit. Configure the orchestrator's HTTP probes;
+the distroless image has no shell or HTTP client for a Docker HEALTHCHECK.

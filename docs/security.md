@@ -293,6 +293,10 @@ program, exfiltrate data.
   forbids `execve`, ptrace, mount, namespaces, bpf and io_uring. So even code
   that escaped the language (a compiler bug, a memory error in the ABI) can't
   reach much more than the app could anyway.
+- **Startup window.** On Linux, the listener and request threads are locked
+  before handling network input and answer only probes or empty 503 responses
+  until startup completes, while the main thread still runs migrations
+  unlocked with database owner credentials in the same address space.
 - **Manifest grants and limits.**
   - The grants within the language are narrowed by the app's `punk.toml`
     (K6, rule P501): the clock, randomness, the log, the key-value store,

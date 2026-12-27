@@ -48,4 +48,21 @@ mkdir -p "$work/elsewhere"
     "$punk" check --json "$work/link/src/Main.punk" > "$work/json" 2> "$work/err" || fail "json check through symlink failed: $(cat "$work/json" "$work/err")"
     grep -q '"errors": 0' "$work/json" || fail "unexpected errors checking through symlink: $(cat "$work/json")"
 )
+# URL packages must use the same canonical spelling as local source roots
+# (#524), including a fresh cache whose directories do not exist yet.
+cp -R "$root/examples/tutorial/notes-users" "$work/url-app"
+mkdir -p "$work/home"
+ln -s "$work/home" "$work/home-link"
+(
+    unset XDG_CACHE_HOME
+    export HOME="$work/home-link"
+    for cache_state in cold warm; do
+        "$punk" check --json "$work/url-app/src/Main.punk" > "$work/json" 2> "$work/err" || fail "URL package with linked HOME ($cache_state cache) failed: $(cat "$work/json" "$work/err")"
+        grep -q '"errors": 0' "$work/json" || fail "unexpected URL package errors: $(cat "$work/json")"
+    done
+    # An explicit cache location may itself be reached through a link too.
+    ln -s "$work/home/.cache" "$work/cache-link"
+    export XDG_CACHE_HOME="$work/cache-link"
+    "$punk" check --json "$work/url-app/src/Main.punk" > "$work/json" 2> "$work/err" || fail "URL package with linked XDG_CACHE_HOME failed: $(cat "$work/json" "$work/err")"
+)
 echo "check-module.sh: a module is checked through its app"

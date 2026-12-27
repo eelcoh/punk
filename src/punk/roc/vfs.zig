@@ -61,6 +61,16 @@ const virtual = struct {
 /// starts (the coordinator copies the filesystem when it is made).
 pub fn install(env: *BuildEnv) void {
     const fs = &env.filesystem;
+    // Roc compares each import's spelling against its canonical package root.
+    // HOME and XDG_CACHE_HOME may contain directory symlinks (#524).
+    if (env.package_cache_dir) |path| {
+        if (canonicalCacheDir(fs.*, fs.gpa, path)) |real| {
+            fs.gpa.free(path);
+            env.package_cache_dir = real;
+        } else |_| {} // Keep the original path so resolution reports I/O errors.
+    } else {
+        env.package_cache_dir = packagesCacheDir(fs.*, fs.gpa) catch null;
+    }
     // The layer passes the context through unchanged, so it only needs to
     // remember the functions it replaces.
     inner = fs.vtable;
@@ -197,7 +207,7 @@ fn packageDir(ctx: ?*anyopaque, allocator: Allocator, url: []const u8) ?[]const 
     if (replaced_deps) return null;
     const parsed = base.url.parseUrlPath(url) catch return null;
     const fs: CoreCtx = raw.os orelse .{ .ctx = raw.ctx, .vtable = inner, .std_io = raw.io, .gpa = gpa, .arena = arena };
-    const cache_dir = compile.build.packagesCacheDir(fs, allocator) catch return null;
+    const cache_dir = packagesCacheDir(fs, allocator) catch return null;
     var ctx_fetcher: package_resolution.CtxFetcher = .{ .fs = fs, .gpa = fs.gpa, .cache_packages_dir = cache_dir };
     const fetcher = ctx_fetcher.fetcher();
     var reports = package_resolution.HeaderReports.init(allocator);
@@ -209,6 +219,33 @@ fn packageDir(ctx: ?*anyopaque, allocator: Allocator, url: []const u8) ?[]const 
     const limit = if (raw.os != null) base.max_bundle_expanded_bytes else package_limit;
     const fetched = fetcher.fetchUrlFn(fetcher.ctx, allocator, url, parsed.hash, limit, &reports) catch return null;
     return fetched.root_dir;
+}
+
+fn packagesCacheDir(fs: CoreCtx, allocator: Allocator) ![]const u8 {
+    const path = try compile.build.packagesCacheDir(fs, allocator);
+    defer allocator.free(path);
+    return canonicalCacheDir(fs, allocator, path);
+}
+
+/// A cold cache need not exist yet. Resolve its nearest existing ancestor
+/// without creating directories just to check an app with no URL imports.
+fn canonicalCacheDir(fs: CoreCtx, allocator: Allocator, path: []const u8) CoreCtx.CanonicalizeError![]const u8 {
+    var ancestor = path;
+    while (true) {
+        const real = fs.canonicalize(ancestor, allocator) catch |err| switch (err) {
+            error.FileNotFound => {
+                const parent = std.fs.path.dirname(ancestor) orelse ".";
+                if (std.mem.eql(u8, parent, ancestor)) return err;
+                ancestor = parent;
+                continue;
+            },
+            else => return err,
+        };
+        if (std.mem.eql(u8, ancestor, path)) return real;
+        defer allocator.free(real);
+        const suffix = if (std.mem.eql(u8, ancestor, ".")) path else std.mem.trimStart(u8, path[ancestor.len..], "/\\");
+        return std.fs.path.join(allocator, &.{ real, suffix });
+    }
 }
 
 /// Translates `source`, read from `path`, when `path` is a `.punk` file;

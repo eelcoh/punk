@@ -46,6 +46,22 @@ if [ "$os-$arch" = "macos-x86_64" ]; then
     fi
 fi
 
+# Check before downloading or changing an existing installation. Linux release
+# tools are built on Debian 12, including the Rust renderer and microVM helper.
+if [ "$os" = linux ]; then
+    glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null || true)
+    case "$glibc" in
+        'glibc '*) glibc=${glibc#glibc } ;;
+        *) glibc=$(ldd --version 2>/dev/null | sed -n '1s/.* //p' || true) ;;
+    esac
+    if ! printf '%s\n' "$glibc" | awk -F. '
+        /^[0-9]+\.[0-9]+$/ { if ($1 > 2 || ($1 == 2 && $2 >= 36)) exit 0 }
+        { exit 1 }
+    '; then
+        die "Linux releases require glibc 2.36 or newer (Debian 12 or later); found ${glibc:-no glibc}. Upgrade the system or build from source: https://github.com/$repo#build-the-compiler-from-source"
+    fi
+fi
+
 download() {
     if command -v curl > /dev/null; then
         curl --proto '=https' --tlsv1.2 -fsSL -o "$2" "$1"

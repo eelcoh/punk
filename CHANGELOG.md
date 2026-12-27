@@ -8,6 +8,8 @@
 
 ### Tooling
 
+- **Linux releases run on Debian 12 ([#519](https://github.com/eelcoh/punk/issues/519)).** Both x86-64 and arm64 now require glibc 2.36 or newer. The compiler and all bundled Rust tools are built on Debian 12; CLI hosts remain static musl. The installer rejects older glibc and musl-only systems before downloading or changing an installation. CI and releases install the archive and build/run a fresh CLI app in a clean Debian 12 container. The generated server Dockerfile is unchanged.
+
 - **Embedded hosts can check the punk-lang version ([#517](https://github.com/eelcoh/punk/issues/517)).** Hosted project commands now pass `bin/punk` to Cargo as `PUNK`, so `$PUNK --version` reports the installed release. An explicit `PUNK` still takes precedence.
 
 - **One Postgres SQL renderer ([#346](https://github.com/eelcoh/punk/issues/346)).** `Db.toSql`, `punk review --queries` and the server now use the same renderer. Building the compiler from source requires Rust. Upgrade server hosts to v0.1.13 for the new query IR.

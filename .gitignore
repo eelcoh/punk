@@ -2,6 +2,7 @@
 zig-out
 zig-pkg
 .zig-cache
+.zig-cache-release-linux
 # Cargo builds of the hosts and the example apps.
 target
 # Executables from project-level punk build.

@@ -160,6 +160,13 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
 - `ci-ok`: always-reporting gate job (`if: always()`). Fails if any needed job
   failed or was cancelled, and succeeds when jobs are skipped by the filter.
   Branch protection should require only `ci-ok`.
+- `release-linux` (native x86-64 and arm64): builds and packages all Linux
+  release tools on pinned Debian 12 with a glibc 2.36 floor, then installs
+  and exercises the archive in a clean Debian 12 container. Runs for release
+  scripts, installer and release workflow changes, all-job CI changes, and
+  main/scheduled/manual runs. Use `sh tools/release/linux.sh v0.0.0-local`
+  with Docker and the pinned Zig to reproduce; `PUNK_CONTAINER_ENGINE=podman`
+  selects Podman. `sh test/install.sh` checks installer libc rejection.
 - `upstream`: runs on `schedule` / `workflow_dispatch` to merge upstream Roc
   into `eelcoh/roc`'s `punkroc` branch (it runs `test/ci.sh` and
   `test/memcheck.sh` before it pins the new Roc).

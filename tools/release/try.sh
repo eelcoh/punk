@@ -6,6 +6,12 @@
 #     sh tools/release/try.sh dist/punk-v0.1.0-linux-x86_64.tar.gz
 set -eu
 
+linux_smoke=no
+if [ "${1:-}" = --linux-smoke ]; then
+    linux_smoke=yes
+    shift
+    test "$(getconf GNU_LIBC_VERSION)" = 'glibc 2.36'
+fi
 archive=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 root=$(pwd)
 work=$(mktemp -d)
@@ -13,6 +19,9 @@ trap 'rm -rf "$work"' EXIT INT TERM
 
 PUNK_ARCHIVE=$archive PUNK_HOME="$work/punk" PUNK_BIN_DIR="$work/bin" sh "$root/install.sh"
 punk="$work/bin/punk"
+"$punk" version
+# `version` is answered by the shell launcher; also execute the compiler.
+"$work/punk/current/libexec/punk" --help > /dev/null
 
 cd "$work"
 "$punk" new cli hello
@@ -26,9 +35,29 @@ cd "$work"
     [ "$(./build/hello)" = "Hello, world!" ]
     [ "$(./build/hello Ada)" = "Hello, Ada!" ]
     "$punk" test src/Main.punk
+    # shellcheck disable=SC2094 # Output goes to a different file.
     "$punk" fmt --stdin --path src/Main.punk < src/Main.punk > "$work/formatted.punk"
     cmp src/Main.punk "$work/formatted.punk"
 )
+
+if [ "$linux_smoke" = yes ]; then
+    # Execute both Rust release tools as well. Loading must succeed even when
+    # they reject the intentionally incomplete input (no Rust installed here).
+    for tool in punk-render-query punk-microvm; do
+        if "$work/punk/current/libexec/$tool" > "$work/$tool.log" 2>&1; then
+            :
+        else
+            code=$?
+            [ "$code" -lt 126 ] || { cat "$work/$tool.log" >&2; exit 1; }
+        fi
+        if grep -Eq 'GLIBC_[0-9.]+.*not found|error while loading shared libraries' "$work/$tool.log"; then
+            cat "$work/$tool.log" >&2
+            exit 1
+        fi
+    done
+    echo "try.sh: Debian 12 release tools and CLI scaffold pass"
+    exit 0
+fi
 
 # The WebAssembly platforms: their hosts, shim and loaders come with the
 # release, so building needs neither Rust nor a network.

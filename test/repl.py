@@ -10,6 +10,7 @@ refused effect, and the five-second limit that keeps the session.
     python3 -I test/repl.py [zig-out]
 """
 
+import os
 import pathlib
 import subprocess
 import sys
@@ -19,10 +20,11 @@ punk = out / "bin" / "punk"
 failures = []
 
 
-def session(text, timeout=120):
+def session(text, timeout=120, env=None):
     run = subprocess.run(
         [str(punk), "repl"],
         input=text,
+        env=env,
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -30,8 +32,8 @@ def session(text, timeout=120):
     return run.stdout, run.stderr, run.returncode
 
 
-def expect_lines(name, text, want):
-    got, err, code = session(text)
+def expect_lines(name, text, want, env=None):
+    got, err, code = session(text, env=env)
     lines = [line for line in got.splitlines() if line.strip()]
     missing = [w for w in want if w not in lines]
     if missing or code != 0:
@@ -156,14 +158,16 @@ f 1.5
     "2.5 : Dec",
 ])
 
+# PUNK_REPL_ANSWER_LIMIT lowers the 16 MiB limit to 64 KiB, so a slow runner
+# reaches it well within the five seconds.
 expect_lines("a value too large to show keeps the session", """\
 keep = 7
-String.repeat 20000000 "a"
+String.repeat 100000 "a"
 keep
 """, [
-    "The value is too large to show (more than 16 MiB). The session is kept.",
+    "The value is too large to show (more than 64 KiB). The session is kept.",
     "7.0 : Dec",
-])
+], env={**os.environ, "PUNK_REPL_ANSWER_LIMIT": str(64 * 1024)})
 
 got = expect_text("the five-second limit keeps the session", """\
 keep = 7

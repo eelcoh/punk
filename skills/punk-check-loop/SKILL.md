@@ -29,6 +29,12 @@ loop is clean.
    `punk test` from the project directory for its simulation tests. For a
    server app, `punk test` runs `expect!` and simulations through its host.
 
+To try a small expression before putting it in a file (what does
+`String.split "," "a,b"` give, which type has this helper?), use
+`punk repl`: it prints the value and its type, keeps definitions between
+entries, and reports the same errors as `punk check`. It runs pure code
+only, and an unannotated number is `Dec` there.
+
 ## Readability pass
 
 Before handing off a change, read the changed code using **Style** in

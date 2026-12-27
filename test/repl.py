@@ -11,18 +11,21 @@ refused effect, and the five-second limit that keeps the session.
 """
 
 import pathlib
+import shutil
 import subprocess
 import sys
+import tempfile
 
 out = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "zig-out")
 punk = out / "bin" / "punk"
 failures = []
 
 
-def session(text, timeout=120):
+def session(text, timeout=120, cwd=None):
     run = subprocess.run(
-        [str(punk), "repl"],
+        [str(punk.resolve()), "repl"],
         input=text,
+        cwd=cwd,
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -30,8 +33,8 @@ def session(text, timeout=120):
     return run.stdout, run.stderr, run.returncode
 
 
-def expect_lines(name, text, want):
-    got, err, code = session(text)
+def expect_lines(name, text, want, cwd=None):
+    got, err, code = session(text, cwd=cwd)
     lines = [line for line in got.splitlines() if line.strip()]
     missing = [w for w in want if w not in lines]
     if missing or code != 0:
@@ -176,6 +179,37 @@ keep
 ])
 if "7.0 : Dec" not in got:
     failures.append(f"the five-second limit keeps the session: keep is gone\n{got}")
+
+# In a project: its modules can be imported, and :reload reads an edit.
+with tempfile.TemporaryDirectory() as tmp:
+    project = pathlib.Path(tmp) / "imports"
+    shutil.copytree("examples/imports", project, ignore=shutil.ignore_patterns(".punk", "build"))
+    math = project / "src" / "Math.punk"
+    edited = math.read_text().replace("double x =\n    x * 2", "double x =\n    x * 3")
+    if edited == math.read_text():
+        failures.append("project imports: could not find `double` in examples/imports/src/Math.punk")
+    proc = subprocess.Popen([str(punk.resolve()), "repl"], cwd=project, stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    proc.stdin.write("import Math\n\nMath.double 21\n\nanswer = Math.double 2\n\n")
+    proc.stdin.flush()
+    first = []
+    while "answer : Int" not in first:
+        line = proc.stdout.readline()
+        if not line:
+            break
+        first.append(line.strip())
+    math.write_text(edited)
+    proc.stdin.write(":reload\nMath.double 21\n\nanswer\n\n")
+    got, err = proc.communicate(timeout=120)
+    lines = first + [line for line in got.splitlines() if line.strip()]
+    for want in ["42 : Int", "answer : Int", "63 : Int", "6 : Int"]:
+        if want not in lines:
+            failures.append(f"project imports: missing {want!r}\n--- stdout\n" + "\n".join(lines) + f"\n--- stderr\n{err}")
+    got = expect_text("a project's error is placed in the entry", """\
+import Math
+
+Math.double "a"
+""", ["-- Type Mismatch -- repl:1:13"], cwd=project)
 
 if failures:
     print("repl.py: `punk repl` printed the wrong thing:", file=sys.stderr)

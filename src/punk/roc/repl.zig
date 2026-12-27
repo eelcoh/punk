@@ -119,7 +119,7 @@ pub fn answer(gpa: Allocator, session: anytype, line: []const u8, report_config:
 /// its `ModuleSource` is read off `replaceVirtualModules`.
 fn answerModules(gpa: Allocator, session: anytype, modules: []const Module, out: *Writer) !void {
     const Session = std.meta.Child(@TypeOf(session));
-    const Sources = @typeInfo(@TypeOf(Session.replaceVirtualModules)).@"fn".params[1].type.?;
+    const Sources = @typeInfo(@TypeOf(Session.replaceVirtualModules)).@"fn".param_types[1].?;
     const Source = std.meta.Elem(Sources);
     const sources = try gpa.alloc(Source, modules.len);
     defer gpa.free(sources);

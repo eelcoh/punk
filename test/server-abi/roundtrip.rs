@@ -391,6 +391,22 @@ fn integer_overflow_ends_only_its_request() {
 }
 
 #[test]
+fn division_and_min_overflow_end_only_their_request() {
+    let app = app();
+    assert_response(&app, "/div?2", 200, "3");
+    assert_response(&app, "/div-neg?2", 200, "-3");
+    assert_response(&app, "/rem?3", 200, "1");
+    assert_response(&app, "/rem-neg?3", 200, "-1");
+    assert_response(&app, "/rem-min?-1", 200, "0");
+    assert_trapped(&app, "/div?0");
+    assert_response(&app, "/clock", 200, "0");
+    assert_trapped(&app, "/rem?0");
+    assert_response(&app, "/clock", 200, "0");
+    assert_trapped(&app, "/div-min?-1");
+    assert_response(&app, "/clock", 200, "0");
+}
+
+#[test]
 fn memory_over_the_request_limit_ends_only_its_request() {
     let app = app()
         .with_capabilities_json(

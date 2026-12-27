@@ -144,7 +144,8 @@ Adopt **D**: a trap in a request ends that request with 500, not the process.
 This also settles the open part of ADR 0001: **`+`, `-`, `*` keep trapping on
 overflow** (no saturating or wrapping default). A trap is a failed request,
 like a panic in a Rust or Go handler. `Int.checked*` stays for code that wants
-to handle overflow itself, and `Dec` for money. `x // 0 == 0` is unchanged.
+to handle overflow itself, and `Dec` for money. `x // 0 == 0` is unchanged
+(later superseded on 2026-12-27: see [ADR 0001 amendment](0001-integer-overflow.md#amendment-2026-12-27-division-by-zero-and-min---1-trap-45-534), #534).
 
 The contract the platform promises is: *a request that traps gets a 500 and
 leaves nothing behind; other requests don't notice.* That contract outlives

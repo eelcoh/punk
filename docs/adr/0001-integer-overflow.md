@@ -1,7 +1,7 @@
 # ADR 0001: Integer Overflow and Crash-Free Arithmetic Policy
 
 - **Status**: Decided by [ADR 0009](0009-request-isolation.md) (was input for [#45](https://github.com/eelcoh/punk/issues/45), [#49](https://github.com/eelcoh/punk/issues/49), [#53](https://github.com/eelcoh/punk/issues/53))
-- **Decision**: taken in [ADR 0009](0009-request-isolation.md): `+`, `-`, `*` keep Roc's meaning (trap on overflow), and a trap ends only its request, with a 500, instead of the process. `x // 0 == 0` stays.
+- **Decision**: taken in [ADR 0009](0009-request-isolation.md) and amended on 2026-12-27 (below, [#534](https://github.com/eelcoh/punk/issues/534)): `+`, `-`, `*`, `//`, `%`, `modBy`, `remainderBy`, and `I64.lowest // -1` trap (ending only the request with a 500 on servers); `I64.lowest % -1` stays `0`.
 - **Context**: Security model T4 (`docs/security.md`), Track 2 availability hardening
 
 ## Context
@@ -62,3 +62,15 @@ Adopt **Option A1 (saturating default for `+`, `-`, `*` via a minimal `eelcoh/ro
 1. Measure agent ergonomics on `Int.checked*` vs. saturating defaults (#49).
 2. Prototype the minimal saturating integer seam on `eelcoh/roc`'s `punkroc` branch and run `test/ci.sh` + golden tests to check impact on existing examples (notably `examples/aoc2024/` and `packages/json/`).
 3. Update `docs/security.md` (T4 / Gap 4) once implemented and verified.
+
+## Amendment (2026-12-27): division by zero and `MIN // -1` trap (#45, #534)
+
+On 2026-12-27 Eelco decided (from the [#45](https://github.com/eelcoh/punk/issues/45) recommendation) that **arithmetic errors trap and never return a silent value**. This overrides the provisional `x // 0 == 0` and `MIN // -1 == MAX` behavior noted above and deliberately diverges from Elm:
+
+- `//`, `%`, `modBy`, and `remainderBy` trap on a zero divisor; under [ADR 0009](0009-request-isolation.md), a trap in a server request ends only that request with a 500.
+- `I64.lowest // -1` traps (overflow).
+- `I64.lowest % -1` stays `0` (guarded before machine division, including under constant folding), because the remainder is representable.
+- `//` truncates toward zero and `%` keeps the sign of the dividend (`-7 // 2 == -3`, `-7 % 3 == -1`); `modBy` and `remainderBy` keep their Elm sign rules.
+- `+`, `-`, `*`, and negation keep trapping on overflow, with no implicit widening, wrapping, or saturation.
+- Checked error tags stay composable: `Int.checkedAdd`, `checkedSub`, and `checkedMul` fail only with `Overflow`; `Int.checkedDiv` fails with `DivByZero | Overflow`; the new `Int.checkedRem` fails only with `DivByZero` (so `I64.lowest |> Int.checkedRem -1` returns `Ok 0`).
+- Width-specific checked helpers, shifts, and checked conversions are a separate follow-up.

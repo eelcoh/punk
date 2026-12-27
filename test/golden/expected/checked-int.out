@@ -5,4 +5,6 @@ subtraction: overflow
 division: overflow
 zero divisor: division by zero
 negative share: -3
+remainder MIN/-1: 0
+remainder zero divisor: division by zero
 exit 0

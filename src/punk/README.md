@@ -441,20 +441,25 @@ Day01.punk:12:9: P101: 'crash' is only allowed inside an 'expect' test. A progra
 
 ## Numbers
 
-Provisional choice (roadmap decision 4): numbers follow Elm where Roc would
-crash. Dividing an integer by zero gives 0: `7 // 0`, `7 % 0`, `modBy 0 7`
-and `remainderBy 0 7` are all `0`. `modBy` and `remainderBy` are Elm's (the
-result of `modBy` has the sign of the divisor, of `remainderBy` that of the
-number). `a // b` is written as `punk_int_div(a, b)` in the translation.
+Arithmetic errors trap instead of returning a silent value (decided
+2026-12-27, #45 / #534, ADR 0001 amendment; on the server, a trap ends only
+that request with a 500 under ADR 0009). Dividing or taking a remainder by
+zero traps (`7 // 0`, `7 % 0`, `modBy 0 7`, `remainderBy 0 7`), and
+`I64.lowest // -1` traps too. `I64.lowest % -1` is `0` (guarded before
+machine division because the remainder is representable). `//` truncates
+toward zero and `%` keeps the sign of the dividend (`-7 // 2 == -3`,
+`-7 % 3 == -1`). `modBy` and `remainderBy` keep Elm's signs (result of
+`modBy` has the sign of the divisor, `remainderBy` that of the number).
 
-The `policy` in `src/punk/numbers.zig` controls division and remainder by
-zero. Ordinary `+`, `-` and `*` keep Roc's overflow behavior.
+The `policy` in `src/punk/numbers.zig` controls this behavior. Ordinary `+`,
+`-` and `*` keep Roc's trapping overflow behavior.
 
-Use `Int.checkedAdd`, `Int.checkedSub`, `Int.checkedMul` and `Int.checkedDiv`
-for explicit failure on signed 64-bit integers. The right operand comes
-first, so `value |> Int.checkedSub discount` subtracts `discount` from
-`value`. The helpers return `Err Overflow` for an out-of-range result and
-`Int.checkedDiv` returns `Err DivByZero` when its divisor is zero. Division
+Use `Int.checkedAdd`, `Int.checkedSub`, `Int.checkedMul`, `Int.checkedDiv`
+and `Int.checkedRem` for explicit failure on signed 64-bit integers. The
+right operand comes first, so `value |> Int.checkedSub discount` subtracts
+`discount` from `value`. Add, subtract and multiply return `Err Overflow`;
+division returns `Err DivByZero` or `Err Overflow`; remainder returns
+`Err DivByZero` (`I64.lowest |> Int.checkedRem -1` is `Ok 0`). Division
 truncates toward zero. The [cost-sharing example](../../examples/checked-int.punk)
 uses `try` to propagate the errors.
 

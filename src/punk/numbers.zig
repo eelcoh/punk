@@ -2,17 +2,21 @@
 //! that decides it, so the choice can change without touching the rest of
 //! the translator.
 //!
-//! The choice for now (PROVISIONAL, roadmap decision 4): Elm's behaviour.
-//! Dividing an integer by zero gives 0 instead of crashing: `7 // 0 == 0`,
-//! `7 % 0 == 0`, `modBy 0 7 == 0`, `remainderBy 0 7 == 0`. (Elm itself
-//! crashes on `modBy 0`; punk does not.)
-//!
-//! Not done yet: wrapping on overflow of `+`, `-` and `*`. The translator
-//! does not know the types of values, and only Roc's integer types have
-//! `plus_wrap`, so `a + b` keeps Roc's meaning, which crashes on overflow.
+//! Policy (decided 2026-12-27, #45 / #534, ADR 0001 amendment): arithmetic
+//! errors trap instead of returning a silent value. Under ADR 0009, a trap in
+//! a server request ends only that request with a 500.
+//! - `//` and `%` trap on a zero divisor, and `I64.lowest // -1` traps too.
+//! - `I64.lowest % -1` evaluates to `0` (guarded before machine division),
+//!   because the remainder is representable.
+//! - `//` truncates toward zero; `%` takes the sign of the dividend
+//!   (`-7 // 2 == -3`, `-7 % 3 == -1`).
+//! - `modBy` and `remainderBy` trap on a zero divisor and return `0` for
+//!   divisor `-1`.
+//! - `+`, `-`, `*` and negation keep Roc's trapping behavior.
 //!
 //! The explicit `Int.checked*` functions return `Result` using Roc's checked
-//! I64 builtins. They take the right operand first for pipelines.
+//! I64 builtins (and a zero/`-1` guard for `Int.checkedRem`). They take the
+//! right operand first for pipelines.
 
 const std = @import("std");
 const elm = @import("elm.zig");
@@ -20,18 +24,18 @@ const elm = @import("elm.zig");
 pub const Policy = enum {
     /// Elm's behaviour: division by zero gives 0.
     elm,
-    /// Roc's behaviour: division by zero crashes.
+    /// Trapping behaviour (#534): division/remainder by zero and `MIN // -1`
+    /// trap; `MIN % -1` returns 0.
     roc,
 };
 
 /// The behaviour punk uses.
-pub const policy: Policy = .elm;
+pub const policy: Policy = .roc;
 
-/// The helper an arithmetic operator becomes (`a // b` is
-/// `punk_int_div(a, b)`), or null when it stays Roc's operator.
+/// The helper an arithmetic operator becomes (`a % b` is
+/// `punk_int_rem(a, b)`), or null when it stays Roc's operator.
 pub fn operator(op: []const u8) ?elm.Helper {
-    if (policy != .elm) return null;
-    if (std.mem.eql(u8, op, "//")) return int_div;
+    if (policy == .elm and std.mem.eql(u8, op, "//")) return int_div;
     if (std.mem.eql(u8, op, "%")) return int_rem;
     return null;
 }
@@ -48,24 +52,18 @@ pub fn helperByName(name: []const u8) ?elm.Helper {
     return null;
 }
 
-/// `if b == 0 { 0 } else { ... }` with policy `.elm`, nothing with `.roc`.
-fn guard(comptime divisor: []const u8, comptime body: []const u8) []const u8 {
-    return if (policy == .elm) "if " ++ divisor ++ " == 0 { 0 } else { " ++ body ++ " }" else body;
-}
-
-/// Guards `divisor == 0` and `divisor == -1` (where remainder/mod is always 0,
-/// avoiding signed `MIN % -1` traps without negative literals so unsigned types
-/// also typecheck).
+/// Guards `divisor == -1` (where remainder/mod is always 0, avoiding signed
+/// `MIN % -1` traps without negative literals so unsigned types also
+/// typecheck). Under `.elm`, also guards `divisor == 0`.
 fn guardRem(comptime divisor: []const u8, comptime body: []const u8) []const u8 {
     return if (policy == .elm)
         "if " ++ divisor ++ " == 0 or (" ++ divisor ++ " < 0 and " ++ divisor ++ " + 1 == 0) { 0 } else { " ++ body ++ " }"
     else
-        body;
+        "if " ++ divisor ++ " < 0 and " ++ divisor ++ " + 1 == 0 { 0 } else { " ++ body ++ " }";
 }
 
-/// Guards `b == 0` (returns 0) and signed `MIN // -1` (saturates to `MAX`,
-/// avoiding signed division overflow traps while remaining polymorphic across
-/// signed and unsigned integer types).
+/// Used only under `.elm`: guards `b == 0` (returns 0) and signed `MIN // -1`
+/// (saturates to `MAX`). Under `.roc`, `//` stays Roc's trapping operator.
 const int_div: elm.Helper = .{
     .name = "punk_int_div",
     .arity = 2,
@@ -86,6 +84,12 @@ const mod_by: elm.Helper = .{
 /// Elm's `remainderBy n x`: the result has the sign of `x`, `remainderBy 3 -1 == -1`.
 const remainder_by: elm.Helper = .{ .name = "punk_remainder_by", .arity = 2, .def = "punk_remainder_by = |n, x| " ++ guardRem("n", "x % n") };
 
+const checked_rem: elm.Helper = .{
+    .name = "punk_int_checked_rem",
+    .arity = 2,
+    .def = "punk_int_checked_rem = |right, left| if right == 0 { Err(DivByZero) } else if right == -1 { Ok(0) } else { Ok(I64.rem_by(left, right)) }",
+};
+
 const named_helpers = std.StaticStringMap(elm.Helper).initComptime(.{
     .{ "mod_by", mod_by },
     .{ "remainder_by", remainder_by },
@@ -93,6 +97,7 @@ const named_helpers = std.StaticStringMap(elm.Helper).initComptime(.{
     .{ "Int.checked_sub", checked("punk_int_checked_sub", "minus_try") },
     .{ "Int.checked_mul", checked("punk_int_checked_mul", "times_try") },
     .{ "Int.checked_div", checked("punk_int_checked_div", "div_try") },
+    .{ "Int.checked_rem", checked_rem },
 });
 
 fn checked(comptime name: []const u8, comptime builtin_name: []const u8) elm.Helper {

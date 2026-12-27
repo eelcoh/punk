@@ -4,6 +4,7 @@ const std = @import("std");
 const fix_cli = @import("fix_cli.zig");
 const uses_cli = @import("uses_cli.zig");
 const infer_cli = @import("infer_cli.zig");
+const repl_cli = @import("repl_cli.zig");
 const capabilities = @import("capabilities.zig");
 const project_run = @import("roc/project_run.zig");
 const toml = @import("toml.zig");
@@ -60,6 +61,7 @@ fn run(init: std.process.Init) !void {
     if (std.mem.eql(u8, args[2], "fix")) return fix_cli.run(init, compiler, args[3..]);
     if (std.mem.eql(u8, args[2], "uses")) return uses_cli.run(init, args[3..]);
     if (std.mem.eql(u8, args[2], "infer")) return infer_cli.run(init, compiler, args[3..]);
+    if (std.mem.eql(u8, args[2], "repl")) return repl_cli.run(init, compiler, args[3..]);
     const command = std.meta.stringToEnum(Command, args[2]) orelse fail("unknown project command {s}", .{args[2]});
     if (command == .@"main-of") {
         if (args.len != 4) fail("expected the path of a .punk file", .{});

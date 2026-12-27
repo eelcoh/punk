@@ -210,6 +210,9 @@ def build(work, backend):
     name = f"health-{backend}"
     subprocess.run([str(PUNK), "new", "server", "--db", backend, name], cwd=work, check=True)
     app = work / name
+    initial = subprocess.run([str(PUNK), "check", "--schema", "src/Main.punk"],
+                             cwd=app, text=True, capture_output=True, check=True)
+    assert ".punk/capabilities.json is up to date" in initial.stdout, initial.stdout
     if backend == "mongo":
         with (app / "punk.toml").open("a") as f:
             f.write('\n[server]\nliveness = "/health/live"\nreadiness = "/health/ready"\n')

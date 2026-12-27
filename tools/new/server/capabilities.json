@@ -1,5 +1,6 @@
 {
   "platform": "server",
+@server-config@
   "packages": {
     "Json": { "bundled": "@punk-version@" }
   },

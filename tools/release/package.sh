@@ -69,9 +69,10 @@ cp zig-out/libexec/punk zig-out/libexec/punk-fmt zig-out/libexec/punk-review \
     zig-out/libexec/punk-render-query "$stage/libexec/"
 if [ "$os" = linux ]; then
     # The node's microVM runtime: the runtime every server binary carries, without an app.
+    microvm_target=${PUNK_MICROVM_TARGET_DIR:-target/punk-microvm}
     cargo build --quiet --locked --release --manifest-path platforms/server/microvm/Cargo.toml \
-        --target-dir target/punk-microvm
-    cp target/punk-microvm/release/punk-microvm "$stage/libexec/punk-microvm"
+        --target-dir "$microvm_target"
+    cp "$microvm_target/release/punk-microvm" "$stage/libexec/punk-microvm"
 fi
 cp -R tools/new "$stage/share/punk/new"
 sh tools/new/ambit-rev.sh "$PWD" > "$stage/share/punk/new/ambit-rev"

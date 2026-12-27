@@ -22,6 +22,7 @@ name=${PUNK_RELEASE_CONTAINER_NAME:-punk-release-$$}
         apt-get install -y -q --no-install-recommends build-essential git curl xz-utils python3 pkg-config libssl-dev
         export PATH="/opt/zig:$PATH"
         export CARGO_TARGET_DIR=/work/target/release-linux
+        export PUNK_MICROVM_TARGET_DIR=/work/target/release-linux-microvm
         export ZIG_GLOBAL_CACHE_DIR=/work/target/release-zig
         git config --global --add safe.directory /work
         test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.36"

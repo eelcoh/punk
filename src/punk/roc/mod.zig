@@ -8,11 +8,13 @@
 //! - `report.zig`: reports about `.punk` files point at the `.punk` source.
 //! - `json.zig`: `punk check --json`.
 //! - `cli.zig`: `punk fmt` and `punk check --schema`.
+//! - `repl.zig`: `libexec/punk repl --json`, the engine of `punk repl`.
 
 pub const vfs = @import("vfs.zig");
 pub const report = @import("report.zig");
 pub const json = @import("json.zig");
 pub const cli = @import("cli.zig");
+pub const repl = @import("repl.zig");
 
 /// Makes a build understand `.punk` files. Call once, right after the
 /// build is set up and before it starts.

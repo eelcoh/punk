@@ -1,5 +1,9 @@
 # ADR 0034: punk-lang, an Independent Language with a Replaceable Backend
 
+- **Status**: Accepted (2026-12-27)
+- **Context**: [#510](https://github.com/eelcoh/punk/issues/510), horizon 2 direction (2026-12-26), general-purpose goal [#520](https://github.com/eelcoh/punk/issues/520), [Eelco's request for a fuller comparison](https://github.com/eelcoh/punk/pull/527#pullrequestreview-6521760442) (2026-12-27)
+- **Related**: [ADR 0021](0021-keep-roc-as-backend.md) (retain Roc and earn each step out of shadow), [ADR 0029](0029-project-model-and-name-resolution.md) (resolved names), [ADR 0024](0024-query-ir-rendered-by-platform.md) (query IR), [ADR 0028](0028-tui-host-commands-and-jobs.md) (host boundary)
+
 ## Summary
 
 punk owns its language, packages, rules and diagnostics.
@@ -18,10 +22,6 @@ The main costs below are estimates, not comparative benchmark results.
 Keep strict evaluation with explicit laziness and reference counting, with no tracing GC by default.
 Promise memory-safe programs given a correct compiler/runtime, and defined failures with the documented platform limits.
 This decision changes no checker authority or numeric semantics; later stages need their own acceptance.
-
-- **Status**: Accepted (2026-12-27)
-- **Context**: [#510](https://github.com/eelcoh/punk/issues/510), horizon 2 direction (2026-12-26), general-purpose goal [#520](https://github.com/eelcoh/punk/issues/520), [Eelco's request for a fuller comparison](https://github.com/eelcoh/punk/pull/527#pullrequestreview-6521760442) (2026-12-27)
-- **Related**: [ADR 0021](0021-keep-roc-as-backend.md) (retain Roc and earn each step out of shadow), [ADR 0029](0029-project-model-and-name-resolution.md) (resolved names), [ADR 0024](0024-query-ir-rendered-by-platform.md) (query IR), [ADR 0028](0028-tui-host-commands-and-jobs.md) (host boundary)
 
 ## Context
 

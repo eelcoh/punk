@@ -62,6 +62,7 @@ Before handing off a change, read the changed code using **Style** in
 | `P501` | the code does what `punk.toml` doesn't allow | don't widen `punk.toml` yourself: say which line the feature needs, for review |
 | `P502` | `punk.toml` can't be read, or the app it names has an `app` header, or a library's `main.roc` differs from its `[package]` | fix `punk.toml`; the app is a module (`module Notes exposing (Settings, main)`); for a library run `punk check --schema punk.toml` |
 | `P504` | A Postgres query's IR is missing from `.punk/capabilities.json` | Run `punk check --schema` on the app's entry file after changing a query |
+| `P507` | an explicit route collides with a host probe | rename the route or change `[server] liveness` / `readiness` in `punk.toml`; regenerate with `punk check --schema` and rebuild |
 | `P505` | `capabilities.json` in both places, `.punk/` and next to the app | delete the old one next to the app |
 | `P602` | an import called by its last part (`Element.text`) without `as` | `import Platform.Element as Element`; `punk fix` adds every missing `as` |
 | `P603` (warning) | `capabilities.json` is in its old place next to the app | run `punk check --schema`: it moves the file to `.punk/capabilities.json` |

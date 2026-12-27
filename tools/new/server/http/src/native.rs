@@ -33,14 +33,31 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         queue: 256,
     };
 
+    // The listener has its own lockdown before it starts workers. Startup work
+    // and its original main-thread lockdown keep their existing order.
+    let server_addr = listen.addr;
+    let startup = punk_server::health::Startup::new(@crate@::CAPABILITIES)?;
+    let pending = startup.clone();
+    let server = std::thread::Builder::new()
+        .name("http-startup".into())
+        .spawn(move || -> Result<(), String> {
+            Lockdown::new()
+                .allow(&Grant::Listen(port))
+                .apply_or_warn("@app@")
+                .map_err(|e| e.to_string())?;
+            punk_server::install_request_stacks(listen.threads)?;
+            ambit_server_native::serve(pending, listen).map_err(|e| e.to_string())
+        })?;
     Lockdown::new()
         .allow(&Grant::Listen(port))
         .apply_or_warn("@app@")?;
 
-    tracing::info!("@app@ listens on http://{}", listen.addr);
+    tracing::info!("@app@ listens on http://{}", server_addr);
     let settings = Settings::from_process(@crate@::SETTINGS)?;
     let app = @crate@::init(StdClock::new(), OsRandom, settings)?;
-    punk_server::install_request_stacks(listen.threads)?;
-    ambit_server_native::serve(app, listen)?;
+    startup.publish(app)?;
+    server
+        .join()
+        .map_err(|_| "HTTP listener thread panicked")??;
     Ok(())
 }

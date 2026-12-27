@@ -666,6 +666,7 @@ types), and then for every definition too. A syntax error the parser finds
 | `P504` | a Postgres query needs an IR entry in `.punk/capabilities.json`. Run `punk check --schema` on the app's entry file |
 | `P505` | there is a `capabilities.json` in both places: `.punk/capabilities.json` and the old one next to the app. Delete the old one (or run `punk check --schema`) |
 | `P506` | the compiler could not render the app's Postgres queries. Check the installed renderer and run `punk review --queries` to inspect the manifest |
+| `P507` | an explicit app route collides with a host probe path: rename the route, or set a different `[server] liveness` or `readiness` path in `punk.toml` |
 | `P601` | the module imports the tui platform's `View`, which was removed in v0.1.11. Write the view as an `Element msg` with `Platform.Element`; the message says what each `View` function becomes |
 | `P602` | the file calls an import by its last part (`Element.text`) without `as`. Write `import Platform.Element as Element`; the fix does it, and `punk fix` does it for the whole app |
 | `P603` | a warning: `capabilities.json` is in its old place next to the app. Run `punk check --schema`, which moves it to `.punk/capabilities.json`; the old place stops working in the next release |
@@ -888,6 +889,17 @@ toRoute req =
 
 expect toRoute (Http.request Get "/hello/ann") == Just (Greet "ann")
 ```
+
+The host reserves `/livez` and `/readyz` before this router. They return
+empty 200 or 503 responses. Liveness stays 200 during startup; readiness is
+503 until settings, secrets, migrations and every declared database are
+ready, then tracks database availability with a shared one-second cache.
+App paths return an empty 503 during startup, and startup failures still
+exit the process. Configure different paths with `[server] liveness =
+"/health/live"` and `readiness = "/health/ready"` in `punk.toml`, then run
+`punk check --schema` and rebuild. P507 rejects explicit literal route
+collisions in app modules. Dynamic routing and catch-all branches are
+allowed but never see the reserved paths, on containers or Hermit.
 
 Route with a `case` on `(Http.method req, Http.segments req)` into a
 `type Route` of the app's own, not on the text of `req.path`: the `case` in

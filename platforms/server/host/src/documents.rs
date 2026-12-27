@@ -117,6 +117,13 @@ pub enum Accumulator {
 /// collections the app may read or change, is up to the wiring. Errors carry Mongo's error code
 /// as text ("11000" for a duplicate key).
 pub trait Documents: Send + Sync + 'static {
+    /// Host readiness check. Backends without a check fail closed.
+    fn ping(&self) -> Result<(), DbError> {
+        Err(DbError::new(
+            "6",
+            "this document database has no readiness check",
+        ))
+    }
     fn find(&self, collection: &str, search: &Search) -> Result<Vec<Doc>, DbError>;
     fn count(&self, collection: &str, search: &Search) -> Result<u64, DbError>;
     /// Adds an object. An `_id` that is taken is error "11000".
@@ -171,6 +178,9 @@ pub trait DocumentsTransaction: Documents {
 }
 
 impl<T: Documents + ?Sized> Documents for std::sync::Arc<T> {
+    fn ping(&self) -> Result<(), DbError> {
+        (**self).ping()
+    }
     fn find(&self, collection: &str, search: &Search) -> Result<Vec<Doc>, DbError> {
         (**self).find(collection, search)
     }

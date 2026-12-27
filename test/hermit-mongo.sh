@@ -36,7 +36,7 @@ trap cleanup EXIT
 
 ready=no
 for _ in $(seq 900); do
-    if curl -s -o /dev/null -m 1 "$base/"; then ready=yes; break; fi
+    if curl -fs -o /dev/null -m 1 "$base/readyz"; then ready=yes; break; fi
     kill -0 "$pid" || exit 1
     sleep 1
 done

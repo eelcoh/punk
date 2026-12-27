@@ -647,6 +647,14 @@ impl Mongo {
 }
 
 impl Documents for Mongo {
+    fn ping(&self) -> Result<(), DbError> {
+        run_with_deadline(|_| async {
+            self.database
+                .run_command(doc! { "ping": 1 })
+                .await
+                .map(|_| ())
+        })
+    }
     fn find(&self, collection: &str, search: &Search) -> Result<Vec<Doc>, DbError> {
         self.find_in(None, collection, search)
     }

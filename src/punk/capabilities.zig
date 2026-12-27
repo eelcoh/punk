@@ -531,6 +531,9 @@ pub const Manifest = struct {
     http: ?[]const []const u8 = null,
     /// Origins authorized to receive a setting as an outbound HTTP header.
     http_secret_origins: []const HttpSecretGrant = &.{},
+    liveness: []const u8 = "/livez",
+    readiness: []const u8 = "/readyz",
+    server_configured: bool = false,
     limits: []const Limit = &.{},
     /// Null: no `[tui.commands]`, the app has no host commands.
     commands: ?[]const tui_commands.Command = null,
@@ -594,7 +597,7 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     var grants: std.ArrayList(Grant) = .empty;
     var limit_list: std.ArrayList(Limit) = .empty;
     var packages: std.ArrayList(Package) = .empty;
-    const known_tables = [_][]const u8{ "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "capabilities.http", "capabilities.http.secret-origins", "limits", "tui.commands", "fonts", "capabilities.links", "capabilities.images", "assets" };
+    const known_tables = [_][]const u8{ "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "capabilities.http", "capabilities.http.secret-origins", "limits", "server", "tui.commands", "fonts", "capabilities.links", "capabilities.images", "assets" };
     var package_line: ?u32 = null;
     var commands_line: ?u32 = null;
     var fonts_line: ?u32 = null;
@@ -608,6 +611,7 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     // The first of those that a browser app may not have (ADR 0030), and
     // where [capabilities.http] is.
     var browser_refused: ?struct { name: []const u8, line: u32 } = null;
+    var server_line: ?u32 = null;
     var http_line: u32 = 0;
     var secret_origins_line: ?u32 = null;
     var capabilities_line: u32 = 0;
@@ -618,7 +622,12 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         const known = for (known_tables) |k| {
             if (std.mem.eql(u8, k, t.name)) break true;
         } else false;
-        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo], [capabilities.http], [capabilities.http.secret-origins], [capabilities.links], [capabilities.images], [limits], [tui.commands], [fonts] and [assets]", .{t.name}));
+        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo], [capabilities.http], [capabilities.http.secret-origins], [capabilities.links], [capabilities.images], [limits], [server], [tui.commands], [fonts] and [assets]", .{t.name}));
+        if (std.mem.eql(u8, t.name, "server")) {
+            server_line = t.line;
+            m.server_configured = true;
+            if (app_only == null) app_only = .{ .name = t.name, .line = t.line };
+        }
         if (std.mem.eql(u8, t.name, "package")) package_line = t.line;
         if (std.mem.eql(u8, t.name, "app")) app_line = t.line;
         if (app_only == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits") or std.mem.startsWith(u8, t.name, "tui"))) app_only = .{ .name = t.name, .line = t.line };
@@ -760,6 +769,10 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
             if (!isProjectPath(v.text)) return invalid(problem, en.line, "dir is a folder relative to the project, as in dir = \"assets\"");
             if (std.mem.eql(u8, v.text, "build") or std.mem.startsWith(u8, v.text, "build/")) return invalid(problem, en.line, "dir is a folder of the app's own files, not in build/, which punk build writes");
             m.assets = v.text;
+        } else if (std.mem.eql(u8, en.table, "server")) {
+            if (!std.mem.eql(u8, en.key, "liveness") and !std.mem.eql(u8, en.key, "readiness")) return invalid(problem, en.line, "[server] has liveness and readiness");
+            if (v != .text or !validProbePath(v.text)) return invalid(problem, en.line, "a probe path starts with / and has no escapes, empty segments, query or fragment");
+            if (std.mem.eql(u8, en.key, "liveness")) m.liveness = v.text else m.readiness = v.text;
         } else if (std.mem.eql(u8, en.table, "limits")) {
             const limit = for (limits) |l| {
                 if (std.mem.eql(u8, l.key, en.key)) break l;
@@ -802,6 +815,10 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
             }
             try fonts.append(a, f);
         }
+    }
+    if (server_line) |line| {
+        if (!std.mem.eql(u8, m.platform orelse "", "server")) return invalid(problem, line, "[server] is for an app with platform = \"server\"");
+        if (std.mem.eql(u8, m.liveness, m.readiness)) return invalid(problem, line, "liveness and readiness must use different paths");
     }
     if (fonts_line) |line| {
         if (m.platform) |p| if (!std.mem.eql(u8, p, "browser")) {
@@ -1455,6 +1472,7 @@ pub const HttpSecretGrant = struct {
 
 /// Declared grants that go in `capabilities.json` alongside the uses.
 pub const Declared = struct {
+    server: ?struct { liveness: []const u8, readiness: []const u8, postgres: bool, mongo: bool } = null,
     http_secret_origins: []const HttpSecretGrant = &.{},
     links: ?[]const []const u8 = null,
     mailto: bool = false,
@@ -1496,6 +1514,13 @@ pub fn json(
     var out: std.ArrayList(u8) = .empty;
     try out.appendSlice(a, "{\n  \"platform\": ");
     try jsonString(a, &out, platform);
+    if (declared.server) |server| {
+        try out.appendSlice(a, ",\n  \"server\": { \"liveness\": ");
+        try jsonString(a, &out, server.liveness);
+        try out.appendSlice(a, ", \"readiness\": ");
+        try jsonString(a, &out, server.readiness);
+        try out.print(a, ", \"postgres\": {}, \"mongo\": {} }}", .{ server.postgres, server.mongo });
+    }
     // What each package resolved to, so that a swap of a bundled package
     // shows in the same diff as the rights (ADR 0029 section 6).
     if (packages.len > 0) {
@@ -1898,4 +1923,13 @@ test "capabilities: secret header destinations require an exact allowed HTTPS or
     ;
     try std.testing.expectError(error.Invalid, parseManifest(a, browser, &problem));
     try std.testing.expectEqual(@as(u32, 5), problem.line);
+}
+
+/// Canonical host probe paths, shared in shape with punk_server::health::Paths.
+pub fn validProbePath(path: []const u8) bool {
+    if (path.len == 0 or path[0] != '/' or (path.len > 1 and path[path.len - 1] == '/') or std.mem.find(u8, path, "//") != null) return false;
+    for (path) |c| if (!std.ascii.isAlphanumeric(c) and std.mem.findScalar(u8, "/-._~!$&'()*+,;=:@", c) == null) return false;
+    var parts = std.mem.splitScalar(u8, path, '/');
+    while (parts.next()) |part| if (std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
+    return true;
 }

@@ -248,8 +248,8 @@ Today's Zig frontend emits Roc source for the backend to compile. The
 compiled app talks to its Rust host on ambit through the platform ABI.
 An owned typed program IR would come before that source boundary; it is
 future work, with any backend change evaluated separately under ADR 0034.
-[How punk is built](docs/tutorial/src/architecture.md) explains why there are
-three, where each one sits, and which of them you need.
+[How punk is built](docs/tutorial/src/architecture.md) explains the roles of
+Zig, Roc and Rust, where each sits, and which tools you need.
 
 ## Roc
 

@@ -12,12 +12,14 @@ capabilities a platform hands out, and errors that `punk check --json` gives
 to an agent with a code and a place. What that does and doesn't protect
 against, threat by threat, is in [docs/security.md](docs/security.md).
 
-Underneath is a small language for real applications: the syntax and
-habits of [Elm](https://elm-lang.org) (whitespace, `f a b`, `|>`,
-`case ... of`, `Maybe`, hand-written JSON decoders, The Elm Architecture),
-compiled by the [Roc](https://www.roc-lang.org) compiler, on platforms whose
-hosts are Rust (on [ambit](https://github.com/eelcoh/ambit)). The aim: if it
-compiles, it runs.
+Underneath is punk-lang, a language of its own for real applications,
+inspired by the syntax and habits of [Elm](https://elm-lang.org) (whitespace,
+`f a b`, `|>`, `case ... of`, `Maybe`, hand-written JSON decoders, The Elm
+Architecture). It currently uses [Roc](https://www.roc-lang.org) as its
+compiler backend, with Rust hosts on [ambit](https://github.com/eelcoh/ambit).
+punk owns its language, rules, documentation and package interfaces; the
+backend is replaceable ([ADR 0034](docs/adr/0034-punk-language-and-backends.md)).
+The aim: if it compiles, it runs.
 
 The language and its command are called `punk`, and its files end in
 `.punk`. "punk-lang" is the name to search for. It started as "punkroc", a
@@ -220,8 +222,8 @@ zig-out/bin/punk fmt examples/elm.punk
 
 | | |
 |---|---|
-| `src/punk/` | the language: translator to Roc, `punk fmt`, the design rules, the query language, migrations ([README](src/punk/README.md)) |
-| `src/punk/roc/` | the seam with the Roc compiler (the only code here that knows Roc's) |
+| `src/punk/` | punk's frontend: parser, project model, resolved names, rules, query IR, migrations, formatter and current Roc source emitter ([README](src/punk/README.md)) |
+| `src/punk/roc/` | the integration with Roc's compiler internals |
 | `src/punk/llms.txt` | the language reference for agents |
 | `platforms/cli`, `server`, `tui` | the platforms: their API and their Rust host |
 | `platforms/ui` | the `Element` layer the UI platforms share: its modules and the layout rules |
@@ -242,15 +244,24 @@ zig-out/bin/punk fmt examples/elm.punk
 
 ## How it fits together
 
-punk uses Zig for the compiler (Roc's compiler with punk's translator in
-front), Roc inside it, and Rust (on ambit) for the platforms that run an app.
-They meet only in the finished program, through the C ABI.
+Today's Zig frontend emits Roc source for the backend to compile. The
+compiled app talks to its Rust host on ambit through the platform ABI.
+An owned typed program IR would come before that source boundary; it is
+future work, with any backend change evaluated separately under ADR 0034.
 [How punk is built](docs/tutorial/src/architecture.md) explains why there are
 three, where each one sits, and which of them you need.
 
 ## Roc
 
-The compiler is Roc's, as a Zig dependency in `build.zig.zon`, pinned by
+Roc is the current backend and final type checker; punk's own type checker
+runs in shadow. Type errors still come from Roc and are translated back to
+punk's source. Own type diagnostics need a separate accepted decision under
+[ADR 0021](docs/adr/0021-keep-roc-as-backend.md#the-next-step-out-of-the-shadow).
+Keeping Roc or replacing it is a later choice based on the measurements and
+conformance tests specified in ADR 0034. Compatibility with arbitrary Roc
+packages is not a goal; Roc packages need reviewed punk-facing interfaces.
+
+Roc is a Zig dependency in `build.zig.zon`, pinned by
 hash to a commit of [eelcoh/roc](https://github.com/eelcoh/roc)'s `punkroc`
 branch: upstream Roc plus a few marked places where it calls punk's seam.
 Twice a month CI merges upstream Roc into that branch, runs all of punk's

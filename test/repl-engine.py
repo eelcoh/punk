@@ -82,16 +82,26 @@ crash = only(ask({"entry": '{ crash "boom" }'}))
 expect("a crash", crash, kind="diagnostic", diagnostic="compile")
 if "boom" not in crash.get("message", ""):
     failures.append(f"a crash: expected its message in the report, got {crash!r}")
-expect("a bad request", ask({"what": 1}), error='The request is not a JSON object with "entry", "type", "reset" or "modules".')
+expect("a bad request", ask({"what": 1}), error='The request is not a JSON object with "entry", "type", "reset", "module" or "modules".')
 expect("modules", ask({"modules": [{"name": "Twice", "source": "Twice := [].{\n    of = |n| n * 2\n}\n"}]}), ok=True)
 expect("an import of a module", only(ask({"entry": "import Twice"})), kind="definition", definition="import")
 expect("a module's function", only(ask({"entry": "Twice.of(21)"})), kind="value", value="42.0")
 expect("a reset", ask({"reset": True}), ok=True)
 expect("after the reset", only(ask({"entry": "name"})), kind="diagnostic", diagnostic="compile")
 
+# A project larger than one request line: a module a line, then `modules`.
+big = "Big := [].{\n    text = \"" + "a" * 400_000 + "\"\n}\n"
+for n in range(3):
+    expect(f"module {n}", ask({"module": {"name": f"Big{n}", "source": big.replace("Big :=", f"Big{n} :=")}}), ok=True)
+expect("modules after module", ask({"modules": [{"name": "Twice", "source": "Twice := [].{\n    of = |n| n * 2\n}\n"}]}), ok=True)
+expect("an import of a kept module", only(ask({"entry": "import Big2"})), kind="definition", definition="import")
+expect("a module given with them", only(ask({"entry": "import Twice"})), kind="definition", definition="import")
+expect("a value after the large modules", only(ask({"entry": "Twice.of(2)"})), kind="value", value="4.0")
+
 proc.stdin.close()
 if proc.wait(timeout=30) != 0:
     failures.append(f"the engine exited with {proc.returncode} at the end of its input:\n{proc.stderr.read()}")
+
 
 if failures:
     print("repl-engine.py: `libexec/punk repl --json` answered wrongly:", file=sys.stderr)

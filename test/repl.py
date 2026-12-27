@@ -215,6 +215,32 @@ import Math
 Math.double "a"
 """, ["-- Type Mismatch -- repl:1:13"], cwd=project)
 
+# A project larger than the engine's 1 MiB request line, and a module that
+# imports the platform, which the REPL leaves out.
+with tempfile.TemporaryDirectory() as tmp:
+    project = pathlib.Path(tmp) / "imports"
+    shutil.copytree("examples/imports", project, ignore=shutil.ignore_patterns(".punk", "build"))
+    for n in range(3):
+        (project / "src" / f"Big{n}.punk").write_text(
+            f"module Big{n} exposing (text)\n\n\ntext : Str\ntext =\n    \"" + "a" * 400_000 + "\"\n")
+    (project / "src" / "Fx.punk").write_text(
+        "module Fx exposing (greet!)\n\nimport Platform.Stdout as Stdout\n\n\ngreet! : Str => {}\ngreet! name =\n    Stdout.line! name\n")
+    modules = len(list((project / "src").glob("*.punk"))) - 2  # not Main, not Fx
+    expect_lines("a large project", """\
+import Big1
+
+String.length Big1.text
+
+import Math
+
+Math.double 21
+""", [
+        f"Loaded {modules} modules.",
+        "Fx.punk imports the platform, so it can't be imported here: the REPL runs pure code only.",
+        "400000 : Int",
+        "42 : Int",
+    ], cwd=project)
+
 if failures:
     print("repl.py: `punk repl` printed the wrong thing:", file=sys.stderr)
     for failure in failures:

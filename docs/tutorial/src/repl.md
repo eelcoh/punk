@@ -91,6 +91,10 @@ project's modules, as its own modules do:
 42 : Int
 ```
 
+At the start the REPL says how many modules it loaded. A module that
+imports the platform is left out, and named: its code needs the host,
+which the REPL doesn't run.
+
 After you change a module in your editor, `:reload` reads the modules
 again and checks the session against them.
 

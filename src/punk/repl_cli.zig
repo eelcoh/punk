@@ -29,6 +29,38 @@ const Allocator = std.mem.Allocator;
 
 const Module = struct { name: []const u8, source: []const u8 };
 
+/// `{"module": {"name": ..., "source": ...}}`, one module for the engine.
+fn moduleRequest(a: Allocator, m: Module) ![]const u8 {
+    var request: std.Io.Writer.Allocating = .init(a);
+    try request.writer.writeAll("{\"module\":{\"name\":");
+    try std.json.Stringify.encodeJsonString(m.name, .{}, &request.writer);
+    try request.writer.writeAll(",\"source\":");
+    try std.json.Stringify.encodeJsonString(m.source, .{}, &request.writer);
+    try request.writer.writeAll("}}");
+    return request.written();
+}
+
+/// Whether a module has an `import Platform...` line: its code has
+/// effects or needs the host, which the REPL doesn't run.
+fn importsPlatform(text: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        if (!std.mem.startsWith(u8, line, "import ")) continue;
+        const target = std.mem.trimStart(u8, line["import ".len..], " ");
+        if (std.mem.startsWith(u8, target, "Platform") and (target.len == "Platform".len or target["Platform".len] == '.' or target["Platform".len] == ' ')) return true;
+    }
+    return false;
+}
+
+test importsPlatform {
+    try std.testing.expect(importsPlatform("module A exposing (x)\n\nimport Platform.Http as Http\n"));
+    try std.testing.expect(importsPlatform("import Platform\n"));
+    try std.testing.expect(!importsPlatform("import PlatformTools\n-- import Platform\n"));
+}
+
+/// The engine's longest request line (src/punk/roc/repl.zig `max_request`).
+const max_request = 1 << 20;
+
 /// How long one evaluation may take (ADR 0033, point 8).
 const limit_ms = 5000;
 /// The most a value prints (ADR 0033, point 10).
@@ -67,6 +99,8 @@ const Repl = struct {
     /// A copy of the project's folders in the scratch folder, with links to
     /// its files, where `punk check` sees `Repl.punk` among them.
     mirror: ?[]const u8 = null,
+    /// Entries the copy lacks (a link or copy that failed).
+    mirror_missing: usize = 0,
 
     fn replPath(r: *Repl, a: Allocator) ![]const u8 {
         return std.fs.path.join(a, &.{ r.source_dir orelse r.cwd, "Repl.punk" });
@@ -109,7 +143,12 @@ const Repl = struct {
             if (e.kind != .file or !std.mem.endsWith(u8, e.path, ".punk")) continue;
             const path = try std.fs.path.join(a, &.{ source_dir, e.path });
             if (std.mem.eql(u8, path, r.main_path) or std.mem.eql(u8, e.path, "Repl.punk")) continue;
+            if (e.path[0] == '.' or std.mem.indexOf(u8, e.path, "/.") != null) continue;
             const text = dir.readFileAlloc(r.io, e.path, a, .limited(16 * 1024 * 1024)) catch continue;
+            if (importsPlatform(text)) {
+                try r.out.print("{s} imports the platform, so it can't be imported here: the REPL runs pure code only.\n", .{e.path});
+                continue;
+            }
             const roc = mod.toRocWith(r.keep, path, text, r.reader()) catch {
                 try r.out.print("{s} doesn't check, so it can't be imported here; run punk check on it.\n", .{e.path});
                 continue;
@@ -118,7 +157,12 @@ const Repl = struct {
             for (name) |*c| if (c.* == '/' or c.* == '\\') {
                 c.* = '.';
             };
-            try modules.append(r.keep, .{ .name = name, .source = roc });
+            const m: Module = .{ .name = name, .source = roc };
+            if ((try moduleRequest(a, m)).len >= max_request) {
+                try r.out.print("{s} is too large for the REPL (more than 1 MiB translated), so it can't be imported here.\n", .{e.path});
+                continue;
+            }
+            try modules.append(r.keep, m);
         }
         r.modules = modules.items;
     }
@@ -342,7 +386,7 @@ const Repl = struct {
         if (r.sent.len > 0 and std.mem.startsWith(u8, parts.session, r.sent)) {
             send = try std.mem.concat(a, u8, &.{ parts.session[r.sent.len..], parts.answer });
         } else {
-            _ = (try r.ask(a, try r.resetRequest(a))) orelse return .stopped;
+            if (!try r.newSession(a)) return .stopped;
             r.sent = "";
             send = try std.mem.concat(a, u8, &.{ parts.session, parts.answer });
         }
@@ -365,20 +409,13 @@ const Repl = struct {
     }
 
     /// A new session in the engine: with the project's modules, or empty.
-    fn resetRequest(r: *Repl, a: Allocator) ![]const u8 {
-        if (r.modules.len == 0) return "{\"reset\":true}";
-        var request: std.Io.Writer.Allocating = .init(a);
-        try request.writer.writeAll("{\"modules\":[");
-        for (r.modules, 0..) |m, i| {
-            if (i > 0) try request.writer.writeAll(",");
-            try request.writer.writeAll("{\"name\":");
-            try std.json.Stringify.encodeJsonString(m.name, .{}, &request.writer);
-            try request.writer.writeAll(",\"source\":");
-            try std.json.Stringify.encodeJsonString(m.source, .{}, &request.writer);
-            try request.writer.writeAll("}");
-        }
-        try request.writer.writeAll("]}");
-        return request.written();
+    /// The modules go one request line each (`module`), since a project
+    /// can be larger than the engine's 1 MiB line; `modules` then starts
+    /// the session with them. False when the engine stopped.
+    fn newSession(r: *Repl, a: Allocator) !bool {
+        if (r.modules.len == 0) return (try r.ask(a, "{\"reset\":true}")) != null;
+        for (r.modules) |m| _ = (try r.ask(a, try moduleRequest(a, m))) orelse return false;
+        return (try r.ask(a, "{\"modules\":[]}")) != null;
     }
 
     /// Sends one request; null when the engine stopped (and says why).
@@ -491,8 +528,10 @@ const Repl = struct {
             const mirror = try std.fs.path.join(r.keep, &.{ base, "project" });
             std.Io.Dir.cwd().deleteTree(r.io, mirror) catch {};
             try std.Io.Dir.cwd().createDir(r.io, mirror, std.Io.File.Permissions.fromMode(0o700));
+            r.mirror_missing = 0;
             try r.mirrorDir(a, project_dir, mirror, rel);
             r.mirror = mirror;
+            if (r.mirror_missing > 0) try r.out.print("Warning: {d} file{s} of the project could not be placed next to the session, so its errors may differ from punk check's.\n", .{ r.mirror_missing, if (r.mirror_missing == 1) "" else "s" });
         }
         return std.fs.path.join(a, &.{ r.mirror.?, rel });
     }
@@ -520,10 +559,14 @@ const Repl = struct {
             }
             if (std.mem.eql(u8, e.name, "Repl.punk")) continue;
             if (in_source and e.kind == .file and std.mem.endsWith(u8, e.name, ".punk")) {
-                std.Io.Dir.cwd().copyFile(from, std.Io.Dir.cwd(), to, r.io, .{}) catch {};
+                std.Io.Dir.cwd().copyFile(from, std.Io.Dir.cwd(), to, r.io, .{}) catch {
+                    r.mirror_missing += 1;
+                };
                 continue;
             }
-            std.Io.Dir.cwd().symLink(r.io, from, to, .{ .is_directory = e.kind == .directory }) catch {};
+            std.Io.Dir.cwd().symLink(r.io, from, to, .{ .is_directory = e.kind == .directory }) catch {
+                r.mirror_missing += 1;
+            };
         }
     }
 
@@ -725,6 +768,7 @@ pub fn run(init: std.process.Init, compiler: []const u8, args: []const []const u
         var load_arena = std.heap.ArenaAllocator.init(gpa);
         defer load_arena.deinit();
         try r.loadModules(load_arena.allocator());
+        if (r.project_dir != null) try r.out.print("Loaded {d} module{s}.\n", .{ r.modules.len, if (r.modules.len == 1) "" else "s" });
     }
 
     if (tty) try r.out.writeAll("punk repl. :help for help, :quit to leave.\n");

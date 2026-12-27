@@ -52,6 +52,7 @@ const STATEMENTS: usize = 256;
 const DEFAULT_STATEMENT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A pool of connections to one Postgres database.
+#[derive(Clone)]
 pub struct Postgres {
     pool: Arc<Pool>,
 }

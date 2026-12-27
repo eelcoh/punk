@@ -16,6 +16,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 pub mod capabilities;
 mod database;
+pub mod health;
 #[cfg(any(target_os = "hermit", test))]
 pub mod hermit_secrets;
 pub mod microvm;
@@ -282,6 +283,10 @@ pub struct App {
     capabilities_json: Option<Box<str>>,
     query_sql: Arc<QuerySql>,
     default_request_timeout: bool,
+    health_paths: health::Paths,
+    health_cache: health::Cache,
+    postgres_required: bool,
+    mongo_required: bool,
 }
 
 impl App {
@@ -305,6 +310,10 @@ impl App {
             capabilities_json: None,
             query_sql: Arc::default(),
             default_request_timeout: true,
+            health_paths: health::Paths::default(),
+            health_cache: health::Cache::default(),
+            postgres_required: false,
+            mongo_required: false,
         };
         // SAFETY: the app's settings check takes nothing and returns a `Str`, which we own; the
         // one hosted function it calls finds the app set by `with_app`.
@@ -326,6 +335,7 @@ impl App {
             self.query_sql = Arc::new(Self::render_database_queries(&database, json)?);
         }
         self.database = Box::new(database);
+        self.postgres_required = true;
         Ok(self)
     }
 
@@ -333,6 +343,7 @@ impl App {
     /// operation fails with `MongoErr { code = "6", .. }`.
     pub fn with_documents(mut self, documents: impl Documents) -> Self {
         self.documents = Box::new(documents);
+        self.mongo_required = true;
         self
     }
 
@@ -357,6 +368,23 @@ impl App {
     /// declarations against the installed database. [`App::with_database`] performs that
     /// validation if the database is installed later.
     pub fn with_capabilities_json(mut self, json: &str) -> Result<Self, BadSettings> {
+        self.health_paths =
+            health::Paths::from_capabilities_json(json).map_err(|e| BadSettings {
+                problems: vec![format!("capabilities.json: {e}")],
+            })?;
+        let manifest =
+            capabilities::Json::parse(json).map_err(|e| BadSettings { problems: vec![e] })?;
+        for (name, required) in [
+            ("postgres", &mut self.postgres_required),
+            ("mongo", &mut self.mongo_required),
+        ] {
+            *required |= manifest.get("server").and_then(|s| s.get(name))
+                == Some(&capabilities::Json::Bool(true))
+                || manifest
+                    .get("capabilities")
+                    .and_then(|c| c.get(name))
+                    .is_some();
+        }
         let limits = Limits::from_capabilities_json(json).map_err(|e| BadSettings {
             problems: vec![format!("capabilities.json: {e}")],
         })?;
@@ -413,6 +441,17 @@ fn check_request_body(limits: Limits, body_len: usize) -> Option<Response> {
 
 impl Handler for App {
     fn handle(&self, req: Request) -> Response {
+        if self.health_paths.is_live(req.uri().path()) {
+            return health::response(true);
+        }
+        if self.health_paths.is_ready(req.uri().path()) {
+            return health::response(self.health_cache.ready(|| {
+                with_request_deadline(Duration::from_secs(1), || {
+                    (!self.postgres_required || self.database.ping().is_ok())
+                        && (!self.mongo_required || self.documents.ping().is_ok())
+                })
+            }));
+        }
         if let Some(rejected) = check_request_body(self.limits, req.body().len()) {
             return rejected;
         }

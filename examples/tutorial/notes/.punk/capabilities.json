@@ -1,5 +1,6 @@
 {
   "platform": "server",
+  "server": { "liveness": "/livez", "readiness": "/readyz", "postgres": true, "mongo": false },
   "packages": {
     "Json": { "bundled": "dev" }
   },

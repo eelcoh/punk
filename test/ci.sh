@@ -205,6 +205,7 @@ run_new() {
     ensure_cli_host
     # A new app per platform, made with `punk new`.
     sh test/new.sh
+    python3 test/health.py
 }
 
 if [ $# -eq 0 ]; then

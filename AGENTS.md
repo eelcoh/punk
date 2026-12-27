@@ -130,7 +130,8 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
     (Postgres + Mongo).
   - `examples` (`test/ci.sh examples`): server and TUI example suites +
     benchmark patch check (Postgres + Mongo).
-  - `new` (`test/ci.sh new`): `test/new.sh` (Postgres + Mongo).
+  - `new` (`test/ci.sh new`): `test/new.sh` and `test/health.py`
+    (Postgres + Mongo; isolated relay outages, startup gates and recovery).
   - `hermit` (`test/hermit.sh` and `test/hermit-mongo.sh`, 10-minute step
     timeouts): notes API + Mongo shortener as Hermit unikernels in QEMU
     (Postgres + Mongo).

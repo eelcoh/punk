@@ -140,7 +140,29 @@ expect_lines(":type does not need a value", """\
 :t 1 + 2
 """, [
     "(a -> b) -> List a -> List b",
-    "Dec",
+    "number",
+])
+
+expect_lines("a numeric function stays polymorphic", """\
+f x = x + 1
+three : Int
+three = 3
+
+f three
+f 1.5
+""", [
+    "f : number -> number",
+    "4 : Int",
+    "2.5 : Dec",
+])
+
+expect_lines("a value too large to show keeps the session", """\
+keep = 7
+String.repeat 20000000 "a"
+keep
+""", [
+    "The value is too large to show (more than 16 MiB). The session is kept.",
+    "7.0 : Dec",
 ])
 
 got = expect_text("the five-second limit keeps the session", """\

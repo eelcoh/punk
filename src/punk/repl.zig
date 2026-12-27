@@ -399,11 +399,17 @@ const Lexer = struct {
 
 const Bad = error{ OutOfMemory, Unmapped };
 
+/// What a type variable that only number literals constrain is shown as:
+/// `number`, as in Elm, while it is still a variable (a function's type,
+/// `:type`), or `Dec` for a value the engine evaluated, which is what Roc's
+/// REPL makes of a literal (ADR 0033, Consequences).
+pub const Numbers = enum { variable, dec };
+
 /// Roc's type as punk writes it, or null when the fixed table can't map
 /// some part of it (the caller prints `?` and names the Roc type).
-pub fn punkType(a: Allocator, roc: []const u8, session: Session) Allocator.Error!?[]const u8 {
+pub fn punkType(a: Allocator, roc: []const u8, session: Session, numbers: Numbers) Allocator.Error!?[]const u8 {
     var lex: Lexer = .{ .src = roc };
-    var t: TypeParser = .{ .a = a, .lex = &lex, .session = session };
+    var t: TypeParser = .{ .a = a, .lex = &lex, .session = session, .numbers = numbers };
     const ty = t.parse() catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Unmapped => return null,
@@ -432,6 +438,9 @@ const TypeParser = struct {
     a: Allocator,
     lex: *Lexer,
     session: Session,
+    numbers: Numbers,
+    /// How many `number` variables are named so far.
+    number_count: usize = 0,
     /// Type variables and what their `where` clause makes of them.
     defaults: std.StringHashMapUnmanaged([]const u8) = .empty,
 
@@ -446,8 +455,8 @@ const TypeParser = struct {
     }
 
     /// `where [a.from_numeral : ..., a.plus : ...]`: a number literal's open
-    /// type is Dec in Roc's REPL (ADR 0033, Consequences), a string literal's
-    /// is Str. Other constraints leave the variable as it is.
+    /// type is `number` or Dec (`Numbers`), a string literal's is Str. Other
+    /// constraints leave the variable as it is.
     fn parseWhere(p: *TypeParser) Bad!void {
         try p.expect("[");
         var depth: usize = 1;
@@ -467,7 +476,14 @@ const TypeParser = struct {
                     const v = t.text[0..dot];
                     const method = t.text[dot + 1 ..];
                     if (std.mem.eql(u8, method, "from_numeral")) {
-                        try p.defaults.put(p.a, v, "Dec");
+                        try p.defaults.put(p.a, v, switch (p.numbers) {
+                            .dec => "Dec",
+                            .variable => blk: {
+                                if (p.defaults.get(v)) |known| if (std.mem.startsWith(u8, known, "number")) break :blk known;
+                                p.number_count += 1;
+                                break :blk if (p.number_count == 1) "number" else try std.fmt.allocPrint(p.a, "number{d}", .{p.number_count});
+                            },
+                        });
                     } else if (std.mem.eql(u8, method, "from_quote")) {
                         if (!p.defaults.contains(v)) try p.defaults.put(p.a, v, "Str");
                     }
@@ -863,7 +879,6 @@ test "punkType maps Roc's types through the fixed table" {
         .{ "I64, Str -> List(Str)", "Int -> Str -> List Str" },
         .{ "(I64 -> I64), List(I64) -> List(I64)", "(Int -> Int) -> List Int -> List Int" },
         .{ "[Circle(Dec)]", "Shape" },
-        .{ "a -> a where [a.from_numeral : Numeral -> Try(a, [InvalidNumeral(Str)]), a.plus : a, a -> a]", "Dec -> Dec" },
         .{ "List(b) where [b.from_numeral : Numeral -> Try(b, [InvalidNumeral(Str)]), b.times : b, b -> b]", "List Dec" },
         .{ "a where [a.from_quote : Str -> Try(a, [BadQuotedBytes(Str)])]", "Str" },
         .{ "List(a)", "List a" },
@@ -872,14 +887,20 @@ test "punkType maps Roc's types through the fixed table" {
         .{ "[Ok(I64)]", "Result Int e" },
     };
     for (cases) |c| {
-        const got = (try punkType(a, c[0], session)) orelse {
+        const got = (try punkType(a, c[0], session, .dec)) orelse {
             std.debug.print("unmapped: {s}\n", .{c[0]});
             return error.TestUnexpectedNull;
         };
         try std.testing.expectEqualStrings(c[1], got);
     }
-    try std.testing.expect(try punkType(a, "Hasher", session) == null);
-    try std.testing.expect(try punkType(a, "[Foo(I64)]", session) == null);
+    try std.testing.expect(try punkType(a, "Hasher", session, .dec) == null);
+    try std.testing.expect(try punkType(a, "[Foo(I64)]", session, .dec) == null);
+    // A function stays polymorphic: `number`, as in Elm.
+    const add_one = "a -> a where [a.from_numeral : Numeral -> Try(a, [InvalidNumeral(Str)]), a.plus : a, a -> a]";
+    try std.testing.expectEqualStrings("number -> number", (try punkType(a, add_one, session, .variable)).?);
+    try std.testing.expectEqualStrings("Dec -> Dec", (try punkType(a, add_one, session, .dec)).?);
+    const two = "a, b -> (a, b) where [a.from_numeral : Numeral -> Try(a, [InvalidNumeral(Str)]), b.from_numeral : Numeral -> Try(b, [InvalidNumeral(Str)])]";
+    try std.testing.expectEqualStrings("number -> number2 -> ( number, number2 )", (try punkType(a, two, session, .variable)).?);
 }
 
 test "punkValue writes Roc's values in punk syntax" {

@@ -10,13 +10,17 @@
 //!     {"entry": "<Roc source>"}   one or more statements, in order
 //!     {"type": "<Roc expression>"} the expression's type; nothing is evaluated
 //!     {"reset": true}             forget every definition
+//!     {"modules": [{"name": "Notes", "source": "<Roc>"}, ...]}
+//!                                 the modules an `import` finds (the
+//!                                 project's, translated); forgets every
+//!                                 definition, as a reset does
 //!
 //! Answers:
 //!
 //!     {"results": [<result>, ...]}  for an entry, one result per statement
 //!     {"type": "<type>"}            for a type request, or
 //!     {"diagnostic": "compile", "message": "<report>"} when it doesn't check
-//!     {"ok": true}                  for a reset
+//!     {"ok": true}                  for a reset or modules
 //!     {"error": "<message>"}        for a request that isn't one of these
 //!
 //! A request line longer than 1 MiB gets an `error` answer, and then the
@@ -37,10 +41,13 @@ const reporting = @import("reporting");
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 
+const Module = struct { name: []const u8, source: []const u8 };
+
 const Request = struct {
     entry: ?[]const u8 = null,
     type: ?[]const u8 = null,
     reset: bool = false,
+    modules: ?[]const Module = null,
 };
 
 /// The longest request line read.
@@ -85,7 +92,7 @@ fn plainReports() reporting.ReportingConfig {
 /// Writes the answer to one request line, without the newline.
 pub fn answer(gpa: Allocator, session: anytype, line: []const u8, report_config: reporting.ReportingConfig, out: *Writer) !void {
     const parsed = std.json.parseFromSlice(Request, gpa, line, .{ .ignore_unknown_fields = true }) catch {
-        return writeError(out, "The request is not a JSON object with \"entry\", \"type\" or \"reset\".");
+        return writeError(out, "The request is not a JSON object with \"entry\", \"type\", \"reset\" or \"modules\".");
     };
     defer parsed.deinit();
     const request = parsed.value;
@@ -100,11 +107,29 @@ pub fn answer(gpa: Allocator, session: anytype, line: []const u8, report_config:
             else => writeError(out, "The session can't name this expression's type."),
         };
     }
+    if (request.modules) |modules| return answerModules(gpa, session, modules, out);
     if (request.reset) {
         session.clear();
         return out.writeAll("{\"ok\":true}");
     }
-    return writeError(out, "The request is not a JSON object with \"entry\", \"type\" or \"reset\".");
+    return writeError(out, "The request is not a JSON object with \"entry\", \"type\", \"reset\" or \"modules\".");
+}
+
+/// Gives the session its virtual modules. `session` is a `*ReplSession`;
+/// its `ModuleSource` is read off `replaceVirtualModules`.
+fn answerModules(gpa: Allocator, session: anytype, modules: []const Module, out: *Writer) !void {
+    const Session = std.meta.Child(@TypeOf(session));
+    const Sources = @typeInfo(@TypeOf(Session.replaceVirtualModules)).@"fn".params[1].type.?;
+    const Source = std.meta.Elem(Sources);
+    const sources = try gpa.alloc(Source, modules.len);
+    defer gpa.free(sources);
+    for (sources, modules) |*source, module| source.* = .{ .name = module.name, .source = module.source };
+    session.replaceVirtualModules(sources) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.DuplicateVirtualModule => return writeError(out, "Two modules have the same name."),
+        error.ReservedVirtualModule => return writeError(out, "A module has a name the REPL reserves."),
+    };
+    return out.writeAll("{\"ok\":true}");
 }
 
 fn answerEntry(gpa: Allocator, session: anytype, entry: []const u8, report_config: reporting.ReportingConfig, out: *Writer) !void {

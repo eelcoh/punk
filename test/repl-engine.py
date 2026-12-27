@@ -82,7 +82,10 @@ crash = only(ask({"entry": '{ crash "boom" }'}))
 expect("a crash", crash, kind="diagnostic", diagnostic="compile")
 if "boom" not in crash.get("message", ""):
     failures.append(f"a crash: expected its message in the report, got {crash!r}")
-expect("a bad request", ask({"what": 1}), error='The request is not a JSON object with "entry", "type" or "reset".')
+expect("a bad request", ask({"what": 1}), error='The request is not a JSON object with "entry", "type", "reset" or "modules".')
+expect("modules", ask({"modules": [{"name": "Twice", "source": "Twice := [].{\n    of = |n| n * 2\n}\n"}]}), ok=True)
+expect("an import of a module", only(ask({"entry": "import Twice"})), kind="definition", definition="import")
+expect("a module's function", only(ask({"entry": "Twice.of(21)"})), kind="value", value="42.0")
 expect("a reset", ask({"reset": True}), ok=True)
 expect("after the reset", only(ask({"entry": "name"})), kind="diagnostic", diagnostic="compile")
 

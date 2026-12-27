@@ -20,6 +20,17 @@ fn main() {
         .unwrap_or_else(|| repo.join("zig-out/bin/punk"));
 
     println!("cargo:rerun-if-env-changed=PUNK");
+    // PUNK is the public bin/punk command. A rebuild can replace the
+    // compiler or change the release without changing the launcher.
+    if punk.ends_with("bin/punk") {
+        let prefix = punk.parent().unwrap().parent().unwrap();
+        for file in ["libexec/punk", "VERSION"] {
+            let path = prefix.join(file);
+            if path.is_file() {
+                println!("cargo:rerun-if-changed={}", path.display());
+            }
+        }
+    }
     println!("cargo:rerun-if-env-changed=PUNK_VERSION_PIN");
     println!("cargo:rerun-if-changed={}", app.display());
     println!(

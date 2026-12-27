@@ -1,6 +1,6 @@
-# ADR 0034: punk-lang Is Its Own Language, with a Replaceable Backend
+# ADR 0034: punk-lang, an Independent Language with a Replaceable Backend
 
-- **Status**: Proposed; awaiting Eelco's acceptance after Claude's review
+- **Status**: Proposed
 - **Context**: [#510](https://github.com/eelcoh/punk/issues/510), horizon 2 direction (2026-12-26), general-purpose goal [#520](https://github.com/eelcoh/punk/issues/520)
 - **Related**: [ADR 0021](0021-keep-roc-as-backend.md) (retain Roc and earn each step out of shadow), [ADR 0029](0029-project-model-and-name-resolution.md) (project model and resolved names), [ADR 0024](0024-query-ir-rendered-by-platform.md) (query IR), [ADR 0028](0028-tui-host-commands-and-jobs.md) (host boundary)
 
@@ -63,15 +63,11 @@ it would compete with useful language and platform work. Rejected.
 3. **Proceed in earned stages.** First propose punk's own type diagnostics,
    then its own typed program IR, then evaluate backend choices. The query
    IR of ADR 0024 is already ours; it is not that whole-program typed IR.
-   Own type diagnostics still require the ADR 0021 amendment's evidence:
-   at least 98% name coverage including structural unions and JSON; four
-   consecutive weeks of agreement on every `main` CI run, over the corpus
-   and conformance split variants, without unexplained differences; and
-   messages at least as precise as back-translated Roc on at least 30
-   must-fail programs, documented in a comparison table. Eelco must then
-   accept a separate decision to leave shadow. This ADR grants no new
-   authority to the checker and does not enable inferred-arity rewrites or
-   relax their separate gates. A typed program IR needs its own design.
+   The [ADR 0021 amendment's conditions for leaving shadow](0021-keep-roc-as-backend.md#the-next-step-out-of-the-shadow)
+   still apply, and leaving shadow still needs its own decision by Eelco.
+   This ADR grants no new authority to the checker and does not enable
+   inferred-arity rewrites or relax their separate gates. A typed program
+   IR needs its own design.
    Backend research belongs to [#50](https://github.com/eelcoh/punk/issues/50);
    retaining Roc or targeting, for example, Zig or C is decided later.
 4. **Broaden what punk programs can do through explicit capabilities.**
@@ -85,11 +81,19 @@ it would compete with useful language and platform work. Rejected.
    capabilities need separate designs under #520. No new capability,
    general FFI, host API or change to ambit's core API is approved here.
 5. **Keep Roc integration contained while we use it.** Continue pinned
-   upstream syncs behind golden and conformance tests. Roc compiler
-   knowledge in `src/punk/` belongs only in `src/punk/roc/`; backend runtime
-   glue stays behind the platform ABI boundary. Tests describe punk
-   behaviour so they can judge another backend. The prohibition on agent
-   actions on `roc-lang/roc` remains unchanged.
+   upstream syncs behind golden and conformance tests. There are two layers:
+
+   - Roc's compiler internals belong under `src/punk/roc/`. The existing
+     `project_cli.zig` import of `roc/project_run.zig` across that boundary
+     is known debt; this docs-only ADR does not change it.
+   - The Roc source emitter is a backend and should be identifiable as one
+     that another backend can replace. Today, Roc language knowledge still
+     runs through `translate.zig`, `elm.zig`, `interface.zig` and other
+     frontend modules. A later typed program IR makes that separation clean.
+
+   Backend runtime glue stays behind the platform ABI boundary. Tests
+   describe punk behaviour so they can judge another backend. The
+   prohibition on agent actions on `roc-lang/roc` remains unchanged.
 
 ## Consequences
 

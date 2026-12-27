@@ -84,6 +84,7 @@ Commands:
   test       Test a project or a .punk file
   fmt        Format .punk files
   fix        Apply the fixes punk check can make by itself
+  repl       Evaluate punk expressions interactively
   review     Summarize an app's capabilities and data policies
   docs       Write Markdown documentation for a package
   diff       Compare the public API of two package versions
@@ -226,6 +227,10 @@ EOF
                 done
             fi
         fi ;;
+    repl)
+        # The punk REPL (ADR 0033); its engine is `libexec/punk repl --json`.
+        shift
+        exec "$prefix/libexec/punk-project" "$compiler" repl "$@" ;;
     fix)
         shift
         # It applies the fixes of `punk check`, warnings too.

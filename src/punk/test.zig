@@ -4004,6 +4004,7 @@ test {
     _ = @import("platforms.zig");
     _ = @import("fix_cli.zig");
     _ = @import("project_cli.zig");
+    _ = @import("repl.zig");
     _ = @import("stdlib.zig");
 }
 

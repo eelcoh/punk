@@ -93,6 +93,8 @@ run_compiler() {
     # `punk repl`'s engine, `libexec/punk repl --json` (ADR 0033): a Roc
     # sync that changes the REPL session fails here before it is pinned.
     python3 -I test/repl-engine.py zig-out
+    # `punk repl` itself, driven over stdin.
+    python3 -I test/repl.py zig-out
     # Every project again with its imports re-aliased and its main module
     # split: names must mean the same (ADR 0029 section 9).
     python3 -I test/conformance.py zig-out/bin/punk

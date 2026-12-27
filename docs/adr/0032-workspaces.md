@@ -227,11 +227,12 @@ and the other a parameter. Thus `GET /scores/latest` wins over
 patterns differing only in capture names. Across units reject any
 same-method overlap, including that pair, because the proxy must be
 able to assign each request to one unit. Reserve the host probes
-`/livez` and `/readyz` (#525, P507) in every unit. Reject patterns that
-can match either path, including `/:id`.
+`/livez` and `/readyz` in every unit (#525, P507). Reject only literal
+patterns equal to a probe path. Parameter patterns such as `/:code`
+are allowed. The host answers probe requests before dispatch, so these
+handlers never receive the reserved paths.
 
-Route
-modules share code through ordinary modules and cannot import each
+Route modules share code through ordinary modules and cannot import each
 other's handlers. A direct call cannot silently become an HTTP request.
 Routes that rely on shared in-memory state or one transaction must stay
 together until that dependency is removed.

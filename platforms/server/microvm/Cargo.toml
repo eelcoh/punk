@@ -14,7 +14,7 @@ name = "punk-microvm"
 path = "src/main.rs"
 
 [dependencies]
-ambit-roc-microvm = { git = "https://github.com/eelcoh/ambit", rev = "d2686aa73966d29f5c4ba4763c6cd7af095c557a" }
+ambit-roc-microvm = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
 
 [profile.release]
 codegen-units = 1

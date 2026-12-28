@@ -123,11 +123,19 @@ pub const Use = struct {
 /// (null: every function of the module). Members are as punk writes them.
 /// `platform` limits an entry to one platform's module, for a module name
 /// two platforms share (`Http`).
-const platform_functions = [_]struct { module: []const u8, member: ?[]const u8, kind: Kind, platform: ?[]const u8 = null }{
+pub const PlatformFunction = struct {
+    module: []const u8,
+    member: ?[]const u8,
+    kind: Kind,
+    platform: ?[]const u8 = null,
+};
+
+pub const platform_functions = [_]PlatformFunction{
     .{ .module = "Clock", .member = null, .kind = .clock },
-    // Where the app runs, for the wall clock (#365).
+    // Where the app runs, for the wall clock (#365), and the server's wall clock (#590).
     .{ .module = "Time", .member = "here", .kind = .clock, .platform = "tui" },
     .{ .module = "Time", .member = "here", .kind = .clock, .platform = "browser" },
+    .{ .module = "Time", .member = "now!", .kind = .clock, .platform = "server" },
     .{ .module = "Random", .member = null, .kind = .random },
     // A new id is made from the time and two random numbers.
     .{ .module = "Uuid", .member = "generate!", .kind = .clock },
@@ -166,6 +174,29 @@ const platform_functions = [_]struct { module: []const u8, member: ?[]const u8, 
     // The tui platform's host commands, by the name they are given.
     .{ .module = "Command", .member = "define", .kind = .command },
     .{ .module = "Command", .member = "job", .kind = .job },
+};
+
+/// An internal building block that exists for the platform's own modules, not
+/// for app code: calling it directly would bypass capability tracking or the
+/// typed wrapper (rule P508, #590).
+pub const BuildingBlock = struct {
+    module: []const u8,
+    member: []const u8,
+    platform: []const u8,
+    instead: []const u8,
+};
+
+pub const platform_building_blocks = [_]BuildingBlock{
+    .{ .module = "Cmd", .member = "fetch", .platform = "browser", .instead = "Platform.Http (`Http.get`, `Http.post`, or `Http.request`)" },
+    .{ .module = "Cmd", .member = "ask", .platform = "browser", .instead = "Platform.Storage (`Storage.get`, `Storage.set`, or `Storage.remove`)" },
+    .{ .module = "Cmd", .member = "zone", .platform = "browser", .instead = "Platform.Time (`Time.here`)" },
+    .{ .module = "Cmd", .member = "zone", .platform = "tui", .instead = "Platform.Time (`Time.here`)" },
+    .{ .module = "Cmd", .member = "page", .platform = "browser", .instead = "Platform.Nav (`Nav.push`, `Nav.replace`, `Nav.back`) or `Cmd.scrollToTop`/`Cmd.scrollTo`" },
+    .{ .module = "Cmd", .member = "work", .platform = "tui", .instead = "Platform.File, Platform.Clock, or Platform.Command (`Command.define`/`Command.job`)" },
+    .{ .module = "Sub", .member = "every", .platform = "browser", .instead = "Platform.Clock (`Clock.every`)" },
+    .{ .module = "Sub", .member = "every", .platform = "tui", .instead = "Platform.Clock (`Clock.every`)" },
+    .{ .module = "Sub", .member = "onFragment", .platform = "browser", .instead = "Platform.Nav (`Nav.onFragment`)" },
+    .{ .module = "Mongo", .member = "runFind!", .platform = "server", .instead = "`Mongo.all!` or `Mongo.first!`" },
 };
 
 // What the code does
@@ -232,10 +263,15 @@ fn platformNames(a: Allocator, items: []const Item) Allocator.Error![]const Plat
             if (std.mem.eql(u8, p, pkg)) break true;
         } else false;
         if (!is_platform) continue;
-        // Element too: its links and images (`checkUrlCall`).
-        const known = std.mem.eql(u8, imp.module, "Element") or for (platform_functions) |f| {
-            if (std.mem.eql(u8, f.module, imp.module)) break true;
-        } else false;
+        // Element too: its links and images (`checkUrlCall`), plus modules with
+        // refused internal building blocks (`Cmd`, `Sub`, `Mongo`).
+        const known = std.mem.eql(u8, imp.module, "Element") or
+            (for (platform_functions) |f| {
+                if (std.mem.eql(u8, f.module, imp.module)) break true;
+            } else false) or
+            (for (platform_building_blocks) |b| {
+                if (std.mem.eql(u8, b.module, imp.module)) break true;
+            } else false);
         if (!known) continue;
         try out.append(a, .{ .name = imp.alias, .module = imp.module, .member = null, .alias = imp.alias });
         const list = imp.exposing orelse continue;
@@ -275,6 +311,16 @@ const Walker = struct {
 
     fn ident(w: *Walker, name: []const u8) Error!void {
         const resolved = w.resolvePlatform(name) orelse return;
+        for (platform_building_blocks) |b| {
+            if (!std.mem.eql(u8, b.module, resolved.module)) continue;
+            if (!std.mem.eql(u8, b.member, resolved.member)) continue;
+            if (resolved.platform) |rp| if (!std.mem.eql(u8, b.platform, rp)) continue;
+            return w.e.errAtRule(name, .platform_building_block, try std.fmt.allocPrint(
+                w.e.a,
+                "`{s}.{s}` is an internal platform building block and cannot be called from app code; use {s} instead",
+                .{ b.module, b.member, b.instead },
+            ));
+        }
         for (platform_functions) |f| {
             if (!std.mem.eql(u8, f.module, resolved.module)) continue;
             if (f.member) |m| if (!std.mem.eql(u8, m, resolved.member)) continue;
@@ -2052,3 +2098,257 @@ pub fn validProbePath(path: []const u8) bool {
     while (parts.next()) |part| if (std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..")) return false;
     return true;
 }
+
+const CapabilityException = struct {
+    platform: []const u8,
+    module: []const u8,
+    member: []const u8,
+    reason: []const u8,
+};
+
+/// Exposed platform functions whose signature has `=>` or returns `Cmd`/`Sub`
+/// that intentionally require no `[capabilities]` entry (every entry must give
+/// its reason; audited by the completeness test below, #590).
+const capability_exceptions = [_]CapabilityException{
+    // cli: own terminal streams and explicitly supplied environment settings
+    .{ .platform = "cli", .module = "Stdout", .member = "line!", .reason = "cli writes to its own stdout" },
+    .{ .platform = "cli", .module = "Stdout", .member = "write!", .reason = "cli writes to its own stdout" },
+    .{ .platform = "cli", .module = "Stderr", .member = "line!", .reason = "cli writes to its own stderr" },
+    .{ .platform = "cli", .module = "Stdin", .member = "line!", .reason = "cli reads from its own stdin" },
+    .{ .platform = "cli", .module = "Stdin", .member = "readAll!", .reason = "cli reads from its own stdin" },
+    .{ .platform = "cli", .module = "Env", .member = "get!", .reason = "reads explicitly supplied settings/env" },
+    // server: request/dependency plumbing, secrets from settings, and simulation tests
+    .{ .platform = "server", .module = "Http", .member = "recover!", .reason = "request handler error-handling plumbing" },
+    .{ .platform = "server", .module = "Http", .member = "with!", .reason = "request dependency plumbing" },
+    .{ .platform = "server", .module = "Http", .member = "with2!", .reason = "request dependency plumbing" },
+    .{ .platform = "server", .module = "Http", .member = "with3!", .reason = "request dependency plumbing" },
+    .{ .platform = "server", .module = "Need", .member = "custom", .reason = "request dependency builder plumbing" },
+    .{ .platform = "server", .module = "Need", .member = "run!", .reason = "request dependency runner plumbing" },
+    .{ .platform = "server", .module = "Secret", .member = "signHmacSha256!", .reason = "operates on a Secret already granted via settings" },
+    .{ .platform = "server", .module = "Secret", .member = "verifyHmacSha256!", .reason = "operates on a Secret already granted via settings" },
+    .{ .platform = "server", .module = "Sim", .member = "request!", .reason = "simulation tests only" },
+    .{ .platform = "server", .module = "Sim", .member = "together!", .reason = "simulation tests only" },
+    .{ .platform = "server", .module = "Sim", .member = "advance!", .reason = "simulation tests only" },
+    .{ .platform = "server", .module = "Sim", .member = "down!", .reason = "simulation tests only" },
+    .{ .platform = "server", .module = "Sim", .member = "up!", .reason = "simulation tests only" },
+    .{ .platform = "server", .module = "Sim", .member = "httpReply!", .reason = "simulation tests only" },
+    .{ .platform = "server", .module = "Sim", .member = "hasSecretHeader!", .reason = "simulation tests only" },
+    .{ .platform = "server", .module = "Sim", .member = "equal!", .reason = "simulation tests only" },
+    .{ .platform = "server", .module = "Sim", .member = "check!", .reason = "simulation tests only" },
+    .{ .platform = "server", .module = "Sim", .member = "seed!", .reason = "simulation tests only" },
+    .{ .platform = "server", .module = "Sim", .member = "migrate!", .reason = "simulation tests only" },
+    .{ .platform = "server", .module = "Sim", .member = "sql!", .reason = "simulation tests only" },
+    .{ .platform = "server", .module = "Sim", .member = "signedToken!", .reason = "simulation tests only" },
+    // tui: pure Cmd/Sub combinators, UI focus/quit/timer-delay, and Command runners whose names are checked at define/job
+    .{ .platform = "tui", .module = "Cmd", .member = "none", .reason = "no-op command" },
+    .{ .platform = "tui", .module = "Cmd", .member = "quit", .reason = "exits the app's own terminal UI" },
+    .{ .platform = "tui", .module = "Cmd", .member = "focus", .reason = "moves focus inside the app's own UI" },
+    .{ .platform = "tui", .module = "Cmd", .member = "scrollToTop", .reason = "scrolls the app's own UI" },
+    .{ .platform = "tui", .module = "Cmd", .member = "scrollTo", .reason = "scrolls the app's own UI" },
+    .{ .platform = "tui", .module = "Cmd", .member = "blur", .reason = "clears focus inside the app's own UI" },
+    .{ .platform = "tui", .module = "Cmd", .member = "batch", .reason = "combines commands without adding capabilities" },
+    .{ .platform = "tui", .module = "Cmd", .member = "after", .reason = "relative delay returning a fixed message (exposes no wall-clock time)" },
+    .{ .platform = "tui", .module = "Cmd", .member = "map", .reason = "maps command messages without adding capabilities" },
+    .{ .platform = "tui", .module = "Cmd", .member = "cancel", .reason = "cancels an existing job by key; starts no new host work" },
+    .{ .platform = "tui", .module = "Sub", .member = "none", .reason = "empty subscription" },
+    .{ .platform = "tui", .module = "Sub", .member = "batch", .reason = "combines subscriptions without adding capabilities" },
+    .{ .platform = "tui", .module = "Sub", .member = "onKey", .reason = "listens to terminal keyboard input" },
+    .{ .platform = "tui", .module = "Sub", .member = "onPaste", .reason = "listens to terminal paste input" },
+    .{ .platform = "tui", .module = "Sub", .member = "onResize", .reason = "listens to terminal resize events" },
+    .{ .platform = "tui", .module = "Sub", .member = "map", .reason = "maps subscription messages without adding capabilities" },
+    .{ .platform = "tui", .module = "Command", .member = "run", .reason = "runs a Command whose host name is recorded at Command.define" },
+    .{ .platform = "tui", .module = "Command", .member = "start", .reason = "starts a Command.Job whose host name is recorded at Command.job" },
+    .{ .platform = "tui", .module = "Command", .member = "cancel", .reason = "cancels an existing job by key; starts no new host work" },
+    // browser: pure Cmd/Sub combinators, DOM focus/scroll, keyboard input, and intra-document fragment routing
+    .{ .platform = "browser", .module = "Cmd", .member = "none", .reason = "no-op command" },
+    .{ .platform = "browser", .module = "Cmd", .member = "focus", .reason = "moves focus inside the page" },
+    .{ .platform = "browser", .module = "Cmd", .member = "scrollToTop", .reason = "scrolls the page" },
+    .{ .platform = "browser", .module = "Cmd", .member = "scrollTo", .reason = "scrolls an element into view inside the page" },
+    .{ .platform = "browser", .module = "Cmd", .member = "blur", .reason = "clears focus inside the page" },
+    .{ .platform = "browser", .module = "Cmd", .member = "batch", .reason = "combines commands without adding capabilities" },
+    .{ .platform = "browser", .module = "Cmd", .member = "map", .reason = "maps command messages without adding capabilities" },
+    .{ .platform = "browser", .module = "Sub", .member = "none", .reason = "empty subscription" },
+    .{ .platform = "browser", .module = "Sub", .member = "batch", .reason = "combines subscriptions without adding capabilities" },
+    .{ .platform = "browser", .module = "Sub", .member = "onKey", .reason = "listens to page keyboard input" },
+    .{ .platform = "browser", .module = "Sub", .member = "map", .reason = "maps subscription messages without adding capabilities" },
+    .{ .platform = "browser", .module = "Nav", .member = "onFragment", .reason = "reads the page's own URL fragment (never leaves the document)" },
+    .{ .platform = "browser", .module = "Nav", .member = "push", .reason = "writes the page's own URL fragment (never leaves the document)" },
+    .{ .platform = "browser", .module = "Nav", .member = "replace", .reason = "replaces the page's own URL fragment (never leaves the document)" },
+    .{ .platform = "browser", .module = "Nav", .member = "back", .reason = "navigates browser history within the page" },
+};
+
+fn rocSnakeToPunkCamel(a: Allocator, snake: []const u8) Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var up = false;
+    for (snake) |c| {
+        if (c == '_') {
+            up = true;
+            continue;
+        }
+        try out.append(a, if (up) std.ascii.toUpper(c) else c);
+        up = false;
+    }
+    return out.items;
+}
+
+fn containsTypeName(haystack: []const u8, word: []const u8) bool {
+    var i: usize = 0;
+    while (std.mem.findPos(u8, haystack, i, word)) |at| : (i = at + word.len) {
+        const left_ok = at == 0 or (!std.ascii.isAlphanumeric(haystack[at - 1]) and haystack[at - 1] != '_' and haystack[at - 1] != '.');
+        const right = at + word.len;
+        const right_ok = right == haystack.len or (!std.ascii.isAlphanumeric(haystack[right]) and haystack[right] != '_' and haystack[right] != '.');
+        if (left_ok and right_ok) return true;
+    }
+    return false;
+}
+
+/// True when a Roc type signature is effectful (`=>`) or returns `Cmd`/`Sub`.
+fn isEffectfulOrTeaSig(sig: []const u8) bool {
+    if (std.mem.find(u8, sig, "=>") != null) return true;
+    // Find the last top-level `->` to inspect the return type.
+    var depth: usize = 0;
+    var last_arrow: ?usize = null;
+    var i: usize = 0;
+    while (i + 1 < sig.len) : (i += 1) {
+        switch (sig[i]) {
+            '(', '[', '{' => depth += 1,
+            ')', ']', '}' => if (depth > 0) {
+                depth -= 1;
+            },
+            '-' => if (depth == 0 and sig[i + 1] == '>') {
+                last_arrow = i + 2;
+                i += 1;
+            },
+            else => {},
+        }
+    }
+    const ret = if (last_arrow) |pos| sig[pos..] else return false;
+    return containsTypeName(ret, "Cmd") or containsTypeName(ret, "Sub");
+}
+
+fn isAccountedFor(platform: []const u8, module: []const u8, punk_member: []const u8) bool {
+    for (platform_functions) |f| {
+        if (!std.mem.eql(u8, f.module, module)) continue;
+        if (f.member) |m| if (!std.mem.eql(u8, m, punk_member)) continue;
+        if (f.platform) |p| if (!std.mem.eql(u8, p, platform)) continue;
+        return true;
+    }
+    for (platform_building_blocks) |b| {
+        if (std.mem.eql(u8, b.platform, platform) and std.mem.eql(u8, b.module, module) and std.mem.eql(u8, b.member, punk_member)) return true;
+    }
+    for (capability_exceptions) |ex| {
+        if (std.mem.eql(u8, ex.platform, platform) and std.mem.eql(u8, ex.module, module) and std.mem.eql(u8, ex.member, punk_member)) return true;
+    }
+    return false;
+}
+
+test "capabilities: every effectful or Cmd/Sub platform function is accounted for (#590)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+
+    // Sanity check: a brand-new unrecorded effectful function must fail the check.
+    try std.testing.expect(!isAccountedFor("server", "Time", "untrackedNow!"));
+    for (capability_exceptions) |ex| try std.testing.expect(ex.reason.len > 0);
+
+    var seen_exceptions = try a.alloc(bool, capability_exceptions.len);
+    @memset(seen_exceptions, false);
+    var seen_blocks = try a.alloc(bool, platform_building_blocks.len);
+    @memset(seen_blocks, false);
+
+    var platforms_dir = try std.Io.Dir.cwd().openDir(io, "platforms", .{ .iterate = true });
+    defer platforms_dir.close(io);
+    var dir_it = platforms_dir.iterate();
+    var uncovered: usize = 0;
+    var checked_platforms: usize = 0;
+    while (try dir_it.next(io)) |entry| {
+        if (entry.kind != .directory) continue;
+        const platform = try a.dupe(u8, entry.name);
+        const main_path = try std.fmt.allocPrint(a, "platforms/{s}/main.roc", .{platform});
+        const main_src = std.Io.Dir.cwd().readFileAlloc(io, main_path, a, .limited(1 << 20)) catch continue;
+        checked_platforms += 1;
+        const exp_at = std.mem.find(u8, main_src, "exposes [") orelse continue;
+        const exp_close = std.mem.findScalarPos(u8, main_src, exp_at, ']') orelse return error.TestUnexpectedResult;
+        var mod_it = std.mem.tokenizeAny(u8, main_src[exp_at + "exposes [".len .. exp_close], ", \t\r\n");
+        while (mod_it.next()) |module| {
+            const mod_path = try std.fmt.allocPrint(a, "platforms/{s}/{s}.roc", .{ platform, module });
+            const mod_src = try std.Io.Dir.cwd().readFileAlloc(io, mod_path, a, .limited(1 << 20));
+            var lines: std.ArrayList([]const u8) = .empty;
+            var lit = std.mem.splitScalar(u8, mod_src, '\n');
+            while (lit.next()) |line| try lines.append(a, std.mem.trimEnd(u8, line, "\r"));
+
+            var header = false;
+            var inside = false;
+            var li: usize = 0;
+            while (li < lines.items.len) : (li += 1) {
+                const line = lines.items[li];
+                if (!inside and std.mem.startsWith(u8, line, module)) {
+                    const after = line[module.len..];
+                    if (after.len > 0 and (after[0] == ' ' or after[0] == '(' or after[0] == ':')) {
+                        if (std.mem.find(u8, after, ":=") != null or std.mem.find(u8, after, "::") != null) {
+                            header = true;
+                        }
+                    }
+                }
+                if (header and !inside) {
+                    if (std.mem.endsWith(u8, std.mem.trimEnd(u8, line, " \t"), ".{")) inside = true;
+                    continue;
+                }
+                if (!inside) continue;
+                if (std.mem.startsWith(u8, line, "}")) break;
+                if (!std.mem.startsWith(u8, line, "    ") or line.len <= 4 or !std.ascii.isLower(line[4])) continue;
+                // Parse `    name : sig` (4-space indented member signature).
+                var k: usize = 4;
+                while (k < line.len and (std.ascii.isAlphanumeric(line[k]) or line[k] == '_' or line[k] == '!')) k += 1;
+                const roc_name = line[4..k];
+                var rest = std.mem.trimStart(u8, line[k..], " \t");
+                if (!std.mem.startsWith(u8, rest, ":")) continue;
+                rest = std.mem.trimStart(u8, rest[1..], " \t");
+                var sig: std.ArrayList(u8) = .empty;
+                try sig.appendSlice(a, rest);
+                while (li + 1 < lines.items.len) {
+                    const next = lines.items[li + 1];
+                    const trimmed = std.mem.trim(u8, next, " \t");
+                    if (trimmed.len == 0 or std.mem.startsWith(u8, next, "}") or std.mem.startsWith(u8, next, "    #")) break;
+                    if (std.mem.startsWith(u8, next, "    ") and next.len > 4 and (std.ascii.isAlphanumeric(next[4]) or next[4] == '_')) break;
+                    try sig.append(a, ' ');
+                    try sig.appendSlice(a, trimmed);
+                    li += 1;
+                }
+                if (std.mem.endsWith(u8, roc_name, "_host!")) continue;
+                if (!isEffectfulOrTeaSig(sig.items)) continue;
+                const punk_name = try rocSnakeToPunkCamel(a, roc_name);
+                for (capability_exceptions, 0..) |ex, idx| {
+                    if (std.mem.eql(u8, ex.platform, platform) and std.mem.eql(u8, ex.module, module) and std.mem.eql(u8, ex.member, punk_name)) {
+                        seen_exceptions[idx] = true;
+                    }
+                }
+                for (platform_building_blocks, 0..) |b, idx| {
+                    if (std.mem.eql(u8, b.platform, platform) and std.mem.eql(u8, b.module, module) and std.mem.eql(u8, b.member, punk_name)) {
+                        seen_blocks[idx] = true;
+                    }
+                }
+                if (!isAccountedFor(platform, module, punk_name)) {
+                    std.debug.print("uncovered platform function: {s}/{s}.{s} : {s}\n", .{ platform, module, punk_name, sig.items });
+                    uncovered += 1;
+                }
+            }
+        }
+    }
+    try std.testing.expect(checked_platforms >= 4);
+    try std.testing.expectEqual(@as(usize, 0), uncovered);
+    for (capability_exceptions, 0..) |ex, idx| {
+        if (!seen_exceptions[idx]) {
+            std.debug.print("stale capability exception: {s}/{s}.{s}\n", .{ ex.platform, ex.module, ex.member });
+            return error.TestUnexpectedResult;
+        }
+    }
+    for (platform_building_blocks, 0..) |b, idx| {
+        if (!seen_blocks[idx]) {
+            std.debug.print("stale building block entry: {s}/{s}.{s}\n", .{ b.platform, b.module, b.member });
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+

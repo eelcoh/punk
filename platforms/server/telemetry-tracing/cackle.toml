@@ -1,6 +1,7 @@
-# No environment, filesystem, network or process APIs in the runtime path.
-# Callers supply the writer and authorized recorder; this crate cannot start
-# an exporter or obtain endpoint/authentication settings itself.
+# No filesystem, network or process APIs in the runtime path. The helper
+# itself has no environment permission; the fmt dependency reads NO_COLOR
+# when its default layer is constructed (see its narrowly scoped grant below).
+# Callers supply the writer and authorized recorder.
 [common]
 version = 2
 import_std = ["fs", "net", "process", "env", "terminate"]
@@ -9,7 +10,7 @@ import_std = ["fs", "net", "process", "env", "terminate"]
 kind = "Bubblewrap"
 
 # Registry/thread-local storage, atomics and formatting dependencies. Same
-# unsafe allowance as ambit's existing fmt logger, without runtime env/fs grants.
+# unsafe allowance as ambit's existing fmt logger.
 [pkg.lazy_static]
 allow_unsafe = true
 [pkg.log]
@@ -32,6 +33,10 @@ allow_unsafe = true
 allow_unsafe = true
 [pkg.tracing-subscriber]
 allow_unsafe = true
+# fmt_layer.rs Layer::default reads NO_COLOR once before with_ansi overrides it.
+# Retain the existing ANSI-capable fmt logger. Only this dependency receives
+# the env API class (cackle cannot restrict it to one variable); no fs grant.
+allow_apis = ["env"]
 
 # Build-time proc macros only; no runtime APIs granted.
 [pkg.proc-macro2]

@@ -26,7 +26,7 @@ What each program built here contains, and what runs while it's built. Generated
 | tracing | 0.1.44 | crates.io | 6,832 | unsafe | - |
 | tracing-core | 0.1.36 | crates.io | 5,617 | unsafe | - |
 | tracing-log | 0.2.0 | crates.io | 1,303 | unsafe | - |
-| tracing-subscriber | 0.3.23 | crates.io | 21,069 | unsafe | - |
+| tracing-subscriber | 0.3.23 | crates.io | 21,069 | unsafe, env | - |
 
 | build time | version | from | lines | may use |
 |---|---|---|--:|---|
@@ -56,7 +56,7 @@ What each program built here contains, and what runs while it's built. Generated
 | tracing | 0.1.44 | crates.io | 6,832 | unsafe | - |
 | tracing-core | 0.1.36 | crates.io | 5,617 | unsafe | - |
 | tracing-log | 0.2.0 | crates.io | 1,303 | unsafe | - |
-| tracing-subscriber | 0.3.23 | crates.io | 21,069 | unsafe | - |
+| tracing-subscriber | 0.3.23 | crates.io | 21,069 | unsafe, env | - |
 
 | build time | version | from | lines | may use |
 |---|---|---|--:|---|

@@ -76,9 +76,14 @@ ambit stage include this crate.
 Dependencies are the two in-tree telemetry crates plus the tracing facade and
 subscriber already used by ambit's logger. The separate lockfile uses
 `pin-project-lite` 0.2.19; 0.2.18 in older host lockfiles is yanked. Those other
-lockfiles are unchanged here. The cackle policy grants no runtime environment,
-filesystem, network or process APIs to this crate or its dependencies; proc
-macro tooling retains its build-time permissions. The generated attack-surface
+lockfiles are unchanged here. The cackle policy grants no runtime environment
+APIs to this helper or its telemetry dependencies, and no filesystem, network
+or process APIs to any runtime dependency. The fmt dependency receives `env`
+because `Layer::default` reads `NO_COLOR` once before the explicit ANSI override;
+cackle grants that API class to the package and cannot limit it to one variable.
+This preserves the existing ANSI-capable fmt logger. Endpoint and authentication
+settings remain supplied by host startup. Proc macro tooling retains its
+build-time permissions. The generated attack-surface
 report records both Linux and Hermit graphs.
 
 This slice changes no generated host, so no `oldest_host` bump or language API

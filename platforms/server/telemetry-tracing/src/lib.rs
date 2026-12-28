@@ -37,7 +37,8 @@ impl Telemetry {
 
     /// Existing INFO-level fmt output, with trace/span IDs prefixed only when
     /// an event belongs to a typed boundary. Hermit callers select ansi=false.
-    /// No environment reads, global installation or worker start happen here.
+    /// The fmt constructor reads NO_COLOR before the explicit ANSI override.
+    /// No endpoint/auth settings, global installation or worker start here.
     pub fn subscriber<W>(&self, writer: W, ansi: bool) -> impl Subscriber + Send + Sync
     where
         W: for<'a> MakeWriter<'a> + Send + Sync + 'static,

@@ -724,7 +724,10 @@ fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manif
         // Zig 0.17.1's process replacement honors its cwd option on Darwin only.
         try std.process.setCurrentPath(io, host_dir);
         const argv: []const []const u8 = if (offline) &.{ "cargo", "test", "--locked", "--offline" } else &.{ "cargo", "test" };
-        return std.process.replace(io, .{ .argv = argv, .environ_map = env });
+        return switch (std.process.replace(io, .{ .argv = argv, .environ_map = env })) {
+            error.FileNotFound => noCargo("test"),
+            else => |err| err,
+        };
     }
     const path = if (command == .build) try outputPath(arena, io, manifest) else null;
     const executable = try buildHost(init, host, manifest, host_manifest, host_dir, offline);
@@ -809,6 +812,15 @@ const CargoMessage = struct {
     target: ?struct { kind: []const []const u8 } = null,
 };
 
+fn noCargo(verb: []const u8) noreturn {
+    fail(
+        \\cargo is not on PATH, and punk needs it to {s} the app's Rust host (.punk/host).
+        \\Install Rust from https://rustup.rs. Is it installed already? Then add it to PATH:
+        \\
+        \\    . "${{CARGO_HOME:-$HOME/.cargo}}/env"
+    , .{verb});
+}
+
 fn buildHost(init: std.process.Init, host: Host, manifest: capabilities.Manifest, host_manifest: []const u8, host_dir: []const u8, offline: bool) ![]const u8 {
     const arena = init.arena.allocator();
     const io = init.io;
@@ -823,7 +835,7 @@ fn buildHost(init: std.process.Init, host: Host, manifest: capabilities.Manifest
         .stdout = .pipe,
         .stderr = .pipe,
     }) catch |err| switch (err) {
-        error.FileNotFound => fail("this platform needs cargo on PATH", .{}),
+        error.FileNotFound => noCargo("build"),
         else => return err,
     };
     defer cargo.kill(io);

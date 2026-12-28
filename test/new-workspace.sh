@@ -61,6 +61,18 @@ for member in apps/server apps/browser libs/contract; do
     done
 done
 
+# Without Rust, the server says what it needs, and the other members still run.
+mkdir "$work/no-rust"
+for tool in sh dirname sed cat uname readlink basename grep awk tr; do
+    ln -s "$(command -v "$tool")" "$work/no-rust/$tool"
+done
+for command in test build; do
+    ! PATH="$work/no-rust" "$punk" $command > "$work/out" 2>&1 || fail "punk $command passed without cargo"
+    grep -qF "cargo is not on PATH, and punk needs it to $command" "$work/out" || fail "punk $command without cargo: $(cat "$work/out")"
+    grep -q '^── apps/browser$' "$work/out" || fail "punk $command stopped at the server: $(cat "$work/out")"
+    grep -qx "punk $command failed in apps/server" "$work/out" || fail "punk $command without cargo, another member failed: $(cat "$work/out")"
+done
+
 # A change in the contract: the old record stops the build, and with the new
 # one the server is built again, although nothing in its own folder changed.
 grep -aq matchId apps/server/build/server || fail "the server doesn't have the contract's JSON"

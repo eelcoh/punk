@@ -1,0 +1,41 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+show : Result _ _ -> Str
+show result =
+    case result of
+        Ok v ->
+            "Ok ${Str.inspect v}"
+
+        Err Overflow ->
+            "Err Overflow"
+
+        Err DivByZero ->
+            "Err DivByZero"
+
+        Err OutOfRange ->
+            "Err OutOfRange"
+
+
+main! _ =
+    -- Checked arithmetic on bounded widths (U64 never passes through I64)
+    Stdout.line! "I8 add: ${show (100 |> I8.checkedAdd 27)} / ${show (127 |> I8.checkedAdd 1)}"
+    Stdout.line! "I8 div/rem: ${show (I8.lowest |> I8.checkedDiv -1)} / ${show (I8.lowest |> I8.checkedRem -1)}"
+    Stdout.line! "U8 sub/div: ${show (0 |> U8.checkedSub 1)} / ${show (5 |> U8.checkedDiv 0)}"
+    Stdout.line! "U64 high: ${show ((U64.highest - 1) |> U64.checkedAdd 1)} / ${show (U64.highest |> U64.checkedAdd 1)}"
+    Stdout.line! "I128 min%-1: ${show (I128.lowest |> I128.checkedRem -1)}"
+
+    -- Shifts (count U8 first; edges 0, bits-1, and bits)
+    Stdout.line! "I8 shl: ${show (1 |> I8.checkedShiftLeft 6)} / ${show (1 |> I8.checkedShiftLeft 7)} / ${show (0 |> I8.checkedShiftLeft 8)}"
+    Stdout.line! "I8 shr/zf: ${show (-128 |> I8.checkedShiftRight 7)} / ${show (-128 |> I8.checkedShiftRightZf 7)}"
+    Stdout.line! "U64 shl: ${show (1 |> U64.checkedShiftLeft 63)} / ${show (2 |> U64.checkedShiftLeft 63)} / ${show (0 |> U64.checkedShiftLeft 64)}"
+
+    -- Exact, range-checked conversions (width <-> width, int <-> float)
+    Stdout.line! "U64->I64: ${show (U64.checkedToI64 9223372036854775807)} / ${show (U64.checkedToI64 9223372036854775808)}"
+    Stdout.line! "I64->U64: ${show (I64.checkedToU64 0)} / ${show (I64.checkedToU64 -1)}"
+    Stdout.line! "I64->F64: ${show (I64.checkedToF64 9007199254740992)} / ${show (I64.checkedToF64 9007199254740993)}"
+    Stdout.line! "F64->I64: ${show (F64.checkedToI64 -42.0)} / ${show (F64.checkedToI64 1.5)} / ${show (F64.checkedToI64 F64.nan)}"
+    Stdout.line! "Float->Int: ${show (Float.checkedToInt 7.0)} / ${show (Float.checkedToInt 1.5)}"
+    Stdout.line! "I32->F32: ${show (I32.checkedToF32 16777216)} / ${show (I32.checkedToF32 16777217)}"

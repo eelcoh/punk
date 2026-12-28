@@ -66,8 +66,8 @@ unlabelled host counters. Lookup and histogram updates have fixed upper bounds.
 `encode_metrics` serializes an immutable cumulative snapshot as
 `ExportMetricsServiceRequest`, for `POST /v1/metrics`. Collection never resets
 the counters, so a failed export does not lose its interval. The host must
-serialize updates with a brief non-I/O mutex, clone a snapshot, then release
-the mutex before encoding or network I/O; this pure crate installs no locks
+serialize updates with a brief non-I/O mutex, copy into a preallocated snapshot
+using `clone_from`, then release the mutex before encoding or network I/O; this pure crate installs no locks
 or exporter. Keep snapshot end timestamps non-decreasing and the start
 constant for the process lifetime. Counts saturate at `i64::MAX` because
 OTLP sum `asInt` is signed. A saturated histogram stops accepting whole
@@ -112,8 +112,10 @@ the crate's ACL and attack-surface report.
 
 The production host does not link this crate yet. This slice exposes no new
 `punk.toml` setting or `.punk` API and changes no generated host, so it needs
-no `oldest_host` bump. The bounded queue, subscriber/log correlation, authorized transport, configuration/egress,
-host-boundary instrumentation, no-op measurements and Hermit end-to-end
-export remain implementation steps on #331. The real-Collector test here
+no `oldest_host` bump. The bounded worker/queue and snapshot scheduling live in
+[`telemetry-runtime`](../telemetry-runtime/README.md). Production host wiring,
+subscriber/log correlation, authorized transport, configuration/egress,
+host-boundary instrumentation, no-op measurements and Hermit end-to-end export
+remain implementation steps on #331. The real-Collector test here
 proves trace and metric wire compatibility; full acceptance additionally
 requires traces and metrics from a running punk server.

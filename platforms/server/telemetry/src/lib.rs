@@ -11,6 +11,8 @@ extern crate alloc;
 use alloc::{format, string::String};
 use core::fmt::{self, Write};
 
+pub mod metrics;
+
 pub const MAX_BATCH_SPANS: usize = 2048;
 pub const MAX_PAYLOAD_BYTES: usize = 2 * 1024 * 1024;
 
@@ -402,7 +404,7 @@ fn encode_span(out: &mut Json, span: &Span) -> fmt::Result {
             out.write_char(',')?;
             int_attribute(out, "http.response.status_code", u64::from(status.0))?;
             // Matching lives in punk code. ADR 0031 omits http.route on spans;
-            // the future metric aggregator uses UNMATCHED until #224.
+            // the metric aggregator uses UNMATCHED until #224.
         }
         Operation::Database {
             system,

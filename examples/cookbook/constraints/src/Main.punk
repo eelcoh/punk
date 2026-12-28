@@ -59,11 +59,33 @@ expect clampAdd 10 3 4 == 10
 
 
 expect
-    f : Float
-    f =
-        clampAdd 0.0 1.5 2.5
+    x : Float
+    x =
+        1.5
 
-    f == 4.0
+    y : Float
+    y =
+        2.5
+
+    has x [0.5, x]
+        && List.length (unique [x, y, x]) == 2
+        && largest x y == y
+        && clampAdd 0.0 x y == 4.0
+
+
+expect
+    x : F32
+    x =
+        1.5
+
+    y : F32
+    y =
+        2.5
+
+    has x [0.5, x]
+        && List.length (unique [x, y, x]) == 2
+        && largest x y == y
+        && clampAdd 0.0 x y == 4.0
 
 
 expect

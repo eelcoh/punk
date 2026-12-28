@@ -24,9 +24,9 @@ pub const source =
     \\identity : a -> a
     \\always : a -> b -> a
     \\not : Bool -> Bool
-    \\compare : a -> a -> Order
-    \\min : number -> number -> number
-    \\max : number -> number -> number
+    \\compare : comparable -> comparable -> Order
+    \\min : comparable -> comparable -> comparable
+    \\max : comparable -> comparable -> comparable
     \\abs : number -> number
     \\negate : number -> number
     \\modBy : Int -> Int -> Int
@@ -38,6 +38,9 @@ pub const source =
     \\truncate : Float -> Int
     \\sqrt : Float -> Float
     \\clamp : number -> number -> number -> number
+    \\
+    \\-- module Basics
+    \\compare : comparable -> comparable -> Order
     \\
     \\-- module List
     \\map : (a -> b) -> List a -> List b
@@ -55,8 +58,8 @@ pub const source =
     \\len : List a -> U64
     \\isEmpty : List a -> Bool
     \\reverse : List a -> List a
-    \\member : a -> List a -> Bool
-    \\contains : List a -> a -> Bool
+    \\member : equatable -> List equatable -> Bool
+    \\contains : List equatable -> equatable -> Bool
     \\all : (a -> Bool) -> List a -> Bool
     \\any : (a -> Bool) -> List a -> Bool
     \\countIf : (a -> Bool) -> List a -> U64
@@ -70,10 +73,10 @@ pub const source =
     \\drop : Int -> List a -> List a
     \\sum : List number -> number
     \\product : List number -> number
-    \\maximum : List a -> Maybe a
-    \\minimum : List a -> Maybe a
-    \\sort : List a -> List a
-    \\sortBy : (a -> b) -> List a -> List a
+    \\maximum : List comparable -> Maybe comparable
+    \\minimum : List comparable -> Maybe comparable
+    \\sort : List comparable -> List comparable
+    \\sortBy : (a -> comparable) -> List a -> List a
     \\sortWith : (a -> a -> Order) -> List a -> List a
     \\range : Int -> Int -> List Int
     \\repeat : Int -> a -> List a
@@ -107,8 +110,8 @@ pub const source =
     \\dropIf : (a -> Bool) -> Iter a -> Iter a
     \\sum : Iter number -> number
     \\product : Iter number -> Result number e
-    \\min : Iter a -> Result a e
-    \\max : Iter a -> Result a e
+    \\min : Iter comparable -> Result comparable e
+    \\max : Iter comparable -> Result comparable e
     \\lenIfKnown : Iter a -> Result U64 e
     \\take : Int -> Iter a -> Iter a
     \\takeFirst : U64 -> Iter a -> Iter a

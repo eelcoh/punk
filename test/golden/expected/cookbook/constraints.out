@@ -1,0 +1,6 @@
+sorted: 1.2, 1.10, 2.0
+newest: 2.0, oldest: 1.2
+has 1.2: True
+largest: 1.10
+clampAdd: 7
+exit 0

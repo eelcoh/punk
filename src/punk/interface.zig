@@ -78,6 +78,9 @@ pub const Interface = struct {
     /// and its imports declare, at any depth. The app's `mongo.json` holds
     /// them all.
     collections: []const mongo_schema.Collection = &.{},
+    /// The custom type of this module made `comparable` by exposing
+    /// `compare : T -> T -> Order` (ADR 0035), or null.
+    comparable_type: ?[]const u8 = null,
     /// Set when reading the module led back to a module that was already
     /// being read: the message of the import cycle (P707), which the
     /// importing module reports.

@@ -107,8 +107,8 @@ const helpers = std.StaticStringMap(Helper).initComptime(.{
     .{ "List.range", Helper{ .name = "punk_list_range", .arity = 2, .def = "punk_list_range = |a, b| List.from_iter(I64.to(a, b))" } },
     .{ "List.head", Helper{ .name = "punk_list_head", .arity = 1, .def = "punk_list_head = |xs| match List.first(xs) { Ok(x) => Just(x), Err(_) => Nothing }" } },
     .{ "List.tail", Helper{ .name = "punk_list_tail", .arity = 1, .def = "punk_list_tail = |xs| if List.is_empty(xs) { Nothing } else { Just(List.drop_first(xs, 1)) }" } },
-    .{ "List.maximum", Helper{ .name = "punk_list_maximum", .arity = 1, .def = "punk_list_maximum = |xs| match List.max(xs) { Ok(x) => Just(x), Err(_) => Nothing }" } },
-    .{ "List.minimum", Helper{ .name = "punk_list_minimum", .arity = 1, .def = "punk_list_minimum = |xs| match List.min(xs) { Ok(x) => Just(x), Err(_) => Nothing }" } },
+    .{ "List.maximum", Helper{ .name = "punk_list_maximum", .arity = 1, .def = "punk_list_maximum = |xs| match List.first(xs) { Ok(punk_first) => Just(List.fold(xs, punk_first, |punk_best, punk_x| if punk_x > punk_best { punk_x } else { punk_best })), Err(_) => Nothing }" } },
+    .{ "List.minimum", Helper{ .name = "punk_list_minimum", .arity = 1, .def = "punk_list_minimum = |xs| match List.first(xs) { Ok(punk_first) => Just(List.fold(xs, punk_first, |punk_best, punk_x| if punk_x < punk_best { punk_x } else { punk_best })), Err(_) => Nothing }" } },
     .{ "List.length", Helper{ .name = "punk_list_length", .arity = 1, .def = "punk_list_length = |xs| List.len(xs).to_i64_wrap()" } },
     .{ "List.indexed_map", Helper{ .name = "punk_list_indexed_map", .arity = 2, .def = "punk_list_indexed_map = |f, xs| List.map_with_index(xs, |x, i| f(i.to_i64_wrap(), x))" } },
     .{ "List.sort", Helper{ .name = "punk_list_sort", .arity = 1, .def = "punk_list_sort = |xs| List.sort_with(xs, |a, b| if a < b { Before } else if a > b { After } else { Same })" } },
@@ -160,6 +160,7 @@ const helpers = std.StaticStringMap(Helper).initComptime(.{
     .{ "String.repeat", Helper{ .name = "punk_string_repeat", .arity = 2, .def = "punk_string_repeat = |n, s| if n <= 0 { \"\" } else { Str.repeat(s, n.to_u64_wrap()) }" } },
     // Basics
     .{ "compare", Helper{ .name = "punk_compare", .arity = 2, .def = "punk_compare = |a, b| if a < b { LT } else if a > b { GT } else { EQ }" } },
+    .{ "Basics.compare", Helper{ .name = "punk_compare", .arity = 2, .def = "punk_compare = |a, b| if a < b { LT } else if a > b { GT } else { EQ }" } },
     .{ "to_int", Helper{ .name = "punk_to_int", .arity = 1, .def = "punk_to_int = |n| match U64.to_i64_try(n) { Ok(v) => v, Err(_) => crash \"integer conversion out of range\" }" } },
     .{ "from_int", Helper{ .name = "punk_from_int", .arity = 1, .def = "punk_from_int = |n| match I64.to_u64_try(n) { Ok(v) => v, Err(_) => crash \"integer conversion out of range\" }" } },
     .{ "to_float", Helper{ .name = "punk_to_float", .arity = 1, .def = "punk_to_float = |n| match I64.to_f64(n) { f => match F64.to_i64_try(f) { Ok(back) => if back == n { f } else { crash \"integer to float conversion is not exact\" }, Err(_) => crash \"integer to float conversion is not exact\" } }" } },

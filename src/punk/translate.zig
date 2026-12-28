@@ -2799,6 +2799,9 @@ pub const Emitter = struct {
     own_alias: ?[]const u8 = null,
     /// `Interface.own_nested` of this module.
     own_nested: ?[]const u8 = null,
+    /// The custom type of this module made `comparable` by an exposed
+    /// `compare : T -> T -> Order` (ADR 0035), or null.
+    comparable_type: ?[]const u8 = null,
     /// Set while writing the type that carries a module's block.
     in_own_type: bool = false,
     /// The imports of modules of one of punk's own platforms, by alias:
@@ -3116,10 +3119,12 @@ pub const Emitter = struct {
             e.symbols = table;
         }
         try e.bindItems(items);
+        try e.checkCustomEquality(items);
         if (moduleHeaderName(items) != null) {
             const iface = try e.interfaceOf(items);
             e.own_alias = iface.own_alias;
             e.own_nested = iface.own_nested;
+            e.comparable_type = iface.comparable_type;
             try e.checkExposedAnnotated(items, iface);
         }
         const module_name = moduleHeaderName(items) orelse {
@@ -3165,11 +3170,16 @@ pub const Emitter = struct {
         try e.w(".{");
         e.indent += 1;
         try e.nl();
-        if (own_type) |t| if (!definesEquality(inner.items)) {
+        if (own_type) |t| {
             try e.emitEquality(t.kind.type_nominal.alts);
+            if (e.comparable_type) |ct| if (std.mem.eql(u8, ct, t.kind.type_nominal.name)) {
+                try e.w("\n");
+                try e.nl();
+                try e.emitComparison();
+            };
             if (inner.items.len > 0) try e.w("\n");
             try e.nl();
-        };
+        }
         if (e.reexports.count() > 0) {
             try e.emitReexports(true);
             if (inner.items.len > 0) try e.w("\n");
@@ -3240,7 +3250,7 @@ pub const Emitter = struct {
                 .anno => |an| {
                     try e.wFrom(an.name, try snake(e.a, an.name));
                     try e.w(" : ");
-                    try e.emitType(an.ty, false);
+                    try e.emitAnnotationType(an.ty);
                 },
                 .def => |d| if (!e.skipped(d.body)) {
                     const saved = e.save();
@@ -3265,6 +3275,11 @@ pub const Emitter = struct {
                         e.indent += 1;
                         try e.nl();
                         try e.emitEquality(tn.alts);
+                        if (e.comparable_type) |ct| if (std.mem.eql(u8, ct, tn.name)) {
+                            try e.w("\n");
+                            try e.nl();
+                            try e.emitComparison();
+                        };
                         e.indent -= 1;
                         try e.nl();
                         try e.w("}");
@@ -3392,12 +3407,52 @@ pub const Emitter = struct {
         }
     }
 
-    fn definesEquality(items: []const Item) bool {
+    /// Rule P106 (ADR 0035): equality and hashing in punk are structural, so
+    /// a module cannot define `isEq` or `toHash`.
+    fn checkCustomEquality(e: *Emitter, items: []const Item) Error!void {
         for (items) |item| switch (item.kind) {
-            .def => |d| if (d.pat.* == .ident and (std.mem.eql(u8, d.pat.ident, "isEq") or std.mem.eql(u8, d.pat.ident, "toHash"))) return true,
+            .def => |d| if (forbiddenEqualityName(d.pat)) |name| {
+                if (std.mem.eql(u8, name, "toHash") or std.mem.eql(u8, name, "to_hash")) {
+                    return e.errAtRule(name, .custom_equality, "hashing in punk follows structural equality, so a module can't define 'toHash'. To treat different inputs as equal (such as case-insensitive email addresses), keep the type's constructor private and normalize the value in a function that builds it.");
+                }
+                return e.errAtRule(name, .custom_equality, "equality in punk is structural, so a module can't define 'isEq'. To treat different inputs as equal (such as case-insensitive email addresses), keep the type's constructor private and normalize the value in a function that builds it.");
+            },
             .raw, .anno, .type_alias, .type_nominal, .expect, .expect_fx, .table, .migrate => {},
         };
-        return false;
+    }
+
+    fn forbiddenEqualityName(pat: *const Pattern) ?[]const u8 {
+        return switch (pat.*) {
+            .ident => |n| if (std.mem.eql(u8, n, "isEq") or std.mem.eql(u8, n, "toHash") or std.mem.eql(u8, n, "is_eq") or std.mem.eql(u8, n, "to_hash")) n else null,
+            .tag => |tg| for (tg.args) |sub| {
+                if (forbiddenEqualityName(sub)) |found| break found;
+            } else null,
+            .record => |fields| for (fields) |f| {
+                if (f.pat) |sub| {
+                    if (forbiddenEqualityName(sub)) |found| break found;
+                } else if (std.mem.eql(u8, f.name, "isEq") or std.mem.eql(u8, f.name, "toHash") or std.mem.eql(u8, f.name, "is_eq") or std.mem.eql(u8, f.name, "to_hash")) break f.name;
+            } else null,
+            .list, .tuple => |subs| for (subs) |sub| {
+                if (forbiddenEqualityName(sub)) |found| break found;
+            } else null,
+            .rest => |n| if (n) |name| (if (std.mem.eql(u8, name, "isEq") or std.mem.eql(u8, name, "toHash") or std.mem.eql(u8, name, "is_eq") or std.mem.eql(u8, name, "to_hash")) name else null) else null,
+            .as_ => |as_| forbiddenEqualityName(as_.pat) orelse (if (std.mem.eql(u8, as_.name, "isEq") or std.mem.eql(u8, as_.name, "toHash") or std.mem.eql(u8, as_.name, "is_eq") or std.mem.eql(u8, as_.name, "to_hash")) as_.name else null),
+            .underscore, .literal, .string, .unit => null,
+        };
+    }
+
+    /// Comparison methods for a custom type whose module exposes
+    /// `compare : T -> T -> Order` (ADR 0035): `<`, `<=`, `>`, `>=`,
+    /// `compare`, `min`, `max`, `List.sort`, `List.sortBy`, `List.maximum`
+    /// and `List.minimum` all dispatch through these four methods.
+    fn emitComparison(e: *Emitter) Error!void {
+        try e.w("is_lt = |punk_x, punk_y| match compare(punk_x, punk_y) { LT => True, _ => False }");
+        try e.nl();
+        try e.w("is_lte = |punk_x, punk_y| match compare(punk_x, punk_y) { GT => False, _ => True }");
+        try e.nl();
+        try e.w("is_gt = |punk_x, punk_y| match compare(punk_x, punk_y) { GT => True, _ => False }");
+        try e.nl();
+        try e.w("is_gte = |punk_x, punk_y| match compare(punk_x, punk_y) { LT => False, _ => True }");
     }
 
     /// Roc compares and hashes a nominal type only through its `is_eq` and
@@ -3678,7 +3733,7 @@ pub const Emitter = struct {
                 try e.scope.append(e.a, .{ .name = try snake(e.a, an.name), .arity = typeArity(an.ty), .anno = true });
                 try e.wFrom(an.name, try snake(e.a, an.name));
                 try e.w(" : ");
-                try e.emitType(an.ty, false);
+                try e.emitAnnotationType(an.ty);
             },
             .expect => |b| {
                 e.test_depth += 1;
@@ -4022,7 +4077,7 @@ pub const Emitter = struct {
     /// Roc's spelling (P701 says so instead of looking for a file).
     pub fn isBuiltinModule(module: []const u8) bool {
         const builtin = [_][]const u8{
-            "Str",  "String",  "List",   "Dict",   "Set", "Num", "Int", "Float", "Bool", "Result", "Maybe", "Box", "Char",
+            "Basics", "Str",  "String",  "List",   "Dict",   "Set", "Num", "Int", "Float", "Bool", "Result", "Maybe", "Box", "Char",
             "Hash", "Inspect", "Encode", "Decode", "Try", "U8",  "U16", "U32",   "U64",  "U128",   "I8",    "I16", "I32",
             "I64",  "I128",    "F32",    "F64",    "Dec",
         };
@@ -4304,6 +4359,7 @@ pub const Emitter = struct {
         if (close <= open) return iface;
         const list = header[open + 1 .. close];
         iface.exposing = try interface.parseExposing(e.a, list, snake);
+        iface.comparable_type = comparableTypeOfItems(items);
         // A name the module exposes from an import is the import's: the
         // module defines it again in Roc (emitReexports). A type comes
         // through as an alias, so its tags stay the other module's.
@@ -5439,6 +5495,60 @@ pub const Emitter = struct {
 
     // types
 
+    /// Emits a value's type annotation, appending a Roc `where` clause for
+    /// any constrained type variables (`number`, `comparable`, `equatable`,
+    /// with optional digit suffix; ADR 0035).
+    fn emitAnnotationType(e: *Emitter, ty: *Type) Error!void {
+        try e.emitType(ty, false);
+        try e.emitWhereClauses(ty);
+    }
+
+    const ConstrainedVar = struct { name: []const u8, constraint: Constraint };
+
+    fn collectConstraints(e: *Emitter, t: *const Type, list: *std.ArrayList(ConstrainedVar)) Error!void {
+        switch (t.*) {
+            .name => |n| {
+                if (n.len > 0 and std.ascii.isLower(n[0])) {
+                    if (constraintOf(n)) |c| {
+                        for (list.items) |existing| if (std.mem.eql(u8, existing.name, n)) return;
+                        try list.append(e.a, .{ .name = n, .constraint = c });
+                    }
+                }
+            },
+            .app => |app| for (app.args) |arg| try e.collectConstraints(arg, list),
+            .func => |f| {
+                for (f.args) |arg| try e.collectConstraints(arg, list);
+                try e.collectConstraints(f.ret, list);
+            },
+            .record => |r| for (r.fields) |f| try e.collectConstraints(f.ty, list),
+            .tuple => |items| for (items) |item| try e.collectConstraints(item, list),
+            .union_ => |u| for (u.tags) |tag| try e.collectConstraints(tag, list),
+            .paren => |inner| try e.collectConstraints(inner, list),
+            .unit => {},
+        }
+    }
+
+    fn emitWhereClauses(e: *Emitter, ty: *const Type) Error!void {
+        var vars: std.ArrayList(ConstrainedVar) = .empty;
+        try e.collectConstraints(ty, &vars);
+        if (vars.items.len == 0) return;
+        try e.w(" where [");
+        var first = true;
+        for (vars.items) |cv| {
+            const v = cv.name;
+            if (!first) try e.w(", ");
+            first = false;
+            try e.buf.print(e.a, "{s}.is_eq : {s}, {s} -> Bool, {s}.to_hash : {s}, Hasher -> Hasher", .{ v, v, v, v, v });
+            if (cv.constraint == .comparable or cv.constraint == .number) {
+                try e.buf.print(e.a, ", {s}.is_lt : {s}, {s} -> Bool, {s}.is_lte : {s}, {s} -> Bool, {s}.is_gt : {s}, {s} -> Bool, {s}.is_gte : {s}, {s} -> Bool", .{ v, v, v, v, v, v, v, v, v, v, v, v });
+            }
+            if (cv.constraint == .number) {
+                try e.buf.print(e.a, ", {s}.plus : {s}, {s} -> {s}, {s}.minus : {s}, {s} -> {s}, {s}.times : {s}, {s} -> {s}, {s}.div_by : {s}, {s} -> {s}, {s}.div_trunc_by : {s}, {s} -> {s}, {s}.rem_by : {s}, {s} -> {s}, {s}.from_numeral : Numeral -> Try({s}, [InvalidNumeral(Str)]), {s}.default : () -> {s}", .{ v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v, v });
+            }
+        }
+        try e.w("]");
+    }
+
     fn emitType(e: *Emitter, t: *Type, in_args: bool) Error!void {
         switch (t.*) {
             .name => |n| {
@@ -5523,6 +5633,102 @@ pub const Emitter = struct {
         }
     }
 };
+
+/// The built-in type variable constraints of punk (ADR 0035): nested,
+/// `number` is `comparable` and `comparable` is `equatable`.
+pub const Constraint = enum {
+    equatable,
+    comparable,
+    number,
+};
+
+/// The constraint implied by a type variable's name (`number`, `comparable`,
+/// `equatable`, with an optional digit suffix like `comparable1`), or null.
+pub fn constraintOf(name: []const u8) ?Constraint {
+    if (hasDigitSuffix(name, "number")) return .number;
+    if (hasDigitSuffix(name, "comparable")) return .comparable;
+    if (hasDigitSuffix(name, "equatable")) return .equatable;
+    return null;
+}
+
+fn hasDigitSuffix(name: []const u8, base: []const u8) bool {
+    if (!std.mem.startsWith(u8, name, base)) return false;
+    for (name[base.len..]) |ch| if (!std.ascii.isDigit(ch)) return false;
+    return true;
+}
+
+/// The name of the custom type defined in `items` made `comparable` by
+/// exposing `compare : T -> T -> Order` (ADR 0035), or null. Only matches
+/// when `items` is a `module` exposing `compare`, defines `compare` with an
+/// annotation `T -> T -> Order`, and `T` is a custom type without parameters
+/// defined in the same module.
+pub fn comparableTypeOfItems(items: []const Item) ?[]const u8 {
+    if (Emitter.moduleHeaderName(items) == null) return null;
+    const header = items[0].kind.raw;
+    const span = Emitter.exposingSpan(header) orelse return null;
+    const exposed_list = std.mem.trim(u8, header[span.open + 1 .. span.close], " \t\r\n");
+    var exposes_compare = std.mem.eql(u8, exposed_list, "..");
+    if (!exposes_compare) {
+        var it = std.mem.tokenizeAny(u8, exposed_list, ", \t\r\n");
+        while (it.next()) |entry| {
+            if (std.mem.eql(u8, entry, "compare")) {
+                exposes_compare = true;
+                break;
+            }
+        }
+    }
+    if (!exposes_compare) return null;
+
+    var has_def = false;
+    var compare_ty: ?*const Type = null;
+    for (items) |item| switch (item.kind) {
+        .def => |d| if (d.pat.* == .ident and std.mem.eql(u8, d.pat.ident, "compare")) {
+            has_def = true;
+        },
+        .anno => |an| if (std.mem.eql(u8, an.name, "compare")) {
+            compare_ty = an.ty;
+        },
+        else => {},
+    };
+    if (!has_def) return null;
+    const ty = compare_ty orelse return null;
+
+    // Flatten curried arrows: must be pure `T -> T -> Order`.
+    var args_buf: [3]*const Type = undefined;
+    var arg_count: usize = 0;
+    var cur = ty;
+    while (true) {
+        while (cur.* == .paren) cur = cur.paren;
+        if (cur.* != .func) break;
+        if (cur.func.effectful) return null;
+        for (cur.func.args) |arg| {
+            if (arg_count >= 2) return null;
+            args_buf[arg_count] = arg;
+            arg_count += 1;
+        }
+        cur = cur.func.ret;
+    }
+    if (arg_count != 2) return null;
+    const a0 = unwrapTypeParen(args_buf[0]);
+    const a1 = unwrapTypeParen(args_buf[1]);
+    const ret = unwrapTypeParen(cur);
+    if (a0.* != .name or a1.* != .name or ret.* != .name) return null;
+    if (!std.mem.eql(u8, a0.name, a1.name)) return null;
+    if (!std.mem.eql(u8, ret.name, "Order")) return null;
+
+    // Must be a 0-parameter nominal type defined in this module.
+    for (items) |item| switch (item.kind) {
+        .type_nominal => |tn| if (std.mem.eql(u8, tn.name, a0.name) and tn.params.len == 0) return tn.name,
+        else => {},
+    };
+    return null;
+}
+
+fn unwrapTypeParen(ty: *const Type) *const Type {
+    var t = ty;
+    while (t.* == .paren) t = t.paren;
+    return t;
+}
 
 /// Moves tokens lexed from the piece of `src` at byte `off` to their places
 /// in `src`.

@@ -65,6 +65,7 @@ run_compiler() {
     # Workspace discovery, libs/, and P801-P805 validation (ADR 0032, #556).
     sh test/workspace.sh
     sh test/check-all-errors.sh
+    sh test/constraints.sh
     # The arity from the types (#432), with its switch on.
     sh test/infer-arity.sh
     # ... which changes no program that Roc accepts without it, and doesn't

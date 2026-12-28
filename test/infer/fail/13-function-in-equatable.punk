@@ -1,0 +1,17 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+has : equatable -> List equatable -> Bool
+has x xs =
+    List.member x xs
+
+
+bad : Bool
+bad =
+    has (fn x = x) []
+
+
+main! _ =
+    Stdout.line! (Str.inspect bad)

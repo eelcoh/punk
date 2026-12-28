@@ -1,0 +1,12 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+bad : Order
+bad =
+    compare "a" "b"
+
+
+main! _ =
+    Stdout.line! (Str.inspect bad)

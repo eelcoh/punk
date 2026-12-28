@@ -39,8 +39,17 @@ pub fn remapReport(report: *Report) Allocator.Error!void {
     const about_punk = mentionsPunk(&report.headline) or mentionsPunk(&report.document) or
         (if (report.file) |f| isPunk(f) != null else false);
     if (!about_punk) return;
+    // Detect Roc static-dispatch / where-clause reports before `camel`
+    // renames method names (`is_lt` -> `isLt`).
+    const constraint_info = detectConstraintReport(report);
     try remapDocument(&report.headline);
     try remapDocument(&report.document);
+    if (constraint_info) |info| {
+        if (try rewriteConstraintReport(report, info)) |replacement| {
+            report.deinit();
+            report.* = replacement;
+        }
+    }
 }
 
 /// When `report` is the build failing to read a `.punk` file (or a virtual
@@ -407,4 +416,308 @@ fn addSyntaxErrorSource(report: *Report, path: []const u8, line: []const u8, col
         .filename = path,
     }, &.{.{ .start_line = shown_line, .start_column = c, .end_line = shown_line, .end_column = c + 1, .annotation = .error_highlight }});
     return true;
+}
+
+const ConstraintKind = enum { equatable, comparable, number };
+
+const ConstraintReportInfo = struct {
+    kind: enum { missing_method, unsupported_equality },
+    constraint: ConstraintKind,
+    is_string_literal: bool,
+    is_open_row: bool,
+};
+
+fn constraintOfMethod(method: []const u8) ?ConstraintKind {
+    if (std.mem.eql(u8, method, "is_eq") or std.mem.eql(u8, method, "to_hash")) return .equatable;
+    if (std.mem.eql(u8, method, "is_lt") or std.mem.eql(u8, method, "is_lte") or
+        std.mem.eql(u8, method, "is_gt") or std.mem.eql(u8, method, "is_gte") or
+        std.mem.eql(u8, method, "order_relative_to")) return .comparable;
+    if (std.mem.eql(u8, method, "plus") or std.mem.eql(u8, method, "minus") or
+        std.mem.eql(u8, method, "times") or std.mem.eql(u8, method, "div_by") or
+        std.mem.eql(u8, method, "div_trunc_by") or std.mem.eql(u8, method, "rem_by") or
+        std.mem.eql(u8, method, "negate") or std.mem.eql(u8, method, "from_numeral") or
+        std.mem.eql(u8, method, "default")) return .number;
+    return null;
+}
+
+fn docContainsText(doc: *const Document, needle: []const u8) bool {
+    for (doc.elements.items) |el| if (elemContainsText(el, needle)) return true;
+    return false;
+}
+
+fn elemContainsText(el: DocumentElement, needle: []const u8) bool {
+    return switch (el) {
+        .vertical_stack, .horizontal_concat => |children| for (children) |c| {
+            if (elemContainsText(c, needle)) break true;
+        } else false,
+        .text, .reflowing_text, .raw => |t| std.mem.indexOf(u8, t, needle) != null,
+        .annotated => |a| std.mem.indexOf(u8, a.content, needle) != null,
+        else => false,
+    };
+}
+
+fn findMethodConstraint(doc: *const Document) ?ConstraintKind {
+    for (doc.elements.items) |el| if (elemMethodConstraint(el)) |k| return k;
+    return null;
+}
+
+fn elemMethodConstraint(el: DocumentElement) ?ConstraintKind {
+    return switch (el) {
+        .vertical_stack, .horizontal_concat => |children| for (children) |c| {
+            if (elemMethodConstraint(c)) |k| break k;
+        } else null,
+        .annotated => |a| constraintOfMethod(a.content),
+        else => null,
+    };
+}
+
+fn detectConstraintReport(report: *const Report) ?ConstraintReportInfo {
+    if (std.mem.eql(u8, report.title, "Type Does Not Support Equality")) {
+        if (!docContainsText(&report.headline, "where")) return null;
+        return .{
+            .kind = .unsupported_equality,
+            .constraint = .equatable,
+            .is_string_literal = false,
+            .is_open_row = false,
+        };
+    }
+    if (!std.mem.eql(u8, report.title, "Missing Method")) return null;
+    const c = findMethodConstraint(&report.headline) orelse findMethodConstraint(&report.document) orelse return null;
+    const is_string = docContainsText(&report.headline, "This string's type") or
+        docContainsText(&report.document, "built-in string types");
+    const is_open = docContainsText(&report.headline, "a record with") or
+        docContainsText(&report.headline, "a tag union with");
+    return .{
+        .kind = .missing_method,
+        .constraint = c,
+        .is_string_literal = is_string,
+        .is_open_row = is_open,
+    };
+}
+
+fn firstCodeBlock(gpa: Allocator, doc: *const Document) Allocator.Error!?[]u8 {
+    var i: usize = 0;
+    while (i < doc.elements.items.len) : (i += 1) {
+        const start = doc.elements.items[i];
+        if (start != .annotation_start or start.annotation_start != .code_block) continue;
+        var end = i + 1;
+        while (end < doc.elements.items.len and doc.elements.items[end] != .annotation_end) end += 1;
+        if (end == doc.elements.items.len) return null;
+        var text: std.ArrayList(u8) = .empty;
+        errdefer text.deinit(gpa);
+        for (doc.elements.items[i + 1 .. end]) |el| switch (el) {
+            .text => |t| try text.appendSlice(gpa, t),
+            .line_break => try text.append(gpa, '\n'),
+            else => {},
+        };
+        const trimmed = std.mem.trim(u8, text.items, " \t\r\n");
+        const out = try gpa.dupe(u8, trimmed);
+        text.deinit(gpa);
+        return out;
+    }
+    return null;
+}
+
+fn copyFirstSourceHighlight(dst: *Document, src: *const Document) Allocator.Error!bool {
+    for (src.elements.items) |el| switch (el) {
+        .source_code_with_underlines => |sw| {
+            try dst.addSourceCodeWithUnderlines(sw.display_region, sw.underline_regions);
+            return true;
+        },
+        .source_code_region => |r| {
+            const owned_lines = try dst.ownString(r.line_text);
+            const owned_file: ?[]const u8 = if (r.filename) |f| try dst.ownString(f) else null;
+            try dst.elements.append(.{
+                .source_code_region = .{
+                    .line_text = owned_lines,
+                    .start_line = r.start_line,
+                    .start_column = r.start_column,
+                    .end_line = r.end_line,
+                    .end_column = r.end_column,
+                    .region_annotation = r.region_annotation,
+                    .filename = owned_file,
+                },
+            });
+            return true;
+        },
+        .source_code_multi_region => |mr| {
+            const owned_src = try dst.ownString(mr.source);
+            const owned_file: ?[]const u8 = if (mr.filename) |f| try dst.ownString(f) else null;
+            const owned_regions = try dst.ownSlice(@typeInfo(@TypeOf(mr.regions)).pointer.child, mr.regions);
+            try dst.elements.append(.{
+                .source_code_multi_region = .{
+                    .source = owned_src,
+                    .regions = owned_regions,
+                    .filename = owned_file,
+                },
+            });
+            return true;
+        },
+        else => {},
+    };
+    return false;
+}
+
+fn isTypeVarName(s: []const u8) bool {
+    if (s.len == 0 or !std.ascii.isLower(s[0])) return false;
+    for (s) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '_') return false;
+    return true;
+}
+
+fn shortTypeName(t: []const u8) []const u8 {
+    const space = std.mem.findScalar(u8, t, ' ') orelse t.len;
+    const head = t[0..space];
+    return if (std.mem.findScalarLast(u8, head, '.')) |dot| head[dot + 1 ..] else head;
+}
+
+/// Rewrites Roc's static-dispatch / where-clause errors into punk's terms
+/// (`equatable`, `comparable`, `number`, and exposing `compare` on custom
+/// types; ADR 0035). Never mentions `isLt`, `orderRelativeTo`, or a `where`
+/// clause.
+fn rewriteConstraintReport(report: *Report, info: ConstraintReportInfo) Allocator.Error!?Report {
+    const gpa = report.allocator;
+    if (info.kind == .unsupported_equality) {
+        // Keep Roc's helpful type & field breakdown; only replace the
+        // headline that mentioned a `where` clause.
+        var new_headline = Document.init(gpa);
+        errdefer new_headline.deinit();
+        try new_headline.addReflowingTextWithBackticks(
+            "This requires an `equatable` type, but the type being used doesn't support equality.",
+        );
+        report.headline.deinit();
+        report.headline = new_headline;
+        return null;
+    }
+
+    const raw_type = try firstCodeBlock(gpa, &report.document);
+    defer if (raw_type) |rt| gpa.free(rt);
+    const type_text: ?[]const u8 = if (info.is_string_literal) "Str" else raw_type;
+
+    const title: []const u8 = switch (info.constraint) {
+        .equatable => "Not Equatable",
+        .comparable => "Not Comparable",
+        .number => "Not A Number",
+    };
+
+    var out = try Report.init(gpa, title, "", report.severity);
+    errdefer out.deinit();
+
+    const is_var = if (type_text) |t| isTypeVarName(t) else false;
+
+    if (is_var) {
+        const v = type_text.?;
+        const headline = switch (info.constraint) {
+            .equatable => try std.fmt.allocPrint(gpa, "This compares values of type `{s}`, which is not constrained to be `equatable`.", .{v}),
+            .comparable => try std.fmt.allocPrint(gpa, "This orders values of type `{s}`, which is not constrained to be `comparable`.", .{v}),
+            .number => try std.fmt.allocPrint(gpa, "This uses arithmetic on values of type `{s}`, which is not constrained to be `number`.", .{v}),
+        };
+        defer gpa.free(headline);
+        try out.headline.addReflowingTextWithBackticks(try out.headline.ownString(headline));
+    } else if (type_text != null) {
+        const headline = switch (info.constraint) {
+            .equatable => "This type is not `equatable`, so it cannot be compared for equality or hashed here.",
+            .comparable => "This type is not `comparable`, so it cannot be ordered here.",
+            .number => "This type is not a `number`, so it cannot be used with arithmetic here.",
+        };
+        try out.headline.addReflowingTextWithBackticks(headline);
+    } else {
+        const headline = switch (info.constraint) {
+            .equatable => "This value's type is not known here, so it cannot be compared for equality.",
+            .comparable => "This value's type is not known here, so it cannot be ordered.",
+            .number => "This value's type is not known here, so it cannot be used with arithmetic.",
+        };
+        try out.headline.addReflowingTextWithBackticks(headline);
+    }
+
+    const had_source = try copyFirstSourceHighlight(&out.document, &report.document);
+    if (had_source) {
+        try out.document.addLineBreaks(2);
+    } else if (report.file) |f| {
+        out.file = try out.addOwnedString(f);
+    }
+
+    if (type_text) |t| {
+        try out.document.addReflowingText("The value's type is:");
+        try out.document.addLineBreaks(2);
+        try out.document.addCodeBlock(try out.addOwnedString(t));
+        try out.document.addLineBreaks(2);
+    }
+
+    try out.document.addAnnotated("Hint:", .emphasized);
+    try out.document.addText(" ");
+
+    if (is_var) {
+        const v = type_text.?;
+        const hint = switch (info.constraint) {
+            .equatable => try std.fmt.allocPrint(gpa, "Change the type variable `{s}` to `equatable` in the type annotation (or `equatable1`, `equatable2` if you need more than one).", .{v}),
+            .comparable => try std.fmt.allocPrint(gpa, "Change the type variable `{s}` to `comparable` in the type annotation (or `comparable1`, `comparable2` if you need more than one).", .{v}),
+            .number => try std.fmt.allocPrint(gpa, "Change the type variable `{s}` to `number` in the type annotation (or `number1`, `number2` if you need more than one).", .{v}),
+        };
+        defer gpa.free(hint);
+        try out.document.addReflowingTextWithBackticks(try out.addOwnedString(hint));
+    } else if (type_text) |t| {
+        switch (info.constraint) {
+            .comparable => {
+                if (std.mem.eql(u8, t, "Str")) {
+                    try out.document.addReflowingTextWithBackticks(
+                        "Strings are not `comparable` yet. Use `String.compare` (for example, `List.sortWith String.compare`).",
+                    );
+                } else if (std.mem.startsWith(u8, t, "List ") or std.mem.eql(u8, t, "List")) {
+                    try out.document.addReflowingTextWithBackticks(
+                        "Lists are not `comparable` yet. Pass a comparison function to `List.sortWith`.",
+                    );
+                } else if (std.mem.startsWith(u8, t, "(") and std.mem.indexOf(u8, t, ",") != null) {
+                    try out.document.addReflowingTextWithBackticks(
+                        "Tuples are not `comparable` yet. Pass a comparison function to `List.sortWith`.",
+                    );
+                } else if (std.mem.indexOf(u8, t, " -> ") != null or std.mem.indexOf(u8, t, " => ") != null) {
+                    try out.document.addReflowingText("Functions cannot be ordered.");
+                } else if (std.mem.startsWith(u8, t, "{")) {
+                    try out.document.addReflowingTextWithBackticks(
+                        "Records are not `comparable`. Pass a comparison function to `List.sortWith` or a key function to `List.sortBy`.",
+                    );
+                } else if (t.len > 0 and std.ascii.isUpper(t[0])) {
+                    const short = shortTypeName(t);
+                    const hint = try std.fmt.allocPrint(
+                        gpa,
+                        "A custom type has no automatic order. To make `{s}` `comparable`, expose `compare : {s} -> {s} -> Order` in the module that defines it, or pass a comparison function to `List.sortWith`.",
+                        .{ short, short, short },
+                    );
+                    defer gpa.free(hint);
+                    try out.document.addReflowingTextWithBackticks(try out.addOwnedString(hint));
+                } else {
+                    try out.document.addReflowingTextWithBackticks(
+                        "This type has no order. To make a custom type `comparable`, expose `compare : T -> T -> Order` in the module that defines it, or pass a comparison function to `List.sortWith`.",
+                    );
+                }
+            },
+            .equatable => {
+                if (info.is_open_row or (t.len > 0 and (t[0] == '{' or t[0] == '(') and std.mem.indexOf(u8, t, " | ") != null)) {
+                    try out.document.addReflowingTextWithBackticks(
+                        "An open record or tag union may contain values that cannot be compared for equality (such as functions). Use a closed type, or constrain a type variable with `equatable`.",
+                    );
+                } else if (std.mem.indexOf(u8, t, " -> ") != null or std.mem.indexOf(u8, t, " => ") != null) {
+                    try out.document.addReflowingText("Functions cannot be compared for equality or hashed.");
+                } else {
+                    try out.document.addReflowingText(
+                        "Values of this type (or something inside it, such as a function) cannot be compared for equality or hashed.",
+                    );
+                }
+            },
+            .number => {
+                try out.document.addReflowingTextWithBackticks(
+                    "Only `Int`, `Float`, `Dec`, and the sized number types (`I8`..`I128`, `U8`..`U128`, `F32`, `F64`) satisfy `number`.",
+                );
+            },
+        }
+    } else {
+        const hint = switch (info.constraint) {
+            .equatable => "Add a type annotation with a concrete type or `equatable`.",
+            .comparable => "Add a type annotation with a concrete type or `comparable`.",
+            .number => "Add a type annotation with a concrete number type or `number`.",
+        };
+        try out.document.addReflowingTextWithBackticks(hint);
+    }
+
+    return out;
 }

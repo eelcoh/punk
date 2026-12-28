@@ -102,4 +102,4 @@ models.
   terminal app.
 - `File.read` and `File.list` reach only the app's folder.
 - Terminals honour `NO_COLOR` (set and non-empty resets foreground and background colours while keeping bold, underline, dim, and reversed focus), so do not rely on colour alone.
-- `compare` does not take `Str`. Sort by `Str.toUtf8` bytes.
+- `compare` takes numbers and custom types whose module exposes `compare : T -> T -> Order`. It does not take `Str` yet; use `String.compare` (for example, `List.sortWith String.compare`).

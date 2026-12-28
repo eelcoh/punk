@@ -1,0 +1,130 @@
+module Main exposing (main!)
+
+import Helpers exposing (clampAdd, has, largest, unique)
+import Platform.Stdout as Stdout
+import Version exposing (Version, format, version)
+
+
+main! _ =
+    versions =
+        [version 2 0, version 1 10, version 1 2]
+
+    sorted =
+        List.sort versions
+
+    newest =
+        List.maximum versions |> Maybe.map format |> Maybe.withDefault "none"
+
+    oldest =
+        List.minimum versions |> Maybe.map format |> Maybe.withDefault "none"
+
+    Stdout.line! "sorted: ${String.join ", " (List.map format sorted)}"
+    Stdout.line! "newest: ${newest}, oldest: ${oldest}"
+    Stdout.line! "has 1.2: ${Str.inspect (has (version 1 2) versions)}"
+    Stdout.line! "largest: ${format (largest (version 1 2) (version 1 10))}"
+    Stdout.line! "clampAdd: ${String.fromInt (clampAdd 0 3 4)}"
+
+
+expect has 2 [1, 2, 3]
+
+
+expect has 1.5 [0.5, 1.5]
+
+
+expect has "ada" ["ada", "grace"]
+
+
+expect has { name = "Ada", age = 36 } [{ name = "Ada", age = 36 }]
+
+
+expect has (version 1 2) [version 1 0, version 1 2]
+
+
+expect List.length (unique ["a", "b", "a"]) == 2
+
+
+expect largest 3 5 == 5
+
+
+expect largest 1.5 2.5 == 2.5
+
+
+expect largest (version 1 2) (version 1 10) == version 1 10
+
+
+expect clampAdd 0 3 4 == 7
+
+
+expect clampAdd 10 3 4 == 10
+
+
+expect
+    f : Float
+    f =
+        clampAdd 0.0 1.5 2.5
+
+    f == 4.0
+
+
+expect
+    u : U64
+    u =
+        clampAdd 0 3 4
+
+    u == 7
+
+
+expect compare (version 1 2) (version 1 10) == LT
+
+
+expect version 1 2 < version 1 10
+
+
+expect version 1 2 <= version 1 2
+
+
+expect version 2 0 > version 1 10
+
+
+expect version 2 0 >= version 2 0
+
+
+expect min (version 2 0) (version 1 10) == version 1 10
+
+
+expect max (version 2 0) (version 1 10) == version 2 0
+
+
+expect List.sort
+    [ version 2 0
+    , version 1 2
+    , version 1 10
+    ]
+    == [version 1 2, version 1 10, version 2 0]
+
+
+expect
+    List.sortBy .version
+        [ { name = "b", version = version 2 0 }
+        , { name = "a", version = version 1 2 }
+        ]
+        ==
+            [ { name = "a", version = version 1 2 }
+            , { name = "b", version = version 2 0 }
+            ]
+
+
+expect List.maximum
+    [ version 1 2
+    , version 2 0
+    , version 1 10
+    ]
+    == Just (version 2 0)
+
+
+expect List.minimum
+    [ version 1 2
+    , version 2 0
+    , version 1 10
+    ]
+    == Just (version 1 2)

@@ -7932,3 +7932,182 @@ test "server probes: configuration and explicit route collisions (P507)" {
         } else try result;
     }
 }
+
+test "constraints: equatable, comparable, and number where clauses (ADR 0035)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: punk.Diagnostic = .{};
+
+    // Plain `a` produces no where clause.
+    const plain = try punk.translate(a, "id : a -> a\nid x = x\n", &diag);
+    try std.testing.expect(std.mem.find(u8, plain, "where") == null);
+
+    // `equatable` with optional digit suffixes gets is_eq and to_hash.
+    const eq = try punk.translate(a, "pair : equatable -> equatable2 -> Bool\npair x y = x == x && y == y\n", &diag);
+    try std.testing.expect(std.mem.find(u8, eq, "where [equatable.is_eq : equatable, equatable -> Bool, equatable.to_hash : equatable, Hasher -> Hasher, equatable2.is_eq : equatable2, equatable2 -> Bool, equatable2.to_hash : equatable2, Hasher -> Hasher]") != null);
+
+    // `comparable` includes equatable + comparison methods.
+    const cmp = try punk.translate(a, "largest : comparable -> comparable -> comparable\nlargest x y = if x > y then x else y\n", &diag);
+    try std.testing.expect(std.mem.find(u8, cmp, "comparable.is_eq : comparable, comparable -> Bool") != null);
+    try std.testing.expect(std.mem.find(u8, cmp, "comparable.to_hash : comparable, Hasher -> Hasher") != null);
+    try std.testing.expect(std.mem.find(u8, cmp, "comparable.is_lt : comparable, comparable -> Bool") != null);
+    try std.testing.expect(std.mem.find(u8, cmp, "comparable.is_gte : comparable, comparable -> Bool") != null);
+
+    // `number` includes comparable + arithmetic + from_numeral + default.
+    const num = try punk.translate(a, "add1 : number -> number\nadd1 x = x + 1\n", &diag);
+    try std.testing.expect(std.mem.find(u8, num, "number.is_eq : number, number -> Bool") != null);
+    try std.testing.expect(std.mem.find(u8, num, "number.is_lt : number, number -> Bool") != null);
+    try std.testing.expect(std.mem.find(u8, num, "number.plus : number, number -> number") != null);
+    try std.testing.expect(std.mem.find(u8, num, "number.from_numeral : Numeral -> Try(number, [InvalidNumeral(Str)])") != null);
+    try std.testing.expect(std.mem.find(u8, num, "number.default : () -> number") != null);
+
+    // Non-digit suffixes like `numbers` stay plain type variables.
+    const non_digit = try punk.translate(a, "keep : numbers -> numbers\nkeep x = x\n", &diag);
+    try std.testing.expect(std.mem.find(u8, non_digit, "where") == null);
+}
+
+test "constraints: custom type compare, Basics.compare, and P106 for isEq/toHash (ADR 0035)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: punk.Diagnostic = .{};
+
+    // Module exposing compare : Version -> Version -> Order emits is_lt/is_lte/is_gt/is_gte and accepts Basics.compare.
+    const version_src =
+        \\module Version exposing (Version, version, compare)
+        \\
+        \\type Version
+        \\    = Version Int Int
+        \\
+        \\version : Int -> Int -> Version
+        \\version major minor =
+        \\    Version major minor
+        \\
+        \\compare : Version -> Version -> Order
+        \\compare (Version majorA minorA) (Version majorB minorB) =
+        \\    case Basics.compare majorA majorB of
+        \\        EQ ->
+        \\            Basics.compare minorA minorB
+        \\        order ->
+        \\            order
+        \\
+    ;
+    const version_roc = try punk.translate(a, version_src, &diag);
+    try std.testing.expect(std.mem.find(u8, version_roc, "is_lt = |punk_x, punk_y| match compare(punk_x, punk_y) { LT => True, _ => False }") != null);
+    try std.testing.expect(std.mem.find(u8, version_roc, "is_lte = |punk_x, punk_y| match compare(punk_x, punk_y) { GT => False, _ => True }") != null);
+    try std.testing.expect(std.mem.find(u8, version_roc, "is_gt = |punk_x, punk_y| match compare(punk_x, punk_y) { GT => True, _ => False }") != null);
+    try std.testing.expect(std.mem.find(u8, version_roc, "is_gte = |punk_x, punk_y| match compare(punk_x, punk_y) { LT => False, _ => True }") != null);
+    try std.testing.expect(std.mem.find(u8, version_roc, "punk_compare(major_a, major_b)") != null);
+
+    // Non-own custom type in a module also gets comparison methods when compare is exposed.
+    const priority_src =
+        \\module Priority exposing (Level(..), compare)
+        \\
+        \\type Level
+        \\    = Low
+        \\    | High
+        \\
+        \\compare : Level -> Level -> Order
+        \\compare _ _ =
+        \\    EQ
+        \\
+    ;
+    const priority_roc = try punk.translate(a, priority_src, &diag);
+    try std.testing.expect(std.mem.find(u8, priority_roc, "is_lt = |punk_x, punk_y| match compare(punk_x, punk_y)") != null);
+
+    // Private (unexposed) compare does NOT emit comparison methods.
+    const private_src =
+        \\module Color exposing (Color(..))
+        \\
+        \\type Color
+        \\    = Red
+        \\    | Blue
+        \\
+        \\compare : Color -> Color -> Order
+        \\compare _ _ =
+        \\    EQ
+        \\
+    ;
+    const private_roc = try punk.translate(a, private_src, &diag);
+    try std.testing.expect(std.mem.find(u8, private_roc, "is_lt") == null);
+
+    // Parameterized type does NOT get comparison methods.
+    const param_src =
+        \\module Box exposing (Box(..), compare)
+        \\
+        \\type Box a
+        \\    = Box a
+        \\
+        \\compare : Box Int -> Box Int -> Order
+        \\compare _ _ =
+        \\    EQ
+        \\
+    ;
+    const param_roc = try punk.translate(a, param_src, &diag);
+    try std.testing.expect(std.mem.find(u8, param_roc, "is_lt") == null);
+
+    // P106: defining isEq or toHash in a module is forbidden.
+    diag = .{};
+    try std.testing.expectError(error.ParseError, punk.translate(a, "module Email exposing (Email)\ntype Email = Email Str\nisEq a b = True\n", &diag));
+    try std.testing.expectEqualStrings("P106", diag.code);
+    try std.testing.expect(std.mem.find(u8, diag.message, "normalize") != null);
+
+    diag = .{};
+    try std.testing.expectError(error.ParseError, punk.translate(a, "module Email exposing (Email)\ntype Email = Email Str\ntoHash a h = h\n", &diag));
+    try std.testing.expectEqualStrings("P106", diag.code);
+    try std.testing.expect(std.mem.find(u8, diag.message, "normalize") != null);
+
+    // type_text absorbs equatable/comparable/number where clauses.
+    try std.testing.expectEqualStrings(
+        "equatable, List equatable -> Bool",
+        (try mod.punkType(a, "a, List(a) -> Bool where [a.is_eq : a, a -> Bool, a.to_hash : a, Hasher -> Hasher]")).?,
+    );
+    try std.testing.expectEqualStrings(
+        "comparable, comparable -> comparable",
+        (try mod.punkType(a, "a, a -> a where [a.is_eq : a, a -> Bool, a.is_lt : a, a -> Bool]")).?,
+    );
+    try std.testing.expectEqualStrings(
+        "equatable",
+        (try mod.punkType(a, "equatable where [equatable.is_eq : equatable, equatable -> Bool, equatable.to_hash : equatable, Hasher -> Hasher]")).?,
+    );
+}
+
+test "semver: constraint changes are major API changes while suffix renames are patch (ADR 0035)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const review = @import("review.zig");
+    const semver = @import("semver.zig");
+
+    const parseApi = struct {
+        fn call(alloc: std.mem.Allocator, src: []const u8) !semver.PackageApi {
+            var diag: punk.Diagnostic = .{};
+            const items = try punk.parseItems(alloc, src, &diag);
+            const m = (try review.extractModuleApi(alloc, "Lib.punk", items)).?;
+            const mods = try alloc.alloc(review.ModuleApi, 1);
+            mods[0] = m;
+            return .{ .name = "pkg", .version = .{ .major = 1, .minor = 0, .patch = 0 }, .modules = mods, .missing_header = null };
+        }
+    }.call;
+
+    const api_plain = try parseApi(a, "module Lib exposing (f)\nf : a -> List a -> Bool\nf _ _ = True\n");
+    const api_eq = try parseApi(a, "module Lib exposing (f)\nf : equatable -> List equatable -> Bool\nf x xs = List.member x xs\n");
+    const api_eq1 = try parseApi(a, "module Lib exposing (f)\nf : equatable1 -> List equatable1 -> Bool\nf x xs = List.member x xs\n");
+    const api_cmp = try parseApi(a, "module Lib exposing (f)\nf : comparable -> List comparable -> Bool\nf x xs = List.member x xs\n");
+    const api_num = try parseApi(a, "module Lib exposing (f)\nf : number -> List number -> Bool\nf x xs = List.member x xs\n");
+
+    // Docs / signature string keeps the constraint names.
+    try std.testing.expectEqualStrings("equatable -> List equatable -> Bool", api_eq.modules[0].values[0].signature);
+    try std.testing.expectEqualStrings("comparable -> List comparable -> Bool", api_cmp.modules[0].values[0].signature);
+
+    // Alpha-renaming equatable <-> equatable1 is not an API change.
+    const same = try semver.diff(a, api_eq, api_eq1);
+    try std.testing.expectEqual(semver.Magnitude.patch, same.magnitude);
+
+    // Changing plain -> equatable -> comparable -> number are all major changes.
+    try std.testing.expectEqual(semver.Magnitude.major, (try semver.diff(a, api_plain, api_eq)).magnitude);
+    try std.testing.expectEqual(semver.Magnitude.major, (try semver.diff(a, api_eq, api_cmp)).magnitude);
+    try std.testing.expectEqual(semver.Magnitude.major, (try semver.diff(a, api_cmp, api_num)).magnitude);
+}
+

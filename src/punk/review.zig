@@ -2055,6 +2055,11 @@ const Serializer = struct {
     vars: std.ArrayList(struct { id: VarId, tok: []const u8 }) = .empty,
     next_var: usize = 0,
     next_wildcard: usize = 0,
+    /// When true (value signatures), built-in constraint variable names
+    /// (`equatable`, `comparable`, `number` with optional digit suffix) keep
+    /// their constraint tag in the canonical token so changing a constraint
+    /// counts as a public API change in `punk diff` and `punk review`.
+    preserve_constraints: bool = false,
 
     fn varToken(s: *Serializer, id: VarId) Allocator.Error![]const u8 {
         for (s.vars.items) |entry| {
@@ -2062,7 +2067,12 @@ const Serializer = struct {
                 return entry.tok;
             }
         }
-        const tok = try std.fmt.allocPrint(s.a, "${d}", .{s.next_var});
+        const tok = if (s.preserve_constraints) blk: {
+            if (tr.constraintOf(id.name)) |c| {
+                break :blk try std.fmt.allocPrint(s.a, "${d}:{s}", .{ s.next_var, @tagName(c) });
+            }
+            break :blk try std.fmt.allocPrint(s.a, "${d}", .{s.next_var});
+        } else try std.fmt.allocPrint(s.a, "${d}", .{s.next_var});
         s.next_var += 1;
         try s.vars.append(s.a, .{ .id = id, .tok = tok });
         return tok;
@@ -2161,7 +2171,7 @@ fn canonicalValueType(
     var exp = Expander{ .a = a, .registry = registry };
     const root_scope = exp.allocScope();
     const ct = try exp.expand(env, root_scope, null, ty, 0);
-    var ser = Serializer{ .a = a };
+    var ser = Serializer{ .a = a, .preserve_constraints = true };
     var out: std.ArrayList(u8) = .empty;
     try ser.write(&out, ct, false);
     return .{

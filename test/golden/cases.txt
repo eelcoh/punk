@@ -45,3 +45,4 @@ platform/caps           platform/caps.punk          -           out.txt
 hermit/hello            hermit/hello.punk
 cookbook/extensible-records cookbook/extensible-records/src/Main.punk
 cookbook/checked-int    cookbook/checked-int/src/Main.punk
+cookbook/constraints    cookbook/constraints/src/Main.punk

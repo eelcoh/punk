@@ -30,7 +30,7 @@ pub fn punkType(a: Allocator, text: []const u8) Allocator.Error!?[]u8 {
     try w.assignNames(parsed);
     try w.write(parsed.ty, .top);
     var leftover = false;
-    for (parsed.wheres) |wh| if (!w.absorbed(wh.var_name)) {
+    for (parsed.wheres) |wh| if (!w.absorbed(wh)) {
         leftover = true;
         break;
     };
@@ -38,7 +38,7 @@ pub fn punkType(a: Allocator, text: []const u8) Allocator.Error!?[]u8 {
         try w.out.appendSlice(ar, " where ");
         var first = true;
         for (parsed.wheres) |wh| {
-            if (w.absorbed(wh.var_name)) continue;
+            if (w.absorbed(wh)) continue;
             if (!first) try w.out.appendSlice(ar, ", ");
             first = false;
             try w.out.appendSlice(ar, w.varName(wh.var_name));
@@ -262,27 +262,93 @@ const Place = enum {
 const Writer = struct {
     a: Allocator,
     out: std.ArrayList(u8) = .empty,
-    /// Type variables with a new name (`number`, or `Str` for a string
-    /// literal's), by their Roc name.
+    /// Type variables with a new name (`number`, `comparable`, `equatable`,
+    /// or `Str` for a string literal's), by their Roc name.
     renamed: std.StringHashMapUnmanaged([]const u8) = .empty,
 
+    const Kind = enum(u8) {
+        equatable = 1,
+        comparable = 2,
+        number = 3,
+        str = 4,
+    };
+
+    fn methodKind(method: []const u8) ?Kind {
+        if (std.mem.eql(u8, method, "from_quote") or std.mem.eql(u8, method, "fromQuote")) return .str;
+        if (std.mem.eql(u8, method, "from_numeral") or std.mem.eql(u8, method, "fromNumeral") or
+            std.mem.eql(u8, method, "plus") or std.mem.eql(u8, method, "minus") or
+            std.mem.eql(u8, method, "times") or std.mem.eql(u8, method, "div_by") or
+            std.mem.eql(u8, method, "divBy") or std.mem.eql(u8, method, "div_trunc_by") or
+            std.mem.eql(u8, method, "divTruncBy") or std.mem.eql(u8, method, "rem_by") or
+            std.mem.eql(u8, method, "remBy") or std.mem.eql(u8, method, "negate") or
+            std.mem.eql(u8, method, "default")) return .number;
+        if (std.mem.eql(u8, method, "is_lt") or std.mem.eql(u8, method, "isLt") or
+            std.mem.eql(u8, method, "is_lte") or std.mem.eql(u8, method, "isLte") or
+            std.mem.eql(u8, method, "is_gt") or std.mem.eql(u8, method, "isGt") or
+            std.mem.eql(u8, method, "is_gte") or std.mem.eql(u8, method, "isGte") or
+            std.mem.eql(u8, method, "order_relative_to") or std.mem.eql(u8, method, "orderRelativeTo")) return .comparable;
+        if (std.mem.eql(u8, method, "is_eq") or std.mem.eql(u8, method, "isEq") or
+            std.mem.eql(u8, method, "to_hash") or std.mem.eql(u8, method, "toHash")) return .equatable;
+        return null;
+    }
+
+    fn hasConstraintPrefix(name: []const u8, base: []const u8) bool {
+        if (!std.mem.startsWith(u8, name, base)) return false;
+        for (name[base.len..]) |ch| if (!std.ascii.isDigit(ch)) return false;
+        return true;
+    }
+
     fn assignNames(w: *Writer, parsed: Parsed) Allocator.Error!void {
-        var numbers: usize = 0;
+        var kinds: std.StringArrayHashMapUnmanaged(Kind) = .empty;
         for (parsed.wheres) |wh| {
-            if (w.renamed.contains(wh.var_name)) continue;
-            if (std.mem.eql(u8, wh.method, "from_numeral") or std.mem.eql(u8, wh.method, "fromNumeral")) {
-                const name = if (numbers == 0) "number" else try std.fmt.allocPrint(w.a, "number{d}", .{numbers});
-                numbers += 1;
-                try w.renamed.put(w.a, wh.var_name, name);
-            } else if (std.mem.eql(u8, wh.method, "from_quote") or std.mem.eql(u8, wh.method, "fromQuote")) {
-                try w.renamed.put(w.a, wh.var_name, "Str");
+            const k = methodKind(wh.method) orelse continue;
+            if (kinds.getPtr(wh.var_name)) |prev| {
+                if (@intFromEnum(k) > @intFromEnum(prev.*)) prev.* = k;
+            } else {
+                try kinds.put(w.a, wh.var_name, k);
             }
+        }
+        var numbers: usize = 0;
+        var comparables: usize = 0;
+        var equatables: usize = 0;
+        var it = kinds.iterator();
+        while (it.next()) |entry| {
+            const v = entry.key_ptr.*;
+            const k = entry.value_ptr.*;
+            const name: []const u8 = switch (k) {
+                .str => "Str",
+                .number => if (hasConstraintPrefix(v, "number")) blk: {
+                    numbers += 1;
+                    break :blk v;
+                } else blk: {
+                    const n = if (numbers == 0) "number" else try std.fmt.allocPrint(w.a, "number{d}", .{numbers});
+                    numbers += 1;
+                    break :blk n;
+                },
+                .comparable => if (hasConstraintPrefix(v, "comparable")) blk: {
+                    comparables += 1;
+                    break :blk v;
+                } else blk: {
+                    const n = if (comparables == 0) "comparable" else try std.fmt.allocPrint(w.a, "comparable{d}", .{comparables});
+                    comparables += 1;
+                    break :blk n;
+                },
+                .equatable => if (hasConstraintPrefix(v, "equatable")) blk: {
+                    equatables += 1;
+                    break :blk v;
+                } else blk: {
+                    const n = if (equatables == 0) "equatable" else try std.fmt.allocPrint(w.a, "equatable{d}", .{equatables});
+                    equatables += 1;
+                    break :blk n;
+                },
+            };
+            try w.renamed.put(w.a, v, name);
         }
     }
 
-    /// Whether the requirements on `v` are all said by its new name.
-    fn absorbed(w: *Writer, v: []const u8) bool {
-        return w.renamed.contains(v);
+    /// Whether this requirement on `wh.var_name` is already said by its new name.
+    fn absorbed(w: *Writer, wh: Where) bool {
+        return w.renamed.contains(wh.var_name) and methodKind(wh.method) != null;
     }
 
     fn varName(w: *Writer, v: []const u8) []const u8 {

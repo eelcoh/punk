@@ -1261,7 +1261,7 @@ const Resolver = struct {
     /// their names as helpers (elm.zig), or maps them to Roc's (`String`
     /// is `Str`).
     fn isElmOnlyModule(module: []const u8) bool {
-        const elm_only = [_][]const u8{ "String", "Maybe", "Result", "Char", "Int", "Float", "Num" };
+        const elm_only = [_][]const u8{ "Basics", "String", "Maybe", "Result", "Char", "Int", "Float", "Num" };
         for (elm_only) |b| if (std.mem.eql(u8, b, module)) return true;
         return false;
     }

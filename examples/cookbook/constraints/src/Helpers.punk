@@ -1,0 +1,47 @@
+module Helpers exposing (clampAdd, has, largest, unique)
+
+
+{-| Built-in `equatable` constraint: works on numbers, strings, records,
+tuples, and custom types, and rejects functions at compile time. -}
+has : equatable -> List equatable -> Bool
+has target xs =
+    List.member target xs
+
+
+unique : List equatable -> List equatable
+unique xs =
+    Set.toList (Set.fromList xs)
+
+
+{-| Built-in `comparable` constraint: works on numbers and custom types that
+expose `compare`. Every `comparable` is also `equatable`. -}
+largest : comparable -> comparable -> comparable
+largest a b =
+    if a > b then
+        a
+
+    else
+        b
+
+
+{-| Built-in `number` constraint: adds, uses a literal, and compares. Every
+`number` is also `comparable` and `equatable`. -}
+clampAdd : number -> number -> number -> number
+clampAdd lo a b =
+    total =
+        a + b + 0
+
+    if total < lo then
+        lo
+
+    else
+        total
+
+
+expect has 2 [1, 2, 3]
+
+
+expect largest 3 5 == 5
+
+
+expect clampAdd 10 3 4 == 10

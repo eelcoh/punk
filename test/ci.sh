@@ -63,6 +63,7 @@ run_compiler() {
     # `punk check` on a module of an app checks the app (#342).
     sh test/check-module.sh
     sh test/check-all-errors.sh
+    sh test/constraints.sh
     # The arity from the types (#432), with its switch on.
     sh test/infer-arity.sh
     # ... which changes no program that Roc accepts without it, and doesn't

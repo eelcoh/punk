@@ -99,6 +99,13 @@ impl OtlpTransport {
         if !base.ends_with('/') {
             base.push('/');
         }
+        // Telemetry has its own sequential exporter, independent of the app's
+        // eight-exchange pool. One stuck export must not spawn more helpers.
+        #[cfg(target_os = "hermit")]
+        let client = Client {
+            exchanges: super::hermit_deadline::Pool::new(1),
+            ..client
+        };
         Ok(Self {
             client,
             origin: parsed.origin,

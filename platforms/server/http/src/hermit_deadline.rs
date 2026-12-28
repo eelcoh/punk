@@ -1,66 +1,69 @@
-//! Hermit's connect ignores O_NONBLOCK and socket timeout options are absent.
-//! Socket Drop also awaits the peer, even with O_NONBLOCK. Keep at most one
-//! unfinished exchange (including cleanup) per Client, shared by clones. A
-//! timed-out kernel call cannot be cancelled; it must finish before another
-//! starts. No thread is created until an authorized request actually connects.
+//! Hermit connect and socket Drop can wait in the kernel despite O_NONBLOCK.
+//! Each clone shares a fixed-capacity pool. A permit stays with an unfinished
+//! exchange, including cleanup, even after its caller times out or drops.
 use super::{Duration, HttpError, Instant, io, remaining_timeout};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+    mpsc,
+};
 
-pub(super) struct Pending<T> {
-    active: Option<Receiver<Result<T, HttpError>>>,
+pub(super) const APP_EXCHANGES: usize = 8;
+
+#[derive(Clone)]
+pub(super) struct Pool(Arc<State>);
+struct State {
+    active: AtomicUsize,
+    limit: usize,
 }
-impl<T> Default for Pending<T> {
-    fn default() -> Self {
-        Self { active: None }
+struct Permit(Arc<State>);
+impl Drop for Permit {
+    fn drop(&mut self) {
+        self.0.active.fetch_sub(1, Ordering::Release);
     }
 }
-impl<T: Send + 'static> Pending<T> {
-    pub(super) fn run(
-        &mut self,
+impl Pool {
+    pub(super) fn new(limit: usize) -> Self {
+        assert!(limit > 0);
+        Self(Arc::new(State {
+            active: AtomicUsize::new(0),
+            limit,
+        }))
+    }
+    pub(super) fn run<T: Send + 'static>(
+        &self,
         deadline: Instant,
         operation: impl FnOnce() -> Result<T, HttpError> + Send + 'static,
     ) -> Result<T, HttpError> {
-        if let Some(previous) = self.active.take() {
-            match previous.try_recv() {
-                Err(TryRecvError::Empty) => {
-                    self.active = Some(previous);
-                    return Err(HttpError::new(
-                        "timeout",
-                        "outbound HTTP exchange is still pending",
-                    ));
-                }
-                // Dispose of any late response before starting new work.
-                Ok(_) | Err(TryRecvError::Disconnected) => {}
-            }
-        }
         remaining_timeout(deadline)?;
+        self.0
+            .active
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+                (active < self.0.limit).then_some(active + 1)
+            })
+            .map_err(|_| HttpError::new("busy", "outbound HTTP exchange capacity exhausted"))?;
+        let permit = Permit(Arc::clone(&self.0));
         let (sender, receiver) = mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("punk-http-exchange".into())
             .spawn(move || {
-                let _ = sender.send(operation());
+                let result = operation();
+                // Transfer the permit with the result, only after socket Drop.
+                // A timed-out/dropped receiver disposes of both here. A live
+                // receiver releases capacity before returning to its caller.
+                let _ = sender.send((result, permit));
             })
             .map_err(|_| HttpError::new("network", "HTTP exchange worker could not start"))?;
         // Thread creation/scheduling consumes the same absolute budget.
-        let remaining = match remaining_timeout(deadline) {
-            Ok(remaining) => remaining,
-            Err(error) => {
-                self.active = Some(receiver);
-                return Err(error);
-            }
-        };
-        match receiver.recv_timeout(remaining) {
-            Ok(result) => result,
+        match receiver.recv_timeout(remaining_timeout(deadline)?) {
+            Ok((result, _permit)) => result,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 Err(HttpError::new("network", "HTTP exchange worker stopped"))
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                self.active = Some(receiver);
-                Err(HttpError::new(
-                    "timeout",
-                    "outbound HTTP exchange timed out",
-                ))
-            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(HttpError::new(
+                "timeout",
+                "outbound HTTP exchange timed out",
+            )),
         }
     }
 }
@@ -81,6 +84,8 @@ pub(super) fn poll_io<T>(
         match operation() {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                // Up to ~1000 wakes/s per stalled exchange. Keep pool sizes
+                // small; increasing them also increases polling work.
                 std::thread::sleep(remaining.min(Duration::from_millis(1)))
             }
             result => return result,
@@ -99,7 +104,7 @@ mod tests {
 
     #[test]
     fn timed_out_exchange_does_not_spawn_again_until_the_old_call_finishes() {
-        let mut pending = Pending::default();
+        let pending = Pool::new(1);
         let (release, blocked) = mpsc::channel();
         let error = pending
             .run(Instant::now() + Duration::from_millis(20), move || {
@@ -111,12 +116,12 @@ mod tests {
         for _ in 0..50 {
             assert_eq!(
                 pending
-                    .run(Instant::now() + Duration::from_secs(1), || {
+                    .run::<()>(Instant::now() + Duration::from_secs(1), || {
                         panic!("a still-pending kernel call must prevent another helper")
                     })
                     .unwrap_err()
                     .code,
-                "timeout"
+                "busy"
             );
         }
         release.send(()).unwrap();
@@ -133,11 +138,59 @@ mod tests {
         }
         assert_eq!(
             pending
-                .run(Instant::now(), || panic!("expired work must not start"))
+                .run::<()>(Instant::now(), || panic!("expired work must not start"))
                 .unwrap_err()
                 .code,
             "timeout"
         );
+    }
+
+    #[test]
+    fn concurrent_exchanges_share_capacity_across_clones_and_recover_one_slot() {
+        let pool = Pool::new(APP_EXCHANGES);
+        let (ready, started) = mpsc::channel();
+        let mut callers = Vec::new();
+        let mut releases = Vec::new();
+        for number in 0..APP_EXCHANGES {
+            let clone = pool.clone();
+            let ready = ready.clone();
+            let (release, blocked) = mpsc::channel();
+            releases.push(release);
+            callers.push(thread::spawn(move || {
+                clone
+                    .run(Instant::now() + Duration::from_secs(5), move || {
+                        ready.send(()).unwrap();
+                        blocked.recv().unwrap();
+                        Ok(number)
+                    })
+                    .unwrap()
+            }));
+        }
+        for _ in 0..APP_EXCHANGES {
+            started.recv_timeout(Duration::from_secs(2)).unwrap();
+        }
+        assert_eq!(
+            pool.clone()
+                .run::<()>(Instant::now() + Duration::from_secs(1), || {
+                    panic!("a full pool must not start more work")
+                })
+                .unwrap_err()
+                .code,
+            "busy"
+        );
+        releases.remove(0).send(()).unwrap();
+        assert_eq!(callers.remove(0).join().unwrap(), 0);
+        assert_eq!(
+            pool.run(Instant::now() + Duration::from_secs(1), || Ok(99))
+                .unwrap(),
+            99
+        );
+        for release in releases {
+            release.send(()).unwrap();
+        }
+        for caller in callers {
+            caller.join().unwrap();
+        }
     }
 
     #[test]
@@ -151,7 +204,7 @@ mod tests {
         }
         let (release, blocked) = mpsc::channel();
         let (done, finished) = mpsc::channel();
-        let mut pending = Pending::default();
+        let pending = Pool::new(1);
         let error = pending
             .run(Instant::now() + Duration::from_millis(20), move || {
                 let _socket = SocketCleanup(blocked, done);

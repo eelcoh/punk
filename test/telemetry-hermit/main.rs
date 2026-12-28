@@ -1,6 +1,8 @@
 //! Real kernel/TCP regression for ADR 0031; deterministic IDs are fixture-only.
 use hermit as _;
 use punk_server::hermit_secrets::HermitSecrets;
+use punk_server::{HttpClient, OutboundRequest};
+use punk_server_http::Client;
 use punk_server_http::telemetry::OtlpTransport;
 use punk_server_telemetry::{
     Context, Method, Operation, ParentMode, ServiceName, Span, SpanId, StatusCode, TraceId,
@@ -10,6 +12,34 @@ use punk_server_telemetry_runtime::{Exporter, Shutdown, Signal, Transport};
 use std::time::{Duration, Instant};
 
 fn main() {
+    let app_endpoint = std::env::var("APP_ENDPOINT").expect("fixture app endpoint");
+    let app_client = Client::new(&[&app_endpoint])
+        .unwrap()
+        .allow_private_ips(true)
+        .with_timeout(Duration::from_secs(2));
+    let callers: Vec<_> = (0..2)
+        .map(|_| {
+            let client = app_client.clone();
+            let url = app_endpoint.clone();
+            std::thread::spawn(move || {
+                let response = client
+                    .send(&OutboundRequest {
+                        method: "GET".into(),
+                        url,
+                        headers: vec![],
+                        body: vec![],
+                    })
+                    .expect("concurrent app HTTP exchange");
+                assert_eq!(response.status, 200);
+                assert_eq!(response.body, b"ok");
+            })
+        })
+        .collect();
+    for caller in callers {
+        caller.join().unwrap();
+    }
+    println!("telemetry-hermit: concurrent app HTTP exchanges completed");
+
     let endpoint = std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT").expect("fixture endpoint");
     let stall = std::env::var("STALL_ENDPOINT").expect("fixture stall endpoint");
     let secrets = HermitSecrets::load(true, &[]).expect("fixture secret channel");

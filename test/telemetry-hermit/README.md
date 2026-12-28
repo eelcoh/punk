@@ -9,7 +9,9 @@ port and container-name overrides apply here too.
 
 The fixture links the actual vendored kernel, HTTP transport and exporter
 worker. Deterministic IDs and the authentication token are test values only.
-It exports one span and cumulative metrics, then sends to a receiver that
+It first completes two concurrent exchanges on clones of one application
+Client. The receiver waits for both connections before replying to either.
+It then exports one span and cumulative metrics, and sends to a receiver that
 accepts authentication but never replies. A one-second send deadline must
 return in less than two seconds; fifty retries and dropping the transport
 must finish in less than one second while the peer remains open. The harness
@@ -20,6 +22,8 @@ guest's service and exact trace/span IDs.
 Auth travels exclusively through the existing `punk-secrets serve`/`bridge`
 channel. Only non-secret endpoint addresses appear in QEMU arguments. Cleanup
 stops the owned QEMU/helper processes, receiver thread and Collector container;
-it never searches for or terminates another test's processes. No database or
+it never searches for or terminates another test's processes. Native unit tests also fill all eight shared app slots, check the distinct
+`busy` error, and prove one completed exchange frees capacity while the other
+seven remain blocked. OTLP retains its own one-slot pool. No database or
 application compiler archive is needed. This is a standalone transport fixture;
 generated application telemetry remains a later part of #331.

@@ -54,22 +54,30 @@ HTTP instrumentation to avoid recursively tracing itself.
 
 The vendored Hermit kernel does not implement `SO_RCVTIMEO` or `SO_SNDTIMEO`.
 Its TCP connect waits even with `O_NONBLOCK`; closing a socket also waits for
-the peer. Hermit therefore runs the complete authorized HTTP exchange,
-including socket cleanup, in one lazy helper per `Client`, shared by clones.
-A bounded result channel lets the caller return by its absolute deadline.
-Connected read/write and rustls I/O use nonblocking polling with the same
-deadline, sleeping at most 1 ms between attempts. Native socket timeouts and
-TLS verification are unchanged.
+the peer. Hermit therefore runs each complete authorized HTTP exchange,
+including socket cleanup, in a lazy helper. Connected read/write and rustls
+I/O use nonblocking polling with the same absolute deadline, sleeping at most
+1 ms between attempts. Native socket timeouts and TLS verification are unchanged.
 
-There is at most one unfinished exchange per Hermit client. Concurrent calls
-and retries fail promptly while it is pending; they create no further helpers
-or queued work. The kernel call cannot be cancelled. Its helper, socket and
-owned request may remain until the kernel returns, after which late results
-are discarded. For OTLP the retained request is bounded by the payload/header
-limits above. Dropping the transport does not wait for that helper, which owns
-no `Client` or receiver. A stalled peer can therefore suppress later exports
-from that transport, without growing a list of background helpers. No helper
-is created for an unused client or disabled telemetry.
+The application's `Client` has a fixed pool of **eight** unfinished exchanges,
+shared by all its clones. Concurrent app requests can call different upstreams
+without serializing behind one slow peer. A full pool returns `code = "busy"`
+with a fixed capacity message immediately; an expired deadline still returns
+`timeout`. No helper is spawned and no work is queued for a rejected call.
+OTLP has a separate, single-slot pool because its own exporter is sequential;
+a stuck collector does not consume any application slot.
+
+A bounded result channel lets each caller return by its absolute deadline.
+A permit stays with an unfinished exchange, including socket cleanup, after
+its caller times out or drops. Kernel calls cannot be cancelled. A stuck helper,
+socket and owned request may remain until the kernel returns; late results are
+discarded and the slot becomes available automatically. OTLP's retained request
+is bounded by the payload/header limits above. A stalled peer can suppress later
+exports from that transport; an application loses only the occupied slot unless
+all eight are stuck. Dropping the owner never joins helpers, which retain only
+the pool's permit state, not a `Client` or receiver. No helper is created for an
+unused client or disabled telemetry. Keep this pool small: the 1 ms polling
+interval can wake roughly 1000 times per second per stalled exchange.
 
 ## Validation and integration status
 
@@ -96,7 +104,10 @@ also boots the real worker/transport against that Collector. It loads auth via
 the existing one-shot secret channel, verifies a stalled response returns
 within budget, and proves repeated sends neither wait for socket cleanup nor
 open more connections. Native unit tests separately cover late-result disposal,
-recovery, nonblocking I/O and dropping an owner during blocked socket cleanup.
+recovery, shared pool saturation and slot recovery, nonblocking I/O, and dropping
+an owner during blocked socket cleanup. The actual Hermit fixture requires two
+concurrent exchanges on clones of one application Client to finish; neither
+receives a response until both have connected.
 
 `cargo ambit report` in this directory refreshes the committed default-feature
 attack-surface report, which remains unchanged. The pinned report tool does not

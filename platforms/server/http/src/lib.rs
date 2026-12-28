@@ -62,7 +62,7 @@ pub struct Client {
     max_response_bytes: usize,
     allow_private_ips: bool,
     #[cfg(target_os = "hermit")]
-    pending: Arc<std::sync::Mutex<hermit_deadline::Pending<OutboundResponse>>>,
+    exchanges: hermit_deadline::Pool,
 }
 
 impl Client {
@@ -118,7 +118,7 @@ impl Client {
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
             allow_private_ips: false,
             #[cfg(target_os = "hermit")]
-            pending: Arc::new(std::sync::Mutex::new(hermit_deadline::Pending::default())),
+            exchanges: hermit_deadline::Pool::new(hermit_deadline::APP_EXCHANGES),
         })
     }
 
@@ -244,17 +244,13 @@ impl Client {
         let head_method = request.method.eq_ignore_ascii_case("HEAD");
         #[cfg(target_os = "hermit")]
         {
-            // connect AND socket Drop can wait in the kernel. Keep both inside
-            // one helper shared by clones, without borrowing caller data or
-            // retaining a Client (and thus its own pending receiver).
-            let mut pending = self.pending.try_lock().map_err(|_| {
-                HttpError::new("timeout", "outbound HTTP exchange is already pending")
-            })?;
+            // Connect AND socket Drop can wait in the kernel. Each clone
+            // shares the same bounded pool, without retaining its Client.
             let addrs = addrs.to_vec();
             let origin = origin.clone();
             let tls = Arc::clone(&self.tls);
             let max_response_bytes = self.max_response_bytes;
-            pending.run(deadline, move || {
+            self.exchanges.run(deadline, move || {
                 let stream = connect_addresses(&addrs, deadline)?;
                 stream.set_nonblocking(true).map_err(|_| {
                     HttpError::new("network", "could not enable nonblocking HTTP I/O")

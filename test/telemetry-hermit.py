@@ -55,6 +55,49 @@ def main():
             # deadline. Cleanup releases it; no timing-sensitive late reply.
             stop.wait(15)
 
+    app_listener = socket.socket()
+    app_listener.bind(("127.0.0.1", 0))
+    app_listener.listen(2)
+    app_listener.settimeout(0.1)
+    app_port = app_listener.getsockname()[1]
+    app_completed = threading.Event()
+
+    def concurrent_app_receiver():
+        connections = []
+        try:
+            # Neither request gets a response until both connections exist.
+            # A globally serialized Client therefore cannot pass this test.
+            while len(connections) < 2 and not stop.is_set():
+                try:
+                    connection, _ = app_listener.accept()
+                    connections.append(connection)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+            if len(connections) != 2:
+                return
+            for connection in connections:
+                connection.settimeout(2)
+                wire = b""
+                while b"\r\n\r\n" not in wire and len(wire) < 65536:
+                    chunk = connection.recv(4096)
+                    if not chunk:
+                        return
+                    wire += chunk
+                if b"\r\n\r\n" not in wire:
+                    return
+            for connection in connections:
+                connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            app_completed.set()
+        except OSError:
+            return
+        finally:
+            for connection in connections:
+                connection.close()
+
+    app_server = threading.Thread(target=concurrent_app_receiver, daemon=True)
+    app_server.start()
     server = threading.Thread(target=stalled_receiver, daemon=True)
     server.start()
     try:
@@ -88,7 +131,7 @@ def main():
                     "-smp", "1", "-m", "256M", "-display", "none", "-serial", "stdio",
                     "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
                     "-kernel", loader, "-initrd", binary,
-                    "-append", f"env=PUNK_SECRETS_URL=http://10.0.2.100/secrets env=OTEL_EXPORTER_OTLP_ENDPOINT=http://10.0.2.2:{collector_port} env=STALL_ENDPOINT=http://10.0.2.2:{stall_port}",
+                    "-append", f"env=PUNK_SECRETS_URL=http://10.0.2.100/secrets env=OTEL_EXPORTER_OTLP_ENDPOINT=http://10.0.2.2:{collector_port} env=STALL_ENDPOINT=http://10.0.2.2:{stall_port} env=APP_ENDPOINT=http://10.0.2.2:{app_port}",
                     "-netdev", f"user,id=net0,guestfwd=tcp:10.0.2.100:80-cmd:{shlex.quote(str(bridge))}",
                     "-device", "virtio-net-pci,netdev=net0,disable-legacy=on",
                 ]
@@ -105,6 +148,7 @@ def main():
                     raise AssertionError("Hermit fixture did not complete")
                 assert TOKEN not in serial, "authentication reached guest logs"
                 assert "Command line:" not in serial and "command_line:" not in serial, "kernel/loader logging must stay below Info"
+                assert app_completed.is_set(), "two concurrent app exchanges did not complete"
                 assert accepted.is_set(), "guest never reached the stalled receiver"
                 assert received_auth.is_set(), "guest did not load collector auth from the secret channel"
                 assert not secret_socket.exists(), "one-shot secret socket was not revoked"
@@ -117,7 +161,7 @@ def main():
                 else:
                     extra.close()
                     raise AssertionError("a retry opened another connection while cleanup was pending")
-                print("telemetry-hermit: real guest exported traces/metrics; stalled response deadline and secret channel verified")
+                print("telemetry-hermit: real guest exported traces/metrics; app concurrency, stalled response deadline and secret channel verified")
             finally:
                 if secret_server.poll() is None:
                     secret_server.terminate()
@@ -126,7 +170,9 @@ def main():
     finally:
         stop.set()
         listener.close()
+        app_listener.close()
         server.join(timeout=3)
+        app_server.join(timeout=3)
 
     for _ in range(100):
         result = subprocess.run([engine, "logs", container], capture_output=True, text=True, check=True)

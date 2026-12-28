@@ -928,7 +928,12 @@ exit the process. Configure different paths with `[server] liveness =
 "/health/live"` and `readiness = "/health/ready"` in `punk.toml`, then run
 `punk check --schema` and rebuild. P507 rejects explicit literal route
 collisions in app modules. Dynamic routing and catch-all branches are
-allowed but never see the reserved paths, on containers or Hermit.
+allowed but never see the reserved paths, on containers or Hermit. On Cloud
+Run, use `/readyz` as the startup probe and `/livez` as the liveness probe.
+`PORT` is read by the host wiring (`SETTINGS` must list `"PORT"` if app code
+reads `Config.int "PORT"`), and Postgres should use private IP + TLS (`#538`
+tracks pending Unix-socket Lockdown grants and graceful `SIGTERM` shutdown;
+`#546` tracks Cloud Logging JSON lines).
 
 Route with a `case` on `(Http.method req, Http.segments req)` into a
 `type Route` of the app's own, not on the text of `req.path`: the `case` in

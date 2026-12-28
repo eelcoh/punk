@@ -148,6 +148,8 @@ jobs:
               - 'tools/release/package.sh'
               - 'install.sh'
               - 'test/container.sh'
+              - 'test/cloudrun-local.sh'
+              - 'test/lib/container-helpers.sh'
               - 'src/**'
               - 'build.zig'
               - 'build.zig.zon'
@@ -593,6 +595,9 @@ jobs:
       - name: Build and smoke-test generated Postgres and Mongo containers
         timeout-minutes: 15
         run: sh test/container.sh
+      - name: Run local Cloud Run contract checks
+        timeout-minutes: 15
+        run: sh test/cloudrun-local.sh
 
   ambit:
     needs: changes

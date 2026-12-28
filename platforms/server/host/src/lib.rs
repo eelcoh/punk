@@ -21,6 +21,7 @@ pub mod health;
 pub mod hermit_secrets;
 pub mod microvm;
 pub mod shutdown;
+pub mod telemetry_config;
 pub use database::{
     Database, DbError, QuerySql, Rows, Transaction, Value, is_decimal, parse_uuid, uuid_text,
 };

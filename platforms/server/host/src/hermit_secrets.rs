@@ -31,6 +31,7 @@ pub const FORBIDDEN_ENV_KEYS: &[&str] = &[
     "DATABASE_OWNER_URL",
     "DATABASE_CLIENT_KEY",
     "MONGO_URL",
+    "OTEL_EXPORTER_OTLP_HEADERS",
 ];
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -602,7 +603,7 @@ mod tests {
 
     #[test]
     fn direct_fetch_populates_secrets_settings_and_redacts_debug() {
-        let body = br#"{"DATABASE_URL":"postgres://user:super-secret-pw@10.0.2.2/app","API_KEY":"key value with spaces\nand \"quotes\"","DATABASE_CLIENT_KEY":"-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n"}"#;
+        let body = br#"{"DATABASE_URL":"postgres://user:super-secret-pw@10.0.2.2/app","API_KEY":"key value with spaces\nand \"quotes\"","DATABASE_CLIENT_KEY":"-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n","OTEL_EXPORTER_OTLP_HEADERS":"Authorization=collector-private-token"}"#;
         let (addr, srv) = spawn_scripted_server(move |mut stream| {
             let req = read_http_req(&mut stream);
             assert!(req.starts_with("GET /secrets HTTP/1.1\r\n"));
@@ -641,6 +642,24 @@ mod tests {
         assert!(debug_str.contains("API_KEY"));
         assert!(!debug_str.contains("super-secret-pw"));
         assert!(!debug_str.contains("quotes"));
+        assert!(!debug_str.contains("collector-private-token"));
+        let telemetry = crate::telemetry_config::Config::from_sources(
+            "fixture-app",
+            |key| {
+                (key == crate::telemetry_config::ENDPOINT)
+                    .then(|| Ok("https://collector.test".into()))
+            },
+            || {
+                secrets
+                    .get(crate::telemetry_config::HEADERS)
+                    .map(|value| Ok(value.to_owned()))
+            },
+        )
+        .unwrap()
+        .unwrap();
+        telemetry.authorize(|_, headers, _| {
+            assert_eq!(headers, "Authorization=collector-private-token");
+        });
 
         let settings = secrets
             .settings_with_args(
@@ -652,6 +671,7 @@ mod tests {
         assert_eq!(names, vec!["API_KEY"]);
         let settings_dbg = format!("{settings:?}");
         assert!(!settings_dbg.contains("quotes"));
+        assert!(!settings_dbg.contains("collector-private-token"));
 
         srv.join().unwrap();
     }

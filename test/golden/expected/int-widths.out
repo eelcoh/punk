@@ -1,0 +1,15 @@
+I8 add: Ok 127 / Err Overflow
+I8 div/rem: Err Overflow / Ok 0
+U8 sub/div: Err Overflow / Err DivByZero
+U64 high: Ok 18446744073709551615 / Err Overflow
+I128 min%-1: Ok 0
+I8 shl: Ok 64 / Err Overflow / Err OutOfRange
+I8 shr/zf: Ok -1 / Ok 1
+U64 shl: Ok 9223372036854775808 / Err Overflow / Err OutOfRange
+U64->I64: Ok 9223372036854775807 / Err OutOfRange
+I64->U64: Ok 0 / Err OutOfRange
+I64->F64: Ok 9007199254740992 / Err OutOfRange
+F64->I64: Ok -42 / Err OutOfRange / Err OutOfRange
+Float->Int: Ok 7 / Err OutOfRange
+I32->F32: Ok 16777216 / Err OutOfRange
+exit 0

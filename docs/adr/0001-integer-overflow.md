@@ -74,3 +74,17 @@ On 2026-12-27 Eelco decided (from the [#45](https://github.com/eelcoh/punk/issue
 - `+`, `-`, `*`, and negation keep trapping on overflow, with no implicit widening, wrapping, or saturation.
 - Checked error tags stay composable: `Int.checkedAdd`, `checkedSub`, and `checkedMul` fail only with `Overflow`; `Int.checkedDiv` fails with `DivByZero | Overflow`; the new `Int.checkedRem` fails only with `DivByZero` (so `I64.lowest |> Int.checkedRem -1` returns `Ok 0`).
 - Width-specific checked helpers, shifts, and checked conversions are a separate follow-up.
+
+## Amendment (2026-12-28): all integer widths, shifts, and exact conversions (#548)
+
+Applies the 2026-12-27 decision across every bounded integer width Roc exposes (`I8`, `I16`, `I32`, `I64`, `I128`, `U8`, `U16`, `U32`, `U64`, `U128`), plus `Int` (`I64`) and `Float` (`F64`) aliases, in `src/punk/numbers.zig` and `src/punk/elm.zig`:
+
+- **Operators:** `+`, `-`, `*`, negation, `//`, and `%` trap on overflow / zero divisor / signed `MIN // -1` on every width. Signed `MIN % -1` stays `0` (guarded before machine division, both constant-folded and compiled).
+- **Checked arithmetic (right operand first for pipelines):** `<W>.checkedAdd`, `checkedSub`, `checkedMul` return `Err Overflow`; `<W>.checkedDiv` returns `Err DivByZero` or `Err Overflow` (signed) / `Err DivByZero` (unsigned); `<W>.checkedRem` returns `Err DivByZero` (`MIN |> <W>.checkedRem -1` returns `Ok 0` for signed widths). Each width calls its own builtins directly; `U64` is never converted through `I64`.
+- **Shifts (`U8` count first for pipelines):** `<W>.shiftLeft`, `<W>.checkedShiftLeft`, `<W>.shiftRight`, `<W>.checkedShiftRight`, `<W>.shiftRightZf`, `<W>.checkedShiftRightZf` (plus `Int.*` aliases). A count outside `0 .. bits - 1` fails with `Err OutOfRange` (checked) or traps (unchecked). Left shift overflow (checked via round-trip `shr_wrap` for signed, `shr_zf_wrap` for unsigned) fails with `Err Overflow` (checked) or traps (unchecked).
+- **Exact, range-checked conversions:**
+  - Integer ↔ integer: `<S>.to<T>` traps on out-of-range; `<S>.checkedTo<T>` returns `Result <T> (OutOfRange | ..others)`. Widening conversions of compatible sign stay infallible (`checkedTo<T>` wraps them in `Ok`).
+  - Integer → float (`F64`, `F32`, `Int.toFloat` / `Int.checkedToFloat`): always exact for widths within the float's significand precision (`<= 53` bits for `F64`, `<= 24` for `F32`); wider integers round-trip through `to_<s>_try` and reject precision loss (`Err OutOfRange` or trap).
+  - Float → integer (`F64`, `F32`, `Float.toInt` / `Float.checkedToInt`): rejects non-finite (`NaN`, `±Infinity`), out-of-range, and fractional values (via `is_finite`, `to_<t>_try`, and exact round-trip `<T>.to_<f>(v) == x`). Nothing truncates silently.
+  - Top-level `toInt`, `fromInt`, and `toFloat` trap on out-of-range or inexact input instead of wrapping or rounding.
+

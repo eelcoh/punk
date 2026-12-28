@@ -1,0 +1,50 @@
+module Scores exposing (list, points)
+
+import Contract.Prediction exposing (Prediction)
+import Json.Encode as E
+import Platform.Http as Http exposing [Response]
+
+
+{-| `GET /scores`: what a prediction can earn. -}
+list : Response
+list =
+    E.object [("exact", E.int exact), ("winner", E.int winner)]
+        |> E.encode 0
+        |> Http.json 200
+
+
+exact : Int
+exact =
+    3
+
+
+winner : Int
+winner =
+    1
+
+
+{-| The points of a prediction, given how the match ended. -}
+points : Prediction -> { home : Int, away : Int } -> Int
+points prediction result =
+    if prediction.home == result.home && prediction.away == result.away then
+        exact
+
+    else if compare prediction.home prediction.away == compare result.home result.away then
+        winner
+
+    else
+        0
+
+
+predicted : Prediction
+predicted =
+    { matchId = "ned-fra", home = 2, away = 1 }
+
+
+expect points predicted { home = 2, away = 1 } == 3
+
+
+expect points predicted { home = 1, away = 0 } == 1
+
+
+expect points predicted { home = 1, away = 1 } == 0

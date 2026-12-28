@@ -1,0 +1,13 @@
+{
+  "platform": "server",
+  "packages": {
+    "Contract": { "path": "libs/contract", "sha256": "@contract-sha256@" },
+    "Json": { "bundled": "@punk-version@" }
+  },
+  "capabilities": {
+    "log": true
+  },
+  "uses": {
+    "log": ["Main"]
+  }
+}

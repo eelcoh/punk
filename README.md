@@ -172,6 +172,9 @@ Postgres wiring, migrations and database-backed tests.
 `punk new browser my-page` starts a web page; `punk build` writes it to
 `build/` as static files, and it needs only punk.
 `punk new package my-library` creates a library with a public API test.
+`punk new workspace pool` creates one repository with a server, a web page
+and the library they share. At its root `punk check`, `build`, `test`, `fmt`
+and `fix` go through all of them.
 `punk new text greeter` creates a text module: one pure function from text
 to text as WebAssembly, with a loader for Node, VS Code extensions and web
 pages (see [platforms/text](platforms/text/README.md)).

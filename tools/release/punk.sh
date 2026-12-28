@@ -42,6 +42,19 @@ run_project() {
     fi
     exec "$prefix/libexec/punk-project" "$compiler" "$@"
 }
+# Whether the arguments of `check` or `fmt` are options only, in a folder with
+# a punk.toml: then the command is for its project, or for every member of its
+# workspace (ADR 0032).
+whole_project() {
+    [ -f punk.toml ] || return 1
+    for arg in "$@"; do
+        case "$arg" in
+            -h | --help | --stdin | --path | --main=*) return 1 ;;
+            -*) ;;
+            *) return 1 ;;
+        esac
+    done
+}
 # Resolve directory and file symlinks so Roc sees one canonical spelling for
 # the entry file and its sibling modules (e.g. macOS /var -> /private/var, #505).
 real_path() {
@@ -75,14 +88,14 @@ Usage: punk <command> [arguments]
        punk FILE.punk [arguments]
 
 Commands:
-  new        Create an app or a package
+  new        Create an app, a package or a workspace
   doctor     Check the tools for this project
   setup      Install missing project tools after confirmation
   run        Run the project app or a .punk file
   build      Build the project app or a .punk file
-  check      Check a file or update its schema and capabilities
+  check      Check a project or a file, or update its schema and capabilities
   test       Test a project or a .punk file
-  fmt        Format .punk files
+  fmt        Format a project or .punk files
   fix        Apply the fixes punk check can make by itself
   repl       Evaluate punk expressions interactively
   review     Summarize an app's capabilities and data policies
@@ -99,7 +112,8 @@ Toolchains:
   Compiler contributors need Zig 0.17.1 and Rust for host tests.
   Host-only contributors can set PUNK to an installed release and use Rust.
 
-Use punk <command> --help for command options.
+At the root of a workspace, check, build, test, fmt and fix without a file
+go through every member. Use punk <command> --help for command options.
 EOF
             exit 0
         fi ;;
@@ -148,7 +162,8 @@ EOF
             2:--opt=*) run_project build "$2" ;;
             2:-h | 2:--help)
                 cat <<'EOF'
-Usage: punk build               Build the app into build/<app-name>
+Usage: punk build               Build the app into build/<app-name>; at the root
+                                of a workspace, every app, after its libraries
        punk build --opt=size    Build a text module for size (or --opt=speed)
        punk build [--output=PATH] FILE.punk
 EOF
@@ -195,6 +210,11 @@ EOF
                 exec "$prefix/libexec/punk-project" "$compiler" uses "$@"
             fi
         done
+        shift
+        if whole_project "$@"; then
+            exec "$prefix/libexec/punk-project" "$compiler" check "$@"
+        fi
+        set -- check "$@"
         # A module of an app is checked through its app, in the app's
         # context (#342, ADR 0029): the app's check covers the module too.
         schema=no
@@ -244,6 +264,11 @@ EOF
         shift
         exec "$prefix/libexec/punk-docs" "$@" ;;
     fmt)
+        shift
+        if whole_project "$@"; then
+            exec "$prefix/libexec/punk-project" "$compiler" fmt "$@"
+        fi
+        set -- fmt "$@"
         for arg in "$@"; do
             case "$arg" in
                 --path) exec "$prefix/libexec/punk-fmt" "$@" ;;

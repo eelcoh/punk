@@ -91,6 +91,10 @@ fi
 test -f my-library/AGENTS.md
 test -f my-library/.claude/skills/punk-check-loop/SKILL.md
 
+# A workspace is pinned to this release, and its record names it (ADR 0032).
+"$punk" new workspace pool
+(cd pool && "$punk" fmt --check && "$punk" check)
+
 "$punk" new server hello-http
 "$punk" check hello-http/src/Main.punk
 (

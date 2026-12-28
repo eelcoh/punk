@@ -55,7 +55,8 @@ fn run(init: std.process.Init) !void {
     const target = head_path orelse usage();
     if (show_queries and (as_json or base_path != null)) usage();
     var io = init.io;
-    const reader: punk.Reader = .{ .ctx = &io, .read = readFile };
+    var disk: punk.Disk = .{ .io = init.io };
+    const reader = disk.reader(punk.Disk.ownVersion(arena, init.io));
 
     const head_src = readFile(&io, arena, target) orelse {
         std.debug.print("punk review: cannot read {s}\n", .{target});

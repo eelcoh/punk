@@ -49,6 +49,21 @@ fn main() {
         }
     }
 
+    // In a workspace (ADR 0032) the app also has the libraries in `libs/` of the root.
+    for root in app_dir.ancestors().skip(1) {
+        let path = root.join("punk.toml");
+        let is_root = std::fs::read_to_string(&path)
+            .is_ok_and(|text| text.lines().any(|line| line.trim().starts_with("[workspace]")));
+        if is_root {
+            println!("cargo:rerun-if-changed={}", path.display());
+            let libs = root.join("libs");
+            if libs.is_dir() {
+                println!("cargo:rerun-if-changed={}", libs.display());
+            }
+            break;
+        }
+    }
+
     let target = match std::env::var("TARGET").unwrap().as_str() {
         "x86_64-unknown-linux-gnu" => "x64glibc",
         "aarch64-unknown-linux-gnu" => "arm64glibc",

@@ -1,0 +1,28 @@
+module Predictions exposing (submit!)
+
+import Contract.Prediction as Prediction exposing (Prediction)
+import Json.Decode as D
+import Platform.Http as Http exposing [Request, Response]
+import Platform.Need as Need
+
+
+{-| `POST /predictions`: a body that is no prediction gets a 400. -}
+submit! : Request => Response
+submit! req =
+    Http.recover! failed accept! req
+
+
+accept! : Request => Result Response Str
+accept! req =
+    Http.with! (Need.body (D.parse Prediction.decoder)) store! req
+
+
+-- Where a database would come in: `punk add db postgres` in this folder.
+store! : Prediction => Result Response Str
+store! prediction =
+    Ok (Http.json 201 (Prediction.encode prediction))
+
+
+failed : Str => Response
+failed reason =
+    Http.problem 500 reason

@@ -497,6 +497,17 @@ pub const Package = struct {
     implicit: bool = false,
     /// Line in `punk.toml` where this dependency was declared (0 when implicit).
     line: u32 = 0,
+    /// Set for a library of the app's workspace (ADR 0032).
+    local: ?LocalOrigin = null,
+};
+
+/// A workspace library as `capabilities.json` records it: where it is, and
+/// what was in it.
+pub const LocalOrigin = struct {
+    /// The member's path from the workspace root, `libs/contract`.
+    path: []const u8,
+    /// `workspace.sourceHash`, in hex.
+    sha256: []const u8,
 };
 
 /// Options for parsing a `punk.toml`.
@@ -1795,6 +1806,11 @@ pub fn json(
 /// for a punk built from source), `{ "url": ..., "hash": ... }` for one
 /// downloaded by URL, `{ "path": ... }` for one on disk.
 fn packageRecord(a: Allocator, out: *std.ArrayList(u8), p: Package, punk_version: ?[]const u8) Allocator.Error!void {
+    if (p.local) |local| {
+        try out.appendSlice(a, "{ \"path\": ");
+        try jsonString(a, out, local.path);
+        return out.print(a, ", \"sha256\": \"{s}\" }}", .{local.sha256});
+    }
     if (std.mem.find(u8, p.source, "://") != null) {
         try out.appendSlice(a, "{ \"url\": ");
         try jsonString(a, out, p.source);

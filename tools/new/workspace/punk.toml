@@ -1,0 +1,6 @@
+# The workspace: its apps, and the release of punk they are all written for.
+# Every folder in libs/ with a [package] in its punk.toml is a member too.
+
+[workspace]
+punk = "@punk-version@"
+members = ["apps/server", "apps/browser"]

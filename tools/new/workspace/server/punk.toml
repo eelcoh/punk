@@ -1,0 +1,15 @@
+# What this app may do. The compiler checks that the code stays inside
+# it (rule P501): a feature that needs more is a change to this file,
+# which a person reviews. `punk check --schema` writes what the code
+# uses now to .punk/capabilities.json.
+
+[app]
+platform = "server"
+
+[packages]
+Contract = "contract"
+
+# Only what is on: a capability that is not listed is denied. They
+# are clock, random, log, kv, and files = "read" or "write".
+[capabilities]
+log = true

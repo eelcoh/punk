@@ -33,9 +33,10 @@ pub fn run(init: std.process.Init, args: []const []const u8) !void {
         } else fail("unexpected argument '{s}'\n\n" ++ usage, .{arg});
     }
     const cwd = std.Io.Dir.cwd();
-    var fs: Fs = .{ .io = io };
-    const reader: mod.Reader = .{ .ctx = &fs, .read = Fs.read };
+    var disk: mod.Disk = .{ .io = io };
+    const reader = disk.reader(mod.Disk.ownVersion(arena, io));
     const app = try appOf(arena, io, file, reader);
+    if (try mod.workspaceProblem(arena, app, reader)) |problem| fail("{s}", .{try problem.format(arena)});
     const src = cwd.readFileAlloc(io, app, arena, .limited(256 * 1024 * 1024)) catch |err| fail("{s}: {s}", .{ app, @errorName(err) });
     if (!try mod.isAppAt(arena, app, src, reader)) fail("{s} is not an app", .{app});
     const manifest_dir = (try mod.manifestDirForApp(arena, app, reader)) orelse (std.fs.path.dirname(app) orelse ".");
@@ -89,14 +90,6 @@ fn appOf(arena: Allocator, io: std.Io, file: ?[]const u8, reader: mod.Reader) ![
     const m = capabilities.parseManifest(arena, text, &problem) catch fail("{s}:{d}: {s}", .{ capabilities.file_name, problem.line, problem.message });
     return m.main orelse fail("set [app].main in {s}", .{capabilities.file_name});
 }
-
-const Fs = struct {
-    io: std.Io,
-    fn read(ctx: ?*anyopaque, allocator: Allocator, path: []const u8) ?[]u8 {
-        const fs: *const Fs = @ptrCast(@alignCast(ctx.?));
-        return std.Io.Dir.cwd().readFileAlloc(fs.io, path, allocator, .limited(256 * 1024 * 1024)) catch null;
-    }
-};
 
 fn writeOut(io: std.Io, text: []const u8) !void {
     var buffer: [4096]u8 = undefined;

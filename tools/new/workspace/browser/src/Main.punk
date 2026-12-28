@@ -1,0 +1,137 @@
+module Main exposing (Model, Msg, main)
+
+import Contract.Prediction as Prediction exposing (Prediction)
+import Json.Decode as D
+import Platform.Border as Border
+import Platform.Cmd as Cmd
+import Platform.Element as Element
+import Platform.Font as Font
+import Platform.Http as Http
+import Platform.Input as Input
+import Platform.RemoteData as RemoteData exposing (WebData)
+import Platform.Sub as Sub
+
+
+{-| Predict a match: two scores and a button that sends them to the API. -}
+
+type alias Model =
+    { home : Str
+    , away : Str
+    , sent : WebData Prediction
+    }
+
+
+type Msg
+    = HomeChanged Str
+    | AwayChanged Str
+    | Send Prediction
+    | Sent (WebData Prediction)
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ({ home = "", away = "", sent = NotAsked }, Cmd.focus "home")
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        HomeChanged text ->
+            ({ model | home = text }, Cmd.none)
+
+        AwayChanged text ->
+            ({ model | away = text }, Cmd.none)
+
+        Send prediction ->
+            ({ model | sent = Loading }, send prediction)
+
+        Sent answer ->
+            ({ model | sent = answer }, Cmd.none)
+
+
+send : Prediction -> Cmd Msg
+send prediction =
+    Http.post
+        { url = "/predictions"
+        , body = Http.jsonBody (Prediction.encode prediction)
+        , expect = Http.expectJson Sent (D.parse Prediction.decoder)
+        }
+
+
+{-| The prediction in the form, when both scores are numbers. -}
+toPrediction : Model -> Maybe Prediction
+toPrediction model =
+    case (String.toInt model.home, String.toInt model.away) of
+        (Just home, Just away) ->
+            Just { matchId = "ned-fra", home = home, away = away }
+
+        _ ->
+            Nothing
+
+
+expect toPrediction
+    { home = "2"
+    , away = "1"
+    , sent = NotAsked
+    }
+    == Just { matchId = "ned-fra", home = 2, away = 1 }
+
+
+expect toPrediction { home = "2", away = "", sent = NotAsked } == Nothing
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.none
+
+
+view : Model -> Element Msg
+view model =
+    Element.column
+        [ Element.padding 16
+        , Element.spacing 12
+        , Element.width (Element.maximum 480 Element.fill)
+        ]
+        [ Element.el [Font.bold, Font.size 20] (Element.text "Netherlands - France")
+        , score "home" "Netherlands" model.home HomeChanged
+        , score "away" "France" model.away AwayChanged
+        , Input.button
+            [ Element.id "send"
+            , Border.width 1
+            , Element.paddingXY 12 4
+            ]
+            { onPress = Maybe.map Send (toPrediction model)
+            , label = Element.text "Predict"
+            }
+        , Element.el [Element.id "sent"] (Element.text (sentText model.sent))
+        ]
+
+
+score : Str -> Str -> Str -> (Str -> Msg) -> Element Msg
+score id team text onChange =
+    Input.text [Element.id id, Border.width 1, Element.padding 4]
+        { onChange = onChange
+        , text = text
+        , placeholder = Nothing
+        , label = Input.labelAbove [] (Element.text team)
+        }
+
+
+sentText : WebData Prediction -> Str
+sentText sent =
+    case sent of
+        NotAsked ->
+            ""
+
+        Loading ->
+            "Sending…"
+
+        Failure err ->
+            Http.errorText err
+
+        Success saved ->
+            "Saved: ${String.fromInt saved.home} - ${String.fromInt saved.away}"

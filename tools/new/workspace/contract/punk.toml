@@ -1,0 +1,9 @@
+# The JSON that the apps send each other. A library has no platform and no
+# [capabilities]: it can't do anything by itself.
+
+[package]
+source-dir = "src"
+exposes = ["Prediction"]
+
+[packages]
+Json = "json"

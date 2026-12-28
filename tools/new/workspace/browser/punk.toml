@@ -1,0 +1,11 @@
+# What this page may do: call the API on its own origin. Add the origin of
+# an API that is somewhere else, such as "https://api.example.com".
+
+[app]
+platform = "browser"
+
+[packages]
+Contract = "contract"
+
+[capabilities.http]
+allow = ["self"]

@@ -2750,9 +2750,10 @@ pub const Emitter = struct {
     marks: std.ArrayList(Mark) = .empty,
     /// The types the file defines, which win over Elm's (`Int`, `Maybe`).
     local_types: std.StringHashMapUnmanaged(void) = .empty,
-    /// The tags of this file's own types that take arguments, with how many:
-    /// `Loaded` of `type Msg = Loaded (Result Str Str)` takes one. Used as a
-    /// value, such a tag is a function, as in Elm.
+    /// The tags of this file's own types and the exposed ones of its imports,
+    /// with how many values each takes: `Loaded` of `type Msg = Loaded (Result
+    /// Str Str)` takes one. Used as a value, a tag that takes values is a
+    /// function, as in Elm.
     tag_arity: std.StringHashMapUnmanaged(usize) = .empty,
     /// The helpers for Elm names the file uses (`elm.zig`), in order of use.
     helpers: std.ArrayList(struct { h: elm.Helper, at: []const u8 }) = .empty,
@@ -3094,7 +3095,7 @@ pub const Emitter = struct {
             .type_alias => |t| try e.local_types.put(e.a, t.name, {}),
             .type_nominal => |t| {
                 try e.local_types.put(e.a, t.name, {});
-                for (t.alts) |alt| if (tagOf(alt)) |tag| if (tag.n > 0) try e.tag_arity.put(e.a, tag.name, tag.n);
+                for (t.alts) |alt| if (tagOf(alt)) |tag| try e.tag_arity.put(e.a, tag.name, tag.n);
             },
             else => {},
         };
@@ -3978,14 +3979,14 @@ pub const Emitter = struct {
                 // An alias with its module's name is written another way
                 // in Roc (the type table, `resolve.types`).
                 if (iface.own_alias) |own| if (std.mem.eql(u8, raw, own)) continue;
-                // `Msg(..)`: its tags with arguments can be passed as
+                // `Msg(..)`: its tags with values can be passed as
                 // functions, as the module's own can (#343).
                 if (std.mem.endsWith(u8, raw, "(..)")) {
                     const type_name = raw[0 .. raw.len - 4];
                     var tags = iface.tags.iterator();
                     while (tags.next()) |tag| {
                         const n = tag.value_ptr.args.len;
-                        if (n > 0 and std.mem.eql(u8, tag.value_ptr.type_name, type_name) and !e.tag_arity.contains(tag.key_ptr.*))
+                        if (std.mem.eql(u8, tag.value_ptr.type_name, type_name) and !e.tag_arity.contains(tag.key_ptr.*))
                             try e.tag_arity.put(e.a, tag.key_ptr.*, n);
                     }
                 }
@@ -4771,15 +4772,20 @@ pub const Emitter = struct {
     /// checker's arity is per call (#432).
     const FlatCall = struct { func: *Expr, args: []*Expr, node: ?*const Expr = null };
 
-    /// `(f a) b` is `f a b`, and `f ()` passes no arguments.
+    fn isTag(func: *const Expr) bool {
+        return (if (func.* == .paren) func.paren else func).* == .upper;
+    }
+
+    /// `(f a) b` is `f a b`, and `f ()` passes no arguments. A tag does take
+    /// the `()`, as its value (`Ok ()`).
     fn flatCall(e: *Emitter, func: *Expr, args: []*Expr) Error!FlatCall {
         var f = func;
         var node: ?*const Expr = null;
-        var all: []*Expr = if (args.len == 1 and args[0].* == .unit) &.{} else args;
+        var all: []*Expr = if (args.len == 1 and args[0].* == .unit and !isTag(f)) &.{} else args;
         while (true) {
             const inner = if (f.* == .paren) f.paren else f;
             if (inner.* != .app) break;
-            const inner_args: []*Expr = if (inner.app.args.len == 1 and inner.app.args[0].* == .unit) &.{} else inner.app.args;
+            const inner_args: []*Expr = if (inner.app.args.len == 1 and inner.app.args[0].* == .unit and !isTag(inner.app.func)) &.{} else inner.app.args;
             all = try std.mem.concat(e.a, *Expr, &.{ inner_args, all });
             f = inner.app.func;
             node = inner;
@@ -5308,12 +5314,11 @@ pub const Emitter = struct {
                 }
                 for (r.fields, 0..) |f, i| {
                     if (i > 0) try e.w(", ");
-                    const name = try fieldName(e.a, f.name);
-                    if (f.value) |v| {
-                        try e.w(name);
-                        try e.w(": ");
-                        try e.emitItem(v);
-                    } else try e.emitIdent(f.name, null);
+                    try e.w(try fieldName(e.a, f.name));
+                    try e.w(": ");
+                    // `{ name }` is always written out: Roc reads it as a
+                    // block with the value `name` (#575).
+                    try e.emitItem(f.value orelse try e.newExpr(.{ .ident = f.name }));
                 }
                 try e.w(" }");
             },

@@ -13,4 +13,6 @@ words: one|two|three
 toInt: Just 42 Nothing
 default: 9
 field: 3 13
+tags: [Just(1.0), Just(2.0)] [Ok("a")] [Err("b")]
+shorthand: Label({ name: "a" }) { name: "b" } [(1, Just({ name: "c" }))]
 exit 0

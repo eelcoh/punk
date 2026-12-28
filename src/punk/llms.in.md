@@ -199,7 +199,7 @@ total =
 | lists | `[1, 2, 3]`, `xs ++ ys` |
 | tuples | `(1, "a")`; fields `.0`, `.1`: `pair.0`, `List.map .0 pairs` |
 | records | `{ name = "Ann", age = 7 }`, `person.name`, `.name` (accessor function), update `{ person | age = 8 }`, field punning `{ name, age }` |
-| tags | `Red`, `Circle 2.0`, `Ok 1`, `Err (BadLine line)`, `Just x`, `Nothing` |
+| tags | `Red`, `Circle 2.0`, `Ok 1`, `Err (BadLine line)`, `Just x`, `Nothing`; a tag with values is a function (`List.map Just xs`) |
 | unit | `()` (argument of `main!` and other effects with no input), `{}` (empty record, the result of an effect such as `Stdout.line!`) |
 
 ### Operators

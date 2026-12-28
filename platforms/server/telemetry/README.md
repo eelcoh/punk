@@ -66,8 +66,8 @@ unlabelled host counters. Lookup and histogram updates have fixed upper bounds.
 `encode_metrics` serializes an immutable cumulative snapshot as
 `ExportMetricsServiceRequest`, for `POST /v1/metrics`. Collection never resets
 the counters, so a failed export does not lose its interval. The host must
-serialize updates with a brief non-I/O mutex, clone a snapshot, then release
-the mutex before encoding or network I/O; this pure crate installs no locks
+serialize updates with a brief non-I/O mutex, copy into a preallocated snapshot
+using `clone_from`, then release the mutex before encoding or network I/O; this pure crate installs no locks
 or exporter. Keep snapshot end timestamps non-decreasing and the start
 constant for the process lifetime. Counts saturate at `i64::MAX` because
 OTLP sum `asInt` is signed. A saturated histogram stops accepting whole

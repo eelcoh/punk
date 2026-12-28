@@ -37,6 +37,7 @@ sequentially, following the format of [ADR 0009](0009-request-isolation.md).
 | [0029](0029-project-model-and-name-resolution.md) | One Project Model and Resolved Names, Failing Closed | Accepted (2026-12-22) | [#340](https://github.com/eelcoh/punk/issues/340), [#342](https://github.com/eelcoh/punk/issues/342), [#343](https://github.com/eelcoh/punk/issues/343) |
 | [0030](0030-browser-effects.md) | Browser Effects: HTTP as RemoteData, Fragment Routes, Storage, Scroll | Accepted (2026-12-25) | [#363](https://github.com/eelcoh/punk/issues/363), [#297](https://github.com/eelcoh/punk/issues/297) |
 | [0031](0031-host-level-opentelemetry.md) | Host-Level OpenTelemetry (OTLP) Instrumentation | Accepted (2026-12-26) | [#331](https://github.com/eelcoh/punk/issues/331) |
+| [0032](0032-workspaces.md) | Workspaces and Deployment Units | Accepted (2026-12-28) | [#508](https://github.com/eelcoh/punk/issues/508) |
 | [0033](0033-punk-repl.md) | `punk repl`, a Native Runner for Pure punk Expressions | Accepted (2026-12-26) | [#142](https://github.com/eelcoh/punk/issues/142) |
 | [0034](0034-punk-language-and-backends.md) | punk-lang, an Independent Language with a Replaceable Backend | Accepted (2026-12-27) | [#510](https://github.com/eelcoh/punk/issues/510) |
 | [0035](0035-no-type-classes.md) | Module Conventions and Built-in Constraints Instead of Type Classes | Accepted (2026-12-28) | [#207](https://github.com/eelcoh/punk/issues/207) |

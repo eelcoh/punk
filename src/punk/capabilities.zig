@@ -110,6 +110,8 @@ pub const Use = struct {
     /// The table, collection, HTTP origin or command, for `.table`, `.collection`,
     /// `.http_origin`, `.command` and `.job`.
     name: []const u8 = "",
+    /// For `.table`: its name in the database (`Table.plain`).
+    database: []const u8 = "",
     op: Op = .read,
     /// What the code says (`Clock.now!`, `Db.delete`), for messages.
     what: []const u8,
@@ -452,7 +454,7 @@ pub fn inSourceOrder(uses: []Use) []Use {
 /// An operation on a table, by the query language (`Db.delete`) or the SQL
 /// of `Sql.query`.
 pub fn useTable(e: *Emitter, table: *const query.Table, op: Op, what: []const u8, at: []const u8) Error!void {
-    try e.uses.append(e.a, .{ .kind = .table, .name = table.decl.name, .op = op, .what = what, .at = at });
+    try e.uses.append(e.a, .{ .kind = .table, .name = table.decl.name, .database = table.plain(), .op = op, .what = what, .at = at });
 }
 
 /// A Mongo collection, by its name in `Mongo.collection "links"`.
@@ -476,7 +478,14 @@ pub const Files = enum {
     }
 };
 
-pub const Grant = struct { table: []const u8, ops: [4]bool };
+pub const Grant = struct {
+    /// The table as the program and `punk.toml` name it (`matchResults`).
+    table: []const u8,
+    /// Its name in the database (`match_results`, `query.databaseName`): the
+    /// host makes the Postgres GRANTs from it, so `capabilities.json` has it.
+    database: []const u8,
+    ops: [4]bool,
+};
 
 pub const Limit = struct { key: []const u8, value: []const u8 };
 
@@ -556,8 +565,8 @@ pub const Manifest = struct {
         return null;
     }
 
-    fn grant(m: Manifest, table: []const u8) ?Grant {
-        for (m.postgres orelse return null) |g| if (std.mem.eql(u8, g.table, table)) return g;
+    fn grant(m: Manifest, database: []const u8) ?Grant {
+        for (m.postgres orelse return null) |g| if (std.mem.eql(u8, g.database, database)) return g;
         return null;
     }
 
@@ -713,7 +722,11 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
             }
         } else if (std.mem.eql(u8, en.table, "capabilities.postgres")) {
             if (v != .list) return wrongKind(a, problem, en, "a list of operations, as in [\"read\", \"insert\"]");
-            var g: Grant = .{ .table = en.key, .ops = .{ false, false, false, false } };
+            const database = try query.databaseName(a, en.key);
+            for (grants.items) |prev| if (std.mem.eql(u8, prev.database, database)) {
+                return invalid(problem, en.line, try std.fmt.allocPrint(a, "[capabilities.postgres] has '{s}' and '{s}', which are both the table {s} in the database: keep the one the program declares", .{ prev.table, en.key, database }));
+            };
+            var g: Grant = .{ .table = en.key, .database = database, .ops = .{ false, false, false, false } };
             for (v.list) |op| {
                 const i = for (ops, 0..) |o, i| {
                     if (std.mem.eql(u8, o, op)) break i;
@@ -1311,7 +1324,7 @@ pub fn check(e: *Emitter, m: Manifest) Error!void {
             .table => blk: {
                 const verb = u.op.verb();
                 if (m.postgres == null) break :blk try std.fmt.allocPrint(e.a, "{s} {s}s rows of the table '{s}', and punk.toml has no [capabilities.postgres]: add it, with {s} = [\"{s}\"]", .{ u.what, verb, u.name, u.name, verb });
-                const g = m.grant(u.name) orelse break :blk try std.fmt.allocPrint(e.a, "{s} {s}s rows of the table '{s}', and punk.toml doesn't name that table: add {s} = [\"{s}\"] under [capabilities.postgres]", .{ u.what, verb, u.name, u.name, verb });
+                const g = m.grant(u.database) orelse break :blk try std.fmt.allocPrint(e.a, "{s} {s}s rows of the table '{s}', and punk.toml doesn't name that table: add {s} = [\"{s}\"] under [capabilities.postgres]", .{ u.what, verb, u.name, u.name, verb });
                 if (g.ops[@backingInt(u.op)]) break :blk null;
                 break :blk try std.fmt.allocPrint(e.a, "{s} {s}s rows of the table '{s}', and punk.toml allows only {s} on it: add \"{s}\" to {s} under [capabilities.postgres]", .{ u.what, verb, u.name, try opList(e.a, g.ops), verb, u.name });
             },
@@ -1419,11 +1432,11 @@ pub const Summary = struct {
             .table => {
                 if (s.postgres == null) s.postgres = .empty;
                 const list = &s.postgres.?;
-                for (list.items) |*g| if (std.mem.eql(u8, g.table, u.name)) {
+                for (list.items) |*g| if (std.mem.eql(u8, g.database, u.database)) {
                     g.ops[@backingInt(u.op)] = true;
                     return;
                 };
-                var g: Grant = .{ .table = u.name, .ops = .{ false, false, false, false } };
+                var g: Grant = .{ .table = u.name, .database = u.database, .ops = .{ false, false, false, false } };
                 g.ops[@backingInt(u.op)] = true;
                 try list.append(a, g);
             },
@@ -1549,7 +1562,7 @@ pub fn json(
         try out.appendSlice(a, "    \"postgres\": {");
         for (list.items, 0..) |g, i| {
             try out.appendSlice(a, if (i == 0) "\n      " else ",\n      ");
-            try jsonString(a, &out, g.table);
+            try jsonString(a, &out, g.database);
             try out.appendSlice(a, ": [");
             var n: usize = 0;
             for (g.ops, ops) |on, name| if (on) {
@@ -1738,7 +1751,7 @@ pub fn capabilityText(a: Allocator, u: Use) Allocator.Error![]const u8 {
         .clock, .storage, .random, .log, .kv, .postgres, .mongo, .http => @tagName(u.kind),
         .files_read => "files read",
         .files_write => "files write",
-        .table => try std.fmt.allocPrint(a, "postgres {s} {s}", .{ u.name, u.op.verb() }),
+        .table => try std.fmt.allocPrint(a, "postgres {s} {s}", .{ u.database, u.op.verb() }),
         .collection => try std.fmt.allocPrint(a, "mongo {s}", .{u.name}),
         .http_origin => try std.fmt.allocPrint(a, "http {s}", .{u.name}),
         .command => try std.fmt.allocPrint(a, "command {s}", .{u.name}),
@@ -1834,7 +1847,7 @@ pub fn unused(a: Allocator, m: Manifest, s: Summary) Allocator.Error![]const []c
         if (s.postgres == null) try out.append(a, "[capabilities.postgres], and the app doesn't use Postgres");
         for (grants) |g| {
             const used: [4]bool = blk: {
-                if (s.postgres) |list| for (list.items) |sg| if (std.mem.eql(u8, sg.table, g.table)) break :blk sg.ops;
+                if (s.postgres) |list| for (list.items) |sg| if (std.mem.eql(u8, sg.database, g.database)) break :blk sg.ops;
                 break :blk .{ false, false, false, false };
             };
             for (g.ops, used, ops) |allowed, u, op| if (allowed and !u) {

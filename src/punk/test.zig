@@ -3683,6 +3683,109 @@ test "migrations: renaming and removing a table" {
     }
 }
 
+const match_results =
+    \\type alias MatchResult =
+    \\    { matchId : Str
+    \\    , homeGoals : Int
+    \\    }
+    \\
+    \\table matchResults : MatchResult
+    \\    key matchId
+    \\    read everyone
+    \\    insert everyone
+    \\    update nobody
+    \\    delete everyone
+    \\
+;
+
+test "a table of two words has one name in the database (#571)" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const app = "app [main!] { pf: platform \"p.roc\" }\n\nimport pf.Db\nimport pf.Sql\n\n" ++ match_results ++
+        \\
+        \\all = matchResults |> Db.all
+        \\
+        \\add r = Db.insert r matchResults
+        \\
+        \\clear = Sql.query "DELETE FROM match_results" []
+        \\
+    ;
+    const sources = Files{ .entries = &.{.{ "app/main.punk", app }} };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&sources)), .read = Files.read };
+    var diag: punk.Diagnostic = .{};
+    var file: []const u8 = "";
+    const schema = (try mod.schemaAt(a, "app/main.punk", app, null, &diag, reader)).sql;
+    const found = try mod.capabilitiesAt(a, "app/main.punk", app, null, &diag, &file, reader);
+    const doc = (try std.json.parseFromSlice(std.json.Value, a, found.json, .{})).value.object;
+
+    // Every table the host grants rights on is one that schema.sql makes
+    // and that the queries name.
+    const granted = doc.get("capabilities").?.object.get("postgres").?.object;
+    try std.testing.expectEqual(@as(usize, 1), granted.count());
+    for (granted.keys()) |table| {
+        try std.testing.expect(std.mem.find(u8, schema, try std.fmt.allocPrint(a, "CREATE TABLE {s} (\n", .{table})) != null);
+        try std.testing.expect(doc.get("postgres_schema").?.object.contains(table));
+    }
+    try std.testing.expectEqual(@as(usize, 3), granted.get("match_results").?.array.items.len);
+    for (doc.get("postgres_query_ir").?.array.items) |query| try std.testing.expect(std.mem.find(u8, query.string, "\"table\":\"match_results\"") != null);
+    try std.testing.expect(doc.get("uses").?.object.contains("postgres match_results read"));
+    try std.testing.expect(std.mem.find(u8, found.json, "matchResults") == null);
+
+    // punk.toml names the table as the program does, and is compared by the
+    // name in the database.
+    try std.testing.expect(std.mem.find(u8, found.starter.?, "\nmatchResults = [\"read\", \"insert\", \"delete\"]\n") != null);
+    for ([_][]const u8{ found.starter.?, "[capabilities.postgres]\nmatch_results = [\"read\", \"insert\", \"delete\"]\n" }) |manifest| {
+        const with = Files{ .entries = &.{ .{ "app/main.punk", app }, .{ "app/schema.sql", schema }, .{ "app/punk.toml", manifest } } };
+        const with_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&with)), .read = Files.read };
+        _ = try mod.toRocWith(a, "app/main.punk", app, with_reader);
+        try std.testing.expectEqual(@as(usize, 0), (try mod.capabilitiesAt(a, "app/main.punk", app, manifest, &diag, &file, with_reader)).unused.len);
+    }
+}
+
+test "two tables with one name in the database are an error (P401, P502)" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const message = "P401: the tables 'matchResults' and 'match_results' of this program are both named match_results in the database: give one of them another name";
+    const second = try std.mem.replaceOwned(u8, a, match_results[std.mem.find(u8, match_results, "table ").?..], "matchResults", "match_results");
+
+    // In one module.
+    const both = try std.mem.concat(a, u8, &.{ match_results, "\n", second });
+    var diag: punk.Diagnostic = .{};
+    try std.testing.expectError(error.ParseError, punk.schema(a, both, null, &diag));
+    try std.testing.expectEqualStrings(message, diag.message);
+    try std.testing.expectEqual(@as(u32, 13), diag.line);
+
+    // In two modules, with the same columns.
+    const app = "app [main!] { pf: platform \"p.roc\" }\n\nimport A\nimport B\n\nmain! _ = Ok {}\n";
+    const sources = Files{ .entries = &.{
+        .{ "app/A.punk", "module A exposing (matchResults)\n\n" ++ match_results },
+        .{ "app/B.punk", try std.mem.concat(a, u8, &.{ "module B exposing (match_results)\n\n", match_results[0..std.mem.find(u8, match_results, "table ").?], second }) },
+        .{ "app/main.punk", app },
+    } };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&sources)), .read = Files.read };
+    diag = .{};
+    try std.testing.expectError(error.ParseError, mod.schemaAt(a, "app/main.punk", app, null, &diag, reader));
+    try std.testing.expectEqualStrings(message, diag.message);
+
+    // And in punk.toml.
+    var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
+    try std.testing.expectError(error.Invalid, @import("capabilities.zig").parseManifest(a, "[capabilities.postgres]\nmatchResults = [\"read\"]\nmatch_results = [\"read\"]\n", &problem));
+    try std.testing.expectEqual(@as(usize, 3), problem.line);
+}
+
+test "a table respelled with the same name in the database isn't renamed there (#571)" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const v1 = try schemaOf(a, try std.mem.replaceOwned(u8, a, match_results, "matchResults", "match_results"), null);
+    const v2 = try schemaOf(a, match_results ++ "\nmigrate matchResults from match_results\n", v1);
+    try std.testing.expect(std.mem.find(u8, v2[v1.len..], "-- table matchResults : ") != null);
+    try std.testing.expect(std.mem.find(u8, v2[v1.len..], "RENAME") == null);
+    try std.testing.expectEqualStrings(v2, try schemaOf(a, match_results, v2));
+}
+
 test "rules: migrations (P405)" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();

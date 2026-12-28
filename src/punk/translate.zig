@@ -2857,6 +2857,7 @@ pub const Emitter = struct {
     /// before imported ones so `schema.sql` order stays stable.
     pub fn addProgramTable(e: *Emitter, t: *const query.Table, at: []const u8, own: bool) Error!void {
         for (e.program_tables.items) |p| if (std.mem.eql(u8, p.table.plain(), t.plain())) {
+            if (!std.mem.eql(u8, p.table.decl.name, t.decl.name)) return e.errAtRule(at, .table_decl, try std.fmt.allocPrint(e.a, "the tables '{s}' and '{s}' of this program are both named {s} in the database: give one of them another name", .{ p.table.decl.name, t.decl.name, t.plain() }));
             if (own or p.own or !p.table.sameStorageColumns(t)) return e.errAtRule(at, .table_decl, try std.fmt.allocPrint(e.a, "there is already a table '{s}' in this program", .{t.decl.name}));
             return;
         };

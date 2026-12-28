@@ -97,3 +97,10 @@ bump. It does not expose a working `[telemetry]` deployment option yet. The
 project opt-in/generation, host boundary instrumentation, generated startup and
 shutdown callbacks, no-op measurements and running-app Collector/Hermit export
 still follow. The library feature/helper alone does not enable an application.
+
+The pinned microVM guest now also exposes `Draining::stop_on_shutdown_line_then`:
+its callback runs after the bounded handler drain and before process exit, with
+an independent two-second flush / ten-second total exit deadline. The real
+Hermit/Collector regression drives this hook with the owner, including a silent
+collector. Generated application wiring still follows; putting an owner in a
+callback is required because `process::exit` skips destructors.

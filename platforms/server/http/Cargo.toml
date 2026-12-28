@@ -10,7 +10,12 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
+[features]
+otel = ["dep:punk-server-telemetry", "dep:punk-server-telemetry-runtime"]
+
 [dependencies]
+punk-server-telemetry = { path = "../telemetry", optional = true }
+punk-server-telemetry-runtime = { path = "../telemetry-runtime", optional = true }
 punk-server = { path = "../host" }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-pki-types = { version = "1.16.0", features = ["std"] }
@@ -24,3 +29,8 @@ ambit-lockdown = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c
 [package.metadata.ambit]
 report = true
 targets = ["x86_64-unknown-linux-gnu", "x86_64-unknown-hermit"]
+
+# Compile the adapter in ordinary unit/ACL tests as well as feature-enabled hosts.
+[dev-dependencies]
+punk-server-telemetry = { path = "../telemetry" }
+punk-server-telemetry-runtime = { path = "../telemetry-runtime" }

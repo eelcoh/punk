@@ -7,7 +7,9 @@ JSON encoding.
 
 It uses `no_std` with `alloc`, has no external dependencies and forbids unsafe
 code. It performs no I/O, reads no environment variables and creates no
-threads. The host supplies fresh random IDs, timestamps and trusted startup
+threads. The [HTTP adapter](../http/README.md) authorizes startup endpoints
+and transports exports from the [bounded worker](../telemetry-runtime/README.md).
+The host supplies fresh random IDs, timestamps and trusted startup
 metadata. `TraceParent::parse` is the only incoming-header parser: it accepts
 exactly the version-00 format selected by the ADR, discards unknown flag bits,
 and rejects malformed or zero IDs without retaining input.
@@ -114,8 +116,9 @@ The production host does not link this crate yet. This slice exposes no new
 `punk.toml` setting or `.punk` API and changes no generated host, so it needs
 no `oldest_host` bump. The bounded worker/queue and snapshot scheduling live in
 [`telemetry-runtime`](../telemetry-runtime/README.md). Production host wiring,
-subscriber/log correlation, authorized transport, configuration/egress,
+subscriber/log correlation, configuration/egress,
 host-boundary instrumentation, no-op measurements and Hermit end-to-end export
 remain implementation steps on #331. The real-Collector test here
-proves trace and metric wire compatibility; full acceptance additionally
+proves trace and metric wire compatibility and worker/HTTP transport export;
+full acceptance additionally
 requires traces and metrics from a running punk server.

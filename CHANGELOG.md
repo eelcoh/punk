@@ -4,6 +4,8 @@
 
 ### Server
 
+- **Bounded Hermit shutdown ([#331](https://github.com/eelcoh/punk/issues/331)).** The guest now waits up to eight seconds for active handlers before exiting, rather than waiting indefinitely. The pinned ambit helper also offers a post-drain callback with a two-second best-effort flush budget and a ten-second total exit deadline. The existing no-callback wrapper also gets the eight-second drain limit; generated hosts retain that wrapper call. Application telemetry opt-in/wiring is still being implemented.
+
 - **Hermit outbound HTTP deadlines and capacity ([#331](https://github.com/eelcoh/punk/issues/331)).** Connect, I/O and socket cleanup now share the caller's absolute deadline. An application client allows eight unfinished exchanges across its clones; when all slots remain occupied, `HttpErr.code` is `"busy"` rather than `"timeout"`. OTLP export has a separate single slot, so a stalled collector does not consume application capacity.
 
 - **Liveness and readiness probes ([#502](https://github.com/eelcoh/punk/issues/502)).** `/livez` and `/readyz` are now reserved by the host: an app that served either path must move its route or set `[server] liveness` / `readiness` in `punk.toml`. After updating the host dependency, projects created before this release answer the probes, but do not get the startup gate until their `.punk/host/src/main.rs` follows the new scaffold.

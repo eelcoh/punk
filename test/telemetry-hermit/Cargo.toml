@@ -1,0 +1,24 @@
+[package]
+name = "punk-telemetry-hermit-fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "telemetry-fixture"
+path = "main.rs"
+
+[dependencies]
+punk-server = { path = "../../platforms/server/host" }
+punk-server-http = { path = "../../platforms/server/http", features = ["otel"] }
+punk-server-telemetry = { path = "../../platforms/server/telemetry" }
+punk-server-telemetry-runtime = { path = "../../platforms/server/telemetry-runtime" }
+hermit = { path = "../../platforms/server/hermit/vendor/hermit-rs/hermit", default-features = false, features = ["acpi", "pci", "tcp", "dhcpv4", "dns", "virtio-net"] }
+
+[patch.crates-io]
+ring = { path = "../../platforms/server/hermit/vendor/ring" }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true

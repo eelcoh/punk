@@ -40,6 +40,9 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 #[cfg(any(test, feature = "otel"))]
 pub mod telemetry;
 
+#[cfg(any(test, target_os = "hermit"))]
+mod hermit_deadline;
+
 /// Default timeout for connect, write, and read operations.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -58,6 +61,8 @@ pub struct Client {
     timeout: Duration,
     max_response_bytes: usize,
     allow_private_ips: bool,
+    #[cfg(target_os = "hermit")]
+    exchanges: hermit_deadline::Pool,
 }
 
 impl Client {
@@ -112,6 +117,8 @@ impl Client {
             timeout: DEFAULT_TIMEOUT,
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
             allow_private_ips: false,
+            #[cfg(target_os = "hermit")]
+            exchanges: hermit_deadline::Pool::new(hermit_deadline::APP_EXCHANGES),
         })
     }
 
@@ -233,71 +240,122 @@ impl Client {
         addrs: &[SocketAddr],
         deadline: Instant,
     ) -> Result<OutboundResponse, HttpError> {
-        let mut last_err: Option<io::Error> = None;
-        let mut connected: Option<TcpStream> = None;
-        for addr in addrs {
-            let remaining = remaining_timeout(deadline)?;
-            match TcpStream::connect_timeout(addr, remaining) {
-                Ok(stream) => {
-                    connected = Some(stream);
-                    break;
-                }
-                Err(e) => last_err = Some(e),
-            }
-        }
-        let stream = connected.ok_or_else(|| match last_err {
-            Some(e) if is_timeout(&e) => {
-                HttpError::new("timeout", format!("connect timed out: {e}"))
-            }
-            Some(e) => HttpError::new("network", format!("connect failed: {e}")),
-            None => HttpError::new("network", "no address could be connected"),
-        })?;
-
-        let deadline_stream = DeadlineStream { stream, deadline };
         let wire_req = build_http1_request(request, origin, target, secret_headers);
         let head_method = request.method.eq_ignore_ascii_case("HEAD");
-
-        match origin.scheme {
-            Scheme::Http => {
-                let mut s = deadline_stream;
-                send_and_read(
-                    &mut s,
-                    &wire_req,
-                    head_method,
-                    deadline,
-                    self.max_response_bytes,
-                )
-            }
-            Scheme::Https => {
-                let server_name = ServerName::try_from(origin.host.clone()).map_err(|e| {
-                    HttpError::new(
-                        "invalid_request",
-                        format!("invalid TLS server name {:?}: {e}", origin.host),
-                    )
+        #[cfg(target_os = "hermit")]
+        {
+            // Connect AND socket Drop can wait in the kernel. Each clone
+            // shares the same bounded pool, without retaining its Client.
+            let addrs = addrs.to_vec();
+            let origin = origin.clone();
+            let tls = Arc::clone(&self.tls);
+            let max_response_bytes = self.max_response_bytes;
+            self.exchanges.run(deadline, move || {
+                let stream = connect_addresses(&addrs, deadline)?;
+                stream.set_nonblocking(true).map_err(|_| {
+                    HttpError::new("network", "could not enable nonblocking HTTP I/O")
                 })?;
-                let conn = ClientConnection::new(Arc::clone(&self.tls), server_name)
-                    .map_err(|e| HttpError::new("network", format!("TLS setup failed: {e}")))?;
-                let mut tls_stream = StreamOwned::new(conn, deadline_stream);
-                send_and_read(
-                    &mut tls_stream,
+                exchange_connected(
+                    stream,
+                    &origin,
                     &wire_req,
                     head_method,
+                    &tls,
+                    max_response_bytes,
                     deadline,
-                    self.max_response_bytes,
                 )
-            }
+            })
+        }
+        #[cfg(not(target_os = "hermit"))]
+        exchange_connected(
+            connect_addresses(addrs, deadline)?,
+            origin,
+            &wire_req,
+            head_method,
+            &self.tls,
+            self.max_response_bytes,
+            deadline,
+        )
+    }
+}
+
+/// The connected socket is dropped before this function returns. On Hermit
+/// that cleanup must stay in the helper: the kernel awaits the peer's FIN even
+/// when the socket has O_NONBLOCK set.
+fn exchange_connected(
+    stream: TcpStream,
+    origin: &Origin,
+    wire_req: &[u8],
+    head_method: bool,
+    tls: &Arc<ClientConfig>,
+    max_response_bytes: usize,
+    deadline: Instant,
+) -> Result<OutboundResponse, HttpError> {
+    let deadline_stream = DeadlineStream { stream, deadline };
+    match origin.scheme {
+        Scheme::Http => {
+            let mut s = deadline_stream;
+            send_and_read(&mut s, wire_req, head_method, deadline, max_response_bytes)
+        }
+        Scheme::Https => {
+            let server_name = ServerName::try_from(origin.host.clone()).map_err(|e| {
+                HttpError::new(
+                    "invalid_request",
+                    format!("invalid TLS server name {:?}: {e}", origin.host),
+                )
+            })?;
+            let conn = ClientConnection::new(Arc::clone(tls), server_name)
+                .map_err(|e| HttpError::new("network", format!("TLS setup failed: {e}")))?;
+            let mut tls_stream = StreamOwned::new(conn, deadline_stream);
+            send_and_read(
+                &mut tls_stream,
+                wire_req,
+                head_method,
+                deadline,
+                max_response_bytes,
+            )
         }
     }
 }
 
-/// A `TcpStream` wrapper that updates `SO_RCVTIMEO` / `SO_SNDTIMEO` to the remaining time until
-/// `deadline` before every read or write, preventing a multi-phase stall from overrunning the
-/// per-request timeout budget.
+fn connect_addresses(addrs: &[SocketAddr], deadline: Instant) -> Result<TcpStream, HttpError> {
+    let mut last_err: Option<io::Error> = None;
+    let mut connected: Option<TcpStream> = None;
+    for addr in addrs {
+        #[cfg(not(target_os = "hermit"))]
+        let connection = TcpStream::connect_timeout(addr, remaining_timeout(deadline)?);
+        #[cfg(target_os = "hermit")]
+        let connection = {
+            remaining_timeout(deadline)?;
+            // The caller's one pending helper bounds this blocking kernel call.
+            TcpStream::connect(addr)
+        };
+        match connection {
+            Ok(stream) => {
+                connected = Some(stream);
+                break;
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    let stream = connected.ok_or_else(|| match last_err {
+        Some(e) if is_timeout(&e) => HttpError::new("timeout", format!("connect timed out: {e}")),
+        Some(e) => HttpError::new("network", format!("connect failed: {e}")),
+        None => HttpError::new("network", "no address could be connected"),
+    })?;
+
+    Ok(stream)
+}
+
+/// One absolute I/O deadline. Native sockets reset SO_RCVTIMEO/SO_SNDTIMEO
+/// before each operation; Hermit uses bounded nonblocking polling because its
+/// kernel does not implement those socket options.
 struct DeadlineStream {
     stream: TcpStream,
     deadline: Instant,
 }
 
+#[cfg(not(target_os = "hermit"))]
 impl DeadlineStream {
     fn remaining_io(&self) -> io::Result<Duration> {
         self.deadline
@@ -311,6 +369,9 @@ impl DeadlineStream {
 
 impl Read for DeadlineStream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        #[cfg(target_os = "hermit")]
+        return hermit_deadline::poll_io(self.deadline, || self.stream.read(buf));
+        #[cfg(not(target_os = "hermit"))]
         loop {
             let rem = self.remaining_io()?;
             self.stream.set_read_timeout(Some(rem))?;
@@ -324,6 +385,9 @@ impl Read for DeadlineStream {
 
 impl Write for DeadlineStream {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        #[cfg(target_os = "hermit")]
+        return hermit_deadline::poll_io(self.deadline, || self.stream.write(buf));
+        #[cfg(not(target_os = "hermit"))]
         loop {
             let rem = self.remaining_io()?;
             self.stream.set_write_timeout(Some(rem))?;
@@ -335,9 +399,14 @@ impl Write for DeadlineStream {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        let rem = self.remaining_io()?;
-        self.stream.set_write_timeout(Some(rem))?;
-        self.stream.flush()
+        #[cfg(target_os = "hermit")]
+        return hermit_deadline::poll_io(self.deadline, || self.stream.flush());
+        #[cfg(not(target_os = "hermit"))]
+        {
+            let rem = self.remaining_io()?;
+            self.stream.set_write_timeout(Some(rem))?;
+            self.stream.flush()
+        }
     }
 }
 

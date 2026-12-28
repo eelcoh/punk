@@ -14,19 +14,62 @@ const mod = @import("mod.zig");
 const Command = enum { run, build, @"test", @"scaffold-name", @"platform-name", @"tui-commands", @"main-of", @"hosted-symbols" };
 const Host = enum { server, tui };
 
+const DiskFs = struct {
+    io: std.Io,
+
+    fn read(ctx: ?*anyopaque, allocator: std.mem.Allocator, path: []const u8) ?[]u8 {
+        const fs: *const DiskFs = @ptrCast(@alignCast(ctx.?));
+        return std.Io.Dir.cwd().readFileAlloc(fs.io, path, allocator, .limited(16 * 1024 * 1024)) catch null;
+    }
+
+    fn realPath(ctx: ?*anyopaque, allocator: std.mem.Allocator, path: []const u8) ?[]const u8 {
+        const fs: *const DiskFs = @ptrCast(@alignCast(ctx.?));
+        return std.Io.Dir.cwd().realPathFileAlloc(fs.io, path, allocator) catch null;
+    }
+
+    fn listDir(ctx: ?*anyopaque, allocator: std.mem.Allocator, dir_path: []const u8) ?[]const []const u8 {
+        const fs: *const DiskFs = @ptrCast(@alignCast(ctx.?));
+        var dir = if (std.fs.path.isAbsolute(dir_path))
+            std.Io.Dir.openDirAbsolute(fs.io, dir_path, .{ .iterate = true }) catch return null
+        else
+            std.Io.Dir.cwd().openDir(fs.io, dir_path, .{ .iterate = true }) catch return null;
+        defer dir.close(fs.io);
+        var it = dir.iterate();
+        var names: std.ArrayList([]const u8) = .empty;
+        while (it.next(fs.io) catch return null) |entry| {
+            const dup = allocator.dupe(u8, entry.name) catch return null;
+            names.append(allocator, dup) catch return null;
+        }
+        std.mem.sort([]const u8, names.items, {}, struct {
+            fn lt(_: void, a: []const u8, b: []const u8) bool {
+                return std.mem.order(u8, a, b) == .lt;
+            }
+        }.lt);
+        return names.items;
+    }
+};
+
+fn punkVersion(arena: std.mem.Allocator, io: std.Io, compiler: []const u8) ?[]const u8 {
+    const real = std.Io.Dir.cwd().realPathFileAlloc(io, compiler, arena) catch compiler;
+    const dir = std.fs.path.dirname(real) orelse return null;
+    const file = std.fs.path.resolve(arena, &.{ dir, "..", "VERSION" }) catch return null;
+    const text = std.Io.Dir.cwd().readFileAlloc(io, file, arena, .limited(64)) catch return null;
+    const version = std.mem.trim(u8, text, " \t\r\n");
+    return if (version.len == 0) null else version;
+}
+
 /// `punk check FILE` checks a module of an app through its app (#342,
 /// ADR 0029): prints the main module of the project `file` is a module
 /// of, or `file` itself when it is the main module or not in a project.
-fn mainOf(arena: std.mem.Allocator, io: std.Io, file: []const u8) !void {
-    const Fs = struct {
-        io: std.Io,
-        fn read(ctx: ?*anyopaque, allocator: std.mem.Allocator, path: []const u8) ?[]u8 {
-            const fs: *const @This() = @ptrCast(@alignCast(ctx.?));
-            return std.Io.Dir.cwd().readFileAlloc(fs.io, path, allocator, .limited(16 * 1024 * 1024)) catch null;
-        }
+fn mainOf(arena: std.mem.Allocator, io: std.Io, compiler: []const u8, file: []const u8) !void {
+    var fs: DiskFs = .{ .io = io };
+    const reader: mod.Reader = .{
+        .ctx = &fs,
+        .read = DiskFs.read,
+        .listDir = DiskFs.listDir,
+        .realPath = DiskFs.realPath,
+        .punk_version = punkVersion(arena, io, compiler),
     };
-    var fs: Fs = .{ .io = io };
-    const reader: mod.Reader = .{ .ctx = &fs, .read = Fs.read };
     // From a real absolute path, so that searching for punk.toml works from
     // any folder and symlinked directories (e.g. macOS /var, /tmp) resolve to
     // the single spelling Roc expects (#505).
@@ -65,7 +108,7 @@ fn run(init: std.process.Init) !void {
     const command = std.meta.stringToEnum(Command, args[2]) orelse fail("unknown project command {s}", .{args[2]});
     if (command == .@"main-of") {
         if (args.len != 4) fail("expected the path of a .punk file", .{});
-        return mainOf(arena, io, args[3]);
+        return mainOf(arena, io, compiler, args[3]);
     }
     if (command == .@"hosted-symbols") {
         if (args.len != 4) fail("expected a platform name (server or tui)", .{});
@@ -80,15 +123,52 @@ fn run(init: std.process.Init) !void {
     for (app_args, args[3..]) |*dest, arg| dest.* = arg;
     const command_name = @tagName(command);
     const cwd = std.Io.Dir.cwd();
+    const cwd_path = try std.process.currentPathAlloc(io, arena);
     const text = cwd.readFileAlloc(io, capabilities.file_name, arena, .limited(1024 * 1024)) catch |err| switch (err) {
         error.FileNotFound => fail("run `punk {s}` in a project directory with a punk.toml, or pass a .punk file", .{command_name}),
         else => fail("{s}: {s}", .{ capabilities.file_name, @errorName(err) }),
     };
+
+    // Check enclosing workspace (if any) before reading member manifest so
+    // workspace rules (P801-P805), pin checks and bare library names work
+    // consistently for every member command (ADR 0032).
+    var disk_fs: DiskFs = .{ .io = io };
+    const ws_reader: mod.Reader = .{
+        .ctx = &disk_fs,
+        .read = DiskFs.read,
+        .listDir = DiskFs.listDir,
+        .realPath = DiskFs.realPath,
+        .punk_version = punkVersion(arena, io, compiler),
+    };
+    const real_cwd = cwd.realPathFileAlloc(io, cwd_path, arena) catch cwd_path;
+    const parent_ws: ?mod.ProjectFile = blk: {
+        const parent = std.fs.path.dirname(real_cwd) orelse break :blk null;
+        if (std.mem.eql(u8, parent, real_cwd)) break :blk null;
+        break :blk try mod.workspace.findEnclosing(arena, parent, ws_reader);
+    };
+    const ws_file: ?mod.ProjectFile = parent_ws orelse
+        if (capabilities.isWorkspaceManifest(text)) .{ .dir = real_cwd, .text = text } else null;
+    var ws_member: ?*const mod.workspace.Member = null;
+    if (ws_file) |wf| {
+        switch (try mod.workspace.load(arena, wf, ws_reader)) {
+            .problem => |diag| fail("{s}", .{try diag.format(arena)}),
+            .workspace => |ws| {
+                const probe = try std.fs.path.join(arena, &.{ real_cwd, "_" });
+                ws_member = try ws.findMemberForPath(arena, probe, ws_reader);
+            },
+        }
+    }
+
     var problem: toml.Problem = .{ .line = 0, .message = "" };
-    const manifest = capabilities.parseManifest(arena, text, &problem) catch |err| switch (err) {
+    const manifest = if (ws_member) |wm| wm.manifest else capabilities.parseManifest(arena, text, &problem) catch |err| switch (err) {
         error.Invalid => fail("{s}:{d}: {s}", .{ capabilities.file_name, problem.line, problem.message }),
         else => return err,
     };
+    if (ws_file == null) {
+        if (try mod.workspace.checkStandaloneDeps(arena, real_cwd, manifest, ws_reader)) |diag| {
+            fail("{s}", .{try diag.format(arena)});
+        }
+    }
     if (command == .@"platform-name") {
         var buffer: [64]u8 = undefined;
         var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
@@ -117,6 +197,21 @@ fn run(init: std.process.Init) !void {
         try stdout.interface.print("{s}\n", .{name});
         return stdout.interface.flush();
     }
+    if (ws_member) |wm| if (wm.kind == .package and command == .@"test") {
+        for (wm.exposes) |pub_name| {
+            const rel = try arena.dupe(u8, pub_name);
+            std.mem.replaceScalar(u8, rel, '.', '/');
+            const target = try std.fs.path.join(arena, &.{ wm.source_dir, try std.mem.concat(arena, u8, &.{ rel, ".punk" }) });
+            cwd.access(io, target, .{}) catch |err| fail("{s}: {s}", .{ target, @errorName(err) });
+            var child = try std.process.spawn(io, .{ .argv = &.{ compiler, "test", target }, .environ_map = init.environ_map });
+            defer child.kill(io);
+            switch (try child.wait(io)) {
+                .exited => |code| if (code != 0) std.process.exit(code),
+                else => fail("test run was interrupted", .{}),
+            }
+        }
+        return;
+    };
     const main_file = manifest.main orelse fail("set [app].main in {s} to the app's .punk file", .{capabilities.file_name});
     cwd.access(io, main_file, .{}) catch |err| fail("{s}: {s}", .{ main_file, @errorName(err) });
     const platform = manifest.platform.?;

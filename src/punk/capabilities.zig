@@ -495,6 +495,17 @@ pub const Package = struct {
     /// A package that came with punk and is not in `[packages]`: an app
     /// has those without listing them (ADR 0029 section 6).
     implicit: bool = false,
+    /// Line in `punk.toml` where this dependency was declared (0 when implicit).
+    line: u32 = 0,
+};
+
+/// Options for parsing a `punk.toml`.
+pub const ParseOptions = struct {
+    /// Inside a workspace (ADR 0032): `[package]` members may declare bare
+    /// dependency names (`Json = "json"`, `Common = "common"`), and member
+    /// `punk = ...` overrides are recorded on `Manifest.member_punk_line` so
+    /// workspace validation can report P802 at that line.
+    in_workspace: bool = false,
 };
 
 /// `[app] opt` and `punk build --opt=`: how a text module is optimized.
@@ -508,6 +519,24 @@ pub const default_main = "src/Main.punk";
 /// A `punk.toml`, read.
 pub const Manifest = struct {
     name: ?[]const u8 = null,
+    /// Workspace manifest fields (`[workspace]`, ADR 0032).
+    workspace_table: bool = false,
+    workspace_line: u32 = 0,
+    workspace_punk: ?[]const u8 = null,
+    workspace_punk_line: u32 = 0,
+    workspace_members: []const []const u8 = &.{},
+    workspace_members_line: u32 = 0,
+    /// First non-`[workspace]` table present (used when validating workspace root).
+    first_non_workspace_table: ?struct { name: []const u8, line: u32 } = null,
+    /// Presence and lines of `[app]` and `[package]`.
+    app_table: bool = false,
+    app_line: u32 = 0,
+    package_table: bool = false,
+    package_line: u32 = 0,
+    /// Set when a workspace member wrote `punk = ...` under `[app]` or `[package]`.
+    member_punk_line: ?u32 = null,
+    /// First app-only table (`[capabilities*]`, `[limits]`, `[server]`, `[tui.*]`, `[fonts]`, `[assets]`).
+    app_only_table: ?struct { name: []const u8, line: u32 } = null,
     /// The platform (`"server"`, or a path or URL to one), and the file of
     /// the app: with these, the app is a module (`module Notes exposing
     /// (Settings, main)`) and has no `app` header.
@@ -599,14 +628,34 @@ const limits = [_]struct { key: []const u8, unit: enum { bytes, duration }, exam
 /// above this would never apply.
 const max_request_body: u64 = 1024 * 1024;
 
+/// Fast check whether `src` declares a `[workspace]` table (used to discover
+/// enclosing workspaces even when another key or table in the file is invalid).
+pub fn isWorkspaceManifest(src: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, src, '\n');
+    while (lines.next()) |raw_line| {
+        const no_comment = if (std.mem.findScalar(u8, raw_line, '#')) |h| raw_line[0..h] else raw_line;
+        const line = std.mem.trim(u8, no_comment, " \t\r");
+        if (line.len >= 3 and line[0] == '[' and line[line.len - 1] == ']') {
+            const name = std.mem.trim(u8, line[1 .. line.len - 1], " \t");
+            if (std.mem.eql(u8, name, "workspace")) return true;
+        }
+    }
+    return false;
+}
+
 /// Reads a `punk.toml`. On `error.Invalid`, `problem` says where and why.
 pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml.Error!Manifest {
+    return parseManifestWith(a, src, problem, .{});
+}
+
+/// Reads a `punk.toml` with optional workspace parsing rules (ADR 0032).
+pub fn parseManifestWith(a: Allocator, src: []const u8, problem: *toml.Problem, opts: ParseOptions) toml.Error!Manifest {
     const doc = try toml.parse(a, src, problem);
     var m: Manifest = .{};
     var grants: std.ArrayList(Grant) = .empty;
     var limit_list: std.ArrayList(Limit) = .empty;
     var packages: std.ArrayList(Package) = .empty;
-    const known_tables = [_][]const u8{ "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "capabilities.http", "capabilities.http.secret-origins", "limits", "server", "tui.commands", "fonts", "capabilities.links", "capabilities.images", "assets" };
+    const known_tables = [_][]const u8{ "workspace", "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "capabilities.http", "capabilities.http.secret-origins", "limits", "server", "tui.commands", "fonts", "capabilities.links", "capabilities.images", "assets" };
     var package_line: ?u32 = null;
     var commands_line: ?u32 = null;
     var fonts_line: ?u32 = null;
@@ -631,14 +680,28 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         const known = for (known_tables) |k| {
             if (std.mem.eql(u8, k, t.name)) break true;
         } else false;
-        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo], [capabilities.http], [capabilities.http.secret-origins], [capabilities.links], [capabilities.images], [limits], [server], [tui.commands], [fonts] and [assets]", .{t.name}));
+        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [workspace], [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo], [capabilities.http], [capabilities.http.secret-origins], [capabilities.links], [capabilities.images], [limits], [server], [tui.commands], [fonts] and [assets]", .{t.name}));
+        if (std.mem.eql(u8, t.name, "workspace")) {
+            m.workspace_table = true;
+            m.workspace_line = t.line;
+        } else if (m.first_non_workspace_table == null) {
+            m.first_non_workspace_table = .{ .name = t.name, .line = t.line };
+        }
         if (std.mem.eql(u8, t.name, "server")) {
             server_line = t.line;
             m.server_configured = true;
             if (app_only == null) app_only = .{ .name = t.name, .line = t.line };
         }
-        if (std.mem.eql(u8, t.name, "package")) package_line = t.line;
-        if (std.mem.eql(u8, t.name, "app")) app_line = t.line;
+        if (std.mem.eql(u8, t.name, "package")) {
+            package_line = t.line;
+            m.package_table = true;
+            m.package_line = t.line;
+        }
+        if (std.mem.eql(u8, t.name, "app")) {
+            app_line = t.line;
+            m.app_table = true;
+            m.app_line = t.line;
+        }
         if (app_only == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits") or std.mem.startsWith(u8, t.name, "tui"))) app_only = .{ .name = t.name, .line = t.line };
         if (effects == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits"))) effects = .{ .name = t.name, .line = t.line };
         if (browser_refused == null and (std.mem.startsWith(u8, t.name, "capabilities") or std.mem.eql(u8, t.name, "limits")) and !std.mem.eql(u8, t.name, "capabilities.http") and !std.mem.eql(u8, t.name, "capabilities") and !isUrlTable(t.name)) browser_refused = .{ .name = t.name, .line = t.line };
@@ -657,11 +720,29 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
         if (std.mem.eql(u8, t.name, "capabilities.images")) m.images = &.{};
         if (std.mem.eql(u8, t.name, "assets")) assets_line = t.line;
     }
+    if (app_only) |ao| m.app_only_table = .{ .name = ao.name, .line = ao.line };
     for (doc.entries) |en| {
         const v = en.value;
         if (std.mem.eql(u8, en.table, "")) {
-            return invalid(problem, en.line, try std.fmt.allocPrint(a, "'{s}' is outside a table: put it under [app], [package], [capabilities] or [limits]", .{en.key}));
+            return invalid(problem, en.line, try std.fmt.allocPrint(a, "'{s}' is outside a table: put it under [workspace], [app], [package], [capabilities] or [limits]", .{en.key}));
+        } else if (std.mem.eql(u8, en.table, "workspace")) {
+            if (std.mem.eql(u8, en.key, "punk")) {
+                if (v != .text or v.text.len == 0) return wrongKind(a, problem, en, "a release pin text, as in \"v0.1.12\"");
+                m.workspace_punk = v.text;
+                m.workspace_punk_line = en.line;
+            } else if (std.mem.eql(u8, en.key, "members")) {
+                if (v != .list) return wrongKind(a, problem, en, "a list of member directories, as in [\"apps/server\", \"apps/browser\"]");
+                m.workspace_members = v.list;
+                m.workspace_members_line = en.line;
+            } else {
+                return invalid(problem, en.line, try std.fmt.allocPrint(a, "[workspace] has no '{s}'; it has punk and members", .{en.key}));
+            }
         } else if (std.mem.eql(u8, en.table, "app")) {
+            if (opts.in_workspace and std.mem.eql(u8, en.key, "punk")) {
+                if (v != .text or v.text.len == 0) return wrongKind(a, problem, en, "a release pin text, as in \"v0.1.12\"");
+                m.member_punk_line = en.line;
+                continue;
+            }
             const field: ?*?[]const u8 = if (std.mem.eql(u8, en.key, "name")) &m.name else if (std.mem.eql(u8, en.key, "platform")) &m.platform else if (std.mem.eql(u8, en.key, "main")) &m.main else if (std.mem.eql(u8, en.key, "opt")) &m.opt else null;
             const f = field orelse return invalid(problem, en.line, try std.fmt.allocPrint(a, "[app] has no '{s}'; it has name, platform, main and opt", .{en.key}));
             if (v != .text or v.text.len == 0) return wrongKind(a, problem, en, "a text");
@@ -673,6 +754,11 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
             }
             f.* = v.text;
         } else if (std.mem.eql(u8, en.table, "package")) {
+            if (opts.in_workspace and std.mem.eql(u8, en.key, "punk")) {
+                if (v != .text or v.text.len == 0) return wrongKind(a, problem, en, "a release pin text, as in \"v0.1.12\"");
+                m.member_punk_line = en.line;
+                continue;
+            }
             if (std.mem.eql(u8, en.key, "name")) {
                 if (v != .text or v.text.len == 0) return wrongKind(a, problem, en, "a text");
                 m.name = v.text;
@@ -705,10 +791,12 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
             if (std.mem.eql(u8, en.key, "Platform")) return invalid(problem, en.line, "Platform is the platform: write platform = \"...\" under [app]");
             // A library's main.roc is read as it is, on any computer: the
             // name of a package that came with punk only works in an app.
-            if (package_line != null and std.mem.findScalar(u8, v.text, '/') == null) {
+            // Inside a workspace, libraries resolve bare names through the
+            // workspace manifest (ADR 0032).
+            if (!opts.in_workspace and package_line != null and std.mem.findScalar(u8, v.text, '/') == null) {
                 return invalid(problem, en.line, try std.fmt.allocPrint(a, "a package's own packages are a path or a URL, as in {s} = \"../{s}/main.roc\"; a name like \"{s}\" is for an app", .{ en.key, v.text, v.text }));
             }
-            try packages.append(a, .{ .name = en.key, .source = v.text });
+            try packages.append(a, .{ .name = en.key, .source = v.text, .line = en.line });
         } else if (std.mem.eql(u8, en.table, "capabilities")) {
             const flag: ?*bool = if (std.mem.eql(u8, en.key, "clock")) &m.clock else if (std.mem.eql(u8, en.key, "random")) &m.random else if (std.mem.eql(u8, en.key, "log")) &m.log else if (std.mem.eql(u8, en.key, "kv")) &m.kv else if (std.mem.eql(u8, en.key, "storage")) &m.storage else null;
             if (flag) |f| {
@@ -884,8 +972,10 @@ pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml
     if (m.postgres != null) m.postgres = grants.items;
     m.limits = limit_list.items;
     m.packages = packages.items;
+    if (m.workspace_table) return m;
     if (m.main != null and m.platform == null) return invalid(problem, appLine(doc), "[app] has a main, so it says the platform too, as in platform = \"server\"");
     if (package_line) |line| {
+        if (opts.in_workspace and (app_line != null or app_only != null)) return m;
         if (app_line != null) return invalid(problem, line, "punk.toml is an app's ([app]) or a package's ([package]), not both");
         if (app_only) |t| return invalid(problem, t.line, try std.fmt.allocPrint(a, "a package has no [{s}]: the app that uses the package says what it may do", .{t.name}));
         if (m.exposes == null) return invalid(problem, line, "[package] says which modules the package exposes, as in exposes = [\"Greeting\"]");

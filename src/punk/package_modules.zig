@@ -462,13 +462,31 @@ pub fn resolveInDir(a: Allocator, dir: []const u8, reader: mod.Reader) Allocator
     }
     const toml_path = try std.fs.path.join(a, &.{ dir, capabilities.file_name });
     if (reader.read(reader.ctx, a, toml_path)) |tsrc| {
+        const in_ws = blk: {
+            const parent = std.fs.path.dirname(dir) orelse break :blk false;
+            if (std.mem.eql(u8, parent, dir)) break :blk false;
+            break :blk (try mod.workspace.findEnclosing(a, parent, reader)) != null;
+        };
         var problem: toml.Problem = .{ .line = 0, .message = "" };
-        const m = capabilities.parseManifest(a, tsrc, &problem) catch |err| switch (err) {
+        const m = capabilities.parseManifestWith(a, tsrc, &problem, .{ .in_workspace = in_ws }) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Invalid => return .none,
         };
         if (m.exposes == null) return .none;
         return .{ .surface = try fromManifest(a, m) };
+    }
+    if (try mod.workspace.findEnclosing(a, dir, reader)) |ws_file| {
+        switch (try mod.workspace.load(a, ws_file, reader)) {
+            .problem => return .none,
+            .workspace => |ws| {
+                const real_dir = try mod.workspace.canonicalize(a, dir, reader);
+                for (ws.members) |m| {
+                    if (m.kind == .package and (std.mem.eql(u8, m.source_dir, real_dir) or std.mem.eql(u8, m.real_dir, real_dir))) {
+                        return .{ .surface = try fromManifest(a, m.manifest) };
+                    }
+                }
+            },
+        }
     }
     return .none;
 }

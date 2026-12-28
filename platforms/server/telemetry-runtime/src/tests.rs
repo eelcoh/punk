@@ -305,3 +305,39 @@ fn dropping_exporter_flushes_and_dropping_recorders_does_not_stop_it() {
         [Signal::Traces, Signal::Metrics]
     );
 }
+
+#[test]
+fn preparation_keeps_transport_owned_and_can_buffer_before_start() {
+    use std::sync::atomic::AtomicUsize;
+    struct Owned(Arc<AtomicUsize>);
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    impl Transport for Owned {
+        fn send(&mut self, _: Signal, _: &str, _: Instant) -> Result<(), SendFailed> {
+            panic!("dropping a prepared exporter must never run transport I/O")
+        }
+    }
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let (recorder, pending) = Exporter::prepare(
+        ServiceName::new("prepared").unwrap(),
+        Owned(dropped.clone()),
+    );
+    assert!(recorder.span(span()));
+    drop(pending);
+    assert_eq!(dropped.load(Ordering::SeqCst), 1);
+    assert!(!recorder.span(span()));
+
+    let (sent, received) = mpsc::channel();
+    let (recorder, pending) =
+        Exporter::prepare(ServiceName::new("prepared").unwrap(), Capture(sent));
+    assert!(recorder.span(span()));
+    assert!(received.try_recv().is_err());
+    let exporter = pending.start().unwrap();
+    assert_eq!(exporter.shutdown(), Shutdown::Completed);
+    let records: Vec<_> = received.try_iter().collect();
+    assert!(records.iter().any(|(s, _)| *s == Signal::Traces));
+    assert!(records.iter().any(|(s, _)| *s == Signal::Metrics));
+}

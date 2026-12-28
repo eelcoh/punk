@@ -147,6 +147,10 @@ def main():
                     print(serial[-8000:].replace(TOKEN, "[redacted]"), file=sys.stderr)
                     raise AssertionError("Hermit fixture did not complete")
                 assert TOKEN not in serial, "authentication reached guest logs"
+                assert "trace_id=abababababababababababababababab span_id=cdcdcdcdcdcdcdcd" in serial, "host subscriber did not correlate the typed guest log"
+                assert "sanitized Hermit host log" in serial, "host fmt logger was not installed"
+                assert "sanitized legacy Hermit log" in serial, "legacy log bridge was not installed"
+                assert serial.count("trace_id=abababababababababababababababab span_id=cdcdcdcdcdcdcdcd") == 2, "both log APIs must retain the typed context"
                 assert "Command line:" not in serial and "command_line:" not in serial, "kernel/loader logging must stay below Info"
                 assert app_completed.is_set(), "two concurrent app exchanges did not complete"
                 assert accepted.is_set(), "guest never reached the stalled receiver"

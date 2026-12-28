@@ -175,3 +175,29 @@ allow_unsafe = true
 
 [pkg.memchr]
 allow_unsafe = true
+
+# Optional host subscriber stack; same scoped grants as telemetry-tracing.
+[pkg.lazy_static]
+allow_unsafe = true
+
+[pkg.log]
+allow_unsafe = true
+
+[pkg.sharded-slab]
+allow_unsafe = true
+
+[pkg.smallvec]
+allow_unsafe = true
+
+[pkg.thread_local]
+allow_unsafe = true
+
+[pkg.tracing-log]
+allow_unsafe = true
+
+[pkg.tracing-subscriber]
+allow_unsafe = true
+# The existing fmt logger reads NO_COLOR once during construction, before
+# with_ansi overrides it. Only this dependency receives env; no fs/net/process
+# grants are added to the host or any telemetry crate.
+allow_apis = ["env"]

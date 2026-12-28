@@ -26,6 +26,12 @@ hmac = "0.13.0"
 sha2 = "0.11.1"
 tracing = "0.1"
 
+# Host-owned subscriber/exporter lifecycle, enabled only by generated otel wiring.
+punk-server-telemetry = { path = "../telemetry", optional = true }
+punk-server-telemetry-runtime = { path = "../telemetry-runtime", optional = true }
+punk-server-telemetry-tracing = { path = "../telemetry-tracing", optional = true }
+tracing-subscriber = { version = "0.3", optional = true }
+
 # `pthread_sigmask` + `sigwait` for graceful `SIGTERM` shutdown (`src/shutdown.rs`).
 # Already present in server lockfiles via `ambit-roc-microvm` / networking crates.
 [target.'cfg(unix)'.dependencies]
@@ -35,7 +41,16 @@ libc = "0.2"
 # Runs the app's `simulations` (platforms/server/Sim.roc): `punk_server::sim::Simulations`. An
 # app's crate turns it on for its tests only, so a server doesn't carry the simulated world.
 sim = ["dep:ambit-caps-sim"]
+otel = ["dep:punk-server-telemetry", "dep:punk-server-telemetry-runtime", "dep:punk-server-telemetry-tracing", "dep:tracing-subscriber"]
 
 [package.metadata.ambit]
 report = true
 targets = ["x86_64-unknown-linux-gnu", "x86_64-unknown-hermit"]
+
+# Exercise the exact startup stack under the existing default host ACL tests.
+[dev-dependencies]
+log = "0.4"
+punk-server-telemetry = { path = "../telemetry" }
+punk-server-telemetry-runtime = { path = "../telemetry-runtime" }
+punk-server-telemetry-tracing = { path = "../telemetry-tracing" }
+tracing-subscriber = "0.3"

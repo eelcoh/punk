@@ -142,7 +142,8 @@ else
     prefix=$(cd "$here/../../.." && pwd)
     share="$prefix/share/punk"
     version=$(cat "$prefix/VERSION")
-    punk_version=$version
+    # A build of a branch is "dev" to the compiler too (versionOf in disk.zig).
+    case "$version" in v0.0.0-*) punk_version=dev ;; *) punk_version=$version ;; esac
     ambit_rev=$(cat "$here/ambit-rev")
     toolchain="$here/rust-toolchain.toml"
     install_sha256=$(cat "$here/install-sha256" 2>/dev/null || true)

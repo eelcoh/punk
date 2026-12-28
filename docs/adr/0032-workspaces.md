@@ -1,6 +1,6 @@
 # ADR 0032: Workspaces and Deployment Units
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-28)
 - **Context**: [#508](https://github.com/eelcoh/punk/issues/508), before the [voetbalpool port](https://github.com/eelcoh/punk/issues/367)
 - **Amends**: [ADR 0029](0029-project-model-and-name-resolution.md), sections 1, 6 and 7
 
@@ -109,7 +109,8 @@ selects `libs/contract`. A name present in both sets, such as a local
 `libs/json` alongside bundled `json`, is an error at the workspace
 manifest. For an unknown bare name, report the dependency line, list
 the bundled names and the workspace libraries, and offer a close-name
-hint when possible. Standalone projects use ADR 0029's bare-name rules.
+hint when possible. The same lookup applies to a workspace library's
+own `[packages]`. Standalone projects use ADR 0029's bare-name rules.
 
 A workspace library may omit its version and uses the existing
 `source-dir` and `exposes` rules. An explicit relative path written as

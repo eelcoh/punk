@@ -112,8 +112,10 @@ the crate's ACL and attack-surface report.
 
 The production host does not link this crate yet. This slice exposes no new
 `punk.toml` setting or `.punk` API and changes no generated host, so it needs
-no `oldest_host` bump. The bounded queue, subscriber/log correlation, authorized transport, configuration/egress,
-host-boundary instrumentation, no-op measurements and Hermit end-to-end
-export remain implementation steps on #331. The real-Collector test here
+no `oldest_host` bump. The bounded worker/queue and snapshot scheduling live in
+[`telemetry-runtime`](../telemetry-runtime/README.md). Production host wiring,
+subscriber/log correlation, authorized transport, configuration/egress,
+host-boundary instrumentation, no-op measurements and Hermit end-to-end export
+remain implementation steps on #331. The real-Collector test here
 proves trace and metric wire compatibility; full acceptance additionally
 requires traces and metrics from a running punk server.

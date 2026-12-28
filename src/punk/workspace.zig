@@ -925,33 +925,59 @@ fn checkDirPurity(arena: Allocator, member: *const Member, dir: []const u8, read
     return null;
 }
 
+fn startsHeaderWord(raw: []const u8, word: []const u8) bool {
+    if (!std.mem.startsWith(u8, raw, word)) return false;
+    if (raw.len == word.len) return true;
+    const ch = raw[word.len];
+    return ch == ' ' or ch == '\t' or ch == '[' or ch == '\r' or ch == '\n';
+}
+
+fn lineOf(src: []const u8, at: []const u8) u32 {
+    const base = @intFromPtr(src.ptr);
+    const ptr = @intFromPtr(at.ptr);
+    if (ptr < base or ptr > base + src.len) return 1;
+    return @intCast(std.mem.count(u8, src[0 .. ptr - base], "\n") + 1);
+}
+
 fn checkSourcePurity(arena: Allocator, member: *const Member, file: []const u8, src: []const u8) Allocator.Error!?Diagnostic {
-    var lines = std.mem.splitScalar(u8, src, '\n');
-    var line_no: u32 = 0;
-    var saw_header = false;
-    while (lines.next()) |raw| {
-        line_no += 1;
-        const t = std.mem.trim(u8, raw, " \t\r");
-        if (!saw_header and t.len != 0 and !std.mem.startsWith(u8, t, "--")) {
-            saw_header = true;
-            if (std.mem.startsWith(u8, t, "app ") or std.mem.startsWith(u8, t, "app[")) {
-                return .{
-                    .file = file,
-                    .line = line_no,
-                    .col = 1,
-                    .code = rules.Rule.workspace_lib_purity.code(),
-                    .message = try std.fmt.allocPrint(arena, "workspace library \"{s}\" cannot have an app entry point", .{member.id}),
-                };
-            }
-        }
-        if (std.mem.startsWith(u8, t, "import Platform.") or std.mem.eql(u8, t, "import Platform")) {
+    var diag: translate.Diagnostic = .{};
+    const toks = translate.lex(arena, src, &diag) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        // Syntax errors are reported by the module's own check.
+        error.ParseError => return null,
+    };
+    var parser: translate.Parser = .{ .a = arena, .src = src, .toks = toks, .diag = &diag };
+    const items = parser.parseModule() catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.ParseError => return null,
+    };
+    for (items) |item| {
+        if (item.kind != .raw) continue;
+        const raw = item.kind.raw;
+        if (raw.len == 0) continue;
+        const line = lineOf(src, raw);
+        if (startsHeaderWord(raw, "app") or startsHeaderWord(raw, "platform")) {
             return .{
                 .file = file,
-                .line = line_no,
+                .line = line,
                 .col = 1,
                 .code = rules.Rule.workspace_lib_purity.code(),
-                .message = try std.fmt.allocPrint(arena, "workspace library \"{s}\" cannot import from Platform", .{member.id}),
+                .message = try std.fmt.allocPrint(arena, "workspace library \"{s}\" cannot have an app entry point", .{member.id}),
             };
+        }
+        if (translate.Emitter.parseImport(raw)) |imp| {
+            const is_platform = (imp.package != null and (std.mem.eql(u8, imp.package.?, "Platform") or std.mem.eql(u8, imp.package.?, "pf"))) or
+                std.mem.eql(u8, imp.module, "Platform") or
+                std.mem.startsWith(u8, imp.module, "Platform.");
+            if (is_platform) {
+                return .{
+                    .file = file,
+                    .line = line,
+                    .col = 1,
+                    .code = rules.Rule.workspace_lib_purity.code(),
+                    .message = try std.fmt.allocPrint(arena, "workspace library \"{s}\" cannot import from Platform", .{member.id}),
+                };
+            }
         }
     }
     return null;
@@ -1263,6 +1289,71 @@ test "workspace: negative validation rules (P801-P805)" {
             },
         };
         try expectProblem(&fs, "P805", "/ws/libs/bad/Bad.punk", 2, "app entry point");
+    }
+    // Library with odd-whitespace Platform import (two spaces) (P805).
+    {
+        var fs: FakeFs = .{
+            .files = &.{
+                .{ .path = "/ws/punk.toml", .content = "[workspace]\npunk = \"v0.1.12\"\nmembers = []\n" },
+                .{ .path = "/ws/libs/bad/punk.toml", .content = "[package]\nexposes = [\"Bad\"]\n" },
+                .{ .path = "/ws/libs/bad/Bad.punk", .content = "module Bad exposing (x)\nimport  Platform.Db\nx = 1\n" },
+            },
+            .dirs = &.{
+                .{ .dir = "/ws/libs", .entries = &.{"bad"} },
+                .{ .dir = "/ws/libs/bad", .entries = &.{ "punk.toml", "Bad.punk" } },
+            },
+        };
+        try expectProblem(&fs, "P805", "/ws/libs/bad/Bad.punk", 2, "cannot import from Platform");
+    }
+    // Library with newline-indented Platform import (P805).
+    {
+        var fs: FakeFs = .{
+            .files = &.{
+                .{ .path = "/ws/punk.toml", .content = "[workspace]\npunk = \"v0.1.12\"\nmembers = []\n" },
+                .{ .path = "/ws/libs/bad/punk.toml", .content = "[package]\nexposes = [\"Bad\"]\n" },
+                .{ .path = "/ws/libs/bad/Bad.punk", .content = "module Bad exposing (x)\nimport\n    Platform.Db\nx = 1\n" },
+            },
+            .dirs = &.{
+                .{ .dir = "/ws/libs", .entries = &.{"bad"} },
+                .{ .dir = "/ws/libs/bad", .entries = &.{ "punk.toml", "Bad.punk" } },
+            },
+        };
+        try expectProblem(&fs, "P805", "/ws/libs/bad/Bad.punk", 2, "cannot import from Platform");
+        try std.testing.expectEqualStrings("Platform.Db", translate.Emitter.parseImport("import\tPlatform.Db").?.module);
+    }
+    // Library with block comment before app header (P805).
+    {
+        var fs: FakeFs = .{
+            .files = &.{
+                .{ .path = "/ws/punk.toml", .content = "[workspace]\npunk = \"v0.1.12\"\nmembers = []\n" },
+                .{ .path = "/ws/libs/bad/punk.toml", .content = "[package]\nexposes = [\"Bad\"]\n" },
+                .{ .path = "/ws/libs/bad/Bad.punk", .content = "{- doc\n   comment -}\napp [main!] { Platform: platform \"cli\" }\n" },
+            },
+            .dirs = &.{
+                .{ .dir = "/ws/libs", .entries = &.{"bad"} },
+                .{ .dir = "/ws/libs/bad", .entries = &.{ "punk.toml", "Bad.punk" } },
+            },
+        };
+        try expectProblem(&fs, "P805", "/ws/libs/bad/Bad.punk", 3, "app entry point");
+    }
+    // Library with matching text inside a multi-line string or block comment passes.
+    {
+        var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena_state.deinit();
+        const a = arena_state.allocator();
+        var fs: FakeFs = .{
+            .files = &.{
+                .{ .path = "/ws/punk.toml", .content = "[workspace]\npunk = \"v0.1.12\"\nmembers = []\n" },
+                .{ .path = "/ws/libs/clean/punk.toml", .content = "[package]\nexposes = [\"Clean\"]\n" },
+                .{ .path = "/ws/libs/clean/Clean.punk", .content = "module Clean exposing (doc)\n{-|\nimport Platform.Clock\napp [main!] { Platform: platform \"cli\" }\n-}\ndoc : Str\ndoc =\n    \"\"\"\nimport Platform.Db\napp [main!] { Platform: platform \"server\" }\n\"\"\"\n" },
+            },
+            .dirs = &.{
+                .{ .dir = "/ws/libs", .entries = &.{"clean"} },
+                .{ .dir = "/ws/libs/clean", .entries = &.{ "punk.toml", "Clean.punk" } },
+            },
+        };
+        const res = try load(a, .{ .dir = "/ws", .text = fs.files[0].content }, fs.reader());
+        try std.testing.expectEqual(@as(usize, 1), res.workspace.members.len);
     }
     // Transitive purity failure: lib `outer` depends on URL package with platform header (P805).
     {

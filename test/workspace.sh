@@ -255,11 +255,20 @@ printf '[package]\nexposes = ["A"]\n\n[packages]\nB = "b"\n' > "$ws/libs/a/punk.
 printf '[package]\nexposes = ["B"]\n\n[packages]\nA = "a"\n' > "$ws/libs/b/punk.toml"
 expect_err "cycle" "$ws/apps/browser" src/Main.punk "P804" "libs/a -> libs/b -> libs/a" "punk.toml"
 
-# 10. Library importing Platform fails with P805.
+# 10. Library importing Platform fails with P805 (including odd whitespace and
+#     block comments before an app header).
 ws="$work/lib-platform"
 make_fixture "$ws"
 printf 'module Bad exposing (x)\nimport Platform.Clock\nx = 1\n' > "$ws/libs/contract/src/Bad.punk"
 expect_err "lib platform import" "$ws/apps/browser" src/Main.punk "P805" "cannot import from Platform" "Bad.punk"
+printf 'module Bad exposing (x)\nimport  Platform.Db\nx = 1\n' > "$ws/libs/contract/src/Bad.punk"
+expect_err "lib platform double-space import" "$ws/apps/browser" src/Main.punk "P805" "cannot import from Platform" "Bad.punk"
+printf 'module Bad exposing (x)\nimport\n    Platform.Db\nx = 1\n' > "$ws/libs/contract/src/Bad.punk"
+expect_err "lib platform multiline import" "$ws/apps/browser" src/Main.punk "P805" "cannot import from Platform" "Bad.punk"
+printf '{- header comment -}\napp [main!] { Platform: platform "cli" }\n' > "$ws/libs/contract/src/Bad.punk"
+expect_err "lib app header after block comment" "$ws/apps/browser" src/Main.punk "P805" "app entry point" "Bad.punk"
+printf 'module Bad exposing (doc)\n{-|\nimport Platform.Clock\napp [main!] { Platform: platform "cli" }\n-}\ndoc : Str\ndoc =\n    """\nimport Platform.Db\n"""\n' > "$ws/libs/contract/src/Bad.punk"
+(cd "$ws/apps/browser" && "$punk" check src/Main.punk > "$work/out" 2> "$work/err") || fail "comment/string mentioning Platform falsely failed: $(cat "$work/out" "$work/err")"
 
 # 11. Standalone project depending on workspace member by path fails with P803.
 ws="$work/standalone-src"

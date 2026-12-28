@@ -4208,8 +4208,9 @@ pub const Emitter = struct {
 
     /// `import pf.Stdout`, `import Math as M exposing [double]`.
     pub fn parseImport(raw: []const u8) ?ParsedImport {
-        if (!std.mem.startsWith(u8, raw, "import ")) return null;
-        var rest = std.mem.trimStart(u8, raw["import ".len..], " \t");
+        if (!std.mem.startsWith(u8, raw, "import")) return null;
+        if (raw.len == "import".len or (raw["import".len] != ' ' and raw["import".len] != '\t' and raw["import".len] != '\r' and raw["import".len] != '\n')) return null;
+        var rest = std.mem.trimStart(u8, raw["import".len..], " \t\r\n");
         const path_end = std.mem.findAny(u8, rest, " \t\r\n") orelse rest.len;
         const path = rest[0..path_end];
         if (path.len == 0) return null;

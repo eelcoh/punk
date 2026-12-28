@@ -4169,6 +4169,7 @@ test "a tag with arguments, used as a value, is a function" {
 }
 
 test {
+    _ = @import("disk.zig");
     _ = @import("platforms.zig");
     _ = @import("fix_cli.zig");
     _ = @import("project_cli.zig");

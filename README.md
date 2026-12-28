@@ -225,6 +225,19 @@ zig-out/bin/punk check examples/elm.punk
 zig-out/bin/punk fmt examples/elm.punk
 ```
 
+To use the branch you have checked out as your own `punk`, install it:
+
+```
+sh tools/install-local.sh
+```
+
+It builds the compiler and the hosts, and installs them in `~/.punk` next to
+the versions you have. It ends with the command that brings the previous one
+back. The build is the quick one (Debug), so the compiler is slower than a
+release; `--release` builds it as a release does. A `[workspace]` with
+`punk = "dev"` accepts such an install. The `Dockerfile` that `punk new`
+writes doesn't: it downloads a published release.
+
 ## What is where
 
 | | |
@@ -246,6 +259,7 @@ zig-out/bin/punk fmt examples/elm.punk
 | `editors/vscode/` | the VS Code extension ([README](editors/vscode/README.md)) |
 | `bench/agent/` | a benchmark of agents changing the same app in punk, TypeScript and Go |
 | `install.sh`, `tools/release/` | installing a release, and packing one |
+| `tools/install-local.sh` | building and installing the branch you have checked out |
 | `tools/new/` | `punk new`: the new app per platform |
 | `test/` | golden tests, setup of the hosts, everything CI runs (`test/ci.sh`) |
 

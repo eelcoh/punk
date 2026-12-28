@@ -9,17 +9,17 @@
 #   - no shell inside the image
 #   - non-default `PORT=9090`
 #   - TLS (`sslmode=verify-full` + `DATABASE_CA`) to Postgres 16
+#   - Cloud SQL-style Unix socket (`/cloudsql/proj:reg:inst/.s.PGSQL.5432`)
+#     under Lockdown (`Grant::UnixSocket`)
 #   - host-owned `/livez` and `/readyz` probes (200, empty body)
-#   - HTTP CRUD smoke check
+#   - HTTP CRUD smoke check (over both TLS TCP and Unix socket)
+#   - graceful SIGTERM drain during an in-flight request (200 response, exit 0)
 #
-# Pending follow-ups printed as skips (not yet enforced here):
-#   - Cloud SQL Unix socket (`/cloudsql/<instance>/.s.PGSQL.5432`) under
-#     Landlock ABI v9+ (#538, awaiting ambit `Grant` decision)
-#   - graceful SIGTERM draining (#538, awaiting ambit-server-std shutdown API)
+# Pending follow-up printed as skip (not yet enforced here):
 #   - Cloud Logging JSON lines with `severity` (#546, after #331)
 #
 # Run from the repo root after `zig build` and `sh test/setup.sh`. Needs docker,
-# curl, and openssl.
+# curl, openssl, and python3.
 set -eu
 
 root=$(pwd)
@@ -28,6 +28,7 @@ test -x "$punk" || { echo "cloudrun-local.sh: run 'zig build' first" >&2; exit 1
 command -v docker > /dev/null 2>&1 || { echo "cloudrun-local.sh: docker is required" >&2; exit 1; }
 command -v curl > /dev/null 2>&1 || { echo "cloudrun-local.sh: curl is required" >&2; exit 1; }
 command -v openssl > /dev/null 2>&1 || { echo "cloudrun-local.sh: openssl is required" >&2; exit 1; }
+command -v python3 > /dev/null 2>&1 || { echo "cloudrun-local.sh: python3 is required" >&2; exit 1; }
 git -C "$root" describe --tags --abbrev=0 > /dev/null 2>&1 || {
     echo "cloudrun-local.sh: git tag history is required (run 'git fetch --tags --unshallow' on shallow clones)" >&2
     exit 1
@@ -39,12 +40,13 @@ run_id="$$"
 net="punk-cloudrun-$run_id"
 pg_db="punk-cloudrun-db-$run_id"
 pg_app="punk-cloudrun-app-$run_id"
+pg_app_unix="punk-cloudrun-unix-$run_id"
 pg_image="punk-ci-cloudrun:$run_id"
 work=$(mktemp -d)
 archive=""
 
 cleanup() {
-    docker rm -f "$pg_app" "$pg_db" > /dev/null 2>&1 || true
+    docker rm -f "$pg_app" "$pg_app_unix" "$pg_db" > /dev/null 2>&1 || true
     docker network rm "$net" > /dev/null 2>&1 || true
     docker rmi -f "$pg_image" > /dev/null 2>&1 || true
     if [ -n "$archive" ]; then rm -f "$archive"; fi
@@ -84,12 +86,16 @@ stage_platforms_in_context "$root" "$app_dir" postgres "$archive"
 docker build --build-arg PUNK_ARCHIVE=punk-ci.tar.gz -t "$pg_image" "$app_dir"
 check_image "$pg_image" cloudrun
 
-echo "=== 2. Starting Postgres 16 with required TLS (verify-full) ==="
+echo "=== 2. Starting Postgres 16 with required TLS (verify-full) and Cloud SQL Unix socket ==="
+mkdir -p "$work/cloudsql/proj:reg:inst"
+chmod 0777 "$work/cloudsql" "$work/cloudsql/proj:reg:inst"
 docker run -d --name "$pg_db" --network "$net" \
+    --mount "type=bind,source=$work/cloudsql,target=/cloudsql" \
     -e POSTGRES_USER=smoke_owner \
     -e POSTGRES_PASSWORD=owner-secret \
     -e POSTGRES_DB=smoke \
-    "$POSTGRES_IMAGE" > /dev/null
+    "$POSTGRES_IMAGE" \
+    -c "unix_socket_directories=/var/run/postgresql,/cloudsql/proj:reg:inst" > /dev/null
 pg_ready=no
 for _ in $(seq 60); do
     if docker exec "$pg_db" pg_isready -h 127.0.0.1 -U smoke_owner -d smoke > /dev/null 2>&1; then
@@ -159,9 +165,34 @@ check_empty_probe "$base" /readyz
 echo "=== 4. Running HTTP CRUD checks over PORT=9090 + TLS ==="
 run_http_smoke "$base" cloudrun
 
-echo "=== 5. Checking pending Cloud Run contract items ==="
-echo "skip Cloud SQL Unix socket under Landlock ABI v9+: awaiting ambit Grant decision (#538)"
-echo "skip graceful SIGTERM drain: awaiting ambit-server-std shutdown API (#538)"
+echo "=== 5. Running container over Cloud SQL-style Unix socket under Lockdown ==="
+test -S "$work/cloudsql/proj:reg:inst/.s.PGSQL.5432" || {
+    echo "cloudrun-local.sh: Postgres Unix socket missing at /cloudsql/proj:reg:inst/.s.PGSQL.5432" >&2
+    exit 1
+}
+pg_sql -c 'TRUNCATE items' > /dev/null
+docker run -d --name "$pg_app_unix" \
+    --read-only \
+    --mount "type=bind,source=$work/cloudsql,target=/cloudsql" \
+    -p 127.0.0.1:0:9090 \
+    -e PORT=9090 \
+    -e "DATABASE_OWNER_URL=postgres://smoke_owner:owner-secret@/smoke?host=/cloudsql/proj:reg:inst" \
+    -e "DATABASE_URL=postgres://smoke_app:app-secret@/smoke?host=/cloudsql/proj:reg:inst" \
+    "$pg_image" > /dev/null
+
+unix_port=$(docker port "$pg_app_unix" 9090/tcp | head -n 1 | awk -F: '{ print $NF }')
+unix_base="http://127.0.0.1:$unix_port"
+
+wait_for_http "$pg_app_unix" "$unix_base/readyz" cloudrun-unix
+check_running_nonroot "$pg_app_unix" cloudrun-unix
+check_empty_probe "$unix_base" /livez
+check_empty_probe "$unix_base" /readyz
+run_http_smoke "$unix_base" cloudrun-unix
+
+echo "=== 6. Verifying graceful SIGTERM drain during an in-flight request ==="
+check_sigterm_drain "$pg_app_unix" "$unix_port" cloudrun-unix
+
+echo "=== 7. Checking pending Cloud Run contract items ==="
 echo "skip Cloud Logging JSON lines with severity: tracked in #546 (after #331)"
 
-echo "cloudrun-local.sh: Cloud Run checks for current capabilities passed"
+echo "cloudrun-local.sh: Cloud Run checks passed"

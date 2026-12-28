@@ -23,7 +23,7 @@ use hermit::main;
 #[cfg(not(target_os = "hermit"))]
 use ambit_lockdown::{Grant, Lockdown};
 #[cfg(not(target_os = "hermit"))]
-use ambit_server_native::{Listen, OsRandom, StdClock};
+use ambit_server_native::{DEFAULT_SHUTDOWN_DEADLINE, Listen, OsRandom, Shutdown, StdClock};
 #[cfg(not(target_os = "hermit"))]
 use punk_server::Settings;
 #[cfg(not(target_os = "hermit"))]
@@ -51,6 +51,11 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(not(target_os = "hermit"))]
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    // Block SIGTERM before any client, runtime, or worker thread is spawned so sigwait catches it.
+    let shutdown = Shutdown::new();
+    let sigterm_shutdown = shutdown.clone();
+    punk_server::shutdown::on_sigterm(move || sigterm_shutdown.trigger())?;
+
     let setting = |name: &str, default: &str| std::env::var(name).unwrap_or(default.to_owned());
     let url = setting("DATABASE_URL", APP_URL);
     let owner_url = setting("DATABASE_OWNER_URL", OWNER_URL);
@@ -104,7 +109,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .apply_or_warn("@app@")
                 .map_err(|e| e.to_string())?;
             punk_server::install_request_stacks(listen.threads)?;
-            ambit_server_native::serve(pending, listen).map_err(|e| e.to_string())
+            ambit_server_native::serve_with_shutdown(
+                pending,
+                listen,
+                shutdown,
+                DEFAULT_SHUTDOWN_DEADLINE,
+                || {},
+            )
+            .map_err(|e| e.to_string())
         })?;
     let owner = Owner::connect_with_client_identity(&owner_url, ca.as_deref(), identity)
         .map_err(|e| format!("DATABASE_OWNER_URL (the role that owns the tables): {e}"))?;

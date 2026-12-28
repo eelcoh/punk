@@ -142,3 +142,48 @@ run_http_smoke() {
         exit 1
     fi
 }
+
+# Verifies SIGTERM during an in-flight HTTP request drains cleanly (200 OK, exit 0, log line).
+check_sigterm_drain() {
+    container=$1
+    port=$2
+    label=$3
+    python3 - "$port" "$container" "$label" <<'EOF'
+import socket, subprocess, sys, time
+
+port = int(sys.argv[1])
+container = sys.argv[2]
+label = sys.argv[3]
+
+with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+    sock.settimeout(10)
+    # Start a request so serve_with_shutdown holds an in-flight worker guard.
+    sock.sendall(b"GET /health HTTP/1.1\r\nHost: localhost\r\n")
+    time.sleep(0.3)
+    subprocess.run(["docker", "kill", "--signal=TERM", container], check=True, stdout=subprocess.DEVNULL)
+    time.sleep(0.5)
+    # Finish the request while draining: server must answer 200 before exiting 0.
+    sock.sendall(b"\r\n")
+    chunks = []
+    while True:
+        data = sock.recv(4096)
+        if not data:
+            break
+        chunks.append(data)
+    reply = b"".join(chunks).decode("utf-8", errors="replace")
+    if not reply.startswith("HTTP/1.1 200 OK\r\n"):
+        sys.exit(f"FAIL ({label}): in-flight request during SIGTERM got:\n{reply}")
+
+wait = subprocess.run(["docker", "wait", container], check=True, capture_output=True, text=True)
+exit_code = wait.stdout.strip()
+if exit_code != "0":
+    logs = subprocess.run(["docker", "logs", container], capture_output=True, text=True)
+    sys.exit(f"FAIL ({label}): container exited {exit_code} after SIGTERM, expected 0\n{logs.stdout}{logs.stderr}")
+
+logs = subprocess.run(["docker", "logs", container], capture_output=True, text=True)
+combined = logs.stdout + logs.stderr
+if "received SIGTERM, shutting down gracefully" not in combined:
+    sys.exit(f"FAIL ({label}): missing graceful SIGTERM log line\n{combined}")
+print(f"ok   SIGTERM drain ({label}): in-flight request got 200 OK and container exited 0")
+EOF
+}

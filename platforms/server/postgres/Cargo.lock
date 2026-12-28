@@ -5,17 +5,17 @@ version = 4
 [[package]]
 name = "ambit-caps"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
+source = "git+https://github.com/eelcoh/ambit?rev=d2686aa73966d29f5c4ba4763c6cd7af095c557a#d2686aa73966d29f5c4ba4763c6cd7af095c557a"
 
 [[package]]
 name = "ambit-caps-dir"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
+source = "git+https://github.com/eelcoh/ambit?rev=d2686aa73966d29f5c4ba4763c6cd7af095c557a#d2686aa73966d29f5c4ba4763c6cd7af095c557a"
 
 [[package]]
 name = "ambit-lockdown"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
+source = "git+https://github.com/eelcoh/ambit?rev=d2686aa73966d29f5c4ba4763c6cd7af095c557a#d2686aa73966d29f5c4ba4763c6cd7af095c557a"
 dependencies = [
  "ambit-caps-dir",
  "landlock",
@@ -26,12 +26,12 @@ dependencies = [
 [[package]]
 name = "ambit-roc-abi"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
+source = "git+https://github.com/eelcoh/ambit?rev=d2686aa73966d29f5c4ba4763c6cd7af095c557a#d2686aa73966d29f5c4ba4763c6cd7af095c557a"
 
 [[package]]
 name = "ambit-roc-microvm"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
+source = "git+https://github.com/eelcoh/ambit?rev=d2686aa73966d29f5c4ba4763c6cd7af095c557a#d2686aa73966d29f5c4ba4763c6cd7af095c557a"
 dependencies = [
  "ambit-server",
  "libc",
@@ -41,7 +41,7 @@ dependencies = [
 [[package]]
 name = "ambit-server"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=3bd51c2e2917c5edb238f2a4adab3ba299969502#3bd51c2e2917c5edb238f2a4adab3ba299969502"
+source = "git+https://github.com/eelcoh/ambit?rev=d2686aa73966d29f5c4ba4763c6cd7af095c557a#d2686aa73966d29f5c4ba4763c6cd7af095c557a"
 dependencies = [
  "http",
 ]
@@ -563,6 +563,7 @@ dependencies = [
  "ambit-roc-microvm",
  "ambit-server",
  "hmac",
+ "libc",
  "sha2",
  "tracing",
 ]

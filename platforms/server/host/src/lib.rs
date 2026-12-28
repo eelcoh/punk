@@ -20,6 +20,7 @@ pub mod health;
 #[cfg(any(target_os = "hermit", test))]
 pub mod hermit_secrets;
 pub mod microvm;
+pub mod shutdown;
 pub use database::{
     Database, DbError, QuerySql, Rows, Transaction, Value, is_decimal, parse_uuid, uuid_text,
 };

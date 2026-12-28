@@ -269,10 +269,23 @@ version = "0.1.0"
 dependencies = [
  "ambit-lockdown",
  "punk-server",
+ "punk-server-telemetry",
+ "punk-server-telemetry-runtime",
  "rustls",
  "rustls-pki-types",
  "tracing",
  "webpki-roots",
+]
+
+[[package]]
+name = "punk-server-telemetry"
+version = "0.1.0"
+
+[[package]]
+name = "punk-server-telemetry-runtime"
+version = "0.1.0"
+dependencies = [
+ "punk-server-telemetry",
 ]
 
 [[package]]

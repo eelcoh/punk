@@ -147,7 +147,7 @@ pub const Table = struct {
     key: ?usize,
     access: [4]Access,
 
-    /// The table's name in SQL without quotes (`links`).
+    /// The table's name in the database (`databaseName`), without quotes.
     pub fn plain(t: *const Table) []const u8 {
         return if (t.sql[0] == '"') t.sql[1 .. t.sql.len - 1] else t.sql;
     }
@@ -269,7 +269,7 @@ fn resolveTable(e: *Emitter, items: []const tr.Item, decl: TableDecl) Error!*Tab
     }
 
     var table = try a.create(Table);
-    const plain_name = try tr.snakeCase(a, decl.name);
+    const plain_name = try databaseName(a, decl.name);
     table.* = .{ .decl = decl, .sql = try sqlIdent(a, plain_name), .columns = columns.items, .key = null, .access = undefined };
     var seen = [4]bool{ false, false, false, false };
     for (decl.lines) |line| {
@@ -493,6 +493,14 @@ const sql_keywords = [_][]const u8{
     "to",         "trailing",     "true",         "union",        "unique",            "user",         "using",          "variadic",
     "when",       "where",        "window",       "with",
 };
+
+/// The name of a table in the database, from its name in punk
+/// (`matchResults` is `match_results`). Everything that names a table outside
+/// the program goes by this: `schema.sql`, the queries, and the grants in
+/// `capabilities.json`.
+pub fn databaseName(a: Allocator, table: []const u8) Allocator.Error![]const u8 {
+    return tr.snakeCase(a, table);
+}
 
 /// How a name is written in SQL: as it is, or in double quotes when it is a
 /// keyword (`"user"`).

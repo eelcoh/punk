@@ -8,6 +8,7 @@
 
 ### Fixes
 
+- **`{ name }` is a record with one field, and `Just`, `Ok` and `Err` are functions ([#575](https://github.com/eelcoh/punk/issues/575)).** A record of one field written by its name (`Label { name }`) was read as the value `name`, and `List.map Just xs` or `D.map Just D.string` gave a type mismatch. Both compile now, as in Elm. `Ok ()` and a tag of your own type with `()` as its value work too.
 - **A Postgres table with a name of two words works ([#571](https://github.com/eelcoh/punk/issues/571)).** `table matchResults` is `match_results` in the database, but `.punk/capabilities.json` kept the name of the program, so the GRANTs failed with 42P01 ("relation does not exist") at the first start. `punk check --schema` now writes the name in the database there, also under `uses` and in `punk check --uses` and `punk review`. A committed `.punk/capabilities.json` of an app with such a table changes the next time you run it; `punk.toml` keeps the program's names. Two tables whose names are the same in the database (`matchResults` and `match_results`) are now an error that says so (P401, in `punk.toml` P502), and `migrate matchResults from match_results` no longer renames the table to itself.
 
 ### Tooling

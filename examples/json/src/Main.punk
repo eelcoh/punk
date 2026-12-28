@@ -232,6 +232,20 @@ main! _ =
             (fn xs = xs |> List.map String.fromInt |> Str.joinWith ",")
         )
 
+    -- `Just` and `Ok` are functions, as any tag with a value.
+    Stdout.line!
+        (show
+            (D.decodeString
+                (D.map2
+                    Tuple.pair
+                    (D.field "a" (D.map Just D.string))
+                    (D.field "b" (D.map Ok D.int))
+                )
+                "{\"a\": \"x\", \"b\": 1}"
+            )
+            Str.inspect
+        )
+
     Stdout.line! "-- at, index, keyValuePairs, nullable"
     nestedJson =
         "{\"user\": {\"names\": [\"first\", \"second\"]}, \"counts\": {\"a\": 1, \"b\": 2}, \"x\": null}"

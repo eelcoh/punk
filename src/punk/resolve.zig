@@ -1296,11 +1296,17 @@ const Resolver = struct {
         return std.fmt.allocPrint(r.a, "{s}.{s}.{s}", .{ module, ty, raw[dot + 1 ..] });
     }
 
+    /// The tags with a value of `Maybe` and `Result`, which every module has.
+    const builtin_tags = std.StaticStringMap(void).initComptime(.{ .{"Just"}, .{"Ok"}, .{"Err"} });
+
     /// How many values a tag takes: one of the module's own types, one an
-    /// import exposes with `Msg(..)`, or one of another punk module.
+    /// import exposes with `Msg(..)`, one of another punk module, or a
+    /// builtin one (`List.map Just xs`, #575).
     fn tagArity(r: *const Resolver, raw: []const u8) usize {
+        // The module's own tags and exposed ones go first, also those without
+        // values, so a type's own `Ok` is not the builtin one.
         if (r.e.tag_arity.get(raw)) |n| return n;
-        const dot = std.mem.findScalarLast(u8, raw, '.') orelse return 0;
+        const dot = std.mem.findScalarLast(u8, raw, '.') orelse return if (builtin_tags.has(raw)) 1 else 0;
         const iface = r.e.modules.get(raw[0..dot]) orelse return 0;
         if (iface.kind != .punk) return 0;
         const found = iface.tags.get(raw[dot + 1 ..]) orelse return 0;

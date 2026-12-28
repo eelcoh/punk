@@ -449,7 +449,7 @@ test "records" {
     ,
         \\person = { name: "Sam", age: 32, is_admin: False }
         \\older = { ..person, age: person.age + 1 }
-        \\make = |name, age| { name, age }
+        \\make = |name, age| { name: name, age: age }
         \\get_name = |{ name, .. }| name
         \\
     );
@@ -7567,6 +7567,42 @@ test "a tag given fewer values than it takes is a closure (#413)" {
     }
 }
 
+test "Just, Ok and Err as functions, by symbol (#575)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = Files{ .entries = &.{
+        .{ "app/Status.punk", "module Status exposing (Status(..))\n\ntype Status\n    = Ok\n    | Bad Int\n" },
+    } };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+    const header = "app [main!] { pf: platform \"p.roc\" }\n\n";
+    const app = header ++ "justs =\n    List.map Just [ 1 ]\n\noks =\n    [ 1 ] |> List.map Ok\n\nerrs =\n    List.map Err [ 1 ]\n\nfull =\n    Just (Ok 1)\n\nunit =\n    Ok ()\n";
+    const out = try mod.toRocWith(a, "app/main.punk", app, reader);
+    try expectHas(out, "justs = List.map([1], |punk_t1| Just(punk_t1))");
+    try expectHas(out, "List.map([1], |punk_t1| Ok(punk_t1))");
+    try expectHas(out, "errs = List.map([1], |punk_t1| Err(punk_t1))");
+    try expectHas(out, "full = Just(Ok(1))");
+    try expectHas(out, "unit = Ok({})");
+    // A type's own `Ok` without a value stays that, declared here or
+    // exposed by an import.
+    const own = try mod.toRocWith(a, "app/main.punk", header ++ "type Status\n    = Ok\n    | Bad Int\n\nstatus : Status\nstatus =\n    Ok\n", reader);
+    try expectHas(own, "status = Ok\n");
+    const imported = try mod.toRocWith(a, "app/main.punk", header ++ "import Status exposing (Status(..))\n\nstatus : Status\nstatus =\n    Ok\n", reader);
+    try expectHas(imported, "status = Ok\n");
+}
+
+test "a record field written by its name is written out in Roc (#575)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: punk.Diagnostic = .{};
+    const out = try punk.translate(a, "type Label\n    = Label { name : Str }\n\nlabel name =\n    Label { name }\n\nalone name =\n    { name }\n\nnested name =\n    [ ( { name }, Just { name } ) ]\n\nupdated r name =\n    { r | name }\n", &diag);
+    try expectHas(out, "label = |name| Label({ name: name })");
+    try expectHas(out, "alone = |name| { name: name }");
+    try expectHas(out, "[({ name: name }, Just({ name: name }))]");
+    try expectHas(out, "{ ..r, name: name }");
+}
+
 test "modules: an imported tag passed as a function (ADR 0029, #343)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -7903,7 +7939,7 @@ test "a field named expect needs its value or type" {
     }
     // Any name Roc reserves gets the `_`, a value too, so puns stay puns.
     const puns = try punk.translate(a, "make match =\n    { match }\n\nread { match } =\n    match\n\nnear where =\n    or = where + 1\n    or\n", &diag);
-    inline for (.{ "make = |match_| { match_ }", "read = |{ match_, .. }| match_", "near = |where_|", "or_ = where_ + 1" }) |part| {
+    inline for (.{ "make = |match_| { match_: match_ }", "read = |{ match_, .. }| match_", "near = |where_|", "or_ = where_ + 1" }) |part| {
         if (std.mem.find(u8, puns, part) == null) {
             std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ part, puns });
             return error.TestUnexpectedResult;

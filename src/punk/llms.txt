@@ -200,7 +200,7 @@ total =
 | lists | `[1, 2, 3]`, `xs ++ ys` |
 | tuples | `(1, "a")`; fields `.0`, `.1`: `pair.0`, `List.map .0 pairs` |
 | records | `{ name = "Ann", age = 7 }`, `person.name`, `.name` (accessor function), update `{ person | age = 8 }`, field punning `{ name, age }` |
-| tags | `Red`, `Circle 2.0`, `Ok 1`, `Err (BadLine line)`, `Just x`, `Nothing` |
+| tags | `Red`, `Circle 2.0`, `Ok 1`, `Err (BadLine line)`, `Just x`, `Nothing`; a tag with values is a function (`List.map Just xs`) |
 | unit | `()` (argument of `main!` and other effects with no input), `{}` (empty record, the result of an effect such as `Stdout.line!`) |
 
 ### Operators
@@ -2649,6 +2649,8 @@ main! _ =
     Stdout.line! "toInt: ${showMaybe (String.toInt "42")} ${showMaybe (String.toInt "x")}"
     Stdout.line! "default: ${String.fromInt (Maybe.withDefault 0 (List.maximum [4, 9, 2]))}"
     Stdout.line! "field: ${String.fromInt (ops.combine 1 2)} ${String.fromInt ((withOffset 10).combine 1 2)}"
+    Stdout.line! "tags: ${Str.inspect (List.map Just [1, 2])} ${Str.inspect (List.map Ok ["a"])} ${Str.inspect (List.map Err ["b"])}"
+    Stdout.line! "shorthand: ${Str.inspect (label "a")} ${Str.inspect (named "b")} ${Str.inspect (nested "c")}"
 
 
 -- A function in a record field is called like any other function.
@@ -2660,6 +2662,35 @@ ops =
 withOffset : Int -> { combine : Int -> Int -> Int }
 withOffset k =
     { combine = fn a b = a + b + k }
+
+
+type Label
+    = Label { name : Str }
+
+
+-- `{ name }` is `{ name = name }`, also with one field.
+label : Str -> Label
+label name =
+    Label { name }
+
+
+named : Str -> { name : Str }
+named name =
+    { name }
+
+
+nested : Str -> List (Int, Maybe { name : Str })
+nested name =
+    [(1, Just { name })]
+
+
+expect List.map Just [1] == [Just 1]
+
+
+expect label "a" == Label { name = "a" }
+
+
+expect nested "a" == [(1, Just { name = "a" })]
 
 
 showMaybe : Maybe Int -> Str
@@ -3091,6 +3122,20 @@ main! _ =
         (show
             (D.decodeString octet "[8, 7, 6, 5, 4, 3, 2, 1]")
             (fn xs = xs |> List.map String.fromInt |> Str.joinWith ",")
+        )
+
+    -- `Just` and `Ok` are functions, as any tag with a value.
+    Stdout.line!
+        (show
+            (D.decodeString
+                (D.map2
+                    Tuple.pair
+                    (D.field "a" (D.map Just D.string))
+                    (D.field "b" (D.map Ok D.int))
+                )
+                "{\"a\": \"x\", \"b\": 1}"
+            )
+            Str.inspect
         )
 
     Stdout.line! "-- at, index, keyValuePairs, nullable"

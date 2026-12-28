@@ -35,6 +35,7 @@ for dir in \
     platforms/server/host \
     platforms/server/telemetry \
     platforms/server/telemetry-runtime \
+    platforms/server/telemetry-tracing \
     platforms/server/http \
     platforms/server/postgres \
     platforms/server/mongo \

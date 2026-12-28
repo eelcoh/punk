@@ -76,6 +76,7 @@ Host CI runs these tests; the ambit stage checks both crates. The existing
 real-Collector conformance test covers the protocol's trace/metric JSON and
 exports through this worker with the HTTP adapter.
 This slice changes no generated host, so no `oldest_host` bump or language API
-is needed. Runtime endpoint configuration, subscriber and log correlation,
-boundary instrumentation, no-op measurements and Hermit end-to-end export
+is needed. The [subscriber helper](../telemetry-tracing/README.md) provides typed boundary
+export and log correlation. Runtime endpoint configuration, subscriber startup
+wiring, boundary instrumentation, no-op measurements and Hermit end-to-end export
 remain on #331. It does not enable telemetry in a running app.

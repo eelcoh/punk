@@ -222,9 +222,26 @@ def main():
         time.sleep(0.1)
     else:
         raise AssertionError("Collector did not decode metric cardinality overflow")
+    # Exercise the actual feature-enabled HTTP adapter through its exporter
+    # worker against the same Collector. Endpoint arrives on stdin, so fixtures
+    # need no environment/argument permission in the crate's ACL.
+    subprocess.run([
+        "cargo", "test", "--quiet", "--locked", "--manifest-path", "platforms/server/http/Cargo.toml",
+        "--features", "otel", "telemetry::tests::exports_to_official_collector", "--", "--ignored", "--nocapture",
+    ], input=f"http://{address}\n", text=True, check=True)
+    for attempt in range(100):
+        result = subprocess.run([engine, "logs", container], capture_output=True, text=True, check=True)
+        logs = result.stdout + result.stderr
+        fixture = logs.split("punk-http-transport-fixture")
+        if (len(fixture) >= 3 and "96969696969696969696969696969696" in logs
+                and "9797979797979797" in logs):
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("Collector did not decode worker/HTTP transport trace and metrics")
     for private in ["alice@example.test", "private-token", "PRIVATE /users/", "baggage", "tracestate"]:
         assert private not in logs, f"private input reached Collector: {private}"
-    print("telemetry: official Collector decoded linked/continued traces, query child and bounded attributes; cumulative RED/host metrics and overflow decoded; invalid ID/int rejected")
+    print("telemetry: official Collector decoded linked/continued traces, query child and bounded attributes; cumulative RED/host metrics and overflow decoded; worker/HTTP adapter exported traces and metrics; invalid ID/int rejected")
 
 
 if __name__ == "__main__":

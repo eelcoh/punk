@@ -104,6 +104,9 @@ def main():
         "db.system", "postgresql", "db.operation.name", "select",
         "punk.query.id", "abababababababab", "http.response.status_code",
         "500", "_OTHER", "error.type", "trap",
+        # Confirm nanoseconds beyond JavaScript's integer precision survive
+        # the Collector decoder, not only our local JSON shape assertions.
+        ".000000001", ".000000002", ".000000003",
     ]
     for attempt in range(100):
         result = subprocess.run([engine, "logs", container], capture_output=True, text=True, check=True)

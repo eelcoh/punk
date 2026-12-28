@@ -37,6 +37,9 @@ use punk_server::{
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 
+#[cfg(any(test, feature = "otel"))]
+pub mod telemetry;
+
 /// Default timeout for connect, write, and read operations.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -145,6 +148,15 @@ impl Client {
         origin: &Origin,
         deadline: Instant,
     ) -> Result<Vec<SocketAddr>, HttpError> {
+        self.resolve_and_validate_limited(origin, deadline, usize::MAX)
+    }
+
+    fn resolve_and_validate_limited(
+        &self,
+        origin: &Origin,
+        deadline: Instant,
+        max_addrs: usize,
+    ) -> Result<Vec<SocketAddr>, HttpError> {
         let addrs: Vec<SocketAddr> = if let Ok(ip) = origin.host.parse::<IpAddr>() {
             vec![SocketAddr::new(ip, origin.port)]
         } else {
@@ -152,12 +164,15 @@ impl Client {
             let host = origin.host.clone();
             let port = origin.port;
             let (tx, rx) = mpsc::channel();
-            std::thread::spawn(move || {
-                let res = (host.as_str(), port)
-                    .to_socket_addrs()
-                    .map(|iter| iter.collect::<Vec<_>>());
-                let _ = tx.send(res);
-            });
+            std::thread::Builder::new()
+                .name("punk-http-dns".into())
+                .spawn(move || {
+                    let res = (host.as_str(), port)
+                        .to_socket_addrs()
+                        .map(|iter| iter.take(max_addrs.saturating_add(1)).collect::<Vec<_>>());
+                    let _ = tx.send(res);
+                })
+                .map_err(|_| HttpError::new("network", "DNS lookup worker could not start"))?;
             match rx.recv_timeout(rem) {
                 Ok(Ok(addrs)) => addrs,
                 Ok(Err(e)) => {
@@ -171,6 +186,9 @@ impl Client {
                 }
             }
         };
+        if addrs.len() > max_addrs {
+            return Err(HttpError::new("network", "too many resolved addresses"));
+        }
         if addrs.is_empty() {
             return Err(HttpError::new(
                 "network",
@@ -205,6 +223,70 @@ impl Client {
             }
         }
         Ok(())
+    }
+    fn exchange(
+        &self,
+        request: &OutboundRequest,
+        origin: &Origin,
+        target: &str,
+        secret_headers: &[ResolvedSecretHeader<'_, '_>],
+        addrs: &[SocketAddr],
+        deadline: Instant,
+    ) -> Result<OutboundResponse, HttpError> {
+        let mut last_err: Option<io::Error> = None;
+        let mut connected: Option<TcpStream> = None;
+        for addr in addrs {
+            let remaining = remaining_timeout(deadline)?;
+            match TcpStream::connect_timeout(addr, remaining) {
+                Ok(stream) => {
+                    connected = Some(stream);
+                    break;
+                }
+                Err(e) => last_err = Some(e),
+            }
+        }
+        let stream = connected.ok_or_else(|| match last_err {
+            Some(e) if is_timeout(&e) => {
+                HttpError::new("timeout", format!("connect timed out: {e}"))
+            }
+            Some(e) => HttpError::new("network", format!("connect failed: {e}")),
+            None => HttpError::new("network", "no address could be connected"),
+        })?;
+
+        let deadline_stream = DeadlineStream { stream, deadline };
+        let wire_req = build_http1_request(request, origin, target, secret_headers);
+        let head_method = request.method.eq_ignore_ascii_case("HEAD");
+
+        match origin.scheme {
+            Scheme::Http => {
+                let mut s = deadline_stream;
+                send_and_read(
+                    &mut s,
+                    &wire_req,
+                    head_method,
+                    deadline,
+                    self.max_response_bytes,
+                )
+            }
+            Scheme::Https => {
+                let server_name = ServerName::try_from(origin.host.clone()).map_err(|e| {
+                    HttpError::new(
+                        "invalid_request",
+                        format!("invalid TLS server name {:?}: {e}", origin.host),
+                    )
+                })?;
+                let conn = ClientConnection::new(Arc::clone(&self.tls), server_name)
+                    .map_err(|e| HttpError::new("network", format!("TLS setup failed: {e}")))?;
+                let mut tls_stream = StreamOwned::new(conn, deadline_stream);
+                send_and_read(
+                    &mut tls_stream,
+                    &wire_req,
+                    head_method,
+                    deadline,
+                    self.max_response_bytes,
+                )
+            }
+        }
     }
 }
 
@@ -310,62 +392,14 @@ impl HttpClient for Client {
         let result = (|| {
             let addrs = self.resolve_and_validate(&parsed.origin, deadline)?;
 
-            let mut last_err: Option<io::Error> = None;
-            let mut connected: Option<TcpStream> = None;
-            for addr in addrs {
-                let remaining = remaining_timeout(deadline)?;
-                match TcpStream::connect_timeout(&addr, remaining) {
-                    Ok(stream) => {
-                        connected = Some(stream);
-                        break;
-                    }
-                    Err(e) => last_err = Some(e),
-                }
-            }
-            let stream = connected.ok_or_else(|| match last_err {
-                Some(e) if is_timeout(&e) => {
-                    HttpError::new("timeout", format!("connect timed out: {e}"))
-                }
-                Some(e) => HttpError::new("network", format!("connect failed: {e}")),
-                None => HttpError::new("network", "no address could be connected"),
-            })?;
-
-            let deadline_stream = DeadlineStream { stream, deadline };
-            let wire_req =
-                build_http1_request(request, &parsed.origin, &parsed.target, &secret_headers);
-            let head_method = request.method.eq_ignore_ascii_case("HEAD");
-
-            match parsed.origin.scheme {
-                Scheme::Http => {
-                    let mut s = deadline_stream;
-                    send_and_read(
-                        &mut s,
-                        &wire_req,
-                        head_method,
-                        deadline,
-                        self.max_response_bytes,
-                    )
-                }
-                Scheme::Https => {
-                    let server_name =
-                        ServerName::try_from(parsed.origin.host.clone()).map_err(|e| {
-                            HttpError::new(
-                                "invalid_request",
-                                format!("invalid TLS server name {:?}: {e}", parsed.origin.host),
-                            )
-                        })?;
-                    let conn = ClientConnection::new(Arc::clone(&self.tls), server_name)
-                        .map_err(|e| HttpError::new("network", format!("TLS setup failed: {e}")))?;
-                    let mut tls_stream = StreamOwned::new(conn, deadline_stream);
-                    send_and_read(
-                        &mut tls_stream,
-                        &wire_req,
-                        head_method,
-                        deadline,
-                        self.max_response_bytes,
-                    )
-                }
-            }
+            self.exchange(
+                request,
+                &parsed.origin,
+                &parsed.target,
+                &secret_headers,
+                &addrs,
+                deadline,
+            )
         })();
         if let Err(ref err) = result
             && err.code == "timeout"

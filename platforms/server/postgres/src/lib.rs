@@ -1074,8 +1074,8 @@ fn quote_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-/// What the pool reaches: the port of each host in the connection string, and the resolver when
-/// a host is a name.
+/// What the pool reaches: the TCP port (and resolver when a host is a name) or explicit Unix
+/// socket path for each host in the connection string.
 #[cfg(not(target_os = "hermit"))]
 impl Grants for Postgres {
     fn grants(&self) -> Vec<Grant> {
@@ -1083,10 +1083,21 @@ impl Grants for Postgres {
         let mut grants = Vec::new();
         for (i, host) in self.pool.config.get_hosts().iter().enumerate() {
             let port = ports.get(i).or(ports.first()).copied().unwrap_or(5432);
-            if let Host::Tcp(name) = host {
-                grants.push(Grant::Connect(port));
-                if name.parse::<std::net::IpAddr>().is_err() && !grants.contains(&Grant::Resolve) {
-                    grants.push(Grant::Resolve);
+            match host {
+                Host::Tcp(name) => {
+                    grants.push(Grant::Connect(port));
+                    if name.parse::<std::net::IpAddr>().is_err()
+                        && !grants.contains(&Grant::Resolve)
+                    {
+                        grants.push(Grant::Resolve);
+                    }
+                }
+                Host::Unix(dir) => {
+                    let socket = dir.join(format!(".s.PGSQL.{port}"));
+                    let grant = Grant::UnixSocket(socket);
+                    if !grants.contains(&grant) {
+                        grants.push(grant);
+                    }
                 }
             }
         }

@@ -489,5 +489,6 @@ mongo_port=$(docker port "$mongo_app" 8080/tcp | head -n 1 | awk -F: '{ print $N
 wait_for_http "$mongo_app" "http://127.0.0.1:$mongo_port/health" mongo
 check_running_nonroot "$mongo_app" mongo
 run_http_smoke "http://127.0.0.1:$mongo_port" mongo
+check_sigterm_drain "$mongo_app" "$mongo_port" mongo
 
-echo "container.sh: Postgres and Mongo generated containers passed image and HTTP smoke checks"
+echo "container.sh: Postgres and Mongo generated containers passed image, HTTP, and SIGTERM smoke checks"

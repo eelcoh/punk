@@ -11,7 +11,7 @@
 //! no others; the server doesn't start when they don't fit the app's `settings` decoder.
 
 use ambit_lockdown::{Grant, Lockdown};
-use ambit_server_native::{Listen, OsRandom, StdClock};
+use ambit_server_native::{DEFAULT_SHUTDOWN_DEADLINE, Listen, OsRandom, Shutdown, StdClock};
 use punk_server::Settings;
 use punk_server_mongo::Mongo;
 
@@ -33,6 +33,11 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    // Block SIGTERM before Mongo::connect starts tokio runtime threads so sigwait catches it.
+    let shutdown = Shutdown::new();
+    let sigterm_shutdown = shutdown.clone();
+    punk_server::shutdown::on_sigterm(move || sigterm_shutdown.trigger())?;
+
     let setting = |name: &str, default: &str| std::env::var(name).unwrap_or(default.to_owned());
     let url = setting("MONGO_URL", DEFAULT_URL);
     let database = setting("MONGO_DATABASE", DEFAULT_DATABASE);
@@ -68,7 +73,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .apply_or_warn("@app@")
                 .map_err(|e| e.to_string())?;
             punk_server::install_request_stacks(listen.threads)?;
-            ambit_server_native::serve(pending, listen).map_err(|e| e.to_string())
+            ambit_server_native::serve_with_shutdown(
+                pending,
+                listen,
+                shutdown,
+                DEFAULT_SHUTDOWN_DEADLINE,
+                || {},
+            )
+            .map_err(|e| e.to_string())
         })?;
     mongo.apply(@crate@::MONGO_SCHEMA)?;
 

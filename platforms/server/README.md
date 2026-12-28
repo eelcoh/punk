@@ -805,24 +805,37 @@ contract locally with `sh test/cloudrun-local.sh`.
   optional `DATABASE_CA` (base64-encoded PEM) / client-cert variables, and any
   app settings listed in `SETTINGS` through Cloud Run environment variables and
   Secret Manager references.
-- **Database (Cloud SQL).** Connect over a **private IP with TLS**
+- **Database (Cloud SQL).** Connect either over a **private IP with TLS**
   (`sslmode=verify-full`, plus `DATABASE_CA` or a mounted `sslrootcert` for
-  Cloud SQL's CA). Cloud SQL Auth Proxy Unix sockets
-  (`/cloudsql/<instance>/.s.PGSQL.5432`) are accepted by `punk-server-postgres`
-  (without TLS), but `ambit-lockdown` does not yet have a Unix-socket `Grant`
-  for Landlock ABI v9+ `AccessFs::ResolveUnix` (#538); use private IP + TLS
-  under Lockdown until that ambit API is added.
+  Cloud SQL's CA) or over a **Cloud SQL Auth Proxy Unix socket**
+  (`/cloudsql/<project>:<region>:<instance>/.s.PGSQL.<port>`): `impl Grants for
+  Postgres` emits `Grant::UnixSocket` for the exact socket path (Landlock
+  `AccessFs::ResolveUnix` on that single verified socket inode; other sockets
+  stay denied, and directories or non-sockets are refused).
 - **Probes.** Configure Cloud Run's **startup probe** on `/readyz` (503 until
   settings, secrets, migrations, and the database ping succeed) and its
   **liveness probe** on `/livez` (200 while the listener answers). Both are
   host-owned and return empty bodies.
-- **Known gaps (pending).**
-  - **Graceful shutdown (`SIGTERM`):** `ambit-server-std` does not yet expose a
-    shutdown handle, so `SIGTERM` exits immediately (143) and drops in-flight
-    requests (#538).
+- **Graceful shutdown (`SIGTERM`).** Native servers call
+  `punk_server::shutdown::on_sigterm` (`pthread_sigmask` + `sigwait`) before
+  spawning worker threads and run `ambit_server_native::serve_with_shutdown`
+  with `DEFAULT_SHUTDOWN_DEADLINE` (8 s drain + 2 s headroom for `on_drain`
+  inside Cloud Run's 10 s kill timeout). On `SIGTERM`, the server stops
+  accepting, drains in-flight requests, runs `on_drain` (ready for `#331`'s
+  telemetry flush), and exits `0`.
+- **Known gap (pending).**
   - **Logs:** `ambit_server_native::init_tracing()` currently writes
     ANSI-colored plain text to stdout without Cloud Logging's JSON `severity`
     field (#546, planned on top of #331).
+
+**Attack-surface notes (#538).** Two additive APIs were added in `eelcoh/ambit`
+(zero new dependencies, `#![forbid(unsafe_code)]`, `attack-surface.md`
+unchanged): `Grant::UnixSocket(PathBuf)` in `ambit-lockdown` (single verified
+socket inode only) and `Shutdown` / `serve_with_shutdown` /
+`DEFAULT_SHUTDOWN_DEADLINE` in `ambit-server-std` (re-exported from
+`ambit-server-native`, blocking `accept` woken via loopback connect). In
+`punk-server`, `src/shutdown.rs` uses `libc` (already present in server
+lockfiles) for `pthread_sigmask` and `sigwait` on Unix targets.
 
 ## How the host fits together
 

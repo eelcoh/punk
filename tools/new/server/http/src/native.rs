@@ -2,7 +2,7 @@ use std::net::IpAddr;
 use std::process::ExitCode;
 
 use ambit_lockdown::{Grant, Lockdown};
-use ambit_server_native::{Listen, OsRandom, StdClock};
+use ambit_server_native::{DEFAULT_SHUTDOWN_DEADLINE, Listen, OsRandom, Shutdown, StdClock};
 use punk_server::Settings;
 
 pub fn main() -> ExitCode {
@@ -19,6 +19,11 @@ pub fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    // Block SIGTERM before any thread is spawned so sigwait catches it.
+    let shutdown = Shutdown::new();
+    let sigterm_shutdown = shutdown.clone();
+    punk_server::shutdown::on_sigterm(move || sigterm_shutdown.trigger())?;
+
     let host: IpAddr = std::env::var("HOST")
         .unwrap_or_else(|_| "127.0.0.1".into())
         .parse()
@@ -46,7 +51,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .apply_or_warn("@app@")
                 .map_err(|e| e.to_string())?;
             punk_server::install_request_stacks(listen.threads)?;
-            ambit_server_native::serve(pending, listen).map_err(|e| e.to_string())
+            ambit_server_native::serve_with_shutdown(
+                pending,
+                listen,
+                shutdown,
+                DEFAULT_SHUTDOWN_DEADLINE,
+                || {},
+            )
+            .map_err(|e| e.to_string())
         })?;
     Lockdown::new()
         .allow(&Grant::Listen(port))

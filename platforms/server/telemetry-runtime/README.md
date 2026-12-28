@@ -48,11 +48,13 @@ cannot forcibly interrupt foreign synchronous I/O. Correct transport deadline
 enforcement is still required. No thread is spawned just to enforce a timeout.
 
 `Transport::send` receives only a signal (`/v1/traces` or `/v1/metrics`), bounded
-JSON and a deadline. Its error has no string/body payload. The future host
-adapter must use `punk-server-http`, enforce the deadline across DNS, connect,
-TLS, write and read, and apply ADR 0031's startup authorization, metadata/private
-address rules, TLS and redirect refusal. The callback boundary here is not a
-substitute for those checks or proof that real network export is implemented.
+JSON and a deadline. Its error has no string/body payload. The
+[`punk-server-http` adapter](../http/README.md) implements this boundary with
+startup DNS/IP authorization and pinned addresses, then enforces the deadline
+across connect, TLS, write and read. It refuses metadata addresses and redirects,
+requires TLS for public endpoints and explicit opt-in for private endpoints.
+The trait alone does not provide these guarantees; other implementations must
+enforce their own deadline and destination policy.
 
 ## Validation and remaining work
 
@@ -71,8 +73,10 @@ bounded shutdown against a transport that deliberately ignores its deadline.
 The test releases that transport and waits for worker cleanup afterwards.
 
 Host CI runs these tests; the ambit stage checks both crates. The existing
-real-Collector conformance test still covers the protocol's trace/metric JSON.
+real-Collector conformance test covers the protocol's trace/metric JSON and
+exports through this worker with the HTTP adapter.
 This slice changes no generated host, so no `oldest_host` bump or language API
-is needed. Runtime endpoint configuration, authorized HTTP transport, subscriber
-and log correlation, boundary instrumentation, no-op measurements and Hermit
-end-to-end export remain on #331. It does not enable telemetry in a running app.
+is needed. The [subscriber helper](../telemetry-tracing/README.md) provides typed boundary
+export and log correlation. Runtime endpoint configuration, subscriber startup
+wiring, boundary instrumentation, no-op measurements and Hermit end-to-end export
+remain on #331. It does not enable telemetry in a running app.

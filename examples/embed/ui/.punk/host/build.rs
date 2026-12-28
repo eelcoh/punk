@@ -100,9 +100,10 @@ fn main() {
     );
 
     println!("cargo:rustc-link-search=native={}", out.display());
-    if target == "arm64glibc" {
-        // GNU ld on Linux ARM64 scans archives once left-to-right, and cargo:rustc-link-arg
-        // does not propagate through an rlib to downstream binaries (`examples/embed`).
+    if target.ends_with("glibc") {
+        // GNU ld (Linux ARM64, and x86-64 with a distribution's own Rust, #585) scans
+        // archives once left-to-right, and cargo:rustc-link-arg does not propagate through
+        // an rlib to downstream binaries (`examples/embed`).
         println!("cargo:rustc-link-lib=static:+whole-archive,-bundle=app");
     } else {
         println!("cargo:rustc-link-lib=static=app");

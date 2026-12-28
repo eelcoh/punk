@@ -115,7 +115,29 @@ pub fn virtualPunk(path: []const u8) ?[]const u8 {
 /// the OS's own (`os`).
 const Raw = struct { ctx: ?*anyopaque, io: std.Io, os: ?CoreCtx = null };
 
+threadlocal var in_virtual_main: bool = false;
+
+fn virtualMainRoc(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: Allocator) Allocator.Error!?[]u8 {
+    if (in_virtual_main) return null;
+    if (!std.mem.endsWith(u8, path, "/main.roc") and !std.mem.eql(u8, path, "main.roc")) return null;
+    if (inner.fileExists(ctx, io, path)) return null;
+    in_virtual_main = true;
+    defer in_virtual_main = false;
+    var raw: Raw = .{ .ctx = ctx, .io = io };
+    const reader: punk.Reader = .{
+        .ctx = &raw,
+        .read = readRaw,
+        .packageDir = packageDir,
+        .platform = findPlatform,
+        .listDir = listDirRaw,
+        .realPath = realPathRaw,
+        .punk_version = punkVersion(allocator, io),
+    };
+    return try punk.virtualPackageMain(allocator, path, reader);
+}
+
 fn readFile(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: Allocator) CoreCtx.ReadError![]u8 {
+    if (try virtualMainRoc(ctx, io, path, allocator)) |vm| return vm;
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const punk_path = punkFor(ctx, io, path, &buf) orelse return inner.readFile(ctx, io, path, allocator);
     const data = try inner.readFile(ctx, io, punk_path, allocator);
@@ -131,6 +153,9 @@ fn readFile(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: Allocator
         .building = !checking(),
         .infer_arity = inferArity(),
         .infer_shuffle = inferShuffle(),
+        .punk_version = punkVersion(allocator, io),
+        .listDir = listDirRaw,
+        .realPath = realPathRaw,
     };
     // A syntax error is remembered by the translator; `report.zig` turns
     // the build's "could not read" into a report about it.
@@ -146,6 +171,12 @@ fn readFile(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: Allocator
 }
 
 fn readFileInto(ctx: ?*anyopaque, io: std.Io, path: []const u8, buffer: []u8) CoreCtx.ReadError!usize {
+    if (try virtualMainRoc(ctx, io, path, gpa)) |vm| {
+        defer gpa.free(vm);
+        if (vm.len > buffer.len) return error.StreamTooLong;
+        @memcpy(buffer[0..vm.len], vm);
+        return vm.len;
+    }
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     if (punkFor(ctx, io, path, &buf) == null) return inner.readFileInto(ctx, io, path, buffer);
     const roc = try readFile(ctx, io, path, gpa);
@@ -158,33 +189,63 @@ fn readFileInto(ctx: ?*anyopaque, io: std.Io, path: []const u8, buffer: []u8) Co
 fn fileExists(ctx: ?*anyopaque, io: std.Io, path: []const u8) bool {
     if (inner.fileExists(ctx, io, path)) return true;
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    return punkFor(ctx, io, path, &buf) != null;
+    if (punkFor(ctx, io, path, &buf) != null) return true;
+    if (virtualMainRoc(ctx, io, path, gpa) catch null) |vm| {
+        gpa.free(vm);
+        return true;
+    }
+    return false;
 }
 
 fn stat(ctx: ?*anyopaque, io: std.Io, path: []const u8) CoreCtx.StatError!CoreCtx.FileInfo {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const punk_path = punkFor(ctx, io, path, &buf) orelse return inner.stat(ctx, io, path);
-    // The size is of the `.punk` file; readers use `readFile` for the bytes.
-    return inner.stat(ctx, io, punk_path);
+    if (punkFor(ctx, io, path, &buf)) |punk_path| {
+        // The size is of the `.punk` file; readers use `readFile` for the bytes.
+        return inner.stat(ctx, io, punk_path);
+    }
+    if (inner.stat(ctx, io, path)) |info| {
+        return info;
+    } else |err| {
+        if (virtualMainRoc(ctx, io, path, gpa) catch null) |vm| {
+            defer gpa.free(vm);
+            return .{ .size = vm.len, .mtime_ns = 0, .kind = .file };
+        }
+        return err;
+    }
 }
 
 fn canonicalize(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: Allocator) CoreCtx.CanonicalizeError![]const u8 {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const punk_path = punkFor(ctx, io, path, &buf) orelse return inner.canonicalize(ctx, io, path, allocator);
-    if (punk_path.ptr == path.ptr) return inner.canonicalize(ctx, io, path, allocator);
-    // A virtual `Foo.roc`: canonicalize `Foo.punk`, and keep the name `Foo.roc`.
-    const canonical_punk = try inner.canonicalize(ctx, io, punk_path, allocator);
-    defer allocator.free(canonical_punk);
-    const stem = canonical_punk[0 .. canonical_punk.len - punk.extension.len];
-    const canonical = try std.mem.concat(allocator, u8, &.{ stem, ".roc" });
-    virtual.remember(canonical, canonical_punk);
-    return canonical;
+    if (punkFor(ctx, io, path, &buf)) |punk_path| {
+        if (punk_path.ptr == path.ptr) return inner.canonicalize(ctx, io, path, allocator);
+        // A virtual `Foo.roc`: canonicalize `Foo.punk`, and keep the name `Foo.roc`.
+        const canonical_punk = try inner.canonicalize(ctx, io, punk_path, allocator);
+        defer allocator.free(canonical_punk);
+        const stem = canonical_punk[0 .. canonical_punk.len - punk.extension.len];
+        const canonical = try std.mem.concat(allocator, u8, &.{ stem, ".roc" });
+        virtual.remember(canonical, canonical_punk);
+        return canonical;
+    }
+    if (virtualMainRoc(ctx, io, path, gpa) catch null) |vm| {
+        defer gpa.free(vm);
+        const parent = std.fs.path.dirname(path) orelse ".";
+        const canonical_parent = try inner.canonicalize(ctx, io, parent, allocator);
+        defer allocator.free(canonical_parent);
+        return std.fs.path.join(allocator, &.{ canonical_parent, "main.roc" });
+    }
+    return inner.canonicalize(ctx, io, path, allocator);
 }
 
 fn mapFilePrivate(ctx: ?*anyopaque, io: std.Io, path: []const u8) ?CoreCtx.MappedFile {
-    // A punkroc file must go through `readFile`, which translates it.
+    // A punkroc file or virtual main.roc must go through `readFile`.
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     if (punkFor(ctx, io, path, &buf) != null) return null;
+    if (std.mem.endsWith(u8, path, "/main.roc") or std.mem.eql(u8, path, "main.roc")) {
+        if (virtualMainRoc(ctx, io, path, gpa) catch null) |vm| {
+            gpa.free(vm);
+            return null;
+        }
+    }
     return inner.mapFilePrivate(ctx, io, path);
 }
 
@@ -194,6 +255,61 @@ fn readRaw(ctx: ?*anyopaque, allocator: Allocator, path: []const u8) ?[]u8 {
     const raw: *const Raw = @ptrCast(@alignCast(ctx.?));
     if (!inner.fileExists(raw.ctx, raw.io, path)) return null;
     return inner.readFile(raw.ctx, raw.io, path, allocator) catch null;
+}
+
+fn realPathRaw(ctx: ?*anyopaque, allocator: Allocator, path: []const u8) ?[]const u8 {
+    const raw: *const Raw = @ptrCast(@alignCast(ctx.?));
+    if (raw.os == null) {
+        return inner.canonicalize(raw.ctx, raw.io, path, allocator) catch null;
+    }
+    return std.Io.Dir.cwd().realPathFileAlloc(raw.io, path, allocator) catch null;
+}
+
+fn listDirRaw(ctx: ?*anyopaque, allocator: Allocator, dir_path: []const u8) ?[]const []const u8 {
+    const raw: *const Raw = @ptrCast(@alignCast(ctx.?));
+    var dir = if (std.fs.path.isAbsolute(dir_path))
+        std.Io.Dir.openDirAbsolute(raw.io, dir_path, .{ .iterate = true }) catch return null
+    else
+        std.Io.Dir.cwd().openDir(raw.io, dir_path, .{ .iterate = true }) catch return null;
+    defer dir.close(raw.io);
+    var it = dir.iterate();
+    var names: std.ArrayList([]const u8) = .empty;
+    while (it.next(raw.io) catch return null) |entry| {
+        const dup = allocator.dupe(u8, entry.name) catch return null;
+        names.append(allocator, dup) catch return null;
+    }
+    std.mem.sort([]const u8, names.items, {}, struct {
+        fn lt(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.order(u8, a, b) == .lt;
+        }
+    }.lt);
+    return names.items;
+}
+
+/// The version of this punk: the `VERSION` file of its release, next to
+/// `bin/` and `libexec/`. Null for a punk built from source.
+pub fn punkVersion(_: Allocator, io: std.Io) ?[]const u8 {
+    const cache = struct {
+        var mutex: std.atomic.Mutex = .unlocked;
+        var loaded: bool = false;
+        var value: ?[]const u8 = null;
+    };
+    while (!cache.mutex.tryLock()) std.atomic.spinLoopHint();
+    defer cache.mutex.unlock();
+    if (cache.loaded) return cache.value;
+    cache.loaded = true;
+    var tmp = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer tmp.deinit();
+    const a = tmp.allocator();
+    const exe = std.process.executablePathAlloc(io, a) catch return null;
+    const real = std.Io.Dir.realPathFileAbsoluteAlloc(io, exe, a) catch exe;
+    const dir = std.fs.path.dirname(real) orelse return null;
+    const file = std.fs.path.resolve(a, &.{ dir, "..", "VERSION" }) catch return null;
+    const text = std.Io.Dir.cwd().readFileAlloc(io, file, a, .limited(64)) catch return null;
+    const version = std.mem.trim(u8, text, " \t\r\n");
+    if (version.len == 0) return null;
+    cache.value = std.heap.page_allocator.dupe(u8, version) catch return null;
+    return cache.value;
 }
 
 /// The directory of the package at `url`, for the translator. The package
@@ -267,6 +383,9 @@ pub fn translateRaw(allocator: Allocator, io: std.Io, path: []const u8, source: 
         .building = !checking(),
         .infer_arity = inferArity(),
         .infer_shuffle = inferShuffle(),
+        .punk_version = punkVersion(allocator, io),
+        .listDir = listDirRaw,
+        .realPath = realPathRaw,
     };
     return try punk.toRocWith(allocator, path, source, reader);
 }

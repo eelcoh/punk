@@ -123,6 +123,9 @@ pub const Resolver = struct {
     /// own: a sibling of the app imports `Platform.Element` from the same
     /// platform as the app. Null outside a project.
     packages: ?[]const Package = null,
+    /// True when the module belongs to a workspace member (ADR 0032):
+    /// `[package]` manifests may use bare package names.
+    in_workspace: bool = false,
     /// False for a build, which gives no warnings (`Reader.building`).
     warnings: bool = true,
     /// Whether the translator uses the type checker's arity (#432, ADR
@@ -425,7 +428,7 @@ fn checkManifest(e: *Emitter, items: []const Item, r: Resolver) Error!void {
     } else false;
     const text = r.manifest(r.ctx, e.a, is_app) orelse return;
     var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
-    const m = capabilities.parseManifest(e.a, text, &problem) catch |err| switch (err) {
+    const m = capabilities.parseManifestWith(e.a, text, &problem, .{ .in_workspace = r.in_workspace }) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Invalid => return failRule(e.a, e.diag, 1, 1, .manifest, try std.fmt.allocPrint(e.a, "punk.toml, line {d}: {s}", .{ problem.line, problem.message })),
     };
@@ -575,7 +578,7 @@ fn renamePackages(a: Allocator, items: []Item, resolver: ?Resolver) Error!void {
                 for (pkgs) |pkg| if (pkg.name.len > 0) try names.append(a, pkg.name);
             } else if (r.manifest(r.ctx, a, false)) |text| {
                 var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
-                if (capabilities.parseManifest(a, text, &problem)) |m| {
+                if (capabilities.parseManifestWith(a, text, &problem, .{ .in_workspace = r.in_workspace })) |m| {
                     for (m.packages) |pkg| try names.append(a, pkg.name);
                 } else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
             } else if (r.package_header) |read| {
@@ -2857,6 +2860,7 @@ pub const Emitter = struct {
     /// before imported ones so `schema.sql` order stays stable.
     pub fn addProgramTable(e: *Emitter, t: *const query.Table, at: []const u8, own: bool) Error!void {
         for (e.program_tables.items) |p| if (std.mem.eql(u8, p.table.plain(), t.plain())) {
+            if (!std.mem.eql(u8, p.table.decl.name, t.decl.name)) return e.errAtRule(at, .table_decl, try std.fmt.allocPrint(e.a, "the tables '{s}' and '{s}' of this program are both named {s} in the database: give one of them another name", .{ p.table.decl.name, t.decl.name, t.plain() }));
             if (own or p.own or !p.table.sameStorageColumns(t)) return e.errAtRule(at, .table_decl, try std.fmt.allocPrint(e.a, "there is already a table '{s}' in this program", .{t.decl.name}));
             return;
         };
@@ -4205,8 +4209,9 @@ pub const Emitter = struct {
 
     /// `import pf.Stdout`, `import Math as M exposing [double]`.
     pub fn parseImport(raw: []const u8) ?ParsedImport {
-        if (!std.mem.startsWith(u8, raw, "import ")) return null;
-        var rest = std.mem.trimStart(u8, raw["import ".len..], " \t");
+        if (!std.mem.startsWith(u8, raw, "import")) return null;
+        if (raw.len == "import".len or (raw["import".len] != ' ' and raw["import".len] != '\t' and raw["import".len] != '\r' and raw["import".len] != '\n')) return null;
+        var rest = std.mem.trimStart(u8, raw["import".len..], " \t\r\n");
         const path_end = std.mem.findAny(u8, rest, " \t\r\n") orelse rest.len;
         const path = rest[0..path_end];
         if (path.len == 0) return null;

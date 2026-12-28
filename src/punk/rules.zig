@@ -17,7 +17,7 @@
 //! | P303 | the SQL of `Sql.query` names tables and columns of the program, its parameters have the types of the columns they meet, and it doesn't change settings or the role |
 //! | P304 | the indexes and validator of a Mongo collection are declared with it, in one module of the program (`Mongo.index`, `Mongo.unique`, `Mongo.validate` with a decoder punk can read), and are what `mongo.json` says |
 //! | P302 | the names of Mongo collections and fields (`Mongo.collection`, `Filter.*`, `Update.*`, `Mongo.sortBy`, `Mongo.lookup`, `Mongo.group`, ...) are text written in the program |
-//! | P401 | a `table` has a row type that can be stored, a key it has, and says who may read, insert, update and delete |
+//! | P401 | a `table` has a row type that can be stored, a key it has, and says who may read, insert, update and delete; no two tables have one name in the database |
 //! | P402 | a query is a pipeline from a table, and its functions can run in the database |
 //! | P403 | a query uses columns the table has, with values of their type |
 //! | P404 | a query only does what the table's policy allows, and `Db.runAs!` only where a policy looks at the user |
@@ -41,6 +41,11 @@
 //! | P707 | the imports of the program have no cycle |
 //! | P708 | a lowercase name that is not qualified is defined: locally, at the top level, by an `exposing`, or as one of Elm's basics (not checked yet in a module with an `exposing (..)` import) |
 //! | P709 | a local binding does not shadow a top-level name or an exposed import |
+//! | P801 | workspace layout and membership are valid (no missing, duplicate, nested or escaping members, no nested workspaces, no bundled-name collisions, and each member has exactly one of `[app]` and `[package]`) |
+//! | P802 | `[workspace].punk` is an exact release pin, no member overrides it, and the compiler matches it |
+//! | P803 | workspace package dependencies resolve to a bundled package or a package member of the same workspace (never an app or an outside path; standalone projects cannot depend on a workspace member by path) |
+//! | P804 | workspace member dependencies have no cycle |
+//! | P805 | workspace libraries have no platform imports, grants, or app entry points, directly or transitively |
 //!
 //! P603 is a warning: `punk check` reports it and exits with 2, and the
 //! program still builds and runs. A build doesn't report it. P602 was a
@@ -82,6 +87,11 @@ pub const Rule = enum {
     import_cycle,
     undefined_name,
     shadowing,
+    workspace_layout,
+    workspace_pin,
+    workspace_dep,
+    workspace_cycle,
+    workspace_lib_purity,
 
     /// The rule's stable code, such as `P101`.
     pub fn code(r: Rule) []const u8 {
@@ -120,6 +130,11 @@ pub const Rule = enum {
             .import_cycle => "P707",
             .undefined_name => "P708",
             .shadowing => "P709",
+            .workspace_layout => "P801",
+            .workspace_pin => "P802",
+            .workspace_dep => "P803",
+            .workspace_cycle => "P804",
+            .workspace_lib_purity => "P805",
         };
     }
 };

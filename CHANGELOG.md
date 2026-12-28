@@ -8,6 +8,10 @@
 
 - **Liveness and readiness probes ([#502](https://github.com/eelcoh/punk/issues/502)).** `/livez` and `/readyz` are now reserved by the host: an app that served either path must move its route or set `[server] liveness` / `readiness` in `punk.toml`. After updating the host dependency, projects created before this release answer the probes, but do not get the startup gate until their `.punk/host/src/main.rs` follows the new scaffold.
 
+### Fixes
+
+- **A Postgres table with a name of two words works ([#571](https://github.com/eelcoh/punk/issues/571)).** `table matchResults` is `match_results` in the database, but `.punk/capabilities.json` kept the name of the program, so the GRANTs failed with 42P01 ("relation does not exist") at the first start. `punk check --schema` now writes the name in the database there, also under `uses` and in `punk check --uses` and `punk review`. A committed `.punk/capabilities.json` of an app with such a table changes the next time you run it; `punk.toml` keeps the program's names. Two tables whose names are the same in the database (`matchResults` and `match_results`) are now an error that says so (P401, in `punk.toml` P502), and `migrate matchResults from match_results` no longer renames the table to itself.
+
 ### Tooling
 
 - **Linux releases run on Debian 12 ([#519](https://github.com/eelcoh/punk/issues/519)).** Both x86-64 and arm64 now require glibc 2.36 or newer. The compiler and all bundled Rust tools are built on Debian 12; CLI hosts remain static musl. The installer rejects older glibc and musl-only systems before downloading or changing an installation. CI and releases install the archive and build/run a fresh CLI app in a clean Debian 12 container. The generated server Dockerfile is unchanged.

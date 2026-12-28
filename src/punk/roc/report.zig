@@ -103,15 +103,31 @@ pub fn syntaxReports(gpa: Allocator, path: []const u8) Allocator.Error![]SyntaxP
 
 pub const SyntaxProblem = struct { report: Report, fix: ?punk.FixText };
 
-const Place = struct { line: []const u8, col: []const u8, message: []const u8 };
+const Place = struct { file: []const u8, line: []const u8, col: []const u8, message: []const u8 };
 
-/// Where `full`, `path:line:col: message`, is, and its message.
+/// Where `full`, `file:line:col: message`, is, and its message.
 fn placeOf(path: []const u8, full: []const u8) Place {
-    const rest = if (std.mem.startsWith(u8, full, path)) full[path.len..] else full;
+    var file = path;
+    var rest = full;
+    if (std.mem.startsWith(u8, full, path)) {
+        rest = full[path.len..];
+    } else {
+        const split = std.mem.find(u8, full, ": ") orelse full.len;
+        const head = full[0..split];
+        if (std.mem.findScalarLast(u8, head, ':')) |c2| {
+            if (std.mem.findScalarLast(u8, head[0..c2], ':')) |c1| {
+                if (c1 > 0) {
+                    file = head[0..c1];
+                    rest = full[c1..];
+                }
+            }
+        }
+    }
     const split = std.mem.find(u8, rest, ": ") orelse rest.len;
     var position = std.mem.splitScalar(u8, rest[0..split], ':');
     _ = position.next();
     return .{
+        .file = file,
         .line = position.next() orelse "?",
         .col = position.next() orelse "?",
         .message = if (split + 2 <= rest.len) rest[split + 2 ..] else "",
@@ -126,19 +142,20 @@ fn reportOf(gpa: Allocator, path: []const u8, full: []const u8, count: usize) Al
     const missing_manifest = std.mem.startsWith(u8, message, "P503:");
     const stale_queries = std.mem.startsWith(u8, message, "P504:") or std.mem.startsWith(u8, message, "P505:");
     const query_render_error = std.mem.startsWith(u8, message, "P506:");
-    const title = if (capability_error) "Capability Denied" else if (missing_manifest) "Missing Manifest" else if (stale_queries) "Stale Query Manifest" else if (query_render_error) "Query Renderer Error" else "Syntax Error";
+    const workspace_error = std.mem.startsWith(u8, message, "P80");
+    const title = if (capability_error) "Capability Denied" else if (missing_manifest) "Missing Manifest" else if (stale_queries) "Stale Query Manifest" else if (query_render_error) "Query Renderer Error" else if (workspace_error) "Workspace Error" else "Syntax Error";
     var count_buf: [48]u8 = undefined;
-    const explanation = if (capability_error) "The project restricts an operation in " else if (missing_manifest) "A server app requires a punk.toml next to " else if (stale_queries) "Regenerate capabilities.json for " else if (query_render_error) "The Postgres query renderer could not process " else if (count > 1)
+    const explanation = if (capability_error) "The project restricts an operation in " else if (missing_manifest) "A server app requires a punk.toml next to " else if (stale_queries) "Regenerate capabilities.json for " else if (query_render_error) "The Postgres query renderer could not process " else if (workspace_error) "There is a workspace error in " else if (count > 1)
         std.fmt.bufPrint(&count_buf, "There are {d} errors in ", .{count}) catch unreachable
     else
         "There is a syntax error in ";
-    var report = try Report.initWithPath(gpa, title, explanation, path, ".", .fatal);
+    var report = try Report.initWithPath(gpa, title, explanation, at.file, ".", .fatal);
     errdefer report.deinit();
     try report.document.addReflowingText(message);
     // A report with a source region gets its filename from that region.
     // The terminal renderer expects report.file only for reports without one.
-    if (!try addSyntaxErrorSource(&report, path, at.line, at.col)) {
-        report.file = try report.addOwnedString(path);
+    if (!try addSyntaxErrorSource(&report, at.file, at.line, at.col)) {
+        report.file = try report.addOwnedString(at.file);
     }
     return report;
 }

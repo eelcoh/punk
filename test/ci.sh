@@ -135,6 +135,8 @@ run_hosts() {
     mkdir -p "$CARGO_TARGET_DIR"
     (cd platforms/cli/host && cargo test --locked)
     (cd platforms/server/host && cargo test --locked)
+    (cd platforms/server/telemetry && cargo test --locked)
+    sh test/telemetry-collector.sh
     (cd platforms/server/http && cargo test --locked)
     test_http_secret_headers
     (cd platforms/server/postgres && cargo test --locked)

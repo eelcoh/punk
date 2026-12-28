@@ -123,15 +123,21 @@ largest a b =
 ```
 
 - As in Elm, a suffix makes a second variable: `comparable1`, `equatable2`.
-- `comparable` includes `equatable`.
+- The three are nested: every `number` is `comparable`, and every `comparable`
+  is `equatable`. A variable therefore never needs two constraints; write the
+  narrowest one. A function that adds and compares takes `number`, and one that
+  uses `<` and `==` takes `comparable`.
 - `equatable` is new compared to Elm. Elm accepts `==` on every type and
   crashes on functions. punk rejects that while compiling, so the signature
   should say it. It also lets `punk diff` see that a package now asks for more.
 - A plain `a` that is compared remains an error. The message says to write
   `equatable` or `comparable`.
-- There is no `appendable` or `compappend`. The second exists in Elm because a
-  variable can't have two constraints; it is their intersection.
-- The set is closed. Adding a constraint takes an ADR.
+- There is no `appendable`, so there is no `compappend` either. Elm needs that
+  name because `comparable` and `appendable` overlap without one containing the
+  other, and a variable can't have two constraints. In punk, write the type
+  that is appended: `List comparable -> List comparable -> List comparable`.
+- The set is closed. Adding a constraint takes an ADR. One that doesn't fit in
+  the nesting would also need a way to write two constraints on a variable.
 
 ### Order of a custom type
 

@@ -54,7 +54,13 @@ STDLIB = {
     "Str": ["splitOn", "joinWith", "toUtf8", "fromUtf8", "dropPrefix", "dropSuffix", "splitFirst"],
     "Maybe": ["withDefault", "map", "andThen"],
     "Result": ["map", "mapError", "withDefault", "andThen", "toMaybe", "fromMaybe", "isOk"],
-    "Int": ["checkedAdd", "checkedSub", "checkedMul", "checkedDiv", "checkedRem"],
+    "Int": [
+        "checkedAdd", "checkedSub", "checkedMul", "checkedDiv", "checkedRem",
+        "shiftLeft", "checkedShiftLeft", "shiftRight", "checkedShiftRight",
+        "shiftRightZf", "checkedShiftRightZf",
+        "toFloat", "checkedToFloat",
+    ],
+    "Float": ["toInt", "checkedToInt"],
     "Tuple": ["first", "second", "pair", "mapFirst", "mapSecond"],
     "Dict": [
         "empty", "insert", "get", "update", "remove", "contains", "keys",
@@ -116,6 +122,16 @@ HELPERS = {
     "Int.checked_mul": "Int -> Int -> Result Int (Overflow | ..others)",
     "Int.checked_div": "Int -> Int -> Result Int (DivByZero | Overflow)",
     "Int.checked_rem": "Int -> Int -> Result Int (DivByZero | ..others)",
+    "Int.shift_left": "U8 -> Int -> Int",
+    "Int.checked_shift_left": "U8 -> Int -> Result Int (OutOfRange | Overflow)",
+    "Int.shift_right": "U8 -> Int -> Int",
+    "Int.checked_shift_right": "U8 -> Int -> Result Int (OutOfRange | ..others)",
+    "Int.shift_right_zf": "U8 -> Int -> Int",
+    "Int.checked_shift_right_zf": "U8 -> Int -> Result Int (OutOfRange | ..others)",
+    "Int.to_float": "Int -> Float",
+    "Int.checked_to_float": "Int -> Result Float (OutOfRange | ..others)",
+    "Float.to_int": "Float -> Int",
+    "Float.checked_to_int": "Float -> Result Int (OutOfRange | ..others)",
 }
 
 # Elm's module name for Roc's: `String.split` is `Str.split_on`.
@@ -142,6 +158,7 @@ def tables():
     renames = dict(re.findall(r'\.\{ "([\w.]+)", "([\w.]+)" \}', renames_block))
     helpers = set(re.findall(r'\.\{ "([\w.]+)", Helper\{', elm))
     helpers |= set(re.findall(r'^\s*\.\{ "([\w.]+)", ', numbers, re.MULTILINE))
+    helpers |= set(re.findall(r'^\s*out\[i\] = \.\{ "([\w.]+)", ', numbers, re.MULTILINE))
     return fns, aliases, renames, helpers
 
 

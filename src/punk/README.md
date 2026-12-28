@@ -463,6 +463,16 @@ division returns `Err DivByZero` or `Err Overflow`; remainder returns
 truncates toward zero. The [cost-sharing example](../../examples/checked-int.punk)
 uses `try` to propagate the errors.
 
+The same `checkedAdd`, `checkedSub`, `checkedMul`, `checkedDiv` and
+`checkedRem` helpers exist on every bounded width (`I8`..`I128`,
+`U8`..`U128`), alongside checked and trapping shifts (`shiftLeft`,
+`checkedShiftLeft`, `shiftRight`, `checkedShiftRight`, `shiftRightZf`,
+`checkedShiftRightZf`, count `U8` first) and exact range-checked conversions
+(`to<T>`, `checkedTo<T>` between widths and to/from `F64`/`F32`, plus `Int` /
+`Float` aliases and top-level `toInt`/`fromInt`/`toFloat`). See
+[examples/int-widths.punk](../../examples/int-widths.punk) and the
+[ADR 0001 amendment](../../docs/adr/0001-integer-overflow.md).
+
 ## A platform of its own
 
 `platforms/cli` is punk's platform for command-line programs: `Stdout`,

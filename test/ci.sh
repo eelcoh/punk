@@ -98,6 +98,8 @@ run_compiler() {
     # Every project again with its imports re-aliased and its main module
     # split: names must mean the same (ADR 0029 section 9).
     python3 -I test/conformance.py zig-out/bin/punk
+    # Checked arithmetic, traps, shifts, and exact conversions across every width (#548).
+    python3 -I test/int-widths.py zig-out/bin/punk
     # punk's own type checker in shadow (#355): it must agree with Roc on
     # every program here and on the conformance variants above (#456), and
     # find the errors in test/infer/fail/.

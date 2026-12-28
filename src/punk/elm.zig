@@ -152,9 +152,9 @@ const helpers = std.StaticStringMap(Helper).initComptime(.{
     .{ "String.repeat", Helper{ .name = "punk_string_repeat", .arity = 2, .def = "punk_string_repeat = |n, s| if n <= 0 { \"\" } else { Str.repeat(s, n.to_u64_wrap()) }" } },
     // Basics
     .{ "compare", Helper{ .name = "punk_compare", .arity = 2, .def = "punk_compare = |a, b| if a < b { LT } else if a > b { GT } else { EQ }" } },
-    .{ "to_int", Helper{ .name = "punk_to_int", .arity = 1, .def = "punk_to_int = |n| U64.to_i64_wrap(n)" } },
-    .{ "from_int", Helper{ .name = "punk_from_int", .arity = 1, .def = "punk_from_int = |n| I64.to_u64_wrap(n)" } },
-    .{ "to_float", Helper{ .name = "punk_to_float", .arity = 1, .def = "punk_to_float = |n| I64.to_f64(n)" } },
+    .{ "to_int", Helper{ .name = "punk_to_int", .arity = 1, .def = "punk_to_int = |n| match U64.to_i64_try(n) { Ok(v) => v, Err(_) => crash \"integer conversion out of range\" }" } },
+    .{ "from_int", Helper{ .name = "punk_from_int", .arity = 1, .def = "punk_from_int = |n| match I64.to_u64_try(n) { Ok(v) => v, Err(_) => crash \"integer conversion out of range\" }" } },
+    .{ "to_float", Helper{ .name = "punk_to_float", .arity = 1, .def = "punk_to_float = |n| match I64.to_f64(n) { f => match F64.to_i64_try(f) { Ok(back) => if back == n { f } else { crash \"integer to float conversion is not exact\" }, Err(_) => crash \"integer to float conversion is not exact\" } }" } },
     .{ "min", Helper{ .name = "punk_min", .arity = 2, .def = "punk_min = |a, b| if a < b { a } else { b }" } },
     .{ "max", Helper{ .name = "punk_max", .arity = 2, .def = "punk_max = |a, b| if a > b { a } else { b }" } },
     .{ "identity", Helper{ .name = "punk_identity", .arity = 1, .def = "punk_identity = |x| x" } },

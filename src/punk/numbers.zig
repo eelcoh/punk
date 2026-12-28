@@ -2,21 +2,32 @@
 //! that decides it, so the choice can change without touching the rest of
 //! the translator.
 //!
-//! Policy (decided 2026-12-27, #45 / #534, ADR 0001 amendment): arithmetic
-//! errors trap instead of returning a silent value. Under ADR 0009, a trap in
-//! a server request ends only that request with a 500.
-//! - `//` and `%` trap on a zero divisor, and `I64.lowest // -1` traps too.
-//! - `I64.lowest % -1` evaluates to `0` (guarded before machine division),
-//!   because the remainder is representable.
+//! Policy (decided 2026-12-27, #45 / #534, ADR 0001 amendment; extended to all
+//! bounded widths, shifts, and exact conversions in #548): arithmetic errors
+//! trap instead of returning a silent value. Under ADR 0009, a trap in a server
+//! request ends only that request with a 500.
+//! - `//` and `%` trap on a zero divisor, and `MIN // -1` traps for every
+//!   signed width (`I8`..`I128`).
+//! - `MIN % -1` evaluates to `0` (guarded before machine division), because
+//!   the remainder is representable.
 //! - `//` truncates toward zero; `%` takes the sign of the dividend
 //!   (`-7 // 2 == -3`, `-7 % 3 == -1`).
 //! - `modBy` and `remainderBy` trap on a zero divisor and return `0` for
 //!   divisor `-1`.
-//! - `+`, `-`, `*` and negation keep Roc's trapping behavior.
-//!
-//! The explicit `Int.checked*` functions return `Result` using Roc's checked
-//! I64 builtins (and a zero/`-1` guard for `Int.checkedRem`). They take the
-//! right operand first for pipelines.
+//! - `+`, `-`, `*` and negation keep Roc's trapping behavior on every width.
+//! - Width-specific `checkedAdd`, `checkedSub`, `checkedMul`, `checkedDiv`,
+//!   and `checkedRem` exist on `Int` and every bounded width (`I8`..`I128`,
+//!   `U8`..`U128`). They take the right operand first for pipelines and never
+//!   convert `U64` through `I64`.
+//! - Shift helpers (`shiftLeft`, `checkedShiftLeft`, `shiftRight`,
+//!   `checkedShiftRight`, `shiftRightZf`, `checkedShiftRightZf`) take the `U8`
+//!   count first. A count outside `0 .. bits - 1` fails (`Err OutOfRange` or
+//!   trap), and a left shift that overflows fails (`Err Overflow` or trap).
+//! - Conversion helpers (`to<T>`, `checkedTo<T>`) between integer widths and
+//!   to/from `F64`/`F32` (plus `Int`/`Float` aliases) are exact and
+//!   range-checked: out-of-range, non-finite, fractional, or precision-losing
+//!   values return `Err OutOfRange` in the checked form and trap in the
+//!   unchecked form.
 
 const std = @import("std");
 const elm = @import("elm.zig");
@@ -24,8 +35,8 @@ const elm = @import("elm.zig");
 pub const Policy = enum {
     /// Elm's behaviour: division by zero gives 0.
     elm,
-    /// Trapping behaviour (#534): division/remainder by zero and `MIN // -1`
-    /// trap; `MIN % -1` returns 0.
+    /// Trapping behaviour (#534, #548): division/remainder by zero and signed
+    /// `MIN // -1` trap; `MIN % -1` returns 0.
     roc,
 };
 
@@ -40,15 +51,18 @@ pub fn operator(op: []const u8) ?elm.Helper {
     return null;
 }
 
-/// The helper for a named number function (`mod_by`, `Int.checked_add`), or null.
+/// The helper for a named number function (`mod_by`, `Int.checked_add`,
+/// `U8.checked_shift_left`, `F64.to_i64`, ...), or null.
 pub fn helper(snake_name: []const u8) ?elm.Helper {
-    return named_helpers.get(snake_name);
+    if (named_helpers.get(snake_name)) |h| return h;
+    return width_helpers.get(snake_name);
 }
 
 /// The helper called `name` (`punk_int_div`), or null.
 pub fn helperByName(name: []const u8) ?elm.Helper {
     for ([_]elm.Helper{ int_div, int_rem }) |h| if (std.mem.eql(u8, h.name, name)) return h;
     for (named_helpers.values()) |h| if (std.mem.eql(u8, h.name, name)) return h;
+    for (width_helpers.values()) |h| if (std.mem.eql(u8, h.name, name)) return h;
     return null;
 }
 
@@ -82,7 +96,11 @@ const mod_by: elm.Helper = .{
 };
 
 /// Elm's `remainderBy n x`: the result has the sign of `x`, `remainderBy 3 -1 == -1`.
-const remainder_by: elm.Helper = .{ .name = "punk_remainder_by", .arity = 2, .def = "punk_remainder_by = |n, x| " ++ guardRem("n", "x % n") };
+const remainder_by: elm.Helper = .{
+    .name = "punk_remainder_by",
+    .arity = 2,
+    .def = "punk_remainder_by = |n, x| " ++ guardRem("n", "x % n"),
+};
 
 const checked_rem: elm.Helper = .{
     .name = "punk_int_checked_rem",
@@ -93,17 +111,275 @@ const checked_rem: elm.Helper = .{
 const named_helpers = std.StaticStringMap(elm.Helper).initComptime(.{
     .{ "mod_by", mod_by },
     .{ "remainder_by", remainder_by },
-    .{ "Int.checked_add", checked("punk_int_checked_add", "plus_try") },
-    .{ "Int.checked_sub", checked("punk_int_checked_sub", "minus_try") },
-    .{ "Int.checked_mul", checked("punk_int_checked_mul", "times_try") },
-    .{ "Int.checked_div", checked("punk_int_checked_div", "div_try") },
+    .{ "Int.checked_add", checkedOp("punk_int_checked_add", "I64", "plus_try") },
+    .{ "Int.checked_sub", checkedOp("punk_int_checked_sub", "I64", "minus_try") },
+    .{ "Int.checked_mul", checkedOp("punk_int_checked_mul", "I64", "times_try") },
+    .{ "Int.checked_div", checkedOp("punk_int_checked_div", "I64", "div_try") },
     .{ "Int.checked_rem", checked_rem },
 });
 
-fn checked(comptime name: []const u8, comptime builtin_name: []const u8) elm.Helper {
+const IntWidth = struct {
+    module: []const u8,
+    lower: []const u8,
+    bits: u16,
+    bits_str: []const u8,
+    signed: bool,
+};
+
+const int_widths = [_]IntWidth{
+    .{ .module = "I8", .lower = "i8", .bits = 8, .bits_str = "8", .signed = true },
+    .{ .module = "I16", .lower = "i16", .bits = 16, .bits_str = "16", .signed = true },
+    .{ .module = "I32", .lower = "i32", .bits = 32, .bits_str = "32", .signed = true },
+    .{ .module = "I64", .lower = "i64", .bits = 64, .bits_str = "64", .signed = true },
+    .{ .module = "I128", .lower = "i128", .bits = 128, .bits_str = "128", .signed = true },
+    .{ .module = "U8", .lower = "u8", .bits = 8, .bits_str = "8", .signed = false },
+    .{ .module = "U16", .lower = "u16", .bits = 16, .bits_str = "16", .signed = false },
+    .{ .module = "U32", .lower = "u32", .bits = 32, .bits_str = "32", .signed = false },
+    .{ .module = "U64", .lower = "u64", .bits = 64, .bits_str = "64", .signed = false },
+    .{ .module = "U128", .lower = "u128", .bits = 128, .bits_str = "128", .signed = false },
+};
+
+const FloatWidth = struct {
+    module: []const u8,
+    lower: []const u8,
+    exact_bits: u16,
+};
+
+const float_widths = [_]FloatWidth{
+    .{ .module = "F32", .lower = "f32", .exact_bits = 24 },
+    .{ .module = "F64", .lower = "f64", .exact_bits = 53 },
+};
+
+fn checkedOp(comptime name: []const u8, comptime module: []const u8, comptime builtin_name: []const u8) elm.Helper {
     return .{
         .name = name,
         .arity = 2,
-        .def = name ++ " = |right, left| I64." ++ builtin_name ++ "(left, right)",
+        .def = name ++ " = |right, left| " ++ module ++ "." ++ builtin_name ++ "(left, right)",
     };
 }
+
+fn checkedRemFor(comptime w: IntWidth) elm.Helper {
+    const name = "punk_" ++ w.lower ++ "_checked_rem";
+    const body = if (w.signed)
+        "if right == 0 { Err(DivByZero) } else if right == -1 { Ok(0) } else { Ok(" ++ w.module ++ ".rem_by(left, right)) }"
+    else
+        "if right == 0 { Err(DivByZero) } else { Ok(" ++ w.module ++ ".rem_by(left, right)) }";
+    return .{
+        .name = name,
+        .arity = 2,
+        .def = name ++ " = |right, left| " ++ body,
+    };
+}
+
+fn shiftLeftHelper(comptime w: IntWidth, comptime checked: bool) elm.Helper {
+    const name = "punk_" ++ w.lower ++ (if (checked) "_checked_shift_left" else "_shift_left");
+    const shr_check = if (w.signed) "shr_wrap" else "shr_zf_wrap";
+    const bad_count = if (checked) "Err(OutOfRange)" else "crash \"shift count out of range\"";
+    const bad_ovf = if (checked) "Err(Overflow)" else "crash \"shift overflow\"";
+    const ok_val = if (checked) "Ok(shifted)" else "shifted";
+    return .{
+        .name = name,
+        .arity = 2,
+        .def = name ++ " = |count, value| if count >= " ++ w.bits_str ++ " { " ++ bad_count ++
+            " } else { match " ++ w.module ++ ".shl_wrap(value, count) { shifted => if " ++
+            w.module ++ "." ++ shr_check ++ "(shifted, count) != value { " ++ bad_ovf ++
+            " } else { " ++ ok_val ++ " } } }",
+    };
+}
+
+fn shiftRightHelper(comptime w: IntWidth, comptime zf: bool, comptime checked: bool) elm.Helper {
+    const suffix = if (zf) "shift_right_zf" else "shift_right";
+    const builtin = if (zf) "shr_zf_wrap" else "shr_wrap";
+    const name = "punk_" ++ w.lower ++ (if (checked) "_checked_" else "_") ++ suffix;
+    const bad_count = if (checked) "Err(OutOfRange)" else "crash \"shift count out of range\"";
+    const ok_val = if (checked) "Ok(" ++ w.module ++ "." ++ builtin ++ "(value, count))" else w.module ++ "." ++ builtin ++ "(value, count)";
+    return .{
+        .name = name,
+        .arity = 2,
+        .def = name ++ " = |count, value| if count >= " ++ w.bits_str ++ " { " ++ bad_count ++ " } else { " ++ ok_val ++ " }",
+    };
+}
+
+fn isWideningInt(comptime src: IntWidth, comptime dst: IntWidth) bool {
+    if (src.signed == dst.signed) return src.bits <= dst.bits;
+    if (!src.signed and dst.signed) return src.bits < dst.bits;
+    return false;
+}
+
+fn intToIntHelper(comptime src: IntWidth, comptime dst: IntWidth, comptime checked: bool) elm.Helper {
+    const name = "punk_" ++ src.lower ++ (if (checked) "_checked_to_" else "_to_") ++ dst.lower;
+    if (isWideningInt(src, dst)) {
+        const body = if (checked) "Ok(" ++ src.module ++ ".to_" ++ dst.lower ++ "(x))" else src.module ++ ".to_" ++ dst.lower ++ "(x)";
+        return .{ .name = name, .arity = 1, .def = name ++ " = |x| " ++ body };
+    }
+    const body = if (checked)
+        src.module ++ ".to_" ++ dst.lower ++ "_try(x)"
+    else
+        "match " ++ src.module ++ ".to_" ++ dst.lower ++ "_try(x) { Ok(v) => v, Err(_) => crash \"integer conversion out of range\" }";
+    return .{ .name = name, .arity = 1, .def = name ++ " = |x| " ++ body };
+}
+
+fn intToFloatHelper(comptime src: IntWidth, comptime dst: FloatWidth, comptime checked: bool) elm.Helper {
+    const name = "punk_" ++ src.lower ++ (if (checked) "_checked_to_" else "_to_") ++ dst.lower;
+    if (src.bits <= dst.exact_bits) {
+        const body = if (checked) "Ok(" ++ src.module ++ ".to_" ++ dst.lower ++ "(x))" else src.module ++ ".to_" ++ dst.lower ++ "(x)";
+        return .{ .name = name, .arity = 1, .def = name ++ " = |x| " ++ body };
+    }
+    const fail = if (checked) "Err(OutOfRange)" else "crash \"integer to float conversion is not exact\"";
+    const ok = if (checked) "Ok(f)" else "f";
+    return .{
+        .name = name,
+        .arity = 1,
+        .def = name ++ " = |x| match " ++ src.module ++ ".to_" ++ dst.lower ++ "(x) { f => match " ++
+            dst.module ++ ".to_" ++ src.lower ++ "_try(f) { Ok(back) => if back == x { " ++ ok ++
+            " } else { " ++ fail ++ " }, Err(_) => " ++ fail ++ " } }",
+    };
+}
+
+fn floatToIntHelper(comptime src: FloatWidth, comptime dst: IntWidth, comptime checked: bool) elm.Helper {
+    const name = "punk_" ++ src.lower ++ (if (checked) "_checked_to_" else "_to_") ++ dst.lower;
+    const fail = if (checked) "Err(OutOfRange)" else "crash \"float conversion out of range or not an integer\"";
+    const ok = if (checked) "Ok(v)" else "v";
+    return .{
+        .name = name,
+        .arity = 1,
+        .def = name ++ " = |x| if " ++ src.module ++ ".is_finite(x) { match " ++ src.module ++ ".to_" ++
+            dst.lower ++ "_try(x) { Ok(v) => if " ++ dst.module ++ ".to_" ++ src.lower ++ "(v) == x { " ++
+            ok ++ " } else { " ++ fail ++ " }, Err(_) => " ++ fail ++ " } } else { " ++ fail ++ " }",
+    };
+}
+
+const Entry = struct { []const u8, elm.Helper };
+
+const width_entries = buildWidthEntries();
+
+fn buildWidthEntries() [countWidthEntries()]Entry {
+    @setEvalBranchQuota(20000);
+    var out: [countWidthEntries()]Entry = undefined;
+    var i: usize = 0;
+
+    for (int_widths) |w| {
+        out[i] = .{ w.module ++ ".checked_add", checkedOp("punk_" ++ w.lower ++ "_checked_add", w.module, "plus_try") };
+        i += 1;
+        out[i] = .{ w.module ++ ".checked_sub", checkedOp("punk_" ++ w.lower ++ "_checked_sub", w.module, "minus_try") };
+        i += 1;
+        out[i] = .{ w.module ++ ".checked_mul", checkedOp("punk_" ++ w.lower ++ "_checked_mul", w.module, "times_try") };
+        i += 1;
+        out[i] = .{ w.module ++ ".checked_div", checkedOp("punk_" ++ w.lower ++ "_checked_div", w.module, "div_try") };
+        i += 1;
+        out[i] = .{ w.module ++ ".checked_rem", checkedRemFor(w) };
+        i += 1;
+        out[i] = .{ w.module ++ ".shift_left", shiftLeftHelper(w, false) };
+        i += 1;
+        out[i] = .{ w.module ++ ".checked_shift_left", shiftLeftHelper(w, true) };
+        i += 1;
+        out[i] = .{ w.module ++ ".shift_right", shiftRightHelper(w, false, false) };
+        i += 1;
+        out[i] = .{ w.module ++ ".checked_shift_right", shiftRightHelper(w, false, true) };
+        i += 1;
+        out[i] = .{ w.module ++ ".shift_right_zf", shiftRightHelper(w, true, false) };
+        i += 1;
+        out[i] = .{ w.module ++ ".checked_shift_right_zf", shiftRightHelper(w, true, true) };
+        i += 1;
+
+        for (int_widths) |dst| {
+            if (std.mem.eql(u8, w.module, dst.module)) continue;
+            out[i] = .{ w.module ++ ".checked_to_" ++ dst.lower, intToIntHelper(w, dst, true) };
+            i += 1;
+            if (!isWideningInt(w, dst)) {
+                out[i] = .{ w.module ++ ".to_" ++ dst.lower, intToIntHelper(w, dst, false) };
+                i += 1;
+            }
+        }
+        for (float_widths) |fw| {
+            out[i] = .{ w.module ++ ".checked_to_" ++ fw.lower, intToFloatHelper(w, fw, true) };
+            i += 1;
+            if (w.bits > fw.exact_bits) {
+                out[i] = .{ w.module ++ ".to_" ++ fw.lower, intToFloatHelper(w, fw, false) };
+                i += 1;
+            }
+        }
+    }
+
+    for (float_widths) |fw| {
+        for (int_widths) |dst| {
+            out[i] = .{ fw.module ++ ".checked_to_" ++ dst.lower, floatToIntHelper(fw, dst, true) };
+            i += 1;
+            out[i] = .{ fw.module ++ ".to_" ++ dst.lower, floatToIntHelper(fw, dst, false) };
+            i += 1;
+        }
+    }
+
+    // `Int.*` aliases for `I64.*` (checkedAdd..checkedRem live in `named_helpers`).
+    const i64_w = int_widths[3];
+    const f64_w = float_widths[1];
+    out[i] = .{ "Int.shift_left", shiftLeftHelper(i64_w, false) };
+    i += 1;
+    out[i] = .{ "Int.checked_shift_left", shiftLeftHelper(i64_w, true) };
+    i += 1;
+    out[i] = .{ "Int.shift_right", shiftRightHelper(i64_w, false, false) };
+    i += 1;
+    out[i] = .{ "Int.checked_shift_right", shiftRightHelper(i64_w, false, true) };
+    i += 1;
+    out[i] = .{ "Int.shift_right_zf", shiftRightHelper(i64_w, true, false) };
+    i += 1;
+    out[i] = .{ "Int.checked_shift_right_zf", shiftRightHelper(i64_w, true, true) };
+    i += 1;
+    for (int_widths) |dst| {
+        if (std.mem.eql(u8, i64_w.module, dst.module)) continue;
+        out[i] = .{ "Int.checked_to_" ++ dst.lower, intToIntHelper(i64_w, dst, true) };
+        i += 1;
+        out[i] = .{ "Int.to_" ++ dst.lower, intToIntHelper(i64_w, dst, false) };
+        i += 1;
+    }
+    for (float_widths) |fw| {
+        out[i] = .{ "Int.checked_to_" ++ fw.lower, intToFloatHelper(i64_w, fw, true) };
+        i += 1;
+        out[i] = .{ "Int.to_" ++ fw.lower, intToFloatHelper(i64_w, fw, false) };
+        i += 1;
+    }
+    out[i] = .{ "Int.checked_to_float", intToFloatHelper(i64_w, f64_w, true) };
+    i += 1;
+    out[i] = .{ "Int.to_float", intToFloatHelper(i64_w, f64_w, false) };
+    i += 1;
+
+    // `Float.*` aliases for `F64.*`.
+    for (int_widths) |dst| {
+        out[i] = .{ "Float.checked_to_" ++ dst.lower, floatToIntHelper(f64_w, dst, true) };
+        i += 1;
+        out[i] = .{ "Float.to_" ++ dst.lower, floatToIntHelper(f64_w, dst, false) };
+        i += 1;
+    }
+    out[i] = .{ "Float.checked_to_int", floatToIntHelper(f64_w, i64_w, true) };
+    i += 1;
+    out[i] = .{ "Float.to_int", floatToIntHelper(f64_w, i64_w, false) };
+    i += 1;
+
+    std.debug.assert(i == out.len);
+    return out;
+}
+
+fn countWidthEntries() usize {
+    @setEvalBranchQuota(20000);
+    var n: usize = 0;
+    for (int_widths) |w| {
+        n += 11; // 5 checked ops + 6 shift ops
+        for (int_widths) |dst| {
+            if (std.mem.eql(u8, w.module, dst.module)) continue;
+            n += 1; // checked_to_<dst>
+            if (!isWideningInt(w, dst)) n += 1; // to_<dst>
+        }
+        for (float_widths) |fw| {
+            n += 1; // checked_to_<fw>
+            if (w.bits > fw.exact_bits) n += 1; // to_<fw>
+        }
+    }
+    n += float_widths.len * int_widths.len * 2;
+    // Int.* aliases: 6 shifts + 9*2 int targets + 2*2 float targets + 2 to_float
+    n += 6 + (int_widths.len - 1) * 2 + float_widths.len * 2 + 2;
+    // Float.* aliases: 10*2 int targets + 2 to_int
+    n += int_widths.len * 2 + 2;
+    return n;
+}
+
+const width_helpers = std.StaticStringMap(elm.Helper).initComptime(width_entries);

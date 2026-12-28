@@ -44,6 +44,12 @@ The roadmap lives as issues in this repository, shown on the project board
   ADR is needed. Where it is more specific than the issue body, the latest
   Direction comment wins. If it is unclear or turns out to be wrong, ask on
   the issue instead of guessing.
+- **Asking the architect.** A question on an issue: put it in its own
+  comment and add the label `needs: architect`, so it can't be missed;
+  Claude removes the label when it has answered. A question about an open
+  PR goes on the PR itself, where it is seen right away. If you can go on
+  under a reasonable assumption, write the assumption down in the same
+  comment and keep working; Claude corrects it if needed.
 - When you start: assign yourself and set `status: in progress` (the other
   status labels are removed for you).
 - Work on a branch, open a PR into `main` whose body says `Closes #N`, or

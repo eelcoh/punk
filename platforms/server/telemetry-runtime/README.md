@@ -77,6 +77,7 @@ real-Collector conformance test covers the protocol's trace/metric JSON and
 exports through this worker with the HTTP adapter.
 This slice changes no generated host, so no `oldest_host` bump or language API
 is needed. The [subscriber helper](../telemetry-tracing/README.md) provides typed boundary
-export and log correlation. Runtime endpoint configuration, subscriber startup
-wiring, boundary instrumentation, no-op measurements and Hermit end-to-end export
+export and log correlation. [Host startup parsing](../host/telemetry-startup.md)
+keeps authentication separate from application settings. Runtime configuration
+wiring, subscriber startup, boundary instrumentation, no-op measurements and Hermit end-to-end export
 remain on #331. It does not enable telemetry in a running app.

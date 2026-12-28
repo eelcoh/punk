@@ -407,6 +407,67 @@ fn division_and_min_overflow_end_only_their_request() {
 }
 
 #[test]
+fn conversion_crash_ends_only_its_request() {
+    use std::sync::{Arc, Mutex};
+    use tracing::field::{Field, Visit};
+    use tracing::span::{Attributes, Id, Record};
+    use tracing::{Event, Level, Metadata, Subscriber};
+
+    #[derive(Default)]
+    struct Msg(String);
+    impl Visit for Msg {
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "message" {
+                self.0 = format!("{value:?}");
+            }
+        }
+    }
+    struct Capture(Arc<Mutex<Vec<(Level, String)>>>);
+    impl Subscriber for Capture {
+        fn enabled(&self, _meta: &Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _span: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+        fn record(&self, _span: &Id, _values: &Record<'_>) {}
+        fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
+        fn event(&self, event: &Event<'_>) {
+            let mut msg = Msg::default();
+            event.record(&mut msg);
+            self.0
+                .lock()
+                .unwrap()
+                .push((*event.metadata().level(), msg.0));
+        }
+        fn enter(&self, _span: &Id) {}
+        fn exit(&self, _span: &Id) {}
+    }
+
+    let app = app();
+    assert_response(&app, "/to-int?42", 200, "42");
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = Capture(Arc::clone(&events));
+    tracing::subscriber::with_default(subscriber, || {
+        assert_trapped(&app, "/to-int?18446744073709551615");
+    });
+    let logged = events.lock().unwrap();
+    assert!(
+        logged.iter().any(|(level, msg)| *level == Level::ERROR
+            && msg.contains("the app crashed: integer conversion out of range")),
+        "expected crash error log, got: {logged:?}"
+    );
+    assert!(
+        logged
+            .iter()
+            .all(|(_, msg)| !msg.contains("18446744073709551615")),
+        "crash log leaked request value: {logged:?}"
+    );
+    // Next request on the same app and thread stays healthy.
+    assert_response(&app, "/clock", 200, "0");
+}
+
+#[test]
 fn memory_over_the_request_limit_ends_only_its_request() {
     let app = app()
         .with_capabilities_json(

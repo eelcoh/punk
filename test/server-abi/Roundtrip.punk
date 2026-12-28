@@ -110,6 +110,13 @@ handle! config req =
         "/rem-min" ->
             text 200 (String.fromInt (I64.lowest % number req.query))
 
+        "/to-int" ->
+            text
+                200
+                (String.fromInt
+                    (toInt (U64.fromStr req.query |> Result.withDefault 0))
+                )
+
         "/repeat" ->
             text
                 200

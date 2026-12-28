@@ -1408,6 +1408,7 @@ dependencies = [
  "punk-server",
  "punk-server-mongo",
  "punk-server-postgres",
+ "tracing",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 # ADR 0035: Module Conventions and Built-in Constraints Instead of Type Classes
 
-- **Status**: Proposed (2026-12-28)
+- **Status**: Accepted (2026-12-28)
 - **Context**: Eelco's comparison of Haskell, Rust, Elm, Roc and Clojure (2026-12-28) and the compromise it ended with; [#207](https://github.com/eelcoh/punk/issues/207) (ordering on text)
 - **Related**: [ADR 0021](0021-keep-roc-as-backend.md) (what the shadow checker's types may decide), [ADR 0034](0034-punk-language-and-backends.md) (punk owns the language, Roc is replaceable)
 
@@ -243,4 +243,5 @@ tuple for order was rejected, which is why step 3 is separate.
 - **Documentation.** Each step updates `llms.txt`, the skills, the examples and
   the changelog.
 
-No implementation follows from this ADR until Eelco accepts it.
+Eelco accepted this ADR on 2026-12-28, including the rule on equality and
+hashing. Steps 1 and 2 get their own issues; step 3 waits for its own decision.

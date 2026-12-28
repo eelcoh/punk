@@ -11,5 +11,5 @@ path = "src/lib.rs"
 
 # ambit, pinned to the same commit as platforms/tui/host.
 [dependencies]
-ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "3bd51c2e2917c5edb238f2a4adab3ba299969502" }
+ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "d2686aa73966d29f5c4ba4763c6cd7af095c557a" }
 punk-tui = { path = "../../../../../platforms/tui/host" }

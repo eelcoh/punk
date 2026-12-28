@@ -23,7 +23,7 @@ use hermit::main;
 #[cfg(not(target_os = "hermit"))]
 use ambit_lockdown::{Grant, Lockdown};
 #[cfg(not(target_os = "hermit"))]
-use ambit_server_native::{Listen, OsRandom, StdClock};
+use ambit_server_native::{DEFAULT_SHUTDOWN_DEADLINE, Listen, OsRandom, Shutdown, StdClock};
 #[cfg(not(target_os = "hermit"))]
 use punk_server::Settings;
 #[cfg(not(target_os = "hermit"))]
@@ -95,6 +95,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let startup = punk_server::health::Startup::new(@crate@::CAPABILITIES)?;
     let pending = startup.clone();
     let server_database = database.clone();
+    let shutdown = Shutdown::new();
+    let sigterm_shutdown = shutdown.clone();
+    punk_server::shutdown::on_sigterm(move || sigterm_shutdown.trigger())?;
     let server = std::thread::Builder::new()
         .name("http-startup".into())
         .spawn(move || -> Result<(), String> {
@@ -104,7 +107,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .apply_or_warn("@app@")
                 .map_err(|e| e.to_string())?;
             punk_server::install_request_stacks(listen.threads)?;
-            ambit_server_native::serve(pending, listen).map_err(|e| e.to_string())
+            ambit_server_native::serve_with_shutdown(
+                pending,
+                listen,
+                shutdown,
+                DEFAULT_SHUTDOWN_DEADLINE,
+                || {},
+            )
+            .map_err(|e| e.to_string())
         })?;
     let owner = Owner::connect_with_client_identity(&owner_url, ca.as_deref(), identity)
         .map_err(|e| format!("DATABASE_OWNER_URL (the role that owns the tables): {e}"))?;

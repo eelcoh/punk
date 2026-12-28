@@ -86,6 +86,7 @@ needs one of these paths, change `[server] liveness` or `readiness` in
 readiness path as the startup/readiness probe and the liveness path as the
 liveness probe on container orchestrators (including Cloud Run) and Hermit.
 The host wiring owns `PORT` (default `8080`); list `"PORT"` in `SETTINGS`
-only if app code decodes `Config.int "PORT"`. On Cloud Run, use private IP +
-TLS for Postgres until `ambit-lockdown` adds a Unix-socket `Grant` (#538);
-see `platforms/server/README.md` ("On Cloud Run") for current gaps.
+only if app code decodes `Config.int "PORT"`. On Cloud Run, Postgres supports
+both TLS and Cloud SQL Unix sockets (`Grant::UnixSocket`), and `SIGTERM` drains
+in-flight requests (8 s default deadline); see `platforms/server/README.md`
+("On Cloud Run") for details and the pending JSON-log format (`#546`).

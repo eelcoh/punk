@@ -128,9 +128,9 @@ docker run --rm -p 8080:8080 --env-file notes.env notes
 
 Where the container runs (Kubernetes, Fly.io, Cloud Run, ...), the same
 settings come from its secrets. For Cloud Run specifics (host-owned `PORT`,
-startup/liveness probes, private IP TLS vs pending Unix-socket Lockdown grant,
-and current `SIGTERM`/JSON-log gaps), see "On Cloud Run" in
-`platforms/server/README.md`.
+startup/liveness probes, TLS and Cloud SQL Unix sockets under Lockdown,
+graceful `SIGTERM` drain, and the pending JSON-log gap `#546`), see "On Cloud
+Run" in `platforms/server/README.md`.
 
 ## What the container can do
 

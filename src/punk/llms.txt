@@ -932,8 +932,9 @@ collisions in app modules. Dynamic routing and catch-all branches are
 allowed but never see the reserved paths, on containers or Hermit. On Cloud
 Run, use `/readyz` as the startup probe and `/livez` as the liveness probe.
 `PORT` is read by the host wiring (`SETTINGS` must list `"PORT"` if app code
-reads `Config.int "PORT"`), and Postgres should use private IP + TLS (`#538`
-tracks pending Unix-socket Lockdown grants and graceful `SIGTERM` shutdown;
+reads `Config.int "PORT"`), Postgres supports both TLS (`sslmode=verify-full`
+with `DATABASE_CA`) and Cloud SQL Unix sockets (`Grant::UnixSocket`), and
+native servers drain in-flight requests on `SIGTERM` (8 s default deadline;
 `#546` tracks Cloud Logging JSON lines).
 
 Route with a `case` on `(Http.method req, Http.segments req)` into a

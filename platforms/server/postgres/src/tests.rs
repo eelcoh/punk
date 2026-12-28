@@ -244,6 +244,24 @@ fn grants_name_the_port_and_the_resolver() {
     assert_eq!(db.grants(), vec![Grant::Connect(6543), Grant::Resolve]);
     let db = Postgres::new("host=127.0.0.1 user=app", 1).unwrap();
     assert_eq!(db.grants(), vec![Grant::Connect(5432)]);
+    let db = Postgres::new("host=/cloudsql/proj:reg:inst user=app dbname=app", 1).unwrap();
+    assert_eq!(
+        db.grants(),
+        vec![Grant::UnixSocket(std::path::PathBuf::from(
+            "/cloudsql/proj:reg:inst/.s.PGSQL.5432"
+        ))]
+    );
+    let db = Postgres::new(
+        "host=/cloudsql/proj:reg:inst port=6543 user=app dbname=app",
+        1,
+    )
+    .unwrap();
+    assert_eq!(
+        db.grants(),
+        vec![Grant::UnixSocket(std::path::PathBuf::from(
+            "/cloudsql/proj:reg:inst/.s.PGSQL.6543"
+        ))]
+    );
 }
 
 /// A table with policies as punk makes them: everyone reads the public notes and their own,

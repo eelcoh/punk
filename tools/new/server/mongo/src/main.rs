@@ -11,7 +11,7 @@
 //! no others; the server doesn't start when they don't fit the app's `settings` decoder.
 
 use ambit_lockdown::{Grant, Lockdown};
-use ambit_server_native::{Listen, OsRandom, StdClock};
+use ambit_server_native::{DEFAULT_SHUTDOWN_DEADLINE, Listen, OsRandom, Shutdown, StdClock};
 use punk_server::Settings;
 use punk_server_mongo::Mongo;
 
@@ -59,6 +59,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let startup = punk_server::health::Startup::new(@crate@::CAPABILITIES)?;
     let pending = startup.clone();
     let server_database = mongo.clone();
+    let shutdown = Shutdown::new();
+    let sigterm_shutdown = shutdown.clone();
+    punk_server::shutdown::on_sigterm(move || sigterm_shutdown.trigger())?;
     let server = std::thread::Builder::new()
         .name("http-startup".into())
         .spawn(move || -> Result<(), String> {
@@ -68,7 +71,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .apply_or_warn("@app@")
                 .map_err(|e| e.to_string())?;
             punk_server::install_request_stacks(listen.threads)?;
-            ambit_server_native::serve(pending, listen).map_err(|e| e.to_string())
+            ambit_server_native::serve_with_shutdown(
+                pending,
+                listen,
+                shutdown,
+                DEFAULT_SHUTDOWN_DEADLINE,
+                || {},
+            )
+            .map_err(|e| e.to_string())
         })?;
     mongo.apply(@crate@::MONGO_SCHEMA)?;
 

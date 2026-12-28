@@ -70,13 +70,16 @@ pub fn locate(arena: std.mem.Allocator, path: []const u8, reader: mod.Reader) st
 
     // Check for an enclosing workspace (strictly above `file.dir` first so a
     // nested `[workspace]` is caught against its outer workspace).
+    // From the real folder: a relative path (`src/Main.punk`) says nothing
+    // about the folders above the current one.
+    const real_dir = if (std.fs.path.isAbsolute(file.dir)) file.dir else try workspace.canonicalize(arena, file.dir, reader);
     const parent_ws: ?mod.ProjectFile = blk: {
-        const parent = std.fs.path.dirname(file.dir) orelse break :blk null;
-        if (std.mem.eql(u8, parent, file.dir)) break :blk null;
+        const parent = std.fs.path.dirname(real_dir) orelse break :blk null;
+        if (std.mem.eql(u8, parent, real_dir)) break :blk null;
         break :blk try workspace.findEnclosing(arena, parent, reader);
     };
     const ws_file: ?mod.ProjectFile = parent_ws orelse
-        if (capabilities.isWorkspaceManifest(file.text)) file else null;
+        if (capabilities.isWorkspaceManifest(file.text)) .{ .dir = real_dir, .text = file.text } else null;
 
     if (ws_file) |wf| {
         const empty_proj: Project = .{ .dir = wf.dir, .text = wf.text, .manifest = null, .problem = .{ .line = 0, .message = "" } };
@@ -91,7 +94,7 @@ pub fn locate(arena: std.mem.Allocator, path: []const u8, reader: mod.Reader) st
                     .manifest = member.manifest,
                     .problem = .{ .line = 0, .message = "" },
                 };
-                const member_beside = std.mem.eql(u8, member.dir, dir);
+                const member_beside = std.mem.eql(u8, member.real_dir, try workspace.canonicalize(arena, dir, reader));
                 if (member.kind == .package) {
                     return .{ .project = member_proj, .role = .standalone, .beside_manifest = member_beside, .workspace = ws, .member = member };
                 }

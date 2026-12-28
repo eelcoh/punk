@@ -71,6 +71,7 @@ Before handing off a change, read the changed code using **Style** in
 | `P504` | A Postgres query's IR is missing from `.punk/capabilities.json` | Run `punk check --schema` on the app's entry file after changing a query |
 | `P507` | an explicit route collides with a host probe | rename the route or change `[server] liveness` / `readiness` in `punk.toml`; regenerate with `punk check --schema` and rebuild |
 | `P505` | `capabilities.json` in both places, `.punk/` and next to the app | delete the old one next to the app |
+| `P801` - `P806` | the workspace: its members, release, packages and records | see the skill `punk-workspace` |
 | `P602` | an import called by its last part (`Element.text`) without `as` | `import Platform.Element as Element`; `punk fix` adds every missing `as` |
 | `P603` (warning) | `capabilities.json` is in its old place next to the app | run `punk check --schema`: it moves the file to `.punk/capabilities.json` |
 | `P701` / `P702` / `P703` | an import of a module that isn't there, or a name its module doesn't define or expose | check the spelling and folder; add the name to that module's `exposing` (`Shape(..)` for tags) |

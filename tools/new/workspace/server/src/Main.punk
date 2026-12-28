@@ -1,0 +1,83 @@
+module Main exposing (Settings, main)
+
+import Contract.Prediction as Prediction
+import Platform.Config as Config
+import Platform.Http as Http exposing [Request, Response]
+import Platform.Log as Log
+import Platform.Sim as Sim
+import Predictions
+import Scores
+
+
+{-| The API of @app@. Run it in this folder with `punk run`.
+
+- `POST /predictions`: takes a prediction and answers with it.
+- `GET /scores`: the points a prediction can get.
+-}
+
+main =
+    { settings = Config.succeed {}, handle! = handle! }
+
+
+-- The app needs no settings.
+type alias Settings =
+    {}
+
+
+handle! : Settings -> Request => Response
+handle! _ req =
+    Log.info! "${req.method} ${req.path}"
+    case (Http.method req, Http.segments req) of
+        (Post, ["predictions"]) ->
+            Predictions.submit! req
+
+        (Get, ["scores"]) ->
+            Scores.list
+
+        _ ->
+            Http.problem 404 "not found"
+
+
+-- Tests with effects send requests to the app. Run them with `punk test`.
+testSettings : List (Str, Str)
+testSettings =
+    []
+
+
+expect! "a prediction comes back as it was sent"
+    sent =
+        Prediction.encode { matchId = "ned-fra", home = 2, away = 1 }
+
+    answer =
+        Sim.request! (post "/predictions" sent)
+
+    Sim.equal! (201, sent) (answer.status, bodyText answer)
+
+
+expect! "a prediction without a score is refused"
+    answer =
+        Sim.request! (post "/predictions" "{\"matchId\":\"ned-fra\"}")
+
+    Sim.equal! 400 answer.status
+
+
+expect! "the points"
+    answer =
+        Sim.request! (Http.request Get "/scores")
+
+    Sim.equal! (200, "{\"exact\":3,\"winner\":1}") (answer.status, bodyText answer)
+
+
+post : Str -> Str -> Request
+post path body =
+    request =
+        Http.request Post path
+
+    { request | body = Str.toUtf8 body }
+
+
+-- The body of a response, as text.
+bodyText : Response -> Str
+bodyText response =
+    Str.fromUtf8 response.body
+        |> Result.withDefault "(not UTF-8)"

@@ -1,7 +1,7 @@
 #!/bin/sh
-# punk new: a new punk-lang app or package, with its agent instructions.
+# punk new: a new punk-lang app, package or workspace, with its agent instructions.
 #
-#     punk new <cli|server|tui|text|browser|package> <name> [<folder>]
+#     punk new <cli|server|tui|text|browser|package|workspace> <name> [<folder>]
 #     punk new server --db postgres|mongo <name> [<folder>]
 #
 # Makes <folder> (default: <name>) with:
@@ -23,6 +23,10 @@
 #   Dockerfile            (server) the app as a container image, for a
 #                         database that runs elsewhere (.dockerignore too)
 #   README.md, .gitignore
+#
+# For a workspace (ADR 0032): apps/server, apps/browser and libs/contract, each
+# with its punk.toml and src/, one punk.toml, README.md, AGENTS.md and
+# .claude/skills/ at the root, and empty infra/, tools/ and tests/.
 #
 # and makes it a git repository, when git is there and the folder is not
 # already in one.
@@ -46,6 +50,7 @@ usage: punk new <kind> <name> [<folder>]
               text    a pure text-to-text function as WebAssembly (no Rust needed)
               browser a web page: an Element app as WebAssembly (no Rust needed)
               package a library with a public API test (no Rust needed)
+              workspace  a server and a web page that share a library (needs Rust)
   <name>      lowercase letters, digits and -, such as notes or my-notes
   <folder>    where to make it (default: <name>)
   --db postgres  add Postgres wiring, migrations and database tests
@@ -61,8 +66,8 @@ kind=$1
 shift
 
 case "$kind" in
-    cli | server | tui | text | browser | package) ;;
-    *) die "unknown kind \"$kind\": give cli, server, tui, text, browser or package" ;;
+    cli | server | tui | text | browser | package | workspace) ;;
+    *) die "unknown kind \"$kind\": give cli, server, tui, text, browser, package or workspace" ;;
 esac
 case "${1:-}" in
     -h | --help | help) usage; exit 0 ;;
@@ -215,6 +220,86 @@ s|.*|$server_config|
         -e "s|App\.punk|$Name.punk|g" > "$2"
 }
 
+# Makes the new folder a git repository with its files added, and says so in
+# $made_git; not in a preview, without git, or inside another repository.
+make_git() {
+    made_git=""
+    if [ "${PUNK_SCAFFOLD_PREVIEW:-}" != 1 ] && command -v git > /dev/null && ! (cd "$folder" && git rev-parse --is-inside-work-tree > /dev/null 2>&1); then
+        (cd "$folder" && git init -q && git add -A)
+        made_git=" (a git repository, files added)"
+    fi
+}
+
+copy_skills() {
+    mkdir -p "$folder/.claude/skills"
+    # Without the trailing /: BSD cp (macOS) copies a dir/ as its contents.
+    for skill in "$share"/skills/*/; do
+        cp -R "${skill%/}" "$folder/.claude/skills/"
+    done
+}
+
+# A length as eight bytes, the highest first.
+u64() {
+    n=$1 bytes=
+    for _ in 1 2 3 4 5 6 7 8; do
+        bytes="\\$(printf '%03o' $((n % 256)))$bytes"
+        n=$((n / 256))
+    done
+    printf "$bytes"
+}
+
+# The hash of a library as `punk check --schema` records it (ADR 0032): its
+# files, given in the order of their paths, each after its length.
+library_sha256() {
+    (
+        cd "$1"
+        shift
+        for file; do
+            u64 ${#file}
+            printf '%s' "$file"
+            u64 $(($(wc -c < "$file")))
+            cat "$file"
+        done
+    ) | hash_stream
+}
+
+if [ "$kind" = workspace ]; then
+    starter=$here/workspace
+    # The apps are what `punk new server` and `punk new browser` make, with
+    # what belongs to the whole repository at the root only. The server's
+    # Dockerfile copies its own folder, which has no libs/: it isn't kept.
+    for member in server browser; do
+        PUNK_SCAFFOLD_PREVIEW=1 sh "$here/new.sh" "$member" "$member" "$folder/apps/$member" > /dev/null
+        for file in AGENTS.md README.md .claude .gitignore Dockerfile .dockerignore; do
+            rm -rf "$folder/apps/$member/$file"
+        done
+        fill "$starter/$member/punk.toml" "$folder/apps/$member/punk.toml"
+        for file in "$starter/$member"/src/*.punk; do
+            fill "$file" "$folder/apps/$member/src/$(basename "$file")"
+        done
+    done
+    contract=$folder/libs/contract
+    mkdir -p "$contract/src"
+    cp "$starter/contract/punk.toml" "$contract/punk.toml"
+    cp "$starter/contract/src/Prediction.punk" "$contract/src/Prediction.punk"
+    contract_sha256=$(library_sha256 "$contract" punk.toml src/Prediction.punk)
+    sed -e "s|@contract-sha256@|$contract_sha256|" -e "s|@punk-version@|$punk_version|" "$starter/server/capabilities.json" \
+        > "$folder/apps/server/.punk/capabilities.json"
+    fill "$starter/punk.toml" "$folder/punk.toml"
+    fill "$starter/README.md" "$folder/README.md"
+    fill "$share/templates/workspace/AGENTS.md" "$folder/AGENTS.md"
+    copy_skills
+    for dir in infra tools tests; do
+        mkdir -p "$folder/$dir"
+        : > "$folder/$dir/.gitkeep"
+    done
+    printf 'target/\n/apps/*/build/\n/apps/*/.punk/host/vendor\n' > "$folder/.gitignore"
+    make_git
+    echo "made $folder$made_git, a workspace with apps/server, apps/browser and libs/contract:"
+    echo "    cd $folder && punk check && punk test && punk build"
+    exit 0
+fi
+
 mkdir -p "$folder"
 if [ "$kind" = package ]; then
     mkdir -p "$folder/src" "$folder/test"
@@ -280,11 +365,7 @@ if [ "$kind" = server ] || [ "$kind" = tui ]; then
         (cd "$crate_dir" && RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo fmt > /dev/null 2>&1) || true
     fi
 fi
-mkdir -p "$folder/.claude/skills"
-# Without the trailing /: BSD cp (macOS) copies a dir/ as its contents.
-for skill in "$share"/skills/*/; do
-    cp -R "${skill%/}" "$folder/.claude/skills/"
-done
+copy_skills
 fill "$readme" "$folder/README.md"
 if [ "$kind" = server ]; then
     # Record the generated baseline after rustfmt has finished.
@@ -309,12 +390,7 @@ if [ -n "$vendor" ] && { [ "$kind" = server ] || [ "$kind" = tui ]; }; then
     printf '/.punk/host/vendor\n' >> "$folder/.gitignore"
 fi
 
-if [ "${PUNK_SCAFFOLD_PREVIEW:-}" != 1 ] && command -v git > /dev/null && ! (cd "$folder" && git rev-parse --is-inside-work-tree > /dev/null 2>&1); then
-    (cd "$folder" && git init -q && git add -A)
-    made_git=" (a git repository, files added)"
-else
-    made_git=""
-fi
+make_git
 
 case "$kind" in
     package) echo "made $folder$made_git, a punk package:" ;;

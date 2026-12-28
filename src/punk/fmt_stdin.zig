@@ -29,8 +29,8 @@ fn run(init: std.process.Init) !void {
     var input = std.Io.File.stdin().readerStreaming(init.io, &input_buffer);
     const source = try input.interface.allocRemaining(arena, source_limit);
 
-    var io = init.io;
-    const resolver = try punk.resolverFor(arena, path, .{ .ctx = &io, .read = readFile });
+    var disk: punk.Disk = .{ .io = init.io };
+    const resolver = try punk.resolverFor(arena, path, disk.reader(punk.Disk.ownVersion(arena, init.io)));
     var diag: punk.Diagnostic = .{};
     const output = punk.format.formatWith(arena, source, &diag, resolver) catch |err| switch (err) {
         error.OutOfMemory => return err,
@@ -43,11 +43,6 @@ fn run(init: std.process.Init) !void {
     var stdout = std.Io.File.stdout().writerStreaming(init.io, &output_buffer);
     try stdout.interface.writeAll(output);
     try stdout.interface.flush();
-}
-
-fn readFile(ctx: ?*anyopaque, allocator: std.mem.Allocator, path: []const u8) ?[]u8 {
-    const io: *const std.Io = @ptrCast(@alignCast(ctx.?));
-    return std.Io.Dir.cwd().readFileAlloc(io.*, path, allocator, source_limit) catch null;
 }
 
 fn usage() noreturn {

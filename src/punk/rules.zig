@@ -46,6 +46,7 @@
 //! | P803 | workspace package dependencies resolve to a bundled package or a package member of the same workspace (never an app or an outside path; standalone projects cannot depend on a workspace member by path) |
 //! | P804 | workspace member dependencies have no cycle |
 //! | P805 | workspace libraries have no platform imports, grants, or app entry points, directly or transitively |
+//! | P806 | the committed `.punk/capabilities.json` of a workspace app is what `punk check --schema` writes now, with the hash of each library it uses |
 //!
 //! P603 is a warning: `punk check` reports it and exits with 2, and the
 //! program still builds and runs. A build doesn't report it. P602 was a
@@ -92,6 +93,7 @@ pub const Rule = enum {
     workspace_dep,
     workspace_cycle,
     workspace_lib_purity,
+    stale_record,
 
     /// The rule's stable code, such as `P101`.
     pub fn code(r: Rule) []const u8 {
@@ -135,6 +137,7 @@ pub const Rule = enum {
             .workspace_dep => "P803",
             .workspace_cycle => "P804",
             .workspace_lib_purity => "P805",
+            .stale_record => "P806",
         };
     }
 };

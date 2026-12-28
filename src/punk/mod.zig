@@ -14,6 +14,8 @@ pub const project = @import("project.zig");
 /// Workspace discovery and validation (ADR 0032, #556).
 pub const workspace = @import("workspace.zig");
 pub const package_modules = @import("package_modules.zig");
+/// The files on disk as a `Reader`.
+pub const Disk = @import("disk.zig");
 
 pub const Interface = interface.Interface;
 
@@ -1180,6 +1182,13 @@ pub const CapabilitiesResult = struct {
     located: []const capabilities.Located = &.{},
 };
 
+/// What is wrong with the workspace that the file at `path` is in (P801-P805),
+/// for the commands that read files without the compiler's report.
+pub fn workspaceProblem(arena: std.mem.Allocator, path: []const u8, reader: Reader) std.mem.Allocator.Error!?workspace.Diagnostic {
+    const location = (try project.locate(arena, path, reader)) orelse return null;
+    return location.workspace_problem;
+}
+
 /// Where the app's `capabilities.json` is: in the `.punk/` folder of its
 /// project (ADR 0029 section 7), and where it was until then, next to the
 /// app's main file. For one release punk still reads the old place.
@@ -1282,7 +1291,9 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
     file.* = "";
     if (manifest) |text| {
         var problem: toml.Problem = .{ .line = 0, .message = "" };
-        const parsed = capabilities.parseManifest(arena, text, &problem) catch |err| switch (err) {
+        const location = try project.locate(arena, path, reader);
+        const member = if (location) |l| l.member else null;
+        const parsed = if (member) |m| m.manifest else capabilities.parseManifest(arena, text, &problem) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             // The build reports it (P502).
             error.Invalid => return .{
@@ -1293,7 +1304,8 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
                 .located = located.items,
             },
         };
-        const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), parsed.limits, parsed.http, parsed.packages, reader.punk_version, .{
+        const packages = if (member) |m| try workspace.recordedPackages(arena, m, reader) else parsed.packages;
+        const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), parsed.limits, parsed.http, packages, reader.punk_version, .{
             .server = if (std.mem.eql(u8, platform_name, "server") and (parsed.server_configured or parsed.postgres != null or parsed.mongo != null)) .{ .liveness = parsed.liveness, .readiness = parsed.readiness, .postgres = parsed.postgres != null, .mongo = parsed.mongo != null } else null,
             .http_secret_origins = if (std.mem.eql(u8, platform_name, "server")) parsed.http_secret_origins else &.{},
             .links = parsed.links,
@@ -1463,7 +1475,7 @@ pub fn appSource(arena: std.mem.Allocator, path: []const u8, src: []const u8, re
             try out.print(arena, ", {s}: \"", .{dep.name});
             switch (dep.kind) {
                 .bundled, .url => try out.appendSlice(arena, dep.target),
-                .workspace_package => try out.appendSlice(arena, try project.relativeFrom(arena, entry_dir, dep.target)),
+                .workspace_package => try out.appendSlice(arena, try workspace.specFrom(arena, reader, entry_dir, dep.target)),
             }
             try out.append(arena, '"');
         }

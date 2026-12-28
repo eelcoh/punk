@@ -182,7 +182,7 @@ pub const Workspace = struct {
     pub fn depSpecFrom(arena: Allocator, reader: mod.Reader, from_dir: []const u8, dep: ResolvedDep) Allocator.Error!?[]const u8 {
         return switch (dep.kind) {
             .url => dep.target,
-            .workspace_package => try project.relativeFrom(arena, from_dir, dep.target),
+            .workspace_package => try specFrom(arena, reader, from_dir, dep.target),
             .bundled => blk: {
                 const find = reader.platform orelse break :blk null;
                 const probe = try std.fs.path.join(arena, &.{ from_dir, "_" });
@@ -191,6 +191,138 @@ pub const Workspace = struct {
         };
     }
 };
+
+/// The relative path to a member's `main.roc` (absolute) from the folder
+/// `from_dir`, which is relative when the command got a relative path.
+pub fn specFrom(arena: Allocator, reader: mod.Reader, from_dir: []const u8, target: []const u8) Allocator.Error![]const u8 {
+    const from = if (std.fs.path.isAbsolute(target) and !std.fs.path.isAbsolute(from_dir)) try canonicalDir(arena, from_dir, reader) else from_dir;
+    return project.relativeFrom(arena, from, target);
+}
+
+/// The members in the order the commands of the root take them: in the order
+/// of the manifest, then `libs/` by name, but each after the libraries it
+/// uses. Every member is in it once.
+pub fn buildOrder(ws: *const Workspace, arena: Allocator) Allocator.Error![]const *const Member {
+    var out: std.ArrayList(*const Member) = .empty;
+    const seen = try arena.alloc(bool, ws.members.len);
+    @memset(seen, false);
+    for (ws.members, 0..) |_, i| try visitInOrder(ws, arena, i, seen, &out);
+    return out.items;
+}
+
+fn visitInOrder(ws: *const Workspace, arena: Allocator, i: usize, seen: []bool, out: *std.ArrayList(*const Member)) Allocator.Error!void {
+    if (seen[i]) return;
+    seen[i] = true;
+    for (ws.members[i].deps) |dep| {
+        const target = dep.target_member orelse continue;
+        try visitInOrder(ws, arena, memberIndex(ws, target) orelse continue, seen, out);
+    }
+    try out.append(arena, &ws.members[i]);
+}
+
+/// The packages of an app for its `capabilities.json`: those of its
+/// `[packages]`, then the workspace libraries that these use in turn, by
+/// their path. Each library has the hash of what is checked out now.
+pub fn recordedPackages(arena: Allocator, member: *const Member, reader: mod.Reader) Allocator.Error![]const capabilities.Package {
+    var out: std.ArrayList(capabilities.Package) = .empty;
+    var queue: std.ArrayList(*const Member) = .empty;
+    for (member.deps) |dep| {
+        const target = dep.target_member orelse {
+            try out.append(arena, .{ .name = dep.name, .source = dep.target, .implicit = dep.implicit, .line = dep.line });
+            continue;
+        };
+        try out.append(arena, .{ .name = dep.name, .source = dep.source, .line = dep.line, .local = try localOrigin(arena, target, reader) });
+        try queue.append(arena, target);
+    }
+    const direct = queue.items.len;
+    var i: usize = 0;
+    while (i < queue.items.len) : (i += 1) {
+        const lib = queue.items[i];
+        if (i >= direct) try out.append(arena, .{ .name = lib.id, .source = lib.id, .local = try localOrigin(arena, lib, reader) });
+        for (lib.deps) |dep| {
+            const target = dep.target_member orelse continue;
+            for (queue.items) |q| {
+                if (q == target) break;
+            } else try queue.append(arena, target);
+        }
+    }
+    return out.items;
+}
+
+fn localOrigin(arena: Allocator, member: *const Member, reader: mod.Reader) Allocator.Error!capabilities.LocalOrigin {
+    return .{ .path = member.id, .sha256 = try sourceHash(arena, member, reader) };
+}
+
+/// The SHA-256 of a library's manifest and sources (ADR 0032): the files in
+/// the order of their paths from the member's folder (UTF-8, with `/`), each
+/// as its path and its bytes, and before each of the two its length as an
+/// unsigned 64-bit big-endian integer. In hex.
+pub fn sourceHash(arena: Allocator, member: *const Member, reader: mod.Reader) Allocator.Error![]const u8 {
+    var hash = std.crypto.hash.sha2.Sha256.init(.{});
+    for (try sources(arena, member, reader)) |file| {
+        // The manifest was read when the workspace was loaded; a source that
+        // is gone since is one that changed.
+        const body = reader.read(reader.ctx, arena, try std.fs.path.join(arena, &.{ member.real_dir, file })) orelse "";
+        for ([_][]const u8{ file, body }) |part| {
+            var len: [8]u8 = undefined;
+            std.mem.writeInt(u64, &len, part.len, .big);
+            hash.update(&len);
+            hash.update(part);
+        }
+    }
+    var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
+    hash.final(&digest);
+    return arena.dupe(u8, &std.fmt.bytesToHex(digest, .lower));
+}
+
+/// The manifest and source files of a library, as sorted paths from its
+/// folder. Its `main.roc` is generated from the manifest, so it isn't one.
+fn sources(arena: Allocator, member: *const Member, reader: mod.Reader) Allocator.Error![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    try out.append(arena, capabilities.file_name);
+    const main_roc = try project.relativeFrom(arena, member.real_dir, member.main_roc_path);
+    for (try sourceFiles(arena, member, member.source_dir, reader)) |file| {
+        if (!std.mem.eql(u8, file, main_roc)) try out.append(arena, file);
+    }
+    std.mem.sort([]const u8, out.items, {}, strLessThan);
+    return out.items;
+}
+
+/// The `.punk` and `.roc` files in `dir` (absolute) and the folders below it,
+/// as sorted paths from the member's folder. Not in what a command or a tool
+/// made there (hidden folders, `build`, `target`, `node_modules`), a project
+/// of its own, or a folder that a link points to outside the member.
+pub fn sourceFiles(arena: Allocator, member: *const Member, dir: []const u8, reader: mod.Reader) Allocator.Error![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    try collectSources(arena, member, dir, reader, &seen, &out);
+    std.mem.sort([]const u8, out.items, {}, strLessThan);
+    return out.items;
+}
+
+fn collectSources(arena: Allocator, member: *const Member, dir: []const u8, reader: mod.Reader, seen: *std.StringHashMapUnmanaged(void), out: *std.ArrayList([]const u8)) Allocator.Error!void {
+    const list = reader.listDir orelse return;
+    const real = try canonicalDir(arena, dir, reader);
+    if (!project.within(real, member.real_dir)) return;
+    if ((try seen.getOrPut(arena, real)).found_existing) return;
+    const entries = list(reader.ctx, arena, dir) orelse return;
+    const own_project = !std.mem.eql(u8, real, member.real_dir) and for (entries) |entry| {
+        if (std.mem.eql(u8, entry, capabilities.file_name)) break true;
+    } else false;
+    if (own_project) return;
+    for (entries) |entry| {
+        if (std.mem.startsWith(u8, entry, ".")) continue;
+        const full = try std.fs.path.join(arena, &.{ dir, entry });
+        if (std.mem.endsWith(u8, entry, mod.extension) or std.mem.endsWith(u8, entry, ".roc")) {
+            try out.append(arena, try project.relativeFrom(arena, member.real_dir, full));
+            continue;
+        }
+        const generated = for ([_][]const u8{ "build", "target", "node_modules" }) |name| {
+            if (std.mem.eql(u8, entry, name)) break true;
+        } else false;
+        if (!generated) try collectSources(arena, member, full, reader, seen, out);
+    }
+}
 
 pub const LoadResult = union(enum) {
     workspace: *const Workspace,
@@ -205,10 +337,18 @@ fn strLessThan(_: void, a: []const u8, b: []const u8) bool {
     return std.mem.order(u8, a, b) == .lt;
 }
 
-/// Validates an exact release pin (`"dev"`, `"vMAJOR.MINOR.PATCH"`, or `"MAJOR.MINOR.PATCH"`).
+/// Validates an exact release pin: `"dev"`, `"vMAJOR.MINOR.PATCH"` or
+/// `"MAJOR.MINOR.PATCH"`, with the suffix of a prerelease if it has one
+/// (`"v0.2.0-rc.1"`).
 pub fn isValidPin(pin: []const u8) bool {
     if (std.mem.eql(u8, pin, "dev")) return true;
-    const text = if (std.mem.startsWith(u8, pin, "v")) pin[1..] else pin;
+    const full = if (std.mem.startsWith(u8, pin, "v")) pin[1..] else pin;
+    const dash = std.mem.findScalar(u8, full, '-') orelse full.len;
+    const text = full[0..dash];
+    if (dash < full.len) {
+        if (dash + 1 == full.len) return false;
+        for (full[dash + 1 ..]) |c| if (!std.ascii.isAlphanumeric(c) and c != '.' and c != '-') return false;
+    }
     var parts = std.mem.splitScalar(u8, text, '.');
     var count: usize = 0;
     while (parts.next()) |part| {
@@ -1388,4 +1528,62 @@ test "workspace: negative validation rules (P801-P805)" {
         try std.testing.expectEqualStrings("/solo/punk.toml", diag.file);
         try std.testing.expectEqual(@as(u32, 5), diag.line);
     }
+}
+
+test "workspace: a pin is one exact release" {
+    for ([_][]const u8{ "dev", "v0.1.12", "0.1.12", "v0.2.0-rc.1", "v0.0.0-1a2b3c4" }) |pin| try std.testing.expect(isValidPin(pin));
+    for ([_][]const u8{ "", "v0.1", "v0.1.x", ">=0.1.12", "v0.1.12-", "v0.1.12-a b", "v01.1.1", "latest" }) |pin| try std.testing.expect(!isValidPin(pin));
+    try std.testing.expect(!pinsMatch("v0.2.0-rc.1", "v0.2.0"));
+}
+
+test "workspace: members after the libraries they use, and what a record says of those" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var fs: FakeFs = .{
+        .files = &.{
+            .{ .path = "/ws/punk.toml", .content = "[workspace]\npunk = \"v0.1.12\"\nmembers = [\"apps/web\", \"apps/tool\"]\n" },
+            .{ .path = "/ws/apps/web/punk.toml", .content = "[app]\nplatform = \"browser\"\n\n[packages]\nContract = \"contract\"\n" },
+            .{ .path = "/ws/apps/tool/punk.toml", .content = "[app]\nplatform = \"cli\"\n" },
+            .{ .path = "/ws/libs/base/punk.toml", .content = "[package]\nexposes = [\"Base\"]\n" },
+            .{ .path = "/ws/libs/base/Base.punk", .content = "module Base exposing (x)\n" },
+            .{ .path = "/ws/libs/base/main.roc", .content = "generated" },
+            .{ .path = "/ws/libs/base/notes.md", .content = "no source" },
+            .{ .path = "/ws/libs/contract/punk.toml", .content = "[package]\nexposes = [\"C\"]\n\n[packages]\nBase = \"base\"\n" },
+            .{ .path = "/ws/libs/contract/C.punk", .content = "module C exposing (y)\n" },
+        },
+        .dirs = &.{
+            .{ .dir = "/ws/libs", .entries = &.{ "base", "contract" } },
+            .{ .dir = "/ws/libs/base", .entries = &.{ "Base.punk", "main.roc", "notes.md", "punk.toml" } },
+            .{ .dir = "/ws/libs/contract", .entries = &.{ "C.punk", "punk.toml" } },
+        },
+    };
+    const reader = fs.reader();
+    const ws = switch (try load(a, .{ .dir = "/ws", .text = fs.files[0].content }, reader)) {
+        .workspace => |w| w,
+        .problem => |d| {
+            std.debug.print("{s}\n", .{try d.format(a)});
+            return error.TestUnexpectedResult;
+        },
+    };
+    const order = try buildOrder(ws, a);
+    try std.testing.expectEqual(4, order.len);
+    for (order, [_][]const u8{ "libs/base", "libs/contract", "apps/web", "apps/tool" }) |m, id| try std.testing.expectEqualStrings(id, m.id);
+
+    // The app's record has the library it names, and the one behind that.
+    const packages = try recordedPackages(a, order[2], reader);
+    try std.testing.expectEqual(3, packages.len);
+    try std.testing.expectEqualStrings("Contract", packages[0].name);
+    try std.testing.expectEqualStrings("libs/contract", packages[0].local.?.path);
+    try std.testing.expect(packages[1].local == null);
+    try std.testing.expectEqualStrings("libs/base", packages[2].name);
+
+    // Base.punk comes before punk.toml, and main.roc and notes.md don't count.
+    const content = fs.files[3].content;
+    const text = "\x00\x00\x00\x00\x00\x00\x00\x09Base.punk" ++ "\x00\x00\x00\x00\x00\x00\x00\x19module Base exposing (x)\n" ++
+        "\x00\x00\x00\x00\x00\x00\x00\x09punk.toml" ++ "\x00\x00\x00\x00\x00\x00\x00\x1d";
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(try std.mem.concat(a, u8, &.{ text, content }), &digest, .{});
+    try std.testing.expectEqual(0x1d, content.len);
+    try std.testing.expectEqualStrings(&std.fmt.bytesToHex(digest, .lower), packages[2].local.?.sha256);
 }

@@ -1,0 +1,73 @@
+module Prediction exposing (Prediction, decoder, encode)
+
+import Json.Decode as D
+import Json.Encode as E
+
+
+{-| A predicted score, as the browser sends it and the server stores it.
+Both use these functions, so a field can't have two names.
+-}
+
+type alias Prediction =
+    { matchId : Str
+    , home : Int
+    , away : Int
+    }
+
+
+{-| A prediction as JSON text. -}
+encode : Prediction -> Str
+encode prediction =
+    E.object
+        [ ("matchId", E.string prediction.matchId)
+        , ("home", E.int prediction.home)
+        , ("away", E.int prediction.away)
+        ]
+        |> E.encode 0
+
+
+{-| Reads a prediction, and refuses a score below zero. -}
+decoder : D.Decoder Prediction
+decoder =
+    D.map3
+        (fn matchId home away = { matchId = matchId, home = home, away = away })
+        (D.field "matchId" D.string)
+        (D.field "home" goals)
+        (D.field "away" goals)
+
+
+goals : D.Decoder Int
+goals =
+    D.int
+        |> D.andThen
+            (fn n =
+                if n < 0 then
+                    D.fail "a score can't be below zero"
+
+                else
+                    D.succeed n
+            )
+
+
+sample : Prediction
+sample =
+    { matchId = "ned-fra", home = 2, away = 1 }
+
+
+-- What one app writes, the other reads.
+expect D.parse decoder (encode sample) == Ok sample
+
+
+-- JSON as an older browser sends it. Don't change this text along with the
+-- code: when this fails, so do the pages that people still have open.
+expect D.parse decoder "{\"matchId\":\"ned-fra\",\"home\":2,\"away\":1}" == Ok sample
+
+
+-- Input that is no prediction.
+expect Result.toMaybe (D.parse decoder "{\"matchId\":\"ned-fra\",\"home\":2}") == Nothing
+
+
+expect Result.toMaybe (D.parse decoder "{\"matchId\":\"ned-fra\",\"home\":-1,\"away\":1}") == Nothing
+
+
+expect Result.toMaybe (D.parse decoder "not JSON") == Nothing

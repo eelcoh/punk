@@ -36,6 +36,10 @@
 
 - [A web page that loads data](browser.md)
 
+# Several apps
+
+- [A server and a web page in one repository](workspace.md)
+
 # Reference
 
 - [Language reference](reference.md)

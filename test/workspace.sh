@@ -1,7 +1,9 @@
 #!/bin/sh
-# Workspaces step 1 (ADR 0032, #556): discovery, local packages in libs/,
+# Workspaces (ADR 0032). Step 1 (#556): discovery, local packages in libs/,
 # member check/test, unexposed module rejection (P703), and negative checks
-# for P801-P805 with expected codes and locations.
+# for P801-P805 with expected codes and locations. Step 2 (#557): the commands
+# at the root and in a member, and the record of local packages (P806).
+# `punk new workspace` itself is in test/new-workspace.sh.
 # Run from the repo root after `zig build`.
 set -eu
 
@@ -31,6 +33,32 @@ expect_err() {
     if [ -n "$file_needle" ]; then
         printf '%s' "$combined" | grep -qF "$file_needle" || fail "$label: expected file '$file_needle' in output, got: $combined"
     fi
+    # The root says the same. (The compiler's report wraps its lines.)
+    case "$dir" in
+        */apps/browser)
+            if (cd "$dir/../.." && "$punk" check > "$work/out" 2>&1); then fail "$label: punk check at the root passed"; fi
+            tr -s ' \n' ' ' < "$work/out" > "$work/flat"
+            for text in "$code" "$needle"; do
+                grep -qF "$text" "$work/flat" || fail "$label: expected '$text' at the root, got: $(cat "$work/out")"
+            done ;;
+    esac
+}
+
+# Runs `punk ARGS` in the folder $1, with both outputs in $work/out.
+ok() {
+    dir=$1
+    shift
+    (cd "$dir" && "$punk" "$@" > "$work/out" 2>&1) || fail "punk $* in $dir failed: $(cat "$work/out")"
+}
+
+not_ok() {
+    dir=$1
+    shift
+    if (cd "$dir" && "$punk" "$@" > "$work/out" 2>&1); then fail "punk $* in $dir passed: $(cat "$work/out")"; fi
+}
+
+says() {
+    grep -qF -- "$1" "$work/out" || fail "expected '$1', got: $(cat "$work/out")"
 }
 
 make_fixture() {
@@ -292,5 +320,184 @@ main! _ =
     Stdout.line! "hi"
 EOF
 expect_err "standalone to workspace edge" "$work/solo" src/Main.punk "P803" "standalone project cannot depend on a workspace member" "punk.toml"
+
+# 12. The commands at the root: every member, the libraries first, and each
+#     diagnostic with its member. The server has no host here, so what needs
+#     one (its simulations, its program) is in test/new-workspace.sh.
+ws="$work/root"
+make_fixture "$ws"
+mkdir -p "$ws/apps/tool/src" "$ws/libs/scoring" "$ws/infra" "$ws/apps/stray/src"
+cat > "$ws/punk.toml" <<'EOF'
+[workspace]
+punk = "dev"
+members = ["apps/tool", "apps/server", "apps/browser"]
+EOF
+printf '[app]\nplatform = "cli"\n\n[packages]\nScoring = "scoring"\n' > "$ws/apps/tool/punk.toml"
+cat > "$ws/apps/tool/src/Main.punk" <<'EOF'
+module Main exposing (main!)
+
+import Platform.Stdout as Stdout
+import Scoring.Points as Points
+
+
+main! : List Str => {}
+main! _ =
+    Stdout.line! (String.fromInt (Points.points 2))
+
+
+expect Points.points 1 == 3
+EOF
+printf '[package]\nexposes = ["Points", "Rules"]\n' > "$ws/libs/scoring/punk.toml"
+cat > "$ws/libs/scoring/Rules.punk" <<'EOF'
+module Rules exposing (exact)
+
+
+exact : Int
+exact =
+    3
+
+
+expect exact == 3
+EOF
+cat > "$ws/libs/scoring/Points.punk" <<'EOF'
+module Points exposing (points)
+
+import Rules
+
+
+points : Int -> Int
+points n =
+    n * Rules.exact
+
+
+expect points 2 == 6
+EOF
+# Nothing reads these: not a member, not a source.
+mkdir -p "$ws/apps/tool/build" "$ws/apps/tool/src/migrations"
+for file in infra/Broken.punk apps/stray/src/Main.punk apps/tool/build/Made.punk apps/tool/src/migrations/0001.punk; do
+    printf 'not  punk\n' > "$ws/$file"
+done
+
+ok "$ws" fmt
+ok "$ws" fmt --check
+not_ok "$ws" check
+says "apps/server/.punk/capabilities.json:1:1: P806: the record of what apps/server uses is missing"
+says "punk check failed in apps/server"
+ok "$ws" check --schema
+ok "$ws" check
+[ "$(grep '^── ' "$work/out" | tr '\n' ' ')" = "── libs/scoring ── apps/tool ── libs/contract ── apps/server ── apps/browser " ] || fail "wrong order: $(cat "$work/out")"
+ok "$ws" fix
+ok "$ws" fix --check
+
+# Every expect of a library runs once, also of the module that another imports.
+ok "$ws/libs/scoring" test
+says "All (2) tests passed"
+ok "$ws/libs/scoring" check
+ok "$ws/libs/scoring" build
+says "there is no program to build"
+ok "$ws/libs/scoring" check --schema
+ok "$ws/libs/scoring" check --schema punk.toml
+says "it has nothing to write"
+test ! -e "$ws/libs/scoring/main.roc" || fail "check --schema wrote the header of a workspace library"
+ok "$ws/apps/tool" check
+ok "$ws/apps/tool" test
+ok "$ws/apps/tool" build
+[ "$("$ws/apps/tool/build/tool")" = 6 ] || fail "the built tool doesn't say 6"
+not_ok "$ws" run
+says "cd apps/tool && punk run"
+not_ok "$ws/libs/scoring" run
+says "libs/scoring is a library"
+not_ok "$ws" check --json
+says "in the member's folder"
+
+# Without a file outside a workspace too.
+printf '[app]\nplatform = "cli"\n' > "$work/solo/punk.toml"
+sed 's/^main! : .*/main! : List Str => {}/' "$work/solo/src/Main.punk" > "$work/Main.punk"
+cp "$work/Main.punk" "$work/solo/src/Main.punk"
+ok "$work/solo" fmt
+ok "$work/solo" fmt --check
+ok "$work/solo" check
+ok "$work/solo" check --json
+says '"errors": 0'
+
+# 13. The record: the library's member path and the hash of ADR 0032, computed
+#     here on its own.
+record="$ws/apps/server/.punk/capabilities.json"
+library_hash() {
+    python3 - "$1" <<'EOF'
+import hashlib, os, sys
+
+root = os.fsencode(sys.argv[1])
+files = [os.path.relpath(os.path.join(d, f), root) for d, _, names in os.walk(root) for f in names]
+digest = hashlib.sha256()
+for path in sorted(f for f in files if f == b"punk.toml" or f.endswith(b".punk")):
+    with open(os.path.join(root, path), "rb") as source:
+        body = source.read()
+    for part in (path, body):
+        digest.update(len(part).to_bytes(8, "big") + part)
+print(digest.hexdigest())
+EOF
+}
+hash=$(library_hash "$ws/libs/contract")
+grep -qF "\"Contract\": { \"path\": \"libs/contract\", \"sha256\": \"$hash\" }" "$record" || fail "no path and hash ($hash) of the contract: $(cat "$record")"
+
+# A change in the library makes the record stale, for check and build, at the
+# root and in the server; a file that is no source doesn't.
+printf 'notes\n' > "$ws/libs/contract/notes.txt"
+ok "$ws" check
+printf '\n\n-- changed\n' >> "$ws/libs/contract/src/Internal.punk"
+for dir in "$ws" "$ws/apps/server"; do
+    for command in check build; do
+        not_ok "$dir" "$command"
+        says "P806: the record of what apps/server uses is from before a change in libs/contract"
+    done
+done
+ok "$ws/apps/browser" check
+ok "$ws/apps/server" check --schema
+ok "$ws" check
+grep -qF "$(library_hash "$ws/libs/contract")" "$record" || fail "check --schema kept the old hash"
+
+# A library behind a library is in the record too, by its path.
+printf '[app]\nplatform = "server"\n\n[packages]\nScoring = "scoring"\nContract = "contract"\n' > "$ws/apps/server/punk.toml"
+printf '[package]\nexposes = ["Points", "Rules"]\n\n[packages]\nBase = "base"\n' > "$ws/libs/scoring/punk.toml"
+mkdir "$ws/libs/base"
+printf '[package]\nexposes = ["Base"]\n' > "$ws/libs/base/punk.toml"
+printf 'module Base exposing (one)\n\n\none : Int\none =\n    1\n' > "$ws/libs/base/Base.punk"
+ok "$ws/apps/server" check --schema
+grep -qF "\"libs/base\": { \"path\": \"libs/base\", \"sha256\": \"$(library_hash "$ws/libs/base")\" }" "$record" || fail "the record misses libs/base: $(cat "$record")"
+
+# 14. A library that doesn't compile: its error once, with its path; the apps
+#     that use it are skipped and the others are checked.
+cp "$ws/libs/scoring/Rules.punk" "$work/Rules.punk"
+sed 's/^    3$/    "three"/' "$work/Rules.punk" > "$ws/libs/scoring/Rules.punk"
+not_ok "$ws" check
+says "libs/scoring/Rules.punk"
+says "skipped: libs/scoring, which it uses, has errors"
+says "for apps/browser/src/Main.punk"
+says "punk check failed in libs/scoring; skipped apps/tool, apps/server"
+cp "$work/Rules.punk" "$ws/libs/scoring/Rules.punk"
+
+# A failing test names its member, and the other members still run.
+sed 's/== 3$/== 4/' "$ws/apps/tool/src/Main.punk" > "$work/Main.punk"
+cp "$work/Main.punk" "$ws/apps/tool/src/Main.punk"
+not_ok "$ws" test
+says "apps/tool/src/Main.punk"
+says "── apps/browser"
+
+# 15. `punk fix` in an app leaves its library alone; at the root both change.
+ws="$work/fix"
+make_fixture "$ws"
+for file in libs/contract/src/Prediction.punk apps/browser/src/Main.punk; do
+    sed 's/^import Json.Decode as Decode$/import Json.Decode/; s/^import Platform.Element as Element$/import Platform.Element/' "$ws/$file" > "$work/Main.punk"
+    cp "$work/Main.punk" "$ws/$file"
+done
+not_ok "$ws" fix --check
+says "punk fix failed in libs/contract, apps/browser"
+(cd "$ws/apps/browser" && "$punk" fix > "$work/out" 2>&1) || fail "punk fix in the app failed: $(cat "$work/out")"
+grep -q '^import Json.Decode$' "$ws/libs/contract/src/Prediction.punk" || fail "punk fix in the app changed the library"
+ok "$ws" fix
+grep -q '^import Json.Decode as Decode$' "$ws/libs/contract/src/Prediction.punk" || fail "punk fix at the root left the library"
+grep -q '^import Platform.Element as Element$' "$ws/apps/browser/src/Main.punk" || fail "punk fix left the app"
+ok "$ws" fix --check
 
 echo "workspace.sh: ok"

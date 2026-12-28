@@ -35,8 +35,8 @@ pub fn format(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, path
         };
         var diag: punk.Diagnostic = .{};
         // The modules the file imports are read too, for the tables they bring.
-        var disk: Disk = .{ .io = io };
-        const resolver = try punk.resolverFor(arena, path, .{ .ctx = &disk, .read = Disk.read });
+        var disk: punk.Disk = .{ .io = io };
+        const resolver = try punk.resolverFor(arena, path, disk.reader(@import("vfs.zig").punkVersion(arena, io)));
         const out = punk.format.formatWith(arena, src, &diag, resolver) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.ParseError, error.Unsafe => {
@@ -66,16 +66,6 @@ pub fn format(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, path
     if (failed > 0 or unformatted > 0) return error.Failed;
 }
 
-/// Reads the files the translator asks for from disk.
-const Disk = struct {
-    io: std.Io,
-
-    fn read(ctx: ?*anyopaque, allocator: Allocator, path: []const u8) ?[]u8 {
-        const disk: *const Disk = @ptrCast(@alignCast(ctx.?));
-        return std.Io.Dir.cwd().readFileAlloc(disk.io, path, allocator, .limited(256 * 1024 * 1024)) catch null;
-    }
-};
-
 /// `punk check --schema app.punk`: brings the `schema.sql` next to the app
 /// up to date with the tables it declares, adding a version when they
 /// changed (src/punk/migrate.zig), and says what the new version does.
@@ -85,6 +75,24 @@ const Disk = struct {
 /// of its modules) writes its `main.roc` from the `[package]` of its
 /// `punk.toml`.
 pub fn checkSchema(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, path: []const u8) Failed!void {
+    {
+        var arena_state = std.heap.ArenaAllocator.init(gpa);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        var disk: punk.Disk = .{ .io = io };
+        if (try punk.project.locate(arena, path, disk.reader(@import("vfs.zig").punkVersion(arena, io)))) |location| {
+            if (location.workspace_problem) |problem| {
+                try stderr.print("{s}\n", .{try problem.format(arena)});
+                return error.Failed;
+            }
+            // Its header is made as it is read (ADR 0032), and a library has
+            // no record: a file here would only go out of date.
+            if (location.member) |member| if (member.kind == .package) {
+                try stdout.print("{s} is a library of a workspace: it has nothing to write\n", .{member.id});
+                return;
+            };
+        }
+    }
     const base = std.fs.path.basename(path);
     if (std.mem.eql(u8, base, punk.manifest_name) or std.mem.eql(u8, base, punk.package_main_name)) {
         if (!try writePackage(gpa, io, stdout, stderr, path, true)) {
@@ -106,11 +114,11 @@ fn writePackage(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, pa
     const arena = arena_state.allocator();
     const cwd = std.Io.Dir.cwd();
     const dir = std.fs.path.dirname(path) orelse ".";
-    var disk: Disk = .{ .io = io };
+    var disk: punk.Disk = .{ .io = io };
     const found: punk.ProjectFile = if (std.mem.eql(u8, std.fs.path.basename(path), punk.manifest_name))
         .{ .dir = dir, .text = cwd.readFileAlloc(io, path, arena, .limited(1024 * 1024)) catch return false }
     else
-        punk.nearestManifest(.{ .ctx = &disk, .read = Disk.read }, arena, dir) orelse return false;
+        punk.nearestManifest(disk.reader(@import("vfs.zig").punkVersion(arena, io)), arena, dir) orelse return false;
     const manifest_path = try std.fs.path.join(arena, &.{ found.dir, punk.manifest_name });
     const header = switch (try punk.packageMain(arena, found.text) orelse return false) {
         .header => |h| h,
@@ -159,8 +167,8 @@ fn writeCapabilities(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Write
         try stderr.print("{s}: cannot read: {s}\n", .{ path, @errorName(err) });
         return error.Failed;
     };
-    var disk: Disk = .{ .io = io };
-    const reader: punk.Reader = .{ .ctx = &disk, .read = Disk.read, .punk_version = @import("vfs.zig").punkVersion(arena, io) };
+    var disk: punk.Disk = .{ .io = io };
+    const reader: punk.Reader = disk.reader(@import("vfs.zig").punkVersion(arena, io));
     if (!try punk.isAppAt(arena, path, src, reader)) return;
     const dir = std.fs.path.dirname(path) orelse ".";
     const manifest_dir = (try punk.manifestDirForApp(arena, path, reader)) orelse dir;
@@ -245,8 +253,8 @@ fn writeSchema(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, pat
     };
     var diag: punk.Diagnostic = .{};
     // The modules the app imports are read from disk, for their tables.
-    var disk: Disk = .{ .io = io };
-    const reader: punk.Reader = .{ .ctx = &disk, .read = Disk.read };
+    var disk: punk.Disk = .{ .io = io };
+    const reader: punk.Reader = disk.reader(@import("vfs.zig").punkVersion(arena, io));
     const result = punk.schemaAt(arena, path, src, existing, &diag, reader) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.ParseError => {

@@ -36,6 +36,9 @@ case "$platform" in
         echo "OK: $platform projects need only punk."
         exit 0 ;;
     server | tui) ;;
+    workspace)
+        echo "punk $mode: this is the root of a workspace; run it in the folder of an app" >&2
+        exit 2 ;;
     *)
         echo "punk $mode: unsupported project platform $platform" >&2
         exit 2 ;;

@@ -24,8 +24,9 @@ Everything not listed there works as in Elm.
 | Command | What it does |
 |---------|--------------|
 | `punk check --json app.punk` | Type-check without building. Problems as JSON on stdout (see "Errors"). Exit code 1 when there are errors. Fast (under a second). |
+| `punk check` | The same for the project of this folder, with the problems as text (`--json` works here too). At the root of a workspace: every member (see "Workspaces"). |
 | `punk check --uses [--json] [app.punk]` | The place (file, line, column) of each use of a capability: what `.punk/capabilities.json` lists per module. Without a file: the app of `punk.toml`. |
-| `punk fmt app.punk ...` | Lay files out in the one canonical form. `--check` only lists files that are not formatted. |
+| `punk fmt [app.punk ...]` | Lay files out in the one canonical form: those you name, or all of the project of this folder. `--check` only lists files that are not formatted. |
 | `punk fix [app.punk]` | Apply every fix that `punk check --json` marks `machineApplicable` (such as the `as` of an import, P602) in the app and the modules it imports, then format the changed files. It only changes files inside the current directory. Without a file: the app of `punk.toml`, or each module a package exposes. |
 | `punk fix --check [app.punk]` | Change nothing; exit with 1 if `punk fix` would change something or code of an older release is left (P502, P601, P602, P603). For CI after an upgrade, next to `punk check`, which it doesn't replace (a type error passes it). |
 | `punk fmt --stdin --path app.punk` | Format stdin to stdout, resolving imports relative to `app.punk` and leaving it untouched. |
@@ -42,6 +43,7 @@ Everything not listed there works as in Elm.
 | `punk new text greeter` | A text module: one pure `run : Str -> Str` as WebAssembly, with a JavaScript loader. |
 | `punk new browser hello` | A browser app: an `Element` page (a small form) as WebAssembly, served as static files. |
 | `punk new package my-library` | A new library with a package manifest, a starter module, an API test and agent instructions. |
+| `punk new workspace pool` | One repository with a server, a browser app and the library with the JSON they share. |
 
 Work in this loop: write the file, `punk fmt` it, `punk check --json` it, fix
 the first problem, repeat; then run it. Fix problems from the top: a later one
@@ -604,6 +606,51 @@ For an app with a `punk.toml` at the same level, use
 `Library = "my-library/src/main.roc"` under `[packages]`. Either form can
 use the bundle's URL.
 
+### Workspaces
+
+Apps that share code are members of one workspace
+([ADR 0032](https://github.com/eelcoh/punk/blob/main/docs/adr/0032-workspaces.md)).
+`punk new workspace pool` makes `apps/server`, `apps/browser` and
+`libs/contract`. The root `punk.toml` has only this table:
+
+```toml
+[workspace]
+punk = "v0.1.13"                            # the exact release, for all members
+members = ["apps/server", "apps/browser"]   # the apps
+```
+
+Each folder in `libs/` whose `punk.toml` has a `[package]` is a member by
+itself, and the name of the folder is the name of the package. An app or
+another library uses it by that name:
+
+```toml
+[packages]
+Contract = "contract"      # libs/contract: import Contract.Prediction as Prediction
+```
+
+- A library lists `Json = "json"` itself when it needs it. It has no
+  `Platform` imports and no `[capabilities]` (P805), and no `main.roc` to
+  write or commit.
+- Put the types that apps send each other in a library with their encoder
+  and decoder, and test a round trip, a fixed JSON text and wrong input.
+  Rows of the database and the model of a page stay in their app.
+- At the root, `punk check`, `build`, `test`, `fmt` and `fix` go through
+  every member in the order of `members`, the libraries before the apps that
+  use them, and fail when one fails. A line `── apps/server` comes before
+  what a member says, and an app is skipped when its library doesn't
+  compile. In the folder of a member they do that member. `punk run` and
+  `punk check --json` are for one app: use them in its folder.
+- `punk build` checks a library, and makes no program for it. For a server
+  or tui app the root's `punk test` runs the `expect`s as well as the tests
+  of its host. The tests of an app include the `expect`s of the libraries it
+  uses.
+- `.punk/capabilities.json` records a library as `{ "path":
+  "libs/contract", "sha256": "..." }`, the hash of its `punk.toml` and
+  sources. After a change in `libs/`, `punk check` and `punk build` stop
+  with P806 until `punk check --schema` has written the new one, so the
+  change shows in the review of each server that uses it. At the root
+  `punk check --schema` does this for every app that keeps a record.
+
 ## Differences from Elm
 
 | Elm | punk |
@@ -727,6 +774,7 @@ types), and then for every definition too. A syntax error the parser finds
 | `P803` | workspace dependency error (unknown bare name, relative path outside workspace or not targeting a package member, standalone path edge into a workspace member, or dependency on an app) |
 | `P804` | dependency cycle between workspace members: break the cycle by moving shared code into a library both depend on |
 | `P805` | workspace library purity error: a library under `libs/` has platform imports, grants/capabilities or an `app` entry point, directly or transitively |
+| `P806` | the committed `.punk/capabilities.json` of a workspace app is missing or is from before a change in its code or in a library it uses. Run `punk check --schema` in the app or at the root, and commit the change |
 | `roc/<title>` | a problem the type checker found, such as `roc/type-mismatch`, `roc/name-not-in-scope`, `roc/missing-method` |
 
 `fix` is null, or a change that fixes the problem when there is exactly one

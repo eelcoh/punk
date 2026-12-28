@@ -19,4 +19,6 @@ Some things to try next:
   with the `punk-port-api` agent skill.
 
 Next in this tutorial: [a terminal app](tui.md) on the `tui` platform, and
-[a web page](browser.md) on the `browser` platform.
+[a web page](browser.md) on the `browser` platform. When they belong
+together, put them [in one repository](workspace.md) with the code they
+share.

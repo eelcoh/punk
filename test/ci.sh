@@ -218,6 +218,8 @@ run_new() {
     ensure_cli_host
     # A new app per platform, made with `punk new`.
     sh test/new.sh
+    # A workspace, from the root and from each member (ADR 0032, #557).
+    sh test/new-workspace.sh
     python3 test/health.py
 }
 

@@ -812,6 +812,7 @@ types), and then for every definition too. A syntax error the parser finds
 | `P505` | there is a `capabilities.json` in both places: `.punk/capabilities.json` and the old one next to the app. Delete the old one (or run `punk check --schema`) |
 | `P506` | the compiler could not render the app's Postgres queries. Check the installed renderer and run `punk review --queries` to inspect the manifest |
 | `P507` | an explicit app route collides with a host probe path: rename the route, or set a different `[server] liveness` or `readiness` path in `punk.toml` |
+| `P508` | app code calls an internal platform building block (`Cmd.fetch`, `Cmd.ask`, `Cmd.zone`, `Cmd.page`, `Cmd.work`, `Sub.every`, `Sub.onFragment`, `Mongo.runFind!`) directly: use the platform module that wraps it (`Http`, `Storage`, `Time.here`, `Nav`, `Command`, `Clock.every`, `Mongo.all!`/`first!`) |
 | `P601` | the module imports the tui platform's `View`, which was removed in v0.1.11. Write the view as an `Element msg` with `Platform.Element`; the message says what each `View` function becomes |
 | `P602` | the file calls an import by its last part (`Element.text`) without `as`. Write `import Platform.Element as Element`; the fix does it, and `punk fix` does it for the whole app |
 | `P603` | a warning: `capabilities.json` is in its old place next to the app. Run `punk check --schema`, which moves it to `.punk/capabilities.json`; the old place stops working in the next release |
@@ -897,7 +898,7 @@ main = "src/Main.punk" # default; the module that exposes what the platform want
 Tokens = "https://github.com/eelcoh/punk-jwt/releases/download/v0.2.0/B9WchNmg7SMa1pnS2ZRR41QCuuBW5jgJvWUoe7fVCnwr.tar.zst"
 
 [capabilities]        # only what is on: anything not listed is denied
-clock = true          # Clock, Uuid.generate!
+clock = true          # Clock, Time.now!, Time.here, Uuid.generate!
 random = true         # Random, Uuid.generate!
 log = true            # Log
 kv = true             # Kv

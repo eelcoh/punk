@@ -734,6 +734,118 @@ check_scaffold_lock add-db-mongo
 "$punk" new server --db postgres pg-smoke
 (cd pg-smoke && "$punk" test)
 
+# A table of two words (#571): the migration, the grants and the queries agree
+# on its name in the database, and the app's own role can use it.
+(
+    cd pg-smoke
+    echo 'matchResults = ["read", "insert", "delete"]' > "$work/two-words"
+    sed -i.bak "/^\[capabilities\.postgres\]/r $work/two-words" punk.toml
+    rm -f punk.toml.bak
+    cat > src/Main.punk <<'EOF'
+module Main exposing (Settings, main)
+
+import Platform.Config as Config
+import Platform.Db as Db
+import Platform.Http as Http exposing [Request, Response]
+import Platform.Postgres as Postgres
+import Platform.Row as Row
+import Platform.Sim as Sim exposing [Simulation]
+import Platform.Sql as Sql
+
+
+main =
+    { settings = Config.succeed {}, handle! = handle! }
+
+
+type alias Settings =
+    {}
+
+
+type alias MatchResult =
+    { matchId : Str, homeGoals : Int }
+
+
+table matchResults : MatchResult
+    key matchId
+    read everyone
+    insert everyone
+    update nobody
+    delete everyone
+
+
+handle! : Settings -> Request => Response
+handle! _ req =
+    case (Http.method req, Http.segments req) of
+        (Post, ["results", id]) ->
+            added =
+                Db.run! (Db.insert { matchId = id, homeGoals = 3 } matchResults)
+
+            Http.json (if Result.isOk added then 201 else 503) ""
+
+        (Get, ["results"]) ->
+            goals (Db.run! (matchResults |> Db.map .homeGoals |> Db.all))
+
+        (Get, ["sql"]) ->
+            Sql.query "SELECT home_goals FROM match_results" []
+                |> Postgres.rows! (Row.field "home_goals" Row.int)
+                |> goals
+
+        (Delete, ["results", id]) ->
+            removed =
+                matchResults
+                    |> Db.filter (fn row = row.matchId == id)
+                    |> Db.delete
+                    |> Db.run!
+
+            Http.json (if removed == Ok 1 then 204 else 503) ""
+
+        _ ->
+            Http.problem 404 "not found"
+
+
+goals : Result (List Int) _ -> Response
+goals found =
+    case found of
+        Ok all ->
+            Http.json 200 (String.join "," (List.map String.fromInt all))
+
+        Err _ ->
+            Http.problem 503 "storage unavailable"
+
+
+testSettings : List (Str, Str)
+testSettings =
+    []
+
+
+expect! "a table of two words is written, read and emptied"
+    Sim.equal! (201, "") (send! Post "/results/a")
+    Sim.equal! (200, "3") (send! Get "/results")
+    Sim.equal! (200, "3") (send! Get "/sql")
+    Sim.equal! (204, "") (send! Delete "/results/a")
+    Sim.equal! (200, "") (send! Get "/results")
+
+
+send! method path =
+    answer =
+        Sim.request! (Http.request method path)
+
+    ( answer.status
+    , Str.fromUtf8 answer.body |> Result.withDefault "(not UTF-8)"
+    )
+
+
+simulations : List Simulation
+simulations =
+    []
+EOF
+    "$punk" fmt src/Main.punk
+    "$punk" check --schema src/Main.punk
+    grep -q '^CREATE TABLE match_results (' src/schema.sql
+    grep -qF '"match_results": ["read", "insert", "delete"]' .punk/capabilities.json
+    "$punk" test
+)
+
 "$punk" new server --db postgres my-notes
 check_scaffold_lock my-notes
 doctor_reports_rust my-notes

@@ -4,7 +4,14 @@
 
 ### Server
 
+- **Hermit outbound HTTP deadlines and capacity ([#331](https://github.com/eelcoh/punk/issues/331)).** Connect, I/O and socket cleanup now share the caller's absolute deadline. An application client allows eight unfinished exchanges across its clones; when all slots remain occupied, `HttpErr.code` is `"busy"` rather than `"timeout"`. OTLP export has a separate single slot, so a stalled collector does not consume application capacity.
+
 - **Liveness and readiness probes ([#502](https://github.com/eelcoh/punk/issues/502)).** `/livez` and `/readyz` are now reserved by the host: an app that served either path must move its route or set `[server] liveness` / `readiness` in `punk.toml`. After updating the host dependency, projects created before this release answer the probes, but do not get the startup gate until their `.punk/host/src/main.rs` follows the new scaffold.
+
+### Fixes
+
+- **`{ name }` is a record with one field, and `Just`, `Ok` and `Err` are functions ([#575](https://github.com/eelcoh/punk/issues/575)).** A record of one field written by its name (`Label { name }`) was read as the value `name`, and `List.map Just xs` or `D.map Just D.string` gave a type mismatch. Both compile now, as in Elm. `Ok ()` and a tag of your own type with `()` as its value work too.
+- **A Postgres table with a name of two words works ([#571](https://github.com/eelcoh/punk/issues/571)).** `table matchResults` is `match_results` in the database, but `.punk/capabilities.json` kept the name of the program, so the GRANTs failed with 42P01 ("relation does not exist") at the first start. `punk check --schema` now writes the name in the database there, also under `uses` and in `punk check --uses` and `punk review`. A committed `.punk/capabilities.json` of an app with such a table changes the next time you run it; `punk.toml` keeps the program's names. Two tables whose names are the same in the database (`matchResults` and `match_results`) are now an error that says so (P401, in `punk.toml` P502), and `migrate matchResults from match_results` no longer renames the table to itself.
 
 ### Tooling
 

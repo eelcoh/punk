@@ -449,7 +449,7 @@ test "records" {
     ,
         \\person = { name: "Sam", age: 32, is_admin: False }
         \\older = { ..person, age: person.age + 1 }
-        \\make = |name, age| { name, age }
+        \\make = |name, age| { name: name, age: age }
         \\get_name = |{ name, .. }| name
         \\
     );
@@ -3681,6 +3681,109 @@ test "migrations: renaming and removing a table" {
         };
         try has(diag.message, c.msg);
     }
+}
+
+const match_results =
+    \\type alias MatchResult =
+    \\    { matchId : Str
+    \\    , homeGoals : Int
+    \\    }
+    \\
+    \\table matchResults : MatchResult
+    \\    key matchId
+    \\    read everyone
+    \\    insert everyone
+    \\    update nobody
+    \\    delete everyone
+    \\
+;
+
+test "a table of two words has one name in the database (#571)" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const app = "app [main!] { pf: platform \"p.roc\" }\n\nimport pf.Db\nimport pf.Sql\n\n" ++ match_results ++
+        \\
+        \\all = matchResults |> Db.all
+        \\
+        \\add r = Db.insert r matchResults
+        \\
+        \\clear = Sql.query "DELETE FROM match_results" []
+        \\
+    ;
+    const sources = Files{ .entries = &.{.{ "app/main.punk", app }} };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&sources)), .read = Files.read };
+    var diag: punk.Diagnostic = .{};
+    var file: []const u8 = "";
+    const schema = (try mod.schemaAt(a, "app/main.punk", app, null, &diag, reader)).sql;
+    const found = try mod.capabilitiesAt(a, "app/main.punk", app, null, &diag, &file, reader);
+    const doc = (try std.json.parseFromSlice(std.json.Value, a, found.json, .{})).value.object;
+
+    // Every table the host grants rights on is one that schema.sql makes
+    // and that the queries name.
+    const granted = doc.get("capabilities").?.object.get("postgres").?.object;
+    try std.testing.expectEqual(@as(usize, 1), granted.count());
+    for (granted.keys()) |table| {
+        try std.testing.expect(std.mem.find(u8, schema, try std.fmt.allocPrint(a, "CREATE TABLE {s} (\n", .{table})) != null);
+        try std.testing.expect(doc.get("postgres_schema").?.object.contains(table));
+    }
+    try std.testing.expectEqual(@as(usize, 3), granted.get("match_results").?.array.items.len);
+    for (doc.get("postgres_query_ir").?.array.items) |query| try std.testing.expect(std.mem.find(u8, query.string, "\"table\":\"match_results\"") != null);
+    try std.testing.expect(doc.get("uses").?.object.contains("postgres match_results read"));
+    try std.testing.expect(std.mem.find(u8, found.json, "matchResults") == null);
+
+    // punk.toml names the table as the program does, and is compared by the
+    // name in the database.
+    try std.testing.expect(std.mem.find(u8, found.starter.?, "\nmatchResults = [\"read\", \"insert\", \"delete\"]\n") != null);
+    for ([_][]const u8{ found.starter.?, "[capabilities.postgres]\nmatch_results = [\"read\", \"insert\", \"delete\"]\n" }) |manifest| {
+        const with = Files{ .entries = &.{ .{ "app/main.punk", app }, .{ "app/schema.sql", schema }, .{ "app/punk.toml", manifest } } };
+        const with_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&with)), .read = Files.read };
+        _ = try mod.toRocWith(a, "app/main.punk", app, with_reader);
+        try std.testing.expectEqual(@as(usize, 0), (try mod.capabilitiesAt(a, "app/main.punk", app, manifest, &diag, &file, with_reader)).unused.len);
+    }
+}
+
+test "two tables with one name in the database are an error (P401, P502)" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const message = "P401: the tables 'matchResults' and 'match_results' of this program are both named match_results in the database: give one of them another name";
+    const second = try std.mem.replaceOwned(u8, a, match_results[std.mem.find(u8, match_results, "table ").?..], "matchResults", "match_results");
+
+    // In one module.
+    const both = try std.mem.concat(a, u8, &.{ match_results, "\n", second });
+    var diag: punk.Diagnostic = .{};
+    try std.testing.expectError(error.ParseError, punk.schema(a, both, null, &diag));
+    try std.testing.expectEqualStrings(message, diag.message);
+    try std.testing.expectEqual(@as(u32, 13), diag.line);
+
+    // In two modules, with the same columns.
+    const app = "app [main!] { pf: platform \"p.roc\" }\n\nimport A\nimport B\n\nmain! _ = Ok {}\n";
+    const sources = Files{ .entries = &.{
+        .{ "app/A.punk", "module A exposing (matchResults)\n\n" ++ match_results },
+        .{ "app/B.punk", try std.mem.concat(a, u8, &.{ "module B exposing (match_results)\n\n", match_results[0..std.mem.find(u8, match_results, "table ").?], second }) },
+        .{ "app/main.punk", app },
+    } };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&sources)), .read = Files.read };
+    diag = .{};
+    try std.testing.expectError(error.ParseError, mod.schemaAt(a, "app/main.punk", app, null, &diag, reader));
+    try std.testing.expectEqualStrings(message, diag.message);
+
+    // And in punk.toml.
+    var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
+    try std.testing.expectError(error.Invalid, @import("capabilities.zig").parseManifest(a, "[capabilities.postgres]\nmatchResults = [\"read\"]\nmatch_results = [\"read\"]\n", &problem));
+    try std.testing.expectEqual(@as(usize, 3), problem.line);
+}
+
+test "a table respelled with the same name in the database isn't renamed there (#571)" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const v1 = try schemaOf(a, try std.mem.replaceOwned(u8, a, match_results, "matchResults", "match_results"), null);
+    const v2 = try schemaOf(a, match_results ++ "\nmigrate matchResults from match_results\n", v1);
+    try std.testing.expect(std.mem.find(u8, v2[v1.len..], "-- table matchResults : ") != null);
+    try std.testing.expect(std.mem.find(u8, v2[v1.len..], "RENAME") == null);
+    try std.testing.expectEqualStrings(v2, try schemaOf(a, match_results, v2));
 }
 
 test "rules: migrations (P405)" {
@@ -7464,6 +7567,42 @@ test "a tag given fewer values than it takes is a closure (#413)" {
     }
 }
 
+test "Just, Ok and Err as functions, by symbol (#575)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = Files{ .entries = &.{
+        .{ "app/Status.punk", "module Status exposing (Status(..))\n\ntype Status\n    = Ok\n    | Bad Int\n" },
+    } };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+    const header = "app [main!] { pf: platform \"p.roc\" }\n\n";
+    const app = header ++ "justs =\n    List.map Just [ 1 ]\n\noks =\n    [ 1 ] |> List.map Ok\n\nerrs =\n    List.map Err [ 1 ]\n\nfull =\n    Just (Ok 1)\n\nunit =\n    Ok ()\n";
+    const out = try mod.toRocWith(a, "app/main.punk", app, reader);
+    try expectHas(out, "justs = List.map([1], |punk_t1| Just(punk_t1))");
+    try expectHas(out, "List.map([1], |punk_t1| Ok(punk_t1))");
+    try expectHas(out, "errs = List.map([1], |punk_t1| Err(punk_t1))");
+    try expectHas(out, "full = Just(Ok(1))");
+    try expectHas(out, "unit = Ok({})");
+    // A type's own `Ok` without a value stays that, declared here or
+    // exposed by an import.
+    const own = try mod.toRocWith(a, "app/main.punk", header ++ "type Status\n    = Ok\n    | Bad Int\n\nstatus : Status\nstatus =\n    Ok\n", reader);
+    try expectHas(own, "status = Ok\n");
+    const imported = try mod.toRocWith(a, "app/main.punk", header ++ "import Status exposing (Status(..))\n\nstatus : Status\nstatus =\n    Ok\n", reader);
+    try expectHas(imported, "status = Ok\n");
+}
+
+test "a record field written by its name is written out in Roc (#575)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: punk.Diagnostic = .{};
+    const out = try punk.translate(a, "type Label\n    = Label { name : Str }\n\nlabel name =\n    Label { name }\n\nalone name =\n    { name }\n\nnested name =\n    [ ( { name }, Just { name } ) ]\n\nupdated r name =\n    { r | name }\n", &diag);
+    try expectHas(out, "label = |name| Label({ name: name })");
+    try expectHas(out, "alone = |name| { name: name }");
+    try expectHas(out, "[({ name: name }, Just({ name: name }))]");
+    try expectHas(out, "{ ..r, name: name }");
+}
+
 test "modules: an imported tag passed as a function (ADR 0029, #343)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -7800,7 +7939,7 @@ test "a field named expect needs its value or type" {
     }
     // Any name Roc reserves gets the `_`, a value too, so puns stay puns.
     const puns = try punk.translate(a, "make match =\n    { match }\n\nread { match } =\n    match\n\nnear where =\n    or = where + 1\n    or\n", &diag);
-    inline for (.{ "make = |match_| { match_ }", "read = |{ match_, .. }| match_", "near = |where_|", "or_ = where_ + 1" }) |part| {
+    inline for (.{ "make = |match_| { match_: match_ }", "read = |{ match_, .. }| match_", "near = |where_|", "or_ = where_ + 1" }) |part| {
         if (std.mem.find(u8, puns, part) == null) {
             std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ part, puns });
             return error.TestUnexpectedResult;

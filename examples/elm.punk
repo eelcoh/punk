@@ -21,6 +21,8 @@ main! _ =
     Stdout.line! "toInt: ${showMaybe (String.toInt "42")} ${showMaybe (String.toInt "x")}"
     Stdout.line! "default: ${String.fromInt (Maybe.withDefault 0 (List.maximum [4, 9, 2]))}"
     Stdout.line! "field: ${String.fromInt (ops.combine 1 2)} ${String.fromInt ((withOffset 10).combine 1 2)}"
+    Stdout.line! "tags: ${Str.inspect (List.map Just [1, 2])} ${Str.inspect (List.map Ok ["a"])} ${Str.inspect (List.map Err ["b"])}"
+    Stdout.line! "shorthand: ${Str.inspect (label "a")} ${Str.inspect (named "b")} ${Str.inspect (nested "c")}"
 
 
 -- A function in a record field is called like any other function.
@@ -32,6 +34,35 @@ ops =
 withOffset : Int -> { combine : Int -> Int -> Int }
 withOffset k =
     { combine = fn a b = a + b + k }
+
+
+type Label
+    = Label { name : Str }
+
+
+-- `{ name }` is `{ name = name }`, also with one field.
+label : Str -> Label
+label name =
+    Label { name }
+
+
+named : Str -> { name : Str }
+named name =
+    { name }
+
+
+nested : Str -> List (Int, Maybe { name : Str })
+nested name =
+    [(1, Just { name })]
+
+
+expect List.map Just [1] == [Just 1]
+
+
+expect label "a" == Label { name = "a" }
+
+
+expect nested "a" == [(1, Just { name = "a" })]
 
 
 showMaybe : Maybe Int -> Str

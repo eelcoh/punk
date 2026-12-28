@@ -50,6 +50,35 @@ send. Response JSON nesting is bounded before parsing. Errors never contain
 the response, endpoint or authentication values. Export bypasses application
 HTTP instrumentation to avoid recursively tracing itself.
 
+## Hermit deadlines
+
+The vendored Hermit kernel does not implement `SO_RCVTIMEO` or `SO_SNDTIMEO`.
+Its TCP connect waits even with `O_NONBLOCK`; closing a socket also waits for
+the peer. Hermit therefore runs each complete authorized HTTP exchange,
+including socket cleanup, in a lazy helper. Connected read/write and rustls
+I/O use nonblocking polling with the same absolute deadline, sleeping at most
+1 ms between attempts. Native socket timeouts and TLS verification are unchanged.
+
+The application's `Client` has a fixed pool of **eight** unfinished exchanges,
+shared by all its clones. Concurrent app requests can call different upstreams
+without serializing behind one slow peer. A full pool returns `code = "busy"`
+with a fixed capacity message immediately; an expired deadline still returns
+`timeout`. No helper is spawned and no work is queued for a rejected call.
+OTLP has a separate, single-slot pool because its own exporter is sequential;
+a stuck collector does not consume any application slot.
+
+A bounded result channel lets each caller return by its absolute deadline.
+A permit stays with an unfinished exchange, including socket cleanup, after
+its caller times out or drops. Kernel calls cannot be cancelled. A stuck helper,
+socket and owned request may remain until the kernel returns; late results are
+discarded and the slot becomes available automatically. OTLP's retained request
+is bounded by the payload/header limits above. A stalled peer can suppress later
+exports from that transport; an application loses only the occupied slot unless
+all eight are stuck. Dropping the owner never joins helpers, which retain only
+the pool's permit state, not a `Client` or receiver. No helper is created for an
+unused client or disabled telemetry. Keep this pool small: the 1 ms polling
+interval can wake roughly 1000 times per second per stalled exchange.
+
 ## Validation and integration status
 
 From the repository root:
@@ -59,6 +88,8 @@ cargo test --locked --manifest-path platforms/server/http/Cargo.toml
 cargo clippy --locked --all-targets --all-features --manifest-path platforms/server/http/Cargo.toml -- -D warnings
 cargo build --locked --features otel --manifest-path platforms/server/http/Cargo.toml --target x86_64-unknown-hermit
 sh test/telemetry-collector.sh
+# Requires QEMU, the production secret helper and pinned warn-level loader:
+sh test/hermit-telemetry.sh
 ```
 
 Ordinary unit tests compile the adapter even without the feature, so the existing
@@ -68,7 +99,15 @@ DNS answers, bounds, header injection, exact paths, pinned connections, redirect
 refusal, deadlines, TLS failure and OTLP partial rejection. Host CI supplies a
 fresh CA/server certificate to the existing positive TLS credential test and
 runs the worker/adapter against the pinned official Collector, verifying decoded
-traces, metrics and absence of authentication values from its logs.
+traces, metrics and absence of authentication values from its logs. Hermit CI
+also boots the real worker/transport against that Collector. It loads auth via
+the existing one-shot secret channel, verifies a stalled response returns
+within budget, and proves repeated sends neither wait for socket cleanup nor
+open more connections. Native unit tests separately cover late-result disposal,
+recovery, shared pool saturation and slot recovery, nonblocking I/O, and dropping
+an owner during blocked socket cleanup. The actual Hermit fixture requires two
+concurrent exchanges on clones of one application Client to finish; neither
+receives a response until both have connected.
 
 `cargo ambit report` in this directory refreshes the committed default-feature
 attack-surface report, which remains unchanged. The pinned report tool does not

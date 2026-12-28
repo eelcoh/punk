@@ -199,7 +199,7 @@ total =
 | lists | `[1, 2, 3]`, `xs ++ ys` |
 | tuples | `(1, "a")`; fields `.0`, `.1`: `pair.0`, `List.map .0 pairs` |
 | records | `{ name = "Ann", age = 7 }`, `person.name`, `.name` (accessor function), update `{ person | age = 8 }`, field punning `{ name, age }` |
-| tags | `Red`, `Circle 2.0`, `Ok 1`, `Err (BadLine line)`, `Just x`, `Nothing` |
+| tags | `Red`, `Circle 2.0`, `Ok 1`, `Err (BadLine line)`, `Just x`, `Nothing`; a tag with values is a function (`List.map Just xs`) |
 | unit | `()` (argument of `main!` and other effects with no input), `{}` (empty record, the result of an effect such as `Stdout.line!`) |
 
 ### Operators
@@ -753,7 +753,7 @@ types), and then for every definition too. A syntax error the parser finds
 | `P303` | the SQL of `Sql.query` names a table the module doesn't declare or a column it doesn't have, gives a parameter of another type than its column (`hits > $1` wants `Sql.int`), or the list doesn't have `$1` up to the last parameter; or the SQL changes settings or the role (`SET`, `RESET`, `set_config`, `DO`, `'punk.user_id'`) |
 | `P302` | a Mongo collection or field name (`Mongo.collection`, `Filter.*`, `Update.*`, `Mongo.sortBy`, `Mongo.lookup`, `Mongo.group`, `Mongo.sum`, ...) is not a string literal, or is empty or starts with `$` |
 | `P304` | `Mongo.index`/`Mongo.unique`/`Mongo.validate` outside the declaration of a collection at the top of a module, the same collection declared in two modules (the error names both), a field list that isn't literal names, a decoder punk can't read for a validator, or indexes and validators that differ from the app's `mongo.json`: run `punk check --schema` |
-| `P401` | a `table` declaration: its row type is not a record of storable columns, its key is not a column, or a policy line is missing |
+| `P401` | a `table` declaration: its row type is not a record of storable columns, its key is not a column, a policy line is missing, or two tables have one name in the database (`matchResults` and `match_results`) |
 | `P402` | a query that can't run in the database: not a pipeline from a table to `Db.all`/`first`/`update`/`delete`, or a function the database can't run |
 | `P403` | a query uses a column the table doesn't have, or a value of the wrong type |
 | `P404` | a query does what the table's policy forbids (`delete nobody`), or `Db.runAs!` where no policy looks at the user |
@@ -776,6 +776,11 @@ types), and then for every definition too. A syntax error the parser finds
 | `P707` | the imports go round in a circle (A imports B, which imports A): move what both need into a module of its own |
 | `P708` | a lowercase name without a module in front is not defined: not a local name, not at the top of the module, not in an import's `exposing` list, and not one of Elm's basics (`identity`, `max`, `toInt`). Often a typo: when exactly one name in scope is close, the fix changes it. Tags are not checked (Roc has structural tags), and neither is a module with an import that exposes everything (`exposing (..)`) |
 | `P709` | a local name hides a top-level name or an exposed import (shadowing): rename the local one; the fix does it |
+| `P801` | workspace layout or membership error (missing, duplicate, nested or escaping member, nested workspace, bundled-name collision in `libs/`, root manifest with extra tables, or member not having exactly one of `[app]` and `[package]`) |
+| `P802` | `[workspace].punk` is missing or not an exact release pin, a member overrides it, or the compiler version does not match it |
+| `P803` | workspace dependency error (unknown bare name, relative path outside workspace or not targeting a package member, standalone path edge into a workspace member, or dependency on an app) |
+| `P804` | dependency cycle between workspace members: break the cycle by moving shared code into a library both depend on |
+| `P805` | workspace library purity error: a library under `libs/` has platform imports, grants/capabilities or an `app` entry point, directly or transitively |
 | `roc/<title>` | a problem the type checker found, such as `roc/type-mismatch`, `roc/name-not-in-scope`, `roc/missing-method` |
 
 `fix` is null, or a change that fixes the problem when there is exactly one
@@ -854,7 +859,7 @@ files = "read"        # "read" (File.read!, File.read, File.list) or "write"
 "books.copy" = { progress = true, serial = true }
 
 [capabilities.postgres]          # Db.run!, Sql.query, Postgres
-notes = ["read", "insert", "delete"]
+notes = ["read", "insert", "delete"]  # a table as the program names it
 
 [capabilities.mongo]             # Mongo
 collections = ["links"]
@@ -868,6 +873,8 @@ request-body = "1Mi"    # maximum HTTP request body
 
 `punk check --schema app.punk` writes `.punk/capabilities.json` in the
 project (commit it): what the program uses now, per capability by module.
+A table is there by its name in the database, as in `schema.sql`: `table
+matchResults` is `match_results`.
 `punk check --uses [--json]` prints the place (file, line, column) of each
 use. A `capabilities.json` next to the app is the old place: `punk check`
 warns (P603), it is an error when both exist (P505), and `--schema` moves
@@ -1083,6 +1090,15 @@ Secret.fromText : Str -> Secret -- only in expect/expect! tests (P105); import P
 ```
 
 #### Outbound HTTP with credentials
+
+`HttpClient.HttpErr` carries a `code` and a `message`. Codes are
+`not_allowed` (origin not granted or no client configured), `ssrf` (blocked
+address), `invalid_request` (malformed URL, method or header), `timeout`
+(deadline expired), `too_large` (response limit exceeded), and `network`
+(DNS, TCP, TLS or HTTP protocol error). On Hermit, `busy` means all eight
+outbound exchange slots shared by the application's client are still occupied.
+A slow upstream occupies one slot until its kernel operation and socket cleanup
+finish, even if the caller has timed out. OTLP export has a separate slot.
 
 Import `Platform.HttpClient as HttpClient` in a server app and read the
 credential with a named decoder such as `Config.secret "API_KEY"`. Pass

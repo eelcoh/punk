@@ -47,3 +47,8 @@ cid=$("$engine" run --rm -d --name "$name" --security-opt label=disable \
 address=$("$engine" port "$cid" 4318/tcp)
 python3 -I test/telemetry-collector.py "$engine" "$cid" "$address" "$work/traces.json" \
     "$work/metrics.json" "$work/overflow.json"
+
+if [ -n "${PUNK_TELEMETRY_HERMIT_FIXTURE:-}" ]; then
+    python3 -I test/telemetry-hermit.py "$engine" "$cid" "$address" \
+        "${HERMIT_LOADER:?}" "$PUNK_TELEMETRY_HERMIT_FIXTURE" "${PUNK_SECRETS:?}"
+fi

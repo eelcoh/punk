@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-cli-host`, for x86_64-unknown-linux-gnu
 
-30 crates ship: 0 from this workspace, 30 from outside it with 719,928 lines of Rust. 7 more run at build time.
+30 crates ship: 0 from this workspace, 30 from outside it with 719,949 lines of Rust. 7 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -20,7 +20,7 @@ What each program built here contains, and what runs while it's built. Generated
 | ambit-caps-std | 0.1.0 | git github.com/eelcoh/ambit | 73 |  | - |
 | ambit-cli | 0.1.0 | git github.com/eelcoh/ambit | 236 |  | - |
 | ambit-cli-native | 0.1.0 | git github.com/eelcoh/ambit | 53 |  | - |
-| ambit-lockdown | 0.1.0 | git github.com/eelcoh/ambit | 438 |  | - |
+| ambit-lockdown | 0.1.0 | git github.com/eelcoh/ambit | 459 |  | - |
 | ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 | unsafe | - |
 | bitflags | 2.13.2 | crates.io | 3,131 | unsafe | - |
 | cap-primitives | 4.0.3 | crates.io | 10,312 | unsafe | env, process |

@@ -8,14 +8,14 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-mongo`, for x86_64-unknown-linux-gnu
 
-158 crates ship: 0 from this workspace, 158 from outside it with 1,195,226 lines of Rust. 33 more run at build time.
+158 crates ship: 0 from this workspace, 158 from outside it with 1,195,301 lines of Rust. 33 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
 | ahash | 0.8.12 | crates.io | 3,426 | unsafe | env |
 | ambit-caps | 0.1.0 | git github.com/eelcoh/ambit | 73 |  | - |
 | ambit-caps-dir | 0.1.0 | git github.com/eelcoh/ambit | 285 |  | - |
-| ambit-lockdown | 0.1.0 | git github.com/eelcoh/ambit | 438 |  | - |
+| ambit-lockdown | 0.1.0 | git github.com/eelcoh/ambit | 459 |  | - |
 | ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 | unsafe | - |
 | ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,942 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
@@ -101,7 +101,7 @@ What each program built here contains, and what runs while it's built. Generated
 | ppv-lite86 | 0.2.21 | crates.io | 3,642 | unsafe | - |
 | prefix-trie | 0.8.4 | crates.io | 11,805 | unsafe | - |
 | proc-macro2 | 1.0.107 | crates.io | 5,596 | unsafe | env, fs, process, terminate |
-| punk-server | 0.1.0 | path | 7,135 | unsafe | - |
+| punk-server | 0.1.0 | path | 7,189 | unsafe | - |
 | quote | 1.0.47 | crates.io | 2,439 |  | env, process |
 | radium | 0.7.0 | crates.io | 1,156 |  | env |
 | rand | 0.10.4 | crates.io | 9,528 | unsafe | - |

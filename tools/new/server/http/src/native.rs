@@ -19,6 +19,11 @@ pub fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    // Block SIGTERM before any thread is spawned so sigwait catches it.
+    let shutdown = Shutdown::new();
+    let sigterm_shutdown = shutdown.clone();
+    punk_server::shutdown::on_sigterm(move || sigterm_shutdown.trigger())?;
+
     let host: IpAddr = std::env::var("HOST")
         .unwrap_or_else(|_| "127.0.0.1".into())
         .parse()
@@ -38,9 +43,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let server_addr = listen.addr;
     let startup = punk_server::health::Startup::new(@crate@::CAPABILITIES)?;
     let pending = startup.clone();
-    let shutdown = Shutdown::new();
-    let sigterm_shutdown = shutdown.clone();
-    punk_server::shutdown::on_sigterm(move || sigterm_shutdown.trigger())?;
     let server = std::thread::Builder::new()
         .name("http-startup".into())
         .spawn(move || -> Result<(), String> {

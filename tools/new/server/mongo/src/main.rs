@@ -33,6 +33,11 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    // Block SIGTERM before Mongo::connect starts tokio runtime threads so sigwait catches it.
+    let shutdown = Shutdown::new();
+    let sigterm_shutdown = shutdown.clone();
+    punk_server::shutdown::on_sigterm(move || sigterm_shutdown.trigger())?;
+
     let setting = |name: &str, default: &str| std::env::var(name).unwrap_or(default.to_owned());
     let url = setting("MONGO_URL", DEFAULT_URL);
     let database = setting("MONGO_DATABASE", DEFAULT_DATABASE);
@@ -59,9 +64,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let startup = punk_server::health::Startup::new(@crate@::CAPABILITIES)?;
     let pending = startup.clone();
     let server_database = mongo.clone();
-    let shutdown = Shutdown::new();
-    let sigterm_shutdown = shutdown.clone();
-    punk_server::shutdown::on_sigterm(move || sigterm_shutdown.trigger())?;
     let server = std::thread::Builder::new()
         .name("http-startup".into())
         .spawn(move || -> Result<(), String> {

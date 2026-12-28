@@ -51,6 +51,11 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(not(target_os = "hermit"))]
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    // Block SIGTERM before any client, runtime, or worker thread is spawned so sigwait catches it.
+    let shutdown = Shutdown::new();
+    let sigterm_shutdown = shutdown.clone();
+    punk_server::shutdown::on_sigterm(move || sigterm_shutdown.trigger())?;
+
     let setting = |name: &str, default: &str| std::env::var(name).unwrap_or(default.to_owned());
     let url = setting("DATABASE_URL", APP_URL);
     let owner_url = setting("DATABASE_OWNER_URL", OWNER_URL);
@@ -95,9 +100,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let startup = punk_server::health::Startup::new(@crate@::CAPABILITIES)?;
     let pending = startup.clone();
     let server_database = database.clone();
-    let shutdown = Shutdown::new();
-    let sigterm_shutdown = shutdown.clone();
-    punk_server::shutdown::on_sigterm(move || sigterm_shutdown.trigger())?;
     let server = std::thread::Builder::new()
         .name("http-startup".into())
         .spawn(move || -> Result<(), String> {

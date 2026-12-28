@@ -8,13 +8,13 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-render-query` (punk-server-postgres, for x86_64-unknown-linux-gnu)
 
-88 crates ship: 0 from this workspace, 88 from outside it with 649,814 lines of Rust. 13 more run at build time.
+88 crates ship: 0 from this workspace, 88 from outside it with 649,889 lines of Rust. 13 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
 | ambit-caps | 0.1.0 | git github.com/eelcoh/ambit | 73 |  | - |
 | ambit-caps-dir | 0.1.0 | git github.com/eelcoh/ambit | 285 |  | - |
-| ambit-lockdown | 0.1.0 | git github.com/eelcoh/ambit | 438 |  | - |
+| ambit-lockdown | 0.1.0 | git github.com/eelcoh/ambit | 459 |  | - |
 | ambit-roc-abi | 0.1.0 | git github.com/eelcoh/ambit | 3,128 | unsafe | - |
 | ambit-roc-microvm | 0.1.0 | git github.com/eelcoh/ambit | 1,942 | unsafe | - |
 | ambit-server | 0.1.0 | git github.com/eelcoh/ambit | 11 |  | - |
@@ -63,7 +63,7 @@ What each program built here contains, and what runs while it's built. Generated
 | postgres | 0.19.14 | crates.io | 2,766 | unsafe | - |
 | postgres-protocol | 0.6.12 | crates.io | 3,018 |  | - |
 | postgres-types | 0.2.14 | crates.io | 3,751 |  | - |
-| punk-server | 0.1.0 | path | 7,135 | unsafe | - |
+| punk-server | 0.1.0 | path | 7,189 | unsafe | - |
 | rand | 0.10.4 | crates.io | 9,528 | unsafe | - |
 | rand_core | 0.10.1 | crates.io | 992 |  | - |
 | ring | 0.17.14 | crates.io | 22,730 | unsafe | env, fs, process |
@@ -119,7 +119,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-render-query` (punk-server-postgres, for x86_64-unknown-hermit)
 
-79 crates ship: 0 from this workspace, 79 from outside it with 607,126 lines of Rust. 11 more run at build time.
+79 crates ship: 0 from this workspace, 79 from outside it with 607,180 lines of Rust. 11 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -170,7 +170,7 @@ What each program built here contains, and what runs while it's built. Generated
 | postgres | 0.19.14 | crates.io | 2,766 | unsafe | - |
 | postgres-protocol | 0.6.12 | crates.io | 3,018 |  | - |
 | postgres-types | 0.2.14 | crates.io | 3,751 |  | - |
-| punk-server | 0.1.0 | path | 7,135 | unsafe | - |
+| punk-server | 0.1.0 | path | 7,189 | unsafe | - |
 | rand | 0.10.4 | crates.io | 9,528 | unsafe | - |
 | rand_core | 0.10.1 | crates.io | 992 |  | - |
 | ring | 0.17.14 | crates.io | 22,730 | unsafe | env, fs, process |

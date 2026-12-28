@@ -1,12 +1,17 @@
 # punk's CI.
 #
 # - changes: classifies a PR by changed paths (dorny/paths-filter); pushes to
-#   `main` and scheduled/manual runs always run everything.
+#   `main` and scheduled/manual runs always run everything (the nightly cron
+#   runs only `prebuilt-macos`).
 # - build: builds the compiler (Roc, pinned in build.zig.zon, with punk's seam)
 #   once with a shared Zig build cache and uploads zig-out/ as an artifact.
 # - compiler / hosts / examples / new / hermit / container / linux-arm: parallel
 #   test stages using the compiler artifact (or building on ARM) and a shared
 #   Cargo target cache, starting Postgres and Mongo only where needed.
+# - prebuilt-macos: Apple Silicon prebuilt server host smoke test. Runs on PRs
+#   only when its own path filter matches (never on unrelated CI or workflow
+#   changes), on every push to `main`, on the nightly macOS cron, and on the
+#   twice-monthly/manual full runs.
 # - memcheck: runs compiled punk apps (TUI simulations, the catalog, the
 #   shortener and the server ABI test) under valgrind (test/memcheck.sh), on
 #   PRs that touch the Roc pin, the translator, src/punk/roc/ or a platform,
@@ -15,7 +20,8 @@
 # - ambit: runs `cargo ambit check` (fmt, clippy, tests, cackle.toml, and
 #   attack-surface.md) on host crates under platforms/ (no compiler build or DB).
 # - ci-ok: always-reporting gate job (fails if any needed job fails or is
-#   cancelled; succeeds when jobs are skipped by the path filter).
+#   cancelled; succeeds when jobs are skipped by the path filter, and on PRs
+#   when `prebuilt-macos` is cancelled before acquiring a macOS runner).
 # - upstream: on the 1st and 15th of each month (and by hand), merge
 #   roc-lang/roc's main into eelcoh/roc's `punkroc` branch (Roc with the
 #   places that call punk's seam), run the same tests with that Roc, and
@@ -33,13 +39,14 @@ on:
     branches: [main]
   schedule:
     - cron: '23 5 1,15 * *'
+    - cron: '11 4 * * *'
   workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: punk-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: punk-${{ github.event_name }}-${{ github.event_name == 'schedule' && github.event.schedule || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -59,6 +66,7 @@ jobs:
       ambit: ${{ steps.plan.outputs.ambit }}
       linux-arm: ${{ steps.plan.outputs.linux-arm }}
       prebuilt-server: ${{ steps.plan.outputs.prebuilt-server }}
+      prebuilt-macos: ${{ steps.plan.outputs.prebuilt-macos }}
       memcheck: ${{ steps.plan.outputs.memcheck }}
       release-linux: ${{ steps.plan.outputs.release-linux }}
     steps:
@@ -75,6 +83,7 @@ jobs:
             ci:
               - '.github/workflows/punk.yml'
               - '.github/actions/**'
+              - '.github/scripts/**'
               - 'test/*.sh'
             compiler:
               - 'src/**'
@@ -132,6 +141,17 @@ jobs:
               - 'bench/server-host/**'
               - 'test/fixtures/postgres-smoke/**'
               - 'tools/release/punk.sh'
+            prebuilt-macos:
+              - 'bench/server-host/macos.sh'
+              - 'bench/server-host/prepare.py'
+              - 'tools/new/prebuilt-server.sh'
+              - 'tools/new/build.rs'
+              - 'tools/new/server/http/**'
+              - 'tools/new/server/server/**'
+              - 'platforms/server/main.roc'
+              - 'platforms/server/**/Cargo.lock'
+              - 'platforms/server/**/rust-toolchain.toml'
+              - 'test/fixtures/postgres-smoke/**'
             memcheck:
               - 'build.zig.zon'
               # The translator and the emitters it calls (query.zig, ...) write the Roc that runs.
@@ -162,6 +182,7 @@ jobs:
         id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule || '' }}
           F_RELEASE_LINUX: ${{ steps.filter.outputs.release-linux || 'false' }}
           F_CI: ${{ steps.filter.outputs.ci || 'false' }}
           F_COMPILER: ${{ steps.filter.outputs.compiler || 'false' }}
@@ -172,26 +193,12 @@ jobs:
           F_NEW: ${{ steps.filter.outputs.new || 'false' }}
           F_HERMIT: ${{ steps.filter.outputs.hermit || 'false' }}
           F_PREBUILT_SERVER: ${{ steps.filter.outputs.prebuilt-server || 'false' }}
+          F_PREBUILT_MACOS: ${{ steps.filter.outputs.prebuilt-macos || 'false' }}
           F_CONTAINER: ${{ steps.filter.outputs.container || 'false' }}
           F_MEMCHECK: ${{ steps.filter.outputs.memcheck || 'false' }}
         run: |
-          if [ "$EVENT_NAME" != "pull_request" ] || [ "$F_CI" = "true" ]; then
-            compiler=true
-            hosts=true
-            examples=true
-            new=true
-            hermit=true
-            container=true
-            ambit=true
-          elif [ "$F_COMPILER" = "true" ]; then
-            compiler=true
-            hosts=true
-            examples=true
-            new=true
-            hermit=true
-            container=true
-            ambit=$F_AMBIT
-          else
+          if [ "$EVENT_NAME" = "schedule" ] && [ "$SCHEDULE" = "11 4 * * *" ]; then
+            build=false
             compiler=false
             hosts=false
             examples=false
@@ -199,57 +206,96 @@ jobs:
             hermit=false
             container=false
             ambit=false
-            if [ "$F_GOLDEN" = "true" ] || [ "$F_HOSTS" = "true" ] || [ "$F_EXAMPLES" = "true" ]; then
+            linux_arm=false
+            prebuilt_server=false
+            prebuilt_macos=true
+            memcheck=false
+            release_linux=false
+          else
+            if [ "$EVENT_NAME" != "pull_request" ] || [ "$F_CI" = "true" ]; then
               compiler=true
-            fi
-            if [ "$F_HOSTS" = "true" ]; then
               hosts=true
               examples=true
               new=true
-            fi
-            if [ "$F_AMBIT" = "true" ]; then
-              ambit=true
-            fi
-            if [ "$F_EXAMPLES" = "true" ]; then
-              examples=true
-            fi
-            if [ "$F_NEW" = "true" ]; then
-              new=true
-            fi
-            if [ "$F_HERMIT" = "true" ]; then
               hermit=true
-            fi
-            if [ "$F_CONTAINER" = "true" ]; then
               container=true
+              ambit=true
+            elif [ "$F_COMPILER" = "true" ]; then
+              compiler=true
+              hosts=true
+              examples=true
+              new=true
+              hermit=true
+              container=true
+              ambit=$F_AMBIT
+            else
+              compiler=false
+              hosts=false
+              examples=false
+              new=false
+              hermit=false
+              container=false
+              ambit=false
+              if [ "$F_GOLDEN" = "true" ] || [ "$F_HOSTS" = "true" ] || [ "$F_EXAMPLES" = "true" ]; then
+                compiler=true
+              fi
+              if [ "$F_HOSTS" = "true" ]; then
+                hosts=true
+                examples=true
+                new=true
+              fi
+              if [ "$F_AMBIT" = "true" ]; then
+                ambit=true
+              fi
+              if [ "$F_EXAMPLES" = "true" ]; then
+                examples=true
+              fi
+              if [ "$F_NEW" = "true" ]; then
+                new=true
+              fi
+              if [ "$F_HERMIT" = "true" ]; then
+                hermit=true
+              fi
+              if [ "$F_CONTAINER" = "true" ]; then
+                container=true
+              fi
             fi
-          fi
-          # Valgrind (test/memcheck.sh): not on every PR, only on what can
-          # change the memory behaviour of compiled apps.
-          memcheck=$F_MEMCHECK
-          if [ "$EVENT_NAME" != "pull_request" ] || [ "$F_CI" = "true" ]; then
-            memcheck=true
-          fi
-          # Two uncached ReleaseSafe builds: validate release changes on PRs
-          # and periodically, rather than repeating them on every main push.
-          case "$EVENT_NAME" in
-            pull_request)
-              release_linux=$F_RELEASE_LINUX
-              if [ "$F_CI" = "true" ]; then release_linux=true; fi
-              ;;
-            schedule | workflow_dispatch) release_linux=true ;;
-            *) release_linux=false ;;
-          esac
-          build=false
-          if [ "$compiler" = "true" ] || [ "$hosts" = "true" ] || [ "$examples" = "true" ] || [ "$new" = "true" ] || [ "$hermit" = "true" ] || [ "$container" = "true" ] || [ "$memcheck" = "true" ]; then
-            build=true
-          fi
-          prebuilt_server=$F_PREBUILT_SERVER
-          if [ "$F_CI" = "true" ] || [ "$EVENT_NAME" = "schedule" ]; then
-            prebuilt_server=true
-          fi
-          linux_arm=false
-          if [ "$compiler" = "true" ] || [ "$hosts" = "true" ] || [ "$new" = "true" ] || [ "$prebuilt_server" = "true" ]; then
-            linux_arm=true
+            # Valgrind (test/memcheck.sh): not on every PR, only on what can
+            # change the memory behaviour of compiled apps.
+            memcheck=$F_MEMCHECK
+            if [ "$EVENT_NAME" != "pull_request" ] || [ "$F_CI" = "true" ]; then
+              memcheck=true
+            fi
+            # Two uncached ReleaseSafe builds: validate release changes on PRs
+            # and periodically, rather than repeating them on every main push.
+            case "$EVENT_NAME" in
+              pull_request)
+                release_linux=$F_RELEASE_LINUX
+                if [ "$F_CI" = "true" ]; then release_linux=true; fi
+                ;;
+              schedule | workflow_dispatch) release_linux=true ;;
+              *) release_linux=false ;;
+            esac
+            build=false
+            if [ "$compiler" = "true" ] || [ "$hosts" = "true" ] || [ "$examples" = "true" ] || [ "$new" = "true" ] || [ "$hermit" = "true" ] || [ "$container" = "true" ] || [ "$memcheck" = "true" ]; then
+              build=true
+            fi
+            prebuilt_server=$F_PREBUILT_SERVER
+            if [ "$F_CI" = "true" ] || [ "$EVENT_NAME" = "schedule" ]; then
+              prebuilt_server=true
+            fi
+            # macOS runners are scarce: on PRs, run prebuilt-macos only when its
+            # own path filter matches (never forced by general CI/workflow edits).
+            # Always run it on pushes to main, scheduled runs, and manual runs.
+            if [ "$EVENT_NAME" = "pull_request" ]; then
+              prebuilt_macos=$F_PREBUILT_MACOS
+            else
+              prebuilt_macos=true
+            fi
+            linux_arm=false
+            if [ "$compiler" = "true" ] || [ "$hosts" = "true" ] || [ "$new" = "true" ] || [ "$prebuilt_server" = "true" ]; then
+              linux_arm=true
+            fi
           fi
           {
             echo "build=$build"
@@ -262,10 +308,17 @@ jobs:
             echo "ambit=$ambit"
             echo "linux-arm=$linux_arm"
             echo "prebuilt-server=$prebuilt_server"
+            echo "prebuilt-macos=$prebuilt_macos"
             echo "memcheck=$memcheck"
             echo "release-linux=$release_linux"
           } >> "$GITHUB_OUTPUT"
-          echo "Plan: build=$build compiler=$compiler hosts=$hosts examples=$examples new=$new hermit=$hermit container=$container ambit=$ambit linux-arm=$linux_arm prebuilt-server=$prebuilt_server memcheck=$memcheck"
+          echo "Plan: build=$build compiler=$compiler hosts=$hosts examples=$examples new=$new hermit=$hermit container=$container ambit=$ambit linux-arm=$linux_arm prebuilt-server=$prebuilt_server prebuilt-macos=$prebuilt_macos memcheck=$memcheck"
+      - name: Checkout for CI script tests
+        if: (github.event_name != 'pull_request' && !(github.event_name == 'schedule' && github.event.schedule == '11 4 * * *')) || steps.filter.outputs.ci == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+      - name: Test CI scripts
+        if: (github.event_name != 'pull_request' && !(github.event_name == 'schedule' && github.event.schedule == '11 4 * * *')) || steps.filter.outputs.ci == 'true'
+        run: python3 -I -m unittest discover -s .github/scripts -p 'test_*.py' -v
 
   build:
     needs: changes
@@ -733,7 +786,7 @@ jobs:
 
   prebuilt-macos:
     needs: changes
-    if: needs.changes.outputs.prebuilt-server == 'true'
+    if: needs.changes.outputs.prebuilt-macos == 'true'
     runs-on: macos-15
     timeout-minutes: 45
     permissions:
@@ -783,18 +836,56 @@ jobs:
     needs: [changes, build, compiler, hosts, examples, new, hermit, container, ambit, linux-arm, prebuilt-macos, memcheck, release-linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      actions: read
     steps:
       - name: Check job results
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
           python3 - <<'PY'
-          import json, os, sys
+          import json, os, sys, urllib.request
+
+          def macos_never_started():
+              repo = os.environ.get("GITHUB_REPOSITORY", "")
+              run_id = os.environ.get("GITHUB_RUN_ID", "")
+              attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+              token = os.environ.get("GH_TOKEN", "")
+              if not (repo and run_id and token):
+                  return False
+              api = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+              url = f"{api}/repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
+              req = urllib.request.Request(
+                  url,
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Accept": "application/vnd.github+json",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=15) as resp:
+                      data = json.load(resp)
+              except Exception as err:
+                  print(f"could not inspect prebuilt-macos job: {err}", file=sys.stderr)
+                  return False
+              jobs = [j for j in data.get("jobs", []) if j.get("name") == "prebuilt-macos"]
+              return len(jobs) == 1 and len(jobs[0].get("steps") or []) == 0
+
+          event = os.environ.get("EVENT_NAME", "")
           needs = json.loads(os.environ["NEEDS_JSON"])
           bad = []
           for name, info in sorted(needs.items()):
               result = info.get("result")
+              if (
+                  event == "pull_request"
+                  and name == "prebuilt-macos"
+                  and result == "cancelled"
+                  and macos_never_started()
+              ):
+                  print(f"{name}: cancelled (no macOS runner acquired; allowed on PR)")
+                  continue
               print(f"{name}: {result}")
               if result not in ("success", "skipped"):
                   bad.append(f"{name}={result}")
@@ -804,7 +895,7 @@ jobs:
           PY
 
   upstream:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '23 5 1,15 * *')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:

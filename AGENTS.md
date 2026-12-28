@@ -55,7 +55,11 @@ The roadmap lives as issues in this repository, shown on the project board
 - Claude (architect) reviews. Address every point with new commits (merge
   `main` in, don't rebase or force-push a branch under review), then ask for
   another review. **Never merge your own PR**: Claude merges once the review
-  is clean.
+  is clean. When GitHub has no macOS runner free (`prebuilt-macos` skipped,
+  or cancelled on a PR before acquiring a runner), a PR may be merged if the
+  review is good and the rest of CI is green; if macOS ran and is red
+  (failed or timed out), the PR may not be merged. Releases (`release.yml`)
+  always remain blocked while macOS is red.
 - Issues labelled `needs: adr` need an ADR in `docs/adr/` (format as in
   ADR 0009) that Eelco accepts before the implementation is merged. Anyone
   may write an ADR; Claude reviews it first and puts it to Eelco.
@@ -158,9 +162,20 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
     Debug `zig build`, CLI host setup (`test/setup.sh`), `test/golden.sh`, and
     fresh `punk new server` build + `nm` symbol check + `punk test`. Runs
     whenever `compiler`, `hosts`, or `new` runs and on `main`/schedule.
+  - `prebuilt-macos` (on `macos-15`): builds the compiler and runs
+    `bench/server-host/macos.sh` to verify prebuilt Apple Silicon server hosts.
+    On PRs it runs only when its own path filter matches (never forced by
+    general CI or workflow changes) and is reported as skipped (neutral)
+    otherwise. It always runs on every push to `main`, on the nightly macOS
+    schedule (`11 4 * * *` UTC, macOS-only), and on the twice-monthly/manual
+    full runs (`23 5 1,15 * *` UTC).
 - `ci-ok`: always-reporting gate job (`if: always()`). Fails if any needed job
   failed or was cancelled, and succeeds when jobs are skipped by the filter.
-  Branch protection should require only `ci-ok`.
+  On PRs only, if `prebuilt-macos` was cancelled before acquiring a runner
+  (0 steps started), `ci-ok` allows the merge when every other job passed; a
+  macOS test failure or post-start timeout always fails `ci-ok`. On `main` and
+  scheduled runs, any `prebuilt-macos` failure or cancellation fails `ci-ok`
+  so red macOS runs stay visible. Branch protection should require only `ci-ok`.
 - `release-linux` (native x86-64 and arm64): builds and packages all Linux
   release tools on pinned Debian 12 with a glibc 2.36 floor, then installs
   and exercises the archive in a clean Debian 12 container. Runs for release
@@ -173,9 +188,10 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
   build outputs (`target/release-*`, `.zig-cache-release-linux`, `zig-out`
   and `dist`); use a disposable checkout or rootless Docker/Podman for local
   trials. `sh test/install.sh` checks installer libc rejection.
-- `upstream`: runs on `schedule` / `workflow_dispatch` to merge upstream Roc
-  into `eelcoh/roc`'s `punkroc` branch (it runs `test/ci.sh` and
-  `test/memcheck.sh` before it pins the new Roc).
+- `upstream`: runs on the twice-monthly schedule (`23 5 1,15 * *`) and
+  `workflow_dispatch` to merge upstream Roc into `eelcoh/roc`'s `punkroc`
+  branch (it runs `test/ci.sh` and `test/memcheck.sh` before it pins the new
+  Roc).
 
 Path filters on PRs:
 
@@ -189,13 +205,21 @@ Path filters on PRs:
 - `platforms/**`, `test/server-abi/**`: `build` + `compiler` + `hosts` +
   `examples` + `new` + `linux-arm` (+ `hermit` and `container` for
   `platforms/server/**`, + `ambit` for `platforms/**` and `test/ambit.sh`).
-- `src/**`, `build.zig*`, `tools/release/punk.sh`, `packages/**`: all jobs
+- `src/**`, `build.zig*`, `tools/release/punk.sh`, `packages/**`: all Linux jobs
   except `ambit` (unless `platforms/**` also changed).
 - `memcheck` runs only for `build.zig.zon` (the Roc pin),
   `src/punk/*.zig` (the translator and its emitters), `src/punk/roc/**`, `platforms/**`,
   `test/memcheck/**`, `test/ui/**`, `test/server-abi/**`,
   `examples/catalog/**` and `examples/shortener/**` (and with "all jobs").
-- `.github/workflows/punk.yml`, `.github/actions/**`, `test/*.sh`: all jobs.
+- `prebuilt-macos` runs on PRs only for `bench/server-host/macos.sh`,
+  `bench/server-host/prepare.py`, `tools/new/prebuilt-server.sh`,
+  `tools/new/build.rs`, `tools/new/server/http/**`,
+  `tools/new/server/server/**`, `platforms/server/main.roc`,
+  `platforms/server/**/Cargo.lock`, `platforms/server/**/rust-toolchain.toml`,
+  and `test/fixtures/postgres-smoke/**`.
+- `.github/workflows/punk.yml`, `.github/actions/**`, `.github/scripts/**`,
+  `test/*.sh`: all Linux jobs and CI script tests (does not force
+  `prebuilt-macos`).
 
 Other workflows:
 
@@ -224,4 +248,5 @@ Other workflows:
   including `linux-arm`, to test changes). Manual `workflow_dispatch` runs
   are for release trials (with an optional `runners` filter and dispatch-only
   concurrency cancellation); tag pushes (`v*`) always run the full uncached
-  3-runner ReleaseSafe release matrix and never cancel.
+  3-runner ReleaseSafe release matrix (including `macos-15`, so a red macOS
+  build always blocks the release) and never cancel.

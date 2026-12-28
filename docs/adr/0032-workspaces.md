@@ -39,9 +39,9 @@ belongs to the repository, and which belongs to a running program?
 
 ### Membership and imports
 
-`punk new workspace pool` creates this starting tree. The last three
-directories are for the team to fill in. Existing single projects and
-scripts retain the rules of ADR 0029.
+`punk new workspace pool` creates this starting tree. The team fills in
+`infra/`, `tools/` and `tests/`. Standalone projects and scripts use
+the project rules in ADR 0029.
 
 ```text
 pool/
@@ -54,28 +54,34 @@ pool/
   apps/browser/
     punk.toml
     src/Main.punk
-  libs/contract/
-    punk.toml
-    src/Prediction.punk
+  libs/                  workspace-local punk packages
+    contract/
+      punk.toml
+      src/Prediction.punk
   infra/                 Terraform and routing
   tools/                 repository scripts
   tests/                 cross-app integration tests
 ```
 
-The root manifest lists directories explicitly. It has no app, platform
-or grants. A member has exactly one of `[app]` and `[package]`.
+The root manifest lists app directories in `members`. It has no app,
+platform or grants. A direct child of `libs/` with a `[package]` manifest
+is an implicit member. Its directory name is its workspace package
+name. Each member has exactly one of `[app]` and `[package]`.
 
 ```toml
 # pool/punk.toml
 [workspace]
 punk = "v0.1.12" # example release pin
-members = ["apps/server", "apps/browser", "libs/contract"]
+members = ["apps/server", "apps/browser"]
 ```
 
 ```toml
 # libs/contract/punk.toml
 [package]
 exposes = ["Prediction"]
+
+[packages]
+Json = "json"
 ```
 
 ```toml
@@ -84,30 +90,51 @@ exposes = ["Prediction"]
 platform = "server"
 
 [packages]
-Contract = { path = "../../libs/contract" }
+Contract = "contract"
 ```
 
-A local package can omit its version and uses the existing source-dir and
-exposes rules. Only members of the same workspace can use a path edge.
-Reject it in standalone projects.
+```toml
+# apps/browser/punk.toml
+[app]
+platform = "browser"
 
-The browser declares the same package and selects its own platform.
-Both import `Contract.Prediction as Prediction`. That module defines the
-wire type and both JSON codecs. The server decodes a submitted prediction
-with the same codec the browser tests against its encoder. Keep database
-rows and UI state private to their apps. Test a round trip, a fixed JSON
-fixture for older clients and rejection of malformed input in the library.
-A round trip alone would miss a field renamed on both sides.
+[packages]
+Contract = "contract"
+```
 
-Resolve member paths from the root and package paths from the declaring
-manifest. Canonicalize through symlinks before checking containment and
-identity. Reject missing, duplicate, nested or escaping members, nested
-workspaces, undeclared targets, dependencies on apps and cycles. Report
-the offending path or cycle at its manifest. Only exposed modules cross
-a member boundary. Libraries can depend on other libraries and pure
-packages. They have no entry point, platform imports or grants, even
-transitively. A local dependency selects the checked-out source directly.
-Version selection stays with [#110](https://github.com/eelcoh/punk/issues/110).
+In a workspace, resolve a bare package name such as `"contract"` among
+the packages in `<workspace root>/libs/` and the names bundled with the
+pinned punk release. `Contract` is the import name and `"contract"`
+selects `libs/contract`. A name present in both sets, such as a local
+`libs/json` alongside bundled `json`, is an error at the workspace
+manifest. For an unknown bare name, report the dependency line, list
+the bundled names and the workspace libraries, and offer a close-name
+hint when possible. Standalone projects use ADR 0029's bare-name rules.
+
+A workspace library may omit its version and uses the existing
+`source-dir` and `exposes` rules. An explicit relative path written as
+a text containing `/` resolves from the declaring manifest. In a
+workspace it must target a package member of that same workspace.
+A standalone project cannot use a path edge to a workspace member.
+URL dependencies follow ADR 0029.
+
+Both apps import `Contract.Prediction as Prediction`. That module defines
+the wire type and both JSON codecs. The server decodes a submitted
+prediction with the same codec the browser tests against its encoder.
+Keep database rows and UI state private to their apps. Test a round
+trip, a fixed JSON fixture for older clients and rejection of malformed
+input in the library. A round trip alone would miss a field renamed on
+both sides.
+
+Resolve paths in `members` from the workspace root. Canonicalize through
+symlinks before checking containment and identity. Reject missing,
+duplicate, nested or escaping members, nested workspaces, undeclared
+targets, dependencies on apps and cycles. Report the offending path or
+cycle at its manifest. Only exposed modules cross a member boundary.
+Libraries can depend on other libraries and pure packages. They have no
+entry point, platform imports or grants, even transitively. A local
+dependency selects the checked-out source directly. Version selection
+stays with [#110](https://github.com/eelcoh/punk/issues/110).
 
 The browser lists the public server origins in `[capabilities.http] allow`.
 A reverse proxy can keep one origin after a split. Add both origins if
@@ -115,28 +142,33 @@ the browser contacts two hosts directly.
 
 ### Rust host crates
 
-In a mixed repository, give Cargo its own root at `rust/Cargo.toml`.
-Run `cargo ambit` there. Its app rules apply to `rust/apps/*`, while
-`apps/*` at the repository root contains punk members. A generated
-`.punk/host` is outside those Rust app checks. CI must build and audit
-that host separately. A pure punk workspace needs no `rust/` directory.
+In a mixed repository, use one Cargo workspace at `rust/Cargo.toml`.
+Rust crates declare shared dependencies with Cargo's `workspace = true`
+syntax. Punk's `[packages]` table resolves punk packages. Run
+`cargo ambit` from `rust/`. Its app rules apply to `rust/apps/*`, while
+`apps/*` at the repository root contains punk app members. CI builds and
+audits the generated `.punk/host` separately. A pure punk workspace
+needs no `rust/` directory.
 
-Keep the default host at the member's `.punk/host` and preserve legacy
-server and TUI lookup. For an embedded app, allow an explicit crate
-directory relative to the member manifest. For example, an app under
-`apps/ui` can reuse the existing Rust host with this manifest:
+For an embedded app, `host` can select an existing crate. Inside a
+workspace a bare name such as `"ui-host"` resolves under the workspace's
+`rust/` directory. For example, an app under `apps/ui` can use
+`rust/ui-host` with this manifest:
 
 ```toml
 [app]
 platform = "tui"
-host = "../../rust/ui-host"
+host = "ui-host"
 ```
 
-Resolve the path through symlinks and require a crate manifest inside
-the workspace. Reject a missing or invalid explicit host without falling
-back or generating a second crate. Pass the member root and selected
-unit's capability record to the host build independently of Cargo's
-working directory. The host path grants no additional capabilities.
+A host value containing `/` is a path relative to the member manifest.
+Resolve either form through symlinks and require a crate manifest
+inside the workspace. An invalid explicit host is an error. When
+`host` is absent, use the generated `.punk/host` or the legacy server
+and TUI lookup. Discover tool binaries through the existing `libexec`
+lookup. Pass the member root and selected unit's capability record to
+the host build independently of Cargo's working directory. The host
+path grants no additional capabilities.
 
 The root `[workspace].punk` pins one exact release for all members.
 Scaffolding writes the creating release. Member commands and CI read
@@ -342,12 +374,13 @@ clients still need compatible wire changes. Splitting adds routing,
 credential provisioning and rollout coordination.
 
 The first implementation PRs add workspace and member discovery, local
-`path` dependencies, `punk new workspace` and the root and member commands.
-Ship the guide, `llms.txt` and workspace skill with those commands. A
-golden test creates, checks, builds and tests a workspace with one server,
-a browser and a shared contract. This is the scope the voetbalpool port
-needs first. Negative cases cover path escapes, cyclic imports and
-platform leakage.
+packages under `libs/`, `punk new workspace` and the root and member
+commands. Ship the guide, `llms.txt` and workspace skill with those
+commands. A golden test creates, checks, builds and tests a workspace
+with one server, a browser and a shared contract. This is the scope the
+voetbalpool port needs first. Negative cases cover path escapes, bundled
+name collisions, unknown package names, cyclic imports and platform
+leakage.
 
 Later PRs add deployment sections, generated routers, per-unit records
 and route lists, runtime selection and `punk migrate`. Extend the golden

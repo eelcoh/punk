@@ -1,0 +1,10 @@
+[package]
+name = "punk-server-telemetry"
+description = "Bounded trace context and OTLP/JSON encoding for punk-lang server hosts (ADR 0031)."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[package.metadata.ambit]
+report = true
+targets = ["x86_64-unknown-linux-gnu", "x86_64-unknown-hermit"]

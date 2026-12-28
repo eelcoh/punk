@@ -74,6 +74,8 @@ run_compiler() {
     sh test/punk-fix.sh
     # Every project here is written for this release (#507).
     sh test/fix-check.sh
+    # ... and every host links its app as the template of `punk new` does (#585).
+    sh test/host-link.sh
     # A text module as WebAssembly, called from Node (ADR 0007).
     sh test/text-module.sh
     # An Element app in headless Chrome, through the fixed DOM shim (#297).

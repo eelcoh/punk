@@ -14,6 +14,14 @@ punk="$root/zig-out/bin/punk"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT INT TERM
 
+# Rust from rustup links with rust-lld on x86-64 Linux, a distribution's own Rust with GNU ld,
+# which reads archives only once (#585). In the folder of an app with a Rust host: its tests
+# link and pass with GNU ld too. On Linux ARM64 every link is such a link.
+test_with_gnu_ld() {
+    [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || return 0
+    RUSTFLAGS=-Clinker-features=-lld CARGO_TARGET_DIR="$work/gnu-ld" "$punk" test
+}
+
 cd "$work"
 # Roc compares the cached package's path with the filesystem's spelling.
 work=$(pwd -P)
@@ -551,6 +559,7 @@ doctor_reports_rust hello-http
     "$punk" check --schema src/Main.punk | grep -q '.punk/capabilities.json is up to date'
     test ! -e src/schema.sql
     "$punk" test
+    test_with_gnu_ld
 
     cp "$root/test/fixtures/ServerNeeds.punk" src/Main.punk
     "$punk" test
@@ -1078,6 +1087,7 @@ EOF
     CARGO_TARGET_DIR="$work/tui target" "$punk" test
     CARGO_TARGET_DIR="$work/tui target" "$punk" build
     test -x build/counter
+    test_with_gnu_ld
 
     # A prohibited effect should point to the source before Cargo starts.
     sed -i.bak '

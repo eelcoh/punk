@@ -1,0 +1,47 @@
+# No environment, filesystem, network or process APIs in the runtime path.
+# Callers supply the writer and authorized recorder; this crate cannot start
+# an exporter or obtain endpoint/authentication settings itself.
+[common]
+version = 2
+import_std = ["fs", "net", "process", "env", "terminate"]
+
+[sandbox]
+kind = "Bubblewrap"
+
+# Registry/thread-local storage, atomics and formatting dependencies. Same
+# unsafe allowance as ambit's existing fmt logger, without runtime env/fs grants.
+[pkg.lazy_static]
+allow_unsafe = true
+[pkg.log]
+allow_unsafe = true
+[pkg.once_cell]
+allow_unsafe = true
+[pkg.pin-project-lite]
+allow_unsafe = true
+[pkg.sharded-slab]
+allow_unsafe = true
+[pkg.smallvec]
+allow_unsafe = true
+[pkg.thread_local]
+allow_unsafe = true
+[pkg.tracing]
+allow_unsafe = true
+[pkg.tracing-core]
+allow_unsafe = true
+[pkg.tracing-log]
+allow_unsafe = true
+[pkg.tracing-subscriber]
+allow_unsafe = true
+
+# Build-time proc macros only; no runtime APIs granted.
+[pkg.proc-macro2]
+allow_unsafe = true
+build.allow_apis = ["env", "fs", "process", "terminate"]
+[pkg.quote]
+build.allow_apis = ["env", "process"]
+[pkg.syn]
+allow_unsafe = true
+[pkg.tracing-attributes]
+allow_proc_macro = true
+[pkg.unicode-ident]
+allow_unsafe = true

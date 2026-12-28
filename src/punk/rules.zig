@@ -29,6 +29,7 @@
 //! | P504 | a Postgres query's IR is listed in the app's `.punk/capabilities.json` |
 //! | P505 | the app has one `capabilities.json`: not both `.punk/capabilities.json` and the old one next to its main file (ADR 0029) |
 //! | P507 | explicit app routes do not collide with the host probe paths in [server] |
+//! | P508 | app code does not call internal platform building blocks (`Cmd.fetch`, `Cmd.ask`, `Cmd.zone`, `Cmd.page`, `Cmd.work`, `Sub.every`, `Sub.onFragment`, `Mongo.runFind!`) directly: use the module that wraps them |
 //! | P506 | the Postgres query renderer can render the app's manifest |
 //! | P601 | the program doesn't use a part of a platform that was removed: the tui platform's `View` (ADR 0027) |
 //! | P602 | an import of a module with a dotted name (`Platform.Element`) is used by its last part (`Element.text`) only when it says so: `import Platform.Element as Element` (ADR 0029) |
@@ -77,6 +78,7 @@ pub const Rule = enum {
     stale_query_manifest,
     query_render,
     health_route,
+    platform_building_block,
     capabilities_place,
     removed,
     old_capabilities,
@@ -122,6 +124,7 @@ pub const Rule = enum {
             .stale_query_manifest => "P504",
             .query_render => "P506",
             .health_route => "P507",
+            .platform_building_block => "P508",
             .capabilities_place => "P505",
             .removed => "P601",
             .old_capabilities => "P603",

@@ -8250,3 +8250,140 @@ test "semver: constraint changes are major API changes while suffix renames are 
     try std.testing.expectEqual(semver.Magnitude.major, (try semver.diff(a, api_cmp, api_num)).magnitude);
 }
 
+test "capabilities: Time.now! counts as clock in check, record, and review (#590)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const review = @import("review.zig");
+
+    const app =
+        \\module Main exposing (Settings, main!)
+        \\
+        \\import Platform.Http as Http exposing (Request, Response)
+        \\import Platform.Time as Time
+        \\
+        \\type alias Settings =
+        \\    {}
+        \\
+        \\main! : Settings -> Request => Response
+        \\main! _ _ =
+        \\    Http.problem 404 (Time.toIso8601 (Time.now! ()))
+        \\
+    ;
+    const without =
+        \\[app]
+        \\platform = "server"
+        \\main = "src/Main.punk"
+        \\
+        \\[capabilities]
+        \\clock = false
+        \\
+    ;
+    const fs_without = Files{ .entries = &.{
+        .{ "t590_no/punk.toml", without },
+        .{ "t590_no/src/Main.punk", app },
+    } };
+    const r_without: mod.Reader = .{ .ctx = @ptrCast(@constCast(&fs_without)), .read = Files.read };
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "t590_no/src/Main.punk", app, r_without));
+    const msg = (try mod.syntaxError(a, "t590_no/src/Main.punk")).?;
+    try std.testing.expect(std.mem.find(u8, msg, "P501:") != null);
+    try std.testing.expect(std.mem.find(u8, msg, "Time.now!") != null);
+
+    const with_clock =
+        \\[app]
+        \\platform = "server"
+        \\main = "src/Main.punk"
+        \\
+        \\[capabilities]
+        \\clock = true
+        \\
+    ;
+    const fs_with = Files{ .entries = &.{
+        .{ "t590_yes/punk.toml", with_clock },
+        .{ "t590_yes/src/Main.punk", app },
+    } };
+    const r_with: mod.Reader = .{ .ctx = @ptrCast(@constCast(&fs_with)), .read = Files.read };
+    const out = try mod.toRocWith(a, "t590_yes/src/Main.punk", app, r_with);
+    try std.testing.expect(std.mem.find(u8, out, "Time.now!()") != null);
+
+    var diag: punk.Diagnostic = .{};
+    var err_file: []const u8 = "";
+    const caps = try mod.capabilitiesAt(a, "t590_yes/src/Main.punk", app, with_clock, &diag, &err_file, r_with);
+    try std.testing.expect(std.mem.find(u8, caps.json, "\"clock\": true") != null);
+    try std.testing.expect(std.mem.find(u8, caps.json, "\"clock\": [\"Main\"]") != null);
+    try std.testing.expectEqual(@as(usize, 0), caps.unused.len);
+
+    const snap = try review.inspectAt(a, "t590_yes/src/Main.punk", app, &diag, &err_file, r_with);
+    var has_clock = false;
+    for (snap.capabilities) |c| if (std.mem.eql(u8, c, "clock")) {
+        has_clock = true;
+    };
+    try std.testing.expect(has_clock);
+}
+
+test "capabilities: platform building blocks are refused with P508 (#590)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const Case = struct {
+        platform: []const u8,
+        import_line: []const u8,
+        body: []const u8,
+        expect_instead: []const u8,
+    };
+    const cases = [_]Case{
+        .{ .platform = "browser", .import_line = "import Platform.Cmd as Cmd", .body = "Cmd.fetch req", .expect_instead = "Platform.Http" },
+        .{ .platform = "browser", .import_line = "import Platform.Cmd as Cmd exposing (fetch)", .body = "fetch req", .expect_instead = "Platform.Http" },
+        .{ .platform = "browser", .import_line = "import Platform.Cmd as C", .body = "C.fetch req", .expect_instead = "Platform.Http" },
+        .{ .platform = "browser", .import_line = "import Platform.Cmd as Cmd", .body = "Cmd.ask 11 [] cb", .expect_instead = "Platform.Storage" },
+        .{ .platform = "browser", .import_line = "import Platform.Cmd as Cmd", .body = "Cmd.zone GotZone", .expect_instead = "Platform.Time" },
+        .{ .platform = "browser", .import_line = "import Platform.Cmd as Cmd", .body = "Cmd.page 6 \"/x\"", .expect_instead = "Platform.Nav" },
+        .{ .platform = "browser", .import_line = "import Platform.Sub as Sub", .body = "Sub.every 1000 Tick", .expect_instead = "Platform.Clock" },
+        .{ .platform = "browser", .import_line = "import Platform.Sub as Sub", .body = "Sub.onFragment Route", .expect_instead = "Platform.Nav" },
+        .{ .platform = "tui", .import_line = "import Platform.Cmd as Cmd", .body = "Cmd.work \":read\" \"a\" \"\" cb", .expect_instead = "Platform.Command" },
+        .{ .platform = "tui", .import_line = "import Platform.Cmd as Cmd", .body = "Cmd.zone GotZone", .expect_instead = "Platform.Time" },
+        .{ .platform = "tui", .import_line = "import Platform.Sub as Sub", .body = "Sub.every 1000 Tick", .expect_instead = "Platform.Clock" },
+        .{ .platform = "server", .import_line = "import Platform.Mongo as Mongo", .body = "Mongo.runFind! q 10", .expect_instead = "Mongo.all!" },
+    };
+
+    for (cases, 0..) |c, idx| {
+        const toml = try std.fmt.allocPrint(a, "[app]\nplatform = \"{s}\"\nmain = \"Main.punk\"\n", .{c.platform});
+        const src = try std.fmt.allocPrint(
+            a,
+            "module Main exposing (main)\n\n{s}\n\nmain req cb q =\n    {s}\n",
+            .{ c.import_line, c.body },
+        );
+        const dir = try std.fmt.allocPrint(a, "t590_bb_{d}", .{idx});
+        const toml_path = try std.fmt.allocPrint(a, "{s}/punk.toml", .{dir});
+        const src_path = try std.fmt.allocPrint(a, "{s}/Main.punk", .{dir});
+        const fs = Files{ .entries = &.{ .{ toml_path, toml }, .{ src_path, src } } };
+        const r: mod.Reader = .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+        try std.testing.expectError(error.ParseError, mod.toRocWith(a, src_path, src, r));
+        const msg = (try mod.syntaxError(a, src_path)).?;
+        try std.testing.expect(std.mem.find(u8, msg, "P508:") != null);
+        try std.testing.expect(std.mem.find(u8, msg, c.expect_instead) != null);
+    }
+
+    // Allowed Cmd/Sub combinators and UI commands remain permitted.
+    const ok_tui =
+        \\module Main exposing (cmds, subs)
+        \\
+        \\import Platform.Cmd as Cmd
+        \\import Platform.Sub as Sub
+        \\
+        \\cmds =
+        \\    Cmd.batch [ Cmd.none, Cmd.quit, Cmd.focus "a", Cmd.blur, Cmd.scrollToTop, Cmd.scrollTo "a", Cmd.after 100 Tick, Cmd.cancel "k", Cmd.map identity Cmd.none ]
+        \\
+        \\subs =
+        \\    Sub.batch [ Sub.none, Sub.onKey K, Sub.onPaste P, Sub.onResize R, Sub.map identity Sub.none ]
+        \\
+    ;
+    const tui_toml = "[app]\nplatform = \"tui\"\nmain = \"Main.punk\"\n";
+    const fs_ok = Files{ .entries = &.{ .{ "t590_ok/punk.toml", tui_toml }, .{ "t590_ok/Main.punk", ok_tui } } };
+    const out_ok = try mod.toRocWith(a, "t590_ok/Main.punk", ok_tui, .{ .ctx = @ptrCast(@constCast(&fs_ok)), .read = Files.read });
+    try std.testing.expect(std.mem.find(u8, out_ok, "Cmd.batch(") != null);
+    try std.testing.expect(std.mem.find(u8, out_ok, "Sub.batch(") != null);
+}
+
+

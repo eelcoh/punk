@@ -71,6 +71,7 @@ Before handing off a change, read the changed code using **Style** in
 | `P502` | `punk.toml` can't be read, or the app it names has an `app` header, or a library's `main.roc` differs from its `[package]` | fix `punk.toml`; the app is a module (`module Notes exposing (Settings, main)`); for a library run `punk check --schema punk.toml` |
 | `P504` | A Postgres query's IR is missing from `.punk/capabilities.json` | Run `punk check --schema` on the app's entry file after changing a query |
 | `P507` | an explicit route collides with a host probe | rename the route or change `[server] liveness` / `readiness` in `punk.toml`; regenerate with `punk check --schema` and rebuild |
+| `P508` | app code calls an internal platform building block (`Cmd.fetch`, `Cmd.ask`, `Cmd.zone`, `Cmd.page`, `Cmd.work`, `Sub.every`, `Sub.onFragment`, `Mongo.runFind!`) directly | call the wrapping module named in the error (`Http`, `Storage`, `Time.here`, `Nav`, `Command`, `Clock.every`, `Mongo.all!`/`first!`) |
 | `P505` | `capabilities.json` in both places, `.punk/` and next to the app | delete the old one next to the app |
 | `P801` - `P806` | the workspace: its members, release, packages and records | see the skill `punk-workspace` |
 | `P602` | an import called by its last part (`Element.text`) without `as` | `import Platform.Element as Element`; `punk fix` adds every missing `as` |

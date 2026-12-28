@@ -122,6 +122,19 @@ fn authorization_checks_every_resolved_address_port_and_bound() {
         .is_err()
     );
     let transport = transport_for("https://collector.test:4318", &["1.1.1.1:4318"], false).unwrap();
+    let deduplicated = transport_for(
+        "https://collector.test:4318",
+        &["8.8.8.8:4318", "1.1.1.1:4318", "8.8.8.8:4318"],
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        deduplicated.addresses,
+        [
+            "8.8.8.8:4318".parse().unwrap(),
+            "1.1.1.1:4318".parse().unwrap()
+        ]
+    );
     assert_eq!(transport.port(), 4318);
     assert_eq!(
         transport.server_address(),

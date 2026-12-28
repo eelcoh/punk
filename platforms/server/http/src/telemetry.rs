@@ -73,7 +73,7 @@ impl OtlpTransport {
     fn authorized(
         client: Client,
         parsed: punk_server::ParsedUrl,
-        mut addresses: Vec<SocketAddr>,
+        addresses: Vec<SocketAddr>,
         headers: Vec<(String, String)>,
         allow_private: bool,
     ) -> Result<Self, ConfigError> {
@@ -86,7 +86,13 @@ impl OtlpTransport {
             }
             address_policy(parsed.origin.scheme, addr.ip(), allow_private)?;
         }
-        addresses.dedup();
+        // Preserve the resolver's preference while removing nonadjacent duplicates.
+        let mut unique_addresses = Vec::with_capacity(addresses.len());
+        for address in addresses {
+            if !unique_addresses.contains(&address) {
+                unique_addresses.push(address);
+            }
+        }
         let address_label =
             ServerAddress::new(&parsed.origin.host).map_err(|_| ConfigError::Endpoint)?;
         let mut base = parsed.target;
@@ -97,7 +103,7 @@ impl OtlpTransport {
             client,
             origin: parsed.origin,
             base,
-            addresses,
+            addresses: unique_addresses,
             headers,
             address_label,
         })

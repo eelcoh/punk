@@ -83,6 +83,7 @@ jobs:
             ci:
               - '.github/workflows/punk.yml'
               - '.github/actions/**'
+              - '.github/scripts/**'
               - 'test/*.sh'
             compiler:
               - 'src/**'
@@ -312,6 +313,12 @@ jobs:
             echo "release-linux=$release_linux"
           } >> "$GITHUB_OUTPUT"
           echo "Plan: build=$build compiler=$compiler hosts=$hosts examples=$examples new=$new hermit=$hermit container=$container ambit=$ambit linux-arm=$linux_arm prebuilt-server=$prebuilt_server prebuilt-macos=$prebuilt_macos memcheck=$memcheck"
+      - name: Checkout for CI script tests
+        if: (github.event_name != 'pull_request' && !(github.event_name == 'schedule' && github.event.schedule == '11 4 * * *')) || steps.filter.outputs.ci == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+      - name: Test CI scripts
+        if: (github.event_name != 'pull_request' && !(github.event_name == 'schedule' && github.event.schedule == '11 4 * * *')) || steps.filter.outputs.ci == 'true'
+        run: python3 -I -m unittest discover -s .github/scripts -p 'test_*.py' -v
 
   build:
     needs: changes

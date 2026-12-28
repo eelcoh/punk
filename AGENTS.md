@@ -217,8 +217,9 @@ Path filters on PRs:
   `tools/new/server/server/**`, `platforms/server/main.roc`,
   `platforms/server/**/Cargo.lock`, `platforms/server/**/rust-toolchain.toml`,
   and `test/fixtures/postgres-smoke/**`.
-- `.github/workflows/punk.yml`, `.github/actions/**`, `test/*.sh`: all Linux
-  jobs (does not force `prebuilt-macos`).
+- `.github/workflows/punk.yml`, `.github/actions/**`, `.github/scripts/**`,
+  `test/*.sh`: all Linux jobs and CI script tests (does not force
+  `prebuilt-macos`).
 
 Other workflows:
 

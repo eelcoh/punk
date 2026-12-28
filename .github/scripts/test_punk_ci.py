@@ -333,6 +333,10 @@ class PunkCiTests(unittest.TestCase):
 
     def test_workflow_invariants(self):
         punk = read_text(PUNK_YML)
+        ci_patterns = extract_filter_patterns(punk, "ci")
+        self.assertTrue(matches_any(ci_patterns, ".github/scripts/test_punk_ci.py"))
+        self.assertTrue(matches_any(ci_patterns, ".github/workflows/punk.yml"))
+        self.assertIn("python3 -I -m unittest discover -s .github/scripts -p 'test_*.py'", punk)
         self.assertIn("if: needs.changes.outputs.prebuilt-macos == 'true'", punk)
         self.assertIn(
             "if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '23 5 1,15 * *')",

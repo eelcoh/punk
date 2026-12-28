@@ -318,6 +318,18 @@ returns `Err DivByZero` or `Err Overflow`; remainder returns `Err DivByZero`
 (`I64.lowest |> Int.checkedRem -1` is `Ok 0`). Match on the result or
 propagate the error with `try`.
 
+Every bounded integer width (`I8`, `I16`, `I32`, `I64`, `I128`, `U8`, `U16`,
+`U32`, `U64`, `U128`) provides the same `checkedAdd`, `checkedSub`,
+`checkedMul`, `checkedDiv` and `checkedRem` helpers (never routing `U64`
+through `I64`), plus shift helpers taking a `U8` count first (`shiftLeft`,
+`checkedShiftLeft`, `shiftRight`, `checkedShiftRight`, `shiftRightZf`,
+`checkedShiftRightZf`; counts outside `0 .. bits - 1` give `Err OutOfRange` or
+trap, left-shift overflow gives `Err Overflow` or traps). Conversions between
+integer widths and to/from `F64`/`F32` (`to<T>`, `checkedTo<T>`, plus `Int` /
+`Float` aliases and top-level `toInt`/`fromInt`/`toFloat`) are exact and
+range-checked: out-of-range, non-finite, fractional, or inexact values return
+`Err OutOfRange` in the checked form and trap in the unchecked form.
+
 A character literal `'a'` is a number (its code). `Str.toUtf8 s` gives the
 bytes of a string as `List U8`, and `'0'` compares with them, so the digit of
 a byte `b` is `U8.toI64 (b - '0')`.

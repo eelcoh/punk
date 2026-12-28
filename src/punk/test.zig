@@ -2073,6 +2073,46 @@ test "numbers: checked integer helpers accept pipelines and partial application"
     );
 }
 
+test "numbers: bounded widths, shifts, and exact conversions" {
+    try check(
+        \\a = 100 |> U64.checkedAdd 1
+        \\b = I8.lowest |> I8.checkedRem -1
+        \\c = U8.lowest |> U8.checkedRem 2
+        \\d = 1 |> I8.checkedShiftLeft 7
+        \\e = 1 |> U64.shiftRightZf 1
+        \\f = U64.checkedToI64 x
+        \\g = F64.toI64 y
+        \\h = toInt z
+        \\
+    ,
+        \\a = punk_u64_checked_add(1, 100)
+        \\b = punk_i8_checked_rem(-1, I8.lowest)
+        \\c = punk_u8_checked_rem(2, U8.lowest)
+        \\d = punk_i8_checked_shift_left(7, 1)
+        \\e = punk_u64_shift_right_zf(1, 1)
+        \\f = punk_u64_checked_to_i64(x)
+        \\g = punk_f64_to_i64(y)
+        \\h = punk_to_int(z)
+        \\
+        \\punk_u64_checked_add = |right, left| U64.plus_try(left, right)
+        \\
+        \\punk_i8_checked_rem = |right, left| if right == 0 { Err(DivByZero) } else if right == -1 { Ok(0) } else { Ok(I8.rem_by(left, right)) }
+        \\
+        \\punk_u8_checked_rem = |right, left| if right == 0 { Err(DivByZero) } else { Ok(U8.rem_by(left, right)) }
+        \\
+        \\punk_i8_checked_shift_left = |count, value| if count >= 8 { Err(OutOfRange) } else { match I8.shl_wrap(value, count) { shifted => if I8.shr_wrap(shifted, count) != value { Err(Overflow) } else { Ok(shifted) } } }
+        \\
+        \\punk_u64_shift_right_zf = |count, value| if count >= 64 { crash "shift count out of range" } else { U64.shr_zf_wrap(value, count) }
+        \\
+        \\punk_u64_checked_to_i64 = |x| U64.to_i64_try(x)
+        \\
+        \\punk_f64_to_i64 = |x| if F64.is_finite(x) { match F64.to_i64_try(x) { Ok(v) => if I64.to_f64(v) == x { v } else { crash "float conversion out of range or not an integer" }, Err(_) => crash "float conversion out of range or not an integer" } } else { crash "float conversion out of range or not an integer" }
+        \\
+        \\punk_to_int = |n| match U64.to_i64_try(n) { Ok(v) => v, Err(_) => crash "integer conversion out of range" }
+        \\
+    );
+}
+
 // punk fmt (format.zig)
 
 const format = @import("format.zig");

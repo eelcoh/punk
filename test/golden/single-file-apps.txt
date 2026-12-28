@@ -11,6 +11,7 @@ checked-int.punk
 currying.punk
 elm.punk
 fold.punk
+int-widths.punk
 numbers.punk
 strings.punk
 

@@ -35,6 +35,7 @@ equality                equality/src/Main.punk
 json                    json/src/Main.punk
 numbers                 numbers.punk
 checked-int             checked-int.punk
+int-widths              int-widths.punk
 activity-codec          activity-codec/src/Main.punk     activity.json
 platform/io-stdin       platform/io.punk            lines.txt
 platform/io-file        platform/io.punk            -           lines.txt

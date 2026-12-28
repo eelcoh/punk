@@ -28,14 +28,22 @@ service:
     traces:
       receivers: [otlp]
       exporters: [debug]
+    metrics:
+      receivers: [otlp]
+      exporters: [debug]
 EOF
 chmod 644 "$work/collector.yaml"
 cargo run --quiet --locked --manifest-path platforms/server/telemetry/Cargo.toml \
     --example fixture > "$work/traces.json"
+cargo run --quiet --locked --manifest-path platforms/server/telemetry/Cargo.toml \
+    --example metrics_fixture > "$work/metrics.json"
+cargo run --quiet --locked --manifest-path platforms/server/telemetry/Cargo.toml \
+    --example metrics_fixture -- overflow > "$work/overflow.json"
 cid=$("$engine" run --rm -d --name "$name" --security-opt label=disable \
     -p "127.0.0.1:${PUNK_TELEMETRY_TEST_PORT:-}:4318" \
     -v "$work/collector.yaml:/etc/otelcol/config.yaml:ro" \
     ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector:0.167.0@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83 \
     --config=/etc/otelcol/config.yaml)
 address=$("$engine" port "$cid" 4318/tcp)
-python3 -I test/telemetry-collector.py "$engine" "$cid" "$address" "$work/traces.json"
+python3 -I test/telemetry-collector.py "$engine" "$cid" "$address" "$work/traces.json" \
+    "$work/metrics.json" "$work/overflow.json"

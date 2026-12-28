@@ -81,3 +81,14 @@ export and log correlation. [Host startup parsing](../host/telemetry-startup.md)
 keeps authentication separate from application settings. Runtime configuration
 wiring, subscriber startup, boundary instrumentation, no-op measurements and Hermit end-to-end export
 remain on #331. It does not enable telemetry in a running app.
+
+## Prepared startup
+
+`Exporter::prepare` returns a recorder and an owned `Prepared<T>` without
+spawning a worker or calling the authorized transport. Recording before start
+uses the same bounded queue. Dropping that state closes the queue and releases
+the transport synchronously; late records are refused. `Prepared::start` starts
+the one worker and returns its exporter owner. The existing `Exporter::start`
+remains the one-step equivalent. This lets the host install its subscriber and
+apply egress restrictions before creating the worker, and fail subscriber
+installation without accidentally sending telemetry.

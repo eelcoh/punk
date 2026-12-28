@@ -1,14 +1,15 @@
 //! Real kernel/TCP regression for ADR 0031; deterministic IDs are fixture-only.
 use hermit as _;
 use punk_server::hermit_secrets::HermitSecrets;
+use punk_server::telemetry;
+use punk_server::telemetry_config::{ALLOW_PRIVATE, Config, ENDPOINT};
 use punk_server::{HttpClient, OutboundRequest};
 use punk_server_http::Client;
 use punk_server_http::telemetry::OtlpTransport;
 use punk_server_telemetry::{
-    Context, Method, Operation, ParentMode, ServiceName, Span, SpanId, StatusCode, TraceId,
-    TraceParent,
+    Context, Method, Operation, ParentMode, SpanId, StatusCode, TraceId, TraceParent,
 };
-use punk_server_telemetry_runtime::{Exporter, Shutdown, Signal, Transport};
+use punk_server_telemetry_runtime::{Shutdown, Signal, Transport};
 use std::time::{Duration, Instant};
 
 fn main() {
@@ -46,12 +47,21 @@ fn main() {
     let headers = secrets
         .require("OTEL_EXPORTER_OTLP_HEADERS")
         .expect("fixture auth");
-    let transport = OtlpTransport::new(&endpoint, headers, true).expect("authorized collector");
-    let (recorder, exporter) = Exporter::start(
-        ServiceName::new("punk-hermit-transport-fixture").unwrap(),
-        transport,
+    let config = Config::from_sources(
+        "punk-hermit-transport-fixture",
+        |name| match name {
+            ENDPOINT => Some(Ok(endpoint.clone())),
+            ALLOW_PRIVATE => Some(Ok("true".into())),
+            _ => None,
+        },
+        || Some(Ok(headers.to_owned())),
     )
     .unwrap();
+    let prepared =
+        telemetry::prepare(config, &[], OtlpTransport::new).expect("authorized host telemetry");
+    assert!(prepared.inspect_transport(OtlpTransport::port).unwrap() > 0);
+    let runtime = prepared.install(false).expect("host subscriber");
+    let recorder = runtime.recorder().clone();
     let context = Context::request(
         TraceParent {
             trace_id: TraceId::from_bytes([0xab; 16]).unwrap(),
@@ -62,23 +72,18 @@ fn main() {
         ParentMode::Link,
     );
     let status = StatusCode::new(200).unwrap();
-    assert!(
-        recorder.span(
-            Span::new(
-                context,
-                Operation::HttpServer {
-                    method: Method::Get,
-                    status
-                },
-                1_800_000_000_000_000_001,
-                1_800_000_000_000_000_003,
-                None
-            )
-            .unwrap()
-        )
-    );
+    let operation = Operation::HttpServer {
+        method: Method::Get,
+        status,
+    };
+    let boundary = runtime.telemetry().boundary(context, operation.clone());
+    boundary.span().in_scope(|| {
+        tracing::info!("sanitized Hermit host log");
+        log::info!("sanitized legacy Hermit log");
+    });
+    boundary.finish(operation, None);
     recorder.request(Method::Get, status, Duration::from_millis(3), None);
-    assert_eq!(exporter.shutdown(), Shutdown::Completed);
+    assert_eq!(runtime.shutdown(), Shutdown::Completed);
     assert_eq!(recorder.stats().failed_exports, 0);
     println!("telemetry-hermit: traces and metrics exported");
 

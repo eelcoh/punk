@@ -9,7 +9,9 @@ name = "telemetry-fixture"
 path = "main.rs"
 
 [dependencies]
-punk-server = { path = "../../platforms/server/host" }
+tracing = "0.1"
+log = "0.4"
+punk-server = { path = "../../platforms/server/host", features = ["otel"] }
 punk-server-http = { path = "../../platforms/server/http", features = ["otel"] }
 punk-server-telemetry = { path = "../../platforms/server/telemetry" }
 punk-server-telemetry-runtime = { path = "../../platforms/server/telemetry-runtime" }

@@ -3,7 +3,7 @@
 `punk_server::telemetry_config` implements host-only startup parsing for
 [ADR 0031](../../../docs/adr/0031-host-level-opentelemetry.md). It adds no
 `.punk` API or dependency and does not enable telemetry by itself. The project
-opt-in, subscriber installation and generated-host wiring remain within
+opt-in and generated-host wiring remain within
 [#331](https://github.com/eelcoh/punk/issues/331).
 
 The host supplies separate callbacks for non-secret settings and authentication
@@ -40,6 +40,52 @@ pin the accepted addresses. No egress grant or successful configuration parse
 substitutes for those checks. Service metadata and traceparent mode remain
 separate typed outputs for subscriber setup.
 
+## Feature-gated subscriber and lifetime
+
+The optional `otel` Cargo feature exposes `punk_server::telemetry`. The
+transport remains a generic callback, so the core host does not depend on its
+own HTTP adapter or read endpoint/auth settings itself. Call `prepare` with
+the parsed config and the app's `SETTINGS` before loading app settings. It
+rejects every host setting name, including the separately fetched header
+secret, in that application list. An absent config skips the constructor and
+creates no recorder, clock or worker state. Constructor failures become a
+fixed authorization category without retaining foreign error text.
+
+Use `Prepared::inspect_transport` to obtain authorized metadata, such as the
+collector port, for startup egress grants. It invokes no callback for an absent
+endpoint, so no extra grant is needed. No raw config getter or HTTP/lockdown
+dependency is introduced. Call `Prepared::install` only after applying those
+grants through the generated host's existing lockdown. It builds the exact
+Registry/INFO/typed-export/fmt stack from the tracing helper and installs it as
+the global subscriber **before** starting the exporter. It preserves the
+existing `log`-to-`tracing` bridge as well as native tracing events. Skip ambit's
+`init_tracing` when using this helper. A global-subscriber conflict drops the
+prepared transport synchronously without a worker or network call. If worker
+creation fails, startup fails with a fixed category; it must not publish the
+application. Hermit selects `ansi = false`.
+
+The returned `Runtime` owns shutdown; its telemetry/recorder handles do not.
+Keep it alive until accepting stops and handlers drain, then call `shutdown`
+from the existing shutdown callback for one bounded best-effort flush. An unset
+endpoint installs the fmt logger with a disabled recorder and no worker. The
+runtime exporter also exposes a prepared state for this ordering; its existing
+one-step `start` keeps its previous behavior. No additional signal handler is
+installed.
+
+Default production dependencies remain unchanged with `otel` off. Optional
+subscriber packages are the same already reviewed fmt stack used by the tracing
+helper and ambit's logger. Default host tests compile the helper through dev
+dependencies so the existing ACL job exercises its real installed layer stack.
+The host and telemetry crates gain no environment, filesystem, network or process
+grants. Only `tracing-subscriber` receives the existing fmt logger's `env` grant
+because its constructor reads `NO_COLOR` before the explicit ANSI override.
+
+Tests exercise disabled preparation, all reserved settings, redacted foreign
+errors, actual global subscriber installation, typed-span export and log
+correlation, refusal before worker creation when another subscriber is already
+installed, and shutdown. An exporter test verifies synchronous transport drop
+before start and buffering followed by explicit start/flush.
+
 Tests cover short-circuiting disabled configuration, defaults and explicit
 modes, malformed/bounded/non-UTF-8 values, error privacy, and the actual Hermit
 secret-bundle fetch feeding headers into configuration. Existing loader tests
@@ -48,5 +94,6 @@ with `cargo test --locked --manifest-path platforms/server/host/Cargo.toml`.
 
 This library slice changes no generated host, so there is no `oldest_host`
 bump. It does not expose a working `[telemetry]` deployment option yet. The
-opt-in flag/feature, subscriber startup helper, host instrumentation, shutdown
-flush, no-op measurements and running-app Collector/Hermit export still follow.
+project opt-in/generation, host boundary instrumentation, generated startup and
+shutdown callbacks, no-op measurements and running-app Collector/Hermit export
+still follow. The library feature/helper alone does not enable an application.

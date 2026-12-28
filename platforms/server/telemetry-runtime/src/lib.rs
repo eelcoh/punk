@@ -165,15 +165,70 @@ pub struct Exporter {
     timing: Timing,
 }
 
-impl Exporter {
-    pub fn start(service: ServiceName, transport: impl Transport) -> io::Result<(Recorder, Self)> {
-        Self::start_with_timing(service, transport, Timing::default())
+/// Authorized exporter state with no worker yet. This lets host startup
+/// install its subscriber and apply egress lockdown before starting a thread.
+/// Dropping it closes the queue and releases the transport synchronously.
+#[must_use = "start the prepared exporter or drop it to close recording"]
+pub struct Prepared<T: Transport> {
+    state: Option<PreparedState<T>>,
+}
+struct PreparedState<T: Transport> {
+    service: ServiceName,
+    transport: T,
+    receiver: Receiver<Span>,
+    shared: Arc<Shared>,
+    start: u64,
+    timing: Timing,
+}
+impl<T: Transport> Drop for Prepared<T> {
+    fn drop(&mut self) {
+        if let Some(state) = &self.state {
+            state.shared.stopping.store(true, Ordering::Release);
+        }
     }
-    fn start_with_timing(
+}
+impl<T: Transport> Prepared<T> {
+    pub fn start(mut self) -> io::Result<Exporter> {
+        let PreparedState {
+            service,
+            transport,
+            receiver,
+            shared,
+            start,
+            timing,
+        } = self.state.take().expect("prepared exporter state");
+        let (finished, done) = mpsc::sync_channel(1);
+        let worker_shared = shared.clone();
+        let worker = thread::Builder::new()
+            .name("punk-otel".into())
+            .spawn(move || {
+                run(service, transport, receiver, &worker_shared, start, timing);
+                let _ = finished.try_send(());
+            })
+            .inspect_err(|_| {
+                shared.stopping.store(true, Ordering::Release);
+            })?;
+        Ok(Exporter {
+            shared,
+            worker: Some(worker),
+            done,
+            timing,
+        })
+    }
+}
+
+impl Exporter {
+    /// Allocates bounded recording state, but starts no thread and performs no
+    /// transport I/O. Call only when configured and authorized; disabled hosts
+    /// retain Recorder::default() instead. The caller chooses when to start.
+    pub fn prepare<T: Transport>(service: ServiceName, transport: T) -> (Recorder, Prepared<T>) {
+        Self::prepare_with_timing(service, transport, Timing::default())
+    }
+    fn prepare_with_timing<T: Transport>(
         service: ServiceName,
-        transport: impl Transport,
+        transport: T,
         timing: Timing,
-    ) -> io::Result<(Recorder, Self)> {
+    ) -> (Recorder, Prepared<T>) {
         let start = unix_ns();
         let shared = Arc::new(Shared {
             metrics: Mutex::new(Metrics::new(start)),
@@ -183,28 +238,35 @@ impl Exporter {
             shutdown_deadline: Mutex::new(None),
         });
         let (sender, receiver) = mpsc::sync_channel(QUEUE_CAPACITY);
-        let (finished, done) = mpsc::sync_channel(1);
-        let worker_shared = shared.clone();
-        let worker = thread::Builder::new()
-            .name("punk-otel".into())
-            .spawn(move || {
-                run(service, transport, receiver, &worker_shared, start, timing);
-                let _ = finished.try_send(());
-            })?;
-        Ok((
+        (
             Recorder {
                 active: Some(Active {
                     sender,
                     shared: shared.clone(),
                 }),
             },
-            Self {
-                shared,
-                worker: Some(worker),
-                done,
-                timing,
+            Prepared {
+                state: Some(PreparedState {
+                    service,
+                    transport,
+                    receiver,
+                    shared,
+                    start,
+                    timing,
+                }),
             },
-        ))
+        )
+    }
+    pub fn start(service: ServiceName, transport: impl Transport) -> io::Result<(Recorder, Self)> {
+        Self::start_with_timing(service, transport, Timing::default())
+    }
+    fn start_with_timing(
+        service: ServiceName,
+        transport: impl Transport,
+        timing: Timing,
+    ) -> io::Result<(Recorder, Self)> {
+        let (recorder, prepared) = Self::prepare_with_timing(service, transport, timing);
+        Ok((recorder, prepared.start()?))
     }
     /// One final best-effort drain/flush. Returns within the shutdown budget
     /// even if a buggy transport ignores its deadline (the worker is detached,

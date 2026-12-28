@@ -21,6 +21,8 @@ pub mod health;
 pub mod hermit_secrets;
 pub mod microvm;
 pub mod shutdown;
+#[cfg(any(feature = "otel", test))]
+pub mod telemetry;
 pub mod telemetry_config;
 pub use database::{
     Database, DbError, QuerySql, Rows, Transaction, Value, is_decimal, parse_uuid, uuid_text,

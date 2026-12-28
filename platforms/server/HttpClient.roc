@@ -42,6 +42,7 @@ HttpClient := [].{
     ## - `"ssrf"`: destination resolved to a private, loopback, or link-local IP address
     ## - `"invalid_request"`: malformed URL, method, or header
     ## - `"timeout"`: connect, write, or read timed out
+    ## - `"busy"`: all eight outbound exchange slots are still occupied (Hermit only)
     ## - `"too_large"`: response exceeded the maximum allowed size
     ## - `"network"`: DNS, TCP, TLS, or HTTP protocol error
     HttpErr : [HttpErr({ code : Str, message : Str })]

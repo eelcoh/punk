@@ -1085,6 +1085,15 @@ Secret.fromText : Str -> Secret -- only in expect/expect! tests (P105); import P
 
 #### Outbound HTTP with credentials
 
+`HttpClient.HttpErr` carries a `code` and a `message`. Codes are
+`not_allowed` (origin not granted or no client configured), `ssrf` (blocked
+address), `invalid_request` (malformed URL, method or header), `timeout`
+(deadline expired), `too_large` (response limit exceeded), and `network`
+(DNS, TCP, TLS or HTTP protocol error). On Hermit, `busy` means all eight
+outbound exchange slots shared by the application's client are still occupied.
+A slow upstream occupies one slot until its kernel operation and socket cleanup
+finish, even if the caller has timed out. OTLP export has a separate slot.
+
 Import `Platform.HttpClient as HttpClient` in a server app and read the
 credential with a named decoder such as `Config.secret "API_KEY"`. Pass
 `HttpClient.secretHeader "Authorization" "Bearer " config.apiKey` in the

@@ -123,6 +123,9 @@ pub const Resolver = struct {
     /// own: a sibling of the app imports `Platform.Element` from the same
     /// platform as the app. Null outside a project.
     packages: ?[]const Package = null,
+    /// True when the module belongs to a workspace member (ADR 0032):
+    /// `[package]` manifests may use bare package names.
+    in_workspace: bool = false,
     /// False for a build, which gives no warnings (`Reader.building`).
     warnings: bool = true,
     /// Whether the translator uses the type checker's arity (#432, ADR
@@ -425,7 +428,7 @@ fn checkManifest(e: *Emitter, items: []const Item, r: Resolver) Error!void {
     } else false;
     const text = r.manifest(r.ctx, e.a, is_app) orelse return;
     var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
-    const m = capabilities.parseManifest(e.a, text, &problem) catch |err| switch (err) {
+    const m = capabilities.parseManifestWith(e.a, text, &problem, .{ .in_workspace = r.in_workspace }) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Invalid => return failRule(e.a, e.diag, 1, 1, .manifest, try std.fmt.allocPrint(e.a, "punk.toml, line {d}: {s}", .{ problem.line, problem.message })),
     };
@@ -575,7 +578,7 @@ fn renamePackages(a: Allocator, items: []Item, resolver: ?Resolver) Error!void {
                 for (pkgs) |pkg| if (pkg.name.len > 0) try names.append(a, pkg.name);
             } else if (r.manifest(r.ctx, a, false)) |text| {
                 var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
-                if (capabilities.parseManifest(a, text, &problem)) |m| {
+                if (capabilities.parseManifestWith(a, text, &problem, .{ .in_workspace = r.in_workspace })) |m| {
                     for (m.packages) |pkg| try names.append(a, pkg.name);
                 } else |err| if (err == error.OutOfMemory) return error.OutOfMemory;
             } else if (r.package_header) |read| {

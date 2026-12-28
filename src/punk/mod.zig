@@ -11,6 +11,8 @@ const toml = @import("toml.zig");
 const query = @import("query.zig");
 /// The project model: which project a module is part of, and its context (#339).
 pub const project = @import("project.zig");
+/// Workspace discovery and validation (ADR 0032, #556).
+pub const workspace = @import("workspace.zig");
 pub const package_modules = @import("package_modules.zig");
 
 pub const Interface = interface.Interface;
@@ -58,6 +60,7 @@ fn appSourceOrFail(arena: std.mem.Allocator, path: []const u8, src: []const u8, 
 pub fn resolverFor(arena: std.mem.Allocator, path: []const u8, reader: Reader) std.mem.Allocator.Error!translate_mod.Resolver {
     const ctx = try arena.create(LoadCtx);
     ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse ".", .path = path, .stack = try arena.dupe([]const u8, &.{path}) };
+    const mod_ctx = try project.contextOf(arena, path, ctx.dir, reader);
     return .{
         .ctx = ctx,
         .load = load,
@@ -67,7 +70,8 @@ pub fn resolverFor(arena: std.mem.Allocator, path: []const u8, reader: Reader) s
         .warnings = !reader.building,
         .infer_arity = reader.infer_arity,
         .infer_shuffle = reader.infer_shuffle,
-        .packages = try projectPackages(arena, path, ctx.dir, reader),
+        .packages = if (mod_ctx.role == .standalone and !mod_ctx.in_workspace_package) null else mod_ctx.packages,
+        .in_workspace = mod_ctx.workspace_root != null,
     };
 }
 
@@ -137,6 +141,13 @@ pub const Reader = struct {
     /// `capabilities.json` records for the packages that came with it.
     /// Null for a punk built from source: "dev".
     punk_version: ?[]const u8 = null,
+    /// Lists direct entry names in directory `dir` (sorted), for discovering
+    /// implicit workspace libraries under `libs/` and scanning library sources
+    /// for purity checks (ADR 0032). Null skips directory enumeration.
+    listDir: ?*const fn (ctx: ?*anyopaque, allocator: std.mem.Allocator, dir: []const u8) ?[]const []const u8 = null,
+    /// Canonicalizes `path` through symlinks, for workspace containment and
+    /// identity checks (ADR 0032). Null falls back to lexical path resolution.
+    realPath: ?*const fn (ctx: ?*anyopaque, allocator: std.mem.Allocator, path: []const u8) ?[]const u8 = null,
 };
 
 pub const query_renderer = @import("query_renderer.zig");
@@ -476,6 +487,23 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
     // that came with punk.
     var src = src_in;
     if (reader) |r| {
+        const ws_loc = try project.locate(arena.allocator(), path, r);
+        const in_ws = if (ws_loc) |loc| blk: {
+            if (loc.workspace_problem) |wp| {
+                const msg = try wp.format(arena.allocator());
+                syntax_errors.set(path, msg);
+                syntax_fixes.set(path, null);
+                syntax_more.set(path, &.{});
+                source_maps.set(path, src, "", &.{});
+                if (!std.mem.eql(u8, wp.file, path)) {
+                    if (r.read(r.ctx, arena.allocator(), wp.file)) |wp_src| {
+                        source_maps.set(wp.file, wp_src, "", &.{});
+                    }
+                }
+                return error.ParseError;
+            }
+            break :blk loc.workspace != null;
+        } else false;
         switch (try appSource(arena.allocator(), path, src, r)) {
             .src => |s| src = s,
             .problem => |p| {
@@ -501,6 +529,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             .module_exists = moduleExists,
             .query_sql = if (r.check_query_manifest and r.render_queries != null) loadQuerySql else null,
             .in_package = in_pkg,
+            .in_workspace = in_ws,
             .warnings = !r.building,
             .infer_arity = r.infer_arity,
             .infer_shuffle = r.infer_shuffle,
@@ -1099,10 +1128,32 @@ fn readPackageHeader(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator) ?[]const u8
     }
 }
 
+/// Synthesizes `main.roc` for a workspace `[package]` member when Roc reads
+/// `<lib>/<source-dir>/main.roc` and no generated file exists on disk (ADR 0032).
+pub fn virtualPackageMain(allocator: std.mem.Allocator, path: []const u8, reader: Reader) std.mem.Allocator.Error!?[]u8 {
+    if (!std.mem.eql(u8, std.fs.path.basename(path), package_main_name)) return null;
+    var arena_state = std.heap.ArenaAllocator.init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const loc = (try project.locate(arena, path, reader)) orelse return null;
+    const ws = loc.workspace orelse return null;
+    const member = loc.member orelse return null;
+    if (member.kind != .package) return null;
+    const target_dir = try workspace.canonicalize(arena, std.fs.path.dirname(path) orelse ".", reader);
+    if (!std.mem.eql(u8, target_dir, member.source_dir)) return null;
+    const text = try ws.virtualPackageMain(arena, reader, member);
+    return try allocator.dupe(u8, text);
+}
+
 /// A module of a library whose `main.roc` is not what its `punk.toml`
 /// says (rule P502): Roc reads the `main.roc`, so the two have to agree.
 fn packageProblem(arena: std.mem.Allocator, path: []const u8, src: []const u8, reader: Reader) std.mem.Allocator.Error!?[]const u8 {
     if (isApp(src)) return null;
+    // Workspace libraries get a virtual `main.roc` with portable resolved
+    // paths (ADR 0032), so they need no checked-in generated header.
+    if (try project.locate(arena, path, reader)) |loc| {
+        if (loc.workspace != null) return null;
+    }
     const found = nearestManifest(reader, arena, std.fs.path.dirname(path) orelse ".") orelse return null;
     const want = switch (try packageMain(arena, found.text) orelse return null) {
         .header => |h| h,
@@ -1308,6 +1359,8 @@ const AppManifest = struct {
     parsed: ?capabilities.Manifest,
     problem: toml.Problem,
     is_main: bool,
+    workspace: ?*const workspace.Workspace = null,
+    member: ?*const workspace.Member = null,
 };
 
 /// The `punk.toml` of the app at `path`: when `path` is its main module, or
@@ -1320,6 +1373,8 @@ fn locateAppManifest(arena: std.mem.Allocator, path: []const u8, reader: Reader)
         .parsed = loc.project.manifest,
         .problem = loc.project.problem,
         .is_main = loc.role == .main,
+        .workspace = loc.workspace,
+        .member = loc.member,
     };
 }
 
@@ -1328,7 +1383,7 @@ fn locateAppManifest(arena: std.mem.Allocator, path: []const u8, reader: Reader)
 /// that is not part of an app project. Every resolver below gets them here.
 fn projectPackages(arena: std.mem.Allocator, path: []const u8, from_dir: []const u8, reader: Reader) std.mem.Allocator.Error!?[]const translate_mod.Package {
     const ctx = try project.contextOf(arena, path, from_dir, reader);
-    return if (ctx.role == .standalone) null else ctx.packages;
+    return if (ctx.role == .standalone and !ctx.in_workspace_package) null else ctx.packages;
 }
 
 pub fn manifestDirForApp(arena: std.mem.Allocator, path: []const u8, reader: Reader) std.mem.Allocator.Error!?[]const u8 {
@@ -1402,10 +1457,22 @@ pub fn appSource(arena: std.mem.Allocator, path: []const u8, src: []const u8, re
     try out.appendSlice(arena, "] { Platform: platform \"");
     try platforms.appendProjectReference(arena, &out, platform, source_dir);
     try out.append(arena, '"');
-    for (m.packages) |pkg| {
-        try out.print(arena, ", {s}: \"", .{pkg.name});
-        try platforms.appendProjectReference(arena, &out, pkg.source, source_dir);
-        try out.append(arena, '"');
+    if (found.member) |member| {
+        const entry_dir = std.fs.path.dirname(path) orelse member.dir;
+        for (member.deps) |dep| {
+            try out.print(arena, ", {s}: \"", .{dep.name});
+            switch (dep.kind) {
+                .bundled, .url => try out.appendSlice(arena, dep.target),
+                .workspace_package => try out.appendSlice(arena, try project.relativeFrom(arena, entry_dir, dep.target)),
+            }
+            try out.append(arena, '"');
+        }
+    } else {
+        for (m.packages) |pkg| {
+            try out.print(arena, ", {s}: \"", .{pkg.name});
+            try platforms.appendProjectReference(arena, &out, pkg.source, source_dir);
+            try out.append(arena, '"');
+        }
     }
     try out.appendSlice(arena, " }");
     // The same number of lines as the module header.
@@ -1552,8 +1619,13 @@ pub fn packageRootDir(reader: Reader, arena: std.mem.Allocator, dir: []const u8)
         if (package_modules.hasPackageHeader(found.text)) return found.dir;
     }
     if (findManifestIn(reader, arena, dir, manifest_depth)) |found| {
+        const in_ws = blk: {
+            const parent = std.fs.path.dirname(found.dir) orelse break :blk false;
+            if (std.mem.eql(u8, parent, found.dir)) break :blk false;
+            break :blk (try workspace.findEnclosing(arena, parent, reader)) != null;
+        };
         var problem: toml.Problem = .{ .line = 0, .message = "" };
-        if (capabilities.parseManifest(arena, found.text, &problem)) |m| {
+        if (capabilities.parseManifestWith(arena, found.text, &problem, .{ .in_workspace = in_ws })) |m| {
             if (m.exposes != null) {
                 const pkg_root = if (m.source_dir) |sd| try std.fs.path.join(arena, &.{ found.dir, sd }) else found.dir;
                 const dir_resolved = try std.fs.path.resolve(arena, &.{dir});
@@ -1572,6 +1644,25 @@ fn resolvePackageDir(reader: Reader, dir: []const u8, arena: std.mem.Allocator, 
     const pkg_name = imp.package orelse return null;
     if (imp.package_path) |pkg| {
         return packageSpecToDir(reader, dir, arena, pkg);
+    }
+
+    // Check enclosing workspace member dependencies first (ADR 0032).
+    if (try workspace.findEnclosing(arena, dir, reader)) |ws_file| {
+        switch (try workspace.load(arena, ws_file, reader)) {
+            .problem => {},
+            .workspace => |ws| {
+                const probe = try std.fs.path.join(arena, &.{ dir, "_" });
+                if (try ws.findMemberForPath(arena, probe, reader)) |member| {
+                    for (member.deps) |dep| {
+                        if (!std.mem.eql(u8, dep.alias, pkg_name)) continue;
+                        if (try workspace.Workspace.depSpecFrom(arena, reader, dir, dep)) |spec| {
+                            return packageSpecToDir(reader, dir, arena, spec);
+                        }
+                        return null;
+                    }
+                }
+            },
+        }
     }
 
     // Non-app modules inside an app or package read `[packages]` from `punk.toml`...
@@ -1669,8 +1760,8 @@ fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: transl
         const file = try std.fs.path.join(arena, &.{ base, try std.mem.concat(arena, u8, &.{ rel, ext }) });
         const src = reader.read(reader.ctx, arena, file) orelse continue;
         const iface = try arena.create(Interface);
-        const here = try std.fs.path.resolve(arena, &.{file});
-        for (stack, 0..) |f, i| if (std.mem.eql(u8, try std.fs.path.resolve(arena, &.{f}), here)) {
+        const here = try workspace.canonicalize(arena, file, reader);
+        for (stack, 0..) |f, i| if (std.mem.eql(u8, try workspace.canonicalize(arena, f, reader), here)) {
             iface.* = .{ .kind = .punk, .cycle = try cycleMessage(arena, stack, i, file) };
             return iface;
         };
@@ -1695,13 +1786,15 @@ fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: transl
                 @memcpy(deeper[0..stack.len], stack);
                 deeper[stack.len] = file;
                 ctx.* = .{ .reader = reader, .dir = base, .depth = depth + 1, .stack = deeper };
+                const mod_ctx = try project.contextOf(arena, file, base, reader);
                 resolver = .{
                     .ctx = ctx,
                     .load = load,
                     .reads_url_packages = reader.packageDir != null,
                     .resolve_package_module = resolvePackageModule,
                     .in_package = (try packageRootDir(reader, arena, base)) != null,
-                    .packages = try projectPackages(arena, file, base, reader),
+                    .in_workspace = mod_ctx.workspace_root != null,
+                    .packages = if (mod_ctx.role == .standalone and !mod_ctx.in_workspace_package) null else mod_ctx.packages,
                 };
             }
             iface.* = translate_mod.punkInterface(arena, src, &diag, resolver) catch |err| switch (err) {
@@ -1721,4 +1814,5 @@ fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: transl
 test {
     _ = @import("test.zig");
     _ = project;
+    _ = workspace;
 }

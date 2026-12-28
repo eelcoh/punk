@@ -20,6 +20,7 @@ const capabilities = @import("capabilities.zig");
 const platforms = @import("platforms.zig");
 const translate = @import("translate.zig");
 const toml = @import("toml.zig");
+const workspace = @import("workspace.zig");
 const mod = @import("mod.zig");
 
 /// What a module is to its project.
@@ -51,6 +52,12 @@ pub const Location = struct {
     role: Role,
     /// Whether the module is in the folder of the `punk.toml` itself.
     beside_manifest: bool,
+    /// Set when the module belongs to a workspace (ADR 0032).
+    workspace: ?*const workspace.Workspace = null,
+    member: ?*const workspace.Member = null,
+    /// Set when workspace validation (or a standalone path edge into a
+    /// workspace) failed.
+    workspace_problem: ?workspace.Diagnostic = null,
 };
 
 /// The project of the module at `path`: the nearest `punk.toml` above it,
@@ -59,30 +66,78 @@ pub const Location = struct {
 pub fn locate(arena: std.mem.Allocator, path: []const u8, reader: mod.Reader) std.mem.Allocator.Error!?Location {
     const dir = std.fs.path.dirname(path) orelse ".";
     const file = mod.nearestManifest(reader, arena, dir) orelse return null;
+    const beside = std.mem.eql(u8, file.dir, dir);
+
+    // Check for an enclosing workspace (strictly above `file.dir` first so a
+    // nested `[workspace]` is caught against its outer workspace).
+    const parent_ws: ?mod.ProjectFile = blk: {
+        const parent = std.fs.path.dirname(file.dir) orelse break :blk null;
+        if (std.mem.eql(u8, parent, file.dir)) break :blk null;
+        break :blk try workspace.findEnclosing(arena, parent, reader);
+    };
+    const ws_file: ?mod.ProjectFile = parent_ws orelse
+        if (capabilities.isWorkspaceManifest(file.text)) file else null;
+
+    if (ws_file) |wf| {
+        const empty_proj: Project = .{ .dir = wf.dir, .text = wf.text, .manifest = null, .problem = .{ .line = 0, .message = "" } };
+        switch (try workspace.load(arena, wf, reader)) {
+            .problem => |diag| return .{ .project = empty_proj, .role = .standalone, .beside_manifest = beside, .workspace_problem = diag },
+            .workspace => |ws| {
+                const member = try ws.findMemberForPath(arena, path, reader) orelse
+                    return .{ .project = empty_proj, .role = .standalone, .beside_manifest = beside, .workspace = ws };
+                const member_proj: Project = .{
+                    .dir = member.dir,
+                    .text = member.manifest_text,
+                    .manifest = member.manifest,
+                    .problem = .{ .line = 0, .message = "" },
+                };
+                const member_beside = std.mem.eql(u8, member.dir, dir);
+                if (member.kind == .package) {
+                    return .{ .project = member_proj, .role = .standalone, .beside_manifest = member_beside, .workspace = ws, .member = member };
+                }
+                const main = member.manifest.main orelse return .{ .project = member_proj, .role = .standalone, .beside_manifest = member_beside, .workspace = ws, .member = member };
+                const entry = try workspace.canonicalize(arena, try std.fs.path.resolve(arena, &.{ member.dir, main }), reader);
+                const source = try workspace.canonicalize(arena, try std.fs.path.resolve(arena, &.{path}), reader);
+                if (std.mem.eql(u8, entry, source)) {
+                    return .{ .project = member_proj, .role = .main, .beside_manifest = member_beside, .workspace = ws, .member = member };
+                }
+                const in_package = (try mod.packageRootDir(reader, arena, dir)) != null;
+                if (in_package) return .{ .project = member_proj, .role = .standalone, .beside_manifest = member_beside, .workspace = ws, .member = member };
+                if (member_beside) return .{ .project = member_proj, .role = .module, .beside_manifest = true, .workspace = ws, .member = member };
+                const source_dir = std.fs.path.dirname(entry) orelse ".";
+                const module_dir = std.fs.path.dirname(source) orelse ".";
+                if (!within(module_dir, source_dir)) {
+                    return .{ .project = member_proj, .role = .standalone, .beside_manifest = false, .workspace = ws, .member = member };
+                }
+                return .{ .project = member_proj, .role = .module, .beside_manifest = false, .workspace = ws, .member = member };
+            },
+        }
+    }
+
     var problem: toml.Problem = .{ .line = 0, .message = "" };
     const parsed: ?capabilities.Manifest = capabilities.parseManifest(arena, file.text, &problem) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Invalid => null,
     };
     const project: Project = .{ .dir = file.dir, .text = file.text, .manifest = parsed, .problem = problem };
-    const beside = std.mem.eql(u8, file.dir, dir);
     const m = parsed orelse return if (beside) .{ .project = project, .role = .standalone, .beside_manifest = true } else null;
-    const main = m.main orelse return if (beside) .{ .project = project, .role = .standalone, .beside_manifest = true } else null;
+    const standalone_problem = try workspace.checkStandaloneDeps(arena, file.dir, m, reader);
+    const main = m.main orelse return if (beside or standalone_problem != null) .{ .project = project, .role = .standalone, .beside_manifest = beside, .workspace_problem = standalone_problem } else null;
     const entry = try std.fs.path.resolve(arena, &.{ file.dir, main });
     const source = try std.fs.path.resolve(arena, &.{path});
-    if (std.mem.eql(u8, entry, source)) return .{ .project = project, .role = .main, .beside_manifest = beside };
+    if (std.mem.eql(u8, entry, source)) return .{ .project = project, .role = .main, .beside_manifest = beside, .workspace_problem = standalone_problem };
     // A package's modules stay free of the platform, also when a local
     // package (a `main.roc` with a package header) sits in the app's folder.
     const in_package = (try mod.packageRootDir(reader, arena, dir)) != null;
     const role: Role = if (m.platform != null and !in_package) .module else .standalone;
-    if (beside) return .{ .project = project, .role = role, .beside_manifest = true };
+    if (beside) return .{ .project = project, .role = role, .beside_manifest = true, .workspace_problem = standalone_problem };
     // A module in the folder of the main module, or a folder below it. A
     // main module at the root of the project (`main = "Main.punk"`) has
     // the whole project folder as its folder.
     const source_dir = std.fs.path.dirname(entry) orelse ".";
     const module_dir = std.fs.path.dirname(source) orelse ".";
-    if (role != .module or !within(module_dir, source_dir)) return null;
-    return .{ .project = project, .role = .module, .beside_manifest = false };
+    if (role != .module or !within(module_dir, source_dir)) return if (standalone_problem != null) .{ .project = project, .role = .standalone, .beside_manifest = false, .workspace_problem = standalone_problem } else null;
+    return .{ .project = project, .role = .module, .beside_manifest = false, .workspace_problem = standalone_problem };
 }
 
 /// Whether the folder `dir` is `root` or below it. Both are resolved, so
@@ -102,12 +157,41 @@ pub const ModuleContext = struct {
     /// the spec of its `main.roc` from the folder the module's imports are
     /// read from. Empty for a standalone module.
     packages: []const translate.Package = &.{},
+    /// Workspace root and owning member id when inside a workspace (ADR 0032).
+    workspace_root: ?[]const u8 = null,
+    member_id: ?[]const u8 = null,
+    /// True for a `[package]` member inside a workspace (has resolved `packages`
+    /// but no `Platform`).
+    in_workspace_package: bool = false,
 };
 
 /// The context of the module at `path`, whose imports are read from the
 /// folder `from_dir` (its own folder, or the root of the program).
 pub fn contextOf(arena: std.mem.Allocator, path: []const u8, from_dir: []const u8, reader: mod.Reader) std.mem.Allocator.Error!ModuleContext {
     const loc = (try locate(arena, path, reader)) orelse return .{};
+    if (loc.workspace) |ws| {
+        const member = loc.member orelse return .{ .project = loc.project, .workspace_root = ws.real_root };
+        var packages: std.ArrayList(translate.Package) = .empty;
+        if (member.kind == .app) {
+            if (member.manifest.platform) |spec| {
+                if (try specFrom(arena, reader, path, from_dir, member.dir, .platform, spec)) |p|
+                    try packages.append(arena, .{ .name = "Platform", .alias = "pf", .path = p });
+            }
+        }
+        for (member.deps) |dep| {
+            if (try workspace.Workspace.depSpecFrom(arena, reader, from_dir, dep)) |p| {
+                try packages.append(arena, .{ .name = dep.name, .alias = dep.alias, .path = p });
+            }
+        }
+        return .{
+            .role = loc.role,
+            .project = loc.project,
+            .packages = packages.items,
+            .workspace_root = ws.real_root,
+            .member_id = member.id,
+            .in_workspace_package = member.kind == .package,
+        };
+    }
     if (loc.role == .standalone) return .{ .project = loc.project };
     const m = loc.project.manifest orelse return .{ .role = loc.role, .project = loc.project };
     var packages: std.ArrayList(translate.Package) = .empty;
@@ -142,7 +226,7 @@ fn specFrom(arena: std.mem.Allocator, reader: mod.Reader, path: []const u8, from
 /// folder (or both absolute), with `/` as separator. (Not
 /// `std.fs.path.relativeAppendPosix`: it writes past its buffer when `from`
 /// is shorter than the `../` it needs.)
-fn relativeFrom(arena: std.mem.Allocator, from: []const u8, target: []const u8) std.mem.Allocator.Error![]const u8 {
+pub fn relativeFrom(arena: std.mem.Allocator, from: []const u8, target: []const u8) std.mem.Allocator.Error![]const u8 {
     const from_resolved = try std.fs.path.resolvePosix(arena, &.{from});
     const target_resolved = try std.fs.path.resolvePosix(arena, &.{target});
     var from_it = std.mem.tokenizeScalar(u8, from_resolved, '/');

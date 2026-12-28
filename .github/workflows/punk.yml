@@ -114,6 +114,9 @@ jobs:
               - 'test/hermit-stack.sh'
               - 'test/hermit-stack/**'
               - 'test/hermit-stack-probe/**'
+              - 'test/hermit-telemetry.sh'
+              - 'test/telemetry-hermit/**'
+              - 'test/telemetry-hermit.py'
               - 'examples/shortener-mongo/**'
               - 'examples/tutorial/notes/**'
               - 'tools/new/server/**'
@@ -532,7 +535,7 @@ jobs:
         uses: ./.github/actions/setup-rust-cache
         with:
           scope: hermit
-          key-hash: ${{ hashFiles('examples/tutorial/notes/.punk/host/rust-toolchain.toml', 'examples/tutorial/notes/.punk/host/Cargo.lock', 'examples/tutorial/notes/.punk/host/unikernel.sh', 'examples/shortener-mongo/.punk/host/Cargo.lock', 'examples/shortener-mongo/.punk/host/unikernel.sh') }}
+          key-hash: ${{ hashFiles('examples/tutorial/notes/.punk/host/rust-toolchain.toml', 'examples/tutorial/notes/.punk/host/Cargo.lock', 'examples/tutorial/notes/.punk/host/unikernel.sh', 'examples/shortener-mongo/.punk/host/Cargo.lock', 'examples/shortener-mongo/.punk/host/unikernel.sh', 'test/telemetry-hermit/Cargo.lock') }}
       - name: Install QEMU
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q qemu-system-x86
@@ -541,6 +544,9 @@ jobs:
       - name: The notes API as a Hermit unikernel
         timeout-minutes: 10
         run: sh test/hermit.sh
+      - name: Hermit telemetry reaches the official Collector
+        timeout-minutes: 10
+        run: sh test/hermit-telemetry.sh
       - name: A request stack overflow ends only that request on Hermit
         timeout-minutes: 15
         run: sh test/hermit-stack.sh

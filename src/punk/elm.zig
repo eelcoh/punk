@@ -98,6 +98,8 @@ const renames = std.StaticStringMap([]const u8).initComptime(.{
     .{ "String.to_upper", "Str.with_ascii_uppercased" },
     .{ "String.to_lower", "Str.with_ascii_lowercased" },
     .{ "String.replace", "Str.replace_each" },
+    .{ "Set.filter", "Set.keep_if" },
+    .{ "Iter.filter", "Iter.keep_if" },
 });
 
 const helpers = std.StaticStringMap(Helper).initComptime(.{
@@ -109,11 +111,17 @@ const helpers = std.StaticStringMap(Helper).initComptime(.{
     .{ "List.minimum", Helper{ .name = "punk_list_minimum", .arity = 1, .def = "punk_list_minimum = |xs| match List.min(xs) { Ok(x) => Just(x), Err(_) => Nothing }" } },
     .{ "List.length", Helper{ .name = "punk_list_length", .arity = 1, .def = "punk_list_length = |xs| List.len(xs).to_i64_wrap()" } },
     .{ "List.indexed_map", Helper{ .name = "punk_list_indexed_map", .arity = 2, .def = "punk_list_indexed_map = |f, xs| List.map_with_index(xs, |x, i| f(i.to_i64_wrap(), x))" } },
+    .{ "List.sort", Helper{ .name = "punk_list_sort", .arity = 1, .def = "punk_list_sort = |xs| List.sort_with(xs, |a, b| if a < b { Before } else if a > b { After } else { Same })" } },
+    .{ "List.sort_by", Helper{ .name = "punk_list_sort_by", .arity = 2, .def = "punk_list_sort_by = |key, xs| List.sort_with(xs, |a, b| match (key(a), key(b)) { (ka, kb) => if ka < kb { Before } else if ka > kb { After } else { Same } })" } },
     .{ "List.sort_with", Helper{ .name = "punk_list_sort_with", .arity = 2, .def = "punk_list_sort_with = |f, xs| List.sort_with(xs, |a, b| match f(a, b) { LT => Before, EQ => Same, GT => After })" } },
     .{ "List.take", Helper{ .name = "punk_list_take", .arity = 2, .def = "punk_list_take = |n, xs| if n <= 0 { [] } else { List.take_first(xs, n.to_u64_wrap()) }" } },
     .{ "List.drop", Helper{ .name = "punk_list_drop", .arity = 2, .def = "punk_list_drop = |n, xs| if n <= 0 { xs } else { List.drop_first(xs, n.to_u64_wrap()) }" } },
     .{ "List.singleton", Helper{ .name = "punk_list_singleton", .arity = 1, .def = "punk_list_singleton = |x| [x]" } },
     .{ "List.is_member", Helper{ .name = "punk_list_is_member", .arity = 2, .def = "punk_list_is_member = |x, xs| List.contains(xs, x)" } },
+    // Dict
+    .{ "Dict.filter", Helper{ .name = "punk_dict_filter", .arity = 2, .def = "punk_dict_filter = |f, dict| Dict.keep_if(dict, |(k, v)| f(k, v))" } },
+    // Iter
+    .{ "Iter.take", Helper{ .name = "punk_iter_take", .arity = 2, .def = "punk_iter_take = |n, it| if n <= 0 { Iter.take_first(it, 0) } else { Iter.take_first(it, n.to_u64_wrap()) }" } },
     // Tuple
     .{ "Tuple.first", Helper{ .name = "punk_tuple_first", .arity = 1, .tmpl = "$0.0" } },
     .{ "Tuple.second", Helper{ .name = "punk_tuple_second", .arity = 1, .tmpl = "$0.1" } },

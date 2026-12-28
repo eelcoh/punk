@@ -1603,6 +1603,32 @@ test "String.compare translates to byte-wise UTF-8 comparison helper" {
     );
 }
 
+test "ADR 0035 step 1: Elm filter/take names and Float-capable sort/sortBy" {
+    try check(
+        \\a = xs |> Set.filter isOdd
+        \\b = d |> Dict.filter (fn k v = v > 0)
+        \\c = it |> Iter.filter isOdd |> Iter.take 3
+        \\e = List.sort floats
+        \\f = List.sortBy (fn x = x.score) items
+        \\
+    ,
+        \\a = Set.keep_if(xs, is_odd)
+        \\b = punk_dict_filter(|k, v| v > 0, d)
+        \\c = punk_iter_take(3, Iter.keep_if(it, is_odd))
+        \\e = punk_list_sort(floats)
+        \\f = punk_list_sort_by(|x| x.score, items)
+        \\
+        \\punk_dict_filter = |f, dict| Dict.keep_if(dict, |(k, v)| f(k, v))
+        \\
+        \\punk_iter_take = |n, it| if n <= 0 { Iter.take_first(it, 0) } else { Iter.take_first(it, n.to_u64_wrap()) }
+        \\
+        \\punk_list_sort = |xs| List.sort_with(xs, |a, b| if a < b { Before } else if a > b { After } else { Same })
+        \\
+        \\punk_list_sort_by = |key, xs| List.sort_with(xs, |a, b| match (key(a), key(b)) { (ka, kb) => if ka < kb { Before } else if ka > kb { After } else { Same } })
+        \\
+    );
+}
+
 test "string literal ordering hints at String.compare" {
     try checkError("x = compare \"a\" \"b\"\n", 1, "Use 'String.compare' for text");
     try checkError("x = compare \"a\" y\n", 1, "Use 'String.compare' for text");

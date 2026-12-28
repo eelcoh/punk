@@ -235,12 +235,22 @@ parse : Str -> Result (List Int) _
 ```
 
 Builtin types: `Int` (64-bit, `I64`), `Float` (`F64`), `Bool` (`True`,
-`False`), `Str`, `List a`, `Dict k v`, `Set a`, `Maybe a` (`Just a |
+`False`), `Str`, `List a`, `Dict k v`, `Set a`, `Iter a`, `Maybe a` (`Just a |
 Nothing`), `Result ok err` (`Ok ok | Err err`), `Order` (`LT | EQ | GT`), and
 Roc's sized numbers `U8 U16 U32 U64 I8 I16 I32 I64 F32 F64 Dec`.
 
 Your own types, tuples, records, lists and strings support `==` and can be
 `Dict` keys and `Set` members: `Dict (Int, Int) Int` is the usual grid.
+
+`Iter a` is explicit laziness for chains and conversions between `List`,
+`Dict`, and `Set` via `iter` and `fromIter` (`List.iter`, `Dict.iter`,
+`Set.iter`, `List.fromIter`, `Dict.fromIter`, `Set.fromIter`). Plain
+`List.map` and `List.filter` remain the default style. `Set.filter`,
+`Dict.filter`, `Iter.filter`, and `Iter.take` use Elm's names and types
+(`Dict.filter` takes `k -> v -> Bool`, while `Dict.keepIf` takes a `(k, v)`
+tuple); the Roc-derived names (`keepIf`, `takeFirst`) keep working.
+`List.sort` and `List.sortBy` accept `Float` as well as integers and `Dec`
+(for `Str` or tuples, use `List.sortWith`, such as `String.compare`).
 
 ### Extensible records
 

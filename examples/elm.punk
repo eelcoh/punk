@@ -83,3 +83,112 @@ expect String.compare "a" "Z" == GT
 expect
     List.sortWith (fn a b = String.compare a b) ["Cara", "ada", "Ada", "bob"]
         == ["Ada", "Cara", "ada", "bob"]
+
+
+expect List.sort [3, 1, 2] == [1, 2, 3]
+
+
+expect
+    floats : List Float
+    floats =
+        [3.5, -1.25, 0.0, 2.5]
+
+    List.sort floats == [-1.25, 0.0, 2.5, 3.5]
+
+
+expect
+    decs : List Dec
+    decs =
+        [3.5, 1.25, 2.5]
+
+    List.sort decs == [1.25, 2.5, 3.5]
+
+
+expect
+    List.sortBy (fn r = r.score)
+        [ { name = "b", score = 2.5 }
+        , { name = "a", score = 0.5 }
+        , { name = "c", score = 1.5 }
+        ]
+        ==
+            [ { name = "a", score = 0.5 }
+            , { name = "c", score = 1.5 }
+            , { name = "b", score = 2.5 }
+            ]
+
+
+expect
+    (Set.fromList [1, 2, 3, 4]
+        |> Set.filter (fn n = n > 2)
+        |> Set.toList
+        |> List.sort
+    )
+        == [3, 4]
+
+
+expect
+    (Dict.fromList [("a", 1), ("b", 2), ("c", 3)]
+        |> Dict.filter (fn k v = k /= "b" && v >= 1)
+        |> Dict.toList
+        |> List.sortWith (fn (a, _) (b, _) = String.compare a b)
+    )
+        == [("a", 1), ("c", 3)]
+
+
+expect
+    (Dict.fromList [("a", 1), ("b", 2), ("c", 3)]
+        |> Dict.keepIf (fn (_, v) = v > 1)
+        |> Dict.len
+    )
+        == 2
+
+
+expect
+    ([1, 2, 3, 4, 5, 6]
+        |> List.iter
+        |> Iter.filter (fn n = n % 2 == 0)
+        |> Iter.take 2
+        |> List.fromIter
+    )
+        == [2, 4]
+
+
+expect
+    ([1, 2, 3]
+        |> List.iter
+        |> Iter.take 0
+        |> List.fromIter
+    )
+        == []
+
+
+expect
+    ([1, 2, 3]
+        |> List.iter
+        |> Iter.take -1
+        |> List.fromIter
+    )
+        == []
+
+
+expect
+    (Set.fromList [1, 2, 3, 4]
+        |> Set.iter
+        |> Iter.keepIf (fn n = n > 1)
+        |> Iter.takeFirst 2
+        |> Set.fromIter
+        |> Set.len
+    )
+        == 2
+
+
+expect
+    ([("x", 1), ("y", 2)]
+        |> List.iter
+        |> Dict.fromIter
+        |> Dict.iter
+        |> Iter.filter (fn (_, v) = v == 2)
+        |> Dict.fromIter
+        |> Dict.toList
+    )
+        == [("y", 2)]

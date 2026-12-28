@@ -40,10 +40,10 @@ STDLIB = {
         "map", "filter", "filterMap", "concatMap", "indexedMap", "map2",
         "foldl", "foldr", "sum", "length", "len", "isEmpty",
         "head", "tail", "first", "last", "get", "set", "update", "range",
-        "reverse", "sort", "sortWith", "take", "drop", "any", "all",
+        "reverse", "sort", "sortBy", "sortWith", "take", "drop", "any", "all",
         "member", "countIf", "dropIf", "findFirst", "mapTry", "append",
         "concat", "join", "maximum", "minimum", "singleton", "repeat",
-        "dropAt", "splitAt",
+        "dropAt", "splitAt", "iter", "fromIter",
     ],
     "String": [
         "split", "join", "lines", "words", "trim", "trimLeft", "trimRight",
@@ -64,11 +64,18 @@ STDLIB = {
     "Tuple": ["first", "second", "pair", "mapFirst", "mapSecond"],
     "Dict": [
         "empty", "insert", "get", "update", "remove", "contains", "keys",
-        "values", "toList", "fromList", "fold", "map", "keepIf", "len",
+        "values", "toList", "fromList", "fold", "map", "filter", "keepIf",
+        "len", "iter", "fromIter",
     ],
     "Set": [
         "empty", "insert", "contains", "remove", "fromList", "toList",
-        "union", "intersection", "difference", "len", "map",
+        "union", "intersection", "difference", "len", "map", "filter",
+        "iter", "fromIter",
+    ],
+    "Iter": [
+        "iter", "single", "prepended", "concat", "append", "next", "map",
+        "withIndex", "filter", "keepIf", "dropIf", "fold", "sum", "product",
+        "min", "max", "lenIfKnown", "take", "takeFirst", "dropFirst", "stepBy",
     ],
     "": ["compare", "min", "max", "identity", "toInt", "fromInt", "toFloat", "modBy", "remainderBy"],
 }
@@ -83,11 +90,15 @@ HELPERS = {
     "List.minimum": "List a -> Maybe a",
     "List.length": "List a -> Int",
     "List.indexed_map": "(Int -> a -> b) -> List a -> List b",
+    "List.sort": "List a -> List a",
+    "List.sort_by": "(a -> b) -> List a -> List a",
     "List.sort_with": "(a -> a -> Order) -> List a -> List a",
     "List.take": "Int -> List a -> List a",
     "List.drop": "Int -> List a -> List a",
     "List.singleton": "a -> List a",
     "List.is_member": "a -> List a -> Bool",
+    "Dict.filter": "(k -> v -> Bool) -> Dict k v -> Dict k v",
+    "Iter.take": "Int -> Iter a -> Iter a",
     "Tuple.first": "(a, b) -> a",
     "Tuple.second": "(a, b) -> b",
     "Tuple.pair": "a -> b -> (a, b)",
@@ -167,11 +178,11 @@ def builtin_sigs():
     lines = read("zig-out/share/roc/Builtin.roc").split("\n")
     ranges = module_ranges(lines)
     sigs = {}
-    for mod in ["Str", "List", "Try", "Dict", "Set"]:
+    for mod in ["Str", "List", "Try", "Dict", "Set", "Iter"]:
         a, b = ranges[mod]
         for i in range(a, b):
             m = re.match(r"^\t\t([a-z][a-z0-9_!]*) : (.+)$", lines[i])
-            if m:
+            if m and not m.group(2).rstrip().endswith(","):
                 sigs.setdefault(f"{mod}.{m.group(1)}", m.group(2))
     return sigs
 

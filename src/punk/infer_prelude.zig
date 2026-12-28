@@ -79,6 +79,41 @@ pub const source =
     \\repeat : Int -> a -> List a
     \\singleton : a -> List a
     \\partition : (a -> Bool) -> List a -> ( List a, List a )
+    \\iter : List a -> Iter a
+    \\fromIter : Iter a -> List a
+    \\
+    \\-- module Dict
+    \\filter : (k -> v -> Bool) -> Dict k v -> Dict k v
+    \\keepIf : (( k, v ) -> Bool) -> Dict k v -> Dict k v
+    \\iter : Dict k v -> Iter ( k, v )
+    \\fromIter : Iter ( k, v ) -> Dict k v
+    \\
+    \\-- module Set
+    \\filter : (a -> Bool) -> Set a -> Set a
+    \\keepIf : (a -> Bool) -> Set a -> Set a
+    \\iter : Set a -> Iter a
+    \\fromIter : Iter a -> Set a
+    \\
+    \\-- module Iter
+    \\iter : Iter a -> Iter a
+    \\single : a -> Iter a
+    \\prepended : a -> Iter a -> Iter a
+    \\concat : Iter a -> Iter a -> Iter a
+    \\append : a -> Iter a -> Iter a
+    \\map : (a -> b) -> Iter a -> Iter b
+    \\withIndex : Iter a -> Iter ( U64, a )
+    \\filter : (a -> Bool) -> Iter a -> Iter a
+    \\keepIf : (a -> Bool) -> Iter a -> Iter a
+    \\dropIf : (a -> Bool) -> Iter a -> Iter a
+    \\sum : Iter number -> number
+    \\product : Iter number -> Result number e
+    \\min : Iter a -> Result a e
+    \\max : Iter a -> Result a e
+    \\lenIfKnown : Iter a -> Result U64 e
+    \\take : Int -> Iter a -> Iter a
+    \\takeFirst : U64 -> Iter a -> Iter a
+    \\dropFirst : U64 -> Iter a -> Iter a
+    \\stepBy : U64 -> Iter a -> Iter a
     \\
     \\-- module String
     \\fromInt : Int -> Str

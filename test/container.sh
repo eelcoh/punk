@@ -22,9 +22,7 @@ git -C "$root" describe --tags --abbrev=0 > /dev/null 2>&1 || {
     exit 1
 }
 
-# Pin Postgres and Mongo by multi-arch OCI index digest (same images as .github/workflows/punk.yml).
-POSTGRES_IMAGE="postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"
-MONGO_IMAGE="mongo:7@sha256:9cd8fe3671ece58fce719a18daf16aab516a971f5f5ba59bed330ae10778c20f" # mongo:7 (7.0.50-jammy)
+. "$root/test/lib/container-helpers.sh"
 
 run_id="$$"
 net="punk-container-$run_id"
@@ -53,142 +51,6 @@ test -f "$archive" || { echo "container.sh: package.sh did not produce $archive"
 
 docker network create "$net" > /dev/null
 
-# Copies the repo's platform crates needed by an app into .punk/platforms/ and
-# rewrites absolute repo paths in .punk/host/Cargo.toml to relative paths inside
-# the Docker build context, without touching the generated Dockerfile.
-stage_platforms_in_context() {
-    app_dir=$1
-    kind=$2
-    dest="$app_dir/.punk/platforms"
-    mkdir -p "$dest/server"
-    cp -R "$root/platforms/server/host" "$dest/server/host"
-    if [ "$kind" = postgres ]; then
-        cp -R "$root/platforms/server/postgres" "$dest/server/postgres"
-        mkdir -p "$dest/server/hermit"
-        cp -R "$root/platforms/server/hermit/vendor" "$dest/server/hermit/vendor"
-    else
-        cp -R "$root/platforms/server/mongo" "$dest/server/mongo"
-    fi
-    find "$dest" -type d -name target -prune -exec rm -rf {} +
-    sed -i.bak "s|path = \"$root/platforms/|path = \"../platforms/|g" "$app_dir/.punk/host/Cargo.toml"
-    rm -f "$app_dir/.punk/host/Cargo.toml.bak"
-    cp "$archive" "$app_dir/punk-ci.tar.gz"
-    (cd "$app_dir/.punk/host" && cargo generate-lockfile)
-}
-
-# Verifies image size, non-root metadata, and absence of any shell binary.
-check_image() {
-    image=$1
-    label=$2
-
-    size_bytes=$(docker image inspect --format '{{.Size}}' "$image")
-    size_mib=$(awk -v b="$size_bytes" 'BEGIN { printf "%.2f", b / 1048576 }')
-    echo "image size ($label): ${size_mib} MiB (${size_bytes} bytes)"
-    [ "$size_bytes" -gt 0 ] || { echo "container.sh: $label image size is 0" >&2; exit 1; }
-
-    img_user=$(docker image inspect --format '{{.Config.User}}' "$image")
-    echo "image user ($label): ${img_user:-<empty>}"
-    case "$img_user" in
-        "" | 0 | 0:* | root | root:*)
-            echo "container.sh: FAIL ($label): image is configured to run as root (${img_user:-<empty>})" >&2
-            exit 1 ;;
-    esac
-
-    # Scan every file path in the image filesystem for shell binaries.
-    probe="punk-probe-$run_id"
-    docker create --name "$probe" "$image" > /dev/null
-    shells=$(docker export "$probe" | tar -tf - | grep -E '(^|/)((ba|da|a|z|k)?sh|busybox)$' || true)
-    docker rm -f "$probe" > /dev/null
-    if [ -n "$shells" ]; then
-        echo "container.sh: FAIL ($label): image contains shell binaries:" >&2
-        printf '%s\n' "$shells" >&2
-        exit 1
-    fi
-
-    # Confirm invoking /bin/sh or /bin/bash cannot succeed.
-    for sh_bin in /bin/sh /bin/bash; do
-        if docker run --rm --entrypoint "$sh_bin" "$image" -c "echo shell" > /dev/null 2>&1; then
-            echo "container.sh: FAIL ($label): $sh_bin executed inside image" >&2
-            exit 1
-        fi
-    done
-    echo "ok   image ($label): non-root ($img_user), no shell, ${size_mib} MiB"
-}
-
-check_running_nonroot() {
-    container=$1
-    label=$2
-    uids=$(docker top "$container" -o uid,user,pid,comm | awk 'NR > 1 { print $1 " " $2 }')
-    if [ -z "$uids" ]; then
-        echo "container.sh: FAIL ($label): no running process found in $container" >&2
-        exit 1
-    fi
-    if printf '%s\n' "$uids" | awk '$1 == "0" || $2 == "root" { found = 1 } END { exit !found }'; then
-        echo "container.sh: FAIL ($label): container process is running as root:" >&2
-        docker top "$container" -o uid,user,pid,comm >&2
-        exit 1
-    fi
-    echo "ok   runtime user ($label): non-root ($(printf '%s' "$uids" | tr '\n' ' '))"
-}
-
-wait_for_http() {
-    container=$1
-    url=$2
-    label=$3
-    for _ in $(seq 60); do
-        if curl -fsS -m 2 "$url" > /dev/null 2>&1; then
-            return 0
-        fi
-        running=$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null || echo false)
-        if [ "$running" != true ]; then
-            echo "container.sh: $label container exited early:" >&2
-            docker logs "$container" >&2 || true
-            exit 1
-        fi
-        sleep 1
-    done
-    echo "container.sh: $label did not become healthy at $url:" >&2
-    docker logs "$container" >&2 || true
-    exit 1
-}
-
-run_http_smoke() {
-    base=$1
-    label=$2
-    failures=0
-    check() {
-        if [ "$2" = "$3" ]; then
-            echo "ok   $label: $1"
-        else
-            echo "FAIL $label: $1: expected '$2', got '$3'" >&2
-            failures=$((failures + 1))
-        fi
-    }
-    status() { curl -s -o /dev/null -w '%{http_code}' "$@" || true; }
-
-    health=$(curl -fsS "$base/health")
-    check "GET /health" '{"status":"ok"}' "$health"
-    check "GET /items initially empty" '[]' "$(curl -fsS "$base/items")"
-
-    created=$(curl -s -w '\n%{http_code}' -X POST "$base/items" -d '{"name":"first"}')
-    create_code=$(printf '%s\n' "$created" | tail -n 1)
-    create_body=$(printf '%s\n' "$created" | sed '$d')
-    check "POST /items status" 201 "$create_code"
-    id=$(printf '%s' "$create_body" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
-    check "POST /items returns id" yes "$([ -n "$id" ] && echo yes || echo no)"
-
-    show_body=$(curl -fsS "$base/items/$id")
-    check "GET /items/<id> returns created item" 1 "$(printf '%s' "$show_body" | grep -c '"name":"first"' || true)"
-    list_body=$(curl -fsS "$base/items")
-    check "GET /items lists created item" 1 "$(printf '%s' "$list_body" | grep -c "\"$id\"" || true)"
-    check "GET /unknown is 404" 404 "$(status "$base/unknown")"
-
-    if [ "$failures" -gt 0 ]; then
-        echo "container.sh: $label had $failures HTTP smoke test failure(s)" >&2
-        exit 1
-    fi
-}
-
 # ==============================================================================
 # 1. Postgres container smoke test (`punk new server --db postgres`)
 # ==============================================================================
@@ -202,7 +64,7 @@ echo "=== 1. Building Postgres container from punk new server --db postgres ==="
     "$punk" fmt src/Main.punk
     "$punk" check --schema src/Main.punk
     "$punk" check src/Main.punk
-    stage_platforms_in_context "$PWD" postgres
+    stage_platforms_in_context "$root" "$PWD" postgres "$archive"
     docker build --build-arg PUNK_ARCHIVE=punk-ci.tar.gz -t "$pg_image" .
 )
 
@@ -584,7 +446,7 @@ EOF
     "$punk" fmt src/Main.punk
     "$punk" check --schema src/Main.punk
     "$punk" check src/Main.punk
-    stage_platforms_in_context "$PWD" mongo
+    stage_platforms_in_context "$root" "$PWD" mongo "$archive"
     docker build --build-arg PUNK_ARCHIVE=punk-ci.tar.gz -t "$mongo_image" .
 )
 

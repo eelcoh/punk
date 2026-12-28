@@ -33,8 +33,7 @@ git -C "$root" describe --tags --abbrev=0 > /dev/null 2>&1 || {
     exit 1
 }
 
-# Pin Postgres by multi-arch OCI index digest (same image as test/container.sh).
-POSTGRES_IMAGE="postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"
+. "$root/test/lib/container-helpers.sh"
 
 run_id="$$"
 net="punk-cloudrun-$run_id"
@@ -60,58 +59,6 @@ test -f "$archive" || { echo "cloudrun-local.sh: package.sh did not produce $arc
 
 docker network create "$net" > /dev/null
 
-# Stage the repo's platform crates into .punk/platforms/ and rewrite absolute
-# paths in .punk/host/Cargo.toml without modifying the generated Dockerfile.
-stage_platforms_in_context() {
-    app_dir=$1
-    dest="$app_dir/.punk/platforms"
-    mkdir -p "$dest/server/hermit"
-    cp -R "$root/platforms/server/host" "$dest/server/host"
-    cp -R "$root/platforms/server/postgres" "$dest/server/postgres"
-    cp -R "$root/platforms/server/hermit/vendor" "$dest/server/hermit/vendor"
-    find "$dest" -type d -name target -prune -exec rm -rf {} +
-    sed -i.bak "s|path = \"$root/platforms/|path = \"../platforms/|g" "$app_dir/.punk/host/Cargo.toml"
-    rm -f "$app_dir/.punk/host/Cargo.toml.bak"
-    cp "$archive" "$app_dir/punk-ci.tar.gz"
-    cargo generate-lockfile --manifest-path "$app_dir/.punk/host/Cargo.toml"
-}
-
-check_image() {
-    image=$1
-    img_user=$(docker image inspect --format '{{.Config.User}}' "$image")
-    case "$img_user" in
-        "" | 0 | 0:* | root | root:*)
-            echo "cloudrun-local.sh: FAIL: image runs as root (${img_user:-<empty>})" >&2
-            exit 1 ;;
-    esac
-
-    probe="punk-cloudrun-probe-$run_id"
-    docker create --name "$probe" "$image" > /dev/null
-    shells=$(docker export "$probe" | tar -tf - | grep -E '(^|/)((ba|da|a|z|k)?sh|busybox)$' || true)
-    docker rm -f "$probe" > /dev/null
-    if [ -n "$shells" ]; then
-        echo "cloudrun-local.sh: FAIL: image contains shell binaries:" >&2
-        printf '%s\n' "$shells" >&2
-        exit 1
-    fi
-    echo "ok   image: non-root ($img_user), no shell"
-}
-
-check_running_nonroot() {
-    container=$1
-    uids=$(docker top "$container" -o uid,user,pid,comm | awk 'NR > 1 { print $1 " " $2 }')
-    if [ -z "$uids" ]; then
-        echo "cloudrun-local.sh: FAIL: no running process found in $container" >&2
-        exit 1
-    fi
-    if printf '%s\n' "$uids" | awk '$1 == "0" || $2 == "root" { found = 1 } END { exit !found }'; then
-        echo "cloudrun-local.sh: FAIL: container process is running as root" >&2
-        docker top "$container" -o uid,user,pid,comm >&2
-        exit 1
-    fi
-    echo "ok   runtime user: non-root ($(printf '%s' "$uids" | tr '\n' ' '))"
-}
-
 check_empty_probe() {
     base=$1
     path=$2
@@ -133,9 +80,9 @@ cp "$root/test/fixtures/postgres-smoke/src/Main.punk" "$app_dir/src/Main.punk"
 "$punk" fmt "$app_dir/src/Main.punk"
 "$punk" check --schema "$app_dir/src/Main.punk"
 "$punk" check "$app_dir/src/Main.punk"
-stage_platforms_in_context "$app_dir"
+stage_platforms_in_context "$root" "$app_dir" postgres "$archive"
 docker build --build-arg PUNK_ARCHIVE=punk-ci.tar.gz -t "$pg_image" "$app_dir"
-check_image "$pg_image"
+check_image "$pg_image" cloudrun
 
 echo "=== 2. Starting Postgres 16 with required TLS (verify-full) ==="
 docker run -d --name "$pg_db" --network "$net" \
@@ -204,35 +151,13 @@ unset DATABASE_CA
 host_port=$(docker port "$pg_app" 9090/tcp | head -n 1 | awk -F: '{ print $NF }')
 base="http://127.0.0.1:$host_port"
 
-ready=no
-for _ in $(seq 60); do
-    if curl -fsS -m 2 "$base/readyz" > /dev/null 2>&1; then
-        ready=yes
-        break
-    fi
-    if [ "$(docker inspect --format '{{.State.Running}}' "$pg_app" 2>/dev/null || echo false)" != true ]; then
-        echo "cloudrun-local.sh: container exited early:" >&2
-        docker logs "$pg_app" >&2 || true
-        exit 1
-    fi
-    sleep 1
-done
-[ "$ready" = yes ] || { echo "cloudrun-local.sh: /readyz did not become 200" >&2; docker logs "$pg_app" >&2 || true; exit 1; }
-
-check_running_nonroot "$pg_app"
+wait_for_http "$pg_app" "$base/readyz" cloudrun
+check_running_nonroot "$pg_app" cloudrun
 check_empty_probe "$base" /livez
 check_empty_probe "$base" /readyz
 
 echo "=== 4. Running HTTP CRUD checks over PORT=9090 + TLS ==="
-test "$(curl -fsS "$base/health")" = '{"status":"ok"}'
-test "$(curl -fsS "$base/items")" = '[]'
-created=$(curl -sS -w '\n%{http_code}' -X POST "$base/items" -d '{"name":"cloudrun"}')
-test "$(printf '%s\n' "$created" | tail -n 1)" = 201
-id=$(printf '%s\n' "$created" | sed '$d' | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
-test -n "$id"
-curl -fsS "$base/items/$id" | grep -q '"name":"cloudrun"'
-test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/unknown")" = 404
-echo "ok   HTTP CRUD over PORT=9090 and Postgres TLS (verify-full)"
+run_http_smoke "$base" cloudrun
 
 echo "=== 5. Checking pending Cloud Run contract items ==="
 echo "skip Cloud SQL Unix socket under Landlock ABI v9+: awaiting ambit Grant decision (#538)"

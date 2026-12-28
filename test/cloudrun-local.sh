@@ -170,6 +170,7 @@ test -S "$work/cloudsql/proj:reg:inst/.s.PGSQL.5432" || {
     echo "cloudrun-local.sh: Postgres Unix socket missing at /cloudsql/proj:reg:inst/.s.PGSQL.5432" >&2
     exit 1
 }
+pg_sql -c 'TRUNCATE items' > /dev/null
 docker run -d --name "$pg_app_unix" \
     --read-only \
     --mount "type=bind,source=$work/cloudsql,target=/cloudsql" \

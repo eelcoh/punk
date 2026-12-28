@@ -63,6 +63,10 @@ pub const Var = struct {
     level: u32,
     /// Elm's `number`: only `I64`, `F64` and the other number types.
     number: bool = false,
+    /// punk's `comparable`: numbers and custom types with an exposed `compare`.
+    comparable: bool = false,
+    /// punk's `equatable`: every type without a function in it.
+    equatable: bool = false,
     /// A name from an annotation (`a` in `List a -> Int`): rigid, it unifies
     /// only with itself or a variable.
     rigid: ?[]const u8 = null,
@@ -227,6 +231,9 @@ pub const Checker = struct {
     /// imports'. Another name (a platform's `Response`) is unknown, so a
     /// type that has it is a fresh variable rather than a false mismatch.
     known_types: std.StringHashMapUnmanaged(void) = .empty,
+    /// Custom types with an exposed `compare : T -> T -> Order` (ADR 0035),
+    /// by canonical name.
+    comparable_types: std.StringHashMapUnmanaged(void) = .empty,
 
     pub fn init(a: Allocator) Error!Checker {
         var c: Checker = .{ .a = a };
@@ -442,6 +449,21 @@ pub const Checker = struct {
     fn freshNumber(c: *Checker) Error!*Ty {
         const ty = try c.fresh();
         ty.v.number = true;
+        ty.v.comparable = true;
+        ty.v.equatable = true;
+        return ty;
+    }
+
+    fn freshComparable(c: *Checker) Error!*Ty {
+        const ty = try c.fresh();
+        ty.v.comparable = true;
+        ty.v.equatable = true;
+        return ty;
+    }
+
+    fn freshEquatable(c: *Checker) Error!*Ty {
+        const ty = try c.fresh();
+        ty.v.equatable = true;
         return ty;
     }
 
@@ -534,18 +556,64 @@ pub const Checker = struct {
         return false;
     }
 
+    fn isComparableType(c: *const Checker, name: []const u8, args: []const *Ty) bool {
+        if (isNumberType(name)) return true;
+        return args.len == 0 and c.comparable_types.contains(name);
+    }
+
+    fn requireEquatable(c: *Checker, ty_in: *Ty) Mismatch!void {
+        const ty = prune(ty_in);
+        switch (ty.*) {
+            .v => |w| {
+                if (w.rigid != null) {
+                    if (!w.equatable) return error.Mismatch;
+                } else {
+                    w.equatable = true;
+                }
+            },
+            .fun => return error.Mismatch,
+            .con => |k| for (k.args) |arg| try c.requireEquatable(arg),
+            .tuple => |xs| for (xs) |x| try c.requireEquatable(x),
+            .record => |r| {
+                for (r.fields) |f| try c.requireEquatable(f.ty);
+                if (r.rest) |rest| try c.requireEquatable(rest);
+            },
+        }
+    }
+
     fn bind(c: *Checker, v: *Var, ty: *Ty) (Error || Mismatch)!void {
-        _ = c;
         if (ty.* == .v and ty.v == v) return;
         if (occurs(v, ty)) return error.Mismatch;
-        if (v.number) switch (ty.*) {
-            .v => |w| {
-                if (w.rigid != null) return error.Mismatch;
-                w.number = true;
-            },
-            .con => |k| if (!isNumberType(k.name)) return error.Mismatch,
-            else => return error.Mismatch,
-        };
+        if (v.number) {
+            switch (ty.*) {
+                .v => |w| {
+                    if (w.rigid != null) {
+                        if (!w.number) return error.Mismatch;
+                    } else {
+                        w.number = true;
+                        w.comparable = true;
+                        w.equatable = true;
+                    }
+                },
+                .con => |k| if (!isNumberType(k.name)) return error.Mismatch,
+                else => return error.Mismatch,
+            }
+        } else if (v.comparable) {
+            switch (ty.*) {
+                .v => |w| {
+                    if (w.rigid != null) {
+                        if (!w.comparable) return error.Mismatch;
+                    } else {
+                        w.comparable = true;
+                        w.equatable = true;
+                    }
+                },
+                .con => |k| if (!c.isComparableType(k.name, k.args)) return error.Mismatch,
+                else => return error.Mismatch,
+            }
+        } else if (v.equatable) {
+            try c.requireEquatable(ty);
+        }
         adjust(v.level, ty);
         v.ref = ty;
     }
@@ -681,6 +749,8 @@ pub const Checker = struct {
                 if (map.get(w)) |n| return n;
                 const n = try c.fresh();
                 n.v.number = w.number;
+                n.v.comparable = w.comparable;
+                n.v.equatable = w.equatable;
                 try map.put(c.a, w, n);
                 return n;
             },
@@ -718,7 +788,20 @@ pub const Checker = struct {
                     if (vars.get(n)) |v| return v;
                     const v = try c.fresh();
                     if (rigid) v.v.rigid = n;
-                    if (std.mem.eql(u8, n, "number") or std.mem.startsWith(u8, n, "number")) v.v.number = true;
+                    if (t.constraintOf(n)) |constraint| switch (constraint) {
+                        .number => {
+                            v.v.number = true;
+                            v.v.comparable = true;
+                            v.v.equatable = true;
+                        },
+                        .comparable => {
+                            v.v.comparable = true;
+                            v.v.equatable = true;
+                        },
+                        .equatable => {
+                            v.v.equatable = true;
+                        },
+                    };
                     try vars.put(c.a, n, v);
                     return v;
                 }
@@ -896,6 +979,7 @@ pub const Checker = struct {
     /// Adds what an imported punk module exposes, under `alias.name`, and
     /// unqualified for its `exposing` list.
     pub fn addInterface(c: *Checker, alias: []const u8, iface: *const Interface, exposing: ?[]const u8) Error!void {
+        if (iface.comparable_type) |ct| try c.comparable_types.put(c.a, canonical(ct), {});
         var types = iface.type_defs.iterator();
         while (types.next()) |kv| {
             const def = kv.value_ptr.*;
@@ -942,6 +1026,7 @@ pub const Checker = struct {
     pub fn checkModule(c: *Checker, src: []const u8, items: []const Item) Error!Report {
         c.src = src;
         for (items) |item| try c.defineType(null, item);
+        if (t.comparableTypeOfItems(items)) |ct| try c.comparable_types.put(c.a, canonical(ct), {});
         var annos: std.StringHashMapUnmanaged(*const AstType) = .empty;
         var defs: std.ArrayList(Def) = .empty;
         for (items) |item| switch (item.kind) {
@@ -1517,8 +1602,16 @@ pub const Checker = struct {
             try c.unifyOrReport(n, r, "both sides of // have one type", .{});
             return n;
         }
-        if (eql(u8, op, "==") or eql(u8, op, "/=") or eql(u8, op, "!=") or eql(u8, op, "<") or eql(u8, op, "<=") or eql(u8, op, ">") or eql(u8, op, ">=")) {
-            try c.unifyOrReport(l, r, "both sides of {s} have one type", .{op});
+        if (eql(u8, op, "==") or eql(u8, op, "/=") or eql(u8, op, "!=")) {
+            const eq = try c.freshEquatable();
+            try c.unifyOrReport(eq, l, "{s} takes equatable values", .{op});
+            try c.unifyOrReport(eq, r, "both sides of {s} have one type", .{op});
+            return c.con("Bool", &.{});
+        }
+        if (eql(u8, op, "<") or eql(u8, op, "<=") or eql(u8, op, ">") or eql(u8, op, ">=")) {
+            const cmp = try c.freshComparable();
+            try c.unifyOrReport(cmp, l, "{s} takes comparable values", .{op});
+            try c.unifyOrReport(cmp, r, "both sides of {s} have one type", .{op});
             return c.con("Bool", &.{});
         }
         if (eql(u8, op, "&&") or eql(u8, op, "||")) {
@@ -1632,13 +1725,19 @@ pub const Checker = struct {
                 if (w.rigid) |r| return out.appendSlice(c.a, r);
                 const name = names.get(w) orelse blk: {
                     var numbers: usize = 0;
+                    var comparables: usize = 0;
+                    var equatables: usize = 0;
                     var letters: usize = 0;
                     var it = names.valueIterator();
                     while (it.next()) |v| {
-                        if (std.mem.startsWith(u8, v.*, "number")) numbers += 1 else letters += 1;
+                        if (std.mem.startsWith(u8, v.*, "number")) numbers += 1 else if (std.mem.startsWith(u8, v.*, "comparable")) comparables += 1 else if (std.mem.startsWith(u8, v.*, "equatable")) equatables += 1 else letters += 1;
                     }
                     const n = if (w.number)
                         (if (numbers == 0) "number" else try std.fmt.allocPrint(c.a, "number{d}", .{numbers + 1}))
+                    else if (w.comparable)
+                        (if (comparables == 0) "comparable" else try std.fmt.allocPrint(c.a, "comparable{d}", .{comparables + 1}))
+                    else if (w.equatable)
+                        (if (equatables == 0) "equatable" else try std.fmt.allocPrint(c.a, "equatable{d}", .{equatables + 1}))
                     else
                         try std.fmt.allocPrint(c.a, "{c}", .{@as(u8, 'a' + @as(u8, @intCast(letters % 26)))});
                     try names.put(c.a, w, n);
@@ -2140,6 +2239,55 @@ test "infer: recursion and mutual recursion" {
         .{ "len", "List a -> number" },
         .{ "isEven", "number -> Bool" },
     });
+}
+
+test "infer: equatable, comparable, number, and custom compare (ADR 0035)" {
+    try expectTypes(
+        \\module Version exposing (Version, version, compare, has, largest, clampAdd, ok)
+        \\
+        \\type Version
+        \\    = Version Int Int
+        \\
+        \\version : Int -> Int -> Version
+        \\version major minor =
+        \\    Version major minor
+        \\
+        \\compare : Version -> Version -> Order
+        \\compare (Version a1 a2) (Version b1 b2) =
+        \\    case Basics.compare a1 b1 of
+        \\        EQ ->
+        \\            Basics.compare a2 b2
+        \\        o ->
+        \\            o
+        \\
+        \\has : equatable -> List equatable -> Bool
+        \\has x xs =
+        \\    List.member x xs
+        \\
+        \\largest : comparable -> comparable -> comparable
+        \\largest a b =
+        \\    if a > b then a else b
+        \\
+        \\clampAdd : number -> number -> number -> number
+        \\clampAdd lo a b =
+        \\    total = a + b + 0
+        \\    if total < lo then lo else total
+        \\
+        \\ok =
+        \\    ( has "a" [ "a" ], largest (version 1 2) (version 1 3), clampAdd 0 1 2 )
+        \\
+    , &.{
+        .{ "has", "equatable -> List equatable -> Bool" },
+        .{ "largest", "comparable -> comparable -> comparable" },
+        .{ "clampAdd", "number -> number -> number -> number" },
+        .{ "ok", "( Bool, Version, number )" },
+    });
+
+    // Must-fail: plain `a` compared with == or <, function in equatable, Str as comparable.
+    try expectProblem("has : a -> List a -> Bool\nhas x xs =\n    List.member x xs\n", "expected");
+    try expectProblem("lt : a -> a -> Bool\nlt x y =\n    x < y\n", "expected");
+    try expectProblem("has : equatable -> List equatable -> Bool\nhas x xs =\n    List.member x xs\nbad =\n    has (fn x = x) []\n", "expected");
+    try expectProblem("bad =\n    compare \"a\" \"b\"\n", "expected");
 }
 
 /// A Roc signature as `Builtin.roc` writes it: `List(a), (a -> b) ->

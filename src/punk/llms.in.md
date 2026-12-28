@@ -251,8 +251,61 @@ Your own types, tuples, records, lists and strings support `==` and can be
 `Dict.filter`, `Iter.filter`, and `Iter.take` use Elm's names and types
 (`Dict.filter` takes `k -> v -> Bool`, while `Dict.keepIf` takes a `(k, v)`
 tuple); the Roc-derived names (`keepIf`, `takeFirst`) keep working.
-`List.sort` and `List.sortBy` accept `Float` as well as integers and `Dec`
-(for `Str` or tuples, use `List.sortWith`, such as `String.compare`).
+`List.sort` and `List.sortBy` accept `Float`, integers, `Dec`, and custom types
+that expose `compare` (for `Str` or tuples, use `List.sortWith`, such as
+`String.compare`).
+
+### Constraints and custom order
+
+Type variables in annotations have three closed, nested constraints, written
+by variable name (with an optional digit suffix such as `equatable1` or
+`comparable2`):
+
+| Variable | Accepts |
+| --- | --- |
+| `number` | `Int`, `Float`, `Dec`, and the sized numbers (`I8`..`I128`, `U8`..`U128`, `F32`, `F64`) |
+| `comparable` | numbers and custom types whose module exposes `compare` (`Str`, tuples, and lists use `String.compare` / `List.sortWith`) |
+| `equatable` | every type without a function in it (numbers, `Str`, records, tuples, lists, custom types) |
+
+Every `number` is `comparable`, and every `comparable` is `equatable`, so write
+the narrowest one (`has : equatable -> List equatable -> Bool`,
+`largest : comparable -> comparable -> comparable`,
+`clampAdd : number -> number -> number -> number`). A plain `a` that is compared
+with `==` or `<` is a compile error.
+
+A 0-parameter custom type `T` becomes `comparable` when the module that defines
+it exposes `compare : T -> T -> Order`. Inside such a module, use
+`Basics.compare` to call the built-in `compare`:
+
+```punk
+module Version exposing (Version, version, compare)
+
+
+type Version
+    = Version Int Int
+
+
+version : Int -> Int -> Version
+version major minor =
+    Version major minor
+
+
+compare : Version -> Version -> Order
+compare (Version majorA minorA) (Version majorB minorB) =
+    case Basics.compare majorA majorB of
+        EQ ->
+            Basics.compare minorA minorB
+
+        order ->
+            order
+```
+
+`compare`, `<`, `<=`, `>`, `>=`, `min`, `max`, `List.sort`, `List.sortBy`,
+`List.maximum`, and `List.minimum` then use it across modules. There is no
+automatic order on custom types, and equality/hashing stay structural: defining
+`isEq` or `toHash` in a module is a compile error (`P106`). To treat different
+inputs as equal (such as case-insensitive emails), keep the constructor private
+and normalize in a constructor function.
 
 ### Extensible records
 
@@ -675,7 +728,7 @@ Contract = "contract"      # libs/contract: import Contract.Prediction as Predic
 | `Time.here` gives the current offset only | `Time.here` gives the zone's offsets 1970-2100 with its summer time, so `toHour zone t` is right for a `t` in winter seen in summer; needs `clock = true` |
 | `type alias Model = {...}` | same |
 | `/=` | same (`!=` works too; write `/=`) |
-| `compare "a" "b"`, `"a" < "b"` | `String.compare "a" "b"` (`compare`, `<`, `>`, `min`, `max` are for numbers; `String.compare` uses UTF-8 byte order — not locale collation: `"é"` sorts after `"z"`, uppercase before lowercase) |
+| `compare "a" "b"`, `"a" < "b"` | `String.compare "a" "b"` (`compare`, `<`, `>`, `min`, `max` take numbers and custom types whose module exposes `compare : T -> T -> Order`; `String.compare` uses UTF-8 byte order — not locale collation: `"é"` sorts after `"z"`, uppercase before lowercase) |
 | a module per file, `exposing` | same; the file name is the module name |
 
 ## Differences from Roc
@@ -741,6 +794,7 @@ types), and then for every definition too. A syntax error the parser finds
 | `P103` | an import of a `.roc` file next to the program: the program's modules are `.punk` files; Roc code comes in as a package |
 | `P104` | `expect!` outside the app module of a server app: test pure functions with `expect` |
 | `P105` | `Secret.fromText` outside an `expect` or `expect!` test: read secrets from settings (`Config.secret`) |
+| `P106` | a module defines `isEq` or `toHash`: equality and hashing are structural; keep the constructor private and normalize in a constructor function instead |
 | `P201` | an exposed value of a module has no type annotation |
 | `P301` | the SQL of `Sql.query` is not a string literal: pass values as parameters (`$1`) |
 | `P303` | the SQL of `Sql.query` names a table the module doesn't declare or a column it doesn't have, gives a parameter of another type than its column (`hits > $1` wants `Sql.int`), or the list doesn't have `$1` up to the last parameter; or the SQL changes settings or the role (`SET`, `RESET`, `set_config`, `DO`, `'punk.user_id'`) |

@@ -392,11 +392,11 @@ Elm's standard names work next to Roc's (`src/punk/elm.zig`):
 | `Maybe.withDefault`, `map`, `andThen`, `Result.toMaybe`, `Result.fromMaybe` | helpers on `Just x \| Nothing` |
 | `String.split`, `join`, `trim`, `isEmpty`, `contains`, `startsWith`, `endsWith`, `toUpper`, `toLower`, `replace`, `trimLeft`, `trimRight` | the `Str` functions |
 | `String.length`, `slice`, `left`, `right`, `dropLeft`, `dropRight`, `toList`, `uncons`, `indexes` (`indices`), `compare`, `lines`, `words`, `toInt`, `fromInt`, `append`, `concat`, `repeat` | helpers (lengths and positions count Unicode code points, not Elm's UTF-16 units; a character is a one-code-point `Str`; `String.compare` uses UTF-8 byte order) |
-| `compare`, `min`, `max`, `identity` | helpers (numbers only; use `String.compare` for text) |
+| `compare`, `Basics.compare`, `min`, `max`, `identity` | helpers (numbers and custom types whose module exposes `compare : T -> T -> Order`; use `String.compare` for text) |
 
 A helper is a short Roc definition added to the end of the translation when
 the file uses it (`punk_list_head`). The file's own definitions and imports
-win: a file with its own `compare` keeps it.
+win: a file with its own `compare` keeps it (and can call `Basics.compare`).
 
 Types: `Int` is `I64`, `Float` is `F64`, `Maybe a` is `[Just(a), Nothing]`
 and `Order` is `[LT, EQ, GT]`, unless the file defines a type of that name.
@@ -422,6 +422,7 @@ tool or an agent can recognise it without reading the text
 | `P103` | The modules of a program are `.punk` files. A Roc file next to it would be compiled with it without punk's rules (`crash`, SQL made from text), so importing one is an error; Roc code comes in as a package, which can't reach the platform's effects. |
 | `P104` | An `expect!` test (with effects) belongs in the app module of a server app. |
 | `P105` | `Secret.fromText` is only allowed inside an `expect` or `expect!` test. Read secrets from settings (`Config.secret` / `Config.signingKey`) instead of writing them in the program. |
+| `P106` | Equality and hashing are structural, so a module cannot define `isEq` or `toHash` (ADR 0035). Keep the constructor private and normalize values in a constructor function instead. |
 | `P201` | Everything a module exposes has a type annotation (with `exposing (..)`: every top-level value). Apps are exempt: the platform fixes the type of `main!`. |
 | `P301` | The SQL of `Sql.query` (server platform) is a string literal without `${...}`, and `Sql.query` is only used by calling it. Values go in as parameters (`$1`), so no request can change what a query does. |
 | `P303` | The SQL of `Sql.query` names only tables the module declares (`table links : Link`) and their columns; a bare column is in one table only; each parameter `$n` has the `Sql` type of the column it is compared with or goes into, `LIMIT`/`OFFSET` take `Sql.int`, `Sql.null` only goes into a `Maybe` column, and the list gives exactly `$1` up to the last one. It doesn't change settings or the role (`SET`, `RESET`, `DISCARD`, `DO`, `set_config`, or text naming `punk.user_id`): the policies read the user from those settings, and on a connection of the pool such a change would outlive the request. What the check doesn't read (columns of a `WITH` or subquery, `$1::text`) Postgres checks when it prepares the query. |

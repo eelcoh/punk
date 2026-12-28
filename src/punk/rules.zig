@@ -12,6 +12,7 @@
 //! | P103 | a module of the program is a `.punk` file: Roc code comes in as a package |
 //! | P104 | an `expect!` test (with effects) is in the app module of a server app |
 //! | P105 | `Secret.fromText` only inside an `expect` or `expect!` test |
+//! | P106 | equality and hashing are structural: a module can't define `isEq` or `toHash` (ADR 0035) |
 //! | P201 | what a module exposes has a type annotation |
 //! | P301 | the SQL of `Sql.query` is text written in the program |
 //! | P303 | the SQL of `Sql.query` names tables and columns of the program, its parameters have the types of the columns they meet, and it doesn't change settings or the role |
@@ -59,6 +60,7 @@ pub const Rule = enum {
     roc_module,
     expect_fx_place,
     secret_from_text_outside_test,
+    custom_equality,
     exposed_without_annotation,
     sql_not_literal,
     mongo_name_not_literal,
@@ -103,6 +105,7 @@ pub const Rule = enum {
             .roc_module => "P103",
             .expect_fx_place => "P104",
             .secret_from_text_outside_test => "P105",
+            .custom_equality => "P106",
             .exposed_without_annotation => "P201",
             .sql_not_literal => "P301",
             .mongo_name_not_literal => "P302",

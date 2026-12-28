@@ -1,0 +1,37 @@
+module Version exposing (Version, compare, format, version)
+
+
+{-| A major.minor version. Exposing `compare : Version -> Version -> Order`
+makes `Version` comparable everywhere: `<`, `<=`, `>`, `>=`, `compare`,
+`min`, `max`, `List.sort`, `List.sortBy`, `List.maximum`, and `List.minimum`. -}
+type Version
+    = Version Int Int
+
+
+version : Int -> Int -> Version
+version major minor =
+    Version major minor
+
+
+format : Version -> Str
+format (Version major minor) =
+    "${String.fromInt major}.${String.fromInt minor}"
+
+
+compare : Version -> Version -> Order
+compare (Version majorA minorA) (Version majorB minorB) =
+    case Basics.compare majorA majorB of
+        EQ ->
+            Basics.compare minorA minorB
+
+        order ->
+            order
+
+
+expect compare (version 1 2) (version 1 10) == LT
+
+
+expect compare (version 2 0) (version 1 9) == GT
+
+
+expect compare (version 1 2) (version 1 2) == EQ

@@ -791,6 +791,39 @@ The database runs elsewhere; the wiring reads `DATABASE_URL` and
 through it. `--build-arg PUNK_ARCHIVE=<archive in the folder>` builds with a
 punk that isn't released (from `tools/release/package.sh`).
 
+#### On Cloud Run
+
+The distroless image runs as `nonroot` with no shell and works with a read-only
+root filesystem (`--read-only`). Verify the currently working Cloud Run
+contract locally with `sh test/cloudrun-local.sh`.
+
+- **Port.** Cloud Run sets `PORT`. The host wiring listens on `HOST=0.0.0.0`
+  and `PORT` (default `8080`). `PORT` is owned by the host and is not passed to
+  `.punk` code via `Config.int "PORT"` unless you list `"PORT"` in `SETTINGS`
+  in `.punk/host/src/lib.rs`.
+- **Environment and secrets.** Provide `DATABASE_OWNER_URL`, `DATABASE_URL`,
+  optional `DATABASE_CA` (base64-encoded PEM) / client-cert variables, and any
+  app settings listed in `SETTINGS` through Cloud Run environment variables and
+  Secret Manager references.
+- **Database (Cloud SQL).** Connect over a **private IP with TLS**
+  (`sslmode=verify-full`, plus `DATABASE_CA` or a mounted `sslrootcert` for
+  Cloud SQL's CA). Cloud SQL Auth Proxy Unix sockets
+  (`/cloudsql/<instance>/.s.PGSQL.5432`) are accepted by `punk-server-postgres`
+  (without TLS), but `ambit-lockdown` does not yet have a Unix-socket `Grant`
+  for Landlock ABI v9+ `AccessFs::ResolveUnix` (#538); use private IP + TLS
+  under Lockdown until that ambit API is added.
+- **Probes.** Configure Cloud Run's **startup probe** on `/readyz` (503 until
+  settings, secrets, migrations, and the database ping succeed) and its
+  **liveness probe** on `/livez` (200 while the listener answers). Both are
+  host-owned and return empty bodies.
+- **Known gaps (pending).**
+  - **Graceful shutdown (`SIGTERM`):** `ambit-server-std` does not yet expose a
+    shutdown handle, so `SIGTERM` exits immediately (143) and drops in-flight
+    requests (#538).
+  - **Logs:** `ambit_server_native::init_tracing()` currently writes
+    ANSI-colored plain text to stdout without Cloud Logging's JSON `severity`
+    field (#546, planned on top of #331).
+
 ## How the host fits together
 
 ```

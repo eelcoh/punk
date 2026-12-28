@@ -38,7 +38,7 @@ cargo run --quiet --locked --manifest-path platforms/server/telemetry/Cargo.toml
 cargo run --quiet --locked --manifest-path platforms/server/telemetry/Cargo.toml \
     --example metrics_fixture > "$work/metrics.json"
 cargo run --quiet --locked --manifest-path platforms/server/telemetry/Cargo.toml \
-    --example metrics_fixture -- overflow > "$work/overflow.json"
+    --example metrics_overflow_fixture > "$work/overflow.json"
 cid=$("$engine" run --rm -d --name "$name" --security-opt label=disable \
     -p "127.0.0.1:${PUNK_TELEMETRY_TEST_PORT:-}:4318" \
     -v "$work/collector.yaml:/etc/otelcol/config.yaml:ro" \

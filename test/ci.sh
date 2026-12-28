@@ -136,6 +136,7 @@ run_hosts() {
     (cd platforms/cli/host && cargo test --locked)
     (cd platforms/server/host && cargo test --locked)
     (cd platforms/server/telemetry && cargo test --locked)
+    (cd platforms/server/telemetry-runtime && cargo test --locked)
     sh test/telemetry-collector.sh
     (cd platforms/server/http && cargo test --locked)
     test_http_secret_headers

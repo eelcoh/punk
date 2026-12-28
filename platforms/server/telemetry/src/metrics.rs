@@ -94,6 +94,17 @@ impl Clone for Metrics {
             invalid_traceparents: self.invalid_traceparents,
         }
     }
+    fn clone_from(&mut self, source: &Self) {
+        self.requests.clear();
+        self.requests.extend_from_slice(&source.requests);
+        self.start_ns = source.start_ns;
+        self.overflow.clone_from(&source.overflow);
+        self.failures = source.failures;
+        self.pool_wait.clone_from(&source.pool_wait);
+        self.verifications = source.verifications;
+        self.dropped_spans = source.dropped_spans;
+        self.invalid_traceparents = source.invalid_traceparents;
+    }
 }
 
 impl Metrics {
@@ -476,6 +487,36 @@ mod tests {
         h.record(Duration::MAX);
         assert_eq!(h.count, h.buckets.iter().sum::<u64>());
         assert_eq!(h.sum_ms, 0.0);
+    }
+
+    #[test]
+    fn clone_from_reuses_preallocated_storage_and_replaces_state() {
+        let mut source = Metrics::new(10);
+        for status in 100..=599 {
+            source.request(
+                Method::Get,
+                StatusCode::new(status).unwrap(),
+                Duration::from_millis(5),
+                None,
+            );
+        }
+        source.verification(VerificationOutcome::Accepted);
+        source.dropped_spans(3);
+        let mut snapshot = Metrics::new(1);
+        let storage = snapshot.requests.as_ptr();
+        snapshot.clone_from(&source);
+        assert_eq!(snapshot.requests.as_ptr(), storage);
+        let service = ServiceName::new("test").unwrap();
+        assert_eq!(
+            encode_metrics(&service, &snapshot, 20),
+            encode_metrics(&service, &source, 20)
+        );
+        snapshot.clone_from(&Metrics::new(15));
+        assert_eq!(snapshot.requests.as_ptr(), storage);
+        assert!(snapshot.requests.is_empty());
+        assert_eq!(snapshot.overflow.latency.count, 0);
+        assert_eq!(snapshot.dropped_spans, 0);
+        assert_eq!(snapshot.start_ns, 15);
     }
 
     #[test]

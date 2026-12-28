@@ -53,14 +53,26 @@ fn listDir(ctx: ?*anyopaque, allocator: Allocator, path: []const u8) ?[]const []
 }
 
 /// The release of the punk whose compiler is at `compiler`: the `VERSION`
-/// file of its installation. Null for one built from source ("dev").
+/// file of its installation. Null for one built from source ("dev"): in the
+/// repository, or installed from a branch as `v0.0.0-<name>`.
 pub fn versionOf(arena: Allocator, io: std.Io, compiler: []const u8) ?[]const u8 {
     const real = std.Io.Dir.cwd().realPathFileAlloc(io, compiler, arena) catch compiler;
     const dir = std.fs.path.dirname(real) orelse return null;
     const file = std.fs.path.resolve(arena, &.{ dir, "..", "VERSION" }) catch return null;
     const text = std.Io.Dir.cwd().readFileAlloc(io, file, arena, .limited(64)) catch return null;
     const version = std.mem.trim(u8, text, " \t\r\n");
-    return if (version.len == 0) null else version;
+    return if (isRelease(version)) version else null;
+}
+
+fn isRelease(version: []const u8) bool {
+    return version.len > 0 and !std.mem.startsWith(u8, version, "v0.0.0-");
+}
+
+test "a build of a branch is no release" {
+    try std.testing.expect(isRelease("v0.1.13"));
+    try std.testing.expect(isRelease("v0.2.0-rc.1"));
+    try std.testing.expect(!isRelease("v0.0.0-my-branch.1a2b3c4"));
+    try std.testing.expect(!isRelease(""));
 }
 
 /// `versionOf` for a tool of the installation (`libexec/punk-review`), which

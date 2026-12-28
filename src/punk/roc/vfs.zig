@@ -287,7 +287,7 @@ fn listDirRaw(ctx: ?*anyopaque, allocator: Allocator, dir_path: []const u8) ?[]c
 }
 
 /// The version of this punk: the `VERSION` file of its release, next to
-/// `bin/` and `libexec/`. Null for a punk built from source.
+/// `bin/` and `libexec/`. Null for a punk built from source (see `versionOf`).
 pub fn punkVersion(_: Allocator, io: std.Io) ?[]const u8 {
     const cache = struct {
         var mutex: std.atomic.Mutex = .unlocked;
@@ -301,13 +301,7 @@ pub fn punkVersion(_: Allocator, io: std.Io) ?[]const u8 {
     var tmp = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer tmp.deinit();
     const a = tmp.allocator();
-    const exe = std.process.executablePathAlloc(io, a) catch return null;
-    const real = std.Io.Dir.realPathFileAbsoluteAlloc(io, exe, a) catch exe;
-    const dir = std.fs.path.dirname(real) orelse return null;
-    const file = std.fs.path.resolve(a, &.{ dir, "..", "VERSION" }) catch return null;
-    const text = std.Io.Dir.cwd().readFileAlloc(io, file, a, .limited(64)) catch return null;
-    const version = std.mem.trim(u8, text, " \t\r\n");
-    if (version.len == 0) return null;
+    const version = punk.Disk.ownVersion(a, io) orelse return null;
     cache.value = std.heap.page_allocator.dupe(u8, version) catch return null;
     return cache.value;
 }

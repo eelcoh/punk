@@ -341,3 +341,33 @@ fn preparation_keeps_transport_owned_and_can_buffer_before_start() {
     assert!(records.iter().any(|(s, _)| *s == Signal::Traces));
     assert!(records.iter().any(|(s, _)| *s == Signal::Metrics));
 }
+
+#[test]
+fn polling_receiver_observes_delivery_without_extending_its_deadline() {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let worker = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(5));
+        sender.send(7).unwrap();
+    });
+    assert_eq!(
+        receive_polling(&receiver, Instant::now() + Duration::from_secs(1)),
+        Ok(7)
+    );
+    worker.join().unwrap();
+}
+
+#[test]
+fn polling_receiver_bounds_empty_wait_and_reports_disconnect() {
+    let (sender, receiver) = mpsc::sync_channel::<()>(1);
+    let started = Instant::now();
+    assert_eq!(
+        receive_polling(&receiver, started + Duration::from_millis(10)),
+        Err(RecvTimeoutError::Timeout)
+    );
+    assert!(started.elapsed() < Duration::from_millis(200));
+    drop(sender);
+    assert_eq!(
+        receive_polling(&receiver, Instant::now() + Duration::from_secs(1)),
+        Err(RecvTimeoutError::Disconnected)
+    );
+}

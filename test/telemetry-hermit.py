@@ -105,9 +105,11 @@ def run(mode):
     app_listener.settimeout(0.1)
     app_port = app_listener.getsockname()[1]
     app_completed = threading.Event()
+    app_progress = []
 
     def concurrent_app_receiver():
         connections = []
+        cancelled_startup_probe = False
         try:
             # Neither request gets a response until both connections exist.
             # A globally serialized Client therefore cannot pass this test.
@@ -118,22 +120,39 @@ def run(mode):
                     continue
                 except OSError:
                     return
+                app_progress.append("accepted")
                 connection.settimeout(2)
                 wire = b""
                 try:
                     while b"\r\n\r\n" not in wire and len(wire) < 65536:
                         chunk = connection.recv(4096)
                         if not chunk:
-                            connection.close()
-                            return
+                            app_progress.append("closed before headers")
+                            break
                         wire += chunk
                 except OSError:
+                    app_progress.append("header read failed")
                     connection.close()
-                    return
-                if wire.startswith(b"GET /warmup HTTP/"):
-                    with connection:
-                        connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
                     continue
+                if b"\r\n\r\n" not in wire:
+                    connection.close()
+                    continue
+                if wire.startswith(b"GET /warmup HTTP/"):
+                    app_progress.append("warmup")
+                    if not cancelled_startup_probe:
+                        # A cancelled startup attempt may reach accept after its
+                        # deadline. Queue an empty connection before releasing
+                        # warmup so this failure mode is exercised every run.
+                        with socket.create_connection(("127.0.0.1", app_port), timeout=2):
+                            pass
+                        cancelled_startup_probe = True
+                    try:
+                        with connection:
+                            connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                    except OSError:
+                        app_progress.append("cancelled warmup response")
+                    continue
+                app_progress.append("concurrent request")
                 connections.append(connection)
             if len(connections) != 2:
                 return
@@ -143,6 +162,7 @@ def run(mode):
         except OSError:
             return
         finally:
+            app_progress.append("receiver stopped")
             for connection in connections:
                 connection.close()
 
@@ -186,7 +206,11 @@ def run(mode):
                     "-device", "virtio-net-pci,netdev=net0,disable-legacy=on",
                 ]
                 assert TOKEN not in " ".join(command), "authentication reached QEMU command line"
-                serial, elapsed = run_guest(command)
+                try:
+                    serial, elapsed = run_guest(command)
+                except Exception:
+                    print(f"app receiver progress: {app_progress}", file=sys.stderr)
+                    raise
                 if mode == "flush":
                     assert "telemetry-hermit: ok" in serial, "shutdown did not finish its export"
                     assert "traces and metrics exported" in serial, "shutdown did not flush"
@@ -202,6 +226,7 @@ def run(mode):
                 assert serial.count("trace_id=abababababababababababababababab span_id=cdcdcdcdcdcdcdcd") == 2, "both log APIs must retain the typed context"
                 assert "Command line:" not in serial and "command_line:" not in serial, "kernel/loader logging must stay below Info"
                 assert app_completed.is_set(), "two concurrent app exchanges did not complete"
+                assert "closed before headers" in app_progress, "cancelled-startup regression probe was not handled"
                 assert accepted.is_set(), "guest never reached the stalled receiver"
                 assert received_auth.is_set(), "guest did not load collector auth from the secret channel"
                 assert not secret_socket.exists(), "one-shot secret socket was not revoked"
@@ -241,5 +266,10 @@ def run(mode):
 
 
 if __name__ == "__main__":
-    for shutdown_mode in ("flush", "timeout"):
-        run(shutdown_mode)
+    trials = int(os.environ.get("PUNK_TELEMETRY_HERMIT_TRIALS", "1"))
+    if not 1 <= trials <= 100:
+        raise SystemExit("PUNK_TELEMETRY_HERMIT_TRIALS must be between 1 and 100")
+    for trial in range(1, trials + 1):
+        for shutdown_mode in ("flush", "timeout"):
+            run(shutdown_mode)
+        print(f"telemetry-hermit: trial {trial}/{trials} passed", flush=True)

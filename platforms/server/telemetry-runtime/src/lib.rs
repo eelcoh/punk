@@ -285,10 +285,7 @@ impl Exporter {
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(deadline);
         self.shared.stopping.store(true, Ordering::Release);
-        match self
-            .done
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        {
+        match receive_until(&self.done, deadline) {
             Ok(()) | Err(RecvTimeoutError::Disconnected) => match worker.join() {
                 Ok(()) => Shutdown::Completed,
                 Err(_) => Shutdown::WorkerFailed,
@@ -303,6 +300,37 @@ impl Exporter {
 impl Drop for Exporter {
     fn drop(&mut self) {
         let _ = self.stop();
+    }
+}
+
+// Hermit 0.13.2 can retain a timed-out futex waiter in PARKING_LOT after
+// removing it from the scheduler's blocked list. A simultaneous channel wake
+// then panics in BlockedTaskQueue::custom_wakeup. Do not park these receivers
+// with a timeout there. Native receivers retain their blocking wake-up path.
+fn receive_until<T>(receiver: &Receiver<T>, deadline: Instant) -> Result<T, RecvTimeoutError> {
+    #[cfg(target_os = "hermit")]
+    {
+        receive_polling(receiver, deadline)
+    }
+    #[cfg(not(target_os = "hermit"))]
+    {
+        receiver.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+    }
+}
+
+#[cfg(any(target_os = "hermit", test))]
+fn receive_polling<T>(receiver: &Receiver<T>, deadline: Instant) -> Result<T, RecvTimeoutError> {
+    loop {
+        match receiver.try_recv() {
+            Ok(value) => return Ok(value),
+            Err(mpsc::TryRecvError::Disconnected) => return Err(RecvTimeoutError::Disconnected),
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(RecvTimeoutError::Timeout);
+        }
+        thread::sleep(remaining.min(POLL_INTERVAL));
     }
 }
 
@@ -340,7 +368,7 @@ fn run(
         let wait = next
             .saturating_duration_since(Instant::now())
             .min(POLL_INTERVAL);
-        match receiver.recv_timeout(wait) {
+        match receive_until(&receiver, Instant::now() + wait) {
             Ok(span) => batch.push(span),
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {}

@@ -8,7 +8,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-telemetry-tracing`, for x86_64-unknown-linux-gnu
 
-15 crates ship: 0 from this workspace, 15 from outside it with 58,496 lines of Rust. 5 more run at build time.
+15 crates ship: 0 from this workspace, 15 from outside it with 58,550 lines of Rust. 5 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -19,7 +19,7 @@ What each program built here contains, and what runs while it's built. Generated
 | once_cell | 1.21.4 | crates.io | 2,381 | unsafe | - |
 | pin-project-lite | 0.2.19 | crates.io | 1,756 | unsafe | - |
 | punk-server-telemetry | 0.1.0 | path | 994 |  | - |
-| punk-server-telemetry-runtime | 0.1.0 | path | 781 |  | - |
+| punk-server-telemetry-runtime | 0.1.0 | path | 835 |  | - |
 | sharded-slab | 0.1.7 | crates.io | 4,813 | unsafe | - |
 | smallvec | 1.16.6 | crates.io | 3,755 | unsafe | - |
 | thread_local | 1.1.10 | crates.io | 1,034 | unsafe | - |
@@ -38,7 +38,7 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-telemetry-tracing`, for x86_64-unknown-hermit
 
-15 crates ship: 0 from this workspace, 15 from outside it with 58,496 lines of Rust. 5 more run at build time.
+15 crates ship: 0 from this workspace, 15 from outside it with 58,550 lines of Rust. 5 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
@@ -49,7 +49,7 @@ What each program built here contains, and what runs while it's built. Generated
 | once_cell | 1.21.4 | crates.io | 2,381 | unsafe | - |
 | pin-project-lite | 0.2.19 | crates.io | 1,756 | unsafe | - |
 | punk-server-telemetry | 0.1.0 | path | 994 |  | - |
-| punk-server-telemetry-runtime | 0.1.0 | path | 781 |  | - |
+| punk-server-telemetry-runtime | 0.1.0 | path | 835 |  | - |
 | sharded-slab | 0.1.7 | crates.io | 4,813 | unsafe | - |
 | smallvec | 1.16.6 | crates.io | 3,755 | unsafe | - |
 | thread_local | 1.1.10 | crates.io | 1,034 | unsafe | - |

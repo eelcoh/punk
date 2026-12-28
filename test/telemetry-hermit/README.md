@@ -52,3 +52,23 @@ following the explicit architectural approval on #331. Production generated
 hosts still call the source-compatible no-callback wrapper, so this pin/test
 slice needs no `oldest_host` bump. No dependency versions or ACL permissions
 change; attack-surface reports reflect only the additional microVM source.
+
+For a repeated real-guest check, run
+`PUNK_TELEMETRY_HERMIT_TRIALS=20 sh test/hermit-telemetry.sh`. Each trial boots
+both the successful-Collector and silent-receiver guests. The default is one
+trial; the override accepts 1–100. Every guest must exit successfully and meet
+the same timing, privacy and concurrency assertions.
+
+The fixture's native app receiver deliberately queues an empty connection
+before releasing warmup, reproducing a startup attempt that was cancelled
+before sending headers. It must keep serving after that EOF; only two complete
+non-warmup requests count toward the concurrency barrier. An aborted warmup
+response is also discarded. This fixes a separate receiver-lifecycle bug; it
+does not retry the actual concurrent requests or extend their deadlines.
+Failure output includes only fixed receiver progress tags, never raw headers.
+
+The production exporter uses polling receives on Hermit to avoid the vendored
+kernel's timed-futex timeout/wake race ([#598](https://github.com/eelcoh/punk/issues/598)).
+The worker and shutdown owner keep their existing deadlines and 20ms cadence;
+native blocking receives are unchanged. No kernel or ambit exit-path patch is
+part of this workaround.

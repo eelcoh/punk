@@ -97,4 +97,39 @@ d = json.load(open(sys.argv[1]))
 lines = sorted(p["line"] for p in d["problems"] if p["severity"] == "error")
 assert lines == [8, 18], lines
 PY
+
+# Invalid server punk.toml reports P502 before P201 on the scaffold's unannotated main (#608).
+"$punk" new server probe > /dev/null
+cp probe/punk.toml probe/punk.toml.orig
+for spec in \
+    '[server]|liveness = 1|a probe path starts with /' \
+    '[telemetry]|endpoint = "http://localhost:4318"|[telemetry] has otlp'
+do
+    section=$(printf '%s' "$spec" | cut -d'|' -f1)
+    entry=$(printf '%s' "$spec" | cut -d'|' -f2)
+    expect_msg=$(printf '%s' "$spec" | cut -d'|' -f3)
+    cp probe/punk.toml.orig probe/punk.toml
+    printf '\n%s\n%s\n' "$section" "$entry" >> probe/punk.toml
+    bad_line=$(wc -l < probe/punk.toml | tr -d ' ')
+    if (cd probe && "$punk" check --json src/Main.punk > "$work/manifest.json" 2> "$work/manifest.err"); then
+        fail "invalid manifest ($section $entry) passed check --json"
+    fi
+    python3 - "$work/manifest.json" "$bad_line" "$expect_msg" <<'PY' || fail "wrong manifest diagnostic for $section $entry: $(cat "$work/manifest.json")"
+import json, sys
+d = json.load(open(sys.argv[1]))
+line = int(sys.argv[2])
+want = sys.argv[3]
+assert d["errors"] == 1, d
+assert len(d["problems"]) == 1, d
+p = d["problems"][0]
+assert p["code"] == "P502", p
+assert f"punk.toml, line {line}:" in p["message"], p
+assert want in p["message"], p
+assert "P201" not in p["message"], p
+PY
+    if (cd probe && "$punk" check --schema src/Main.punk > "$work/schema.out" 2> "$work/schema.err"); then
+        fail "invalid manifest ($section $entry) passed check --schema"
+    fi
+    grep -q "P502: punk.toml, line $bad_line:" "$work/schema.err" || fail "check --schema missed P502 for $section $entry: $(cat "$work/schema.out" "$work/schema.err")"
+done
 echo "check-all-errors.sh: every definition's errors in one run"

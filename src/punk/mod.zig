@@ -1412,7 +1412,7 @@ const AppManifest = struct {
 /// is next to it (project.zig decides).
 fn locateAppManifest(arena: std.mem.Allocator, path: []const u8, reader: Reader) std.mem.Allocator.Error!?AppManifest {
     const loc = (try project.locate(arena, path, reader)) orelse return null;
-    if (loc.role != .main and !loc.beside_manifest) return null;
+    if (loc.role != .main and !loc.beside_manifest and !loc.project.hasProblem()) return null;
     return .{
         .file = .{ .text = loc.project.text, .dir = loc.project.dir },
         .parsed = loc.project.manifest,
@@ -1469,8 +1469,9 @@ pub fn appSource(arena: std.mem.Allocator, path: []const u8, src: []const u8, re
     const file = std.fs.path.basename(path);
     const header = firstHeader(src);
     const m = found.parsed orelse {
-        // A module whose app header is configured here needs a valid manifest.
-        if (header.kind == .module and (std.mem.find(u8, found.file.text, file) != null or std.mem.find(u8, found.file.text, "platform") != null)) {
+        // Validate punk.toml before program checks (such as P201) run in an
+        // incomplete manifest context (#608).
+        if (found.problem.message.len > 0) {
             return .{ .problem = .{ .line = 1, .col = 1, .message = try std.fmt.allocPrint(arena, "P502: punk.toml, line {d}: {s}", .{ found.problem.line, found.problem.message }) } };
         }
         return .{ .src = src };

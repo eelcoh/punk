@@ -44,6 +44,11 @@ pub const Project = struct {
     /// Null when the `punk.toml` can't be read; `problem` says why.
     manifest: ?capabilities.Manifest,
     problem: toml.Problem,
+
+    /// True when a `punk.toml` was found and failed to parse (P502).
+    pub fn hasProblem(p: Project) bool {
+        return p.manifest == null and p.problem.message.len > 0;
+    }
 };
 
 /// Where a module is in a project.
@@ -123,7 +128,10 @@ pub fn locate(arena: std.mem.Allocator, path: []const u8, reader: mod.Reader) st
         error.Invalid => null,
     };
     const project: Project = .{ .dir = file.dir, .text = file.text, .manifest = parsed, .problem = problem };
-    const m = parsed orelse return if (beside) .{ .project = project, .role = .standalone, .beside_manifest = true } else null;
+    // When punk.toml is invalid we cannot read [app].main yet; still return the
+    // broken project for modules below it so P502 is reported before entry-point
+    // checks such as P201 (#608).
+    const m = parsed orelse return .{ .project = project, .role = .standalone, .beside_manifest = beside };
     const standalone_problem = try workspace.checkStandaloneDeps(arena, file.dir, m, reader);
     const main = m.main orelse return if (beside or standalone_problem != null) .{ .project = project, .role = .standalone, .beside_manifest = beside, .workspace_problem = standalone_problem } else null;
     const entry = try std.fs.path.resolve(arena, &.{ file.dir, main });

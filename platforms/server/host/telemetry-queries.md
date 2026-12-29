@@ -42,6 +42,8 @@ time ranges, stable shape IDs, payload privacy, and no export/worker with an
 unset endpoint. Its small receiver tests the host integration; official
 Collector acceptance remains part of #331.
 
-Mongo/outbound child boundaries and propagation, secret-verification counters,
-pool-wait metrics and the no-op benchmark remain separate #331 work. No `.punk`
-API, generated host wiring or ambit API is changed by this slice.
+Transaction start/commit have no separate spans yet; a commit failure appears
+only on the request span. Mongo/outbound child boundaries and propagation,
+secret-verification counters, pool-wait metrics and the no-op benchmark remain
+separate #331 work. No `.punk` API, generated host wiring or ambit API is changed
+by this slice.

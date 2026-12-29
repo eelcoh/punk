@@ -114,7 +114,7 @@ for f in $server_apps; do
     fi
     # Its top-level `expect`s do run: they are pure.
     if grep -q '^expect' "examples/$f"; then
-        if "$roc" test "examples/$f" > "$work/test" 2>&1; then
+        if "$roc" test "examples/$f" > "$work/test" 2>&1 && ! grep -q '\.roc' "$work/test"; then
             echo "ok   test $f"
             passed=$((passed + 1))
         else
@@ -728,6 +728,218 @@ else
         echo "FAIL packages/json/published.txt version ($published_version) does not match packages/json/punk.toml ($toml_version)"
         failed=$((failed + 1))
     fi
+fi
+
+# Failing expects in imported modules, workspace libraries and nested modules
+# report their `.punk` path, source position and snippet, with no `.roc` path
+# anywhere in `punk test` output (#582).
+test_positions_ok=yes
+repro="$work/test-pos-repro"
+mkdir -p "$repro/src"
+printf '[app]\nplatform = "cli"\n' > "$repro/punk.toml"
+cat > "$repro/src/One.punk" <<'EOF'
+module One exposing (x, checkPos)
+
+
+x : Int
+x =
+    1
+
+
+expect x == 2
+
+
+expect
+    firstVal = 1
+    secondVal = 2
+    firstVal == secondVal
+
+
+checkPos : Int -> Int
+checkPos n =
+    expect n > 0
+    n
+
+
+expect x == 1
+EOF
+cat > "$repro/src/Main.punk" <<'EOF'
+module Main exposing (main!)
+
+import One
+import Platform.Stdout as Stdout
+
+
+z : Int
+z =
+    3
+
+
+expect z == 4
+
+
+expect One.checkPos -1 == -1
+
+
+main! _ =
+    Stdout.line! (String.fromInt (One.x + z))
+EOF
+if (cd "$repro" && "$roc" test --verbose src/Main.punk > "$work/tpos.out" 2> "$work/tpos.err"); then
+    echo "FAIL test positions (repro): expected non-zero exit"
+    test_positions_ok=no
+else
+    cat "$work/tpos.out" "$work/tpos.err" > "$work/tpos.all"
+    for want in \
+        "src/One.punk:9:1" \
+        "src/One.punk:12:1" \
+        "firstVal = 1" \
+        "src/One.punk:20:5" \
+        "src/Main.punk:12:1" \
+        "PASS: src/Main.punk:15" \
+        "PASS: src/One.punk:24"; do
+        if ! grep -qF "$want" "$work/tpos.all"; then
+            echo "FAIL test positions (repro): missing '$want'"
+            sed 's/^/     /' "$work/tpos.all"
+            test_positions_ok=no
+        fi
+    done
+    if grep -q '\.roc' "$work/tpos.all" || grep -qF 'expect {' "$work/tpos.all"; then
+        echo "FAIL test positions (repro): leaked .roc path or translated snippet"
+        sed 's/^/     /' "$work/tpos.all"
+        test_positions_ok=no
+    fi
+fi
+if (cd "$repro" && FORCE_COLOR=1 "$roc" test src/Main.punk > "$work/tpos-color.out" 2> "$work/tpos-color.err"); then
+    echo "FAIL test positions (color): expected non-zero exit"
+    test_positions_ok=no
+else
+    cat "$work/tpos-color.out" "$work/tpos-color.err" > "$work/tpos-color.all"
+    if grep -q '\.roc' "$work/tpos-color.all" || ! grep -qF 'One.punk' "$work/tpos-color.all" || ! grep -qF ':9:1' "$work/tpos-color.all"; then
+        echo "FAIL test positions (color): unexpected output"
+        sed 's/^/     /' "$work/tpos-color.all"
+        test_positions_ok=no
+    fi
+fi
+
+ws_pos="$work/test-pos-ws"
+mkdir -p "$ws_pos/libs/domain/src/Nested" "$ws_pos/apps/cli/src"
+cat > "$ws_pos/punk.toml" <<'EOF'
+[workspace]
+punk = "dev"
+members = ["apps/cli"]
+EOF
+cat > "$ws_pos/libs/domain/punk.toml" <<'EOF'
+[package]
+name = "domain"
+version = "1.0.0"
+source-dir = "src"
+exposes = ["Score", "Nested.Rule"]
+EOF
+cat > "$ws_pos/libs/domain/src/Score.punk" <<'EOF'
+module Score exposing (points)
+
+
+points : Int
+points =
+    3
+
+
+expect points == 4
+EOF
+cat > "$ws_pos/libs/domain/src/Nested/Rule.punk" <<'EOF'
+module Nested.Rule exposing (bonus)
+
+
+bonus : Int
+bonus =
+    5
+
+
+expect bonus == 6
+EOF
+cat > "$ws_pos/apps/cli/punk.toml" <<'EOF'
+[app]
+platform = "cli"
+
+[packages]
+Domain = "domain"
+EOF
+cat > "$ws_pos/apps/cli/src/Main.punk" <<'EOF'
+module Main exposing (main!)
+
+import Domain.Nested.Rule as Rule
+import Domain.Score as Score
+import Platform.Stdout as Stdout
+
+
+expect Score.points + Rule.bonus == 99
+
+
+main! _ =
+    Stdout.line! (String.fromInt (Score.points + Rule.bonus))
+EOF
+if (cd "$ws_pos" && "$roc" test > "$work/tws.out" 2> "$work/tws.err"); then
+    echo "FAIL test positions (workspace root): expected non-zero exit"
+    test_positions_ok=no
+else
+    cat "$work/tws.out" "$work/tws.err" > "$work/tws.all"
+    for want in \
+        "libs/domain/src/Score.punk:9:1" \
+        "libs/domain/src/Nested/Rule.punk:9:1" \
+        "apps/cli/src/Main.punk:8:1"; do
+        if ! grep -qF "$want" "$work/tws.all"; then
+            echo "FAIL test positions (workspace root): missing '$want'"
+            sed 's/^/     /' "$work/tws.all"
+            test_positions_ok=no
+        fi
+    done
+    if grep -q '\.roc' "$work/tws.all"; then
+        echo "FAIL test positions (workspace root): leaked .roc path"
+        sed 's/^/     /' "$work/tws.all"
+        test_positions_ok=no
+    fi
+fi
+if (cd "$ws_pos/libs/domain" && "$roc" test > "$work/tlib.out" 2> "$work/tlib.err"); then
+    echo "FAIL test positions (workspace lib): expected non-zero exit"
+    test_positions_ok=no
+else
+    cat "$work/tlib.out" "$work/tlib.err" > "$work/tlib.all"
+    for want in "src/Score.punk:9:1" "src/Nested/Rule.punk:9:1"; do
+        if ! grep -qF "$want" "$work/tlib.all"; then
+            echo "FAIL test positions (workspace lib): missing '$want'"
+            sed 's/^/     /' "$work/tlib.all"
+            test_positions_ok=no
+        fi
+    done
+    if grep -q '\.roc' "$work/tlib.all"; then
+        echo "FAIL test positions (workspace lib): leaked .roc path"
+        sed 's/^/     /' "$work/tlib.all"
+        test_positions_ok=no
+    fi
+fi
+if (cd "$ws_pos/apps/cli" && "$roc" test > "$work/tapp.out" 2> "$work/tapp.err"); then
+    echo "FAIL test positions (workspace app): expected non-zero exit"
+    test_positions_ok=no
+else
+    cat "$work/tapp.out" "$work/tapp.err" > "$work/tapp.all"
+    for want in "../../libs/domain/src/Score.punk:9:1" "../../libs/domain/src/Nested/Rule.punk:9:1" "src/Main.punk:8:1"; do
+        if ! grep -qF "$want" "$work/tapp.all"; then
+            echo "FAIL test positions (workspace app): missing '$want'"
+            sed 's/^/     /' "$work/tapp.all"
+            test_positions_ok=no
+        fi
+    done
+    if grep -q '\.roc' "$work/tapp.all"; then
+        echo "FAIL test positions (workspace app): leaked .roc path"
+        sed 's/^/     /' "$work/tapp.all"
+        test_positions_ok=no
+    fi
+fi
+if [ "$test_positions_ok" = yes ]; then
+    echo "ok   punk test reports .punk paths and positions (#582)"
+    passed=$((passed + 1))
+else
+    failed=$((failed + 1))
 fi
 
 [ "$update" = yes ] && exit 0

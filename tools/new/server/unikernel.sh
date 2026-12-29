@@ -124,7 +124,7 @@ needs_secret_channel=false
 emit_db_secrets() { :; }
 @unikernel-env@
 settings_names=$(tr '\n' ' ' < src/lib.rs | sed -n 's/.*pub const SETTINGS: &\[&str\] = &\[\([^]]*\)\];.*/\1/p' | tr -d '",')
-if [ -n "$settings_names" ]; then
+if [ -n "$settings_names" ] || [ -n "${OTEL_EXPORTER_OTLP_ENDPOINT:-}" ] || [ -n "${OTEL_EXPORTER_OTLP_HEADERS:-}" ]; then
     needs_secret_channel=true
 fi
 
@@ -165,7 +165,13 @@ if [ ! -f "$loader" ]; then
     )
 fi
 
-HERMIT_LOG_LEVEL_FILTER="$log_level" cargo build --release --target "$target"
+punk_bin=${PUNK:-$(command -v punk)}
+features=$(cd ../.. && "$punk_bin" host-features)
+PUNK_APP_NAME=$(cd ../.. && "$punk_bin" host-name)
+export PUNK_APP_NAME
+set --
+if [ -n "$features" ]; then set -- --features "$features"; fi
+HERMIT_LOG_LEVEL_FILTER="$log_level" cargo build --release --target "$target" "$@"
 
 # Linux with KVM runs the VM at full speed; elsewhere QEMU emulates x86-64,
 # which is slower but works the same (also on a Mac with Apple silicon).
@@ -260,6 +266,9 @@ sh_quote() {
 
 emit_secrets() {
     emit_db_secrets
+    for name in OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME OTEL_EXPORTER_OTLP_HEADERS OTEL_TRACEPARENT_MODE OTEL_ALLOW_PRIVATE_ENDPOINT; do
+        emit_env_var "$name"
+    done
     for name in $settings_names; do
         emit_env_var "$name"
     done

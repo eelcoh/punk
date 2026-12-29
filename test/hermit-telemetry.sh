@@ -27,3 +27,5 @@ HERMIT_LOG_LEVEL_FILTER=Warn rustup run "$rust" cargo build --locked --release -
 export HERMIT_LOADER="$loader" PUNK_SECRETS="$secrets"
 export PUNK_TELEMETRY_HERMIT_FIXTURE="$CARGO_TARGET_DIR/x86_64-unknown-hermit/release/telemetry-fixture"
 sh test/telemetry-collector.sh
+
+sh test/telemetry-generated-hermit.sh

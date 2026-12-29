@@ -652,6 +652,16 @@ PY
 # not link silently and crash on the call (#504).
 cp -R hello-http "$work/missing-host-app"
 cp -R "$root/platforms/server/host" "$work/missing-server-host"
+# Preserve the host's optional dependency layout and keep the optional HTTP
+# adapter on the same deliberately incomplete host. Otherwise Cargo stops at
+# manifest resolution before reaching the hosted-symbol link canary.
+for crate in telemetry telemetry-runtime telemetry-tracing; do
+    cp -R "$root/platforms/server/$crate" "$work/$crate"
+done
+cp -R "$root/platforms/server/http" "$work/missing-http"
+sed "s|path = \"../host\"|path = \"$work/missing-server-host\"|" "$work/missing-http/Cargo.toml" > "$work/http-manifest.tmp"
+mv "$work/http-manifest.tmp" "$work/missing-http/Cargo.toml"
+
 sed -e 's/^[[:space:]]*roc_secret_sign_hmac_sha256,$//' \
     -e 's/__ambit_roc_host_roc_secret_sign_hmac_sha256/__ambit_roc_host_removed_sign_hmac_sha256/' \
     -e 's/pub extern "C" fn roc_secret_sign_hmac_sha256(/pub extern "C" fn removed_sign_hmac_sha256(/' \
@@ -661,7 +671,8 @@ mv "$work/lib.rs.tmp" "$work/missing-server-host/src/lib.rs"
     echo "new.sh: failed to strip roc_secret_sign_hmac_sha256 from test host" >&2
     exit 1
 }
-sed "s|$root/platforms/server/host|$work/missing-server-host|" "$work/missing-host-app/.punk/host/Cargo.toml" > "$work/Cargo.toml.tmp"
+sed -e "s|$root/platforms/server/host|$work/missing-server-host|" \
+    -e "s|$root/platforms/server/http|$work/missing-http|" "$work/missing-host-app/.punk/host/Cargo.toml" > "$work/Cargo.toml.tmp"
 mv "$work/Cargo.toml.tmp" "$work/missing-host-app/.punk/host/Cargo.toml"
 (
     cd "$work/missing-host-app"
@@ -1110,4 +1121,5 @@ s/({ count = 0, paused = False }, Cmd.none)/({ count = 0, paused = False }, File
         fi
     done
 )
+python3 "$root/test/telemetry-startup.py"
 echo "new.sh: the apps and package of punk new check, and their tests pass"

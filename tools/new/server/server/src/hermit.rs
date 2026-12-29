@@ -23,6 +23,7 @@ use punk_server_postgres::{ClientIdentity, Owner, Postgres};
 const EMBEDDED_CA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/database-ca.pem"));
 
 pub fn main() -> ExitCode {
+    #[cfg(not(feature = "otel"))]
     ambit_server_hermit::init_tracing();
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -34,6 +35,9 @@ pub fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    crate::telemetry::validate_app_settings(@crate@::SETTINGS)?;
+    #[cfg(feature = "otel")]
+    let telemetry_owner = punk_server::telemetry::Owner::default();
     let port: u16 = std::env::var("PORT")
         .unwrap_or("8080".to_owned())
         .parse()
@@ -49,17 +53,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let server_threads = listen.threads;
     let startup = punk_server::health::Startup::new(@crate@::CAPABILITIES)?;
     let pending = startup.clone();
+    #[cfg(feature = "otel")]
+    let server_telemetry = telemetry_owner.clone();
     let server = std::thread::Builder::new()
         .name("http-startup".into())
         .spawn(move || -> Result<(), String> {
             punk_server::install_request_stacks(listen.threads)?;
-            let pending = punk_server::microvm::guest::Draining::new(pending)
-                .stop_on_shutdown_line()
-                .map_err(|e| e.to_string())?;
+            let draining = punk_server::microvm::guest::Draining::new(pending);
+            #[cfg(feature = "otel")]
+            let pending = draining.stop_on_shutdown_line_then(move || {
+                server_telemetry.shutdown();
+            });
+            #[cfg(not(feature = "otel"))]
+            let pending = draining.stop_on_shutdown_line();
+            let pending = pending.map_err(|e| e.to_string())?;
             ambit_server_hermit::serve(pending, listen).map_err(|e| e.to_string())
         })?;
 
     let secrets = HermitSecrets::load(true, @crate@::SETTINGS)?;
+    #[cfg(feature = "otel")]
+    let installed = crate::telemetry::hermit(&secrets)?.install_subscriber(false)?;
+
     // The client certificate comes with its key through the secret bundle, never on the
     // kernel command line, whose 4 KiB a certificate chain would fill (#195).
     if std::env::var_os("DATABASE_CLIENT_CERT").is_some() {
@@ -113,6 +127,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("@app@ listens on http://{}", server_addr);
     let settings = secrets.settings(@crate@::SETTINGS)?;
     let app = @crate@::init(StdClock::new(), HermitRandom::new()?, database, settings)?;
+    #[cfg(feature = "otel")]
+    let Some(app) = crate::telemetry::activate(&telemetry_owner, installed, app)? else {
+        return Ok(());
+    };
     startup.publish(app)?;
     server
         .join()

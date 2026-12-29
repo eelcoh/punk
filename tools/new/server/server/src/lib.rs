@@ -1,7 +1,6 @@
 //! @App@, with its source and generated schema under `src/` at the project root.
 
 use ambit_caps::{Clock, Random};
-use ambit_server::Handler;
 use punk_server::{BadSettings, Database, Settings};
 
 mod no_kv;
@@ -23,7 +22,7 @@ pub fn init(
     random: impl Random,
     database: impl Database,
     settings: Settings,
-) -> Result<impl Handler, BadSettings> {
+) -> Result<punk_server::App, BadSettings> {
     let _ = core::hint::black_box(&REQUIRED_HOST_SYMBOLS);
     Ok(punk_server::App::new(clock, random, NoKv, settings)?
         .with_database(database)?

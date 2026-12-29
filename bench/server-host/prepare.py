@@ -96,6 +96,14 @@ def prepare(app: Path, output: Path, variant: str, app_data_only: bool, test_hos
         else:
             main.unlink()
         wiring = native.read_text()
+        # The static probe uses lib.rs as its crate root. Both scaffold shapes
+        # need the shared helper there, including Postgres' transplanted main.
+        wiring = wiring.replace("mod telemetry;\n", "")
+        telemetry = output / "src" / "telemetry.rs"
+        helper = telemetry.read_text().replace(f"{crate}::CAPABILITIES", "crate::capabilities()")
+        telemetry.write_text(helper.replace(f"{crate}::", "crate::"))
+        source += "\nmod telemetry;\n"
+
         wiring = wiring.replace("use std::process::ExitCode;\n", "")
         wiring = re.sub(r"(?m)^(pub )?fn main\(\) -> (std::process::)?ExitCode", "pub fn main() -> i32", wiring)
         wiring = re.sub(r"(std::process::)?ExitCode::SUCCESS", "0", wiring)

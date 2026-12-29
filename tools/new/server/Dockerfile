@@ -30,10 +30,14 @@ RUN if [ -n "$PUNK_ARCHIVE" ]; then export PUNK_ARCHIVE="/app/$PUNK_ARCHIVE"; fi
     && rm -f /tmp/install.sh
 RUN target="$(uname -m)-unknown-linux-musl" host=.punk/host \
     && { [ -f "$host/Cargo.toml" ] || host=server; } \
+    && features="$(punk host-features)" \
+    && export PUNK_APP_NAME="$(punk host-name)" \
     && cd "$host" \
     && { [ ! -f .cargo/punk-vendor-version ] || ln -s /opt/punk/current/share/punk/vendor vendor; } \
     && rustup target add "$target" \
-    && cargo build --release --locked --target "$target" \
+    && set -- \
+    && if [ -n "$features" ]; then set -- --features "$features"; fi \
+    && cargo build --release --locked --target "$target" "$@" \
     && cp "target/$target/release/@app@" /@app@
 
 # The image: the program, as a user without rights, and nothing to run but it.

@@ -48,9 +48,14 @@ RUN set -eu \
 COPY @member@ ./@member@
 RUN target="$(uname -m)-unknown-linux-musl" \
     && (cd "@member@" && punk check) \
-    && cd "@member@/.punk/host" \
+    && cd "@member@" \
+    && features="$(punk host-features)" \
+    && export PUNK_APP_NAME="$(punk host-name)" \
+    && cd .punk/host \
     && { [ ! -f .cargo/punk-vendor-version ] || [ -e vendor ] || ln -s /opt/punk/current/share/punk/vendor vendor; } \
-    && cargo build --release --locked --target "$target" \
+    && set -- \
+    && if [ -n "$features" ]; then set -- --features "$features"; fi \
+    && cargo build --release --locked --target "$target" "$@" \
     && cp "target/$target/release/@app@" /@app@
 
 # The image: the program, as a user without rights, and nothing to run but it.

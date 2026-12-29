@@ -15,10 +15,14 @@ name = "@app@"
 path = "src/main.rs"
 
 # punk's server platform, and ambit at the commit that platform uses.
+[features]
+otel = ["punk-server/otel", "dep:punk-server-http", "punk-server-http/otel"]
+
 [dependencies]
 ambit-caps = { @ambit@ }
 ambit-server = { @ambit@ }
 punk-server = { @punk:platforms/server/host@ }
+punk-server-http = { @punk:platforms/server/http@, optional = true }
 punk-server-postgres = { @punk:platforms/server/postgres@ }
 tracing = "0.1"
 

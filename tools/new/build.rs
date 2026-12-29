@@ -33,6 +33,28 @@ fn main() {
         println!("cargo:rerun-if-changed={}", punk.display());
     }
     let platform = "@platform@";
+    if platform == "server" {
+        let configured = Command::new(&punk)
+            .arg("host-features")
+            .current_dir(&app_dir)
+            .output()
+            .expect("could not read server host feature selection");
+        assert!(
+            configured.status.success(),
+            "could not read server host feature selection"
+        );
+        let telemetry = match configured.stdout.as_slice() {
+            b"otel\n" => true,
+            b"" => false,
+            _ => panic!("invalid server host feature selection"),
+        };
+        assert!(
+            !telemetry || std::env::var_os("CARGO_FEATURE_OTEL").is_some(),
+            "telemetry requires the generated host's otel feature: use punk build or --features otel"
+        );
+        println!("cargo:rustc-env=PUNK_TELEMETRY_OTLP={telemetry}");
+    }
+
     let source_dir = app.parent().unwrap();
     println!("cargo:rerun-if-changed={}", app.display());
     if source_dir != app_dir {

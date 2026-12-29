@@ -26,7 +26,7 @@ type alias Settings =
 
 handle! : Settings -> Request => Response
 handle! _ req =
-    Log.info! "${req.method} ${req.path}"
+    Log.info! "request"
     case (Http.method req, Http.segments req) of
         (Post, ["predictions"]) ->
             Predictions.submit! req

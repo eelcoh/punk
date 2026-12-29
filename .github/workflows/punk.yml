@@ -114,6 +114,7 @@ jobs:
               - 'bench/**'
               - 'README.md'
             new:
+              - 'test/telemetry-startup.py'
               - 'tools/new/**'
               - 'templates/**'
             hermit:
@@ -126,6 +127,7 @@ jobs:
               - 'test/hermit-telemetry.sh'
               - 'test/telemetry-hermit/**'
               - 'test/telemetry-hermit.py'
+              - 'test/telemetry-generated-hermit.py'
               - 'examples/shortener-mongo/**'
               - 'examples/tutorial/notes/**'
               - 'tools/new/server/**'

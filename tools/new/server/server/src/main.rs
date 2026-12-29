@@ -17,6 +17,8 @@
 #[cfg(target_os = "hermit")]
 mod hermit;
 
+mod telemetry;
+
 #[cfg(target_os = "hermit")]
 use hermit::main;
 
@@ -39,6 +41,7 @@ const OWNER_URL: &str = "postgres://localhost/@app@";
 fn main() -> std::process::ExitCode {
     // containerd's shim may run this binary as its microVM runtime (ADR 0020).
     punk_server::microvm::exit_if_runtime_call();
+    #[cfg(not(feature = "otel"))]
     ambit_server_native::init_tracing();
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -55,6 +58,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let shutdown = Shutdown::new();
     let sigterm_shutdown = shutdown.clone();
     punk_server::shutdown::on_sigterm(move || sigterm_shutdown.trigger())?;
+    crate::telemetry::validate_app_settings(@crate@::SETTINGS)?;
+    #[cfg(feature = "otel")]
+    let telemetry_owner = punk_server::telemetry::Owner::default();
+    #[cfg(feature = "otel")]
+    let prepared = crate::telemetry::native()?;
+    #[cfg(feature = "otel")]
+    let collector_port = prepared.inspect_transport(|transport| transport.port());
+    #[cfg(feature = "otel")]
+    let installed = prepared.install_subscriber(true)?;
 
     let setting = |name: &str, default: &str| std::env::var(name).unwrap_or(default.to_owned());
     let url = setting("DATABASE_URL", APP_URL);
@@ -100,6 +112,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let startup = punk_server::health::Startup::new(@crate@::CAPABILITIES)?;
     let pending = startup.clone();
     let server_database = database.clone();
+    #[cfg(feature = "otel")]
+    let server_telemetry = telemetry_owner.clone();
     let server = std::thread::Builder::new()
         .name("http-startup".into())
         .spawn(move || -> Result<(), String> {
@@ -114,7 +128,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 listen,
                 shutdown,
                 DEFAULT_SHUTDOWN_DEADLINE,
-                || {},
+                move || {
+                    #[cfg(feature = "otel")]
+                    server_telemetry.shutdown();
+                },
             )
             .map_err(|e| e.to_string())
         })?;
@@ -127,14 +144,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     owner.grant_from_capabilities(&app_role, @crate@::CAPABILITIES)?;
     drop(owner);
 
-    Lockdown::new()
+    let lockdown = Lockdown::new()
         .allow(&database)
-        .allow(&Grant::Listen(server_port))
-        .apply_or_warn("@app@")?;
+        .allow(&Grant::Listen(server_port));
+    #[cfg(feature = "otel")]
+    let lockdown = match collector_port {
+        Some(port) => lockdown.allow(&Grant::Connect(port)),
+        None => lockdown,
+    };
+    lockdown.apply_or_warn("@app@")?;
 
     tracing::info!("@app@ listens on http://{}", server_addr);
     let settings = Settings::from_process(@crate@::SETTINGS)?;
     let app = @crate@::init(StdClock::new(), OsRandom, database, settings)?;
+    #[cfg(feature = "otel")]
+    let Some(app) = crate::telemetry::activate(&telemetry_owner, installed, app)? else {
+        return Ok(());
+    };
     startup.publish(app)?;
     server
         .join()

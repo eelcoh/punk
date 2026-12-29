@@ -90,3 +90,24 @@ only if app code decodes `Config.int "PORT"`. On Cloud Run, Postgres supports
 both TLS and Cloud SQL Unix sockets (`Grant::UnixSocket`), and `SIGTERM` drains
 in-flight requests (8 s default deadline); see `platforms/server/README.md`
 ("On Cloud Run") for details and the pending JSON-log format (`#546`).
+
+
+## Host telemetry
+
+Telemetry belongs to the host, not endpoint code. In a project with a current
+generated host, `[telemetry] otlp = true` is a reviewed deployment-egress change;
+run `punk check --schema` and use `punk run`/`build`/`test`. Do not hand-edit
+Cargo features or add spans in `.punk`. Older hosts need the current generated
+wiring, not just a dependency update.
+
+The operator configures `OTEL_EXPORTER_OTLP_ENDPOINT`; unset/empty starts no
+exporter. Keep all host telemetry keys out of app `SETTINGS`; authentication
+headers are deployment secrets (on Hermit, the startup secret channel, never
+boot args). Public collectors need HTTPS; private collectors need the explicit
+host private-endpoint flag. This grants no app HTTP capability.
+
+Request spans and logs already share IDs. Log fixed messages or reviewed,
+non-sensitive domain facts; never raw request paths, query/body values, cookies
+or credentials. Probes produce no spans/RED samples, and route metrics remain
+`UNMATCHED` until host-visible route metadata exists. Database/outbound child
+instrumentation is still follow-up in #331; do not build it into endpoints.

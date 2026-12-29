@@ -10,6 +10,8 @@
 //! The app's own settings are the environment variables that `SETTINGS` in `lib.rs` names, and
 //! no others; the server doesn't start when they don't fit the app's `settings` decoder.
 
+mod telemetry;
+
 use ambit_lockdown::{Grant, Lockdown};
 use ambit_server_native::{DEFAULT_SHUTDOWN_DEADLINE, Listen, OsRandom, Shutdown, StdClock};
 use punk_server::Settings;
@@ -22,6 +24,7 @@ const DEFAULT_DATABASE: &str = "@app@";
 fn main() -> std::process::ExitCode {
     // containerd's shim may run this binary as its microVM runtime (ADR 0020).
     punk_server::microvm::exit_if_runtime_call();
+    #[cfg(not(feature = "otel"))]
     ambit_server_native::init_tracing();
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -37,6 +40,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let shutdown = Shutdown::new();
     let sigterm_shutdown = shutdown.clone();
     punk_server::shutdown::on_sigterm(move || sigterm_shutdown.trigger())?;
+    crate::telemetry::validate_app_settings(@crate@::SETTINGS)?;
+    #[cfg(feature = "otel")]
+    let telemetry_owner = punk_server::telemetry::Owner::default();
+    #[cfg(feature = "otel")]
+    let prepared = crate::telemetry::native()?;
+    #[cfg(feature = "otel")]
+    let collector_port = prepared.inspect_transport(|transport| transport.port());
+    #[cfg(feature = "otel")]
+    let installed = prepared.install_subscriber(true)?;
 
     let setting = |name: &str, default: &str| std::env::var(name).unwrap_or(default.to_owned());
     let url = setting("MONGO_URL", DEFAULT_URL);
@@ -64,6 +76,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let startup = punk_server::health::Startup::new(@crate@::CAPABILITIES)?;
     let pending = startup.clone();
     let server_database = mongo.clone();
+    #[cfg(feature = "otel")]
+    let server_telemetry = telemetry_owner.clone();
     let server = std::thread::Builder::new()
         .name("http-startup".into())
         .spawn(move || -> Result<(), String> {
@@ -78,20 +92,32 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 listen,
                 shutdown,
                 DEFAULT_SHUTDOWN_DEADLINE,
-                || {},
+                move || {
+                    #[cfg(feature = "otel")]
+                    server_telemetry.shutdown();
+                },
             )
             .map_err(|e| e.to_string())
         })?;
     mongo.apply(@crate@::MONGO_SCHEMA)?;
 
-    Lockdown::new()
+    let lockdown = Lockdown::new()
         .allow(&mongo)
-        .allow(&Grant::Listen(server_port))
-        .apply_or_warn("@app@")?;
+        .allow(&Grant::Listen(server_port));
+    #[cfg(feature = "otel")]
+    let lockdown = match collector_port {
+        Some(port) => lockdown.allow(&Grant::Connect(port)),
+        None => lockdown,
+    };
+    lockdown.apply_or_warn("@app@")?;
 
     tracing::info!("@app@ listens on http://{}", server_addr);
     let settings = Settings::from_process(@crate@::SETTINGS)?;
     let app = @crate@::init(StdClock::new(), OsRandom, mongo, settings)?;
+    #[cfg(feature = "otel")]
+    let Some(app) = crate::telemetry::activate(&telemetry_owner, installed, app)? else {
+        return Ok(());
+    };
     startup.publish(app)?;
     server
         .join()

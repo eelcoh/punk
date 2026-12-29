@@ -1,7 +1,6 @@
 //! Wires the capabilities and settings of the app in `src/Main.punk`.
 
 use ambit_caps::{Clock, Random};
-use ambit_server::Handler;
 use punk_server::{BadSettings, Settings};
 
 mod no_kv;
@@ -17,7 +16,7 @@ pub fn init(
     clock: impl Clock,
     random: impl Random,
     settings: Settings,
-) -> Result<impl Handler, BadSettings> {
+) -> Result<punk_server::App, BadSettings> {
     let _ = core::hint::black_box(&REQUIRED_HOST_SYMBOLS);
     punk_server::App::new(clock, random, NoKv, settings)?.with_capabilities_json(CAPABILITIES)
 }

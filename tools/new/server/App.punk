@@ -28,7 +28,7 @@ handle! _ req =
 
 withLog! : (Request => Response) -> Request => Response
 withLog! next! req =
-    Log.info! "${req.method} ${req.path}"
+    Log.info! "request"
     next! req
 
 

@@ -8,10 +8,14 @@ publish = false
 [lib]
 name = "@crate@"
 
+[features]
+otel = ["punk-server/otel", "dep:punk-server-http", "punk-server-http/otel"]
+
 [dependencies]
 ambit-caps = { @ambit@ }
 ambit-server = { @ambit@ }
 punk-server = { @punk:platforms/server/host@ }
+punk-server-http = { @punk:platforms/server/http@, optional = true }
 tracing = "0.1"
 
 [target.'cfg(not(target_os = "hermit"))'.dependencies]
@@ -29,6 +33,10 @@ punk-server = { @punk:platforms/server/host@, features = ["sim"] }
 panic = "abort"
 codegen-units = 1
 lto = true
+
+# The existing TLS backend with Hermit's target/assembly build fixes.
+[patch.crates-io]
+ring = { @punk:platforms/server/hermit/vendor/ring@ }
 
 # The Hermit kernel with punk's patch for request stack overflow (ADR 0011,
 # Hermit amendment; platforms/server/hermit/README.md).

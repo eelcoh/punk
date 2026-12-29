@@ -940,4 +940,40 @@ if ! (cd "$dir" && "$punk" test src/Main.punk > "$work/test.out" 2> "$work/test.
     fail "derived_cmp failed punk test"
 fi
 
+# 4. Today, a user-defined `punk_1` still reaches Roc as `punk_1` (the lexer
+#    allows `_` in lowercase names and `snakeCase` leaves snake_case unchanged)
+#    and collides with the translator's `punk_1` binder, emitting a Roc
+#    duplicate-definition warning. Once #634 reserves the `punk_` prefix in
+#    `punk check`, update this case to expect that P-code error instead.
+dir="$work/user_punk_1"
+mkdir -p "$dir/src"
+printf '[app]\nplatform = "cli"\n' > "$dir/punk.toml"
+cat > "$dir/src/Main.punk" <<'PUNK'
+module Main exposing (main!)
+
+import Platform.Stdout as Stdout
+
+
+punk_1 : Int
+punk_1 =
+    1
+
+
+headOf : List Int -> Maybe Int
+headOf =
+    List.head
+
+
+main! _ =
+    Stdout.line! (String.fromInt (Maybe.withDefault punk_1 (headOf [ 2 ])))
+PUNK
+if (cd "$dir" && "$punk" check src/Main.punk > "$work/out" 2> "$work/err"); then
+    cat "$work/out" "$work/err" >&2
+    fail "user_punk_1 unexpectedly passed punk check without collision"
+fi
+if ! grep -qi "duplicate definition" "$work/out" "$work/err" || ! grep -q "punk_1" "$work/out" "$work/err"; then
+    cat "$work/out" "$work/err" >&2
+    fail "user_punk_1 did not report duplicate definition for punk_1"
+fi
+
 echo "fresh-names.sh: ok"

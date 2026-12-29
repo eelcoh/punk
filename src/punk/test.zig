@@ -7166,6 +7166,43 @@ test "names: P709 when a local name hides a top-level one (#273)" {
     try check("f x =\n    x + 1\n\ng x =\n    x - 1\n", "f = |x| x + 1\n\ng = |x| x - 1\n");
 }
 
+test "names: P710 when a bound name starts with `punk_` (#634)" {
+    const cases = [_]struct { src: []const u8, line: u32, col: u32 }{
+        // At the top: a value, a function, a name in a pattern.
+        .{ .src = "punk_x = 1\n", .line = 1, .col = 1 },
+        .{ .src = "punk_x : Int -> Int\npunk_x n =\n    n\n", .line = 2, .col = 1 },
+        .{ .src = "( a, punk_x ) = ( 1, 2 )\n", .line = 1, .col = 6 },
+        // A parameter, of a definition and of a lambda.
+        .{ .src = "f punk_x =\n    punk_x\n", .line = 1, .col = 3 },
+        .{ .src = "f xs =\n    List.map (fn punk_x = punk_x + 1) xs\n", .line = 2, .col = 18 },
+        // A local value and a local function.
+        .{ .src = "f x =\n    punk_x = x * 2\n    punk_x\n", .line = 2, .col = 5 },
+        .{ .src = "f x =\n    punk_x n = n * 2\n    punk_x x\n", .line = 2, .col = 5 },
+        // An accumulator of a fold.
+        .{ .src = "f xs =\n    fold x in xs into punk_x = 0\n        punk_x + x\n", .line = 2, .col = 23 },
+        // Patterns: a tag, a record, a list with its rest, a tuple, `as`.
+        .{ .src = "f m =\n    case m of\n        Just punk_x -> punk_x\n        Nothing -> 0\n", .line = 3, .col = 14 },
+        .{ .src = "f p =\n    case p of\n        { punk_x } -> punk_x\n", .line = 3, .col = 11 },
+        .{ .src = "f xs =\n    case xs of\n        [ x, ..punk_x ] -> punk_x\n        _ -> xs\n", .line = 3, .col = 16 },
+        .{ .src = "f p =\n    ( a, punk_x ) = p\n    a + punk_x\n", .line = 2, .col = 10 },
+        .{ .src = "f m =\n    case m of\n        (Just _) as punk_x -> punk_x\n        Nothing -> m\n", .line = 3, .col = 21 },
+    };
+    for (cases) |case| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        var diag: punk.Diagnostic = .{};
+        errdefer std.debug.print("for:\n{s}\ngot {d}:{d} {s}\n", .{ case.src, diag.line, diag.col, diag.message });
+        try std.testing.expectError(error.ParseError, punk.translate(arena.allocator(), case.src, &diag));
+        try std.testing.expectEqualStrings("P710: names that start with `punk_` are reserved for the compiler; rename `punk_x`", diag.message);
+        try std.testing.expectEqual(case.line, diag.line);
+        try std.testing.expectEqual(case.col, diag.col);
+        try std.testing.expect(diag.fix == null);
+    }
+    // A record field is no binding, and `punkX` is a name like any other.
+    try check("f p =\n    { p | punk_x = p.punk_x + 1 }\n", "f = |p| { ..p, punk_x: p.punk_x + 1 }\n");
+    try translateOk("punkX = 1\n\nf punky =\n    punky\n");
+}
+
 test "names: the P709 fix renames the local name and its uses" {
     try checkFix("limit = 10\n\nclamp limit =\n    limit + 1\n", "Rename the local 'limit' to 'limit1'", "limit = 10\n\nclamp limit1 =\n    limit1 + 1\n");
     try checkFix("total = 1\n\nf x =\n    total = x * 2\n    total + x\n", "Rename the local 'total' to 'total1'", "total = 1\n\nf x =\n    total1 = x * 2\n    total1 + x\n");
@@ -8784,5 +8821,3 @@ test "translator templates have no hard-coded binder names outside Emitter.fresh
     try Check.checkSourceStrings("src/punk/translate.zig", @embedFile("translate.zig"), 1);
     try Check.checkSourceStrings("src/punk/query.zig", @embedFile("query.zig"), 0);
 }
-
-

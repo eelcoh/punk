@@ -18,6 +18,10 @@
 //!   the module or a name brought in by `exposing` (#273). Where the rename
 //!   is unambiguous the error has a fix that renames the local binding and
 //!   its uses.
+//! - P710: a name the program binds, at the top or locally, does not start
+//!   with `punk_`: the translator's own names do (`punk_1`), and in Roc the
+//!   two would clash (#634). Record fields and tables are no bindings in Roc
+//!   and may have such a name.
 //!
 //! It also builds the symbol table (ADR 0029 section 2, #391): what each
 //! name in an expression refers to, how many arguments it takes, how Roc
@@ -216,8 +220,27 @@ const Checker = struct {
         }
     }
 
-    /// P709 when the name a pattern binds is a top-level or imported name.
+    /// P710 when `name`, which the program binds here, is one the translator
+    /// could write itself (`Emitter.freshName` and its helpers). The parser
+    /// makes such names up too, for the parameter of a query for one: those
+    /// are not in the source.
+    fn reserved(c: *Checker, name: []const u8) Error!void {
+        if (!std.mem.startsWith(u8, name, "punk_") or c.offsetOf(name) == null) return;
+        return c.fail(name, .reserved_name, try std.fmt.allocPrint(c.a, "names that start with `punk_` are reserved for the compiler; rename `{s}`", .{name}));
+    }
+
+    /// P710 for the names a top-level pattern binds.
+    fn reservedIn(c: *Checker, p: *const Pattern) Error!void {
+        const mark = c.locals.items.len;
+        defer c.locals.shrinkRetainingCapacity(mark);
+        try c.bind(p);
+        for (c.locals.items[mark..]) |name| try c.reserved(name);
+    }
+
+    /// The name a local pattern binds: P710 when it is reserved, P709 when it
+    /// is a top-level or imported name.
     fn bindsAt(c: *Checker, name: []const u8, scope: Scope) Error!void {
+        try c.reserved(name);
         const origin = c.names.get(name) orelse return;
         const what = switch (origin) {
             .top => |at| try std.fmt.allocPrint(c.a, "'{s}' is already defined at the top of this module (line {d})", .{ name, c.lineOf(at) orelse 0 }),
@@ -244,6 +267,12 @@ const Checker = struct {
             },
             .underscore, .literal, .string, .unit => {},
         }
+    }
+
+    /// A top-level definition or test: the names it binds, then its body.
+    fn topItem(c: *Checker, it: Item, body: *const Block) Error!void {
+        if (it.kind == .def) try c.reservedIn(it.kind.def.pat);
+        try c.block(body);
     }
 
     fn block(c: *Checker, b: *const Block) Error!void {
@@ -486,7 +515,7 @@ fn isNameChar(ch: u8) bool {
 /// The bodies of the top-level definitions and tests with an error.
 pub const Failed = std.AutoHashMapUnmanaged(*const t.Block, void);
 
-/// Checks P704, P708 and P709 for the module `items` of `src`. The body of
+/// Checks P704, P708, P709 and P710 for the module `items` of `src`. The body of
 /// each top-level definition or test with an error goes into `failed`, so
 /// that the translator can leave it out and still check the others.
 pub fn checkNames(a: Allocator, src: []const u8, items: []const Item, diag: *t.Diagnostic, failed: *Failed) Error!void {
@@ -509,7 +538,7 @@ pub fn checkNames(a: Allocator, src: []const u8, items: []const Item, diag: *t.D
             .expect_fx => |x| x.body,
             else => continue,
         };
-        c.block(body) catch |err| switch (err) {
+        c.topItem(item, body) catch |err| switch (err) {
             error.ParseError => {
                 try failed.put(a, body, {});
                 try found.append(a, diag.*);

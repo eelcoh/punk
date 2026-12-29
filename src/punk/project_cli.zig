@@ -818,9 +818,10 @@ fn newArguments(host: Host, manifest: capabilities.Manifest) []const u8 {
 ///
 /// v0.1.12: frame version 4 and `Links` (#364, #365), `Secret.signHmacSha256!`
 /// (#361), secret headers (#362), and computed reads in query IR (#346).
-/// v0.1.14: generated hosts select and wire deployment telemetry (#331).
-const oldest_host: std.SemanticVersion = .{ .major = 0, .minor = 1, .patch = 14 };
-// Telemetry changes server wiring only; keep the TUI compatibility floor.
+/// v0.1.13: generated hosts select and wire deployment telemetry (#331).
+/// v0.1.13 is the next release, so this is still its floor.
+const oldest_host: std.SemanticVersion = .{ .major = 0, .minor = 1, .patch = 13 };
+// The TUI floor is kept apart: server-only host changes don't raise it.
 const oldest_tui_host: std.SemanticVersion = .{ .major = 0, .minor = 1, .patch = 13 };
 
 fn hostIsTooOld(version: []const u8) bool {
@@ -836,15 +837,15 @@ fn hostIsTooOldFor(version: []const u8, host: Host) bool {
     return parsed.order(if (host == .server) oldest_host else oldest_tui_host) == .lt;
 }
 
-test "a host from before v0.1.14 is too old" {
+test "a host from before v0.1.13 is too old" {
     try std.testing.expect(hostIsTooOld("v0.1.10"));
     try std.testing.expect(hostIsTooOld("0.1.9"));
     try std.testing.expect(hostIsTooOld("v0.1.11"));
     try std.testing.expect(hostIsTooOld("v0.1.12"));
-    try std.testing.expect(hostIsTooOld("v0.1.13"));
-    try std.testing.expect(hostIsTooOld("v0.1.13-test"));
+    try std.testing.expect(hostIsTooOld("v0.1.12-test"));
+    try std.testing.expect(!hostIsTooOld("v0.1.13"));
+    try std.testing.expect(!hostIsTooOld("v0.1.13-test"));
     try std.testing.expect(!hostIsTooOld("v0.1.14"));
-    try std.testing.expect(!hostIsTooOld("v0.1.14-test"));
     try std.testing.expect(!hostIsTooOld("v0.2.0"));
     // Not a release.
     try std.testing.expect(!hostIsTooOld("v0.0.0-1234567"));

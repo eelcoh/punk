@@ -104,6 +104,11 @@ pub const Resolver = struct {
     /// `up` is how many folders above the module's own the program's root
     /// is: 1 for `module Domain.Activity`.
     module_exists: ?*const fn (ctx: ?*anyopaque, arena: Allocator, imp: Import, up: usize) Allocator.Error!bool = null,
+    /// Whether every module `load` was asked for so far could be read, with
+    /// the modules those import. When not, the tables of the program aren't
+    /// all known, and nothing may be concluded from one that is missing
+    /// (#612).
+    complete: *const fn (ctx: ?*anyopaque) bool = alwaysComplete,
     /// True when translating a module inside a punk package (ADR 0014 §5.5).
     in_package: bool = false,
     /// SQL from the native IR renderer, for the pure inspection API.
@@ -144,6 +149,10 @@ pub const Resolver = struct {
     fn noSchema(_: ?*anyopaque, _: Allocator) ?[]const u8 {
         return null;
     }
+
+    fn alwaysComplete(_: ?*anyopaque) bool {
+        return true;
+    }
 };
 
 /// Where and why translation failed.
@@ -162,6 +171,9 @@ pub const Diagnostic = struct {
     /// this one in source order (#436): punk keeps checking the next
     /// definition after an error, as Elm does, so that one run shows them.
     more: []const Diagnostic = &.{},
+    /// The file the error is in, when it is another one than the file that
+    /// was asked for: a module it imports. Empty otherwise.
+    file: []const u8 = "",
 };
 
 /// The errors of `found` as one diagnostic: the first in source order,
@@ -729,8 +741,10 @@ fn punkInterfaceImpl(arena: Allocator, src: []const u8, diag: *Diagnostic, resol
     try renamePackages(arena, items, null);
     var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
     // Its tables, and those of its imports: when `strict` is false, an error
-    // in them is reported when the module itself is translated.
+    // in them is reported when the module itself is translated, and the
+    // interface says that its tables are not all there.
     var tables_ok = true;
+    var broken: ?Diagnostic = null;
     e.findSqlQuery(items) catch |err| switch (err) {
         error.ParseError => {
             if (strict) return error.ParseError;
@@ -753,6 +767,7 @@ fn punkInterfaceImpl(arena: Allocator, src: []const u8, diag: *Diagnostic, resol
         },
         error.OutOfMemory => return error.OutOfMemory,
     };
+    if (!tables_ok) broken = e.diag.*;
     e.diag.* = .{};
     {
         const table = try arena.create(resolve.Symbols);
@@ -771,10 +786,16 @@ fn punkInterfaceImpl(arena: Allocator, src: []const u8, diag: *Diagnostic, resol
         iface.migrations = migrations.items;
         iface.db_user = e.db_user.items;
         iface.collections = e.programCollections(items) catch |err| switch (err) {
-            error.ParseError => if (strict) return error.ParseError else &.{},
+            error.ParseError => blk: {
+                if (strict) return error.ParseError;
+                broken = e.diag.*;
+                e.diag.* = .{};
+                break :blk &.{};
+            },
             error.OutOfMemory => return error.OutOfMemory,
         };
     }
+    iface.broken = broken;
     return iface;
 }
 
@@ -3107,12 +3128,16 @@ pub const Emitter = struct {
         try e.findReexports(items);
         try query.resolveTables(e, items);
         // The app's schema.sql holds the tables of the whole program, so
-        // the app checks them; a module's tables come in through it.
-        if (moduleHeaderName(items) == null) if (e.resolver) |r| if (r.schema != Resolver.noSchema) try migrate.check(e, items, r.schema(r.ctx, e.a));
+        // the app checks them; a module's tables come in through it. Not
+        // when a module can't be read: its tables would seem to be gone,
+        // and the advice would be to remove them (#612). The compiler
+        // reports what is wrong with that module when it gets there.
+        const whole = if (e.resolver) |r| r.complete(r.ctx) else true;
+        if (whole and moduleHeaderName(items) == null) if (e.resolver) |r| if (r.schema != Resolver.noSchema) try migrate.check(e, items, r.schema(r.ctx, e.a));
         // The app's mongo.json holds the indexes of the collections of the
         // whole program, as schema.sql holds its tables.
         const collections = try e.programCollections(items);
-        if (moduleHeaderName(items) == null) if (e.resolver) |r| if (r.mongo_schema != Resolver.noSchema) try mongo_schema.check(e, collections, r.mongo_schema(r.ctx, e.a));
+        if (whole and moduleHeaderName(items) == null) if (e.resolver) |r| if (r.mongo_schema != Resolver.noSchema) try mongo_schema.check(e, collections, r.mongo_schema(r.ctx, e.a));
         {
             const table = try e.a.create(resolve.Symbols);
             table.* = try resolve.symbols(e, items);

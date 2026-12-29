@@ -3775,6 +3775,71 @@ test "two tables with one name in the database are an error (P401, P502)" {
     try std.testing.expectEqual(@as(usize, 3), problem.line);
 }
 
+test "a module that can't be read: no conclusion about its tables (#612)" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const head = "app [main!] { Platform: platform \"p.roc\" }\n\nimport Platform.Mongo as Mongo\n";
+    const app = head ++ "import Bets\nimport Other\n\nmain! _ = Ok {}\n";
+    const bets = "module Bets exposing (count)\n\nimport Limits\n\ncount : List Str -> Int\ncount names =\n    case names of\n        [_, ..rest] -> 1\n        _ -> 0\n";
+    const limits = "module Limits exposing (matchResults)\n\nimport Platform.Mongo as Mongo\n\n" ++ match_results ++ "\nvisits = Mongo.index [\"at\"] (Mongo.collection \"visits\")\n";
+    const other = try std.mem.replaceOwned(u8, a, "module Other exposing (matchResults)\n\nimport Platform.Mongo as Mongo\n\n" ++ match_results ++ "\nlogins = Mongo.index [\"at\"] (Mongo.collection \"logins\")\n", "matchResults", "others");
+
+    // The whole program, with what `punk check --schema` writes for it.
+    var diag: punk.Diagnostic = .{};
+    const whole = Files{ .entries = &.{ .{ "app/Bets.punk", bets }, .{ "app/Limits.punk", limits }, .{ "app/Other.punk", other } } };
+    const whole_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&whole)), .read = Files.read };
+    const schema = (try mod.schemaAt(a, "app/main.punk", app, null, &diag, whole_reader)).sql;
+    const mongo = (try mod.mongoSchemaAt(a, "app/main.punk", app, null, &diag, whole_reader)).?;
+    try std.testing.expect(std.mem.find(u8, schema, "match_results") != null);
+    try std.testing.expect(std.mem.find(u8, mongo, "visits") != null);
+
+    const Case = struct { bets: []const u8 = bets, limits: ?[]const u8 = limits, file: []const u8, line: u32, col: u32, message: []const u8 };
+    const cases = [_]Case{
+        // A syntax error in the module that imports the tables, or has them.
+        .{ .bets = try std.mem.replaceOwned(u8, a, bets, "..rest", ".._"), .file = "app/Bets.punk", .line = 8, .col = 15, .message = "expected ']' or ',' but found '_'" },
+        .{ .limits = limits ++ "\nx = [1\n", .file = "app/Limits.punk", .line = 20, .col = 1, .message = "expected ']'" },
+        // An import of a module that isn't there, and a table that isn't right.
+        .{ .bets = try std.mem.replaceOwned(u8, a, bets, "import Limits", "import Limts"), .file = "app/Bets.punk", .line = 3, .col = 8, .message = "P701: there is no module Limts" },
+        .{ .limits = null, .file = "app/Bets.punk", .line = 3, .col = 8, .message = "P701: there is no module Limits" },
+        .{ .limits = try std.mem.replaceOwned(u8, a, limits, "key matchId", "key id"), .file = "app/Limits.punk", .line = 11, .col = 9, .message = "P401: " },
+        // Indexes that aren't right: the tables are there, the collections not.
+        .{ .limits = try std.mem.replaceOwned(u8, a, limits, "[\"at\"]", "[\"at\", \"at\"]"), .file = "app/Limits.punk", .line = 17, .col = 29, .message = "P304: " },
+    };
+    for (cases) |c| {
+        errdefer std.debug.print("{s}:{d}:{d}: {s}\n", .{ diag.file, diag.line, diag.col, diag.message });
+        var entries: std.ArrayList([2][]const u8) = .empty;
+        try entries.appendSlice(a, &.{ .{ "app/Bets.punk", c.bets }, .{ "app/Other.punk", other }, .{ "app/schema.sql", schema }, .{ "app/mongo.json", mongo } });
+        if (c.limits) |text| try entries.append(a, .{ "app/Limits.punk", text });
+        const broken = Files{ .entries = entries.items };
+        const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&broken)), .read = Files.read };
+
+        // Nothing is written, and the error is the module's.
+        diag = .{};
+        try std.testing.expectError(error.ParseError, mod.schemaAt(a, "app/main.punk", app, schema, &diag, reader));
+        try std.testing.expectEqualStrings(c.file, diag.file);
+        try std.testing.expectEqual(c.line, diag.line);
+        try std.testing.expectEqual(c.col, diag.col);
+        try std.testing.expect(std.mem.startsWith(u8, diag.message, c.message));
+        diag = .{};
+        try std.testing.expectError(error.ParseError, mod.mongoSchemaAt(a, "app/main.punk", app, mongo, &diag, reader));
+        try std.testing.expectEqualStrings(c.file, diag.file);
+
+        // The app itself is right, so that the compiler gets to the module.
+        _ = try mod.toRocWith(a, "app/main.punk", app, reader);
+        // An error of the app that follows from the module gives the module's.
+        const uses = try std.mem.concat(a, u8, &.{ app, "\nimport Limits exposing (nothing)\n\nall = nothing |> Mongo.index [\"at\"]\n" });
+        try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/main.punk", uses, reader));
+        const shown = (try mod.syntaxError(a, "app/main.punk")).?;
+        try std.testing.expectEqualStrings(try std.fmt.allocPrint(a, "{s}:{d}:{d}: {s}", .{ c.file, c.line, c.col, diag.message }), shown);
+    }
+
+    // A program that is whole still hears about a table that is gone.
+    const gone = Files{ .entries = &.{ .{ "app/Bets.punk", try std.mem.replaceOwned(u8, a, bets, "import Limits\n", "") }, .{ "app/Other.punk", other }, .{ "app/schema.sql", schema }, .{ "app/mongo.json", mongo } } };
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/main.punk", app, .{ .ctx = @ptrCast(@constCast(&gone)), .read = Files.read }));
+    try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "app/main.punk")).?, "is gone from the program") != null);
+}
+
 test "a table respelled with the same name in the database isn't renamed there (#571)" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();

@@ -92,6 +92,7 @@ run_compiler() {
     if grep -q '^slow' test/markdown/build/timings.txt; then echo "ci.sh: the markdown package took too long on hostile input"; exit 1; fi
     (cd examples/markdown-preview && "$root/zig-out/bin/punk" test)
     sh test/capabilities-place.sh
+    sh test/broken-module.sh
     # Roc bugs punk works around must still crash Roc; a sync that fixes
     # one fails here, so the workaround can go (#439).
     sh test/roc-known-failing.sh

@@ -9,8 +9,7 @@ set -eu
 root=$(pwd)
 punk=${PUNK:-$root/zig-out/bin/punk}
 work=$(mktemp -d)
-probe_work=$(mktemp -d)
-trap 'rm -rf "$work" "$probe_work"' EXIT
+trap 'rm -rf "$work"' EXIT
 cd "$work"
 
 fail() {
@@ -99,10 +98,30 @@ lines = sorted(p["line"] for p in d["problems"] if p["severity"] == "error")
 assert lines == [8, 18], lines
 PY
 
-# Invalid server punk.toml reports P502 before P201 on the scaffold's unannotated main (#608).
-# Kept in its own clean directory so the unrelated main.punk above isn't picked up (#627).
-(cd "$probe_work" && "$punk" new server probe > /dev/null)
-cp "$probe_work/probe/punk.toml" "$probe_work/punk.toml.orig"
+# Invalid server punk.toml reports P502 before P201 on the scaffold's unannotated main (#608),
+# and failing translation never picks up the unrelated broken ../main.punk above probe/ (#627).
+"$punk" new server probe > /dev/null
+cp probe/punk.toml probe/punk.toml.orig
+cp probe/src/Main.punk probe/src/Main.punk.orig
+
+# P001 with a valid punk.toml: repeated runs must report only src/Main.punk, never ../main.punk (#627).
+sed 's/^main =/main = ???/' probe/src/Main.punk.orig > probe/src/Main.punk
+for _ in 1 2 3 4 5; do
+    if (cd probe && "$punk" check --json src/Main.punk > "$work/p001.json" 2> "$work/p001.err"); then
+        fail "syntax error in probe/src/Main.punk passed check --json"
+    fi
+    python3 - "$work/p001.json" <<'PY' || fail "wrong P001 diagnostic (leaked ../main.punk?): $(cat "$work/p001.json")"
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["errors"] == 1, d
+assert len(d["problems"]) == 1, d
+p = d["problems"][0]
+assert p["code"] == "P001", p
+assert p["file"] == "src/Main.punk", p
+PY
+done
+cp probe/src/Main.punk.orig probe/src/Main.punk
+
 for spec in \
     '[server]|liveness = 1|a probe path starts with /' \
     '[telemetry]|endpoint = "http://localhost:4318"|[telemetry] has otlp'
@@ -110,13 +129,13 @@ do
     section=$(printf '%s' "$spec" | cut -d'|' -f1)
     entry=$(printf '%s' "$spec" | cut -d'|' -f2)
     expect_msg=$(printf '%s' "$spec" | cut -d'|' -f3)
-    cp "$probe_work/punk.toml.orig" "$probe_work/probe/punk.toml"
-    printf '\n%s\n%s\n' "$section" "$entry" >> "$probe_work/probe/punk.toml"
-    bad_line=$(wc -l < "$probe_work/probe/punk.toml" | tr -d ' ')
-    if (cd "$probe_work/probe" && "$punk" check --json src/Main.punk > "$probe_work/manifest.json" 2> "$probe_work/manifest.err"); then
+    cp probe/punk.toml.orig probe/punk.toml
+    printf '\n%s\n%s\n' "$section" "$entry" >> probe/punk.toml
+    bad_line=$(wc -l < probe/punk.toml | tr -d ' ')
+    if (cd probe && "$punk" check --json src/Main.punk > "$work/manifest.json" 2> "$work/manifest.err"); then
         fail "invalid manifest ($section $entry) passed check --json"
     fi
-    python3 - "$probe_work/manifest.json" "$bad_line" "$expect_msg" <<'PY' || fail "wrong manifest diagnostic for $section $entry: $(cat "$probe_work/manifest.json")"
+    python3 - "$work/manifest.json" "$bad_line" "$expect_msg" <<'PY' || fail "wrong manifest diagnostic for $section $entry: $(cat "$work/manifest.json")"
 import json, sys
 d = json.load(open(sys.argv[1]))
 line = int(sys.argv[2])
@@ -125,13 +144,14 @@ assert d["errors"] == 1, d
 assert len(d["problems"]) == 1, d
 p = d["problems"][0]
 assert p["code"] == "P502", p
+assert p["file"] == "src/Main.punk", p
 assert f"punk.toml, line {line}:" in p["message"], p
 assert want in p["message"], p
 assert "P201" not in p["message"], p
 PY
-    if (cd "$probe_work/probe" && "$punk" check --schema src/Main.punk > "$probe_work/schema.out" 2> "$probe_work/schema.err"); then
+    if (cd probe && "$punk" check --schema src/Main.punk > "$work/schema.out" 2> "$work/schema.err"); then
         fail "invalid manifest ($section $entry) passed check --schema"
     fi
-    grep -q "P502: punk.toml, line $bad_line:" "$probe_work/schema.err" || fail "check --schema missed P502 for $section $entry: $(cat "$probe_work/schema.out" "$probe_work/schema.err")"
+    grep -q "P502: punk.toml, line $bad_line:" "$work/schema.err" || fail "check --schema missed P502 for $section $entry: $(cat "$work/schema.out" "$work/schema.err")"
 done
 echo "check-all-errors.sh: every definition's errors in one run"

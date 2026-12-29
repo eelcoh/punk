@@ -57,9 +57,143 @@ const virtual = struct {
     }
 };
 
+/// Project-root boundary and entry fail-closed state for the current build
+/// (#627): reset in `install()`, initialized from the first `.punk` entry file
+/// read. Paths strictly above `root` are refused by the VFS, `main.roc` ->
+/// `main.punk` mapping stays within `root`, and if translating the entry file
+/// fails, the VFS refuses all other lookups so Roc never falls back to walking
+/// up parent directories for an owning `main.roc`.
+const boundary = struct {
+    var mutex: std.atomic.Mutex = .unlocked;
+    var initialized: bool = false;
+    var root: ?[]const u8 = null;
+    var entry_done: bool = false;
+    var entry_failed: bool = false;
+    var failed_path: ?[]const u8 = null;
+    var failed_canonical: ?[]const u8 = null;
+    const alloc = std.heap.page_allocator;
+
+    fn lock() void {
+        while (!mutex.tryLock()) std.atomic.spinLoopHint();
+    }
+
+    fn reset() void {
+        lock();
+        defer mutex.unlock();
+        if (root) |r| alloc.free(r);
+        if (failed_path) |p| alloc.free(p);
+        if (failed_canonical) |p| alloc.free(p);
+        initialized = false;
+        root = null;
+        entry_done = false;
+        entry_failed = false;
+        failed_path = null;
+        failed_canonical = null;
+    }
+
+    fn isInitialized() bool {
+        lock();
+        defer mutex.unlock();
+        return initialized;
+    }
+
+    fn setRoot(found: ?[]const u8) void {
+        lock();
+        defer mutex.unlock();
+        if (initialized) return;
+        root = if (found) |r| alloc.dupe(u8, r) catch null else null;
+        initialized = true;
+    }
+
+    fn getRoot() ?[]const u8 {
+        lock();
+        defer mutex.unlock();
+        return root;
+    }
+
+    fn markEntryOk() void {
+        lock();
+        defer mutex.unlock();
+        entry_done = true;
+    }
+
+    fn markEntryFailed(path: []const u8, canonical: ?[]const u8) void {
+        lock();
+        defer mutex.unlock();
+        if (entry_done) return;
+        entry_done = true;
+        entry_failed = true;
+        failed_path = alloc.dupe(u8, path) catch null;
+        if (canonical) |c| {
+            if (!std.mem.eql(u8, c, path)) failed_canonical = alloc.dupe(u8, c) catch null;
+        }
+    }
+
+    fn isEntryFailed() bool {
+        lock();
+        defer mutex.unlock();
+        return entry_failed;
+    }
+
+    fn matchesFailedEntry(ctx: ?*anyopaque, io: std.Io, path: []const u8) bool {
+        lock();
+        const fp = failed_path;
+        const fc = failed_canonical;
+        const ef = entry_failed;
+        mutex.unlock();
+        if (!ef) return false;
+        if (fp) |p| if (std.mem.eql(u8, path, p)) return true;
+        if (fc) |c| if (std.mem.eql(u8, path, c)) return true;
+        if (fc != null or fp != null) {
+            var tmp = std.heap.ArenaAllocator.init(alloc);
+            defer tmp.deinit();
+            if (inner.canonicalize(ctx, io, path, tmp.allocator())) |canon| {
+                if (fp) |p| if (std.mem.eql(u8, canon, p)) return true;
+                if (fc) |c| if (std.mem.eql(u8, canon, c)) return true;
+            } else |_| {}
+        }
+        return false;
+    }
+};
+
+fn rawReader(raw: *Raw) punk.Reader {
+    return .{
+        .ctx = raw,
+        .read = readRaw,
+        .listDir = listDirRaw,
+        .realPath = realPathRaw,
+    };
+}
+
+fn initBoundary(ctx: ?*anyopaque, io: std.Io, punk_path: []const u8, source: []const u8) void {
+    if (boundary.isInitialized()) return;
+    var tmp = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer tmp.deinit();
+    var raw: Raw = .{ .ctx = ctx, .io = io };
+    const found = punk.project.vfsRoot(tmp.allocator(), punk_path, source, rawReader(&raw)) catch null;
+    boundary.setRoot(found);
+}
+
+fn isRefused(ctx: ?*anyopaque, io: std.Io, path: []const u8, allow_failed_entry: bool, check_dir: bool) bool {
+    if (boundary.isEntryFailed()) {
+        if (allow_failed_entry and boundary.matchesFailedEntry(ctx, io, path)) return false;
+        return true;
+    }
+    const project_root = boundary.getRoot() orelse return false;
+    var tmp = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer tmp.deinit();
+    const is_dir = if (check_dir) blk: {
+        const info = inner.stat(ctx, io, path) catch break :blk false;
+        break :blk info.kind == .directory;
+    } else false;
+    var raw: Raw = .{ .ctx = ctx, .io = io };
+    return punk.project.vfsPathAboveRoot(tmp.allocator(), path, project_root, is_dir, rawReader(&raw)) catch false;
+}
+
 /// Puts this layer over the filesystem of `env`. Call before the build
 /// starts (the coordinator copies the filesystem when it is made).
 pub fn install(env: *BuildEnv) void {
+    boundary.reset();
     const fs = &env.filesystem;
     // Roc compares each import's spelling against its canonical package root.
     // HOME and XDG_CACHE_HOME may contain directory symlinks (#524).
@@ -93,6 +227,19 @@ pub fn install(env: *BuildEnv) void {
 fn punkFor(ctx: ?*anyopaque, io: std.Io, path: []const u8, buf: []u8) ?[]const u8 {
     if (punk.isPunkPath(path)) return path;
     if (!std.mem.endsWith(u8, path, ".roc")) return null;
+    // Keep the virtual `main.roc` -> `main.punk` mapping inside the project
+    // root so Roc's parent-directory walk-up never picks up an unrelated
+    // `main.punk` outside the project (#627).
+    if (std.mem.eql(u8, std.fs.path.basename(path), "main.roc")) {
+        if (boundary.getRoot()) |project_root| {
+            var tmp = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+            defer tmp.deinit();
+            var raw: Raw = .{ .ctx = ctx, .io = io };
+            if (!(punk.project.vfsAllowsMainMapping(tmp.allocator(), path, project_root, rawReader(&raw)) catch false)) {
+                return null;
+            }
+        }
+    }
     if (virtual.get(path)) |p| return p;
     if (inner.fileExists(ctx, io, path)) return null;
     const stem = path[0 .. path.len - ".roc".len];
@@ -137,11 +284,14 @@ fn virtualMainRoc(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: All
 }
 
 fn readFile(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: Allocator) CoreCtx.ReadError![]u8 {
+    if (boundary.matchesFailedEntry(ctx, io, path)) return error.IoError;
+    if (isRefused(ctx, io, path, false, false)) return error.FileNotFound;
     if (try virtualMainRoc(ctx, io, path, allocator)) |vm| return vm;
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const punk_path = punkFor(ctx, io, path, &buf) orelse return inner.readFile(ctx, io, path, allocator);
     const data = try inner.readFile(ctx, io, punk_path, allocator);
     defer allocator.free(data);
+    initBoundary(ctx, io, punk_path, data);
     var raw: Raw = .{ .ctx = ctx, .io = io };
     const reader: punk.Reader = .{
         .ctx = &raw,
@@ -159,10 +309,17 @@ fn readFile(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: Allocator
     };
     // A syntax error is remembered by the translator; `report.zig` turns
     // the build's "could not read" into a report about it.
-    const out = punk.toRocWith(allocator, punk_path, data, reader) catch |err| return switch (err) {
-        error.OutOfMemory => error.OutOfMemory,
-        error.ParseError => error.IoError,
+    const out = punk.toRocWith(allocator, punk_path, data, reader) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.ParseError => {
+            var tmp = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+            defer tmp.deinit();
+            const canon = inner.canonicalize(ctx, io, punk_path, tmp.allocator()) catch null;
+            boundary.markEntryFailed(punk_path, canon);
+            return error.IoError;
+        },
     };
+    boundary.markEntryOk();
     // For tests: PUNK_DUMP_ROC=dir writes each module's translation there,
     // named after its path, so that two translations of the corpus can be
     // compared byte for byte (test/infer-arity-corpus.sh, #432).
@@ -171,6 +328,8 @@ fn readFile(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: Allocator
 }
 
 fn readFileInto(ctx: ?*anyopaque, io: std.Io, path: []const u8, buffer: []u8) CoreCtx.ReadError!usize {
+    if (boundary.matchesFailedEntry(ctx, io, path)) return error.IoError;
+    if (isRefused(ctx, io, path, false, false)) return error.FileNotFound;
     if (try virtualMainRoc(ctx, io, path, gpa)) |vm| {
         defer gpa.free(vm);
         if (vm.len > buffer.len) return error.StreamTooLong;
@@ -187,6 +346,7 @@ fn readFileInto(ctx: ?*anyopaque, io: std.Io, path: []const u8, buffer: []u8) Co
 }
 
 fn fileExists(ctx: ?*anyopaque, io: std.Io, path: []const u8) bool {
+    if (isRefused(ctx, io, path, true, false)) return false;
     if (inner.fileExists(ctx, io, path)) return true;
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     if (punkFor(ctx, io, path, &buf) != null) return true;
@@ -198,6 +358,7 @@ fn fileExists(ctx: ?*anyopaque, io: std.Io, path: []const u8) bool {
 }
 
 fn stat(ctx: ?*anyopaque, io: std.Io, path: []const u8) CoreCtx.StatError!CoreCtx.FileInfo {
+    if (isRefused(ctx, io, path, true, true)) return error.FileNotFound;
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     if (punkFor(ctx, io, path, &buf)) |punk_path| {
         // The size is of the `.punk` file; readers use `readFile` for the bytes.
@@ -215,6 +376,7 @@ fn stat(ctx: ?*anyopaque, io: std.Io, path: []const u8) CoreCtx.StatError!CoreCt
 }
 
 fn canonicalize(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: Allocator) CoreCtx.CanonicalizeError![]const u8 {
+    if (isRefused(ctx, io, path, true, true)) return error.FileNotFound;
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     if (punkFor(ctx, io, path, &buf)) |punk_path| {
         if (punk_path.ptr == path.ptr) return inner.canonicalize(ctx, io, path, allocator);
@@ -237,6 +399,7 @@ fn canonicalize(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: Alloc
 }
 
 fn mapFilePrivate(ctx: ?*anyopaque, io: std.Io, path: []const u8) ?CoreCtx.MappedFile {
+    if (isRefused(ctx, io, path, true, false)) return null;
     // A punkroc file or virtual main.roc must go through `readFile`.
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     if (punkFor(ctx, io, path, &buf) != null) return null;

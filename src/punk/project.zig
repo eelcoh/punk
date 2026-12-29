@@ -262,6 +262,68 @@ fn nextPart(it: *std.mem.TokenIterator(u8, .scalar)) ?[]const u8 {
     return null;
 }
 
+/// Whether `dir` is strictly above `root` (a strict ancestor directory of `root`).
+/// Both must be resolved or canonicalized paths.
+pub fn isAboveRoot(dir: []const u8, root: []const u8) bool {
+    return !std.mem.eql(u8, dir, root) and within(root, dir);
+}
+
+/// The project root that bounds the VFS while checking or building `entry_path`
+/// (#627): the canonical workspace root when inside a workspace (ADR 0032),
+/// the canonical directory of the `punk.toml` in use (valid or invalid), or
+/// the canonical directory of `entry_path` when it is a standalone `app`.
+/// Null only for a standalone non-app module with no `punk.toml`.
+pub fn vfsRoot(
+    arena: std.mem.Allocator,
+    entry_path: []const u8,
+    entry_src: ?[]const u8,
+    reader: mod.Reader,
+) std.mem.Allocator.Error!?[]const u8 {
+    if (try locate(arena, entry_path, reader)) |loc| {
+        if (loc.workspace) |ws| return ws.real_root;
+        return try workspace.canonicalize(arena, loc.project.dir, reader);
+    }
+    const entry_dir = std.fs.path.dirname(entry_path) orelse ".";
+    if (mod.nearestManifest(reader, arena, entry_dir)) |found| {
+        return try workspace.canonicalize(arena, found.dir, reader);
+    }
+    if (entry_src) |src| {
+        if (mod.isApp(src)) return try workspace.canonicalize(arena, entry_dir, reader);
+    }
+    return null;
+}
+
+/// Whether the VFS must refuse `path` because it sits strictly above
+/// `project_root` (#627). Pass `is_dir = true` when `path` itself is a
+/// directory (so sibling directories like `/work/pkg` are not mistaken for
+/// files inside `/work`).
+pub fn vfsPathAboveRoot(
+    arena: std.mem.Allocator,
+    path: []const u8,
+    project_root: []const u8,
+    is_dir: bool,
+    reader: mod.Reader,
+) std.mem.Allocator.Error!bool {
+    const dir = try workspace.canonicalize(arena, std.fs.path.dirname(path) orelse ".", reader);
+    const full = try std.fs.path.join(arena, &.{ dir, std.fs.path.basename(path) });
+    if (within(full, project_root)) return false;
+    if (isAboveRoot(full, project_root)) return true;
+    if (is_dir) return false;
+    return isAboveRoot(dir, project_root);
+}
+
+/// Whether a virtual `main.roc` -> `main.punk` mapping at `path` stays inside
+/// `project_root` (#627).
+pub fn vfsAllowsMainMapping(
+    arena: std.mem.Allocator,
+    path: []const u8,
+    project_root: []const u8,
+    reader: mod.Reader,
+) std.mem.Allocator.Error!bool {
+    const dir = try workspace.canonicalize(arena, std.fs.path.dirname(path) orelse ".", reader);
+    return within(dir, project_root);
+}
+
 test "relativeFrom" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -271,4 +333,115 @@ test "relativeFrom" {
     try std.testing.expectEqualStrings("../../pf/main.roc", try relativeFrom(a, "proj/src/Ui", "proj/src/../pf/main.roc"));
     try std.testing.expectEqualStrings("pf/main.roc", try relativeFrom(a, ".", "pf/main.roc"));
     try std.testing.expectEqualStrings("lib/main.roc", try relativeFrom(a, "proj", "proj/lib/main.roc"));
+}
+
+test "vfs boundary refuses paths above project root for standalone and workspace members (#627)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const MemFs = struct {
+        files: []const struct { path: []const u8, content: []const u8 },
+        dirs: []const struct { dir: []const u8, entries: []const []const u8 } = &.{},
+
+        fn read(ctx: ?*anyopaque, al: std.mem.Allocator, path: []const u8) ?[]u8 {
+            const self: *const @This() = @ptrCast(@alignCast(ctx.?));
+            for (self.files) |f| {
+                if (std.mem.eql(u8, f.path, path)) return al.dupe(u8, f.content) catch null;
+            }
+            return null;
+        }
+
+        fn listDir(ctx: ?*anyopaque, _: std.mem.Allocator, dir: []const u8) ?[]const []const u8 {
+            const self: *const @This() = @ptrCast(@alignCast(ctx.?));
+            for (self.dirs) |d| {
+                if (std.mem.eql(u8, d.dir, dir)) return d.entries;
+            }
+            return null;
+        }
+
+        fn realPath(_: ?*anyopaque, al: std.mem.Allocator, path: []const u8) ?[]const u8 {
+            return std.fs.path.resolve(al, &.{path}) catch null;
+        }
+
+        fn reader(self: *const @This()) mod.Reader {
+            return .{
+                .ctx = @ptrCast(@constCast(self)),
+                .read = read,
+                .listDir = listDir,
+                .realPath = realPath,
+            };
+        }
+    };
+
+    // 1. Standalone project with valid punk.toml (e.g. /work/probe/src/Main.punk).
+    const solo = MemFs{
+        .files = &.{
+            .{ .path = "/work/main.punk", .content = "app [main!] { Platform: platform \"cli\" }\n" },
+            .{ .path = "/work/probe/punk.toml", .content = "[app]\nplatform = \"server\"\n" },
+            .{ .path = "/work/probe/src/Main.punk", .content = "module Main exposing (main)\nmain = 0\n" },
+        },
+    };
+    const solo_root = (try vfsRoot(a, "/work/probe/src/Main.punk", solo.files[2].content, solo.reader())).?;
+    try std.testing.expectEqualStrings("/work/probe", solo_root);
+    // Above root -> refused; main.roc mapping refused outside root.
+    try std.testing.expect(try vfsPathAboveRoot(a, "/work/main.roc", solo_root, false, solo.reader()));
+    try std.testing.expect(try vfsPathAboveRoot(a, "/work/main.punk", solo_root, false, solo.reader()));
+    try std.testing.expect(try vfsPathAboveRoot(a, "/main.roc", solo_root, false, solo.reader()));
+    try std.testing.expect(try vfsPathAboveRoot(a, "/work", solo_root, true, solo.reader()));
+    try std.testing.expect(!try vfsAllowsMainMapping(a, "/work/main.roc", solo_root, solo.reader()));
+    try std.testing.expect(!try vfsAllowsMainMapping(a, "/work/other/main.roc", solo_root, solo.reader()));
+    // At/inside root, platforms, and sibling packages/dirs -> allowed.
+    try std.testing.expect(!try vfsPathAboveRoot(a, "/work/probe", solo_root, true, solo.reader()));
+    try std.testing.expect(!try vfsPathAboveRoot(a, "/work/pkg", solo_root, true, solo.reader()));
+    try std.testing.expect(!try vfsPathAboveRoot(a, "/work/probe/main.roc", solo_root, false, solo.reader()));
+    try std.testing.expect(!try vfsPathAboveRoot(a, "/work/probe/src/Main.punk", solo_root, false, solo.reader()));
+    try std.testing.expect(try vfsAllowsMainMapping(a, "/work/probe/main.roc", solo_root, solo.reader()));
+    try std.testing.expect(!try vfsPathAboveRoot(a, "/opt/punk/platforms/server/main.roc", solo_root, false, solo.reader()));
+    try std.testing.expect(!try vfsPathAboveRoot(a, "/work/pkg/main.roc", solo_root, false, solo.reader()));
+    // Prefix-similar sibling (/work/pro) is NOT above /work/probe.
+    try std.testing.expect(!try vfsPathAboveRoot(a, "/work/pro/main.roc", solo_root, false, solo.reader()));
+
+    // 2. Standalone project with an INVALID punk.toml still bounds the VFS to /work/probe.
+    const bad = MemFs{
+        .files = &.{
+            .{ .path = "/work/probe/punk.toml", .content = "[app]\nplatform = \"server\"\n[server]\nliveness = 1\n" },
+            .{ .path = "/work/probe/src/Main.punk", .content = "module Main exposing (main)\nmain = 0\n" },
+        },
+    };
+    const bad_root = (try vfsRoot(a, "/work/probe/src/Main.punk", bad.files[1].content, bad.reader())).?;
+    try std.testing.expectEqualStrings("/work/probe", bad_root);
+    try std.testing.expect(try vfsPathAboveRoot(a, "/work/main.roc", bad_root, false, bad.reader()));
+
+    // 3. Workspace member (/work/ws/apps/server/src/Main.punk): bounded to workspace root /work/ws
+    // so sibling libs/ stay accessible while paths above /work/ws are refused.
+    const ws = MemFs{
+        .files = &.{
+            .{ .path = "/work/main.punk", .content = "app [main!] { Platform: platform \"cli\" }\n" },
+            .{ .path = "/work/ws/punk.toml", .content = "[workspace]\npunk = \"dev\"\nmembers = [\"apps/server\"]\n" },
+            .{ .path = "/work/ws/apps/server/punk.toml", .content = "[app]\nplatform = \"server\"\n[packages]\nContract = \"contract\"\n" },
+            .{ .path = "/work/ws/apps/server/src/Main.punk", .content = "module Main exposing (main)\nmain = 0\n" },
+            .{ .path = "/work/ws/libs/contract/punk.toml", .content = "[package]\nexposes = [\"Contract\"]\n" },
+        },
+        .dirs = &.{.{ .dir = "/work/ws/libs", .entries = &.{"contract"} }},
+    };
+    const ws_root = (try vfsRoot(a, "/work/ws/apps/server/src/Main.punk", ws.files[3].content, ws.reader())).?;
+    try std.testing.expectEqualStrings("/work/ws", ws_root);
+    try std.testing.expect(try vfsPathAboveRoot(a, "/work/main.roc", ws_root, false, ws.reader()));
+    try std.testing.expect(try vfsPathAboveRoot(a, "/work/main.punk", ws_root, false, ws.reader()));
+    try std.testing.expect(!try vfsAllowsMainMapping(a, "/work/main.roc", ws_root, ws.reader()));
+    // Workspace libraries and member files stay inside ws_root.
+    try std.testing.expect(!try vfsPathAboveRoot(a, "/work/ws/libs/contract/src/main.roc", ws_root, false, ws.reader()));
+    try std.testing.expect(!try vfsPathAboveRoot(a, "/work/ws/apps/server/src/Main.punk", ws_root, false, ws.reader()));
+    try std.testing.expect(try vfsAllowsMainMapping(a, "/work/ws/libs/contract/src/main.roc", ws_root, ws.reader()));
+
+    // 4. Standalone single-file app without punk.toml bounds to its own directory.
+    const single = MemFs{
+        .files = &.{
+            .{ .path = "/work/app/demo.punk", .content = "app [main!] { Platform: platform \"cli\" }\nmain! = fn _ = {}\n" },
+        },
+    };
+    const single_root = (try vfsRoot(a, "/work/app/demo.punk", single.files[0].content, single.reader())).?;
+    try std.testing.expectEqualStrings("/work/app", single_root);
+    try std.testing.expect(try vfsPathAboveRoot(a, "/work/main.roc", single_root, false, single.reader()));
 }

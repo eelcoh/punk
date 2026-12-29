@@ -283,4 +283,11 @@ EOF
             exit 0
         fi ;;
 esac
+case "${1:-}" in
+    # After a crash of the compiler this still shows the type errors (#615).
+    check | build | test)
+        if [ -x "$prefix/libexec/punk-project" ]; then
+            exec "$prefix/libexec/punk-project" "$compiler" compile "$@"
+        fi ;;
+esac
 exec "$compiler" "$@"

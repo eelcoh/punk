@@ -7,6 +7,7 @@ const uses_cli = @import("uses_cli.zig");
 const infer_cli = @import("infer_cli.zig");
 const repl_cli = @import("repl_cli.zig");
 const capabilities = @import("capabilities.zig");
+const compile = @import("roc/compile.zig");
 const project_run = @import("roc/project_run.zig");
 const toml = @import("toml.zig");
 const tui_commands = @import("tui_commands.zig");
@@ -165,6 +166,12 @@ fn run(init: std.process.Init) !void {
     if (std.mem.eql(u8, args[2], "uses")) return uses_cli.run(init, args[3..]);
     if (std.mem.eql(u8, args[2], "infer")) return infer_cli.run(init, compiler, args[3..]);
     if (std.mem.eql(u8, args[2], "repl")) return repl_cli.run(init, compiler, args[3..]);
+    // `check`, `build` and `test` of a file, from the public command.
+    if (std.mem.eql(u8, args[2], "compile")) {
+        const file_args = try arena.alloc([]const u8, args.len - 3);
+        for (file_args, args[3..]) |*dest, arg| dest.* = arg;
+        std.process.exit(try compile.run(arena, io, compiler, file_args, init.environ_map));
+    }
     const command = std.meta.stringToEnum(Command, args[2]) orelse fail("unknown project command {s}", .{args[2]});
     if (command == .@"main-of") {
         if (args.len != 4) fail("expected the path of a .punk file", .{});
@@ -302,12 +309,12 @@ fn run(init: std.process.Init) !void {
 
     const entry = try std.fmt.allocPrint(arena, "./{s}", .{main_file});
     if (command == .run) return project_run.runOnce(arena, io, compiler, entry, app_args);
-    if (command == .@"test") return std.process.replace(io, .{ .argv = &.{ compiler, command_name, entry } });
+    if (command == .@"test") std.process.exit(try compile.run(arena, io, compiler, &.{ "test", entry }, init.environ_map));
 
     const path = try outputPath(arena, io, manifest);
     try cwd.createDirPath(io, "build");
     const output = try std.fmt.allocPrint(arena, "--output={s}", .{path});
-    return std.process.replace(io, .{ .argv = &.{ compiler, command_name, output, entry } });
+    std.process.exit(try compile.run(arena, io, compiler, &.{ "build", output, entry }, init.environ_map));
 }
 
 /// A text module (ADR 0007, amendment "a text module platform"): one pure
@@ -322,7 +329,7 @@ fn textModule(init: std.process.Init, compiler: []const u8, command: Command, ma
     const entry = try std.fmt.allocPrint(arena, "./{s}", .{main_file});
     switch (command) {
         .run => fail("a text module has no program to run: `punk build` makes build/<name>.wasm and a loader, and JavaScript calls its run (see platforms/text/README.md)", .{}),
-        .@"test" => return std.process.replace(io, .{ .argv = &.{ compiler, "test", entry } }),
+        .@"test" => std.process.exit(try compile.run(arena, io, compiler, &.{ "test", entry }, init.environ_map)),
         .build => {},
         else => unreachable,
     }
@@ -341,12 +348,8 @@ fn textModule(init: std.process.Init, compiler: []const u8, command: Command, ma
     try cwd.createDirPath(io, "build");
     const output = try std.fmt.allocPrint(arena, "--output={s}.wasm", .{path});
     const opt_flag = try std.fmt.allocPrint(arena, "--opt={s}", .{opt});
-    var child = try std.process.spawn(io, .{ .argv = &.{ compiler, "build", "--target=wasm32", opt_flag, output, entry }, .environ_map = init.environ_map });
-    defer child.kill(io);
-    switch (try child.wait(io)) {
-        .exited => |code| if (code != 0) std.process.exit(code),
-        else => fail("the build was interrupted", .{}),
-    }
+    const code = try compile.run(arena, io, compiler, &.{ "build", "--target=wasm32", opt_flag, output, entry }, init.environ_map);
+    if (code != 0) std.process.exit(code);
     for ([_][]const u8{ "mjs", "cjs" }) |ext| {
         const from = try std.fmt.allocPrint(arena, "{s}/text.{s}", .{ loaders, ext });
         const to = try std.fmt.allocPrint(arena, "{s}.{s}", .{ path, ext });
@@ -363,7 +366,7 @@ fn browserApp(init: std.process.Init, compiler: []const u8, command: Command, ma
     const entry = try std.fmt.allocPrint(arena, "./{s}", .{main_file});
     switch (command) {
         .run => fail("a browser app runs in a browser: `punk build` makes build/ with index.html, and any static web server serves it (`python3 -m http.server --directory build`; see platforms/browser/README.md)", .{}),
-        .@"test" => return std.process.replace(io, .{ .argv = &.{ compiler, "test", entry } }),
+        .@"test" => std.process.exit(try compile.run(arena, io, compiler, &.{ "test", entry }, init.environ_map)),
         .build => {},
         else => unreachable,
     }
@@ -380,12 +383,8 @@ fn browserApp(init: std.process.Init, compiler: []const u8, command: Command, ma
 
     try cwd.createDirPath(io, "build");
     const opt_flag = try std.fmt.allocPrint(arena, "--opt={s}", .{opt});
-    var child = try std.process.spawn(io, .{ .argv = &.{ compiler, "build", "--target=wasm32", opt_flag, "--output=build/app.wasm", entry }, .environ_map = init.environ_map });
-    defer child.kill(io);
-    switch (try child.wait(io)) {
-        .exited => |code| if (code != 0) std.process.exit(code),
-        else => fail("the build was interrupted", .{}),
-    }
+    const code = try compile.run(arena, io, compiler, &.{ "build", "--target=wasm32", opt_flag, "--output=build/app.wasm", entry }, init.environ_map);
+    if (code != 0) std.process.exit(code);
     for ([_][]const u8{ "browser.mjs", "browser.css" }) |file| {
         const from = try std.fs.path.join(arena, &.{ shim, file });
         const to = try std.fs.path.join(arena, &.{ "build", file });
@@ -761,7 +760,7 @@ fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manif
     }
     try env.put("PUNK_ENTRY", entry);
     if (host == .server) try env.put("PUNK_APP_NAME", try appName(arena, io, manifest));
-    try project_run.check(io, env.get("PUNK") orelse compiler, entry, env);
+    try project_run.check(arena, io, env.get("PUNK") orelse compiler, entry, env);
 
     // Hosts can check the release with --version. Only the public command
     // knows it. Its file-form build delegates to the compiler without Cargo.

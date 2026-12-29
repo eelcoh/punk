@@ -11,6 +11,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const capabilities = @import("capabilities.zig");
+const roc_compile = @import("roc/compile.zig");
 const mod = @import("mod.zig");
 const rules = @import("rules.zig");
 const workspace = mod.workspace;
@@ -41,6 +42,11 @@ pub const Context = struct {
             .exited => |code| code,
             else => 1,
         };
+    }
+
+    /// Runs `check` or `test` of the compiler here: its exit code.
+    fn roc(c: Context, args: []const []const u8) !u8 {
+        return roc_compile.run(c.arena(), c.init.io, c.compiler, args, c.init.environ_map);
     }
 
     fn exists(c: Context, path: []const u8) bool {
@@ -170,7 +176,7 @@ fn compile(c: Context, member: *const Member, from: []const u8, options: []const
         else
             try mod.project.relativeFrom(a, member.real_dir, member.main_roc_path),
     };
-    return c.run(try std.mem.concat(a, []const u8, &.{ &.{ c.compiler, "check" }, options, &.{try std.fs.path.join(a, &.{ from, entry })} }), null);
+    return c.roc(try std.mem.concat(a, []const u8, &.{ &.{"check"}, options, &.{try std.fs.path.join(a, &.{ from, entry })} }));
 }
 
 fn moduleFile(a: Allocator, member: *const Member, module: []const u8) ![]const u8 {
@@ -193,7 +199,7 @@ fn testFromRoot(c: Context, member: *const Member) !u8 {
     // `expect`s next to the code are the compiler's.
     const hosted = std.mem.eql(u8, platform, "server") or std.mem.eql(u8, platform, "tui");
     const entry = try std.fs.path.join(c.arena(), &.{ member.id, member.manifest.main orelse "" });
-    const pure = try c.run(&.{ c.compiler, "test", entry }, null);
+    const pure = try c.roc(&.{ "test", entry });
     if (!hosted) return pure;
     const effects = try c.run(&.{ try c.launcher(), "test" }, member.real_dir);
     return if (pure != 0) pure else effects;
@@ -208,7 +214,7 @@ fn testLibrary(c: Context, member: *const Member, from: []const u8) !u8 {
         try moduleFile(a, member, member.exposes[0])
     else
         try mod.project.relativeFrom(a, member.real_dir, member.main_roc_path);
-    return c.run(&.{ c.compiler, "test", try std.fs.path.join(a, &.{ from, entry }) }, null);
+    return c.roc(&.{ "test", try std.fs.path.join(a, &.{ from, entry }) });
 }
 
 /// `punk fmt` on every `.punk` file of the member, except the recorded
@@ -240,7 +246,7 @@ fn isMigrationRecord(file: []const u8) bool {
 /// `punk check --schema` on the member's app (or its package header).
 fn writeRecord(c: Context, member: *const Member) !u8 {
     const file = if (member.kind == .package) capabilities.file_name else member.manifest.main orelse "";
-    return c.run(&.{ c.compiler, "check", "--schema", try std.fs.path.join(c.arena(), &.{ member.real_dir, file }) }, null);
+    return c.roc(&.{ "check", "--schema", try std.fs.path.join(c.arena(), &.{ member.real_dir, file }) });
 }
 
 /// Whether the member commits a `.punk/capabilities.json`: a server always,

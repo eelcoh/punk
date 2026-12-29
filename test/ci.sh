@@ -97,6 +97,8 @@ run_compiler() {
     # Roc bugs punk works around must still crash Roc; a sync that fixes
     # one fails here, so the workaround can go (#439).
     sh test/roc-known-failing.sh
+    # ... and a crash doesn't hide the errors of the program (#615).
+    sh test/compiler-crash.sh
     # `punk repl`'s engine, `libexec/punk repl --json` (ADR 0033): a Roc
     # sync that changes the REPL session fails here before it is pinned.
     python3 -I test/repl-engine.py zig-out

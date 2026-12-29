@@ -4238,6 +4238,7 @@ test {
     _ = @import("platforms.zig");
     _ = @import("fix_cli.zig");
     _ = @import("project_cli.zig");
+    _ = @import("roc/compile.zig");
     _ = @import("repl.zig");
     _ = @import("repl_cli.zig");
     _ = @import("stdlib.zig");

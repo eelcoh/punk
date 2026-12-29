@@ -876,6 +876,16 @@ with 0 and counts them in `warnings`. A warning
 Some type-checker messages mention Roc syntax (`.toStr()`, `List.len`): read
 them as the punk spelling (`String.fromInt`, `List.length`).
 
+"Roc hit an internal compiler error" is a bug in the Roc compiler, not in
+your code. `punk check` then still reports the type errors, on stdout with
+`--json` too, and names the crash on stderr: fix the errors first. When
+there are none, `punk check` passes with a note, but `punk run` and `punk
+test` can crash. With "Boxy lowering invariant violated" the cause is often a
+top-level constant with a type variable, such as `plain : Attribute msg`
+used in another module (#615), or a decoder (#439). Make it a function:
+`plain : {} -> Attribute msg`, defined as `plain _ = ...` and used as
+`Look.plain {}`.
+
 A link error naming `undefined symbol: roc_*` or `undefined reference to 'roc_*'`
 when building a server or terminal app means `.punk/host` (or a pinned
 `punk-server` / `punk-tui` crate) is older than the compiler and lacks a hosted

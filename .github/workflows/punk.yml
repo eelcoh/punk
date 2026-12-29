@@ -883,13 +883,15 @@ jobs:
           bad = []
           for name, info in sorted(needs.items()):
               result = info.get("result")
+              # A job that GitHub ends before it had a runner is "abandoned"
+              # here, and "cancelled" in the API (#596).
               if (
                   event == "pull_request"
                   and name == "prebuilt-macos"
-                  and result == "cancelled"
+                  and result in ("cancelled", "abandoned")
                   and macos_never_started()
               ):
-                  print(f"{name}: cancelled (no macOS runner acquired; allowed on PR)")
+                  print(f"{name}: {result} (no macOS runner acquired; allowed on PR)")
                   continue
               print(f"{name}: {result}")
               if result not in ("success", "skipped"):

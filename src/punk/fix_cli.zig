@@ -261,7 +261,8 @@ fn entryFiles(arena: Allocator, manifest: capabilities.Manifest) ![]const []cons
 /// `punk check --json entry`, parsed.
 fn check(arena: Allocator, io: std.Io, env: anytype, compiler: []const u8, entry: []const u8) !Report {
     var child = try std.process.spawn(io, .{
-        .argv = &.{ compiler, "check", "--json", entry },
+        // Through `compile`, which has the errors after a crash too (#615).
+        .argv = &.{ try std.process.executablePathAlloc(io, arena), compiler, "compile", "check", "--json", entry },
         .environ_map = env,
         .stdout = .pipe,
         .stderr = .ignore,

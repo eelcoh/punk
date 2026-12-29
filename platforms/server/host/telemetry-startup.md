@@ -168,5 +168,7 @@ categories. Generated hosts select this API through the project opt-in and
 startup/scaffold wiring described above. Postgres queries create child spans
 under the active request, and Mongo calls create children with fixed operation
 labels. [Outbound HTTP children](telemetry-outbound.md) propagate a fresh
-`traceparent` from the active context. Remaining acceptance work follows in
+`traceparent` from the active context. [Hosted HMAC verification](telemetry-verification.md)
+counts only accepted/rejected outcomes, without secret spans, names or values;
+pure comparisons, signing and reads are excluded. Remaining acceptance work follows in
 #331 without a `.punk` telemetry API.

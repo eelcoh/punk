@@ -119,6 +119,8 @@ jobs:
               - 'test/telemetry-queries.py'
               - 'test/telemetry-mongo.py'
               - 'test/telemetry-outbound.py'
+              - 'test/telemetry-verification.py'
+              - 'test/fixtures/telemetry-verification/**'
               - 'test/fixtures/telemetry-outbound/**'
               - 'test/fixtures/telemetry-mongo/**'
               - 'tools/new/**'

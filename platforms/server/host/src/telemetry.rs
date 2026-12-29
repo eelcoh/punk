@@ -253,3 +253,5 @@ impl Runtime {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod verification_tests;

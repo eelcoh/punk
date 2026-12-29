@@ -1100,3 +1100,28 @@ credential field with `Sim.hasSecretHeader! Get url "Authorization"`.
 The assertion uses the last stubbed request for that method and URL and
 sees only the field name.
 
+#### Test what the app sends
+
+`Sim.sentTo! method url` gives the requests the app sent to that method and
+exact URL since the start of the test, oldest first, each as the
+`HttpClient.Request` the app gave.
+
+```punk
+expect! "a new note is announced once, with its title"
+    Sim.httpReply! Post hook { status = 204, headers = [], body = [] }
+    created = Sim.request! (newNote "Milk")
+    Sim.equal! 201 created.status
+    Sim.equal! [Announce.request "Milk"] (Sim.sentTo! Post hook)
+
+
+expect! "a refused note is not announced"
+    refused = Sim.request! (newNote "")
+    Sim.equal! 400 refused.status
+    Sim.equal! [] (Sim.sentTo! Post hook)
+```
+
+A request counts when the app tried to send it, also without a
+`Sim.httpReply!` or during `Sim.down! HttpClient`, so an empty list means
+that nothing went out. A secret header comes after the others, with its name
+and an empty value: a `Secret` can't become text in a test either.
+

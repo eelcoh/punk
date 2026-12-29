@@ -66,6 +66,12 @@ pub fn helperByName(name: []const u8) ?elm.Helper {
     return null;
 }
 
+/// Every helper defined in this file (operators, named, and width helpers),
+/// for tests that check helper templates.
+pub fn ownHelpers() struct { []const elm.Helper, []const elm.Helper, []const elm.Helper } {
+    return .{ &.{ int_div, int_rem }, named_helpers.values(), width_helpers.values() };
+}
+
 /// Guards `divisor == -1` (where remainder/mod is always 0, avoiding signed
 /// `MIN % -1` traps without negative literals so unsigned types also
 /// typecheck). Under `.elm`, also guards `divisor == 0`.
@@ -76,36 +82,36 @@ fn guardRem(comptime divisor: []const u8, comptime body: []const u8) []const u8 
         "if " ++ divisor ++ " < 0 and " ++ divisor ++ " + 1 == 0 { 0 } else { " ++ body ++ " }";
 }
 
-/// Used only under `.elm`: guards `b == 0` (returns 0) and signed `MIN // -1`
+/// Used only under `.elm`: guards `$1 == 0` (returns 0) and signed `MIN // -1`
 /// (saturates to `MAX`). Under `.roc`, `//` stays Roc's trapping operator.
 const int_div: elm.Helper = .{
     .name = "punk_int_div",
     .arity = 2,
     .def = if (policy == .elm)
-        "punk_int_div = |a, b| if b == 0 { 0 } else if b < 0 and b + 1 == 0 and a < 0 and a.minus_overflows(1) { a.minus_wrap(1) } else { a // b }"
+        "punk_int_div = |$0, $1| if $1 == 0 { 0 } else if $1 < 0 and $1 + 1 == 0 and $0 < 0 and $0.minus_overflows(1) { $0.minus_wrap(1) } else { $0 // $1 }"
     else
-        "punk_int_div = |a, b| a // b",
+        "punk_int_div = |$0, $1| $0 // $1",
 };
-const int_rem: elm.Helper = .{ .name = "punk_int_rem", .arity = 2, .def = "punk_int_rem = |a, b| " ++ guardRem("b", "a % b") };
+const int_rem: elm.Helper = .{ .name = "punk_int_rem", .arity = 2, .def = "punk_int_rem = |$0, $1| " ++ guardRem("$1", "$0 % $1") };
 
 /// Elm's `modBy n x`: the result has the sign of `n`, `modBy 3 -1 == 2`.
 const mod_by: elm.Helper = .{
     .name = "punk_mod_by",
     .arity = 2,
-    .def = "punk_mod_by = |n, x| " ++ guardRem("n", "if x % n != 0 and (x % n < 0) != (n < 0) { x % n + n } else { x % n }"),
+    .def = "punk_mod_by = |$0, $1| " ++ guardRem("$0", "if $1 % $0 != 0 and ($1 % $0 < 0) != ($0 < 0) { $1 % $0 + $0 } else { $1 % $0 }"),
 };
 
 /// Elm's `remainderBy n x`: the result has the sign of `x`, `remainderBy 3 -1 == -1`.
 const remainder_by: elm.Helper = .{
     .name = "punk_remainder_by",
     .arity = 2,
-    .def = "punk_remainder_by = |n, x| " ++ guardRem("n", "x % n"),
+    .def = "punk_remainder_by = |$0, $1| " ++ guardRem("$0", "$1 % $0"),
 };
 
 const checked_rem: elm.Helper = .{
     .name = "punk_int_checked_rem",
     .arity = 2,
-    .def = "punk_int_checked_rem = |right, left| if right == 0 { Err(DivByZero) } else if right == -1 { Ok(0) } else { Ok(I64.rem_by(left, right)) }",
+    .def = "punk_int_checked_rem = |$0, $1| if $0 == 0 { Err(DivByZero) } else if $0 == -1 { Ok(0) } else { Ok(I64.rem_by($1, $0)) }",
 };
 
 const named_helpers = std.StaticStringMap(elm.Helper).initComptime(.{
@@ -154,20 +160,20 @@ fn checkedOp(comptime name: []const u8, comptime module: []const u8, comptime bu
     return .{
         .name = name,
         .arity = 2,
-        .def = name ++ " = |right, left| " ++ module ++ "." ++ builtin_name ++ "(left, right)",
+        .def = name ++ " = |$0, $1| " ++ module ++ "." ++ builtin_name ++ "($1, $0)",
     };
 }
 
 fn checkedRemFor(comptime w: IntWidth) elm.Helper {
     const name = "punk_" ++ w.lower ++ "_checked_rem";
     const body = if (w.signed)
-        "if right == 0 { Err(DivByZero) } else if right == -1 { Ok(0) } else { Ok(" ++ w.module ++ ".rem_by(left, right)) }"
+        "if $0 == 0 { Err(DivByZero) } else if $0 == -1 { Ok(0) } else { Ok(" ++ w.module ++ ".rem_by($1, $0)) }"
     else
-        "if right == 0 { Err(DivByZero) } else { Ok(" ++ w.module ++ ".rem_by(left, right)) }";
+        "if $0 == 0 { Err(DivByZero) } else { Ok(" ++ w.module ++ ".rem_by($1, $0)) }";
     return .{
         .name = name,
         .arity = 2,
-        .def = name ++ " = |right, left| " ++ body,
+        .def = name ++ " = |$0, $1| " ++ body,
     };
 }
 
@@ -176,13 +182,13 @@ fn shiftLeftHelper(comptime w: IntWidth, comptime checked: bool) elm.Helper {
     const shr_check = if (w.signed) "shr_wrap" else "shr_zf_wrap";
     const bad_count = if (checked) "Err(OutOfRange)" else "crash \"shift count out of range\"";
     const bad_ovf = if (checked) "Err(Overflow)" else "crash \"shift overflow\"";
-    const ok_val = if (checked) "Ok(shifted)" else "shifted";
+    const ok_val = if (checked) "Ok($2)" else "$2";
     return .{
         .name = name,
         .arity = 2,
-        .def = name ++ " = |count, value| if count >= " ++ w.bits_str ++ " { " ++ bad_count ++
-            " } else { match " ++ w.module ++ ".shl_wrap(value, count) { shifted => if " ++
-            w.module ++ "." ++ shr_check ++ "(shifted, count) != value { " ++ bad_ovf ++
+        .def = name ++ " = |$0, $1| if $0 >= " ++ w.bits_str ++ " { " ++ bad_count ++
+            " } else { match " ++ w.module ++ ".shl_wrap($1, $0) { $2 => if " ++
+            w.module ++ "." ++ shr_check ++ "($2, $0) != $1 { " ++ bad_ovf ++
             " } else { " ++ ok_val ++ " } } }",
     };
 }
@@ -192,11 +198,11 @@ fn shiftRightHelper(comptime w: IntWidth, comptime zf: bool, comptime checked: b
     const builtin = if (zf) "shr_zf_wrap" else "shr_wrap";
     const name = "punk_" ++ w.lower ++ (if (checked) "_checked_" else "_") ++ suffix;
     const bad_count = if (checked) "Err(OutOfRange)" else "crash \"shift count out of range\"";
-    const ok_val = if (checked) "Ok(" ++ w.module ++ "." ++ builtin ++ "(value, count))" else w.module ++ "." ++ builtin ++ "(value, count)";
+    const ok_val = if (checked) "Ok(" ++ w.module ++ "." ++ builtin ++ "($1, $0))" else w.module ++ "." ++ builtin ++ "($1, $0)";
     return .{
         .name = name,
         .arity = 2,
-        .def = name ++ " = |count, value| if count >= " ++ w.bits_str ++ " { " ++ bad_count ++ " } else { " ++ ok_val ++ " }",
+        .def = name ++ " = |$0, $1| if $0 >= " ++ w.bits_str ++ " { " ++ bad_count ++ " } else { " ++ ok_val ++ " }",
     };
 }
 
@@ -209,29 +215,29 @@ fn isWideningInt(comptime src: IntWidth, comptime dst: IntWidth) bool {
 fn intToIntHelper(comptime src: IntWidth, comptime dst: IntWidth, comptime checked: bool) elm.Helper {
     const name = "punk_" ++ src.lower ++ (if (checked) "_checked_to_" else "_to_") ++ dst.lower;
     if (isWideningInt(src, dst)) {
-        const body = if (checked) "Ok(" ++ src.module ++ ".to_" ++ dst.lower ++ "(x))" else src.module ++ ".to_" ++ dst.lower ++ "(x)";
-        return .{ .name = name, .arity = 1, .def = name ++ " = |x| " ++ body };
+        const body = if (checked) "Ok(" ++ src.module ++ ".to_" ++ dst.lower ++ "($0))" else src.module ++ ".to_" ++ dst.lower ++ "($0)";
+        return .{ .name = name, .arity = 1, .def = name ++ " = |$0| " ++ body };
     }
     const body = if (checked)
-        src.module ++ ".to_" ++ dst.lower ++ "_try(x)"
+        src.module ++ ".to_" ++ dst.lower ++ "_try($0)"
     else
-        "match " ++ src.module ++ ".to_" ++ dst.lower ++ "_try(x) { Ok(v) => v, Err(_) => crash \"integer conversion out of range\" }";
-    return .{ .name = name, .arity = 1, .def = name ++ " = |x| " ++ body };
+        "match " ++ src.module ++ ".to_" ++ dst.lower ++ "_try($0) { Ok($1) => $1, Err(_) => crash \"integer conversion out of range\" }";
+    return .{ .name = name, .arity = 1, .def = name ++ " = |$0| " ++ body };
 }
 
 fn intToFloatHelper(comptime src: IntWidth, comptime dst: FloatWidth, comptime checked: bool) elm.Helper {
     const name = "punk_" ++ src.lower ++ (if (checked) "_checked_to_" else "_to_") ++ dst.lower;
     if (src.bits <= dst.exact_bits) {
-        const body = if (checked) "Ok(" ++ src.module ++ ".to_" ++ dst.lower ++ "(x))" else src.module ++ ".to_" ++ dst.lower ++ "(x)";
-        return .{ .name = name, .arity = 1, .def = name ++ " = |x| " ++ body };
+        const body = if (checked) "Ok(" ++ src.module ++ ".to_" ++ dst.lower ++ "($0))" else src.module ++ ".to_" ++ dst.lower ++ "($0)";
+        return .{ .name = name, .arity = 1, .def = name ++ " = |$0| " ++ body };
     }
     const fail = if (checked) "Err(OutOfRange)" else "crash \"integer to float conversion is not exact\"";
-    const ok = if (checked) "Ok(f)" else "f";
+    const ok = if (checked) "Ok($1)" else "$1";
     return .{
         .name = name,
         .arity = 1,
-        .def = name ++ " = |x| match " ++ src.module ++ ".to_" ++ dst.lower ++ "(x) { f => match " ++
-            dst.module ++ ".to_" ++ src.lower ++ "_try(f) { Ok(back) => if back == x { " ++ ok ++
+        .def = name ++ " = |$0| match " ++ src.module ++ ".to_" ++ dst.lower ++ "($0) { $1 => match " ++
+            dst.module ++ ".to_" ++ src.lower ++ "_try($1) { Ok($2) => if $2 == $0 { " ++ ok ++
             " } else { " ++ fail ++ " }, Err(_) => " ++ fail ++ " } }",
     };
 }
@@ -239,12 +245,12 @@ fn intToFloatHelper(comptime src: IntWidth, comptime dst: FloatWidth, comptime c
 fn floatToIntHelper(comptime src: FloatWidth, comptime dst: IntWidth, comptime checked: bool) elm.Helper {
     const name = "punk_" ++ src.lower ++ (if (checked) "_checked_to_" else "_to_") ++ dst.lower;
     const fail = if (checked) "Err(OutOfRange)" else "crash \"float conversion out of range or not an integer\"";
-    const ok = if (checked) "Ok(v)" else "v";
+    const ok = if (checked) "Ok($1)" else "$1";
     return .{
         .name = name,
         .arity = 1,
-        .def = name ++ " = |x| if " ++ src.module ++ ".is_finite(x) { match " ++ src.module ++ ".to_" ++
-            dst.lower ++ "_try(x) { Ok(v) => if " ++ dst.module ++ ".to_" ++ src.lower ++ "(v) == x { " ++
+        .def = name ++ " = |$0| if " ++ src.module ++ ".is_finite($0) { match " ++ src.module ++ ".to_" ++
+            dst.lower ++ "_try($0) { Ok($1) => if " ++ dst.module ++ ".to_" ++ src.lower ++ "($1) == $0 { " ++
             ok ++ " } else { " ++ fail ++ " }, Err(_) => " ++ fail ++ " } } else { " ++ fail ++ " }",
     };
 }

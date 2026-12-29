@@ -2150,6 +2150,7 @@ const capability_exceptions = [_]CapabilityException{
     .{ .platform = "server", .module = "Sim", .member = "up!", .reason = "simulation tests only" },
     .{ .platform = "server", .module = "Sim", .member = "httpReply!", .reason = "simulation tests only" },
     .{ .platform = "server", .module = "Sim", .member = "hasSecretHeader!", .reason = "simulation tests only" },
+    .{ .platform = "server", .module = "Sim", .member = "sentTo!", .reason = "simulation tests only" },
     .{ .platform = "server", .module = "Sim", .member = "equal!", .reason = "simulation tests only" },
     .{ .platform = "server", .module = "Sim", .member = "check!", .reason = "simulation tests only" },
     .{ .platform = "server", .module = "Sim", .member = "seed!", .reason = "simulation tests only" },

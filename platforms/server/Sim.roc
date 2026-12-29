@@ -1,4 +1,5 @@
 import Http
+import HttpClient
 
 ## Tests with effects (`expect!`) and simulations: tests that run the app
 ## in a world the test controls, as
@@ -86,6 +87,21 @@ Sim := [].{
     has_secret_header! : Str, Http.Method, Str => Bool
     has_secret_header! = |name, how, url| has_secret_header_host!(method_text(how), url, name) == 1
 
+    ## The requests the app sent to this method and URL since the start of
+    ## the test, oldest first: what it gave `HttpClient`, so a test can
+    ## compare them. In punk `Sim.sentTo! Post "https://api.example.com/mail"`.
+    ##
+    ## The URL has to be the same text, with its query. A request counts
+    ## when the app tried to send it, also without a `Sim.httpReply!` or
+    ## during `Sim.down! HttpClient`, so an empty list means that nothing
+    ## went out. A secret header comes last, with its name and no value: a
+    ## `Secret` can't become text here either.
+    sent_to! : Str, Http.Method => List(HttpClient.Request)
+    sent_to! = |url, how| List.map(
+        sent_to_host!(method_text(how), url),
+        |sent| { method: how, url, headers: sent.headers, body: sent.body },
+    )
+
     ## The simulation fails unless the two are equal: in punk
     ## `Sim.equal! expected actual`. It goes on either way, so one run
     ## reports all that went wrong.
@@ -162,4 +178,5 @@ Sim := [].{
     failed_host! : Str => {}
     http_reply_host! : Str, Str, U16, List((Str, Str)), List(U8) => {}
     has_secret_header_host! : Str, Str, Str => U8
+    sent_to_host! : Str, Str => List({ body : List(U8), headers : List((Str, Str)) })
 }

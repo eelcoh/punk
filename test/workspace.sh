@@ -500,4 +500,76 @@ grep -q '^import Json.Decode as Decode$' "$ws/libs/contract/src/Prediction.punk"
 grep -q '^import Platform.Element as Element$' "$ws/apps/browser/src/Main.punk" || fail "punk fix left the app"
 ok "$ws" fix --check
 
+# 16. Bundled markdown package in a workspace (#617): works in a member,
+#     P801 refuses libs/markdown, and P803 names every bundled package.
+ws="$work/markdown"
+mkdir -p "$ws/apps/blog/src"
+cat > "$ws/punk.toml" <<'EOF'
+[workspace]
+punk = "dev"
+members = ["apps/blog"]
+EOF
+cat > "$ws/apps/blog/punk.toml" <<'EOF'
+[app]
+name = "blog"
+platform = "browser"
+
+[packages]
+Markdown = "markdown"
+EOF
+cat > "$ws/apps/blog/src/Main.punk" <<'EOF'
+module Main exposing (Model, Msg, main)
+
+import Markdown.Block as Block
+import Platform.Cmd as Cmd
+import Platform.Element as Element exposing [Element]
+import Platform.Sub as Sub
+
+
+type alias Model =
+    List Block.Block
+
+
+type Msg
+    = NoOp
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = fn _ = Sub.none }
+
+
+init : (Model, Cmd Msg)
+init =
+    (Block.parse "# Hello", Cmd.none)
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update _ model =
+    (model, Cmd.none)
+
+
+view : Model -> Element Msg
+view blocks =
+    Element.text (String.fromInt (List.length blocks))
+
+
+expect
+    List.length (Block.parse "# Hello\n\nSome *words*.") == 2
+EOF
+ok "$ws" check
+ok "$ws/apps/blog" test
+says "All (1) tests passed"
+
+# P801 refuses libs/markdown (bundled package collision).
+mkdir -p "$ws/libs/markdown"
+printf '[package]\nexposes = ["M"]\n' > "$ws/libs/markdown/punk.toml"
+expect_err "P801 libs/markdown" "$ws/apps/blog" src/Main.punk P801 'collides with bundled package' "punk.toml"
+not_ok "$ws" check
+says 'collides with bundled package "markdown"'
+rm -rf "$ws/libs/markdown"
+
+# P803 names every bundled package (json and markdown).
+printf 'Bad = "markdow"\n' >> "$ws/apps/blog/punk.toml"
+expect_err "P803 bundled list" "$ws/apps/blog" src/Main.punk P803 'bundled: json, markdown' "punk.toml"
+
 echo "workspace.sh: ok"

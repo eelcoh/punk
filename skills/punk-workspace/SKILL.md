@@ -49,7 +49,8 @@ a library is therefore reported more than once: fix it in the library.
 ## Add a library
 
 1. Make `libs/<name>/punk.toml`. The name of the folder is the name of the
-   package: lowercase letters, digits and `-`, and not `json`.
+   package: lowercase letters, digits and `-`, and not a bundled package
+   (`json`, `markdown`).
 
    ```toml
    [package]

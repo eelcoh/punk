@@ -58,9 +58,11 @@ allow_apis = ["terminate"]
 
 # Calls into compiled Roc app symbols (`roc_handle`, `roc_settings`) and bridges hosted FFI calls.
 # Unit tests exercise the Hermit startup secret channel over a local TCP listener.
+# Hosted-query tests link the real ABI and its existing missing-request abort guard.
+# The terminate grant is test-only; production grants stay unchanged.
 [pkg.punk-server]
 allow_unsafe = true
-test.allow_apis = ["net"]
+test.allow_apis = ["net", "terminate"]
 
 # --- HTTP types and buffers (from ambit-server) -------------------------------------------------
 

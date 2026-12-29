@@ -4314,6 +4314,38 @@ test "fixes: the platform modules list is what the platforms expose" {
     }
 }
 
+test "fixes: the bundled packages list matches packages/" {
+    const platforms = @import("platforms.zig");
+    var dir = try std.Io.Dir.cwd().openDir(std.testing.io, "packages", .{ .iterate = true });
+    defer dir.close(std.testing.io);
+    var it = dir.iterate();
+    var count: usize = 0;
+    while (try it.next(std.testing.io)) |entry| {
+        if (entry.kind != .directory) continue;
+        if (std.mem.startsWith(u8, entry.name, ".")) continue;
+        count += 1;
+        if (!platforms.isBundledPackage(entry.name)) {
+            std.debug.print("packages/{s} exists, which platforms.bundled_packages doesn't list\n", .{entry.name});
+            return error.TestUnexpectedResult;
+        }
+    }
+    try std.testing.expectEqual(count, platforms.bundled_packages.len);
+    // Every implicit package is bundled, and non-implicit bundled packages
+    // (such as markdown) are not added to apps that don't declare them.
+    for (platforms.implicit_packages) |imp| {
+        try std.testing.expect(platforms.isBundledPackage(imp));
+    }
+    const toml = @import("toml.zig");
+    const capabilities = @import("capabilities.zig");
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var problem: toml.Problem = .{ .line = 0, .message = "" };
+    const manifest = try capabilities.parseManifest(arena.allocator(), "[app]\nplatform = \"browser\"\n", &problem);
+    try std.testing.expectEqual(platforms.implicit_packages.len, manifest.packages.len);
+    try std.testing.expectEqualStrings("json", manifest.packages[0].source);
+    try std.testing.expect(manifest.packages[0].implicit);
+}
+
 test "fixes: the cases fuzzing found are translated or refused, and formatted" {
     const fuzz = @import("fuzz.zig");
     const names = [_][]const u8{ "header-multiline-string", "interpolation-fix", "fmt-string-width", "fmt-empty-span", "fmt-paren-arg" };

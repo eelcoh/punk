@@ -1122,4 +1122,5 @@ s/({ count = 0, paused = False }, Cmd.none)/({ count = 0, paused = False }, File
     done
 )
 python3 "$root/test/telemetry-startup.py"
+python3 "$root/test/telemetry-queries.py"
 echo "new.sh: the apps and package of punk new check, and their tests pass"

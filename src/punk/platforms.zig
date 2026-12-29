@@ -41,9 +41,20 @@ pub const Found = struct {
     unknown: ?struct { kind: Kind, name: []const u8, line: u32, col: u32 } = null,
 };
 
-/// The packages that come with punk (`packages/` in the repository): an
-/// import of `Json.Decode` names one of them, not a module of the program.
-pub const bundled_packages = [_][]const u8{"json"};
+/// The packages that come with punk (`packages/` in the repository; a test in
+/// src/punk/test.zig keeps this list honest). Bare names in `[packages]`
+/// resolve against these, and workspace `libs/` folders cannot collide with them.
+pub const bundled_packages = [_][]const u8{ "json", "markdown" };
+
+/// The bundled packages every app gets without declaring them under `[packages]`
+/// (`implicit = true` in `capabilities.zig`).
+pub const implicit_packages = [_][]const u8{"json"};
+
+/// Whether `name` is one of the packages bundled with punk.
+pub fn isBundledPackage(name: []const u8) bool {
+    for (bundled_packages) |b| if (std.mem.eql(u8, b, name)) return true;
+    return false;
+}
 
 /// Whether `spec` is a platform name rather than a path or URL.
 pub fn isName(spec: []const u8) bool {
@@ -214,7 +225,7 @@ test "a source of only comments and blank lines is not an app" {
 fn fakeFind(_: ?*anyopaque, arena: Allocator, app_path: []const u8, kind: Kind, name: []const u8) ?[]const u8 {
     const known: []const []const u8 = switch (kind) {
         .platform => &.{ "cli", "server" },
-        .package => &.{"json"},
+        .package => &bundled_packages,
     };
     for (known) |k| {
         if (std.mem.eql(u8, k, name)) {
@@ -286,13 +297,13 @@ test "a package name becomes the path to the installed package" {
     defer arena.deinit();
     const finder: Finder = .{ .ctx = null, .find = fakeFind };
     const found = try resolve(arena.allocator(),
-        \\app [handle!] { Platform: platform "server", Json: "json" }
+        \\app [handle!] { Platform: platform "server", Json: "json", Markdown: "markdown" }
         \\
         \\x = "json"
         \\
     , "code/notes/Notes.punk", finder);
     try std.testing.expectEqualStrings(
-        \\app [handle!] { Platform: platform "../../.punk/current/platforms/server/main.roc", Json: "../../.punk/current/packages/json/main.roc" }
+        \\app [handle!] { Platform: platform "../../.punk/current/platforms/server/main.roc", Json: "../../.punk/current/packages/json/main.roc", Markdown: "../../.punk/current/packages/markdown/main.roc" }
         \\
         \\x = "json"
         \\

@@ -1064,15 +1064,15 @@ pub fn parseManifestWith(a: Allocator, src: []const u8, problem: *toml.Problem, 
     if (m.packages.len > 0 and m.platform == null) return invalid(problem, appLine(doc), "[packages] belongs to an app whose platform is in punk.toml, or to a package: add platform and main under [app], or a [package]");
     if (m.platform != null) {
         if (m.main == null) m.main = default_main;
-        // The packages that come with punk, unless the app lists one of
-        // that name itself (a pinned version wins).
-        for (platforms.bundled_packages) |bundled| {
-            const name = try capitalized(a, bundled);
+        // The bundled packages every app gets without declaring them, unless
+        // the app lists one of that name itself (a pinned version wins).
+        for (platforms.implicit_packages) |implicit| {
+            const name = try capitalized(a, implicit);
             // Listed by its name, or under another name (`J = "json"`).
             const listed = for (m.packages) |p| {
-                if (std.mem.eql(u8, p.name, name) or std.mem.eql(u8, p.source, bundled)) break true;
+                if (std.mem.eql(u8, p.name, name) or std.mem.eql(u8, p.source, implicit)) break true;
             } else false;
-            if (!listed) try packages.append(a, .{ .name = name, .source = bundled, .implicit = true });
+            if (!listed) try packages.append(a, .{ .name = name, .source = implicit, .implicit = true });
         }
         m.packages = packages.items;
     }

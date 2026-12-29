@@ -249,6 +249,79 @@ pub fn recordedPackages(arena: Allocator, member: *const Member, reader: mod.Rea
     return out.items;
 }
 
+/// The workspace libraries (`libs/*`) that `member` depends on, directly or
+/// transitively, sorted by their workspace-relative `id` (e.g. `libs/contract`).
+pub fn localLibraries(ws: *const Workspace, member: *const Member, arena: Allocator) Allocator.Error![]const *const Member {
+    var out: std.ArrayList(*const Member) = .empty;
+    const seen = try arena.alloc(bool, ws.members.len);
+    @memset(seen, false);
+    try collectLocalLibs(ws, member, seen, &out, arena);
+    std.mem.sort(*const Member, out.items, {}, memberIdLessThan);
+    return out.items;
+}
+
+/// Like `localLibraries`, for a manifest inside `ws` whose directory is not yet
+/// listed in `[workspace] members` (for example, while `punk new server` is
+/// scaffolding a new app inside an existing workspace).
+pub fn localLibrariesForManifest(
+    ws: *const Workspace,
+    member_dir: []const u8,
+    manifest_path: []const u8,
+    manifest: capabilities.Manifest,
+    reader: mod.Reader,
+    arena: Allocator,
+) Allocator.Error![]const *const Member {
+    const stub: Member = .{
+        .id = "",
+        .dir = member_dir,
+        .real_dir = try canonicalDir(arena, member_dir, reader),
+        .manifest_path = manifest_path,
+        .manifest_text = "",
+        .manifest = manifest,
+        .kind = .app,
+        .source_dir = member_dir,
+    };
+    var out: std.ArrayList(*const Member) = .empty;
+    const seen = try arena.alloc(bool, ws.members.len);
+    @memset(seen, false);
+    for (manifest.packages) |pkg| {
+        if (pkg.implicit) continue;
+        const dep = switch (try resolveDep(arena, ws, &stub, pkg, reader)) {
+            .ok => |d| d,
+            .problem => continue,
+        };
+        const target = dep.target_member orelse continue;
+        const idx = memberIndex(ws, target) orelse continue;
+        if (seen[idx]) continue;
+        seen[idx] = true;
+        if (target.kind == .package) try out.append(arena, target);
+        try collectLocalLibs(ws, target, seen, &out, arena);
+    }
+    std.mem.sort(*const Member, out.items, {}, memberIdLessThan);
+    return out.items;
+}
+
+fn collectLocalLibs(
+    ws: *const Workspace,
+    member: *const Member,
+    seen: []bool,
+    out: *std.ArrayList(*const Member),
+    arena: Allocator,
+) Allocator.Error!void {
+    for (member.deps) |dep| {
+        const target = dep.target_member orelse continue;
+        const idx = memberIndex(ws, target) orelse continue;
+        if (seen[idx]) continue;
+        seen[idx] = true;
+        if (target.kind == .package) try out.append(arena, target);
+        try collectLocalLibs(ws, target, seen, out, arena);
+    }
+}
+
+fn memberIdLessThan(_: void, a: *const Member, b: *const Member) bool {
+    return std.mem.order(u8, a.id, b.id) == .lt;
+}
+
 fn localOrigin(arena: Allocator, member: *const Member, reader: mod.Reader) Allocator.Error!capabilities.LocalOrigin {
     return .{ .path = member.id, .sha256 = try sourceHash(arena, member, reader) };
 }
@@ -1587,3 +1660,59 @@ test "workspace: members after the libraries they use, and what a record says of
     try std.testing.expectEqual(0x1d, content.len);
     try std.testing.expectEqualStrings(&std.fmt.bytesToHex(digest, .lower), packages[2].local.?.sha256);
 }
+
+test "workspace: localLibraries returns transitive libs only and skips unused libraries" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var fs: FakeFs = .{
+        .files = &.{
+            .{ .path = "/ws/punk.toml", .content = "[workspace]\npunk = \"v0.1.12\"\nmembers = [\"apps/server\", \"apps/browser\"]\n" },
+            .{ .path = "/ws/apps/server/punk.toml", .content = "[app]\nplatform = \"server\"\n\n[packages]\nContract = \"contract\"\nJson = \"json\"\n" },
+            .{ .path = "/ws/apps/browser/punk.toml", .content = "[app]\nplatform = \"browser\"\n\n[packages]\nUi = \"ui\"\n" },
+            .{ .path = "/ws/libs/base/punk.toml", .content = "[package]\nexposes = [\"Base\"]\n" },
+            .{ .path = "/ws/libs/contract/punk.toml", .content = "[package]\nexposes = [\"C\"]\n\n[packages]\nBase = \"base\"\n" },
+            .{ .path = "/ws/libs/ui/punk.toml", .content = "[package]\nexposes = [\"Ui\"]\n" },
+            .{ .path = "/ws/libs/unused/punk.toml", .content = "[package]\nexposes = [\"Unused\"]\n" },
+        },
+        .dirs = &.{
+            .{ .dir = "/ws/libs", .entries = &.{ "base", "contract", "ui", "unused" } },
+        },
+    };
+    const reader = fs.reader();
+    const ws = (try load(a, .{ .dir = "/ws", .text = fs.files[0].content }, reader)).workspace;
+
+    const server = ws.findMemberByRealDir("/ws/apps/server").?;
+    const server_libs = try localLibraries(ws, server, a);
+    try std.testing.expectEqual(@as(usize, 2), server_libs.len);
+    try std.testing.expectEqualStrings("libs/base", server_libs[0].id);
+    try std.testing.expectEqualStrings("libs/contract", server_libs[1].id);
+
+    const browser = ws.findMemberByRealDir("/ws/apps/browser").?;
+    const browser_libs = try localLibraries(ws, browser, a);
+    try std.testing.expectEqual(@as(usize, 1), browser_libs.len);
+    try std.testing.expectEqualStrings("libs/ui", browser_libs[0].id);
+
+    // Unlisted member manifest (e.g. newly scaffolded server before editing [workspace].members).
+    var problem: toml.Problem = .{ .line = 0, .message = "" };
+    const new_manifest = try capabilities.parseManifestWith(
+        a,
+        "[app]\nplatform = \"server\"\n\n[packages]\nContract = \"contract\"\n",
+        &problem,
+        .{ .in_workspace = true },
+    );
+    const unlisted_libs = try localLibrariesForManifest(ws, "/ws/apps/api", "/ws/apps/api/punk.toml", new_manifest, reader, a);
+    try std.testing.expectEqual(@as(usize, 2), unlisted_libs.len);
+    try std.testing.expectEqualStrings("libs/base", unlisted_libs[0].id);
+    try std.testing.expectEqualStrings("libs/contract", unlisted_libs[1].id);
+
+    const no_libs_manifest = try capabilities.parseManifestWith(
+        a,
+        "[app]\nplatform = \"server\"\n\n[packages]\nJson = \"json\"\n",
+        &problem,
+        .{ .in_workspace = true },
+    );
+    const empty_libs = try localLibrariesForManifest(ws, "/ws/apps/bare", "/ws/apps/bare/punk.toml", no_libs_manifest, reader, a);
+    try std.testing.expectEqual(@as(usize, 0), empty_libs.len);
+}
+

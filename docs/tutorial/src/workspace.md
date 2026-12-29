@@ -138,3 +138,21 @@ test passes without a change to its text.
 
 The server starts without a database. `punk add db postgres` in
 `apps/server` adds one, as in [the notes app](notes-api.md).
+
+## Build a container
+
+`apps/server/Dockerfile` builds a static musl binary on a non-root distroless
+image, using the workspace root as the Docker build context so it can read
+`[workspace] punk` and copy the libraries the server depends on:
+
+```sh
+docker build -f apps/server/Dockerfile -t server .
+```
+
+The root `.dockerignore` keeps `.git`, build outputs, `infra/`, `tools/`,
+`tests/`, and secrets out of the context, and the Dockerfile copies only
+`apps/server` and the `libs/` packages it uses (not `apps/browser` or unused
+libraries), so changes elsewhere in the repository do not invalidate the server
+image's build cache. When the server starts depending on another library under
+`libs/`, add a `COPY libs/<name> ./libs/<name>` line to its Dockerfile.
+

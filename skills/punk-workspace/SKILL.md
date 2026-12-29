@@ -72,7 +72,22 @@ Rows of the database and the model of a page stay in their app.
 
 `punk new <kind> <name> apps/<name>`, then add `"apps/<name>"` to `members`.
 The new folder has its own `AGENTS.md`, `README.md` and `.claude/skills/`;
-delete those that the root has already.
+delete those that the root has already. A new server (`punk new server`) gets a
+workspace-context `Dockerfile` and uses the root `.dockerignore`.
+
+## Build a container
+
+Build a workspace server image from the workspace root:
+
+```sh
+docker build -f apps/server/Dockerfile -t server .
+```
+
+The Dockerfile reads `[workspace] punk` from the root `punk.toml` and copies
+only that server and the `libs/` packages it depends on. When a server starts
+depending on another library under `libs/`, add a
+`COPY libs/<name> ./libs/<name>` line to its `Dockerfile` (after updating
+`punk.toml` and running `punk check --schema`).
 
 ## When it says
 

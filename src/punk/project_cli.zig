@@ -13,8 +13,42 @@ const tui_commands = @import("tui_commands.zig");
 const mod = @import("mod.zig");
 const workspace_cli = @import("workspace_cli.zig");
 
-const Command = enum { run, build, @"test", check, fmt, @"scaffold-name", @"platform-name", @"tui-commands", @"main-of", @"hosted-symbols" };
+const Command = enum { run, build, @"test", check, fmt, @"scaffold-name", @"platform-name", @"tui-commands", @"main-of", @"hosted-symbols", @"workspace-libs" };
 const Host = enum { server, tui };
+
+/// Prints the workspace-relative paths of the `libs/*` packages that the member
+/// at `dir_arg` depends on (directly or transitively), one per line. Prints
+/// nothing when `dir_arg` is not inside a workspace or depends on no local libs.
+fn workspaceLibs(arena: std.mem.Allocator, io: std.Io, compiler: []const u8, dir_arg: []const u8) !void {
+    var disk: mod.Disk = .{ .io = io };
+    const reader = disk.reader(mod.Disk.versionOf(arena, io, compiler));
+    const cwd_dir = std.Io.Dir.cwd();
+    const cwd = try std.process.currentPathAlloc(io, arena);
+    const abs = try std.fs.path.resolve(arena, &.{ cwd, dir_arg });
+    const real = cwd_dir.realPathFileAlloc(io, abs, arena) catch abs;
+    const ws_file = try mod.workspace.findEnclosing(arena, real, reader) orelse return;
+    const ws = switch (try mod.workspace.load(arena, ws_file, reader)) {
+        .problem => |diag| fail("{s}", .{try diag.format(arena)}),
+        .workspace => |w| w,
+    };
+    const libs = if (ws.findMemberByRealDir(real)) |member|
+        try mod.workspace.localLibraries(ws, member, arena)
+    else blk: {
+        const manifest_path = try std.fs.path.join(arena, &.{ real, capabilities.file_name });
+        const text = reader.read(reader.ctx, arena, manifest_path) orelse
+            fail("{s}: missing {s}", .{ dir_arg, capabilities.file_name });
+        var problem: toml.Problem = .{ .line = 0, .message = "" };
+        const manifest = capabilities.parseManifestWith(arena, text, &problem, .{ .in_workspace = true }) catch |err| switch (err) {
+            error.Invalid => fail("{s}:{d}: {s}", .{ manifest_path, problem.line, problem.message }),
+            else => return err,
+        };
+        break :blk try mod.workspace.localLibrariesForManifest(ws, real, manifest_path, manifest, reader, arena);
+    };
+    var buffer: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
+    for (libs) |lib| try stdout.interface.print("{s}\n", .{lib.id});
+    return stdout.interface.flush();
+}
 
 /// `punk check FILE` checks a module of an app through its app (#342,
 /// ADR 0029): prints the main module of the project `file` is a module
@@ -139,6 +173,10 @@ fn run(init: std.process.Init) !void {
     if (command == .@"hosted-symbols") {
         if (args.len != 4) fail("expected a platform name (server or tui)", .{});
         return hostedSymbols(arena, io, args[3]);
+    }
+    if (command == .@"workspace-libs") {
+        if (args.len > 4) fail("expected at most one member directory", .{});
+        return workspaceLibs(arena, io, compiler, if (args.len == 4) args[3] else ".");
     }
     if (command == .@"tui-commands") {
         if (args.len != 4) fail("expected the path of the commands.rs to write", .{});

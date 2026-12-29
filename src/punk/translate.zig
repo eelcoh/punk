@@ -1978,8 +1978,8 @@ pub const Parser = struct {
             // `.name` on its own is Elm's accessor function: `fn r = r.name`
             .dot_field => blk: {
                 _ = p.advance();
-                const param = try p.new(Pattern, .{ .ident = "punkRecord" });
-                const target = try p.new(Expr, .{ .ident = "punkRecord" });
+                const param = try p.new(Pattern, .{ .ident = accessor_param });
+                const target = try p.new(Expr, .{ .ident = accessor_param });
                 const body = try p.new(Block, .{ .stmts = &.{}, .result = try p.new(Expr, .{ .field = .{ .target = target, .name = t.text } }) });
                 const params = try p.a.alloc(*Pattern, 1);
                 params[0] = param;
@@ -2768,6 +2768,11 @@ pub fn parseInterpolation(a: Allocator, src: []const u8, inner: []const u8, diag
     return parsed;
 }
 
+/// Sentinel parameter name the parser gives `.field` accessor lambdas; the
+/// emitter replaces it with `Emitter.freshName()` so it never clashes with a
+/// user name or shadows an outer generated binder.
+const accessor_param = "punk_0";
+
 pub const Emitter = struct {
     a: Allocator,
     diag: *Diagnostic,
@@ -3060,6 +3065,17 @@ pub const Emitter = struct {
             .punk = @intCast(@intFromPtr(orig.ptr) - @intFromPtr(e.src.ptr)),
             .punk_len = @intCast(orig.len),
         });
+    }
+
+    /// The one helper for every name the translator invents (partial-application
+    /// parameters, temporaries, template arguments, helper binders, query
+    /// bindings, derived methods, field accessors). Uses `punk_` + counter
+    /// (`punk_1`, `punk_2`, ...): valid in Roc, impossible to produce from any
+    /// camelCase punk name, and guaranteed never to clash with user bindings or
+    /// shadow an outer generated binder (#616).
+    pub fn freshName(e: *Emitter) Error![]const u8 {
+        e.fresh += 1;
+        return std.fmt.allocPrint(e.a, "punk_{d}", .{e.fresh});
     }
 
     pub fn nl(e: *Emitter) Error!void {
@@ -3476,13 +3492,21 @@ pub const Emitter = struct {
     /// `compare`, `min`, `max`, `List.sort`, `List.sortBy`, `List.maximum`
     /// and `List.minimum` all dispatch through these four methods.
     fn emitComparison(e: *Emitter) Error!void {
-        try e.w("is_lt = |punk_x, punk_y| match compare(punk_x, punk_y) { LT => True, _ => False }");
+        const lt_x = try e.freshName();
+        const lt_y = try e.freshName();
+        try e.buf.print(e.a, "is_lt = |{s}, {s}| match compare({s}, {s}) {{ LT => True, _ => False }}", .{ lt_x, lt_y, lt_x, lt_y });
         try e.nl();
-        try e.w("is_lte = |punk_x, punk_y| match compare(punk_x, punk_y) { GT => False, _ => True }");
+        const lte_x = try e.freshName();
+        const lte_y = try e.freshName();
+        try e.buf.print(e.a, "is_lte = |{s}, {s}| match compare({s}, {s}) {{ GT => False, _ => True }}", .{ lte_x, lte_y, lte_x, lte_y });
         try e.nl();
-        try e.w("is_gt = |punk_x, punk_y| match compare(punk_x, punk_y) { GT => True, _ => False }");
+        const gt_x = try e.freshName();
+        const gt_y = try e.freshName();
+        try e.buf.print(e.a, "is_gt = |{s}, {s}| match compare({s}, {s}) {{ GT => True, _ => False }}", .{ gt_x, gt_y, gt_x, gt_y });
         try e.nl();
-        try e.w("is_gte = |punk_x, punk_y| match compare(punk_x, punk_y) { LT => False, _ => True }");
+        const gte_x = try e.freshName();
+        const gte_y = try e.freshName();
+        try e.buf.print(e.a, "is_gte = |{s}, {s}| match compare({s}, {s}) {{ LT => False, _ => True }}", .{ gte_x, gte_y, gte_x, gte_y });
     }
 
     /// Roc compares and hashes a nominal type only through its `is_eq` and
@@ -3501,22 +3525,26 @@ pub const Emitter = struct {
     /// (`Branch (Maybe Tree)`): `Maybe` is Roc's structural `[Just(a),
     /// Nothing]`, so it is matched here too (#435).
     fn emitEquality(e: *Emitter, alts: []*Type) Error!void {
-        try e.w("is_eq = |punk_x, punk_y| match (punk_x, punk_y) {");
+        const eq_x = try e.freshName();
+        const eq_y = try e.freshName();
+        try e.buf.print(e.a, "is_eq = |{s}, {s}| match ({s}, {s}) {{", .{ eq_x, eq_y, eq_x, eq_y });
         e.indent += 1;
         for (alts) |alt| {
             const tag = tagOf(alt) orelse continue;
+            const a_names = try e.a.alloc([]const u8, tag.n);
+            const b_names = try e.a.alloc([]const u8, tag.n);
+            for (a_names) |*n| n.* = try e.freshName();
+            for (b_names) |*n| n.* = try e.freshName();
             try e.nl();
             try e.w("(");
-            try e.emitTagPattern(tag.name, tag.n, "a");
+            try e.emitTagPattern(tag.name, a_names);
             try e.w(", ");
-            try e.emitTagPattern(tag.name, tag.n, "b");
+            try e.emitTagPattern(tag.name, b_names);
             try e.w(") => ");
             if (tag.n == 0) try e.w("True");
             for (0..tag.n) |i| {
                 if (i > 0) try e.w(" and ");
-                const a_name = try std.fmt.allocPrint(e.a, "punk_a{d}", .{i + 1});
-                const b_name = try std.fmt.allocPrint(e.a, "punk_b{d}", .{i + 1});
-                try e.emitEqOf(tagArg(alt, i), a_name, b_name);
+                try e.emitEqOf(tagArg(alt, i), a_names[i], b_names[i]);
             }
         }
         if (alts.len > 1) {
@@ -3528,17 +3556,20 @@ pub const Emitter = struct {
         try e.w("}");
         try e.w("\n");
         try e.nl();
-        try e.w("to_hash = |punk_x, punk_h| match punk_x {");
+        const hash_x = try e.freshName();
+        const hash_h = try e.freshName();
+        try e.buf.print(e.a, "to_hash = |{s}, {s}| match {s} {{", .{ hash_x, hash_h, hash_x });
         e.indent += 1;
         for (alts, 0..) |alt, k| {
             const tag = tagOf(alt) orelse continue;
+            const a_names = try e.a.alloc([]const u8, tag.n);
+            for (a_names) |*n| n.* = try e.freshName();
             try e.nl();
-            try e.emitTagPattern(tag.name, tag.n, "a");
+            try e.emitTagPattern(tag.name, a_names);
             try e.w(" => ");
-            var hash: []const u8 = try std.fmt.allocPrint(e.a, "Hasher.write_u64(punk_h, {d})", .{k});
+            var hash: []const u8 = try std.fmt.allocPrint(e.a, "Hasher.write_u64({s}, {d})", .{ hash_h, k });
             for (0..tag.n) |i| {
-                const a_name = try std.fmt.allocPrint(e.a, "punk_a{d}", .{i + 1});
-                hash = try e.hashOf(tagArg(alt, i), a_name, hash);
+                hash = try e.hashOf(tagArg(alt, i), a_names[i], hash);
             }
             try e.w(hash);
         }
@@ -3593,9 +3624,9 @@ pub const Emitter = struct {
         return app.args[0];
     }
 
-    /// The parts of a record or tuple type, and a pattern that names each
-    /// part `<prefix><n>`.
-    fn partsPattern(e: *Emitter, s: *Type, prefix: []const u8) Error!struct { pat: []const u8, names: [][]const u8, types: []*Type } {
+    /// The parts of a record or tuple type, and a pattern that gives each part
+    /// a fresh name.
+    fn partsPattern(e: *Emitter, s: *Type) Error!struct { pat: []const u8, names: [][]const u8, types: []*Type } {
         var pat: std.ArrayList(u8) = .empty;
         var names: std.ArrayList([]const u8) = .empty;
         var types: std.ArrayList(*Type) = .empty;
@@ -3604,7 +3635,7 @@ pub const Emitter = struct {
                 try pat.append(e.a, '(');
                 for (elems, 0..) |el, i| {
                     if (i > 0) try pat.appendSlice(e.a, ", ");
-                    const n = try std.fmt.allocPrint(e.a, "{s}{d}", .{ prefix, i + 1 });
+                    const n = try e.freshName();
                     try pat.appendSlice(e.a, n);
                     try names.append(e.a, n);
                     try types.append(e.a, el);
@@ -3615,7 +3646,7 @@ pub const Emitter = struct {
                 try pat.appendSlice(e.a, "{ ");
                 for (r.fields, 0..) |f, i| {
                     if (i > 0) try pat.appendSlice(e.a, ", ");
-                    const n = try std.fmt.allocPrint(e.a, "{s}{d}", .{ prefix, i + 1 });
+                    const n = try e.freshName();
                     try pat.print(e.a, "{s}: {s}", .{ try fieldName(e.a, f.name), n });
                     try names.append(e.a, n);
                     try types.append(e.a, f.ty);
@@ -3630,9 +3661,8 @@ pub const Emitter = struct {
     /// Writes a Bool expression that compares `a` and `b` of type `ty`.
     fn emitEqOf(e: *Emitter, ty: ?*Type, a: []const u8, b: []const u8) Error!void {
         if (try e.structuralOf(ty)) |s| {
-            e.fresh += 1;
-            const pa = try e.partsPattern(s, try std.fmt.allocPrint(e.a, "punk_p{d}_", .{e.fresh}));
-            const pb = try e.partsPattern(s, try std.fmt.allocPrint(e.a, "punk_q{d}_", .{e.fresh}));
+            const pa = try e.partsPattern(s);
+            const pb = try e.partsPattern(s);
             try e.buf.print(e.a, "match ({s}, {s}) {{ ({s}, {s}) => ", .{ a, b, pa.pat, pb.pat });
             if (pa.names.len == 0) try e.w("True");
             for (pa.names, pb.names, pa.types, 0..) |na, nb, t, i| {
@@ -3641,20 +3671,18 @@ pub const Emitter = struct {
             }
             try e.w(" }");
         } else if (appArg(ty, "Maybe")) |inner| {
-            e.fresh += 1;
-            const x = try std.fmt.allocPrint(e.a, "punk_x{d}", .{e.fresh});
-            const y = try std.fmt.allocPrint(e.a, "punk_y{d}", .{e.fresh});
+            const x = try e.freshName();
+            const y = try e.freshName();
             try e.buf.print(e.a, "match ({s}, {s}) {{ (Just({s}), Just({s})) => ", .{ a, b, x, y });
             try e.emitEqOf(inner, x, y);
             try e.w(", (Nothing, Nothing) => True, _ => False }");
         } else if (try e.structuralListElem(ty)) |elem| {
-            e.fresh += 1;
-            const id = e.fresh;
-            const x = try std.fmt.allocPrint(e.a, "punk_x{d}", .{id});
-            const y = try std.fmt.allocPrint(e.a, "punk_y{d}", .{id});
+            const x = try e.freshName();
+            const y = try e.freshName();
+            const r = try e.freshName();
             try e.buf.print(e.a, "(List.len({s}) == List.len({s}) and List.all(List.map2({s}, {s}, |{s}, {s}| ", .{ a, b, a, b, x, y });
             try e.emitEqOf(elem, x, y);
-            try e.buf.print(e.a, "), |punk_r{d}| punk_r{d}))", .{ id, id });
+            try e.buf.print(e.a, "), |{s}| {s}))", .{ r, r });
         } else {
             try e.buf.print(e.a, "{s} == {s}", .{ a, b });
         }
@@ -3663,20 +3691,17 @@ pub const Emitter = struct {
     /// An expression that hashes `x` of type `ty` into the hasher `h`.
     fn hashOf(e: *Emitter, ty: ?*Type, x: []const u8, h: []const u8) Error![]const u8 {
         if (try e.structuralOf(ty)) |s| {
-            e.fresh += 1;
-            const p = try e.partsPattern(s, try std.fmt.allocPrint(e.a, "punk_p{d}_", .{e.fresh}));
+            const p = try e.partsPattern(s);
             var inner = h;
             for (p.names, p.types) |n, t| inner = try e.hashOf(t, n, inner);
             return std.fmt.allocPrint(e.a, "match {s} {{ {s} => {s} }}", .{ x, p.pat, inner });
         } else if (appArg(ty, "Maybe")) |inner| {
-            e.fresh += 1;
-            const y = try std.fmt.allocPrint(e.a, "punk_y{d}", .{e.fresh});
+            const y = try e.freshName();
             const just = try e.hashOf(inner, y, try std.fmt.allocPrint(e.a, "Hasher.write_u64({s}, 1)", .{h}));
             return std.fmt.allocPrint(e.a, "match {s} {{ Just({s}) => {s}, Nothing => Hasher.write_u64({s}, 0) }}", .{ x, y, just, h });
         } else if (try e.structuralListElem(ty)) |elem| {
-            e.fresh += 1;
-            const g = try std.fmt.allocPrint(e.a, "punk_g{d}", .{e.fresh});
-            const y = try std.fmt.allocPrint(e.a, "punk_y{d}", .{e.fresh});
+            const g = try e.freshName();
+            const y = try e.freshName();
             const body = try e.hashOf(elem, y, g);
             return std.fmt.allocPrint(e.a, "List.fold({s}, Hasher.write_u64({s}, List.len({s})), |{s}, {s}| {s})", .{ x, h, x, g, y, body });
         }
@@ -3694,13 +3719,13 @@ pub const Emitter = struct {
         };
     }
 
-    fn emitTagPattern(e: *Emitter, name: []const u8, n: usize, prefix: []const u8) Error!void {
+    fn emitTagPattern(e: *Emitter, name: []const u8, names: []const []const u8) Error!void {
         try e.w(name);
-        if (n == 0) return;
+        if (names.len == 0) return;
         try e.w("(");
-        for (0..n) |i| {
+        for (names, 0..) |n, i| {
             if (i > 0) try e.w(", ");
-            try e.buf.print(e.a, "punk_{s}{d}", .{ prefix, i + 1 });
+            try e.w(n);
         }
         try e.w(")");
     }
@@ -3782,12 +3807,16 @@ pub const Emitter = struct {
     fn emitValueIdent(e: *Emitter, x: *const Expr, raw: []const u8) Error!void {
         if (try e.helperFor(x, raw)) |h| {
             if (h.tmpl) |tmpl| {
-                // `|punk_t0| punk_t0.0`
+                // `(|punk_1| punk_1.0)`
+                const params = try e.a.alloc([]const u8, h.arity);
+                for (params) |*p| p.* = try e.freshName();
                 try e.wFrom(raw, "(|");
-                var i: u8 = 0;
-                while (i < h.arity) : (i += 1) try e.buf.print(e.a, "{s}punk_t{d}", .{ if (i > 0) ", " else "", i });
+                for (params, 0..) |p, i| {
+                    if (i > 0) try e.w(", ");
+                    try e.w(p);
+                }
                 try e.w("| ");
-                try e.emitTemplate(tmpl, &.{});
+                try e.emitTemplate(tmpl, &.{}, params);
                 return e.w(")");
             }
             try e.useHelper(h, raw);
@@ -3796,14 +3825,14 @@ pub const Emitter = struct {
         return e.emitIdent(raw, try e.symbolOf(x, raw));
     }
 
-    /// A helper written in place: `$0.0` with the arguments, or with
-    /// `punk_t0`... when `args` is empty.
-    fn emitTemplate(e: *Emitter, tmpl: []const u8, args: []*Expr) Error!void {
+    /// A helper written in place: `$0.0` with the arguments, or with `params`
+    /// (`punk_1`, ...) when `args` is empty.
+    fn emitTemplate(e: *Emitter, tmpl: []const u8, args: []*Expr, params: []const []const u8) Error!void {
         var i: usize = 0;
         while (i < tmpl.len) : (i += 1) {
             if (tmpl[i] == '$' and i + 1 < tmpl.len and std.ascii.isDigit(tmpl[i + 1])) {
                 const k = tmpl[i + 1] - '0';
-                if (args.len > 0) try e.emitAtomic(args[k]) else try e.buf.print(e.a, "punk_t{d}", .{k});
+                if (args.len > 0) try e.emitAtomic(args[k]) else try e.w(params[k]);
                 i += 1;
                 continue;
             }
@@ -3828,12 +3857,34 @@ pub const Emitter = struct {
     }
 
     /// The definitions of the helpers the file used, at the end of it.
+    /// Every `$0`..`$9` binder placeholder is instantiated through `freshName`.
     fn emitHelpers(e: *Emitter) Error!void {
         for (e.helpers.items) |used| {
             try e.w("\n");
             try e.nl();
-            if (e.inSrc(used.at)) try e.markAt(used.at, @intCast(used.h.def.len));
-            try e.buf.appendSlice(e.a, used.h.def);
+            const mark_idx: ?usize = if (e.inSrc(used.at)) blk: {
+                const idx = e.marks.items.len;
+                try e.markAt(used.at, 0);
+                break :blk idx;
+            } else null;
+            const start = e.buf.items.len;
+            var names: [10]?[]const u8 = @splat(null);
+            var i: usize = 0;
+            while (i < used.h.def.len) : (i += 1) {
+                if (used.h.def[i] == '$' and i + 1 < used.h.def.len and std.ascii.isDigit(used.h.def[i + 1])) {
+                    const k = used.h.def[i + 1] - '0';
+                    const name = names[k] orelse blk: {
+                        const fresh = try e.freshName();
+                        names[k] = fresh;
+                        break :blk fresh;
+                    };
+                    try e.buf.appendSlice(e.a, name);
+                    i += 1;
+                    continue;
+                }
+                try e.buf.append(e.a, used.h.def[i]);
+            }
+            if (mark_idx) |idx| e.marks.items[idx].roc_len = @intCast(e.buf.items.len - start);
         }
     }
 
@@ -3946,8 +3997,7 @@ pub const Emitter = struct {
             try e.bindPattern(prm);
         }
         for (0..extra) |_| {
-            e.fresh += 1;
-            const name = try std.fmt.allocPrint(e.a, "punk_a{d}", .{e.fresh});
+            const name = try e.freshName();
             try e.w(", ");
             try e.w(name);
             try args.append(e.a, try e.newExpr(.{ .ident_raw = name }));
@@ -4921,7 +4971,7 @@ pub const Emitter = struct {
         if (f_ident.* == .ident) try e.checkStringOrderCall(f_ident, f_ident.ident, args);
         if (f_ident.* == .ident) if (try e.helperFor(f_ident, f_ident.ident)) |h| if (h.tmpl) |tmpl| if (args.len == h.arity) {
             try e.markAt(f_ident.ident, 0);
-            return e.emitTemplate(tmpl, args);
+            return e.emitTemplate(tmpl, args, &.{});
         };
         const callee = try e.calleeArity(func) orelse {
             try e.emitCallee(func);
@@ -4952,15 +5002,13 @@ pub const Emitter = struct {
                 try full.append(e.a, arg);
                 continue;
             }
-            e.fresh += 1;
-            const name = try std.fmt.allocPrint(e.a, "punk_v{d}", .{e.fresh});
+            const name = try e.freshName();
             try bound.append(e.a, .{ .name = name, .value = arg });
             try full.append(e.a, try e.newExpr(.{ .ident_raw = name }));
         }
         var params: std.ArrayList([]const u8) = .empty;
         for (args.len..n) |_| {
-            e.fresh += 1;
-            const name = try std.fmt.allocPrint(e.a, "punk_a{d}", .{e.fresh});
+            const name = try e.freshName();
             try params.append(e.a, name);
             try full.append(e.a, try e.newExpr(.{ .ident_raw = name }));
         }
@@ -5097,8 +5145,7 @@ pub const Emitter = struct {
     fn emitWrapped(e: *Emitter, f: *Expr, expected: u32, own: u32) Error!void {
         const params = try e.a.alloc(*Expr, own);
         for (params) |*p| {
-            e.fresh += 1;
-            p.* = try e.newExpr(.{ .ident_raw = try std.fmt.allocPrint(e.a, "punk_w{d}", .{e.fresh}) });
+            p.* = try e.newExpr(.{ .ident_raw = try e.freshName() });
         }
         for ([_][]const *Expr{ params[0..expected], params[expected..] }) |group| {
             try e.w("|");
@@ -5127,8 +5174,7 @@ pub const Emitter = struct {
         }
         var names: std.ArrayList([]const u8) = .empty;
         for (0..n) |_| {
-            e.fresh += 1;
-            try names.append(e.a, try std.fmt.allocPrint(e.a, "punk_s{d}", .{e.fresh}));
+            try names.append(e.a, try e.freshName());
         }
         const call_args = try e.a.alloc(*Expr, n);
         for (0..n - 1) |i| call_args[i] = try e.newExpr(.{ .ident_raw = names.items[i + 1] });
@@ -5245,16 +5291,24 @@ pub const Emitter = struct {
                 const sym = try e.symbolOf(x, raw_tag);
                 const s = sym.roc;
                 // A tag with arguments on its own is a function that makes
-                // it: `File.read path Loaded` is `|x| Loaded(x)`. A tag's
-                // symbol always has its arity.
+                // it: `File.read path Loaded` is `|punk_1| Loaded(punk_1)`. A
+                // tag's symbol always has its arity.
                 const n: usize = sym.arity.?;
                 if (n == 0) return e.w(s);
+                const params = try e.a.alloc([]const u8, n);
+                for (params) |*p| p.* = try e.freshName();
                 try e.w("|");
-                for (0..n) |i| try e.buf.print(e.a, "{s}punk_t{d}", .{ if (i > 0) ", " else "", i + 1 });
+                for (params, 0..) |p, i| {
+                    if (i > 0) try e.w(", ");
+                    try e.w(p);
+                }
                 try e.w("| ");
                 try e.w(s);
                 try e.w("(");
-                for (0..n) |i| try e.buf.print(e.a, "{s}punk_t{d}", .{ if (i > 0) ", " else "", i + 1 });
+                for (params, 0..) |p, i| {
+                    if (i > 0) try e.w(", ");
+                    try e.w(p);
+                }
                 try e.w(")");
             },
             .ident_raw, .literal => |s| try e.w(s),
@@ -5309,6 +5363,15 @@ pub const Emitter = struct {
                 try e.w("?");
             },
             .lambda => {
+                // `.name` accessor lambdas carry the `accessor_param` sentinel
+                // from the parser; give each one its own fresh binder here.
+                if (x.lambda.params.len == 1 and x.lambda.params[0].* == .ident and std.mem.eql(u8, x.lambda.params[0].ident, accessor_param)) {
+                    const field = x.lambda.body.result.?.field;
+                    const name = try e.freshName();
+                    try e.buf.print(e.a, "|{s}| {s}.", .{ name, name });
+                    try e.wFrom(field.name, try fieldName(e.a, field.name));
+                    return;
+                }
                 // As the value of a definition, `fn a = fn b = body` is one
                 // function of two arguments, as the definition's arity
                 // says. Anywhere else it returns a function (#371).

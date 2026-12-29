@@ -115,17 +115,17 @@ test "equality takes records and tuples apart" {
         \\Entry : { key : Str, tree : Tree }
         \\
         \\Tree := [Leaf, Pair((Tree, Tree)), Labeled(List(Entry))].{
-        \\    is_eq = |punk_x, punk_y| match (punk_x, punk_y) {
+        \\    is_eq = |punk_1, punk_2| match (punk_1, punk_2) {
         \\        (Leaf, Leaf) => True
-        \\        (Pair(punk_a1), Pair(punk_b1)) => match (punk_a1, punk_b1) { ((punk_p1_1, punk_p1_2), (punk_q1_1, punk_q1_2)) => punk_p1_1 == punk_q1_1 and punk_p1_2 == punk_q1_2 }
-        \\        (Labeled(punk_a1), Labeled(punk_b1)) => (List.len(punk_a1) == List.len(punk_b1) and List.all(List.map2(punk_a1, punk_b1, |punk_x2, punk_y2| match (punk_x2, punk_y2) { ({ key: punk_p3_1, tree: punk_p3_2 }, { key: punk_q3_1, tree: punk_q3_2 }) => punk_p3_1 == punk_q3_1 and punk_p3_2 == punk_q3_2 }), |punk_r2| punk_r2))
+        \\        (Pair(punk_3), Pair(punk_4)) => match (punk_3, punk_4) { ((punk_5, punk_6), (punk_7, punk_8)) => punk_5 == punk_7 and punk_6 == punk_8 }
+        \\        (Labeled(punk_9), Labeled(punk_10)) => (List.len(punk_9) == List.len(punk_10) and List.all(List.map2(punk_9, punk_10, |punk_11, punk_12| match (punk_11, punk_12) { ({ key: punk_14, tree: punk_15 }, { key: punk_16, tree: punk_17 }) => punk_14 == punk_16 and punk_15 == punk_17 }), |punk_13| punk_13))
         \\        _ => False
         \\    }
         \\
-        \\    to_hash = |punk_x, punk_h| match punk_x {
-        \\        Leaf => Hasher.write_u64(punk_h, 0)
-        \\        Pair(punk_a1) => match punk_a1 { (punk_p4_1, punk_p4_2) => punk_p4_2.to_hash(punk_p4_1.to_hash(Hasher.write_u64(punk_h, 1))) }
-        \\        Labeled(punk_a1) => List.fold(punk_a1, Hasher.write_u64(Hasher.write_u64(punk_h, 2), List.len(punk_a1)), |punk_g5, punk_y5| match punk_y5 { { key: punk_p6_1, tree: punk_p6_2 } => punk_p6_2.to_hash(punk_p6_1.to_hash(punk_g5)) })
+        \\    to_hash = |punk_18, punk_19| match punk_18 {
+        \\        Leaf => Hasher.write_u64(punk_19, 0)
+        \\        Pair(punk_20) => match punk_20 { (punk_21, punk_22) => punk_22.to_hash(punk_21.to_hash(Hasher.write_u64(punk_19, 1))) }
+        \\        Labeled(punk_23) => List.fold(punk_23, Hasher.write_u64(Hasher.write_u64(punk_19, 2), List.len(punk_23)), |punk_24, punk_25| match punk_25 { { key: punk_26, tree: punk_27 } => punk_27.to_hash(punk_26.to_hash(punk_24)) })
         \\    }
         \\}
         \\
@@ -401,28 +401,28 @@ test "types: nominal, alias, unions" {
         \\named : { a | name : Str } -> Str
     ,
         \\Shape := [Circle(F64), Rect(F64, F64)].{
-        \\    is_eq = |punk_x, punk_y| match (punk_x, punk_y) {
-        \\        (Circle(punk_a1), Circle(punk_b1)) => punk_a1 == punk_b1
-        \\        (Rect(punk_a1, punk_a2), Rect(punk_b1, punk_b2)) => punk_a1 == punk_b1 and punk_a2 == punk_b2
+        \\    is_eq = |punk_1, punk_2| match (punk_1, punk_2) {
+        \\        (Circle(punk_3), Circle(punk_4)) => punk_3 == punk_4
+        \\        (Rect(punk_5, punk_6), Rect(punk_7, punk_8)) => punk_5 == punk_7 and punk_6 == punk_8
         \\        _ => False
         \\    }
         \\
-        \\    to_hash = |punk_x, punk_h| match punk_x {
-        \\        Circle(punk_a1) => punk_a1.to_hash(Hasher.write_u64(punk_h, 0))
-        \\        Rect(punk_a1, punk_a2) => punk_a2.to_hash(punk_a1.to_hash(Hasher.write_u64(punk_h, 1)))
+        \\    to_hash = |punk_9, punk_10| match punk_9 {
+        \\        Circle(punk_11) => punk_11.to_hash(Hasher.write_u64(punk_10, 0))
+        \\        Rect(punk_12, punk_13) => punk_13.to_hash(punk_12.to_hash(Hasher.write_u64(punk_10, 1)))
         \\    }
         \\}
         \\
         \\Maybe(a) := [Just(a), Nothing].{
-        \\    is_eq = |punk_x, punk_y| match (punk_x, punk_y) {
-        \\        (Just(punk_a1), Just(punk_b1)) => punk_a1 == punk_b1
+        \\    is_eq = |punk_14, punk_15| match (punk_14, punk_15) {
+        \\        (Just(punk_16), Just(punk_17)) => punk_16 == punk_17
         \\        (Nothing, Nothing) => True
         \\        _ => False
         \\    }
         \\
-        \\    to_hash = |punk_x, punk_h| match punk_x {
-        \\        Just(punk_a1) => punk_a1.to_hash(Hasher.write_u64(punk_h, 0))
-        \\        Nothing => Hasher.write_u64(punk_h, 1)
+        \\    to_hash = |punk_18, punk_19| match punk_18 {
+        \\        Just(punk_20) => punk_20.to_hash(Hasher.write_u64(punk_19, 0))
+        \\        Nothing => Hasher.write_u64(punk_19, 1)
         \\    }
         \\}
         \\
@@ -477,9 +477,9 @@ test "fold: inline, and without the list in a pipe" {
     ,
         \\som = |xs| List.fold(xs, 0, |total, x| total + x)
         \\
-        \\run = |instrs| (|punk_record| punk_record.total)(List.fold(instrs, { on: True, total: 0 }, |punk_s1, punk_s2| step(punk_s2, punk_s1)))
+        \\run = |instrs| (|punk_1| punk_1.total)(List.fold(instrs, { on: True, total: 0 }, |punk_2, punk_3| step(punk_3, punk_2)))
         \\
-        \\pairs = List.fold(List.rev(xs), 0, |punk_s3, punk_s4| add(punk_s4, punk_s3))
+        \\pairs = List.fold(List.rev(xs), 0, |punk_4, punk_5| add(punk_5, punk_4))
         \\
     );
 }
@@ -634,7 +634,7 @@ test "operators" {
         \\g = x - 1
         \\h = List.from_iter(Iter.keep_if(1..=(n // 2), |k| punk_int_rem(n, k) == 0))
         \\
-        \\punk_int_rem = |a, b| if b < 0 and b + 1 == 0 { 0 } else { a % b }
+        \\punk_int_rem = |punk_1, punk_2| if punk_2 < 0 and punk_2 + 1 == 0 { 0 } else { punk_1 % punk_2 }
         \\
     );
 }
@@ -701,15 +701,15 @@ test "module whose type has the module's name" {
         \\        Rect w h -> w * h
     ,
         \\Shape := [Circle(F64), Rect(F64, F64)].{
-        \\    is_eq = |punk_x, punk_y| match (punk_x, punk_y) {
-        \\        (Circle(punk_a1), Circle(punk_b1)) => punk_a1 == punk_b1
-        \\        (Rect(punk_a1, punk_a2), Rect(punk_b1, punk_b2)) => punk_a1 == punk_b1 and punk_a2 == punk_b2
+        \\    is_eq = |punk_1, punk_2| match (punk_1, punk_2) {
+        \\        (Circle(punk_3), Circle(punk_4)) => punk_3 == punk_4
+        \\        (Rect(punk_5, punk_6), Rect(punk_7, punk_8)) => punk_5 == punk_7 and punk_6 == punk_8
         \\        _ => False
         \\    }
         \\
-        \\    to_hash = |punk_x, punk_h| match punk_x {
-        \\        Circle(punk_a1) => punk_a1.to_hash(Hasher.write_u64(punk_h, 0))
-        \\        Rect(punk_a1, punk_a2) => punk_a2.to_hash(punk_a1.to_hash(Hasher.write_u64(punk_h, 1)))
+        \\    to_hash = |punk_9, punk_10| match punk_9 {
+        \\        Circle(punk_11) => punk_11.to_hash(Hasher.write_u64(punk_10, 0))
+        \\        Rect(punk_12, punk_13) => punk_13.to_hash(punk_12.to_hash(Hasher.write_u64(punk_10, 1)))
         \\    }
         \\
         \\    area : Shape -> F64
@@ -763,14 +763,14 @@ test "currying: partial application of known functions" {
         \\add : I64, I64 -> I64
         \\add = |a, b| a + b
         \\
-        \\inc = |punk_a1| add(1, punk_a1)
-        \\inc_all = |punk_a2| List.map(punk_a2, |punk_a3| add(1, punk_a3))
+        \\inc = |punk_1| add(1, punk_1)
+        \\inc_all = |punk_2| List.map(punk_2, |punk_3| add(1, punk_3))
         \\three = inc(2)
-        \\six = List.sum(List.map([1, 2], |punk_a4| add(1, punk_a4)))
-        \\mapper = |punk_a5, punk_a6| List.map(punk_a6, punk_a5)
+        \\six = List.sum(List.map([1, 2], |punk_4| add(1, punk_4)))
+        \\mapper = |punk_5, punk_6| List.map(punk_6, punk_5)
         \\later = {
-        \\    punk_v7 = expensive(5)
-        \\    |punk_a8| add(punk_v7, punk_a8)
+        \\    punk_7 = expensive(5)
+        \\    |punk_8| add(punk_7, punk_8)
         \\}
         \\
     );
@@ -807,7 +807,7 @@ test "currying: nested lambdas, extra arguments, local functions" {
         \\
         \\local = |n| {
         \\    times = |a, b| a * b
-        \\    double = |punk_a1| times(2, punk_a1)
+        \\    double = |punk_1| times(2, punk_1)
         \\    double(n)
         \\}
         \\
@@ -840,11 +840,11 @@ test "currying: a definition gets the arity of its annotation" {
         \\x = pick True 3 4
     ,
         \\pick : Bool, I64, I64 -> I64
-        \\pick = |use_add, punk_a1, punk_a2| (if use_add {
+        \\pick = |use_add, punk_1, punk_2| (if use_add {
         \\    add
         \\} else {
         \\    mul
-        \\})(punk_a1, punk_a2)
+        \\})(punk_1, punk_2)
         \\
         \\x = pick(True, 3, 4)
         \\
@@ -1052,8 +1052,8 @@ test "modules: arity of functions from imported punkroc modules" {
     ,
         \\import Math
         \\
-        \\inc = |punk_a1| Math.add(1, punk_a1)
-        \\all = List.map([1, 2], |punk_a2| Math.add(10, punk_a2))
+        \\inc = |punk_1| Math.add(1, punk_1)
+        \\all = List.map([1, 2], |punk_2| Math.add(10, punk_2))
         \\d = Math.double(4)
         \\
     );
@@ -1080,7 +1080,7 @@ test "modules: Roc modules take their arguments in Roc's order" {
         \\import tx.Text
         \\
         \\three = Text.repeat("ab", 3)
-        \\three_times = |punk_a1| Text.repeat(punk_a1, 3)
+        \\three_times = |punk_1| Text.repeat(punk_1, 3)
         \\padded = Text.pad_left("x", 5, " ")
         \\loud = Text.shout("hey")
         \\main! = || {
@@ -1115,7 +1115,7 @@ test "modules: modules of URL packages are read where the package is" {
         \\import w.Wrap
         \\
         \\quoted = Wrap.surround("hi", "<", ">")
-        \\wrap = |punk_a1| Wrap.surround(punk_a1, "(", ")")
+        \\wrap = |punk_1| Wrap.surround(punk_1, "(", ")")
         \\
     , out);
     // Without a way to find the package (`punk fmt`), its functions keep
@@ -1163,7 +1163,7 @@ test "modules: names an import exposes unqualified" {
         \\import Math exposing [add]
         \\import tx.Text exposing [repeat]
         \\
-        \\inc = |punk_a1| add(1, punk_a1)
+        \\inc = |punk_1| add(1, punk_1)
         \\r = repeat("x", 2)
         \\
     );
@@ -1253,12 +1253,12 @@ test "modules: tables shared between modules" {
     // A table is not a value of the module in Roc, so it isn't imported.
     try has(out, "import Tables exposing [Link, LinkId]\n");
     // The id is the module's type: `Tables.LinkId.LinkId` in Roc.
-    try has(out, "find = |id| Db.first_row([Db.param_text(match id { Tables.LinkId.LinkId(punk_w) => punk_w })], \"punk-query-ir:");
-    try has(out, "Db.read_wrap(Db.read_text, |punk_w| Tables.LinkId.LinkId(punk_w))");
+    try has(out, "find = |id| Db.first_row([Db.param_text(match id { Tables.LinkId.LinkId(punk_1) => punk_1 })], \"punk-query-ir:");
+    try has(out, "Db.read_wrap(Db.read_text, |punk_3| Tables.LinkId.LinkId(punk_3))");
     try has(out, "all = Db.all_rows([], \"punk-query-ir:");
     try has(out, "\\\"table\\\":\\\"clicks\\\",\\\"columns\\\":[\\\"id\\\",\\\"link\\\"]");
     // The policy of the module's table looks at the user's name.
-    try has(out, "Db.run_as!([Db.setting_text(\"punk.user_name\", punk_user9.name)]");
+    try has(out, "Db.run_as!([Db.setting_text(\"punk.user_name\", punk_12.name)]");
 
     try has(schema, "-- table links : id Str key, url Str, owner Str\n");
     try has(schema, "-- table users : id Str key, name Str\n");
@@ -1374,10 +1374,10 @@ test "modules: nested modules (Domain.Activity) and imported table row aliases" 
     const full_reader = mod.Reader{ .ctx = @ptrCast(@constCast(&with_schema)), .read = Files.read };
     const out = try mod.toRocWith(std.testing.allocator, "app/App.punk", app_src, full_reader);
     defer std.testing.allocator.free(out);
-    try std.testing.expect(std.mem.indexOf(u8, out, "prefixed = |punk_a1| Activity.label(\"note\", punk_a1)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "prefixed = |punk_1| Activity.label(\"note\", punk_1)") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "find : ActivityId -> Db.Query([Just(Activity.ActivityAlias), Nothing])") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\\\"table\\\":\\\"activities\\\",\\\"columns\\\":[\\\"id\\\",\\\"body\\\"]") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "Db.read_wrap(Db.read_text, |punk_w| Activity.ActivityId.ActivityId(punk_w))") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "Db.read_wrap(Db.read_text, |punk_4| Activity.ActivityId.ActivityId(punk_4))") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\\\"table\\\":\\\"summaries\\\",\\\"columns\\\":[\\\"id\\\",\\\"title\\\"]") != null);
 
     // Unexposed or unstorable imported row aliases fail with P401 / exposing error.
@@ -1434,8 +1434,8 @@ test "modules: scanning a Roc module" {
 }
 
 test "accessor functions" {
-    try check("xs = List.map .name people\n", "xs = List.map(people, |punk_record| punk_record.name)\n");
-    try check("x = (.0) pair\n", "x = (|punk_record| punk_record.0)(pair)\n");
+    try check("xs = List.map .name people\n", "xs = List.map(people, |punk_1| punk_1.name)\n");
+    try check("x = (.0) pair\n", "x = (|punk_1| punk_1.0)(pair)\n");
     try check("x = person.name\n", "x = person.name\n");
 }
 
@@ -1462,7 +1462,7 @@ test "folds take the state last, as Elm's foldl" {
     try check("d = List.fold (fn x acc = acc - x) 0 xs\n", "d = List.fold(xs, 0, |acc, x| acc - x)\n");
     try check("d = Dict.fold (fn k v acc = acc + k * v) 0 dict\n", "d = Dict.fold(dict, 0, |acc, k, v| acc + k * v)\n");
     // A named function is wrapped; a builtin inside keeps punkroc's order.
-    try check("s = List.fold Set.insert Set.empty xs\n", "s = List.fold(xs, Set.empty(), |punk_s1, punk_s2| Set.insert(punk_s1, punk_s2))\n");
+    try check("s = List.fold Set.insert Set.empty xs\n", "s = List.fold(xs, Set.empty(), |punk_1, punk_2| Set.insert(punk_1, punk_2))\n");
     // fold_rev already takes the item first.
     try check("d = List.foldRev (fn x acc = acc - x) 0 xs\n", "d = List.fold_rev(xs, 0, |x, acc| acc - x)\n");
 }
@@ -1544,11 +1544,11 @@ test "Elm names: renames, helpers and types" {
         \\big : List(I64) -> [Just(I64), Nothing]
         \\big = |xs| punk_list_head(List.keep_if(xs, |n| n > 2))
         \\
-        \\firsts = |ps| List.map(ps, (|punk_t0| punk_t0.0))
+        \\firsts = |ps| List.map(ps, (|punk_1| punk_1.0))
         \\
         \\second = |p| p.1
         \\
-        \\punk_list_head = |xs| match List.first(xs) { Ok(x) => Just(x), Err(_) => Nothing }
+        \\punk_list_head = |punk_2| match List.first(punk_2) { Ok(punk_3) => Just(punk_3), Err(_) => Nothing }
         \\
     );
 }
@@ -1564,15 +1564,15 @@ test "Elm names: the file's own definitions win" {
         \\x = compare 1 2
     ,
         \\Order := [Up, Down].{
-        \\    is_eq = |punk_x, punk_y| match (punk_x, punk_y) {
+        \\    is_eq = |punk_1, punk_2| match (punk_1, punk_2) {
         \\        (Up, Up) => True
         \\        (Down, Down) => True
         \\        _ => False
         \\    }
         \\
-        \\    to_hash = |punk_x, punk_h| match punk_x {
-        \\        Up => Hasher.write_u64(punk_h, 0)
-        \\        Down => Hasher.write_u64(punk_h, 1)
+        \\    to_hash = |punk_3, punk_4| match punk_3 {
+        \\        Up => Hasher.write_u64(punk_4, 0)
+        \\        Down => Hasher.write_u64(punk_4, 1)
         \\    }
         \\}
         \\
@@ -1591,14 +1591,14 @@ test "String.compare translates to byte-wise UTF-8 comparison helper" {
         \\sorted = List.sortWith String.compare ["b", "a"]
     ,
         \\cmp = punk_string_compare("a", "b")
-        \\less = |punk_a1| punk_string_compare("a", punk_a1)
+        \\less = |punk_1| punk_string_compare("a", punk_1)
         \\sorted = punk_list_sort_with(punk_string_compare, ["b", "a"])
         \\
-        \\punk_string_compare = |a, b| punk_string_compare_bytes(Str.to_utf8(a), Str.to_utf8(b), 0)
+        \\punk_string_compare = |punk_2, punk_3| punk_string_compare_bytes(Str.to_utf8(punk_2), Str.to_utf8(punk_3), 0)
         \\
-        \\punk_string_compare_bytes = |a, b, i| match (List.get(a, i), List.get(b, i)) { (Ok(x), Ok(y)) => if x < y { LT } else if x > y { GT } else { punk_string_compare_bytes(a, b, i + 1) }, (Err(_), Ok(_)) => LT, (Ok(_), Err(_)) => GT, (Err(_), Err(_)) => EQ }
+        \\punk_string_compare_bytes = |punk_4, punk_5, punk_6| match (List.get(punk_4, punk_6), List.get(punk_5, punk_6)) { (Ok(punk_7), Ok(punk_8)) => if punk_7 < punk_8 { LT } else if punk_7 > punk_8 { GT } else { punk_string_compare_bytes(punk_4, punk_5, punk_6 + 1) }, (Err(_), Ok(_)) => LT, (Ok(_), Err(_)) => GT, (Err(_), Err(_)) => EQ }
         \\
-        \\punk_list_sort_with = |f, xs| List.sort_with(xs, |a, b| match f(a, b) { LT => Before, EQ => Same, GT => After })
+        \\punk_list_sort_with = |punk_9, punk_10| List.sort_with(punk_10, |punk_11, punk_12| match punk_9(punk_11, punk_12) { LT => Before, EQ => Same, GT => After })
         \\
     );
 }
@@ -1618,13 +1618,13 @@ test "ADR 0035 step 1: Elm filter/take names and Float-capable sort/sortBy" {
         \\e = punk_list_sort(floats)
         \\f = punk_list_sort_by(|x| x.score, items)
         \\
-        \\punk_dict_filter = |f, dict| Dict.keep_if(dict, |(k, v)| f(k, v))
+        \\punk_dict_filter = |punk_1, punk_2| Dict.keep_if(punk_2, |(punk_3, punk_4)| punk_1(punk_3, punk_4))
         \\
-        \\punk_iter_take = |n, it| if n <= 0 { Iter.take_first(it, 0) } else { Iter.take_first(it, n.to_u64_wrap()) }
+        \\punk_iter_take = |punk_5, punk_6| if punk_5 <= 0 { Iter.take_first(punk_6, 0) } else { Iter.take_first(punk_6, punk_5.to_u64_wrap()) }
         \\
-        \\punk_list_sort = |xs| List.sort_with(xs, |a, b| if a < b { Before } else if a > b { After } else { Same })
+        \\punk_list_sort = |punk_7| List.sort_with(punk_7, |punk_8, punk_9| if punk_8 < punk_9 { Before } else if punk_8 > punk_9 { After } else { Same })
         \\
-        \\punk_list_sort_by = |key, xs| List.sort_with(xs, |a, b| match (key(a), key(b)) { (ka, kb) => if ka < kb { Before } else if ka > kb { After } else { Same } })
+        \\punk_list_sort_by = |punk_10, punk_11| List.sort_with(punk_11, |punk_12, punk_13| match (punk_10(punk_12), punk_10(punk_13)) { (punk_14, punk_15) => if punk_14 < punk_15 { Before } else if punk_14 > punk_15 { After } else { Same } })
         \\
     );
 }
@@ -2058,16 +2058,16 @@ test "numbers: division traps on zero and MIN // -1 while remainder guards MIN %
     try check("a = (x + 1) % 2 == 0\n",
         \\a = punk_int_rem(x + 1, 2) == 0
         \\
-        \\punk_int_rem = |a, b| if b < 0 and b + 1 == 0 { 0 } else { a % b }
+        \\punk_int_rem = |punk_1, punk_2| if punk_2 < 0 and punk_2 + 1 == 0 { 0 } else { punk_1 % punk_2 }
         \\
     );
     try check("a = modBy 3 x\nb = List.map (remainderBy 2) xs\n",
         \\a = punk_mod_by(3, x)
-        \\b = List.map(xs, |punk_a1| punk_remainder_by(2, punk_a1))
+        \\b = List.map(xs, |punk_1| punk_remainder_by(2, punk_1))
         \\
-        \\punk_mod_by = |n, x| if n < 0 and n + 1 == 0 { 0 } else { if x % n != 0 and (x % n < 0) != (n < 0) { x % n + n } else { x % n } }
+        \\punk_mod_by = |punk_2, punk_3| if punk_2 < 0 and punk_2 + 1 == 0 { 0 } else { if punk_3 % punk_2 != 0 and (punk_3 % punk_2 < 0) != (punk_2 < 0) { punk_3 % punk_2 + punk_2 } else { punk_3 % punk_2 } }
         \\
-        \\punk_remainder_by = |n, x| if n < 0 and n + 1 == 0 { 0 } else { x % n }
+        \\punk_remainder_by = |punk_4, punk_5| if punk_4 < 0 and punk_4 + 1 == 0 { 0 } else { punk_5 % punk_4 }
         \\
     );
     try check("a = String.repeat n \"x\"\nb = List.take n xs\nc = List.drop n xs\n",
@@ -2075,26 +2075,26 @@ test "numbers: division traps on zero and MIN // -1 while remainder guards MIN %
         \\b = punk_list_take(n, xs)
         \\c = punk_list_drop(n, xs)
         \\
-        \\punk_string_repeat = |n, s| if n <= 0 { "" } else { Str.repeat(s, n.to_u64_wrap()) }
+        \\punk_string_repeat = |punk_1, punk_2| if punk_1 <= 0 { "" } else { Str.repeat(punk_2, punk_1.to_u64_wrap()) }
         \\
-        \\punk_list_take = |n, xs| if n <= 0 { [] } else { List.take_first(xs, n.to_u64_wrap()) }
+        \\punk_list_take = |punk_3, punk_4| if punk_3 <= 0 { [] } else { List.take_first(punk_4, punk_3.to_u64_wrap()) }
         \\
-        \\punk_list_drop = |n, xs| if n <= 0 { xs } else { List.drop_first(xs, n.to_u64_wrap()) }
+        \\punk_list_drop = |punk_5, punk_6| if punk_5 <= 0 { punk_6 } else { List.drop_first(punk_6, punk_5.to_u64_wrap()) }
         \\
     );
 }
 
 test "numbers: checked integer helpers accept pipelines and partial application" {
     try check("subtractFee = Int.checkedSub fee\nperPerson total = total |> Int.checkedDiv people\nleftover total = total |> Int.checkedRem people\n",
-        \\subtract_fee = |punk_a1| punk_int_checked_sub(fee, punk_a1)
+        \\subtract_fee = |punk_1| punk_int_checked_sub(fee, punk_1)
         \\per_person = |total| punk_int_checked_div(people, total)
         \\leftover = |total| punk_int_checked_rem(people, total)
         \\
-        \\punk_int_checked_sub = |right, left| I64.minus_try(left, right)
+        \\punk_int_checked_sub = |punk_2, punk_3| I64.minus_try(punk_3, punk_2)
         \\
-        \\punk_int_checked_div = |right, left| I64.div_try(left, right)
+        \\punk_int_checked_div = |punk_4, punk_5| I64.div_try(punk_5, punk_4)
         \\
-        \\punk_int_checked_rem = |right, left| if right == 0 { Err(DivByZero) } else if right == -1 { Ok(0) } else { Ok(I64.rem_by(left, right)) }
+        \\punk_int_checked_rem = |punk_6, punk_7| if punk_6 == 0 { Err(DivByZero) } else if punk_6 == -1 { Ok(0) } else { Ok(I64.rem_by(punk_7, punk_6)) }
         \\
     );
 }
@@ -2120,21 +2120,21 @@ test "numbers: bounded widths, shifts, and exact conversions" {
         \\g = punk_f64_to_i64(y)
         \\h = punk_to_int(z)
         \\
-        \\punk_u64_checked_add = |right, left| U64.plus_try(left, right)
+        \\punk_u64_checked_add = |punk_1, punk_2| U64.plus_try(punk_2, punk_1)
         \\
-        \\punk_i8_checked_rem = |right, left| if right == 0 { Err(DivByZero) } else if right == -1 { Ok(0) } else { Ok(I8.rem_by(left, right)) }
+        \\punk_i8_checked_rem = |punk_3, punk_4| if punk_3 == 0 { Err(DivByZero) } else if punk_3 == -1 { Ok(0) } else { Ok(I8.rem_by(punk_4, punk_3)) }
         \\
-        \\punk_u8_checked_rem = |right, left| if right == 0 { Err(DivByZero) } else { Ok(U8.rem_by(left, right)) }
+        \\punk_u8_checked_rem = |punk_5, punk_6| if punk_5 == 0 { Err(DivByZero) } else { Ok(U8.rem_by(punk_6, punk_5)) }
         \\
-        \\punk_i8_checked_shift_left = |count, value| if count >= 8 { Err(OutOfRange) } else { match I8.shl_wrap(value, count) { shifted => if I8.shr_wrap(shifted, count) != value { Err(Overflow) } else { Ok(shifted) } } }
+        \\punk_i8_checked_shift_left = |punk_7, punk_8| if punk_7 >= 8 { Err(OutOfRange) } else { match I8.shl_wrap(punk_8, punk_7) { punk_9 => if I8.shr_wrap(punk_9, punk_7) != punk_8 { Err(Overflow) } else { Ok(punk_9) } } }
         \\
-        \\punk_u64_shift_right_zf = |count, value| if count >= 64 { crash "shift count out of range" } else { U64.shr_zf_wrap(value, count) }
+        \\punk_u64_shift_right_zf = |punk_10, punk_11| if punk_10 >= 64 { crash "shift count out of range" } else { U64.shr_zf_wrap(punk_11, punk_10) }
         \\
-        \\punk_u64_checked_to_i64 = |x| U64.to_i64_try(x)
+        \\punk_u64_checked_to_i64 = |punk_12| U64.to_i64_try(punk_12)
         \\
-        \\punk_f64_to_i64 = |x| if F64.is_finite(x) { match F64.to_i64_try(x) { Ok(v) => if I64.to_f64(v) == x { v } else { crash "float conversion out of range or not an integer" }, Err(_) => crash "float conversion out of range or not an integer" } } else { crash "float conversion out of range or not an integer" }
+        \\punk_f64_to_i64 = |punk_13| if F64.is_finite(punk_13) { match F64.to_i64_try(punk_13) { Ok(punk_14) => if I64.to_f64(punk_14) == punk_13 { punk_14 } else { crash "float conversion out of range or not an integer" }, Err(_) => crash "float conversion out of range or not an integer" } } else { crash "float conversion out of range or not an integer" }
         \\
-        \\punk_to_int = |n| match U64.to_i64_try(n) { Ok(v) => v, Err(_) => crash "integer conversion out of range" }
+        \\punk_to_int = |punk_15| match U64.to_i64_try(punk_15) { Ok(punk_16) => punk_16, Err(_) => crash "integer conversion out of range" }
         \\
     );
 }
@@ -2995,7 +2995,7 @@ test "queries: execution carries the same IR as the capabilities manifest" {
 test "queries: a pipeline from a table is one SQL statement" {
     // The whole row, the first one: a decoder for every column.
     try checkQuery("q id = links |> Db.filter (fn link = link.id == id) |> Db.first\n",
-        \\q = |id| Db.first_row([Db.param_text(id)], "<query IR>", "", Db.field(Db.read_text, "id", |punk_c1| Db.field(Db.read_text, "url", |punk_c2| Db.field(Db.read_int, "created", |punk_c3| Db.field(Db.read_nullable(Db.read_text), "note", |punk_c4| Db.done({ id: punk_c1, url: punk_c2, created: punk_c3, note: punk_c4 }))))))
+        \\q = |id| Db.first_row([Db.param_text(id)], "<query IR>", "", Db.field(Db.read_text, "id", |punk_1| Db.field(Db.read_text, "url", |punk_2| Db.field(Db.read_int, "created", |punk_3| Db.field(Db.read_nullable(Db.read_text), "note", |punk_4| Db.done({ id: punk_1, url: punk_2, created: punk_3, note: punk_4 }))))))
         \\
     );
     // One column; values from outside the query are parameters, typed by
@@ -3014,12 +3014,12 @@ test "queries: a pipeline from a table is one SQL statement" {
     );
     // A record of values, with SQL expressions.
     try checkQuery("q = links |> Db.map (fn l = { url = l.url, later = l.created * 2 }) |> Db.all\n",
-        \\q = Db.all_rows([Db.param_int(2)], "<query IR>", "", Db.field(Db.read_text, "url", |punk_c1| Db.field(Db.read_int, "later", |punk_c2| Db.done({ url: punk_c1, later: punk_c2 }))))
+        \\q = Db.all_rows([Db.param_int(2)], "<query IR>", "", Db.field(Db.read_text, "url", |punk_1| Db.field(Db.read_int, "later", |punk_2| Db.done({ url: punk_1, later: punk_2 }))))
         \\
     );
     // A Maybe column compared with a value.
     try checkQuery("q n = links |> Db.filter (fn l = l.note == n) |> Db.all\n",
-        \\q = |n| Db.all_rows([Db.param_nullable(n, Db.param_text)], "<query IR>", "", Db.field(Db.read_text, "id", |punk_c1| Db.field(Db.read_text, "url", |punk_c2| Db.field(Db.read_int, "created", |punk_c3| Db.field(Db.read_nullable(Db.read_text), "note", |punk_c4| Db.done({ id: punk_c1, url: punk_c2, created: punk_c3, note: punk_c4 }))))))
+        \\q = |n| Db.all_rows([Db.param_nullable(n, Db.param_text)], "<query IR>", "", Db.field(Db.read_text, "id", |punk_1| Db.field(Db.read_text, "url", |punk_2| Db.field(Db.read_int, "created", |punk_3| Db.field(Db.read_nullable(Db.read_text), "note", |punk_4| Db.done({ id: punk_1, url: punk_2, created: punk_3, note: punk_4 }))))))
         \\
     );
 }
@@ -3033,8 +3033,8 @@ test "queries: insert and update" {
     // Any other row is computed once.
     try checkQuery("q link = Db.insertIfNew link links\n",
         \\q = |link| {
-        \\    punk_row1 = link
-        \\    Db.changes([Db.param_text(punk_row1.id), Db.param_text(punk_row1.url), Db.param_int(punk_row1.created), Db.param_nullable(punk_row1.note, Db.param_text)], "<query IR>", "")
+        \\    punk_1 = link
+        \\    Db.changes([Db.param_text(punk_1.id), Db.param_text(punk_1.url), Db.param_int(punk_1.created), Db.param_nullable(punk_1.note, Db.param_text)], "<query IR>", "")
         \\}
         \\
     );
@@ -3153,11 +3153,11 @@ test "queries: own types, Posix and Uuid as columns" {
     }.f;
     // A value of an own type goes in as the value it holds, and comes out
     // wrapped again.
-    try has(out, "find = |id| Db.first_row([Db.param_uuid(match id { NoteId(punk_w) => punk_w })], \"<query IR>\", \"\", Db.field(Db.read_wrap(Db.read_uuid, |punk_w| NoteId(punk_w)), \"id\", |punk_c1| Db.field(Db.read_wrap(Db.read_text, |punk_w| Owner(punk_w)), \"owner\", |punk_c2| Db.field(Db.read_posix, \"created\", |punk_c3| Db.field(Db.read_nullable(Db.read_uuid), \"ref\", |punk_c4| Db.field(Db.read_nullable(Db.read_wrap(Db.read_text, |punk_w| Owner(punk_w))), \"editor\", |punk_c5| Db.done({ id: punk_c1, owner: punk_c2, created: punk_c3, ref: punk_c4, editor: punk_c5 }))))))");
-    try has(out, "since = |t, e| Db.all_rows([Db.param_posix(t), Db.param_nullable(e, |punk_v| Db.param_text(match punk_v { Owner(punk_w) => punk_w }))], \"<query IR>\", \"\", Db.field(Db.read_wrap(Db.read_text, |punk_w| Owner(punk_w)), \"owner\", Db.done))");
-    try has(out, "Db.changes([Db.param_uuid(match NoteId(id) { NoteId(punk_w) => punk_w }), Db.param_text(match Owner(\"a\") { Owner(punk_w) => punk_w }), Db.param_posix(Time.millis_to_posix(0)), Db.param_nullable(Nothing, Db.param_uuid), Db.param_nullable(Nothing, |punk_v| Db.param_text(match punk_v { Owner(punk_w) => punk_w }))], \"<query IR>\", \"\")");
+    try has(out, "find = |id| Db.first_row([Db.param_uuid(match id { NoteId(punk_15) => punk_15 })], \"<query IR>\", \"\", Db.field(Db.read_wrap(Db.read_uuid, |punk_17| NoteId(punk_17)), \"id\", |punk_16| Db.field(Db.read_wrap(Db.read_text, |punk_19| Owner(punk_19)), \"owner\", |punk_18| Db.field(Db.read_posix, \"created\", |punk_20| Db.field(Db.read_nullable(Db.read_uuid), \"ref\", |punk_21| Db.field(Db.read_nullable(Db.read_wrap(Db.read_text, |punk_23| Owner(punk_23))), \"editor\", |punk_22| Db.done({ id: punk_16, owner: punk_18, created: punk_20, ref: punk_21, editor: punk_22 }))))))");
+    try has(out, "since = |t, e| Db.all_rows([Db.param_posix(t), Db.param_nullable(e, |punk_24| Db.param_text(match punk_24 { Owner(punk_25) => punk_25 }))], \"<query IR>\", \"\", Db.field(Db.read_wrap(Db.read_text, |punk_26| Owner(punk_26)), \"owner\", Db.done))");
+    try has(out, "Db.changes([Db.param_uuid(match NoteId(id) { NoteId(punk_27) => punk_27 }), Db.param_text(match Owner(\"a\") { Owner(punk_28) => punk_28 }), Db.param_posix(Time.millis_to_posix(0)), Db.param_nullable(Nothing, Db.param_uuid), Db.param_nullable(Nothing, |punk_29| Db.param_text(match punk_29 { Owner(punk_30) => punk_30 }))], \"<query IR>\", \"\")");
     // The user's field has the type of the column it meets.
-    try has(out, "Db.run_as!([Db.setting_text(\"punk.user_name\", match punk_user6.name { Owner(punk_w) => punk_w })]");
+    try has(out, "Db.run_as!([Db.setting_text(\"punk.user_name\", match punk_31.name { Owner(punk_32) => punk_32 })]");
     // The database stores what the own type holds.
     const schema = (try punk.schema(arena.allocator(), src, null, &diag)).sql;
     try has(schema, "-- table notes : id Uuid key, owner Str, created Posix, ref Maybe Uuid, editor Maybe Str\n");
@@ -3221,15 +3221,15 @@ test "queries: Dec and JSON columns" {
     }.f;
     // A JSON column is read with the json package's parser and written with
     // its encoder; a Dec is a numeric.
-    try has(out, "big = |limit| Db.all_rows([Db.param_dec(limit)], \"<query IR>\", \"\", Db.field(Db.read_try(Db.read_json, |punk_t| Value.parse(punk_t)), \"meta\", Db.done))");
-    try has(out, "Db.param_dec(punk_row1.total), Db.param_json(Value.encode(0, punk_row1.meta)), Db.param_nullable(punk_row1.extra, |punk_v| Db.param_json(Value.encode(0, punk_v)))]");
+    try has(out, "big = |limit| Db.all_rows([Db.param_dec(limit)], \"<query IR>\", \"\", Db.field(Db.read_try(Db.read_json, |punk_1| Value.parse(punk_1)), \"meta\", Db.done))");
+    try has(out, "Db.param_dec(punk_2.total), Db.param_json(Value.encode(0, punk_2.meta)), Db.param_nullable(punk_2.extra, |punk_3| Db.param_json(Value.encode(0, punk_3)))]");
     try has(out, "raise = Db.changes([Db.param_dec(1.1)], \"<query IR>\", \"\")");
     // Sums and averages of a numeric stay numeric.
     const uses = try punk.usesWith(arena.allocator(), src, &diag, null);
     const total = uses.queries[uses.queries.len - 1].encoded;
     try has(total, "\"aggregate\":{\"op\":\"sum\",");
     try has(total, "\"aggregate\":{\"op\":\"avg\",");
-    try has(out, "Db.field(Db.read_dec, \"sum\", |punk_c");
+    try has(out, "Db.field(Db.read_dec, \"sum\", |punk_");
     const schema = (punk.schema(arena.allocator(), src, null, &diag) catch |err| {
         std.debug.print("error at {d}:{d}: {s}\n", .{ diag.line, diag.col, diag.message });
         return err;
@@ -3321,8 +3321,8 @@ test "policies: functions of the user and the row are row-level security" {
     const start = std.mem.find(u8, out, "main! = ").?;
     try std.testing.expectEqualStrings(
         \\main! = |u| {
-        \\    punk_user1 = u
-        \\    Db.run_as!([Db.setting_text("punk.user_id", punk_user1.id), Db.setting_bool("punk.user_is_admin", punk_user1.is_admin), Db.setting_int("punk.user_level", punk_user1.level)], Db.all_rows([], "<query IR>", "", Db.field(Db.read_text, "id", |punk_c2| Db.field(Db.read_text, "owner", |punk_c3| Db.field(Db.read_int, "level", |punk_c4| Db.field(Db.read_bool, "public", |punk_c5| Db.field(Db.read_nullable(Db.read_text), "memo", |punk_c6| Db.done({ id: punk_c2, owner: punk_c3, level: punk_c4, public: punk_c5, memo: punk_c6 }))))))))
+        \\    punk_1 = u
+        \\    Db.run_as!([Db.setting_text("punk.user_id", punk_1.id), Db.setting_bool("punk.user_is_admin", punk_1.is_admin), Db.setting_int("punk.user_level", punk_1.level)], Db.all_rows([], "<query IR>", "", Db.field(Db.read_text, "id", |punk_2| Db.field(Db.read_text, "owner", |punk_3| Db.field(Db.read_int, "level", |punk_4| Db.field(Db.read_bool, "public", |punk_5| Db.field(Db.read_nullable(Db.read_text), "memo", |punk_6| Db.done({ id: punk_2, owner: punk_3, level: punk_4, public: punk_5, memo: punk_6 }))))))))
         \\}
         \\
     , out[start..]);
@@ -3332,10 +3332,10 @@ test "policies: functions of the user and the row are row-level security" {
     const tx_start = std.mem.find(u8, tx, "main! = ").?;
     try std.testing.expectEqualStrings(
         \\main! = |u| {
-        \\    punk_user1 = u
-        \\    Db.transaction_as!([Db.setting_text("punk.user_id", punk_user1.id), Db.setting_bool("punk.user_is_admin", punk_user1.is_admin), Db.setting_int("punk.user_level", punk_user1.level)], (|_| {
-        \\        punk_user2 = u
-        \\        Db.run_as!([Db.setting_text("punk.user_id", punk_user2.id), Db.setting_bool("punk.user_is_admin", punk_user2.is_admin), Db.setting_int("punk.user_level", punk_user2.level)], Db.changes([], "<query IR>", ""))
+        \\    punk_1 = u
+        \\    Db.transaction_as!([Db.setting_text("punk.user_id", punk_1.id), Db.setting_bool("punk.user_is_admin", punk_1.is_admin), Db.setting_int("punk.user_level", punk_1.level)], (|_| {
+        \\        punk_2 = u
+        \\        Db.run_as!([Db.setting_text("punk.user_id", punk_2.id), Db.setting_bool("punk.user_is_admin", punk_2.is_admin), Db.setting_int("punk.user_level", punk_2.level)], Db.changes([], "<query IR>", ""))
         \\    }))
         \\}
         \\
@@ -3909,7 +3909,7 @@ test "queries: sorting, take and drop" {
         \\
     );
     try checkQuery("q = links |> Db.sortBy .created |> Db.first\n",
-        \\q = Db.first_row([], "<query IR>", "", Db.field(Db.read_text, "id", |punk_c1| Db.field(Db.read_text, "url", |punk_c2| Db.field(Db.read_int, "created", |punk_c3| Db.field(Db.read_nullable(Db.read_text), "note", |punk_c4| Db.done({ id: punk_c1, url: punk_c2, created: punk_c3, note: punk_c4 }))))))
+        \\q = Db.first_row([], "<query IR>", "", Db.field(Db.read_text, "id", |punk_1| Db.field(Db.read_text, "url", |punk_2| Db.field(Db.read_int, "created", |punk_3| Db.field(Db.read_nullable(Db.read_text), "note", |punk_4| Db.done({ id: punk_1, url: punk_2, created: punk_3, note: punk_4 }))))))
         \\
     );
 }
@@ -3968,7 +3968,7 @@ test "queries: a join is one SQL statement" {
     };
     const start = std.mem.find(u8, out, "q = ").?;
     try std.testing.expectEqualStrings(
-        \\q = |min| Db.all_rows([Db.param_text(min)], "<query IR>", "", Db.field(Db.read_text, "url", |punk_c1| Db.field(Db.read_text, "name", |punk_c2| Db.done({ url: punk_c1, name: punk_c2 }))))
+        \\q = |min| Db.all_rows([Db.param_text(min)], "<query IR>", "", Db.field(Db.read_text, "url", |punk_1| Db.field(Db.read_text, "name", |punk_2| Db.done({ url: punk_1, name: punk_2 }))))
         \\
     , out[start..]);
 }
@@ -4039,7 +4039,7 @@ test "queries: a left join gives the other row as a Maybe" {
     );
     defer std.testing.allocator.free(out);
     try std.testing.expectEqualStrings(
-        \\q = Db.all_rows([], "<query IR>", "", Db.field(Db.read_text, "url", |punk_c1| Db.field(Db.read_nullable(Db.read_text), "name", |punk_c2| Db.done({ url: punk_c1, name: punk_c2 }))))
+        \\q = Db.all_rows([], "<query IR>", "", Db.field(Db.read_text, "url", |punk_1| Db.field(Db.read_nullable(Db.read_text), "name", |punk_2| Db.done({ url: punk_1, name: punk_2 }))))
         \\
     , out);
 }
@@ -4057,7 +4057,7 @@ test "queries: groupBy with count, sum, min, max and avg" {
     );
     defer std.testing.allocator.free(out);
     try std.testing.expectEqualStrings(
-        \\q = |host| Db.all_rows([Db.param_text(host)], "<query IR>", "", Db.field(Db.read_text, "owner", |punk_c1| Db.field(Db.read_int, "n", |punk_c2| Db.field(Db.read_text, "first", |punk_c3| Db.done({ owner: punk_c1, n: punk_c2, first: punk_c3 })))))
+        \\q = |host| Db.all_rows([Db.param_text(host)], "<query IR>", "", Db.field(Db.read_text, "owner", |punk_1| Db.field(Db.read_int, "n", |punk_2| Db.field(Db.read_text, "first", |punk_3| Db.done({ owner: punk_1, n: punk_2, first: punk_3 })))))
         \\
     , out);
 }
@@ -4078,7 +4078,7 @@ test "queries: groupBy on a join, and filters of groups (HAVING)" {
     );
     defer std.testing.allocator.free(out);
     try std.testing.expectEqualStrings(
-        \\q = |least| Db.all_rows([Db.param_int(least), Db.param_text("root"), Db.param_text("x")], "<query IR>", "", Db.field(Db.read_text, "name", |punk_c1| Db.field(Db.read_int, "n", |punk_c2| Db.field(Db.read_text, "last", |punk_c3| Db.done({ name: punk_c1, n: punk_c2, last: punk_c3 })))))
+        \\q = |least| Db.all_rows([Db.param_int(least), Db.param_text("root"), Db.param_text("x")], "<query IR>", "", Db.field(Db.read_text, "name", |punk_1| Db.field(Db.read_int, "n", |punk_2| Db.field(Db.read_text, "last", |punk_3| Db.done({ name: punk_1, n: punk_2, last: punk_3 })))))
         \\
     , out);
 }
@@ -4181,7 +4181,7 @@ test "packages: capitalized names in the app header and the imports" {
         \\
         \\Activity := [].{
         \\    title_field : D.Decoder(a) -> D.Decoder(a)
-        \\    title_field = |punk_a1| D.field("title", punk_a1)
+        \\    title_field = |punk_1| D.field("title", punk_1)
         \\}
         \\
     , out);
@@ -4224,8 +4224,8 @@ test "a tag with arguments, used as a value, is a function" {
         \\applied = Loaded (Ok "a")
     , &diag);
     const tail =
-        \\reading = File.read("x", |punk_t1| Loaded(punk_t1))
-        \\moves = List.map2(xs, ys, |punk_t1, punk_t2| Moved(punk_t1, punk_t2))
+        \\reading = File.read("x", |punk_14| Loaded(punk_14))
+        \\moves = List.map2(xs, ys, |punk_15, punk_16| Moved(punk_15, punk_16))
         \\tick = Cmd.after(100, Tick)
         \\applied = Loaded(Ok("a"))
         \\
@@ -5539,7 +5539,7 @@ test "packages: nested public modules, collision-free bindings, interface lookup
     try std.testing.expect(std.mem.find(u8, consumer_roc, "import library.A_uB__Util as Util") != null);
     try std.testing.expect(std.mem.find(u8, consumer_roc, "use_both : DG.GreetingAlias, AG.GreetingAlias -> Str") != null);
     // Partial application of `DG.format "hi"` proves the interface was loaded from `Domain/Greeting.punk`.
-    try std.testing.expect(std.mem.find(u8, consumer_roc, "|punk_a1| DG.format(\"hi\", punk_a1)") != null);
+    try std.testing.expect(std.mem.find(u8, consumer_roc, "|punk_1| DG.format(\"hi\", punk_1)") != null);
 
     // Manifest-backed app entrypoint (`module Main exposing (main!)` + `app/punk.toml` [packages]).
     const manifest_app_src =
@@ -7527,7 +7527,7 @@ test "a short punk.toml: defaults and bundled packages (ADR 0029 section 6, #389
 
 test "builtins: every member is known, and an unknown one is P702 (ADR 0029 section 2, #406)" {
     // A member of a number module keeps Roc's order and can be partially applied.
-    try check("f = U64.toStr 3\ng = List.map (U64.pow 2) [ 1, 2 ]\n", "f = U64.to_str(3)\ng = List.map([1, 2], |punk_a1| U64.pow(2, punk_a1))\n");
+    try check("f = U64.toStr 3\ng = List.map (U64.pow 2) [ 1, 2 ]\n", "f = U64.to_str(3)\ng = List.map([1, 2], |punk_1| U64.pow(2, punk_1))\n");
     // A name the builtin module doesn't have is punk's error, not Roc's.
     try checkWithError("f = U64.toText 3\n", 1, "U64 has no toText");
     try checkWithError("f = List.indexed [ 1 ]\n", 1, "List has no indexed");
@@ -7657,7 +7657,7 @@ test "a tag given fewer values than it takes is a closure (#413)" {
     const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
     const app = "app [main!] { pf: platform \"p.roc\" }\n\nimport Msgs exposing (Msg(..))\nimport Msgs as M\n\ntype Setting\n    = Set Str Int\n\nsetters : List (Int -> Setting)\nsetters =\n    [ Set \"a\", Set \"b\" ]\n\nright : Int -> Msg\nright =\n    Moved 1\n\nup : Int -> Msg\nup =\n    M.Moved 0\n\nfull : Msg\nfull =\n    Moved 1 2\n\nover =\n    Moved 1 2 3\n";
     const out = try mod.toRocWith(a, "app/main.punk", app, reader);
-    inline for (.{ "setters = [|punk_a1| Set(\"a\", punk_a1), |punk_a2| Set(\"b\", punk_a2)]", "right = |punk_a3| Moved(1, punk_a3)", "up = |punk_a4| M.Msg.Moved(0, punk_a4)", "full = Moved(1, 2)", "over = Moved(1, 2)(3)" }) |part| {
+    inline for (.{ "setters = [|punk_11| Set(\"a\", punk_11), |punk_12| Set(\"b\", punk_12)]", "right = |punk_13| Moved(1, punk_13)", "up = |punk_14| M.Msg.Moved(0, punk_14)", "full = Moved(1, 2)", "over = Moved(1, 2)(3)" }) |part| {
         if (std.mem.find(u8, out, part) == null) {
             std.debug.print("missing:\n{s}\nin:\n{s}\n", .{ part, out });
             return error.TestUnexpectedResult;
@@ -7676,9 +7676,9 @@ test "Just, Ok and Err as functions, by symbol (#575)" {
     const header = "app [main!] { pf: platform \"p.roc\" }\n\n";
     const app = header ++ "justs =\n    List.map Just [ 1 ]\n\noks =\n    [ 1 ] |> List.map Ok\n\nerrs =\n    List.map Err [ 1 ]\n\nfull =\n    Just (Ok 1)\n\nunit =\n    Ok ()\n";
     const out = try mod.toRocWith(a, "app/main.punk", app, reader);
-    try expectHas(out, "justs = List.map([1], |punk_t1| Just(punk_t1))");
-    try expectHas(out, "List.map([1], |punk_t1| Ok(punk_t1))");
-    try expectHas(out, "errs = List.map([1], |punk_t1| Err(punk_t1))");
+    try expectHas(out, "justs = List.map([1], |punk_1| Just(punk_1))");
+    try expectHas(out, "List.map([1], |punk_2| Ok(punk_2))");
+    try expectHas(out, "errs = List.map([1], |punk_3| Err(punk_3))");
     try expectHas(out, "full = Just(Ok(1))");
     try expectHas(out, "unit = Ok({})");
     // A type's own `Ok` without a value stays that, declared here or
@@ -7719,8 +7719,8 @@ test "modules: an imported tag passed as a function (ADR 0029, #343)" {
     }.f;
     const app = "app [main!] { pf: platform \"p.roc\" }\n\nimport Msgs exposing (Msg(..))\nimport Msgs as M\n\nkeys : List Msg\nkeys =\n    List.map Pressed [ 1, 2 ]\n\nmoves : List (Int -> Msg)\nmoves =\n    List.map M.Moved [ 1, 2 ]\n\nquit : Msg\nquit =\n    Quit\n";
     const out = try mod.toRocWith(a, "app/main.punk", app, reader);
-    try has(out, "List.map([1, 2], |punk_t1| Pressed(punk_t1))");
-    try has(out, "List.map([1, 2], |punk_t1, punk_t2| M.Msg.Moved(punk_t1, punk_t2))");
+    try has(out, "List.map([1, 2], |punk_1| Pressed(punk_1))");
+    try has(out, "List.map([1, 2], |punk_2, punk_3| M.Msg.Moved(punk_2, punk_3))");
     try has(out, "quit = Quit\n");
 }
 
@@ -7771,8 +7771,8 @@ test "arity from types: wrap and call in steps (#432)" {
     try expectHas(off, "List.map([1, 2, 3], add)");
     try expectHas(off, "apply(add, 1)(2)");
     // With them: `add` wrapped to the one parameter the place expects.
-    try expectHas(on, "List.map([1, 2, 3], |punk_w1| |punk_w2| add(punk_w1, punk_w2))");
-    try expectHas(on, "apply(|punk_w3| |punk_w4| add(punk_w3, punk_w4), 1)(2)");
+    try expectHas(on, "List.map([1, 2, 3], |punk_1| |punk_2| add(punk_1, punk_2))");
+    try expectHas(on, "apply(|punk_3| |punk_4| add(punk_3, punk_4), 1)(2)");
     const src2 =
         \\module M exposing (user)
         \\
@@ -7796,7 +7796,7 @@ test "arity from types: wrap and call in steps (#432)" {
     ;
     // A function in a Maybe, as an andMap pipeline applies it.
     try expectHas(try translateTyped(a, src2, false), "Just(make_user)");
-    try expectHas(try translateTyped(a, src2, true), "Just(|punk_w1| |punk_w2| make_user(punk_w1, punk_w2))");
+    try expectHas(try translateTyped(a, src2, true), "Just(|punk_1| |punk_2| make_user(punk_1, punk_2))");
     // A type error anywhere: nothing changes, and Roc reports it.
     const bad = "module M exposing (oops)\n\nadd : I64 -> I64 -> I64\nadd x y =\n    x + y\n\nadders =\n    List.map add [ 1, 2, 3 ]\n\noops : I64\noops =\n    1 + \"a\"\n";
     try std.testing.expectEqualStrings(try translateTyped(a, bad, false), try translateTyped(a, bad, true));
@@ -7840,7 +7840,7 @@ test "arity from types doesn't depend on the order of the definitions (#432)" {
         \\
     ;
     const want = try translateShuffled(a, src, true, 0);
-    try expectHas(want, "List.map([1, 2, 3], |punk_w");
+    try expectHas(want, "List.map([1, 2, 3], |punk_");
     var seed: u64 = 1;
     while (seed <= 32) : (seed += 1) {
         try std.testing.expectEqualStrings(want, try translateShuffled(a, src, true, seed));
@@ -8078,7 +8078,7 @@ test "a column named as a word Roc reserves keeps its name in SQL" {
         return err;
     };
     // Roc's field is `match_`, the column stays `match`.
-    try std.testing.expect(std.mem.find(u8, out, "\"<query IR>\", \"\", Q.field(Q.read_text, \"name\", |punk_c1| Q.field(Q.read_text, \"match\", |punk_c2| Q.done({ name: punk_c1, match_: punk_c2 })))") != null);
+    try std.testing.expect(std.mem.find(u8, out, "\"<query IR>\", \"\", Q.field(Q.read_text, \"name\", |punk_1| Q.field(Q.read_text, \"match\", |punk_2| Q.done({ name: punk_1, match_: punk_2 })))") != null);
     try std.testing.expect(std.mem.find(u8, out, "Dep : { name : Str, match_ : Str }") != null);
     const s1 = try schemaOf(a, v1, null);
     try std.testing.expect(std.mem.find(u8, s1, "    match text NOT NULL\n") != null);
@@ -8231,10 +8231,10 @@ test "constraints: custom type compare, Basics.compare, and P106 for isEq/toHash
         \\
     ;
     const version_roc = try punk.translate(a, version_src, &diag);
-    try std.testing.expect(std.mem.find(u8, version_roc, "is_lt = |punk_x, punk_y| match compare(punk_x, punk_y) { LT => True, _ => False }") != null);
-    try std.testing.expect(std.mem.find(u8, version_roc, "is_lte = |punk_x, punk_y| match compare(punk_x, punk_y) { GT => False, _ => True }") != null);
-    try std.testing.expect(std.mem.find(u8, version_roc, "is_gt = |punk_x, punk_y| match compare(punk_x, punk_y) { GT => True, _ => False }") != null);
-    try std.testing.expect(std.mem.find(u8, version_roc, "is_gte = |punk_x, punk_y| match compare(punk_x, punk_y) { LT => False, _ => True }") != null);
+    try std.testing.expect(std.mem.find(u8, version_roc, "is_lt = |punk_11, punk_12| match compare(punk_11, punk_12) { LT => True, _ => False }") != null);
+    try std.testing.expect(std.mem.find(u8, version_roc, "is_lte = |punk_13, punk_14| match compare(punk_13, punk_14) { GT => False, _ => True }") != null);
+    try std.testing.expect(std.mem.find(u8, version_roc, "is_gt = |punk_15, punk_16| match compare(punk_15, punk_16) { GT => True, _ => False }") != null);
+    try std.testing.expect(std.mem.find(u8, version_roc, "is_gte = |punk_17, punk_18| match compare(punk_17, punk_18) { LT => False, _ => True }") != null);
     try std.testing.expect(std.mem.find(u8, version_roc, "punk_compare(major_a, major_b)") != null);
 
     // Non-own custom type in a module also gets comparison methods when compare is exposed.
@@ -8251,7 +8251,7 @@ test "constraints: custom type compare, Basics.compare, and P106 for isEq/toHash
         \\
     ;
     const priority_roc = try punk.translate(a, priority_src, &diag);
-    try std.testing.expect(std.mem.find(u8, priority_roc, "is_lt = |punk_x, punk_y| match compare(punk_x, punk_y)") != null);
+    try std.testing.expect(std.mem.find(u8, priority_roc, "is_lt = |punk_5, punk_6| match compare(punk_5, punk_6)") != null);
 
     // Private (unexposed) compare does NOT emit comparison methods.
     const private_src =
@@ -8582,4 +8582,206 @@ test "capabilities: invalid manifest is reported as P502 before P201 on unannota
     try std.testing.expect(std.mem.find(u8, diag.message, "punk.toml, line 5:") != null);
     try std.testing.expect(std.mem.find(u8, diag.message, "P201") == null);
 }
+
+test "translator templates have no hard-coded binder names outside Emitter.freshName (#616)" {
+    const elm = @import("elm.zig");
+    const numbers = @import("numbers.zig");
+
+    const Check = struct {
+        fn checkParamList(helper_name: []const u8, slice: []const u8) !void {
+            var i: usize = 0;
+            while (i < slice.len) {
+                const c = slice[i];
+                if (c == ' ' or c == ',' or c == '(' or c == ')' or c == '_') {
+                    i += 1;
+                    continue;
+                }
+                if (c == '$' and i + 1 < slice.len and std.ascii.isDigit(slice[i + 1])) {
+                    i += 2;
+                    continue;
+                }
+                std.debug.print("hard-coded lambda binder in helper {s}: |{s}|\n", .{ helper_name, slice });
+                return error.TestUnexpectedResult;
+            }
+        }
+
+        fn checkPattern(helper_name: []const u8, pat: []const u8) !void {
+            var i: usize = 0;
+            while (i < pat.len) {
+                const c = pat[i];
+                if (c == ' ' or c == ',' or c == '(' or c == ')' or c == '_') {
+                    i += 1;
+                    continue;
+                }
+                if (c == '$' and i + 1 < pat.len and std.ascii.isDigit(pat[i + 1])) {
+                    i += 2;
+                    continue;
+                }
+                if (std.ascii.isUpper(c)) {
+                    i += 1;
+                    while (i < pat.len and (std.ascii.isAlphanumeric(pat[i]) or pat[i] == '_')) i += 1;
+                    continue;
+                }
+                std.debug.print("hard-coded match binder in helper {s}: {s}\n", .{ helper_name, pat });
+                return error.TestUnexpectedResult;
+            }
+        }
+
+        fn checkExpr(helper_name: []const u8, body: []const u8) !void {
+            var i: usize = 0;
+            while (i < body.len) {
+                if (body[i] == '"') {
+                    i += 1;
+                    while (i < body.len and body[i] != '"') : (i += 1) {
+                        if (body[i] == '\\' and i + 1 < body.len) i += 1;
+                    }
+                    if (i < body.len) i += 1;
+                    continue;
+                }
+                if (body[i] == '|') {
+                    const start = i + 1;
+                    var j = start;
+                    while (j < body.len and body[j] != '|') : (j += 1) {}
+                    try std.testing.expect(j < body.len);
+                    try checkParamList(helper_name, body[start..j]);
+                    i = j + 1;
+                    continue;
+                }
+                if (std.mem.startsWith(u8, body[i..], "match ") and (i == 0 or !(std.ascii.isAlphanumeric(body[i - 1]) or body[i - 1] == '_'))) {
+                    // Find opening `{` of match arms (outside strings/parens).
+                    var j = i + "match ".len;
+                    var pdepth: usize = 0;
+                    while (j < body.len) : (j += 1) {
+                        if (body[j] == '(') pdepth += 1 else if (body[j] == ')' and pdepth > 0) pdepth -= 1 else if (body[j] == '{' and pdepth == 0) break;
+                    }
+                    try std.testing.expect(j < body.len and body[j] == '{');
+                    // Check the subject expression for any nested lambdas/matches.
+                    try checkExpr(helper_name, body[i + "match ".len .. j]);
+                    // Find matching `}` of the match block.
+                    var k = j + 1;
+                    var bdepth: usize = 1;
+                    while (k < body.len and bdepth > 0) : (k += 1) {
+                        if (body[k] == '"') {
+                            k += 1;
+                            while (k < body.len and body[k] != '"') : (k += 1) {
+                                if (body[k] == '\\' and k + 1 < body.len) k += 1;
+                            }
+                        } else if (body[k] == '{') {
+                            bdepth += 1;
+                        } else if (body[k] == '}') {
+                            bdepth -= 1;
+                        }
+                    }
+                    try std.testing.expectEqual(@as(usize, 0), bdepth);
+                    const arms = body[j + 1 .. k - 1];
+                    var pos: usize = 0;
+                    while (pos < arms.len) {
+                        while (pos < arms.len and (arms[pos] == ' ' or arms[pos] == ',')) : (pos += 1) {}
+                        if (pos >= arms.len) break;
+                        const arrow = std.mem.findPos(u8, arms, pos, "=>") orelse {
+                            std.debug.print("malformed match arm in helper {s}: {s}\n", .{ helper_name, arms[pos..] });
+                            return error.TestUnexpectedResult;
+                        };
+                        try checkPattern(helper_name, arms[pos..arrow]);
+                        var end = arrow + 2;
+                        var d_brace: usize = 0;
+                        var d_paren: usize = 0;
+                        var d_brack: usize = 0;
+                        while (end < arms.len) : (end += 1) {
+                            const ch = arms[end];
+                            if (ch == '"') {
+                                end += 1;
+                                while (end < arms.len and arms[end] != '"') : (end += 1) {
+                                    if (arms[end] == '\\' and end + 1 < arms.len) end += 1;
+                                }
+                            } else if (ch == '{') {
+                                d_brace += 1;
+                            } else if (ch == '}') {
+                                d_brace -= 1;
+                            } else if (ch == '(') {
+                                d_paren += 1;
+                            } else if (ch == ')') {
+                                d_paren -= 1;
+                            } else if (ch == '[') {
+                                d_brack += 1;
+                            } else if (ch == ']') {
+                                d_brack -= 1;
+                            } else if (ch == ',' and d_brace == 0 and d_paren == 0 and d_brack == 0) {
+                                break;
+                            }
+                        }
+                        try checkExpr(helper_name, arms[arrow + 2 .. end]);
+                        pos = if (end < arms.len) end + 1 else end;
+                    }
+                    i = k;
+                    continue;
+                }
+                i += 1;
+            }
+        }
+
+        fn checkHelper(h: elm.Helper) !void {
+            if (h.def.len > 0) {
+                try std.testing.expect(std.mem.startsWith(u8, h.def, h.name));
+                try std.testing.expect(std.mem.startsWith(u8, h.def[h.name.len..], " = "));
+                try checkExpr(h.name, h.def[h.name.len + 3 ..]);
+            }
+            if (h.tmpl) |tmpl| try checkExpr(h.name, tmpl);
+        }
+
+        fn checkSourceStrings(file_name: []const u8, src: []const u8, want_fresh_increments: usize) !void {
+            var fresh_inc: usize = 0;
+            var lines = std.mem.splitScalar(u8, src, '\n');
+            var line_no: usize = 0;
+            while (lines.next()) |raw_line| {
+                line_no += 1;
+                const line = if (std.mem.find(u8, raw_line, "//")) |c| raw_line[0..c] else raw_line;
+                if (std.mem.find(u8, line, ".fresh +=") != null) fresh_inc += 1;
+                // Scan Zig string literals on the line for hard-coded Roc binders like `|x|` or `(punk_w) =>`.
+                var i: usize = 0;
+                while (i < line.len) : (i += 1) {
+                    if (line[i] != '"') continue;
+                    const start = i + 1;
+                    i += 1;
+                    while (i < line.len and line[i] != '"') : (i += 1) {
+                        if (line[i] == '\\' and i + 1 < line.len) i += 1;
+                    }
+                    const lit = line[start..@min(i, line.len)];
+                    // Reject `|<lower>...` (hard-coded Roc lambda param) inside emitted Roc literals.
+                    var k: usize = 0;
+                    while (k + 1 < lit.len) : (k += 1) {
+                        if (lit[k] == '|' and std.ascii.isLower(lit[k + 1])) {
+                            std.debug.print("{s}:{d}: hard-coded lambda binder in string literal \"{s}\"\n", .{ file_name, line_no, lit });
+                            return error.TestUnexpectedResult;
+                        }
+                        if (lit[k] == '(' and std.ascii.isLower(lit[k + 1])) {
+                            var end = k + 1;
+                            while (end < lit.len and (std.ascii.isAlphanumeric(lit[end]) or lit[end] == '_')) : (end += 1) {}
+                            if (end < lit.len and lit[end] == ')' and std.mem.startsWith(u8, lit[end + 1 ..], " =>")) {
+                                std.debug.print("{s}:{d}: hard-coded match binder in string literal \"{s}\"\n", .{ file_name, line_no, lit });
+                                return error.TestUnexpectedResult;
+                            }
+                        }
+                    }
+                }
+            }
+            if (fresh_inc != want_fresh_increments) {
+                std.debug.print("{s}: expected {d} `.fresh +=` sites, found {d} (all generated names must go through Emitter.freshName)\n", .{ file_name, want_fresh_increments, fresh_inc });
+                return error.TestUnexpectedResult;
+            }
+        }
+    };
+
+    const elm_pub, const elm_int = elm.ownHelpers();
+    for (elm_pub) |h| try Check.checkHelper(h);
+    for (elm_int) |h| try Check.checkHelper(h);
+    const num_ops, const num_named, const num_widths = numbers.ownHelpers();
+    for (num_ops) |h| try Check.checkHelper(h);
+    for (num_named) |h| try Check.checkHelper(h);
+    for (num_widths) |h| try Check.checkHelper(h);
+
+    try Check.checkSourceStrings("src/punk/translate.zig", @embedFile("translate.zig"), 1);
+    try Check.checkSourceStrings("src/punk/query.zig", @embedFile("query.zig"), 0);
+}
+
 

@@ -1234,7 +1234,7 @@ const FakeFs = struct {
     fn platform(_: ?*anyopaque, arena: Allocator, app_path: []const u8, kind: platforms.Kind, name: []const u8) ?[]const u8 {
         const known: []const []const u8 = switch (kind) {
             .platform => &.{ "server", "browser", "cli" },
-            .package => &.{"json"},
+            .package => &platforms.bundled_packages,
         };
         for (known) |k| {
             if (std.mem.eql(u8, k, name)) {
@@ -1376,16 +1376,20 @@ test "workspace: negative validation rules (P801-P805)" {
         };
         try expectProblem(&fs, "P801", "/ws/apps/sub/punk.toml", 1, "nested workspace");
     }
-    // Bundled name collision (libs/json) reported at root manifest (P801).
-    {
+    // Bundled name collisions (libs/json, libs/markdown) reported at root manifest (P801).
+    for (platforms.bundled_packages) |bundled| {
+        const lib_toml = try std.fmt.allocPrint(std.testing.allocator, "/ws/libs/{s}/punk.toml", .{bundled});
+        defer std.testing.allocator.free(lib_toml);
+        const needle = try std.fmt.allocPrint(std.testing.allocator, "collides with bundled package \"{s}\"", .{bundled});
+        defer std.testing.allocator.free(needle);
         var fs: FakeFs = .{
             .files = &.{
                 .{ .path = "/ws/punk.toml", .content = "[workspace]\npunk = \"v0.1.12\"\nmembers = []\n" },
-                .{ .path = "/ws/libs/json/punk.toml", .content = "[package]\nexposes = [\"Json\"]\n" },
+                .{ .path = lib_toml, .content = "[package]\nexposes = [\"Pkg\"]\n" },
             },
-            .dirs = &.{.{ .dir = "/ws/libs", .entries = &.{"json"} }},
+            .dirs = &.{.{ .dir = "/ws/libs", .entries = &.{bundled} }},
         };
-        try expectProblem(&fs, "P801", "/ws/punk.toml", 1, "collides with bundled package \"json\"");
+        try expectProblem(&fs, "P801", "/ws/punk.toml", 1, needle);
     }
     // Member with both [app] and [package] (P801).
     {
@@ -1427,7 +1431,17 @@ test "workspace: negative validation rules (P801-P805)" {
             },
             .dirs = &.{.{ .dir = "/ws/libs", .entries = &.{"contract"} }},
         };
-        try expectProblem(&fs, "P803", "/ws/apps/a/punk.toml", 5, "Did you mean \"contract\"?");
+        try expectProblem(&fs, "P803", "/ws/apps/a/punk.toml", 5, "bundled: json, markdown; workspace libraries: contract). Did you mean \"contract\"?");
+    }
+    // Close-name hint works for bundled markdown too (P803).
+    {
+        var fs: FakeFs = .{
+            .files = &.{
+                .{ .path = "/ws/punk.toml", .content = "[workspace]\npunk = \"v0.1.12\"\nmembers = [\"apps/a\"]\n" },
+                .{ .path = "/ws/apps/a/punk.toml", .content = "[app]\nplatform = \"browser\"\n\n[packages]\nMarkdown = \"markdow\"\n" },
+            },
+        };
+        try expectProblem(&fs, "P803", "/ws/apps/a/punk.toml", 5, "Did you mean \"markdown\"?");
     }
     // Dependency on an app member (P803).
     {
@@ -1715,4 +1729,48 @@ test "workspace: localLibraries returns transitive libs only and skips unused li
     const empty_libs = try localLibrariesForManifest(ws, "/ws/apps/bare", "/ws/apps/bare/punk.toml", no_libs_manifest, reader, a);
     try std.testing.expectEqual(@as(usize, 0), empty_libs.len);
 }
+
+test "workspace: members can use bundled markdown without making it implicit" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var fs: FakeFs = .{
+        .files = &.{
+            .{ .path = "/ws/punk.toml", .content = "[workspace]\npunk = \"v0.1.12\"\nmembers = [\"apps/blog\", \"apps/plain\"]\n" },
+            .{ .path = "/ws/apps/blog/punk.toml", .content = "[app]\nplatform = \"browser\"\n\n[packages]\nMarkdown = \"markdown\"\n" },
+            .{ .path = "/ws/apps/plain/punk.toml", .content = "[app]\nplatform = \"browser\"\n" },
+            .{ .path = "/ws/libs/posts/punk.toml", .content = "[package]\nsource-dir = \"src\"\nexposes = [\"Post\"]\n\n[packages]\nMarkdown = \"markdown\"\n" },
+            .{ .path = "/ws/libs/posts/src/Post.punk", .content = "module Post exposing (title)\n\ntitle = \"hi\"\n" },
+        },
+        .dirs = &.{
+            .{ .dir = "/ws/libs", .entries = &.{"posts"} },
+            .{ .dir = "/ws/libs/posts/src", .entries = &.{"Post.punk"} },
+        },
+    };
+    const reader = fs.reader();
+    const ws = (try load(a, .{ .dir = "/ws", .text = fs.files[0].content }, reader)).workspace;
+
+    // App declaring Markdown gets explicit markdown + implicit json.
+    const blog = ws.findMemberByRealDir("/ws/apps/blog").?;
+    try std.testing.expectEqual(@as(usize, 2), blog.deps.len);
+    try std.testing.expectEqualStrings("Markdown", blog.deps[0].name);
+    try std.testing.expectEqual(DepKind.bundled, blog.deps[0].kind);
+    try std.testing.expectEqualStrings("markdown", blog.deps[0].target);
+    try std.testing.expect(!blog.deps[0].implicit);
+    try std.testing.expectEqualStrings("Json", blog.deps[1].name);
+    try std.testing.expect(blog.deps[1].implicit);
+
+    // App not declaring Markdown gets only implicit json.
+    const plain = ws.findMemberByRealDir("/ws/apps/plain").?;
+    try std.testing.expectEqual(@as(usize, 1), plain.deps.len);
+    try std.testing.expectEqualStrings("Json", plain.deps[0].name);
+    try std.testing.expect(plain.deps[0].implicit);
+
+    // Library declaring Markdown resolves its virtual main.roc to packages/markdown/main.roc.
+    const posts = ws.findLibraryByName("posts").?;
+    const vmain = try ws.virtualPackageMain(a, reader, posts);
+    try std.testing.expect(std.mem.find(u8, vmain, "package [Post] { markdown: \"") != null);
+    try std.testing.expect(std.mem.find(u8, vmain, "packages/markdown/main.roc\"") != null);
+}
+
 

@@ -97,7 +97,7 @@ secret-bundle fetch feeding headers into configuration. Existing loader tests
 iterate the forbidden keys to prove header rejection on `-append`. Run them
 with `cargo test --locked --manifest-path platforms/server/host/Cargo.toml`.
 
-Generated hosts require v0.1.14 or newer. The project commands, container
+Generated hosts require v0.1.13 or newer. The project commands, container
 builds and unikernel script select the feature from the declared manifest.
 All five host names are refused in app `SETTINGS` even with the feature off.
 A declared opt-in without the feature fails the build or startup closed; a compiled feature

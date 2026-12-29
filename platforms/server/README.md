@@ -768,7 +768,7 @@ The feature alone cannot enable export without that declaration. See
 [ADR 0031](../../docs/adr/0031-host-level-opentelemetry.md) and
 [host startup details](host/telemetry-startup.md). Database/outbound child spans
 and remaining acceptance work still follow in [#331](https://github.com/eelcoh/punk/issues/331).
-Hosts from before v0.1.14 need a fresh `.punk/host` from `punk new`, preserving
+Hosts from before v0.1.13 need a fresh `.punk/host` from `punk new`, preserving
 reviewed app-specific changes; adding a Cargo feature to an old host is not
 sufficient wiring.
 

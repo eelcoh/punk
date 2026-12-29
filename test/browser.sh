@@ -65,6 +65,7 @@ build test/browser/nav nav
 build test/browser/storage storage
 build test/browser/fonts fonts
 build test/browser/links links
+build test/browser/root-height root-height
 # Images from the page's own origin ([assets]) and nowhere else (#364).
 grep -q "img-src 'self';" "$work/fonts/build/index.html" || fail "the fonts fixture's page doesn't allow img-src 'self' only"
 build examples/markdown-preview markdown
@@ -119,6 +120,7 @@ cp "$work/dialogs/build/app.wasm" "$site/dialogs.wasm"
 cp "$work/nav/build/app.wasm" "$site/nav.wasm"
 cp "$work/storage/build/app.wasm" "$site/storage.wasm"
 cp "$work/markdown/build/app.wasm" "$site/markdown.wasm"
+cp "$work/root-height/build/app.wasm" "$site/root-height.wasm"
 grep -q 'storage: "punk:storage:"' "$work/storage/build/start.mjs" || fail "the storage fixture's start.mjs doesn't pass its prefix"
 grep -q "storage: null" "$work/counter/build/start.mjs" || fail "an app without storage = true gets a prefix in start.mjs"
 cp "$work/form/build/app.wasm" "$site/form.wasm"
@@ -209,7 +211,7 @@ case "$verdict" in
     *) fail "an inline <style> should be a style-src violation: $verdict" ;;
 esac
 
-for suite in basic form reorder dialogs inputs nested-edit layout text-inputs styling storage markdown; do
+for suite in basic form reorder dialogs inputs nested-edit layout text-inputs styling storage markdown root-height; do
     verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/page.html?suite=$suite" "$work/profile-$suite" 2> "$work/console.log") ||
         fail "$suite: $verdict
 $(cat "$work/console.log")"

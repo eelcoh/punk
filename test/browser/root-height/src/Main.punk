@@ -1,0 +1,152 @@
+module Main exposing (Model, Msg, main)
+
+import Platform.Background as Background
+import Platform.Cmd as Cmd
+import Platform.Element as Element exposing [Element]
+import Platform.Input as Input
+import Platform.Sub as Sub
+
+
+{-| Fixture for #605: `height fill` at the root grows with long content so a
+root background covers the whole page, fills at least the window when short,
+and keeps a bounded window height when the frame contains `scrollbarY`.
+-}
+type Mode
+    = LongPage
+    | NestedFill
+    | ShortPage
+    | ScrollList
+
+
+type alias Model =
+    Mode
+
+
+type Msg
+    = Show Mode
+
+
+main =
+    { init = init
+    , update = update
+    , view = view
+    , subscriptions = fn _ = Sub.none
+    }
+
+
+init : (Model, Cmd Msg)
+init =
+    (LongPage, Cmd.none)
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg _ =
+    case msg of
+        Show mode ->
+            (mode, Cmd.none)
+
+
+view : Model -> Element Msg
+view mode =
+    dark =
+        Element.rgb255 20 24 32
+
+    case mode of
+        LongPage ->
+            Element.el
+                [ Element.width Element.fill
+                , Element.height Element.fill
+                , Background.color dark
+                , Element.id "root"
+                ]
+                (Element.column [] ([controls] ++ rows))
+
+        NestedFill ->
+            Element.el
+                [ Element.width Element.fill
+                , Element.height Element.fill
+                , Background.color dark
+                , Element.id "root"
+                ]
+                (Element.column
+                    [ Element.width Element.fill
+                    , Element.height Element.fill
+                    , Element.id "inner"
+                    ]
+                    ([controls] ++ rows ++ [footer])
+                )
+
+        ShortPage ->
+            Element.el
+                [ Element.width Element.fill
+                , Element.height Element.fill
+                , Background.color dark
+                , Element.id "root"
+                ]
+                (Element.column
+                    [ Element.width Element.fill
+                    , Element.height Element.fill
+                    ]
+                    [ controls
+                    , Element.text "Short page"
+                    , footer
+                    ]
+                )
+
+        ScrollList ->
+            Element.column
+                [ Element.width Element.fill
+                , Element.height Element.fill
+                , Background.color dark
+                , Element.id "root"
+                ]
+                [ controls
+                , Element.column
+                    [ Element.width Element.fill
+                    , Element.height Element.fill
+                    , Element.scrollbarY
+                    , Element.id "scroll"
+                    ]
+                    rows
+                ]
+
+
+controls : Element Msg
+controls =
+    Element.row [Element.spacing 8]
+        [ modeButton "mode-long" "Long" LongPage
+        , modeButton "mode-nested" "Nested" NestedFill
+        , modeButton "mode-short" "Short" ShortPage
+        , modeButton "mode-scroll" "Scroll" ScrollList
+        ]
+
+
+modeButton : Str -> Str -> Mode -> Element Msg
+modeButton name label mode =
+    Input.button [Element.id name]
+        { onPress = Just (Show mode)
+        , label = Element.text label
+        }
+
+
+footer : Element Msg
+footer =
+    Element.el [Element.alignBottom, Element.id "footer"]
+        (Element.text "Footer")
+
+
+rows : List (Element Msg)
+rows =
+    List.map row (List.range 1 80)
+
+
+row : Int -> Element Msg
+row n =
+    attrs =
+        if n == 80 then
+            [Element.height (Element.px 30), Element.id "last-row"]
+
+        else
+            [Element.height (Element.px 30)]
+
+    Element.el attrs (Element.text "Row ${String.fromInt n}")

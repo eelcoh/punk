@@ -1,7 +1,7 @@
 # ADR 0030: Browser Effects: HTTP as RemoteData, Fragment Routes, Storage, Scroll
 
 - **Status**: Accepted (2026-12-25)
-- **Amended**: The size of the window (proposed 2026-12-29, [#604](https://github.com/eelcoh/punk/issues/604)), see [Amendment: the size of the window](#amendment-the-size-of-the-window)
+- **Amended**: The size of the window (accepted 2026-12-29, [#604](https://github.com/eelcoh/punk/issues/604)), see [Amendment: the size of the window](#amendment-the-size-of-the-window)
 - **Context**: [#363](https://github.com/eelcoh/punk/issues/363) (this ADR), [#297](https://github.com/eelcoh/punk/issues/297) (the browser platform), the voetbalpool port (gap inventory, 2026-12-22)
 - **Related**: [ADR 0007](0007-browser-webassembly.md) (the browser platform and its capabilities), [ADR 0027](0027-shared-element-ui-layer.md) (`Element` + TEA, the web injection rules), [ADR 0028](0028-tui-host-commands-and-jobs.md) (typed host commands, with the encoder and decoder written in punk), [ADR 0025](0025-request-needs-and-middleware.md) (platforms don't depend on the `json` package), [ADR 0004](0004-deploy-capability-grants.md) (capabilities derived from the program)
 
@@ -328,7 +328,7 @@ After #297 is merged and this ADR is accepted:
 
 ## Amendment: the size of the window
 
-- **Status**: Proposed (2026-12-29, [#604](https://github.com/eelcoh/punk/issues/604))
+- **Status**: Accepted 2026-12-29 by Eelco ([#604](https://github.com/eelcoh/punk/issues/604), [#623](https://github.com/eelcoh/punk/pull/623))
 
 ### Problem
 
@@ -358,7 +358,10 @@ view model =
   becomes active, and one after every change while it is. So there is no
   separate task for the first size, and no app that forgets to ask.
 - **The size is in CSS pixels, without the scroll bar** (`clientWidth` and
-  `clientHeight` of the document), as in Elm's `getViewport`.
+  `clientHeight` of the document), as in Elm's `getViewport`. Elm's
+  `onResize` uses `innerWidth`; punk has one measure for both. On a phone
+  `innerHeight` also changes each time the address bar slides in or out,
+  and `clientHeight` usually doesn't.
 - **The first message comes before the browser paints.** It is delivered in
   the animation frame after the app's first view. `init` still needs some
   size, but nobody sees that view.

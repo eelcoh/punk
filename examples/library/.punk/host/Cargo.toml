@@ -16,19 +16,19 @@ path = "src/main.rs"
 
 # ambit, pinned to the same commit as platforms/tui/host.
 [dependencies]
-ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "d2686aa73966d29f5c4ba4763c6cd7af095c557a" }
-ambit-caps-dir = { git = "https://github.com/eelcoh/ambit", rev = "d2686aa73966d29f5c4ba4763c6cd7af095c557a" }
-ambit-caps-dir-native = { git = "https://github.com/eelcoh/ambit", rev = "d2686aa73966d29f5c4ba4763c6cd7af095c557a" }
-ambit-caps-native = { git = "https://github.com/eelcoh/ambit", rev = "d2686aa73966d29f5c4ba4763c6cd7af095c557a" }
-ambit-tui-native = { git = "https://github.com/eelcoh/ambit", rev = "d2686aa73966d29f5c4ba4763c6cd7af095c557a" }
+ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
+ambit-caps-dir = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
+ambit-caps-dir-native = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
+ambit-caps-native = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
+ambit-tui-native = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
 punk-tui = { path = "../../../../platforms/tui/host" }
 # The copying (src/main.rs) reads the app's JSON with serde.
 serde_json = "1"
 
 [dev-dependencies]
-ambit-caps-sim = { git = "https://github.com/eelcoh/ambit", rev = "d2686aa73966d29f5c4ba4763c6cd7af095c557a" }
-ambit-tui = { git = "https://github.com/eelcoh/ambit", rev = "d2686aa73966d29f5c4ba4763c6cd7af095c557a" }
-ambit-tui-sim = { git = "https://github.com/eelcoh/ambit", rev = "d2686aa73966d29f5c4ba4763c6cd7af095c557a" }
+ambit-caps-sim = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
+ambit-tui = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
+ambit-tui-sim = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
 
 [profile.release]
 panic = "abort"

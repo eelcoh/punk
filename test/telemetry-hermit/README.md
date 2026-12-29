@@ -9,11 +9,12 @@ port and container-name overrides apply here too.
 
 The fixture links the actual vendored kernel, HTTP transport and feature-gated
 `punk_server::telemetry` startup helper. It installs the production subscriber
-stack, starts its prepared exporter and shuts it down through its owner. Deterministic IDs and the authentication token are test values only.
+stack and starts its prepared exporter. Deterministic IDs and the authentication token are test values only.
 It first completes two concurrent exchanges on clones of one application
-Client. The receiver waits for both connections before replying to either.
-It then exports one span and cumulative metrics, and sends to a receiver that
-accepts authentication but never replies. A one-second send deadline must
+Client. A fixture-only warmup exchange first waits for the kernel's asynchronous
+DHCP configuration (bounded to ten seconds). The concurrency receiver then waits
+for both connections before replying to either; a serialized client still fails.
+It also sends to a receiver that accepts authentication but never replies. A one-second send deadline must
 return in less than two seconds; fifty retries and dropping the transport
 must finish in less than one second while the peer remains open. The harness
 rejects an additional connection, authentication in guest/Collector logs and
@@ -29,3 +30,45 @@ it never searches for or terminates another test's processes. Native unit tests 
 seven remain blocked. OTLP retains its own one-slot pool. No database or
 application compiler archive is needed. This is a standalone transport fixture;
 generated application telemetry remains a later part of #331.
+
+The harness boots the image twice. In both runs a `punk_server::Handler` stays
+in flight until the harness sends the existing serial shutdown line. Only after
+`Draining` starts does that handler finish its typed span and record request
+metrics. The production `stop_on_shutdown_line_then` callback asserts the
+handler has drained before calling the real telemetry owner's `shutdown`.
+The successful run must flush a span and metrics that the official Collector
+decodes and exit 0. The second run points the exporter at a silent receiver;
+it must attempt its flush and still exit 0 within the two-second flush budget
+(with a small scheduling margin). QEMU encodes the guest's successful exit as 3.
+The transport and shutdown have distinct expected silent connections; retries
+must not create additional ones. The full regression retains log correlation
+for both tracing and legacy log, secret-channel privacy and app concurrency.
+
+This invokes a real host `Handler`, subscriber, exporter, transport and kernel;
+it does not yet boot a compiler-generated application or add automatic boundary
+instrumentation. Those remain later parts of #331. The ambit pin is the merged
+Hermit-hook commit `e0eee90d0fee28acfd9083d9f12b1af037612c3b` (ambit PR #11),
+following the explicit architectural approval on #331. Production generated
+hosts still call the source-compatible no-callback wrapper, so this pin/test
+slice needs no `oldest_host` bump. No dependency versions or ACL permissions
+change; attack-surface reports reflect only the additional microVM source.
+
+For a repeated real-guest check, run
+`PUNK_TELEMETRY_HERMIT_TRIALS=20 sh test/hermit-telemetry.sh`. Each trial boots
+both the successful-Collector and silent-receiver guests. The default is one
+trial; the override accepts 1–100. Every guest must exit successfully and meet
+the same timing, privacy and concurrency assertions.
+
+The fixture's native app receiver deliberately queues an empty connection
+before releasing warmup, reproducing a startup attempt that was cancelled
+before sending headers. It must keep serving after that EOF; only two complete
+non-warmup requests count toward the concurrency barrier. An aborted warmup
+response is also discarded. This fixes a separate receiver-lifecycle bug; it
+does not retry the actual concurrent requests or extend their deadlines.
+Failure output includes only fixed receiver progress tags, never raw headers.
+
+The production exporter uses polling receives on Hermit to avoid the vendored
+kernel's timed-futex timeout/wake race ([#598](https://github.com/eelcoh/punk/issues/598)).
+The worker and shutdown owner keep their existing deadlines and 20ms cadence;
+native blocking receives are unchanged. No kernel or ambit exit-path patch is
+part of this workaround.

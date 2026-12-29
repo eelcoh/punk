@@ -11,17 +11,17 @@ checksum = "e9d4ee0d472d1cd2e28c97dfa124b3d8d992e10eb0a035f33f5d12e3a177ba3b"
 [[package]]
 name = "ambit-caps"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=d2686aa73966d29f5c4ba4763c6cd7af095c557a#d2686aa73966d29f5c4ba4763c6cd7af095c557a"
+source = "git+https://github.com/eelcoh/ambit?rev=e0eee90d0fee28acfd9083d9f12b1af037612c3b#e0eee90d0fee28acfd9083d9f12b1af037612c3b"
 
 [[package]]
 name = "ambit-caps-dir"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=d2686aa73966d29f5c4ba4763c6cd7af095c557a#d2686aa73966d29f5c4ba4763c6cd7af095c557a"
+source = "git+https://github.com/eelcoh/ambit?rev=e0eee90d0fee28acfd9083d9f12b1af037612c3b#e0eee90d0fee28acfd9083d9f12b1af037612c3b"
 
 [[package]]
 name = "ambit-caps-dir-native"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=d2686aa73966d29f5c4ba4763c6cd7af095c557a#d2686aa73966d29f5c4ba4763c6cd7af095c557a"
+source = "git+https://github.com/eelcoh/ambit?rev=e0eee90d0fee28acfd9083d9f12b1af037612c3b#e0eee90d0fee28acfd9083d9f12b1af037612c3b"
 dependencies = [
  "ambit-caps-dir",
  "ambit-lockdown",
@@ -32,7 +32,7 @@ dependencies = [
 [[package]]
 name = "ambit-caps-native"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=d2686aa73966d29f5c4ba4763c6cd7af095c557a#d2686aa73966d29f5c4ba4763c6cd7af095c557a"
+source = "git+https://github.com/eelcoh/ambit?rev=e0eee90d0fee28acfd9083d9f12b1af037612c3b#e0eee90d0fee28acfd9083d9f12b1af037612c3b"
 dependencies = [
  "ambit-caps",
  "ambit-caps-std",
@@ -42,7 +42,7 @@ dependencies = [
 [[package]]
 name = "ambit-caps-std"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=d2686aa73966d29f5c4ba4763c6cd7af095c557a#d2686aa73966d29f5c4ba4763c6cd7af095c557a"
+source = "git+https://github.com/eelcoh/ambit?rev=e0eee90d0fee28acfd9083d9f12b1af037612c3b#e0eee90d0fee28acfd9083d9f12b1af037612c3b"
 dependencies = [
  "ambit-caps",
 ]
@@ -50,12 +50,12 @@ dependencies = [
 [[package]]
 name = "ambit-cli"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=d2686aa73966d29f5c4ba4763c6cd7af095c557a#d2686aa73966d29f5c4ba4763c6cd7af095c557a"
+source = "git+https://github.com/eelcoh/ambit?rev=e0eee90d0fee28acfd9083d9f12b1af037612c3b#e0eee90d0fee28acfd9083d9f12b1af037612c3b"
 
 [[package]]
 name = "ambit-cli-native"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=d2686aa73966d29f5c4ba4763c6cd7af095c557a#d2686aa73966d29f5c4ba4763c6cd7af095c557a"
+source = "git+https://github.com/eelcoh/ambit?rev=e0eee90d0fee28acfd9083d9f12b1af037612c3b#e0eee90d0fee28acfd9083d9f12b1af037612c3b"
 dependencies = [
  "ambit-caps-native",
  "ambit-cli",
@@ -65,7 +65,7 @@ dependencies = [
 [[package]]
 name = "ambit-lockdown"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=d2686aa73966d29f5c4ba4763c6cd7af095c557a#d2686aa73966d29f5c4ba4763c6cd7af095c557a"
+source = "git+https://github.com/eelcoh/ambit?rev=e0eee90d0fee28acfd9083d9f12b1af037612c3b#e0eee90d0fee28acfd9083d9f12b1af037612c3b"
 dependencies = [
  "ambit-caps-dir",
  "landlock",
@@ -76,7 +76,7 @@ dependencies = [
 [[package]]
 name = "ambit-roc-abi"
 version = "0.1.0"
-source = "git+https://github.com/eelcoh/ambit?rev=d2686aa73966d29f5c4ba4763c6cd7af095c557a#d2686aa73966d29f5c4ba4763c6cd7af095c557a"
+source = "git+https://github.com/eelcoh/ambit?rev=e0eee90d0fee28acfd9083d9f12b1af037612c3b#e0eee90d0fee28acfd9083d9f12b1af037612c3b"
 
 [[package]]
 name = "bitflags"

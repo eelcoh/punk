@@ -14,12 +14,12 @@ path = "src/lib.rs"
 # Neither repository depends on the other's build: this crate is the only place
 # they meet. To try a local ambit, see platforms/cli/README.md.
 [dependencies]
-ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "d2686aa73966d29f5c4ba4763c6cd7af095c557a" }
-ambit-caps-dir = { git = "https://github.com/eelcoh/ambit", rev = "d2686aa73966d29f5c4ba4763c6cd7af095c557a" }
-ambit-caps-dir-native = { git = "https://github.com/eelcoh/ambit", rev = "d2686aa73966d29f5c4ba4763c6cd7af095c557a" }
-ambit-cli = { git = "https://github.com/eelcoh/ambit", rev = "d2686aa73966d29f5c4ba4763c6cd7af095c557a" }
-ambit-cli-native = { git = "https://github.com/eelcoh/ambit", rev = "d2686aa73966d29f5c4ba4763c6cd7af095c557a" }
-ambit-roc-abi = { git = "https://github.com/eelcoh/ambit", rev = "d2686aa73966d29f5c4ba4763c6cd7af095c557a" }
+ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
+ambit-caps-dir = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
+ambit-caps-dir-native = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
+ambit-cli = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
+ambit-cli-native = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
+ambit-roc-abi = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
 
 [profile.release]
 # A crash in the host ends the program; nothing unwinds into the app.

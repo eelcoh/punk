@@ -47,6 +47,18 @@ its deadline, shutdown returns `TimedOut` and detaches that one worker; it
 cannot forcibly interrupt foreign synchronous I/O. Correct transport deadline
 enforcement is still required. No thread is spawned just to enforce a timeout.
 
+On Hermit, both channel receivers (worker input and shutdown completion) use
+`try_recv` with short sleeps capped by their absolute deadline. Hermit 0.13.2's
+timed futex wait can leave a handle in its parking lot after the scheduler has
+made that task ready; a concurrent channel wake can then panic in
+`BlockedTaskQueue::custom_wakeup` instead of finishing shutdown
+([kernel follow-up #598](https://github.com/eelcoh/punk/issues/598)). Avoiding timed
+channel parking here requires no kernel patch, extra thread or permission.
+Native receivers keep their blocking timed wait. Hermit's existing 20ms poll
+cadence remains the cap, so idle wake-ups do not increase; a newly queued span
+can wait up to one poll before the worker observes it. The shutdown budget is
+still two seconds, and the disabled path creates no worker or polling state.
+
 `Transport::send` receives only a signal (`/v1/traces` or `/v1/metrics`), bounded
 JSON and a deadline. Its error has no string/body payload. The
 [`punk-server-http` adapter](../http/README.md) implements this boundary with

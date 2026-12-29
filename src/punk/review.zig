@@ -1128,6 +1128,7 @@ pub fn formatTypeExport(a: Allocator, t: TypeExport) Allocator.Error![]const u8 
 /// `"files write"`, `"postgres notes read"`, `"mongo links"`).
 fn declaredCapTokens(a: Allocator, m: capabilities.Manifest) Allocator.Error![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
+    if (m.telemetry_otlp) try out.append(a, "telemetry otlp (deployment-configured outbound egress)");
     if (m.clock) try out.append(a, "clock");
     if (m.random) try out.append(a, "random");
     if (m.log) try out.append(a, "log");
@@ -2452,4 +2453,33 @@ fn writeJsonStr(a: Allocator, out: *std.ArrayList(u8), s: []const u8) Allocator.
         else => if (c < 0x20) try out.print(a, "\\u{x:0>4}", .{c}) else try out.append(a, c),
     };
     try out.append(a, '"');
+}
+
+test "review: enabling host OTLP egress escalates without granting app HTTP" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base: Snapshot = .{
+        .entry = "src/Main.punk",
+        .platform = "server",
+        .has_manifest = true,
+        .packages = &.{},
+        .limits = &.{},
+        .declared_capabilities = try declaredCapTokens(a, .{}),
+        .capabilities = &.{},
+        .tables = &.{},
+        .modules = &.{},
+        .expect_count = 0,
+        .expect_fx_count = 0,
+    };
+    var head = base;
+    head.declared_capabilities = try declaredCapTokens(a, .{ .telemetry_otlp = true });
+    try std.testing.expectEqual(@as(usize, 1), head.declared_capabilities.len);
+    try std.testing.expectEqualStrings("telemetry otlp (deployment-configured outbound egress)", head.declared_capabilities[0]);
+    const enabled = try diff(a, base, head);
+    try std.testing.expectEqual(@as(usize, 1), enabled.escalations.len);
+    try std.testing.expectEqualStrings("Declared capability granted in punk.toml: `telemetry otlp (deployment-configured outbound egress)`", enabled.escalations[0]);
+    const disabled = try diff(a, head, base);
+    try std.testing.expectEqual(@as(usize, 0), disabled.escalations.len);
+    try std.testing.expectEqual(@as(usize, 1), disabled.declared_caps_removed.len);
 }

@@ -718,6 +718,29 @@ A crash of the app (only possible through a bug: punk rejects `crash` outside
 tests, P101) stops the server: it can't unwind through compiled punk, and
 whatever runs the server starts it again.
 
+## Telemetry declaration
+
+ADR 0031 reserves server telemetry for the host, with no `.punk` API. A server
+project can declare it in `punk.toml`:
+
+```toml
+[telemetry]
+otlp = true
+```
+
+`punk check --schema` writes `"telemetry": "otlp"` at the top level of
+`.punk/capabilities.json`. `punk review` lists it as deployment-configured
+outbound egress and treats enabling it as a capability escalation, even when
+app code uses no effects. It grants no application `HttpClient` access. An
+absent table or `otlp = false` emits no telemetry declaration. The table is
+server-only; endpoint and credential keys are refused in `punk.toml`.
+
+This is the declaration/review part of [#331](https://github.com/eelcoh/punk/issues/331).
+Generated Cargo feature selection and exporter startup/shutdown wiring are
+still being implemented; this declaration alone does not export telemetry.
+`punk new server` keeps telemetry off. The intended deployment configuration
+and privacy/egress policy are in [ADR 0031](../../docs/adr/0031-host-level-opentelemetry.md).
+
 ## Building and testing an app
 
 A server app isn't run with `punk app.punk`. `punk build` compiles it into an

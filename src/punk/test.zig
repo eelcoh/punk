@@ -8387,4 +8387,35 @@ test "capabilities: platform building blocks are refused with P508 (#590)" {
     try std.testing.expect(std.mem.find(u8, out_ok, "Sub.batch(") != null);
 }
 
+test "telemetry: project record and review expose host egress without app HTTP rights" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const review = @import("review.zig");
+    const app = "module App exposing (main)\n\nmain = 0\n";
+    const off = "[app]\nplatform = \"server\"\nmain = \"App.punk\"\n";
+    const on = off ++ "[telemetry]\notlp = true\n";
+    var diag: punk.Diagnostic = .{};
+    var file: []const u8 = "";
+    var snapshots: [2]review.Snapshot = undefined;
+    for ([_][]const u8{ off, on }, 0..) |manifest, i| {
+        const fs = Files{ .entries = &.{ .{ "otel/punk.toml", manifest }, .{ "otel/App.punk", app } } };
+        const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+        _ = try mod.toRocWith(a, "otel/App.punk", app, reader);
+        const record = try mod.capabilitiesAt(a, "otel/App.punk", app, manifest, &diag, &file, reader);
+        try std.testing.expectEqual(i == 1, std.mem.find(u8, record.json, "\"telemetry\": \"otlp\"") != null);
+        try std.testing.expect(std.mem.find(u8, record.json, "\"http\"") == null);
+        try std.testing.expectEqual(@as(usize, 0), record.unused.len);
+        snapshots[i] = try review.inspect(a, "otel/App.punk", app, &diag, reader);
+        try std.testing.expectEqual(@as(usize, 0), snapshots[i].capabilities.len);
+    }
+    const changes = try review.diff(a, snapshots[0], snapshots[1]);
+    try std.testing.expectEqual(@as(usize, 1), changes.escalations.len);
+    const brief = try review.renderMarkdown(a, snapshots[1]);
+    try std.testing.expect(std.mem.find(u8, brief, "telemetry otlp (deployment-configured outbound egress)") != null);
 
+    const http_app = "module App exposing (main)\nimport Platform.HttpClient as HttpClient\nfetch! = HttpClient.get! \"https://api.example.com/private\"\nmain = 0\n";
+    const fs = Files{ .entries = &.{ .{ "otel/punk.toml", on }, .{ "otel/App.punk", http_app } } };
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "otel/App.punk", http_app, .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read }));
+    try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "otel/App.punk")).?, "P501:") != null);
+}

@@ -319,6 +319,16 @@ program, exfiltrate data.
     `punk review` fails closed too), while single-file `cli` and `tui` apps
     remain optional without a `punk.toml`.
     [ADR 0012](adr/0012-missing-punk-toml.md)
+  - Server `[telemetry] otlp = true` is a separate host egress declaration:
+    `punk check --schema` records `"telemetry": "otlp"` at the top level of
+    `capabilities.json`, and `punk review` marks enabling it as a capability
+    escalation with a deployment-configured destination. It does not grant
+    app `HttpClient` access or authorize an endpoint at compile time. No
+    endpoint or credentials belong in this declaration; those keys are
+    rejected in `punk.toml`. Generated feature selection and exporter wiring
+    are still being implemented in #331, so the declaration alone does not
+    add network access. The startup TLS/IP/port rules are specified in
+    [ADR 0031](adr/0031-host-level-opentelemetry.md).
   - `punk check --schema` records `[limits]` in `capabilities.json`. The host
     checks `request-body` before calling the handler, applies
     `request-memory` to the Roc allocations of each request under

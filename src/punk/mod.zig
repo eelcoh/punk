@@ -1308,6 +1308,7 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
         const json = try capabilities.json(arena, platform_name, summary, located.items, tables.values(), query_ir.keys(), parsed.limits, parsed.http, packages, reader.punk_version, .{
             .server = if (std.mem.eql(u8, platform_name, "server") and (parsed.server_configured or parsed.postgres != null or parsed.mongo != null)) .{ .liveness = parsed.liveness, .readiness = parsed.readiness, .postgres = parsed.postgres != null, .mongo = parsed.mongo != null } else null,
             .http_secret_origins = if (std.mem.eql(u8, platform_name, "server")) parsed.http_secret_origins else &.{},
+            .telemetry_otlp = std.mem.eql(u8, platform_name, "server") and parsed.telemetry_otlp,
             .links = parsed.links,
             .mailto = parsed.mailto,
             .images = parsed.images,

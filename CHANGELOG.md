@@ -4,6 +4,8 @@
 
 ### Server
 
+- **Telemetry egress review ([#331](https://github.com/eelcoh/punk/issues/331)).** Server manifests accept `[telemetry] otlp = true` and record `"telemetry": "otlp"` in `.punk/capabilities.json`. `punk review` flags enabling it as deployment-configured outbound egress, independently of application HTTP grants. Other platforms and project-level endpoint or credential keys are rejected. This records the declaration only; generated host feature selection and exporter startup wiring are still being implemented.
+
 - **Bounded Hermit shutdown ([#331](https://github.com/eelcoh/punk/issues/331)).** The guest now waits up to eight seconds for active handlers before exiting, rather than waiting indefinitely. The pinned ambit helper also offers a post-drain callback with a two-second best-effort flush budget and a ten-second total exit deadline. The existing no-callback wrapper also gets the eight-second drain limit; generated hosts retain that wrapper call. Application telemetry opt-in/wiring is still being implemented.
 
 - **Hermit outbound HTTP deadlines and capacity ([#331](https://github.com/eelcoh/punk/issues/331)).** Connect, I/O and socket cleanup now share the caller's absolute deadline. An application client allows eight unfinished exchanges across its clones; when all slots remain occupied, `HttpErr.code` is `"busy"` rather than `"timeout"`. OTLP export has a separate single slot, so a stalled collector does not consume application capacity.

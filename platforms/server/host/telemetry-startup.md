@@ -4,7 +4,9 @@
 [ADR 0031](../../../docs/adr/0031-host-level-opentelemetry.md). It adds no
 `.punk` API or dependency and does not enable telemetry by itself. The project
 opt-in now selects generated-host wiring through `[telemetry] otlp = true`.
-Database/outbound child instrumentation remains follow-up in
+Postgres query child spans include a fixed operation and `punk.query.id`, never
+SQL or values; see [query telemetry](telemetry-queries.md).
+Mongo/outbound child instrumentation remains follow-up in
 [#331](https://github.com/eelcoh/punk/issues/331).
 
 The host supplies separate callbacks for non-secret settings and authentication
@@ -161,7 +163,7 @@ normalized to fixed 500/other in telemetry without changing the response.
 Default host tests exercise the production scope through its existing dev
 stack, including real `App` probes/body rejection, privacy, context modes,
 malformed/duplicate parents, fresh IDs, bounded bad entropy and fixed error
-categories. Generated hosts do not call this API yet, so `oldest_host` is not
-bumped here. This remains a Rust host integration building block; the project
-opt-in, startup/scaffold wiring and database/outbound child spans follow in
-#331 without a `.punk` telemetry API.
+categories. Generated hosts select this API through the project opt-in and
+startup/scaffold wiring described above. Postgres queries create child spans
+under the active request; Mongo/outbound instrumentation and remaining
+acceptance work follow in #331 without a `.punk` telemetry API.

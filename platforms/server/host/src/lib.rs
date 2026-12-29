@@ -1663,15 +1663,29 @@ pub extern "C" fn roc_pg_run(
         }
     }
     let result = app(|app| {
-        let sql = database::resolve_query(&app.query_sql, query.as_str())?;
-        OPEN.with(|open| match open.borrow_mut().as_mut() {
-            None => app.database.run_as(&settings, sql, &values),
-            Some(open) if open.settings == settings => open.transaction.run(sql, &values),
-            Some(_) => Err(DbError::new(
-                "25000",
-                "a query in a transaction runs as the user of the transaction",
-            )),
-        })
+        #[cfg(any(feature = "otel", test))]
+        let trace = telemetry::queries::begin(
+            &app.telemetry,
+            app.random.as_ref(),
+            query.as_str(),
+            &app.query_sql,
+        );
+        let result = (|| {
+            let sql = database::resolve_query(&app.query_sql, query.as_str())?;
+            OPEN.with(|open| match open.borrow_mut().as_mut() {
+                None => app.database.run_as(&settings, sql, &values),
+                Some(open) if open.settings == settings => open.transaction.run(sql, &values),
+                Some(_) => Err(DbError::new(
+                    "25000",
+                    "a query in a transaction runs as the user of the transaction",
+                )),
+            })
+        })();
+        #[cfg(any(feature = "otel", test))]
+        if let Some(trace) = trace {
+            trace.finish(result.as_ref().err());
+        }
+        result
     });
     match result {
         Ok(rows) => RocRun {

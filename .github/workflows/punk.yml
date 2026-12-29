@@ -115,6 +115,7 @@ jobs:
               - 'README.md'
             new:
               - 'test/telemetry-startup.py'
+              - 'test/telemetry-queries.py'
               - 'tools/new/**'
               - 'templates/**'
             hermit:

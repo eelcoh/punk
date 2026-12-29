@@ -60,7 +60,7 @@ view model =
             , Element.id "titled"
             ]
             (Element.text "framed")
-        , Input.text [Element.id "field"]
+        , Input.text [Element.id "field", Element.width (Element.px 400)]
             { onChange = Typed
             , text = model.typed
             , placeholder =

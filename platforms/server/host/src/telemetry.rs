@@ -4,6 +4,8 @@
 //! when using this module, and apply their egress lockdown before install.
 #![forbid(unsafe_code)]
 
+pub(crate) mod ingress;
+
 use crate::telemetry_config::{self, Config, ParentMode};
 use punk_server_telemetry::ServiceName;
 use punk_server_telemetry_runtime::{Exporter, Prepared as PreparedExporter};

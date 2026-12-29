@@ -47,6 +47,7 @@ platform ""
         "roc_sim_migrate": Sim.migrate!,
         "roc_sim_request": Sim.request_host!,
         "roc_sim_seed": Sim.seed!,
+        "roc_sim_sent_to": Sim.sent_to_host!,
         "roc_sim_signed_token": Sim.signed_token!,
         "roc_sim_sql": Sim.sql!,
         "roc_sim_together": Sim.together_host!,

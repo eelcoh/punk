@@ -262,7 +262,7 @@ fn client_host_does_not_accept_urls_paths_credentials_or_control_characters() {
             method: Method::Post,
             server: ServerAddress::new("api.test").unwrap(),
             port: 443,
-            status: StatusCode::new(201).unwrap(),
+            status: Some(StatusCode::new(201).unwrap()),
         },
         1,
         2,
@@ -333,4 +333,25 @@ fn batch_size_is_bounded_before_encoding() {
     assert!(json.len() <= MAX_PAYLOAD_BYTES);
     spans.push(server(root()));
     assert_eq!(encode_traces(&service, &spans), Err(Error::TooManySpans));
+}
+
+#[test]
+fn client_without_response_omits_status_instead_of_inventing_a_server_error() {
+    let span = Span::new(
+        root(),
+        Operation::HttpClient {
+            method: Method::Get,
+            server: ServerAddress::new("api.test").unwrap(),
+            port: 443,
+            status: None,
+        },
+        1,
+        2,
+        Some(Failure::Network),
+    )
+    .unwrap();
+    let json = encode(&[span]);
+    assert!(!json.contains("http.response.status_code"));
+    assert!(json.contains("\"error.type\""));
+    assert!(json.contains("\"stringValue\":\"network\""));
 }

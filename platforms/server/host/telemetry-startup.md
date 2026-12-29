@@ -167,5 +167,6 @@ malformed/duplicate parents, fresh IDs, bounded bad entropy and fixed error
 categories. Generated hosts select this API through the project opt-in and
 startup/scaffold wiring described above. Postgres queries create child spans
 under the active request, and Mongo calls create children with fixed operation
-labels. Outbound instrumentation and remaining
-acceptance work follow in #331 without a `.punk` telemetry API.
+labels. [Outbound HTTP children](telemetry-outbound.md) propagate a fresh
+`traceparent` from the active context. Remaining acceptance work follows in
+#331 without a `.punk` telemetry API.

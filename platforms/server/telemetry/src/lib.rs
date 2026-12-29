@@ -291,7 +291,7 @@ pub enum Operation {
         method: Method,
         server: ServerAddress,
         port: u16,
-        status: StatusCode,
+        status: Option<StatusCode>,
     },
 }
 
@@ -438,8 +438,10 @@ fn encode_span(out: &mut Json, span: &Span) -> fmt::Result {
             string_attribute(out, "server.address", &server.0)?;
             out.write_char(',')?;
             int_attribute(out, "server.port", u64::from(*port))?;
-            out.write_char(',')?;
-            int_attribute(out, "http.response.status_code", u64::from(status.0))?;
+            if let Some(status) = status {
+                out.write_char(',')?;
+                int_attribute(out, "http.response.status_code", u64::from(status.0))?;
+            }
         }
     }
     if let Some(failure) = span.failure {

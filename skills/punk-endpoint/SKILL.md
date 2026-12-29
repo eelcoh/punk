@@ -113,4 +113,8 @@ or credentials. Probes produce no spans/RED samples, and route metrics remain
 include the operation and `punk.query.id`, also inside transactions, but never
 SQL or parameter values. Mongo operations produce child spans with a fixed
 operation label, never collection names, filters, documents or values. Outbound
-child instrumentation is still follow-up in #331; do not build it into endpoints.
+HTTP calls also get child spans and a fresh host-owned `traceparent`, without
+URL paths, queries, payloads, headers or credentials in OTLP. Do not copy incoming
+context headers into outbound requests: plain context headers are removed and
+secret context headers are refused even with export disabled. Remaining
+acceptance work follows in #331; do not build telemetry into endpoints.

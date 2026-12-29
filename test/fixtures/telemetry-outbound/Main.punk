@@ -1,0 +1,35 @@
+module Main exposing (Settings, main)
+
+import Platform.Config as Config
+import Platform.Http as Http exposing [Request, Response]
+import Platform.HttpClient as HttpClient
+
+
+type alias Settings =
+    {}
+
+
+main =
+    { settings = Config.succeed {}, handle! = handle! }
+
+
+handle! : Settings -> Request => Response
+handle! _ req =
+    case HttpClient.send!
+        { method = Post
+        , url = "http://127.0.0.1:PEER_PORT/private-upstream?private-query"
+        , headers =
+            [ ("TraceParent", "private-forged")
+            , ("TRACEPARENT", "private-duplicate")
+            , ("TraceState", "private-state")
+            , ("Baggage", "private-baggage")
+            , ("X-App", "private-header")
+            ]
+        , body = req.body
+        }
+    of
+        Ok response ->
+            response
+
+        Err (HttpErr _) ->
+            { status = 502, headers = [], body = [] }

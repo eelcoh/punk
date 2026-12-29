@@ -29,6 +29,7 @@ net="punk-container-$run_id"
 pg_db="punk-pg-db-$run_id"
 pg_app="punk-pg-app-$run_id"
 pg_image="punk-ci-pg-smoke:$run_id"
+pg_build_image="punk-ci-pg-smoke-build:$run_id"
 mongo_db="punk-mongo-db-$run_id"
 mongo_app="punk-mongo-app-$run_id"
 mongo_image="punk-ci-mongo-smoke:$run_id"
@@ -38,7 +39,7 @@ archive=""
 cleanup() {
     docker rm -f "$pg_app" "$pg_db" "$mongo_app" "$mongo_db" > /dev/null 2>&1 || true
     docker network rm "$net" > /dev/null 2>&1 || true
-    docker rmi -f "$pg_image" "$mongo_image" > /dev/null 2>&1 || true
+    docker rmi -f "$pg_image" "$pg_build_image" "$mongo_image" > /dev/null 2>&1 || true
     if [ -n "$archive" ]; then rm -f "$archive"; fi
     rm -rf "$work"
 }
@@ -92,6 +93,17 @@ done
 [ "$pg_ready" = yes ] || { echo "container.sh: Postgres did not become ready" >&2; docker logs "$pg_db" >&2 || true; exit 1; }
 docker exec "$pg_db" psql -U smoke_owner -d smoke \
     -c "CREATE ROLE smoke_app LOGIN PASSWORD 'app-secret'" > /dev/null
+
+# The image only needs `cargo build`. Rust links musl with GNU ld, which didn't find the app
+# for the tests (#588). The build stage has all they need, and is still in Docker's cache.
+echo "=== Running the server's own tests for musl ==="
+docker build -q --target build --build-arg PUNK_ARCHIVE=punk-ci.tar.gz -t "$pg_build_image" "$work/pg-smoke" > /dev/null
+docker run --rm --network "$net" \
+    -e "PUNK_TEST_POSTGRES=postgres://smoke_owner:owner-secret@$pg_db/smoke?sslmode=disable" \
+    "$pg_build_image" sh -euc '
+        cd .punk/host
+        cargo test --locked --target "$(uname -m)-unknown-linux-musl"
+    '
 
 docker run -d --name "$pg_app" --network "$net" -p 127.0.0.1:0:8080 \
     -e "DATABASE_OWNER_URL=postgres://smoke_owner:owner-secret@$pg_db/smoke?sslmode=disable" \

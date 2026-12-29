@@ -111,9 +111,10 @@ fn main() {
 
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=app");
-    if target.ends_with("glibc") {
-        // GNU ld scans archives once left-to-right. Rust links with it on Linux ARM64, and
-        // on x86-64 when it doesn't come from rustup (Fedora's own Rust, #585).
+    if target.ends_with("glibc") || target.ends_with("musl") {
+        // GNU ld scans archives once left-to-right. Rust links with it for musl
+        // (#588), on Linux ARM64, and on x86-64 when it doesn't come from rustup (Fedora's own
+        // Rust, #585).
         // `REQUIRED_HOST_SYMBOLS` (and the test harnesses) pull in `punk-server` /
         // `punk-tui` after `libapp.a`, and those crates reference Roc entry points
         // back in `libapp.a`. Pass the archive again at the end of every link.

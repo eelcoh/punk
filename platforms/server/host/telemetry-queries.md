@@ -1,4 +1,4 @@
-# punk-lang Postgres query telemetry
+# punk-lang database query telemetry
 
 With the project's existing telemetry opt-in and an active deployment endpoint,
 `roc_pg_run` creates a typed child boundary under the nearest active request
@@ -42,8 +42,38 @@ time ranges, stable shape IDs, payload privacy, and no export/worker with an
 unset endpoint. Its small receiver tests the host integration; official
 Collector acceptance remains part of #331.
 
+## Mongo operations
+
+`roc_mongo_run` uses the same bounded child-scope lifecycle for ordinary and
+transactional calls. Metadata takes only the numeric operation tag: it cannot
+receive collection names, filter/sort fields, documents, stages or values.
+It emits `db.system = mongodb` and a fixed operation, with no `punk.query.id`.
+
+| Hosted tag | Operation |
+| --- | --- |
+| 1 (find) | `select` |
+| 2 (count), 8 (aggregation count) | `count` |
+| 3 (insert), 4 (insert if new) | `insert` |
+| 5 | `update` |
+| 6 | `delete` |
+| 7 | `aggregate` |
+| unknown | `other` |
+
+Code `50` or an elapsed incoming deadline uses `timeout`; other errors use
+`database`. An insert-if-new duplicate (`11000`) is a successful no-op and
+therefore has no error category. Collection validation still runs first;
+invalid collection names are rejected before reaching the capability call.
+No authorization, conversion, transaction or duplicate-handling rule changes.
+
+Tests exercise all eight real hosted calls both normally and in a transaction,
+parent restoration, duplicate/error classification and the disabled path.
+`test/telemetry-mongo.py` boots a generated Mongo host with a unique database,
+checks a real transaction and duplicate failure, verifies span correlation and
+privacy, deletes its test documents, and confirms no export/worker without an
+endpoint. It uses the existing replica-set test service and the scaffold stage.
+
 Transaction start/commit have no separate spans yet; a commit failure appears
-only on the request span. Mongo/outbound child boundaries and propagation,
+only on the request span. Outbound child boundaries and propagation,
 secret-verification counters, pool-wait metrics and the no-op benchmark remain
 separate #331 work. No `.punk` API, generated host wiring or ambit API is changed
 by this slice.

@@ -6,7 +6,8 @@
 opt-in now selects generated-host wiring through `[telemetry] otlp = true`.
 Postgres query child spans include a fixed operation and `punk.query.id`, never
 SQL or values; see [query telemetry](telemetry-queries.md).
-Mongo/outbound child instrumentation remains follow-up in
+Mongo children use fixed operation labels without collection/document data.
+Outbound child instrumentation remains follow-up in
 [#331](https://github.com/eelcoh/punk/issues/331).
 
 The host supplies separate callbacks for non-secret settings and authentication
@@ -165,5 +166,6 @@ stack, including real `App` probes/body rejection, privacy, context modes,
 malformed/duplicate parents, fresh IDs, bounded bad entropy and fixed error
 categories. Generated hosts select this API through the project opt-in and
 startup/scaffold wiring described above. Postgres queries create child spans
-under the active request; Mongo/outbound instrumentation and remaining
+under the active request, and Mongo calls create children with fixed operation
+labels. Outbound instrumentation and remaining
 acceptance work follow in #331 without a `.punk` telemetry API.

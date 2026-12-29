@@ -955,9 +955,11 @@ collector also needs `OTEL_ALLOW_PRIVATE_ENDPOINT=true`. Authentication uses
 Keep all host `OTEL_*` names out of application `SETTINGS`, even when disabled.
 The host adds request spans, RED metrics and correlated log IDs without app
 code. Probes are excluded, routes are `UNMATCHED`, and raw paths/bodies/secrets
-must stay out of app logs too. Postgres queries produce request child spans,
-including inside transactions, with a fixed operation and `punk.query.id`;
-never SQL or parameter values. Mongo/outbound child spans follow in #331.
+must stay out of app logs too. Postgres and Mongo calls produce request child
+spans, including inside transactions. Postgres adds the operation and
+`punk.query.id`, never SQL or parameter values. Mongo adds only fixed operation
+labels, never collection names, filters, documents or values. Outbound child
+spans follow in #331.
 
 The generated report includes `[limits]`. The server can reduce ambit's
 1 MiB body limit with `request-body`, answering 413 before it calls the

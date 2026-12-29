@@ -1,4 +1,4 @@
-//! Postgres child boundaries at the hosted capability call, including open
+//! Database child boundaries at the hosted capability call, including open
 //! transactions. The hosted guard prevents Roc traps from skipping this scope.
 use super::ingress::Ingress;
 use crate::{DbError, QuerySql, capabilities::Json};
@@ -13,6 +13,38 @@ pub(crate) fn begin(
     query: &str,
     known: &QuerySql,
 ) -> Option<Scope> {
+    begin_operation(ingress, random, || operation(query, known), "57014")
+}
+
+/// Mongo metadata is solely a fixed operation label: no collection, filter,
+/// document, field name or value can enter this constructor.
+pub(crate) fn begin_mongo(ingress: &Ingress, random: &dyn Random, op: u8) -> Option<Scope> {
+    begin_operation(
+        ingress,
+        random,
+        || Operation::Database {
+            system: Database::Mongo,
+            operation: match op {
+                1 => DbOperation::Select,
+                2 | 8 => DbOperation::Count,
+                3 | 4 => DbOperation::Insert,
+                5 => DbOperation::Update,
+                6 => DbOperation::Delete,
+                7 => DbOperation::Aggregate,
+                _ => DbOperation::Other,
+            },
+            query_id: None,
+        },
+        "50",
+    )
+}
+
+fn begin_operation(
+    ingress: &Ingress,
+    random: &dyn Random,
+    operation: impl FnOnce() -> Operation,
+    timeout_code: &'static str,
+) -> Option<Scope> {
     // Disabled or outside a typed request: no query lookup, hashing, parsing,
     // randomness, allocation or clock read. Never create an unrelated root.
     let telemetry = ingress.telemetry()?;
@@ -22,13 +54,14 @@ pub(crate) fn begin(
         random.fill(&mut bytes);
         SpanId::from_bytes(bytes).filter(|id| *id != parent.current().span_id)
     })?;
-    let operation = operation(query, known);
+    let operation = operation();
     let boundary = telemetry.boundary(parent.child(fresh), operation.clone());
     let entered = boundary.span().clone().entered();
     Some(Scope {
         boundary,
         entered,
         operation,
+        timeout_code,
     })
 }
 
@@ -73,11 +106,12 @@ pub(crate) struct Scope {
     boundary: Boundary,
     entered: tracing::span::EnteredSpan,
     operation: Operation,
+    timeout_code: &'static str,
 }
 impl Scope {
     pub(crate) fn finish(self, error: Option<&DbError>) {
         let failure = error.map(|error| {
-            if error.code == "57014" || ambit_roc_abi::request::deadline_elapsed() {
+            if error.code == self.timeout_code || ambit_roc_abi::request::deadline_elapsed() {
                 Failure::Timeout
             } else {
                 Failure::Database

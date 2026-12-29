@@ -288,22 +288,10 @@ class PunkCiTests(unittest.TestCase):
         }
         self.assertEqual(run_ci_ok("pull_request", base).returncode, 0)
 
-        # PR: prebuilt-macos cancelled with 0 steps (no Mac runner free) -> allowed.
-        no_runner = dict(base, **{"prebuilt-macos": {"result": "cancelled"}})
-        with StubApi(payload={"jobs": [{"name": "prebuilt-macos", "steps": []}]}) as api:
-            proc = run_ci_ok("pull_request", no_runner, api_url=api.url)
-            self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertIn("no macOS runner acquired", proc.stdout)
-            self.assertEqual(
-                api.paths,
-                ["/repos/eelcoh/punk/actions/runs/12345/attempts/2/jobs?per_page=100"],
-            )
-
-        # PR: prebuilt-macos cancelled AFTER acquiring a runner (e.g. timeout) -> blocked.
-        with StubApi(payload={"jobs": [{"name": "prebuilt-macos", "steps": [{"name": "Set up job"}]}]}) as api:
-            proc = run_ci_ok("pull_request", no_runner, api_url=api.url)
-            self.assertNotEqual(proc.returncode, 0)
-            self.assertIn("prebuilt-macos=cancelled", proc.stderr)
+        # A job that never had a runner is "abandoned" in `needs` (#596), or "cancelled".
+        for result in ("cancelled", "abandoned"):
+            with self.subTest(result=result):
+                self.check_macos_without_runner(base, result)
 
         # PR: prebuilt-macos failed -> blocked without even calling the API.
         failed = dict(base, **{"prebuilt-macos": {"result": "failure"}})
@@ -312,19 +300,39 @@ class PunkCiTests(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0)
             self.assertEqual(api.paths, [])
 
-        # PR: no Mac runner free, but another job failed -> blocked.
-        other_red = dict(no_runner, compiler={"result": "failure"})
+    def check_macos_without_runner(self, base, result):
+        no_runner = dict(base, **{"prebuilt-macos": {"result": result}})
+
+        # PR: 0 steps (no Mac runner free) -> allowed.
         with StubApi(payload={"jobs": [{"name": "prebuilt-macos", "steps": []}]}) as api:
-            proc = run_ci_ok("pull_request", other_red, api_url=api.url)
+            proc = run_ci_ok("pull_request", no_runner, api_url=api.url)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn(f"prebuilt-macos: {result} (no macOS runner acquired", proc.stdout)
+            self.assertEqual(
+                api.paths,
+                ["/repos/eelcoh/punk/actions/runs/12345/attempts/2/jobs?per_page=100"],
+            )
+
+        # PR: it had a runner (e.g. timeout) -> blocked.
+        with StubApi(payload={"jobs": [{"name": "prebuilt-macos", "steps": [{"name": "Set up job"}]}]}) as api:
+            proc = run_ci_ok("pull_request", no_runner, api_url=api.url)
             self.assertNotEqual(proc.returncode, 0)
-            self.assertIn("compiler=failure", proc.stderr)
+            self.assertIn(f"prebuilt-macos={result}", proc.stderr)
+
+        # PR: no Mac runner free, but another job failed or never ran -> blocked.
+        for other in ("failure", result):
+            other_red = dict(no_runner, compiler={"result": other})
+            with StubApi(payload={"jobs": [{"name": "prebuilt-macos", "steps": []}]}) as api:
+                proc = run_ci_ok("pull_request", other_red, api_url=api.url)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn(f"compiler={other}", proc.stderr)
 
         # PR: API error fails closed.
         with StubApi(status=500, payload={"message": "boom"}) as api:
             proc = run_ci_ok("pull_request", no_runner, api_url=api.url)
             self.assertNotEqual(proc.returncode, 0)
 
-        # main and schedule: cancelled or failed macOS always fails ci-ok.
+        # main and schedule: always fails ci-ok.
         for event in ("push", "schedule", "workflow_dispatch"):
             with StubApi(payload={"jobs": [{"name": "prebuilt-macos", "steps": []}]}) as api:
                 proc = run_ci_ok(event, no_runner, api_url=api.url)

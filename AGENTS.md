@@ -178,7 +178,7 @@ sh test/ci.sh              # everything CI runs (Postgres/Mongo tests need
 - `ci-ok`: always-reporting gate job (`if: always()`). Fails if any needed job
   failed or was cancelled, and succeeds when jobs are skipped by the filter.
   On PRs only, if `prebuilt-macos` was cancelled before acquiring a runner
-  (0 steps started), `ci-ok` allows the merge when every other job passed; a
+  (0 steps started; its result is then `cancelled` or `abandoned`), `ci-ok` allows the merge when every other job passed; a
   macOS test failure or post-start timeout always fails `ci-ok`. On `main` and
   scheduled runs, any `prebuilt-macos` failure or cancellation fails `ci-ok`
   so red macOS runs stay visible. Branch protection should require only `ci-ok`.

@@ -87,6 +87,11 @@ headless Chrome.
    the zone knows summer time. Both need `clock = true` under
    `[capabilities]`. Weekday and month names are yours, in the page's
    language: a `case` on `Time.Mon` ... and `Time.Jan` ....
+   **Phone and desktop.** `import Platform.Viewport as Viewport`, subscribe
+   with `Viewport.onResize Resized` (`Resized { width : Int, height : Int }`),
+   keep the width in the model and choose in the view:
+   `if model.width < 600 then ...`. The first size comes before the page is
+   shown. There are no media queries.
 9. **Storage.** `import Platform.Storage as Storage` and
    `storage = true` under `[capabilities]`. `Storage.get "key" Got` gives
    `Got (Maybe Str)` (`Nothing` also when the browser stores nothing),

@@ -813,7 +813,7 @@ types), and then for every definition too. A syntax error the parser finds
 | `P505` | there is a `capabilities.json` in both places: `.punk/capabilities.json` and the old one next to the app. Delete the old one (or run `punk check --schema`) |
 | `P506` | the compiler could not render the app's Postgres queries. Check the installed renderer and run `punk review --queries` to inspect the manifest |
 | `P507` | an explicit app route collides with a host probe path: rename the route, or set a different `[server] liveness` or `readiness` path in `punk.toml` |
-| `P508` | app code calls an internal platform building block (`Cmd.fetch`, `Cmd.ask`, `Cmd.zone`, `Cmd.page`, `Cmd.work`, `Sub.every`, `Sub.onFragment`, `Mongo.runFind!`) directly: use the platform module that wraps it (`Http`, `Storage`, `Time.here`, `Nav`, `Command`, `Clock.every`, `Mongo.all!`/`first!`) |
+| `P508` | app code calls an internal platform building block (`Cmd.fetch`, `Cmd.ask`, `Cmd.zone`, `Cmd.page`, `Cmd.work`, `Sub.every`, `Sub.onFragment`, `Sub.onResize`, `Mongo.runFind!`) directly: use the platform module that wraps it (`Http`, `Storage`, `Time.here`, `Nav`, `Viewport`, `Command`, `Clock.every`, `Mongo.all!`/`first!`) |
 | `P601` | the module imports the tui platform's `View`, which was removed in v0.1.11. Write the view as an `Element msg` with `Platform.Element`; the message says what each `View` function becomes |
 | `P602` | the file calls an import by its last part (`Element.text`) without `as`. Write `import Platform.Element as Element`; the fix does it, and `punk fix` does it for the whole app |
 | `P603` | a warning: `capabilities.json` is in its old place next to the app. Run `punk check --schema`, which moves it to `.punk/capabilities.json`; the old place stops working in the next release |
@@ -1803,6 +1803,22 @@ subscription becomes active and after every change: `Nav.push`,
 Parse it yourself (`String.split "/"`). A link is a button that runs
 `Nav.push`; there are no URLs in the view and no path routes.
 
+For another layout on a phone, ask for the size of the window:
+
+```elm
+import Platform.Viewport as Viewport
+
+subscriptions _ =
+    Viewport.onResize Resized   -- Resized { width : Int, height : Int }
+```
+
+`Viewport.onResize : ({ width : Int, height : Int } -> msg) -> Sub msg`
+sends the size in CSS pixels, without the scroll bar, when the subscription
+becomes active (before the browser paints the first view) and after every
+change of the window. Keep it in the model and compare:
+`if model.width < 600 then ...`. There is no `getViewport`, no
+`Element.classifyDevice` and no media query. The browser only.
+
 HTTP is Elm's `Http` with the answer as RemoteData (ADR 0030):
 
 ```elm
@@ -2114,6 +2130,7 @@ Input.defaultCheckbox : Bool -> Element msg
 Input.placeholder : List (Element.Attribute msg) -> Element msg -> Input.Placeholder msg
 Input.labelLeft, Input.labelRight, Input.labelAbove : List (Element.Attribute msg) -> Element msg -> Input.Label msg
 Input.labelHidden : Str -> Input.Label msg
+-- not as in elm-ui: with `labelAbove`, in the browser, `Element.height` on an input is the height of the label and the box together
 ```
 
 A tag with arguments is a function, as in Elm: `File.read path Loaded`, and

@@ -355,6 +355,60 @@ async function nav() {
   expect(window.scrollY === 0, `Cmd.scrollToTop: scrollY ${window.scrollY}`);
 }
 
+/** The size of the window (ADR 0030, amendment): the app in a frame that the test makes wider and smaller. */
+async function viewportSuite() {
+  const css = await (await fetch("browser.css")).text();
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "width: 800px; height: 400px; border: 0";
+  frame.srcdoc = "<!doctype html>";
+  document.body.append(frame);
+  await new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
+  const doc = frame.contentDocument;
+  const win = frame.contentWindow;
+  const style = doc.createElement("style");
+  style.textContent = css;
+  doc.head.append(style);
+  const root = doc.createElement("div");
+  doc.body.append(root);
+  const text = (id) => doc.getElementById(`punk-app-${id}`)?.textContent ?? "";
+  const toggle = () => doc.getElementById("punk-app-toggle").click();
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+  const app = await start(fetch("viewport.wasm"), root);
+  await new Promise((resolve) => win.requestAnimationFrame(resolve));
+  expect(text("size") === "800 x 400" && text("sizes") === "1", `the size before the first paint: ${text("size")} (${text("sizes")})`);
+  frame.style.width = "360px";
+  await until(() => text("sizes") === "2");
+  expect(text("size") === "360 x 400", `a smaller window: ${text("size")}`);
+  // Many changes in one frame are one message, with the last size.
+  for (const width of [500, 600, 700]) {
+    frame.style.width = `${width}px`;
+    void win.innerWidth;
+    win.dispatchEvent(new win.Event("resize"));
+  }
+  await until(() => text("size") === "700 x 400");
+  await settle();
+  expect(text("sizes") === "3", `one message per frame: ${text("sizes")}`);
+  // The same size again is no change, and neither is a scroll bar.
+  win.dispatchEvent(new win.Event("resize"));
+  await settle();
+  doc.body.style.minHeight = "2000px";
+  await settle();
+  expect(text("sizes") === "3", `no message without a change: ${text("sizes")}`);
+  doc.body.style.minHeight = "";
+  // Off: no messages; on again: the size as it is then.
+  toggle();
+  frame.style.height = "300px";
+  await settle();
+  expect(text("sizes") === "3", `no size while not listening: ${text("sizes")}`);
+  toggle();
+  await until(() => text("sizes") === "4");
+  expect(text("size") === "700 x 300", `listening again gives the size: ${text("size")}`);
+  app.stop();
+  frame.style.width = "400px";
+  await settle();
+  expect(text("size") === "700 x 300", `nothing after the app stopped: ${text("size")}`);
+}
+
 /** The browser's storage (ADR 0030), under the prefix `punk:storage:`. */
 async function storageSuite() {
   localStorage.clear();
@@ -572,6 +626,9 @@ async function textInputs() {
   await press("Tab");
   const fresh = $("new-password");
   expect(fresh.type === "password" && fresh.autocomplete === "new-password" && fresh.getAttribute("aria-label") === "New password", `the new password: ${fresh.type} ${fresh.autocomplete}`);
+  // `labelHidden` takes no room next to the box, so no gap either.
+  const [field, inside] = [fresh.parentElement.getBoundingClientRect(), fresh.getBoundingClientRect()];
+  expect(inside.left === field.left && inside.right === field.right, `an input with a hidden label fills its element: ${inside.width} of ${field.width}`);
   await press("x");
   expect(echo() === "hunter2|x||13|1", `typed into both: ${echo()}`);
   // Show turns both into text, in the same elements.
@@ -706,7 +763,7 @@ function frames() {
   try { build([{ kind: 1, size: 2, attrs: 0, text: "", bytes: 0 }, { kind: 5, size: 0, attrs: 0, text: "", bytes: 0 }, { kind: 5, size: 0, attrs: 0, text: "", bytes: 0 }], []); } catch { refused = true; }
   expect(refused, "an el with two children is refused");
   refused = false;
-  try { read(new TextEncoder().encode("punk-browser 1 1 3 1 1 0 0 0 0 5 0 0 9:x")); } catch { refused = true; }
+  try { read(new TextEncoder().encode("punk-browser 2 1 4 1 1 0 0 0 0 0 0 5 0 0 9:x")); } catch { refused = true; }
   expect(refused, "a text longer than the step is refused");
 }
 
@@ -933,6 +990,8 @@ try {
     await reorder();
   } else if (suite === "layout") {
     await layout();
+  } else if (suite === "viewport") {
+    await viewportSuite();
   } else if (suite === "nav") {
     await nav();
   } else if (suite === "time") {

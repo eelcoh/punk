@@ -387,7 +387,7 @@ fn exposeSimulations(a: Allocator, src: []const u8, items: []Item) Allocator.Err
     const open = std.mem.findScalar(u8, raw, '[') orelse return .not_server;
     const close = std.mem.findScalarPos(u8, raw, open, ']') orelse return .not_server;
     var add: []const u8 = "";
-    for ([_][]const u8{ "simulations", "punk_expects" }) |wanted| {
+    for ([_][]const u8{ "simulations", elm.helper_prefix ++ "expects" }) |wanted| {
         var listed = false;
         var it = std.mem.tokenizeAny(u8, raw[open + 1 .. close], " ,\t\r\n");
         while (it.next()) |name| if (std.mem.eql(u8, name, wanted)) {
@@ -403,10 +403,10 @@ fn exposeSimulations(a: Allocator, src: []const u8, items: []Item) Allocator.Err
     return if (defined) .defined else .missing;
 }
 
-/// A server app gives the platform its `expect!` tests as `punk_expects`,
+/// A server app gives the platform its `expect!` tests as `punk__expects`,
 /// a list of `Sim.Simulation`s that run once each: their name, the app's
 /// `testSettings` (none when it has no such value), and the function the
-/// test became (`punk_expect_1!`, written where the test is). Elsewhere an
+/// test became (`punk__expect_1!`, written where the test is). Elsewhere an
 /// `expect!` is an error: only a server app has a world to run it in.
 fn emitExpects(e: *Emitter, items: []const Item, server_app: bool) Error!void {
     var settings: []const u8 = "[]";
@@ -420,7 +420,7 @@ fn emitExpects(e: *Emitter, items: []const Item, server_app: bool) Error!void {
         else => {},
     };
     if (!server_app) return;
-    try e.w("\npunk_expects = [");
+    try e.w("\n" ++ elm.helper_prefix ++ "expects = [");
     var first = true;
     for (items) |item| switch (item.kind) {
         .expect_fx => |x| {
@@ -430,7 +430,7 @@ fn emitExpects(e: *Emitter, items: []const Item, server_app: bool) Error!void {
             try e.emitExpr(x.name);
             try e.w(", settings: ");
             try e.w(settings);
-            try e.w(try std.fmt.allocPrint(e.a, ", run!: punk_expect_{d}! }}", .{x.index}));
+            try e.w(try std.fmt.allocPrint(e.a, ", run!: " ++ elm.helper_prefix ++ "expect_{d}! }}", .{x.index}));
         },
         else => {},
     };
@@ -1347,7 +1347,7 @@ pub const TField = struct { name: []const u8, ty: *Type };
 
 /// `expect! "a note can be read back"` with its block. `index` counts the
 /// module's tests with effects from 1: the translation names each one's
-/// function after it (`punk_expect_1!`).
+/// function after it (`punk__expect_1!`).
 pub const ExpectFx = struct { name: *Expr, body: *Block, index: u32, line: u32, col: u32 };
 
 /// A top-level item of a module.
@@ -2174,7 +2174,7 @@ pub const Parser = struct {
             start = inits.items[0].value.?;
         } else {
             p.fold_counter += 1;
-            const base = try std.fmt.allocPrint(p.a, "punkFold{d}", .{p.fold_counter});
+            const base = try std.fmt.allocPrint(p.a, elm.helper_prefix ++ "fold{d}", .{p.fold_counter});
             try params.append(p.a, try p.new(Pattern, .{ .ident = base }));
             // Unpack only the accumulators the body reads, so Roc does not
             // warn about the others.
@@ -2222,7 +2222,7 @@ pub const Parser = struct {
 
     /// Turns the records the body of a multi-accumulator fold ends with into
     /// updates of the current accumulators: `{ total = t }` becomes
-    /// `{ punkFold1 | total = t }`, and `{}` the accumulators unchanged.
+    /// `{ punk__fold1 | total = t }`, and `{}` the accumulators unchanged.
     fn fillFoldRecords(p: *Parser, e: *Expr, base: []const u8, names: []const []const u8, kw: Token) Error!*Expr {
         switch (e.*) {
             .record => |r| if (r.base == null) {
@@ -3337,11 +3337,11 @@ pub const Emitter = struct {
                     try e.w("expect ");
                     try e.emitBody(b);
                 },
-                // The platform runs it, through `punk_expects` (emitExpects).
+                // The platform runs it, through `punk__expects` (emitExpects).
                 .expect_fx => |x| {
                     e.test_depth += 1;
                     defer e.test_depth -= 1;
-                    try e.w(try std.fmt.allocPrint(e.a, "punk_expect_{d}! = || ", .{x.index}));
+                    try e.w(try std.fmt.allocPrint(e.a, elm.helper_prefix ++ "expect_{d}! = || ", .{x.index}));
                     try e.emitBody(x.body);
                 },
                 // A table lives in the database; its queries carry its SQL.
@@ -4157,9 +4157,9 @@ pub const Emitter = struct {
     /// Roc's spelling (P701 says so instead of looking for a file).
     pub fn isBuiltinModule(module: []const u8) bool {
         const builtin = [_][]const u8{
-            "Basics", "Str",  "String",  "List",   "Dict",   "Set", "Num", "Int", "Float", "Bool", "Result", "Maybe", "Box", "Char",
-            "Hash", "Inspect", "Encode", "Decode", "Try", "U8",  "U16", "U32",   "U64",  "U128",   "I8",    "I16", "I32",
-            "I64",  "I128",    "F32",    "F64",    "Dec",
+            "Basics", "Str",     "String", "List",   "Dict", "Set", "Num", "Int", "Float", "Bool", "Result", "Maybe", "Box", "Char",
+            "Hash",   "Inspect", "Encode", "Decode", "Try",  "U8",  "U16", "U32", "U64",   "U128", "I8",     "I16",   "I32", "I64",
+            "I128",   "F32",     "F64",    "Dec",
         };
         for (builtin) |b| if (std.mem.eql(u8, b, module)) return true;
         return false;
@@ -4538,8 +4538,8 @@ pub const Emitter = struct {
 
     fn checkStringOrderCall(e: *Emitter, x: *const Expr, name: []const u8, args: []*Expr) Error!void {
         const h = (try e.helperFor(x, name)) orelse return;
-        const is_compare = std.mem.eql(u8, h.name, "punk_compare");
-        const is_minmax = std.mem.eql(u8, h.name, "punk_min") or std.mem.eql(u8, h.name, "punk_max");
+        const is_compare = std.mem.eql(u8, h.name, elm.helper_prefix ++ "compare");
+        const is_minmax = std.mem.eql(u8, h.name, elm.helper_prefix ++ "min") or std.mem.eql(u8, h.name, elm.helper_prefix ++ "max");
         if (!is_compare and !is_minmax) return;
         var has_str = false;
         for (args) |arg| if (isStringLiteral(arg)) {
@@ -5324,7 +5324,7 @@ pub const Emitter = struct {
             .binop => |b| {
                 try e.checkStringOrderOp(b.op, b.lhs, b.rhs);
                 const info = Parser.opInfo(b.op).?;
-                // `a // b` is `punk_int_div(a, b)` (see numbers.zig).
+                // `a // b` is `punk__int_div(a, b)` (see numbers.zig).
                 if (numbers.operator(b.op)) |h| {
                     try e.useHelper(h, b.op);
                     try e.wFrom(b.op, h.name);

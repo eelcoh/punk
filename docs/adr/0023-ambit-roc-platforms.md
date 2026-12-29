@@ -19,7 +19,7 @@ punk keeps everything Roc-specific in its own `platforms/` directory:
 | Part | Crate / files | Roc-specific? | punk-specific? |
 | --- | --- | --- | --- |
 | Roc value layout, allocator, request memory limit, trap handling | `platforms/roc-abi` (`punk-roc-abi`, ~1.7k lines) | yes | no (only names) |
-| Platform APIs | `platforms/{cli,server,tui}/*.roc`, `main.roc` | yes | partly: `Db`, `Sim`, `punk_expects`, `Startup` serve punk features |
+| Platform APIs | `platforms/{cli,server,tui}/*.roc`, `main.roc` | yes | partly: `Db`, `Sim`, `punk__expects`, `Startup` serve punk features |
 | cli host | `platforms/cli/host` (`punk-cli-host`), `platforms/cli/hermit` | yes | no |
 | server host | `platforms/server/host` (`punk-server`) | yes | partly: limits from `capabilities.json`, `expect!` and simulation hooks |
 | Postgres, Mongo, outbound HTTP | `platforms/server/{postgres,mongo,http}` | no (Rust APIs of `punk-server`) | partly: RLS session settings (`punk.user_id`), the raw-SQL guard tuned to punk's rules, the migration history guard (ADR 0017) |

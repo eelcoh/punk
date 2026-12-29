@@ -395,7 +395,7 @@ Elm's standard names work next to Roc's (`src/punk/elm.zig`):
 | `compare`, `Basics.compare`, `min`, `max`, `identity` | helpers (numbers and custom types whose module exposes `compare : T -> T -> Order`; use `String.compare` for text) |
 
 A helper is a short Roc definition added to the end of the translation when
-the file uses it (`punk_list_head`). The file's own definitions and imports
+the file uses it (`punk__list_head`). The file's own definitions and imports
 win: a file with its own `compare` keeps it (and can call `Basics.compare`).
 
 Types: `Int` is `I64`, `Float` is `F64`, `Maybe a` is `[Just(a), Nothing]`

@@ -963,7 +963,7 @@ An app's tests are written in punk, next to its code. `expect! "name"` and
 an indented block sends requests to the app (`Sim.request!`) and checks the
 answers (`Sim.equal!`, `Sim.check!`); it runs once, on a new app with the
 app's `testSettings` and a database of its own. punk gives the platform the
-app's `expect!` tests as the list `punk_expects` (`main.roc` requires it next
+app's `expect!` tests as the list `punk__expects` (`main.roc` requires it next
 to `simulations`).
 
 ```

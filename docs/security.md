@@ -340,7 +340,11 @@ program, exfiltrate data.
     paths and receive correlated IDs. Postgres query child spans contain a fixed
     operation and canonical-shape ID, never SQL or values. Mongo children contain
     only fixed operation labels, never collection names, filters or documents;
-    outbound child instrumentation remains follow-up in #331.
+    HTTP children contain only a bounded method, an origin host/port from the
+    reviewed manifest, response status when received and fixed failure categories.
+    They never contain URL paths, queries, bodies, headers or error messages.
+    App context headers cannot override the host's fresh `traceparent`;
+    `tracestate` and `baggage` are dropped, including with export disabled.
     See [ADR 0031](adr/0031-host-level-opentelemetry.md).
   - `punk check --schema` records `[limits]` in `capabilities.json`. The host
     checks `request-body` before calling the handler, applies

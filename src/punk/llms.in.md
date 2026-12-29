@@ -958,8 +958,15 @@ code. Probes are excluded, routes are `UNMATCHED`, and raw paths/bodies/secrets
 must stay out of app logs too. Postgres and Mongo calls produce request child
 spans, including inside transactions. Postgres adds the operation and
 `punk.query.id`, never SQL or parameter values. Mongo adds only fixed operation
-labels, never collection names, filters, documents or values. Outbound child
-spans follow in #331.
+labels, never collection names, filters, documents or values. Outbound HTTP
+calls add child spans with a fixed method, an allowed origin host/port, actual
+response status when available and fixed failure categories; no URL paths,
+queries, bodies, headers, credentials or error messages. Their fresh host-owned
+`traceparent` reaches the peer only under an active typed request. The host now
+silently drops an app's own plain `traceparent`/`tracestate`/`baggage` headers
+and refuses them as secret headers, including with export disabled, so app code
+cannot forward baggage or override host context.
+Remaining telemetry acceptance work follows in #331.
 
 The generated report includes `[limits]`. The server can reduce ambit's
 1 MiB body limit with `request-body`, answering 413 before it calls the

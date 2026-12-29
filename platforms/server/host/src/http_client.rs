@@ -405,6 +405,13 @@ pub fn parse_url(raw: &str) -> Result<ParsedUrl, HttpError> {
     Ok(ParsedUrl { origin, target })
 }
 
+/// Distributed context belongs to the host, never to app or secret headers.
+pub(crate) fn is_trace_header(name: &str) -> bool {
+    ["traceparent", "tracestate", "baggage"]
+        .iter()
+        .any(|reserved| name.eq_ignore_ascii_case(reserved))
+}
+
 pub fn is_tchar(b: u8) -> bool {
     b.is_ascii_alphanumeric()
         || matches!(

@@ -1551,35 +1551,67 @@ fn send_http(
             ok: false,
         };
     }
-    let request = OutboundRequest {
+    #[allow(unused_mut)]
+    let mut request = OutboundRequest {
         method: method.as_str().to_owned(),
         url: url.as_str().to_owned(),
         headers: headers
             .as_slice()
             .iter()
+            .filter(|p| !http_client::is_trace_header(p.first.as_str()))
             .map(|p| (p.first.as_str().to_owned(), p.second.as_str().to_owned()))
             .collect(),
         body: body.as_slice().to_vec(),
     };
     let result = app(|app| {
-        if secrets.is_empty() {
-            return app.http_client.send(&request);
+        #[cfg(any(feature = "otel", test))]
+        let scope = telemetry::outbound::begin(
+            &app.telemetry,
+            app.random.as_ref(),
+            app.capabilities_json.as_deref(),
+            &request.method,
+            &request.url,
+        );
+        #[cfg(any(feature = "otel", test))]
+        if let Some(scope) = &scope {
+            request
+                .headers
+                .push(("traceparent".into(), scope.traceparent.clone()));
         }
-        let secrets: Vec<SecretHeader> = secrets
-            .iter()
-            .map(|header| SecretHeader {
-                name: header.name.as_str().to_owned(),
-                prefix: header.prefix.as_str().to_owned(),
-                setting: header.setting.as_str().to_owned(),
-            })
-            .collect();
-        app.http_client
-            .send_with_secrets(&request, &secrets, &|name| {
-                app.settings
-                    .pairs
-                    .iter()
-                    .find_map(|(key, value)| (key == name).then_some(value.as_str()))
-            })
+        let result = (|| {
+            if secrets
+                .iter()
+                .any(|header| http_client::is_trace_header(header.name.as_str()))
+            {
+                return Err(HttpError::new(
+                    "invalid_request",
+                    "distributed context headers are managed by the host",
+                ));
+            }
+            if secrets.is_empty() {
+                return app.http_client.send(&request);
+            }
+            let secrets: Vec<SecretHeader> = secrets
+                .iter()
+                .map(|header| SecretHeader {
+                    name: header.name.as_str().to_owned(),
+                    prefix: header.prefix.as_str().to_owned(),
+                    setting: header.setting.as_str().to_owned(),
+                })
+                .collect();
+            app.http_client
+                .send_with_secrets(&request, &secrets, &|name| {
+                    app.settings
+                        .pairs
+                        .iter()
+                        .find_map(|(key, value)| (key == name).then_some(value.as_str()))
+                })
+        })();
+        #[cfg(any(feature = "otel", test))]
+        if let Some(scope) = scope {
+            scope.finish(&result);
+        }
+        result
     });
     match result {
         Ok(resp) => RocHttpResult {

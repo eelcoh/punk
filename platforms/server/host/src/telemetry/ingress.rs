@@ -19,6 +19,10 @@ struct Active {
     parent_mode: ParentMode,
 }
 impl Ingress {
+    pub(super) fn telemetry(&self) -> Option<&Telemetry> {
+        self.0.as_ref().map(|active| &active.telemetry)
+    }
+
     pub(crate) fn new(runtime: &Runtime) -> Self {
         if !runtime.telemetry().is_enabled() {
             return Self::default();

@@ -1154,12 +1154,53 @@ function punkChildren(el) {
   return out;
 }
 
+/** Whether `node` fills vertically without its own upper bound (`px`, `maximum`, or `clipY`). */
+function unboundedHeightFill(node) {
+  const h = attr(node, TAG.HEIGHT);
+  if (h === null || h.a !== 1) return false;
+  if (Number(h.text.split(",")[1]) > 0) return false;
+  const clip = attr(node, TAG.CLIP);
+  return clip === null || (clip.a & 2) === 0;
+}
+
+/**
+ * Nodes on an unbroken vertical `height fill` chain from the page root (`0`)
+ * that leads to a `height fill` + `scrollbarY` descendant (#605). Only these
+ * nodes keep the window height (`flex: <portion> 1 0px; min-height: 0`) so the
+ * scroll box has a bounded height; every other unbounded `height fill` grows
+ * with its content. A `scrollbarY` with its own bound (`px`, `maximum`) does
+ * not bound its ancestors.
+ */
+export function boundedScrollChains(tree) {
+  const bounded = new Set();
+  const walk = (at) => {
+    const node = tree[at];
+    if (!unboundedHeightFill(node)) return false;
+    if (attr(node, TAG.SCROLL_Y) !== null) {
+      bounded.add(at);
+      return true;
+    }
+    if (node.kind !== KIND.EL && node.kind !== KIND.COLUMN && node.kind !== KIND.ROW && node.kind !== KIND.BUTTON && node.kind !== KIND.LINK) {
+      return false;
+    }
+    let leads = false;
+    for (const c of node.children) {
+      if (walk(c)) leads = true;
+    }
+    if (leads) bounded.add(at);
+    return leads;
+  };
+  if (tree.length > 0) walk(0);
+  return bounded;
+}
+
 class Page {
   constructor(root, event) {
     this.root = root;
     this.doc = root.ownerDocument;
     this.event = event;
     this.inView = [];
+    this.bounded = new Set();
     this.serial = 0;
     this.trap = null;
     this.scopes = [];
@@ -1182,11 +1223,12 @@ class Page {
 
   draw(tree) {
     this.inView = [];
+    this.bounded = boundedScrollChains(tree);
     // Where focus is, as a key that finds it again in the new frame.
     const focused = this.focused();
     const before = focused === null ? null : { key: this.keyOf(focused), index: focusables(this.root, true).indexOf(focused) };
     const current = this.root.firstElementChild;
-    const drawn = this.patch(current !== null && current.__punk !== undefined ? current : null, tree, 0, "column", null);
+    const drawn = this.patch(current !== null && current.__punk !== undefined ? current : null, tree, 0, "column", null, !this.bounded.has(0));
     if (this.root.firstElementChild !== drawn || this.root.childElementCount !== 1) this.root.replaceChildren(drawn);
     this.refocus(focused, before);
     for (const el of this.inView) el.scrollIntoView({ block: "nearest" });
@@ -1326,7 +1368,7 @@ class Page {
   }
 
   /** The DOM element that draws `tree[at]`: `dom` changed in place when it draws the same kind, or a new one. */
-  patch(dom, tree, at, direction, parentNode) {
+  patch(dom, tree, at, direction, parentNode, growHeight = false) {
     const node = tree[at];
     const titled = attr(node, TAG.TITLE) !== null && (node.kind === KIND.EL || node.kind === KIND.ROW || node.kind === KIND.COLUMN);
     // Several lines are a <textarea>, so a change to or from them is a new element.
@@ -1344,11 +1386,17 @@ class Page {
     state.toggle = null;
     dom.style.cssText = "";
     if (state.box !== null) state.box.style.cssText = "";
-    this.layout(dom, node, direction, parentNode);
+    const grow = growHeight && !this.bounded.has(at);
+    this.layout(dom, node, direction, parentNode, grow);
     this.look(state.box ?? dom, node);
     this.identify(dom, node);
     this.events(dom, node);
     const own = direction === "inline" ? "inline" : this.direction(node);
+    const height = attr(node, TAG.HEIGHT);
+    const maxHeight = height === null ? 0 : Number(height.text.split(",")[1]);
+    const clip = attr(node, TAG.CLIP);
+    const boundedHeight = (height !== null && height.a === 2) || maxHeight > 0 || (clip !== null && (clip.a & 2) !== 0) || attr(node, TAG.SCROLL_Y) !== null || node.kind === KIND.NEARBY;
+    const childGrowHeight = grow && !boundedHeight;
     switch (node.kind) {
       case KIND.TEXT:
         if (dom.textContent !== node.text) dom.textContent = node.text;
@@ -1374,10 +1422,10 @@ class Page {
         break;
       case KIND.LINK:
         this.link(dom, node);
-        this.children(dom, tree, node.children, own, node, null);
+        this.children(dom, tree, node.children, own, node, null, childGrowHeight);
         break;
       default:
-        this.children(state.box ?? dom, tree, node.children, own, node, state.title);
+        this.children(state.box ?? dom, tree, node.children, own, node, state.title, childGrowHeight);
     }
     if (titled) state.title.textContent = attr(node, TAG.TITLE).text;
     this.nearby(dom, tree, node);
@@ -1543,7 +1591,7 @@ class Page {
   }
 
   /** Size and place in the parent, by ADR 0027's layout rules, as flexbox. */
-  layout(dom, node, direction, parentNode) {
+  layout(dom, node, direction, parentNode, growHeight = false) {
     const style = dom.style;
     if (node.kind === KIND.NONE) {
       style.setProperty("display", "none");
@@ -1570,10 +1618,22 @@ class Page {
     // fill with a maximum, and aligned: as wide as it may be, then aligned in
     // the room left over (elm-ui's `centerX, width (maximum 200 fill)`).
     const crossBounded = cross !== null && cross.a === 1 && Number(cross.text.split(",")[1]) > 0 && crossAlign !== null;
+    const mainMax = main === null ? 0 : Number(main.text.split(",")[1]);
+    const clip = attr(node, TAG.CLIP);
+    // On the web, `height fill` along an unbounded vertical chain from the root
+    // means at least the window height, growing with content (`flex: <portion> 0 auto`).
+    // Only a chain leading to a `height fill` + `scrollbarY` descendant is marked
+    // in `this.bounded` and keeps a bounded window height so the scroll container
+    // scrolls (#605).
+    const growMain = direction === "column" && growHeight && mainMax === 0 && (clip === null || (clip.a & 2) === 0);
     if (direction === "row" || direction === "column") {
       if (main !== null && main.a === 1 && !inWrapped) {
-        style.setProperty("flex", `${main.b} 1 0px`);
-        style.setProperty(`min-${mainSize}`, "0");
+        if (growMain) {
+          style.setProperty("flex", `${main.b} 0 auto`);
+        } else {
+          style.setProperty("flex", `${main.b} 1 0px`);
+          style.setProperty(`min-${mainSize}`, "0");
+        }
       } else {
         style.setProperty("flex", "0 0 auto");
         if (main !== null && main.a === 2) style.setProperty(mainSize, px(main.b));
@@ -1756,7 +1816,7 @@ class Page {
   }
 
   /** The children of a node: patched in place where they draw the same kind. */
-  children(box, tree, indices, direction, node, skip) {
+  children(box, tree, indices, direction, node, skip, growHeight = false) {
     const existing = [...box.children].filter((c) => c !== skip && c.__punk !== undefined && c.__punk.kind !== KIND.NEARBY);
     // A child with an `Element.id` keeps its DOM element when it moves (its
     // focus, scroll and text selection with it); the others go by position.
@@ -1783,7 +1843,7 @@ class Page {
         reuse = loose[next];
         next += 1;
       }
-      return this.patch(reuse, tree, c, direction, node);
+      return this.patch(reuse, tree, c, direction, node, growHeight);
     });
     // Put them in order after the title (when there is one), and remove the rest.
     let at = skip ?? null;

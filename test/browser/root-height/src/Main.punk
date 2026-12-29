@@ -1,0 +1,187 @@
+module Main exposing (Model, Msg, main)
+
+import Platform.Background as Background
+import Platform.Cmd as Cmd
+import Platform.Element as Element
+import Platform.Input as Input
+import Platform.Sub as Sub
+
+
+{-| Fixture for #605: `height fill` along an unbounded vertical chain from the
+root grows with long content (even when a fixed-height `scrollbarY` widget sits
+inside the page), fills at least the window when short, and keeps a bounded
+window height when an unbroken vertical `height fill` chain leads to a
+`scrollbarY`.
+-}
+type Mode
+    = LongPage
+    | NestedFill
+    | ShortPage
+    | ScrollList
+    | ScrollWidget
+
+
+type alias Model =
+    Mode
+
+
+type Msg
+    = Show Mode
+
+
+main =
+    { init = init
+    , update = update
+    , view = view
+    , subscriptions = fn _ = Sub.none
+    }
+
+
+init : (Model, Cmd Msg)
+init =
+    (LongPage, Cmd.none)
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg _ =
+    case msg of
+        Show mode ->
+            (mode, Cmd.none)
+
+
+view : Model -> Element.Element Msg
+view mode =
+    dark =
+        Element.rgb255 20 24 32
+
+    case mode of
+        LongPage ->
+            Element.el
+                [ Element.width Element.fill
+                , Element.height Element.fill
+                , Background.color dark
+                , Element.id "root"
+                ]
+                (Element.column [] ([controls] ++ rows))
+
+        NestedFill ->
+            Element.el
+                [ Element.width Element.fill
+                , Element.height Element.fill
+                , Background.color dark
+                , Element.id "root"
+                ]
+                (Element.column
+                    [ Element.width Element.fill
+                    , Element.height Element.fill
+                    , Element.id "inner"
+                    ]
+                    ([controls] ++ rows ++ [footer])
+                )
+
+        ShortPage ->
+            Element.el
+                [ Element.width Element.fill
+                , Element.height Element.fill
+                , Background.color dark
+                , Element.id "root"
+                ]
+                (Element.column
+                    [ Element.width Element.fill
+                    , Element.height Element.fill
+                    ]
+                    [ controls
+                    , Element.text "Short page"
+                    , footer
+                    ]
+                )
+
+        ScrollList ->
+            Element.column
+                [ Element.width Element.fill
+                , Element.height Element.fill
+                , Background.color dark
+                , Element.id "root"
+                ]
+                [ controls
+                , Element.column
+                    [ Element.width Element.fill
+                    , Element.height Element.fill
+                    , Element.scrollbarY
+                    , Element.id "scroll"
+                    ]
+                    rows
+                ]
+
+        ScrollWidget ->
+            Element.el
+                [ Element.width Element.fill
+                , Element.height Element.fill
+                , Background.color dark
+                , Element.id "root"
+                ]
+                (Element.column
+                    [ Element.width Element.fill
+                    , Element.height Element.fill
+                    ]
+                    ([controls, picker] ++ rows)
+                )
+
+
+controls : Element.Element Msg
+controls =
+    Element.row [Element.spacing 8]
+        [ modeButton "mode-long" "Long" LongPage
+        , modeButton "mode-nested" "Nested" NestedFill
+        , modeButton "mode-short" "Short" ShortPage
+        , modeButton "mode-scroll" "Scroll" ScrollList
+        , modeButton "mode-widget" "Widget" ScrollWidget
+        ]
+
+
+modeButton : Str -> Str -> Mode -> Element.Element Msg
+modeButton name label mode =
+    Input.button [Element.id name]
+        { onPress = Just (Show mode)
+        , label = Element.text label
+        }
+
+
+picker : Element.Element Msg
+picker =
+    Element.column
+        [ Element.width (Element.px 240)
+        , Element.height (Element.px 200)
+        , Element.scrollbarY
+        , Element.id "picker"
+        ]
+        (List.map pickerRow (List.range 1 30))
+
+
+pickerRow : Int -> Element.Element Msg
+pickerRow n =
+    Element.el [Element.height (Element.px 24)]
+        (Element.text "Item ${String.fromInt n}")
+
+
+footer : Element.Element Msg
+footer =
+    Element.el [Element.alignBottom, Element.id "footer"]
+        (Element.text "Footer")
+
+
+rows : List (Element.Element Msg)
+rows =
+    List.map row (List.range 1 80)
+
+
+row : Int -> Element.Element Msg
+row n =
+    attrs =
+        if n == 80 then
+            [Element.height (Element.px 30), Element.id "last-row"]
+
+        else
+            [Element.height (Element.px 30)]
+
+    Element.el attrs (Element.text "Row ${String.fromInt n}")

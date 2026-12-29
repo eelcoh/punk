@@ -62,12 +62,27 @@ The test with a fixed JSON text is there for the pages people still have
 open. When it fails, an older page and the new server no longer understand
 each other.
 
+## Build a container
+
+Build the server image from the workspace root so the Dockerfile can read
+`[workspace] punk` and copy `libs/contract` (without copying `apps/browser`,
+`infra/`, or `tools/`):
+
+```sh
+docker build -f apps/server/Dockerfile -t server .
+```
+
+When `apps/server` starts depending on another library under `libs/`, add a
+`COPY libs/<name> ./libs/<name>` line to `apps/server/Dockerfile`.
+
 ## Add a member
 
 - **An app:** `punk new cli report apps/report`, and `"apps/report"` in
-  `members` in `punk.toml`.
+  `members` in `punk.toml`. A new server (`punk new server api apps/api`) gets
+  its own workspace-context `Dockerfile`.
 - **A library:** a folder in `libs/` with a `punk.toml` that has a
   `[package]`. An app uses it by the name of the folder:
   `Scoring = "scoring"` under `[packages]`.
 
 `AGENTS.md` and `.claude/skills/` describe the workflow for agents.
+

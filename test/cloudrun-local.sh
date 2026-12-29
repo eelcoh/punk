@@ -14,6 +14,9 @@
 #   - host-owned `/livez` and `/readyz` probes (200, empty body)
 #   - HTTP CRUD smoke check (over both TLS TCP and Unix socket)
 #   - graceful SIGTERM drain during an in-flight request (200 response, exit 0)
+#   - workspace server container (`punk new workspace`, #581): root build
+#     context, `/livez` + contract endpoint, and cache isolation for sibling
+#     apps, unused `libs/`, `infra/`, and `tools/`
 #
 # Pending follow-up printed as skip (not yet enforced here):
 #   - Cloud Logging JSON lines with `severity` (#546, after #331)
@@ -42,13 +45,15 @@ pg_db="punk-cloudrun-db-$run_id"
 pg_app="punk-cloudrun-app-$run_id"
 pg_app_unix="punk-cloudrun-unix-$run_id"
 pg_image="punk-ci-cloudrun:$run_id"
+ws_app="punk-cloudrun-ws-$run_id"
+ws_image="punk-ci-cloudrun-ws:$run_id"
 work=$(mktemp -d)
 archive=""
 
 cleanup() {
-    docker rm -f "$pg_app" "$pg_app_unix" "$pg_db" > /dev/null 2>&1 || true
+    docker rm -f "$pg_app" "$pg_app_unix" "$pg_db" "$ws_app" > /dev/null 2>&1 || true
     docker network rm "$net" > /dev/null 2>&1 || true
-    docker rmi -f "$pg_image" > /dev/null 2>&1 || true
+    docker rmi -f "$pg_image" "$ws_image" > /dev/null 2>&1 || true
     if [ -n "$archive" ]; then rm -f "$archive"; fi
     rm -rf "$work"
 }
@@ -192,7 +197,84 @@ run_http_smoke "$unix_base" cloudrun-unix
 echo "=== 6. Verifying graceful SIGTERM drain during an in-flight request ==="
 check_sigterm_drain "$pg_app_unix" "$unix_port" cloudrun-unix
 
-echo "=== 7. Checking pending Cloud Run contract items ==="
+echo "=== 7. Building and running workspace server container from workspace root (#581) ==="
+env -C "$work" "$punk" new workspace pool
+ws_dir="$work/pool"
+stage_platforms_in_context "$root" "$ws_dir/apps/server" http "$archive" "$ws_dir"
+DOCKER_BUILDKIT=1 docker build --progress=plain \
+    --build-arg PUNK_ARCHIVE=punk-ci.tar.gz \
+    -f "$ws_dir/apps/server/Dockerfile" \
+    -t "$ws_image" "$ws_dir"
+check_image "$ws_image" workspace
+
+docker run -d --name "$ws_app" \
+    --read-only \
+    -p 127.0.0.1:0:9090 \
+    -e PORT=9090 \
+    "$ws_image" > /dev/null
+ws_port=$(docker port "$ws_app" 9090/tcp | head -n 1 | awk -F: '{ print $NF }')
+ws_base="http://127.0.0.1:$ws_port"
+
+wait_for_http "$ws_app" "$ws_base/readyz" workspace
+check_running_nonroot "$ws_app" workspace
+check_empty_probe "$ws_base" /livez
+check_empty_probe "$ws_base" /readyz
+
+scores_body=$(curl -fsS "$ws_base/scores")
+if [ "$scores_body" != '{"exact":3,"winner":1}' ]; then
+    echo "cloudrun-local.sh: FAIL: workspace GET /scores got '$scores_body'" >&2
+    exit 1
+fi
+echo "ok   workspace: GET /scores"
+
+pred_payload='{"matchId":"ned-fra","home":2,"away":1}'
+pred_reply=$(curl -sS -w '\n%{http_code}' -X POST "$ws_base/predictions" -d "$pred_payload")
+pred_code=$(printf '%s\n' "$pred_reply" | tail -n 1)
+pred_body=$(printf '%s\n' "$pred_reply" | sed '$d')
+if [ "$pred_code" != "201" ] || [ "$pred_body" != "$pred_payload" ]; then
+    echo "cloudrun-local.sh: FAIL: workspace POST /predictions got $pred_code '$pred_body'" >&2
+    exit 1
+fi
+echo "ok   workspace: POST /predictions (libs/contract codec)"
+
+bad_code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$ws_base/predictions" -d '{"matchId":"ned-fra"}')
+if [ "$bad_code" != "400" ]; then
+    echo "cloudrun-local.sh: FAIL: workspace invalid POST /predictions expected 400, got $bad_code" >&2
+    exit 1
+fi
+echo "ok   workspace: invalid POST /predictions -> 400"
+docker rm -f "$ws_app" > /dev/null
+
+echo "=== 8. Verifying workspace build cache ignores sibling apps, unused libs, infra/ and tools/ ==="
+printf '\n-- edited browser\n' >> "$ws_dir/apps/browser/src/Main.punk"
+mkdir -p "$ws_dir/libs/unused/src"
+printf '[package]\nsource-dir = "src"\nexposes = ["Unused"]\n' > "$ws_dir/libs/unused/punk.toml"
+printf 'module Unused exposing (n)\n\nn : Int\nn =\n    1\n' > "$ws_dir/libs/unused/src/Unused.punk"
+printf 'note\n' > "$ws_dir/infra/note.txt"
+printf '#!/bin/sh\n' > "$ws_dir/tools/helper.sh"
+
+DOCKER_BUILDKIT=1 docker build --progress=plain \
+    --build-arg PUNK_ARCHIVE=punk-ci.tar.gz \
+    -f "$ws_dir/apps/server/Dockerfile" \
+    -t "$ws_image" "$ws_dir" > "$work/ws-rebuild.log" 2>&1
+
+step_cached() {
+    awk -v pat="$1" '
+        index($0, pat) > 0 && $1 ~ /^#[0-9]+$/ { id = $1 }
+        id != "" && $1 == id && $2 == "CACHED" { found = 1 }
+        END { exit !found }
+    ' "$2"
+}
+for step in 'COPY libs/contract ./libs/contract' 'COPY apps/server ./apps/server' 'cargo build --release --locked'; do
+    if ! step_cached "$step" "$work/ws-rebuild.log"; then
+        echo "cloudrun-local.sh: FAIL: workspace rebuild invalidated cached step '$step'" >&2
+        cat "$work/ws-rebuild.log" >&2
+        exit 1
+    fi
+done
+echo "ok   workspace cache: editing apps/browser, libs/unused, infra/ and tools/ kept source and build layers CACHED"
+
+echo "=== 9. Checking pending Cloud Run contract items ==="
 echo "skip Cloud Logging JSON lines with severity: tracked in #546 (after #331)"
 
 echo "cloudrun-local.sh: Cloud Run checks passed"

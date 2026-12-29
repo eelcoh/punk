@@ -8,25 +8,39 @@ MONGO_IMAGE="mongo:7@sha256:9cd8fe3671ece58fce719a18daf16aab516a971f5f5ba59bed33
 # Copies the repo's platform crates needed by an app into .punk/platforms/ and
 # rewrites absolute repo paths in .punk/host/Cargo.toml to relative paths inside
 # the Docker build context, without touching the generated Dockerfile.
+# Pass a 5th argument `archive_dir` when the Docker build context is a parent
+# workspace root rather than `app_dir`.
 stage_platforms_in_context() {
     helper_root=$1
     app_dir=$2
     kind=$3
     helper_archive=$4
+    archive_dir=${5:-$app_dir}
     dest="$app_dir/.punk/platforms"
     mkdir -p "$dest/server"
     cp -R "$helper_root/platforms/server/host" "$dest/server/host"
-    if [ "$kind" = postgres ]; then
-        cp -R "$helper_root/platforms/server/postgres" "$dest/server/postgres"
-        mkdir -p "$dest/server/hermit"
-        cp -R "$helper_root/platforms/server/hermit/vendor" "$dest/server/hermit/vendor"
-    else
-        cp -R "$helper_root/platforms/server/mongo" "$dest/server/mongo"
-    fi
+    case "$kind" in
+        http)
+            mkdir -p "$dest/server/hermit"
+            cp -R "$helper_root/platforms/server/hermit/vendor" "$dest/server/hermit/vendor"
+            ;;
+        postgres)
+            cp -R "$helper_root/platforms/server/postgres" "$dest/server/postgres"
+            mkdir -p "$dest/server/hermit"
+            cp -R "$helper_root/platforms/server/hermit/vendor" "$dest/server/hermit/vendor"
+            ;;
+        mongo)
+            cp -R "$helper_root/platforms/server/mongo" "$dest/server/mongo"
+            ;;
+        *)
+            echo "stage_platforms_in_context: unknown kind '$kind'" >&2
+            exit 1
+            ;;
+    esac
     find "$dest" -type d -name target -prune -exec rm -rf {} +
     sed -i.bak "s|path = \"$helper_root/platforms/|path = \"../platforms/|g" "$app_dir/.punk/host/Cargo.toml"
     rm -f "$app_dir/.punk/host/Cargo.toml.bak"
-    cp "$helper_archive" "$app_dir/punk-ci.tar.gz"
+    cp "$helper_archive" "$archive_dir/punk-ci.tar.gz"
     cargo generate-lockfile --manifest-path "$app_dir/.punk/host/Cargo.toml"
 }
 

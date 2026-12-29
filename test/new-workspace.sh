@@ -24,19 +24,23 @@ grep -qF 'apps/server, apps/browser and libs/contract' out || fail "unexpected a
 cd pool
 
 # The tree of the ADR, and nothing of an app that belongs to the repository.
-for path in punk.toml README.md AGENTS.md .gitignore .claude/skills/punk-workspace/SKILL.md \
-    apps/server/punk.toml apps/server/src/Main.punk apps/server/src/Predictions.punk apps/server/src/Scores.punk \
+for path in punk.toml README.md AGENTS.md .gitignore .dockerignore .claude/skills/punk-workspace/SKILL.md \
+    apps/server/punk.toml apps/server/Dockerfile apps/server/src/Main.punk apps/server/src/Predictions.punk apps/server/src/Scores.punk \
     apps/server/.punk/capabilities.json apps/server/.punk/host/Cargo.toml \
     apps/browser/punk.toml apps/browser/src/Main.punk \
     libs/contract/punk.toml libs/contract/src/Prediction.punk \
     infra/.gitkeep tools/.gitkeep tests/.gitkeep; do
     test -f "$path" || fail "$path is missing"
 done
-for path in Dockerfile AGENTS.md README.md .claude .gitignore; do
+for path in .dockerignore AGENTS.md README.md .claude .gitignore; do
     test ! -e "apps/server/$path" || fail "apps/server/$path belongs at the root"
 done
 grep -qx 'punk = "dev"' punk.toml || fail "the release of punk is not in punk.toml"
-! grep -rn '@[a-z-]*@' punk.toml README.md AGENTS.md apps/*/punk.toml apps/server/.punk/capabilities.json || fail "a name was not filled in"
+! grep -rn '@[a-z_-]*@' punk.toml README.md AGENTS.md apps/*/punk.toml apps/server/Dockerfile apps/server/.punk/capabilities.json || fail "a name was not filled in"
+grep -qx 'WORKDIR /workspace' apps/server/Dockerfile || fail "workspace server Dockerfile missing WORKDIR /workspace"
+grep -qx 'COPY libs/contract ./libs/contract' apps/server/Dockerfile || fail "workspace server Dockerfile missing COPY libs/contract"
+grep -qx 'COPY apps/server ./apps/server' apps/server/Dockerfile || fail "workspace server Dockerfile missing COPY apps/server"
+! grep -Eq 'apps/browser|infra/|tools/' apps/server/Dockerfile || fail "workspace server Dockerfile should not copy sibling apps or infra/tools"
 
 # From the root. The record that comes with it is what the compiler writes.
 "$punk" fmt --check
@@ -93,5 +97,27 @@ sed 's|"apps/browser"\]|"apps/browser", "apps/report"]|' punk.toml > "$work/mani
 cp "$work/manifest" punk.toml
 "$punk" check > "$work/out" 2>&1 || fail "with apps/report: $(cat "$work/out")"
 grep -q '^── apps/report$' "$work/out" || fail "apps/report was not checked"
+
+# A second server added inside the workspace gets a workspace-context Dockerfile
+# and uses the root .dockerignore instead of making one inside its own folder.
+"$punk" new server api apps/api > /dev/null
+test -f apps/api/Dockerfile || fail "apps/api/Dockerfile is missing"
+test ! -e apps/api/.dockerignore || fail "apps/api/.dockerignore belongs at the workspace root"
+! grep -n '@[a-z_-]*@' apps/api/Dockerfile || fail "apps/api/Dockerfile has an unfilled placeholder"
+grep -qx 'WORKDIR /workspace' apps/api/Dockerfile || fail "apps/api/Dockerfile missing WORKDIR /workspace"
+grep -qx 'COPY apps/api ./apps/api' apps/api/Dockerfile || fail "apps/api/Dockerfile missing COPY apps/api"
+grep -qx 'ENTRYPOINT \["/api"\]' apps/api/Dockerfile || fail "apps/api/Dockerfile missing ENTRYPOINT [\"/api\"]"
+
+# Transitive local library dependencies are resolved by punk-project workspace-libs,
+# excluding unused libraries.
+mkdir -p libs/base/src libs/unused/src
+printf '[package]\nsource-dir = "src"\nexposes = ["Base"]\n' > libs/base/punk.toml
+printf 'module Base exposing (label)\n\nlabel : Str\nlabel =\n    "base"\n' > libs/base/src/Base.punk
+printf '[package]\nsource-dir = "src"\nexposes = ["Unused"]\n' > libs/unused/punk.toml
+printf 'module Unused exposing (x)\n\nx : Int\nx =\n    1\n' > libs/unused/src/Unused.punk
+printf 'Base = "base"\n' >> libs/contract/punk.toml
+libs_out=$("$root/zig-out/libexec/punk-project" "$root/zig-out/libexec/punk" workspace-libs apps/server)
+expected_libs=$(printf 'libs/base\nlibs/contract')
+[ "$libs_out" = "$expected_libs" ] || fail "unexpected workspace-libs for apps/server: $libs_out"
 
 echo "new-workspace.sh: ok"

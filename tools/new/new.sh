@@ -24,9 +24,10 @@
 #                         database that runs elsewhere (.dockerignore too)
 #   README.md, .gitignore
 #
-# For a workspace (ADR 0032): apps/server, apps/browser and libs/contract, each
-# with its punk.toml and src/, one punk.toml, README.md, AGENTS.md and
-# .claude/skills/ at the root, and empty infra/, tools/ and tests/.
+# For a workspace (ADR 0032): apps/server (with its workspace-context
+# Dockerfile), apps/browser and libs/contract, each with its punk.toml and
+# src/, one punk.toml, README.md, AGENTS.md, .dockerignore and .claude/skills/
+# at the root, and empty infra/, tools/ and tests/.
 #
 # and makes it a git repository, when git is there and the folder is not
 # already in one.
@@ -128,6 +129,8 @@ if [ -f "$here/../../build.zig" ]; then
     # The punk repository.
     root=$(cd "$here/../.." && pwd)
     share=$root
+    project_cli="$root/zig-out/libexec/punk-project"
+    compiler="$root/zig-out/libexec/punk"
     ambit_rev=$(sh "$here/ambit-rev.sh" "$root")
     toolchain="$root/platforms/server/host/rust-toolchain.toml"
     punk_dep() { printf 'path = "%s/%s"' "$root" "$1"; }
@@ -141,6 +144,8 @@ else
     # An installed punk: <prefix>/share/punk/new/new.sh.
     prefix=$(cd "$here/../../.." && pwd)
     share="$prefix/share/punk"
+    project_cli="$prefix/libexec/punk-project"
+    compiler="$prefix/libexec/punk"
     version=$(cat "$prefix/VERSION")
     # A build of a branch is "dev" to the compiler too (versionOf in disk.zig).
     case "$version" in v0.0.0-*) punk_version=dev ;; *) punk_version=$version ;; esac
@@ -160,9 +165,15 @@ fi
 [ -n "$ambit_rev" ] || die "can't tell which ambit the platforms use"
 rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$toolchain")
 [ -n "$rust" ] || die "can't tell which Rust the platforms use"
+check_dockerfile_rust() {
+    dockerfile_rust=$(sed -n 's/^FROM rust:\([0-9.]*\)-slim-trixie@sha256:[0-9a-f]\{64\} AS build$/\1/p' "$1")
+    [ "$dockerfile_rust" = "$rust" ] || die "Dockerfile rust base image (${dockerfile_rust:-unpinned}) does not match rust-toolchain.toml ($rust); update $2"
+}
 if [ "$kind" = server ]; then
-    dockerfile_rust=$(sed -n 's/^FROM rust:\([0-9.]*\)-slim-trixie@sha256:[0-9a-f]\{64\} AS build$/\1/p' "$here/server/Dockerfile")
-    [ "$dockerfile_rust" = "$rust" ] || die "Dockerfile rust base image (${dockerfile_rust:-unpinned}) does not match rust-toolchain.toml ($rust); update tools/new/server/Dockerfile"
+    check_dockerfile_rust "$here/server/Dockerfile" "tools/new/server/Dockerfile"
+    check_dockerfile_rust "$here/workspace/Dockerfile" "tools/new/workspace/Dockerfile"
+elif [ "$kind" = workspace ]; then
+    check_dockerfile_rust "$here/workspace/Dockerfile" "tools/new/workspace/Dockerfile"
 fi
 ambit="git = \"https://github.com/eelcoh/ambit\", rev = \"$ambit_rev\""
 
@@ -188,6 +199,7 @@ server_config=
 if [ -n "$database" ]; then
     server_config="  \"server\": { \"liveness\": \"/livez\", \"readiness\": \"/readyz\", \"postgres\": $postgres, \"mongo\": $mongo },"
 fi
+ws_member=
 
 # Copies a template, filling in the names.
 fill() {
@@ -218,7 +230,62 @@ s|.*|$server_config|
         -e "s|@rust@|$rust|g" \
         -e "s|@version@|$version|g" \
         -e "s|@install_sha256@|$install_sha256|g" \
+        -e "s|@member@|$ws_member|g" \
         -e "s|App\.punk|$Name.punk|g" > "$2"
+}
+
+# Prints the canonical path of the enclosing workspace root for a folder,
+# or returns 1 when the folder is not inside a workspace.
+find_workspace_root() {
+    dir=$(cd "$1" && pwd -P)
+    while :; do
+        if [ -f "$dir/punk.toml" ] && grep -Eq '^[[:space:]]*\[workspace\]([[:space:]]|#|$)' "$dir/punk.toml"; then
+            printf '%s\n' "$dir"
+            return 0
+        fi
+        parent=$(dirname "$dir")
+        [ "$parent" != "$dir" ] || return 1
+        dir=$parent
+    done
+}
+
+# Renders a workspace-root-context server Dockerfile copying only the server
+# member and the workspace libraries (`libs/*`) it depends on.
+render_workspace_dockerfile() {
+    rwd_member=$1
+    rwd_app=$2
+    rwd_dir=$3
+    rwd_dest=$4
+    rwd_libs=
+    if [ -x "$project_cli" ] && [ -x "$compiler" ]; then
+        rwd_libs=$("$project_cli" "$compiler" workspace-libs "$rwd_dir")
+    fi
+    rwd_copy_lines=
+    if [ -n "$rwd_libs" ]; then
+        while IFS= read -r lib; do
+            [ -n "$lib" ] || continue
+            if [ -n "$rwd_copy_lines" ]; then
+                rwd_copy_lines="$rwd_copy_lines
+COPY $lib ./$lib"
+            else
+                rwd_copy_lines="COPY $lib ./$lib"
+            fi
+        done <<EOF
+$rwd_libs
+EOF
+    else
+        rwd_copy_lines="# Add COPY libs/<name> ./libs/<name> lines here when $rwd_member depends on workspace libraries."
+    fi
+    (
+        app=$rwd_app
+        ws_member=$rwd_member
+        fill "$here/workspace/Dockerfile" "$rwd_dest.tmp"
+    )
+    WS_COPY_LINES="$rwd_copy_lines" awk '
+        $0 == "@workspace-libs@" { print ENVIRON["WS_COPY_LINES"]; next }
+        { print }
+    ' "$rwd_dest.tmp" > "$rwd_dest"
+    rm -f "$rwd_dest.tmp"
 }
 
 # Makes the new folder a git repository with its files added, and says so in
@@ -267,8 +334,10 @@ library_sha256() {
 if [ "$kind" = workspace ]; then
     starter=$here/workspace
     # The apps are what `punk new server` and `punk new browser` make, with
-    # what belongs to the whole repository at the root only. The server's
-    # Dockerfile copies its own folder, which has no libs/: it isn't kept.
+    # what belongs to the whole repository at the root only. The standalone
+    # server Dockerfile copies its own folder (without libs/), so it is
+    # replaced below with the workspace-context Dockerfile once punk.toml and
+    # libs/contract are in place.
     for member in server browser; do
         PUNK_SCAFFOLD_PREVIEW=1 sh "$here/new.sh" "$member" "$member" "$folder/apps/$member" > /dev/null
         for file in AGENTS.md README.md .claude .gitignore Dockerfile .dockerignore; do
@@ -287,6 +356,8 @@ if [ "$kind" = workspace ]; then
     sed -e "s|@contract-sha256@|$contract_sha256|" -e "s|@punk-version@|$punk_version|" "$starter/server/capabilities.json" \
         > "$folder/apps/server/.punk/capabilities.json"
     fill "$starter/punk.toml" "$folder/punk.toml"
+    render_workspace_dockerfile "apps/server" "server" "$folder/apps/server" "$folder/apps/server/Dockerfile"
+    cp "$starter/dockerignore" "$folder/.dockerignore"
     fill "$starter/README.md" "$folder/README.md"
     fill "$share/templates/workspace/AGENTS.md" "$folder/AGENTS.md"
     copy_skills
@@ -329,8 +400,20 @@ if [ "$kind" = server ]; then
     fi
     mkdir -p "$folder/.punk"
     fill "$here/server/capabilities.json" "$folder/.punk/capabilities.json"
-    fill "$here/server/Dockerfile" "$folder/Dockerfile"
-    cp "$here/server/dockerignore" "$folder/.dockerignore"
+    ws_root=
+    if [ "${PUNK_SCAFFOLD_PREVIEW:-}" != 1 ]; then
+        ws_root=$(find_workspace_root "$folder" || true)
+    fi
+    if [ -n "$ws_root" ]; then
+        folder_real=$(cd "$folder" && pwd -P)
+        render_workspace_dockerfile "${folder_real#"$ws_root/"}" "$app" "$folder" "$folder/Dockerfile"
+        if [ ! -e "$ws_root/.dockerignore" ]; then
+            cp "$here/workspace/dockerignore" "$ws_root/.dockerignore"
+        fi
+    else
+        fill "$here/server/Dockerfile" "$folder/Dockerfile"
+        cp "$here/server/dockerignore" "$folder/.dockerignore"
+    fi
 fi
 if [ "$kind" = server ] || [ "$kind" = tui ]; then
     crate_dir="$folder/.punk/host"

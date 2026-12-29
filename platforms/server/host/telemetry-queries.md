@@ -32,6 +32,9 @@ most four random draws; telemetry failure never prevents the query itself.
 Unit tests exercise the actual hosted call with a database and transaction,
 shape identity across different parameter values, parent/context restoration,
 fixed failures, raw/unlisted queries, disabled behavior and broken entropy.
+Linking those real ABI calls also links the existing missing-request `abort`
+guard in `app`; the ACL permits `terminate` for the host's test binary only.
+Production permissions are unchanged.
 `test/telemetry-queries.py`, run by the scaffold CI stage, boots an unmodified
 generated Postgres host with a fresh database and role. It verifies successful
 insert/list/find queries, a revoked-permission failure, request/child IDs and

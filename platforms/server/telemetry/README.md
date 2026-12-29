@@ -27,7 +27,9 @@ hash bound values. Server spans omit `http.route` until static route metadata
 exists (#224). Hostnames accept bounded host/IP characters, excluding URLs,
 paths, credentials and controls; actual endpoint authorization, DNS/SSRF
 checks and TLS belong to the transport. Service names are bounded, trusted
-startup settings and JSON-escaped. There are no setters for arbitrary
+startup settings and JSON-escaped. Client response status is optional: network
+errors and nonstandard codes omit it rather than inventing a response.
+There are no setters for arbitrary
 attributes, raw SQL, error messages, paths, bodies, secrets or header maps.
 
 An encoding call accepts up to 2048 spans and returns at most 2 MiB of JSON.

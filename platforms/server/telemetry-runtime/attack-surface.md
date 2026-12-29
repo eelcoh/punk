@@ -8,16 +8,16 @@ What each program built here contains, and what runs while it's built. Generated
 
 ## `punk-server-telemetry-runtime`, for x86_64-unknown-linux-gnu
 
-1 crates ship: 0 from this workspace, 1 from outside it with 994 lines of Rust. 0 more run at build time.
+1 crates ship: 0 from this workspace, 1 from outside it with 996 lines of Rust. 0 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
-| punk-server-telemetry | 0.1.0 | path | 994 |  | - |
+| punk-server-telemetry | 0.1.0 | path | 996 |  | - |
 
 ## `punk-server-telemetry-runtime`, for x86_64-unknown-hermit
 
-1 crates ship: 0 from this workspace, 1 from outside it with 994 lines of Rust. 0 more run at build time.
+1 crates ship: 0 from this workspace, 1 from outside it with 996 lines of Rust. 0 more run at build time.
 
 | ships | version | from | lines | may use | build script may use |
 |---|---|---|--:|---|---|
-| punk-server-telemetry | 0.1.0 | path | 994 |  | - |
+| punk-server-telemetry | 0.1.0 | path | 996 |  | - |

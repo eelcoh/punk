@@ -771,7 +771,10 @@ request child spans with a fixed operation and `punk.query.id`, also inside
 transactions, never SQL or parameter values. See [query telemetry](host/telemetry-queries.md).
 Mongo operations also produce request children, including inside transactions,
 with fixed operation labels and no collection/filter/document data. Outbound
-child spans and remaining acceptance work still follow in
+HTTP calls produce children with a bounded method, an allowed origin host/port,
+the response status when present, and fixed failure categories. Their fresh
+`traceparent` reaches the peer; app context headers cannot override it. See
+[HTTP telemetry](host/telemetry-outbound.md). Remaining acceptance work follows in
 [#331](https://github.com/eelcoh/punk/issues/331).
 Hosts from before v0.1.13 need a fresh `.punk/host` from `punk new`, preserving
 reviewed app-specific changes; adding a Cargo feature to an old host is not

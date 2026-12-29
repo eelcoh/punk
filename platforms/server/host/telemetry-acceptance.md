@@ -1,0 +1,71 @@
+# Generated server telemetry acceptance
+
+punk-lang's ADR 0031 acceptance uses both a tiny JSON receiver (the existing
+native query/startup/Mongo/outbound and generated Hermit regressions) and the
+pinned official OpenTelemetry Collector. Protocol fixtures alone cannot prove
+that compiler-generated app wiring opens correlated request/query boundaries.
+
+`test/telemetry-generated-collector.py` exercises a fresh Postgres server made
+by `punk new server --db postgres`, with `[telemetry] otlp = true`. It reuses the
+existing Postgres smoke app, replacing its raw-path log message with the fixed
+message required by the telemetry privacy contract. It changes no host wiring
+and adds no spans or telemetry imports to the application.
+
+The app sends directly to the real Collector through the production subscriber,
+bounded worker and HTTP transport. The harness parses the pinned debug exporter's
+decoded resource/span/metric blocks, grouped by a unique service per run. It
+checks both `link` and `continue` modes:
+
+- Four real application requests produce exactly four server spans and four
+  Postgres children; readiness/liveness/startup produce none. Insert/list/find
+  shapes have distinct bounded query IDs. Revoking the test role's SELECT
+  privilege makes the fourth request return 503 with a fixed database failure.
+- Fresh child IDs and trace/parent relationships survive Collector decoding.
+  Child timestamps are contained in their request, and nanoseconds are parsed
+  as integers beyond JavaScript's exact integer range. Default link mode keeps
+  a fresh trace with the remote link; continue mode inherits only the supplied
+  trace and remote parent.
+- Decoded cumulative RED counters count four requests and one 5xx, with route
+  `UNMATCHED`. Request bodies/paths/queries, cookies, authorization, baggage,
+  tracestate, database credentials and collector credentials stay out of both
+  Collector output and application logs. Host log IDs match exported requests.
+
+The native binary shuts down with SIGTERM. When the existing Hermit harness
+provides `HERMIT_LOADER` and `PUNK_SECRETS`, the same generated app is built for
+`x86_64-unknown-hermit` and both modes run in QEMU too. All database credentials
+and host telemetry settings travel through the one-shot startup secret channel,
+not QEMU boot arguments. The isolated loopback Postgres service is reached via
+QEMU's private host gateway, with explicit `sslmode=disable` when the test URL
+has no TLS mode; caller-supplied modes are preserved. Production TLS policy
+and the separate Hermit TLS tests are unchanged. The ordinary serial shutdown line triggers bounded
+post-drain export, and the secret socket must be revoked. No kernel, ambit API,
+application API, capability grant or host-floor change is needed.
+
+Run `zig build`, set `PUNK_TEST_POSTGRES` to a test database owner, then run:
+
+```sh
+PUNK_REQUIRE_POSTGRES=1 sh test/telemetry-collector.sh
+```
+
+The existing Collector script retains its image digest and protocol/metric/
+overflow/negative-decoder checks. It owns a loopback-only random port and removes
+its own container on exit. Set `PUNK_CONTAINER_ENGINE=podman` when appropriate;
+its container/name/port overrides remain supported. An explicit `json-file` log
+driver preserves the large overflow debug burst instead of depending on a
+host journal's rate limit (the [Podman run reference](https://docs.podman.io/en/latest/markdown/podman-run.1.html)
+documents `json-file` as an alias for `k8s-file`). It
+changes neither telemetry delivery nor the assertions.
+
+The `hosts` CI stage runs native generated acceptance with required Postgres.
+The existing `hermit-telemetry.sh` supplies the pinned loader/helper and runs
+native plus generated Hermit acceptance against the same Collector. Direct edits
+to the new Python harness select both stages. A local run without Postgres may
+skip this database acceptance; `PUNK_REQUIRE_POSTGRES=1` makes omission an error.
+Unique database/role names, ports, service names, containers and owned process
+handles keep simultaneous runs separate; cleanup drops only that run's database
+and role and stops only its own server/QEMU/helper.
+
+Runtime secret verification counters, pool-wait instrumentation and no-op
+benchmark evidence remain separate #331 work. The existing protocol fixtures
+still cover exact fixed 64-bit metric values and negative JSON decoder cases;
+this generated workload adds real host-boundary evidence.

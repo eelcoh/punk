@@ -1,0 +1,11 @@
+module Look exposing (Attribute(..), plain)
+
+
+type Attribute msg
+    = Name Str
+    | OnPress msg
+
+
+plain : Attribute msg
+plain =
+    Name "plain"

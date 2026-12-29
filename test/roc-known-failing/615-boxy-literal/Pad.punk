@@ -1,0 +1,11 @@
+module Pad exposing (view)
+
+import Look exposing (Attribute(..))
+
+
+view : (Int -> msg) -> List (List (Attribute msg))
+view onScore =
+    key score =
+        [Look.plain, OnPress (onScore score)]
+
+    List.concat (List.map key [1, 2]) [[Look.plain]]

@@ -103,9 +103,12 @@ html, body {
   gap: 4px;
 }
 
+/* The box to type in fills the element, next to the label or under it. */
 .punk-input {
   font: inherit;
   min-width: 0;
+  flex: 1 1 auto;
+  align-self: stretch;
 }
 
 /* Several lines: as many rows as the text has, and no handle to resize. */
@@ -115,6 +118,11 @@ textarea.punk-input {
 
 .punk-label {
   display: flex;
+}
+
+/* A label above starts where the box does, as in elm-ui. */
+.punk-field[style*="flex-direction: column"] > .punk-label {
+  align-self: flex-start;
 }
 
 :focus-visible {

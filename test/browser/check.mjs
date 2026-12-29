@@ -110,6 +110,11 @@ async function hostile() {
   expect($("titled").querySelector("legend")?.textContent === "</legend><script>alert(1)</script>", "a title stays text");
   expect($("field").value === "\"><img src=x onerror=alert(1)>", `an input's value is text: ${$("field").value}`);
   expect($("field").placeholder === "<b>placeholder</b>", "a placeholder is text");
+  // The box to type in fills the width of its element, and the label above starts at its left.
+  const box = $("field").getBoundingClientRect();
+  const above = document.querySelector(`label[for="${$("field").id}"]`).getBoundingClientRect();
+  expect(Math.round(box.width) === 400, `an input is as wide as its width: ${box.width}`);
+  expect(Math.round(above.left) === Math.round(box.left) && above.bottom <= box.top, `the label is above the input, at its left: ${above.left} ${box.left}`);
   // Typing reaches the app and comes back as the value.
   $("field").value = "typed <u>";
   $("field").dispatchEvent(new Event("input", { bubbles: true }));

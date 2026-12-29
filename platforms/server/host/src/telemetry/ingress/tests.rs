@@ -271,30 +271,81 @@ fn broken_entropy_is_bounded_and_still_records_response_metrics() {
 }
 
 #[test]
-fn real_app_probes_and_body_rejection_are_instrumented_without_entering_roc() {
+fn real_app_probes_are_excluded_but_body_rejection_is_instrumented() {
     use crate::{App, Handler, Limits, Settings};
     let sent = collect(ParentMode::Link, |runtime| {
         let caps = Caps::default();
-        let app = App::new(caps.clone(), caps.clone(), caps, Settings::new())
+        let app = App::new(caps.clone(), caps.clone(), caps.clone(), Settings::new())
             .unwrap()
             .with_limits(Limits {
                 request_body: Some(1),
                 ..Limits::default()
             })
             .with_telemetry(runtime);
-        for (path, body, code) in [
-            ("/livez", vec![], 200),
-            ("/users/private@example.test", b"private-body".to_vec(), 413),
-        ] {
+        for path in ["/livez", "/readyz"] {
             let req = ambit_server::http::Request::builder()
                 .uri(path)
-                .body(body)
+                .body(vec![])
                 .unwrap();
-            assert_eq!(app.handle(req).status().as_u16(), code);
+            assert_eq!(app.handle(req).status().as_u16(), 200);
         }
+        assert_eq!(caps.calls.load(Ordering::SeqCst), 0);
+        let req = ambit_server::http::Request::builder()
+            .uri("/users/private@example.test")
+            .body(b"private-body".to_vec())
+            .unwrap();
+        assert_eq!(app.handle(req).status().as_u16(), 413);
+        assert_eq!(caps.calls.load(Ordering::SeqCst), 2);
     });
-    assert_eq!(counter(&sent, "punk.http.requests"), 2);
-    assert!(!payload(&sent, Signal::Traces).contains("private@example.test"));
+    assert_eq!(counter(&sent, "punk.http.requests"), 1);
+    let traces = payload(&sent, Signal::Traces);
+    let root = Json::parse(&traces).unwrap();
+    let Json::Array(spans) = first(first(&root, "resourceSpans"), "scopeSpans")
+        .get("spans")
+        .unwrap()
+    else {
+        panic!("spans")
+    };
+    assert_eq!(spans.len(), 1);
+    assert!(traces.contains("413"));
+    assert!(!traces.contains("private@example.test"));
+    assert!(!traces.contains("private-body"));
+}
+
+#[test]
+fn custom_health_paths_emit_neither_spans_nor_red_metrics() {
+    use crate::{App, Handler, Settings};
+    let sent = collect(ParentMode::Link, |runtime| {
+        let caps = Caps::default();
+        let app = App::new(caps.clone(), caps.clone(), caps.clone(), Settings::new())
+            .unwrap()
+            .with_capabilities_json(r#"{"server":{"liveness":"/alive","readiness":"/ready"}}"#)
+            .unwrap()
+            .with_telemetry(runtime);
+        for path in ["/alive", "/ready"] {
+            let req = ambit_server::http::Request::builder()
+                .uri(path)
+                .header("traceparent", "invalid")
+                .body(vec![])
+                .unwrap();
+            assert_eq!(app.handle(req).status().as_u16(), 200);
+        }
+        assert_eq!(caps.calls.load(Ordering::SeqCst), 0);
+    });
+    assert!(payload(&sent, Signal::Traces).is_empty());
+    assert_eq!(counter(&sent, "punk.http.requests"), 0);
+    let root = Json::parse(&payload(&sent, Signal::Metrics)).unwrap();
+    for (name, kind) in [
+        ("punk.http.requests", "sum"),
+        ("punk.http.errors", "sum"),
+        ("punk.http.duration_ms", "histogram"),
+    ] {
+        let metric = find_metric(&root, name).unwrap();
+        assert_eq!(
+            metric.get(kind).unwrap().get("dataPoints"),
+            Some(&Json::Array(vec![]))
+        );
+    }
 }
 
 #[test]

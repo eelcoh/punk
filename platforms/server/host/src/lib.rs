@@ -458,29 +458,19 @@ fn check_request_body(limits: Limits, body_len: usize) -> Option<Response> {
 
 impl Handler for App {
     fn handle(&self, req: Request) -> Response {
-        #[cfg(any(feature = "otel", test))]
-        let trace = self.telemetry.begin(&req, self.random.as_ref());
         if self.health_paths.is_live(req.uri().path()) {
-            let response = health::response(true);
-            #[cfg(any(feature = "otel", test))]
-            if let Some(trace) = trace {
-                trace.finish(response.status().as_u16(), None);
-            }
-            return response;
+            return health::response(true);
         }
         if self.health_paths.is_ready(req.uri().path()) {
-            let response = health::response(self.health_cache.ready(|| {
+            return health::response(self.health_cache.ready(|| {
                 with_request_deadline(Duration::from_secs(1), || {
                     (!self.postgres_required || self.database.ping().is_ok())
                         && (!self.mongo_required || self.documents.ping().is_ok())
                 })
             }));
-            #[cfg(any(feature = "otel", test))]
-            if let Some(trace) = trace {
-                trace.finish(response.status().as_u16(), None);
-            }
-            return response;
         }
+        #[cfg(any(feature = "otel", test))]
+        let trace = self.telemetry.begin(&req, self.random.as_ref());
         if let Some(rejected) = check_request_body(self.limits, req.body().len()) {
             #[cfg(any(feature = "otel", test))]
             if let Some(trace) = trace {

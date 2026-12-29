@@ -115,9 +115,11 @@ A disabled runtime keeps `Ingress` empty: a request performs no traceparent
 lookup, ID generation, telemetry allocation or telemetry clock read. Without
 the feature, the ingress field and instrumentation are compiled out entirely.
 
-Every request reaching `App::handle` gets a host-stack scope before entering
-Roc's owned request stack. Early liveness/readiness replies and body-limit
-rejections are finished with their actual status, as are ordinary app replies.
+Application requests reaching `App::handle` get a host-stack scope before
+entering Roc's owned request stack. The configured liveness and readiness
+paths contribute neither spans nor RED metrics, so routine probes do not
+dominate quiet services; they also skip telemetry header lookup and ID generation.
+Body-limit rejections and ordinary app replies finish with their actual status.
 The outer startup/draining wrappers can still answer before calling `App`;
 those responses are outside this boundary. Final Roc trap categories are
 `trap`, `timeout` and `memory_limit`; an ordinary 500 is not counted as a Roc

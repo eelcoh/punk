@@ -80,6 +80,7 @@ Before handing off a change, read the changed code using **Style** in
 | `P704` / `P709` | an exposed name that has two meanings, or a local name that hides a top-level or exposed one | qualify the imported name instead of exposing it; rename the local name (the `P709` fix does it) |
 | `P705` / `P707` | two imports with the same alias, or modules that import each other in a circle | give one import its own `as`; move what both modules need into a third |
 | `P708` | a name that isn't defined anywhere in scope: often a typo, or a function of another module without the module in front | take the fix when there is one (a close name is a guess: check it); else write `Module.name` or add it to the import's `exposing` |
+| `P710` | a name you define starts with `punk_`, which is reserved for the compiler | rename it (record fields may keep such a name) |
 | `roc/type-mismatch` | the types don't agree; the message shows both in punk syntax | read the expected type; often an argument order (value last, as in Elm) |
 | `roc/not-equatable` / `roc/not-comparable` / `roc/not-a-number` | a type variable lacks a constraint, or a type has no order/equality | write `equatable`, `comparable`, or `number` in the annotation; for a custom type's order expose `compare : T -> T -> Order`; for `Str` use `String.compare` |
 | `roc/name-not-in-scope` | a typo, a missing `import`, or a Roc name (`keep_if`) instead of punk's (`List.filter`) | use the names in `llms.txt` |

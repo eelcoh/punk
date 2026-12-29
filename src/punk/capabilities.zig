@@ -196,6 +196,7 @@ pub const platform_building_blocks = [_]BuildingBlock{
     .{ .module = "Sub", .member = "every", .platform = "browser", .instead = "Platform.Clock (`Clock.every`)" },
     .{ .module = "Sub", .member = "every", .platform = "tui", .instead = "Platform.Clock (`Clock.every`)" },
     .{ .module = "Sub", .member = "onFragment", .platform = "browser", .instead = "Platform.Nav (`Nav.onFragment`)" },
+    .{ .module = "Sub", .member = "onResize", .platform = "browser", .instead = "Platform.Viewport (`Viewport.onResize`)" },
     .{ .module = "Mongo", .member = "runFind!", .platform = "server", .instead = "`Mongo.all!` or `Mongo.first!`" },
 };
 
@@ -2191,6 +2192,7 @@ const capability_exceptions = [_]CapabilityException{
     .{ .platform = "browser", .module = "Nav", .member = "push", .reason = "writes the page's own URL fragment (never leaves the document)" },
     .{ .platform = "browser", .module = "Nav", .member = "replace", .reason = "replaces the page's own URL fragment (never leaves the document)" },
     .{ .platform = "browser", .module = "Nav", .member = "back", .reason = "navigates browser history within the page" },
+    .{ .platform = "browser", .module = "Viewport", .member = "onResize", .reason = "reads the size of the page's own window" },
 };
 
 fn rocSnakeToPunkCamel(a: Allocator, snake: []const u8) Allocator.Error![]const u8 {

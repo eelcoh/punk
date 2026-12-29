@@ -1,0 +1,78 @@
+module Main exposing (main)
+
+{-| The size of the window (ADR 0030, amendment), for test/browser.sh: what
+the app was told last, how often, and a switch for the subscription.
+-}
+
+import Platform.Cmd as Cmd
+import Platform.Element as Element
+import Platform.Input as Input
+import Platform.Sub as Sub
+import Platform.Viewport as Viewport
+
+
+type alias Size =
+    { width : Int, height : Int }
+
+
+type alias Model =
+    { size : Maybe Size
+    , sizes : Int
+    , listening : Bool
+    }
+
+
+type Msg
+    = Resized Size
+    | Toggle
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ({ size = Nothing, sizes = 0, listening = True }, Cmd.none)
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        Resized size ->
+            ({ model | size = Just size, sizes = model.sizes + 1 }, Cmd.none)
+
+        Toggle ->
+            ({ model | listening = not model.listening }, Cmd.none)
+
+
+subscriptions : Model -> Sub Msg
+subscriptions model =
+    if model.listening then
+        Viewport.onResize Resized
+
+    else
+        Sub.none
+
+
+sizeText : Maybe Size -> Str
+sizeText size =
+    case size of
+        Just { width, height } ->
+            "${String.fromInt width} x ${String.fromInt height}"
+
+        Nothing ->
+            "?"
+
+
+view : Model -> Element Msg
+view model =
+    Element.column []
+        [ Element.el [Element.id "size"] (Element.text (sizeText model.size))
+        , Element.el
+            [Element.id "sizes"]
+            (Element.text (String.fromInt model.sizes))
+        , Input.button
+            [Element.id "toggle"]
+            { onPress = Just Toggle, label = Element.text "toggle" }
+        ]

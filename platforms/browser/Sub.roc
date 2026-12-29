@@ -11,7 +11,7 @@ import Browser
 ##             ]
 ##
 ## (In this file the arguments are in Roc's order, as in `Cmd.roc`.)
-Sub(msg) := [None, Batch(List(Sub(msg))), OnKey(Browser.Key -> msg), Every(I64, (I64 -> msg)), OnFragment(Str -> msg)].{
+Sub(msg) := [None, Batch(List(Sub(msg))), OnKey(Browser.Key -> msg), Every(I64, (I64 -> msg)), OnFragment(Str -> msg), OnResize({ height : I64, width : I64 } -> msg)].{
 
     ## Nothing. (A function here, so that it can be a `Sub` of any message:
     ## punk writes `Sub.none`.)
@@ -36,6 +36,7 @@ Sub(msg) := [None, Batch(List(Sub(msg))), OnKey(Browser.Key -> msg), Every(I64, 
         OnKey(g) => OnKey(|key| f(g(key)))
         Every(ms, g) => Every(ms, |now| f(g(now)))
         OnFragment(g) => OnFragment(|fragment| f(g(fragment)))
+        OnResize(g) => OnResize(|size| f(g(size)))
     }
 
     ## The page's fragment, for `Nav.onFragment`.
@@ -55,6 +56,26 @@ Sub(msg) := [None, Batch(List(Sub(msg))), OnKey(Browser.Key -> msg), Every(I64, 
     fragment_msgs = |sub, fragment| match sub {
         OnFragment(f) => [f(fragment)]
         Batch(subs) => List.join(List.map(subs, |s| fragment_msgs(s, fragment)))
+        _ => []
+    }
+
+    ## The size of the page's window, for `Viewport.onResize`.
+    on_resize : ({ height : I64, width : I64 } -> msg) -> Sub(msg)
+    on_resize = |to_msg| OnResize(to_msg)
+
+    ## Whether it listens to the size of the window.
+    listens_to_size : Sub(msg) -> Bool
+    listens_to_size = |sub| match sub {
+        OnResize(_) => True
+        Batch(subs) => List.any(subs, listens_to_size)
+        _ => False
+    }
+
+    ## The messages for a size of the window.
+    size_msgs : Sub(msg), { height : I64, width : I64 } -> List(msg)
+    size_msgs = |sub, size| match sub {
+        OnResize(f) => [f(size)]
+        Batch(subs) => List.join(List.map(subs, |s| size_msgs(s, size)))
         _ => []
     }
 

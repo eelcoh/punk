@@ -1,6 +1,7 @@
 # ADR 0030: Browser Effects: HTTP as RemoteData, Fragment Routes, Storage, Scroll
 
 - **Status**: Accepted (2026-12-25)
+- **Amended**: The size of the window (proposed 2026-12-29, [#604](https://github.com/eelcoh/punk/issues/604)), see [Amendment: the size of the window](#amendment-the-size-of-the-window)
 - **Context**: [#363](https://github.com/eelcoh/punk/issues/363) (this ADR), [#297](https://github.com/eelcoh/punk/issues/297) (the browser platform), the voetbalpool port (gap inventory, 2026-12-22)
 - **Related**: [ADR 0007](0007-browser-webassembly.md) (the browser platform and its capabilities), [ADR 0027](0027-shared-element-ui-layer.md) (`Element` + TEA, the web injection rules), [ADR 0028](0028-tui-host-commands-and-jobs.md) (typed host commands, with the encoder and decoder written in punk), [ADR 0025](0025-request-needs-and-middleware.md) (platforms don't depend on the `json` package), [ADR 0004](0004-deploy-capability-grants.md) (capabilities derived from the program)
 
@@ -324,3 +325,58 @@ After #297 is merged and this ADR is accepted:
 4. An example app that uses all four (a small list with detail routes,
    loaded over HTTP), a tutorial page, the skill `punk-browser-app` and
    llms.txt.
+
+## Amendment: the size of the window
+
+- **Status**: Proposed (2026-12-29, [#604](https://github.com/eelcoh/punk/issues/604))
+
+### Problem
+
+An app can't know how wide the page is, so it can't show something else on a
+phone. `Element` has no media queries, as in elm-ui, where an app does this
+with `Browser.Dom.getViewport` and `Browser.Events.onResize`. The bracket of
+the voetbalpool has three columns: on a phone there is room for `NED`, on a
+desktop for `Nederland`.
+
+### Decision
+
+```elm
+import Platform.Viewport as Viewport
+
+type Msg
+    = Resized { width : Int, height : Int }
+
+subscriptions _ =
+    Viewport.onResize Resized
+
+view model =
+    if model.width < 600 then viewPhone model else viewWide model
+```
+
+- `Viewport.onResize : ({ width : Int, height : Int } -> msg) -> Sub msg`
+  follows the rule of `Nav.onFragment`: a message when the subscription
+  becomes active, and one after every change while it is. So there is no
+  separate task for the first size, and no app that forgets to ask.
+- **The size is in CSS pixels, without the scroll bar** (`clientWidth` and
+  `clientHeight` of the document), as in Elm's `getViewport`.
+- **The first message comes before the browser paints.** It is delivered in
+  the animation frame after the app's first view. `init` still needs some
+  size, but nobody sees that view.
+- **At most one message per animation frame**, with the size as it is then.
+  The same size again gives no message.
+- **Only a change of the window counts**, as in Elm. A scroll bar that
+  comes or goes sends nothing. Otherwise a layout that needs a scroll bar
+  only when it is wide would lose the width, become narrow, lose the scroll
+  bar, become wide, and so on for ever. A size can therefore be a scroll
+  bar too wide. It is for choosing a layout; `Element.fill` is for filling
+  one.
+- **No capability.** A page sees its own size already, and nothing leaves
+  it.
+
+### Not now
+
+- `Element.classifyDevice` of elm-ui, a pure function from a size to `Phone`,
+  `Tablet`, `Desktop` or `BigDesktop`. It can be added without a change here.
+  Until then an app compares the width.
+- The terminal. The same subscription could give its columns times 8 and its
+  rows times 16, the units `Element` uses there.

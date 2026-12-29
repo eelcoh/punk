@@ -120,8 +120,13 @@ textarea.punk-input {
   display: flex;
 }
 
+/* `labelHidden` takes no room, also not the gap. */
+.punk-label[hidden] {
+  display: none;
+}
+
 /* A label above starts where the box does, as in elm-ui. */
-.punk-field[style*="flex-direction: column"] > .punk-label {
+.punk-label-above > .punk-label {
   align-self: flex-start;
 }
 

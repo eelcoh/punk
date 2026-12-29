@@ -82,7 +82,7 @@ export const TAG = Object.freeze({
 });
 
 /** What a call into the app is about (`step_for_host` in `main.roc`). */
-const STEP = Object.freeze({ EVENT: 1, KEY: 2, TICK: 3, REPLY: 4, FRAGMENT: 5 });
+const STEP = Object.freeze({ EVENT: 1, KEY: 2, TICK: 3, REPLY: 4, FRAGMENT: 5, SIZE: 6 });
 
 /** Key codes as the app reads them (`Browser.key_from_host`). */
 const KEYS = new Map([
@@ -188,6 +188,7 @@ function run(module, root, options) {
   };
   const nav = fragments(doc.defaultView, (fragment) => send(STEP.FRAGMENT, "0", fragment));
   page.nav = nav;
+  const size = viewport(doc.defaultView, (width, height) => send(STEP.SIZE, `${width} ${height}`, ""));
   let frame = 0;
   let keys = false;
   let stopped = false;
@@ -246,6 +247,7 @@ function run(module, root, options) {
     for (const cmd of step.cmds) page.command(cmd);
     syncTimers(step.timers);
     nav.listen(step.nav);
+    size.listen(step.size);
     return step;
   }
 
@@ -310,6 +312,7 @@ function run(module, root, options) {
     stopped = true;
     http.stop();
     nav.stop();
+    size.stop();
     store.stop();
     for (const id of timers.values()) clearInterval(id);
     timers.clear();
@@ -510,6 +513,51 @@ function fragments(win, deliver) {
       stopped = true;
       win.removeEventListener("popstate", changed);
       win.removeEventListener("hashchange", changed);
+    },
+  };
+}
+
+/**
+ * The size of the window for `Viewport.onResize` (ADR 0030, amendment):
+ * `listen(on)` after every step says whether the app listens. When it
+ * starts to, it gets the size, and while it does, every other size after
+ * the window changed. Always from an animation frame: at most one message
+ * per frame, and the first one before the browser paints the app's first
+ * frame. A scroll bar that comes or goes is no change of the window: else
+ * a layout that needs one only when it is wide would switch for ever.
+ */
+function viewport(win, deliver) {
+  const html = win.document.documentElement;
+  let active = false;
+  let last = null;
+  let queued = null;
+  const later = () => {
+    queued ??= win.requestAnimationFrame(() => {
+      queued = null;
+      const { clientWidth: width, clientHeight: height } = html;
+      if (!active || (last !== null && last.width === width && last.height === height)) return;
+      last = { width, height };
+      deliver(width, height);
+    });
+  };
+  const changed = () => {
+    if (active) later();
+  };
+  win.addEventListener("resize", changed);
+  return {
+    listen(on) {
+      if (on && !active) {
+        active = true;
+        last = null;
+        later();
+      } else if (!on) {
+        active = false;
+      }
+    },
+    stop() {
+      active = false;
+      win.removeEventListener("resize", changed);
+      if (queued !== null) win.cancelAnimationFrame(queued);
     },
   };
 }
@@ -817,7 +865,7 @@ function describe(event) {
 export function read(bytes) {
   const { int, text, word, end } = reader(bytes);
   if (word() !== "punk-browser") throw new Error("not a step of a punk browser app");
-  if (int() !== 1) throw new Error("a step of another version");
+  if (int() !== 2) throw new Error("a step of another version");
   const frame = int();
   const version = int();
   const used = int() === 1;
@@ -827,6 +875,7 @@ export function read(bytes) {
   const keys = int() === 1;
   const timerCount = int();
   const nav = int() === 1;
+  const size = int() === 1;
   if (nodeCount > MAX_NODES) throw new Error(`the frame has ${nodeCount} nodes, more than ${MAX_NODES}`);
   if (attrCount > MAX_NODES * MAX_ATTRS) throw new Error(`the frame has ${attrCount} attributes, more than ${MAX_NODES * MAX_ATTRS}`);
   const nodes = [];
@@ -850,7 +899,7 @@ export function read(bytes) {
   const timers = [];
   for (let k = 0; k < timerCount; k += 1) timers.push(int());
   if (!end()) throw new Error("the step has more than it says");
-  return { frame, version, used, nodes, attrs, cmds, keys, timers, nav };
+  return { frame, version, used, nodes, attrs, cmds, keys, timers, nav, size };
 }
 
 /**
@@ -1836,6 +1885,7 @@ class Page {
     const state = dom.__punk;
     const control = state.control;
     dom.style.setProperty("flex-direction", position === 2 ? "column" : "row");
+    dom.classList.toggle("punk-label-above", position === 2);
     dom.classList.toggle("punk-label-first", position === 0 || position === 2);
     if (position === 3) {
       state.label.hidden = true;

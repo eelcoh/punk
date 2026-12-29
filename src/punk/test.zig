@@ -8407,6 +8407,7 @@ test "capabilities: platform building blocks are refused with P508 (#590)" {
         .{ .platform = "browser", .import_line = "import Platform.Cmd as Cmd", .body = "Cmd.page 6 \"/x\"", .expect_instead = "Platform.Nav" },
         .{ .platform = "browser", .import_line = "import Platform.Sub as Sub", .body = "Sub.every 1000 Tick", .expect_instead = "Platform.Clock" },
         .{ .platform = "browser", .import_line = "import Platform.Sub as Sub", .body = "Sub.onFragment Route", .expect_instead = "Platform.Nav" },
+        .{ .platform = "browser", .import_line = "import Platform.Sub as Sub", .body = "Sub.onResize Resized", .expect_instead = "Platform.Viewport" },
         .{ .platform = "tui", .import_line = "import Platform.Cmd as Cmd", .body = "Cmd.work \":read\" \"a\" \"\" cb", .expect_instead = "Platform.Command" },
         .{ .platform = "tui", .import_line = "import Platform.Cmd as Cmd", .body = "Cmd.zone GotZone", .expect_instead = "Platform.Time" },
         .{ .platform = "tui", .import_line = "import Platform.Sub as Sub", .body = "Sub.every 1000 Tick", .expect_instead = "Platform.Clock" },

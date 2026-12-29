@@ -258,7 +258,7 @@ fn writeSchema(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, pat
     const result = punk.schemaAt(arena, path, src, existing, &diag, reader) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.ParseError => {
-            try stderr.print("{s}:{d}:{d}: {s}\n", .{ path, diag.line, diag.col, diag.message });
+            try stderr.print("{s}:{d}:{d}: {s}\n", .{ if (diag.file.len > 0) diag.file else path, diag.line, diag.col, diag.message });
             return error.Failed;
         },
     };
@@ -274,7 +274,7 @@ fn writeSchema(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, pat
     const mongo = punk.mongoSchemaAt(arena, path, src, mongo_existing, &diag, reader) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.ParseError => {
-            try stderr.print("{s}:{d}:{d}: {s}\n", .{ path, diag.line, diag.col, diag.message });
+            try stderr.print("{s}:{d}:{d}: {s}\n", .{ if (diag.file.len > 0) diag.file else path, diag.line, diag.col, diag.message });
             return error.Failed;
         },
     };

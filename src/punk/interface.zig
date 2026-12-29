@@ -70,6 +70,9 @@ pub const Interface = struct {
     /// see: its own and those of the modules it imports, at any depth.
     /// The app's `schema.sql` holds them all.
     shared: []const Shared = &.{},
+    /// The error because of which `shared`, `migrations` or `collections`
+    /// are not all there. Null when they are.
+    broken: ?translate.Diagnostic = null,
     /// The migrations (`migrate links ...`) of those tables.
     migrations: []const migrate.MigrateDecl = &.{},
     /// The fields of the user that the policies of those tables look at.

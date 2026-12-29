@@ -32,9 +32,19 @@ pub fn schemaAt(arena: std.mem.Allocator, path: []const u8, src_in: []const u8, 
     const src = try appSourceOrFail(arena, path, src_in, diag, reader);
     const ctx = try arena.create(LoadCtx);
     ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse "." };
-    return translate_mod.schemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load, .reads_url_packages = reader.packageDir != null, .resolve_package_module = resolvePackageModule, .packages = try projectPackages(arena, path, ctx.dir, reader) });
+    const result = translate_mod.schemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load, .module_exists = moduleExists, .reads_url_packages = reader.packageDir != null, .resolve_package_module = resolvePackageModule, .packages = try projectPackages(arena, path, ctx.dir, reader) });
+    try failIfBroken(ctx, diag);
+    return result;
 }
 pub const SchemaResult = translate_mod.SchemaResult;
+
+/// A schema made without the tables of a module that can't be read would
+/// remove them (#612). So the error of that module comes first, whatever the
+/// rest of the program gave.
+fn failIfBroken(ctx: *const LoadCtx, diag: *Diagnostic) error{ParseError}!void {
+    diag.* = ctx.broken orelse return;
+    return error.ParseError;
+}
 
 /// What `punk check --schema` writes to the `mongo.json` next to the app at
 /// `path`: the indexes of its Mongo collections. Null when it declares none
@@ -43,7 +53,9 @@ pub fn mongoSchemaAt(arena: std.mem.Allocator, path: []const u8, src_in: []const
     const src = try appSourceOrFail(arena, path, src_in, diag, reader);
     const ctx = try arena.create(LoadCtx);
     ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse "." };
-    return translate_mod.mongoSchemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load, .reads_url_packages = reader.packageDir != null, .resolve_package_module = resolvePackageModule, .packages = try projectPackages(arena, path, ctx.dir, reader) });
+    const result = translate_mod.mongoSchemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load, .module_exists = moduleExists, .reads_url_packages = reader.packageDir != null, .resolve_package_module = resolvePackageModule, .packages = try projectPackages(arena, path, ctx.dir, reader) });
+    try failIfBroken(ctx, diag);
+    return result;
 }
 
 /// `appSource`, with a problem as a syntax error in `diag`.
@@ -529,6 +541,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             .package_header = readPackageHeader,
             .resolve_package_module = resolvePackageModule,
             .module_exists = moduleExists,
+            .complete = complete,
             .query_sql = if (r.check_query_manifest and r.render_queries != null) loadQuerySql else null,
             .in_package = in_pkg,
             .in_workspace = in_ws,
@@ -583,7 +596,16 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
     if (reader != null) load_ctx.query_source = src;
     const mapped = translate_mod.translateMapped(arena.allocator(), src, &diag, resolver) catch |err| switch (err) {
         error.ParseError => {
-            const msg = try std.fmt.allocPrint(arena.allocator(), "{s}:{d}:{d}: {s}", .{ path, diag.line, diag.col, diag.message });
+            // The app's own errors can follow from a module that can't be
+            // read (a query of its table), and the compiler doesn't get to
+            // that module: report that one, as Elm does.
+            if (resolver != null and isApp(src)) if (load_ctx.broken) |broken| {
+                diag = broken;
+                const text = load_ctx.reader.read(load_ctx.reader.ctx, arena.allocator(), broken.file) orelse "";
+                source_maps.set(broken.file, text, "", &.{});
+            };
+            const file = if (diag.file.len > 0) diag.file else path;
+            const msg = try std.fmt.allocPrint(arena.allocator(), "{s}:{d}:{d}: {s}", .{ file, diag.line, diag.col, diag.message });
             syntax_errors.set(path, msg);
             syntax_fixes.set(path, if (diag.fix) |fix| try fixText(arena.allocator(), src_in, src, fix) else null);
             const more = try arena.allocator().alloc(MoreError, diag.more.len);
@@ -1042,7 +1064,17 @@ const LoadCtx = struct {
     /// one that asks for this import: an import of one of them is a cycle
     /// (P707).
     stack: []const []const u8 = &.{},
+    /// The first module found that can't be read, or whose tables can't,
+    /// with its `file`. Its imports write to the same one (`broken_in`).
+    broken: ?Diagnostic = null,
+    broken_in: ?*?Diagnostic = null,
 };
+
+/// Whether all imported modules could be read (`Resolver.complete`).
+fn complete(ctx_ptr: ?*anyopaque) bool {
+    const ctx: *LoadCtx = @ptrCast(@alignCast(ctx_ptr.?));
+    return ctx.broken == null;
+}
 
 /// The `schema.sql` next to the file being translated.
 fn loadSchema(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator) ?[]const u8 {
@@ -1552,7 +1584,7 @@ pub const capabilities_name = capabilities.derived_name;
 
 fn load(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, imp: translate_mod.Import) Error!?*const Interface {
     const ctx: *LoadCtx = @ptrCast(@alignCast(ctx_ptr.?));
-    return loadAt(ctx.reader, ctx.dir, arena, imp, ctx.depth, ctx.stack);
+    return loadAt(ctx.reader, ctx.dir, arena, imp, ctx.depth, ctx.stack, ctx.broken_in orelse &ctx.broken);
 }
 
 /// Whether the module of a local import (`import Catalog`) is a file of the
@@ -1570,6 +1602,18 @@ fn moduleExists(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, imp: translate_m
         if (ctx.reader.read(ctx.reader.ctx, arena, file) != null) return true;
     }
     return false;
+}
+
+/// `moduleExists` for the imports of an imported module, whose `dir` is the
+/// program's root already.
+fn moduleExistsInRoot(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, imp: translate_mod.Import, _: usize) std.mem.Allocator.Error!bool {
+    return moduleExists(ctx_ptr, arena, imp, 0);
+}
+
+/// Keeps the first error, which is the deepest: the others can follow from it.
+fn noteBroken(broken: *?Diagnostic, file: []const u8, problem: Diagnostic) void {
+    if (broken.* != null) return;
+    broken.* = .{ .line = problem.line, .col = problem.col, .message = problem.message, .code = problem.code, .file = file };
 }
 
 /// Whether a module's source has an import line.
@@ -1740,10 +1784,11 @@ const max_depth = 8;
 /// Package imports consult the shared public-module table (`package_modules.zig`,
 /// ADR 0014) so nested public modules resolve to their real `.punk` path.
 pub fn loadFrom(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: translate_mod.Import) Error!?*const Interface {
-    return loadAt(reader, dir, arena, imp, 0, &.{});
+    var broken: ?Diagnostic = null;
+    return loadAt(reader, dir, arena, imp, 0, &.{}, &broken);
 }
 
-fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: translate_mod.Import, depth: u8, stack: []const []const u8) Error!?*const Interface {
+fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: translate_mod.Import, depth: u8, stack: []const []const u8, broken: *?Diagnostic) Error!?*const Interface {
     var base = dir;
     var logical_mod: ?[]const u8 = null;
 
@@ -1798,11 +1843,12 @@ fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: transl
                 const deeper = try arena.alloc([]const u8, stack.len + 1);
                 @memcpy(deeper[0..stack.len], stack);
                 deeper[stack.len] = file;
-                ctx.* = .{ .reader = reader, .dir = base, .depth = depth + 1, .stack = deeper };
+                ctx.* = .{ .reader = reader, .dir = base, .depth = depth + 1, .stack = deeper, .broken_in = broken };
                 const mod_ctx = try project.contextOf(arena, file, base, reader);
                 resolver = .{
                     .ctx = ctx,
                     .load = load,
+                    .module_exists = moduleExistsInRoot,
                     .reads_url_packages = reader.packageDir != null,
                     .resolve_package_module = resolvePackageModule,
                     .in_package = (try packageRootDir(reader, arena, base)) != null,
@@ -1815,9 +1861,13 @@ fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: transl
                 error.ParseError => if (std.mem.eql(u8, diag.code, translate_mod.Rule.import_cycle.code())) {
                     iface.* = .{ .kind = .punk, .cycle = diag.message[diag.code.len + 2 ..] };
                     return iface;
-                } else return null,
+                } else {
+                    noteBroken(broken, file, diag);
+                    return null;
+                },
                 error.OutOfMemory => return error.OutOfMemory,
             };
+            if (iface.broken) |problem| noteBroken(broken, file, problem);
         }
         return iface;
     }

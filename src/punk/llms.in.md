@@ -932,6 +932,14 @@ with exactly that; with one, it warns about what it allows and the app
 doesn't use. Treat `punk.toml` as the person's: when a feature needs more,
 name the line it needs in your answer, and leave the change to be reviewed.
 
+A server may declare `[telemetry] otlp = true`. `punk check --schema` records
+`"telemetry": "otlp"` at the top level of `.punk/capabilities.json`, and
+`punk review` reports it as deployment-configured outbound egress. It grants
+no app HTTP capability; do not put endpoints or credentials in `punk.toml`.
+Absent or false means no declaration. The declaration/review support is in
+place; generated host feature selection and exporter wiring are still being
+implemented in #331, so this setting alone does not export telemetry.
+
 The generated report includes `[limits]`. The server can reduce ambit's
 1 MiB body limit with `request-body`, answering 413 before it calls the
 handler. An integer overflow, Roc trap, or breach of `request-memory`

@@ -592,7 +592,7 @@ pub const Manifest = struct {
     package_line: u32 = 0,
     /// Set when a workspace member wrote `punk = ...` under `[app]` or `[package]`.
     member_punk_line: ?u32 = null,
-    /// First app-only table (`[capabilities*]`, `[limits]`, `[server]`, `[tui.*]`, `[fonts]`, `[assets]`).
+    /// First app-only table (`[capabilities*]`, `[limits]`, `[server]`, `[telemetry]`, `[tui.*]`, `[fonts]`, `[assets]`).
     app_only_table: ?struct { name: []const u8, line: u32 } = null,
     /// The platform (`"server"`, or a path or URL to one), and the file of
     /// the app: with these, the app is a module (`module Notes exposing
@@ -629,6 +629,8 @@ pub const Manifest = struct {
     liveness: []const u8 = "/livez",
     readiness: []const u8 = "/readyz",
     server_configured: bool = false,
+    /// Host-owned, deployment-configured OTLP egress (ADR 0031), not app HTTP access.
+    telemetry_otlp: bool = false,
     limits: []const Limit = &.{},
     /// Null: no `[tui.commands]`, the app has no host commands.
     commands: ?[]const tui_commands.Command = null,
@@ -712,7 +714,7 @@ pub fn parseManifestWith(a: Allocator, src: []const u8, problem: *toml.Problem, 
     var grants: std.ArrayList(Grant) = .empty;
     var limit_list: std.ArrayList(Limit) = .empty;
     var packages: std.ArrayList(Package) = .empty;
-    const known_tables = [_][]const u8{ "workspace", "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "capabilities.http", "capabilities.http.secret-origins", "limits", "server", "tui.commands", "fonts", "capabilities.links", "capabilities.images", "assets" };
+    const known_tables = [_][]const u8{ "workspace", "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "capabilities.http", "capabilities.http.secret-origins", "limits", "server", "telemetry", "tui.commands", "fonts", "capabilities.links", "capabilities.images", "assets" };
     var package_line: ?u32 = null;
     var commands_line: ?u32 = null;
     var fonts_line: ?u32 = null;
@@ -727,6 +729,7 @@ pub fn parseManifestWith(a: Allocator, src: []const u8, problem: *toml.Problem, 
     // where [capabilities.http] is.
     var browser_refused: ?struct { name: []const u8, line: u32 } = null;
     var server_line: ?u32 = null;
+    var telemetry_line: ?u32 = null;
     var http_line: u32 = 0;
     var secret_origins_line: ?u32 = null;
     var capabilities_line: u32 = 0;
@@ -737,7 +740,7 @@ pub fn parseManifestWith(a: Allocator, src: []const u8, problem: *toml.Problem, 
         const known = for (known_tables) |k| {
             if (std.mem.eql(u8, k, t.name)) break true;
         } else false;
-        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [workspace], [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo], [capabilities.http], [capabilities.http.secret-origins], [capabilities.links], [capabilities.images], [limits], [server], [tui.commands], [fonts] and [assets]", .{t.name}));
+        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [workspace], [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo], [capabilities.http], [capabilities.http.secret-origins], [capabilities.links], [capabilities.images], [limits], [server], [telemetry], [tui.commands], [fonts] and [assets]", .{t.name}));
         if (std.mem.eql(u8, t.name, "workspace")) {
             m.workspace_table = true;
             m.workspace_line = t.line;
@@ -747,6 +750,10 @@ pub fn parseManifestWith(a: Allocator, src: []const u8, problem: *toml.Problem, 
         if (std.mem.eql(u8, t.name, "server")) {
             server_line = t.line;
             m.server_configured = true;
+            if (app_only == null) app_only = .{ .name = t.name, .line = t.line };
+        }
+        if (std.mem.eql(u8, t.name, "telemetry")) {
+            telemetry_line = t.line;
             if (app_only == null) app_only = .{ .name = t.name, .line = t.line };
         }
         if (std.mem.eql(u8, t.name, "package")) {
@@ -927,6 +934,10 @@ pub fn parseManifestWith(a: Allocator, src: []const u8, problem: *toml.Problem, 
             if (!isProjectPath(v.text)) return invalid(problem, en.line, "dir is a folder relative to the project, as in dir = \"assets\"");
             if (std.mem.eql(u8, v.text, "build") or std.mem.startsWith(u8, v.text, "build/")) return invalid(problem, en.line, "dir is a folder of the app's own files, not in build/, which punk build writes");
             m.assets = v.text;
+        } else if (std.mem.eql(u8, en.table, "telemetry")) {
+            if (!std.mem.eql(u8, en.key, "otlp")) return invalid(problem, en.line, "[telemetry] has otlp; the endpoint and credentials are host deployment settings");
+            if (v != .boolean) return wrongKind(a, problem, en, "true or false");
+            m.telemetry_otlp = v.boolean;
         } else if (std.mem.eql(u8, en.table, "server")) {
             if (!std.mem.eql(u8, en.key, "liveness") and !std.mem.eql(u8, en.key, "readiness")) return invalid(problem, en.line, "[server] has liveness and readiness");
             if (v != .text or !validProbePath(v.text)) return invalid(problem, en.line, "a probe path starts with / and has no escapes, empty segments, query or fragment");
@@ -973,6 +984,9 @@ pub fn parseManifestWith(a: Allocator, src: []const u8, problem: *toml.Problem, 
             }
             try fonts.append(a, f);
         }
+    }
+    if (telemetry_line) |line| {
+        if (!std.mem.eql(u8, m.platform orelse "", "server")) return invalid(problem, line, "[telemetry] is for an app with platform = \"server\"");
     }
     if (server_line) |line| {
         if (!std.mem.eql(u8, m.platform orelse "", "server")) return invalid(problem, line, "[server] is for an app with platform = \"server\"");
@@ -1632,6 +1646,7 @@ pub const HttpSecretGrant = struct {
 
 /// Declared grants that go in `capabilities.json` alongside the uses.
 pub const Declared = struct {
+    telemetry_otlp: bool = false,
     server: ?struct { liveness: []const u8, readiness: []const u8, postgres: bool, mongo: bool } = null,
     http_secret_origins: []const HttpSecretGrant = &.{},
     links: ?[]const []const u8 = null,
@@ -1681,6 +1696,7 @@ pub fn json(
         try jsonString(a, &out, server.readiness);
         try out.print(a, ", \"postgres\": {}, \"mongo\": {} }}", .{ server.postgres, server.mongo });
     }
+    if (declared.telemetry_otlp) try out.appendSlice(a, ",\n  \"telemetry\": \"otlp\"");
     // What each package resolved to, so that a swap of a bundled package
     // shows in the same diff as the rights (ADR 0029 section 6).
     if (packages.len > 0) {
@@ -2352,3 +2368,43 @@ test "capabilities: every effectful or Cmd/Sub platform function is accounted fo
     }
 }
 
+test "capabilities: telemetry is a server-only deployment egress declaration" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var problem: toml.Problem = undefined;
+    const server = "[app]\nplatform = \"server\"\n";
+    const enabled = try parseManifest(a, server ++ "[telemetry]\notlp = true\n", &problem);
+    try std.testing.expect(enabled.telemetry_otlp);
+    try std.testing.expect(enabled.http == null);
+    try std.testing.expectEqualStrings("telemetry", enabled.app_only_table.?.name);
+    for ([_][]const u8{ "", "[telemetry]\n", "[telemetry]\notlp = false\n" }) |suffix| {
+        const disabled = try parseManifest(a, try std.mem.concat(a, u8, &.{ server, suffix }), &problem);
+        try std.testing.expect(!disabled.telemetry_otlp);
+        const record = try json(a, "server", .{}, &.{}, &.{}, &.{}, &.{}, null, &.{}, null, .{ .telemetry_otlp = disabled.telemetry_otlp });
+        try std.testing.expect(std.mem.find(u8, record, "\"telemetry\"") == null);
+    }
+    const record = try json(a, "server", .{}, &.{}, &.{}, &.{}, &.{}, null, &.{}, null, .{ .telemetry_otlp = enabled.telemetry_otlp });
+    try std.testing.expect(std.mem.find(u8, record, "\"telemetry\": \"otlp\"") != null);
+    try std.testing.expect(std.mem.find(u8, record, "\"http\"") == null);
+    // Runtime endpoint and authentication must never become project configuration.
+    for ([_][]const u8{
+        "otlp = \"true\"",                          "otlp = [\"true\"]",                   "otlp = 1",    "otlp = {}",
+        "endpoint = \"https://collector.example\"", "headers = \"Authorization=private\"", "otpl = true",
+    }) |entry| {
+        const input = try std.mem.concat(a, u8, &.{ server, "[telemetry]\n", entry });
+        try std.testing.expectError(error.Invalid, parseManifest(a, input, &problem));
+        try std.testing.expectEqual(@as(u32, 4), problem.line);
+    }
+    for ([_][]const u8{ "cli", "tui", "text", "browser", "./custom-platform" }) |platform| {
+        for ([_][]const u8{ "", "otlp = false", "otlp = true" }) |entry| {
+            const input = try std.fmt.allocPrint(a, "[app]\nplatform = \"{s}\"\n[telemetry]\n{s}\n", .{ platform, entry });
+            try std.testing.expectError(error.Invalid, parseManifest(a, input, &problem));
+            try std.testing.expectEqual(@as(u32, 3), problem.line);
+        }
+    }
+    for ([_][]const u8{
+        "[package]\nname = \"lib\"\nversion = \"1.0.0\"\n[telemetry]\notlp = true\n",
+        "[workspace]\npunk = \"dev\"\nmembers = []\n[telemetry]\notlp = true\n",
+    }) |input| try std.testing.expectError(error.Invalid, parseManifest(a, input, &problem));
+}

@@ -176,8 +176,15 @@ at word boundaries in a `paragraph` and is cut with `…` elsewhere.
 The TUI host implements these rules in a layout pass in Rust
 (`platforms/ui/layout`, also used by the conformance suite). It computes
 boxes in cells, and then draws them. The web shim implements them with CSS
-flexbox. The conformance suite (`test/ui/`) renders shared fixtures in both
-and checks the same relations. Pixel values are not compared.
+flexbox. On the web, `height fill` along an unbounded vertical chain from the
+root means at least the window height and grows with its content
+(`flex: <portion> 0 auto`). Only a chain that leads to a `height fill` +
+`scrollbarY` descendant keeps the window height so the scroll box is bounded;
+a `scrollbarY` with its own bound (`px`, `maximum`) does not bound its
+ancestors. The TUI keeps the screen height (a terminal has no page scroll),
+so this difference is deliberate. The conformance suite (`test/ui/`) renders
+shared fixtures in both and checks the same relations. Pixel values are not
+compared.
 
 ### The Elm Architecture
 

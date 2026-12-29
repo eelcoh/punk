@@ -111,5 +111,6 @@ non-sensitive domain facts; never raw request paths, query/body values, cookies
 or credentials. Probes produce no spans/RED samples, and route metrics remain
 `UNMATCHED` until host-visible route metadata exists. Postgres query child spans
 include the operation and `punk.query.id`, also inside transactions, but never
-SQL or parameter values. Mongo/outbound child instrumentation is still follow-up
-in #331; do not build it into endpoints.
+SQL or parameter values. Mongo operations produce child spans with a fixed
+operation label, never collection names, filters, documents or values. Outbound
+child instrumentation is still follow-up in #331; do not build it into endpoints.

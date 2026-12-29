@@ -391,15 +391,42 @@ fn disabled_runtime_keeps_real_app_request_path_without_random_draws() {
 
 #[test]
 fn nonstandard_status_is_bounded_in_telemetry_without_counting_a_roc_trap() {
+    struct StatusDigits;
+    impl Random for StatusDigits {
+        fn fill(&self, out: &mut [u8]) {
+            // Deliberately put "799" in the IDs: unrelated wire fields must
+            // not be mistaken for the exported response status.
+            out.fill(0x99);
+            out[0] = 0x79;
+        }
+    }
     let sent = collect(ParentMode::Link, |runtime| {
         Ingress::new(runtime)
-            .begin(&request(), &Caps::default())
+            .begin(&request(), &StatusDigits)
             .unwrap()
             .finish(799, None);
     });
     assert_eq!(counter(&sent, "punk.http.requests"), 1);
     assert_eq!(counter(&sent, "punk.request.traps"), 0);
-    let wire = payload(&sent, Signal::Traces);
-    assert!(wire.contains("\"intValue\":\"500\""));
-    assert!(!wire.contains("799"));
+    let exported = span(&sent);
+    let Json::Array(attributes) = exported.get("attributes").unwrap() else {
+        panic!("expected span attributes")
+    };
+    let status: Vec<_> = attributes
+        .iter()
+        .filter(|attr| attr.get("key") == Some(&Json::String("http.response.status_code".into())))
+        .collect();
+    assert_eq!(status.len(), 1);
+    assert_eq!(
+        status[0].get("value"),
+        Some(&Json::Object(vec![(
+            "intValue".into(),
+            Json::String("500".into())
+        )]))
+    );
+    assert!(attributes.iter().any(|attr| {
+        attr.get("key") == Some(&Json::String("error.type".into()))
+            && attr.get("value").and_then(|value| value.get("stringValue"))
+                == Some(&Json::String("other".into()))
+    }));
 }

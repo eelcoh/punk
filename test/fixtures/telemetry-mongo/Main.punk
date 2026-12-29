@@ -1,0 +1,93 @@
+module Main exposing (Settings, main)
+
+import Platform.Bson as Bson
+import Platform.Config as Config
+import Platform.Doc as Doc
+import Platform.Filter as Filter
+import Platform.Http as Http exposing [Request, Response]
+import Platform.Log as Log
+import Platform.Mongo as Mongo
+
+
+type alias Settings =
+    {}
+
+
+main =
+    { settings = Config.succeed {}, handle! = handle! }
+
+
+items : Mongo.Collection
+items =
+    Mongo.collection "private_collection"
+        |> Mongo.validate (Doc.field "_id" Doc.text)
+
+
+document : Str -> Bson.Value
+document value =
+    Bson.object
+        [ ("_id", Bson.text value)
+        , ("private_field", Bson.text value)
+        ]
+
+
+handle! : Settings -> Request => Response
+handle! _ req =
+    Log.info! "request"
+    case run! req of
+        Ok response ->
+            response
+
+        Err (MongoErr _) ->
+            text 503 "storage unavailable"
+
+        Err (DocErr _) ->
+            text 500 "invalid document"
+
+
+run! : Request => Result Response _
+run! req =
+    case (Http.segments req, Str.fromUtf8 req.body) of
+        (["insert"], Ok value) ->
+            _ =
+                try Mongo.insert! (document value) items
+
+            Ok (text 201 "created")
+
+        (["new"], Ok value) ->
+            inserted =
+                try Mongo.insertIfNew! (document value) items
+
+            Ok (text (if inserted then 201 else 200) "done")
+
+        (["transaction"], Ok value) ->
+            Mongo.transaction!
+                (fn _ =
+                    _ =
+                        try Mongo.insert! (document value) items
+
+                    count =
+                        try (items |> Mongo.find Filter.everything |> Mongo.count!)
+
+                    Ok (text 200 (String.fromInt count))
+                )
+
+        (["read"], _) ->
+            found =
+                try (items |> Mongo.find Filter.everything |> Mongo.all! (Doc.field "_id" Doc.text))
+
+            Ok (text 200 (String.fromInt (toInt (List.len found))))
+
+        (["cleanup"], _) ->
+            removed =
+                try Mongo.delete! Filter.everything items
+
+            Ok (text 200 (String.fromInt removed))
+
+        _ ->
+            Ok (text 404 "not found")
+
+
+text : U16 -> Str -> Response
+text status body =
+    { status, headers = [], body = Str.toUtf8 body }

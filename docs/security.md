@@ -338,8 +338,9 @@ program, exfiltrate data.
     Export queueing is bounded and non-blocking; shutdown flushes only after
     handler drain, with a two-second budget. Default scaffold logs avoid raw
     paths and receive correlated IDs. Postgres query child spans contain a fixed
-    operation and canonical-shape ID, never SQL or values; Mongo/outbound child
-    instrumentation remains follow-up in #331.
+    operation and canonical-shape ID, never SQL or values. Mongo children contain
+    only fixed operation labels, never collection names, filters or documents;
+    outbound child instrumentation remains follow-up in #331.
     See [ADR 0031](adr/0031-host-level-opentelemetry.md).
   - `punk check --schema` records `[limits]` in `capabilities.json`. The host
     checks `request-body` before calling the handler, applies

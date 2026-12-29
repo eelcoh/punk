@@ -4,6 +4,7 @@
 
 ### Server
 
+- **A test can read the HTTP requests the app sent ([#599](https://github.com/eelcoh/punk/issues/599)).** `Sim.sentTo! Post url` gives them as `List HttpClient.Request`, oldest first, so an `expect!` can check that a mail has the right text, or that nothing was sent (`Sim.equal! [] (Sim.sentTo! Post url)`). A secret header shows its name and no value. It needs a host from v0.1.13 or newer.
 - **Mongo operation child spans ([#331](https://github.com/eelcoh/punk/issues/331)).** With host telemetry enabled, Mongo calls now produce request child spans, including inside transactions. Spans contain only fixed operation and failure categories, with no collection names, filters, documents, values or query IDs. Insert-if-new duplicates remain successful no-ops. Disabled telemetry and calls outside a typed request create no child spans.
 
 - **Postgres query child spans ([#331](https://github.com/eelcoh/punk/issues/331)).** With host telemetry enabled, queries now produce child spans under the active request, including queries in a transaction. Spans contain a fixed operation, `punk.query.id` derived from the canonical query shape, and a fixed failure category; never SQL, parameter values or database error text. No query spans are created with `otel` off, an unset endpoint or outside a typed request. Outbound instrumentation and separate transaction start/commit spans remain follow-up.

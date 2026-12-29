@@ -1197,7 +1197,11 @@ Each credential destination is an exact HTTPS origin from the ordinary
 allow-list. The host resolves the startup setting after authorizing
 the origin. The prefix is public text. Use `Sim.httpReply!` for a test
 reply and `Sim.hasSecretHeader! Get url "authorization"` to check the
-field by name. See [ADR 0005](https://github.com/eelcoh/punk/blob/main/docs/adr/0005-outbound-http-capability.md#amendment-for-secret-request-headers).
+field by name. `Sim.sentTo! Post url` gives the requests the app sent to
+that exact URL in this test, oldest first, as `List HttpClient.Request`
+(also those without a reply): compare them with the request a pure function
+makes, or with `[]` when nothing may go out. A secret header is last in
+`headers`, with an empty value. See [ADR 0005](https://github.com/eelcoh/punk/blob/main/docs/adr/0005-outbound-http-capability.md#amendment-for-secret-request-headers).
 
 #### Tests with effects: `expect!` and simulations
 

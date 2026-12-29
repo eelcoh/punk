@@ -66,6 +66,9 @@ handle! config req =
         "/http/get" ->
             httpGet! ()
 
+        "/http/post" ->
+            httpPost! ()
+
         "/http/secret" ->
             httpSecret! config.jwtKey
 
@@ -455,6 +458,25 @@ httpGet! () =
             text 502 "${problem.code}:${problem.message}"
 
 
+posted : HttpClient.Request
+posted =
+    { method = Post
+    , url = "https://api.example.com/a-heap-allocated-url"
+    , headers = [("X-Source", "a heap-allocated request header value")]
+    , body = Str.toUtf8 "a heap-allocated request body"
+    }
+
+
+httpPost! : () => Response
+httpPost! () =
+    case HttpClient.send! posted of
+        Ok response ->
+            response
+
+        Err (HttpErr problem) ->
+            text 502 problem.code
+
+
 httpSecret! : Secret => Response
 httpSecret! key =
     result =
@@ -548,6 +570,31 @@ world! () =
     Sim.check!
         "the simulation reports only secret header names"
         (not (Sim.hasSecretHeader! Get "https://api.example.com/hello" "x-source"))
+    -- What was sent: once without a reply, twice with one, once while the client
+    -- was down, and the one with a secret, that shows only its name.
+    plain =
+        { method = Get
+        , url = "https://api.example.com/hello"
+        , headers = []
+        , body = []
+        }
+
+    Sim.equal!
+        [ plain
+        , plain
+        , plain
+        , plain
+        , { plain | headers = [("X-Source", "simulation"), ("Authorization", "")] }
+        ]
+        (Sim.sentTo! Get "https://api.example.com/hello")
+    Sim.equal! [] (Sim.sentTo! Post "https://api.example.com/hello")
+    -- A body and a header that are on the heap, sent at the same time.
+    Sim.equal!
+        [502, 502]
+        (Sim.together! [get "/http/post", get "/http/post"] |> List.map .status)
+    Sim.equal!
+        (List.repeat 2 posted)
+        (Sim.sentTo! Post posted.url)
     -- A failure is reported, and the simulation goes on.
     Sim.equal! "expected" "actual"
     Sim.check! "it goes on" False

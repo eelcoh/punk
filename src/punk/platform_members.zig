@@ -308,6 +308,8 @@ pub const members = std.StaticStringMap(?u8).initComptime(.{
     .{ "server/Sim.request!", 1 },
     .{ "server/Sim.request_host!", 5 },
     .{ "server/Sim.seed!", 0 },
+    .{ "server/Sim.sent_to!", 2 },
+    .{ "server/Sim.sent_to_host!", 2 },
     .{ "server/Sim.signed_token!", 2 },
     .{ "server/Sim.sql!", 1 },
     .{ "server/Sim.together!", 1 },

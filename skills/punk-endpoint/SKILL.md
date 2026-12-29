@@ -71,6 +71,12 @@ Name the exact HTTPS destination in `[capabilities.http] allow` and
 a grant. Stub the reply with `Sim.httpReply!` and verify the field name
 with `Sim.hasSecretHeader!`.
 
+Make the request in a pure function, and test in an `expect!` that the
+handler sends it, and only then: `Sim.equal! [Mail.request to key]
+(Sim.sentTo! Post Mail.url)`, and `Sim.equal! [] (Sim.sentTo! Post Mail.url)`
+when it refuses. The list has every attempt to that exact URL, also without
+a reply. A secret header has an empty value there.
+
 ## Host probe paths
 
 The host handles `/livez` and `/readyz` before the app router, with empty

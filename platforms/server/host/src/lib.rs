@@ -120,6 +120,7 @@ ambit_roc_abi::host_entry_shims!(
         roc_sim_up,
         roc_sim_http_reply,
         roc_sim_has_secret_header,
+        roc_sim_sent_to,
         roc_sim_failed,
         roc_sim_seed,
         roc_sim_migrate,

@@ -65,6 +65,19 @@ unsafe impl ambit_roc_abi::Element for RocRequest {
     const REFCOUNTED: bool = true;
 }
 
+/// What `Sim.sent_to_host!` gives of each request: both fields have the same alignment, in
+/// alphabetical order.
+#[repr(C)]
+pub struct RocSent {
+    body: RocList<u8>,
+    headers: RocList<RocPair>,
+}
+
+// SAFETY: it holds two lists.
+unsafe impl ambit_roc_abi::Element for RocSent {
+    const REFCOUNTED: bool = true;
+}
+
 // SAFETY: it holds two lists.
 unsafe impl ambit_roc_abi::Element for RocResponse {
     const REFCOUNTED: bool = true;
@@ -394,6 +407,39 @@ pub extern "C" fn roc_sim_has_secret_header(method: RocStr, url: RocStr, name: R
         ),
         all(target_os = "hermit", target_arch = "x86_64")
     ),
+    unsafe(export_name = "__ambit_roc_host_roc_sim_sent_to")
+)]
+#[cfg_attr(
+    not(any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
+    )),
+    unsafe(no_mangle)
+)]
+pub extern "C" fn roc_sim_sent_to(method: RocStr, url: RocStr) -> RocList<RocSent> {
+    let _hosted = ambit_roc_abi::request::hosted();
+    #[cfg(feature = "sim")]
+    {
+        RocList::from_vec(world::sent_to(method.as_str(), url.as_str()))
+    }
+    #[cfg(not(feature = "sim"))]
+    {
+        let _ = (method, url);
+        RocList::empty()
+    }
+}
+
+#[cfg_attr(
+    any(
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(target_os = "hermit", target_arch = "x86_64")
+    ),
     unsafe(export_name = "__ambit_roc_host_roc_sim_http_reply")
 )]
 #[cfg_attr(
@@ -602,7 +648,7 @@ mod world {
     use ambit_roc_abi::{RocList, RocPair, RocStr};
     use ambit_server::http;
 
-    use super::{RocRequest, Scheduler, set_turn};
+    use super::{RocRequest, RocSent, Scheduler, set_turn};
     use crate::documents::{Change, Doc, Documents, DocumentsTransaction, Filter, Search, Stage};
     use crate::{
         App, Database, DbError, Handler, OutboundResponse, Request, Response, RocResponse, Rows,
@@ -773,6 +819,27 @@ mod world {
 
     pub(super) fn has_secret_header(method: &str, url: &str, name: &str) -> bool {
         world().is_some_and(|w| w.http_client.has_secret_header(method, url, name))
+    }
+
+    pub(super) fn sent_to(method: &str, url: &str) -> Vec<RocSent> {
+        let Some(w) = world() else { return Vec::new() };
+        w.http_client
+            .sent_to(method, url)
+            .into_iter()
+            .map(|request| RocSent {
+                body: RocList::from_vec(request.body),
+                headers: RocList::from_vec(
+                    request
+                        .headers
+                        .iter()
+                        .map(|(name, value)| RocPair {
+                            first: RocStr::new(name),
+                            second: RocStr::new(value),
+                        })
+                        .collect(),
+                ),
+            })
+            .collect()
     }
 
     pub(super) fn http_reply(

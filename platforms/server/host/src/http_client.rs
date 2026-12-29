@@ -522,9 +522,11 @@ pub fn resolve_secret_headers<'request, 'settings>(
 ///
 /// Stubs are keyed by `(UPPERCASE_METHOD, exact_url)`. Calling an unstubbed URL returns
 /// `Err(HttpError { code: "not_allowed", .. })`; setting `down` returns `code = "network"`.
+/// It remembers every well-formed request, whatever the answer was.
 #[derive(Clone, Default)]
 pub struct SimHttpClient {
     replies: Arc<Mutex<HashMap<(String, String), SimReply>>>,
+    sent: Arc<Mutex<Vec<OutboundRequest>>>,
     down: Arc<AtomicBool>,
 }
 
@@ -565,19 +567,41 @@ impl SimHttpClient {
             })
     }
 
+    /// The requests to this method and exact URL so far, oldest first. A secret field is a header
+    /// after the others, with an empty value.
+    pub fn sent_to(&self, method: &str, url: &str) -> Vec<OutboundRequest> {
+        let sent = self.sent.lock().unwrap_or_else(|e| e.into_inner());
+        sent.iter()
+            .filter(|request| request.method.eq_ignore_ascii_case(method) && request.url == url)
+            .cloned()
+            .collect()
+    }
+
+    fn remember(&self, request: &OutboundRequest, secrets: &[SecretHeader]) {
+        let mut request = request.clone();
+        request.headers.extend(
+            secrets
+                .iter()
+                .map(|header| (header.name.clone(), String::new())),
+        );
+        let mut sent = self.sent.lock().unwrap_or_else(|e| e.into_inner());
+        sent.push(request);
+    }
+
     fn reply(
         &self,
         request: &OutboundRequest,
         secrets: &[SecretHeader],
     ) -> Result<OutboundResponse, HttpError> {
+        // Validate URL format in Sim too so malformed URLs fail identically to production.
+        let _ = parse_url(&request.url)?;
+        self.remember(request, secrets);
         if self.down.load(Ordering::SeqCst) {
             return Err(HttpError::new(
                 "network",
                 "the outbound HTTP client is down (Sim.down! HttpClient)",
             ));
         }
-        // Validate URL format in Sim too so malformed URLs fail identically to production.
-        let _ = parse_url(&request.url)?;
         let mut map = self.replies.lock().unwrap_or_else(|e| e.into_inner());
         let key = (request.method.to_ascii_uppercase(), request.url.clone());
         let reply = map.get_mut(&key).ok_or_else(|| {
@@ -801,5 +825,70 @@ mod tests {
 
         client.set_down(false);
         assert_eq!(client.send(&req).unwrap().status, 200);
+    }
+
+    #[test]
+    fn sim_http_client_remembers_what_was_sent() {
+        let url = "https://api.example.com/mail";
+        let client = SimHttpClient::new();
+        let request = |url: &str, body: &str| OutboundRequest {
+            method: "POST".into(),
+            url: url.into(),
+            headers: vec![("Content-Type".into(), "text/plain".into())],
+            body: body.into(),
+        };
+        let secret = [SecretHeader {
+            name: "Authorization".into(),
+            prefix: "Bearer ".into(),
+            setting: "API_KEY".into(),
+        }];
+        assert!(client.sent_to("POST", url).is_empty());
+
+        // Without a reply, and with the client down.
+        assert!(client.send(&request(url, "one")).is_err());
+        client.set_down(true);
+        assert!(client.send(&request(url, "two")).is_err());
+        client.set_down(false);
+        client.set_reply(
+            "POST",
+            url,
+            OutboundResponse {
+                status: 202,
+                headers: vec![],
+                body: vec![],
+            },
+        );
+        client
+            .send_with_secrets(&request(url, "three"), &secret, &|_| {
+                Some("synthetic-value")
+            })
+            .unwrap();
+        // Not to this URL, or refused before it could go out.
+        let _ = client.send(&request("https://api.example.com/mail?x=1", "other"));
+        assert!(client.send(&request("no url", "bad")).is_err());
+        assert!(
+            client
+                .send_with_secrets(&request(url, "bad"), &secret, &|_| None)
+                .is_err()
+        );
+
+        let sent = client.sent_to("post", url);
+        let bodies: Vec<_> = sent.iter().map(|request| request.body.as_slice()).collect();
+        assert_eq!(bodies, [b"one".as_slice(), b"two", b"three"]);
+        assert_eq!(sent[0], request(url, "one"));
+        assert_eq!(
+            sent[2].headers,
+            [
+                ("Content-Type".into(), "text/plain".into()),
+                ("Authorization".into(), String::new()),
+            ]
+        );
+        assert!(!format!("{sent:?}").contains("synthetic-value"));
+        assert!(client.sent_to("GET", url).is_empty());
+        assert!(
+            client
+                .sent_to("POST", "https://api.example.com/MAIL")
+                .is_empty()
+        );
     }
 }

@@ -73,6 +73,11 @@ time it changes, also through the back button or an address typed in.
 `pageOf` reads it with a `case` on its parts; anything else is
 `NotFound`.
 
+A page that looks different on a phone listens to the size of its window in
+the same way. `Viewport.onResize Resized` sends `{ width, height }` when the
+page starts and after every change; keep the width in the model, and let the
+view choose: `if model.width < 600 then ...`.
+
 ## Update
 
 ```punk

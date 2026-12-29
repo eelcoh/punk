@@ -12,6 +12,9 @@ import Element
 ##         , label = Input.labelLeft [] (Element.text "Find: ")
 ##         }
 ##
+## Not as in elm-ui: in the browser the `Element.height` of an input includes a
+## `labelAbove`.
+##
 ## (Arguments in Roc's order, as in `Element.roc`.)
 Input := [].{
     ## What an input is called, and where that is drawn.

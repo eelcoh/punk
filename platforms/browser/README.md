@@ -60,6 +60,9 @@ The pieces:
   pushes, replaces and goes back as commands (6, 7, 8) with
   `history.pushState`/`replaceState` of a percent-encoded fragment only.
   `Cmd.scrollToTop` and `Cmd.scrollTo` are commands 9 and 10.
+- `Viewport` sends the size of the window as a step (kind 6) when the app
+  starts to listen (a flag in each step) and after every `resize` event that
+  changed it, always from an animation frame.
 - `Storage` asks with commands 11 (get) and 12 (set), each with an id
   whose answer comes back as a step (kind 4), and removes with 13. The
   shim keeps the app's keys under `punk:<app name>:` in `localStorage`

@@ -7,7 +7,7 @@ platform ""
             subscriptions : model -> Sub(msg),
         }
     }
-    exposes [Browser, Cmd, Sub, Clock, Element, Font, Background, Border, Events, Input, Http, RemoteData, Nav, Storage, Time]
+    exposes [Browser, Cmd, Sub, Clock, Element, Font, Background, Border, Events, Input, Http, RemoteData, Nav, Storage, Time, Viewport]
     packages {}
     provides {
         "roc_browser_init": init_for_host,
@@ -36,6 +36,7 @@ import RemoteData
 import Nav
 import Storage
 import Time
+import Viewport
 
 ## The app as the host holds it between calls: its model, and the handlers
 ## of the frame on the page (ADR 0027). The page names a handler by its
@@ -78,6 +79,7 @@ init_for_host = |_| {
 ##   `Storage`). An id the state doesn't hold changes nothing.
 ## - 5, the page's fragment, after the numbers' line (`0`): for
 ##   `Nav.onFragment`.
+## - 6, the size of the window: `width height`, for `Viewport.onResize`.
 step_for_host : Box(State), U8, Str -> Out
 step_for_host = |boxed, kind, input| {
     state = Box.unbox(boxed)
@@ -141,6 +143,7 @@ step_for_host = |boxed, kind, input| {
             }
         }
         5 => update_all(state, Sub.fragment_msgs((main.subscriptions)(state.model), text))
+        6 => update_all(state, Sub.size_msgs((main.subscriptions)(state.model), { height: at(1).to_i64_wrap(), width: at(0).to_i64_wrap() }))
         _ => step(state, [], Cmd.none(), False)
     }
 }
@@ -187,20 +190,21 @@ request = |id, r| {
 ## by one space, and every text as its length in bytes, a colon and the
 ## bytes, so no text needs escaping:
 ##
-##     punk-browser 1 frame version used nodes attrs cmds keys timers nav
+##     punk-browser 2 frame version used nodes attrs cmds keys timers nav size
 ##     kind size attrs len:text      (each node, in tree order)
 ##     tag a b len:text              (each attribute, in node order)
 ##     kind len:arg                  (each command; 5 is a request, see `request`)
 ##     ms                            (each timer)
 ##
 ## `used` is 1 when the step came from something the app used; `keys` is 1
-## when the app listens to keys, `nav` when it listens to the fragment.
+## when the app listens to keys, `nav` when it listens to the fragment and
+## `size` when it listens to the size of the window.
 encode : U64, { attrs : List({ a : I64, b : I64, tag : U8, text : Str }), handlers : List(Element.Handler(msg)), nodes : List({ attrs : U64, kind : U8, size : U64, text : Str }), version : U64 }, List(Cmd.Host), Sub(Msg), Bool -> Str
 encode = |frame, shown, host, subs, used| {
     timers = Sub.intervals(subs, [])
     header = [
         "punk-browser",
-        "1",
+        "2",
         frame.to_str(),
         shown.version.to_str(),
         if used "1" else "0",
@@ -210,6 +214,7 @@ encode = |frame, shown, host, subs, used| {
         if Sub.listens_to_keys(subs) "1" else "0",
         List.len(timers).to_str(),
         if Sub.listens_to_fragment(subs) "1" else "0",
+        if Sub.listens_to_size(subs) "1" else "0",
     ]
     nodes = List.map(shown.nodes, |n| "${n.kind.to_str()} ${n.size.to_str()} ${n.attrs.to_str()} ${text(n.text)}")
     attrs = List.map(shown.attrs, |a| "${a.tag.to_str()} ${a.a.to_str()} ${a.b.to_str()} ${text(a.text)}")

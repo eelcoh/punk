@@ -62,6 +62,7 @@ build test/browser/hostile hostile
 build test/browser/reorder reorder
 build test/browser/dialogs dialogs
 build test/browser/nav nav
+build test/browser/viewport viewport
 build test/browser/storage storage
 build test/browser/fonts fonts
 build test/browser/links links
@@ -118,6 +119,7 @@ cp "$work/hostile/build/app.wasm" "$site/hostile.wasm"
 cp "$work/reorder/build/app.wasm" "$site/reorder.wasm"
 cp "$work/dialogs/build/app.wasm" "$site/dialogs.wasm"
 cp "$work/nav/build/app.wasm" "$site/nav.wasm"
+cp "$work/viewport/build/app.wasm" "$site/viewport.wasm"
 cp "$work/storage/build/app.wasm" "$site/storage.wasm"
 cp "$work/markdown/build/app.wasm" "$site/markdown.wasm"
 cp "$work/root-height/build/app.wasm" "$site/root-height.wasm"
@@ -211,7 +213,7 @@ case "$verdict" in
     *) fail "an inline <style> should be a style-src violation: $verdict" ;;
 esac
 
-for suite in basic form reorder dialogs inputs nested-edit layout text-inputs styling storage markdown root-height; do
+for suite in basic form reorder dialogs inputs nested-edit layout text-inputs styling storage markdown root-height viewport; do
     verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/page.html?suite=$suite" "$work/profile-$suite" 2> "$work/console.log") ||
         fail "$suite: $verdict
 $(cat "$work/console.log")"
@@ -236,4 +238,4 @@ verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/http-app/i
     fail "http: $verdict
 $(cat "$work/console.log")"
 size=$(wc -c < "$work/counter/build/app.wasm")
-echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, nested-edit, layout, text-inputs, styling and time, HTTP requests, fragment routes and scrolling, storage, the app's own fonts, links and images, Markdown, the bookshelf example, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"
+echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, nested-edit, layout, text-inputs, styling and time, HTTP requests, fragment routes and scrolling, the size of the window, storage, the app's own fonts, links and images, Markdown, the bookshelf example, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"

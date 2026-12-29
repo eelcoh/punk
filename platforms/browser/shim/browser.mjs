@@ -1154,12 +1154,53 @@ function punkChildren(el) {
   return out;
 }
 
+/** Whether `node` fills vertically without its own upper bound (`px`, `maximum`, or `clipY`). */
+function unboundedHeightFill(node) {
+  const h = attr(node, TAG.HEIGHT);
+  if (h === null || h.a !== 1) return false;
+  if (Number(h.text.split(",")[1]) > 0) return false;
+  const clip = attr(node, TAG.CLIP);
+  return clip === null || (clip.a & 2) === 0;
+}
+
+/**
+ * Nodes on an unbroken vertical `height fill` chain from the page root (`0`)
+ * that leads to a `height fill` + `scrollbarY` descendant (#605). Only these
+ * nodes keep the window height (`flex: <portion> 1 0px; min-height: 0`) so the
+ * scroll box has a bounded height; every other unbounded `height fill` grows
+ * with its content. A `scrollbarY` with its own bound (`px`, `maximum`) does
+ * not bound its ancestors.
+ */
+export function boundedScrollChains(tree) {
+  const bounded = new Set();
+  const walk = (at) => {
+    const node = tree[at];
+    if (!unboundedHeightFill(node)) return false;
+    if (attr(node, TAG.SCROLL_Y) !== null) {
+      bounded.add(at);
+      return true;
+    }
+    if (node.kind !== KIND.EL && node.kind !== KIND.COLUMN && node.kind !== KIND.ROW && node.kind !== KIND.BUTTON && node.kind !== KIND.LINK) {
+      return false;
+    }
+    let leads = false;
+    for (const c of node.children) {
+      if (walk(c)) leads = true;
+    }
+    if (leads) bounded.add(at);
+    return leads;
+  };
+  if (tree.length > 0) walk(0);
+  return bounded;
+}
+
 class Page {
   constructor(root, event) {
     this.root = root;
     this.doc = root.ownerDocument;
     this.event = event;
     this.inView = [];
+    this.bounded = new Set();
     this.serial = 0;
     this.trap = null;
     this.scopes = [];
@@ -1182,12 +1223,12 @@ class Page {
 
   draw(tree) {
     this.inView = [];
+    this.bounded = boundedScrollChains(tree);
     // Where focus is, as a key that finds it again in the new frame.
     const focused = this.focused();
     const before = focused === null ? null : { key: this.keyOf(focused), index: focusables(this.root, true).indexOf(focused) };
     const current = this.root.firstElementChild;
-    const growHeight = !tree.some((n) => attr(n, TAG.SCROLL_Y) !== null);
-    const drawn = this.patch(current !== null && current.__punk !== undefined ? current : null, tree, 0, "column", null, growHeight);
+    const drawn = this.patch(current !== null && current.__punk !== undefined ? current : null, tree, 0, "column", null, !this.bounded.has(0));
     if (this.root.firstElementChild !== drawn || this.root.childElementCount !== 1) this.root.replaceChildren(drawn);
     this.refocus(focused, before);
     for (const el of this.inView) el.scrollIntoView({ block: "nearest" });
@@ -1345,7 +1386,8 @@ class Page {
     state.toggle = null;
     dom.style.cssText = "";
     if (state.box !== null) state.box.style.cssText = "";
-    this.layout(dom, node, direction, parentNode, growHeight);
+    const grow = growHeight && !this.bounded.has(at);
+    this.layout(dom, node, direction, parentNode, grow);
     this.look(state.box ?? dom, node);
     this.identify(dom, node);
     this.events(dom, node);
@@ -1354,7 +1396,7 @@ class Page {
     const maxHeight = height === null ? 0 : Number(height.text.split(",")[1]);
     const clip = attr(node, TAG.CLIP);
     const boundedHeight = (height !== null && height.a === 2) || maxHeight > 0 || (clip !== null && (clip.a & 2) !== 0) || attr(node, TAG.SCROLL_Y) !== null || node.kind === KIND.NEARBY;
-    const childGrowHeight = growHeight && !boundedHeight;
+    const childGrowHeight = grow && !boundedHeight;
     switch (node.kind) {
       case KIND.TEXT:
         if (dom.textContent !== node.text) dom.textContent = node.text;
@@ -1578,11 +1620,11 @@ class Page {
     const crossBounded = cross !== null && cross.a === 1 && Number(cross.text.split(",")[1]) > 0 && crossAlign !== null;
     const mainMax = main === null ? 0 : Number(main.text.split(",")[1]);
     const clip = attr(node, TAG.CLIP);
-    // On the web, `height fill` at the root (and filling column children under
-    // an unbounded height chain) means at least the window height, growing with
-    // content (`flex: <portion> 0 auto`), unless the frame contains `scrollbarY`
-    // — in which case it keeps a fixed window height so the scroll container stays
-    // bounded and scrolls (#605).
+    // On the web, `height fill` along an unbounded vertical chain from the root
+    // means at least the window height, growing with content (`flex: <portion> 0 auto`).
+    // Only a chain leading to a `height fill` + `scrollbarY` descendant is marked
+    // in `this.bounded` and keeps a bounded window height so the scroll container
+    // scrolls (#605).
     const growMain = direction === "column" && growHeight && mainMax === 0 && (clip === null || (clip.a & 2) === 0);
     if (direction === "row" || direction === "column") {
       if (main !== null && main.a === 1 && !inWrapped) {

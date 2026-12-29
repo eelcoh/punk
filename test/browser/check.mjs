@@ -855,10 +855,11 @@ async function layout() {
 }
 
 /**
- * A root with `height fill` (#605): grows with long content (direct or through
- * nested `height fill` columns) so a root background covers the whole page,
- * fills at least the window when short, and keeps a bounded window height when
- * the frame contains `scrollbarY` so the list still scrolls.
+ * A root with `height fill` (#605): grows with long content (direct, through
+ * nested `height fill` columns, or with a fixed-height `scrollbarY` widget in
+ * the middle) so a root background covers the whole page, fills at least the
+ * window when short, and keeps a bounded window height when an unbroken
+ * vertical `height fill` chain leads to `scrollbarY` so the list still scrolls.
  */
 async function rootHeight() {
   const root = document.getElementById("app");
@@ -894,9 +895,21 @@ async function rootHeight() {
   scroll.scrollTop = 200;
   expect(scroll.scrollTop >= 199, `scroll box scrolls: scrollTop=${scroll.scrollTop}`);
 
-  // 5. Switching back to a non-scrolling long page restores root growth.
+  // 5. Long page with a bounded `px 200, scrollbarY` widget in the middle:
+  //    the page root still grows past the window, and the widget still scrolls.
+  $("mode-widget").click();
+  await until(() => $("picker") !== null && $("last-row") !== null);
+  expect(r("root").height > win + 100, `scroll widget page root grows past window: ${r("root").height} vs ${win}`);
+  expect(r("root").bottom >= r("last-row").bottom - 1, `scroll widget page root covers last row: ${r("root").bottom} vs ${r("last-row").bottom}`);
+  const picker = $("picker");
+  near(picker.getBoundingClientRect().height, 200, "scroll widget keeps px 200 height");
+  expect(picker.scrollHeight > picker.clientHeight + 100, `scroll widget overflows: scrollHeight ${picker.scrollHeight} vs clientHeight ${picker.clientHeight}`);
+  picker.scrollTop = 120;
+  expect(picker.scrollTop >= 119, `scroll widget scrolls: scrollTop=${picker.scrollTop}`);
+
+  // 6. Switching back to a non-scrolling long page restores root growth.
   $("mode-long").click();
-  await until(() => $("scroll") === null && $("last-row") !== null);
+  await until(() => $("picker") === null && $("scroll") === null && $("last-row") !== null);
   expect(r("root").height > win + 100, `returning to long page grows past window: ${r("root").height} vs ${win}`);
   expect(r("root").bottom >= r("last-row").bottom - 1, `returning to long page covers last row: ${r("root").bottom} vs ${r("last-row").bottom}`);
 }

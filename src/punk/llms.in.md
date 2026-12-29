@@ -824,6 +824,7 @@ types), and then for every definition too. A syntax error the parser finds
 | `P707` | the imports go round in a circle (A imports B, which imports A): move what both need into a module of its own |
 | `P708` | a lowercase name without a module in front is not defined: not a local name, not at the top of the module, not in an import's `exposing` list, and not one of Elm's basics (`identity`, `max`, `toInt`). Often a typo: when exactly one name in scope is close, the fix changes it. Tags are not checked (Roc has structural tags), and neither is a module with an import that exposes everything (`exposing (..)`) |
 | `P709` | a local name hides a top-level name or an exposed import (shadowing): rename the local one; the fix does it |
+| `P710` | a definition, parameter or other local name starts with `punk_`: those names are reserved for the compiler. Pick another name; a record field may have it |
 | `P801` | workspace layout or membership error (missing, duplicate, nested or escaping member, nested workspace, bundled-name collision in `libs/`, root manifest with extra tables, or member not having exactly one of `[app]` and `[package]`) |
 | `P802` | `[workspace].punk` is missing or not an exact release pin, a member overrides it, or the compiler version does not match it |
 | `P803` | workspace dependency error (unknown bare name, relative path outside workspace or not targeting a package member, standalone path edge into a workspace member, or dependency on an app) |

@@ -940,11 +940,8 @@ if ! (cd "$dir" && "$punk" test src/Main.punk > "$work/test.out" 2> "$work/test.
     fail "derived_cmp failed punk test"
 fi
 
-# 4. Today, a user-defined `punk_1` still reaches Roc as `punk_1` (the lexer
-#    allows `_` in lowercase names and `snakeCase` leaves snake_case unchanged)
-#    and collides with the translator's `punk_1` binder, emitting a Roc
-#    duplicate-definition warning. Once #634 reserves the `punk_` prefix in
-#    `punk check`, update this case to expect that P-code error instead.
+# 4. A user-defined `punk_1` would reach Roc unchanged and clash with the
+#    translator's own `punk_1`: `punk check` refuses the prefix (P710, #634).
 dir="$work/user_punk_1"
 mkdir -p "$dir/src"
 printf '[app]\nplatform = "cli"\n' > "$dir/punk.toml"
@@ -969,11 +966,46 @@ main! _ =
 PUNK
 if (cd "$dir" && "$punk" check src/Main.punk > "$work/out" 2> "$work/err"); then
     cat "$work/out" "$work/err" >&2
-    fail "user_punk_1 unexpectedly passed punk check without collision"
+    fail "user_punk_1 passed punk check"
 fi
-if ! grep -qi "duplicate definition" "$work/out" "$work/err" || ! grep -q "punk_1" "$work/out" "$work/err"; then
+if ! grep -qF 'P710: names that start with `punk_` are reserved for the compiler' "$work/out" "$work/err" ||
+    ! grep -qF "src/Main.punk:7:1" "$work/out" "$work/err"; then
     cat "$work/out" "$work/err" >&2
-    fail "user_punk_1 did not report duplicate definition for punk_1"
+    fail "user_punk_1 was not reported as P710 at its definition"
 fi
+if grep -qi "duplicate definition" "$work/out" "$work/err"; then
+    cat "$work/out" "$work/err" >&2
+    fail "user_punk_1 still reached Roc"
+fi
+
+# 5. A record field is no binding in Roc: it may start with `punk_`.
+check_clean punk_field <<'PUNK'
+module Main exposing (main!)
+
+import Platform.Stdout as Stdout
+
+
+type alias Settings =
+    { punk_1 : Int
+    }
+
+
+settings : Settings
+settings =
+    { punk_1 = 1 }
+
+
+firstOf : List Int -> Int
+firstOf items =
+    Maybe.withDefault settings.punk_1 (List.head items)
+
+
+expect firstOf [] == 1
+expect { settings | punk_1 = 2 }.punk_1 == 2
+
+
+main! _ =
+    Stdout.line! (String.fromInt (firstOf [ 2 ]))
+PUNK
 
 echo "fresh-names.sh: ok"

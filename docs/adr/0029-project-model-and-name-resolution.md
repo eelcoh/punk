@@ -201,6 +201,7 @@ points at the exact place.
 | P707 | the imports have no cycle |
 | P708 | a name that is not qualified is defined: locally, at the top level, by an `exposing`, or as a built-in |
 | P709 | a local binding does not shadow a top-level name or a name brought in by `exposing` ([#273](https://github.com/eelcoh/punk/issues/273)) |
+| P710 | a name the program binds does not start with `punk_`, the prefix of the names the compiler makes up ([#634](https://github.com/eelcoh/punk/issues/634)) |
 
 P602 is the warning from section 4 (P6xx are warnings, see
 `src/punk/rules.zig`).

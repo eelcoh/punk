@@ -104,3 +104,45 @@ an independent two-second flush / ten-second total exit deadline. The real
 Hermit/Collector regression drives this hook with the owner, including a silent
 collector. Generated application wiring still follows; putting an owner in a
 callback is required because `process::exit` skips destructors.
+
+## Incoming host requests
+
+With the `otel` feature, `App::with_telemetry(&runtime)` attaches the installed
+runtime's recorder/subscriber handles to the application. It does not own the
+runtime or its shutdown, install another subscriber, create a worker, authorize
+a collector or add egress. Keep the runtime until handler drain as above.
+A disabled runtime keeps `Ingress` empty: a request performs no traceparent
+lookup, ID generation, telemetry allocation or telemetry clock read. Without
+the feature, the ingress field and instrumentation are compiled out entirely.
+
+Application requests reaching `App::handle` get a host-stack scope before
+entering Roc's owned request stack. The configured liveness and readiness
+paths contribute neither spans nor RED metrics, so routine probes do not
+dominate quiet services; they also skip telemetry header lookup and ID generation.
+Body-limit rejections and ordinary app replies finish with their actual status.
+The outer startup/draining wrappers can still answer before calling `App`;
+those responses are outside this boundary. Final Roc trap categories are
+`trap`, `timeout` and `memory_limit`; an ordinary 500 is not counted as a Roc
+trap. The scope restores logging context after completion, and an abandoned
+host scope records a fixed 500/other instead of a successful partial result.
+All exported route metrics use `UNMATCHED`; raw paths, queries, bodies, header
+values, trap messages and secrets are never telemetry attributes.
+
+Only `traceparent` is inspected. Exactly one valid 55-byte version-00 header
+can supply a link (default) or continued remote parent; duplicates, invalid
+bytes and oversized values are ignored and counted once per request.
+`tracestate` and `baggage` are not consulted or forwarded by ingress telemetry.
+Fresh nonzero trace/span IDs come from the application's existing trusted host
+Random provider. Four attempts bound a broken all-zero provider; in that case
+traces are omitted but response metrics still work. V1 records every request,
+independently of the untrusted incoming sampling bit. Extension methods share
+`_OTHER`, and nonstandard statuses outside the protocol's 100–599 range are
+normalized to fixed 500/other in telemetry without changing the response.
+
+Default host tests exercise the production scope through its existing dev
+stack, including real `App` probes/body rejection, privacy, context modes,
+malformed/duplicate parents, fresh IDs, bounded bad entropy and fixed error
+categories. Generated hosts do not call this API yet, so `oldest_host` is not
+bumped here. This remains a Rust host integration building block; the project
+opt-in, startup/scaffold wiring and database/outbound child spans follow in
+#331 without a `.punk` telemetry API.

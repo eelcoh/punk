@@ -291,6 +291,8 @@ pub struct App {
     health_cache: health::Cache,
     postgres_required: bool,
     mongo_required: bool,
+    #[cfg(any(feature = "otel", test))]
+    telemetry: telemetry::ingress::Ingress,
 }
 
 impl App {
@@ -318,6 +320,8 @@ impl App {
             health_cache: health::Cache::default(),
             postgres_required: false,
             mongo_required: false,
+            #[cfg(any(feature = "otel", test))]
+            telemetry: telemetry::ingress::Ingress::default(),
         };
         // SAFETY: the app's settings check takes nothing and returns a `Str`, which we own; the
         // one hosted function it calls finds the app set by `with_app`.
@@ -329,6 +333,15 @@ impl App {
                 problems: problems.as_str().lines().map(str::to_owned).collect(),
             })
         }
+    }
+
+    /// Enables host-owned request telemetry using an installed runtime. Keep
+    /// that runtime alive and shut it down only after handlers have drained.
+    /// A runtime without an endpoint retains the disabled request path.
+    #[cfg(any(feature = "otel", test))]
+    pub fn with_telemetry(mut self, runtime: &telemetry::Runtime) -> Self {
+        self.telemetry = telemetry::ingress::Ingress::new(runtime);
+        self
     }
 
     /// The app, with the database its `Postgres` queries run on. Without one, every query
@@ -456,7 +469,13 @@ impl Handler for App {
                 })
             }));
         }
+        #[cfg(any(feature = "otel", test))]
+        let trace = self.telemetry.begin(&req, self.random.as_ref());
         if let Some(rejected) = check_request_body(self.limits, req.body().len()) {
+            #[cfg(any(feature = "otel", test))]
+            if let Some(trace) = trace {
+                trace.finish(rejected.status().as_u16(), None);
+            }
             return rejected;
         }
         let memory_limit = self.limits.request_memory;
@@ -464,6 +483,8 @@ impl Handler for App {
         let start = Instant::now();
         let deadline = timeout.map(|limit| (limit, start + limit));
         let before = thread_live_bytes();
+        #[cfg(any(feature = "otel", test))]
+        let mut failure = None;
         let response = with_app(self, || {
             // Arguments are prepared on the host stack while allocations belong to the
             // request. Roc takes ownership once invoked, and the boundary frees the
@@ -512,12 +533,18 @@ impl Handler for App {
                     }
                     to_http(&response)
                 }
-                Err(trap) => trap_response(
-                    req.method().as_str(),
-                    req.uri().path(),
-                    start.elapsed(),
-                    trap,
-                ),
+                Err(trap) => {
+                    #[cfg(any(feature = "otel", test))]
+                    {
+                        failure = Some(telemetry::ingress::trap_failure(&trap));
+                    }
+                    trap_response(
+                        req.method().as_str(),
+                        req.uri().path(),
+                        start.elapsed(),
+                        trap,
+                    )
+                }
             }
         });
         let leaked = thread_live_bytes() - before;
@@ -526,6 +553,10 @@ impl Handler for App {
                 bytes = leaked,
                 "the app did not free all it allocated for a request"
             );
+        }
+        #[cfg(any(feature = "otel", test))]
+        if let Some(trace) = trace {
+            trace.finish(response.status().as_u16(), failure);
         }
         response
     }

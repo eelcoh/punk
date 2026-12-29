@@ -750,6 +750,8 @@ configuration stops startup. The native exporter inherits only the resolved
 collector port added to the existing main-thread lockdown. It starts after
 that lockdown and flushes once after handlers drain, within a two-second
 best-effort budget. Hermit uses the existing bounded post-drain callback.
+On Linux the grant permits connections to any address on the collector's
+port; the exporter pins the destination to the authorized collector address.
 
 Incoming requests get host-generated IDs, correlated log IDs, request spans,
 RED metrics and fixed trap categories. Configured liveness/readiness paths

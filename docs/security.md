@@ -328,7 +328,10 @@ program, exfiltrate data.
     rejected in `punk.toml`. Generated hosts install the subscriber separately
     from starting the exporter: startup resolves and validates the destination,
     then the native main-thread lockdown adds only its port before the worker
-    starts. With an absent/empty endpoint no worker or extra port is added.
+    starts. On Linux this grant permits connections to any address on the
+    collector's port; the exporter pins the destination to the authorized
+    collector address. With an absent/empty endpoint no worker or extra port
+    is added.
     Private/loopback destinations require explicit opt-in, public destinations
     require HTTPS, and metadata/redirects are always refused. Authentication
     is host-only (secret bundle on Hermit), never app `SETTINGS` or boot args.

@@ -81,6 +81,9 @@ dependencies so the existing ACL job exercises its real installed layer stack.
 The host and telemetry crates gain no environment, filesystem, network or process
 grants. Only `tracing-subscriber` receives the existing fmt logger's `env` grant
 because its constructor reads `NO_COLOR` before the explicit ANSI override.
+The generated native host's Linux lockdown grant permits any address on the
+collector's port; the exporter pins connections to the authorized collector
+address, so the process sandbox alone does not enforce that destination.
 
 Tests exercise disabled preparation, all reserved settings, redacted foreign
 errors, actual global subscriber installation, typed-span export and log

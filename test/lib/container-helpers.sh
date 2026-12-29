@@ -18,7 +18,11 @@ stage_platforms_in_context() {
     archive_dir=${5:-$app_dir}
     dest="$app_dir/.punk/platforms"
     mkdir -p "$dest/server"
-    cp -R "$helper_root/platforms/server/host" "$dest/server/host"
+    # Optional dependencies are resolved even when their feature is off.
+    # Keep the shared host/transport/telemetry path graph intact in the context.
+    for crate in host http telemetry telemetry-runtime telemetry-tracing; do
+        cp -R "$helper_root/platforms/server/$crate" "$dest/server/$crate"
+    done
     case "$kind" in
         http)
             mkdir -p "$dest/server/hermit"
@@ -41,7 +45,10 @@ stage_platforms_in_context() {
     sed -i.bak "s|path = \"$helper_root/platforms/|path = \"../platforms/|g" "$app_dir/.punk/host/Cargo.toml"
     rm -f "$app_dir/.punk/host/Cargo.toml.bak"
     cp "$helper_archive" "$archive_dir/punk-ci.tar.gz"
-    cargo generate-lockfile --manifest-path "$app_dir/.punk/host/Cargo.toml"
+    # Normalize the renamed scaffold's lock entry while keeping dependency
+    # versions aligned with the archive, rather than resolving newer crates.
+    cargo update --workspace --offline \
+        --manifest-path "$app_dir/.punk/host/Cargo.toml"
 }
 
 # Verifies image size, non-root metadata, and absence of any shell binary.

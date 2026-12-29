@@ -9,7 +9,8 @@ set -eu
 root=$(pwd)
 punk=${PUNK:-$root/zig-out/bin/punk}
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+probe_work=$(mktemp -d)
+trap 'rm -rf "$work" "$probe_work"' EXIT
 cd "$work"
 
 fail() {
@@ -97,4 +98,40 @@ d = json.load(open(sys.argv[1]))
 lines = sorted(p["line"] for p in d["problems"] if p["severity"] == "error")
 assert lines == [8, 18], lines
 PY
+
+# Invalid server punk.toml reports P502 before P201 on the scaffold's unannotated main (#608).
+# Kept in its own clean directory so the unrelated main.punk above isn't picked up (#627).
+(cd "$probe_work" && "$punk" new server probe > /dev/null)
+cp "$probe_work/probe/punk.toml" "$probe_work/punk.toml.orig"
+for spec in \
+    '[server]|liveness = 1|a probe path starts with /' \
+    '[telemetry]|endpoint = "http://localhost:4318"|[telemetry] has otlp'
+do
+    section=$(printf '%s' "$spec" | cut -d'|' -f1)
+    entry=$(printf '%s' "$spec" | cut -d'|' -f2)
+    expect_msg=$(printf '%s' "$spec" | cut -d'|' -f3)
+    cp "$probe_work/punk.toml.orig" "$probe_work/probe/punk.toml"
+    printf '\n%s\n%s\n' "$section" "$entry" >> "$probe_work/probe/punk.toml"
+    bad_line=$(wc -l < "$probe_work/probe/punk.toml" | tr -d ' ')
+    if (cd "$probe_work/probe" && "$punk" check --json src/Main.punk > "$probe_work/manifest.json" 2> "$probe_work/manifest.err"); then
+        fail "invalid manifest ($section $entry) passed check --json"
+    fi
+    python3 - "$probe_work/manifest.json" "$bad_line" "$expect_msg" <<'PY' || fail "wrong manifest diagnostic for $section $entry: $(cat "$probe_work/manifest.json")"
+import json, sys
+d = json.load(open(sys.argv[1]))
+line = int(sys.argv[2])
+want = sys.argv[3]
+assert d["errors"] == 1, d
+assert len(d["problems"]) == 1, d
+p = d["problems"][0]
+assert p["code"] == "P502", p
+assert f"punk.toml, line {line}:" in p["message"], p
+assert want in p["message"], p
+assert "P201" not in p["message"], p
+PY
+    if (cd "$probe_work/probe" && "$punk" check --schema src/Main.punk > "$probe_work/schema.out" 2> "$probe_work/schema.err"); then
+        fail "invalid manifest ($section $entry) passed check --schema"
+    fi
+    grep -q "P502: punk.toml, line $bad_line:" "$probe_work/schema.err" || fail "check --schema missed P502 for $section $entry: $(cat "$probe_work/schema.out" "$probe_work/schema.err")"
+done
 echo "check-all-errors.sh: every definition's errors in one run"

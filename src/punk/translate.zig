@@ -273,6 +273,9 @@ pub fn translateMapped(arena: Allocator, src_in: []const u8, diag: *Diagnostic, 
     const toks = try lex(arena, src, diag);
     var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
     const items = try p.parseModule();
+    // Validate punk.toml (P502) before checking the module so manifest errors
+    // are reported ahead of checks such as P201 that depend on it (#608).
+    const manifest = if (resolver) |r| if (r.manifest != Resolver.noManifest) try parseManifestFor(arena, items, r, diag) else null else null;
     try checkImportAliases(arena, src, items, diag);
     try checkRemovedModules(src, items, diag);
     // P602: a short name needs `as` (ADR 0029 step d; a warning in v0.1.11).
@@ -326,7 +329,10 @@ pub fn translateMapped(arena: Allocator, src_in: []const u8, diag: *Diagnostic, 
     if (simulations == .missing and !e.reexports.contains("simulations")) try e.w("\nsimulations = []\n");
     try emitExpects(&e, items, simulations != .not_server);
     try capabilities.collect(&e, items);
-    if (resolver) |r| if (r.manifest != Resolver.noManifest) try checkManifest(&e, items, r);
+    if (manifest) |m| {
+        try capabilities.check(&e, m);
+        try @import("health_routes.zig").check(&e, items, m);
+    }
     return .{ .roc = e.buf.items, .marks = e.marks.items, .queries = queries.items };
 }
 
@@ -431,21 +437,20 @@ fn emitExpects(e: *Emitter, items: []const Item, server_app: bool) Error!void {
     try e.w("]\n");
 }
 
-/// Rules P501 and P502: the module does only what the program's
-/// `punk.toml` allows, and that file can be read. An app without uses
-/// still has its `punk.toml` read, so a mistake in it shows at once.
-fn checkManifest(e: *Emitter, items: []const Item, r: Resolver) Error!void {
+/// Rule P502: reads and validates the program's `punk.toml` before checking
+/// the module, so manifest errors are reported ahead of checks that depend on
+/// its context (such as P201). An app without uses still has its `punk.toml`
+/// read, so a mistake in it shows at once.
+fn parseManifestFor(arena: Allocator, items: []const Item, r: Resolver, diag: *Diagnostic) Error!?capabilities.Manifest {
     const is_app = for (items) |item| {
         if (item.kind == .raw and std.mem.startsWith(u8, item.kind.raw, "app")) break true;
     } else false;
-    const text = r.manifest(r.ctx, e.a, is_app) orelse return;
+    const text = r.manifest(r.ctx, arena, is_app) orelse return null;
     var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
-    const m = capabilities.parseManifestWith(e.a, text, &problem, .{ .in_workspace = r.in_workspace }) catch |err| switch (err) {
+    return capabilities.parseManifestWith(arena, text, &problem, .{ .in_workspace = r.in_workspace }) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        error.Invalid => return failRule(e.a, e.diag, 1, 1, .manifest, try std.fmt.allocPrint(e.a, "punk.toml, line {d}: {s}", .{ problem.line, problem.message })),
+        error.Invalid => return failRule(arena, diag, 1, 1, .manifest, try std.fmt.allocPrint(arena, "punk.toml, line {d}: {s}", .{ problem.line, problem.message })),
     };
-    try capabilities.check(e, m);
-    try @import("health_routes.zig").check(e, items, m);
 }
 
 /// What the module at `src` does that a manifest has to allow (K6,

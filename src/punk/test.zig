@@ -8517,3 +8517,69 @@ test "telemetry: project record and review expose host egress without app HTTP r
     try std.testing.expectError(error.ParseError, mod.toRocWith(a, "otel/App.punk", http_app, .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read }));
     try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "otel/App.punk")).?, "P501:") != null);
 }
+
+test "capabilities: invalid manifest is reported as P502 before P201 on unannotated main (#608)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const app =
+        \\module Main exposing (Settings, main)
+        \\
+        \\main =
+        \\    0
+        \\
+    ;
+    const Case = struct { toml: []const u8, line: []const u8, want: []const u8 };
+    const cases = [_]Case{
+        .{
+            .toml = "[app]\nplatform = \"server\"\n\n[server]\nliveness = 1\n",
+            .line = "punk.toml, line 5:",
+            .want = "a probe path starts with /",
+        },
+        .{
+            .toml = "[app]\nplatform = \"server\"\n\n[telemetry]\nendpoint = \"http://localhost:4318\"\n",
+            .line = "punk.toml, line 5:",
+            .want = "[telemetry] has otlp",
+        },
+        .{
+            .toml = "[app]\nplatform = \"server\"\n\n[telemetry]\notlp = \"yes\"\n",
+            .line = "punk.toml, line 5:",
+            .want = "otlp is true or false",
+        },
+    };
+    for (cases) |c| {
+        const fs = Files{ .entries = &.{
+            .{ "probe/punk.toml", c.toml },
+            .{ "probe/src/Main.punk", app },
+            .{ "probe/src/Routes.punk", "module Routes exposing (route)\n\nroute = 1\n" },
+        } };
+        const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+        for ([_][2][]const u8{
+            .{ "probe/src/Main.punk", app },
+            .{ "probe/src/Routes.punk", "module Routes exposing (route)\n\nroute = 1\n" },
+        }) |target| {
+            try std.testing.expectError(error.ParseError, mod.toRocWith(a, target[0], target[1], reader));
+            const msg = (try mod.syntaxError(a, target[0])).?;
+            try std.testing.expect(std.mem.find(u8, msg, "P502:") != null);
+            try std.testing.expect(std.mem.find(u8, msg, c.line) != null);
+            try std.testing.expect(std.mem.find(u8, msg, c.want) != null);
+            try std.testing.expect(std.mem.find(u8, msg, "P201") == null);
+        }
+    }
+
+    // Direct translateWith callers also validate resolver.manifest before P201.
+    const BadManifest = struct {
+        fn load(_: ?*anyopaque, _: std.mem.Allocator, _: punk.Import) punk.Error!?*const punk.Interface {
+            return null;
+        }
+        fn manifest(_: ?*anyopaque, _: std.mem.Allocator, _: bool) ?[]const u8 {
+            return "[app]\nplatform = \"server\"\n\n[server]\nliveness = 1\n";
+        }
+    };
+    var diag: punk.Diagnostic = .{};
+    try std.testing.expectError(error.ParseError, punk.translateWith(a, app, &diag, .{ .ctx = null, .load = BadManifest.load, .manifest = BadManifest.manifest }));
+    try std.testing.expectEqualStrings("P502", diag.code);
+    try std.testing.expect(std.mem.find(u8, diag.message, "punk.toml, line 5:") != null);
+    try std.testing.expect(std.mem.find(u8, diag.message, "P201") == null);
+}
+

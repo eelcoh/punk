@@ -911,6 +911,66 @@ async function layout() {
   near(dlg.left - box.left, box.right - dlg.right, "the overlay is centered");
 }
 
+/**
+ * A root with `height fill` (#605): grows with long content (direct, through
+ * nested `height fill` columns, or with a fixed-height `scrollbarY` widget in
+ * the middle) so a root background covers the whole page, fills at least the
+ * window when short, and keeps a bounded window height when an unbroken
+ * vertical `height fill` chain leads to `scrollbarY` so the list still scrolls.
+ */
+async function rootHeight() {
+  const root = document.getElementById("app");
+  await start(fetch("root-height.wasm"), root);
+  expect(root.querySelector(".punk-error") === null, `root-height draws: ${root.querySelector(".punk-error")?.textContent}`);
+  const win = window.innerHeight;
+  const r = (id) => $(id).getBoundingClientRect();
+
+  // 1. Long page with background on root: grows past the window and covers the last row.
+  expect(getComputedStyle($("root")).backgroundColor === "rgb(20, 24, 32)", `root background: ${getComputedStyle($("root")).backgroundColor}`);
+  expect(r("root").height > win + 100, `long page root grows past window: ${r("root").height} vs ${win}`);
+  expect(r("root").bottom >= r("last-row").bottom - 1, `long page root covers last row: root bottom ${r("root").bottom} < last-row bottom ${r("last-row").bottom}`);
+
+  // 2. Nested `height fill` inside the root: still grows to cover all rows and footer.
+  $("mode-nested").click();
+  await until(() => $("footer") !== null && $("inner") !== null);
+  expect(r("root").height > win + 100, `nested fill root grows past window: ${r("root").height} vs ${win}`);
+  expect(r("root").bottom >= r("footer").bottom - 1, `nested fill root covers footer: root bottom ${r("root").bottom} < footer bottom ${r("footer").bottom}`);
+
+  // 3. Short page: fills at least the window height, and alignBottom sits at the bottom.
+  $("mode-short").click();
+  await until(() => $("last-row") === null && $("footer") !== null);
+  near(r("root").height, win, "short page root fills window height");
+  near(r("footer").bottom, r("root").bottom, "short page alignBottom footer sits at bottom");
+
+  // 4. List with scrollbarY inside a filling root: root stays bounded and list scrolls.
+  $("mode-scroll").click();
+  await until(() => $("scroll") !== null);
+  near(r("root").height, win, "scrollbarY root keeps window height");
+  const scroll = $("scroll");
+  expect(scroll.clientHeight > 100 && scroll.clientHeight < win, `scroll box bounded inside window: ${scroll.clientHeight} vs ${win}`);
+  expect(scroll.scrollHeight > scroll.clientHeight + 100, `scroll box overflows: scrollHeight ${scroll.scrollHeight} vs clientHeight ${scroll.clientHeight}`);
+  scroll.scrollTop = 200;
+  expect(scroll.scrollTop >= 199, `scroll box scrolls: scrollTop=${scroll.scrollTop}`);
+
+  // 5. Long page with a bounded `px 200, scrollbarY` widget in the middle:
+  //    the page root still grows past the window, and the widget still scrolls.
+  $("mode-widget").click();
+  await until(() => $("picker") !== null && $("last-row") !== null);
+  expect(r("root").height > win + 100, `scroll widget page root grows past window: ${r("root").height} vs ${win}`);
+  expect(r("root").bottom >= r("last-row").bottom - 1, `scroll widget page root covers last row: ${r("root").bottom} vs ${r("last-row").bottom}`);
+  const picker = $("picker");
+  near(picker.getBoundingClientRect().height, 200, "scroll widget keeps px 200 height");
+  expect(picker.scrollHeight > picker.clientHeight + 100, `scroll widget overflows: scrollHeight ${picker.scrollHeight} vs clientHeight ${picker.clientHeight}`);
+  picker.scrollTop = 120;
+  expect(picker.scrollTop >= 119, `scroll widget scrolls: scrollTop=${picker.scrollTop}`);
+
+  // 6. Switching back to a non-scrolling long page restores root growth.
+  $("mode-long").click();
+  await until(() => $("picker") === null && $("scroll") === null && $("last-row") !== null);
+  expect(r("root").height > win + 100, `returning to long page grows past window: ${r("root").height} vs ${win}`);
+  expect(r("root").bottom >= r("last-row").bottom - 1, `returning to long page covers last row: ${r("root").bottom} vs ${r("last-row").bottom}`);
+}
+
 const suite = new URLSearchParams(location.search).get("suite") ?? "basic";
 try {
   if (suite === "basic") {
@@ -952,6 +1012,8 @@ try {
     await fonts();
   } else if (suite === "links") {
     await links();
+  } else if (suite === "root-height") {
+    await rootHeight();
   } else {
     failures.push(`no suite ${suite}`);
   }

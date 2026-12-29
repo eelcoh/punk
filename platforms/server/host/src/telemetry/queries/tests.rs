@@ -71,15 +71,7 @@ fn collect(f: impl FnOnce(&Runtime)) -> Vec<Json> {
         if *signal != Signal::Traces {
             continue;
         }
-        for private in [
-            "private_table",
-            "private_column",
-            "private-value",
-            "private-user",
-            "private-error",
-        ] {
-            assert!(!json.contains(private), "leaked {private}");
-        }
+        assert!(!json.contains("private"), "private input reached OTLP");
         let root = Json::parse(json).unwrap();
         fn array(node: &Json, name: &str) -> Vec<Json> {
             match node.get(name).unwrap() {
@@ -357,4 +349,230 @@ fn broken_entropy_is_bounded_and_never_reuses_parent_span_id() {
         request.finish(200, None);
     });
     assert_eq!(spans.len(), 1);
+}
+
+#[derive(Clone, Default)]
+struct Store {
+    calls: Arc<Mutex<Vec<(&'static str, bool)>>>,
+    transaction: bool,
+    failure: Option<&'static str>,
+}
+impl Store {
+    fn record(&self, operation: &'static str, collection: &str) -> Result<(), DbError> {
+        assert_eq!(collection, "private_collection");
+        self.calls
+            .lock()
+            .unwrap()
+            .push((operation, self.transaction));
+        match self.failure {
+            Some(code) => Err(DbError::new(code, "private-error private-value")),
+            None => Ok(()),
+        }
+    }
+}
+impl crate::Documents for Store {
+    fn find(&self, collection: &str, _: &crate::Search) -> Result<Vec<crate::Doc>, DbError> {
+        self.record("select", collection).map(|()| vec![])
+    }
+    fn count(&self, collection: &str, _: &crate::Search) -> Result<u64, DbError> {
+        self.record("count", collection).map(|()| 0)
+    }
+    fn insert(&self, collection: &str, document: &crate::Doc) -> Result<(), DbError> {
+        assert_eq!(
+            document,
+            &crate::Doc::Object(vec![(
+                "private_field".into(),
+                crate::Doc::Text("private-value".into())
+            )])
+        );
+        self.record("insert", collection)
+    }
+    fn update(
+        &self,
+        collection: &str,
+        _: &crate::Filter,
+        _: &[crate::Change],
+    ) -> Result<u64, DbError> {
+        self.record("update", collection).map(|()| 0)
+    }
+    fn delete(&self, collection: &str, _: &crate::Filter) -> Result<u64, DbError> {
+        self.record("delete", collection).map(|()| 0)
+    }
+    fn aggregate(
+        &self,
+        collection: &str,
+        _: &crate::Search,
+        _: &[crate::Stage],
+    ) -> Result<Vec<crate::Doc>, DbError> {
+        self.record("aggregate", collection).map(|()| vec![])
+    }
+    fn aggregate_count(
+        &self,
+        collection: &str,
+        _: &crate::Search,
+        _: &[crate::Stage],
+    ) -> Result<u64, DbError> {
+        self.record("count", collection).map(|()| 0)
+    }
+    fn begin(&self) -> Result<Box<dyn crate::DocumentsTransaction>, DbError> {
+        Ok(Box::new(Self {
+            transaction: true,
+            ..self.clone()
+        }))
+    }
+}
+impl crate::DocumentsTransaction for Store {
+    fn commit(self: Box<Self>) -> Result<(), DbError> {
+        Ok(())
+    }
+    fn rollback(self: Box<Self>) -> Result<(), DbError> {
+        Ok(())
+    }
+}
+fn mongo_call(op: u8) -> crate::RocMongo {
+    let document = if matches!(op, 3 | 4) {
+        crate::roc_nodes(&crate::Doc::Object(vec![(
+            "private_field".into(),
+            crate::Doc::Text("private-value".into()),
+        )]))
+    } else {
+        crate::RocList::empty()
+    };
+    crate::roc_mongo_run(
+        op,
+        crate::RocStr::new("private_collection"),
+        crate::RocList::empty(),
+        document,
+        crate::RocList::empty(),
+        0,
+        0,
+    )
+}
+
+#[test]
+fn all_hosted_mongo_operations_and_transactions_have_fixed_private_child_spans() {
+    let store = Store::default();
+    let spans = collect(|runtime| {
+        let caps = Caps::default();
+        let app = App::new(caps.clone(), caps.clone(), caps.clone(), Settings::new())
+            .unwrap()
+            .with_documents(store.clone())
+            .with_telemetry(runtime);
+        let request = app.telemetry.begin(&request(), &caps).unwrap();
+        let parent = runtime.telemetry().current_context();
+        with_app(&app, || {
+            for transaction in [false, true] {
+                if transaction {
+                    assert!(crate::roc_mongo_begin().code.as_str().is_empty());
+                }
+                for op in 1..=8 {
+                    assert!(mongo_call(op).ok);
+                    assert_eq!(runtime.telemetry().current_context(), parent);
+                }
+                if transaction {
+                    assert!(crate::roc_mongo_commit().code.as_str().is_empty());
+                }
+            }
+        });
+        request.finish(200, None);
+    });
+    assert_eq!(spans.len(), 17);
+    let root = spans
+        .iter()
+        .find(|span| span.get("name") == Some(&Json::String("HTTP request".into())))
+        .unwrap();
+    let children: Vec<_> = spans
+        .iter()
+        .filter(|span| attribute(span, "db.system").is_some())
+        .collect();
+    let expected = [
+        "select",
+        "count",
+        "insert",
+        "insert",
+        "update",
+        "delete",
+        "aggregate",
+        "count",
+    ];
+    let calls = store.calls.lock().unwrap();
+    assert_eq!(calls.len(), 16);
+    for (i, child) in children.iter().enumerate() {
+        assert_eq!(child.get("traceId"), root.get("traceId"));
+        assert_eq!(child.get("parentSpanId"), root.get("spanId"));
+        assert_eq!(
+            attribute(child, "db.system"),
+            Some(&Json::String("mongodb".into()))
+        );
+        assert_eq!(
+            attribute(child, "db.operation.name"),
+            Some(&Json::String(expected[i % 8].into()))
+        );
+        assert!(attribute(child, "punk.query.id").is_none());
+        assert!(attribute(child, "error.type").is_none());
+        assert_eq!(calls[i], (expected[i % 8], i >= 8));
+    }
+    let ids: std::collections::HashSet<_> = children
+        .iter()
+        .map(|span| format!("{:?}", span.get("spanId")))
+        .collect();
+    assert_eq!(ids.len(), 16);
+}
+
+#[test]
+fn mongo_duplicate_if_new_is_success_and_failures_are_fixed_categories() {
+    let spans = collect(|runtime| {
+        let caps = Caps::default();
+        let ingress = Ingress::new(runtime);
+        let request = ingress.begin(&request(), &caps).unwrap();
+        for (code, op, ok) in [("11000", 4, true), ("11000", 3, false), ("50", 1, false)] {
+            let app = App::new(caps.clone(), caps.clone(), caps.clone(), Settings::new())
+                .unwrap()
+                .with_documents(Store {
+                    failure: Some(code),
+                    ..Store::default()
+                })
+                .with_telemetry(runtime);
+            with_app(&app, || {
+                assert_eq!(mongo_call(op).ok, ok);
+            });
+        }
+        let app = App::new(caps.clone(), caps.clone(), caps.clone(), Settings::new())
+            .unwrap()
+            .with_telemetry(runtime);
+        with_app(&app, || {
+            assert!(!mongo_call(255).ok);
+        });
+        request.finish(503, None);
+    });
+    let children: Vec<_> = spans
+        .iter()
+        .filter(|span| attribute(span, "db.system").is_some())
+        .collect();
+    assert_eq!(children.len(), 4);
+    assert!(attribute(children[0], "error.type").is_none());
+    for (child, failure) in children[1..]
+        .iter()
+        .zip(["database", "timeout", "database"])
+    {
+        assert_eq!(
+            attribute(child, "error.type"),
+            Some(&Json::String(failure.into()))
+        );
+    }
+    assert_eq!(
+        attribute(children[3], "db.operation.name"),
+        Some(&Json::String("other".into()))
+    );
+}
+
+#[test]
+fn mongo_disabled_and_outside_request_skip_random() {
+    let caps = Caps::default();
+    assert!(begin_mongo(&Ingress::default(), &caps, 255).is_none());
+    let spans = collect(|runtime| {
+        assert!(begin_mongo(&Ingress::new(runtime), &caps, 255).is_none());
+    });
+    assert!(spans.is_empty());
+    assert_eq!(caps.0.load(Ordering::SeqCst), 0);
 }

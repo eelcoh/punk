@@ -769,7 +769,9 @@ The feature alone cannot enable export without that declaration. See
 [host startup details](host/telemetry-startup.md). Postgres queries produce
 request child spans with a fixed operation and `punk.query.id`, also inside
 transactions, never SQL or parameter values. See [query telemetry](host/telemetry-queries.md).
-Mongo/outbound child spans and remaining acceptance work still follow in
+Mongo operations also produce request children, including inside transactions,
+with fixed operation labels and no collection/filter/document data. Outbound
+child spans and remaining acceptance work still follow in
 [#331](https://github.com/eelcoh/punk/issues/331).
 Hosts from before v0.1.13 need a fresh `.punk/host` from `punk new`, preserving
 reviewed app-specific changes; adding a Cargo feature to an old host is not

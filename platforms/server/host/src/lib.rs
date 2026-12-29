@@ -2048,7 +2048,9 @@ pub extern "C" fn roc_mongo_run(
     let sort = nodes_of(&sort);
     let result = documents::check_collection(collection).and_then(|()| {
         app(|app| {
-            OPEN_DOCUMENTS.with(|open| {
+            #[cfg(any(feature = "otel", test))]
+            let trace = telemetry::queries::begin_mongo(&app.telemetry, app.random.as_ref(), op);
+            let result = OPEN_DOCUMENTS.with(|open| {
                 let open = open.borrow();
                 // In a transaction, its operations go to it.
                 let store: &dyn Documents = match open.as_deref() {
@@ -2106,7 +2108,12 @@ pub extern "C" fn roc_mongo_run(
                         .map(MongoDone::Counted),
                     other => Err(DbError::new("2", format!("no operation {other}"))),
                 }
-            })
+            });
+            #[cfg(any(feature = "otel", test))]
+            if let Some(trace) = trace {
+                trace.finish(result.as_ref().err());
+            }
+            result
         })
     });
     match result {

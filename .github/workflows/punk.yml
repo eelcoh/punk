@@ -116,6 +116,8 @@ jobs:
             new:
               - 'test/telemetry-startup.py'
               - 'test/telemetry-queries.py'
+              - 'test/telemetry-mongo.py'
+              - 'test/fixtures/telemetry-mongo/**'
               - 'tools/new/**'
               - 'templates/**'
             hermit:

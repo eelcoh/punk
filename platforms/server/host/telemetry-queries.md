@@ -73,7 +73,10 @@ privacy, deletes its test documents, and confirms no export/worker without an
 endpoint. It uses the existing replica-set test service and the scaffold stage.
 
 Transaction start/commit have no separate spans yet; a commit failure appears
-only on the request span. Outbound child boundaries and propagation,
-secret-verification counters, pool-wait metrics and the no-op benchmark remain
-separate #331 work. No `.punk` API, generated host wiring or ambit API is changed
+only on the request span. Secret-verification counters, pool-wait metrics and
+the no-op benchmark remain separate #331 work. No `.punk` API, generated host wiring or ambit API is changed
 by this slice.
+
+The [generated Collector acceptance](telemetry-acceptance.md) additionally checks
+real native and Hermit request/query workloads after the official Collector
+decodes them, including both context modes, failures, RED and privacy.

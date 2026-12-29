@@ -718,28 +718,57 @@ A crash of the app (only possible through a bug: punk rejects `crash` outside
 tests, P101) stops the server: it can't unwind through compiled punk, and
 whatever runs the server starts it again.
 
-## Telemetry declaration
+## Host telemetry
 
-ADR 0031 reserves server telemetry for the host, with no `.punk` API. A server
-project can declare it in `punk.toml`:
+New server hosts opt into OTLP/HTTP JSON with no `.punk` instrumentation:
 
 ```toml
 [telemetry]
 otlp = true
 ```
 
-`punk check --schema` writes `"telemetry": "otlp"` at the top level of
-`.punk/capabilities.json`. `punk review` lists it as deployment-configured
-outbound egress and treats enabling it as a capability escalation, even when
-app code uses no effects. It grants no application `HttpClient` access. An
-absent table or `otlp = false` emits no telemetry declaration. The table is
-server-only; endpoint and credential keys are refused in `punk.toml`.
+Run `punk check --schema`, then `punk run`, `punk build` or `punk test`.
+The project commands, generated container builds and `unikernel.sh` select
+the host's `otel` Cargo feature automatically. `punk new server` keeps it off.
+The experimental prebuilt-host linker refuses telemetry; use the normal host
+build. A direct Cargo build must select `--features otel`; a host built without
+the declared feature refuses the build or startup instead of silently omitting export.
 
-This is the declaration/review part of [#331](https://github.com/eelcoh/punk/issues/331).
-Generated Cargo feature selection and exporter startup/shutdown wiring are
-still being implemented; this declaration alone does not export telemetry.
-`punk new server` keeps telemetry off. The intended deployment configuration
-and privacy/egress policy are in [ADR 0031](../../docs/adr/0031-host-level-opentelemetry.md).
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` in the deployment. Missing/empty means no
+exporter worker, no extra collector port and no request ID generation.
+`OTEL_SERVICE_NAME` defaults to the project name. Native deployments can set
+`OTEL_EXPORTER_OTLP_HEADERS` for authentication. Hermit obtains headers through
+the startup secret bundle, never `-append`; `unikernel.sh` sends all telemetry
+settings through that channel. These host-only names, also
+`OTEL_TRACEPARENT_MODE` and `OTEL_ALLOW_PRIVATE_ENDPOINT`, must never appear in
+the app's `SETTINGS`, even with telemetry off or an unset endpoint.
+
+Public collectors require HTTPS. A private/loopback collector additionally
+requires `OTEL_ALLOW_PRIVATE_ENDPOINT=true`; only there is HTTP allowed.
+Metadata addresses and redirects are always refused, and invalid or blocked
+configuration stops startup. The native exporter inherits only the resolved
+collector port added to the existing main-thread lockdown. It starts after
+that lockdown and flushes once after handlers drain, within a two-second
+best-effort budget. Hermit uses the existing bounded post-drain callback.
+
+Incoming requests get host-generated IDs, correlated log IDs, request spans,
+RED metrics and fixed trap categories. Configured liveness/readiness paths
+produce neither spans nor RED samples. Valid incoming `traceparent` becomes a
+link to a fresh root by default; trusted deployments can choose
+`OTEL_TRACEPARENT_MODE=continue`. Raw paths, queries, bodies, arbitrary headers
+and secrets are never telemetry attributes; metrics group routes under
+`UNMATCHED`. The default scaffold logs a fixed request message, not raw paths.
+Applications should follow the same privacy rule for their own log messages.
+
+`capabilities.json` records `"telemetry": "otlp"` and `punk review` flags enabling
+it as deployment-configured outbound egress, independently of app HTTP grants.
+The feature alone cannot enable export without that declaration. See
+[ADR 0031](../../docs/adr/0031-host-level-opentelemetry.md) and
+[host startup details](host/telemetry-startup.md). Database/outbound child spans
+and remaining acceptance work still follow in [#331](https://github.com/eelcoh/punk/issues/331).
+Hosts from before v0.1.14 need a fresh `.punk/host` from `punk new`, preserving
+reviewed app-specific changes; adding a Cargo feature to an old host is not
+sufficient wiring.
 
 ## Building and testing an app
 

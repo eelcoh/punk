@@ -936,9 +936,16 @@ A server may declare `[telemetry] otlp = true`. `punk check --schema` records
 `"telemetry": "otlp"` at the top level of `.punk/capabilities.json`, and
 `punk review` reports it as deployment-configured outbound egress. It grants
 no app HTTP capability; do not put endpoints or credentials in `punk.toml`.
-Absent or false means no declaration. The declaration/review support is in
-place; generated host feature selection and exporter wiring are still being
-implemented in #331, so this setting alone does not export telemetry.
+Absent or false means no declaration. With a current generated host,
+`punk run`/`build`/`test`, container builds and `unikernel.sh` select the host
+feature automatically. Set `OTEL_EXPORTER_OTLP_ENDPOINT` in the deployment;
+missing/empty means no exporter. Public collectors require HTTPS; a private
+collector also needs `OTEL_ALLOW_PRIVATE_ENDPOINT=true`. Authentication uses
+`OTEL_EXPORTER_OTLP_HEADERS` (the secret channel on Hermit, never boot args).
+Keep all host `OTEL_*` names out of application `SETTINGS`, even when disabled.
+The host adds request spans, RED metrics and correlated log IDs without app
+code. Probes are excluded, routes are `UNMATCHED`, and raw paths/bodies/secrets
+must stay out of app logs too. Database/outbound child spans follow in #331.
 
 The generated report includes `[limits]`. The server can reduce ambit's
 1 MiB body limit with `request-body`, answering 413 before it calls the

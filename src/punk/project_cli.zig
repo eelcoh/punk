@@ -13,7 +13,7 @@ const tui_commands = @import("tui_commands.zig");
 const mod = @import("mod.zig");
 const workspace_cli = @import("workspace_cli.zig");
 
-const Command = enum { run, build, @"test", check, fmt, @"scaffold-name", @"platform-name", @"tui-commands", @"main-of", @"hosted-symbols", @"workspace-libs" };
+const Command = enum { run, build, @"test", check, fmt, @"scaffold-name", @"platform-name", @"tui-commands", @"main-of", @"hosted-symbols", @"workspace-libs", @"host-features", @"host-name" };
 const Host = enum { server, tui };
 
 /// Prints the workspace-relative paths of the `libs/*` packages that the member
@@ -223,6 +223,18 @@ fn run(init: std.process.Init) !void {
         // built with one from before a change in the code (ADR 0032).
         if (try workspace_cli.staleRecord(context, member)) |stale| fail("{s}", .{try stale.format(arena)});
     };
+    if (command == .@"host-name") {
+        var buffer: [512]u8 = undefined;
+        var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
+        try stdout.interface.print("{s}\n", .{try appName(arena, io, manifest)});
+        return stdout.interface.flush();
+    }
+    if (command == .@"host-features") {
+        var buffer: [64]u8 = undefined;
+        var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
+        if (manifest.telemetry_otlp) try stdout.interface.writeAll("otel\n");
+        return stdout.interface.flush();
+    }
     if (command == .@"platform-name") {
         var buffer: [64]u8 = undefined;
         var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
@@ -262,6 +274,7 @@ fn run(init: std.process.Init) !void {
         init.environ_map.contains("PUNK_PREBUILT_SERVER_HOSTS"))
     {
         if (manifest.mongo != null) fail("the experimental prebuilt linker supports HTTP and Postgres servers", .{});
+        if (manifest.telemetry_otlp) fail("the experimental prebuilt linker does not support telemetry: unset PUNK_PREBUILT_SERVER_HOSTS to build the configured host", .{});
         const variant = if (manifest.postgres != null) "postgres" else "http";
         const path = if (command == .build) try outputPath(arena, io, manifest) else "";
         const entry = try std.fmt.allocPrint(arena, "./{s}", .{main_file});
@@ -719,7 +732,7 @@ fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manif
     };
     if (offline) {
         const version = std.mem.trim(u8, try cwd.readFileAlloc(io, vendor_marker, arena, .limited(256)), " \t\r\n");
-        if (hostIsTooOld(version)) fail(
+        if (hostIsTooOldFor(version, host)) fail(
             "{s} is the host of punk {s}, and this punk needs a newer one: {s}. " ++
                 "Make a new app with this punk, `punk new {s} {s} <another folder>`, and put its .punk/host in place of this one, " ++
                 "with your own changes to it. Or build with punk {s}",
@@ -747,6 +760,7 @@ fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manif
         }
     }
     try env.put("PUNK_ENTRY", entry);
+    if (host == .server) try env.put("PUNK_APP_NAME", try appName(arena, io, manifest));
     try project_run.check(io, env.get("PUNK") orelse compiler, entry, env);
 
     // Hosts can check the release with --version. Only the public command
@@ -761,7 +775,7 @@ fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manif
     if (command == .@"test") {
         // Zig 0.17.1's process replacement honors its cwd option on Darwin only.
         try std.process.setCurrentPath(io, host_dir);
-        const argv: []const []const u8 = if (offline) &.{ "cargo", "test", "--locked", "--offline" } else &.{ "cargo", "test" };
+        const argv = try hostCargoArgs(arena, "test", offline, manifest.telemetry_otlp, false);
         return switch (std.process.replace(io, .{ .argv = argv, .environ_map = env })) {
             error.FileNotFound => noCargo("test"),
             else => |err| err,
@@ -804,25 +818,33 @@ fn newArguments(host: Host, manifest: capabilities.Manifest) []const u8 {
 ///
 /// v0.1.12: frame version 4 and `Links` (#364, #365), `Secret.signHmacSha256!`
 /// (#361), secret headers (#362), and computed reads in query IR (#346).
-/// v0.1.13: Db.Query carries query IR and the rendered SQL template (#346).
-const oldest_host: std.SemanticVersion = .{ .major = 0, .minor = 1, .patch = 13 };
+/// v0.1.14: generated hosts select and wire deployment telemetry (#331).
+const oldest_host: std.SemanticVersion = .{ .major = 0, .minor = 1, .patch = 14 };
+// Telemetry changes server wiring only; keep the TUI compatibility floor.
+const oldest_tui_host: std.SemanticVersion = .{ .major = 0, .minor = 1, .patch = 13 };
 
 fn hostIsTooOld(version: []const u8) bool {
+    return hostIsTooOldFor(version, .server);
+}
+
+fn hostIsTooOldFor(version: []const u8, host: Host) bool {
     const text = if (std.mem.startsWith(u8, version, "v")) version[1..] else version;
     var parsed = std.SemanticVersion.parse(text) catch return false;
     parsed.pre = null;
     // An unreleased build (release.yml without a tag).
     if (parsed.major == 0 and parsed.minor == 0 and parsed.patch == 0) return false;
-    return parsed.order(oldest_host) == .lt;
+    return parsed.order(if (host == .server) oldest_host else oldest_tui_host) == .lt;
 }
 
-test "a host from before v0.1.13 is too old" {
+test "a host from before v0.1.14 is too old" {
     try std.testing.expect(hostIsTooOld("v0.1.10"));
     try std.testing.expect(hostIsTooOld("0.1.9"));
     try std.testing.expect(hostIsTooOld("v0.1.11"));
     try std.testing.expect(hostIsTooOld("v0.1.12"));
-    try std.testing.expect(!hostIsTooOld("v0.1.13"));
-    try std.testing.expect(!hostIsTooOld("v0.1.13-test"));
+    try std.testing.expect(hostIsTooOld("v0.1.13"));
+    try std.testing.expect(hostIsTooOld("v0.1.13-test"));
+    try std.testing.expect(!hostIsTooOld("v0.1.14"));
+    try std.testing.expect(!hostIsTooOld("v0.1.14-test"));
     try std.testing.expect(!hostIsTooOld("v0.2.0"));
     // Not a release.
     try std.testing.expect(!hostIsTooOld("v0.0.0-1234567"));
@@ -862,10 +884,7 @@ fn noCargo(verb: []const u8) noreturn {
 fn buildHost(init: std.process.Init, host: Host, manifest: capabilities.Manifest, host_manifest: []const u8, host_dir: []const u8, offline: bool) ![]const u8 {
     const arena = init.arena.allocator();
     const io = init.io;
-    const argv: []const []const u8 = if (offline)
-        &.{ "cargo", "build", "--locked", "--offline", "--message-format=json-render-diagnostics" }
-    else
-        &.{ "cargo", "build", "--message-format=json-render-diagnostics" };
+    const argv = try hostCargoArgs(arena, "build", offline, manifest.telemetry_otlp, true);
     var cargo = std.process.spawn(io, .{
         .argv = argv,
         .cwd = .{ .path = host_dir },
@@ -1137,4 +1156,31 @@ test "hasMissingHostSymbol detects linker errors across linkers" {
 fn fail(comptime fmt: []const u8, args: anytype) noreturn {
     std.debug.print("punk: " ++ fmt ++ "\n", args);
     std.process.exit(1);
+}
+
+fn hostCargoArgs(a: std.mem.Allocator, action: []const u8, offline: bool, otlp: bool, diagnostics: bool) ![]const []const u8 {
+    var args: std.ArrayList([]const u8) = .empty;
+    try args.appendSlice(a, &.{ "cargo", action });
+    if (offline) try args.appendSlice(a, &.{ "--locked", "--offline" });
+    if (otlp) try args.appendSlice(a, &.{ "--features", "otel" });
+    if (diagnostics) try args.append(a, "--message-format=json-render-diagnostics");
+    return args.items;
+}
+
+test "host cargo feature selection follows telemetry for builds and tests" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "build", "test" }) |action| {
+        const plain = try hostCargoArgs(a, action, false, false, false);
+        try std.testing.expectEqual(@as(usize, 2), plain.len);
+        const enabled = try hostCargoArgs(a, action, true, true, false);
+        for ([_][]const u8{ "cargo", action, "--locked", "--offline", "--features", "otel" }, enabled) |expected, actual| try std.testing.expectEqualStrings(expected, actual);
+    }
+}
+
+test "server telemetry upgrade does not raise the TUI host floor" {
+    try std.testing.expect(hostIsTooOldFor("v0.1.13", .server));
+    try std.testing.expect(!hostIsTooOldFor("v0.1.13", .tui));
+    try std.testing.expect(hostIsTooOldFor("v0.1.12", .tui));
 }

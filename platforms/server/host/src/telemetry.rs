@@ -23,6 +23,7 @@ pub enum Error {
     ServiceName,
     Subscriber,
     Worker,
+    Stopped,
 }
 impl fmt::Display for Error {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -32,6 +33,7 @@ impl fmt::Display for Error {
             Self::ServiceName => "invalid telemetry service name",
             Self::Subscriber => "telemetry subscriber could not be installed",
             Self::Worker => "telemetry worker could not start",
+            Self::Stopped => "telemetry startup already stopped",
         })
     }
 }
@@ -122,14 +124,12 @@ impl<T: Transport> Prepared<T> {
             }
         }
     }
-    /// Call AFTER applying the configured collector's egress grant. Installs
-    /// the exact typed Registry/fmt/export stack, then starts the worker. Set
-    /// ansi=false on Hermit. A missing endpoint still installs the fmt logger,
-    /// with a disabled recorder and no worker. Never call ambit's init_tracing.
-    pub fn install(self, ansi: bool) -> Result<Runtime, Error> {
-        self.install_with(std::io::stderr, ansi)
+    /// Install logging before startup work, without starting an exporter thread.
+    /// Call Installed::start only after applying the authorized egress grant.
+    pub fn install_subscriber(self, ansi: bool) -> Result<Installed<T>, Error> {
+        self.install_subscriber_with(std::io::stderr, ansi)
     }
-    fn install_with<W>(self, writer: W, ansi: bool) -> Result<Runtime, Error>
+    fn install_subscriber_with<W>(self, writer: W, ansi: bool) -> Result<Installed<T>, Error>
     where
         W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
     {
@@ -139,6 +139,29 @@ impl<T: Transport> Prepared<T> {
             .subscriber(writer, ansi)
             .try_init()
             .map_err(|_| Error::Subscriber)?;
+        Ok(Installed { parts })
+    }
+    /// Convenience for hosts whose egress lockdown is already applied.
+    pub fn install(self, ansi: bool) -> Result<Runtime, Error> {
+        self.install_subscriber(ansi)?.start()
+    }
+    #[cfg(test)]
+    fn install_with<W>(self, writer: W, ansi: bool) -> Result<Runtime, Error>
+    where
+        W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
+    {
+        self.install_subscriber_with(writer, ansi)?.start()
+    }
+}
+
+/// Logging is installed, but no exporter worker exists yet.
+#[must_use = "start after egress lockdown, or drop to cancel startup"]
+pub struct Installed<T: Transport> {
+    parts: Parts<T>,
+}
+impl<T: Transport> Installed<T> {
+    pub fn start(self) -> Result<Runtime, Error> {
+        let parts = self.parts;
         let exporter = parts
             .pending
             .map(PreparedExporter::start)
@@ -150,6 +173,51 @@ impl<T: Transport> Prepared<T> {
             exporter,
             parent_mode: parts.parent_mode,
         })
+    }
+}
+
+/// Transfer the runtime from startup to a post-drain callback exactly once.
+/// Closing during startup prevents a later worker from being started. Clones
+/// share ownership; subscriber/recorder handles never own this lifetime.
+#[derive(Clone, Default)]
+pub struct Owner(std::sync::Arc<std::sync::Mutex<OwnerState>>);
+#[derive(Default)]
+struct OwnerState {
+    stopped: bool,
+    runtime: Option<Runtime>,
+}
+impl Owner {
+    /// Bind host request handles while publishing runtime ownership atomically
+    /// with respect to shutdown. The binding closure must perform no I/O.
+    pub fn start<T: Transport, R>(
+        &self,
+        installed: Installed<T>,
+        bind: impl FnOnce(&Runtime) -> R,
+    ) -> Result<R, Error> {
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.stopped || state.runtime.is_some() {
+            return Err(Error::Stopped);
+        }
+        let runtime = installed.start()?;
+        let bound = bind(&runtime);
+        state.runtime = Some(runtime);
+        Ok(bound)
+    }
+    /// Call after accepting stops and handlers drain. Repeated calls are no-ops.
+    /// The bounded network flush runs without holding the ownership mutex.
+    pub fn shutdown(&self) -> Shutdown {
+        let runtime = {
+            let mut state = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.stopped = true;
+            state.runtime.take()
+        };
+        runtime.map_or(Shutdown::Completed, Runtime::shutdown)
     }
 }
 

@@ -3,6 +3,8 @@
 #[cfg(target_os = "hermit")]
 mod hermit;
 
+mod telemetry;
+
 #[cfg(target_os = "hermit")]
 use hermit::main;
 

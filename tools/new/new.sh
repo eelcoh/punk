@@ -213,6 +213,7 @@ s|.*|$server_config|
         -e "s|@app@|$app|g" \
         -e "s|@crate@|$crate|g" \
         -e "s|@ambit@|$ambit|g" \
+        -e "s|@punk:platforms/server/http@|$(punk_dep platforms/server/http)|g" \
         -e "s|@punk:platforms/server/host@|$(punk_dep platforms/server/host)|g" \
         -e "s|@punk:platforms/server/postgres@|$(punk_dep platforms/server/postgres)|g" \
         -e "s|@punk:platforms/server/mongo@|$(punk_dep platforms/server/mongo)|g" \
@@ -421,6 +422,7 @@ if [ "$kind" = server ] || [ "$kind" = tui ]; then
     if [ "$kind" = server ]; then
         host_template="$here/server/$server_host"
         fill "$here/server/no_kv.rs" "$crate_dir/src/no_kv.rs"
+        fill "$here/server/telemetry.rs" "$crate_dir/src/telemetry.rs"
         if [ "$mongo" != true ]; then
             fill "$here/server/unikernel.sh" "$crate_dir/unikernel.sh"
         fi

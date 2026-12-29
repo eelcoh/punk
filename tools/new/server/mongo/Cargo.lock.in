@@ -275,6 +275,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
+name = "@app@"
+version = "0.1.0"
+dependencies = [
+ "ambit-caps",
+ "ambit-lockdown",
+ "ambit-server",
+ "ambit-server-native",
+ "punk-server",
+ "punk-server-http",
+ "punk-server-mongo",
+ "tracing",
+]
+
+[[package]]
 name = "combine"
 version = "4.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1344,8 +1358,26 @@ dependencies = [
  "ambit-server",
  "hmac",
  "libc",
+ "punk-server-telemetry",
+ "punk-server-telemetry-runtime",
+ "punk-server-telemetry-tracing",
  "sha2",
  "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "punk-server-http"
+version = "0.1.0"
+dependencies = [
+ "ambit-lockdown",
+ "punk-server",
+ "punk-server-telemetry",
+ "punk-server-telemetry-runtime",
+ "rustls",
+ "rustls-pki-types",
+ "tracing",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -1360,16 +1392,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "@app@"
+name = "punk-server-telemetry"
+version = "0.1.0"
+
+[[package]]
+name = "punk-server-telemetry-runtime"
 version = "0.1.0"
 dependencies = [
- "ambit-caps",
- "ambit-lockdown",
- "ambit-server",
- "ambit-server-native",
- "punk-server",
- "punk-server-mongo",
+ "punk-server-telemetry",
+]
+
+[[package]]
+name = "punk-server-telemetry-tracing"
+version = "0.1.0"
+dependencies = [
+ "punk-server-telemetry",
+ "punk-server-telemetry-runtime",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1502,6 +1542,7 @@ dependencies = [
  "aws-lc-rs",
  "log",
  "once_cell",
+ "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",

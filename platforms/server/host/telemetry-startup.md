@@ -3,7 +3,8 @@
 `punk_server::telemetry_config` implements host-only startup parsing for
 [ADR 0031](../../../docs/adr/0031-host-level-opentelemetry.md). It adds no
 `.punk` API or dependency and does not enable telemetry by itself. The project
-opt-in and generated-host wiring remain within
+opt-in now selects generated-host wiring through `[telemetry] otlp = true`.
+Database/outbound child instrumentation remains follow-up in
 [#331](https://github.com/eelcoh/punk/issues/331).
 
 The host supplies separate callbacks for non-secret settings and authentication
@@ -25,7 +26,7 @@ The host-only setting names must remain separate from the app's `SETTINGS` list.
 | `OTEL_EXPORTER_OTLP_HEADERS` | Secret source only, absent means no authentication. At most 8192 ASCII bytes without controls; final header syntax is checked by the transport. |
 
 A missing/empty endpoint returns before reading any other setting or invoking
-the secret callback. Future host wiring must retain the disabled recorder and
+the secret callback. Generated wiring retains the disabled recorder and
 skip IDs, resolution, transport construction and exporter startup in that case.
 Invalid UTF-8 and invalid supplied options fail with fixed error categories
 that name the setting but never its value. Config has no Debug/Display or raw
@@ -54,11 +55,12 @@ fixed authorization category without retaining foreign error text.
 Use `Prepared::inspect_transport` to obtain authorized metadata, such as the
 collector port, for startup egress grants. It invokes no callback for an absent
 endpoint, so no extra grant is needed. No raw config getter or HTTP/lockdown
-dependency is introduced. Call `Prepared::install` only after applying those
-grants through the generated host's existing lockdown. It builds the exact
+dependency is introduced. `Prepared::install_subscriber` builds the exact
 Registry/INFO/typed-export/fmt stack from the tracing helper and installs it as
-the global subscriber **before** starting the exporter. It preserves the
-existing `log`-to-`tracing` bridge as well as native tracing events. Skip ambit's
+the global subscriber without starting an exporter. `Installed::start` follows
+application of the collector grant through the existing main-thread lockdown.
+`Prepared::install` remains a convenience for already-locked-down hosts.
+It preserves the existing `log`-to-`tracing` bridge as well as native tracing events. Skip ambit's
 `init_tracing` when using this helper. A global-subscriber conflict drops the
 prepared transport synchronously without a worker or network call. If worker
 creation fails, startup fails with a fixed category; it must not publish the
@@ -92,18 +94,32 @@ secret-bundle fetch feeding headers into configuration. Existing loader tests
 iterate the forbidden keys to prove header rejection on `-append`. Run them
 with `cargo test --locked --manifest-path platforms/server/host/Cargo.toml`.
 
-This library slice changes no generated host, so there is no `oldest_host`
-bump. It does not expose a working `[telemetry]` deployment option yet. The
-project opt-in/generation, host boundary instrumentation, generated startup and
-shutdown callbacks, no-op measurements and running-app Collector/Hermit export
-still follow. The library feature/helper alone does not enable an application.
+Generated hosts require v0.1.14 or newer. The project commands, container
+builds and unikernel script select the feature from the declared manifest.
+All five host names are refused in app `SETTINGS` even with the feature off.
+A declared opt-in without the feature fails the build or startup closed; a compiled feature
+without a declaration does not enable export.
+
+`Owner` transfers the runtime from startup to the post-drain callback. It
+atomically binds the app handles and stores runtime ownership; shutdown during
+startup rejects a later `start` without creating a worker. Dropping one clone
+does not stop other owners; dropping the final owner retains the runtime's
+bounded fallback shutdown. `shutdown` consumes the runtime once and releases
+the ownership mutex
+before the bounded network flush. Native installs logging before migrations;
+Hermit installs it after the startup bundle arrives and before migrations.
+The native regression boots a real generated host, exercises missing/invalid
+endpoints, checks probe/privacy/log/RED behavior, and bounds a silent collector.
+The generated Hermit regression boots that real app with credentials from the
+one-shot secret channel and flushes on serial shutdown. No-op benchmarks and
+remaining child instrumentation still follow within #331.
 
 The pinned microVM guest now also exposes `Draining::stop_on_shutdown_line_then`:
 its callback runs after the bounded handler drain and before process exit, with
 an independent two-second flush / ten-second total exit deadline. The real
 Hermit/Collector regression drives this hook with the owner, including a silent
-collector. Generated application wiring still follows; putting an owner in a
-callback is required because `process::exit` skips destructors.
+collector. Generated application wiring puts `Owner::shutdown` in this callback
+because `process::exit` skips destructors.
 
 ## Incoming host requests
 

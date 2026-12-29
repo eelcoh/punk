@@ -199,3 +199,42 @@ fn installed_production_stack_exports_typed_boundaries_and_correlates_logs() {
     assert_eq!(failed_drop.load(Ordering::SeqCst), 1);
     assert!(failed_sent.lock().unwrap().is_empty());
 }
+
+#[test]
+fn deferred_owner_cancels_before_start_and_flushes_once_after_handoff() {
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let pending = || Installed {
+        parts: prepare(Some(config()), &[], |_, _, _| {
+            Ok::<_, ()>(Capture {
+                sent: sent.clone(),
+                dropped: dropped.clone(),
+            })
+        })
+        .unwrap()
+        .parts(),
+    };
+    let cancelled = Owner::default();
+    let before = pending();
+    assert!(sent.lock().unwrap().is_empty());
+    assert_eq!(cancelled.shutdown(), Shutdown::Completed);
+    assert!(matches!(
+        cancelled.start(before, |_| panic!("cancelled binding")),
+        Err(Error::Stopped)
+    ));
+    assert!(sent.lock().unwrap().is_empty());
+    assert_eq!(dropped.load(Ordering::SeqCst), 1);
+
+    let owner = Owner::default();
+    let callback = owner.clone();
+    let recorder = owner
+        .start(pending(), |runtime| runtime.recorder().clone())
+        .unwrap();
+    assert_eq!(callback.shutdown(), Shutdown::Completed);
+    assert!(!sent.lock().unwrap().is_empty());
+    let count = sent.lock().unwrap().len();
+    assert_eq!(owner.shutdown(), Shutdown::Completed);
+    assert_eq!(sent.lock().unwrap().len(), count);
+    assert_eq!(dropped.load(Ordering::SeqCst), 2);
+    drop(recorder);
+}

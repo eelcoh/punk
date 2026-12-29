@@ -156,6 +156,8 @@ EOF
                 shift
                 exec "$compiler" run "$f" "$@" ;;
         esac ;;
+    host-features | host-name)
+        exec "$prefix/libexec/punk-project" "$compiler" "$1" ;;
     build)
         case "$#:${2:-}" in
             1:) run_project build ;;

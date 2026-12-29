@@ -325,10 +325,17 @@ program, exfiltrate data.
     escalation with a deployment-configured destination. It does not grant
     app `HttpClient` access or authorize an endpoint at compile time. No
     endpoint or credentials belong in this declaration; those keys are
-    rejected in `punk.toml`. Generated feature selection and exporter wiring
-    are still being implemented in #331, so the declaration alone does not
-    add network access. The startup TLS/IP/port rules are specified in
-    [ADR 0031](adr/0031-host-level-opentelemetry.md).
+    rejected in `punk.toml`. Generated hosts install the subscriber separately
+    from starting the exporter: startup resolves and validates the destination,
+    then the native main-thread lockdown adds only its port before the worker
+    starts. With an absent/empty endpoint no worker or extra port is added.
+    Private/loopback destinations require explicit opt-in, public destinations
+    require HTTPS, and metadata/redirects are always refused. Authentication
+    is host-only (secret bundle on Hermit), never app `SETTINGS` or boot args.
+    Export queueing is bounded and non-blocking; shutdown flushes only after
+    handler drain, with a two-second budget. Default scaffold logs avoid raw
+    paths and receive correlated IDs. Database/outbound child instrumentation
+    remains follow-up in #331. See [ADR 0031](adr/0031-host-level-opentelemetry.md).
   - `punk check --schema` records `[limits]` in `capabilities.json`. The host
     checks `request-body` before calling the handler, applies
     `request-memory` to the Roc allocations of each request under

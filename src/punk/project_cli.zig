@@ -1180,8 +1180,9 @@ test "host cargo feature selection follows telemetry for builds and tests" {
     }
 }
 
-test "server telemetry upgrade does not raise the TUI host floor" {
-    try std.testing.expect(hostIsTooOldFor("v0.1.13", .server));
+test "the server and TUI host floors are both v0.1.13" {
+    try std.testing.expect(hostIsTooOldFor("v0.1.12", .server));
+    try std.testing.expect(!hostIsTooOldFor("v0.1.13", .server));
     try std.testing.expect(!hostIsTooOldFor("v0.1.13", .tui));
     try std.testing.expect(hostIsTooOldFor("v0.1.12", .tui));
 }

@@ -1363,8 +1363,7 @@ fn emitAs(e: *Emitter, name: []const u8, args: []*Expr, roc_fn: []const u8, what
     if (e.db_user.items.len == 0) {
         return e.errAtRule(name, .not_allowed, try std.fmt.allocPrint(a, "no policy of a table in this module looks at the user, so '{s}' has nothing to give it: use {s}.run!, or a policy such as 'read fn user link = link.owner == user.id'", .{ name, alias }));
     }
-    e.fresh += 1;
-    const tmp = try std.fmt.allocPrint(a, "punk_user{d}", .{e.fresh});
+    const tmp = try e.freshName();
     try e.markAt(name, 0);
     try e.w("{");
     e.indent += 1;
@@ -1595,8 +1594,7 @@ fn emitInsert(e: *Emitter, name: []const u8, m: Member, row_expr: *Expr, table_e
         return;
     }
     // Another expression: compute it once, then its fields are the parameters.
-    e.fresh += 1;
-    const tmp = try std.fmt.allocPrint(a, "punk_row{d}", .{e.fresh});
+    const tmp = try e.freshName();
     const tmp_expr = try e.newExpr(.{ .ident_raw = tmp });
     for (table.columns) |c| {
         try params.append(a, .{ .expr = try e.newExpr(.{ .field = .{ .target = tmp_expr, .name = c.name } }), .ty = c.ty });
@@ -1638,16 +1636,17 @@ fn kindName(b: ColType.Base) []const u8 {
 }
 
 /// Around a value of a wrapping type (`type LinkId = LinkId Str`): the
-/// value it holds, `match x { LinkId(punk_w) => punk_w }`.
+/// value it holds, `match x { LinkId(punk_1) => punk_1 }`.
 fn unwrapOpen(e: *Emitter, ty: ColType) Error!void {
     if (ty.wrap != null) try e.w("match ");
 }
 
 fn unwrapClose(e: *Emitter, ty: ColType) Error!void {
     const w = ty.wrap orelse return;
+    const name = try e.freshName();
     try e.w(" { ");
     try e.w(w.tag);
-    try e.w("(punk_w) => punk_w }");
+    try e.buf.print(e.a, "({s}) => {s} }}", .{ name, name });
 }
 
 /// `Db.param_text(x)` for a value of a non-Maybe type: unwrapped from its
@@ -1685,9 +1684,10 @@ fn emitParams(e: *Emitter, params: []const Param) Error!void {
             try e.emitExpr(p.expr);
             try e.w(", ");
             if (one.wrap != null or one.base == .json) {
-                // `|punk_v| Db.param_text(match punk_v { LinkId(punk_w) => punk_w })`
-                try e.w("|punk_v| ");
-                try emitParamOf(e, one, .{ .name = "punk_v" });
+                // `|punk_1| Db.param_text(match punk_1 { LinkId(punk_2) => punk_2 })`
+                const v = try e.freshName();
+                try e.buf.print(e.a, "|{s}| ", .{v});
+                try emitParamOf(e, one, .{ .name = v });
             } else {
                 try e.w(alias);
                 try e.w(".param_");
@@ -1740,8 +1740,7 @@ fn emitDecoder(e: *Emitter, table: *const Table, shape: Shape) Error!void {
                     .{ table.columns[i].name, table.columns[i].plain, table.columns[i].ty }
                 else
                     .{ shape.record[i].field, shape.record[i].plain, shape.record[i].ty };
-                e.fresh += 1;
-                const v = try std.fmt.allocPrint(a, "punk_c{d}", .{e.fresh});
+                const v = try e.freshName();
                 try fields.append(a, .{ .field = try tr.snake(a, field), .var_name = v });
                 try e.w(alias);
                 try e.w(".field(");
@@ -1772,7 +1771,7 @@ fn emitReader(e: *Emitter, ty: ColType) Error!void {
         try e.w(".read_wrap(");
     }
     if (ty.base == .json) {
-        // `Db.read_try(Db.read_json, |punk_t| Value.parse(punk_t))`
+        // `Db.read_try(Db.read_json, |punk_1| Value.parse(punk_1))`
         try e.w(alias);
         try e.w(".read_try(");
     }
@@ -1780,14 +1779,12 @@ fn emitReader(e: *Emitter, ty: ColType) Error!void {
     try e.w(".read_");
     try e.w(kindName(ty.base));
     if (ty.base == .json) {
-        try e.w(", |punk_t| ");
-        try e.w(e.json_alias.?);
-        try e.w(".parse(punk_t))");
+        const t = try e.freshName();
+        try e.buf.print(e.a, ", |{s}| {s}.parse({s}))", .{ t, e.json_alias.?, t });
     }
     if (ty.wrap) |w| {
-        try e.w(", |punk_w| ");
-        try e.w(w.tag);
-        try e.w("(punk_w))");
+        const name = try e.freshName();
+        try e.buf.print(e.a, ", |{s}| {s}({s}))", .{ name, w.tag, name });
     }
     if (ty.nullable) try e.w(")");
 }

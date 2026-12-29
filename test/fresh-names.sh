@@ -1,0 +1,979 @@
+#!/bin/sh
+# End-to-end checks for #616:
+# - the exact example from issue #616 compiles and passes tests with no warning
+# - a module defining every single-letter name (a..z) and common short names
+#   can call and partially apply every Elm/number builtin wrapper, field
+#   accessor, bare tag, fold callback, and derived equality/comparison without
+#   any duplicate-definition warning or error.
+# Run from the repo root after `zig build`.
+set -eu
+
+root=$(pwd)
+punk=${PUNK:-$root/zig-out/bin/punk}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+fail() {
+    echo "fresh-names.sh: $*" >&2
+    exit 1
+}
+
+check_clean() {
+    name=$1
+    dir="$work/$name"
+    mkdir -p "$dir/src"
+    printf '[app]\nplatform = "cli"\n' > "$dir/punk.toml"
+    cat > "$dir/src/Main.punk"
+    if ! (cd "$dir" && "$punk" check src/Main.punk > "$work/out" 2> "$work/err"); then
+        cat "$work/out" "$work/err" >&2
+        fail "$name failed punk check"
+    fi
+    if grep -qi "duplicate definition\|warning" "$work/out" "$work/err"; then
+        cat "$work/out" "$work/err" >&2
+        fail "$name emitted a warning"
+    fi
+    if ! (cd "$dir" && "$punk" test src/Main.punk > "$work/test.out" 2> "$work/test.err"); then
+        cat "$work/test.out" "$work/test.err" >&2
+        fail "$name failed punk test"
+    fi
+}
+
+# 1. Exact reproduction from issue #616.
+check_clean issue_616 <<'PUNK'
+module Main exposing (main!)
+
+import Platform.Stdout as Stdout
+
+
+type Problem
+    = Nope
+
+
+m : Str -> Str
+m id =
+    id
+
+
+first : List (Maybe Int) -> List Int
+first items =
+    List.filterMap (fn item = Result.fromMaybe Nope item) items
+
+
+expect first [ Just 1, Nothing, Just 3 ] == [ 1, 3 ]
+
+
+main! _ =
+    Stdout.line! (m "ok")
+PUNK
+
+# 2. Every single-letter top-level name (a..z), common short names, and camelCase
+#    variants of old translator names (punkRecord, punkX, punkA1, punkFirst, ...)
+#    coexisting with every builtin wrapper (including partially applied),
+#    accessors, bare tags, fold callbacks, and derived equality/comparison.
+check_clean all_letters_and_wrappers <<'PUNK'
+module Main exposing (main!)
+
+import Platform.Stdout as Stdout
+
+
+a : Int
+a =
+    1
+
+
+b : Int
+b =
+    2
+
+
+c : Int
+c =
+    3
+
+
+d : Int
+d =
+    4
+
+
+e : Int
+e =
+    5
+
+
+f : Int
+f =
+    6
+
+
+g : Int
+g =
+    7
+
+
+h : Int
+h =
+    8
+
+
+i : Int
+i =
+    9
+
+
+j : Int
+j =
+    10
+
+
+k : Int
+k =
+    11
+
+
+l : Int
+l =
+    12
+
+
+m : Int
+m =
+    13
+
+
+n : Int
+n =
+    14
+
+
+o : Int
+o =
+    15
+
+
+p : Int
+p =
+    16
+
+
+q : Int
+q =
+    17
+
+
+r : Int
+r =
+    18
+
+
+s : Int
+s =
+    19
+
+
+t : Int
+t =
+    20
+
+
+u : Int
+u =
+    21
+
+
+v : Int
+v =
+    22
+
+
+w : Int
+w =
+    23
+
+
+x : Int
+x =
+    24
+
+
+y : Int
+y =
+    25
+
+
+z : Int
+z =
+    26
+
+
+xs : Int
+xs =
+    27
+
+
+ss : Int
+ss =
+    28
+
+
+acc : Int
+acc =
+    29
+
+
+item : Int
+item =
+    30
+
+
+key : Int
+key =
+    31
+
+
+ka : Int
+ka =
+    32
+
+
+kb : Int
+kb =
+    33
+
+
+dict : Int
+dict =
+    34
+
+
+it : Int
+it =
+    35
+
+
+sub : Int
+sub =
+    36
+
+
+bytes : Int
+bytes =
+    37
+
+
+starts : Int
+starts =
+    38
+
+
+from : Int
+from =
+    39
+
+
+to : Int
+to =
+    40
+
+
+back : Int
+back =
+    41
+
+
+right : Int
+right =
+    42
+
+
+left : Int
+left =
+    43
+
+
+count : Int
+count =
+    44
+
+
+value : Int
+value =
+    45
+
+
+shifted : Int
+shifted =
+    46
+
+
+first : Int
+first =
+    47
+
+
+best : Int
+best =
+    48
+
+
+record : Int
+record =
+    49
+
+
+row : Int
+row =
+    50
+
+
+user : Int
+user =
+    51
+
+
+punkRecord : Int
+punkRecord =
+    52
+
+
+punkX : Int
+punkX =
+    53
+
+
+punkY : Int
+punkY =
+    54
+
+
+punkA1 : Int
+punkA1 =
+    55
+
+
+punkFirst : Int
+punkFirst =
+    56
+
+
+punkBest : Int
+punkBest =
+    57
+
+
+type Parcel
+    = Parcel Int Str
+    | EmptyParcel
+
+
+type alias Scored =
+    { score : Int
+    }
+
+
+sumTopLevels : Int
+sumTopLevels =
+    a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p + q + r + s + t + u + v + w + x + y + z + xs + ss + acc + item + key + ka + kb + dict + it + sub + bytes + starts + from + to + back + right + left + count + value + shifted + first + best + record + row + user + punkRecord + punkX + punkY + punkA1 + punkFirst + punkBest
+
+
+-- List helpers (partially applied where arity >= 2)
+rangeFrom1 : Int -> List Int
+rangeFrom1 =
+    List.range 1
+
+
+headOf : List Int -> Maybe Int
+headOf =
+    List.head
+
+
+tailOf : List Int -> Maybe (List Int)
+tailOf =
+    List.tail
+
+
+maxOf : List Int -> Maybe Int
+maxOf =
+    List.maximum
+
+
+minOf : List Int -> Maybe Int
+minOf =
+    List.minimum
+
+
+lenOf : List Int -> Int
+lenOf =
+    List.length
+
+
+idxMap : List Int -> List Int
+idxMap =
+    List.indexedMap (fn argIdx argVal = argIdx + argVal)
+
+
+sortNums : List Int -> List Int
+sortNums =
+    List.sort
+
+
+sortByScore : List Scored -> List Scored
+sortByScore =
+    List.sortBy .score
+
+
+sortWithCmp : List Int -> List Int
+sortWithCmp =
+    List.sortWith Basics.compare
+
+
+takeTwo : List Int -> List Int
+takeTwo =
+    List.take 2
+
+
+dropOne : List Int -> List Int
+dropOne =
+    List.drop 1
+
+
+singleOf : Int -> List Int
+singleOf =
+    List.singleton
+
+
+hasOne : List Int -> Bool
+hasOne =
+    List.isMember 1
+
+
+-- Dict and Iter helpers
+filterDict : Dict Str Int -> Dict Str Int
+filterDict =
+    Dict.filter (fn _ argVal = argVal > 0)
+
+
+takeIter : List Int
+takeIter =
+    letFn = Iter.take 2
+    I64.to 1 5 |> letFn |> List.fromIter
+
+
+-- Tuple helpers (including nested template values and partial application)
+pairWith1 : Str -> ( Int, Str )
+pairWith1 =
+    Tuple.pair 1
+
+
+mapFirstInc : ( Int, Str ) -> ( Int, Str )
+mapFirstInc =
+    Tuple.mapFirst (fn argVal = argVal + 1)
+
+
+mapSecondLen : ( Int, Str ) -> ( Int, Int )
+mapSecondLen =
+    Tuple.mapSecond String.length
+
+
+nestedTupleMap : ( ( Int, Str ), Bool ) -> ( Int, Bool )
+nestedTupleMap =
+    Tuple.mapFirst Tuple.first
+
+
+secondFromPair : ( Int, Str ) -> Str
+secondFromPair =
+    Tuple.second
+
+
+-- Maybe and Result helpers (partially applied)
+defaultZero : Maybe Int -> Int
+defaultZero =
+    Maybe.withDefault 0
+
+
+mapMaybeInc : Maybe Int -> Maybe Int
+mapMaybeInc =
+    Maybe.map (fn argVal = argVal + 1)
+
+
+andThenMaybe : Maybe Int -> Maybe Int
+andThenMaybe =
+    Maybe.andThen (fn argVal = Just (argVal + 1))
+
+
+andThenResult : Result Int Str -> Result Int Str
+andThenResult =
+    Result.andThen (fn argVal = Ok (argVal + 1))
+
+
+toMaybeRes : Result Int Str -> Maybe Int
+toMaybeRes =
+    Result.toMaybe
+
+
+fromMaybeRes : Maybe Int -> Result Int Str
+fromMaybeRes =
+    Result.fromMaybe "missing"
+
+
+-- String helpers (partially applied where arity >= 2)
+strLen : Str -> Int
+strLen =
+    String.length
+
+
+sliceStart : Int -> Str -> Str
+sliceStart =
+    String.slice 0
+
+
+leftTwo : Str -> Str
+leftTwo =
+    String.left 2
+
+
+rightTwo : Str -> Str
+rightTwo =
+    String.right 2
+
+
+dropLeftOne : Str -> Str
+dropLeftOne =
+    String.dropLeft 1
+
+
+dropRightOne : Str -> Str
+dropRightOne =
+    String.dropRight 1
+
+
+toChars : Str -> List Str
+toChars =
+    String.toList
+
+
+unconsStr : Str -> Maybe ( Str, Str )
+unconsStr =
+    String.uncons
+
+
+indexesOfA : Str -> List Int
+indexesOfA =
+    String.indexes "a"
+
+
+indicesOfA : Str -> List Int
+indicesOfA =
+    String.indices "a"
+
+
+cmpToA : Str -> Order
+cmpToA =
+    String.compare "a"
+
+
+splitLines : Str -> List Str
+splitLines =
+    String.lines
+
+
+splitWords : Str -> List Str
+splitWords =
+    String.words
+
+
+parseNum : Str -> Maybe Int
+parseNum =
+    String.toInt
+
+
+showNum : Int -> Str
+showNum =
+    String.fromInt
+
+
+prependHi : Str -> Str
+prependHi =
+    String.append "hi "
+
+
+joinAll : List Str -> Str
+joinAll =
+    String.concat
+
+
+repeatTwice : Str -> Str
+repeatTwice =
+    String.repeat 2
+
+
+-- Basics helpers
+cmpToOne : Int -> Order
+cmpToOne =
+    compare 1
+
+
+toIntFn : U64 -> Int
+toIntFn =
+    toInt
+
+
+fromIntFn : Int -> U64
+fromIntFn =
+    fromInt
+
+
+toFloatFn : Int -> Float
+toFloatFn =
+    toFloat
+
+
+minWith10 : Int -> Int
+minWith10 =
+    min 10
+
+
+maxWith10 : Int -> Int
+maxWith10 =
+    max 10
+
+
+idFn : Int -> Int
+idFn =
+    identity
+
+
+-- Numbers helpers (operators, modBy/remainderBy, checked ops, shifts, conversions)
+remByTwo : Int -> Int
+remByTwo argVal =
+    argVal % 2
+
+
+modByThree : Int -> Int
+modByThree =
+    modBy 3
+
+
+remByThree : Int -> Int
+remByThree =
+    remainderBy 3
+
+
+addChecked1 : Int -> Result Int _
+addChecked1 =
+    Int.checkedAdd 1
+
+
+subChecked1 : Int -> Result Int _
+subChecked1 =
+    Int.checkedSub 1
+
+
+mulChecked2 : Int -> Result Int _
+mulChecked2 =
+    Int.checkedMul 2
+
+
+divChecked2 : Int -> Result Int (DivByZero | Overflow)
+divChecked2 =
+    Int.checkedDiv 2
+
+
+remChecked2 : Int -> Result Int _
+remChecked2 =
+    Int.checkedRem 2
+
+
+remI8Checked : I8 -> Result I8 _
+remI8Checked =
+    I8.checkedRem 2
+
+
+remU8Checked : U8 -> Result U8 _
+remU8Checked =
+    U8.checkedRem 2
+
+
+shlI8 : I8 -> I8
+shlI8 =
+    I8.shiftLeft 1
+
+
+shlI8Checked : I8 -> Result I8 (OutOfRange | Overflow)
+shlI8Checked =
+    I8.checkedShiftLeft 1
+
+
+shrI64 : I64 -> I64
+shrI64 =
+    I64.shiftRight 1
+
+
+shrI64Checked : I64 -> Result I64 _
+shrI64Checked =
+    I64.checkedShiftRight 1
+
+
+shrZfU64 : U64 -> U64
+shrZfU64 =
+    U64.shiftRightZf 1
+
+
+shrZfU64Checked : U64 -> Result U64 _
+shrZfU64Checked =
+    U64.checkedShiftRightZf 1
+
+
+widenI8 : I8 -> Result I64 _
+widenI8 =
+    I8.checkedToI64
+
+
+narrowI64 : I64 -> I8
+narrowI64 =
+    I64.toI8
+
+
+narrowI64Checked : I64 -> Result I8 _
+narrowI64Checked =
+    I64.checkedToI8
+
+
+exactToFloat : Int -> Float
+exactToFloat =
+    Int.toFloat
+
+
+exactToFloatChecked : Int -> Result Float _
+exactToFloatChecked =
+    Int.checkedToFloat
+
+
+exactToInt : Float -> Int
+exactToInt =
+    Float.toInt
+
+
+exactToIntChecked : Float -> Result Int _
+exactToIntChecked =
+    Float.checkedToInt
+
+
+-- Bare tags, partial tags, and fold callback wrapper
+makeParcel : Int -> Str -> Parcel
+makeParcel =
+    Parcel
+
+
+makeParcelWith1 : Str -> Parcel
+makeParcelWith1 =
+    Parcel 1
+
+
+wrapJusts : List Int -> List (Maybe Int)
+wrapJusts =
+    List.map Just
+
+
+insertAll : List Int -> Set Int
+insertAll argList =
+    List.fold Set.insert Set.empty argList
+
+
+expect rangeFrom1 3 == [ 1, 2, 3 ]
+expect headOf [ 1, 2 ] == Just 1
+expect tailOf [ 1, 2 ] == Just [ 2 ]
+expect maxOf [ 1, 5, 2 ] == Just 5
+expect minOf [ 1, 5, 2 ] == Just 1
+expect lenOf [ 1, 2 ] == 2
+expect idxMap [ 10, 20 ] == [ 10, 21 ]
+expect sortNums [ 3, 1, 2 ] == [ 1, 2, 3 ]
+expect sortByScore [ { score = 2 }, { score = 1 } ] == [ { score = 1 }, { score = 2 } ]
+expect sortWithCmp [ 3, 1, 2 ] == [ 1, 2, 3 ]
+expect takeTwo [ 1, 2, 3 ] == [ 1, 2 ]
+expect dropOne [ 1, 2, 3 ] == [ 2, 3 ]
+expect singleOf 7 == [ 7 ]
+expect hasOne [ 1, 2 ] == True
+expect filterDict (Dict.insert "a" 1 Dict.empty) == Dict.insert "a" 1 Dict.empty
+expect takeIter == [ 1, 2 ]
+expect pairWith1 "ok" == ( 1, "ok" )
+expect mapFirstInc ( 1, "a" ) == ( 2, "a" )
+expect mapSecondLen ( 1, "ab" ) == ( 1, 2 )
+expect nestedTupleMap ( ( 9, "a" ), True ) == ( 9, True )
+expect secondFromPair ( 1, "z" ) == "z"
+expect defaultZero Nothing == 0
+expect mapMaybeInc (Just 1) == Just 2
+expect andThenMaybe (Just 1) == Just 2
+expect andThenResult (Ok 1) == Ok 2
+expect toMaybeRes (Ok 1) == Just 1
+expect fromMaybeRes (Just 1) == Ok 1
+expect strLen "abc" == 3
+expect sliceStart 2 "abcd" == "ab"
+expect leftTwo "abcd" == "ab"
+expect rightTwo "abcd" == "cd"
+expect dropLeftOne "abcd" == "bcd"
+expect dropRightOne "abcd" == "abc"
+expect toChars "ab" == [ "a", "b" ]
+expect unconsStr "ab" == Just ( "a", "b" )
+expect indexesOfA "abca" == [ 0, 3 ]
+expect indicesOfA "abca" == [ 0, 3 ]
+expect cmpToA "b" == LT
+expect splitLines "a\nb" == [ "a", "b" ]
+expect splitWords "a b" == [ "a", "b" ]
+expect parseNum "42" == Just 42
+expect showNum 42 == "42"
+expect prependHi "there" == "hi there"
+expect joinAll [ "a", "b" ] == "ab"
+expect repeatTwice "ab" == "abab"
+expect cmpToOne 2 == LT
+expect toIntFn (fromIntFn 5) == 5
+expect toFloatFn 5 == 5.0
+expect minWith10 4 == 4
+expect maxWith10 4 == 10
+expect idFn 7 == 7
+expect remByTwo 5 == 1
+expect modByThree -1 == 2
+expect remByThree -1 == -1
+expect addChecked1 2 == Ok 3
+expect subChecked1 5 == Ok 4
+expect mulChecked2 3 == Ok 6
+expect divChecked2 6 == Ok 3
+expect remChecked2 5 == Ok 1
+expect remI8Checked 5 == Ok 1
+expect remU8Checked 5 == Ok 1
+expect shlI8 3 == 6
+expect shlI8Checked 3 == Ok 6
+expect shrI64 8 == 4
+expect shrI64Checked 8 == Ok 4
+expect shrZfU64 8 == 4
+expect shrZfU64Checked 8 == Ok 4
+expect widenI8 7 == Ok 7
+expect narrowI64 7 == 7
+expect narrowI64Checked 7 == Ok 7
+expect exactToFloat 7 == 7.0
+expect exactToFloatChecked 7 == Ok 7.0
+expect exactToInt 7.0 == 7
+expect exactToIntChecked 7.0 == Ok 7
+expect makeParcel 1 "x" == makeParcelWith1 "x"
+expect makeParcel 1 "x" /= EmptyParcel
+expect wrapJusts [ 1, 2 ] == [ Just 1, Just 2 ]
+expect Set.len (insertAll [ 1, 2 ]) == 2
+
+
+main! _ =
+    Stdout.line! (String.fromInt sumTopLevels)
+PUNK
+
+# 3. Derived comparison methods (is_lt/is_lte/is_gt/is_gte) alongside top-level
+#    x, y, punkX, punkY.
+dir="$work/derived_cmp"
+mkdir -p "$dir/src"
+printf '[app]\nplatform = "cli"\n' > "$dir/punk.toml"
+cat > "$dir/src/Rank.punk" <<'PUNK'
+module Rank exposing (Rank, make, compare, sum)
+
+
+type Rank
+    = Rank Int
+
+
+make : Int -> Rank
+make val =
+    Rank val
+
+
+x : Int
+x =
+    1
+
+
+y : Int
+y =
+    2
+
+
+punkX : Int
+punkX =
+    3
+
+
+punkY : Int
+punkY =
+    4
+
+
+sum : Int
+sum =
+    x + y + punkX + punkY
+
+
+compare : Rank -> Rank -> Order
+compare (Rank lhs) (Rank rhs) =
+    Basics.compare lhs rhs
+PUNK
+cat > "$dir/src/Main.punk" <<'PUNK'
+module Main exposing (main!)
+
+import Platform.Stdout as Stdout
+import Rank
+
+
+expect Rank.make 1 < Rank.make 2
+expect Rank.make 2 > Rank.make 1
+expect Rank.make 1 <= Rank.make 1
+expect Rank.make 2 >= Rank.make 2
+
+
+main! _ =
+    Stdout.line! (String.fromInt Rank.sum)
+PUNK
+if ! (cd "$dir" && "$punk" check src/Main.punk > "$work/out" 2> "$work/err"); then
+    cat "$work/out" "$work/err" >&2
+    fail "derived_cmp failed punk check"
+fi
+if grep -qi "duplicate definition\|warning" "$work/out" "$work/err"; then
+    cat "$work/out" "$work/err" >&2
+    fail "derived_cmp emitted a warning"
+fi
+if ! (cd "$dir" && "$punk" test src/Main.punk > "$work/test.out" 2> "$work/test.err"); then
+    cat "$work/test.out" "$work/test.err" >&2
+    fail "derived_cmp failed punk test"
+fi
+
+# 4. Today, a user-defined `punk_1` still reaches Roc as `punk_1` (the lexer
+#    allows `_` in lowercase names and `snakeCase` leaves snake_case unchanged)
+#    and collides with the translator's `punk_1` binder, emitting a Roc
+#    duplicate-definition warning. Once #634 reserves the `punk_` prefix in
+#    `punk check`, update this case to expect that P-code error instead.
+dir="$work/user_punk_1"
+mkdir -p "$dir/src"
+printf '[app]\nplatform = "cli"\n' > "$dir/punk.toml"
+cat > "$dir/src/Main.punk" <<'PUNK'
+module Main exposing (main!)
+
+import Platform.Stdout as Stdout
+
+
+punk_1 : Int
+punk_1 =
+    1
+
+
+headOf : List Int -> Maybe Int
+headOf =
+    List.head
+
+
+main! _ =
+    Stdout.line! (String.fromInt (Maybe.withDefault punk_1 (headOf [ 2 ])))
+PUNK
+if (cd "$dir" && "$punk" check src/Main.punk > "$work/out" 2> "$work/err"); then
+    cat "$work/out" "$work/err" >&2
+    fail "user_punk_1 unexpectedly passed punk check without collision"
+fi
+if ! grep -qi "duplicate definition" "$work/out" "$work/err" || ! grep -q "punk_1" "$work/out" "$work/err"; then
+    cat "$work/out" "$work/err" >&2
+    fail "user_punk_1 did not report duplicate definition for punk_1"
+fi
+
+echo "fresh-names.sh: ok"

@@ -66,6 +66,7 @@ run_compiler() {
     sh test/workspace.sh
     sh test/check-all-errors.sh
     sh test/constraints.sh
+    sh test/fresh-names.sh
     # The arity from the types (#432), with its switch on.
     sh test/infer-arity.sh
     # ... which changes no program that Roc accepts without it, and doesn't

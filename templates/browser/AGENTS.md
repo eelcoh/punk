@@ -19,10 +19,14 @@ See **Style** in that reference for module boundaries and readable functions.
 - Before you say a change is done, the loop below is clean and the tests pass.
 - There is no HTML, URL, inline style or script: every string is text.
   Don't build markup in a `Str`, and don't add JavaScript to the page.
-- Controls are `Input.button`, `Input.text` and `Input.checkbox`, each with
-  a label (`Input.labelHidden "..."` when it must not show). Give them an
+- Controls are `Input.button`, `Input.text`, `Input.checkbox` and
+  `Input.radio` (one of several), each with a label
+  (`Input.labelHidden "..."` when it must not show). Give them an
   `Element.id` when `Cmd.focus` or a test needs them, and give the items of
   a list that changes order an id each.
+- Say what the parts of the page are: `Region.mainContent` on the content,
+  `Region.heading 1` (to 6) on each heading, `Region.navigation` on a row of
+  links, and `Input.pressed` on a button that is on or off.
 - An `Element.inFront` with a control in it is a dialog: close it from
   `Sub.onKey` (`Esc`) and from its buttons.
 - HTTP goes through `Platform.Http`, with a `WebData a` in the model per

@@ -34,7 +34,7 @@ An `Element` + TEA app as a web page ([ADR 0027](../../docs/adr/0027-shared-elem
 The pieces:
 
 - `*.roc`: the platform's API. `Element`, `Font`, `Background`, `Border`,
-  `Events` and `Input` are copies of `platforms/ui/element/`, the same as
+  `Events`, `Input` and `Region` are copies of `platforms/ui/element/`, the same as
   the tui platform's (`test/ui/sync.sh` checks this). `Cmd`, `Sub`, `Clock`,
   `Browser` (keys), `Http`, `RemoteData`, `Nav`, `Storage` and `Clipboard` are the browser's own
   ([ADR 0030](../../docs/adr/0030-browser-effects.md)).
@@ -55,6 +55,17 @@ The pieces:
   `rel="noopener noreferrer"`), images also `loading="lazy"`; the fixture
   `test/browser/links` checks them, and hostile URLs from data, under the
   built page's policy.
+- `Input.radio` is a `<div role="radiogroup">` with the browser's own radio
+  buttons, each inside its `<label>`. The shim gives each group a name of its
+  own, makes it one stop for Tab, moves with the arrows itself (browsers
+  differ, and one key must be one message), and after each event shows again
+  what the app says is chosen. The fixture is `test/ui/radio`, the same app
+  as the terminal's.
+- `Region` and `Input.pressed` become a fixed `role`, `aria-level`,
+  `aria-label`, `aria-pressed` or `aria-current="step"` (`meaning` in the
+  shim), set or taken away in every frame. An element they say nothing about
+  goes without, with a warning in the console. The fixture is
+  `test/ui/region`, the same app as the terminal's.
 - `Nav` sends the page's fragment to the app as a step (kind 5) when the
   app starts to listen (a flag in each step) and after every change, and
   pushes, replaces and goes back as commands (6, 7, 8) with

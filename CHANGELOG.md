@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Browser and terminal
+
+- **Radio groups ([#646](https://github.com/eelcoh/punk/issues/646), [ADR 0027 amendment](docs/adr/0027-shared-element-ui-layer.md#amendment-accessible-choices-toggle-state-and-regions)).** `Input.radio` and `Input.radioRow` let a person choose one of several `Input.option`s, as in elm-ui, with values of your own type. The browser draws its own radio buttons, with a name and a state for a screen reader; the terminal draws `(*)` and `( )`. In both, a group is one stop for Tab and the arrows choose. The frame format is now version 5: run `punk build` again for a page, and a terminal app needs a host from v0.1.13 or newer (a fresh `.punk/host`).
+- **Buttons that are on or off, the current step, and the parts and headings of a page ([#647](https://github.com/eelcoh/punk/issues/647), same amendment).** `Input.pressed model.bold` on a button and `Region.current` on a link say what the model holds: a browser tells a screen reader, the terminal draws `[on]`, `[off]` or `> ` before the label. The new module `Platform.Region` has elm-ui's `mainContent`, `navigation`, `aside`, `footer`, `heading` and `description`, which a screen reader uses to find its way; the terminal draws a heading bold. On an element they say nothing about they are left out, with a warning. New pages from `punk new browser` have a heading and main content. The frame format is now version 6, with the same steps to upgrade as above.
+
 ### Server
 
 - **A test can read the HTTP requests the app sent ([#599](https://github.com/eelcoh/punk/issues/599)).** `Sim.sentTo! Post url` gives them as `List HttpClient.Request`, oldest first, so an `expect!` can check that a mail has the right text, or that nothing was sent (`Sim.equal! [] (Sim.sentTo! Post url)`). A secret header shows its name and no value. It needs a host from v0.1.13 or newer.

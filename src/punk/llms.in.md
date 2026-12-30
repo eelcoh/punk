@@ -1787,12 +1787,12 @@ See `examples/text-module` and the skill `punk-text-module`.
 `platform = "browser"` makes a web page from the same `Element` + TEA app
 shape as the tui platform ([ADR 0027](docs/adr/0027-shared-element-ui-layer.md)):
 `init`, `update`, `view : Model -> Element Msg` and `subscriptions`, with
-`Platform.Element`, `Font`, `Background`, `Border`, `Events` and `Input`
-exactly as in the terminal. The app is built as WebAssembly; a fixed shim
+`Platform.Element`, `Font`, `Background`, `Border`, `Events`, `Input` and
+`Region` exactly as in the terminal. The app is built as WebAssembly; a fixed shim
 (`browser.mjs`) draws each frame into the DOM. There is no HTML in the
 language: text is always text, an `Element.id "count"` becomes the DOM id
-`punk-app-count`, and buttons, text inputs and checkboxes are real
-`<button>`, `<input>` and `<label for>` elements.
+`punk-app-count`, and buttons, text inputs, checkboxes and radio options are
+real `<button>`, `<input>` and `<label for>` elements.
 
 ```punk
 view : Model -> Element Msg
@@ -2203,16 +2203,35 @@ Border.title : Str -> Element.Attribute msg -- a title in the top of the frame
 Events.onClick, Events.onFocus, Events.onLoseFocus : msg -> Element.Attribute msg
 Events.onKey : (Tui.Key -> Maybe msg) -> Element.Attribute msg -- Nothing passes the key on
 Input.button : List (Element.Attribute msg) -> { onPress : Maybe msg, label : Element msg } -> Element msg
+Input.pressed : Bool -> Element.Attribute msg -- on Input.button: a button that is on or off
 Input.text : List (Element.Attribute msg) -> { onChange : Str -> msg, text : Str, placeholder : Maybe (Input.Placeholder msg), label : Input.Label msg } -> Element msg
 Input.multiline : List (Element.Attribute msg) -> { onChange : Str -> msg, text : Str, placeholder : Maybe (Input.Placeholder msg), label : Input.Label msg, spellcheck : Bool } -> Element msg
 Input.currentPassword, Input.newPassword : List (Element.Attribute msg) -> { onChange : Str -> msg, text : Str, placeholder : Maybe (Input.Placeholder msg), label : Input.Label msg, show : Bool } -> Element msg
 Input.numeric, Input.decimal : Element.Attribute msg -- on Input.text: a hint for a phone's keyboard; any text can still be typed
 Input.checkbox : List (Element.Attribute msg) -> { onChange : Bool -> msg, icon : Bool -> Element msg, checked : Bool, label : Input.Label msg } -> Element msg
 Input.defaultCheckbox : Bool -> Element msg
+Input.radio, Input.radioRow : List (Element.Attribute msg) -> { onChange : a -> msg, options : List (Input.Option a msg), selected : Maybe a, label : Input.Label msg } -> Element msg -- one of several, below or beside each other; `a` is any type with `==`
+Input.option : a -> Element msg -> Input.Option a msg
 Input.placeholder : List (Element.Attribute msg) -> Element msg -> Input.Placeholder msg
 Input.labelLeft, Input.labelRight, Input.labelAbove : List (Element.Attribute msg) -> Element msg -> Input.Label msg
 Input.labelHidden : Str -> Input.Label msg
+Region.mainContent, Region.navigation, Region.aside, Region.footer : Element.Attribute msg -- on an el, row, wrappedRow, column or paragraph
+Region.heading : Int -> Element.Attribute msg -- level 1 to 6, on the same elements; bold in the terminal, no size of its own
+Region.description : Str -> Element.Attribute msg -- a name for screen readers, on those, a button or a link
+Region.current : Element.Attribute msg -- on the link to the current step
 -- not as in elm-ui: with `labelAbove`, in the browser, `Element.height` on an input is the height of the label and the box together
+```
+
+`Input.pressed` and `Region.current` say what the model holds; they change
+nothing themselves. The terminal draws them as `[on]`/`[off]` and `> ` before
+the label; the browser tells a screen reader, and the look is up to the view:
+
+```punk
+Input.button
+    [ Input.pressed model.bold
+    , Background.color (if model.bold then blue else white)
+    ]
+    { onPress = Just BoldPressed, label = Element.text "Bold" }
 ```
 
 A tag with arguments is a function, as in Elm: `File.read path Loaded`, and
@@ -2224,12 +2243,17 @@ the view through its attributes. Focus belongs to the platform: Tab moves it
 through inputs and elements with `onClick` or `onKey`, Enter or Space presses
 a button, and a text input is edited where it is. `Input.multiline` keeps
 Enter (a new line) and Up and Down (except on its first and last line), and
-grows with its lines; a password shows a dot per character unless `show`. A key goes to the focused
-input, then to `Events.onKey` of the focused element and its ancestors, then
-to `Sub.onKey`; a key nothing uses doesn't reach `update`. A focusable
-`Element.inFront` overlay traps `Tab`/`BackTab` and makes background elements
-inert, restoring focus when closed; because unconsumed keys still reach
-`Sub.onKey`, guard global shortcuts while a dialog is open.
+grows with its lines; a password shows a dot per character unless `show`. A
+radio group is one stop for Tab, at the chosen option or else the first; the
+arrows choose the next or previous option, round the ends, and Space chooses
+the one with focus. `onChange` comes only for another value than `selected`.
+Give each option a value of its own (a custom type), and no controls inside. A
+key goes to the focused input, then to `Events.onKey` of the focused element
+and its ancestors, then to `Sub.onKey`; a key nothing uses doesn't reach
+`update`. A focusable `Element.inFront` overlay traps `Tab`/`BackTab` and
+makes background elements inert, restoring focus when closed; because
+unconsumed keys still reach `Sub.onKey`, guard global shortcuts while a dialog
+is open.
 Terminals honour `NO_COLOR` via `punk_tui::Colors::detect_env` (foreground and
 background colours reset when `NO_COLOR` is set and non-empty, while modifiers
 and reversed focus stay).

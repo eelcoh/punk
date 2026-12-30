@@ -60,6 +60,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.answer(200, "late")
         elif path == "/api/fail":
             self.answer(500, "broken")
+        elif path == "/api/busy":
+            expose = [("Access-Control-Expose-Headers", "Retry-After")] if "exposed" in self.path else []
+            self.answer(429, "busy", headers=[("Retry-After", "120"), *expose])
+        elif path == "/api/full":
+            self.answer(429, b"x" * (16 * 1024 * 1024), headers=[("X-Long", "y" * 60000)])
         elif path == "/api/bad":
             self.answer(200, '[{"oops": 1}]', "application/json")
         elif path == "/api/redirect":

@@ -964,8 +964,18 @@ pub fn types(e: *const t.Emitter, items: []const Item) Error!Types {
         .type_alias => |ta| if (ta.params.len == 0) try out.structural.put(a, ta.name, ta.ty),
         .raw => |raw| {
             const imp = t.Emitter.parseImport(raw) orelse continue;
-            const iface = e.modules.get(imp.alias) orelse continue;
             const list = imp.exposing orelse continue;
+            // A type with its module's name is the module itself in Roc,
+            // which goes by the import's alias
+            // (`import Platform.RemoteData as Remote exposing (RemoteData(..))`).
+            const own_type = t.Emitter.lastSegment(imp.module);
+            if (!std.mem.eql(u8, imp.alias, own_type) and e.isModuleType(imp, own_type)) {
+                var exposed = std.mem.tokenizeAny(u8, list, ", \t\r\n");
+                while (exposed.next()) |name| {
+                    if (std.mem.eql(u8, t.Emitter.withoutTags(name), own_type)) try out.roc.put(a, own_type, imp.alias);
+                }
+            }
+            const iface = e.modules.get(imp.alias) orelse continue;
             var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
             while (names.next()) |name| {
                 if (iface.tables.contains(name)) continue;
@@ -976,7 +986,7 @@ pub fn types(e: *const t.Emitter, items: []const Item) Error!Types {
                     try out.roc.put(a, name, try std.fmt.allocPrint(a, "{s}.{s}Alias", .{ imp.alias, own }));
                     continue;
                 };
-                if (iface.own_nested) |own| if (std.mem.eql(u8, if (std.mem.endsWith(u8, name, "(..)")) name[0 .. name.len - 4] else name, own)) {
+                if (iface.own_nested) |own| if (std.mem.eql(u8, t.Emitter.withoutTags(name), own)) {
                     try out.roc.put(a, own, try std.fmt.allocPrint(a, "{s}.{s}", .{ imp.alias, own }));
                 };
             }

@@ -7967,6 +7967,28 @@ test "a browser app's Storage needs storage = true (ADR 0030)" {
     try std.testing.expect(std.mem.find(u8, msg, "add 'storage = true' under [capabilities]") != null);
 }
 
+test "a type with its module's name, exposed under another alias" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const app =
+        \\module App exposing (main)
+        \\
+        \\import Grid as G exposing (Grid(..))
+        \\import Platform.RemoteData as Remote exposing (RemoteData(..))
+        \\
+        \\keep : RemoteData Str Grid -> RemoteData Str Grid
+        \\keep data =
+        \\    data
+        \\
+    ;
+    const grid = "module Grid exposing (Grid(..))\n\ntype Grid\n    = Grid Int\n";
+    const fs = Files{ .entries = &.{ .{ "b/punk.toml", "[app]\nplatform = \"browser\"\nmain = \"App.punk\"\n" }, .{ "b/App.punk", app }, .{ "b/Grid.punk", grid } } };
+    const out = try mod.toRocWith(arena.allocator(), "b/App.punk", app, .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read });
+    // The module is the type in Roc, and it goes by the alias.
+    try std.testing.expect(std.mem.find(u8, out, "import Grid as G\n") != null);
+    try std.testing.expect(std.mem.find(u8, out, "keep : Remote(Str, G) -> Remote(Str, G)\n") != null);
+}
+
 test "a browser app's Http: Elm's field and tag names, origins checked (ADR 0030)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

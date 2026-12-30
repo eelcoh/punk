@@ -1,7 +1,7 @@
 # ADR 0024: Query Pipelines as Typed Data, Rendered by the Platform
 
 - **Status**: Accepted (2026-12-11): direction fixed; work starts after the robust-API items
-- **Proposed amendment**: Composite table keys ([#572](https://github.com/eelcoh/punk/issues/572)); see [proposal](#proposed-amendment-composite-table-keys).
+- **Amended**: Composite table keys (accepted 2026-12-30, [#572](https://github.com/eelcoh/punk/issues/572)); see [amendment](#amendment-composite-table-keys).
 - **Context**: Query language (roadmap B, `src/punk/query.zig`), robust JSON API on Postgres **and** Mongo ([#19](https://github.com/eelcoh/punk/issues/19)), security model (`docs/security.md`, rules P303/P401–P405)
 - **Related**: [ADR 0023](0023-ambit-roc-platforms.md) (where the database capabilities live), [ADR 0017](0017-migration-history-and-schema-version-guard.md) (migrations), [ADR 0004](0004-deploy-capability-grants.md) (capability-derived grants)
 
@@ -164,11 +164,11 @@ Adopt **option C**, in two stages, **after** the current robust-API items.
   Mongo on Hermit); this ADR only fixes the direction.
 
 
-## Proposed amendment: composite table keys
+## Amendment: composite table keys
 
-- **Status**: Proposed (2026-12-30). Eelco must accept this amendment before implementation.
+- **Status**: Accepted 2026-12-30 by Eelco ([acceptance confirmation](https://github.com/eelcoh/punk/pull/649#issuecomment-8230299761)).
 - **Context**: [#572](https://github.com/eelcoh/punk/issues/572), [Direction](https://github.com/eelcoh/punk/issues/572#issuecomment-8155439656), [ADR-only Todo scope](https://github.com/eelcoh/punk/issues/572#issuecomment-8156056708).
-- **Scope**: A design proposal only. The accepted decisions above remain in force. No syntax, API or backend support described below is implemented by this document.
+- **Scope**: Design and implementation contract only. The accepted decisions above remain in force. No syntax, API or backend support described below is implemented by this document.
 
 ### Context and source audit
 
@@ -211,13 +211,13 @@ At main `c27b6ec0`:
 2. **Generate a surrogate id and add a separate uniqueness annotation.**
    Useful in other domains, but makes such tables carry an id it does not
    need and adds another declaration just to express its actual identity.
-3. **An ordered composite primary key and a named key record (proposed).**
+3. **An ordered composite primary key and a named key record (chosen).**
    Keep identity in its own typed columns. A record names the components
    at call sites; the compiler orders them by the table declaration.
 
-### Proposed decision
+### Decision
 
-Choose option 3, subject to Eelco's acceptance.
+Choose option 3.
 
 #### Declaration and types
 
@@ -241,9 +241,9 @@ closed set, and decode it back to the same enum. The compiler generates the
 CHECK set from the declaration; a migration adding a tag regenerates that
 constraint. No arbitrary string is an enum value. Imported enums follow resolved names, not textual guesses.
 Changing a key enum's storage names is a key-schema change. Numeric enum
-ordinals and application string casts are not part of this proposal.
+ordinals and application string casts are not part of this amendment.
 
-Illustrative proposed syntax:
+Illustrative syntax for the implementation:
 
 ```elm
 type alias Membership =
@@ -267,7 +267,7 @@ new replace/upsert behavior. No app-provided identity text enters a policy.
 
 #### Full-key queries
 
-Propose one pipeline step, `Db.byKey key table`, where `key` is a closed
+Specify one pipeline step, `Db.byKey key table`, where `key` is a closed
 record containing exactly the table's key fields with their declared types.
 It returns a filtered table query, so existing terminals determine the result:
 
@@ -341,7 +341,7 @@ prebuilt host even when the app has zero queries. Update native, Hermit,
 compiler renderer and simulation wiring together. Unsupported versions and
 invalid/missing metadata fail closed at startup with the existing P0502
 path. Keep manifest drift checking (P504), parameter bounds and exact-IR cache
-lookup. Update `docs/query-ir.md` with the implementation, not this proposal.
+lookup. Update `docs/query-ir.md` with the implementation, not this ADR-only change.
 
 #### Migrations and existing applications
 
@@ -404,12 +404,12 @@ but adds schema/host version coordination and enum storage work. It does not
 add joins on key records, foreign-key syntax, arbitrary unique constraints,
 UUID casts in policies, Mongo policy enforcement or automatic rekeying.
 
-Implementation remains future work on #572 after Eelco accepts the amendment
-and Claude schedules it. The ADR PR is `Part of #572`, not its closure. Read
+Eelco accepted the amendment on 2026-12-30. Implementation remains future
+work on #572 when Claude schedules it. The ADR PR is `Part of #572`, not its closure. Read
 the final accepted text and current open-PR ownership before touching shared
 compiler, CHANGELOG, reference or recipe files.
 
-- [ ] Claude reviews this proposal and Eelco accepts it.
+- [x] Claude reviewed the amendment and Eelco accepted it (2026-12-30).
 - [ ] Compiler/golden tests cover ordered two/three-component keys, imported nominal/enum types, record field reordering, all P401/P402/P403 cases, immutable components and optional left-joined rows.
 - [ ] Real Postgres tests cover full-key get/update/delete, independent groups/members, duplicate and concurrent insert, insertIfNew, and policies without idText (no cross-member insert/read/update/delete).
 - [ ] Migration tests cover old history byte preservation and no-op regeneration; key changes refused without `migrate`, successful with it, and failing atomically on violating rows; identity-preserving renames, generated enum CHECK updates, unchanged non-key migrations and interrupted/conflicting publication.

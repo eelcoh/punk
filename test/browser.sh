@@ -108,7 +108,7 @@ ui() {
     if grep -q '^clock = true' "test/ui/$1/punk.toml"; then printf '\n[capabilities]\nclock = true\n' >> "$work/ui-$1/punk.toml"; fi
     (cd "$work/ui-$1" && "$punk" build > "$work/ui-$1.log" 2>&1) || fail "punk build of test/ui/$1 as a browser app failed: $(cat "$work/ui-$1.log")"
 }
-for app in inputs radio nested-edit layout text-inputs time styling; do
+for app in inputs radio region nested-edit layout text-inputs time styling; do
     ui "$app"
 done
 
@@ -127,7 +127,7 @@ cp "$work/root-height/build/app.wasm" "$site/root-height.wasm"
 grep -q 'storage: "punk:storage:"' "$work/storage/build/start.mjs" || fail "the storage fixture's start.mjs doesn't pass its prefix"
 grep -q "storage: null" "$work/counter/build/start.mjs" || fail "an app without storage = true gets a prefix in start.mjs"
 cp "$work/form/build/app.wasm" "$site/form.wasm"
-for app in inputs radio nested-edit layout text-inputs time styling; do
+for app in inputs radio region nested-edit layout text-inputs time styling; do
     cp "$work/ui-$app/build/app.wasm" "$site/ui-$app.wasm"
 done
 cp test/browser/page.html test/browser/check.mjs "$site/"
@@ -220,7 +220,7 @@ case "$verdict" in
     *) fail "an inline <style> should be a style-src violation: $verdict" ;;
 esac
 
-for suite in basic form reorder dialogs inputs radio nested-edit layout text-inputs styling storage markdown root-height viewport; do
+for suite in basic form reorder dialogs inputs radio region nested-edit layout text-inputs styling storage markdown root-height viewport; do
     verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/page.html?suite=$suite" "$work/profile-$suite" 2> "$work/console.log") ||
         fail "$suite: $verdict
 $(cat "$work/console.log")"
@@ -248,4 +248,4 @@ verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/http-app/i
     fail "http: $verdict
 $(cat "$work/console.log")"
 size=$(wc -c < "$work/counter/build/app.wasm")
-echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, radio groups, nested-edit, layout, text-inputs, styling and time, HTTP requests, fragment routes and scrolling, the size of the window, storage, the clipboard, the app's own fonts, links and images, Markdown, the bookshelf example, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"
+echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, radio groups, states and regions, nested-edit, layout, text-inputs, styling and time, HTTP requests, fragment routes and scrolling, the size of the window, storage, the clipboard, the app's own fonts, links and images, Markdown, the bookshelf example, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"

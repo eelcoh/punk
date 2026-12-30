@@ -7,6 +7,8 @@
 // - radio: test/ui/radio, the same app as the tui platform's radio groups,
 //   with real key presses and clicks, and what the browser tells a screen
 //   reader (#646);
+// - region: test/ui/region, buttons that are on or off, the current step,
+//   and the parts and headings of a page (#647);
 // - inputs, nested-edit, layout: the conformance fixtures in test/ui, the
 //   same apps the tui platform's tests drive, with the behaviour those
 //   tests check (focus, keys, dialogs) checked here with real key presses;
@@ -67,7 +69,7 @@ window.__punkAccessible = (id, nodes) => {
   treeWaiting.get(id)?.(nodes);
   treeWaiting.delete(id);
 };
-/** The browser's accessibility tree, read by run.mjs: `{ role, name, checked }` per element. */
+/** The browser's accessibility tree, read by run.mjs: `{ role, name, checked, pressed, level }` per element. */
 function accessible() {
   const id = treeSerial++;
   return new Promise((resolve) => {
@@ -894,6 +896,15 @@ function frames() {
   refuses(() => build([n(14, 2, 1), label, n(15, 1, 2), label], [a(70, -1), a(71, -1), a(62, 0)]), "an option with handler -1");
   refuses(() => build([{ ...label, attrs: 1 }], [a(70, -1)]), "the tag of a group on a text");
   refuses(() => build([n(16, 0, 0)], []), "an unknown kind");
+  // `Input.pressed` and `Region` (#647), with values they can't have.
+  for (const kind of [1, 6]) {
+    for (const good of [a(72, 0), a(72, 1), a(73, 1), a(74, 1), a(74, 4), a(74, 5, 1), a(74, 5, 6), a(75, 0)]) {
+      try { build([n(kind, 1, 1), label], [good]); } catch (e) { failures.push(`attribute ${good.tag} ${good.a} ${good.b} on kind ${kind}: ${e.message}`); }
+    }
+    for (const wrong of [a(72, 2), a(72, -1), a(72, 1, 1), a(73, 0), a(73, 2), a(74, 0), a(74, 6), a(74, 1, 1), a(74, 5), a(74, 5, 7)]) {
+      refuses(() => build([n(kind, 1, 1), label], [wrong]), `attribute ${wrong.tag} with ${wrong.a} and ${wrong.b} on kind ${kind}`);
+    }
+  }
   refused = false;
   try { read(new TextEncoder().encode("punk-browser 3 1 4 1 1 0 0 0 0 0 0 5 0 0 9:x")); } catch { refused = true; }
   expect(refused, "a text longer than the step is refused");
@@ -1006,6 +1017,77 @@ async function radio() {
   await start(fetch("ui-radio.wasm"), other);
   is([...root.querySelectorAll(":checked")].length, 2, "another app doesn't take the marks away");
   app.stop();
+}
+
+async function region() {
+  const warnings = [];
+  const { warn } = console;
+  console.warn = (...args) => warnings.push(args.join(" "));
+  await start(fetch("ui-region.wasm"), document.getElementById("app"));
+  const is = (got, want, what) => expect(got === want, `${what}: ${got}, not ${want}`);
+  const says = (id) => ["role", "aria-level", "aria-label", "aria-pressed", "aria-current"]
+    .filter((name) => $(id).hasAttribute(name)).map((name) => `${name}=${$(id).getAttribute(name)}`).join(" ");
+  const hostile = '"><img src=x onerror=alert(1)> role=button';
+  const steps = () => [1, 2, 3].map((n) => $(`step${n}`).getAttribute("aria-current") ?? "-").join(" ");
+  // What a screen reader gets: the parts, the headings with their level, the buttons with their state.
+  const parts = ["navigation", "main", "complementary", "contentinfo", "heading", "button", "link"];
+  const tree = async () => (await accessible()).filter((n) => parts.includes(n.role)).map((n) => {
+    const state = n.pressed === null ? "" : n.pressed === "true" ? " on" : " off";
+    return `${n.role}${n.level ?? ""}[${n.name}]${state}`;
+  });
+  const all = [
+    "navigation[Steps]", "link[Cart]", "link[Address]", "link[支付]",
+    "main[]", "heading1[Your order]", "button[Bold] off", "button[Locked] on", "button[Close]", "heading3[Notes for us]",
+    `complementary[${hostile}]`, "contentinfo[]", "button[Plain]", "heading2[Light]", "link[Cart]",
+  ];
+  is((await tree()).join(), all.join(), "the accessibility tree");
+  const elements = () => ["steps", "main", "title", "aside", "footer", "bold", "step1"].map((id) => $(id));
+  const before = elements();
+  is(says("bold"), "aria-pressed=false", "a button that is off");
+  is(says("locked"), "aria-pressed=true", "of two states the last counts, also without onPress");
+  is(says("icon"), "aria-label=Close", "a button that isn't one to switch");
+  is(says("footer"), "role=contentinfo", "of two regions the last counts");
+  is(says("aside"), `role=complementary aria-label=${hostile}`, "a name is text");
+  is(document.querySelectorAll("img").length, 0, "no markup from a name");
+  is(steps(), "step - -", "the current step");
+  // A press: the app changes the state, and the focus stays.
+  $("bold").focus();
+  await press("Space");
+  is(`${says("bold")} ${$("msgs").textContent}`, "aria-pressed=true bold 1", "Space switches it on");
+  await press("Enter");
+  is(`${says("bold")} ${$("msgs").textContent}`, "aria-pressed=false bold 2", "Enter switches it off");
+  $("locked").click();
+  is(`${says("locked")} ${$("msgs").textContent}`, "aria-pressed=true bold 2", "without onPress a click does nothing");
+  await press("s");
+  is(steps(), "- step -", "the next step");
+  await press("s", "x");
+  is(steps(), "- - -", "no current step");
+  // Levels outside 1 to 6 stay within them.
+  await press("h");
+  is(says("title"), "role=heading aria-level=4", "a level from the model");
+  await press("h", "h");
+  is(says("title"), "role=heading aria-level=6", "at most 6");
+  await press("l", "l", "l", "l");
+  is(says("title"), "role=heading aria-level=1", "at least 1");
+  // Taken away on the same elements, nothing stays behind.
+  await press("t", "r");
+  is(["steps", "main", "title", "sub", "aside", "footer", "bold", "locked", "icon"].map(says).join(""), "", "nothing left");
+  is((await tree()).join(), "link[Cart],link[Address],link[支付],button[Bold],button[Locked],button[✕],button[Plain],heading2[Light],link[Cart]", "the accessibility tree without them");
+  expect(elements().every((el, k) => el === before[k]), "the elements stay the same");
+  is(document.activeElement, $("bold"), "and so does the focus");
+  await press("t", "r");
+  is(says("aside"), `role=complementary aria-label=${hostile}`, "and back again");
+  is(says("bold"), "aria-pressed=false", "the state too");
+  // On an element they say nothing about, they are left out, with one warning each.
+  const input = $("name");
+  is(["name", "plain"].map(says).join(""), "", "left out");
+  is(says("light"), "role=heading aria-level=2", "a state on a heading is left out, the heading stays");
+  is(input.labels[0].textContent, "Name", "an input keeps its label");
+  expect((await accessible()).some((n) => n.role === "radiogroup" && n.name === "Size"), "a radio group keeps its name");
+  is($("inline").getAttribute("aria-current"), "step", "a link in a paragraph");
+  is(warnings.filter((w) => w.includes("says nothing about")).length, 4, "one warning for each attribute");
+  is(warnings.length, 4, "no other warnings");
+  console.warn = warn;
 }
 
 async function inputs() {
@@ -1218,6 +1300,8 @@ try {
     await inputs();
   } else if (suite === "radio") {
     await radio();
+  } else if (suite === "region") {
+    await region();
   } else if (suite === "nested-edit") {
     await nestedEdit();
   } else if (suite === "form") {

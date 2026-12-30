@@ -14,6 +14,7 @@ import Platform.Font as Font
 import Platform.Http as Http
 import Platform.Input as Input
 import Platform.Nav as Nav
+import Platform.Region as Region
 import Platform.RemoteData as RemoteData exposing (RemoteData(..), WebData)
 import Platform.Storage as Storage
 import Platform.Sub as Sub
@@ -247,11 +248,17 @@ isShown shown read b =
 view : Model -> Element Msg
 view model =
     Element.column
-        [ Element.spacing 16
+        [ Region.mainContent
+        , Element.spacing 16
         , Element.padding 24
         , Element.width Element.fill
         ]
-        [ Element.el [Font.bold, Font.size 24] (Element.text "Bookshelf")
+        [ Element.el
+            [ Region.heading 1
+            , Font.bold
+            , Font.size 24
+            ]
+            (Element.text "Bookshelf")
         , case model.page of
             Shelf ->
                 shelf model
@@ -338,7 +345,11 @@ bookPage model =
 
             Success d ->
                 Element.column [Element.spacing 8, Element.id "details"]
-                    [ Element.el [Font.bold] (Element.text d.book.title)
+                    [ Element.el
+                        [ Region.heading 2
+                        , Font.bold
+                        ]
+                        (Element.text d.book.title)
                     , Element.text
                         (d.book.author ++ ", " ++ String.fromInt d.year)
                     , Element.paragraph [] [Element.text d.summary]

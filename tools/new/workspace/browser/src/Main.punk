@@ -8,6 +8,7 @@ import Platform.Element as Element
 import Platform.Font as Font
 import Platform.Http as Http
 import Platform.Input as Input
+import Platform.Region as Region
 import Platform.RemoteData as RemoteData exposing (WebData)
 import Platform.Sub as Sub
 
@@ -96,7 +97,12 @@ view model =
         , Element.spacing 12
         , Element.width (Element.maximum 480 Element.fill)
         ]
-        [ Element.el [Font.bold, Font.size 20] (Element.text "Netherlands - France")
+        [ Element.el
+            [ Region.heading 1
+            , Font.bold
+            , Font.size 20
+            ]
+            (Element.text "Netherlands - France")
         , score "home" "Netherlands" model.home HomeChanged
         , score "away" "France" model.away AwayChanged
         , Input.button

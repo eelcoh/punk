@@ -21,7 +21,7 @@ headless Chrome.
    and `src/Main.punk` with `module Main exposing (Model, Msg, main)` and
    `main = { init = init, update = update, view = view, subscriptions = subscriptions }`.
    Import what you use with `as`: `import Platform.Element as Element`,
-   `Platform.Font`, `Background`, `Border`, `Events`, `Input`, `Cmd`, `Sub`.
+   `Platform.Font`, `Background`, `Border`, `Events`, `Input`, `Region`, `Cmd`, `Sub`.
 2. **Domain first.** Keep the model and its rules in modules that know
    nothing about the platform, with `expect`s, so a tui or cli app can
    share them.
@@ -45,6 +45,13 @@ headless Chrome.
    its keyboard of digits; the number is still text, so parse it with
    `String.toInt`. Give each control a label;
    `Input.labelHidden "..."` when it must not show.
+   For screen readers, put `Region.mainContent` on the column with the
+   content, `Region.navigation` on a row of links, and `Region.heading 1`
+   (to 6) on the `Element.el` of each heading; the size is still yours
+   (`Font.size`). A button that is on or off has `Input.pressed model.bold`
+   and a label that stays the same, a button with only an icon has
+   `Region.description "Close"`, and the link to the current step
+   `Region.current`. None of these change the look.
 4. **Ids.** `Element.id "save"` is `punk-app-save` in the DOM; only
    `[A-Za-z0-9_-]` is kept. `Cmd.focus "save"` and tests use the short name.
    Give the items of a list that changes order an id each: an item with

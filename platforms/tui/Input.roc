@@ -33,6 +33,13 @@ Input := [].{
         Element.node(6, List.concat(attrs, events), [b.label], "")
     }
 
+    ## On a button that switches something: whether it is on now. A screen
+    ## reader says so, and the terminal draws `[on]` or `[off]` before the
+    ## label, so keep the label the same ("Bold"). It is only what the button
+    ## shows: the model changes it, on `onPress`. Not in elm-ui.
+    pressed : Bool -> Element.Attribute(msg)
+    pressed = |on| Element.attribute(72, if on 1 else 0, 0, "")
+
     ## A line of text to edit. Every change is a message with the new text;
     ## the model keeps it and gives it back as `text`.
     text : { label : Input.Label(msg), on_change : Str -> msg, placeholder : [Just(Input.Placeholder(msg)), Nothing], text : Str }, List(Element.Attribute(msg)) -> Element(msg)

@@ -112,6 +112,10 @@ page draws the browser's own radio buttons, so Tab enters the group, the
 arrows choose, and a screen reader says what the choice is about: the label,
 also when it is hidden.
 
+`Region.mainContent` and `Region.heading` change nothing you see. They tell a
+screen reader what the page is about and which headings it has, so that its
+user can go straight there.
+
 ## Tests
 
 ```punk

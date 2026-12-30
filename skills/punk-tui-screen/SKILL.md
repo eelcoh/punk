@@ -67,7 +67,10 @@ models.
    checkbox `Input.checkbox`, and a choice of one `Input.radio` (or
    `Input.radioRow`) with an `Input.option value (Element.text "...")` per
    choice: one stop for Tab, and the arrows choose, so they don't reach
-   `Events.onKey` or `Sub.onKey`. `Input.multiline` takes several lines (Enter
+   `Events.onKey` or `Sub.onKey`. A button that is on or off has
+   `Input.pressed model.bold`, drawn as `[on]` or `[off]` before its label,
+   the link to the current step `Region.current` (`> `), and a heading
+   `Region.heading 1` (bold). `Input.multiline` takes several lines (Enter
    is a new line there, so submit with a button or a Ctrl key), and
    `Input.currentPassword`/`Input.newPassword` show dots unless `show`.
    Times on the wall come from `Time.here GotZone` (with `clock = true`)

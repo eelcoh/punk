@@ -39,7 +39,7 @@ Models in this repository:
        them as `Main` does; keep `Model` and `Msg` in `Main`, and check the
        whole app with `punk check --json ui/src/Main.punk`.
      - Express screens as a tag union (`type Screen = ...`) rendered with
-       `Element`, `Font`, `Background`, `Border`, `Events`, and `Input` (no
+       `Element`, `Font`, `Background`, `Border`, `Events`, `Input` and `Region` (no
        local `.roc` files).
      - Use `Element.table` / `Element.indexedTable` with `shrink`, `px`,
        `fill`, and `fillPortion` columns for aligned lists (header stays pinned

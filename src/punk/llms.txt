@@ -1788,8 +1788,8 @@ See `examples/text-module` and the skill `punk-text-module`.
 `platform = "browser"` makes a web page from the same `Element` + TEA app
 shape as the tui platform ([ADR 0027](docs/adr/0027-shared-element-ui-layer.md)):
 `init`, `update`, `view : Model -> Element Msg` and `subscriptions`, with
-`Platform.Element`, `Font`, `Background`, `Border`, `Events` and `Input`
-exactly as in the terminal. The app is built as WebAssembly; a fixed shim
+`Platform.Element`, `Font`, `Background`, `Border`, `Events`, `Input` and
+`Region` exactly as in the terminal. The app is built as WebAssembly; a fixed shim
 (`browser.mjs`) draws each frame into the DOM. There is no HTML in the
 language: text is always text, an `Element.id "count"` becomes the DOM id
 `punk-app-count`, and buttons, text inputs, checkboxes and radio options are
@@ -2204,6 +2204,7 @@ Border.title : Str -> Element.Attribute msg -- a title in the top of the frame
 Events.onClick, Events.onFocus, Events.onLoseFocus : msg -> Element.Attribute msg
 Events.onKey : (Tui.Key -> Maybe msg) -> Element.Attribute msg -- Nothing passes the key on
 Input.button : List (Element.Attribute msg) -> { onPress : Maybe msg, label : Element msg } -> Element msg
+Input.pressed : Bool -> Element.Attribute msg -- on Input.button: a button that is on or off
 Input.text : List (Element.Attribute msg) -> { onChange : Str -> msg, text : Str, placeholder : Maybe (Input.Placeholder msg), label : Input.Label msg } -> Element msg
 Input.multiline : List (Element.Attribute msg) -> { onChange : Str -> msg, text : Str, placeholder : Maybe (Input.Placeholder msg), label : Input.Label msg, spellcheck : Bool } -> Element msg
 Input.currentPassword, Input.newPassword : List (Element.Attribute msg) -> { onChange : Str -> msg, text : Str, placeholder : Maybe (Input.Placeholder msg), label : Input.Label msg, show : Bool } -> Element msg
@@ -2215,7 +2216,23 @@ Input.option : a -> Element msg -> Input.Option a msg
 Input.placeholder : List (Element.Attribute msg) -> Element msg -> Input.Placeholder msg
 Input.labelLeft, Input.labelRight, Input.labelAbove : List (Element.Attribute msg) -> Element msg -> Input.Label msg
 Input.labelHidden : Str -> Input.Label msg
+Region.mainContent, Region.navigation, Region.aside, Region.footer : Element.Attribute msg -- on an el, row, wrappedRow, column or paragraph
+Region.heading : Int -> Element.Attribute msg -- level 1 to 6, on the same elements; bold in the terminal, no size of its own
+Region.description : Str -> Element.Attribute msg -- a name for screen readers, on those, a button or a link
+Region.current : Element.Attribute msg -- on the link to the current step
 -- not as in elm-ui: with `labelAbove`, in the browser, `Element.height` on an input is the height of the label and the box together
+```
+
+`Input.pressed` and `Region.current` say what the model holds; they change
+nothing themselves. The terminal draws them as `[on]`/`[off]` and `> ` before
+the label; the browser tells a screen reader, and the look is up to the view:
+
+```punk
+Input.button
+    [ Input.pressed model.bold
+    , Background.color (if model.bold then blue else white)
+    ]
+    { onPress = Just BoldPressed, label = Element.text "Bold" }
 ```
 
 A tag with arguments is a function, as in Elm: `File.read path Loaded`, and

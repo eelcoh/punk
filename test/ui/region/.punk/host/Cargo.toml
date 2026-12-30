@@ -1,0 +1,30 @@
+[package]
+name = "punk-ui-region"
+description = "The region fixture of the Element conformance suite (ADR 0027), on the tui platform."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "punk-ui-region"
+path = "src/main.rs"
+
+# ambit, pinned to the same commit as platforms/tui/host.
+[dependencies]
+ambit-caps = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
+ambit-caps-native = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
+ambit-tui-native = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
+punk-tui = { path = "../../../../../platforms/tui/host" }
+
+[dev-dependencies]
+ambit-caps-sim = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
+ambit-tui = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
+ambit-tui-sim = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee28acfd9083d9f12b1af037612c3b" }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true

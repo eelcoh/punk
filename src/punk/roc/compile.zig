@@ -31,7 +31,14 @@ pub fn run(arena: Allocator, io: std.Io, compiler: []const u8, args: []const []c
 }
 
 /// `run`, with another place for what the compiler writes to stdout.
-pub fn runWith(arena: Allocator, io: std.Io, compiler: []const u8, args: []const []const u8, env: *const std.process.Environ.Map, stdout: std.process.SpawnOptions.StdIo) !u8 {
+pub fn runWith(arena: Allocator, io: std.Io, compiler: []const u8, args: []const []const u8, own_env: *const std.process.Environ.Map, stdout: std.process.SpawnOptions.StdIo) !u8 {
+    var test_env: std.process.Environ.Map = undefined;
+    const env = if (args.len > 0 and std.mem.eql(u8, args[0], "test")) env: {
+        // Without it the tests of the libraries would run too (vfs.zig).
+        test_env = try own_env.clone(arena);
+        try test_env.put("PUNK_COMMAND", "test");
+        break :env &test_env;
+    } else own_env;
     const stderr = std.Io.File.stderr();
     const errors_check = try errorsCheck(arena, compiler, args);
     const hold = errors_check != null and !(stderr.isTty(io) catch false);

@@ -293,6 +293,14 @@ pub fn vfsRoot(
     return null;
 }
 
+/// The folder of the project the module at `path` belongs to: that of the
+/// nearest `punk.toml`, canonical. A library of a workspace, or a package
+/// next to the app, has its own. Null without a `punk.toml`.
+pub fn folderOf(arena: std.mem.Allocator, path: []const u8, reader: mod.Reader) std.mem.Allocator.Error!?[]const u8 {
+    const found = mod.nearestManifest(reader, arena, std.fs.path.dirname(path) orelse ".") orelse return null;
+    return try workspace.canonicalize(arena, found.dir, reader);
+}
+
 /// Whether the VFS must refuse `path` because it sits strictly above
 /// `project_root` (#627). Pass `is_dir = true` when `path` itself is a
 /// directory (so sibling directories like `/work/pkg` are not mistaken for
@@ -444,4 +452,16 @@ test "vfs boundary refuses paths above project root for standalone and workspace
     const single_root = (try vfsRoot(a, "/work/app/demo.punk", single.files[0].content, single.reader())).?;
     try std.testing.expectEqualStrings("/work/app", single_root);
     try std.testing.expect(try vfsPathAboveRoot(a, "/work/main.roc", single_root, false, single.reader()));
+
+    // 4. The project whose tests a module's `expect`s are (#580): the member,
+    // not the workspace, and a package next to an app has its own.
+    try std.testing.expectEqualStrings("/m", (try folderOf(a, "/m/src/Deep/Main.punk", (MemFs{ .files = &.{
+        .{ .path = "/m/punk.toml", .content = "[app]\nplatform = \"cli\"\n" },
+    } }).reader())).?);
+    const members = MemFs{ .files = &.{
+        .{ .path = "/w/punk.toml", .content = "[workspace]\npunk = \"dev\"\n" },
+        .{ .path = "/w/libs/contract/punk.toml", .content = "[package]\nexposes = [\"A\"]\n" },
+    } };
+    try std.testing.expectEqualStrings("/w/libs/contract", (try folderOf(a, "/w/libs/contract/src/A.punk", members.reader())).?);
+    try std.testing.expect(try folderOf(a, "/work/app/demo.punk", single.reader()) == null);
 }

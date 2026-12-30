@@ -2,7 +2,7 @@
 
 - **Status**: Accepted (2026-12-25)
 - **Amended**: The size of the window (accepted 2026-12-29, [#604](https://github.com/eelcoh/punk/issues/604)), see [Amendment: the size of the window](#amendment-the-size-of-the-window)
-- **Amendment proposed**: Text for the clipboard (2026-12-30, [#610](https://github.com/eelcoh/punk/issues/610)), see [Amendment: text for the clipboard](#amendment-text-for-the-clipboard)
+- **Amended**: Text for the clipboard (accepted 2026-12-30, [#610](https://github.com/eelcoh/punk/issues/610)), see [Amendment: text for the clipboard](#amendment-text-for-the-clipboard)
 - **Context**: [#363](https://github.com/eelcoh/punk/issues/363) (this ADR), [#297](https://github.com/eelcoh/punk/issues/297) (the browser platform), the voetbalpool port (gap inventory, 2026-12-22)
 - **Related**: [ADR 0007](0007-browser-webassembly.md) (the browser platform and its capabilities), [ADR 0027](0027-shared-element-ui-layer.md) (`Element` + TEA, the web injection rules), [ADR 0028](0028-tui-host-commands-and-jobs.md) (typed host commands, with the encoder and decoder written in punk), [ADR 0025](0025-request-needs-and-middleware.md) (platforms don't depend on the `json` package), [ADR 0004](0004-deploy-capability-grants.md) (capabilities derived from the program)
 
@@ -396,7 +396,7 @@ view model =
 
 ## Amendment: text for the clipboard
 
-- **Status**: Proposed 2026-12-30 ([#610](https://github.com/eelcoh/punk/issues/610))
+- **Status**: Accepted 2026-12-30 by Eelco ([#610](https://github.com/eelcoh/punk/issues/610), [#651](https://github.com/eelcoh/punk/pull/651))
 
 ### Problem
 

@@ -1306,6 +1306,7 @@ pub const Block = struct {
 pub const Stmt = struct {
     comments: []const []const u8,
     blank_before: bool,
+    at: []const u8 = "",
     kind: union(enum) {
         def: struct { pat: *Pattern, body: *Block },
         anno: struct { name: []const u8, ty: *Type },
@@ -1356,6 +1357,7 @@ pub const ExpectFx = struct { name: *Expr, body: *Block, index: u32, line: u32, 
 pub const Item = struct {
     comments: []const []const u8,
     blank_before: bool,
+    at: []const u8 = "",
     kind: union(enum) {
         raw: []const u8,
         anno: struct { name: []const u8, ty: *Type },
@@ -1488,7 +1490,7 @@ pub const Parser = struct {
             if (t.col != 1) return p.errAt(t, "top-level definitions must start at column 1", .{});
             p.stmt_start = p.pos;
             const kind = try p.parseItemKind();
-            try items.append(p.a, .{ .comments = t.comments, .blank_before = t.blank_before, .kind = kind });
+            try items.append(p.a, .{ .comments = t.comments, .blank_before = t.blank_before, .at = t.text, .kind = kind });
             const n = p.tok();
             if (n.tag != .eof and !(n.first_on_line and n.col == 1)) {
                 return p.errAt(n, "unexpected '{s}'", .{describe(n)});
@@ -1734,6 +1736,7 @@ pub const Parser = struct {
             try stmts.append(p.a, .{
                 .comments = first.comments,
                 .blank_before = first.blank_before and stmts.items.len > 0,
+                .at = first.text,
                 .kind = kind,
             });
             const n = p.tok();
@@ -3336,7 +3339,8 @@ pub const Emitter = struct {
                 .expect => |b| if (if (e.resolver) |r| r.tests else true) {
                     e.test_depth += 1;
                     defer e.test_depth -= 1;
-                    try e.w("expect ");
+                    try e.wFrom(item.at, "expect");
+                    try e.w(" ");
                     try e.emitBody(b);
                 },
                 // The platform runs it, through `punk__expects` (emitExpects).
@@ -3795,7 +3799,8 @@ pub const Emitter = struct {
             .expect => |b| {
                 e.test_depth += 1;
                 defer e.test_depth -= 1;
-                try e.w("expect ");
+                try e.wFrom(s.at, "expect");
+                try e.w(" ");
                 try e.emitBody(b);
             },
             .expr => |x| try e.emitExpr(x),

@@ -4239,6 +4239,7 @@ test {
     _ = @import("fix_cli.zig");
     _ = @import("project_cli.zig");
     _ = @import("roc/compile.zig");
+    _ = @import("roc/test_report.zig");
     _ = @import("repl.zig");
     _ = @import("repl_cli.zig");
     _ = @import("stdlib.zig");

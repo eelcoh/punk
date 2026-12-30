@@ -124,6 +124,13 @@ view model =
   is `D.parse decoder` from the `json` package. The app's server and its
   browser app share their decoders. `Http.expectString toMsg` and
   `Http.expectWhatever toMsg` (a `WebData {}`) cover the rest.
+- `Http.expectStringResponse toMsg toResult` is Elm's, for an app that needs
+  the headers or its own error type
+  ([#611](https://github.com/eelcoh/punk/issues/611)): `toResult` takes a
+  `Http.Response Str` (Elm's cases, with `NotAllowed_` and `BadBody_` as in
+  `Http.Error`), and `toMsg` gets a `RemoteData x a`, as the others do. A
+  page on another origin only sees the headers that the server names in
+  `Access-Control-Expose-Headers`, and a few safe ones.
 - `Http.Error = BadUrl Str | NotAllowed Str | Timeout | NetworkError |
   BadStatus Int Str | BadBody Str`. `BadUrl` is a URL that doesn't parse.
   `NotAllowed` is a request the platform refused before sending anything,

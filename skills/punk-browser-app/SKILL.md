@@ -63,7 +63,8 @@ headless Chrome.
    send, and `case` on all four states in the view:
    `Http.get { url = "/api/items", expect = Http.expectJson GotItems (D.parse decoder) }`.
    `Http.post` and `Http.request` (method, headers, body, timeout) work the
-   same; `Http.errorText err` is a sentence to show. List every origin the
+   same; `Http.errorText err` is a sentence to show. `Http.expectStringResponse`
+   gives the whole answer, with its headers (`Retry-After`). List every origin the
    page calls under `[capabilities.http] allow = ["self", "https://api.example.com"]`
    (`"self"` is the page's own; `http:` only for localhost). Not in Elm:
    the answer is `WebData a`, not a `Result`; `expectJson` takes

@@ -273,6 +273,18 @@ async function http() {
   // Method, body, its type and headers arrive; no cookie or referrer is sent.
   await run(`${other}/api/echo`, "put", (t) => t === "ok PUT text/plain yes Bearer abc None None hello, ünïcode");
   await run("/api/fail", "text", (t) => t.startsWith("failed BadStatus 500 broken: The server answered with status 500."));
+  // The headers of an answer that failed, and of one that worked.
+  await run("/api/busy", "wait", (t) => t === "wait 120 busy", "limit");
+  await run("/api/text", "wait", (t) => t === `ok hello, 200 OK, text/plain; charset=utf-8, ${location.origin}/api/text`, "limit");
+  // From another origin only the headers it exposes.
+  await run(`${other}/api/busy`, "wait", (t) => t === "wait ? busy", "limit");
+  await run(`${other}/api/busy?exposed`, "wait", (t) => t === "wait 120 busy", "limit");
+  await run("/api/redirect", "wait", (t) => t === "no answer: NetworkError_", "limit");
+  await run("http://[", "wait", (t) => t === "no answer: BadUrl_ http://[", "limit");
+  await run("/api/big", "wait", (t) => t === "no answer: BadBody_ body over 16 MiB", "limit");
+  await run(`${denied}/api/text?refused`, "wait", (t) => t === `no answer: NotAllowed_ origin ${denied}`, "limit");
+  // A header can be long, and a body at the limit still arrives with it.
+  await run("/api/full", "wait", (t) => t === "wait 60000 16777216", "limit");
   await run("/api/bad", "json", (t) => t.startsWith("failed BadBody ") && t.includes("name"), "items");
   await run("/api/slow", "slow", (t) => t.startsWith("failed Timeout"));
   await run("/api/redirect", "text", (t) => t.startsWith("failed NetworkError"));
@@ -763,7 +775,7 @@ function frames() {
   try { build([{ kind: 1, size: 2, attrs: 0, text: "", bytes: 0 }, { kind: 5, size: 0, attrs: 0, text: "", bytes: 0 }, { kind: 5, size: 0, attrs: 0, text: "", bytes: 0 }], []); } catch { refused = true; }
   expect(refused, "an el with two children is refused");
   refused = false;
-  try { read(new TextEncoder().encode("punk-browser 2 1 4 1 1 0 0 0 0 0 0 5 0 0 9:x")); } catch { refused = true; }
+  try { read(new TextEncoder().encode("punk-browser 3 1 4 1 1 0 0 0 0 0 0 5 0 0 9:x")); } catch { refused = true; }
   expect(refused, "a text longer than the step is refused");
 }
 

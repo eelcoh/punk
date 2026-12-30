@@ -343,73 +343,32 @@ the raw request path.
 
 ## Acceptance criteria for #331 implementation
 
-- [x] This ADR is accepted by Eelco.
-- [x] `[telemetry] otlp = true` in `punk.toml` writes `"telemetry": "otlp"` to
+- [ ] This ADR is accepted by Eelco.
+- [ ] `[telemetry] otlp = true` in `punk.toml` writes `"telemetry": "otlp"` to
       `capabilities.json` (surfaced in `punk review`) and turns on the `otel`
       feature in the generated host.
-- [x] With `OTEL_EXPORTER_OTLP_ENDPOINT` set, a request running a Postgres
+- [ ] With `OTEL_EXPORTER_OTLP_ENDPOINT` set, a request running a Postgres
       query produces a correlated trace (request span + query child span) in a
       tiny CI OTLP/HTTP JSON receiver.
-- [x] **Real-collector conformance job in CI:** sends traces and metrics from a
+- [ ] **Real-collector conformance job in CI:** sends traces and metrics from a
       running server to the official OpenTelemetry Collector (pinned container
       image, `debug` exporter) and verifies that spans, metrics, IDs, 64-bit
       ints, timestamps, enums, and expected attributes arrive cleanly.
-- [x] Tests prove that no query parameter values, bodies, secrets,
+- [ ] Tests prove that no query parameter values, bodies, secrets,
       `OTEL_EXPORTER_OTLP_HEADERS`, `tracestate`, `baggage`, or raw request
       paths appear in spans, attributes, logs, or metrics, and that no span is
       opened per secret read/verification (only `punk.secret.verifications`).
-- [x] Tests cover strict `traceparent` validation (malformed/oversized/zero IDs
+- [ ] Tests cover strict `traceparent` validation (malformed/oversized/zero IDs
       ignored) and both `link` (default) and `continue` modes.
-- [x] Tests cover bounded-queue overflow (non-blocking `try_send`, drops spans,
+- [ ] Tests cover bounded-queue overflow (non-blocking `try_send`, drops spans,
       increments `punk.telemetry.dropped_spans`, never blocks requests), plain
       `http://` rejection on public endpoints, and SSRF blocking (metadata
       always blocked; private blocked unless opted in).
 - [ ] Unset endpoint spawns no exporter task and shows no measurable overhead
       (before/after benchmark).
-- [x] Builds and exports on `x86_64-unknown-hermit` (the `hermit` CI job sends
+- [ ] Builds and exports on `x86_64-unknown-hermit` (the `hermit` CI job sends
       a span to the test receiver, with `OTEL_EXPORTER_OTLP_HEADERS` passing
       through the ADR 0026 secret channel).
-- [x] `docs/security.md` (new egress, T3, T4), `platforms/server/README.md`,
+- [ ] `docs/security.md` (new egress, T3, T4), `platforms/server/README.md`,
       tutorial docs, and `[package.metadata.ambit]` / `attack-surface.md`
       reports are updated.
-
-### Implementation evidence
-
-The accepted decision above is unchanged. The checklist records delivered
-implementation and verification. Claude accepted the same-revision performance
-control in [#331](https://github.com/eelcoh/punk/issues/331#issuecomment-8207830195)
-and requested informative active-export and individual median/p99 measurements.
-
-- Project opt-in, reviewed capability output, generated feature selection,
-  host-only settings and the native/Hermit secret channel are covered by
-  `test/telemetry-startup.py`, `test/hermit-telemetry.sh` and host startup tests.
-- [Generated Collector acceptance](../../platforms/server/host/telemetry-acceptance.md)
-  documents native/Hermit request and query correlation, fixed labels, privacy,
-  RED metrics and shutdown. `test/telemetry-collector.sh` also exercises the
-  pinned official Collector's protocol/metrics/overflow/negative cases.
-- Host ingress and telemetry protocol tests cover strict parents, both modes,
-  probes, trap categories and no-ID disabled paths. Transport tests cover
-  private/public/metadata destinations, TLS and credential redaction.
-- [Verification](../../platforms/server/host/telemetry-verification.md) and
-  [pool checkout](../../platforms/server/host/telemetry-pools.md) evidence cover
-  the remaining counters and backend durations without secret or connection
-  labels. Pool metrics landed in [#643](https://github.com/eelcoh/punk/pull/643),
-  whose full CI included actual ACL checks and all four generated native/Hermit
-  Collector context-mode checks.
-- [The benchmark](../../bench/telemetry-noop/README.md) records real generated
-  native handlers, raw paired timings, feature selection and no-exporter/ID/
-  leak assertions. The recorded run found no slowdown in its two workloads.
-  It is a same-revision compiled-out control, not a historical build or proof
-  of zero overhead for every host boundary. The
-  [performance guide](../../platforms/server/host/telemetry-performance.md)
-  records all three modes, individual median/p99, the paired interval and
-  active receive/drop totals. The measurements are delivered; the criterion
-  stays open for final review of this evidence, including the small clock
-  p99 difference and limits on universal overhead claims.
-- [Security](../security.md), the
-  [server guide](../../platforms/server/README.md),
-  [settings tutorial](../tutorial/src/settings.md#host-telemetry) and
-  [endpoint recipe](../../skills/punk-endpoint/SKILL.md) explain the declaration,
-  settings, privacy, egress and deployment rules. The committed ambit reports
-  were regenerated with the production host changes; this measurement-only
-  harness adds no production crate, API or OS grant.

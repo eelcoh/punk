@@ -909,8 +909,12 @@ contract locally with `sh test/cloudrun-local.sh`.
     With OTel active, existing typed trace/span IDs also populate
     `logging.googleapis.com/trace`, `logging.googleapis.com/spanId` and
     `logging.googleapis.com/trace_sampled`; no ID or GCP project configuration
-    is invented. Logs outside a typed boundary omit these fields. Route metadata
-    is still unavailable (#331): no raw path is promoted into span fields.
+    is invented. The trace field contains only the bare 32-character hexadecimal
+    trace ID, without a `projects/PROJECT_ID/traces/` prefix. This supplies
+    correlation data; local tests verify the emitted fields, not Cloud Trace
+    console linking in a particular deployment. Logs outside a typed boundary
+    omit these fields. Route metadata is still unavailable (#331): no raw path
+    is promoted into span fields.
     See [Cloud Logging's structured fields](https://docs.cloud.google.com/logging/docs/structured-logging)
     and [trace ID formats](https://docs.cloud.google.com/trace/docs/trace-log-integration).
     This is native deployment logging; Hermit keeps its serial/startup protocol.

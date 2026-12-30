@@ -2,7 +2,7 @@
 
 - **Status**: Accepted (2026-12-19)
 - **Amended**: Nearby elements and overlays (accepted 2026-12-20, [#326](https://github.com/eelcoh/punk/issues/326)), see [Amendment: nearby elements and overlays](#amendment-nearby-elements-and-overlays); links and images (accepted 2026-12-25, [#364](https://github.com/eelcoh/punk/issues/364)), see [Amendment: links and images](#amendment-links-and-images)
-- **Proposed amendment**: Accessible choices, toggle state and regions ([#606](https://github.com/eelcoh/punk/issues/606)); awaiting Eelco's acceptance, see [proposal](#proposed-amendment-accessible-choices-toggle-state-and-regions).
+- **Amended**: Accessible choices, toggle state and regions (accepted 2026-12-30, [#606](https://github.com/eelcoh/punk/issues/606)), see [amendment](#amendment-accessible-choices-toggle-state-and-regions).
 - **Context**: [#293](https://github.com/eelcoh/punk/issues/293) (this ADR), the TUI round ([#226](https://github.com/eelcoh/punk/issues/226)), the web platform ([#287](https://github.com/eelcoh/punk/issues/287), web renderer [#297](https://github.com/eelcoh/punk/issues/297)), [ADR 0007](0007-browser-webassembly.md) (WebAssembly in the browser), [ADR 0023](0023-ambit-roc-platforms.md) (ambit as the base of the platforms)
 
 ## Context
@@ -966,9 +966,9 @@ In separate PRs, "Part of #364":
    links. Docs, llms.txt, the skills and the CHANGELOG.
 
 
-## Proposed amendment: accessible choices, toggle state and regions
+## Amendment: accessible choices, toggle state and regions
 
-- **Status**: Proposed (2026-12-30). Requires Eelco's acceptance before implementation.
+- **Status**: Accepted 2026-12-30 by Eelco ([acceptance confirmation](https://github.com/eelcoh/punk/pull/648#issuecomment-8223101307)).
 - **Context**: [#606](https://github.com/eelcoh/punk/issues/606), [Direction](https://github.com/eelcoh/punk/issues/606#issuecomment-8172797642), the voetbalpool form ([#565](https://github.com/eelcoh/punk/issues/565)).
 - **Scope**: Design proposal and implementation issue split only. The accepted decisions above remain in force; these APIs do not exist yet.
 
@@ -1009,9 +1009,9 @@ existing containers, without new events or effects.
    state attributes in the Direction. Browser semantics and terminal markers
    are part of each operation's contract, not optional app boilerplate.
 
-### Proposed decision
+### Decision
 
-Adopt option 3, subject to Eelco's acceptance. No ambit core change, no Roc
+Adopt option 3. No ambit core change, no Roc
 upstream change, no raw HTML, and no new application capability or host grant.
 
 #### API
@@ -1251,8 +1251,9 @@ operation or OS grant is needed.
 The Backlog implementation split from #606 is
 [#646](https://github.com/eelcoh/punk/issues/646) (radio groups) followed by
 [#647](https://github.com/eelcoh/punk/issues/647) (states and basic Region).
-Both are unassigned and blocked on Eelco accepting this proposal. They do not
-inherit this coder claim or a Todo position. Recheck file ownership before implementation, especially shared
+Eelco accepted the amendment on 2026-12-30, so acceptance no longer blocks
+these unassigned Backlog tickets. They do not inherit this coder claim or a
+Todo position. Recheck file ownership before implementation, especially shared
 compiler/reference files under concurrent review.
 
 1. **Radio groups (#646):** shared `option`/`radio`/`radioRow`, frame encoding and
@@ -1275,7 +1276,7 @@ compiler/reference files under concurrent review.
    browser/TUI recipes and CHANGELOG only with the implementation, then
    regenerate llms.txt. Keep existing text/checkbox/link/dialog regressions.
 
-- [ ] Claude reviews this proposal and Eelco accepts it.
+- [x] Claude reviewed the amendment and Eelco accepted it (2026-12-30).
 - [x] Implementation issues for radio groups and states/Region are linked here.
 - [x] No proposed API is advertised as implemented by this ADR-only change.
 

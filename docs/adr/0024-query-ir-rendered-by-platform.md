@@ -172,11 +172,17 @@ Adopt **option C**, in two stages, **after** the current robust-API items.
 
 ### Context and source audit
 
-One participant can make one pick per slot. The database should identify a
-pick by those two columns together. A concatenated text key repeats domain
-facts and needs a policy comparing it with an independently supplied text
-copy of the participant UUID. Making the database enforce the pair removes
-that consistency obligation from the application.
+punk tables currently have only one key column. Join and child tables often
+have a natural identity spanning several columns: a member in a group, a
+line in an order, a tag on an item, or one row per user per day. They need a
+synthetic concatenated text key to express that identity today. A policy
+checking such a key can also need an independently supplied text copy of an
+id, repeating a consistency obligation in the application.
+
+Letting the database enforce the component columns together makes composite
+identity a general table feature. The application still chooses its domain
+model, policies and any transition from a synthetic key; none of those
+application-specific decisions becomes part of punk.
 
 At main `c27b6ec0`:
 
@@ -216,7 +222,7 @@ Choose option 3, subject to Eelco's acceptance.
 #### Declaration and types
 
 One `key` line contains one or more distinct column names. Existing
-`key id` remains valid; `key owner slot` is a two-column key, ordered as
+`key id` remains valid; `key group member` is a two-column key, ordered as
 written even when row fields are declared in another order. No implicit
 key, nested key, concatenation or generated text representation is added.
 Unknown, repeated or optional components, an empty key line and multiple
@@ -240,22 +246,22 @@ ordinals and application string casts are not part of this proposal.
 Illustrative proposed syntax:
 
 ```elm
-type alias Pick =
-    { owner : Uuid, slot : Str, team : Str }
+type alias Membership =
+    { group : Uuid, member : Uuid, role : Str }
 
 
-table picks : Pick
-    key owner slot
-    read fn user row = row.owner == user.id
-    insert fn user row = row.owner == user.id
-    update fn user row = row.owner == user.id
-    delete fn user row = row.owner == user.id
+table memberships : Membership
+    key group member
+    read fn user row = row.member == user.id
+    insert fn user row = row.member == user.id
+    update fn user row = row.member == user.id
+    delete fn user row = row.member == user.id
 ```
 
-Generate `PRIMARY KEY (owner, slot)` as a table constraint, with checked,
+Generate `PRIMARY KEY ("group", member)` as a table constraint, with checked,
 quoted database column names in declared key order and non-null components.
 The database arbitrates duplicates, including simultaneous inserts. One
-owner may have several slots and one slot may have several owners.
+member may belong to several groups and one group may have several members.
 `Db.insertIfNew` retains its existing conflict/no-op contract; there is no
 new replace/upsert behavior. No app-provided identity text enters a policy.
 
@@ -266,21 +272,21 @@ record containing exactly the table's key fields with their declared types.
 It returns a filtered table query, so existing terminals determine the result:
 
 ```elm
-type alias PickKey =
-    { owner : Uuid, slot : Str }
+type alias MembershipKey =
+    { group : Uuid, member : Uuid }
 
 
-findPick : PickKey -> Db.Query (Maybe Pick)
-findPick key =
-    picks |> Db.byKey key |> Db.first
+findMembership : MembershipKey -> Db.Query (Maybe Membership)
+findMembership key =
+    memberships |> Db.byKey key |> Db.first
 
 
-changePick key team =
-    picks |> Db.byKey key |> Db.update (fn row = { row | team = team })
+changeRole key role =
+    memberships |> Db.byKey key |> Db.update (fn row = { row | role = role })
 
 
-removePick key =
-    picks |> Db.byKey key |> Db.delete
+removeMembership groupId memberId =
+    memberships |> Db.byKey { group = groupId, member = memberId } |> Db.delete
 ```
 
 The named record avoids tuple-order mistakes. Call-site record field order
@@ -302,8 +308,10 @@ first permitted row, not a unique-key guarantee.
 Every component is immutable through `Db.update`, including an assignment
 to the same value (P402, matching today's single-key rule). Preserve existing
 operation grants, RLS and `Db.runAs!` behavior. Owning a key record grants no
-extra access; querying another owner's complete key still returns no allowed
-row, and inserting a row for another owner is refused by the insert policy.
+extra access; in the example, querying another member's complete key still
+returns no allowed row, and inserting for another member is refused by the
+insert policy. These example policies belong to that application, not to
+the composite-key feature.
 For left-join absence checks, the first declared non-null key component
 remains a sufficient presence witness; preserve optional-row decoding.
 
@@ -312,7 +320,7 @@ remains a sufficient presence witness; preserve optional-row decoding.
 Internally represent a key as an ordered list of column indices. Keep row
 projection order separate. Record the ordered database names in a new
 `postgres_keys` map in `capabilities.json`, for example
-`"postgres_keys": { "picks": ["owner", "slot"] }`. Emit entries for keyed
+`"postgres_keys": { "memberships": ["group", "member"] }`. Emit entries for keyed
 tables; a keyless table has no entry. Keep `postgres_schema`'s existing column
 map. This is schema metadata, not a new database grant or capability.
 
@@ -357,11 +365,12 @@ supplies any required data transition rather than the compiler inventing
 one. Preserve ADR0017's source archives, checksums, locked atomic publication
 and newer-schema startup guard for these and ordinary non-key migrations.
 
-Removing the voetbalpool's text-key workaround therefore needs a reviewed
-explicit migration with valid data, or a new table with a validated copy and
-a deliberate route switch. Syntax support alone does not perform that
-transition or authorize data loss. No new blanket key-change rejection or
-breaking restriction on existing single-key migrations is introduced.
+Applications replacing a synthetic key supply an explicit migration with
+valid data, or a new table with a validated copy and a deliberate switch.
+Their data transition is outside this feature's acceptance. Syntax support
+does not perform that transition or authorize data loss. No new blanket
+key-change rejection or breaking restriction on existing single-key
+migrations is introduced.
 
 #### Mongo mapping and release gate
 
@@ -402,7 +411,7 @@ compiler, CHANGELOG, reference or recipe files.
 
 - [ ] Claude reviews this proposal and Eelco accepts it.
 - [ ] Compiler/golden tests cover ordered two/three-component keys, imported nominal/enum types, record field reordering, all P401/P402/P403 cases, immutable components and optional left-joined rows.
-- [ ] Real Postgres tests cover full-key get/update/delete, independent owners/slots, duplicate and concurrent insert, insertIfNew, and policies without idText (no cross-owner insert/read/update/delete).
+- [ ] Real Postgres tests cover full-key get/update/delete, independent groups/members, duplicate and concurrent insert, insertIfNew, and policies without idText (no cross-member insert/read/update/delete).
 - [ ] Migration tests cover old history byte preservation and no-op regeneration; key changes refused without `migrate`, successful with it, and failing atomically on violating rows; identity-preserving renames, generated enum CHECK updates, unchanged non-key migrations and interrupted/conflicting publication.
 - [ ] Renderer/startup tests reject malformed/repeated/missing metadata, undeclared/nullable components, old IR/host mismatches, and key updates; cover native, Hermit and simulation paths, including zero-query apps.
 - [ ] Mongo target rejection is tested as P402 without broadening raw collection privileges; eventual parity remains gated on its separate policy ADR.

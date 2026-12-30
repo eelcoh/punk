@@ -9,6 +9,12 @@
 //! (`compile.zig`) on the output of `libexec/punk test` and reuses the same
 //! translator source map (`mod.toRocWith` + `mod.remap`).
 //!
+//! Output streams incrementally: `StdoutStream` rewrites each `PASS:` line as
+//! soon as its newline arrives, and `StderrStream` passes ordinary lines
+//! straight through, holding back only an active `── ✗ fail` or
+//! `── ● compiler error` header until its source snippet finishes (then
+//! flushing immediately, before subsequent output or process exit).
+//!
 //! Fail-closed: if a `.punk` position cannot be mapped (unreadable file,
 //! translation error, out-of-range line or missing source map), the output
 //! shows the `.punk` path with `(line unknown)` rather than a `.roc` path.
@@ -135,75 +141,26 @@ pub const Rewriter = struct {
         return .{ .arena = arena, .src = src };
     }
 
-    /// Rewrites `stdout` of `libexec/punk test` (verbose `PASS: <path>:<line>`
-    /// lines). Other lines pass through unchanged.
+    /// Batch helper over `StdoutStream`.
     pub fn rewriteStdout(self: *Rewriter, input: []const u8) Allocator.Error![]const u8 {
-        if (input.len == 0 or std.mem.find(u8, input, "PASS") == null) return input;
-        const trailing_nl = input[input.len - 1] == '\n';
-        const lines = try splitLines(self.arena, input, trailing_nl);
-        var out: std.ArrayList(u8) = .empty;
-        for (lines, 0..) |line, idx| {
-            if (idx > 0) try out.append(self.arena, '\n');
-            if (try self.rewritePassLine(line)) |rewritten| {
-                try out.appendSlice(self.arena, rewritten);
-            } else {
-                try out.appendSlice(self.arena, line);
-            }
-        }
-        if (trailing_nl) try out.append(self.arena, '\n');
-        return out.items;
+        var stream = StdoutStream.init(self);
+        var sink = BufferSink{ .arena = self.arena };
+        try stream.feed(input, &sink);
+        try stream.finish(&sink);
+        return sink.out.items;
     }
 
-    /// Rewrites `stderr` of `libexec/punk test` (`── ✗ fail` and
-    /// `── ● compiler error` reports). Compiler diagnostics (which `report.zig`
-    /// already mapped) and all other lines pass through unchanged.
+    /// Batch helper over `StderrStream`.
     pub fn rewriteStderr(self: *Rewriter, input: []const u8) Allocator.Error![]const u8 {
-        if (input.len == 0) return input;
-        if (std.mem.find(u8, input, "✗ fail ") == null and std.mem.find(u8, input, "● compiler error ") == null) {
-            return input;
-        }
-        const trailing_nl = input[input.len - 1] == '\n';
-        const lines = try splitLines(self.arena, input, trailing_nl);
-        var out: std.ArrayList(u8) = .empty;
-        var i: usize = 0;
-        while (i < lines.len) : (i += 1) {
-            if (i > 0) try out.append(self.arena, '\n');
-            const header = (try parseTestHeader(self.arena, lines[i])) orelse {
-                try out.appendSlice(self.arena, lines[i]);
-                continue;
-            };
-            const resolved = try self.resolvePath(header.path);
-            if (!resolved.is_punk) {
-                try out.appendSlice(self.arena, lines[i]);
-                continue;
-            }
-            const roc_lines = try self.loadFile(resolved.display);
-            const mapped_pos: ?mod.Position = if (header.line != null and header.col != null and roc_lines != null)
-                try mapPosition(self.arena, resolved.display, roc_lines.?, header.line.?, header.col.?)
-            else
-                null;
-            const new_loc = if (header.line == null)
-                resolved.display
-            else if (mapped_pos) |pos|
-                try std.fmt.allocPrint(self.arena, "{s}:{d}:{d}", .{ resolved.display, pos.line, pos.column })
-            else
-                try std.fmt.allocPrint(self.arena, "{s} (line unknown)", .{resolved.display});
-
-            try writeRewrittenHeader(&out, self.arena, lines[i], header, new_loc, resolved.display);
-
-            // Rewrite the translated Roc source snippet right below the header
-            // when we have both the translated lines and a valid mapped position.
-            if (roc_lines != null and header.line != null and header.col != null and mapped_pos != null) {
-                if (try self.tryRewriteSnippet(&out, lines, i, resolved.display, roc_lines.?, header.line.?, header.col.?)) |last_consumed| {
-                    i = last_consumed;
-                }
-            }
-        }
-        if (trailing_nl) try out.append(self.arena, '\n');
-        return out.items;
+        var stream = StderrStream.init(self);
+        var sink = BufferSink{ .arena = self.arena };
+        try stream.feed(input, &sink);
+        try stream.finish(&sink);
+        return sink.out.items;
     }
 
     fn rewritePassLine(self: *Rewriter, line: []const u8) Allocator.Error!?[]const u8 {
+        if (std.mem.find(u8, line, "PASS") == null) return null;
         const plain = try stripAnsi(self.arena, line);
         if (!std.mem.startsWith(u8, plain, "PASS: ")) return null;
         const loc = plain["PASS: ".len..];
@@ -268,131 +225,402 @@ pub const Rewriter = struct {
         try self.cache.put(self.arena, punk_path, .{ .roc_lines = roc_lines });
         return roc_lines;
     }
+};
 
-    /// Tries to match and replace the Roc source snippet belonging to the test
-    /// report whose header is at `lines[header_idx]`. Returns the index of the
-    /// last line consumed, or null if the body did not match the translated
-    /// Roc lines (in which case nothing is appended and the caller emits the
-    /// body lines unchanged).
-    fn tryRewriteSnippet(
-        self: *Rewriter,
-        out: *std.ArrayList(u8),
-        lines: []const []const u8,
-        header_idx: usize,
+const BufferSink = struct {
+    arena: Allocator,
+    out: std.ArrayList(u8) = .empty,
+
+    pub fn writeAll(self: *BufferSink, bytes: []const u8) Allocator.Error!void {
+        try self.out.appendSlice(self.arena, bytes);
+    }
+};
+
+/// Streams `stdout` of `libexec/punk test` line by line, rewriting `PASS:`
+/// lines as each newline arrives without buffering completed lines.
+pub const StdoutStream = struct {
+    rw: *Rewriter,
+    partial: std.ArrayList(u8) = .empty,
+
+    pub fn init(rw: *Rewriter) StdoutStream {
+        return .{ .rw = rw };
+    }
+
+    pub fn feed(self: *StdoutStream, chunk: []const u8, sink: anytype) !void {
+        var rest = chunk;
+        while (std.mem.findScalar(u8, rest, '\n')) |nl| {
+            const line = if (self.partial.items.len > 0) blk: {
+                try self.partial.appendSlice(self.rw.arena, rest[0..nl]);
+                const full = self.partial.items;
+                self.partial = .empty;
+                break :blk full;
+            } else rest[0..nl];
+            try self.emitLine(line, true, sink);
+            rest = rest[nl + 1 ..];
+        }
+        if (rest.len > 0) {
+            try self.partial.appendSlice(self.rw.arena, rest);
+        }
+    }
+
+    pub fn finish(self: *StdoutStream, sink: anytype) !void {
+        if (self.partial.items.len == 0) return;
+        const line = self.partial.items;
+        self.partial = .empty;
+        try self.emitLine(line, false, sink);
+    }
+
+    fn emitLine(self: *StdoutStream, line: []const u8, has_nl: bool, sink: anytype) !void {
+        if (try self.rw.rewritePassLine(line)) |rewritten| {
+            try sink.writeAll(rewritten);
+        } else {
+            try sink.writeAll(line);
+        }
+        if (has_nl) try sink.writeAll("\n");
+    }
+};
+
+/// Streams `stderr` of `libexec/punk test` line by line. Ordinary lines
+/// (compiler diagnostics, `[dbg]`, crashes, `Mentioned values:`, summaries)
+/// pass straight through immediately; only an active `── ✗ fail` or
+/// `── ● compiler error` header is held until its source snippet finishes,
+/// then rewritten and flushed right away.
+pub const StderrStream = struct {
+    rw: *Rewriter,
+    partial: std.ArrayList(u8) = .empty,
+    pending: ?PendingReport = null,
+
+    const Stage = enum {
+        after_header,
+        before_snippet,
+        in_doc,
+        after_doc,
+        in_snippet,
+        snippet_blank,
+    };
+
+    const PendingReport = struct {
+        header_line: []const u8,
+        header: ParsedHeader,
         punk_path: []const u8,
+        mapped_pos: mod.Position,
         roc_lines: []const []const u8,
         roc_line: u32,
         roc_col: u32,
-    ) Allocator.Error!?usize {
-        var j = header_idx + 1;
-        if (j >= lines.len or lines[j].len != 0) return null;
-        const blank_after_header = j;
-        j += 1;
-        if (j >= lines.len) return null;
+        /// Lines held after the header (not including `header_line`).
+        body: std.ArrayList([]const u8) = .empty,
+        stage: Stage = .after_header,
+        /// Index in `body` of the first snippet line (valid in `.in_snippet` / `.snippet_blank`).
+        snippet_start: usize = 0,
+        /// Number of consecutive translated Roc lines matched so far.
+        matched_roc: usize = 0,
+        /// Whether the last held line ended with `\n`.
+        last_has_nl: bool = true,
+    };
 
-        // Optional doc comment paragraph (`## ...`) followed by a blank line.
-        var doc_end = blank_after_header;
-        const first_plain = try stripAnsi(self.arena, lines[j]);
-        if (std.mem.startsWith(u8, first_plain, "## ")) {
-            while (j < lines.len and lines[j].len != 0) : (j += 1) {}
-            if (j >= lines.len) return null; // expected blank line after doc comment
-            doc_end = j;
-            j += 1;
-            if (j >= lines.len) return null;
+    pub fn init(rw: *Rewriter) StderrStream {
+        return .{ .rw = rw };
+    }
+
+    pub fn feed(self: *StderrStream, chunk: []const u8, sink: anytype) !void {
+        var rest = chunk;
+        while (std.mem.findScalar(u8, rest, '\n')) |nl| {
+            const line = if (self.partial.items.len > 0) blk: {
+                try self.partial.appendSlice(self.rw.arena, rest[0..nl]);
+                const full = self.partial.items;
+                self.partial = .empty;
+                break :blk full;
+            } else rest[0..nl];
+            try self.handleLine(line, true, sink);
+            rest = rest[nl + 1 ..];
+        }
+        if (rest.len > 0) {
+            try self.partial.appendSlice(self.rw.arena, rest);
+        }
+    }
+
+    pub fn finish(self: *StderrStream, sink: anytype) !void {
+        if (self.partial.items.len > 0) {
+            const line = self.partial.items;
+            self.partial = .empty;
+            try self.handleLine(line, false, sink);
+        }
+        if (self.pending != null) {
+            try self.flushPending(sink);
+        }
+    }
+
+    fn handleLine(self: *StderrStream, line: []const u8, has_nl: bool, sink: anytype) !void {
+        if (self.pending != null) {
+            try self.feedPending(line, has_nl, sink);
+            return;
+        }
+        try self.handleTopLine(line, has_nl, sink);
+    }
+
+    fn handleTopLine(self: *StderrStream, line: []const u8, has_nl: bool, sink: anytype) !void {
+        const header = (try parseTestHeader(self.rw.arena, line)) orelse {
+            try sink.writeAll(line);
+            if (has_nl) try sink.writeAll("\n");
+            return;
+        };
+        const resolved = try self.rw.resolvePath(header.path);
+        if (!resolved.is_punk) {
+            try sink.writeAll(line);
+            if (has_nl) try sink.writeAll("\n");
+            return;
+        }
+        const roc_lines = try self.rw.loadFile(resolved.display);
+        const mapped_pos: ?mod.Position = if (header.line != null and header.col != null and roc_lines != null)
+            try mapPosition(self.rw.arena, resolved.display, roc_lines.?, header.line.?, header.col.?)
+        else
+            null;
+
+        // If we cannot rewrite a snippet (file-only header, missing/unreadable
+        // file, or unmappable position), emit the rewritten header right now.
+        if (!has_nl or header.line == null or header.col == null or roc_lines == null or mapped_pos == null) {
+            const new_loc = if (header.line == null)
+                resolved.display
+            else if (mapped_pos) |pos|
+                try std.fmt.allocPrint(self.rw.arena, "{s}:{d}:{d}", .{ resolved.display, pos.line, pos.column })
+            else
+                try std.fmt.allocPrint(self.rw.arena, "{s} (line unknown)", .{resolved.display});
+            var buf: std.ArrayList(u8) = .empty;
+            try writeRewrittenHeader(&buf, self.rw.arena, line, header, new_loc, resolved.display);
+            if (has_nl) try buf.append(self.rw.arena, '\n');
+            try sink.writeAll(buf.items);
+            return;
         }
 
-        if (roc_line == 0 or roc_line > roc_lines.len) return null;
-        const roc_first_raw = roc_lines[roc_line - 1];
-        const shown_first_plain = try stripAnsi(self.arena, lines[j]);
-        const roc_first_norm = try normalizeLine(self.arena, std.mem.trim(u8, roc_first_raw, " \t\r"));
-        const shown_first_norm = try normalizeLine(self.arena, std.mem.trim(u8, shown_first_plain, " \t\r"));
-        if (!std.mem.eql(u8, roc_first_norm, shown_first_norm)) return null;
+        self.pending = .{
+            .header_line = try self.rw.arena.dupe(u8, line),
+            .header = header,
+            .punk_path = resolved.display,
+            .mapped_pos = mapped_pos.?,
+            .roc_lines = roc_lines.?,
+            .roc_line = header.line.?,
+            .roc_col = header.col.?,
+        };
+    }
 
-        // Case 1: single-line snippet followed by a caret underline line.
-        if (j + 1 < lines.len) {
-            const next_plain = try stripAnsi(self.arena, lines[j + 1]);
-            if (parseCarets(next_plain)) |carets| {
-                const roc_end_col: u32 = roc_col + @as(u32, @intCast(carets.len));
-                const region = (try mod.remap(
-                    self.arena,
-                    punk_path,
-                    .{ .line = roc_line, .column = roc_col },
-                    .{ .line = roc_line, .column = roc_end_col },
-                )) orelse return null;
-
-                // Emit untouched lines between header and snippet (blank + optional doc comment).
-                for (lines[header_idx + 1 .. doc_end + 1]) |ln| {
-                    try out.append(self.arena, '\n');
-                    try out.appendSlice(self.arena, ln);
+    fn feedPending(self: *StderrStream, line: []const u8, has_nl: bool, sink: anytype) !void {
+        const a = self.rw.arena;
+        const p = &self.pending.?;
+        switch (p.stage) {
+            .after_header => {
+                if (line.len == 0) {
+                    try p.body.append(a, "");
+                    p.last_has_nl = has_nl;
+                    p.stage = .before_snippet;
+                    return;
                 }
-                const punk_lines = try dedentRegionLines(self.arena, region.lines);
+                try self.flushPending(sink);
+                try self.handleTopLine(line, has_nl, sink);
+            },
+            .before_snippet => {
+                const plain = try stripAnsi(a, line);
+                if (std.mem.startsWith(u8, plain, "## ")) {
+                    try p.body.append(a, try a.dupe(u8, line));
+                    p.last_has_nl = has_nl;
+                    p.stage = .in_doc;
+                    return;
+                }
+                if (line.len > 0 and try lineMatchesRoc(a, plain, p.roc_lines[p.roc_line - 1])) {
+                    p.snippet_start = p.body.items.len;
+                    try p.body.append(a, try a.dupe(u8, line));
+                    p.last_has_nl = has_nl;
+                    p.matched_roc = 1;
+                    p.stage = .in_snippet;
+                    return;
+                }
+                try self.flushPending(sink);
+                try self.handleTopLine(line, has_nl, sink);
+            },
+            .in_doc => {
+                if (line.len > 0) {
+                    try p.body.append(a, try a.dupe(u8, line));
+                    p.last_has_nl = has_nl;
+                    return;
+                }
+                try p.body.append(a, "");
+                p.last_has_nl = has_nl;
+                p.stage = .after_doc;
+            },
+            .after_doc => {
+                const plain = try stripAnsi(a, line);
+                if (line.len > 0 and try lineMatchesRoc(a, plain, p.roc_lines[p.roc_line - 1])) {
+                    p.snippet_start = p.body.items.len;
+                    try p.body.append(a, try a.dupe(u8, line));
+                    p.last_has_nl = has_nl;
+                    p.matched_roc = 1;
+                    p.stage = .in_snippet;
+                    return;
+                }
+                try self.flushPending(sink);
+                try self.handleTopLine(line, has_nl, sink);
+            },
+            .in_snippet => {
+                const plain = try stripAnsi(a, line);
+                // Single-line snippet followed by a caret underline: complete
+                // right now, so flush immediately before any further output!
+                if (p.matched_roc == 1 and parseCarets(plain) != null) {
+                    try p.body.append(a, try a.dupe(u8, line));
+                    p.last_has_nl = has_nl;
+                    try self.flushPending(sink);
+                    return;
+                }
+                const next_roc_idx = (p.roc_line - 1) + p.matched_roc;
+                if (line.len == 0) {
+                    // Only hold a blank line if the translated Roc source has
+                    // a blank line here followed by another line in the file.
+                    if (next_roc_idx + 1 < p.roc_lines.len and std.mem.trim(u8, p.roc_lines[next_roc_idx], " \t\r").len == 0) {
+                        try p.body.append(a, "");
+                        p.last_has_nl = has_nl;
+                        p.matched_roc += 1;
+                        p.stage = .snippet_blank;
+                        return;
+                    }
+                    try self.flushPending(sink);
+                    if (has_nl) try sink.writeAll("\n");
+                    return;
+                }
+                if (next_roc_idx < p.roc_lines.len and try lineMatchesRoc(a, plain, p.roc_lines[next_roc_idx])) {
+                    try p.body.append(a, try a.dupe(u8, line));
+                    p.last_has_nl = has_nl;
+                    p.matched_roc += 1;
+                    return;
+                }
+                try self.flushPending(sink);
+                try self.handleTopLine(line, has_nl, sink);
+            },
+            .snippet_blank => {
+                const plain = try stripAnsi(a, line);
+                const next_roc_idx = (p.roc_line - 1) + p.matched_roc;
+                if (line.len > 0 and next_roc_idx < p.roc_lines.len and try lineMatchesRoc(a, plain, p.roc_lines[next_roc_idx])) {
+                    try p.body.append(a, try a.dupe(u8, line));
+                    p.last_has_nl = has_nl;
+                    p.matched_roc += 1;
+                    p.stage = .in_snippet;
+                    return;
+                }
+                // The blank line was the separator after the snippet, not part of it.
+                const blank_had_nl = p.last_has_nl;
+                _ = p.body.pop();
+                p.matched_roc -= 1;
+                p.last_has_nl = true;
+                p.stage = .in_snippet;
+                try self.flushPending(sink);
+                if (blank_had_nl) try sink.writeAll("\n");
+                try self.handleTopLine(line, has_nl, sink);
+            },
+        }
+    }
+
+    fn flushPending(self: *StderrStream, sink: anytype) !void {
+        const a = self.rw.arena;
+        var p = self.pending orelse return;
+        self.pending = null;
+
+        var trailing_blank: ?bool = null;
+        if (p.stage == .snippet_blank and p.body.items.len > 0) {
+            trailing_blank = p.last_has_nl;
+            _ = p.body.pop();
+            p.matched_roc -= 1;
+            p.last_has_nl = true;
+            p.stage = .in_snippet;
+        }
+
+        var out: std.ArrayList(u8) = .empty;
+        const new_loc = try std.fmt.allocPrint(a, "{s}:{d}:{d}", .{ p.punk_path, p.mapped_pos.line, p.mapped_pos.column });
+        try writeRewrittenHeader(&out, a, p.header_line, p.header, new_loc, p.punk_path);
+
+        const wrote_snippet = if (p.stage == .in_snippet and p.matched_roc > 0)
+            try appendRewrittenSnippet(&out, a, p)
+        else
+            false;
+
+        if (!wrote_snippet) {
+            for (p.body.items) |ln| {
+                try out.append(a, '\n');
+                try out.appendSlice(a, ln);
+            }
+        }
+        if (p.last_has_nl) try out.append(a, '\n');
+        if (trailing_blank) |had_nl| {
+            if (had_nl) try out.append(a, '\n');
+        }
+        try sink.writeAll(out.items);
+    }
+
+    fn appendRewrittenSnippet(out: *std.ArrayList(u8), a: Allocator, p: PendingReport) Allocator.Error!bool {
+        const body = p.body.items;
+        const snippet = body[p.snippet_start..];
+        if (snippet.len == 0) return false;
+
+        // Single-line snippet with caret underline.
+        if (p.matched_roc == 1 and snippet.len == 2) {
+            const caret_plain = try stripAnsi(a, snippet[1]);
+            if (parseCarets(caret_plain)) |carets| {
+                const roc_end_col: u32 = p.roc_col + @as(u32, @intCast(carets.len));
+                const region = (try mod.remap(
+                    a,
+                    p.punk_path,
+                    .{ .line = p.roc_line, .column = p.roc_col },
+                    .{ .line = p.roc_line, .column = roc_end_col },
+                )) orelse return false;
+
+                for (body[0..p.snippet_start]) |ln| {
+                    try out.append(a, '\n');
+                    try out.appendSlice(a, ln);
+                }
+                const punk_lines = try dedentRegionLines(a, region.lines);
                 for (punk_lines.lines) |pln| {
-                    try out.append(self.arena, '\n');
-                    try out.appendSlice(self.arena, pln);
+                    try out.append(a, '\n');
+                    try out.appendSlice(a, pln);
                 }
                 if (region.start.line == region.end.line and punk_lines.lines.len == 1) {
                     const pad = (region.start.column -| 1) -| punk_lines.indent;
                     const caret_count = @max(region.end.column -| region.start.column, 1);
-                    const style = caretAnsiStyle(lines[j + 1]);
-                    try out.append(self.arena, '\n');
-                    try out.appendNTimes(self.arena, ' ', pad);
-                    try out.appendSlice(self.arena, style.prefix);
-                    try out.appendNTimes(self.arena, '^', caret_count);
-                    try out.appendSlice(self.arena, style.suffix);
+                    const style = caretAnsiStyle(snippet[1]);
+                    try out.append(a, '\n');
+                    try out.appendNTimes(a, ' ', pad);
+                    try out.appendSlice(a, style.prefix);
+                    try out.appendNTimes(a, '^', caret_count);
+                    try out.appendSlice(a, style.suffix);
                 }
-                return j + 1;
+                return true;
             }
         }
 
-        // Case 2: multi-line snippet matching consecutive translated Roc lines
-        // (including internal blank lines when followed by another matching line).
-        var matched: usize = 1;
-        var k = j + 1;
-        while (k < lines.len and roc_line - 1 + matched < roc_lines.len) {
-            const roc_next = roc_lines[roc_line - 1 + matched];
-            const shown_next = try stripAnsi(self.arena, lines[k]);
-            if (shown_next.len == 0) {
-                // Only treat a blank line as part of the snippet if the Roc
-                // line is blank AND the line immediately after matches.
-                if (std.mem.trim(u8, roc_next, " \t\r").len != 0) break;
-                if (k + 1 >= lines.len or roc_line - 1 + matched + 1 >= roc_lines.len) break;
-                const shown_after = try stripAnsi(self.arena, lines[k + 1]);
-                if (shown_after.len == 0) break;
-                const roc_after_norm = try normalizeLine(self.arena, std.mem.trim(u8, roc_lines[roc_line - 1 + matched + 1], " \t\r"));
-                const shown_after_norm = try normalizeLine(self.arena, std.mem.trim(u8, shown_after, " \t\r"));
-                if (!std.mem.eql(u8, roc_after_norm, shown_after_norm)) break;
-                matched += 1;
-                k += 1;
-                continue;
-            }
-            const roc_next_norm = try normalizeLine(self.arena, std.mem.trim(u8, roc_next, " \t\r"));
-            const shown_next_norm = try normalizeLine(self.arena, std.mem.trim(u8, shown_next, " \t\r"));
-            if (!std.mem.eql(u8, roc_next_norm, shown_next_norm)) break;
-            matched += 1;
-            k += 1;
-        }
-
-        const roc_end_line: u32 = roc_line + @as(u32, @intCast(matched)) - 1;
-        const roc_end_col: u32 = @intCast(roc_lines[roc_end_line - 1].len + 1);
+        // Multi-line (or caret-less) snippet matching `p.matched_roc` Roc lines.
+        const roc_end_line: u32 = p.roc_line + @as(u32, @intCast(p.matched_roc)) - 1;
+        if (roc_end_line == 0 or roc_end_line > p.roc_lines.len) return false;
+        const roc_end_col: u32 = @intCast(p.roc_lines[roc_end_line - 1].len + 1);
         const region = (try mod.remap(
-            self.arena,
-            punk_path,
-            .{ .line = roc_line, .column = roc_col },
+            a,
+            p.punk_path,
+            .{ .line = p.roc_line, .column = p.roc_col },
             .{ .line = roc_end_line, .column = roc_end_col },
-        )) orelse return null;
+        )) orelse return false;
 
-        for (lines[header_idx + 1 .. doc_end + 1]) |ln| {
-            try out.append(self.arena, '\n');
-            try out.appendSlice(self.arena, ln);
+        for (body[0..p.snippet_start]) |ln| {
+            try out.append(a, '\n');
+            try out.appendSlice(a, ln);
         }
-        const punk_lines = try dedentRegionLines(self.arena, region.lines);
+        const punk_lines = try dedentRegionLines(a, region.lines);
         for (punk_lines.lines) |pln| {
-            try out.append(self.arena, '\n');
-            try out.appendSlice(self.arena, pln);
+            try out.append(a, '\n');
+            try out.appendSlice(a, pln);
         }
-        return k - 1;
+        return true;
     }
 };
+
+fn lineMatchesRoc(arena: Allocator, shown_plain: []const u8, roc_raw: []const u8) Allocator.Error!bool {
+    const roc_norm = try normalizeLine(arena, std.mem.trim(u8, roc_raw, " \t\r"));
+    const shown_norm = try normalizeLine(arena, std.mem.trim(u8, shown_plain, " \t\r"));
+    return std.mem.eql(u8, roc_norm, shown_norm);
+}
 
 const ParsedHeader = struct {
     /// Display width of the full original header line (excluding ANSI escapes).
@@ -410,6 +638,9 @@ const ParsedHeader = struct {
 };
 
 fn parseTestHeader(arena: Allocator, raw_line: []const u8) Allocator.Error!?ParsedHeader {
+    if (std.mem.find(u8, raw_line, "✗ fail ") == null and std.mem.find(u8, raw_line, "● compiler error ") == null) {
+        return null;
+    }
     const plain = try stripAnsi(arena, raw_line);
     const prefix = if (std.mem.startsWith(u8, plain, fail_prefix))
         fail_prefix
@@ -891,4 +1122,81 @@ test "rewrites verbose PASS lines and fails closed when unmappable" {
     try std.testing.expect(std.mem.find(u8, got_stderr, ".roc") == null);
     try std.testing.expect(std.mem.find(u8, got_stderr, "src/One.punk (line unknown)\n") != null);
     try std.testing.expect(std.mem.find(u8, got_stderr, "src/Ghost.punk (line unknown)\n") != null);
+}
+
+test "streams PASS lines and failure reports before EOF, however input is chunked" {
+    const one_punk =
+        \\module One exposing (x)
+        \\
+        \\
+        \\x : Int
+        \\x =
+        \\    1
+        \\
+        \\
+        \\expect x == 2
+        \\
+        \\
+        \\expect
+        \\    a = 1
+        \\    b = 2
+        \\    a == b
+        \\
+    ;
+    const mem: MemSource = .{ .files = &.{.{ .path = "src/One.punk", .text = one_punk }} };
+
+    // Streaming stdout: PASS line is emitted immediately without waiting for finish().
+    for ([_]usize{ 1, 3, 7, 64 }) |chunk_size| {
+        var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena_state.deinit();
+        const a = arena_state.allocator();
+        var rw = Rewriter.init(a, mem.source());
+        var out_stream = StdoutStream.init(&rw);
+        var sink = BufferSink{ .arena = a };
+
+        const first = "PASS: src/One.roc:5\n";
+        var chunks = std.mem.window(u8, first, chunk_size, chunk_size);
+        while (chunks.next()) |c| try out_stream.feed(c, &sink);
+        try std.testing.expectEqualStrings("PASS: src/One.punk:9\n", sink.out.items);
+    }
+
+    // Streaming stderr: first single-line report flushes right after its carets,
+    // before Mentioned values, the second multi-line report, or finish().
+    for ([_]usize{ 1, 5, 13, 128 }) |chunk_size| {
+        var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena_state.deinit();
+        const a = arena_state.allocator();
+        var rw = Rewriter.init(a, mem.source());
+        var err_stream = StderrStream.init(&rw);
+        var sink = BufferSink{ .arena = a };
+
+        const first_report =
+            "\n── ✗ fail ────────────────────────────────────────────────────── src/One.roc:5:5\n\n" ++
+            "expect x == 2\n" ++
+            "^^^^^^^^^^^^^\n";
+        var c1 = std.mem.window(u8, first_report, chunk_size, chunk_size);
+        while (c1.next()) |c| try err_stream.feed(c, &sink);
+
+        // Already flushed BEFORE Mentioned values or EOF!
+        try std.testing.expect(std.mem.find(u8, sink.out.items, "src/One.punk:9:1\n") != null);
+        try std.testing.expect(std.mem.find(u8, sink.out.items, "expect x == 2\n^^^^^^^^^^^^^\n") != null);
+        try std.testing.expect(std.mem.find(u8, sink.out.items, ".roc") == null);
+
+        // Multi-line report flushes as soon as the blank line after it arrives.
+        const second_report =
+            "\n── ✗ fail ────────────────────────────────────────────────────── src/One.roc:7:5\n\n" ++
+            "expect {\n" ++
+            "    a = 1\n" ++
+            "    b = 2\n" ++
+            "    a == b\n" ++
+            "}\n\n";
+        var c2 = std.mem.window(u8, second_report, chunk_size, chunk_size);
+        while (c2.next()) |c| try err_stream.feed(c, &sink);
+
+        try std.testing.expect(std.mem.find(u8, sink.out.items, "src/One.punk:12:1\n") != null);
+        try std.testing.expect(std.mem.find(u8, sink.out.items, "expect\n    a = 1\n    b = 2\n    a == b\n") != null);
+        try std.testing.expect(std.mem.find(u8, sink.out.items, ".roc") == null);
+
+        try err_stream.finish(&sink);
+    }
 }

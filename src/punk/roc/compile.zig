@@ -84,20 +84,38 @@ fn hasNoColorFlag(args: []const []const u8) bool {
     return false;
 }
 
-const StreamCollector = struct {
+const FileSink = struct {
     file: std.Io.File,
     io: std.Io,
-    arena: std.heap.ArenaAllocator,
-    data: std.ArrayList(u8) = .empty,
 
-    fn run(self: *StreamCollector) void {
+    pub fn writeAll(self: *const FileSink, bytes: []const u8) error{}!void {
+        if (bytes.len == 0) return;
+        self.file.writeStreamingAll(self.io, bytes) catch {};
+    }
+};
+
+const StdoutStreamer = struct {
+    src_file: std.Io.File,
+    dst_file: std.Io.File,
+    io: std.Io,
+    compiler: []const u8,
+    env: *const std.process.Environ.Map,
+
+    fn run(self: *StdoutStreamer) void {
+        var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena_state.deinit();
+        const a = arena_state.allocator();
+        var disk_src = test_report.DiskSource.init(a, self.io, self.compiler, self.env);
+        var rw = test_report.Rewriter.init(a, disk_src.source());
+        var stream = test_report.StdoutStream.init(&rw);
+        const sink: FileSink = .{ .file = self.dst_file, .io = self.io };
         var buffer: [4096]u8 = undefined;
-        const a = self.arena.allocator();
         while (true) {
-            const n = self.file.readStreaming(self.io, &.{&buffer}) catch break;
+            const n = self.src_file.readStreaming(self.io, &.{&buffer}) catch break;
             if (n == 0) break;
-            self.data.appendSlice(a, buffer[0..n]) catch break;
+            stream.feed(buffer[0..n], &sink) catch break;
         }
+        stream.finish(&sink) catch {};
     }
 };
 
@@ -122,43 +140,35 @@ fn runTest(arena: Allocator, io: std.Io, compiler: []const u8, args: []const []c
     });
     defer child.kill(io);
 
-    var collector: StreamCollector = .{
-        .file = if (pipe_stdout) child.stdout.? else undefined,
+    var out_streamer: StdoutStreamer = .{
+        .src_file = if (pipe_stdout) child.stdout.? else undefined,
+        .dst_file = stdout,
         .io = io,
-        .arena = std.heap.ArenaAllocator.init(std.heap.page_allocator),
+        .compiler = compiler,
+        .env = env,
     };
-    defer collector.arena.deinit();
     const stdout_thread: ?std.Thread = if (pipe_stdout)
-        try std.Thread.spawn(.{}, StreamCollector.run, .{&collector})
+        try std.Thread.spawn(.{}, StdoutStreamer.run, .{&out_streamer})
     else
         null;
 
-    var filter: Filter = .{ .arena = arena };
-    var stderr_out: std.ArrayList(u8) = .empty;
+    var disk_src = test_report.DiskSource.init(arena, io, compiler, env);
+    var rewriter = test_report.Rewriter.init(arena, disk_src.source());
+    var err_stream = test_report.StderrStream.init(&rewriter);
+    const err_sink: FileSink = .{ .file = stderr, .io = io };
+
+    var filter: Filter = .{ .arena = arena, .marker = crash_start[1..] };
     var buffer: [4096]u8 = undefined;
     while (true) {
         const n = child.stderr.?.readStreaming(io, &.{&buffer}) catch break;
         if (n == 0) break;
-        if (errors_check != null) {
-            try stderr_out.appendSlice(arena, try filter.feed(buffer[0..n]));
-        } else {
-            try stderr_out.appendSlice(arena, buffer[0..n]);
-        }
+        const chunk = if (errors_check != null) try filter.feed(buffer[0..n]) else buffer[0..n];
+        if (chunk.len > 0) try err_stream.feed(chunk, &err_sink);
     }
+    try err_stream.finish(&err_sink);
     if (stdout_thread) |t| t.join();
     const term = try child.wait(io);
     const crash = filter.rest();
-
-    var disk_src = test_report.DiskSource.init(arena, io, compiler, env);
-    var rewriter = test_report.Rewriter.init(arena, disk_src.source());
-    if (pipe_stdout and collector.data.items.len > 0) {
-        const rewritten_out = try rewriter.rewriteStdout(collector.data.items);
-        stdout.writeStreamingAll(io, rewritten_out) catch {};
-    }
-    if (stderr_out.items.len > 0) {
-        const rewritten_err = try rewriter.rewriteStderr(stderr_out.items);
-        stderr.writeStreamingAll(io, rewritten_err) catch {};
-    }
 
     if (!crashed(term) or errors_check == null) {
         stderr.writeStreamingAll(io, crash) catch {};
@@ -280,6 +290,7 @@ fn panicLine(crash: []const u8) ?[]const u8 {
 /// Passes output on as it comes, up to the start of a crash report.
 const Filter = struct {
     arena: Allocator,
+    marker: []const u8 = crash_start,
     /// What isn't passed on: a crash report, or a part that can start one.
     held: std.ArrayList(u8) = .empty,
     in_crash: bool = false,
@@ -289,10 +300,10 @@ const Filter = struct {
         try self.held.appendSlice(self.arena, chunk);
         if (self.in_crash) return "";
         const all = self.held.items;
-        const keep_from = std.mem.find(u8, all, crash_start);
+        const keep_from = std.mem.find(u8, all, self.marker);
         self.in_crash = keep_from != null;
-        const from = keep_from orelse for (all.len -| (crash_start.len - 1)..all.len) |i| {
-            if (std.mem.startsWith(u8, crash_start, all[i..])) break i;
+        const from = keep_from orelse for (all.len -| (self.marker.len - 1)..all.len) |i| {
+            if (std.mem.startsWith(u8, self.marker, all[i..])) break i;
         } else all.len;
         const out = try self.arena.dupe(u8, all[0..from]);
         self.held.replaceRangeAssumeCapacity(0, from, "");

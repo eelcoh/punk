@@ -935,6 +935,51 @@ else
         test_positions_ok=no
     fi
 fi
+# Streaming: PASS and the first failure report must reach stdout/stderr while
+# the test process is still running, so a hung or Ctrl-C'd run doesn't lose them.
+cat > "$work/fake-stream-roc" <<'SH'
+#!/bin/sh
+printf 'PASS: src/One.roc:5\n'
+printf '\n── ✗ fail ────────────────────────────────────────────────────── src/One.roc:5:5\n\nexpect x == 2\n^^^^^^^^^^^^^\n' >&2
+printf '%s\n' "$$" > "$PUNK_STREAM_CHILD_PID"
+exec sleep 30
+SH
+chmod +x "$work/fake-stream-roc"
+: > "$work/tstream.out"
+: > "$work/tstream.err"
+rm -f "$work/tstream.child.pid"
+(cd "$repro" && PUNK_STREAM_CHILD_PID="$work/tstream.child.pid" exec "$root/zig-out/libexec/punk-project" "$work/fake-stream-roc" compile test src/Main.punk > "$work/tstream.out" 2> "$work/tstream.err") &
+stream_pid=$!
+stream_seen=no
+stream_ticks=0
+while [ "$stream_ticks" -lt 100 ]; do
+    if grep -qF "PASS: src/One.punk:9" "$work/tstream.out" &&
+        grep -qF "src/One.punk:9:1" "$work/tstream.err" &&
+        grep -qF "expect x == 2" "$work/tstream.err"; then
+        stream_seen=yes
+        break
+    fi
+    if ! kill -0 "$stream_pid" 2>/dev/null; then
+        break
+    fi
+    sleep 0.05
+    stream_ticks=$((stream_ticks + 1))
+done
+if ! kill -0 "$stream_pid" 2>/dev/null; then
+    echo "FAIL test positions (streaming): process exited before output was observed live"
+    test_positions_ok=no
+fi
+if [ -f "$work/tstream.child.pid" ]; then
+    kill "$(cat "$work/tstream.child.pid")" 2>/dev/null || true
+fi
+kill "$stream_pid" 2>/dev/null || true
+wait "$stream_pid" 2>/dev/null || true
+if [ "$stream_seen" != yes ] || grep -q '\.roc' "$work/tstream.out" "$work/tstream.err"; then
+    echo "FAIL test positions (streaming): expected rewritten PASS and fail before exit"
+    sed 's/^/  out| /' "$work/tstream.out"
+    sed 's/^/  err| /' "$work/tstream.err"
+    test_positions_ok=no
+fi
 if [ "$test_positions_ok" = yes ]; then
     echo "ok   punk test reports .punk paths and positions (#582)"
     passed=$((passed + 1))

@@ -209,7 +209,7 @@ At main `c27b6ec0`:
 1. **Keep the synthetic text key, add UUID casts in policies.** This leaves
    two representations of identity and the policy consistency problem.
 2. **Generate a surrogate id and add a separate uniqueness annotation.**
-   Useful in other domains, but makes this domain carry an id it does not
+   Useful in other domains, but makes such tables carry an id it does not
    need and adds another declaration just to express its actual identity.
 3. **An ordered composite primary key and a named key record (proposed).**
    Keep identity in its own typed columns. A record names the components

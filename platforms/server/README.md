@@ -782,8 +782,11 @@ checks increment `punk.secret.verifications` with only an `outcome` attribute
 also populate `punk.db.pool_wait_ms` with only the fixed backend label. These
 backend-wide durations include connection establishment and failed attempts,
 including startup/probe checkouts, but exclude query execution. See
-[pool checkout metrics](host/telemetry-pools.md). Remaining acceptance work follows in
-[#331](https://github.com/eelcoh/punk/issues/331).
+[pool checkout metrics](host/telemetry-pools.md). The
+[telemetry performance guide](host/telemetry-performance.md) records plain
+and clock handler measurements for feature-off, endpoint-unset and active local
+export, including individual median/p99, raw samples and measurement limits.
+It does not establish a universal zero-cost guarantee.
 Hosts from before v0.1.13 need a fresh `.punk/host` from `punk new`, preserving
 reviewed app-specific changes; adding a Cargo feature to an old host is not
 sufficient wiring.

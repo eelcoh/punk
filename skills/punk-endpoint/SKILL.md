@@ -122,8 +122,8 @@ operation label, never collection names, filters, documents or values. Outbound
 HTTP calls also get child spans and a fresh host-owned `traceparent`, without
 URL paths, queries, payloads, headers or credentials in OTLP. Do not copy incoming
 context headers into outbound requests: plain context headers are removed and
-secret context headers are refused even with export disabled. Remaining
-acceptance work follows in #331. Hosted `Secret.verifyHmacSha256!` calls already
+secret context headers are refused even with export disabled.
+Hosted `Secret.verifyHmacSha256!` calls already
 count accepted/rejected outcomes without secret spans or identifying labels.
 Pure `Secret.matches`, signing and secret reads are not counted. Do not build
 telemetry into endpoints.
@@ -133,3 +133,11 @@ acquisition; Mongo uses the driver's completed checkout events. Both exclude
 query execution and label only the backend. Startup/readiness checkouts can
 contribute without request spans or RED samples. Do not add pool timers to
 application code or log connection strings to explain a slow checkout.
+
+For host performance work, use `bench/telemetry-noop/run.py` to compare a
+generated handler with the feature off and opted in with no endpoint. Preserve
+the raw paired samples and report the workloads and limits. The active local
+sink mode is informative; keep received/drop counts with its results. Individual
+median/p99 use a separate timing pass, not batch-average percentiles; see
+`platforms/server/host/telemetry-performance.md`. CI `--smoke` checks
+functionality only; its shared-runner timings are not performance evidence.

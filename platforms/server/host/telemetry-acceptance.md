@@ -69,7 +69,43 @@ Unique database/role names, ports, service names, containers and owned process
 handles keep simultaneous runs separate; cleanup drops only that run's database
 and role and stops only its own server/QEMU/helper.
 
-Runtime secret verification counters, pool-wait instrumentation and no-op
-benchmark evidence remain separate #331 work. The existing protocol fixtures
-still cover exact fixed 64-bit metric values and negative JSON decoder cases;
-this generated workload adds real host-boundary evidence.
+The host also records [verification outcomes](telemetry-verification.md) and
+[pool checkout durations](telemetry-pools.md), with fixed labels and disabled
+paths tested separately. The existing protocol fixtures still cover exact
+fixed 64-bit metric values and negative JSON decoder cases; this generated
+workload adds real host-boundary evidence.
+
+The [disabled telemetry benchmark](../../../bench/telemetry-noop/README.md)
+compares the real generated request handler with the feature off and with the
+feature enabled but every `OTEL_*` setting unset. Its recorded native run found
+no slowdown in the plain-response and one-clock-call workloads, and verifies
+no exporter thread, IDs or Roc allocation growth. Raw paired timings and the
+measurement limits are committed. Claude accepted the same-revision control;
+the [performance guide](telemetry-performance.md) describes the additional
+active local-export mode and individual request median/p99 measurements.
+These are native handler measurements, not a guarantee for every workload or
+a measurement of Collector delivery latency.
+
+## Implementation evidence for ADR 0031
+
+The accepted [ADR 0031](../../../docs/adr/0031-host-level-opentelemetry.md)
+remains the decision record. Implementation status is documented here rather
+than editing its accepted text or checklist.
+
+| Acceptance area | Implementation and verification |
+| --- | --- |
+| Project opt-in and review | `test/telemetry-startup.py` checks the declaration, generated feature and reviewed capability output; host tests cover reserved settings. |
+| Native and Hermit startup | Generated native and Hermit startup regressions exercise host-only settings, endpoint authorization, disabled behavior and the ADR 0026 secret channel. |
+| Correlated requests and queries | The small generated receiver tests and official Collector acceptance described above verify real request/query children, both context modes, log correlation and fixed labels. |
+| Protocol and metrics | `test/telemetry-collector.sh` verifies the pinned official Collector's traces, metrics, IDs, 64-bit values, timestamps, overflow and negative-decoder cases. |
+| Privacy and bounds | Host ingress, query, outbound, verification and transport tests cover fixed attributes, strict parents, no-ID disabled paths, secret redaction, bounded queues, TLS and private/public/metadata endpoint policy. |
+| Verification and pools | [Verification outcomes](telemetry-verification.md) and [pool checkout metrics](telemetry-pools.md) cover the remaining counters and durations without secret or connection labels; #643's full CI included actual ACL checks and all four generated native/Hermit Collector modes. |
+| Disabled performance | The [performance guide](telemetry-performance.md) records all three modes, raw paired timings, individual median/p99, active receive/drop totals and the measurement limits. |
+| Operational documentation | [Security](../../../docs/security.md), the [server guide](../README.md), [settings tutorial](../../../docs/tutorial/src/settings.md#host-telemetry) and [endpoint recipe](../../../skills/punk-endpoint/SKILL.md) explain the declaration, settings, privacy, egress and deployment rules. |
+| Supply chain | Committed ambit reports were regenerated with the production host changes; the measurement harness adds no production crate, API or OS grant. |
+
+Claude's [review of the recorded benchmark](https://github.com/eelcoh/punk/pull/645#pullrequestreview-6554832603)
+accepts the evidence for the final disabled-performance criterion within its
+stated limits. Negative paired estimates are not proof of a speedup, and the
+reported 40 ns clock p99 difference has no uncertainty interval. This status
+records the implementation review; it changes no architecture decision.

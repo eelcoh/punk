@@ -402,8 +402,10 @@ and requested informative active-export and individual median/p99 measurements.
   It is a same-revision compiled-out control, not a historical build or proof
   of zero overhead for every host boundary. The
   [performance guide](../../platforms/server/host/telemetry-performance.md)
-  describes the three-mode harness; the criterion stays open until the added
-  measurements are recorded and reviewed.
+  records all three modes, individual median/p99, the paired interval and
+  active receive/drop totals. The measurements are delivered; the criterion
+  stays open for final review of this evidence, including the small clock
+  p99 difference and limits on universal overhead claims.
 - [Security](../security.md), the
   [server guide](../../platforms/server/README.md),
   [settings tutorial](../tutorial/src/settings.md#host-telemetry) and

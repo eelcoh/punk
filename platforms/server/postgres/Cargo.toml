@@ -27,3 +27,9 @@ ambit-lockdown = { git = "https://github.com/eelcoh/ambit", rev = "e0eee90d0fee2
 [package.metadata.ambit]
 report = true
 targets = ["x86_64-unknown-linux-gnu", "x86_64-unknown-hermit"]
+
+[dev-dependencies]
+# Exercise the exact existing subscriber stack; production dependencies stay unchanged.
+punk-server = { path = "../host", features = ["otel"] }
+punk-server-telemetry = { path = "../telemetry" }
+punk-server-telemetry-runtime = { path = "../telemetry-runtime" }

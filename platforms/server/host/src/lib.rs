@@ -20,6 +20,7 @@ pub mod health;
 #[cfg(any(target_os = "hermit", test))]
 pub mod hermit_secrets;
 pub mod microvm;
+pub mod pool_metrics;
 pub mod shutdown;
 #[cfg(any(feature = "otel", test))]
 pub mod telemetry;

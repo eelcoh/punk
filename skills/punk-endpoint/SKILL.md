@@ -127,3 +127,9 @@ acceptance work follows in #331. Hosted `Secret.verifyHmacSha256!` calls already
 count accepted/rejected outcomes without secret spans or identifying labels.
 Pure `Secret.matches`, signing and secret reads are not counted. Do not build
 telemetry into endpoints.
+
+Pool checkout durations are also host-owned. Postgres measures connection
+acquisition; Mongo uses the driver's completed checkout events. Both exclude
+query execution and label only the backend. Startup/readiness checkouts can
+contribute without request spans or RED samples. Do not add pool timers to
+application code or log connection strings to explain a slow checkout.

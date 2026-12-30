@@ -1,5 +1,9 @@
 # Generated server telemetry acceptance
 
+The generated Postgres workloads also verify nonzero pool checkout samples
+after Collector decoding on native and Hermit, with only the fixed backend
+attribute and no fabricated Mongo observations.
+
 punk-lang's ADR 0031 acceptance uses both a tiny JSON receiver (the existing
 native query/startup/Mongo/outbound and generated Hermit regressions) and the
 pinned official OpenTelemetry Collector. Protocol fixtures alone cannot prove

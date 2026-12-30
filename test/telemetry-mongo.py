@@ -17,6 +17,7 @@ PUNK = ROOT / "zig-out/bin/punk"
 # Share the existing generated-host HTTP/command helpers; its main is not run.
 helpers = runpy.run_path(str(ROOT / "test/telemetry-queries.py"))
 command, port, request, attributes = [helpers[name] for name in ("command", "port", "request", "attributes")]
+assert_pool_metrics = helpers["assert_pool_metrics"]
 
 
 def run():
@@ -109,6 +110,7 @@ def run():
                 assert root["traceId"] in logs and root["spanId"] in logs
             assert sorted(operations) == sorted(["insert"] * 4 + ["count", "select", "delete"])
             assert sum(attributes(child).get("error.type") == "database" for child in children) == 1
+            assert_pool_metrics(payloads, "mongodb")
             encoded = json.dumps(payloads)
             for private in ["private_collection", "private_field", "private-value", "private-query", "private-auth", "private-cookie"]:
                 assert private not in encoded, "private input reached OTLP"

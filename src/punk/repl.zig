@@ -14,6 +14,7 @@
 
 const std = @import("std");
 const punk = @import("translate.zig");
+const elm = @import("elm.zig");
 
 const Allocator = std.mem.Allocator;
 
@@ -288,7 +289,7 @@ pub fn wantsMore(a: Allocator, text: []const u8) Allocator.Error!bool {
 }
 
 /// The translated session split for the engine, which reads statements in
-/// order: the translator's helpers (`punk_...`, written after the module's
+/// order: the translator's helpers (`punk__...`, written after the module's
 /// own declarations) first, then the declarations, and the expression's
 /// `repl_answer` apart.
 pub const Arranged = struct { session: []const u8, answer: []const u8 };
@@ -301,7 +302,7 @@ pub fn arrange(a: Allocator, roc: []const u8) Allocator.Error!Arranged {
     while (start < roc.len) {
         const end = chunkEnd(roc, start);
         const chunk = roc[start..end];
-        const target = if (std.mem.startsWith(u8, chunk, "punk_"))
+        const target = if (std.mem.startsWith(u8, chunk, elm.helper_prefix))
             &helpers
         else if (std.mem.startsWith(u8, chunk, answer_roc ++ " "))
             &answer
@@ -330,9 +331,9 @@ test "arrange puts the helpers first and the answer apart" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const got = try arrange(a, "x = 1\n\nrepl_answer = punk_f(x)\n\npunk_f = |n| {\n    n\n}\n");
-    try std.testing.expectEqualStrings("punk_f = |n| {\n    n\n}\nx = 1\n\n", got.session);
-    try std.testing.expectEqualStrings("repl_answer = punk_f(x)\n\n", got.answer);
+    const got = try arrange(a, "x = 1\n\nrepl_answer = punk__f(x)\n\npunk__f = |n| {\n    n\n}\n");
+    try std.testing.expectEqualStrings("punk__f = |n| {\n    n\n}\nx = 1\n\n", got.session);
+    try std.testing.expectEqualStrings("repl_answer = punk__f(x)\n\n", got.answer);
 }
 
 // Roc's type and value text, as the engine prints them.

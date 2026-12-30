@@ -5,7 +5,7 @@ platform ""
             handle! : settings, Http.Request => Http.Response,
         },
         simulations : List(Sim.Simulation),
-        punk_expects : List(Sim.Simulation),
+        punk__expects : List(Sim.Simulation),
     }
     exposes [Http, Need, HttpClient, Clock, Random, Kv, Config, Secret, Time, Uuid, Log, Postgres, Sql, Row, Db, Mongo, Bson, Doc, Filter, Update, Sim]
     packages {}
@@ -126,16 +126,16 @@ simulate_for_host! = |index|
     }
 
 ## Called by the runner: the name and settings of each of the app's `expect!`
-## tests, in order (punk writes them as `punk_expects`).
+## tests, in order (punk writes them as `punk__expects`).
 expects_for_host! : {} => List({ name : Str, settings : List((Str, Str)) })
 expects_for_host! = |{}|
-    List.map(punk_expects, |s| { name: s.name, settings: s.settings })
+    List.map(punk__expects, |s| { name: s.name, settings: s.settings })
 
 ## Called by the runner to run `expect!` test number `index`, on a new app
 ## with the simulated world set up by the host.
 expect_for_host! : U64 => {}
 expect_for_host! = |index|
-    match List.get(punk_expects, index) {
+    match List.get(punk__expects, index) {
         Ok(s) => (s.run!)()
         Err(_) => {}
     }

@@ -168,7 +168,7 @@ def tables():
     aliases = dict(re.findall(r'\.\{ "(Result\.\w+)", "(Try\.\w+)" \}', stdlib))
     renames_block = elm[elm.index("const renames"):elm.index("const helpers")]
     renames = dict(re.findall(r'\.\{ "([\w.]+)", "([\w.]+)" \}', renames_block))
-    helpers = set(re.findall(r'\.\{ "([\w.]+)", Helper\{', elm))
+    helpers = set(re.findall(r'\.\{ "([\w.]+)", (?:define|template)\(', elm))
     helpers |= set(re.findall(r'^\s*\.\{ "([\w.]+)", ', numbers, re.MULTILINE))
     helpers |= set(re.findall(r'^\s*out\[i\] = \.\{ "([\w.]+)", ', numbers, re.MULTILINE))
     return fns, aliases, renames, helpers

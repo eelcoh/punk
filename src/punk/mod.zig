@@ -659,9 +659,9 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             }
             // A build reads the old place without a warning (see Reader).
             if (!r.building) {
-                // The compiler warns about the unused `punk_p603_capabilities`,
+                // The compiler warns about the unused `punk__p603_capabilities`,
                 // and src/punk/roc/report.zig turns that into P603.
-                roc = try std.mem.concat(a, u8, &.{ roc, "\npunk_p603 = {\n    punk_p603_capabilities = {}\n    {}\n}\n" });
+                roc = try std.mem.concat(a, u8, &.{ roc, "\npunk__p603 = {\n    punk__p603_capabilities = {}\n    {}\n}\n" });
                 place_warning = .{ .line = 1, .col = 1, .code = translate_mod.Rule.old_capabilities.code(), .message = problem.message, .fix = null };
             }
         }

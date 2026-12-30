@@ -31,7 +31,7 @@ import HttpClient
 ##
 ## next to the code it tests. Its settings are the app's `testSettings`
 ## (none when there is no such value); punk gives the platform the app's
-## `expect!` tests as the list `punk_expects`.
+## `expect!` tests as the list `punk__expects`.
 ##
 ## Outside a simulation (in a running server) these do nothing, and
 ## `request!` and `together!` answer 500: they are for tests only.

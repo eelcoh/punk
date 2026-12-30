@@ -970,6 +970,10 @@ cannot forward baggage or override host context.
 Hosted `Secret.verifyHmacSha256!` counts accepted/rejected outcomes in
 `punk.secret.verifications`, without secret spans, names or values. Pure
 comparisons with `Secret.matches`, signing and secret reads are not counted.
+Backend-wide Postgres/Mongo checkouts populate `punk.db.pool_wait_ms` with only
+the fixed backend label. Durations include waiting/connecting and failed
+attempts, including startup/probe checkouts, but exclude query execution. No
+pool identities, addresses, connection strings or query data enter the metric.
 Remaining telemetry acceptance work follows in #331.
 
 The generated report includes `[limits]`. The server can reduce ambit's

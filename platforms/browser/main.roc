@@ -75,8 +75,9 @@ init_for_host = |_| {
 ##   back unused, for the browser to move the focus.
 ## - 3, a timer: `ms now`.
 ## - 4, the answer to an HTTP request or a stored value: `id outcome
-##   status`, then the body (or why it failed; see `Http.result` and
-##   `Storage`). An id the state doesn't hold changes nothing.
+##   status`, then the text: for a request its head, an empty line and the
+##   body (or why it failed; see `Http.result` and `Http.metadata`), or what
+##   `Storage` reads. An id the state doesn't hold changes nothing.
 ## - 5, the page's fragment, after the numbers' line (`0`): for
 ##   `Nav.onFragment`.
 ## - 6, the size of the window: `width height`, for `Viewport.onResize`.
@@ -167,13 +168,21 @@ step = |state, cmds, cmd, used| {
     outs = List.join(List.map(List.append(cmds, cmd), Cmd.to_host))
     (next, pending, host) = List.fold(outs, (state.next, state.pending, []), |(id, waiting, acc), out| match out {
         Run(c) => (id, waiting, List.append(acc, c))
-        Request(r) => (id + 1, List.append(waiting, { id, on_reply: r.on_reply }), List.append(acc, { kind: 5, arg: request(id, r) }))
+        Request(r) => (id + 1, List.append(waiting, { id, on_reply: |outcome, status, answer| with_head(r.on_reply, outcome, status, answer) }), List.append(acc, { kind: 5, arg: request(id, r) }))
         Ask(kind, texts, on_reply) => (id + 1, List.append(waiting, { id, on_reply }), List.append(acc, { kind, arg: Str.join_with(List.prepend(List.map(texts, text), id.to_str()), " ") }))
     })
     {
         out: encode(frame, shown, host, subs, used),
         state: Box.box({ ..state, frame, handlers: shown.handlers, next, pending }),
     }
+}
+
+## The message for the answer to a request: its text is the head, an empty
+## line, and the body.
+with_head : (U8, U64, Str, Str -> Msg), U8, U64, Str -> Msg
+with_head = |on_reply, outcome, status, answer| match Str.split_first(answer, "\n\n") {
+    Ok({ before, after }) => on_reply(outcome, status, before, after)
+    Err(_) => on_reply(outcome, status, "", answer)
 }
 
 ## An HTTP request as the shim reads it (`request` in `shim/browser.mjs`), in
@@ -190,7 +199,7 @@ request = |id, r| {
 ## by one space, and every text as its length in bytes, a colon and the
 ## bytes, so no text needs escaping:
 ##
-##     punk-browser 2 frame version used nodes attrs cmds keys timers nav size
+##     punk-browser 3 frame version used nodes attrs cmds keys timers nav size
 ##     kind size attrs len:text      (each node, in tree order)
 ##     tag a b len:text              (each attribute, in node order)
 ##     kind len:arg                  (each command; 5 is a request, see `request`)
@@ -204,7 +213,7 @@ encode = |frame, shown, host, subs, used| {
     timers = Sub.intervals(subs, [])
     header = [
         "punk-browser",
-        "2",
+        "3",
         frame.to_str(),
         shown.version.to_str(),
         if used "1" else "0",

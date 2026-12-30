@@ -1881,8 +1881,40 @@ an `expect` gives a `WebData a` (`RemoteData Http.Error a`), not a
 Str`, where `NotAllowed` is a request the page refused before sending (an
 origin not allowed, a header the browser forbids such as `Cookie`, a body
 over 16 MiB, more than 64 at once) and `BadStatus` carries the body;
-redirects are not followed (`NetworkError`). Every origin the page calls is
-in `punk.toml`:
+redirects are not followed (`NetworkError`).
+
+For the headers of an answer, or the body of one that failed, there is Elm's
+`Http.expectStringResponse toMsg toResult`. `toResult` gets the whole answer
+and gives a `Result` with an error type of the app's own; the message gets a
+`RemoteData` of that error:
+
+```elm
+type Problem = TooMany Str | Other
+
+type Msg = Saved (RemoteData Problem Str)
+
+save body =
+    Http.post { url = "/api/items", body = body, expect = Http.expectStringResponse Saved toSaved }
+
+toSaved : Http.Response Str -> Result Str Problem
+toSaved response =
+    case response of
+        Http.GoodStatus_ _ body -> Ok body
+        Http.BadStatus_ metadata _ ->
+            if metadata.statusCode == 429 then
+                Err (TooMany (Result.withDefault "60" (Dict.get "retry-after" metadata.headers)))
+            else
+                Err Other
+        _ -> Err Other
+```
+
+The other cases are `BadUrl_ Str`, `NotAllowed_ Str`, `Timeout_`,
+`NetworkError_` and `BadBody_ Str`. `Http.Metadata` is `{ url, statusCode,
+statusText, headers }`, with `headers : Dict Str Str` and lowercase names. From
+another origin the page sees only a few safe headers and those that server
+names in `Access-Control-Expose-Headers`.
+
+Every origin the page calls is in `punk.toml`:
 
 ```toml
 [capabilities.http]

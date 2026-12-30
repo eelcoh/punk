@@ -4194,7 +4194,7 @@ pub const Emitter = struct {
         var names = std.mem.tokenizeAny(u8, line[span.open + 1 .. span.close], ", \t\r\n");
         const iface: ?*const Interface = e.modules.get(parsed.alias);
         while (names.next()) |n| {
-            const name = if (std.mem.endsWith(u8, n, "(..)")) n[0 .. n.len - 4] else n;
+            const name = withoutTags(n);
             if (name.len == 0) continue;
             // A table is not a value of the module in Roc.
             if (iface) |i| if (i.tables.contains(name)) continue;
@@ -4202,10 +4202,7 @@ pub const Emitter = struct {
             if ((try e.typeTable(name)).roc.contains(name)) continue;
             // A type with the module's name is the module itself in Roc, which
             // the import brings without exposing it (#371).
-            if (iface) |i| if (i.kind == .punk and i.own_nested == null and std.ascii.isUpper(name[0]) and std.mem.eql(u8, name, lastSegment(parsed.module)) and i.types.contains(name)) continue;
-            // The same for a platform module that is a type
-            // (`Platform.RemoteData exposing (RemoteData(..))`).
-            if (e.platform_imports.contains(parsed.alias) and std.mem.eql(u8, name, lastSegment(parsed.module))) continue;
+            if (e.isModuleType(parsed, name)) continue;
             // The module defines it again (emitReexports).
             if (e.reexports.get(name)) |alias| if (std.mem.eql(u8, alias, parsed.alias)) continue;
             if (list.items.len > 0) try list.appendSlice(e.a, ", ");
@@ -4224,8 +4221,23 @@ pub const Emitter = struct {
         if (span.close < line.len) try e.w(line[span.close + 1 ..]);
     }
 
+    /// Whether `name`, from the `exposing` list of `imp`, is a type with the
+    /// name of its module, in a punk module or in one of the platform
+    /// (`Platform.RemoteData exposing (RemoteData(..))`).
+    pub fn isModuleType(e: *const Emitter, imp: ParsedImport, name: []const u8) bool {
+        if (!std.mem.eql(u8, name, lastSegment(imp.module))) return false;
+        if (e.platform_imports.contains(imp.alias)) return true;
+        const iface = e.modules.get(imp.alias) orelse return false;
+        return iface.kind == .punk and iface.own_nested == null and std.ascii.isUpper(name[0]) and iface.types.contains(name);
+    }
+
+    /// `Shape(..)` in an `exposing` list is `Shape`.
+    pub fn withoutTags(entry: []const u8) []const u8 {
+        return if (std.mem.endsWith(u8, entry, "(..)")) entry[0 .. entry.len - 4] else entry;
+    }
+
     /// `Ui.Element` is `Element`.
-    fn lastSegment(module: []const u8) []const u8 {
+    pub fn lastSegment(module: []const u8) []const u8 {
         return if (std.mem.findScalarLast(u8, module, '.')) |d| module[d + 1 ..] else module;
     }
 

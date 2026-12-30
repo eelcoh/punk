@@ -31,6 +31,8 @@ export const MAX_DEPTH = 256;
 const MAX_INPUT = 1024 * 1024;
 /** The largest request or response body (ADR 0030). */
 export const MAX_BODY = 16 * 1024 * 1024;
+/** Room for the head of an answer (`headOf`): browsers stop at about 256 KiB of headers. */
+const MAX_HEAD = 1024 * 1024;
 /** The most requests on their way at once (ADR 0030). */
 export const MAX_REQUESTS = 64;
 /** The most headers of one request. */
@@ -172,7 +174,7 @@ function run(module, root, options) {
   const doc = root.ownerDocument;
   const page = new Page(root, (handler, text, checked) => send(STEP.EVENT, `${frame} ${handler} ${checked ? 1 : 0}`, text));
   const timers = new Map();
-  const http = requests(doc.defaultView, options.allow ?? [], (id, outcome, status, body) => send(STEP.REPLY, `${id} ${outcome} ${status}`, body));
+  const http = requests(doc.defaultView, options.allow ?? [], (id, outcome, status, head, body) => send(STEP.REPLY, `${id} ${outcome} ${status}`, `${head}\n\n${body}`));
   page.request = (arg) => http.start(arg);
   const store = storage(doc.defaultView, options.storage ?? null, (id, outcome, body) => send(STEP.REPLY, `${id} ${outcome} 0`, body));
   page.store = store;
@@ -202,7 +204,7 @@ function run(module, root, options) {
         at = x.punk_init();
       } else {
         const input = encoder.encode(`${head}\n${text ?? ""}`);
-        if (input.length > (kind === STEP.REPLY ? MAX_BODY + 64 : MAX_INPUT)) return null;
+        if (input.length > (kind === STEP.REPLY ? MAX_BODY + MAX_HEAD : MAX_INPUT)) return null;
         const to = x.punk_input(input.length);
         if (input.length > 0) new Uint8Array(x.memory.buffer, to, input.length).set(input);
         at = x.punk_step(kind);
@@ -332,20 +334,20 @@ function run(module, root, options) {
  * The app's HTTP requests (ADR 0030): each is checked before it is sent
  * (its URL, its origin against `allow`, its method, headers and body, the
  * number on their way), sent without cookies, referrer or cache, with
- * redirects refused, and answered through `reply(id, outcome, status,
+ * redirects refused, and answered through `reply(id, outcome, status, head,
  * body)` later, never during the step that asked for it.
  */
 function requests(win, allow, reply) {
   const origins = new Set(allow.map((o) => (o === "self" ? win.location.origin : o)));
   const flying = new Map();
   let stopped = false;
-  const answer = (id, outcome, status, body) => {
+  const answer = (id, outcome, status, head, body) => {
     flying.delete(id);
-    if (!stopped) reply(id, outcome, status, body);
+    if (!stopped) reply(id, outcome, status, head, body);
   };
   const later = (id, outcome, body) => {
     flying.set(id, null);
-    win.setTimeout(() => answer(id, outcome, 0, body), 0);
+    win.setTimeout(() => answer(id, outcome, 0, "", body), 0);
   };
 
   function start(arg) {
@@ -392,9 +394,9 @@ function requests(win, allow, reply) {
       abort.abort();
     }, r.timeout > 0 ? r.timeout : DEFAULT_TIMEOUT);
     flying.set(r.id, abort);
-    const done = (outcome, status, body) => {
+    const done = (outcome, status, head, body) => {
       win.clearTimeout(timer);
-      if (flying.get(r.id) === abort) answer(r.id, outcome, status, body);
+      if (flying.get(r.id) === abort) answer(r.id, outcome, status, head, body);
     };
     win.fetch(url.href, {
       method,
@@ -408,10 +410,10 @@ function requests(win, allow, reply) {
       signal: abort.signal,
     }).then(async (response) => {
       const body = await readBody(response, abort);
-      if (body === null) return done(OUTCOME.BAD_BODY, response.status, "body over 16 MiB");
-      if (body === undefined) return done(OUTCOME.BAD_BODY, response.status, "body is not UTF-8 text");
-      done(response.ok ? OUTCOME.OK : OUTCOME.BAD_STATUS, response.status, body);
-    }).catch(() => done(timedOut ? OUTCOME.TIMEOUT : OUTCOME.NETWORK, 0, ""));
+      if (body === null) return done(OUTCOME.BAD_BODY, response.status, "", "body over 16 MiB");
+      if (body === undefined) return done(OUTCOME.BAD_BODY, response.status, "", "body is not UTF-8 text");
+      done(response.ok ? OUTCOME.OK : OUTCOME.BAD_STATUS, response.status, headOf(response), body);
+    }).catch(() => done(timedOut ? OUTCOME.TIMEOUT : OUTCOME.NETWORK, 0, "", ""));
   }
 
   return {
@@ -422,6 +424,19 @@ function requests(win, allow, reply) {
       flying.clear();
     },
   };
+}
+
+/**
+ * What `Http.metadata` in `Http.roc` reads: the URL, `status ` and the
+ * status text, and `name:value` for each header, each on a line. No part
+ * can hold a line break (the Fetch standard refuses them), so an empty line
+ * ends it. The browser gives the names in lowercase, and leaves out those the
+ * page may not see.
+ */
+function headOf(response) {
+  const lines = [response.url, `status ${response.statusText}`];
+  for (const [name, value] of response.headers) lines.push(`${name}:${value}`);
+  return lines.join("\n");
 }
 
 /**
@@ -865,7 +880,7 @@ function describe(event) {
 export function read(bytes) {
   const { int, text, word, end } = reader(bytes);
   if (word() !== "punk-browser") throw new Error("not a step of a punk browser app");
-  if (int() !== 2) throw new Error("a step of another version");
+  if (int() !== 3) throw new Error("a step of another version");
   const frame = int();
   const version = int();
   const used = int() === 1;

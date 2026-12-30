@@ -8846,3 +8846,18 @@ test "translator templates have no hard-coded binder names outside Emitter.fresh
     try Check.checkSourceStrings("src/punk/translate.zig", @embedFile("translate.zig"), 1);
     try Check.checkSourceStrings("src/punk/query.zig", @embedFile("query.zig"), 0);
 }
+
+test "the expects of another project are left out under `punk test` (#580)" {
+    const NoFiles = struct {
+        fn read(_: ?*anyopaque, _: std.mem.Allocator, _: []const u8) ?[]u8 {
+            return null;
+        }
+    };
+    const src = "module Points exposing (points)\n\npoints : Int -> Int\npoints n =\n    n * 3\n\n-- Twice.\nexpect points 2 == 6\n";
+    for ([_]bool{ false, true }) |leave_out| {
+        const roc = try @import("mod.zig").toRocWith(std.testing.allocator, "/lib/Points.punk", src, .{ .ctx = null, .read = NoFiles.read, .leave_out_tests = leave_out });
+        defer std.testing.allocator.free(roc);
+        try std.testing.expect(std.mem.find(u8, roc, "points = ") != null);
+        try std.testing.expectEqual(leave_out, std.mem.find(u8, roc, "expect") == null);
+    }
+}

@@ -41,10 +41,9 @@ library doesn't compile is skipped: fix the library first.
    the server's `.punk/capabilities.json`. Commit it with the change.
 5. `punk fmt`, `punk check`, `punk test` and `punk build` at the root.
 
-`punk test` in an app also runs the `expect`s of the libraries it uses, so
-at the root those run again with every app
-([#580](https://github.com/eelcoh/punk/issues/580)). One failing `expect` in
-a library is therefore reported more than once: fix it in the library.
+`punk test` in an app runs the `expect`s of that app only. Those of a library
+run in the library's folder, and at the root, where every `expect` runs once:
+after a change in `libs/`, test at the root.
 
 ## Add a library
 

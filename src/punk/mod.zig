@@ -82,6 +82,7 @@ pub fn resolverFor(arena: std.mem.Allocator, path: []const u8, reader: Reader) s
         .resolve_package_module = resolvePackageModule,
         .app_source = loadAppSource,
         .warnings = !reader.building,
+        .tests = !reader.leave_out_tests,
         .infer_arity = reader.infer_arity,
         .infer_shuffle = reader.infer_shuffle,
         .packages = if (mod_ctx.role == .standalone and !mod_ctx.in_workspace_package) null else mod_ctx.packages,
@@ -144,6 +145,10 @@ pub const Reader = struct {
     /// a host takes that for a failed build. What a warning is about still
     /// works for one release (ADR 0029).
     building: bool = false,
+    /// `punk test` reads this module of another project than the one it
+    /// tests: its `expect`s are tests of that project, and are left out
+    /// (#580). Roc itself runs those of every package on disk.
+    leave_out_tests: bool = false,
     /// The type checker's arity in the translation (#432): off until the
     /// ADR 0021 amendment's conditions hold. The compiler turns it on for
     /// PUNK_INFER_ARITY=1, for the with-and-without-types check only.
@@ -546,6 +551,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             .in_package = in_pkg,
             .in_workspace = in_ws,
             .warnings = !r.building,
+            .tests = !r.leave_out_tests,
             .infer_arity = r.infer_arity,
             .infer_shuffle = r.infer_shuffle,
             .packages = try projectPackages(arena.allocator(), path, dir, r),

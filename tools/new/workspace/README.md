@@ -26,8 +26,7 @@ punk fmt
 punk fix
 ```
 
-`punk test` runs the tests of a library again with every app that uses it,
-so one failing `expect` in `libs/` shows up more than once.
+`punk test` runs the tests of every library and every app, each once.
 
 In the folder of a member the same command does that member only. An app
 runs in its own folder:

@@ -4,6 +4,14 @@
 - **Context**: [#511](https://github.com/eelcoh/punk/issues/511), horizon 2; arithmetic semantics decided in [#45](https://github.com/eelcoh/punk/issues/45) and implemented in #534, #548 and #554
 - **Related**: [ADR 0001](0001-integer-overflow.md), [ADR 0009](0009-request-isolation.md), [ADR 0021](0021-keep-roc-as-backend.md), [ADR 0029](0029-project-model-and-name-resolution.md), [ADR 0034](0034-punk-language-and-backends.md), [ADR 0035](0035-no-type-classes.md)
 
+## Summary
+
+Report every potentially partial arithmetic operation per function or handler.
+Opt-in strict mode per project or module rejects unproven operations with
+P107 and suggests checked alternatives. The first proofs cover constants and
+exact widening conversions; missing information never counts as safe. Numeric
+runtime behavior and the shadow checker's authority remain unchanged.
+
 ## Context
 
 Arithmetic errors trap. They never silently wrap, saturate or return zero.
@@ -156,6 +164,11 @@ globs or dependency module names. A strict project cannot exempt a module.
 Invalid modes, duplicate or unknown module identities and unknown keys are
 manifest errors (P502), rather than silently ignored configuration.
 
+Tests remain in strict scope so a test and the production code it exercises
+use the same arithmetic policy; test failure on a trap does not verify explicit
+failure handling. Tests that intentionally exercise raw traps belong in a
+separate report-mode fixture project, rather than weakening a strict module.
+
 In a workspace each member owns this setting in its own manifest. There is
 no new workspace inheritance or dependency-policy override. A standalone file
 without a manifest uses report mode. There is no CLI switch that weakens a
@@ -167,6 +180,9 @@ build used by deployment) enforces the same policy before producing or
 executing code. Reports are check output; builds need only emit violations.
 Incremental cache keys include policy and classifier version, so a cached
 report-mode build cannot bypass strict mode.
+
+Interactive `punk repl` evaluation ([ADR 0033](0033-punk-repl.md)) is outside
+this proposal's strict enforcement and does not carry a strict certificate.
 
 ### 5. Allow explicit results or small, checked proofs
 
@@ -259,6 +275,12 @@ ambit's API nor anything in `roc-lang/roc`.
   enforcement, then adopt strict mode one module at a time.
 - Conservative rejection costs some convenient expressions, especially generic
   arithmetic and guarded ranges. The compiler must explain that limitation.
+  In v1 a strict module effectively cannot implement generic numeric arithmetic
+  such as `sum : List number -> number`: its operations remain unproven. The
+  author must choose a concrete representation and checked operations, or keep
+  that implementation in a report-mode module outside the strict certificate.
+  Concretizing the type alone does not prove variable arithmetic safe. This is
+  a real restriction for reusable packages, not just missing diagnostic polish.
 - Handling overflow explicitly becomes part of API design. A mechanical
   rewrite cannot choose whether a caller should reject, retry or report it.
 - The inventory is an additional maintained contract alongside numeric helpers.

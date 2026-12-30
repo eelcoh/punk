@@ -106,6 +106,12 @@ compiler makes you say what the page shows while it loads and when it
 fails. `Http.errorText` is a sentence for the reader. A link is a button
 whose message changes the address.
 
+`Input.radioRow` is a choice of one: each `Input.option` has a value of your
+own type and what the reader sees, and `Show` gets the value they chose. The
+page draws the browser's own radio buttons, so Tab enters the group, the
+arrows choose, and a screen reader says what the choice is about: the label,
+also when it is hidden.
+
 ## Tests
 
 ```punk

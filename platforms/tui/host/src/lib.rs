@@ -568,7 +568,7 @@ impl ambit_tui::App for App {
 
 impl App {
     /// A key: first the focused input (text editing; Enter or Space on a button; Space on a
-    /// checkbox), then the `Events.onKey` handlers of the focused element and its ancestors up to
+    /// checkbox; the arrows and Space in a radio group), then the `Events.onKey` handlers of the focused element and its ancestors up to
     /// the active `inFront` scope, then the app's `Sub.onKey`. Tab and BackTab move focus inside
     /// the active scope unless a handler uses them.
     fn on_key(&mut self, key: Key) -> Cmd<Reply> {
@@ -657,6 +657,28 @@ impl App {
                 }
                 Some(Cmd::None)
             }
+            Kind::RadioGroup if plain => {
+                let count = node.options().len();
+                let at = self.focus.cursor.min(count.checked_sub(1)?);
+                let to = match key.code {
+                    KeyCode::Char(' ') => at,
+                    KeyCode::Down | KeyCode::Right => (at + 1) % count,
+                    KeyCode::Up | KeyCode::Left => (at + count - 1) % count,
+                    _ => return None,
+                };
+                let option = &self.frame.nodes[node.options()[to]];
+                let chosen = option.attr(tag::CHECKED).is_some_and(|a| a.a == 1);
+                let handler = option.handler(tag::ON_SELECT)?;
+                self.focus.cursor = to;
+                // What is chosen already is no news for the app.
+                Some(if chosen {
+                    Cmd::None
+                } else {
+                    self.event(handler, "", false)
+                })
+            }
+            // Enter is not a key of a radio group.
+            Kind::RadioGroup => None,
             Kind::Checkbox if plain && key.code == KeyCode::Char(' ') => {
                 let checked = node.attr(tag::CHECKED).is_some_and(|a| a.a == 1);
                 let handler = node.handler(tag::ON_TOGGLE)?;
@@ -759,7 +781,7 @@ impl App {
     fn set_focus(&mut self, at: Option<usize>) {
         self.focus = Focus {
             node: at,
-            cursor: at.map_or(0, |i| self.frame.nodes[i].text.chars().count()),
+            cursor: at.map_or(0, |i| start(&self.frame.nodes[i])),
         };
         self.focus_key = at.map(|i| self.frame.key(i));
     }
@@ -838,13 +860,16 @@ impl App {
         reset_cursor: bool,
     ) {
         if let Some(at) = self.frame.find_in_scope(key, scope) {
-            let len = self.frame.nodes[at].text.chars().count();
-            self.focus.node = Some(at);
-            self.focus.cursor = if reset_cursor {
-                len
-            } else {
-                self.focus.cursor.min(len)
+            let node = &self.frame.nodes[at];
+            let keeps = match node.kind {
+                // The option with the focus may be gone.
+                Kind::RadioGroup => self.focus.cursor < node.options().len(),
+                _ => self.focus.cursor <= node.text.chars().count(),
             };
+            self.focus.node = Some(at);
+            if reset_cursor || !keeps {
+                self.focus.cursor = start(node);
+            }
             self.focus_key = Some(self.frame.key(at));
             return;
         }
@@ -857,6 +882,15 @@ impl App {
             n => all.get(n - 1).or(all.last()).copied(),
         };
         self.set_focus(at);
+    }
+}
+
+/// Where the cursor is in an element that gets the focus: after a text, and in a radio group on
+/// the option Tab enters it at.
+fn start(node: &frame::Node) -> usize {
+    match node.kind {
+        Kind::RadioGroup => node.entry(),
+        _ => node.text.chars().count(),
     }
 }
 

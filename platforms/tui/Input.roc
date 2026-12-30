@@ -2,8 +2,8 @@ import Element
 
 ## Things to press and fill in, as elm-ui's `Input`. They can get focus (Tab
 ## moves it). In the terminal Enter or Space presses a button, Space ticks a
-## checkbox, and a text input is edited where it is: the platform keeps the
-## cursor, as a browser does.
+## checkbox, the arrows choose in a radio group, and a text input is edited
+## where it is: the platform keeps the cursor, as a browser does.
 ##
 ##     Input.text []
 ##         { onChange = SearchChanged
@@ -93,6 +93,67 @@ Input := [].{
     ## The checkbox as the terminal draws it.
     default_checkbox : Bool -> Element(msg)
     default_checkbox = |checked| Element.text(if checked "[x]" else "[ ]")
+
+    ## One choice of a `radio` or `radioRow`: its value, and what is drawn next
+    ## to the marker. (A record here; punk code only passes it on.)
+    Option(value, msg) : { label : Element(msg), value : value }
+
+    ## A choice for a `radio`. Its element is also its name for a screen
+    ## reader, so give it a text, or an image with a description, and nothing
+    ## to press or fill in.
+    option : Element(msg), value -> Input.Option(value, msg)
+    option = |label, value| { label, value }
+
+    ## One choice out of several, below each other:
+    ##
+    ##     Input.radio [ Element.spacing 8 ]
+    ##         { onChange = SizeChosen
+    ##         , options =
+    ##             [ Input.option Small (Element.text "Small")
+    ##             , Input.option Large (Element.text "Large")
+    ##             ]
+    ##         , selected = Just model.size
+    ##         , label = Input.labelAbove [] (Element.text "Size")
+    ##         }
+    ##
+    ## The model keeps the choice and gives it back as `selected`; with
+    ## `Nothing`, or a value that isn't among the options, none is marked. Tab
+    ## goes to the group once, the arrows choose, round the ends, and Space
+    ## chooses the option with the focus. Choosing what is `selected` already
+    ## sends no message. Give every option another value: of equal ones only
+    ## the first is marked. Padding, border, background and spacing are those
+    ## of the options, as in elm-ui.
+    radio : { label : Input.Label(msg), on_change : value -> msg, options : List(Input.Option(value, msg)), selected : [Just(value), Nothing] }, List(Element.Attribute(msg)) -> Element(msg) where [value.is_eq : value, value -> Bool]
+    radio = |r, attrs| radio_group(0, r, attrs)
+
+    ## The same, with the options beside each other.
+    radio_row : { label : Input.Label(msg), on_change : value -> msg, options : List(Input.Option(value, msg)), selected : [Just(value), Nothing] }, List(Element.Attribute(msg)) -> Element(msg) where [value.is_eq : value, value -> Bool]
+    radio_row = |r, attrs| radio_group(1, r, attrs)
+
+    ## The host gets the place of the first option with the selected value (-1
+    ## for none), and of each option whether it has that value: it never sees
+    ## the values themselves. `across` is 1 for a row.
+    radio_group : I64, { label : Input.Label(msg), on_change : value -> msg, options : List(Input.Option(value, msg)), selected : [Just(value), Nothing] }, List(Element.Attribute(msg)) -> Element(msg) where [value.is_eq : value, value -> Bool]
+    radio_group = |across, r, attrs| {
+        chosen = |value| match r.selected {
+            Just(s) => s == value
+            Nothing => False
+        }
+        place = match List.find_first_index(r.options, |o| chosen(o.value)) {
+            Ok(i) => i.to_i64_wrap()
+            Err(_) => -1
+        }
+        options = List.map(
+            r.options,
+            |o| Element.node(15, [Element.event(71, Msg((r.on_change)(o.value))), Element.attribute(62, if chosen(o.value) 1 else 0, 0, "")], [o.label], ""),
+        )
+        Element.node(
+            14,
+            List.concat(attrs, [Element.attribute(70, place, across, ""), label_attribute(r.label)]),
+            List.prepend(options, label_element(r.label)),
+            "",
+        )
+    }
 
     placeholder : Element(msg), List(Element.Attribute(msg)) -> Input.Placeholder(msg)
     placeholder = |element, attrs| { attrs, element }

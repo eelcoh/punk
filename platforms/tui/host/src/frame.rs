@@ -13,7 +13,8 @@ use ambit_roc_abi::{Element, RocList, RocStr};
 
 /// The format's major version. Bumped when an old host would misread a frame.
 /// 4 adds tags 65 and 66 (#365): a host that skipped them would show a password.
-pub const VERSION: u64 = 4;
+/// 5 adds radio groups (#646): kinds 14 and 15, and tags 70 and 71.
+pub const VERSION: u64 = 5;
 /// At most this many nodes in a frame.
 pub const MAX_NODES: usize = 65_536;
 /// At most this many attributes on one node.
@@ -80,6 +81,10 @@ pub enum Kind {
     Link,
     /// `Element.image`: its source in tag 68 and its description in tag 69.
     Image,
+    /// `Input.radio` and `radioRow`: its label, then its options. Tag 70 says which is chosen.
+    RadioGroup,
+    /// `Input.option`: its label. Only ever a child of a `RadioGroup`.
+    RadioOption,
 }
 
 impl Kind {
@@ -99,6 +104,8 @@ impl Kind {
             11 => Kind::WrappedRow,
             12 => Kind::Link,
             13 => Kind::Image,
+            14 => Kind::RadioGroup,
+            15 => Kind::RadioOption,
             _ => return None,
         })
     }
@@ -205,7 +212,8 @@ pub mod tag {
     pub const ON_FOCUS: u8 = 52;
     pub const ON_LOSE_FOCUS: u8 = 53;
     pub const ON_CHANGE: u8 = 60;
-    /// `a`: 1 when ticked.
+    /// `a`: 1 when ticked. On a radio option: 1 when it has the value that is chosen (of
+    /// options with the same value, `RADIO` names the first).
     pub const CHECKED: u8 = 62;
     pub const ON_TOGGLE: u8 = 63;
     /// `a`: 0 left, 1 right, 2 above, 3 hidden (the text is the hidden label).
@@ -221,6 +229,11 @@ pub mod tag {
     pub const SRC: u8 = 68;
     /// An image's description in the text.
     pub const DESCRIPTION: u8 = 69;
+    /// On a radio group, `a`: which option is chosen, counted from 0, or -1; `b`: 1 when the
+    /// options are beside each other.
+    pub const RADIO: u8 = 70;
+    /// An event, on a radio option: `a` is the handler's index.
+    pub const ON_SELECT: u8 = 71;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -267,10 +280,28 @@ impl Node {
         self.attr(tag::ID).map(|a| a.text.as_str())
     }
 
+    /// The options of a radio group (its first child is its label).
+    pub fn options(&self) -> &[usize] {
+        match self.kind {
+            Kind::RadioGroup => self.children.get(1..).unwrap_or_default(),
+            _ => &[],
+        }
+    }
+
+    /// The option of a radio group that Tab enters it at: the chosen one, or the first.
+    pub fn entry(&self) -> usize {
+        self.attr(tag::RADIO)
+            .and_then(|a| usize::try_from(a.a).ok())
+            .unwrap_or(0)
+    }
+
     /// Whether Tab can move here: inputs, links, and elements with `onClick` or `onKey`.
     pub fn focusable(&self) -> bool {
         match self.kind {
             Kind::TextInput | Kind::Checkbox | Kind::Link => true,
+            // One stop for the whole group, and none when it has no options.
+            Kind::RadioGroup => !self.options().is_empty(),
+            Kind::RadioOption => false,
             _ => self.has(tag::ON_CLICK) || self.has(tag::ON_KEY),
         }
     }
@@ -583,9 +614,14 @@ fn addresses(i: usize, kind: Kind, attrs: &[Attr]) -> Result<(), String> {
 fn allowed_children(kind: Kind) -> Option<usize> {
     match kind {
         Kind::None | Kind::Text | Kind::Image => Some(0),
-        Kind::El | Kind::Button | Kind::Nearby | Kind::Link => Some(1),
+        Kind::El | Kind::Button | Kind::Nearby | Kind::Link | Kind::RadioOption => Some(1),
         Kind::TextInput | Kind::Checkbox => Some(2),
-        Kind::Row | Kind::WrappedRow | Kind::Column | Kind::Paragraph | Kind::Table => None,
+        Kind::Row
+        | Kind::WrappedRow
+        | Kind::Column
+        | Kind::Paragraph
+        | Kind::Table
+        | Kind::RadioGroup => None,
     }
 }
 
@@ -598,6 +634,58 @@ fn check_arity(idx: usize, out: &[Node]) -> Result<(), String> {
             "node {idx} ({:?}) has {} children",
             node.kind,
             node.children.len()
+        ));
+    }
+    if node.kind == Kind::RadioGroup {
+        check_radio(idx, out)?;
+    }
+    Ok(())
+}
+
+/// A radio option has its handler (tag 71) and whether it has the chosen value (62), a group
+/// which option is chosen (70), each once, and no other node has 70 or 71. As the browser's shim
+/// checks.
+fn radio_tags(i: usize, kind: Kind, attrs: &[Attr]) -> Result<(), String> {
+    for (t, on) in [
+        (tag::RADIO, Kind::RadioGroup),
+        (tag::ON_SELECT, Kind::RadioOption),
+    ] {
+        let count = attrs.iter().filter(|a| a.tag == t).count();
+        if count != usize::from(kind == on) {
+            return Err(format!("node {i} ({kind:?}) has {count} attributes {t}"));
+        }
+    }
+    if kind != Kind::RadioOption {
+        return Ok(());
+    }
+    let valid = attrs.len() == 2
+        && attrs.iter().any(|a| a.tag == tag::ON_SELECT && a.a >= 0)
+        && attrs
+            .iter()
+            .any(|a| a.tag == tag::CHECKED && (a.a == 0 || a.a == 1));
+    if !valid {
+        return Err(format!("node {i} is not a valid radio option"));
+    }
+    Ok(())
+}
+
+/// A radio group is a label and then options only, and the one it says is chosen is the first
+/// that has the chosen value.
+fn check_radio(idx: usize, out: &[Node]) -> Result<(), String> {
+    let node = &out[idx];
+    let is_option = |&c: &usize| out[c].kind == Kind::RadioOption;
+    if node.children.first().is_none_or(is_option) || !node.options().iter().all(is_option) {
+        return Err(format!("node {idx} is not a label with radio options"));
+    }
+    let first = node
+        .options()
+        .iter()
+        .position(|&c| out[c].attr(tag::CHECKED).is_some_and(|a| a.a == 1));
+    let says = node.attr(tag::RADIO).map_or((-1, 0), |a| (a.a, a.b));
+    if says.0 != first.map_or(-1, |n| n as i64) || !(0..=1).contains(&says.1) {
+        return Err(format!(
+            "node {idx} has the radio option {} chosen, and that isn't so",
+            says.0
         ));
     }
     Ok(())
@@ -660,12 +748,19 @@ pub fn build(
         next_attr = end;
         let (own, states) = split_states(i, own)?;
         addresses(i, kind, &own)?;
+        radio_tags(i, kind, &own)?;
         let parent = open.last().map(|&(p, _)| p);
+        if kind == Kind::RadioOption && parent.is_none_or(|p| out[p].kind != Kind::RadioGroup) {
+            return Err(format!("node {i} is a radio option outside a group"));
+        }
         let placement = if kind == Kind::Nearby {
             let Some(p) = parent else {
                 return Err(format!("node {i} (Nearby) cannot be the frame root"));
             };
-            if matches!(out[p].kind, Kind::None | Kind::Text | Kind::Nearby) {
+            if matches!(
+                out[p].kind,
+                Kind::None | Kind::Text | Kind::Nearby | Kind::RadioOption
+            ) {
                 return Err(format!(
                     "node {i} (Nearby) cannot attach to {:?}",
                     out[p].kind
@@ -884,6 +979,75 @@ mod tests {
         assert!(build(&deep, &[]).unwrap_err().contains("deeper"));
         let big = "x".repeat(MAX_TEXT + 1);
         assert!(build(&[(5, 0, 0, big.as_str())], &[]).is_err());
+    }
+
+    /// A group with a label and an option per flag, whether it has the chosen value.
+    fn radio(says: i64, across: i64, same: &[i64]) -> Result<Vec<Node>, String> {
+        let mut nodes = vec![(14, 1 + same.len() as u64, 2, ""), (5, 0, 0, "Size")];
+        let mut attrs = vec![(tag::RADIO, says, across, ""), (tag::LABEL, 2, 0, "")];
+        for (i, &s) in same.iter().enumerate() {
+            nodes.extend([(15, 1, 2, ""), (5, 0, 0, "o")]);
+            attrs.extend([(tag::ON_SELECT, i as i64, 0, ""), (tag::CHECKED, s, 0, "")]);
+        }
+        build(&nodes, &attrs)
+    }
+
+    #[test]
+    fn a_radio_group_is_one_stop_and_says_which_option_is_chosen() {
+        let tree = radio(1, 0, &[0, 1, 1]).unwrap();
+        assert_eq!(tree[0].options(), [2, 4, 6]);
+        assert_eq!(tree[0].entry(), 1);
+        let frame = Frame {
+            number: 1,
+            nodes: tree,
+            error: None,
+        };
+        assert_eq!(frame.focusables(), [0]);
+        assert_eq!(radio(-1, 1, &[0, 0]).unwrap()[0].entry(), 0);
+        // An empty group is no stop.
+        assert!(!radio(-1, 0, &[]).unwrap()[0].focusable());
+    }
+
+    #[test]
+    fn refuses_a_broken_radio_group() {
+        // The chosen option past the end, below -1, not the first with the value, or none said.
+        for (says, same) in [
+            (2, &[0, 1][..]),
+            (-2, &[0, 0]),
+            (1, &[1, 1]),
+            (-1, &[1, 0]),
+            (0, &[0, 0]),
+            (0, &[]),
+        ] {
+            assert!(radio(says, 0, same).is_err(), "{says} {same:?}");
+        }
+        assert!(radio(-1, 2, &[0]).is_err());
+        assert!(radio(0, 0, &[2]).is_err());
+        let group = [(tag::RADIO, -1, 0, "")];
+        let option = [(tag::ON_SELECT, 0, 0, ""), (tag::CHECKED, 0, 0, "")];
+        let with = |more: &[(u8, i64, i64, &'static str)]| [&group[..], more].concat();
+        let label = (5, 0, 0, "a");
+        // No label, an option in its place, and something else among the options.
+        assert!(build(&[(14, 0, 1, "")], &group).is_err());
+        assert!(build(&[(14, 1, 1, ""), (15, 1, 2, ""), label], &with(&option)).is_err());
+        assert!(build(&[(14, 2, 1, ""), label, label], &group).is_err());
+        // An option on its own, without a handler, with a wrong one, or with more.
+        assert!(build(&[(15, 1, 2, ""), label], &option).is_err());
+        let one = |n, attrs: &[(u8, i64, i64, &'static str)]| {
+            build(
+                &[(14, 2, 1, ""), label, (15, 1, n, ""), label],
+                &with(attrs),
+            )
+        };
+        assert!(one(2, &option).is_ok());
+        assert!(one(1, &option[1..]).is_err());
+        assert!(one(1, &option[..1]).is_err());
+        assert!(one(2, &[(tag::ON_SELECT, -1, 0, ""), option[1]]).is_err());
+        assert!(one(3, &[option[0], option[1], (tag::ID, 0, 0, "x")]).is_err());
+        // The tags of a group and an option on another node.
+        assert!(build(&[(5, 0, 1, "a")], &group).is_err());
+        assert!(build(&[(5, 0, 1, "a")], &option[..1]).is_err());
+        assert!(build(&[(14, 1, 2, ""), label], &with(&group)).is_err());
     }
 
     #[test]

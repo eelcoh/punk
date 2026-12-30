@@ -400,6 +400,7 @@ fn browserApp(init: std.process.Init, compiler: []const u8, command: Command, ma
     // amendment "links and images"), which it checks in every frame.
     with_allow = try std.mem.replaceOwned(u8, arena, with_allow, "@links@", try originList(arena, manifest.links orelse &.{}));
     with_allow = try std.mem.replaceOwned(u8, arena, with_allow, "@mailto@", if (manifest.mailto) "true" else "false");
+    with_allow = try std.mem.replaceOwned(u8, arena, with_allow, "@clipboard@", if (manifest.clipboard) "true" else "false");
     with_allow = try std.mem.replaceOwned(u8, arena, with_allow, "@images@", try originList(arena, manifest.images orelse &.{}));
     const storage = if (manifest.storage) try jsString(arena, try storagePrefix(arena, try appName(arena, io, manifest))) else "null";
     try cwd.writeFile(io, .{ .sub_path = "build/start.mjs", .data = try std.mem.replaceOwned(u8, arena, with_allow, "@storage@", storage) });

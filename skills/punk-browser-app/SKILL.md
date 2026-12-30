@@ -72,7 +72,7 @@ headless Chrome.
    before sending (an origin not in `allow`, a `Cookie` or other header
    the browser forbids, more than 64 at once); redirects fail as
    `NetworkError`, so call the final URL. No `[limits]`; the only other
-   capabilities are storage (step 9) and the clock (step 8).
+   capabilities are storage and the clipboard (step 9) and the clock (step 8).
 8. **Routes.** `import Platform.Nav as Nav`. Subscribe with
    `Nav.onFragment Route`: the app gets the fragment (`"/matches/12"` for
    `#/matches/12`, decoded) at the start and after every change, the back
@@ -102,6 +102,12 @@ headless Chrome.
    nothing. Values are text: store JSON with `E.encode 0` and decode it
    with `D.parse` when it comes back, and treat what comes back as input
    that may be old or wrong.
+   **A "Copy" button.** `import Platform.Clipboard as Clipboard` and
+   `clipboard = true`. Return `Clipboard.write Copied text` from the
+   `update` for the click itself, not after a request: the browser refuses
+   it later. `Copied (Result {} Clipboard.Error)` says if it worked; for
+   `Err Clipboard.Unavailable` have the text on the page to select. An app
+   can't read the clipboard.
 10. **Markdown.** For text with formatting (help, notes), add
    `Markdown = "markdown"` under `[packages]`, `Markdown.parse` the text,
    and `Renderer.render renderer blocks` with a renderer record that says

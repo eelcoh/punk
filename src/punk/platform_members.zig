@@ -694,6 +694,7 @@ pub const members = std.StaticStringMap(?u8).initComptime(.{
     .{ "browser/Storage.get", 2 },
     .{ "browser/Storage.remove", 1 },
     .{ "browser/Storage.set", 3 },
+    .{ "browser/Clipboard.write", 2 },
     .{ "browser/Time.civil", 2 },
     .{ "browser/Time.custom_zone", 2 },
     .{ "browser/Time.eras_of", 2 },

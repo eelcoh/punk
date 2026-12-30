@@ -2,6 +2,7 @@
 
 - **Status**: Accepted (2026-12-25)
 - **Amended**: The size of the window (accepted 2026-12-29, [#604](https://github.com/eelcoh/punk/issues/604)), see [Amendment: the size of the window](#amendment-the-size-of-the-window)
+- **Amendment proposed**: Text for the clipboard (2026-12-30, [#610](https://github.com/eelcoh/punk/issues/610)), see [Amendment: text for the clipboard](#amendment-text-for-the-clipboard)
 - **Context**: [#363](https://github.com/eelcoh/punk/issues/363) (this ADR), [#297](https://github.com/eelcoh/punk/issues/297) (the browser platform), the voetbalpool port (gap inventory, 2026-12-22)
 - **Related**: [ADR 0007](0007-browser-webassembly.md) (the browser platform and its capabilities), [ADR 0027](0027-shared-element-ui-layer.md) (`Element` + TEA, the web injection rules), [ADR 0028](0028-tui-host-commands-and-jobs.md) (typed host commands, with the encoder and decoder written in punk), [ADR 0025](0025-request-needs-and-middleware.md) (platforms don't depend on the `json` package), [ADR 0004](0004-deploy-capability-grants.md) (capabilities derived from the program)
 
@@ -318,7 +319,9 @@ checks that the declared origins work and the others don't.
   platforms later.
 - Not in this ADR: path routes, `<a href>` links, cookies and other
   credentials, WebSockets, service workers and install prompts, file
-  upload and download, and the clipboard. Each would be its own decision.
+  upload and download, and the clipboard (writing to it: see the
+  [amendment](#amendment-text-for-the-clipboard)). Each would be its own
+  decision.
 
 ## Implementation steps
 
@@ -390,3 +393,64 @@ view model =
   Until then an app compares the width.
 - The terminal. The same subscription could give its columns times 8 and its
   rows times 16, the units `Element` uses there.
+
+## Amendment: text for the clipboard
+
+- **Status**: Proposed 2026-12-30 ([#610](https://github.com/eelcoh/punk/issues/610))
+
+### Problem
+
+An app can't put text on the clipboard. After someone hands in a form, the
+voetbalpool shows a personal link once and asks them to keep it. On a phone,
+selecting a link of 130 characters by hand goes wrong easily, so people expect
+a "Copy" button there. Elm has no package for it; an app uses a port.
+
+### Decision
+
+```elm
+import Platform.Clipboard as Clipboard
+
+type Msg
+    = Copy
+    | Copied (Result {} Clipboard.Error)
+
+update msg model =
+    case msg of
+        Copy -> (model, Clipboard.write Copied model.link)
+        Copied (Ok _) -> ({ model | note = "Copied" }, Cmd.none)
+        Copied (Err Clipboard.Unavailable) -> ({ model | note = "Select the link to copy it" }, Cmd.none)
+```
+
+```toml
+[capabilities]
+clipboard = true
+```
+
+- `Clipboard.write : (Result {} Clipboard.Error -> msg) -> Str -> Cmd msg`.
+  The message comes first and the text last, as in Elm's `Task.attempt` and
+  this ADR's `Http.expectJson`, so that `link |> Clipboard.write Copied`
+  works. (`Storage.set` has its message last.)
+- **The answer always comes**: `Ok {}` when the text is on the clipboard,
+  else `Err Clipboard.Unavailable`. Browsers don't say why they refuse, and
+  the app would do the same for every reason: let the person select the text.
+- **Only just after a click or a key press.** The shim asks the browser
+  during the step of the click that caused the command, because Safari
+  refuses it any later. Chrome also allows it without a click; the shim then
+  answers `Unavailable` itself, so a page can't replace what someone copied
+  while they only look at it. For the app this means: write in the `update`
+  for the click, not after the answer to a request.
+- It is also `Unavailable` on a page that isn't secure (`https:` or
+  localhost), and when the page doesn't have the focus.
+- **A capability**, `clipboard = true`, for a browser app only. A use without
+  it is P501, `.punk/capabilities.json` records it, and the shim refuses to
+  write without it. Writing replaces what someone had copied, which is
+  reason enough to have a person approve it in review.
+- **Text only, and no limit on its size.** The app already holds the text.
+
+### Not now
+
+- **Reading the clipboard.** A page that reads it can see a password. A
+  person can always paste into an input.
+- Pictures and formatted text. No app needs them yet.
+- The terminal. It could offer the same function through the escape sequence
+  OSC 52, which not every terminal supports.

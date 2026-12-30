@@ -26,6 +26,7 @@
 
 ### Browser
 
+- **A page can put text on the clipboard ([#610](https://github.com/eelcoh/punk/issues/610), [ADR 0030 amendment](docs/adr/0030-browser-effects.md#amendment-text-for-the-clipboard)).** `Clipboard.write Copied text` from `Platform.Clipboard`, for a "Copy" button, answers with `Ok {}` or `Err Clipboard.Unavailable`. It works only just after a click or a key press, on a secure page, and needs `clipboard = true` under `[capabilities]`. An app can't read the clipboard.
 - **A page can read the headers of an HTTP answer ([#611](https://github.com/eelcoh/punk/issues/611)).** `Http.expectStringResponse`, as in Elm, gives the app the whole answer: status, headers and body, also when the status isn't 2xx. So a page can say how long to wait after a 429 (`Retry-After`), and have an error type of its own.
 - **An app can know the size of its window ([#604](https://github.com/eelcoh/punk/issues/604), [ADR 0030 amendment](docs/adr/0030-browser-effects.md#amendment-the-size-of-the-window)).** `Viewport.onResize Resized` from `Platform.Viewport` sends `{ width, height }` in CSS pixels when the subscription becomes active, before the browser paints the first view, and after every change of the window. So a view can choose another layout on a phone: `if model.width < 600 then ...`. It needs no capability.
 

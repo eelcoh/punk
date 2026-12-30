@@ -58,6 +58,7 @@ pub struct Postgres {
 }
 
 struct Pool {
+    metrics: punk_server::pool_metrics::PoolMetrics,
     config: postgres::Config,
     tls: MakeRustlsConnect,
     max: usize,
@@ -76,6 +77,9 @@ struct Connection {
     client: Client,
     statements: HashMap<String, Statement>,
 }
+
+#[cfg(test)]
+mod pool_metrics_tests;
 
 /// Optional base64-encoded PEM values for Postgres mutual TLS.
 #[derive(Clone, Copy, Default)]
@@ -157,6 +161,7 @@ impl Postgres {
         };
         Self {
             pool: Arc::new(Pool {
+                metrics: punk_server::pool_metrics::PoolMetrics::capture(),
                 config,
                 tls,
                 max: max.max(1),
@@ -177,6 +182,7 @@ impl Postgres {
     pub fn with_statement_timeout(self, timeout: Option<Duration>) -> Self {
         Self {
             pool: Arc::new(Pool {
+                metrics: self.pool.metrics.clone(),
                 config: self.pool.config.clone(),
                 tls: self.pool.tls.clone(),
                 max: self.pool.max,
@@ -208,6 +214,7 @@ impl Postgres {
 
 impl Pool {
     fn take(&self) -> Result<Connection, DbError> {
+        let _checkout = self.metrics.postgres_wait();
         let req_remaining = punk_server::remaining_timeout();
         if req_remaining == Some(Duration::ZERO) {
             punk_server::mark_request_timeout();

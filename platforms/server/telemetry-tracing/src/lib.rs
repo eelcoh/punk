@@ -3,11 +3,11 @@
 //! into OTLP. The future punk-server helper owns startup/global installation.
 #![forbid(unsafe_code)]
 
-use punk_server_telemetry::{Context, Failure, Operation, Span};
+use punk_server_telemetry::{Context, Database, Failure, Operation, Span};
 use punk_server_telemetry_runtime::Recorder;
 use std::{
     fmt,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tracing::{Event, Subscriber, span::Id};
 use tracing_subscriber::{
@@ -33,6 +33,24 @@ impl Telemetry {
     }
     pub fn is_enabled(&self) -> bool {
         self.recorder.is_some()
+    }
+
+    /// Capture only this host's installed typed exporter layer. Backend pools
+    /// keep this handle across driver threads without inheriting request state.
+    /// No exporter ownership, new global state or generic tracing fields enter it.
+    pub fn from_current_subscriber() -> Self {
+        tracing::dispatcher::get_default(|dispatch| Self {
+            recorder: dispatch
+                .downcast_ref::<ExportLayer>()
+                .map(|layer| layer.0.clone()),
+        })
+    }
+
+    /// A completed checkout duration with a fixed backend label and no span.
+    pub fn pool_wait(&self, database: Database, duration: Duration) {
+        if let Some(recorder) = &self.recorder {
+            recorder.pool_wait(database, duration);
+        }
     }
 
     /// Existing INFO-level fmt output, with trace/span IDs prefixed only when

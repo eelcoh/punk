@@ -125,6 +125,13 @@ def validate(logs, service, mode, app_logs, forbidden):
     assert sum(map(int, re.findall(r"(?m)^Count: (\d+)[ \t]*$", decoded["punk.http.duration_ms"]))) == 4
     assert "UNMATCHED" in decoded["punk.http.requests"]
     assert "AggregationTemporality: Cumulative" in decoded["punk.http.requests"]
+    pool = decoded["punk.db.pool_wait_ms"]
+    assert re.findall(r"-> db.system: Str\(([^)]+)\)", pool) == ["postgresql", "mongodb"]
+    pool_attributes = re.findall(r"Data point attributes:\n((?:[ \t]+-> [^\n]+\n)+)", pool)
+    assert len(pool_attributes) == 2
+    assert all(re.findall(r"-> ([\w.]+):", attributes) == ["db.system"] for attributes in pool_attributes)
+    checkouts = list(map(int, re.findall(r"(?m)^Count: (\d+)[ \t]*$", pool)))
+    assert len(checkouts) == 2 and checkouts[0] > 0 and checkouts[1] == 0, "real pool checkouts must survive Collector decoding"
     for value in [*PRIVATE, *forbidden, "SELECT ", "INSERT INTO ", "/items", "baggage", "tracestate"]:
         assert value not in logs and value not in app_logs, "private input reached Collector or host logs"
 
@@ -319,7 +326,7 @@ def main():
                     if owner_password:
                         forbidden.append(owner_password)
                     validate(decoded, service, mode, logs, forbidden)
-                    print(f"telemetry-generated-collector: {target}/{mode} real query correlation, RED, privacy and shutdown passed", flush=True)
+                    print(f"telemetry-generated-collector: {target}/{mode} real query correlation, RED, pool checkouts, privacy and shutdown passed", flush=True)
 
 
 if __name__ == "__main__":

@@ -778,7 +778,11 @@ the response status when present, and fixed failure categories. Their fresh
 checks increment `punk.secret.verifications` with only an `outcome` attribute
 (`accepted` or `rejected`), without secret spans, names or values. Pure
 `Secret.matches`, signing and secret reads are not counted; see
-[verification metrics](host/telemetry-verification.md). Remaining acceptance work follows in
+[verification metrics](host/telemetry-verification.md). Postgres/Mongo checkouts
+also populate `punk.db.pool_wait_ms` with only the fixed backend label. These
+backend-wide durations include connection establishment and failed attempts,
+including startup/probe checkouts, but exclude query execution. See
+[pool checkout metrics](host/telemetry-pools.md). Remaining acceptance work follows in
 [#331](https://github.com/eelcoh/punk/issues/331).
 Hosts from before v0.1.13 need a fresh `.punk/host` from `punk new`, preserving
 reviewed app-specific changes; adding a Cargo feature to an old host is not

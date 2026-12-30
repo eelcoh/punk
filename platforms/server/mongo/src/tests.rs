@@ -4,6 +4,36 @@
 use super::testing;
 use super::*;
 
+#[test]
+fn cmap_records_only_completed_checkout_durations() {
+    use mongodb::event::cmap::{
+        ConnectionCheckedOutEvent, ConnectionCheckoutFailedEvent, ConnectionCheckoutStartedEvent,
+    };
+    let mut accepted: ConnectionCheckedOutEvent = bson::deserialize_from_document(doc! {}).unwrap();
+    accepted.duration = Duration::from_millis(5);
+    accepted.connection_id = 42;
+    accepted.address = ServerAddress::Tcp {
+        host: "private-host".into(),
+        port: Some(27017),
+    };
+    assert_eq!(
+        checkout_duration(CmapEvent::ConnectionCheckedOut(accepted)),
+        Some(Duration::from_millis(5))
+    );
+    let mut rejected: ConnectionCheckoutFailedEvent =
+        bson::deserialize_from_document(doc! {"reason": "timeout"}).unwrap();
+    rejected.duration = Duration::from_millis(7);
+    assert_eq!(
+        checkout_duration(CmapEvent::ConnectionCheckoutFailed(rejected)),
+        Some(Duration::from_millis(7))
+    );
+    let started: ConnectionCheckoutStartedEvent = bson::deserialize_from_document(doc! {}).unwrap();
+    assert_eq!(
+        checkout_duration(CmapEvent::ConnectionCheckoutStarted(started)),
+        None
+    );
+}
+
 fn text(s: &str) -> Doc {
     Doc::Text(s.to_owned())
 }

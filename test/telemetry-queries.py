@@ -47,6 +47,24 @@ def attributes(span):
     return {item["key"]: item["value"].get("stringValue") for item in span["attributes"]}
 
 
+def assert_pool_metrics(payloads, backend):
+    metrics = [metric for path, data in payloads if path == "/v1/metrics"
+               for resource in data["resourceMetrics"] for scope in resource["scopeMetrics"] for metric in scope["metrics"]]
+    pool = [metric for metric in metrics if metric["name"] == "punk.db.pool_wait_ms"][-1]
+    points = pool["histogram"]["dataPoints"]
+    assert len(points) == 2, "pool labels must stay bounded to the two backends"
+    counts = {}
+    for point in points:
+        assert len(point["attributes"]) == 1
+        assert point["attributes"][0]["key"] == "db.system"
+        counts[attributes(point)["db.system"]] = int(point["count"])
+        assert sum(int(count) for count in point["bucketCounts"]) == int(point["count"])
+        assert float(point["sum"]) >= 0
+    assert set(counts) == {"postgresql", "mongodb"}
+    assert counts[backend] > 0, "real pool checkouts must reach the installed host recorder"
+    assert counts["mongodb" if backend == "postgresql" else "postgresql"] == 0
+
+
 def run():
     url = os.environ.get("PUNK_TEST_POSTGRES")
     if not url:
@@ -157,6 +175,7 @@ def run():
                 assert root["traceId"] in logs and root["spanId"] in logs
             assert len(set(query_ids)) == 3, "insert/list/find shapes must each have one stable ID across different values"
             assert sum(attributes(query).get("error.type") == "database" for query in queries) == 1
+            assert_pool_metrics(payloads, "postgresql")
             encoded = json.dumps(payloads)
             for private in [*PRIVATE, password, "SELECT ", "INSERT INTO "]:
                 assert private not in encoded, "private data reached OTLP"

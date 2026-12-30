@@ -2,6 +2,7 @@
 
 - **Status**: Accepted (2026-12-19)
 - **Amended**: Nearby elements and overlays (accepted 2026-12-20, [#326](https://github.com/eelcoh/punk/issues/326)), see [Amendment: nearby elements and overlays](#amendment-nearby-elements-and-overlays); links and images (accepted 2026-12-25, [#364](https://github.com/eelcoh/punk/issues/364)), see [Amendment: links and images](#amendment-links-and-images)
+- **Proposed amendment**: Accessible choices, toggle state and regions ([#606](https://github.com/eelcoh/punk/issues/606)); awaiting Eelco's acceptance, see [proposal](#proposed-amendment-accessible-choices-toggle-state-and-regions).
 - **Context**: [#293](https://github.com/eelcoh/punk/issues/293) (this ADR), the TUI round ([#226](https://github.com/eelcoh/punk/issues/226)), the web platform ([#287](https://github.com/eelcoh/punk/issues/287), web renderer [#297](https://github.com/eelcoh/punk/issues/297)), [ADR 0007](0007-browser-webassembly.md) (WebAssembly in the browser), [ADR 0023](0023-ambit-roc-platforms.md) (ambit as the base of the platforms)
 
 ## Context
@@ -963,3 +964,296 @@ In separate PRs, "Part of #364":
    `App::on_link`.
 3. The hostile and conformance fixtures. The Markdown example uses real
    links. Docs, llms.txt, the skills and the CHANGELOG.
+
+
+## Proposed amendment: accessible choices, toggle state and regions
+
+- **Status**: Proposed (2026-12-30). Requires Eelco's acceptance before implementation.
+- **Context**: [#606](https://github.com/eelcoh/punk/issues/606), [Direction](https://github.com/eelcoh/punk/issues/606#issuecomment-8172797642), the voetbalpool form ([#565](https://github.com/eelcoh/punk/issues/565)).
+- **Scope**: Design proposal and implementation issue split only. The accepted decisions above remain in force; these APIs do not exist yet.
+
+### Context
+
+punk-lang's form controls have labels and keyboard focus, but a button cannot
+expose whether it is toggled, a step link cannot expose that it is current,
+and a mutually exclusive choice has no radio-group control. The voetbalpool
+currently puts a chosen-state description on an image inside a button. That
+fallback is sufficient for deployment, but does not describe the button's
+state or the current step independently of an image or colour.
+
+Audit at main `ddd66847`:
+
+| Area | Present | Missing |
+| --- | --- | --- |
+| Shared `Input.roc`, browser and TUI copies | Buttons, checkbox, text variants, visible/hidden labels | `radio`, `radioRow`, `option`, pressed-state attribute |
+| Shared `Element.roc` and `src/punk/stdlib.zig` | Layout, links/images, events and focus | A Region module and current-step attribute |
+| Browser shim | Native controls, labels, stable id/path focus, inert overlay scopes | Radio groups and structural/state accessibility metadata |
+| TUI host | Focus traversal, input key routing, checkbox markers | Radio group traversal and visible toggle/current markers |
+
+In particular, none of elm-ui's `mainContent`, `navigation`, `aside`, `footer`,
+`heading` or `description` is exposed today. `announce` and `announceUrgently`
+are also absent; live announcements need a separate lifecycle decision and
+are deferred. The basic structural subset below is small: fixed metadata on
+existing containers, without new events or effects.
+
+### Options considered
+
+1. **Descriptions and colours in application code.** Smallest change, but
+   leaves selection semantics and keyboard behavior to each app. Keep this as
+   a compatibility fallback, not the shared API.
+2. **Arbitrary roles/ARIA attributes or HTML.** Broad, but lets a view claim
+   radio/tab semantics without implementing their behavior. It conflicts with
+   the closed attribute set and no-escape-hatch rule. Rejected.
+3. **A bounded shared vocabulary, with platform-owned behavior (recommended).**
+   Port elm-ui's radio shape and structural Region subset; add the two fixed
+   state attributes in the Direction. Browser semantics and terminal markers
+   are part of each operation's contract, not optional app boilerplate.
+
+### Proposed decision
+
+Adopt option 3, subject to Eelco's acceptance. No ambit core change, no Roc
+upstream change, no raw HTML, and no new application capability or host grant.
+
+#### API
+
+Punk-facing signatures, with `Region` imported as `Platform.Region` like
+`Platform.Input` and `Platform.Font` (elm-ui calls it `Element.Region`):
+
+```elm
+Input.option : equatable -> Element msg -> Input.Option equatable msg
+Input.radio : List (Element.Attribute msg)
+    -> { onChange : equatable -> msg
+       , options : List (Input.Option equatable msg)
+       , selected : Maybe equatable
+       , label : Input.Label msg
+       }
+    -> Element msg
+Input.radioRow : List (Element.Attribute msg)
+    -> { onChange : equatable -> msg
+       , options : List (Input.Option equatable msg)
+       , selected : Maybe equatable
+       , label : Input.Label msg
+       }
+    -> Element msg
+Input.pressed : Bool -> Element.Attribute msg
+Region.current : Element.Attribute msg
+Region.mainContent : Element.Attribute msg
+Region.navigation : Element.Attribute msg
+Region.aside : Element.Attribute msg
+Region.footer : Element.Attribute msg
+Region.heading : Int -> Element.Attribute msg
+Region.description : Str -> Element.Attribute msg
+```
+
+`Input.Option` is opaque. Existing structural `equatable` is sufficient;
+functions cannot be option values. There is no new constraint/type-system
+feature. `radio` lays out options vertically; `radioRow` horizontally, reusing
+the same behavior. The first release includes `option` with the platform's
+radio marker, not `optionWith`, custom state renderers, disabled individual
+options or new `Input` label variants.
+
+The app owns `selected`, just as it owns a checkbox's `checked`. `Nothing`,
+or a selected value absent from `options`, displays no selection. At most one
+option index is checked: the first value equal to `selected`. Use unique
+values for distinct choices; duplicate values denote the same choice, with
+that first match authoritative. The host never compares application values.
+An empty group draws its label but has no option or tab stop.
+
+The group label is required and uses the existing visible/hidden label API.
+Options need meaningful labels, may include descriptive images, and must not
+contain nested interactive controls. Images keep their existing description
+and decorative-image rules. `Element.map` maps the new handlers as it maps
+existing inputs. This is a choice control even when styled as a bar: it does
+not claim `tablist`/`tab`/`tabpanel` semantics. A full tabs API remains separate.
+
+#### Browser radio groups and keys
+
+Use a labelled group containing real `<input type="radio">` controls and
+associated option labels. Each group has a shim-generated, app-scoped name;
+two groups cannot uncheck one another. Keep styling within the existing
+closed style vocabulary. Native checked state and the accessibility tree
+must agree after every render; a role on a generic clickable row is not a
+substitute for a radio control.
+
+The host supplies the ordinary non-toolbar radio interaction described by
+[WAI's radio pattern](https://www.w3.org/WAI/ARIA/apg/patterns/radio/): one
+Tab/BackTab entry, at the selected option or first option if none is selected.
+The remaining options have `tabindex=-1`. Entering alone sends no change.
+Arrows move and select in list order with wraparound; Space selects the
+focused choice. Already-selected activation emits no change. A click on a
+label activates its option. The shim normalizes native reverse-entry behavior
+when none is selected rather than relying on browser differences.
+
+A selection change sends exactly one `onChange` message for the new value;
+handling a key and the resulting native change must not send duplicates.
+Consumed navigation does not reach ancestor `Events.onKey` or `Sub.onKey`.
+Enter is not an implicit form submission or extra radio action; it follows
+existing routing when unconsumed. No toolbar role is introduced.
+
+The model remains authoritative on the next frame, including when an app
+ignores a change. Internal group identity derives from stable element id/path;
+focus includes the option index within that group. Re-rendering a stable list
+preserves focus. If a focused option disappears, use the surviving selected
+option, otherwise the first option; an empty/removed group uses the existing
+preceding-focus fallback. Reordering options requires the same stable list/id
+care as other controls. Overlay scoping wins: an inert background group is
+not a tab stop and cannot receive selection or navigation events.
+
+#### Fixed toggle and step state
+
+| Attribute | Browser | TUI |
+| --- | --- | --- |
+| `Input.pressed True/False` on `Input.button` | `aria-pressed="true"/"false"` on the real button | `[x] ` / `[ ] ` before its ordinary label |
+| `Region.current` on a link | `aria-current="step"` on its real anchor | `> ` before its ordinary label |
+| No corresponding attribute | Remove the state property; ordinary button/link | No state marker |
+
+`pressed` describes a two-state toggle, not transient mouse-down styling or
+exclusive radio selection. It neither creates a handler nor toggles the
+model; `onPress = Nothing` stays inactive and the model still supplies the
+state. Keep the accessible button name stable across toggle states, following
+[WAI's button pattern](https://www.w3.org/WAI/ARIA/apg/patterns/button/).
+The first version has no mixed/tri-state value.
+
+`current` is the fixed step token specified by the Direction, not arbitrary
+`aria-current` strings or `aria-selected`. An app puts it on only one link in
+a logical step set and removes it when the current step changes. It adds no
+navigation, URL permission, focus movement or automatic collection inference.
+Link URL authorization remains unchanged. This distinction follows
+[WAI-ARIA 1.2's current-state definition](https://www.w3.org/TR/wai-aria-1.2/#aria-current).
+
+State decorations must be applied and removed on every patch; reusing a DOM
+node cannot leave a previous state behind. Attributes on an inapplicable
+node do not change its role or turn it into a control: ignore them with a
+bounded diagnostic, as a predictable degradation. Malformed wire values
+still fail frame validation. There is no generic role/attribute setter.
+
+#### Structural Region subset
+
+| API | Browser mapping | Terminal mapping |
+| --- | --- | --- |
+| `mainContent` | `role="main"` on a layout container | Ordinary content/layout |
+| `navigation` | `role="navigation"` on a layout container | Ordinary content/layout |
+| `aside` | `role="complementary"` on a layout container | Ordinary content/layout |
+| `footer` | `role="contentinfo"` on a layout container | Ordinary content/layout |
+| `heading n` | `role="heading"` and `aria-level` 1–6 | Bold content, unchanged spacing |
+| `description text` | Plain-text `aria-label`, as in elm-ui | Ordinary visible content; no extra focus target |
+
+These roles annotate existing `el`, row, column, wrapped-row or paragraph
+containers without replacing native input/link roles. `heading` is structural
+and does not prescribe font size; use an outer container around a linked
+heading. Clamp the public heading level to 1–6, preventing a dynamic value
+from breaking the renderer. When multiple structural attributes target one
+container, the last one wins deterministically. Removing it clears both role
+and heading level. This extends the existing fixed DOM allowlist, not the
+markup or CSS API.
+
+`description` is an accessible name, not a tooltip or arbitrary descriptive
+HTML. It may name an icon-only button or a landmark; it must not override the
+typed label of a text field, checkbox or radio option/group. Those labels win.
+On an ordinary button/link it overrides the accessible name only, leaving
+visible content unchanged; authors must retain the visible label's meaning.
+The shim sets it as a bounded string, never as markup. Landmark names should
+be meaningful; distinguish repeated navigation regions with different names.
+See [WAI's landmark guidance](https://www.w3.org/WAI/ARIA/apg/practices/landmark-regions/).
+
+There is no `banner`, general `region`, `form`, `search`, live-region, focus
+or announcement API in this amendment. The structural subset is a small
+implementation follow-up; if it needs a broader host change, return to #606
+for an explicit scope decision before adding it. The state/radio decision
+does not silently authorize a larger accessibility API.
+
+#### Terminal behavior
+
+A radio group is one Tab/BackTab stop, not one stop per option. Arrows and
+Space follow the same selection/event contract as the browser and stay within
+the active overlay scope. Render every option's label with `(*) ` for the
+selected index and `( ) ` otherwise; focus reversal/decorations are distinct
+from selection. No mouse support or ambit API extension is needed.
+
+The toggle and current-step markers above are visible with `NO_COLOR` and
+without colour or an application's custom styling. Include marker width in
+layout/clipping, preserve labels, and handle narrow screens and wide Unicode
+characters under the existing cell-grid rules. Region roles add no tab stops;
+headings/landmarks keep their ordinary content. This does not claim terminal
+screen-reader support beyond the existing text output.
+
+#### Shared format and bounds
+
+The shared source in `platforms/ui/element` is synced to browser/TUI as today.
+Radio groups/options carry only bounded node data, the chosen index, label
+metadata and existing frame-scoped handler references. Application option
+values stay in the Roc-side handler table; no renderer serializes a `msg`,
+compares values or holds an application closure.
+
+Keep `RocNode`/`RocAttr` ABI layouts, but introduce distinct closed node/attribute
+codes and validate enum/boolean ranges, radio-group/option child counts,
+selected-index bounds and handler references in both hosts. Recognized public
+attributes on inapplicable targets follow the ignore/diagnostic rule above. Reuse the current
+frame limits for total nodes/attributes, nesting and strings, including option
+labels and names. Duplicate state properties have deterministic last-wins
+semantics; a group has only one selected-index field. Reject unknown or
+malformed wire data with the existing error view, without crashing the host.
+
+Bump the major format version from today's 4 to 5 (or the next free major if
+another accepted change lands first). Old hosts must reject the new frame;
+they must not silently erase accessible state or treat each option as a plain
+button. Test mismatched versions as well as well-formed old/new frames. No
+CSP relaxation, egress declaration, clipboard/storage operation or OS grant
+is needed.
+
+### Consequences
+
+- A mutually exclusive choice, a toggle and a current step have different,
+  explicit semantics. Apps keep state in their normal TEA model.
+- New `Platform.Region` names/layout metadata remain a closed shared API;
+  the compiler's public module/function tables and synced platform modules
+  must move together at implementation time.
+- The shim/TUI own group focus, markers and single-message delivery instead
+  of every app implementing them inconsistently. This adds grouped-focus
+  state and format validation work in both hosts.
+- The first version deliberately leaves advanced radio styling, true tab
+  widgets and live announcements for later decisions.
+- Automation can verify roles, names, focus and state, but is not a claim of
+  universal accessibility. Record a manual browser/screen-reader smoke in the
+  implementation evidence, alongside keyboard and terminal tests.
+
+### Implementation split and acceptance
+
+The Backlog implementation split from #606 is
+[#646](https://github.com/eelcoh/punk/issues/646) (radio groups) followed by
+[#647](https://github.com/eelcoh/punk/issues/647) (states and basic Region).
+Both are unassigned and blocked on Eelco accepting this proposal. They do not
+inherit this coder claim or a Todo position. Recheck file ownership before implementation, especially shared
+compiler/reference files under concurrent review.
+
+1. **Radio groups (#646):** shared `option`/`radio`/`radioRow`, frame encoding and
+   validation, generated/synced module exposure, browser native controls and
+   grouped focus, matching terminal controls. Browser and terminal fixtures
+   cover initial/absent selection, empty groups, duplicate values, label
+   activation, one Tab stop, arrow wrapping, one message per change, two
+   independent groups, ignored updates, re-render/removal and inert dialogs.
+2. **Fixed states and basic Region (#647):** `pressed`/`current`, the audited
+   structural subset, closed mapping/patch removal in both hosts, stable
+   names and visible no-colour markers. Fixtures cover true/false/absent
+   state, inactive buttons, multiple landmarks, dynamic heading levels,
+   conflicting/inapplicable attributes, hostile text and focus preservation.
+3. **Release acceptance shared by both tickets:** version mismatch/malformed-frame and
+   existing frame-limit tests; compiler tables, module copies and docs drift
+   checks; browser accessibility-tree role/name/checked/current assertions;
+   keyboard-only and terminal snapshots, including `NO_COLOR`, narrow cells
+   and wide characters. Update the actual API reference, tutorial/examples,
+   browser/TUI recipes and CHANGELOG only with the implementation, then
+   regenerate llms.txt. Keep existing text/checkbox/link/dialog regressions.
+
+- [ ] Claude reviews this proposal and Eelco accepts it.
+- [x] Implementation issues for radio groups and states/Region are linked here.
+- [x] No proposed API is advertised as implemented by this ADR-only change.
+
+### Primary references
+
+Checked 2026-12-30; these inform the design, not a dependency upgrade:
+
+- [elm-ui 1.1.8 Input API/source](https://github.com/mdgriffith/elm-ui/blob/1.1.8/src/Element/Input.elm): radio/option shapes and required labels. The proposal ports the design, not its implementation.
+- [elm-ui 1.1.8 Region API/source](https://github.com/mdgriffith/elm-ui/blob/1.1.8/src/Element/Region.elm): fixed structural names and `description` as an accessible name. The additional live-announcement functions are intentionally deferred.
+- [WAI radio interaction](https://www.w3.org/WAI/ARIA/apg/patterns/radio/) and [button interaction](https://www.w3.org/WAI/ARIA/apg/patterns/button/): reference behavior for the controls above.
+- [WAI-ARIA 1.2 current state](https://www.w3.org/TR/wai-aria-1.2/#aria-current) and [landmarks](https://www.w3.org/WAI/ARIA/apg/practices/landmark-regions/): meaning of the fixed tokens and structural roles.

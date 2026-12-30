@@ -376,8 +376,9 @@ the raw request path.
 ### Implementation evidence
 
 The accepted decision above is unchanged. The checklist records delivered
-implementation and verification; the disabled-performance method still needs
-acceptance in [#331](https://github.com/eelcoh/punk/issues/331#issuecomment-8207571471).
+implementation and verification. Claude accepted the same-revision performance
+control in [#331](https://github.com/eelcoh/punk/issues/331#issuecomment-8207830195)
+and requested informative active-export and individual median/p99 measurements.
 
 - Project opt-in, reviewed capability output, generated feature selection,
   host-only settings and the native/Hermit secret channel are covered by
@@ -399,8 +400,10 @@ acceptance in [#331](https://github.com/eelcoh/punk/issues/331#issuecomment-8207
   native handlers, raw paired timings, feature selection and no-exporter/ID/
   leak assertions. The recorded run found no slowdown in its two workloads.
   It is a same-revision compiled-out control, not a historical build or proof
-  of zero overhead for every host boundary; this criterion stays open pending
-  method review.
+  of zero overhead for every host boundary. The
+  [performance guide](../../platforms/server/host/telemetry-performance.md)
+  describes the three-mode harness; the criterion stays open until the added
+  measurements are recorded and reviewed.
 - [Security](../security.md), the
   [server guide](../../platforms/server/README.md),
   [settings tutorial](../tutorial/src/settings.md#host-telemetry) and

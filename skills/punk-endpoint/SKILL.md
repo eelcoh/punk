@@ -136,5 +136,8 @@ application code or log connection strings to explain a slow checkout.
 
 For host performance work, use `bench/telemetry-noop/run.py` to compare a
 generated handler with the feature off and opted in with no endpoint. Preserve
-the raw paired samples and report the workloads and limits. CI `--smoke` checks
+the raw paired samples and report the workloads and limits. The active local
+sink mode is informative; keep received/drop counts with its results. Individual
+median/p99 use a separate timing pass, not batch-average percentiles; see
+`platforms/server/host/telemetry-performance.md`. CI `--smoke` checks
 functionality only; its shared-runner timings are not performance evidence.

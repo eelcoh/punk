@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Paired real-handler comparison: feature off versus OTLP opted in, endpoint unset."""
+"""Generated-handler telemetry: feature off, endpoint unset, and active local export."""
 import argparse
+import collections
 import contextlib
 import datetime
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -21,6 +23,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PUNK = ROOT / "zig-out/bin/punk"
 VARIANTS = ("feature_off", "otel_unset")
+MODES = (*VARIANTS, "otel_active")
 
 
 def command(args, cwd=ROOT, env=None, capture=False):
@@ -30,6 +33,31 @@ def command(args, cwd=ROOT, env=None, capture=False):
 
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@contextlib.contextmanager
+def local_sink(env):
+    # Start before pinning the measurement parent: the separate sink process
+    # keeps the original allowed CPUs, while app/exporter threads share one.
+    process = subprocess.Popen([sys.executable, str(HERE / "sink.py")], env=env,
+                               stdout=subprocess.PIPE, text=True)
+    try:
+        port = int(process.stdout.readline())
+        def stats(reset=False):
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            try:
+                connection.request("GET", "/reset" if reset else "/stats")
+                response = connection.getresponse()
+                assert response.status == 200
+                return json.loads(response.read())
+            finally:
+                connection.close()
+        stats()
+        yield f"http://127.0.0.1:{port}", stats
+    finally:
+        process.terminate()
+        process.wait(timeout=10)
+        process.stdout.close()
 
 
 def prepare(work, env):
@@ -98,13 +126,32 @@ def affinity(cpu):
         os.sched_setaffinity(0, original)
 
 
-def sample(binary, variant, workload, iterations, warmup, env):
-    data = json.loads(command([binary, workload, iterations, warmup], env=env, capture=True).stdout)
+def sample(binary, variant, workload, iterations, warmup, latency_count, env, endpoint, sink_stats):
+    active = variant == "otel_active"
+    settings = env.copy()
+    if active:
+        settings.update(OTEL_EXPORTER_OTLP_ENDPOINT=endpoint, OTEL_ALLOW_PRIVATE_ENDPOINT="true",
+                        OTEL_SERVICE_NAME="telemetry-noop-bench")
+        sink_stats(reset=True)
+    try:
+        data = json.loads(command([binary, workload, iterations, warmup, latency_count,
+                                   "active" if active else "disabled"], env=settings, capture=True).stdout)
+    except subprocess.CalledProcessError as error:
+        if active:
+            raise AssertionError(f"active sample failed; sink counts: {sink_stats()}") from error
+        raise
     assert data["workload"] == workload and data["iterations"] == iterations
-    assert data["otel_feature"] == data["declared"] == (variant == "otel_unset")
+    assert data["otel_feature"] == data["declared"] == (variant != "feature_off")
     assert data["checksum"] == iterations * 202 and data["elapsed_ns"] > 0
-    assert data["random_draws"] == data["roc_bytes_delta"] == 0
-    assert data["workers_before"] in (None, 0) and data["workers_after"] in (None, 0)
+    assert data["roc_bytes_delta"] == 0 and (data["random_draws"] > 0) == active
+    assert data["workers_before"] in (None, int(active)) and data["workers_after"] in (None, int(active))
+    assert data["workers_stopped"] in (None, 0)
+    assert data["latency_count"] == sum(data["latency_histogram_ns"].values()) == latency_count
+    if active:
+        received = sink_stats()
+        assert received["errors"] == 0 and received["trace_posts"] > 0 and received["metric_posts"] > 0
+        assert received["spans"] + received["dropped_spans"] == 1 + warmup + iterations + latency_count
+        data["sink"] = received
     return data
 
 
@@ -130,30 +177,63 @@ def summarize(samples, iterations, seed):
     }
 
 
-def measure(binaries, args, env):
+def latency_summary(histogram):
+    total = sum(histogram.values())
+    def percentile(q):
+        rank = math.ceil(total * q)
+        count = 0
+        for ns, frequency in sorted(histogram.items()):
+            count += frequency
+            if count >= rank:
+                return ns
+        raise AssertionError("empty latency distribution")
+    return {"requests": total, "median_ns": percentile(0.5), "p99_ns": percentile(0.99),
+            "histogram_ns_upper_bound": dict(sorted(histogram.items()))}
+
+
+def measure(binaries, args, env, endpoint, sink_stats):
     result = {}
     rng = random.Random(args.seed)
+    def binary_for(mode):
+        return binaries["otel_unset" if mode == "otel_active" else mode]
     for workload in ("plain", "clock"):
-        pilot = {variant: sample(binary, variant, workload, 10_000, 10_000, env)
-                 for variant, binary in binaries.items()}
+        pilot = {mode: sample(binary_for(mode), mode, workload, 10_000, 10_000, 200,
+                              env, endpoint, sink_stats) for mode in MODES}
         if args.smoke:
             iterations, warmup, rounds = 2_000, 1_000, 2
+            active_iterations, latency_count = iterations, 200
         else:
-            ns_each = max(data["elapsed_ns"] / 10_000 for data in pilot.values())
-            iterations = max(10_000, min(2_000_000, round(args.target_ms * 1_000_000 / ns_each)))
+            def choose(ns_each):
+                return max(10_000, min(2_000_000, round(args.target_ms * 1_000_000 / ns_each)))
+            iterations = choose(max(pilot[mode]["elapsed_ns"] / 10_000 for mode in VARIANTS))
+            active_iterations = choose(pilot["otel_active"]["elapsed_ns"] / 10_000)
             warmup, rounds = 10_000, args.rounds
+            latency_count = 20_000
         order = [i % 2 for i in range(rounds)]
         rng.shuffle(order)
         rows = []
+        histograms = {mode: collections.Counter() for mode in MODES}
         for index, first in enumerate(order):
             variants = VARIANTS if first == 0 else tuple(reversed(VARIANTS))
-            row = {"round": index, "first": variants[0]}
-            for variant in variants:
-                data = sample(binaries[variant], variant, workload, iterations, warmup, env)
+            # Keep the off/unset pair adjacent; alternate active before/after.
+            modes = ("otel_active", *variants) if index % 2 else (*variants, "otel_active")
+            row = {"round": index, "first": variants[0], "order": modes}
+            for variant in modes:
+                count = active_iterations if variant == "otel_active" else iterations
+                data = sample(binary_for(variant), variant, workload, count, warmup, latency_count,
+                              env, endpoint, sink_stats)
                 row[variant + "_ns"] = data["elapsed_ns"]
+                histograms[variant].update({int(ns): n for ns, n in data["latency_histogram_ns"].items()})
+                if variant == "otel_active":
+                    row["sink"] = data["sink"]
             rows.append(row)
         result[workload] = {"iterations_per_sample": iterations, "warmup": warmup,
-                            "summary": summarize(rows, iterations, args.seed), "samples": rows}
+                            "active_iterations_per_sample": active_iterations,
+                            "latency_requests_per_process": latency_count,
+                            "summary": summarize(rows, iterations, args.seed),
+                            "active_median_ns_per_request": statistics.median(row["otel_active_ns"] / active_iterations for row in rows),
+                            "request_latency": {mode: latency_summary(hist) for mode, hist in histograms.items()},
+                            "samples": rows}
     return result
 
 
@@ -185,8 +265,9 @@ def main():
         target = pathlib.Path(env.get("CARGO_TARGET_DIR", work / "target"))
         env["CARGO_TARGET_DIR"] = str(target if target.is_absolute() else ROOT / target)
         binaries, features, release_profile = prepare(work, env)
-        with affinity(args.cpu) as cpu:
-            workloads = measure(binaries, args, env)
+        with local_sink(env) as (endpoint, sink_stats):
+            with affinity(args.cpu) as cpu:
+                workloads = measure(binaries, args, env, endpoint, sink_stats)
         dirty = command(["git", "status", "--porcelain"], capture=True).stdout.strip()
         cpu_info = pathlib.Path("/proc/cpuinfo")
         model = next((line.split(":", 1)[1].strip() for line in cpu_info.read_text().splitlines()
@@ -201,11 +282,20 @@ def main():
             "compiler_sha256": sha256(ROOT / "zig-out/libexec/punk"),
             "fixture_sha256": sha256(HERE / "Main.punk"), "runner_sha256": sha256(HERE / "runner.rs"),
             "harness_sha256": sha256(pathlib.Path(__file__)),
+            "sink_sha256": sha256(HERE / "sink.py"),
             "binary_sha256": {name: sha256(path) for name, path in binaries.items()},
             "host_features": features, "rust_release_profile": release_profile,
             "target_ms": None if args.smoke else args.target_ms,
             "seed": args.seed, "bootstrap_resamples": 5000,
-            "checks": {"responses": True, "no_random_draws": True, "no_roc_leak": True,
+            "latency_method": {"separate_pass": True, "bucket_ns_upper_bound": 10,
+                               "quantile": "nearest rank over pooled individual requests",
+                               "timer_overhead_subtracted": False},
+            "sink": {"implementation": "separate loopback Python HTTPServer, OTLP JSON counts only",
+                     "affinity": "original allowed CPUs; app and exporter share selected CPU",
+                     "scope": "saturated local export, no TLS, queue drops reported per process"},
+            "checks": {"responses": True, "disabled_no_random_draws": True, "active_random_draws": True,
+                       "active_traces_and_metrics_received": True, "active_spans_received_plus_dropped_match_requests": True,
+                       "no_roc_leak": True, "shutdown_completed": True,
                        "exporter_thread_check": "procfs" if platform.system() == "Linux" else "unavailable"},
             "workloads": workloads,
         }
@@ -218,7 +308,12 @@ def main():
               f"unset={stats['otel_unset_median_ns_per_request']:.1f}; "
               f"paired change={stats['paired_median_change_percent']:+.2f}% "
               f"interval={stats['paired_bootstrap_95_percent']}")
-    print("telemetry-noop: response, feature selection, no-ID, no-leak and exporter-thread checks passed")
+        for mode, latency in data["request_latency"].items():
+            print(f"  {mode}: individual median={latency['median_ns']} ns p99={latency['p99_ns']} ns")
+        print(f"  active aggregate={data['active_median_ns_per_request']:.1f} ns/request; "
+              f"received={sum(row['sink']['spans'] for row in data['samples'])} "
+              f"dropped={sum(row['sink']['dropped_spans'] for row in data['samples'])}")
+    print("telemetry-noop: responses, features, random draws, allocations, workers and local export checks passed")
 
 
 if __name__ == "__main__":

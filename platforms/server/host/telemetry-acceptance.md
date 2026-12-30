@@ -80,6 +80,8 @@ compares the real generated request handler with the feature off and with the
 feature enabled but every `OTEL_*` setting unset. Its recorded native run found
 no slowdown in the plain-response and one-clock-call workloads, and verifies
 no exporter thread, IDs or Roc allocation growth. Raw paired timings and the
-measurement limits are committed. This is a same-revision control, not a
-historical comparison or a guarantee for all workloads; the acceptance-method
-question remains tracked in #331.
+measurement limits are committed. Claude accepted the same-revision control;
+the [performance guide](telemetry-performance.md) describes the additional
+active local-export mode and individual request median/p99 measurements.
+These are native handler measurements, not a guarantee for every workload or
+a measurement of Collector delivery latency.

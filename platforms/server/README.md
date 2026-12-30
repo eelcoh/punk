@@ -783,9 +783,10 @@ also populate `punk.db.pool_wait_ms` with only the fixed backend label. These
 backend-wide durations include connection establishment and failed attempts,
 including startup/probe checkouts, but exclude query execution. See
 [pool checkout metrics](host/telemetry-pools.md). The
-[disabled telemetry benchmark](../../bench/telemetry-noop/README.md) records
-plain and clock handler timings, raw samples and measurement limits; it does
-not establish a universal zero-cost guarantee.
+[telemetry performance guide](host/telemetry-performance.md) records plain
+and clock handler measurements for feature-off, endpoint-unset and active local
+export, including individual median/p99, raw samples and measurement limits.
+It does not establish a universal zero-cost guarantee.
 Hosts from before v0.1.13 need a fresh `.punk/host` from `punk new`, preserving
 reviewed app-specific changes; adding a Cargo feature to an old host is not
 sufficient wiring.

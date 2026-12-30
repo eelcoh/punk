@@ -1,6 +1,7 @@
 # ADR 0036: Explicit Arithmetic Failure in punk-lang
 
-- **Status**: Proposed; requires Eelco's acceptance before implementation starts
+- **Status**: Accepted (2026-12-30)
+- **Acceptance**: Eelco accepted at 20:38 UTC, [confirmed by Claude](https://github.com/eelcoh/punk/pull/652#issuecomment-8233971694)
 - **Context**: [#511](https://github.com/eelcoh/punk/issues/511), horizon 2; arithmetic semantics decided in [#45](https://github.com/eelcoh/punk/issues/45) and implemented in #534, #548 and #554
 - **Related**: [ADR 0001](0001-integer-overflow.md), [ADR 0009](0009-request-isolation.md), [ADR 0021](0021-keep-roc-as-backend.md), [ADR 0029](0029-project-model-and-name-resolution.md), [ADR 0034](0034-punk-language-and-backends.md), [ADR 0035](0035-no-type-classes.md)
 
@@ -24,10 +25,10 @@ agents to use them cannot enforce that choice. A compiler report should make
 partial arithmetic visible, and an opt-in policy should require authors to
 handle failure or use operations the compiler can prove safe.
 
-This proposal adds that policy without changing arithmetic semantics, adding
+This decision adds that policy without changing arithmetic semantics, adding
 refinement types (#44), or making the shadow type checker authoritative.
 It is an ADR-only step: the report, configuration, diagnostics and examples
-below describe proposed behavior, not commands available today.
+below describe accepted behavior to implement, not commands available today.
 
 ## Options considered
 
@@ -148,7 +149,7 @@ report because an optimizer folds it away or an uncalled function contains it.
 
 ### 4. Opt in through the owning project's manifest
 
-Proposed `punk.toml` syntax:
+Accepted `punk.toml` syntax:
 
 ```toml
 [arithmetic]
@@ -182,7 +183,7 @@ Incremental cache keys include policy and classifier version, so a cached
 report-mode build cannot bypass strict mode.
 
 Interactive `punk repl` evaluation ([ADR 0033](0033-punk-repl.md)) is outside
-this proposal's strict enforcement and does not carry a strict certificate.
+this decision's strict enforcement and does not carry a strict certificate.
 
 ### 5. Allow explicit results or small, checked proofs
 
@@ -290,7 +291,7 @@ ambit's API nor anything in `roc-lang/roc`.
   skills to prefer checked operations and show strict-clean code. Instructions
   support the enforced policy; they do not replace it.
 
-## Implementation acceptance after Eelco accepts this ADR
+## Implementation acceptance criteria
 
 1. Inventory all pinned numeric builtins and golden-test each partial
    operation, every bounded signed/unsigned width, aliases and function values;

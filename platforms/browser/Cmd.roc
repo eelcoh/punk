@@ -48,7 +48,7 @@ Cmd(msg) := [None, Focus(Str), Blur, Batch(List(Cmd(msg))), Fetch(Cmd.Request(ms
     scroll_to = |id| Page(10, id)
 
     ## Something the page answers, by its kind, with its texts (for
-    ## `Storage`): `on_reply` gets the outcome, a status and a text.
+    ## `Storage` and `Clipboard`): `on_reply` gets the outcome, a status and a text.
     ask : U8, List(Str), (U8, U64, Str -> msg) -> Cmd(msg)
     ask = |kind, texts, on_reply| Ask(kind, texts, on_reply)
 
@@ -87,7 +87,8 @@ Cmd(msg) := [None, Focus(Str), Blur, Batch(List(Cmd(msg))), Fetch(Cmd.Request(ms
     ## request, which `main.roc` gives an id and writes out; 6 pushes the
     ## fragment `arg`, 7 replaces it, 8 goes back; 9 scrolls to the top and
     ## 10 to the element `arg`; 11 reads a stored value and 12 saves one,
-    ## with an id as a request has, and 13 removes one.
+    ## with an id as a request has, 13 removes one, 14 asks
+    ## for the page's zone, and 15 puts a text on the clipboard.
     Host : { arg : Str, kind : U8 }
 
     ## The commands in order: those the shim only runs, and the requests

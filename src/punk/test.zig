@@ -4769,7 +4769,7 @@ test "capabilities: TUI host commands in [tui.commands] (ADR 0028)" {
     // server's, and can pick its build mode.
     const parse = @import("capabilities.zig").parseManifest;
     try std.testing.expectError(error.Invalid, parse(a, "[app]\nplatform = \"browser\"\n\n[capabilities]\nrandom = true\n", &problem));
-    try std.testing.expect(std.mem.find(u8, problem.message, "a browser app's [capabilities] has only clock and storage") != null);
+    try std.testing.expect(std.mem.find(u8, problem.message, "a browser app's [capabilities] has only clock, storage and clipboard") != null);
     // A page may read the time and its zone (#470).
     try std.testing.expect((try parse(a, "[app]\nplatform = \"browser\"\n\n[capabilities]\nclock = true\n", &problem)).clock);
     try std.testing.expectEqual(@as(u32, 4), problem.line);
@@ -4777,6 +4777,11 @@ test "capabilities: TUI host commands in [tui.commands] (ADR 0028)" {
     try std.testing.expect((try parse(a, "[app]\nplatform = \"browser\"\n\n[capabilities]\nstorage = true\n", &problem)).storage);
     try std.testing.expect(!(try parse(a, "[app]\nplatform = \"browser\"\n", &problem)).storage);
     try std.testing.expectError(error.Invalid, parse(a, "[app]\nplatform = \"server\"\n\n[capabilities]\nstorage = true\n", &problem));
+    // So is its clipboard (#610).
+    try std.testing.expect((try parse(a, "[app]\nplatform = \"browser\"\n\n[capabilities]\nclipboard = true\n", &problem)).clipboard);
+    try std.testing.expect(!(try parse(a, "[app]\nplatform = \"browser\"\n", &problem)).clipboard);
+    try std.testing.expectError(error.Invalid, parse(a, "[app]\nplatform = \"tui\"\n\n[capabilities]\nclipboard = true\n", &problem));
+    try std.testing.expect(std.mem.find(u8, problem.message, "clipboard is the browser's") != null);
     try std.testing.expectError(error.Invalid, parse(a, "[app]\nplatform = \"browser\"\n\n[limits]\nmemory = \"1Mi\"\n", &problem));
     try std.testing.expect(std.mem.find(u8, problem.message, "a browser app has no [limits]") != null);
     _ = try parse(a, "[app]\nplatform = \"browser\"\nopt = \"size\"\n", &problem);
@@ -7965,6 +7970,41 @@ test "a browser app's Storage needs storage = true (ADR 0030)" {
     const msg = (try mod.syntaxError(a, "t/App.punk")).?;
     try std.testing.expect(std.mem.find(u8, msg, "P501:") != null);
     try std.testing.expect(std.mem.find(u8, msg, "add 'storage = true' under [capabilities]") != null);
+}
+
+test "a browser app's Clipboard needs clipboard = true (ADR 0030, amendment)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const caps = @import("capabilities.zig");
+    const app =
+        \\module App exposing (main)
+        \\
+        \\import Platform.Clipboard as Clipboard
+        \\
+        \\type Msg
+        \\    = Copied (Result {} Clipboard.Error)
+        \\
+        \\copy : Str -> Cmd Msg
+        \\copy text =
+        \\    text |> Clipboard.write Copied
+        \\
+    ;
+    const manifest = "[app]\nplatform = \"browser\"\nmain = \"App.punk\"\n";
+    const allowed = manifest ++ "\n[capabilities]\nclipboard = true\n";
+    const fs = Files{ .entries = &.{ .{ "c/punk.toml", allowed }, .{ "c/App.punk", app } } };
+    const out = try mod.toRocWith(a, "c/App.punk", app, .{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read });
+    try std.testing.expect(std.mem.find(u8, out, "import pf.Clipboard as Clipboard") != null);
+    const fs2 = Files{ .entries = &.{ .{ "d/punk.toml", manifest }, .{ "d/App.punk", app } } };
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "d/App.punk", app, .{ .ctx = @ptrCast(@constCast(&fs2)), .read = Files.read }));
+    const msg = (try mod.syntaxError(a, "d/App.punk")).?;
+    try std.testing.expect(std.mem.find(u8, msg, "P501:") != null);
+    try std.testing.expect(std.mem.find(u8, msg, "add 'clipboard = true' under [capabilities]") != null);
+    // A manifest that allows it for nothing is a warning.
+    var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
+    const wide = try caps.unused(a, try caps.parseManifest(a, allowed, &problem), .{});
+    try std.testing.expectEqual(1, wide.len);
+    try std.testing.expectEqualStrings("clipboard = true, and the app doesn't use it", wide[0]);
 }
 
 test "a type with its module's name, exposed under another alias" {

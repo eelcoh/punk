@@ -120,7 +120,7 @@ removeNote id =
 | `cli` | command-line programs and scripts | ready |
 | `server` | JSON APIs on Postgres or Mongo, as a container or a Hermit unikernel ([security](docs/security.md), [ADR 0020](docs/adr/0020-microvm-deployment.md)) | ready |
 | `tui` | terminal apps in The Elm Architecture, drawn with an `Element` layer ported from elm-ui ([ADR 0027](docs/adr/0027-shared-element-ui-layer.md)) | ready |
-| `browser` | web pages with the same `Element` layer, as WebAssembly: HTTP, routes, storage, links and images, under a strict Content-Security-Policy ([ADR 0030](docs/adr/0030-browser-effects.md), [tutorial](docs/tutorial/src/browser.md)) | new in v0.1.12 |
+| `browser` | web pages with the same `Element` layer, as WebAssembly: HTTP, routes, storage, the clipboard, links and images, under a strict Content-Security-Policy ([ADR 0030](docs/adr/0030-browser-effects.md), [tutorial](docs/tutorial/src/browser.md)) | new in v0.1.12 |
 | `text` | one pure function from text to text as WebAssembly, for Node, VS Code extensions and web pages ([README](platforms/text/README.md)) | new in v0.1.12 |
 
 ## Install

@@ -1,0 +1,81 @@
+module Main exposing (main)
+
+{-| The browser's clipboard (ADR 0030, amendment), for test/browser.sh: a
+text typed in, a button that copies it, and what the browser answered.
+-}
+
+import Platform.Border as Border
+import Platform.Clipboard as Clipboard
+import Platform.Cmd as Cmd
+import Platform.Element as Element
+import Platform.Input as Input
+import Platform.Sub as Sub
+
+
+type alias Model =
+    { text : Str
+    , note : Str
+    , answers : Int
+    }
+
+
+type Msg
+    = Text Str
+    | Copy
+    | Copied (Result {} Clipboard.Error)
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ({ text = "", note = "", answers = 0 }, Cmd.none)
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        Text text ->
+            ({ model | text = text }, Cmd.none)
+
+        Copy ->
+            (model, model.text |> Clipboard.write Copied)
+
+        Copied (Ok _) ->
+            ( { model | note = "copied", answers = model.answers + 1 }
+            , Cmd.none
+            )
+
+        Copied (Err Clipboard.Unavailable) ->
+            ( { model | note = "unavailable", answers = model.answers + 1 }
+            , Cmd.none
+            )
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.none
+
+
+view : Model -> Element Msg
+view model =
+    Element.column [Element.spacing 8]
+        [ Input.multiline [Element.id "text"]
+            { onChange = Text
+            , text = model.text
+            , placeholder = Nothing
+            , label = Input.labelLeft [] (Element.text "Text")
+            , spellcheck = False
+            }
+        , Input.button
+            [ Element.id "copy"
+            , Border.width 1
+            ]
+            { onPress = Just Copy, label = Element.text "Copy" }
+        , Element.el [Element.id "note"] (Element.text model.note)
+        , Element.el
+            [Element.id "answers"]
+            (Element.text (String.fromInt model.answers))
+        ]

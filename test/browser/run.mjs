@@ -106,6 +106,13 @@ await send("Page.addScriptToEvaluateOnNewDocument", {
   source: `window.__punkViolations = [];
 document.addEventListener("securitypolicyviolation", (e) => window.__punkViolations.push(e.violatedDirective + " " + (e.blockedURI || "inline")));`,
 });
+// The clipboard check reads back what the app wrote, which a page may only
+// do when the person allowed it. (Headless Chrome has a clipboard of its
+// own, not the computer's.)
+if (new URL(url).searchParams.get("suite") === "clipboard") {
+  await send("Browser.grantPermissions", { origin: new URL(url).origin, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+  await send("Page.bringToFront");
+}
 await send("Page.navigate", { url });
 const VERDICT = mode === "app"
   ? `(() => {

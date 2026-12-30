@@ -125,7 +125,8 @@ export class PunkError extends Error {
  * refused. `options.links`, `options.mailto` and `options.images` are
  * `[capabilities.links]` and `[capabilities.images]` (ADR 0027, amendment
  * "links and images"): without them, a link goes only to the page's own
- * site and an image comes only from its assets.
+ * site and an image comes only from its assets. `options.clipboard` is
+ * `clipboard = true`: without it, nothing goes to the clipboard.
  */
 export async function start(source, root, options = {}) {
   const module = await compile(await source);
@@ -178,6 +179,9 @@ function run(module, root, options) {
   page.request = (arg) => http.start(arg);
   const store = storage(doc.defaultView, options.storage ?? null, (id, outcome, body) => send(STEP.REPLY, `${id} ${outcome} 0`, body));
   page.store = store;
+  page.clipboard = clipboard(doc.defaultView, options.clipboard === true, (id, outcome) => {
+    if (!stopped) send(STEP.REPLY, `${id} ${outcome} 0`, "");
+  });
   page.urls = { links: options.links ?? [], mailto: options.mailto === true, images: options.images ?? [] };
   // `Time.here` (#365): the page's zone, answered after the step that asked.
   page.zone = (arg) => {
@@ -661,6 +665,33 @@ function storage(win, prefix, reply) {
     stop() {
       stopped = true;
     },
+  };
+}
+
+/**
+ * `Clipboard.write` (15; ADR 0030, amendment): puts a text on the clipboard
+ * and answers 0, or 1 when the app has no `clipboard = true` or the browser
+ * refuses. It runs during the step that asked, so inside the click that the
+ * step is about: Safari refuses it any later. Chrome would allow it without a
+ * click; the shim doesn't, so a page can't replace what someone copied while
+ * they only look at it. The answer comes after the step.
+ */
+function clipboard(win, allowed, reply) {
+  return (arg) => {
+    let ask;
+    try {
+      ask = readAsk(arg);
+    } catch {
+      return;
+    }
+    const done = (outcome) => win.setTimeout(() => reply(ask.id, outcome), 0);
+    const { clipboard: board, userActivation } = win.navigator;
+    if (!allowed || board === undefined || userActivation?.isActive === false || ask.texts.length !== 1) return done(1);
+    try {
+      board.writeText(ask.texts[0]).then(() => done(0), () => done(1));
+    } catch {
+      done(1);
+    }
   };
 }
 
@@ -2017,7 +2048,7 @@ class Page {
     for (const c of existing) if (!drawn.includes(c)) c.remove();
   }
 
-  /** What `Cmd.focus`, `Cmd.blur`, `Cmd.scrollTo`, `Http`, `Nav` and `Storage` ask. */
+  /** What `Cmd.focus`, `Cmd.blur`, `Cmd.scrollTo`, `Http`, `Nav`, `Storage` and `Clipboard` ask. */
   command(cmd) {
     if (cmd.kind === 5) {
       this.request?.(cmd.arg);
@@ -2025,6 +2056,8 @@ class Page {
       this.store?.command(cmd.kind, cmd.arg);
     } else if (cmd.kind === 14) {
       this.zone?.(cmd.arg);
+    } else if (cmd.kind === 15) {
+      this.clipboard?.(cmd.arg);
     } else if (cmd.kind >= 6 && cmd.kind <= 8) {
       this.nav?.command(cmd.kind, cmd.arg);
     } else if (cmd.kind === 9) {

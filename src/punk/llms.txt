@@ -1946,8 +1946,26 @@ past a key of 256 bytes, a value of 64 KiB or 1 MiB for the app in all,
 and `Err Storage.Unavailable` when the browser refuses. Values are text:
 store JSON and decode it again. Keys are the app's own (the page stores
 them under `punk:<app name>:`). Without `storage = true`, a use of
-`Storage` is P501. Besides `storage` and `clock` (for `Clock.every` and
-`Time.here`), a browser app has no `[capabilities]`, and no `[limits]`.
+`Storage` is P501.
+
+A "Copy" button puts text on the clipboard with `Platform.Clipboard`, and
+`clipboard = true` under `[capabilities]`:
+
+```elm
+Clipboard.write : (Result {} Clipboard.Error -> msg) -> Str -> Cmd msg
+
+update msg model =
+    case msg of
+        Copy -> ( model, Clipboard.write Copied model.link )
+        Copied (Ok _) -> ( { model | note = "Copied" }, Cmd.none )
+        Copied (Err Clipboard.Unavailable) -> ( { model | note = "Select the link" }, Cmd.none )
+```
+
+Return it from the `update` for the click itself: without a click or a key
+press just before, the answer is `Err Clipboard.Unavailable`, as on a page
+that isn't secure. So keep the text on the page too. There is no way to read
+the clipboard. Besides `storage`, `clipboard` and `clock` (for `Clock.every`
+and `Time.here`), a browser app has no `[capabilities]`, and no `[limits]`.
 
 A browser app's own fonts are files in the project, listed under `[fonts]`
 in `punk.toml` with the family `Font.family` names them by:

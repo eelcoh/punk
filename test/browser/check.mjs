@@ -11,6 +11,10 @@
 //   and the address bar, the subscription coming and going, and scrolling;
 // - storage: the fixture test/browser/storage: get, set and remove under the
 //   app's prefix, the caps, and a browser that refuses;
+// - clipboard: the fixture test/browser/clipboard on the page `punk build`
+//   wrote: a text on the clipboard after a real key press, during that
+//   press, and not without one, without the capability or when the browser
+//   refuses (#610);
 // - http: the fixture test/browser/http on the page `punk build` wrote, under
 //   its own policy, against server.py on the page's origin and on `other`
 //   (allowed), with `denied` an origin it may not reach (ADR 0030);
@@ -509,6 +513,69 @@ async function storageSuite() {
   type("value", "v");
   await ask("set", "saved", "unavailable");
   localStorage.clear();
+}
+
+/** The browser's clipboard (ADR 0030, amendment), on the page as built. */
+async function clipboardSuite() {
+  await until(() => $("copy") !== null);
+  const board = navigator.clipboard;
+  const type = (value) => {
+    $("text").value = value;
+    $("text").dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  /** Does `act`, and gives what the page says once the app has its answer. */
+  async function after(act) {
+    const before = Number($("answers").textContent);
+    await act();
+    await until(() => Number($("answers").textContent) === before + 1);
+    return $("note").textContent;
+  }
+  /** Enter on the button, as a person presses it. */
+  const enter = () => {
+    $("copy").focus();
+    return press("Enter");
+  };
+  // First, before any key: a page can't replace the clipboard by itself.
+  // (`click()` in a script is no click of a person.)
+  await board.writeText("someone's own");
+  type("https://app.example/#/mine/4f3a?x=1&y=é 🎸\nsecond line");
+  let note = await after(() => $("copy").click());
+  expect(note === "unavailable", `without a click or a key: ${note}, not unavailable`);
+  expect(await board.readText() === "someone's own", "without a click or a key the clipboard keeps its text");
+  note = await after(enter);
+  expect(note === "copied", `Enter on the button: ${note}, not copied`);
+  expect(await board.readText() === $("text").value, `the clipboard has ${JSON.stringify(await board.readText())}`);
+  type("");
+  note = await after(enter);
+  expect(note === "copied" && await board.readText() === "", `an empty text empties the clipboard: ${note}`);
+  // The write is asked for during the event itself: Safari refuses it later.
+  let inside = false;
+  const asked = [];
+  window.addEventListener("click", () => { inside = true; }, { capture: true });
+  window.addEventListener("click", () => { inside = false; });
+  board.writeText = (text) => {
+    asked.push(`${text} ${inside}`);
+    return Promise.reject(new DOMException("refused", "NotAllowedError"));
+  };
+  type("late");
+  note = await after(enter);
+  expect(asked.join() === "late true", `writeText runs once, inside the click: ${asked.join()}`);
+  expect(note === "unavailable", `a browser that refuses: ${note}, not unavailable`);
+  delete board.writeText;
+  // A page that isn't secure has no `navigator.clipboard`.
+  Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+  note = await after(enter);
+  expect(note === "unavailable", `a page that isn't secure: ${note}, not unavailable`);
+  delete navigator.clipboard;
+  // Without `clipboard = true` in punk.toml, also after a key press.
+  const other = document.createElement("div");
+  document.getElementById("app").remove();
+  document.body.append(other);
+  await start(fetch("app.wasm"), other);
+  type("not allowed");
+  note = await after(enter);
+  expect(note === "unavailable", `without the capability: ${note}, not unavailable`);
+  expect(await board.readText() === "", "without the capability the clipboard keeps its text");
 }
 
 /**
@@ -1014,6 +1081,8 @@ try {
     await styling();
   } else if (suite === "storage") {
     await storageSuite();
+  } else if (suite === "clipboard") {
+    await clipboardSuite();
   } else if (suite === "bookshelf") {
     await bookshelf();
   } else if (suite === "http") {

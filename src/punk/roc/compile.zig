@@ -35,7 +35,14 @@ pub fn run(arena: Allocator, io: std.Io, compiler: []const u8, args: []const []c
 }
 
 /// `run`, with another place for what the compiler writes to stdout.
-pub fn runWith(arena: Allocator, io: std.Io, compiler: []const u8, args: []const []const u8, env: *const std.process.Environ.Map, stdout: std.process.SpawnOptions.StdIo) !u8 {
+pub fn runWith(arena: Allocator, io: std.Io, compiler: []const u8, args: []const []const u8, own_env: *const std.process.Environ.Map, stdout: std.process.SpawnOptions.StdIo) !u8 {
+    var test_env: std.process.Environ.Map = undefined;
+    const env = if (args.len > 0 and std.mem.eql(u8, args[0], "test")) env: {
+        // Without it the tests of the libraries would run too (vfs.zig).
+        test_env = try own_env.clone(arena);
+        try test_env.put("PUNK_COMMAND", "test");
+        break :env &test_env;
+    } else own_env;
     if (shouldRewriteTest(args)) {
         return runTest(arena, io, compiler, args, env, stdout);
     }
@@ -100,12 +107,13 @@ const StdoutStreamer = struct {
     io: std.Io,
     compiler: []const u8,
     env: *const std.process.Environ.Map,
+    entry: ?[]const u8,
 
     fn run(self: *StdoutStreamer) void {
         var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena_state.deinit();
         const a = arena_state.allocator();
-        var disk_src = test_report.DiskSource.init(a, self.io, self.compiler, self.env);
+        var disk_src = test_report.DiskSource.init(a, self.io, self.compiler, self.env, self.entry);
         var rw = test_report.Rewriter.init(a, disk_src.source());
         var stream = test_report.StdoutStream.init(&rw);
         const sink: FileSink = .{ .file = self.dst_file, .io = self.io };
@@ -119,10 +127,20 @@ const StdoutStreamer = struct {
     }
 };
 
+fn testEntry(args: []const []const u8) ?[]const u8 {
+    for (args[1..]) |arg| {
+        if (!std.mem.startsWith(u8, arg, "-") and (std.mem.endsWith(u8, arg, ".punk") or std.mem.endsWith(u8, arg, ".roc"))) {
+            return arg;
+        }
+    }
+    return null;
+}
+
 fn runTest(arena: Allocator, io: std.Io, compiler: []const u8, args: []const []const u8, env: *const std.process.Environ.Map, stdout_mode: std.process.SpawnOptions.StdIo) !u8 {
     const stdout = std.Io.File.stdout();
     const stderr = std.Io.File.stderr();
     const errors_check = try errorsCheck(arena, compiler, args);
+    const entry = testEntry(args);
 
     var child_env_storage = try env.clone(arena);
     const stderr_tty = stderr.isTty(io) catch false;
@@ -146,13 +164,14 @@ fn runTest(arena: Allocator, io: std.Io, compiler: []const u8, args: []const []c
         .io = io,
         .compiler = compiler,
         .env = env,
+        .entry = entry,
     };
     const stdout_thread: ?std.Thread = if (pipe_stdout)
         try std.Thread.spawn(.{}, StdoutStreamer.run, .{&out_streamer})
     else
         null;
 
-    var disk_src = test_report.DiskSource.init(arena, io, compiler, env);
+    var disk_src = test_report.DiskSource.init(arena, io, compiler, env, entry);
     var rewriter = test_report.Rewriter.init(arena, disk_src.source());
     var err_stream = test_report.StderrStream.init(&rewriter);
     const err_sink: FileSink = .{ .file = stderr, .io = io };

@@ -20,8 +20,8 @@ the existing missing-IR failure remain unchanged.
 Database errors use the fixed `database` category. SQLSTATE `57014` (query
 cancellation), or an elapsed incoming deadline, uses `timeout`. Successful
 queries have no error category. The boundary includes manifest resolution and
-database execution, including a pool wait inside the adapter. Separate pool-wait
-metrics are not implemented here.
+database execution, including a pool wait inside the adapter. Separate
+[pool checkout metrics](telemetry-pools.md) measure acquisition at the backend.
 
 With no endpoint, the optional ingress state returns before query lookup,
 hashing, JSON parsing, allocation, random ID generation or clocks. The whole
@@ -39,8 +39,9 @@ Production permissions are unchanged.
 generated Postgres host with a fresh database and role. It verifies successful
 insert/list/find queries, a revoked-permission failure, request/child IDs and
 time ranges, stable shape IDs, payload privacy, and no export/worker with an
-unset endpoint. Its small receiver tests the host integration; official
-Collector acceptance remains part of #331.
+unset endpoint. Its small receiver tests the host integration; the
+[official Collector acceptance](telemetry-acceptance.md) additionally checks
+generated native and Hermit hosts.
 
 ## Mongo operations
 
@@ -73,7 +74,12 @@ privacy, deletes its test documents, and confirms no export/worker without an
 endpoint. It uses the existing replica-set test service and the scaffold stage.
 
 Transaction start/commit have no separate spans yet; a commit failure appears
-only on the request span. Outbound child boundaries and propagation,
-secret-verification counters, pool-wait metrics and the no-op benchmark remain
-separate #331 work. No `.punk` API, generated host wiring or ambit API is changed
-by this slice.
+only on the request span. [Secret-verification counters](telemetry-verification.md)
+and [pool checkout metrics](telemetry-pools.md) have separate host boundaries.
+The [disabled telemetry benchmark](../../../bench/telemetry-noop/README.md)
+measures plain and clock handlers, without database operations. No `.punk`
+telemetry API or ambit API is added.
+
+The [generated Collector acceptance](telemetry-acceptance.md) additionally checks
+real native and Hermit request/query workloads after the official Collector
+decodes them, including both context modes, failures, RED and privacy.

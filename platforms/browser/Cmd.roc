@@ -11,13 +11,14 @@
 Cmd(msg) := [None, Focus(Str), Blur, Batch(List(Cmd(msg))), Fetch(Cmd.Request(msg)), Page(U8, Str), Ask(U8, List(Str), (U8, U64, Str -> msg))].{
 
     ## An HTTP request as `Http` makes it: `timeout` 0 is the default (30 s),
-    ## and `on_reply` turns the shim's answer into a message.
+    ## and `on_reply` turns the shim's answer into a message: the outcome,
+    ## the status, the head (`Http.metadata`) and the body.
     Request(msg) : {
         body : Str,
         headers : List((Str, Str)),
         method : Str,
         mime : Str,
-        on_reply : (U8, U64, Str -> msg),
+        on_reply : (U8, U64, Str, Str -> msg),
         timeout : U64,
         url : Str,
     }
@@ -47,7 +48,7 @@ Cmd(msg) := [None, Focus(Str), Blur, Batch(List(Cmd(msg))), Fetch(Cmd.Request(ms
     scroll_to = |id| Page(10, id)
 
     ## Something the page answers, by its kind, with its texts (for
-    ## `Storage`): `on_reply` gets the answer as an `Http` request does.
+    ## `Storage` and `Clipboard`): `on_reply` gets the outcome, a status and a text.
     ask : U8, List(Str), (U8, U64, Str -> msg) -> Cmd(msg)
     ask = |kind, texts, on_reply| Ask(kind, texts, on_reply)
 
@@ -78,7 +79,7 @@ Cmd(msg) := [None, Focus(Str), Blur, Batch(List(Cmd(msg))), Fetch(Cmd.Request(ms
         Batch(cmds) => Batch(List.map(cmds, |c| map(c, f)))
         Page(kind, arg) => Page(kind, arg)
         Ask(kind, texts, g) => Ask(kind, texts, |outcome, status, body| f(g(outcome, status, body)))
-        Fetch(r) => Fetch({ body: r.body, headers: r.headers, method: r.method, mime: r.mime, timeout: r.timeout, url: r.url, on_reply: |outcome, status, body| f((r.on_reply)(outcome, status, body)) })
+        Fetch(r) => Fetch({ body: r.body, headers: r.headers, method: r.method, mime: r.mime, timeout: r.timeout, url: r.url, on_reply: |outcome, status, head, body| f((r.on_reply)(outcome, status, head, body)) })
     }
 
     ## What the shim is told to do, in order: `kind` 3 focuses the element
@@ -86,7 +87,8 @@ Cmd(msg) := [None, Focus(Str), Blur, Batch(List(Cmd(msg))), Fetch(Cmd.Request(ms
     ## request, which `main.roc` gives an id and writes out; 6 pushes the
     ## fragment `arg`, 7 replaces it, 8 goes back; 9 scrolls to the top and
     ## 10 to the element `arg`; 11 reads a stored value and 12 saves one,
-    ## with an id as a request has, and 13 removes one.
+    ## with an id as a request has, 13 removes one, 14 asks
+    ## for the page's zone, and 15 puts a text on the clipboard.
     Host : { arg : Str, kind : U8 }
 
     ## The commands in order: those the shim only runs, and the requests

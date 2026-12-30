@@ -7,8 +7,7 @@ opt-in now selects generated-host wiring through `[telemetry] otlp = true`.
 Postgres query child spans include a fixed operation and `punk.query.id`, never
 SQL or values; see [query telemetry](telemetry-queries.md).
 Mongo children use fixed operation labels without collection/document data.
-Outbound child instrumentation remains follow-up in
-[#331](https://github.com/eelcoh/punk/issues/331).
+[Outbound children](telemetry-outbound.md) propagate a fresh host-owned context.
 
 The host supplies separate callbacks for non-secret settings and authentication
 headers. On native systems startup may read the standard environment variables;
@@ -117,8 +116,9 @@ Hermit installs it after the startup bundle arrives and before migrations.
 The native regression boots a real generated host, exercises missing/invalid
 endpoints, checks probe/privacy/log/RED behavior, and bounds a silent collector.
 The generated Hermit regression boots that real app with credentials from the
-one-shot secret channel and flushes on serial shutdown. No-op benchmarks and
-remaining child instrumentation still follow within #331.
+one-shot secret channel and flushes on serial shutdown. The
+[disabled telemetry benchmark](../../../bench/telemetry-noop/README.md)
+records separate generated native handler measurements and their limits.
 
 The pinned microVM guest now also exposes `Draining::stop_on_shutdown_line_then`:
 its callback runs after the bounded handler drain and before process exit, with
@@ -168,5 +168,8 @@ categories. Generated hosts select this API through the project opt-in and
 startup/scaffold wiring described above. Postgres queries create child spans
 under the active request, and Mongo calls create children with fixed operation
 labels. [Outbound HTTP children](telemetry-outbound.md) propagate a fresh
-`traceparent` from the active context. Remaining acceptance work follows in
-#331 without a `.punk` telemetry API.
+`traceparent` from the active context. [Hosted HMAC verification](telemetry-verification.md)
+counts only accepted/rejected outcomes, without secret spans, names or values;
+pure comparisons, signing and reads are excluded. [Pool checkout metrics](telemetry-pools.md)
+record acquisition durations with a fixed backend label. These boundaries
+require no `.punk` telemetry API.

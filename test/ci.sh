@@ -189,6 +189,8 @@ run_examples() {
     for patch in bench/agent/reference/punk/*.patch; do
         git apply --check --directory=examples/tutorial/notes-users "$patch"
     done
+    # Functional smoke only: shared-runner timings are not performance evidence.
+    python3 bench/telemetry-noop/run.py --smoke
     # The terminal apps, on ambit's sim terminal: the counter, crossload's
     # library view and the catalog.
     (cd examples/counter/.punk/host && cargo test --locked)
@@ -208,6 +210,8 @@ run_examples() {
     rm -rf "$embed_vendor" "$embed_cargo_home" "$embed_config"
     # The Element conformance fixtures (test/ui), on the sim terminal.
     (cd test/ui/inputs/.punk/host && cargo test --locked)
+    (cd test/ui/radio/.punk/host && cargo test --locked)
+    (cd test/ui/region/.punk/host && cargo test --locked)
     (cd test/ui/layout/.punk/host && cargo test --locked)
     (cd test/ui/commands/.punk/host && cargo test --locked)
     (cd test/ui/nested-edit/.punk/host && cargo test --locked)

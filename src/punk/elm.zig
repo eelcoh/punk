@@ -3,7 +3,7 @@
 //!
 //! A plain rename (`List.filter` is `List.keep_if`) is in `renames`. A name
 //! that needs a bit of code is a helper: a small Roc definition the
-//! translator adds to the file when the file uses it (`punk_list_head`).
+//! translator adds to the file when the file uses it (`punk__list_head`).
 //! Helpers take their arguments in punkroc's (Elm's) order, so the emitter
 //! calls them as they are written.
 //!
@@ -30,6 +30,25 @@ pub const Helper = struct {
     tmpl: ?[]const u8 = null,
 };
 
+/// How the name of everything the translator defines in a file starts, apart
+/// from the numbered names of `Emitter.freshName` (`punk_1`). A program can't
+/// make such a name: `snake` never writes two underscores for a camelCase
+/// name (`punkCompare` is `punk_compare`), and P710 refuses `punk_` in the
+/// source (#636).
+pub const helper_prefix = "punk__";
+
+/// A helper that is defined in the file: `lambda` is its Roc source, which
+/// calls the helpers in `uses` by their full names (`punk__string_slice`).
+pub fn define(comptime name: []const u8, comptime arity: u8, comptime lambda: []const u8, comptime uses: []const []const u8) Helper {
+    const full = helper_prefix ++ name;
+    return .{ .name = full, .arity = arity, .def = full ++ " = " ++ lambda, .uses = uses };
+}
+
+/// A helper that is written in place.
+fn template(comptime name: []const u8, comptime arity: u8, comptime tmpl: []const u8) Helper {
+    return .{ .name = helper_prefix ++ name, .arity = arity, .tmpl = tmpl };
+}
+
 /// The helper for the punkroc name `snake_name` (in Roc's spelling:
 /// `List.indexed_map`, `to_int`), if there is one.
 pub fn helper(snake_name: []const u8) ?Helper {
@@ -53,7 +72,7 @@ pub fn ownHelpers() struct { []const Helper, []const Helper } {
     return .{ helpers.values(), &([_]Helper{string_compare_bytes} ++ string_internals) };
 }
 
-/// The helper called `name` (`punk_list_head`).
+/// The helper called `name` (`punk__list_head`).
 pub fn helperByName(name: []const u8) ?Helper {
     for (helpers.values()) |h| if (std.mem.eql(u8, h.name, name)) return h;
     if (std.mem.eql(u8, string_compare_bytes.name, name)) return string_compare_bytes;
@@ -111,85 +130,81 @@ const renames = std.StaticStringMap([]const u8).initComptime(.{
 
 const helpers = std.StaticStringMap(Helper).initComptime(.{
     // List
-    .{ "List.range", Helper{ .name = "punk_list_range", .arity = 2, .def = "punk_list_range = |$0, $1| List.from_iter(I64.to($0, $1))" } },
-    .{ "List.head", Helper{ .name = "punk_list_head", .arity = 1, .def = "punk_list_head = |$0| match List.first($0) { Ok($1) => Just($1), Err(_) => Nothing }" } },
-    .{ "List.tail", Helper{ .name = "punk_list_tail", .arity = 1, .def = "punk_list_tail = |$0| if List.is_empty($0) { Nothing } else { Just(List.drop_first($0, 1)) }" } },
-    .{ "List.maximum", Helper{ .name = "punk_list_maximum", .arity = 1, .def = "punk_list_maximum = |$0| match List.first($0) { Ok($1) => Just(List.fold($0, $1, |$2, $3| if $3 > $2 { $3 } else { $2 })), Err(_) => Nothing }" } },
-    .{ "List.minimum", Helper{ .name = "punk_list_minimum", .arity = 1, .def = "punk_list_minimum = |$0| match List.first($0) { Ok($1) => Just(List.fold($0, $1, |$2, $3| if $3 < $2 { $3 } else { $2 })), Err(_) => Nothing }" } },
-    .{ "List.length", Helper{ .name = "punk_list_length", .arity = 1, .def = "punk_list_length = |$0| List.len($0).to_i64_wrap()" } },
-    .{ "List.indexed_map", Helper{ .name = "punk_list_indexed_map", .arity = 2, .def = "punk_list_indexed_map = |$0, $1| List.map_with_index($1, |$2, $3| $0($3.to_i64_wrap(), $2))" } },
-    .{ "List.sort", Helper{ .name = "punk_list_sort", .arity = 1, .def = "punk_list_sort = |$0| List.sort_with($0, |$1, $2| if $1 < $2 { Before } else if $1 > $2 { After } else { Same })" } },
-    .{ "List.sort_by", Helper{ .name = "punk_list_sort_by", .arity = 2, .def = "punk_list_sort_by = |$0, $1| List.sort_with($1, |$2, $3| match ($0($2), $0($3)) { ($4, $5) => if $4 < $5 { Before } else if $4 > $5 { After } else { Same } })" } },
-    .{ "List.sort_with", Helper{ .name = "punk_list_sort_with", .arity = 2, .def = "punk_list_sort_with = |$0, $1| List.sort_with($1, |$2, $3| match $0($2, $3) { LT => Before, EQ => Same, GT => After })" } },
-    .{ "List.take", Helper{ .name = "punk_list_take", .arity = 2, .def = "punk_list_take = |$0, $1| if $0 <= 0 { [] } else { List.take_first($1, $0.to_u64_wrap()) }" } },
-    .{ "List.drop", Helper{ .name = "punk_list_drop", .arity = 2, .def = "punk_list_drop = |$0, $1| if $0 <= 0 { $1 } else { List.drop_first($1, $0.to_u64_wrap()) }" } },
-    .{ "List.singleton", Helper{ .name = "punk_list_singleton", .arity = 1, .def = "punk_list_singleton = |$0| [$0]" } },
-    .{ "List.is_member", Helper{ .name = "punk_list_is_member", .arity = 2, .def = "punk_list_is_member = |$0, $1| List.contains($1, $0)" } },
+    .{ "List.range", define("list_range", 2, "|$0, $1| List.from_iter(I64.to($0, $1))", &.{}) },
+    .{ "List.head", define("list_head", 1, "|$0| match List.first($0) { Ok($1) => Just($1), Err(_) => Nothing }", &.{}) },
+    .{ "List.tail", define("list_tail", 1, "|$0| if List.is_empty($0) { Nothing } else { Just(List.drop_first($0, 1)) }", &.{}) },
+    .{ "List.maximum", define("list_maximum", 1, "|$0| match List.first($0) { Ok($1) => Just(List.fold($0, $1, |$2, $3| if $3 > $2 { $3 } else { $2 })), Err(_) => Nothing }", &.{}) },
+    .{ "List.minimum", define("list_minimum", 1, "|$0| match List.first($0) { Ok($1) => Just(List.fold($0, $1, |$2, $3| if $3 < $2 { $3 } else { $2 })), Err(_) => Nothing }", &.{}) },
+    .{ "List.length", define("list_length", 1, "|$0| List.len($0).to_i64_wrap()", &.{}) },
+    .{ "List.indexed_map", define("list_indexed_map", 2, "|$0, $1| List.map_with_index($1, |$2, $3| $0($3.to_i64_wrap(), $2))", &.{}) },
+    .{ "List.sort", define("list_sort", 1, "|$0| List.sort_with($0, |$1, $2| if $1 < $2 { Before } else if $1 > $2 { After } else { Same })", &.{}) },
+    .{ "List.sort_by", define("list_sort_by", 2, "|$0, $1| List.sort_with($1, |$2, $3| match ($0($2), $0($3)) { ($4, $5) => if $4 < $5 { Before } else if $4 > $5 { After } else { Same } })", &.{}) },
+    .{ "List.sort_with", define("list_sort_with", 2, "|$0, $1| List.sort_with($1, |$2, $3| match $0($2, $3) { LT => Before, EQ => Same, GT => After })", &.{}) },
+    .{ "List.take", define("list_take", 2, "|$0, $1| if $0 <= 0 { [] } else { List.take_first($1, $0.to_u64_wrap()) }", &.{}) },
+    .{ "List.drop", define("list_drop", 2, "|$0, $1| if $0 <= 0 { $1 } else { List.drop_first($1, $0.to_u64_wrap()) }", &.{}) },
+    .{ "List.singleton", define("list_singleton", 1, "|$0| [$0]", &.{}) },
+    .{ "List.is_member", define("list_is_member", 2, "|$0, $1| List.contains($1, $0)", &.{}) },
     // Dict
-    .{ "Dict.filter", Helper{ .name = "punk_dict_filter", .arity = 2, .def = "punk_dict_filter = |$0, $1| Dict.keep_if($1, |($2, $3)| $0($2, $3))" } },
+    .{ "Dict.filter", define("dict_filter", 2, "|$0, $1| Dict.keep_if($1, |($2, $3)| $0($2, $3))", &.{}) },
     // Iter
-    .{ "Iter.take", Helper{ .name = "punk_iter_take", .arity = 2, .def = "punk_iter_take = |$0, $1| if $0 <= 0 { Iter.take_first($1, 0) } else { Iter.take_first($1, $0.to_u64_wrap()) }" } },
+    .{ "Iter.take", define("iter_take", 2, "|$0, $1| if $0 <= 0 { Iter.take_first($1, 0) } else { Iter.take_first($1, $0.to_u64_wrap()) }", &.{}) },
     // Tuple
-    .{ "Tuple.first", Helper{ .name = "punk_tuple_first", .arity = 1, .tmpl = "$0.0" } },
-    .{ "Tuple.second", Helper{ .name = "punk_tuple_second", .arity = 1, .tmpl = "$0.1" } },
-    .{ "Tuple.pair", Helper{ .name = "punk_tuple_pair", .arity = 2, .def = "punk_tuple_pair = |$0, $1| ($0, $1)" } },
-    .{ "Tuple.map_first", Helper{ .name = "punk_tuple_map_first", .arity = 2, .tmpl = "($0($1.0), $1.1)" } },
-    .{ "Tuple.map_second", Helper{ .name = "punk_tuple_map_second", .arity = 2, .tmpl = "($1.0, $0($1.1))" } },
+    .{ "Tuple.first", template("tuple_first", 1, "$0.0") },
+    .{ "Tuple.second", template("tuple_second", 1, "$0.1") },
+    .{ "Tuple.pair", define("tuple_pair", 2, "|$0, $1| ($0, $1)", &.{}) },
+    .{ "Tuple.map_first", template("tuple_map_first", 2, "($0($1.0), $1.1)") },
+    .{ "Tuple.map_second", template("tuple_map_second", 2, "($1.0, $0($1.1))") },
     // Maybe
-    .{ "Maybe.with_default", Helper{ .name = "punk_maybe_with_default", .arity = 2, .def = "punk_maybe_with_default = |$0, $1| match $1 { Just($2) => $2, Nothing => $0 }" } },
-    .{ "Maybe.map", Helper{ .name = "punk_maybe_map", .arity = 2, .def = "punk_maybe_map = |$0, $1| match $1 { Just($2) => Just($0($2)), Nothing => Nothing }" } },
-    .{ "Maybe.and_then", Helper{ .name = "punk_maybe_and_then", .arity = 2, .def = "punk_maybe_and_then = |$0, $1| match $1 { Just($2) => $0($2), Nothing => Nothing }" } },
-    .{ "Result.and_then", Helper{ .name = "punk_result_and_then", .arity = 2, .def = "punk_result_and_then = |$0, $1| match $1 { Ok($2) => $0($2), Err($3) => Err($3) }" } },
-    .{ "Result.to_maybe", Helper{ .name = "punk_result_to_maybe", .arity = 1, .def = "punk_result_to_maybe = |$0| match $0 { Ok($1) => Just($1), Err(_) => Nothing }" } },
-    .{ "Result.from_maybe", Helper{ .name = "punk_result_from_maybe", .arity = 2, .def = "punk_result_from_maybe = |$0, $1| match $1 { Just($2) => Ok($2), Nothing => Err($0) }" } },
+    .{ "Maybe.with_default", define("maybe_with_default", 2, "|$0, $1| match $1 { Just($2) => $2, Nothing => $0 }", &.{}) },
+    .{ "Maybe.map", define("maybe_map", 2, "|$0, $1| match $1 { Just($2) => Just($0($2)), Nothing => Nothing }", &.{}) },
+    .{ "Maybe.and_then", define("maybe_and_then", 2, "|$0, $1| match $1 { Just($2) => $0($2), Nothing => Nothing }", &.{}) },
+    .{ "Result.and_then", define("result_and_then", 2, "|$0, $1| match $1 { Ok($2) => $0($2), Err($3) => Err($3) }", &.{}) },
+    .{ "Result.to_maybe", define("result_to_maybe", 1, "|$0| match $0 { Ok($1) => Just($1), Err(_) => Nothing }", &.{}) },
+    .{ "Result.from_maybe", define("result_from_maybe", 2, "|$0, $1| match $1 { Just($2) => Ok($2), Nothing => Err($0) }", &.{}) },
     // String
     // A `String` is counted in Unicode code points: a byte that does not
     // continue a UTF-8 sequence (below 0x80, or 0xC0 and up) starts one.
     // Elm counts UTF-16 units, so an emoji is 1 here and 2 in Elm.
-    .{ "String.length", Helper{ .name = "punk_string_length", .arity = 1, .def = "punk_string_length = |$0| List.count_if(Str.to_utf8($0), |$1| $1 < 128 or $1 >= 192).to_i64_wrap()" } },
-    .{ "String.slice", Helper{ .name = "punk_string_slice", .arity = 3, .def = "punk_string_slice = |$0, $1, $2| punk_string_slice_in($0, $1, Str.to_utf8($2), punk_string_starts(Str.to_utf8($2)))", .uses = &.{ "punk_string_slice_in", "punk_string_starts" } } },
-    .{ "String.left", Helper{ .name = "punk_string_left", .arity = 2, .def = "punk_string_left = |$0, $1| if $0 < 1 { \"\" } else { punk_string_slice(0, $0, $1) }", .uses = &.{"punk_string_slice"} } },
-    .{ "String.right", Helper{ .name = "punk_string_right", .arity = 2, .def = "punk_string_right = |$0, $1| if $0 < 1 { \"\" } else { punk_string_slice(0 - $0, punk_string_length($1), $1) }", .uses = &.{ "punk_string_slice", "punk_string_length" } } },
-    .{ "String.drop_left", Helper{ .name = "punk_string_drop_left", .arity = 2, .def = "punk_string_drop_left = |$0, $1| if $0 < 1 { $1 } else { punk_string_slice($0, punk_string_length($1), $1) }", .uses = &.{ "punk_string_slice", "punk_string_length" } } },
-    .{ "String.drop_right", Helper{ .name = "punk_string_drop_right", .arity = 2, .def = "punk_string_drop_right = |$0, $1| if $0 < 1 { $1 } else { punk_string_slice(0, 0 - $0, $1) }", .uses = &.{"punk_string_slice"} } },
+    .{ "String.length", define("string_length", 1, "|$0| List.count_if(Str.to_utf8($0), |$1| $1 < 128 or $1 >= 192).to_i64_wrap()", &.{}) },
+    .{ "String.slice", define("string_slice", 3, "|$0, $1, $2| punk__string_slice_in($0, $1, Str.to_utf8($2), punk__string_starts(Str.to_utf8($2)))", &.{ "punk__string_slice_in", "punk__string_starts" }) },
+    .{ "String.left", define("string_left", 2, "|$0, $1| if $0 < 1 { \"\" } else { punk__string_slice(0, $0, $1) }", &.{"punk__string_slice"}) },
+    .{ "String.right", define("string_right", 2, "|$0, $1| if $0 < 1 { \"\" } else { punk__string_slice(0 - $0, punk__string_length($1), $1) }", &.{ "punk__string_slice", "punk__string_length" }) },
+    .{ "String.drop_left", define("string_drop_left", 2, "|$0, $1| if $0 < 1 { $1 } else { punk__string_slice($0, punk__string_length($1), $1) }", &.{ "punk__string_slice", "punk__string_length" }) },
+    .{ "String.drop_right", define("string_drop_right", 2, "|$0, $1| if $0 < 1 { $1 } else { punk__string_slice(0, 0 - $0, $1) }", &.{"punk__string_slice"}) },
     // punk has no `Char`: a character is a `String` of one code point.
-    .{ "String.to_list", Helper{ .name = "punk_string_to_list", .arity = 1, .def = "punk_string_to_list = |$0| punk_string_pieces(Str.to_utf8($0), punk_string_starts(Str.to_utf8($0)))", .uses = &.{ "punk_string_pieces", "punk_string_starts" } } },
-    .{ "String.uncons", Helper{ .name = "punk_string_uncons", .arity = 1, .def = "punk_string_uncons = |$0| match List.first(punk_string_to_list($0)) { Ok($1) => Just(($1, punk_string_drop_left(1, $0))), Err(_) => Nothing }", .uses = &.{ "punk_string_to_list", "punk_string_drop_left" } } },
-    .{ "String.indexes", Helper{ .name = "punk_string_indexes", .arity = 2, .def = "punk_string_indexes = |$0, $1| if Str.is_empty($0) { [] } else { punk_string_indexes_in(Str.to_utf8($0), Str.to_utf8($1)) }", .uses = &.{"punk_string_indexes_in"} } },
-    .{ "String.indices", Helper{ .name = "punk_string_indexes", .arity = 2, .def = "punk_string_indexes = |$0, $1| if Str.is_empty($0) { [] } else { punk_string_indexes_in(Str.to_utf8($0), Str.to_utf8($1)) }", .uses = &.{"punk_string_indexes_in"} } },
-    .{ "String.compare", Helper{ .name = "punk_string_compare", .arity = 2, .def = "punk_string_compare = |$0, $1| punk_string_compare_bytes(Str.to_utf8($0), Str.to_utf8($1), 0)", .uses = &.{"punk_string_compare_bytes"} } },
-    .{ "String.lines", Helper{ .name = "punk_string_lines", .arity = 1, .def = "punk_string_lines = |$0| Str.split_on(Str.replace_each(Str.replace_each($0, \"\\r\\n\", \"\\n\"), \"\\r\", \"\\n\"), \"\\n\")" } },
-    .{ "String.words", Helper{ .name = "punk_string_words", .arity = 1, .def = "punk_string_words = |$0| List.drop_if(Str.split_on($0, \" \"), Str.is_empty)" } },
-    .{ "String.to_int", Helper{ .name = "punk_string_to_int", .arity = 1, .def = "punk_string_to_int = |$0| match I64.from_str($0) { Ok($1) => Just($1), Err(_) => Nothing }" } },
-    .{ "String.from_int", Helper{ .name = "punk_string_from_int", .arity = 1, .def = "punk_string_from_int = |$0| I64.to_str($0)" } },
-    .{ "String.append", Helper{ .name = "punk_string_append", .arity = 2, .def = "punk_string_append = |$0, $1| Str.concat($0, $1)" } },
-    .{ "String.concat", Helper{ .name = "punk_string_concat", .arity = 1, .def = "punk_string_concat = |$0| Str.join_with($0, \"\")" } },
-    .{ "String.repeat", Helper{ .name = "punk_string_repeat", .arity = 2, .def = "punk_string_repeat = |$0, $1| if $0 <= 0 { \"\" } else { Str.repeat($1, $0.to_u64_wrap()) }" } },
+    .{ "String.to_list", define("string_to_list", 1, "|$0| punk__string_pieces(Str.to_utf8($0), punk__string_starts(Str.to_utf8($0)))", &.{ "punk__string_pieces", "punk__string_starts" }) },
+    .{ "String.uncons", define("string_uncons", 1, "|$0| match List.first(punk__string_to_list($0)) { Ok($1) => Just(($1, punk__string_drop_left(1, $0))), Err(_) => Nothing }", &.{ "punk__string_to_list", "punk__string_drop_left" }) },
+    .{ "String.indexes", define("string_indexes", 2, "|$0, $1| if Str.is_empty($0) { [] } else { punk__string_indexes_in(Str.to_utf8($0), Str.to_utf8($1)) }", &.{"punk__string_indexes_in"}) },
+    .{ "String.indices", define("string_indexes", 2, "|$0, $1| if Str.is_empty($0) { [] } else { punk__string_indexes_in(Str.to_utf8($0), Str.to_utf8($1)) }", &.{"punk__string_indexes_in"}) },
+    .{ "String.compare", define("string_compare", 2, "|$0, $1| punk__string_compare_bytes(Str.to_utf8($0), Str.to_utf8($1), 0)", &.{"punk__string_compare_bytes"}) },
+    .{ "String.lines", define("string_lines", 1, "|$0| Str.split_on(Str.replace_each(Str.replace_each($0, \"\\r\\n\", \"\\n\"), \"\\r\", \"\\n\"), \"\\n\")", &.{}) },
+    .{ "String.words", define("string_words", 1, "|$0| List.drop_if(Str.split_on($0, \" \"), Str.is_empty)", &.{}) },
+    .{ "String.to_int", define("string_to_int", 1, "|$0| match I64.from_str($0) { Ok($1) => Just($1), Err(_) => Nothing }", &.{}) },
+    .{ "String.from_int", define("string_from_int", 1, "|$0| I64.to_str($0)", &.{}) },
+    .{ "String.append", define("string_append", 2, "|$0, $1| Str.concat($0, $1)", &.{}) },
+    .{ "String.concat", define("string_concat", 1, "|$0| Str.join_with($0, \"\")", &.{}) },
+    .{ "String.repeat", define("string_repeat", 2, "|$0, $1| if $0 <= 0 { \"\" } else { Str.repeat($1, $0.to_u64_wrap()) }", &.{}) },
     // Basics
-    .{ "compare", Helper{ .name = "punk_compare", .arity = 2, .def = "punk_compare = |$0, $1| if $0 < $1 { LT } else if $0 > $1 { GT } else { EQ }" } },
-    .{ "Basics.compare", Helper{ .name = "punk_compare", .arity = 2, .def = "punk_compare = |$0, $1| if $0 < $1 { LT } else if $0 > $1 { GT } else { EQ }" } },
-    .{ "to_int", Helper{ .name = "punk_to_int", .arity = 1, .def = "punk_to_int = |$0| match U64.to_i64_try($0) { Ok($1) => $1, Err(_) => crash \"integer conversion out of range\" }" } },
-    .{ "from_int", Helper{ .name = "punk_from_int", .arity = 1, .def = "punk_from_int = |$0| match I64.to_u64_try($0) { Ok($1) => $1, Err(_) => crash \"integer conversion out of range\" }" } },
-    .{ "to_float", Helper{ .name = "punk_to_float", .arity = 1, .def = "punk_to_float = |$0| match I64.to_f64($0) { $1 => match F64.to_i64_try($1) { Ok($2) => if $2 == $0 { $1 } else { crash \"integer to float conversion is not exact\" }, Err(_) => crash \"integer to float conversion is not exact\" } }" } },
-    .{ "min", Helper{ .name = "punk_min", .arity = 2, .def = "punk_min = |$0, $1| if $0 < $1 { $0 } else { $1 }" } },
-    .{ "max", Helper{ .name = "punk_max", .arity = 2, .def = "punk_max = |$0, $1| if $0 > $1 { $0 } else { $1 }" } },
-    .{ "identity", Helper{ .name = "punk_identity", .arity = 1, .def = "punk_identity = |$0| $0" } },
+    .{ "compare", define("compare", 2, "|$0, $1| if $0 < $1 { LT } else if $0 > $1 { GT } else { EQ }", &.{}) },
+    .{ "Basics.compare", define("compare", 2, "|$0, $1| if $0 < $1 { LT } else if $0 > $1 { GT } else { EQ }", &.{}) },
+    .{ "to_int", define("to_int", 1, "|$0| match U64.to_i64_try($0) { Ok($1) => $1, Err(_) => crash \"integer conversion out of range\" }", &.{}) },
+    .{ "from_int", define("from_int", 1, "|$0| match I64.to_u64_try($0) { Ok($1) => $1, Err(_) => crash \"integer conversion out of range\" }", &.{}) },
+    .{ "to_float", define("to_float", 1, "|$0| match I64.to_f64($0) { $1 => match F64.to_i64_try($1) { Ok($2) => if $2 == $0 { $1 } else { crash \"integer to float conversion is not exact\" }, Err(_) => crash \"integer to float conversion is not exact\" } }", &.{}) },
+    .{ "min", define("min", 2, "|$0, $1| if $0 < $1 { $0 } else { $1 }", &.{}) },
+    .{ "max", define("max", 2, "|$0, $1| if $0 > $1 { $0 } else { $1 }", &.{}) },
+    .{ "identity", define("identity", 1, "|$0| $0", &.{}) },
 });
 
-const string_compare_bytes: Helper = .{
-    .name = "punk_string_compare_bytes",
-    .arity = 3,
-    .def = "punk_string_compare_bytes = |$0, $1, $2| match (List.get($0, $2), List.get($1, $2)) { (Ok($3), Ok($4)) => if $3 < $4 { LT } else if $3 > $4 { GT } else { punk_string_compare_bytes($0, $1, $2 + 1) }, (Err(_), Ok(_)) => LT, (Ok(_), Err(_)) => GT, (Err(_), Err(_)) => EQ }",
-};
+const string_compare_bytes: Helper = define("string_compare_bytes", 3, "|$0, $1, $2| match (List.get($0, $2), List.get($1, $2)) { (Ok($3), Ok($4)) => if $3 < $4 { LT } else if $3 > $4 { GT } else { punk__string_compare_bytes($0, $1, $2 + 1) }, (Err(_), Ok(_)) => LT, (Ok(_), Err(_)) => GT, (Err(_), Err(_)) => EQ }", &.{});
 
 /// The helpers of the `String` functions that count code points: the byte
 /// offset where each code point starts, and cutting by those offsets.
 const string_internals = [_]Helper{
-    .{ .name = "punk_string_starts", .arity = 1, .def = "punk_string_starts = |$0| List.keep_oks(List.map_with_index($0, |$1, $2| if $1 < 128 or $1 >= 192 { Ok($2) } else { Err(Continues) }), |$3| $3)" },
-    .{ .name = "punk_string_index", .arity = 2, .def = "punk_string_index = |$0, $1| if $0 < 0 { if $1 + $0 < 0 { 0 } else { $1 + $0 } } else if $0 > $1 { $1 } else { $0 }" },
-    .{ .name = "punk_string_at", .arity = 3, .def = "punk_string_at = |$0, $1, $2| match List.get($1, $2) { Ok($3) => $3, Err(_) => List.len($0) }" },
-    .{ .name = "punk_string_cut", .arity = 4, .def = "punk_string_cut = |$0, $1, $2, $3| if $2 >= $3 { \"\" } else { Str.from_utf8_lossy(List.sublist($0, { start: punk_string_at($0, $1, $2.to_u64_wrap()), len: punk_string_at($0, $1, $3.to_u64_wrap()) - punk_string_at($0, $1, $2.to_u64_wrap()) })) }", .uses = &.{"punk_string_at"} },
-    .{ .name = "punk_string_slice_in", .arity = 4, .def = "punk_string_slice_in = |$0, $1, $2, $3| punk_string_cut($2, $3, punk_string_index($0, List.len($3).to_i64_wrap()), punk_string_index($1, List.len($3).to_i64_wrap()))", .uses = &.{ "punk_string_cut", "punk_string_index" } },
-    .{ .name = "punk_string_pieces", .arity = 2, .def = "punk_string_pieces = |$0, $1| List.map_with_index($1, |$2, $3| Str.from_utf8_lossy(List.sublist($0, { start: $2, len: punk_string_at($0, $1, $3 + 1) - $2 })))", .uses = &.{"punk_string_at"} },
-    .{ .name = "punk_string_indexes_in", .arity = 2, .def = "punk_string_indexes_in = |$0, $1| List.keep_oks(List.map_with_index(punk_string_starts($1), |$2, $3| if List.starts_with(List.drop_first($1, $2), $0) { Ok($3.to_i64_wrap()) } else { Err(NoMatch) }), |$4| $4)", .uses = &.{"punk_string_starts"} },
+    define("string_starts", 1, "|$0| List.keep_oks(List.map_with_index($0, |$1, $2| if $1 < 128 or $1 >= 192 { Ok($2) } else { Err(Continues) }), |$3| $3)", &.{}),
+    define("string_index", 2, "|$0, $1| if $0 < 0 { if $1 + $0 < 0 { 0 } else { $1 + $0 } } else if $0 > $1 { $1 } else { $0 }", &.{}),
+    define("string_at", 3, "|$0, $1, $2| match List.get($1, $2) { Ok($3) => $3, Err(_) => List.len($0) }", &.{}),
+    define("string_cut", 4, "|$0, $1, $2, $3| if $2 >= $3 { \"\" } else { Str.from_utf8_lossy(List.sublist($0, { start: punk__string_at($0, $1, $2.to_u64_wrap()), len: punk__string_at($0, $1, $3.to_u64_wrap()) - punk__string_at($0, $1, $2.to_u64_wrap()) })) }", &.{"punk__string_at"}),
+    define("string_slice_in", 4, "|$0, $1, $2, $3| punk__string_cut($2, $3, punk__string_index($0, List.len($3).to_i64_wrap()), punk__string_index($1, List.len($3).to_i64_wrap()))", &.{ "punk__string_cut", "punk__string_index" }),
+    define("string_pieces", 2, "|$0, $1| List.map_with_index($1, |$2, $3| Str.from_utf8_lossy(List.sublist($0, { start: $2, len: punk__string_at($0, $1, $3 + 1) - $2 })))", &.{"punk__string_at"}),
+    define("string_indexes_in", 2, "|$0, $1| List.keep_oks(List.map_with_index(punk__string_starts($1), |$2, $3| if List.starts_with(List.drop_first($1, $2), $0) { Ok($3.to_i64_wrap()) } else { Err(NoMatch) }), |$4| $4)", &.{"punk__string_starts"}),
 };

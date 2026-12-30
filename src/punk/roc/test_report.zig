@@ -37,7 +37,7 @@ pub const Source = struct {
     ctx: ?*anyopaque,
     exists: *const fn (ctx: ?*anyopaque, path: []const u8) bool,
     read: *const fn (ctx: ?*anyopaque, arena: Allocator, path: []const u8) ?[]u8,
-    reader: *const fn (ctx: ?*anyopaque, arena: Allocator) mod.Reader,
+    reader: *const fn (ctx: ?*anyopaque, arena: Allocator, punk_path: []const u8) mod.Reader,
 };
 
 /// Real-disk `Source` matching `src/punk/roc/vfs.zig`'s translation context.
@@ -47,15 +47,22 @@ pub const DiskSource = struct {
     env: *const std.process.Environ.Map,
     disk: mod.Disk,
     punk_version: ?[]const u8 = null,
+    /// Project folder of the tested entry file, for `#580` (`leave_out_tests`).
+    entry_project: ?[]const u8 = null,
 
-    pub fn init(arena: Allocator, io: std.Io, compiler: []const u8, env: *const std.process.Environ.Map) DiskSource {
-        return .{
+    pub fn init(arena: Allocator, io: std.Io, compiler: []const u8, env: *const std.process.Environ.Map, entry: ?[]const u8) DiskSource {
+        var self: DiskSource = .{
             .io = io,
             .compiler = compiler,
             .env = env,
             .disk = .{ .io = io },
             .punk_version = mod.Disk.versionOf(arena, io, compiler),
         };
+        if (entry) |e| {
+            const base_reader = self.disk.reader(self.punk_version);
+            self.entry_project = mod.project.folderOf(arena, e, base_reader) catch null;
+        }
+        return self;
     }
 
     pub fn source(self: *DiskSource) Source {
@@ -78,7 +85,7 @@ pub const DiskSource = struct {
         return std.Io.Dir.cwd().readFileAlloc(self.io, path, arena, .limited(256 * 1024 * 1024)) catch null;
     }
 
-    fn diskReader(ctx: ?*anyopaque, _: Allocator) mod.Reader {
+    fn diskReader(ctx: ?*anyopaque, arena: Allocator, punk_path: []const u8) mod.Reader {
         const self: *DiskSource = @ptrCast(@alignCast(ctx.?));
         var r = self.disk.reader(self.punk_version);
         r.ctx = self;
@@ -87,6 +94,11 @@ pub const DiskSource = struct {
         r.realPath = realPathViaDisk;
         r.platform = findPlatform;
         r.building = true;
+        if (self.entry_project) |own| {
+            if (mod.project.folderOf(arena, punk_path, r) catch null) |folder| {
+                r.leave_out_tests = !std.mem.eql(u8, folder, own);
+            }
+        }
         r.infer_arity = if (self.env.get("PUNK_INFER_ARITY")) |v| std.mem.eql(u8, v, "1") else false;
         r.infer_shuffle = if (self.env.get("PUNK_INFER_SHUFFLE")) |v| std.fmt.parseInt(u64, v, 10) catch 0 else 0;
         return r;
@@ -212,7 +224,7 @@ pub const Rewriter = struct {
             try self.cache.put(self.arena, punk_path, .{ .roc_lines = null });
             return null;
         };
-        const reader = self.src.reader(self.src.ctx, self.arena);
+        const reader = self.src.reader(self.src.ctx, self.arena, punk_path);
         const roc = mod.toRocWith(self.arena, punk_path, text, reader) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.ParseError => {
@@ -908,7 +920,7 @@ const MemSource = struct {
         return null;
     }
 
-    fn memReader(ctx: ?*anyopaque, _: Allocator) mod.Reader {
+    fn memReader(ctx: ?*anyopaque, _: Allocator, _: []const u8) mod.Reader {
         return .{
             .ctx = ctx,
             .read = memRead,
@@ -993,7 +1005,7 @@ test "rewrites camelCase snippet, doc comment, multi-line expect, and inline exp
     var rw = Rewriter.init(a, mem.source());
 
     // Translate once to find exact Roc line numbers for the fixture.
-    const roc = try mod.toRocWith(a, "src/One.punk", one_punk, mem.source().reader(mem.source().ctx, a));
+    const roc = try mod.toRocWith(a, "src/One.punk", one_punk, mem.source().reader(mem.source().ctx, a, "src/One.punk"));
     const roc_lines = try splitLines(a, roc, true);
     var line_single: u32 = 0;
     var line_multi: u32 = 0;

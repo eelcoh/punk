@@ -836,7 +836,7 @@ source-dir = "src"
 exposes = ["Score", "Nested.Rule"]
 EOF
 cat > "$ws_pos/libs/domain/src/Score.punk" <<'EOF'
-module Score exposing (points)
+module Score exposing (points, checkScore)
 
 
 points : Int
@@ -845,6 +845,12 @@ points =
 
 
 expect points == 4
+
+
+checkScore : Int -> Int
+checkScore n =
+    expect n > 0
+    n
 EOF
 cat > "$ws_pos/libs/domain/src/Nested/Rule.punk" <<'EOF'
 module Nested.Rule exposing (bonus)
@@ -875,6 +881,9 @@ import Platform.Stdout as Stdout
 expect Score.points + Rule.bonus == 99
 
 
+expect Score.checkScore -1 == -1
+
+
 main! _ =
     Stdout.line! (String.fromInt (Score.points + Rule.bonus))
 EOF
@@ -886,7 +895,8 @@ else
     for want in \
         "libs/domain/src/Score.punk:9:1" \
         "libs/domain/src/Nested/Rule.punk:9:1" \
-        "apps/cli/src/Main.punk:8:1"; do
+        "apps/cli/src/Main.punk:8:1" \
+        "libs/domain/src/Score.punk:14:5"; do
         if ! grep -qF "$want" "$work/tws.all"; then
             echo "FAIL test positions (workspace root): missing '$want'"
             sed 's/^/     /' "$work/tws.all"
@@ -922,7 +932,7 @@ if (cd "$ws_pos/apps/cli" && "$roc" test > "$work/tapp.out" 2> "$work/tapp.err")
     test_positions_ok=no
 else
     cat "$work/tapp.out" "$work/tapp.err" > "$work/tapp.all"
-    for want in "../../libs/domain/src/Score.punk:9:1" "../../libs/domain/src/Nested/Rule.punk:9:1" "src/Main.punk:8:1"; do
+    for want in "src/Main.punk:8:1" "../../libs/domain/src/Score.punk:14:5"; do
         if ! grep -qF "$want" "$work/tapp.all"; then
             echo "FAIL test positions (workspace app): missing '$want'"
             sed 's/^/     /' "$work/tapp.all"

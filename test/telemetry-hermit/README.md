@@ -29,7 +29,9 @@ it never searches for or terminates another test's processes. Native unit tests 
 `busy` error, and prove one completed exchange frees capacity while the other
 seven remain blocked. OTLP retains its own one-slot pool. No database or
 application compiler archive is needed. This is a standalone transport fixture;
-generated application telemetry remains a later part of #331.
+the same harness now also runs [generated native/Hermit query acceptance](../../platforms/server/host/telemetry-acceptance.md)
+when Postgres is configured. Build the compiler first and set
+`PUNK_TEST_POSTGRES` (with `PUNK_REQUIRE_POSTGRES=1` to require this coverage).
 
 The harness boots the image twice. In both runs a `punk_server::Handler` stays
 in flight until the harness sends the existing serial shutdown line. Only after
@@ -45,13 +47,15 @@ must not create additional ones. The full regression retains log correlation
 for both tracing and legacy log, secret-channel privacy and app concurrency.
 
 This invokes a real host `Handler`, subscriber, exporter, transport and kernel;
-it does not yet boot a compiler-generated application or add automatic boundary
-instrumentation. Those remain later parts of #331. The ambit pin is the merged
+the standalone fixture supplies its own typed boundaries. The separate generated
+application acceptance checks real automatic request/query boundaries and both
+context modes through the same pinned Collector. The ambit pin is the merged
 Hermit-hook commit `e0eee90d0fee28acfd9083d9f12b1af037612c3b` (ambit PR #11),
 following the explicit architectural approval on #331. Production generated
-hosts still call the source-compatible no-callback wrapper, so this pin/test
-slice needs no `oldest_host` bump. No dependency versions or ACL permissions
-change; attack-surface reports reflect only the additional microVM source.
+hosts with telemetry use the post-drain callback; the disabled path keeps the
+source-compatible no-callback wrapper. This acceptance-only change needs no
+`oldest_host` bump. No dependency versions or ACL permissions
+change; this test-only slice leaves the attack-surface reports unchanged.
 
 For a repeated real-guest check, run
 `PUNK_TELEMETRY_HERMIT_TRIALS=20 sh test/hermit-telemetry.sh`. Each trial boots

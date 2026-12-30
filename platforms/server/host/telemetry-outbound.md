@@ -46,5 +46,8 @@ host with the existing documented HTTP capability wiring and an isolated
 loopback peer (private-IP opt-in and its one exact connect-port grant only for
 that test, including the listener workers). It compares the peer's
 header with the exported child, checks parent/time containment and response
-statuses, and repeats with no endpoint to prove no propagation/export. Official
-Collector/no-op benchmark and wider #331 acceptance remain follow-ups.
+statuses, and repeats with no endpoint to prove no propagation/export. The
+[official Collector acceptance](telemetry-acceptance.md) separately covers
+generated request/query workloads. The
+[disabled telemetry benchmark](../../../bench/telemetry-noop/README.md)
+measures plain and clock handlers; it does not measure outbound I/O performance.

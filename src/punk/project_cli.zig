@@ -400,6 +400,7 @@ fn browserApp(init: std.process.Init, compiler: []const u8, command: Command, ma
     // amendment "links and images"), which it checks in every frame.
     with_allow = try std.mem.replaceOwned(u8, arena, with_allow, "@links@", try originList(arena, manifest.links orelse &.{}));
     with_allow = try std.mem.replaceOwned(u8, arena, with_allow, "@mailto@", if (manifest.mailto) "true" else "false");
+    with_allow = try std.mem.replaceOwned(u8, arena, with_allow, "@clipboard@", if (manifest.clipboard) "true" else "false");
     with_allow = try std.mem.replaceOwned(u8, arena, with_allow, "@images@", try originList(arena, manifest.images orelse &.{}));
     const storage = if (manifest.storage) try jsString(arena, try storagePrefix(arena, try appName(arena, io, manifest))) else "null";
     try cwd.writeFile(io, .{ .sub_path = "build/start.mjs", .data = try std.mem.replaceOwned(u8, arena, with_allow, "@storage@", storage) });
@@ -818,7 +819,8 @@ fn newArguments(host: Host, manifest: capabilities.Manifest) []const u8 {
 /// v0.1.12: frame version 4 and `Links` (#364, #365), `Secret.signHmacSha256!`
 /// (#361), secret headers (#362), and computed reads in query IR (#346).
 /// v0.1.13: generated hosts select and wire deployment telemetry (#331),
-/// and `Sim.sentTo!` (#599).
+/// and `Sim.sentTo!` (#599). The tui host reads frame version 6, with radio
+/// groups (#646), `Input.pressed` and `Region` (#647).
 /// v0.1.13 is the next release, so this is still its floor.
 const oldest_host: std.SemanticVersion = .{ .major = 0, .minor = 1, .patch = 13 };
 // The TUI floor is kept apart: server-only host changes don't raise it.

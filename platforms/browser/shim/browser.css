@@ -111,6 +111,28 @@ html, body {
   align-self: stretch;
 }
 
+/* A radio group: its label, and its options below or beside each other. */
+.punk-radio {
+  align-items: flex-start;
+}
+
+.punk-options {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.punk-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.punk-option > input {
+  flex: none;
+  margin: 0;
+}
+
 /* Several lines: as many rows as the text has, and no handle to resize. */
 textarea.punk-input {
   resize: none;

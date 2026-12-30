@@ -1,0 +1,50 @@
+module Main exposing (Settings, main)
+
+import Platform.Clock as Clock
+import Platform.Config as Config
+import Platform.Http as Http exposing [Request, Response]
+import Platform.Sim as Sim
+
+
+type alias Settings =
+    {}
+
+
+main =
+    { settings = Config.succeed {}, handle! = handle! }
+
+
+handle! : Settings -> Request => Response
+handle! _ req =
+    status =
+        case Http.segments req of
+            ["clock"] ->
+                millis =
+                    Clock.now! ()
+
+                if millis >= 0 then
+                    200
+
+                else
+                    500
+
+            _ ->
+                200
+
+    { status, headers = [], body = [111, 107] }
+
+
+expect! "the plain handler returns ok"
+    response =
+        Sim.request! (Http.request Get "/plain")
+
+    Sim.equal! 200 response.status
+    Sim.equal! [111, 107] response.body
+
+
+expect! "the clock handler returns ok"
+    response =
+        Sim.request! (Http.request Get "/clock")
+
+    Sim.equal! 200 response.status
+    Sim.equal! [111, 107] response.body

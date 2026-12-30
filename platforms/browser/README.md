@@ -34,9 +34,9 @@ An `Element` + TEA app as a web page ([ADR 0027](../../docs/adr/0027-shared-elem
 The pieces:
 
 - `*.roc`: the platform's API. `Element`, `Font`, `Background`, `Border`,
-  `Events` and `Input` are copies of `platforms/ui/element/`, the same as
+  `Events`, `Input` and `Region` are copies of `platforms/ui/element/`, the same as
   the tui platform's (`test/ui/sync.sh` checks this). `Cmd`, `Sub`, `Clock`,
-  `Browser` (keys), `Http`, `RemoteData`, `Nav` and `Storage` are the browser's own
+  `Browser` (keys), `Http`, `RemoteData`, `Nav`, `Storage` and `Clipboard` are the browser's own
   ([ADR 0030](../../docs/adr/0030-browser-effects.md)).
 - An HTTP request goes to the shim as a command (kind 5, with an id), and
   the answer comes back as a step (kind 4); `main.roc` keeps what to do
@@ -55,6 +55,17 @@ The pieces:
   `rel="noopener noreferrer"`), images also `loading="lazy"`; the fixture
   `test/browser/links` checks them, and hostile URLs from data, under the
   built page's policy.
+- `Input.radio` is a `<div role="radiogroup">` with the browser's own radio
+  buttons, each inside its `<label>`. The shim gives each group a name of its
+  own, makes it one stop for Tab, moves with the arrows itself (browsers
+  differ, and one key must be one message), and after each event shows again
+  what the app says is chosen. The fixture is `test/ui/radio`, the same app
+  as the terminal's.
+- `Region` and `Input.pressed` become a fixed `role`, `aria-level`,
+  `aria-label`, `aria-pressed` or `aria-current="step"` (`meaning` in the
+  shim), set or taken away in every frame. An element they say nothing about
+  goes without, with a warning in the console. The fixture is
+  `test/ui/region`, the same app as the terminal's.
 - `Nav` sends the page's fragment to the app as a step (kind 5) when the
   app starts to listen (a flag in each step) and after every change, and
   pushes, replaces and goes back as commands (6, 7, 8) with
@@ -71,6 +82,10 @@ The pieces:
   `storage = true`; without it nothing is stored), caps a key at 256
   bytes, a value at 64 KiB and the app's total at 1 MiB, and answers
   "unavailable" when the browser refuses.
+- `Clipboard` asks with command 15, answered as `Storage` is. The shim calls
+  `navigator.clipboard.writeText` during the step of the click that asked for
+  it, only with `clipboard = true` (`punk build` writes it into `start.mjs`)
+  and only just after a click or a key press.
 - `main.roc`: runs `init` and `update` and encodes each view as a frame
   (ADR 0027's wire format, as space-separated words with length-prefixed
   texts). The state between calls stays in wasm memory.
@@ -84,7 +99,7 @@ The pieces:
   `style.setProperty`, ids get the prefix `punk-app-`, and handlers are
   only `addEventListener`.
 
-`test/browser.sh` builds `examples/browser-counter`, `examples/tutorial/bookshelf` (served with its `api/` on its own origin and clicked through, with a second visit for its storage), the storage fixture `test/browser/storage`, the injection fixture
+`test/browser.sh` builds `examples/browser-counter`, `examples/tutorial/bookshelf` (served with its `api/` on its own origin and clicked through, with a second visit for its storage), the storage fixture `test/browser/storage`, the clipboard fixture `test/browser/clipboard`, the injection fixture
 `test/browser/hostile`, the reordered list `test/browser/reorder`, the HTTP
 fixture `test/browser/http`, the routes fixture `test/browser/nav`, and the conformance fixtures of `test/ui`
 (inputs, nested-edit, layout) as browser apps, and checks them in headless

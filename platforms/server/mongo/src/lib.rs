@@ -28,6 +28,7 @@ use ambit_lockdown::{Grant, Grants};
 pub use mongodb::bson;
 use mongodb::bson::{Bson, Document, doc};
 use mongodb::error::{ErrorKind, WriteFailure};
+use mongodb::event::{EventHandler, cmap::CmapEvent};
 use mongodb::options::{ClientOptions, ServerAddress, Tls, TlsOptions, TransactionOptions};
 use mongodb::{Client, ClientSession, Collection, Database};
 use punk_server::{
@@ -46,6 +47,16 @@ static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
 /// Short bounded timeout for aborting an open Mongo transaction on rollback/drop so rollbacks
 /// still complete after a request hits its deadline (ADR 0010).
 const ROLLBACK_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// CMAP supplies completed checkout durations, including failures. Discard
+/// addresses, connection IDs and reasons; unrelated events are not samples.
+fn checkout_duration(event: CmapEvent) -> Option<Duration> {
+    match event {
+        CmapEvent::ConnectionCheckedOut(event) => Some(event.duration),
+        CmapEvent::ConnectionCheckoutFailed(event) => Some(event.duration),
+        _ => None,
+    }
+}
 
 /// Converts a remaining request duration into a server-side `maxTimeMS` duration, rounding
 /// non-zero durations up to the next millisecond so sub-millisecond remainders do not truncate
@@ -154,6 +165,14 @@ impl Mongo {
             .connect_timeout
             .get_or_insert(Duration::from_secs(5));
         options.app_name.get_or_insert_with(|| "punk".to_owned());
+        let metrics = punk_server::pool_metrics::PoolMetrics::capture();
+        if metrics.is_enabled() {
+            options.cmap_event_handler = Some(EventHandler::callback(move |event| {
+                if let Some(duration) = checkout_duration(event) {
+                    metrics.mongo_wait(duration);
+                }
+            }));
+        }
         if options.tls.is_none() && !options.hosts.iter().all(is_local) {
             options.tls = Some(Tls::Enabled(TlsOptions::default()));
         }

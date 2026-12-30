@@ -319,7 +319,7 @@ identities for editor checks, translation and capability analysis.
 | --- | --- | --- |
 | `punk check` | Check libraries before their consumers and validate every deployment, failing on stale records | Check this member and its dependencies in context |
 | `punk build` | Build each server unit and the browser assets | Build this app's units, or validate a library's exports without emitting an executable |
-| `punk test` | Run every member suite once, including contract fixtures | Run this member's suite with its dependencies available |
+| `punk test` | Run every member suite once, including contract fixtures | Run this member's suite with its dependencies available; their own `expect`s are not run again |
 | `punk fmt`, `punk fix` | Visit each member's sources once | Edit only the selected member |
 
 Explicit file arguments keep their owning member's context. Traverse

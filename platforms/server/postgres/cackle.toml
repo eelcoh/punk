@@ -341,3 +341,22 @@ build.allow_apis = [
     "terminate",
 ]
 allow_unsafe = true
+
+# The checkout telemetry test enables the host's existing subscriber stack
+# through dev-dependencies only. Match that stack's storage allowances; its
+# fmt logger's NO_COLOR read is permitted only from the test harness.
+[pkg.lazy_static]
+allow_unsafe = true
+
+[pkg.sharded-slab]
+allow_unsafe = true
+
+[pkg.thread_local]
+allow_unsafe = true
+
+[pkg.tracing-log]
+allow_unsafe = true
+
+[pkg.tracing-subscriber]
+allow_unsafe = true
+from.test.allow_apis = ["env"]

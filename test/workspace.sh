@@ -400,7 +400,19 @@ ok "$ws/libs/scoring" check --schema punk.toml
 says "it has nothing to write"
 test ! -e "$ws/libs/scoring/main.roc" || fail "check --schema wrote the header of a workspace library"
 ok "$ws/apps/tool" check
+# In an app only its own: those of the libraries are run by the libraries
+# (#580). The same with a file, and with the program's own modules.
 ok "$ws/apps/tool" test
+says "All (1) tests passed"
+ok "$ws" test apps/tool/src/Main.punk
+says "All (1) tests passed"
+cp "$ws/apps/tool/src/Main.punk" "$work/Tool.punk"
+printf 'module Own exposing (two)\n\n\ntwo : Int\ntwo =\n    2\n\n\nexpect two == 2\n' > "$ws/apps/tool/src/Own.punk"
+sed 's/^import Scoring.Points as Points$/import Own\n&/; s/points 2)/points Own.two)/' "$work/Tool.punk" > "$ws/apps/tool/src/Main.punk"
+ok "$ws/apps/tool" test
+says "All (2) tests passed"
+cp "$work/Tool.punk" "$ws/apps/tool/src/Main.punk"
+rm "$ws/apps/tool/src/Own.punk"
 ok "$ws/apps/tool" build
 [ "$("$ws/apps/tool/build/tool")" = 6 ] || fail "the built tool doesn't say 6"
 not_ok "$ws" run
@@ -483,6 +495,16 @@ cp "$work/Main.punk" "$ws/apps/tool/src/Main.punk"
 not_ok "$ws" test
 says "apps/tool/src/Main.punk"
 says "── apps/browser"
+
+# At the root each expect of a library runs once: a failure is reported by the
+# library, and not again by the app that uses it.
+cp "$work/Tool.punk" "$ws/apps/tool/src/Main.punk"
+sed 's/== 6$/== 7/' "$ws/libs/scoring/Points.punk" > "$work/Points.punk"
+cp "$work/Points.punk" "$ws/libs/scoring/Points.punk"
+not_ok "$ws" test
+[ "$(grep -c '^expect points.*== 7' "$work/out")" = 1 ] || fail "the library's failure is not reported once: $(cat "$work/out")"
+[ "$(sed -n '/^── apps\/tool$/,/^── /p' "$work/out" | grep -c 'All (1) tests passed')" = 1 ] || fail "apps/tool ran other tests than its own: $(cat "$work/out")"
+says "punk test failed in libs/scoring, apps/server"
 
 # 15. `punk fix` in an app leaves its library alone; at the root both change.
 ws="$work/fix"

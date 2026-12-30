@@ -14,7 +14,7 @@
 // `addEventListener`. So the page needs no `unsafe-inline` in its CSP.
 //
 // After every step the app sends a whole frame (ADR 0027's wire format,
-// version 4). The shim checks it (version, bounds, shape) and draws nothing
+// version 6). The shim checks it (version, bounds, shape) and draws nothing
 // of a frame it refuses: it shows an error box instead, and the app keeps
 // running. A crash in the app (an integer overflow, out of memory) stops
 // it: the error box says why.
@@ -22,7 +22,7 @@
 /** The version of the module contract this shim speaks. */
 export const ABI = 1;
 /** The frame format version it reads (`Element.format_version`). */
-export const VERSION = 4;
+export const VERSION = 6;
 export const MAX_NODES = 65536;
 export const MAX_ATTRS = 64;
 export const MAX_TEXT = 64 * 1024;
@@ -31,6 +31,8 @@ export const MAX_DEPTH = 256;
 const MAX_INPUT = 1024 * 1024;
 /** The largest request or response body (ADR 0030). */
 export const MAX_BODY = 16 * 1024 * 1024;
+/** Room for the head of an answer (`headOf`): browsers stop at about 256 KiB of headers. */
+const MAX_HEAD = 1024 * 1024;
 /** The most requests on their way at once (ADR 0030). */
 export const MAX_REQUESTS = 64;
 /** The most headers of one request. */
@@ -64,7 +66,7 @@ const EXPORTS = ["memory", "punk_abi", "punk_input", "punk_init", "punk_step", "
 export const KIND = Object.freeze({
   NONE: 0, EL: 1, ROW: 2, COLUMN: 3, PARAGRAPH: 4, TEXT: 5,
   BUTTON: 6, INPUT: 7, CHECKBOX: 8, TABLE: 9, NEARBY: 10, WRAPPED_ROW: 11,
-  LINK: 12, IMAGE: 13,
+  LINK: 12, IMAGE: 13, RADIO_GROUP: 14, RADIO_OPTION: 15,
 });
 
 /** Attribute tags (`platforms/tui/host/src/frame.rs`). */
@@ -78,7 +80,8 @@ export const TAG = Object.freeze({
   BORDER_EACH: 44, BORDER_STYLE: 45, SHADOW: 46, STATE: 18,
   ON_CLICK: 50, ON_KEY: 51, ON_FOCUS: 52, ON_LOSE_FOCUS: 53,
   ON_CHANGE: 60, CHECKED: 62, ON_TOGGLE: 63, LABEL: 64, INPUT: 65, INPUT_MODE: 66,
-  URL: 67, SRC: 68, DESCRIPTION: 69,
+  URL: 67, SRC: 68, DESCRIPTION: 69, RADIO: 70, ON_SELECT: 71,
+  PRESSED: 72, CURRENT: 73, REGION: 74, NAME: 75,
 });
 
 /** What a call into the app is about (`step_for_host` in `main.roc`). */
@@ -97,6 +100,9 @@ const EDITING = new Set([3, 4, 9, 10, 11, 12]);
 /** CSS generic families: written as keywords, every other name as a quoted string. */
 const GENERIC = new Set(["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui",
   "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "emoji", "math", "fangsong"]);
+
+/** How many radio groups this page has made: the browser ties radio buttons with one name together, also those of two apps. */
+let radioGroups = 0;
 
 /** The prefix of every id the app names, so it can't reach the shim's own elements. */
 export const ID_PREFIX = "punk-app-";
@@ -123,7 +129,8 @@ export class PunkError extends Error {
  * refused. `options.links`, `options.mailto` and `options.images` are
  * `[capabilities.links]` and `[capabilities.images]` (ADR 0027, amendment
  * "links and images"): without them, a link goes only to the page's own
- * site and an image comes only from its assets.
+ * site and an image comes only from its assets. `options.clipboard` is
+ * `clipboard = true`: without it, nothing goes to the clipboard.
  */
 export async function start(source, root, options = {}) {
   const module = await compile(await source);
@@ -172,10 +179,13 @@ function run(module, root, options) {
   const doc = root.ownerDocument;
   const page = new Page(root, (handler, text, checked) => send(STEP.EVENT, `${frame} ${handler} ${checked ? 1 : 0}`, text));
   const timers = new Map();
-  const http = requests(doc.defaultView, options.allow ?? [], (id, outcome, status, body) => send(STEP.REPLY, `${id} ${outcome} ${status}`, body));
+  const http = requests(doc.defaultView, options.allow ?? [], (id, outcome, status, head, body) => send(STEP.REPLY, `${id} ${outcome} ${status}`, `${head}\n\n${body}`));
   page.request = (arg) => http.start(arg);
   const store = storage(doc.defaultView, options.storage ?? null, (id, outcome, body) => send(STEP.REPLY, `${id} ${outcome} 0`, body));
   page.store = store;
+  page.clipboard = clipboard(doc.defaultView, options.clipboard === true, (id, outcome) => {
+    if (!stopped) send(STEP.REPLY, `${id} ${outcome} 0`, "");
+  });
   page.urls = { links: options.links ?? [], mailto: options.mailto === true, images: options.images ?? [] };
   // `Time.here` (#365): the page's zone, answered after the step that asked.
   page.zone = (arg) => {
@@ -202,7 +212,7 @@ function run(module, root, options) {
         at = x.punk_init();
       } else {
         const input = encoder.encode(`${head}\n${text ?? ""}`);
-        if (input.length > (kind === STEP.REPLY ? MAX_BODY + 64 : MAX_INPUT)) return null;
+        if (input.length > (kind === STEP.REPLY ? MAX_BODY + MAX_HEAD : MAX_INPUT)) return null;
         const to = x.punk_input(input.length);
         if (input.length > 0) new Uint8Array(x.memory.buffer, to, input.length).set(input);
         at = x.punk_step(kind);
@@ -288,6 +298,15 @@ function run(module, root, options) {
       // Enter on a link follows it, as the browser does.
       if (kind === KIND.LINK && key.code === 1 && key.mods === 0 && target.closest("a[href]") === owner) return;
       if (kind === KIND.CHECKBOX && key.code === 0 && key.text === " ") return;
+      // The arrows choose in a radio group. Space is the browser's own.
+      if (kind === KIND.RADIO_OPTION && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        if (key.code >= 7 && key.code <= 10) {
+          event.preventDefault();
+          page.moveRadio(owner, key.code === 8 || key.code === 10 ? 1 : -1);
+          return;
+        }
+        if (key.code === 0 && key.text === " ") return;
+      }
       // Enter or Space on another element with `onClick` is a click.
       if (owner.__punk.click !== null && kind !== KIND.BUTTON && (key.code === 1 || (key.code === 0 && key.text === " " && key.mods === 0))) {
         event.preventDefault();
@@ -332,20 +351,20 @@ function run(module, root, options) {
  * The app's HTTP requests (ADR 0030): each is checked before it is sent
  * (its URL, its origin against `allow`, its method, headers and body, the
  * number on their way), sent without cookies, referrer or cache, with
- * redirects refused, and answered through `reply(id, outcome, status,
+ * redirects refused, and answered through `reply(id, outcome, status, head,
  * body)` later, never during the step that asked for it.
  */
 function requests(win, allow, reply) {
   const origins = new Set(allow.map((o) => (o === "self" ? win.location.origin : o)));
   const flying = new Map();
   let stopped = false;
-  const answer = (id, outcome, status, body) => {
+  const answer = (id, outcome, status, head, body) => {
     flying.delete(id);
-    if (!stopped) reply(id, outcome, status, body);
+    if (!stopped) reply(id, outcome, status, head, body);
   };
   const later = (id, outcome, body) => {
     flying.set(id, null);
-    win.setTimeout(() => answer(id, outcome, 0, body), 0);
+    win.setTimeout(() => answer(id, outcome, 0, "", body), 0);
   };
 
   function start(arg) {
@@ -392,9 +411,9 @@ function requests(win, allow, reply) {
       abort.abort();
     }, r.timeout > 0 ? r.timeout : DEFAULT_TIMEOUT);
     flying.set(r.id, abort);
-    const done = (outcome, status, body) => {
+    const done = (outcome, status, head, body) => {
       win.clearTimeout(timer);
-      if (flying.get(r.id) === abort) answer(r.id, outcome, status, body);
+      if (flying.get(r.id) === abort) answer(r.id, outcome, status, head, body);
     };
     win.fetch(url.href, {
       method,
@@ -408,10 +427,10 @@ function requests(win, allow, reply) {
       signal: abort.signal,
     }).then(async (response) => {
       const body = await readBody(response, abort);
-      if (body === null) return done(OUTCOME.BAD_BODY, response.status, "body over 16 MiB");
-      if (body === undefined) return done(OUTCOME.BAD_BODY, response.status, "body is not UTF-8 text");
-      done(response.ok ? OUTCOME.OK : OUTCOME.BAD_STATUS, response.status, body);
-    }).catch(() => done(timedOut ? OUTCOME.TIMEOUT : OUTCOME.NETWORK, 0, ""));
+      if (body === null) return done(OUTCOME.BAD_BODY, response.status, "", "body over 16 MiB");
+      if (body === undefined) return done(OUTCOME.BAD_BODY, response.status, "", "body is not UTF-8 text");
+      done(response.ok ? OUTCOME.OK : OUTCOME.BAD_STATUS, response.status, headOf(response), body);
+    }).catch(() => done(timedOut ? OUTCOME.TIMEOUT : OUTCOME.NETWORK, 0, "", ""));
   }
 
   return {
@@ -422,6 +441,19 @@ function requests(win, allow, reply) {
       flying.clear();
     },
   };
+}
+
+/**
+ * What `Http.metadata` in `Http.roc` reads: the URL, `status ` and the
+ * status text, and `name:value` for each header, each on a line. No part
+ * can hold a line break (the Fetch standard refuses them), so an empty line
+ * ends it. The browser gives the names in lowercase, and leaves out those the
+ * page may not see.
+ */
+function headOf(response) {
+  const lines = [response.url, `status ${response.statusText}`];
+  for (const [name, value] of response.headers) lines.push(`${name}:${value}`);
+  return lines.join("\n");
 }
 
 /**
@@ -650,6 +682,33 @@ function storage(win, prefix, reply) {
 }
 
 /**
+ * `Clipboard.write` (15; ADR 0030, amendment): puts a text on the clipboard
+ * and answers 0, or 1 when the app has no `clipboard = true` or the browser
+ * refuses. It runs during the step that asked, so inside the click that the
+ * step is about: Safari refuses it any later. Chrome would allow it without a
+ * click; the shim doesn't, so a page can't replace what someone copied while
+ * they only look at it. The answer comes after the step.
+ */
+function clipboard(win, allowed, reply) {
+  return (arg) => {
+    let ask;
+    try {
+      ask = readAsk(arg);
+    } catch {
+      return;
+    }
+    const done = (outcome) => win.setTimeout(() => reply(ask.id, outcome), 0);
+    const { clipboard: board, userActivation } = win.navigator;
+    if (!allowed || board === undefined || userActivation?.isActive === false || ask.texts.length !== 1) return done(1);
+    try {
+      board.writeText(ask.texts[0]).then(() => done(0), () => done(1));
+    } catch {
+      done(1);
+    }
+  };
+}
+
+/**
  * The page's zone as `Time.here` reads it: the offset before 1970 in
  * minutes east of UTC, then `start offset` for each change of it up to
  * 2100, newest first (`start` in minutes since 1970). The browser knows the
@@ -865,7 +924,7 @@ function describe(event) {
 export function read(bytes) {
   const { int, text, word, end } = reader(bytes);
   if (word() !== "punk-browser") throw new Error("not a step of a punk browser app");
-  if (int() !== 2) throw new Error("a step of another version");
+  if (int() !== 3) throw new Error("a step of another version");
   const frame = int();
   const version = int();
   const used = int() === 1;
@@ -1001,13 +1060,69 @@ function addresses(i, kind, plain) {
   }
 }
 
+/**
+ * A radio option has its handler (tag 71) and whether it has the chosen
+ * value (62), a group which option is chosen (70), each once, and no other
+ * node has 70 or 71, as `radio_tags` in the tui host checks.
+ */
+function radioTags(i, kind, plain) {
+  for (const [tag, on] of [[TAG.RADIO, KIND.RADIO_GROUP], [TAG.ON_SELECT, KIND.RADIO_OPTION]]) {
+    const n = plain.filter((a) => a.tag === tag).length;
+    if (n !== (kind === on ? 1 : 0)) throw new Error(`node ${i} (kind ${kind}) has ${n} attributes ${tag}`);
+  }
+  if (kind !== KIND.RADIO_OPTION) return;
+  const valid = plain.length === 2
+    && plain.some((a) => a.tag === TAG.ON_SELECT && a.a >= 0)
+    && plain.some((a) => a.tag === TAG.CHECKED && (a.a === 0 || a.a === 1));
+  if (!valid) throw new Error(`node ${i} is not a valid radio option`);
+}
+
+/**
+ * A radio group is a label and then options only, and the one it says is
+ * chosen is the first that has the chosen value.
+ */
+function checkRadio(idx, out) {
+  const kids = out[idx].children.map((c) => out[c]);
+  const options = kids.slice(1);
+  if (kids.length === 0 || kids[0].kind === KIND.RADIO_OPTION || options.some((o) => o.kind !== KIND.RADIO_OPTION)) {
+    throw new Error(`node ${idx} is not a label with radio options`);
+  }
+  const says = attr(out[idx], TAG.RADIO);
+  if (says.a !== options.findIndex((o) => attr(o, TAG.CHECKED).a === 1) || (says.b !== 0 && says.b !== 1)) {
+    throw new Error(`node ${idx} has the radio option ${says.a} chosen, and that isn't so`);
+  }
+}
+
+/** The roles of `Region`, by their code; a heading (5) also has a level. */
+const ROLES = [null, "main", "navigation", "complementary", "contentinfo", "heading"];
+
+const CONTAINERS = new Set([KIND.EL, KIND.ROW, KIND.WRAPPED_ROW, KIND.COLUMN, KIND.PARAGRAPH]);
+
+/** What the attributes of `Input.pressed` and `Region` are called, and the kinds they say something about. */
+const MEANINGS = new Map([
+  [TAG.PRESSED, ["Input.pressed", new Set([KIND.BUTTON])]],
+  [TAG.CURRENT, ["Region.current", new Set([KIND.LINK])]],
+  [TAG.REGION, ["a Region", CONTAINERS]],
+  [TAG.NAME, ["Region.description", new Set([...CONTAINERS, KIND.BUTTON, KIND.LINK])]],
+]);
+
+/** Those attributes hold values they can have, on any node, as `meanings` in the tui host checks. */
+function meanings(i, kind, plain) {
+  for (const { tag, a, b } of plain) {
+    const valid = tag === TAG.PRESSED ? (a === 0 || a === 1) && b === 0
+      : tag === TAG.CURRENT ? a === 1 && b === 0
+      : tag !== TAG.REGION || (a === 5 ? b >= 1 && b <= 6 : a >= 1 && a <= 4 && b === 0);
+    if (!valid) throw new Error(`node ${i} (kind ${kind}) has attribute ${tag} with ${a} and ${b}`);
+  }
+}
+
 /** Placements of a Nearby wrapper (ADR 0027 amendment). */
 const PLACEMENT = ["behindContent", "inFront", "above", "below", "onLeft", "onRight"];
 
 function allowedChildren(kind) {
   switch (kind) {
     case KIND.NONE: case KIND.TEXT: case KIND.IMAGE: return 0;
-    case KIND.EL: case KIND.BUTTON: case KIND.NEARBY: case KIND.LINK: return 1;
+    case KIND.EL: case KIND.BUTTON: case KIND.NEARBY: case KIND.LINK: case KIND.RADIO_OPTION: return 1;
     case KIND.INPUT: case KIND.CHECKBOX: return 2;
     default: return null;
   }
@@ -1030,10 +1145,11 @@ export function build(nodes, attrs) {
     if (want !== null && node.children.length !== want) {
       throw new Error(`node ${idx} (kind ${node.kind}) has ${node.children.length} children`);
     }
+    if (node.kind === KIND.RADIO_GROUP) checkRadio(idx, out);
   };
   nodes.forEach((wire, i) => {
     const { kind, size, attrs: count, text, bytes } = wire;
-    if (kind > KIND.IMAGE || kind < 0) throw new Error(`node ${i} has an unknown kind ${kind}`);
+    if (kind > KIND.RADIO_OPTION || kind < 0) throw new Error(`node ${i} has an unknown kind ${kind}`);
     if (i > 0 && open.length === 0) throw new Error(`node ${i} is outside the root`);
     if (count > MAX_ATTRS) throw new Error(`node ${i} has ${count} attributes, more than ${MAX_ATTRS}`);
     if (bytes > MAX_TEXT) throw new Error(`node ${i} has a text of ${bytes} bytes, more than ${MAX_TEXT}`);
@@ -1046,13 +1162,16 @@ export function build(nodes, attrs) {
     next = end;
     const { plain, states } = splitStates(i, own);
     addresses(i, kind, plain);
+    radioTags(i, kind, plain);
+    meanings(i, kind, plain);
     const top = open.length > 0 ? open[open.length - 1] : null;
     const parent = top === null ? null : top.at;
+    if (kind === KIND.RADIO_OPTION && (parent === null || out[parent].kind !== KIND.RADIO_GROUP)) throw new Error(`node ${i} is a radio option outside a group`);
     let placement = null;
     if (kind === KIND.NEARBY) {
       if (parent === null) throw new Error(`node ${i} (Nearby) cannot be the frame root`);
       const pk = out[parent].kind;
-      if (pk === KIND.NONE || pk === KIND.TEXT || pk === KIND.NEARBY) throw new Error(`node ${i} (Nearby) cannot attach to kind ${pk}`);
+      if (pk === KIND.NONE || pk === KIND.TEXT || pk === KIND.NEARBY || pk === KIND.RADIO_OPTION) throw new Error(`node ${i} (Nearby) cannot attach to kind ${pk}`);
       if (size !== 1) throw new Error(`node ${i} (Nearby) must have 1 child, has ${size}`);
       if (plain.length !== 1 || plain[0].tag !== TAG.NEARBY) throw new Error(`node ${i} (Nearby) must have exactly one NEARBY attribute`);
       placement = plain[0].a;
@@ -1203,6 +1322,11 @@ function punkChildren(el) {
   return out;
 }
 
+/** The options of a radio group on the page, in order. */
+function radioOptions(group) {
+  return punkChildren(group.__punk.box);
+}
+
 /** Whether `node` fills vertically without its own upper bound (`px`, `maximum`, or `clipY`). */
 function unboundedHeightFill(node) {
   const h = attr(node, TAG.HEIGHT);
@@ -1258,6 +1382,7 @@ class Page {
     // already refused, each warned about once.
     this.urls = { links: [], mailto: false, images: [] };
     this.refused = new Set();
+    this.misplaced = new Set();
     root.replaceChildren();
     root.classList.add("punk-root");
   }
@@ -1275,7 +1400,7 @@ class Page {
     this.bounded = boundedScrollChains(tree);
     // Where focus is, as a key that finds it again in the new frame.
     const focused = this.focused();
-    const before = focused === null ? null : { key: this.keyOf(focused), index: focusables(this.root, true).indexOf(focused) };
+    const before = focused === null ? null : { key: this.keyOf(focused), group: this.groupKeyOf(focused), index: focusables(this.root, true).indexOf(focused) };
     const current = this.root.firstElementChild;
     const drawn = this.patch(current !== null && current.__punk !== undefined ? current : null, tree, 0, "column", null, !this.bounded.has(0));
     if (this.root.firstElementChild !== drawn || this.root.childElementCount !== 1) this.root.replaceChildren(drawn);
@@ -1297,7 +1422,17 @@ class Page {
   keyOf(el) {
     const owner = this.ownerOf(el);
     if (owner === null) return null;
+    if (owner.__punk.kind === KIND.RADIO_OPTION) {
+      const group = punkParent(owner, this.root);
+      return `${this.keyOf(group)}#${radioOptions(group).indexOf(owner)}`;
+    }
     return owner.__punk.name !== null ? `id:${owner.__punk.name}` : `path:${this.pathOf(owner)}`;
+  }
+
+  /** The key of the radio group that `el` is an option of, or null. */
+  groupKeyOf(el) {
+    const owner = this.ownerOf(el);
+    return owner !== null && owner.__punk.kind === KIND.RADIO_OPTION ? this.keyOf(punkParent(owner, this.root)) : null;
   }
 
   /** The key of an `inFront` scope: its content's id, or its path. */
@@ -1393,9 +1528,13 @@ class Page {
     this.restore(before, box);
   }
 
-  /** Focus `saved` again inside `box`: by its key, or the nearest focusable before where it was. */
+  /**
+   * Focus `saved` again inside `box`: by its key, or where Tab enters the
+   * radio group it was in, or the nearest focusable before where it was.
+   */
   restore(saved, box) {
-    const found = this.find(saved.key, box);
+    let found = this.find(saved.key, box);
+    if (found === null && saved.group !== null) found = focusables(box, false).find((el) => this.groupKeyOf(el) === saved.group) ?? null;
     if (found !== null) {
       found.focus({ preventScroll: true });
       return;
@@ -1433,6 +1572,7 @@ class Page {
     state.blur = null;
     state.change = null;
     state.toggle = null;
+    state.select = null;
     dom.style.cssText = "";
     if (state.box !== null) state.box.style.cssText = "";
     const grow = growHeight && !this.bounded.has(at);
@@ -1440,6 +1580,7 @@ class Page {
     this.look(state.box ?? dom, node);
     this.identify(dom, node);
     this.events(dom, node);
+    this.meaning(dom, node);
     const own = direction === "inline" ? "inline" : this.direction(node);
     const height = attr(node, TAG.HEIGHT);
     const maxHeight = height === null ? 0 : Number(height.text.split(",")[1]);
@@ -1463,6 +1604,12 @@ class Page {
       case KIND.CHECKBOX:
         this.checkbox(dom, tree, node);
         break;
+      case KIND.RADIO_GROUP:
+        this.radioGroup(dom, tree, node);
+        break;
+      case KIND.RADIO_OPTION:
+        this.radioOption(dom, tree, node);
+        break;
       case KIND.TABLE:
         this.table(dom, tree, node);
         break;
@@ -1484,7 +1631,7 @@ class Page {
   create(node, shape, titled) {
     const doc = this.doc;
     let dom;
-    const state = { kind: node.kind, shape, click: null, key: null, focus: null, blur: null, change: null, toggle: null, box: null, title: null, control: null, label: null, name: null };
+    const state = { kind: node.kind, shape, click: null, key: null, focus: null, blur: null, change: null, toggle: null, select: null, same: false, box: null, title: null, control: null, label: null, name: null };
     switch (node.kind) {
       case KIND.BUTTON:
         dom = doc.createElement("button");
@@ -1520,6 +1667,32 @@ class Page {
         dom.append(label, control);
         state.control = control;
         state.label = label;
+        break;
+      }
+      case KIND.RADIO_GROUP: {
+        dom = doc.createElement("div");
+        dom.className = "punk-field punk-radio";
+        dom.setAttribute("role", "radiogroup");
+        const label = doc.createElement("div");
+        label.className = "punk-label";
+        label.id = `punk-shim-${(this.serial += 1)}`;
+        const box = doc.createElement("div");
+        box.className = "punk-options";
+        dom.append(label, box);
+        state.label = label;
+        state.box = box;
+        state.group = `punk-radio-${(radioGroups += 1)}`;
+        break;
+      }
+      case KIND.RADIO_OPTION: {
+        // The label around the control: a click on its text chooses it.
+        dom = doc.createElement("label");
+        dom.className = "punk-option";
+        const control = doc.createElement("input");
+        control.type = "radio";
+        control.className = "punk-checkbox";
+        dom.append(control);
+        state.control = control;
         break;
       }
       case KIND.TEXT:
@@ -1612,6 +1785,23 @@ class Page {
       event.__punkHandled = true;
       this.event(state.click, "", false);
     });
+    if (state.kind === KIND.RADIO_GROUP) {
+      // The focus is the group's: moving it between options is no news.
+      dom.addEventListener("focusin", (event) => {
+        this.radioStop(dom);
+        if (state.focus !== null && !dom.contains(event.relatedTarget)) this.event(state.focus, "", false);
+      });
+      dom.addEventListener("focusout", (event) => {
+        if (dom.contains(event.relatedTarget)) return;
+        this.radioStop(dom, false);
+        if (state.blur !== null) this.event(state.blur, "", false);
+      });
+      return;
+    }
+    if (state.kind === KIND.RADIO_OPTION) {
+      target.addEventListener("change", () => this.selectRadio(dom));
+      return;
+    }
     target.addEventListener("focus", () => {
       if (state.focus !== null) this.event(state.focus, "", false);
     });
@@ -1723,6 +1913,7 @@ class Page {
     if (spacing !== null) {
       if (node.kind === KIND.ROW) style.setProperty("column-gap", px(spacing.a));
       else if (node.kind === KIND.WRAPPED_ROW) style.setProperty("gap", `${px(spacing.b)} ${px(spacing.a)}`);
+      else if (node.kind === KIND.RADIO_GROUP) dom.__punk.box.style.setProperty("gap", `${px(spacing.b)} ${px(spacing.a)}`);
       else if (node.kind === KIND.TABLE) style.setProperty("gap", `${px(spacing.b)} ${px(spacing.a)}`);
       else if (node.kind === KIND.PARAGRAPH) style.setProperty("line-height", `calc(1.2em + ${px(spacing.b)})`);
       else style.setProperty("row-gap", px(spacing.b));
@@ -1842,7 +2033,7 @@ class Page {
     dom.__punk.name = name;
     if (name === null) target.removeAttribute("id");
     else target.id = name;
-    if (dom.__punk.control !== null) dom.__punk.label.htmlFor = target.id;
+    if (dom.__punk.control !== null && dom.__punk.label !== null) dom.__punk.label.htmlFor = target.id;
   }
 
   events(dom, node) {
@@ -1855,13 +2046,50 @@ class Page {
         case TAG.ON_LOSE_FOCUS: state.blur = a.a; break;
         case TAG.ON_CHANGE: state.change = a.a; break;
         case TAG.ON_TOGGLE: state.toggle = a.a; break;
+        case TAG.ON_SELECT: state.select = a.a; break;
         default: break;
       }
     }
+    // In a radio group the options get the focus.
+    if (node.kind === KIND.RADIO_GROUP) return;
     // Elements with onClick or onKey can get focus, as in the terminal.
     const focusable = node.kind !== KIND.BUTTON && state.control === null && (state.click !== null || state.key !== null);
     if (focusable) dom.tabIndex = 0;
     else if (state.control === null && node.kind !== KIND.BUTTON) dom.removeAttribute("tabindex");
+  }
+
+  /**
+   * What `Input.pressed` and `Region` tell a screen reader: a fixed role or
+   * state, or a name, set or taken away in every frame. An element they say
+   * nothing about goes without, with a warning, once per attribute.
+   */
+  meaning(dom, node) {
+    const of = (tag) => {
+      const a = attr(node, tag);
+      const [name, kinds] = MEANINGS.get(tag);
+      if (a === null || kinds.has(node.kind)) return a;
+      if (!this.misplaced.has(tag)) {
+        this.misplaced.add(tag);
+        console.warn(`punk: ${name} says nothing about this element (kind ${node.kind}), so it is left out`);
+      }
+      return null;
+    };
+    const set = (name, value) => {
+      if (value === null) dom.removeAttribute(name);
+      else if (dom.getAttribute(name) !== value) dom.setAttribute(name, value);
+    };
+    const pressed = of(TAG.PRESSED);
+    const current = of(TAG.CURRENT);
+    const region = of(TAG.REGION);
+    const name = of(TAG.NAME);
+    if (node.kind === KIND.BUTTON) set("aria-pressed", pressed === null ? null : String(pressed.a === 1));
+    if (node.kind === KIND.LINK) set("aria-current", current === null ? null : "step");
+    if (CONTAINERS.has(node.kind)) {
+      set("role", region === null ? null : ROLES[region.a]);
+      set("aria-level", region !== null && region.a === 5 ? String(region.b) : null);
+    }
+    // The other kinds have a name of their own: a label, or an image's description.
+    if (MEANINGS.get(TAG.NAME)[1].has(node.kind)) set("aria-label", name === null || name.text === "" ? null : name.text);
   }
 
   /** The children of a node: patched in place where they draw the same kind. */
@@ -1940,20 +2168,87 @@ class Page {
     state.control.checked = checked !== null && checked.a === 1;
   }
 
+  /** A radio group: its label, and its options in a box of their own, below or beside each other. */
+  radioGroup(dom, tree, node) {
+    const state = dom.__punk;
+    const label = attr(node, TAG.LABEL);
+    this.label(dom, tree, node.children[0], label === null ? 3 : label.a, label);
+    const radio = attr(node, TAG.RADIO);
+    const direction = radio.b === 1 ? "row" : "column";
+    state.box.style.setProperty("flex-direction", direction);
+    if (radio.b === 1 && attr(node, TAG.SPACING) === null) state.box.style.setProperty("gap", px(16));
+    this.children(state.box, tree, node.children.slice(1), direction, node, null);
+    state.chosen = radio.a;
+    for (const option of radioOptions(dom)) option.__punk.control.name = state.group;
+    this.markRadio(dom);
+    this.radioStop(dom);
+  }
+
+  /** A radio option: the browser's own radio button, and its label. */
+  radioOption(dom, tree, node) {
+    const state = dom.__punk;
+    state.same = attr(node, TAG.CHECKED).a === 1;
+    const current = state.control.nextElementSibling;
+    const drawn = this.patch(current !== null && current.__punk !== undefined ? current : null, tree, node.children[0], "row", null);
+    if (current !== drawn) {
+      current?.remove();
+      dom.append(drawn);
+    }
+  }
+
+  /** Shows what the app says is chosen, also after the browser marked what was clicked. */
+  markRadio(group) {
+    radioOptions(group).forEach((option, k) => {
+      option.__punk.control.checked = k === group.__punk.chosen;
+    });
+  }
+
+  /**
+   * Makes a radio group one stop for Tab: the option that has the focus, or
+   * else the chosen one, or the first. Browsers differ when none is chosen.
+   */
+  radioStop(group, inside = true) {
+    const options = radioOptions(group);
+    const focused = inside ? options.findIndex((o) => o.__punk.control === this.doc.activeElement) : -1;
+    const stop = focused >= 0 ? focused : Math.max(group.__punk.chosen, 0);
+    options.forEach((o, k) => {
+      o.__punk.control.tabIndex = k === stop ? 0 : -1;
+    });
+  }
+
+  /** An arrow in a radio group: to the next option or the one before, round the ends, and choose it. */
+  moveRadio(option, by) {
+    const options = radioOptions(punkParent(option, this.root));
+    const next = options[(options.indexOf(option) + by + options.length) % options.length];
+    next.__punk.control.focus();
+    this.selectRadio(next);
+  }
+
+  /** The person chose `option`: a message, unless its value is chosen already. */
+  selectRadio(option) {
+    this.markRadio(punkParent(option, this.root));
+    const { select, same } = option.__punk;
+    if (!same && select !== null) this.event(select, "", false);
+  }
+
   /** An input's label: a real `<label for>`, or an `aria-label` for `labelHidden`. */
   label(dom, tree, at, position, label) {
     const state = dom.__punk;
-    const control = state.control;
+    // A radio group is named itself, and its label is beside its options.
+    const control = state.control ?? state.box;
+    const named = state.control ?? dom;
     dom.style.setProperty("flex-direction", position === 2 ? "column" : "row");
     dom.classList.toggle("punk-label-above", position === 2);
     dom.classList.toggle("punk-label-first", position === 0 || position === 2);
     if (position === 3) {
       state.label.hidden = true;
-      control.setAttribute("aria-label", label === null ? "" : label.text);
+      named.setAttribute("aria-label", label === null ? "" : label.text);
+      named.removeAttribute("aria-labelledby");
       state.label.replaceChildren();
     } else {
       state.label.hidden = false;
-      control.removeAttribute("aria-label");
+      named.removeAttribute("aria-label");
+      if (state.kind === KIND.RADIO_GROUP) named.setAttribute("aria-labelledby", state.label.id);
       const current = state.label.firstElementChild;
       const drawn = this.patch(current !== null && current.__punk !== undefined ? current : null, tree, at, "row", null);
       if (state.label.firstElementChild !== drawn || state.label.childElementCount !== 1) state.label.replaceChildren(drawn);
@@ -2002,7 +2297,7 @@ class Page {
     for (const c of existing) if (!drawn.includes(c)) c.remove();
   }
 
-  /** What `Cmd.focus`, `Cmd.blur`, `Cmd.scrollTo`, `Http`, `Nav` and `Storage` ask. */
+  /** What `Cmd.focus`, `Cmd.blur`, `Cmd.scrollTo`, `Http`, `Nav`, `Storage` and `Clipboard` ask. */
   command(cmd) {
     if (cmd.kind === 5) {
       this.request?.(cmd.arg);
@@ -2010,6 +2305,8 @@ class Page {
       this.store?.command(cmd.kind, cmd.arg);
     } else if (cmd.kind === 14) {
       this.zone?.(cmd.arg);
+    } else if (cmd.kind === 15) {
+      this.clipboard?.(cmd.arg);
     } else if (cmd.kind >= 6 && cmd.kind <= 8) {
       this.nav?.command(cmd.kind, cmd.arg);
     } else if (cmd.kind === 9) {
@@ -2021,7 +2318,10 @@ class Page {
     } else if (cmd.kind === 3) {
       const id = domId(cmd.arg);
       const target = id === null ? null : this.doc.getElementById(id);
-      if (target !== null && this.root.contains(target)) target.focus();
+      if (target !== null && this.root.contains(target)) {
+        if (target.__punk?.kind === KIND.RADIO_GROUP) focusables(target)[0]?.focus();
+        else target.focus();
+      }
     } else if (cmd.kind === 4) {
       const active = this.doc.activeElement;
       if (active !== null && this.root.contains(active)) active.blur();

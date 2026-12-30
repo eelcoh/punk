@@ -23,7 +23,16 @@ type alias Model =
     , result : WebData Str
     , items : WebData (List Item)
     , sent : Int
+    , limit : RemoteData Problem Str
     }
+
+
+{-| What went wrong, in the app's own words: `Http.expectStringResponse`
+gives any type.
+-}
+type Problem
+    = Wait Str Str
+    | NoAnswer Str
 
 
 {-| The app's own `Success` and `Failure`, next to RemoteData's: here the
@@ -43,6 +52,8 @@ type Msg
     | Slow
     | Many
     | Forbidden
+    | GetLimit
+    | GotLimit (RemoteData Problem Str)
     | GotText (WebData Str)
     | GotItems (WebData (List Item))
     | GotNothing (WebData {})
@@ -63,6 +74,7 @@ init =
         , result = RemoteData.NotAsked
         , items = RemoteData.Loading
         , sent = 0
+        , limit = RemoteData.NotAsked
         }
     , Http.get
         { url = "/api/items"
@@ -152,6 +164,17 @@ update msg model =
                 }
             )
 
+        GetLimit ->
+            ( { model | limit = RemoteData.Loading }
+            , Http.get
+                { url = model.url
+                , expect = Http.expectStringResponse GotLimit toLimit
+                }
+            )
+
+        GotLimit limit ->
+            ({ model | limit = limit }, Cmd.none)
+
         GotText result ->
             ({ model | result = result }, Cmd.none)
 
@@ -168,6 +191,74 @@ update msg model =
                 }
             , Cmd.none
             )
+
+
+toLimit : Http.Response Str -> Result Str Problem
+toLimit response =
+    case response of
+        Http.GoodStatus_ metadata body ->
+            Ok
+                (String.join
+                    ", "
+                    [ body
+                    , String.fromInt metadata.statusCode
+                        ++ " "
+                        ++ metadata.statusText
+                    , headerOf "content-type" metadata
+                    , metadata.url
+                    ]
+                )
+
+        Http.BadStatus_ metadata body ->
+            case Dict.get "x-long" metadata.headers of
+                Ok long ->
+                    Err
+                        (Wait
+                            (String.fromInt (String.length long))
+                            (String.fromInt (String.length body))
+                        )
+
+                Err _ ->
+                    Err (Wait (headerOf "retry-after" metadata) body)
+
+        Http.BadUrl_ url ->
+            Err (NoAnswer ("BadUrl_ " ++ url))
+
+        Http.NotAllowed_ why ->
+            Err (NoAnswer ("NotAllowed_ " ++ why))
+
+        Http.Timeout_ ->
+            Err (NoAnswer "Timeout_")
+
+        Http.NetworkError_ ->
+            Err (NoAnswer "NetworkError_")
+
+        Http.BadBody_ why ->
+            Err (NoAnswer ("BadBody_ " ++ why))
+
+
+headerOf : Str -> Http.Metadata -> Str
+headerOf name metadata =
+    Result.withDefault "?" (Dict.get name metadata.headers)
+
+
+limitText : RemoteData Problem Str -> Str
+limitText data =
+    case data of
+        RemoteData.NotAsked ->
+            "not asked"
+
+        RemoteData.Loading ->
+            "loading"
+
+        RemoteData.Success text ->
+            "ok " ++ text
+
+        RemoteData.Failure (Wait seconds body) ->
+            "wait " ++ seconds ++ " " ++ body
+
+        RemoteData.Failure (NoAnswer why) ->
+            "no answer: " ++ why
 
 
 {-| Uses `RemoteData.mapError`: the error stays as it is.
@@ -252,6 +343,7 @@ view model =
             , button "slow" Slow
             , button "many" Many
             , button "cookie" Forbidden
+            , button "wait" GetLimit
             ]
         , Element.el
             [Element.id "result"]
@@ -265,6 +357,9 @@ view model =
         , Element.el
             [Element.id "sent"]
             (Element.text (String.fromInt model.sent))
+        , Element.el
+            [Element.id "limit"]
+            (Element.text (limitText model.limit))
         ]
 
 

@@ -43,6 +43,7 @@
 //! | P707 | the imports of the program have no cycle |
 //! | P708 | a lowercase name that is not qualified is defined: locally, at the top level, by an `exposing`, or as one of Elm's basics (not checked yet in a module with an `exposing (..)` import) |
 //! | P709 | a local binding does not shadow a top-level name or an exposed import |
+//! | P710 | a name the program binds does not start with `punk_`, which the names the translator makes up do |
 //! | P801 | workspace layout and membership are valid (no missing, duplicate, nested or escaping members, no nested workspaces, no bundled-name collisions, and each member has exactly one of `[app]` and `[package]`) |
 //! | P802 | `[workspace].punk` is an exact release pin, no member overrides it, and the compiler matches it |
 //! | P803 | workspace package dependencies resolve to a bundled package or a package member of the same workspace (never an app or an outside path; standalone projects cannot depend on a workspace member by path) |
@@ -92,6 +93,7 @@ pub const Rule = enum {
     import_cycle,
     undefined_name,
     shadowing,
+    reserved_name,
     workspace_layout,
     workspace_pin,
     workspace_dep,
@@ -138,6 +140,7 @@ pub const Rule = enum {
             .import_cycle => "P707",
             .undefined_name => "P708",
             .shadowing => "P709",
+            .reserved_name => "P710",
             .workspace_layout => "P801",
             .workspace_pin => "P802",
             .workspace_dep => "P803",

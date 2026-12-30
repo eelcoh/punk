@@ -4,6 +4,11 @@
 // - basic: the browser-counter example and the injection fixture: what the
 //   page shows, its layout, and that nothing from the apps became markup,
 //   script or style;
+// - radio: test/ui/radio, the same app as the tui platform's radio groups,
+//   with real key presses and clicks, and what the browser tells a screen
+//   reader (#646);
+// - region: test/ui/region, buttons that are on or off, the current step,
+//   and the parts and headings of a page (#647);
 // - inputs, nested-edit, layout: the conformance fixtures in test/ui, the
 //   same apps the tui platform's tests drive, with the behaviour those
 //   tests check (focus, keys, dialogs) checked here with real key presses;
@@ -11,6 +16,10 @@
 //   and the address bar, the subscription coming and going, and scrolling;
 // - storage: the fixture test/browser/storage: get, set and remove under the
 //   app's prefix, the caps, and a browser that refuses;
+// - clipboard: the fixture test/browser/clipboard on the page `punk build`
+//   wrote: a text on the clipboard after a real key press, during that
+//   press, and not without one, without the capability or when the browser
+//   refuses (#610);
 // - http: the fixture test/browser/http on the page `punk build` wrote, under
 //   its own policy, against server.py on the page's origin and on `other`
 //   (allowed), with `denied` an origin it may not reach (ADR 0030);
@@ -52,6 +61,20 @@ function press(...keys) {
   return new Promise((resolve) => {
     pressWaiting.set(id, resolve);
     window.punkPress(JSON.stringify({ id, keys }));
+  });
+}
+let treeSerial = 0;
+const treeWaiting = new Map();
+window.__punkAccessible = (id, nodes) => {
+  treeWaiting.get(id)?.(nodes);
+  treeWaiting.delete(id);
+};
+/** The browser's accessibility tree, read by run.mjs: `{ role, name, checked, pressed, level }` per element. */
+function accessible() {
+  const id = treeSerial++;
+  return new Promise((resolve) => {
+    treeWaiting.set(id, resolve);
+    window.punkAccessible(String(id));
   });
 }
 const typed = (text) => press(...[...text]);
@@ -273,6 +296,18 @@ async function http() {
   // Method, body, its type and headers arrive; no cookie or referrer is sent.
   await run(`${other}/api/echo`, "put", (t) => t === "ok PUT text/plain yes Bearer abc None None hello, ünïcode");
   await run("/api/fail", "text", (t) => t.startsWith("failed BadStatus 500 broken: The server answered with status 500."));
+  // The headers of an answer that failed, and of one that worked.
+  await run("/api/busy", "wait", (t) => t === "wait 120 busy", "limit");
+  await run("/api/text", "wait", (t) => t === `ok hello, 200 OK, text/plain; charset=utf-8, ${location.origin}/api/text`, "limit");
+  // From another origin only the headers it exposes.
+  await run(`${other}/api/busy`, "wait", (t) => t === "wait ? busy", "limit");
+  await run(`${other}/api/busy?exposed`, "wait", (t) => t === "wait 120 busy", "limit");
+  await run("/api/redirect", "wait", (t) => t === "no answer: NetworkError_", "limit");
+  await run("http://[", "wait", (t) => t === "no answer: BadUrl_ http://[", "limit");
+  await run("/api/big", "wait", (t) => t === "no answer: BadBody_ body over 16 MiB", "limit");
+  await run(`${denied}/api/text?refused`, "wait", (t) => t === `no answer: NotAllowed_ origin ${denied}`, "limit");
+  // A header can be long, and a body at the limit still arrives with it.
+  await run("/api/full", "wait", (t) => t === "wait 60000 16777216", "limit");
   await run("/api/bad", "json", (t) => t.startsWith("failed BadBody ") && t.includes("name"), "items");
   await run("/api/slow", "slow", (t) => t.startsWith("failed Timeout"));
   await run("/api/redirect", "text", (t) => t.startsWith("failed NetworkError"));
@@ -499,6 +534,69 @@ async function storageSuite() {
   localStorage.clear();
 }
 
+/** The browser's clipboard (ADR 0030, amendment), on the page as built. */
+async function clipboardSuite() {
+  await until(() => $("copy") !== null);
+  const board = navigator.clipboard;
+  const type = (value) => {
+    $("text").value = value;
+    $("text").dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  /** Does `act`, and gives what the page says once the app has its answer. */
+  async function after(act) {
+    const before = Number($("answers").textContent);
+    await act();
+    await until(() => Number($("answers").textContent) === before + 1);
+    return $("note").textContent;
+  }
+  /** Enter on the button, as a person presses it. */
+  const enter = () => {
+    $("copy").focus();
+    return press("Enter");
+  };
+  // First, before any key: a page can't replace the clipboard by itself.
+  // (`click()` in a script is no click of a person.)
+  await board.writeText("someone's own");
+  type("https://app.example/#/mine/4f3a?x=1&y=é 🎸\nsecond line");
+  let note = await after(() => $("copy").click());
+  expect(note === "unavailable", `without a click or a key: ${note}, not unavailable`);
+  expect(await board.readText() === "someone's own", "without a click or a key the clipboard keeps its text");
+  note = await after(enter);
+  expect(note === "copied", `Enter on the button: ${note}, not copied`);
+  expect(await board.readText() === $("text").value, `the clipboard has ${JSON.stringify(await board.readText())}`);
+  type("");
+  note = await after(enter);
+  expect(note === "copied" && await board.readText() === "", `an empty text empties the clipboard: ${note}`);
+  // The write is asked for during the event itself: Safari refuses it later.
+  let inside = false;
+  const asked = [];
+  window.addEventListener("click", () => { inside = true; }, { capture: true });
+  window.addEventListener("click", () => { inside = false; });
+  board.writeText = (text) => {
+    asked.push(`${text} ${inside}`);
+    return Promise.reject(new DOMException("refused", "NotAllowedError"));
+  };
+  type("late");
+  note = await after(enter);
+  expect(asked.join() === "late true", `writeText runs once, inside the click: ${asked.join()}`);
+  expect(note === "unavailable", `a browser that refuses: ${note}, not unavailable`);
+  delete board.writeText;
+  // A page that isn't secure has no `navigator.clipboard`.
+  Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+  note = await after(enter);
+  expect(note === "unavailable", `a page that isn't secure: ${note}, not unavailable`);
+  delete navigator.clipboard;
+  // Without `clipboard = true` in punk.toml, also after a key press.
+  const other = document.createElement("div");
+  document.getElementById("app").remove();
+  document.body.append(other);
+  await start(fetch("app.wasm"), other);
+  type("not allowed");
+  note = await after(enter);
+  expect(note === "unavailable", `without the capability: ${note}, not unavailable`);
+  expect(await board.readText() === "", "without the capability the clipboard keeps its text");
+}
+
 /**
  * examples/tutorial/bookshelf as `punk build` wrote it, under its own
  * policy: the list over HTTP, a book's own address, the back button, a book
@@ -519,6 +617,14 @@ async function bookshelf() {
   expect(localStorage.getItem("punk:bookshelf:read") === null, "nothing stored before a tick");
   $("read-2").click();
   await until(() => localStorage.getItem("punk:bookshelf:read") !== null);
+  const listed = () => [1, 2, 3, 4, 5].filter((n) => $(`book-${n}`) !== null).join();
+  const show = [...$("shown").querySelectorAll("input[type=radio]")];
+  expect(show.length === 3 && show[0].checked && $("shown").getAttribute("aria-label") === "Which books to show", "a choice of what to show");
+  show[1].click();
+  expect(listed() === "2" && show[1].checked, `only what was read: ${listed()}`);
+  show[2].click();
+  expect(listed() === "1,3,4,5", `only what wasn't read: ${listed()}`);
+  show[0].click();
   expect(localStorage.getItem("punk:bookshelf:read") === "[2]", `ticks are stored as JSON: ${localStorage.getItem("punk:bookshelf:read")}`);
   $("book-3").click();
   await until(() => $("details") !== null);
@@ -762,14 +868,226 @@ function frames() {
   refused = false;
   try { build([{ kind: 1, size: 2, attrs: 0, text: "", bytes: 0 }, { kind: 5, size: 0, attrs: 0, text: "", bytes: 0 }, { kind: 5, size: 0, attrs: 0, text: "", bytes: 0 }], []); } catch { refused = true; }
   expect(refused, "an el with two children is refused");
+  // Radio groups (#646), as `refuses_a_broken_radio_group` in the tui host's frame.rs.
+  const label = { kind: 5, size: 0, attrs: 0, text: "a", bytes: 1 };
+  const n = (kind, size, attrs) => ({ kind, size, attrs, text: "", bytes: 0 });
+  const a = (tag, a, b = 0) => ({ tag, a, b, text: "", bytes: 0 });
+  const radioFrame = (says, same, across = 0) => () => build(
+    [n(14, 1 + same.length, 1), label, ...same.flatMap(() => [n(15, 1, 2), label])],
+    [a(70, says, across), ...same.flatMap((s, k) => [a(71, k), a(62, s)])],
+  );
+  const refuses = (make, what) => {
+    let ok = false;
+    try { make(); } catch { ok = true; }
+    expect(ok, `refused: ${what}`);
+  };
+  for (const [says, same] of [[1, [0, 1, 1]], [-1, [0, 0]], [-1, []]]) {
+    try { radioFrame(says, same)(); } catch (e) { failures.push(`a good radio group ${says} [${same}]: ${e.message}`); }
+  }
+  for (const [says, same] of [[2, [0, 1]], [-2, [0, 0]], [1, [1, 1]], [-1, [1, 0]], [0, [0, 0]], [0, []], [0, [2]]]) {
+    refuses(radioFrame(says, same), `a radio group that says ${says} of [${same}]`);
+  }
+  refuses(radioFrame(-1, [0], 2), "a radio group in a third direction");
+  refuses(() => build([n(14, 0, 1)], [a(70, -1)]), "a radio group without a label");
+  refuses(() => build([n(14, 1, 1), n(15, 1, 2), label], [a(70, -1), a(71, 0), a(62, 0)]), "an option in the place of the label");
+  refuses(() => build([n(14, 2, 1), label, label], [a(70, -1)]), "something else among the options");
+  refuses(() => build([n(15, 1, 2), label], [a(71, 0), a(62, 0)]), "an option outside a group");
+  refuses(() => build([n(14, 2, 1), label, n(15, 1, 1), label], [a(70, -1), a(62, 0)]), "an option without a handler");
+  refuses(() => build([n(14, 2, 1), label, n(15, 1, 2), label], [a(70, -1), a(71, -1), a(62, 0)]), "an option with handler -1");
+  refuses(() => build([{ ...label, attrs: 1 }], [a(70, -1)]), "the tag of a group on a text");
+  refuses(() => build([n(16, 0, 0)], []), "an unknown kind");
+  // `Input.pressed` and `Region` (#647), with values they can't have.
+  for (const kind of [1, 6]) {
+    for (const good of [a(72, 0), a(72, 1), a(73, 1), a(74, 1), a(74, 4), a(74, 5, 1), a(74, 5, 6), a(75, 0)]) {
+      try { build([n(kind, 1, 1), label], [good]); } catch (e) { failures.push(`attribute ${good.tag} ${good.a} ${good.b} on kind ${kind}: ${e.message}`); }
+    }
+    for (const wrong of [a(72, 2), a(72, -1), a(72, 1, 1), a(73, 0), a(73, 2), a(74, 0), a(74, 6), a(74, 1, 1), a(74, 5), a(74, 5, 7)]) {
+      refuses(() => build([n(kind, 1, 1), label], [wrong]), `attribute ${wrong.tag} with ${wrong.a} and ${wrong.b} on kind ${kind}`);
+    }
+  }
   refused = false;
-  try { read(new TextEncoder().encode("punk-browser 2 1 4 1 1 0 0 0 0 0 0 5 0 0 9:x")); } catch { refused = true; }
+  try { read(new TextEncoder().encode("punk-browser 3 1 4 1 1 0 0 0 0 0 0 5 0 0 9:x")); } catch { refused = true; }
   expect(refused, "a text longer than the step is refused");
 }
 
 /** The text of the app's element that `pattern` matches, or "". */
 function shown(root, pattern) {
   return [...root.querySelectorAll(".punk-text")].map((el) => el.textContent).find((t) => pattern.test(t)) ?? "";
+}
+
+async function radio() {
+  const root = document.getElementById("app");
+  const app = await start(fetch("ui-radio.wasm"), root);
+  const text = (id) => $(id)?.textContent ?? "";
+  const options = (id) => [...$(id).querySelectorAll("input[type=radio]")];
+  /** Which option of a group is marked, counted from 0, or -1. */
+  const chosen = (id) => options(id).findIndex((o) => o.checked);
+  /** The option with the focus, as `group:option`. */
+  const at = () => {
+    for (const id of ["sizes", "locked", "twins", "answer"]) {
+      const k = $(id) === null ? -1 : options(id).indexOf(document.activeElement);
+      if (k >= 0) return `${id}:${k}`;
+    }
+    return document.activeElement?.tagName ?? "";
+  };
+  const is = (got, want, what) => expect(got === want, `${what}: ${got}, not ${want}`);
+  // What a screen reader gets: groups and options with their names, and what is chosen.
+  const tree = async () => (await accessible())
+    .filter((n) => n.role === "radiogroup" || n.role === "radio")
+    .map((n) => (n.role === "radio" ? `${n.checked === "true" ? "*" : "-"}${n.name}` : `[${n.name}]`)).join(" ");
+  is(await tree(), "[Size] -Small -Medium -Large 大大 [Locked] -One *Two [Twins] *A -A too -B", "the accessibility tree");
+  is(new Set(["sizes", "locked", "twins"].flatMap((id) => options(id).map((o) => o.name))).size, 3, "each group has a name of its own");
+  // One stop per group: the first option while none is chosen, else the chosen one.
+  await press("Tab");
+  is(at(), "sizes:0", "Tab into a group without a choice");
+  await press("Tab");
+  is(at(), "locked:1", "Tab into a group with a choice");
+  await press("Tab");
+  is(at(), "twins:0", "Tab into the third group");
+  await press("Shift+Tab", "Shift+Tab");
+  is(at(), "sizes:0", "Shift+Tab into a group without a choice");
+  is(`${chosen("sizes")} ${text("size")} ${text("asked")}`, "-1 size 0 asked 0", "coming by is not choosing");
+  // Space and the arrows choose, round the ends, with one message each.
+  await press("Space");
+  is(`${chosen("sizes")} ${text("size")}`, "0 size 1", "Space chooses");
+  await press("Space");
+  is(text("size"), "size 1", "Space on what is chosen already is no news");
+  await press("ArrowDown");
+  is(`${at()} ${chosen("sizes")}`, "sizes:1 1", "ArrowDown");
+  await press("ArrowRight", "ArrowDown");
+  is(`${at()} ${chosen("sizes")} ${text("size")}`, "sizes:0 0 size 4", "round the end");
+  await press("ArrowUp", "ArrowLeft");
+  is(`${at()} ${chosen("sizes")} ${text("size")}`, "sizes:1 1 size 6", "and back");
+  is(`${text("keys")} ${text("outer")}`, "keys 0 outer 0", "no other handler hears of these keys");
+  is(`${chosen("locked")} ${chosen("twins")}`, "1 0", "the other groups stay as they are");
+  is(await tree(), "[Size] -Small *Medium -Large 大大 [Locked] -One *Two [Twins] *A -A too -B", "the accessibility tree after a choice");
+  await press("Enter");
+  is(`${text("outer")} ${text("size")}`, "outer 1 size 6", "Enter goes on to Events.onKey");
+  // A click on the label of an option.
+  options("sizes")[2].closest("label").querySelector(".punk-text").click();
+  is(`${chosen("sizes")} ${text("size")}`, "2 size 7", "a click on a label");
+  options("sizes")[2].click();
+  is(text("size"), "size 7", "a click on what is chosen already is no news");
+  // The model decides: an app that ignores the choice keeps the mark where it was.
+  await press("Tab", "ArrowLeft");
+  is(`${at()} ${chosen("locked")} ${text("asked")}`, "locked:0 1 asked 1", "an ignored arrow");
+  await press("Space");
+  is(`${chosen("locked")} ${text("asked")}`, "1 asked 2", "an ignored Space");
+  options("locked")[0].click();
+  is(`${chosen("locked")} ${text("asked")}`, "1 asked 3", "an ignored click");
+  // From an option that isn't chosen, Tab leaves the group, and comes back at the chosen one.
+  await press("Tab");
+  is(at(), "twins:0", "Tab out of a group");
+  await press("Shift+Tab");
+  is(at(), "locked:1", "Shift+Tab back into it");
+  // Options with the same value are one choice: the first is marked.
+  await press("Tab", "ArrowRight");
+  is(`${at()} ${chosen("twins")} ${text("twin")}`, "twins:1 0 twin 0", "the same value again");
+  await press("Space");
+  options("twins")[1].click();
+  is(`${chosen("twins")} ${text("twin")}`, "0 twin 0", "choosing the same value again");
+  await press("ArrowRight", "ArrowLeft");
+  is(`${at()} ${chosen("twins")} ${text("twin")}`, "twins:1 0 twin 2", "and away and back");
+  // The group changes: focus stays, or goes to the chosen option, or the first.
+  await press("Shift+Tab", "Shift+Tab");
+  is(at(), "sizes:2", "back in the first group");
+  await press("f");
+  is(`${at()} ${chosen("sizes")}`, "sizes:0 -1", "the option with the focus is gone");
+  await press("ArrowDown", "n");
+  is(`${at()} ${chosen("sizes")}`, "sizes:1 -1", "nothing chosen any more");
+  // A dialog: the group behind it is out of reach, and gets the focus back.
+  await press("Space", "d");
+  is(at(), "answer:1", "the dialog takes the focus at its chosen option");
+  await press("Tab");
+  is(at(), "answer:1", "one stop in the dialog");
+  await press("ArrowDown");
+  is(`${at()} ${chosen("answer")} ${chosen("sizes")}`, "answer:0 0 1", "an arrow in the dialog");
+  await press("Escape");
+  is(at(), "sizes:1", "focus returns to the group");
+  // Cmd.focus on a group, and an empty one.
+  await press("g");
+  is(at(), "twins:0", "Cmd.focus goes to the chosen option");
+  await press("Shift+Tab", "Shift+Tab", "e");
+  is(at(), "locked:1", "an empty group is no stop");
+  is($("sizes").textContent, "Size", "an empty group keeps its label");
+  is(await tree(), "[Size] [Locked] -One *Two [Twins] *A -A too -B", "the accessibility tree at the end");
+  // A second app on the page has groups of its own.
+  const other = document.createElement("div");
+  document.body.append(other);
+  await start(fetch("ui-radio.wasm"), other);
+  is([...root.querySelectorAll(":checked")].length, 2, "another app doesn't take the marks away");
+  app.stop();
+}
+
+async function region() {
+  const warnings = [];
+  const { warn } = console;
+  console.warn = (...args) => warnings.push(args.join(" "));
+  await start(fetch("ui-region.wasm"), document.getElementById("app"));
+  const is = (got, want, what) => expect(got === want, `${what}: ${got}, not ${want}`);
+  const says = (id) => ["role", "aria-level", "aria-label", "aria-pressed", "aria-current"]
+    .filter((name) => $(id).hasAttribute(name)).map((name) => `${name}=${$(id).getAttribute(name)}`).join(" ");
+  const hostile = '"><img src=x onerror=alert(1)> role=button';
+  const steps = () => [1, 2, 3].map((n) => $(`step${n}`).getAttribute("aria-current") ?? "-").join(" ");
+  // What a screen reader gets: the parts, the headings with their level, the buttons with their state.
+  const parts = ["navigation", "main", "complementary", "contentinfo", "heading", "button", "link"];
+  const tree = async () => (await accessible()).filter((n) => parts.includes(n.role)).map((n) => {
+    const state = n.pressed === null ? "" : n.pressed === "true" ? " on" : " off";
+    return `${n.role}${n.level ?? ""}[${n.name}]${state}`;
+  });
+  const all = [
+    "navigation[Steps]", "link[Cart]", "link[Address]", "link[支付]",
+    "main[]", "heading1[Your order]", "button[Bold] off", "button[Locked] on", "button[Close]", "heading3[Notes for us]",
+    `complementary[${hostile}]`, "contentinfo[]", "button[Plain]", "heading2[Light]", "link[Cart]",
+  ];
+  is((await tree()).join(), all.join(), "the accessibility tree");
+  const elements = () => ["steps", "main", "title", "aside", "footer", "bold", "step1"].map((id) => $(id));
+  const before = elements();
+  is(says("bold"), "aria-pressed=false", "a button that is off");
+  is(says("locked"), "aria-pressed=true", "of two states the last counts, also without onPress");
+  is(says("icon"), "aria-label=Close", "a button that isn't one to switch");
+  is(says("footer"), "role=contentinfo", "of two regions the last counts");
+  is(says("aside"), `role=complementary aria-label=${hostile}`, "a name is text");
+  is(document.querySelectorAll("img").length, 0, "no markup from a name");
+  is(steps(), "step - -", "the current step");
+  // A press: the app changes the state, and the focus stays.
+  $("bold").focus();
+  await press("Space");
+  is(`${says("bold")} ${$("msgs").textContent}`, "aria-pressed=true bold 1", "Space switches it on");
+  await press("Enter");
+  is(`${says("bold")} ${$("msgs").textContent}`, "aria-pressed=false bold 2", "Enter switches it off");
+  $("locked").click();
+  is(`${says("locked")} ${$("msgs").textContent}`, "aria-pressed=true bold 2", "without onPress a click does nothing");
+  await press("s");
+  is(steps(), "- step -", "the next step");
+  await press("s", "x");
+  is(steps(), "- - -", "no current step");
+  // Levels outside 1 to 6 stay within them.
+  await press("h");
+  is(says("title"), "role=heading aria-level=4", "a level from the model");
+  await press("h", "h");
+  is(says("title"), "role=heading aria-level=6", "at most 6");
+  await press("l", "l", "l", "l");
+  is(says("title"), "role=heading aria-level=1", "at least 1");
+  // Taken away on the same elements, nothing stays behind.
+  await press("t", "r");
+  is(["steps", "main", "title", "sub", "aside", "footer", "bold", "locked", "icon"].map(says).join(""), "", "nothing left");
+  is((await tree()).join(), "link[Cart],link[Address],link[支付],button[Bold],button[Locked],button[✕],button[Plain],heading2[Light],link[Cart]", "the accessibility tree without them");
+  expect(elements().every((el, k) => el === before[k]), "the elements stay the same");
+  is(document.activeElement, $("bold"), "and so does the focus");
+  await press("t", "r");
+  is(says("aside"), `role=complementary aria-label=${hostile}`, "and back again");
+  is(says("bold"), "aria-pressed=false", "the state too");
+  // On an element they say nothing about, they are left out, with one warning each.
+  const input = $("name");
+  is(["name", "plain"].map(says).join(""), "", "left out");
+  is(says("light"), "role=heading aria-level=2", "a state on a heading is left out, the heading stays");
+  is(input.labels[0].textContent, "Name", "an input keeps its label");
+  expect((await accessible()).some((n) => n.role === "radiogroup" && n.name === "Size"), "a radio group keeps its name");
+  is($("inline").getAttribute("aria-current"), "step", "a link in a paragraph");
+  is(warnings.filter((w) => w.includes("says nothing about")).length, 4, "one warning for each attribute");
+  is(warnings.length, 4, "no other warnings");
+  console.warn = warn;
 }
 
 async function inputs() {
@@ -980,6 +1298,10 @@ try {
     frames();
   } else if (suite === "inputs") {
     await inputs();
+  } else if (suite === "radio") {
+    await radio();
+  } else if (suite === "region") {
+    await region();
   } else if (suite === "nested-edit") {
     await nestedEdit();
   } else if (suite === "form") {
@@ -1002,6 +1324,8 @@ try {
     await styling();
   } else if (suite === "storage") {
     await storageSuite();
+  } else if (suite === "clipboard") {
+    await clipboardSuite();
   } else if (suite === "bookshelf") {
     await bookshelf();
   } else if (suite === "http") {

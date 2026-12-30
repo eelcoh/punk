@@ -172,13 +172,13 @@ fn reportOf(gpa: Allocator, path: []const u8, full: []const u8, count: usize) Al
 
 /// The translator's warnings (P6xx, `punk.Warning`) reach the build as a
 /// warning of the compiler's own: the translation of a file with one ends
-/// in a definition with an unused variable `punk_p603_capabilities`
+/// in a definition with an unused variable `punk__p603_capabilities`
 /// (src/punk/mod.zig). When `report` is that warning, the report of
 /// the translator's warning instead.
 fn warningReportFor(report: *const Report) Allocator.Error!?Report {
     if (!std.mem.eql(u8, report.title, "Unused Variable")) return null;
     const marker = for (report.headline.elements.items) |el| switch (el) {
-        .annotated => |a| if (std.mem.startsWith(u8, a.content, "punk_p6")) break a.content,
+        .annotated => |a| if (std.mem.startsWith(u8, a.content, "punk__p6")) break a.content,
         else => {},
     } else return null;
     const code = codeOfMarker(marker) orelse return null;
@@ -196,10 +196,10 @@ fn warningReportFor(report: *const Report) Allocator.Error!?Report {
     return null;
 }
 
-/// `P603` for the marker `punk_p603_capabilities`. (P602 was one too until
+/// `P603` for the marker `punk__p603_capabilities`. (P602 was one too until
 /// it became an error, ADR 0029 step d.)
 fn codeOfMarker(marker: []const u8) ?[]const u8 {
-    if (std.mem.eql(u8, marker, "punk_p603_capabilities")) return "P603";
+    if (std.mem.eql(u8, marker, "punk__p603_capabilities")) return "P603";
     return null;
 }
 

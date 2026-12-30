@@ -101,6 +101,7 @@ jobs:
             hosts:
               - 'platforms/**'
               - 'test/query-parity.py'
+              - 'test/telemetry-generated-collector.py'
               - 'test/server-abi/**'
             ambit:
               - 'platforms/**'
@@ -118,6 +119,8 @@ jobs:
               - 'test/telemetry-queries.py'
               - 'test/telemetry-mongo.py'
               - 'test/telemetry-outbound.py'
+              - 'test/telemetry-verification.py'
+              - 'test/fixtures/telemetry-verification/**'
               - 'test/fixtures/telemetry-outbound/**'
               - 'test/fixtures/telemetry-mongo/**'
               - 'tools/new/**'
@@ -133,6 +136,7 @@ jobs:
               - 'test/telemetry-hermit/**'
               - 'test/telemetry-hermit.py'
               - 'test/telemetry-generated-hermit.py'
+              - 'test/telemetry-generated-collector.py'
               - 'examples/shortener-mongo/**'
               - 'examples/tutorial/notes/**'
               - 'tools/new/server/**'

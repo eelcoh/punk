@@ -64,6 +64,7 @@ build test/browser/dialogs dialogs
 build test/browser/nav nav
 build test/browser/viewport viewport
 build test/browser/storage storage
+build test/browser/clipboard clipboard
 build test/browser/fonts fonts
 build test/browser/links links
 build test/browser/root-height root-height
@@ -107,7 +108,7 @@ ui() {
     if grep -q '^clock = true' "test/ui/$1/punk.toml"; then printf '\n[capabilities]\nclock = true\n' >> "$work/ui-$1/punk.toml"; fi
     (cd "$work/ui-$1" && "$punk" build > "$work/ui-$1.log" 2>&1) || fail "punk build of test/ui/$1 as a browser app failed: $(cat "$work/ui-$1.log")"
 }
-for app in inputs nested-edit layout text-inputs time styling; do
+for app in inputs radio region nested-edit layout text-inputs time styling; do
     ui "$app"
 done
 
@@ -126,7 +127,7 @@ cp "$work/root-height/build/app.wasm" "$site/root-height.wasm"
 grep -q 'storage: "punk:storage:"' "$work/storage/build/start.mjs" || fail "the storage fixture's start.mjs doesn't pass its prefix"
 grep -q "storage: null" "$work/counter/build/start.mjs" || fail "an app without storage = true gets a prefix in start.mjs"
 cp "$work/form/build/app.wasm" "$site/form.wasm"
-for app in inputs nested-edit layout text-inputs time styling; do
+for app in inputs radio region nested-edit layout text-inputs time styling; do
     cp "$work/ui-$app/build/app.wasm" "$site/ui-$app.wasm"
 done
 cp test/browser/page.html test/browser/check.mjs "$site/"
@@ -160,6 +161,12 @@ grep -q "img-src 'self' https://crests.example.com;" "$work/links/build/index.ht
 grep -q 'links: \["https://en.wikipedia.org"\], mailto: true, images: \["https://crests.example.com"\]' "$work/links/build/start.mjs" || fail "start.mjs doesn't pass the links fixture's links and images"
 cp -R "$work/links/build" "$site/links-app"
 sed -i.orig -e 's#</head>#<script type="module" src="../check.mjs"></script></head>#' -e 's#<body>#<body><pre id="verdict">RUNNING</pre>#' "$site/links-app/index.html"
+# The clipboard fixture as punk build wrote it (#610), and no clipboard for
+# an app that doesn't ask for it.
+grep -q "clipboard: true" "$work/clipboard/build/start.mjs" || fail "the clipboard fixture's start.mjs doesn't allow the clipboard"
+grep -q "clipboard: false" "$work/counter/build/start.mjs" || fail "an app without clipboard = true gets the clipboard in start.mjs"
+cp -R "$work/clipboard/build" "$site/clipboard-app"
+sed -i.orig -e 's#</head>#<script type="module" src="../check.mjs"></script></head>#' -e 's#<body>#<body><pre id="verdict">RUNNING</pre>#' "$site/clipboard-app/index.html"
 # A literal URL punk.toml doesn't allow is P501, for links and for images.
 p501() {
     rm -rf "$work/links-p501"
@@ -213,7 +220,7 @@ case "$verdict" in
     *) fail "an inline <style> should be a style-src violation: $verdict" ;;
 esac
 
-for suite in basic form reorder dialogs inputs nested-edit layout text-inputs styling storage markdown root-height viewport; do
+for suite in basic form reorder dialogs inputs radio region nested-edit layout text-inputs styling storage markdown root-height viewport; do
     verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/page.html?suite=$suite" "$work/profile-$suite" 2> "$work/console.log") ||
         fail "$suite: $verdict
 $(cat "$work/console.log")"
@@ -231,6 +238,9 @@ $(cat "$work/console.log")"
 verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/links-app/index.html?suite=links" "$work/profile-links" 2> "$work/console.log") ||
     fail "links: $verdict
 $(cat "$work/console.log")"
+verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/clipboard-app/index.html?suite=clipboard" "$work/profile-clipboard" 2> "$work/console.log") ||
+    fail "clipboard: $verdict
+$(cat "$work/console.log")"
 verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port3/index.html?suite=bookshelf" "$work/profile-bookshelf" 2> "$work/console.log") ||
     fail "bookshelf: $verdict
 $(cat "$work/console.log")"
@@ -238,4 +248,4 @@ verdict=$(node test/browser/run.mjs "$chrome" "http://127.0.0.1:$port/http-app/i
     fail "http: $verdict
 $(cat "$work/console.log")"
 size=$(wc -c < "$work/counter/build/app.wasm")
-echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, nested-edit, layout, text-inputs, styling and time, HTTP requests, fragment routes and scrolling, the size of the window, storage, the app's own fonts, links and images, Markdown, the bookshelf example, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"
+echo "browser.sh: the counter, the injection fixture, keyed children, nested dialogs, the punk new form, test/ui inputs, radio groups, states and regions, nested-edit, layout, text-inputs, styling and time, HTTP requests, fragment routes and scrolling, the size of the window, storage, the clipboard, the app's own fonts, links and images, Markdown, the bookshelf example, and the built page under its policy pass in $(basename "$chrome") (counter: $size bytes of wasm)"

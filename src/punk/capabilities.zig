@@ -75,6 +75,8 @@ pub const Kind = enum {
     clock,
     /// The browser's storage (`Storage.get`, `Storage.set`, `Storage.remove`).
     storage,
+    /// The browser's clipboard (`Clipboard.write`).
+    clipboard,
     random,
     log,
     kv,
@@ -171,6 +173,7 @@ pub const platform_functions = [_]PlatformFunction{
     .{ .module = "Http", .member = "post", .kind = .http, .platform = "browser" },
     .{ .module = "Http", .member = "request", .kind = .http, .platform = "browser" },
     .{ .module = "Storage", .member = null, .kind = .storage, .platform = "browser" },
+    .{ .module = "Clipboard", .member = null, .kind = .clipboard, .platform = "browser" },
     // The tui platform's host commands, by the name they are given.
     .{ .module = "Command", .member = "define", .kind = .command },
     .{ .module = "Command", .member = "job", .kind = .job },
@@ -188,7 +191,7 @@ pub const BuildingBlock = struct {
 
 pub const platform_building_blocks = [_]BuildingBlock{
     .{ .module = "Cmd", .member = "fetch", .platform = "browser", .instead = "Platform.Http (`Http.get`, `Http.post`, or `Http.request`)" },
-    .{ .module = "Cmd", .member = "ask", .platform = "browser", .instead = "Platform.Storage (`Storage.get`, `Storage.set`, or `Storage.remove`)" },
+    .{ .module = "Cmd", .member = "ask", .platform = "browser", .instead = "Platform.Storage (`Storage.get`, `Storage.set`, or `Storage.remove`) or Platform.Clipboard (`Clipboard.write`)" },
     .{ .module = "Cmd", .member = "zone", .platform = "browser", .instead = "Platform.Time (`Time.here`)" },
     .{ .module = "Cmd", .member = "zone", .platform = "tui", .instead = "Platform.Time (`Time.here`)" },
     .{ .module = "Cmd", .member = "page", .platform = "browser", .instead = "Platform.Nav (`Nav.push`, `Nav.replace`, `Nav.back`) or `Cmd.scrollToTop`/`Cmd.scrollTo`" },
@@ -618,6 +621,8 @@ pub const Manifest = struct {
     kv: bool = false,
     /// `storage = true`: a browser app's `Storage` (ADR 0030).
     storage: bool = false,
+    /// `clipboard = true`: a browser app's `Clipboard` (ADR 0030, amendment).
+    clipboard: bool = false,
     files: Files = .none,
     /// Null: no `[capabilities.postgres]`, the app may not use Postgres.
     postgres: ?[]const Grant = null,
@@ -863,7 +868,7 @@ pub fn parseManifestWith(a: Allocator, src: []const u8, problem: *toml.Problem, 
             }
             try packages.append(a, .{ .name = en.key, .source = v.text, .line = en.line });
         } else if (std.mem.eql(u8, en.table, "capabilities")) {
-            const flag: ?*bool = if (std.mem.eql(u8, en.key, "clock")) &m.clock else if (std.mem.eql(u8, en.key, "random")) &m.random else if (std.mem.eql(u8, en.key, "log")) &m.log else if (std.mem.eql(u8, en.key, "kv")) &m.kv else if (std.mem.eql(u8, en.key, "storage")) &m.storage else null;
+            const flag: ?*bool = if (std.mem.eql(u8, en.key, "clock")) &m.clock else if (std.mem.eql(u8, en.key, "random")) &m.random else if (std.mem.eql(u8, en.key, "log")) &m.log else if (std.mem.eql(u8, en.key, "kv")) &m.kv else if (std.mem.eql(u8, en.key, "storage")) &m.storage else if (std.mem.eql(u8, en.key, "clipboard")) &m.clipboard else null;
             if (flag) |f| {
                 if (v != .boolean) return wrongKind(a, problem, en, "true or false");
                 f.* = v.boolean;
@@ -871,7 +876,7 @@ pub fn parseManifestWith(a: Allocator, src: []const u8, problem: *toml.Problem, 
                 if (v != .text) return wrongKind(a, problem, en, "\"none\", \"read\" or \"write\"");
                 m.files = std.meta.stringToEnum(Files, v.text) orelse return invalid(problem, en.line, try std.fmt.allocPrint(a, "files is \"none\", \"read\" or \"write\", not \"{s}\"", .{v.text}));
             } else {
-                return invalid(problem, en.line, try std.fmt.allocPrint(a, "[capabilities] has no '{s}'; it has clock, random, log, kv, files and storage (for a browser app), and the tables [capabilities.postgres], [capabilities.mongo] and [capabilities.http]", .{en.key}));
+                return invalid(problem, en.line, try std.fmt.allocPrint(a, "[capabilities] has no '{s}'; it has clock, random, log, kv, files, storage and clipboard (both for a browser app), and the tables [capabilities.postgres], [capabilities.mongo] and [capabilities.http]", .{en.key}));
             }
         } else if (std.mem.eql(u8, en.table, "capabilities.postgres")) {
             if (v != .list) return wrongKind(a, problem, en, "a list of operations, as in [\"read\", \"insert\"]");
@@ -1020,16 +1025,19 @@ pub fn parseManifestWith(a: Allocator, src: []const u8, problem: *toml.Problem, 
         // ADR 0030: a page may reach the origins in [capabilities.http];
         // the server's other capabilities and its request limits are no
         // page's.
-        return invalid(problem, t.line, try std.fmt.allocPrint(a, "a browser app has no [{s}]: what a page may reach is [capabilities.http] allow = [...], and storage = true under [capabilities]", .{t.name}));
+        return invalid(problem, t.line, try std.fmt.allocPrint(a, "a browser app has no [{s}]: what a page may reach is [capabilities.http] allow = [...], and storage = true and clipboard = true under [capabilities]", .{t.name}));
     };
     // A page may read the time and its zone (`Clock.every`, `Time.here`,
     // #470) and keep data (ADR 0030); the rest is the server's and the
     // terminal's.
     if (browser and (m.random or m.log or m.kv or m.files != .none)) {
-        return invalid(problem, capabilities_line, "a browser app's [capabilities] has only clock and storage: randomness, the log, kv and files are the server's and the terminal's");
+        return invalid(problem, capabilities_line, "a browser app's [capabilities] has only clock, storage and clipboard: randomness, the log, kv and files are the server's and the terminal's");
     }
     if (!browser and m.storage) {
         return invalid(problem, capabilities_line, "storage is the browser's: only an app with platform = \"browser\" has it");
+    }
+    if (!browser and m.clipboard) {
+        return invalid(problem, capabilities_line, "clipboard is the browser's: only an app with platform = \"browser\" has it");
     }
     if (m.http) |origins| for (origins) |o| {
         if (std.mem.eql(u8, o, "self")) {
@@ -1481,6 +1489,7 @@ pub fn check(e: *Emitter, m: Manifest) Error!void {
             .log => if (m.log) null else try std.fmt.allocPrint(e.a, "{s} writes to the log, and punk.toml doesn't allow that: add 'log = true' under [capabilities]", .{u.what}),
             .kv => if (m.kv) null else try std.fmt.allocPrint(e.a, "{s} uses the key-value store, and punk.toml doesn't allow that: add 'kv = true' under [capabilities]", .{u.what}),
             .storage => if (m.storage) null else try std.fmt.allocPrint(e.a, "{s} uses the browser's storage, and punk.toml doesn't allow that: add 'storage = true' under [capabilities]", .{u.what}),
+            .clipboard => if (m.clipboard) null else try std.fmt.allocPrint(e.a, "{s} writes to the clipboard, and punk.toml doesn't allow that: add 'clipboard = true' under [capabilities]", .{u.what}),
             .files_read, .files_write => if (m.files.allows(u.kind)) null else try std.fmt.allocPrint(e.a, "{s} {s} files, and punk.toml allows files = \"{s}\": set 'files = \"{s}\"' under [capabilities]", .{ u.what, if (u.kind == .files_read) "reads" else "writes", @tagName(m.files), if (u.kind == .files_read) "read" else "write" }),
             .postgres => if (m.postgres != null) null else try std.fmt.allocPrint(e.a, "{s} uses Postgres, and punk.toml has no [capabilities.postgres]: add it, with the tables the app may use", .{u.what}),
             .table => blk: {
@@ -1565,6 +1574,7 @@ pub const Summary = struct {
     log: bool = false,
     kv: bool = false,
     storage: bool = false,
+    clipboard: bool = false,
     files: Files = .none,
     postgres: ?std.ArrayList(Grant) = null,
     mongo: ?std.ArrayList([]const u8) = null,
@@ -1584,6 +1594,7 @@ pub const Summary = struct {
             .log => s.log = true,
             .kv => s.kv = true,
             .storage => s.storage = true,
+            .clipboard => s.clipboard = true,
             .files_read => if (s.files == .none) {
                 s.files = .read;
             },
@@ -1712,7 +1723,7 @@ pub fn json(
     }
     try out.appendSlice(a, ",\n  \"capabilities\": {");
     var first = true;
-    const flags = [_]struct { []const u8, bool }{ .{ "clock", summary.clock }, .{ "random", summary.random }, .{ "log", summary.log }, .{ "kv", summary.kv }, .{ "storage", summary.storage } };
+    const flags = [_]struct { []const u8, bool }{ .{ "clock", summary.clock }, .{ "random", summary.random }, .{ "log", summary.log }, .{ "kv", summary.kv }, .{ "storage", summary.storage }, .{ "clipboard", summary.clipboard } };
     for (flags) |f| if (f[1]) {
         try sep(a, &out, &first);
         try out.print(a, "    \"{s}\": true", .{f[0]});
@@ -1917,7 +1928,7 @@ fn sep(a: Allocator, out: *std.ArrayList(u8), first: *bool) Allocator.Error!void
 /// `postgres notes delete`, `mongo links`, `http https://api.example.com`.
 pub fn capabilityText(a: Allocator, u: Use) Allocator.Error![]const u8 {
     return switch (u.kind) {
-        .clock, .storage, .random, .log, .kv, .postgres, .mongo, .http => @tagName(u.kind),
+        .clock, .storage, .clipboard, .random, .log, .kv, .postgres, .mongo, .http => @tagName(u.kind),
         .files_read => "files read",
         .files_write => "files write",
         .table => try std.fmt.allocPrint(a, "postgres {s} {s}", .{ u.database, u.op.verb() }),
@@ -2009,7 +2020,7 @@ pub fn starter(a: Allocator, name: []const u8, summary: Summary) Allocator.Error
 /// manifest that is wider than the code is a warning, not an error.
 pub fn unused(a: Allocator, m: Manifest, s: Summary) Allocator.Error![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
-    const flags = [_]struct { []const u8, bool, bool }{ .{ "clock", m.clock, s.clock }, .{ "random", m.random, s.random }, .{ "log", m.log, s.log }, .{ "kv", m.kv, s.kv }, .{ "storage", m.storage, s.storage } };
+    const flags = [_]struct { []const u8, bool, bool }{ .{ "clock", m.clock, s.clock }, .{ "random", m.random, s.random }, .{ "log", m.log, s.log }, .{ "kv", m.kv, s.kv }, .{ "storage", m.storage, s.storage }, .{ "clipboard", m.clipboard, s.clipboard } };
     for (flags) |f| if (f[1] and !f[2]) try out.append(a, try std.fmt.allocPrint(a, "{s} = true, and the app doesn't use it", .{f[0]}));
     if (@backingInt(m.files) > @backingInt(s.files)) try out.append(a, try std.fmt.allocPrint(a, "files = \"{s}\", and the app only needs \"{s}\"", .{ @tagName(m.files), @tagName(s.files) }));
     if (m.postgres) |grants| {

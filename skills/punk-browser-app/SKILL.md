@@ -21,7 +21,7 @@ headless Chrome.
    and `src/Main.punk` with `module Main exposing (Model, Msg, main)` and
    `main = { init = init, update = update, view = view, subscriptions = subscriptions }`.
    Import what you use with `as`: `import Platform.Element as Element`,
-   `Platform.Font`, `Background`, `Border`, `Events`, `Input`, `Cmd`, `Sub`.
+   `Platform.Font`, `Background`, `Border`, `Events`, `Input`, `Region`, `Cmd`, `Sub`.
 2. **Domain first.** Keep the model and its rules in modules that know
    nothing about the platform, with `expect`s, so a tui or cli app can
    share them.
@@ -36,7 +36,7 @@ headless Chrome.
    elm-ui, `focused` also applies while something inside the element has
    focus (CSS `:focus-within`), so it works on a row around an input. There is no CSS: what elm-ui can't say, the page
    can't either. Use
-   `Input.button`, `Input.text` and `Input.checkbox` for controls: they
+   `Input.button`, `Input.text`, `Input.checkbox` and `Input.radio` for controls: they
    become real `<button>`, `<input>` and `<label for>` elements, so the
    keyboard and screen readers work. `Input.multiline` is a `<textarea>`,
    `Input.currentPassword` and `Input.newPassword` are password fields the
@@ -45,6 +45,13 @@ headless Chrome.
    its keyboard of digits; the number is still text, so parse it with
    `String.toInt`. Give each control a label;
    `Input.labelHidden "..."` when it must not show.
+   For screen readers, put `Region.mainContent` on the column with the
+   content, `Region.navigation` on a row of links, and `Region.heading 1`
+   (to 6) on the `Element.el` of each heading; the size is still yours
+   (`Font.size`). A button that is on or off has `Input.pressed model.bold`
+   and a label that stays the same, a button with only an icon has
+   `Region.description "Close"`, and the link to the current step
+   `Region.current`. None of these change the look.
 4. **Ids.** `Element.id "save"` is `punk-app-save` in the DOM; only
    `[A-Za-z0-9_-]` is kept. `Cmd.focus "save"` and tests use the short name.
    Give the items of a list that changes order an id each: an item with
@@ -63,7 +70,8 @@ headless Chrome.
    send, and `case` on all four states in the view:
    `Http.get { url = "/api/items", expect = Http.expectJson GotItems (D.parse decoder) }`.
    `Http.post` and `Http.request` (method, headers, body, timeout) work the
-   same; `Http.errorText err` is a sentence to show. List every origin the
+   same; `Http.errorText err` is a sentence to show. `Http.expectStringResponse`
+   gives the whole answer, with its headers (`Retry-After`). List every origin the
    page calls under `[capabilities.http] allow = ["self", "https://api.example.com"]`
    (`"self"` is the page's own; `http:` only for localhost). Not in Elm:
    the answer is `WebData a`, not a `Result`; `expectJson` takes
@@ -71,7 +79,7 @@ headless Chrome.
    before sending (an origin not in `allow`, a `Cookie` or other header
    the browser forbids, more than 64 at once); redirects fail as
    `NetworkError`, so call the final URL. No `[limits]`; the only other
-   capabilities are storage (step 9) and the clock (step 8).
+   capabilities are storage and the clipboard (step 9) and the clock (step 8).
 8. **Routes.** `import Platform.Nav as Nav`. Subscribe with
    `Nav.onFragment Route`: the app gets the fragment (`"/matches/12"` for
    `#/matches/12`, decoded) at the start and after every change, the back
@@ -101,6 +109,12 @@ headless Chrome.
    nothing. Values are text: store JSON with `E.encode 0` and decode it
    with `D.parse` when it comes back, and treat what comes back as input
    that may be old or wrong.
+   **A "Copy" button.** `import Platform.Clipboard as Clipboard` and
+   `clipboard = true`. Return `Clipboard.write Copied text` from the
+   `update` for the click itself, not after a request: the browser refuses
+   it later. `Copied (Result {} Clipboard.Error)` says if it worked; for
+   `Err Clipboard.Unavailable` have the text on the page to select. An app
+   can't read the clipboard.
 10. **Markdown.** For text with formatting (help, notes), add
    `Markdown = "markdown"` under `[packages]`, `Markdown.parse` the text,
    and `Renderer.render renderer blocks` with a renderer record that says

@@ -645,6 +645,8 @@ modules. Its paths are relative to that header. The compiler checks that
 the header matches `punk.toml` (P502). Packages that omit `source-dir`
 put their modules and header next to `punk.toml`. Run
 `punk test test/PackageTest.punk` to test the package through its header.
+`punk test` in an app runs the `expect`s of the app, not those of the
+packages it uses.
 
 A single-file app beside the `my-library/` checkout can declare the package
 with a path relative to the app file.
@@ -824,6 +826,7 @@ types), and then for every definition too. A syntax error the parser finds
 | `P707` | the imports go round in a circle (A imports B, which imports A): move what both need into a module of its own |
 | `P708` | a lowercase name without a module in front is not defined: not a local name, not at the top of the module, not in an import's `exposing` list, and not one of Elm's basics (`identity`, `max`, `toInt`). Often a typo: when exactly one name in scope is close, the fix changes it. Tags are not checked (Roc has structural tags), and neither is a module with an import that exposes everything (`exposing (..)`) |
 | `P709` | a local name hides a top-level name or an exposed import (shadowing): rename the local one; the fix does it |
+| `P710` | a definition, parameter or other local name starts with `punk_`: those names are reserved for the compiler. Pick another name; a record field may have it |
 | `P801` | workspace layout or membership error (missing, duplicate, nested or escaping member, nested workspace, bundled-name collision in `libs/`, root manifest with extra tables, or member not having exactly one of `[app]` and `[package]`) |
 | `P802` | `[workspace].punk` is missing or not an exact release pin, a member overrides it, or the compiler version does not match it |
 | `P803` | workspace dependency error (unknown bare name, relative path outside workspace or not targeting a package member, standalone path edge into a workspace member, or dependency on an app) |
@@ -966,6 +969,13 @@ queries, bodies, headers, credentials or error messages. Their fresh host-owned
 silently drops an app's own plain `traceparent`/`tracestate`/`baggage` headers
 and refuses them as secret headers, including with export disabled, so app code
 cannot forward baggage or override host context.
+Hosted `Secret.verifyHmacSha256!` counts accepted/rejected outcomes in
+`punk.secret.verifications`, without secret spans, names or values. Pure
+comparisons with `Secret.matches`, signing and secret reads are not counted.
+Backend-wide Postgres/Mongo checkouts populate `punk.db.pool_wait_ms` with only
+the fixed backend label. Durations include waiting/connecting and failed
+attempts, including startup/probe checkouts, but exclude query execution. No
+pool identities, addresses, connection strings or query data enter the metric.
 Remaining telemetry acceptance work follows in #331.
 
 The generated report includes `[limits]`. The server can reduce ambit's
@@ -1777,12 +1787,12 @@ See `examples/text-module` and the skill `punk-text-module`.
 `platform = "browser"` makes a web page from the same `Element` + TEA app
 shape as the tui platform ([ADR 0027](docs/adr/0027-shared-element-ui-layer.md)):
 `init`, `update`, `view : Model -> Element Msg` and `subscriptions`, with
-`Platform.Element`, `Font`, `Background`, `Border`, `Events` and `Input`
-exactly as in the terminal. The app is built as WebAssembly; a fixed shim
+`Platform.Element`, `Font`, `Background`, `Border`, `Events`, `Input` and
+`Region` exactly as in the terminal. The app is built as WebAssembly; a fixed shim
 (`browser.mjs`) draws each frame into the DOM. There is no HTML in the
 language: text is always text, an `Element.id "count"` becomes the DOM id
-`punk-app-count`, and buttons, text inputs and checkboxes are real
-`<button>`, `<input>` and `<label for>` elements.
+`punk-app-count`, and buttons, text inputs, checkboxes and radio options are
+real `<button>`, `<input>` and `<label for>` elements.
 
 ```punk
 view : Model -> Element Msg
@@ -1871,8 +1881,40 @@ an `expect` gives a `WebData a` (`RemoteData Http.Error a`), not a
 Str`, where `NotAllowed` is a request the page refused before sending (an
 origin not allowed, a header the browser forbids such as `Cookie`, a body
 over 16 MiB, more than 64 at once) and `BadStatus` carries the body;
-redirects are not followed (`NetworkError`). Every origin the page calls is
-in `punk.toml`:
+redirects are not followed (`NetworkError`).
+
+For the headers of an answer, or the body of one that failed, there is Elm's
+`Http.expectStringResponse toMsg toResult`. `toResult` gets the whole answer
+and gives a `Result` with an error type of the app's own; the message gets a
+`RemoteData` of that error:
+
+```elm
+type Problem = TooMany Str | Other
+
+type Msg = Saved (RemoteData Problem Str)
+
+save body =
+    Http.post { url = "/api/items", body = body, expect = Http.expectStringResponse Saved toSaved }
+
+toSaved : Http.Response Str -> Result Str Problem
+toSaved response =
+    case response of
+        Http.GoodStatus_ _ body -> Ok body
+        Http.BadStatus_ metadata _ ->
+            if metadata.statusCode == 429 then
+                Err (TooMany (Result.withDefault "60" (Dict.get "retry-after" metadata.headers)))
+            else
+                Err Other
+        _ -> Err Other
+```
+
+The other cases are `BadUrl_ Str`, `NotAllowed_ Str`, `Timeout_`,
+`NetworkError_` and `BadBody_ Str`. `Http.Metadata` is `{ url, statusCode,
+statusText, headers }`, with `headers : Dict Str Str` and lowercase names. From
+another origin the page sees only a few safe headers and those that server
+names in `Access-Control-Expose-Headers`.
+
+Every origin the page calls is in `punk.toml`:
 
 ```toml
 [capabilities.http]
@@ -1903,8 +1945,26 @@ past a key of 256 bytes, a value of 64 KiB or 1 MiB for the app in all,
 and `Err Storage.Unavailable` when the browser refuses. Values are text:
 store JSON and decode it again. Keys are the app's own (the page stores
 them under `punk:<app name>:`). Without `storage = true`, a use of
-`Storage` is P501. Besides `storage` and `clock` (for `Clock.every` and
-`Time.here`), a browser app has no `[capabilities]`, and no `[limits]`.
+`Storage` is P501.
+
+A "Copy" button puts text on the clipboard with `Platform.Clipboard`, and
+`clipboard = true` under `[capabilities]`:
+
+```elm
+Clipboard.write : (Result {} Clipboard.Error -> msg) -> Str -> Cmd msg
+
+update msg model =
+    case msg of
+        Copy -> ( model, Clipboard.write Copied model.link )
+        Copied (Ok _) -> ( { model | note = "Copied" }, Cmd.none )
+        Copied (Err Clipboard.Unavailable) -> ( { model | note = "Select the link" }, Cmd.none )
+```
+
+Return it from the `update` for the click itself: without a click or a key
+press just before, the answer is `Err Clipboard.Unavailable`, as on a page
+that isn't secure. So keep the text on the page too. There is no way to read
+the clipboard. Besides `storage`, `clipboard` and `clock` (for `Clock.every`
+and `Time.here`), a browser app has no `[capabilities]`, and no `[limits]`.
 
 A browser app's own fonts are files in the project, listed under `[fonts]`
 in `punk.toml` with the family `Font.family` names them by:
@@ -2143,16 +2203,35 @@ Border.title : Str -> Element.Attribute msg -- a title in the top of the frame
 Events.onClick, Events.onFocus, Events.onLoseFocus : msg -> Element.Attribute msg
 Events.onKey : (Tui.Key -> Maybe msg) -> Element.Attribute msg -- Nothing passes the key on
 Input.button : List (Element.Attribute msg) -> { onPress : Maybe msg, label : Element msg } -> Element msg
+Input.pressed : Bool -> Element.Attribute msg -- on Input.button: a button that is on or off
 Input.text : List (Element.Attribute msg) -> { onChange : Str -> msg, text : Str, placeholder : Maybe (Input.Placeholder msg), label : Input.Label msg } -> Element msg
 Input.multiline : List (Element.Attribute msg) -> { onChange : Str -> msg, text : Str, placeholder : Maybe (Input.Placeholder msg), label : Input.Label msg, spellcheck : Bool } -> Element msg
 Input.currentPassword, Input.newPassword : List (Element.Attribute msg) -> { onChange : Str -> msg, text : Str, placeholder : Maybe (Input.Placeholder msg), label : Input.Label msg, show : Bool } -> Element msg
 Input.numeric, Input.decimal : Element.Attribute msg -- on Input.text: a hint for a phone's keyboard; any text can still be typed
 Input.checkbox : List (Element.Attribute msg) -> { onChange : Bool -> msg, icon : Bool -> Element msg, checked : Bool, label : Input.Label msg } -> Element msg
 Input.defaultCheckbox : Bool -> Element msg
+Input.radio, Input.radioRow : List (Element.Attribute msg) -> { onChange : a -> msg, options : List (Input.Option a msg), selected : Maybe a, label : Input.Label msg } -> Element msg -- one of several, below or beside each other; `a` is any type with `==`
+Input.option : a -> Element msg -> Input.Option a msg
 Input.placeholder : List (Element.Attribute msg) -> Element msg -> Input.Placeholder msg
 Input.labelLeft, Input.labelRight, Input.labelAbove : List (Element.Attribute msg) -> Element msg -> Input.Label msg
 Input.labelHidden : Str -> Input.Label msg
+Region.mainContent, Region.navigation, Region.aside, Region.footer : Element.Attribute msg -- on an el, row, wrappedRow, column or paragraph
+Region.heading : Int -> Element.Attribute msg -- level 1 to 6, on the same elements; bold in the terminal, no size of its own
+Region.description : Str -> Element.Attribute msg -- a name for screen readers, on those, a button or a link
+Region.current : Element.Attribute msg -- on the link to the current step
 -- not as in elm-ui: with `labelAbove`, in the browser, `Element.height` on an input is the height of the label and the box together
+```
+
+`Input.pressed` and `Region.current` say what the model holds; they change
+nothing themselves. The terminal draws them as `[on]`/`[off]` and `> ` before
+the label; the browser tells a screen reader, and the look is up to the view:
+
+```punk
+Input.button
+    [ Input.pressed model.bold
+    , Background.color (if model.bold then blue else white)
+    ]
+    { onPress = Just BoldPressed, label = Element.text "Bold" }
 ```
 
 A tag with arguments is a function, as in Elm: `File.read path Loaded`, and
@@ -2164,12 +2243,17 @@ the view through its attributes. Focus belongs to the platform: Tab moves it
 through inputs and elements with `onClick` or `onKey`, Enter or Space presses
 a button, and a text input is edited where it is. `Input.multiline` keeps
 Enter (a new line) and Up and Down (except on its first and last line), and
-grows with its lines; a password shows a dot per character unless `show`. A key goes to the focused
-input, then to `Events.onKey` of the focused element and its ancestors, then
-to `Sub.onKey`; a key nothing uses doesn't reach `update`. A focusable
-`Element.inFront` overlay traps `Tab`/`BackTab` and makes background elements
-inert, restoring focus when closed; because unconsumed keys still reach
-`Sub.onKey`, guard global shortcuts while a dialog is open.
+grows with its lines; a password shows a dot per character unless `show`. A
+radio group is one stop for Tab, at the chosen option or else the first; the
+arrows choose the next or previous option, round the ends, and Space chooses
+the one with focus. `onChange` comes only for another value than `selected`.
+Give each option a value of its own (a custom type), and no controls inside. A
+key goes to the focused input, then to `Events.onKey` of the focused element
+and its ancestors, then to `Sub.onKey`; a key nothing uses doesn't reach
+`update`. A focusable `Element.inFront` overlay traps `Tab`/`BackTab` and
+makes background elements inert, restoring focus when closed; because
+unconsumed keys still reach `Sub.onKey`, guard global shortcuts while a dialog
+is open.
 Terminals honour `NO_COLOR` via `punk_tui::Colors::detect_env` (foreground and
 background colours reset when `NO_COLOR` is set and non-empty, while modifiers
 and reversed focus stay).

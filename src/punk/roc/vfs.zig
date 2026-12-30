@@ -67,6 +67,9 @@ const boundary = struct {
     var mutex: std.atomic.Mutex = .unlocked;
     var initialized: bool = false;
     var root: ?[]const u8 = null;
+    /// The folder of the entry's own project (`project.folderOf`): in a
+    /// workspace, the member's.
+    var project: ?[]const u8 = null;
     var entry_done: bool = false;
     var entry_failed: bool = false;
     var failed_path: ?[]const u8 = null;
@@ -81,10 +84,12 @@ const boundary = struct {
         lock();
         defer mutex.unlock();
         if (root) |r| alloc.free(r);
+        if (project) |p| alloc.free(p);
         if (failed_path) |p| alloc.free(p);
         if (failed_canonical) |p| alloc.free(p);
         initialized = false;
         root = null;
+        project = null;
         entry_done = false;
         entry_failed = false;
         failed_path = null;
@@ -97,11 +102,12 @@ const boundary = struct {
         return initialized;
     }
 
-    fn setRoot(found: ?[]const u8) void {
+    fn setRoot(found: ?[]const u8, own_project: ?[]const u8) void {
         lock();
         defer mutex.unlock();
         if (initialized) return;
         root = if (found) |r| alloc.dupe(u8, r) catch null else null;
+        project = if (own_project) |p| alloc.dupe(u8, p) catch null else null;
         initialized = true;
     }
 
@@ -109,6 +115,12 @@ const boundary = struct {
         lock();
         defer mutex.unlock();
         return root;
+    }
+
+    fn getProject() ?[]const u8 {
+        lock();
+        defer mutex.unlock();
+        return project;
     }
 
     fn markEntryOk() void {
@@ -171,7 +183,20 @@ fn initBoundary(ctx: ?*anyopaque, io: std.Io, punk_path: []const u8, source: []c
     defer tmp.deinit();
     var raw: Raw = .{ .ctx = ctx, .io = io };
     const found = punk.project.vfsRoot(tmp.allocator(), punk_path, source, rawReader(&raw)) catch null;
-    boundary.setRoot(found);
+    const own_project = punk.project.folderOf(tmp.allocator(), punk_path, rawReader(&raw)) catch null;
+    boundary.setRoot(found, own_project);
+}
+
+/// Whether `punk test` is running and `punk_path` is a module of another
+/// project than the one it tests, such as a library of the workspace: that
+/// project's own `punk test` runs its `expect`s (#580).
+fn testsElsewhere(raw: *Raw, punk_path: []const u8) bool {
+    if (!commandIs("test")) return false;
+    const own_project = boundary.getProject() orelse return false;
+    var tmp = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer tmp.deinit();
+    const folder = (punk.project.folderOf(tmp.allocator(), punk_path, rawReader(raw)) catch null) orelse return false;
+    return !std.mem.eql(u8, folder, own_project);
 }
 
 fn isRefused(ctx: ?*anyopaque, io: std.Io, path: []const u8, allow_failed_entry: bool, check_dir: bool) bool {
@@ -301,6 +326,7 @@ fn readFile(ctx: ?*anyopaque, io: std.Io, path: []const u8, allocator: Allocator
         .check_query_manifest = true,
         .render_queries = renderQueries,
         .building = !checking(),
+        .leave_out_tests = testsElsewhere(&raw, punk_path),
         .infer_arity = inferArity(),
         .infer_shuffle = inferShuffle(),
         .punk_version = punkVersion(allocator, io),
@@ -582,12 +608,17 @@ fn inferShuffle() u64 {
     return std.fmt.parseInt(u64, std.mem.span(value), 10) catch 0;
 }
 
-/// Whether this is `punk check`: bin/punk sets PUNK_COMMAND for it. The
-/// compiler fails a build on a warning, so warnings that must not stop a
-/// build (P602, P603) are only for `punk check`.
+/// Whether this is `punk check`. The compiler fails a build on a warning, so
+/// warnings that must not stop a build (P602, P603) are only for `punk check`.
 fn checking() bool {
+    return commandIs("check");
+}
+
+/// Whether this is `punk <name>`: bin/punk sets PUNK_COMMAND for `check`,
+/// and compile.zig for `test`.
+fn commandIs(name: []const u8) bool {
     const value = std.c.getenv("PUNK_COMMAND") orelse return false;
-    return std.mem.eql(u8, std.mem.span(value), "check");
+    return std.mem.eql(u8, std.mem.span(value), name);
 }
 
 fn readRawDisk(ctx: ?*anyopaque, allocator: Allocator, path: []const u8) ?[]u8 {

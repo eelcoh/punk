@@ -774,8 +774,19 @@ with fixed operation labels and no collection/filter/document data. Outbound
 HTTP calls produce children with a bounded method, an allowed origin host/port,
 the response status when present, and fixed failure categories. Their fresh
 `traceparent` reaches the peer; app context headers cannot override it. See
-[HTTP telemetry](host/telemetry-outbound.md). Remaining acceptance work follows in
-[#331](https://github.com/eelcoh/punk/issues/331).
+[HTTP telemetry](host/telemetry-outbound.md). Hosted `Secret.verifyHmacSha256!`
+checks increment `punk.secret.verifications` with only an `outcome` attribute
+(`accepted` or `rejected`), without secret spans, names or values. Pure
+`Secret.matches`, signing and secret reads are not counted; see
+[verification metrics](host/telemetry-verification.md). Postgres/Mongo checkouts
+also populate `punk.db.pool_wait_ms` with only the fixed backend label. These
+backend-wide durations include connection establishment and failed attempts,
+including startup/probe checkouts, but exclude query execution. See
+[pool checkout metrics](host/telemetry-pools.md). The
+[telemetry performance guide](host/telemetry-performance.md) records plain
+and clock handler measurements for feature-off, endpoint-unset and active local
+export, including individual median/p99, raw samples and measurement limits.
+It does not establish a universal zero-cost guarantee.
 Hosts from before v0.1.13 need a fresh `.punk/host` from `punk new`, preserving
 reviewed app-specific changes; adding a Cargo feature to an old host is not
 sufficient wiring.
@@ -963,7 +974,7 @@ An app's tests are written in punk, next to its code. `expect! "name"` and
 an indented block sends requests to the app (`Sim.request!`) and checks the
 answers (`Sim.equal!`, `Sim.check!`); it runs once, on a new app with the
 app's `testSettings` and a database of its own. punk gives the platform the
-app's `expect!` tests as the list `punk_expects` (`main.roc` requires it next
+app's `expect!` tests as the list `punk__expects` (`main.roc` requires it next
 to `simulations`).
 
 ```

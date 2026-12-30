@@ -14,6 +14,7 @@ import Platform.Font as Font
 import Platform.Http as Http
 import Platform.Input as Input
 import Platform.Nav as Nav
+import Platform.Region as Region
 import Platform.RemoteData as RemoteData exposing (RemoteData(..), WebData)
 import Platform.Storage as Storage
 import Platform.Sub as Sub
@@ -36,11 +37,19 @@ type Page
     | NotFound Str
 
 
+-- Which books the shelf shows.
+type Shown
+    = AllBooks
+    | ReadBooks
+    | UnreadBooks
+
+
 type alias Model =
     { page : Page
     , books : WebData (List Book)
     , details : WebData Details
     , read : List Int
+    , shown : Shown
     , problem : Str
     }
 
@@ -53,6 +62,7 @@ type Msg
     | Open Int
     | GoBack
     | Toggle Int
+    | Show Shown
     | Saved (Result {} Storage.Error)
 
 
@@ -69,6 +79,7 @@ init =
         , books = Loading
         , details = NotAsked
         , read = []
+        , shown = AllBooks
         , problem = ""
         }
     , Cmd.batch
@@ -178,6 +189,9 @@ update msg model =
             , Storage.set "read" (E.encode 0 (E.list E.int read)) Saved
             )
 
+        Show shown ->
+            ({ model | shown = shown }, Cmd.none)
+
         Saved (Ok _) ->
             ({ model | problem = "" }, Cmd.none)
 
@@ -215,17 +229,36 @@ toggle id ids =
         ids ++ [id]
 
 
+isShown : Shown -> List Int -> Book -> Bool
+isShown shown read b =
+    case shown of
+        AllBooks ->
+            True
+
+        ReadBooks ->
+            List.member b.id read
+
+        UnreadBooks ->
+            not (List.member b.id read)
+
+
 -- ANCHOR_END: update
 
 -- ANCHOR: view
 view : Model -> Element Msg
 view model =
     Element.column
-        [ Element.spacing 16
+        [ Region.mainContent
+        , Element.spacing 16
         , Element.padding 24
         , Element.width Element.fill
         ]
-        [ Element.el [Font.bold, Font.size 24] (Element.text "Bookshelf")
+        [ Element.el
+            [ Region.heading 1
+            , Font.bold
+            , Font.size 24
+            ]
+            (Element.text "Bookshelf")
         , case model.page of
             Shelf ->
                 shelf model
@@ -253,8 +286,28 @@ shelf model =
 
         Success books ->
             Element.column
-                [Element.spacing 8]
-                (List.map (bookRow model.read) books)
+                [Element.spacing 16]
+                [ choice model.shown
+                , Element.column
+                    [Element.spacing 8]
+                    (books
+                        |> List.filter (isShown model.shown model.read)
+                        |> List.map (bookRow model.read))
+                ]
+
+
+choice : Shown -> Element Msg
+choice shown =
+    Input.radioRow [Element.id "shown", Element.spacing 16]
+        { onChange = Show
+        , options =
+            [ Input.option AllBooks (Element.text "All")
+            , Input.option ReadBooks (Element.text "Read")
+            , Input.option UnreadBooks (Element.text "Not read yet")
+            ]
+        , selected = Just shown
+        , label = Input.labelHidden "Which books to show"
+        }
 
 
 bookRow : List Int -> Book -> Element Msg
@@ -292,7 +345,11 @@ bookPage model =
 
             Success d ->
                 Element.column [Element.spacing 8, Element.id "details"]
-                    [ Element.el [Font.bold] (Element.text d.book.title)
+                    [ Element.el
+                        [ Region.heading 2
+                        , Font.bold
+                        ]
+                        (Element.text d.book.title)
                     , Element.text
                         (d.book.author ++ ", " ++ String.fromInt d.year)
                     , Element.paragraph [] [Element.text d.summary]
@@ -345,6 +402,12 @@ expect readFrom (Just "[1,4]") == [1, 4]
 
 
 expect readFrom (Just "not json") == []
+
+
+expect isShown ReadBooks [1] { id = 1, title = "", author = "" }
+
+
+expect not (isShown UnreadBooks [1] { id = 1, title = "", author = "" })
 
 
 expect toggle 2 (toggle 1 []) == [1, 2]

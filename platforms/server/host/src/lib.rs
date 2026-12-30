@@ -20,6 +20,7 @@ pub mod health;
 #[cfg(any(target_os = "hermit", test))]
 pub mod hermit_secrets;
 pub mod microvm;
+pub mod pool_metrics;
 pub mod shutdown;
 #[cfg(any(feature = "otel", test))]
 pub mod telemetry;
@@ -876,14 +877,22 @@ fn with_app<R>(app: &App, f: impl FnOnce() -> R) -> R {
 /// here, so this is where a simulation's `Sim.together!` may let another request go first.
 fn app<R>(f: impl FnOnce(&App) -> R) -> R {
     sim::before_effect();
-    let ptr = CURRENT.with(Cell::get);
-    if ptr.is_null() {
+    with_current_app(f).unwrap_or_else(|| {
         eprintln!("Host error: the app used an effect outside a request");
         std::process::abort();
+    })
+}
+
+/// Inspect an existing app without introducing a simulation scheduling point.
+/// Telemetry is optional even for hosted calls that work without an app.
+fn with_current_app<R>(f: impl FnOnce(&App) -> R) -> Option<R> {
+    let ptr = CURRENT.with(Cell::get);
+    if ptr.is_null() {
+        return None;
     }
     // SAFETY: `with_app` set it from a reference that lives until it returns, and resets it on
     // the way out; `App` is only read.
-    f(unsafe { &*ptr })
+    Some(f(unsafe { &*ptr }))
 }
 
 // --- The runtime: memory and crashes ------------------------------------------------------------
@@ -1155,11 +1164,10 @@ pub extern "C" fn roc_secret_verify_hmac_sha256(
     mac: RocList<u8>,
 ) -> u8 {
     let _hosted = ambit_roc_abi::request::hosted();
-    u8::from(verify_hmac_sha256(
-        key.as_bytes(),
-        input.as_slice(),
-        mac.as_slice(),
-    ))
+    let accepted = verify_hmac_sha256(key.as_bytes(), input.as_slice(), mac.as_slice());
+    #[cfg(any(feature = "otel", test))]
+    let _ = with_current_app(|app| app.telemetry.verification(accepted));
+    u8::from(accepted)
 }
 
 /// `Secret.sign_hmac_sha256_host!`: the 32-byte HMAC-SHA256 of `input` with `key`, or an empty

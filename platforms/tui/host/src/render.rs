@@ -220,10 +220,54 @@ fn convert(frame: &Frame, at: usize, roles: &mut Vec<Role>) -> layout::Node {
                 .iter()
                 .map(|&c| convert(frame, c, roles))
                 .collect();
+            if let Some(marker) = node.marker() {
+                mark(&mut out, marker, in_paragraph(frame, at));
+            }
             out.nearby = convert_nearby(frame, node, roles);
             out
         }
     }
+}
+
+/// Makes room for a marker before the label: more padding on its left, where `Painter::paint`
+/// draws it. In a paragraph the element is only its text, so the marker goes into that.
+fn mark(out: &mut layout::Node, marker: &str, inline: bool) {
+    if inline {
+        if let Some(text) = first_text(out) {
+            text.insert_str(0, marker);
+        }
+        return;
+    }
+    let cells = layout::cols(out.padding.left) + layout::width(marker);
+    out.padding.left = u32::try_from(cells).unwrap_or(0).saturating_mul(8);
+    // A label that draws nothing (a decorative image) still leaves a line for the marker.
+    let edges = layout::rows(out.padding.top)
+        + layout::rows(out.padding.bottom)
+        + i32::from(out.border.top)
+        + i32::from(out.border.bottom);
+    let line = u32::try_from(edges + 1).unwrap_or(1).saturating_mul(16);
+    if !matches!(out.height.length, layout::Length::Px(_)) {
+        out.height.min = Some(out.height.min.map_or(line, |m| m.max(line)));
+    }
+}
+
+fn first_text(node: &mut layout::Node) -> Option<&mut String> {
+    match &mut node.kind {
+        layout::Kind::Text(text) => Some(text),
+        _ => node.children.iter_mut().find_map(first_text),
+    }
+}
+
+/// Whether the node is drawn as a part of a paragraph's lines. What is nearby such a node has a
+/// place of its own.
+fn in_paragraph(frame: &Frame, at: usize) -> bool {
+    frame
+        .ancestry(at)
+        .iter()
+        .skip(1)
+        .map(|&p| frame.nodes[p].kind)
+        .take_while(|&k| k != Kind::Nearby)
+        .any(|k| k == Kind::Paragraph)
 }
 
 fn convert_nearby(frame: &Frame, node: &Node, roles: &mut Vec<Role>) -> Vec<layout::Nearby> {
@@ -512,6 +556,7 @@ impl Painter<'_> {
             } else {
                 inherited
             };
+        let marker_style = style;
         // A link's label is underlined in the terminal, where it has no pointer to show it.
         let style = if node.kind == Kind::Link {
             style.add_modifier(Modifier::UNDERLINED)
@@ -543,6 +588,27 @@ impl Painter<'_> {
             }
         }
         let content = lnode.map_or(placed.rect, |n| content_rect(placed.rect, n));
+        // `[on]`, `[off]` or `> `, just before the label, wherever that is aligned.
+        if let Some(marker) = node.marker()
+            && role.part == Part::Whole
+        {
+            let label = placed.children.first().map_or(content, |c| c.rect);
+            let inside = layout::Rect::new(
+                placed.rect.x + i32::from(sides.left),
+                placed.rect.y + i32::from(sides.top),
+                (placed.rect.w - i32::from(sides.left) - i32::from(sides.right)).max(0),
+                (placed.rect.h - i32::from(sides.top) - i32::from(sides.bottom)).max(0),
+            );
+            let x = label.x - layout::width(marker);
+            put(
+                buf,
+                x,
+                label.y,
+                marker,
+                inside.intersect(clip),
+                marker_style,
+            );
+        }
         match role.part {
             Part::Field => self.field(node, role.node, content, clip, style, buf),
             _ => {
@@ -722,6 +788,13 @@ fn content_rect(rect: layout::Rect, node: &layout::Node) -> layout::Rect {
     )
 }
 
+static HEADING: Attr = Attr {
+    tag: tag::BOLD,
+    a: 700,
+    b: 0,
+    text: String::new(),
+};
+
 /// A node's attributes, then the decorations of its `focused` state when it applies: the later
 /// ones win.
 fn looks(node: &Node, focused: bool) -> Vec<&Attr> {
@@ -730,7 +803,13 @@ fn looks(node: &Node, focused: bool) -> Vec<&Attr> {
         .iter()
         .filter(|(s, _)| focused && *s == 2)
         .flat_map(|(_, d)| d);
-    node.attrs.iter().chain(states).collect()
+    // A heading is bold, unless it has a weight of its own.
+    let heading = node.is_heading().then_some(&HEADING);
+    heading
+        .into_iter()
+        .chain(&node.attrs)
+        .chain(states)
+        .collect()
 }
 
 fn last<'a>(attrs: &[&'a Attr], tag: u8) -> Option<&'a Attr> {
@@ -952,6 +1031,54 @@ fn to_area(r: layout::Rect) -> Rect {
 mod tests {
     use super::*;
     use crate::frame;
+
+    /// One element of 12 columns by 3 rows, drawn: its lines.
+    fn drawn(nodes: &[(u8, u64, u64, &str)], attrs: &[(u8, i64, i64, &str)]) -> Vec<String> {
+        let f = Frame {
+            number: 1,
+            nodes: frame::build(nodes, attrs).expect("valid frame"),
+            error: None,
+        };
+        let area = Rect::new(0, 0, 12, 3);
+        let mut buf = Buffer::empty(area);
+        let mut scroll = layout::Scroll::new();
+        draw(&f, Focus::default(), area, &mut buf, &mut scroll);
+        (0..3)
+            .map(|y| {
+                let line: String = (0..12).map(|x| buf[(x, y)].symbol()).collect();
+                line.trim_end().to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_marker_is_just_before_the_label_wherever_that_is() {
+        let wide = (tag::WIDTH, 2, 96, "0,0");
+        let on = (tag::PRESSED, 1, 0, "");
+        // Centred and at the end.
+        for (align, want) in [(0, "[on]  ab"), (1, "  [on]  ab"), (2, "    [on]  ab")] {
+            let nodes = [(6, 1, 2, ""), (1, 1, 1, ""), (5, 0, 0, "ab")];
+            let lines = drawn(&nodes, &[wide, on, (tag::ALIGN_X, align, 0, "")]);
+            assert_eq!(lines[0], want);
+        }
+        // A padding of 3 pixels is a column, with the marker after it.
+        let nodes = [(6, 1, 2, ""), (5, 0, 0, "ab")];
+        assert_eq!(
+            drawn(&nodes, &[(tag::PADDING, 0, 3, ""), on])[0],
+            " [on]  ab"
+        );
+        // A label that wraps, with a line for each.
+        assert_eq!(
+            drawn(
+                &[(12, 1, 3, ""), (5, 0, 0, "one two three")],
+                &[wide, (tag::URL, 0, 0, "#/"), (tag::CURRENT, 1, 0, "")]
+            ),
+            ["> one two", "  three", ""]
+        );
+        // A label that draws nothing, as a decorative image.
+        let nodes = [(6, 1, 1, ""), (13, 0, 1, "")];
+        assert_eq!(drawn(&nodes, &[on, (tag::SRC, 0, 0, "a.png")])[0], "[on]");
+    }
 
     #[test]
     fn overlay_clears_interior_and_blanks_split_wide_chars() {

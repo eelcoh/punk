@@ -1,0 +1,204 @@
+module Main exposing (Model, Msg, main)
+
+import Platform.Tui as Tui
+import Platform.Cmd as Cmd
+import Platform.Sub as Sub
+import Platform.Border as Border
+import Platform.Element as Element
+import Platform.Font as Font
+import Platform.Input as Input
+import Platform.Region as Region
+
+
+{-| Buttons that are on or off, the current step, and the parts and headings
+of a page (ADR 0027, amendment "accessible choices"): the fixture of the
+conformance suite. Keys change what the page says about itself, on the same
+elements: `s` goes to the next step and `x` to none, `h` and `l` make the
+heading's level higher and lower, `t` takes the state off the buttons and
+puts it back, and `r` does that with the regions.
+-}
+
+type alias Model =
+    { step : Int
+    , level : Int
+    , bold : Bool
+    , boldMsgs : Int
+    , states : Bool
+    , regions : Bool
+    }
+
+
+type Msg
+    = BoldPressed
+    | Typed Str
+    | Chosen Int
+    | Pressed Tui.Key
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ( { step = 1
+        , level = 1
+        , bold = False
+        , boldMsgs = 0
+        , states = True
+        , regions = True
+        }
+    , Cmd.none
+    )
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        BoldPressed ->
+            ( { model | bold = not model.bold, boldMsgs = model.boldMsgs + 1 }
+            , Cmd.none
+            )
+
+        Pressed (Char "s") ->
+            ({ model | step = model.step + 1 }, Cmd.none)
+
+        Pressed (Char "x") ->
+            ({ model | step = 0 }, Cmd.none)
+
+        Pressed (Char "h") ->
+            ({ model | level = model.level + 3 }, Cmd.none)
+
+        Pressed (Char "l") ->
+            ({ model | level = model.level - 3 }, Cmd.none)
+
+        Pressed (Char "t") ->
+            ({ model | states = not model.states }, Cmd.none)
+
+        Pressed (Char "r") ->
+            ({ model | regions = not model.regions }, Cmd.none)
+
+        Pressed (Ctrl "c") ->
+            (model, Cmd.quit)
+
+        _ ->
+            (model, Cmd.none)
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.onKey Pressed
+
+
+{-| The attributes, when the page has them now. -}
+when : Bool -> List (Element.Attribute Msg) -> List (Element.Attribute Msg)
+when on attrs =
+    if on then
+        attrs
+
+    else
+        []
+
+
+view : Model -> Element Msg
+view model =
+    regions =
+        when model.regions
+
+    Element.column []
+        [ Element.row
+            ([Element.spacing 16, Element.id "steps"]
+                ++ regions [Region.navigation, Region.description "Steps"])
+            [step model 1 "Cart", step model 2 "Address", step model 3 "支付"]
+        , Element.column
+            ([Element.id "main"] ++ regions [Region.mainContent])
+            [ Element.el
+                ([Element.id "title"] ++ regions [Region.heading model.level])
+                (Element.text "Your order")
+            , buttons model
+            , Element.paragraph
+                ([Element.id "sub"] ++ regions [Region.heading 3])
+                [Element.text "Notes for ", Element.text "us"]
+            ]
+        , Element.el
+            ([Element.id "aside"] ++ regions [Region.aside, Region.description hostile])
+            (Element.text "Help")
+        , Element.wrappedRow
+            ([Element.id "footer"] ++ regions [Region.heading 2, Region.footer])
+            [Element.text "Foot"]
+        , misplaced
+        , Element.el
+            [Element.id "msgs"]
+            (Element.text ("bold " ++ String.fromInt model.boldMsgs))
+        ]
+
+
+step : Model -> Int -> Str -> Element Msg
+step model n name =
+    Element.link
+        ([Element.id ("step" ++ String.fromInt n)]
+            ++ when (model.step == n) [Region.current])
+        { url = "#/" ++ String.fromInt n, label = Element.text name }
+
+
+buttons : Model -> Element Msg
+buttons model =
+    states =
+        when model.states
+
+    Element.row [Element.spacing 16]
+        [ Input.button
+            ([Element.id "bold"] ++ states [Input.pressed model.bold])
+            { onPress = Just BoldPressed, label = Element.text "Bold" }
+        , Input.button
+            ([Element.id "locked", Border.width 1]
+                ++ states [Input.pressed False, Input.pressed True])
+            { onPress = Nothing, label = Element.text "Locked" }
+        , Input.button
+            ([Element.id "icon"] ++ states [Region.description "Close"])
+            { onPress = Just BoldPressed, label = Element.text "✕" }
+        ]
+
+
+{-| Text that means nothing in a name. -}
+hostile : Str
+hostile =
+    "\"><img src=x onerror=alert(1)> role=button"
+
+
+{-| Attributes on elements they say nothing about: they are left out. -}
+misplaced : Element Msg
+misplaced =
+    Element.column []
+        [ Input.text
+            [ Element.id "name"
+            , Region.heading 2
+            , Input.pressed True
+            , Region.description "Not this"
+            ]
+            { onChange = Typed
+            , text = ""
+            , placeholder = Nothing
+            , label = Input.labelLeft [] (Element.text "Name")
+            }
+        , Input.radioRow [Element.id "size", Region.description "Nor this"]
+            { onChange = Chosen
+            , options = [Input.option 1 (Element.text "One")]
+            , selected = Nothing
+            , label = Input.labelLeft [] (Element.text "Size")
+            }
+        , Input.button [Element.id "plain", Region.mainContent, Region.current]
+            { onPress = Just BoldPressed, label = Element.text "Plain" }
+        , Element.el
+            [ Element.id "light"
+            , Input.pressed True
+            , Region.heading 2
+            , Font.light
+            ]
+            (Element.text "Light")
+        , Element.paragraph []
+            [ Element.text "Go to "
+            , Element.link [Element.id "inline", Region.current]
+                { url = "#/1", label = Element.text "Cart" }
+            ]
+        ]

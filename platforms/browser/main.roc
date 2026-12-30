@@ -7,7 +7,7 @@ platform ""
             subscriptions : model -> Sub(msg),
         }
     }
-    exposes [Browser, Cmd, Sub, Clock, Element, Font, Background, Border, Events, Input, Http, RemoteData, Nav, Storage, Clipboard, Time, Viewport]
+    exposes [Browser, Cmd, Sub, Clock, Element, Font, Background, Border, Events, Input, Region, Http, RemoteData, Nav, Storage, Clipboard, Time, Viewport]
     packages {}
     provides {
         "roc_browser_init": init_for_host,
@@ -31,6 +31,7 @@ import Background
 import Border
 import Events
 import Input
+import Region
 import Http
 import RemoteData
 import Nav

@@ -100,8 +100,8 @@ pub const modules = [_]struct { platform: []const u8, modules: []const []const u
     .{ .platform = "cli", .modules = &.{ "Stdout", "Stderr", "Stdin", "File", "Env", "Clock", "Random" } },
     .{ .platform = "server", .modules = &.{ "Http", "Need", "HttpClient", "Clock", "Random", "Kv", "Config", "Secret", "Time", "Uuid", "Log", "Postgres", "Sql", "Row", "Db", "Mongo", "Bson", "Doc", "Filter", "Update", "Sim" } },
     .{ .platform = "text", .modules = &.{} },
-    .{ .platform = "tui", .modules = &.{ "Tui", "Cmd", "Sub", "File", "Clock", "Element", "Font", "Background", "Border", "Events", "Input", "Command", "Time" } },
-    .{ .platform = "browser", .modules = &.{ "Browser", "Cmd", "Sub", "Clock", "Element", "Font", "Background", "Border", "Events", "Input", "Http", "RemoteData", "Nav", "Storage", "Clipboard", "Time", "Viewport" } },
+    .{ .platform = "tui", .modules = &.{ "Tui", "Cmd", "Sub", "File", "Clock", "Element", "Font", "Background", "Border", "Events", "Input", "Region", "Command", "Time" } },
+    .{ .platform = "browser", .modules = &.{ "Browser", "Cmd", "Sub", "Clock", "Element", "Font", "Background", "Border", "Events", "Input", "Region", "Http", "RemoteData", "Nav", "Storage", "Clipboard", "Time", "Viewport" } },
 };
 
 /// Which of punk's platforms the app `src` is for: the name in its header

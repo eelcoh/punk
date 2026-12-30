@@ -9,12 +9,15 @@
 //! A frame over a bound (nodes, attributes, text, nesting) or with a broken shape is not drawn:
 //! the host shows an error line and the app keeps running.
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use ambit_roc_abi::{Element, RocList, RocStr};
 
 /// The format's major version. Bumped when an old host would misread a frame.
 /// 4 adds tags 65 and 66 (#365): a host that skipped them would show a password.
 /// 5 adds radio groups (#646): kinds 14 and 15, and tags 70 and 71.
-pub const VERSION: u64 = 5;
+/// 6 adds `Input.pressed` and `Region` (#647): tags 72 to 75.
+pub const VERSION: u64 = 6;
 /// At most this many nodes in a frame.
 pub const MAX_NODES: usize = 65_536;
 /// At most this many attributes on one node.
@@ -234,6 +237,15 @@ pub mod tag {
     pub const RADIO: u8 = 70;
     /// An event, on a radio option: `a` is the handler's index.
     pub const ON_SELECT: u8 = 71;
+    /// `Input.pressed`, on a button: `a` is 1 when it is on, else 0.
+    pub const PRESSED: u8 = 72;
+    /// `Region.current`, on a link: `a` is 1, the current step.
+    pub const CURRENT: u8 = 73;
+    /// `Region`, on a container, `a`: 1 main content, 2 navigation, 3 aside, 4 footer, 5 a
+    /// heading of level `b` (1 to 6; 0 on the others). The browser gives them their role.
+    pub const REGION: u8 = 74;
+    /// `Region.description`: the name for a screen reader in the text (the browser only).
+    pub const NAME: u8 = 75;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -274,6 +286,22 @@ impl Node {
     /// The handler index of an event attribute.
     pub fn handler(&self, tag: u8) -> Option<u64> {
         self.attr(tag).and_then(|a| u64::try_from(a.a).ok())
+    }
+
+    /// What the terminal draws before the label of a button with `Input.pressed` or a link with
+    /// `Region.current`, both states of a button as wide, so that its label stays in place.
+    pub fn marker(&self) -> Option<&'static str> {
+        match self.kind {
+            Kind::Button => self
+                .attr(tag::PRESSED)
+                .map(|a| if a.a == 1 { "[on]  " } else { "[off] " }),
+            Kind::Link => self.attr(tag::CURRENT).map(|_| "> "),
+            _ => None,
+        }
+    }
+
+    pub fn is_heading(&self) -> bool {
+        self.attr(tag::REGION).is_some_and(|a| a.a == 5)
     }
 
     pub fn id(&self) -> Option<&str> {
@@ -611,6 +639,56 @@ fn addresses(i: usize, kind: Kind, attrs: &[Attr]) -> Result<(), String> {
     Ok(())
 }
 
+/// The attributes of `Input.pressed` and `Region` hold values they can have, on any node. On a
+/// node they say nothing about they are left out, with a warning: an app must not break on them.
+fn meanings(i: usize, kind: Kind, attrs: &mut Vec<Attr>) -> Result<(), String> {
+    for a in attrs.iter() {
+        let valid = match a.tag {
+            tag::PRESSED => (a.a == 0 || a.a == 1) && a.b == 0,
+            tag::CURRENT => a.a == 1 && a.b == 0,
+            tag::REGION => match a.a {
+                1..=4 => a.b == 0,
+                5 => (1..=6).contains(&a.b),
+                _ => false,
+            },
+            _ => true,
+        };
+        if !valid {
+            return Err(format!(
+                "node {i} ({kind:?}) has attribute {} with {} and {}",
+                a.tag, a.a, a.b
+            ));
+        }
+    }
+    let container = matches!(
+        kind,
+        Kind::El | Kind::Row | Kind::WrappedRow | Kind::Column | Kind::Paragraph
+    );
+    attrs.retain(|a| {
+        let (bit, name, fits) = match a.tag {
+            tag::PRESSED => (0, "Input.pressed", kind == Kind::Button),
+            tag::CURRENT => (1, "Region.current", kind == Kind::Link),
+            tag::REGION => (2, "a Region", container),
+            tag::NAME => (
+                3,
+                "Region.description",
+                container || matches!(kind, Kind::Button | Kind::Link),
+            ),
+            _ => return true,
+        };
+        // Once per attribute: the same view comes with every frame.
+        static WARNED: AtomicU8 = AtomicU8::new(0);
+        if !fits && WARNED.fetch_or(1 << bit, Ordering::Relaxed) & (1 << bit) == 0 {
+            tracing::warn!(
+                node = i,
+                "{name} says nothing about a {kind:?}, so it is left out"
+            );
+        }
+        fits
+    });
+    Ok(())
+}
+
 fn allowed_children(kind: Kind) -> Option<usize> {
     match kind {
         Kind::None | Kind::Text | Kind::Image => Some(0),
@@ -746,9 +824,10 @@ pub fn build(
             });
         }
         next_attr = end;
-        let (own, states) = split_states(i, own)?;
+        let (mut own, states) = split_states(i, own)?;
         addresses(i, kind, &own)?;
         radio_tags(i, kind, &own)?;
+        meanings(i, kind, &mut own)?;
         let parent = open.last().map(|&(p, _)| p);
         if kind == Kind::RadioOption && parent.is_none_or(|p| out[p].kind != Kind::RadioGroup) {
             return Err(format!("node {i} is a radio option outside a group"));
@@ -1048,6 +1127,58 @@ mod tests {
         assert!(build(&[(5, 0, 1, "a")], &group).is_err());
         assert!(build(&[(5, 0, 1, "a")], &option[..1]).is_err());
         assert!(build(&[(14, 1, 2, ""), label], &with(&group)).is_err());
+    }
+
+    #[test]
+    fn reads_states_and_regions_and_leaves_out_what_says_nothing() {
+        let own = |kind: u8, size: u64, attrs: &[(u8, i64, i64, &str)]| {
+            let mut nodes = vec![(kind, size, attrs.len() as u64, "")];
+            nodes.extend((0..size).map(|_| (5, 0, 0, "a")));
+            build(&nodes, attrs).map(|t| t[0].attrs.iter().map(|a| a.tag).collect::<Vec<_>>())
+        };
+        let all = |more: &[(u8, i64, i64, &'static str)]| {
+            [
+                more,
+                &[
+                    (tag::PRESSED, 1, 0, ""),
+                    (tag::CURRENT, 1, 0, ""),
+                    (tag::REGION, 5, 6, ""),
+                    (tag::NAME, 0, 0, "n"),
+                ],
+            ]
+            .concat()
+        };
+        for kind in [1, 2, 3, 4, 11] {
+            assert_eq!(own(kind, 1, &all(&[])), Ok(vec![tag::REGION, tag::NAME]));
+        }
+        assert_eq!(own(6, 1, &all(&[])), Ok(vec![tag::PRESSED, tag::NAME]));
+        let url = (tag::URL, 0, 0, "#/");
+        assert_eq!(
+            own(12, 1, &all(&[url])),
+            Ok(vec![tag::URL, tag::CURRENT, tag::NAME])
+        );
+        assert_eq!(own(8, 2, &all(&[])), Ok(vec![]));
+        assert_eq!(own(9, 0, &all(&[])), Ok(vec![]));
+        assert_eq!(
+            own(13, 0, &all(&[(tag::SRC, 0, 0, "a.png")])),
+            Ok(vec![tag::SRC])
+        );
+        // Values they can't have refuse the frame, also on a node they say nothing about.
+        for wrong in [
+            (tag::PRESSED, 2, 0, ""),
+            (tag::PRESSED, -1, 0, ""),
+            (tag::PRESSED, 1, 1, ""),
+            (tag::CURRENT, 0, 0, ""),
+            (tag::CURRENT, 2, 0, ""),
+            (tag::REGION, 0, 0, ""),
+            (tag::REGION, 6, 0, ""),
+            (tag::REGION, 1, 1, ""),
+            (tag::REGION, 5, 0, ""),
+            (tag::REGION, 5, 7, ""),
+        ] {
+            assert!(own(1, 1, &[wrong]).is_err(), "{wrong:?}");
+            assert!(own(6, 1, &[wrong]).is_err(), "{wrong:?}");
+        }
     }
 
     #[test]

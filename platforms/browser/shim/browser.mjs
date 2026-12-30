@@ -14,7 +14,7 @@
 // `addEventListener`. So the page needs no `unsafe-inline` in its CSP.
 //
 // After every step the app sends a whole frame (ADR 0027's wire format,
-// version 5). The shim checks it (version, bounds, shape) and draws nothing
+// version 6). The shim checks it (version, bounds, shape) and draws nothing
 // of a frame it refuses: it shows an error box instead, and the app keeps
 // running. A crash in the app (an integer overflow, out of memory) stops
 // it: the error box says why.
@@ -22,7 +22,7 @@
 /** The version of the module contract this shim speaks. */
 export const ABI = 1;
 /** The frame format version it reads (`Element.format_version`). */
-export const VERSION = 5;
+export const VERSION = 6;
 export const MAX_NODES = 65536;
 export const MAX_ATTRS = 64;
 export const MAX_TEXT = 64 * 1024;
@@ -81,6 +81,7 @@ export const TAG = Object.freeze({
   ON_CLICK: 50, ON_KEY: 51, ON_FOCUS: 52, ON_LOSE_FOCUS: 53,
   ON_CHANGE: 60, CHECKED: 62, ON_TOGGLE: 63, LABEL: 64, INPUT: 65, INPUT_MODE: 66,
   URL: 67, SRC: 68, DESCRIPTION: 69, RADIO: 70, ON_SELECT: 71,
+  PRESSED: 72, CURRENT: 73, REGION: 74, NAME: 75,
 });
 
 /** What a call into the app is about (`step_for_host` in `main.roc`). */
@@ -1092,6 +1093,29 @@ function checkRadio(idx, out) {
   }
 }
 
+/** The roles of `Region`, by their code; a heading (5) also has a level. */
+const ROLES = [null, "main", "navigation", "complementary", "contentinfo", "heading"];
+
+const CONTAINERS = new Set([KIND.EL, KIND.ROW, KIND.WRAPPED_ROW, KIND.COLUMN, KIND.PARAGRAPH]);
+
+/** What the attributes of `Input.pressed` and `Region` are called, and the kinds they say something about. */
+const MEANINGS = new Map([
+  [TAG.PRESSED, ["Input.pressed", new Set([KIND.BUTTON])]],
+  [TAG.CURRENT, ["Region.current", new Set([KIND.LINK])]],
+  [TAG.REGION, ["a Region", CONTAINERS]],
+  [TAG.NAME, ["Region.description", new Set([...CONTAINERS, KIND.BUTTON, KIND.LINK])]],
+]);
+
+/** Those attributes hold values they can have, on any node, as `meanings` in the tui host checks. */
+function meanings(i, kind, plain) {
+  for (const { tag, a, b } of plain) {
+    const valid = tag === TAG.PRESSED ? (a === 0 || a === 1) && b === 0
+      : tag === TAG.CURRENT ? a === 1 && b === 0
+      : tag !== TAG.REGION || (a === 5 ? b >= 1 && b <= 6 : a >= 1 && a <= 4 && b === 0);
+    if (!valid) throw new Error(`node ${i} (kind ${kind}) has attribute ${tag} with ${a} and ${b}`);
+  }
+}
+
 /** Placements of a Nearby wrapper (ADR 0027 amendment). */
 const PLACEMENT = ["behindContent", "inFront", "above", "below", "onLeft", "onRight"];
 
@@ -1139,6 +1163,7 @@ export function build(nodes, attrs) {
     const { plain, states } = splitStates(i, own);
     addresses(i, kind, plain);
     radioTags(i, kind, plain);
+    meanings(i, kind, plain);
     const top = open.length > 0 ? open[open.length - 1] : null;
     const parent = top === null ? null : top.at;
     if (kind === KIND.RADIO_OPTION && (parent === null || out[parent].kind !== KIND.RADIO_GROUP)) throw new Error(`node ${i} is a radio option outside a group`);
@@ -1357,6 +1382,7 @@ class Page {
     // already refused, each warned about once.
     this.urls = { links: [], mailto: false, images: [] };
     this.refused = new Set();
+    this.misplaced = new Set();
     root.replaceChildren();
     root.classList.add("punk-root");
   }
@@ -1554,6 +1580,7 @@ class Page {
     this.look(state.box ?? dom, node);
     this.identify(dom, node);
     this.events(dom, node);
+    this.meaning(dom, node);
     const own = direction === "inline" ? "inline" : this.direction(node);
     const height = attr(node, TAG.HEIGHT);
     const maxHeight = height === null ? 0 : Number(height.text.split(",")[1]);
@@ -2029,6 +2056,40 @@ class Page {
     const focusable = node.kind !== KIND.BUTTON && state.control === null && (state.click !== null || state.key !== null);
     if (focusable) dom.tabIndex = 0;
     else if (state.control === null && node.kind !== KIND.BUTTON) dom.removeAttribute("tabindex");
+  }
+
+  /**
+   * What `Input.pressed` and `Region` tell a screen reader: a fixed role or
+   * state, or a name, set or taken away in every frame. An element they say
+   * nothing about goes without, with a warning, once per attribute.
+   */
+  meaning(dom, node) {
+    const of = (tag) => {
+      const a = attr(node, tag);
+      const [name, kinds] = MEANINGS.get(tag);
+      if (a === null || kinds.has(node.kind)) return a;
+      if (!this.misplaced.has(tag)) {
+        this.misplaced.add(tag);
+        console.warn(`punk: ${name} says nothing about this element (kind ${node.kind}), so it is left out`);
+      }
+      return null;
+    };
+    const set = (name, value) => {
+      if (value === null) dom.removeAttribute(name);
+      else if (dom.getAttribute(name) !== value) dom.setAttribute(name, value);
+    };
+    const pressed = of(TAG.PRESSED);
+    const current = of(TAG.CURRENT);
+    const region = of(TAG.REGION);
+    const name = of(TAG.NAME);
+    if (node.kind === KIND.BUTTON) set("aria-pressed", pressed === null ? null : String(pressed.a === 1));
+    if (node.kind === KIND.LINK) set("aria-current", current === null ? null : "step");
+    if (CONTAINERS.has(node.kind)) {
+      set("role", region === null ? null : ROLES[region.a]);
+      set("aria-level", region !== null && region.a === 5 ? String(region.b) : null);
+    }
+    // The other kinds have a name of their own: a label, or an image's description.
+    if (MEANINGS.get(TAG.NAME)[1].has(node.kind)) set("aria-label", name === null || name.text === "" ? null : name.text);
   }
 
   /** The children of a node: patched in place where they draw the same kind. */

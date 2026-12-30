@@ -24,6 +24,9 @@ See **Style** in that reference for module boundaries and readable functions.
   (`Input.labelHidden "..."` when it must not show). Give them an
   `Element.id` when `Cmd.focus` or a test needs them, and give the items of
   a list that changes order an id each.
+- Say what the parts of the page are: `Region.mainContent` on the content,
+  `Region.heading 1` (to 6) on each heading, `Region.navigation` on a row of
+  links, and `Input.pressed` on a button that is on or off.
 - An `Element.inFront` with a control in it is a dialog: close it from
   `Sub.onKey` (`Esc`) and from its buttons.
 - HTTP goes through `Platform.Http`, with a `WebData a` in the model per

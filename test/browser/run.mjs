@@ -11,7 +11,7 @@
 // asks this script, which sends them as real keyboard input (so Tab moves
 // focus and Enter presses a button, as for a person), then answers.
 // `await accessible()` gives what a screen reader gets to see: the role, name
-// and checked state of every element in the browser's accessibility tree.
+// and state (checked, pressed, heading level) of every element in the browser's accessibility tree.
 import { spawn } from "node:child_process";
 
 const [chrome, url, profile, mode] = process.argv.slice(2);
@@ -65,6 +65,8 @@ socket.addEventListener("message", (event) => {
         role: n.role?.value,
         name: n.name?.value ?? "",
         checked: n.properties?.find((p) => p.name === "checked")?.value.value ?? null,
+        pressed: n.properties?.find((p) => p.name === "pressed")?.value.value ?? null,
+        level: n.properties?.find((p) => p.name === "level")?.value.value ?? null,
       }));
       return send("Runtime.evaluate", { expression: `window.__punkAccessible(${id}, ${JSON.stringify(nodes)})` });
     });

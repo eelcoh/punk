@@ -211,6 +211,7 @@ run_examples() {
     # The Element conformance fixtures (test/ui), on the sim terminal.
     (cd test/ui/inputs/.punk/host && cargo test --locked)
     (cd test/ui/radio/.punk/host && cargo test --locked)
+    (cd test/ui/region/.punk/host && cargo test --locked)
     (cd test/ui/layout/.punk/host && cargo test --locked)
     (cd test/ui/commands/.punk/host && cargo test --locked)
     (cd test/ui/nested-edit/.punk/host && cargo test --locked)

@@ -18,8 +18,7 @@
 #     context, `/livez` + contract endpoint, and cache isolation for sibling
 #     apps, unused `libs/`, `infra/`, and `tools/`
 #
-# Pending follow-up printed as skip (not yet enforced here):
-#   - Cloud Logging JSON lines with `severity` (#546, after #331)
+#   - Cloud Logging JSON lines with severity, timestamp and no ANSI escapes (#546)
 #
 # Run from the repo root after `zig build` and `sh test/setup.sh`. Needs docker,
 # curl, openssl, and python3.
@@ -153,6 +152,7 @@ docker run -d --name "$pg_app" --network "$net" \
     --read-only \
     -p 127.0.0.1:0:9090 \
     -e PORT=9090 \
+    -e LOG_FORMAT=json \
     -e DATABASE_CA \
     -e "DATABASE_OWNER_URL=postgres://smoke_owner:owner-secret@$pg_db/smoke?sslmode=verify-full" \
     -e "DATABASE_URL=postgres://smoke_app:app-secret@$pg_db/smoke?sslmode=verify-full" \
@@ -181,6 +181,7 @@ docker run -d --name "$pg_app_unix" \
     --mount "type=bind,source=$work/cloudsql,target=/cloudsql" \
     -p 127.0.0.1:0:9090 \
     -e PORT=9090 \
+    -e LOG_FORMAT=json \
     -e "DATABASE_OWNER_URL=postgres://smoke_owner:owner-secret@/smoke?host=/cloudsql/proj:reg:inst" \
     -e "DATABASE_URL=postgres://smoke_app:app-secret@/smoke?host=/cloudsql/proj:reg:inst" \
     "$pg_image" > /dev/null
@@ -211,6 +212,7 @@ docker run -d --name "$ws_app" \
     --read-only \
     -p 127.0.0.1:0:9090 \
     -e PORT=9090 \
+    -e LOG_FORMAT=json \
     "$ws_image" > /dev/null
 ws_port=$(docker port "$ws_app" 9090/tcp | head -n 1 | awk -F: '{ print $NF }')
 ws_base="http://127.0.0.1:$ws_port"
@@ -274,7 +276,22 @@ for step in 'COPY libs/contract ./libs/contract' 'COPY apps/server ./apps/server
 done
 echo "ok   workspace cache: editing apps/browser, libs/unused, infra/ and tools/ kept source and build layers CACHED"
 
-echo "=== 9. Checking pending Cloud Run contract items ==="
-echo "skip Cloud Logging JSON lines with severity: tracked in #546 (after #331)"
+echo "=== 9. Checking Cloud Logging JSON lines ==="
+for container in "$pg_app" "$pg_app_unix" "$ws_app"; do
+    docker logs "$container" > "$work/logs.jsonl" 2> "$work/logs.stderr"
+    python3 - "$work/logs.jsonl" <<'JSON'
+import datetime, json, pathlib, sys
+lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
+assert lines, "server wrote no startup logs"
+for line in lines:
+    assert "\x1b" not in line, "ANSI escape in redirected logs"
+    entry = json.loads(line)
+    assert entry["severity"] in {"DEBUG", "INFO", "WARNING", "ERROR"}, entry
+    assert isinstance(entry["message"], str), entry
+    datetime.datetime.fromisoformat(entry["time"].replace("Z", "+00:00"))
+assert any("listens on" in json.loads(line)["message"] for line in lines)
+JSON
+    echo "ok   Cloud Logging: $container stdout is JSON with severity and time"
+done
 
 echo "cloudrun-local.sh: Cloud Run checks passed"

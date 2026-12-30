@@ -5,7 +5,7 @@ under [ADR 0031](../../../docs/adr/0031-host-level-opentelemetry.md). It combine
 an INFO-level `tracing-subscriber` fmt layer with typed host-boundary export
 through the [bounded worker](../telemetry-runtime/README.md). It does not read
 settings, authorize endpoints, start workers or install a global subscriber.
-The future `punk-server` helper will own startup and global installation;
+The `punk-server` helper owns startup and global installation;
 ambit's API remains unchanged.
 
 ## Typed boundaries
@@ -90,3 +90,19 @@ This slice changes no generated host, so no `oldest_host` bump or language API
 is needed. Runtime settings/secret channel, the feature-gated `punk-server`
 startup helper, actual boundary instrumentation and capability metadata, no-op
 measurements and running-app Collector/Hermit export remain within #331.
+
+## Native deployment logging
+
+The standalone `subscriber` builds only the formatter when default features
+are disabled; the `otel` feature adds typed context/exporter integration.
+`Telemetry::subscriber_with_format` selects plain or Cloud Logging JSON without
+starting export. The generated hosts enable `punk-server`'s `logging` feature to use the same
+formatter with telemetry disabled, and the generated native wiring reads `LOG_FORMAT=plain|json` before
+lockdown. Plain is the default; native wiring enables ANSI only for a terminal
+without `NO_COLOR`. JSON always escapes control characters and writes one line
+per event, with severity, RFC 3339 time, message, target and an event-fields
+object. Existing `Log` sanitization and opaque-secret formatting still apply.
+Only typed boundaries supply trace/span correlation; generic event/span fields
+cannot forge context, and arbitrary span fields are not copied into JSON.
+No raw path is inferred as a route. Existing unsampled context can correlate
+logs without exporting a span. See the [server deployment guide](../README.md#on-cloud-run).

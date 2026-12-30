@@ -6,10 +6,14 @@ edition = "2024"
 publish = false
 
 [dependencies]
-punk-server-telemetry = { path = "../telemetry" }
-punk-server-telemetry-runtime = { path = "../telemetry-runtime" }
+punk-server-telemetry = { path = "../telemetry", optional = true }
+punk-server-telemetry-runtime = { path = "../telemetry-runtime", optional = true }
 tracing = "0.1"
 tracing-subscriber = "0.3"
+
+[features]
+default = ["otel"]
+otel = ["dep:punk-server-telemetry", "dep:punk-server-telemetry-runtime"]
 
 [package.metadata.ambit]
 report = true

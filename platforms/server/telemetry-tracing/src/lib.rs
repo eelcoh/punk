@@ -1,29 +1,53 @@
 //! ADR 0031's subscriber building block. Only typed host-boundary state is
 //! exported; tracing fields, events, messages and metadata are never converted
-//! into OTLP. The future punk-server helper owns startup/global installation.
+//! into OTLP. punk-server owns startup/global installation and log policy.
 #![forbid(unsafe_code)]
 
+mod logging;
+pub use logging::LogFormat;
+
+#[cfg(feature = "otel")]
 use punk_server_telemetry::{Context, Database, Failure, Operation, Span};
+#[cfg(feature = "otel")]
 use punk_server_telemetry_runtime::Recorder;
-use std::{
-    fmt,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
-};
-use tracing::{Event, Subscriber, span::Id};
+use std::fmt;
+#[cfg(feature = "otel")]
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+#[cfg(feature = "otel")]
+use tracing::span::Id;
+use tracing::{Event, Subscriber};
 use tracing_subscriber::{
-    Layer, Registry,
+    Registry,
     filter::LevelFilter,
     fmt::{self as log_fmt, FmtContext, FormatEvent, FormatFields, MakeWriter, format},
-    layer::{Context as LayerContext, SubscriberExt},
+    layer::SubscriberExt,
     registry::LookupSpan,
 };
 
+#[cfg(feature = "otel")]
+use tracing_subscriber::{Layer, layer::Context as LayerContext};
+
+/// Plain/JSON logging without an exporter dependency or any trace state.
+pub fn subscriber<W>(writer: W, ansi: bool, format: LogFormat) -> impl Subscriber + Send + Sync
+where
+    W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
+{
+    Registry::default().with(LevelFilter::INFO).with(
+        log_fmt::layer()
+            .with_writer(writer)
+            .with_ansi(ansi && format == LogFormat::Plain)
+            .event_format(logging::Output::new(format)),
+    )
+}
+
 /// Default is disabled: boundary creation performs no allocation, lookup,
 /// clock read or thread creation. Host wiring must choose it for no endpoint.
+#[cfg(feature = "otel")]
 #[derive(Clone, Default)]
 pub struct Telemetry {
     recorder: Option<Recorder>,
 }
+#[cfg(feature = "otel")]
 impl Telemetry {
     /// Call only after an authorized exporter has been started.
     pub fn new(recorder: Recorder) -> Self {
@@ -61,14 +85,27 @@ impl Telemetry {
     where
         W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
     {
+        self.subscriber_with_format(writer, ansi, LogFormat::Plain)
+    }
+
+    /// Select the log formatter without enabling export or manufacturing IDs.
+    pub fn subscriber_with_format<W>(
+        &self,
+        writer: W,
+        ansi: bool,
+        format: LogFormat,
+    ) -> impl Subscriber + Send + Sync
+    where
+        W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
+    {
         Registry::default()
             .with(LevelFilter::INFO)
             .with(self.recorder.clone().map(ExportLayer))
             .with(
                 log_fmt::layer()
                     .with_writer(writer)
-                    .with_ansi(ansi)
-                    .event_format(Correlated(format::format())),
+                    .with_ansi(ansi && format == LogFormat::Plain)
+                    .event_format(logging::Output::new(format)),
             )
     }
 
@@ -116,10 +153,12 @@ impl Telemetry {
 /// it, and call finish with the final bounded status/failure. Cloning the tracing
 /// span across tasks delays export until its final reference closes; finish
 /// fixes the end timestamp so such references do not inflate duration.
+#[cfg(feature = "otel")]
 #[must_use = "keep the boundary alive through its operation, then finish it"]
 pub struct Boundary {
     span: tracing::Span,
 }
+#[cfg(feature = "otel")]
 impl Boundary {
     pub fn span(&self) -> &tracing::Span {
         &self.span
@@ -136,6 +175,7 @@ impl Boundary {
     }
 }
 
+#[cfg(feature = "otel")]
 struct Pending {
     context: Context,
     operation: Operation,
@@ -144,6 +184,7 @@ struct Pending {
     started: Instant,
     end_ns: Option<u64>,
 }
+#[cfg(feature = "otel")]
 impl Pending {
     fn end_time(&self) -> u64 {
         self.start_ns
@@ -151,6 +192,7 @@ impl Pending {
     }
 }
 
+#[cfg(feature = "otel")]
 fn unix_ns() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -158,6 +200,7 @@ fn unix_ns() -> u64 {
         .unwrap_or(0)
 }
 
+#[cfg(feature = "otel")]
 fn with_registry_span<T>(
     span: &tracing::Span,
     f: impl FnOnce(tracing_subscriber::registry::SpanRef<'_, Registry>) -> T,
@@ -169,7 +212,9 @@ fn with_registry_span<T>(
     .flatten()
 }
 
+#[cfg(feature = "otel")]
 struct ExportLayer(Recorder);
+#[cfg(feature = "otel")]
 impl<S> Layer<S> for ExportLayer
 where
     S: Subscriber + for<'a> LookupSpan<'a>,
@@ -202,7 +247,7 @@ where
     }
 }
 
-struct Correlated(format::Format);
+pub(crate) struct Correlated(format::Format);
 impl<S, N> FormatEvent<S, N> for Correlated
 where
     S: Subscriber + for<'a> LookupSpan<'a>,
@@ -211,11 +256,14 @@ where
     fn format_event(
         &self,
         ctx: &FmtContext<'_, S, N>,
-        mut writer: format::Writer<'_>,
+        writer: format::Writer<'_>,
         event: &Event<'_>,
     ) -> fmt::Result {
+        #[cfg(feature = "otel")]
+        let mut writer = writer;
         // event_scope honors explicit parents (including parent: None) and
         // contextual events. Never recover IDs from event or span fields.
+        #[cfg(feature = "otel")]
         if let Some(context) = ctx.event_scope().and_then(|mut scope| {
             scope.find_map(|span| {
                 span.extensions()
@@ -233,5 +281,5 @@ where
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "otel"))]
 mod tests;

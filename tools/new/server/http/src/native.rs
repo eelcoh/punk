@@ -9,7 +9,10 @@ pub fn main() -> ExitCode {
     // containerd's shim may run this binary as its microVM runtime (ADR 0020).
     punk_server::microvm::exit_if_runtime_call();
     #[cfg(not(feature = "otel"))]
-    ambit_server_native::init_tracing();
+    if let Err(error) = crate::telemetry::init_logging() {
+        eprintln!("@app@: {error}");
+        return std::process::ExitCode::FAILURE;
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -32,7 +35,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "otel")]
     let collector_port = prepared.inspect_transport(|transport| transport.port());
     #[cfg(feature = "otel")]
-    let installed = prepared.install_subscriber(true)?;
+    let installed = prepared.install_subscriber_with_format(
+        crate::telemetry::log_ansi(),
+        crate::telemetry::log_format()?,
+    )?;
 
     let host: IpAddr = std::env::var("HOST")
         .unwrap_or_else(|_| "127.0.0.1".into())
@@ -58,9 +64,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let server = std::thread::Builder::new()
         .name("http-startup".into())
         .spawn(move || -> Result<(), String> {
-            Lockdown::new()
-                .allow(&Grant::Listen(port))
-                .apply_or_warn("@app@")
+            crate::telemetry::apply_lockdown(Lockdown::new().allow(&Grant::Listen(port)))
                 .map_err(|e| e.to_string())?;
             punk_server::install_request_stacks(listen.threads)?;
             ambit_server_native::serve_with_shutdown(
@@ -81,7 +85,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some(port) => lockdown.allow(&Grant::Connect(port)),
         None => lockdown,
     };
-    lockdown.apply_or_warn("@app@")?;
+    crate::telemetry::apply_lockdown(lockdown)?;
 
     tracing::info!("@app@ listens on http://{}", server_addr);
     let settings = Settings::from_process(@crate@::SETTINGS)?;

@@ -187,9 +187,9 @@ At main `c27b6ec0`:
   `Db.update` or `Db.delete`; there is no dedicated full-key lookup API.
   Nominal single-tag scalar wrappers are storable; general enums are not.
 - `src/punk/migrate.zig` snapshots one key and can drop/add a primary key
-  during an explicit migration. Thus the Direction's key-change rejection
-  is a proposed tightening, not a description of current behavior. Its
-  compatibility scope is [awaiting architect clarification](https://github.com/eelcoh/punk/issues/572#issuecomment-8223273346).
+  during an explicit migration. The [architect clarification](https://github.com/eelcoh/punk/issues/572#issuecomment-8223821149)
+  preserves that behavior for composite keys: refuse an undeclared schema
+  change, allow an explicit migration subject to database constraints.
 - `docs/query-ir.md` and the Postgres renderer specify IR v1, typed parameter
   slots and startup validation. `postgres_schema` describes column types,
   not an ordered primary-key list.
@@ -211,7 +211,7 @@ At main `c27b6ec0`:
 
 ### Proposed decision
 
-Choose option 3, subject to acceptance and the migration clarification.
+Choose option 3, subject to Eelco's acceptance.
 
 #### Declaration and types
 
@@ -231,8 +231,9 @@ existing single-key scalar types.
 
 Enum components need explicit storage support in the implementation:
 store the exact constructor name as text, constrain it to the declared
-closed set, and decode it back to the same enum. No arbitrary string is an
-enum value. Imported enums follow resolved names, not textual guesses.
+closed set, and decode it back to the same enum. The compiler generates the
+CHECK set from the declaration; a migration adding a tag regenerates that
+constraint. No arbitrary string is an enum value. Imported enums follow resolved names, not textual guesses.
 Changing a key enum's storage names is a key-schema change. Numeric enum
 ordinals and application string casts are not part of this proposal.
 
@@ -287,7 +288,9 @@ has no effect. Missing/extra fields or wrong component types report P403;
 using this step on a keyless table or after joins/grouping/projection reports
 P402. Apply it only to a declared base table, at most once; subsequent normal
 filters may further restrict the result. Single-key use takes `{ id = id }`;
-existing filter pipelines continue unchanged.
+existing filter pipelines continue unchanged. The full primary key matches
+at most one row, so `Db.first` after `Db.byKey` returns exactly that permitted
+row or `Nothing`; it does not choose between multiple matching rows.
 
 Lower `byKey` to equality for **all** components joined by AND, in declared
 key order, binding each value through a typed parameter slot. Additional
@@ -339,19 +342,26 @@ new schema snapshots; read old history's single-column marker as a singleton
 list. Do not rewrite an old SQL version or archive. Generating/checking an
 unchanged old schema remains a no-op, including after a compiler upgrade.
 
-Pending the architect's answer, follow the Direction literally: adding,
-removing, reordering, renaming or changing a component/type of an existing
-table's key is P405, including a single-to-composite conversion, even with
-an explicit `migrate` directive. No drop/recreate shortcut on the same table
-name. This tightens today's explicit key-migration path and must be called
-out in release notes if accepted. Ordinary non-key migrations and table
-renames preserving key identity still follow ADR0017's source archives,
-checksums, locked atomic publication and newer-schema startup guard.
+Preserve today's explicit migration path. Adding, removing, reordering or
+replacing key components, changing a component's storage type, or converting
+between a single and a composite key is a schema change. Without `migrate`
+for the table it is refused as today (P405). With `migrate`, drop the old
+`<table>_pkey` constraint and add `PRIMARY KEY (c1, c2, ...)` in declared
+order. A rename preserving component identity through `old.x` stays a rename,
+as today's `key_renamed` path handles; it does not replace the identity.
 
-The voetbalpool workaround cannot simply be deleted when syntax lands:
-it needs a separate reviewed data transition (for example a new table,
-validated copy and deliberate route switch) before removal. This amendment
-does not authorize data loss or alter an existing deployment's identity.
+Existing rows must satisfy the new key. Duplicates or NULL components make
+the database refuse `ADD PRIMARY KEY`, so the database migration version
+fails transactionally as a whole; no rows are lost or merged. The author
+supplies any required data transition rather than the compiler inventing
+one. Preserve ADR0017's source archives, checksums, locked atomic publication
+and newer-schema startup guard for these and ordinary non-key migrations.
+
+Removing the voetbalpool's text-key workaround therefore needs a reviewed
+explicit migration with valid data, or a new table with a validated copy and
+a deliberate route switch. Syntax support alone does not perform that
+transition or authorize data loss. No new blanket key-change rejection or
+breaking restriction on existing single-key migrations is introduced.
 
 #### Mongo mapping and release gate
 
@@ -390,10 +400,10 @@ and Claude schedules it. The ADR PR is `Part of #572`, not its closure. Read
 the final accepted text and current open-PR ownership before touching shared
 compiler, CHANGELOG, reference or recipe files.
 
-- [ ] Claude resolves the key-migration compatibility question and reviews this proposal; Eelco accepts it.
+- [ ] Claude reviews this proposal and Eelco accepts it.
 - [ ] Compiler/golden tests cover ordered two/three-component keys, imported nominal/enum types, record field reordering, all P401/P402/P403 cases, immutable components and optional left-joined rows.
 - [ ] Real Postgres tests cover full-key get/update/delete, independent owners/slots, duplicate and concurrent insert, insertIfNew, and policies without idText (no cross-owner insert/read/update/delete).
-- [ ] Migration tests cover old history byte preservation, no-op regeneration, explicit key-change refusal, unchanged non-key migrations and interrupted/conflicting publication.
+- [ ] Migration tests cover old history byte preservation and no-op regeneration; key changes refused without `migrate`, successful with it, and failing atomically on violating rows; identity-preserving renames, generated enum CHECK updates, unchanged non-key migrations and interrupted/conflicting publication.
 - [ ] Renderer/startup tests reject malformed/repeated/missing metadata, undeclared/nullable components, old IR/host mismatches, and key updates; cover native, Hermit and simulation paths, including zero-query apps.
 - [ ] Mongo target rejection is tested as P402 without broadening raw collection privileges; eventual parity remains gated on its separate policy ADR.
 - [ ] Update actual API examples, llms.in.md/llms.txt, migration/endpoint recipes, query-IR specification and CHANGELOG only with implementation. Test the shipped compiler/reference and generated host versions together.

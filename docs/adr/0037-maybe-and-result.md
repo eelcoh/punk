@@ -1,6 +1,6 @@
 # ADR 0037: Maybe for Absence, Result for Failure
 
-- **Status**: Proposed; requires Eelco's acceptance before implementation starts
+- **Status**: Accepted (2026-12-30)
 - **Context**: Eelco's question whether `Maybe` can be an alias of `Result` (2026-12-30), and his request to check the rule against every standard library
 - **Related**: [ADR 0021](0021-keep-roc-as-backend.md) (what the shadow checker may decide), [ADR 0034](0034-punk-language-and-backends.md) (punk owns the language), [ADR 0036](0036-strict-arithmetic.md) (arithmetic failure is a `Result`)
 
@@ -119,9 +119,10 @@ After the change, mostly:
 - **From the documentation: it must say so.** The two questions of the rule go
   into the reference and the tutorial, with `Kv.get!` as the example.
 
-Two weak spots stay outside this ADR: `List.first`/`List.head`, `List.max`/
-`List.maximum` and `List.min`/`List.minimum` become pairs of names for one
-function. Dropping one of each is a separate decision about names.
+One weak spot stays outside this ADR: `List.first`/`List.head`, `List.max`/
+`List.maximum`, `List.min`/`List.minimum` and `I64.fromStr`/`String.toInt`
+become pairs of names for one function. Dropping one of each is a separate
+decision about names.
 
 ## Options considered
 
@@ -153,6 +154,9 @@ The translator already wraps Roc functions this way (`List.head` is
 `List.first` with its result turned into a `Maybe`), so this needs no change
 to the Roc fork. The functions must keep working as values, in pipelines and
 partially applied.
+
+All of them change in one release. A library that is half changed would be
+harder to follow than the mix is today.
 
 `Maybe.map2` is added. It is missing (P702), although the shadow checker's
 prelude lists it.
@@ -212,7 +216,9 @@ A new Roc pin or a new platform function can't bring the mix back unnoticed.
   either way.)
 - Most changes are `Ok x` to `Just x`, `Err _` to `Nothing`, and
   `Result.withDefault` to `Maybe.withDefault`. The compiler reports each as a
-  type mismatch. `punk fix` can't do it, because it doesn't know the types.
+  type mismatch, with a hint where the call and the old use of its result are
+  together (criterion 7). `punk fix` can't do it, because it doesn't know the
+  types.
 - Code that passes a lookup error on with `try` has to name the error.
 - JSON, stored data and the interface between programs and their hosts don't
   change.
@@ -232,3 +238,9 @@ A new Roc pin or a new platform function can't bring the mix back unnoticed.
    `CHANGELOG.md`. `Json` gets a new release, since programs pin it by URL.
    crossload, voetbalpool-monorepo and eelcoh.github.io follow when they move
    to that release.
+7. `punk check` gives a hint when the result of a changed function is matched
+   with `Ok`/`Err` or passed to a `Result` function directly, also in a
+   pipeline: "`List.get` returns a `Maybe` since v0.1.x: use `Just` and
+   `Nothing`", with the real version. It goes by the resolved name (ADR 0029)
+   and needs no types, so a result that is stored or passed on first gets only
+   the type mismatch.

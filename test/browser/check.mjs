@@ -538,7 +538,7 @@ async function clipboardSuite() {
   // First, before any key: a page can't replace the clipboard by itself.
   // (`click()` in a script is no click of a person.)
   await board.writeText("someone's own");
-  type("https://pool.example/#/mine/4f3a?x=1&y=é 🎸\nsecond line");
+  type("https://app.example/#/mine/4f3a?x=1&y=é 🎸\nsecond line");
   let note = await after(() => $("copy").click());
   expect(note === "unavailable", `without a click or a key: ${note}, not unavailable`);
   expect(await board.readText() === "someone's own", "without a click or a key the clipboard keeps its text");

@@ -400,10 +400,10 @@ view model =
 
 ### Problem
 
-An app can't put text on the clipboard. After someone hands in a form, the
-voetbalpool shows a personal link once and asks them to keep it. On a phone,
-selecting a link of 130 characters by hand goes wrong easily, so people expect
-a "Copy" button there. Elm has no package for it; an app uses a port.
+An app can't put text on the clipboard. A page that shows a personal link, an
+invitation or a code wants a "Copy" button next to it: on a phone, selecting
+a long link by hand goes wrong easily. Elm has no package for it; an app uses
+a port.
 
 ### Decision
 

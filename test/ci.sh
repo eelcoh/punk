@@ -189,6 +189,8 @@ run_examples() {
     for patch in bench/agent/reference/punk/*.patch; do
         git apply --check --directory=examples/tutorial/notes-users "$patch"
     done
+    # Functional smoke only: shared-runner timings are not performance evidence.
+    python3 bench/telemetry-noop/run.py --smoke
     # The terminal apps, on ambit's sim terminal: the counter, crossload's
     # library view and the catalog.
     (cd examples/counter/.punk/host && cargo test --locked)

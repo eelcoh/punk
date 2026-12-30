@@ -645,6 +645,8 @@ modules. Its paths are relative to that header. The compiler checks that
 the header matches `punk.toml` (P502). Packages that omit `source-dir`
 put their modules and header next to `punk.toml`. Run
 `punk test test/PackageTest.punk` to test the package through its header.
+`punk test` in an app runs the `expect`s of the app, not those of the
+packages it uses.
 
 A single-file app beside the `my-library/` checkout can declare the package
 with a path relative to the app file.

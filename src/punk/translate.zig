@@ -133,6 +133,8 @@ pub const Resolver = struct {
     in_workspace: bool = false,
     /// False for a build, which gives no warnings (`Reader.building`).
     warnings: bool = true,
+    /// Whether the module's `expect`s are written (`Reader.leave_out_tests`).
+    tests: bool = true,
     /// Whether the translator uses the type checker's arity (#432, ADR
     /// 0021 amendment): off until the amendment's four conditions hold,
     /// except in its own tests.
@@ -3331,7 +3333,7 @@ pub const Emitter = struct {
                         try e.w("}");
                     }
                 },
-                .expect => |b| {
+                .expect => |b| if (if (e.resolver) |r| r.tests else true) {
                     e.test_depth += 1;
                     defer e.test_depth -= 1;
                     try e.w("expect ");

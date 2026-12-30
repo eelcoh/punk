@@ -97,3 +97,28 @@ builds would answer a different comparison and must be identified separately.
 punk API tests, verifies feature selection and executes the response/no-ID/
 no-leak/no-exporter checks. Smoke timings are explicitly marked as such and
 are not performance evidence. CI applies no timing threshold on shared runners.
+
+## Recorded measurement
+
+The [raw report](results/2026-12-30-linux-x86_64.json) was captured on
+2026-12-30 at clean revision `9cc515b64d9a02708df12063b766508830b0f3ae`.
+It used an Intel i3-1115G4, Linux x86-64, Rust 1.97.1, the generated release
+profile (LTO, one codegen unit, abort on panic), CPU 3 affinity and 30 pairs
+per workload. The compiler artifact was reused from the preceding pool-metrics
+validation after verifying identical compiler source trees; its hash is recorded.
+
+| Workload | Feature off, median ns/request | OTEL unset, median ns/request | Median paired change | Paired bootstrap 95% interval |
+| --- | ---: | ---: | ---: | ---: |
+| Plain response | 594.7 | 589.0 | -0.59% | [-1.04%, -0.07%] |
+| One clock call | 625.3 | 622.3 | -0.80% | [-1.20%, +0.38%] |
+
+The control's median absolute deviation was 0.61% and 0.66%, respectively.
+Every response, feature-selection, no-ID, no-leak and no-exporter check passed.
+No slowdown was observed in these two workloads. The negative estimates do
+not establish a telemetry speedup: these are separately linked binaries, and
+small layout and machine effects can change their timing. In particular,
+the upper end of the clock workload's interval still allows a small slowdown.
+This evidence does not establish exactly zero overhead at every host boundary,
+nor substitute for a historical before/after comparison. Acceptance of the
+same-revision control is tracked in the
+[#331 method question](https://github.com/eelcoh/punk/issues/331#issuecomment-8207571471).

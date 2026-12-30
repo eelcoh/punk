@@ -69,7 +69,17 @@ Unique database/role names, ports, service names, containers and owned process
 handles keep simultaneous runs separate; cleanup drops only that run's database
 and role and stops only its own server/QEMU/helper.
 
-Runtime secret verification counters, pool-wait instrumentation and no-op
-benchmark evidence remain separate #331 work. The existing protocol fixtures
-still cover exact fixed 64-bit metric values and negative JSON decoder cases;
-this generated workload adds real host-boundary evidence.
+The host also records [verification outcomes](telemetry-verification.md) and
+[pool checkout durations](telemetry-pools.md), with fixed labels and disabled
+paths tested separately. The existing protocol fixtures still cover exact
+fixed 64-bit metric values and negative JSON decoder cases; this generated
+workload adds real host-boundary evidence.
+
+The [disabled telemetry benchmark](../../../bench/telemetry-noop/README.md)
+compares the real generated request handler with the feature off and with the
+feature enabled but every `OTEL_*` setting unset. Its recorded native run found
+no slowdown in the plain-response and one-clock-call workloads, and verifies
+no exporter thread, IDs or Roc allocation growth. Raw paired timings and the
+measurement limits are committed. This is a same-revision control, not a
+historical comparison or a guarantee for all workloads; the acceptance-method
+question remains tracked in #331.

@@ -184,4 +184,60 @@ git add -A
 git commit -m "Notes: writing needs the API key"
 ```
 
+## Host telemetry
+
+Operators can enable traces and metrics without changing this app's `.punk`
+code. In a server with current generated host wiring (v0.1.13 or newer), add
+this separate section to `punk.toml`:
+
+```toml
+[telemetry]
+otlp = true
+```
+
+Run `punk check --schema` and review the capability change with `punk review`.
+The declaration enables host egress to a deployment-configured collector; it
+does not grant the app an HTTP client. Use the normal `punk build` or `punk run`
+commands, which select the host feature. An older `.punk/host` needs fresh
+generated wiring, preserving reviewed app-specific changes; adding a Cargo
+feature alone is insufficient.
+
+For a collector accepting OTLP/HTTP JSON over public HTTPS, set the host's
+endpoint and service name before running the server:
+
+```sh
+export OTEL_EXPORTER_OTLP_ENDPOINT=https://collector.example.com
+export OTEL_SERVICE_NAME=notes
+punk run
+```
+
+Use the collector's base endpoint: the exporter sends `/v1/traces` and
+`/v1/metrics`. A private or loopback collector also requires the explicit host
+setting `OTEL_ALLOW_PRIVATE_ENDPOINT=true`; metadata addresses are always
+refused. These are host settings, so keep all `OTEL_*` names out of the app's
+`SETTINGS` list and `Config` decoder. Authentication in
+`OTEL_EXPORTER_OTLP_HEADERS` is a deployment secret: use the deployment's
+secret store or a private environment file, and never commit or log it.
+On Hermit, `unikernel.sh` passes these values through the startup secret
+channel; authentication headers must never be on QEMU's boot command line.
+
+An ordinary request now gets a host span and correlated log IDs. A query gets
+a child span identified by its fixed operation and query shape, without SQL
+or parameter values. HTTP and Mongo calls have their own bounded child
+attributes. Probes create neither request spans nor RED samples. Routes stay
+`UNMATCHED`; raw paths, bodies and secrets are excluded from telemetry.
+Continue to log only fixed messages or reviewed non-sensitive facts: telemetry
+cannot make an application's own sensitive log messages safe.
+
+Incoming `traceparent` is strictly validated and linked to a fresh host trace
+by default. A deployment can choose `OTEL_TRACEPARENT_MODE=continue` to retain
+the incoming trace and parent. Export queueing is bounded and does not wait
+on a collector during a request. Unset or empty endpoint starts no exporter
+and adds no collector port grant. The
+[benchmark](https://github.com/eelcoh/punk/tree/main/bench/telemetry-noop)
+records disabled-handler measurements and their limits.
+
+The [server telemetry reference](https://github.com/eelcoh/punk/blob/main/platforms/server/README.md#host-telemetry)
+has the complete deployment settings, privacy rules and host-upgrade notes.
+
 Next: [in a container](container.md), where the key comes from `docker run`.

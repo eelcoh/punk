@@ -145,20 +145,20 @@ test "an expect! test becomes a function, and the app gives the platform the lis
         \\expect! "nothing else"
         \\    Sim.check! "ok" True
     ,
-        \\app [Settings, main, simulations, punk_expects] { pf: platform "server" }
+        \\app [Settings, main, simulations, punk__expects] { pf: platform "server" }
         \\
         \\test_settings = [("KEY", "k")]
         \\
-        \\punk_expect_1! = || {
+        \\punk__expect_1! = || {
         \\    answer = Sim.request!(Http.request(Get, "/"))
         \\    Sim.equal!(200, answer.status)
         \\}
         \\
-        \\punk_expect_2! = || Sim.check!("ok", True)
+        \\punk__expect_2! = || Sim.check!("ok", True)
         \\
         \\simulations = []
         \\
-        \\punk_expects = [{ name: "the answer is 200", settings: test_settings, run!: punk_expect_1! }, { name: "nothing else", settings: test_settings, run!: punk_expect_2! }]
+        \\punk__expects = [{ name: "the answer is 200", settings: test_settings, run!: punk__expect_1! }, { name: "nothing else", settings: test_settings, run!: punk__expect_2! }]
         \\
     );
 }
@@ -190,13 +190,13 @@ test "a server app gives the platform its simulations, an empty list when it has
         \\
         \\x = 1
     ,
-        \\app [Settings, main, simulations, punk_expects] { pf: platform "server" }
+        \\app [Settings, main, simulations, punk__expects] { pf: platform "server" }
         \\
         \\x = 1
         \\
         \\simulations = []
         \\
-        \\punk_expects = []
+        \\punk__expects = []
         \\
     );
     try check(
@@ -204,11 +204,11 @@ test "a server app gives the platform its simulations, an empty list when it has
         \\
         \\simulations = []
     ,
-        \\app [Settings, main, simulations, punk_expects] { pf: platform "../platforms/server/main.roc" }
+        \\app [Settings, main, simulations, punk__expects] { pf: platform "../platforms/server/main.roc" }
         \\
         \\simulations = []
         \\
-        \\punk_expects = []
+        \\punk__expects = []
         \\
     );
     // Not for the other platforms.
@@ -505,25 +505,25 @@ test "fold: block form with one and with more accumulators" {
     ,
         \\som = |xs| List.fold(xs, 0, |total, x| total + x)
         \\
-        \\max_index = |xs| List.fold(List.rev(xs), { best_i: 0, best_x: 0 }, |punk_fold1, (i, x)| {
-        \\    { best_x, .. } = punk_fold1
+        \\max_index = |xs| List.fold(List.rev(xs), { best_i: 0, best_x: 0 }, |punk__fold1, (i, x)| {
+        \\    { best_x, .. } = punk__fold1
         \\    if x > best_x {
-        \\        { ..punk_fold1, best_i: i, best_x: x }
+        \\        { ..punk__fold1, best_i: i, best_x: x }
         \\    } else {
-        \\        punk_fold1
+        \\        punk__fold1
         \\    }
         \\})
         \\
         \\run = |instrs| {
-        \\    result = List.fold(instrs, { on: True, total: 0 }, |punk_fold2, instr| {
-        \\        { on, total, .. } = punk_fold2
+        \\    result = List.fold(instrs, { on: True, total: 0 }, |punk__fold2, instr| {
+        \\        { on, total, .. } = punk__fold2
         \\        match instr {
-        \\            Do => { ..punk_fold2, on: True }
-        \\            Dont => { ..punk_fold2, on: False }
+        \\            Do => { ..punk__fold2, on: True }
+        \\            Dont => { ..punk__fold2, on: False }
         \\            Mul(a, b) => if on {
-        \\                { ..punk_fold2, total: total + a * b }
+        \\                { ..punk__fold2, total: total + a * b }
         \\            } else {
-        \\                punk_fold2
+        \\                punk__fold2
         \\            }
         \\        }
         \\    })
@@ -632,9 +632,9 @@ test "operators" {
         \\d = first.concat(second)
         \\e = f(-1)
         \\g = x - 1
-        \\h = List.from_iter(Iter.keep_if(1..=(n // 2), |k| punk_int_rem(n, k) == 0))
+        \\h = List.from_iter(Iter.keep_if(1..=(n // 2), |k| punk__int_rem(n, k) == 0))
         \\
-        \\punk_int_rem = |punk_1, punk_2| if punk_2 < 0 and punk_2 + 1 == 0 { 0 } else { punk_1 % punk_2 }
+        \\punk__int_rem = |punk_1, punk_2| if punk_2 < 0 and punk_2 + 1 == 0 { 0 } else { punk_1 % punk_2 }
         \\
     );
 }
@@ -1542,13 +1542,13 @@ test "Elm names: renames, helpers and types" {
         \\    Tuple.second p
     ,
         \\big : List(I64) -> [Just(I64), Nothing]
-        \\big = |xs| punk_list_head(List.keep_if(xs, |n| n > 2))
+        \\big = |xs| punk__list_head(List.keep_if(xs, |n| n > 2))
         \\
         \\firsts = |ps| List.map(ps, (|punk_1| punk_1.0))
         \\
         \\second = |p| p.1
         \\
-        \\punk_list_head = |punk_2| match List.first(punk_2) { Ok(punk_3) => Just(punk_3), Err(_) => Nothing }
+        \\punk__list_head = |punk_2| match List.first(punk_2) { Ok(punk_3) => Just(punk_3), Err(_) => Nothing }
         \\
     );
 }
@@ -1590,15 +1590,15 @@ test "String.compare translates to byte-wise UTF-8 comparison helper" {
         \\less = String.compare "a"
         \\sorted = List.sortWith String.compare ["b", "a"]
     ,
-        \\cmp = punk_string_compare("a", "b")
-        \\less = |punk_1| punk_string_compare("a", punk_1)
-        \\sorted = punk_list_sort_with(punk_string_compare, ["b", "a"])
+        \\cmp = punk__string_compare("a", "b")
+        \\less = |punk_1| punk__string_compare("a", punk_1)
+        \\sorted = punk__list_sort_with(punk__string_compare, ["b", "a"])
         \\
-        \\punk_string_compare = |punk_2, punk_3| punk_string_compare_bytes(Str.to_utf8(punk_2), Str.to_utf8(punk_3), 0)
+        \\punk__string_compare = |punk_2, punk_3| punk__string_compare_bytes(Str.to_utf8(punk_2), Str.to_utf8(punk_3), 0)
         \\
-        \\punk_string_compare_bytes = |punk_4, punk_5, punk_6| match (List.get(punk_4, punk_6), List.get(punk_5, punk_6)) { (Ok(punk_7), Ok(punk_8)) => if punk_7 < punk_8 { LT } else if punk_7 > punk_8 { GT } else { punk_string_compare_bytes(punk_4, punk_5, punk_6 + 1) }, (Err(_), Ok(_)) => LT, (Ok(_), Err(_)) => GT, (Err(_), Err(_)) => EQ }
+        \\punk__string_compare_bytes = |punk_4, punk_5, punk_6| match (List.get(punk_4, punk_6), List.get(punk_5, punk_6)) { (Ok(punk_7), Ok(punk_8)) => if punk_7 < punk_8 { LT } else if punk_7 > punk_8 { GT } else { punk__string_compare_bytes(punk_4, punk_5, punk_6 + 1) }, (Err(_), Ok(_)) => LT, (Ok(_), Err(_)) => GT, (Err(_), Err(_)) => EQ }
         \\
-        \\punk_list_sort_with = |punk_9, punk_10| List.sort_with(punk_10, |punk_11, punk_12| match punk_9(punk_11, punk_12) { LT => Before, EQ => Same, GT => After })
+        \\punk__list_sort_with = |punk_9, punk_10| List.sort_with(punk_10, |punk_11, punk_12| match punk_9(punk_11, punk_12) { LT => Before, EQ => Same, GT => After })
         \\
     );
 }
@@ -1613,18 +1613,18 @@ test "ADR 0035 step 1: Elm filter/take names and Float-capable sort/sortBy" {
         \\
     ,
         \\a = Set.keep_if(xs, is_odd)
-        \\b = punk_dict_filter(|k, v| v > 0, d)
-        \\c = punk_iter_take(3, Iter.keep_if(it, is_odd))
-        \\e = punk_list_sort(floats)
-        \\f = punk_list_sort_by(|x| x.score, items)
+        \\b = punk__dict_filter(|k, v| v > 0, d)
+        \\c = punk__iter_take(3, Iter.keep_if(it, is_odd))
+        \\e = punk__list_sort(floats)
+        \\f = punk__list_sort_by(|x| x.score, items)
         \\
-        \\punk_dict_filter = |punk_1, punk_2| Dict.keep_if(punk_2, |(punk_3, punk_4)| punk_1(punk_3, punk_4))
+        \\punk__dict_filter = |punk_1, punk_2| Dict.keep_if(punk_2, |(punk_3, punk_4)| punk_1(punk_3, punk_4))
         \\
-        \\punk_iter_take = |punk_5, punk_6| if punk_5 <= 0 { Iter.take_first(punk_6, 0) } else { Iter.take_first(punk_6, punk_5.to_u64_wrap()) }
+        \\punk__iter_take = |punk_5, punk_6| if punk_5 <= 0 { Iter.take_first(punk_6, 0) } else { Iter.take_first(punk_6, punk_5.to_u64_wrap()) }
         \\
-        \\punk_list_sort = |punk_7| List.sort_with(punk_7, |punk_8, punk_9| if punk_8 < punk_9 { Before } else if punk_8 > punk_9 { After } else { Same })
+        \\punk__list_sort = |punk_7| List.sort_with(punk_7, |punk_8, punk_9| if punk_8 < punk_9 { Before } else if punk_8 > punk_9 { After } else { Same })
         \\
-        \\punk_list_sort_by = |punk_10, punk_11| List.sort_with(punk_11, |punk_12, punk_13| match (punk_10(punk_12), punk_10(punk_13)) { (punk_14, punk_15) => if punk_14 < punk_15 { Before } else if punk_14 > punk_15 { After } else { Same } })
+        \\punk__list_sort_by = |punk_10, punk_11| List.sort_with(punk_11, |punk_12, punk_13| match (punk_10(punk_12), punk_10(punk_13)) { (punk_14, punk_15) => if punk_14 < punk_15 { Before } else if punk_14 > punk_15 { After } else { Same } })
         \\
     );
 }
@@ -2056,45 +2056,45 @@ test "numbers: division traps on zero and MIN // -1 while remainder guards MIN %
         \\
     );
     try check("a = (x + 1) % 2 == 0\n",
-        \\a = punk_int_rem(x + 1, 2) == 0
+        \\a = punk__int_rem(x + 1, 2) == 0
         \\
-        \\punk_int_rem = |punk_1, punk_2| if punk_2 < 0 and punk_2 + 1 == 0 { 0 } else { punk_1 % punk_2 }
+        \\punk__int_rem = |punk_1, punk_2| if punk_2 < 0 and punk_2 + 1 == 0 { 0 } else { punk_1 % punk_2 }
         \\
     );
     try check("a = modBy 3 x\nb = List.map (remainderBy 2) xs\n",
-        \\a = punk_mod_by(3, x)
-        \\b = List.map(xs, |punk_1| punk_remainder_by(2, punk_1))
+        \\a = punk__mod_by(3, x)
+        \\b = List.map(xs, |punk_1| punk__remainder_by(2, punk_1))
         \\
-        \\punk_mod_by = |punk_2, punk_3| if punk_2 < 0 and punk_2 + 1 == 0 { 0 } else { if punk_3 % punk_2 != 0 and (punk_3 % punk_2 < 0) != (punk_2 < 0) { punk_3 % punk_2 + punk_2 } else { punk_3 % punk_2 } }
+        \\punk__mod_by = |punk_2, punk_3| if punk_2 < 0 and punk_2 + 1 == 0 { 0 } else { if punk_3 % punk_2 != 0 and (punk_3 % punk_2 < 0) != (punk_2 < 0) { punk_3 % punk_2 + punk_2 } else { punk_3 % punk_2 } }
         \\
-        \\punk_remainder_by = |punk_4, punk_5| if punk_4 < 0 and punk_4 + 1 == 0 { 0 } else { punk_5 % punk_4 }
+        \\punk__remainder_by = |punk_4, punk_5| if punk_4 < 0 and punk_4 + 1 == 0 { 0 } else { punk_5 % punk_4 }
         \\
     );
     try check("a = String.repeat n \"x\"\nb = List.take n xs\nc = List.drop n xs\n",
-        \\a = punk_string_repeat(n, "x")
-        \\b = punk_list_take(n, xs)
-        \\c = punk_list_drop(n, xs)
+        \\a = punk__string_repeat(n, "x")
+        \\b = punk__list_take(n, xs)
+        \\c = punk__list_drop(n, xs)
         \\
-        \\punk_string_repeat = |punk_1, punk_2| if punk_1 <= 0 { "" } else { Str.repeat(punk_2, punk_1.to_u64_wrap()) }
+        \\punk__string_repeat = |punk_1, punk_2| if punk_1 <= 0 { "" } else { Str.repeat(punk_2, punk_1.to_u64_wrap()) }
         \\
-        \\punk_list_take = |punk_3, punk_4| if punk_3 <= 0 { [] } else { List.take_first(punk_4, punk_3.to_u64_wrap()) }
+        \\punk__list_take = |punk_3, punk_4| if punk_3 <= 0 { [] } else { List.take_first(punk_4, punk_3.to_u64_wrap()) }
         \\
-        \\punk_list_drop = |punk_5, punk_6| if punk_5 <= 0 { punk_6 } else { List.drop_first(punk_6, punk_5.to_u64_wrap()) }
+        \\punk__list_drop = |punk_5, punk_6| if punk_5 <= 0 { punk_6 } else { List.drop_first(punk_6, punk_5.to_u64_wrap()) }
         \\
     );
 }
 
 test "numbers: checked integer helpers accept pipelines and partial application" {
     try check("subtractFee = Int.checkedSub fee\nperPerson total = total |> Int.checkedDiv people\nleftover total = total |> Int.checkedRem people\n",
-        \\subtract_fee = |punk_1| punk_int_checked_sub(fee, punk_1)
-        \\per_person = |total| punk_int_checked_div(people, total)
-        \\leftover = |total| punk_int_checked_rem(people, total)
+        \\subtract_fee = |punk_1| punk__int_checked_sub(fee, punk_1)
+        \\per_person = |total| punk__int_checked_div(people, total)
+        \\leftover = |total| punk__int_checked_rem(people, total)
         \\
-        \\punk_int_checked_sub = |punk_2, punk_3| I64.minus_try(punk_3, punk_2)
+        \\punk__int_checked_sub = |punk_2, punk_3| I64.minus_try(punk_3, punk_2)
         \\
-        \\punk_int_checked_div = |punk_4, punk_5| I64.div_try(punk_5, punk_4)
+        \\punk__int_checked_div = |punk_4, punk_5| I64.div_try(punk_5, punk_4)
         \\
-        \\punk_int_checked_rem = |punk_6, punk_7| if punk_6 == 0 { Err(DivByZero) } else if punk_6 == -1 { Ok(0) } else { Ok(I64.rem_by(punk_7, punk_6)) }
+        \\punk__int_checked_rem = |punk_6, punk_7| if punk_6 == 0 { Err(DivByZero) } else if punk_6 == -1 { Ok(0) } else { Ok(I64.rem_by(punk_7, punk_6)) }
         \\
     );
 }
@@ -2111,30 +2111,30 @@ test "numbers: bounded widths, shifts, and exact conversions" {
         \\h = toInt z
         \\
     ,
-        \\a = punk_u64_checked_add(1, 100)
-        \\b = punk_i8_checked_rem(-1, I8.lowest)
-        \\c = punk_u8_checked_rem(2, U8.lowest)
-        \\d = punk_i8_checked_shift_left(7, 1)
-        \\e = punk_u64_shift_right_zf(1, 1)
-        \\f = punk_u64_checked_to_i64(x)
-        \\g = punk_f64_to_i64(y)
-        \\h = punk_to_int(z)
+        \\a = punk__u64_checked_add(1, 100)
+        \\b = punk__i8_checked_rem(-1, I8.lowest)
+        \\c = punk__u8_checked_rem(2, U8.lowest)
+        \\d = punk__i8_checked_shift_left(7, 1)
+        \\e = punk__u64_shift_right_zf(1, 1)
+        \\f = punk__u64_checked_to_i64(x)
+        \\g = punk__f64_to_i64(y)
+        \\h = punk__to_int(z)
         \\
-        \\punk_u64_checked_add = |punk_1, punk_2| U64.plus_try(punk_2, punk_1)
+        \\punk__u64_checked_add = |punk_1, punk_2| U64.plus_try(punk_2, punk_1)
         \\
-        \\punk_i8_checked_rem = |punk_3, punk_4| if punk_3 == 0 { Err(DivByZero) } else if punk_3 == -1 { Ok(0) } else { Ok(I8.rem_by(punk_4, punk_3)) }
+        \\punk__i8_checked_rem = |punk_3, punk_4| if punk_3 == 0 { Err(DivByZero) } else if punk_3 == -1 { Ok(0) } else { Ok(I8.rem_by(punk_4, punk_3)) }
         \\
-        \\punk_u8_checked_rem = |punk_5, punk_6| if punk_5 == 0 { Err(DivByZero) } else { Ok(U8.rem_by(punk_6, punk_5)) }
+        \\punk__u8_checked_rem = |punk_5, punk_6| if punk_5 == 0 { Err(DivByZero) } else { Ok(U8.rem_by(punk_6, punk_5)) }
         \\
-        \\punk_i8_checked_shift_left = |punk_7, punk_8| if punk_7 >= 8 { Err(OutOfRange) } else { match I8.shl_wrap(punk_8, punk_7) { punk_9 => if I8.shr_wrap(punk_9, punk_7) != punk_8 { Err(Overflow) } else { Ok(punk_9) } } }
+        \\punk__i8_checked_shift_left = |punk_7, punk_8| if punk_7 >= 8 { Err(OutOfRange) } else { match I8.shl_wrap(punk_8, punk_7) { punk_9 => if I8.shr_wrap(punk_9, punk_7) != punk_8 { Err(Overflow) } else { Ok(punk_9) } } }
         \\
-        \\punk_u64_shift_right_zf = |punk_10, punk_11| if punk_10 >= 64 { crash "shift count out of range" } else { U64.shr_zf_wrap(punk_11, punk_10) }
+        \\punk__u64_shift_right_zf = |punk_10, punk_11| if punk_10 >= 64 { crash "shift count out of range" } else { U64.shr_zf_wrap(punk_11, punk_10) }
         \\
-        \\punk_u64_checked_to_i64 = |punk_12| U64.to_i64_try(punk_12)
+        \\punk__u64_checked_to_i64 = |punk_12| U64.to_i64_try(punk_12)
         \\
-        \\punk_f64_to_i64 = |punk_13| if F64.is_finite(punk_13) { match F64.to_i64_try(punk_13) { Ok(punk_14) => if I64.to_f64(punk_14) == punk_13 { punk_14 } else { crash "float conversion out of range or not an integer" }, Err(_) => crash "float conversion out of range or not an integer" } } else { crash "float conversion out of range or not an integer" }
+        \\punk__f64_to_i64 = |punk_13| if F64.is_finite(punk_13) { match F64.to_i64_try(punk_13) { Ok(punk_14) => if I64.to_f64(punk_14) == punk_13 { punk_14 } else { crash "float conversion out of range or not an integer" }, Err(_) => crash "float conversion out of range or not an integer" } } else { crash "float conversion out of range or not an integer" }
         \\
-        \\punk_to_int = |punk_15| match U64.to_i64_try(punk_15) { Ok(punk_16) => punk_16, Err(_) => crash "integer conversion out of range" }
+        \\punk__to_int = |punk_15| match U64.to_i64_try(punk_15) { Ok(punk_16) => punk_16, Err(_) => crash "integer conversion out of range" }
         \\
     );
 }
@@ -5118,7 +5118,7 @@ test "capabilities: the app's platform and packages in punk.toml" {
     try std.testing.expect(!try mod.isAppAt(a, "app/Other.punk", other, reader));
     // It translates as an app, and the check of punk.toml still holds.
     const out = try mod.toRocWith(a, "app/Notes.punk", app, reader);
-    try std.testing.expect(std.mem.find(u8, out, "\napp [Settings, main, simulations, punk_expects] { pf: platform \"server\", json: \"json\", tokens: ") != null);
+    try std.testing.expect(std.mem.find(u8, out, "\napp [Settings, main, simulations, punk__expects] { pf: platform \"server\", json: \"json\", tokens: ") != null);
     const no_clock = Files{ .entries = &.{.{ "app/punk.toml", "[app]\nplatform = \"server\"\nmain = \"Notes.punk\"\n" }} };
     try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/Notes.punk", app, .{ .ctx = @ptrCast(@constCast(&no_clock)), .read = Files.read }));
     try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "app/Notes.punk")).?, "app/Notes.punk:11:5: P501: Clock.now!") != null);
@@ -8273,7 +8273,7 @@ test "constraints: custom type compare, Basics.compare, and P106 for isEq/toHash
     try std.testing.expect(std.mem.find(u8, version_roc, "is_lte = |punk_13, punk_14| match compare(punk_13, punk_14) { GT => False, _ => True }") != null);
     try std.testing.expect(std.mem.find(u8, version_roc, "is_gt = |punk_15, punk_16| match compare(punk_15, punk_16) { GT => True, _ => False }") != null);
     try std.testing.expect(std.mem.find(u8, version_roc, "is_gte = |punk_17, punk_18| match compare(punk_17, punk_18) { LT => False, _ => True }") != null);
-    try std.testing.expect(std.mem.find(u8, version_roc, "punk_compare(major_a, major_b)") != null);
+    try std.testing.expect(std.mem.find(u8, version_roc, "punk__compare(major_a, major_b)") != null);
 
     // Non-own custom type in a module also gets comparison methods when compare is exposed.
     const priority_src =
@@ -8758,7 +8758,31 @@ test "translator templates have no hard-coded binder names outside Emitter.fresh
             }
         }
 
+        /// No name the translator writes starts with `punk_` and a letter:
+        /// `punkCompare` in a program becomes such a name (#636). Comments
+        /// may name one.
+        fn checkPrefix(roc_or_zig: []const u8) !void {
+            var lines = std.mem.splitScalar(u8, roc_or_zig, '\n');
+            while (lines.next()) |line| {
+                if (std.mem.startsWith(u8, std.mem.trimStart(u8, line, " "), "//")) continue;
+                var at: usize = 0;
+                while (std.mem.findPos(u8, line, at, "punk_")) |i| : (at = i + 5) {
+                    if (i + 5 >= line.len or !std.ascii.isLower(line[i + 5])) continue;
+                    // `m.punk_len` is a field of the translator, not text.
+                    if (std.mem.countScalar(u8, line[0..i], '"') % 2 == 0) continue;
+                    std.debug.print("a program can make this name (use elm.helper_prefix): {s}\n", .{line});
+                    return error.TestUnexpectedResult;
+                }
+            }
+        }
+
         fn checkHelper(h: elm.Helper) !void {
+            try std.testing.expect(std.mem.startsWith(u8, h.name, elm.helper_prefix));
+            for ([_][]const u8{ h.def, h.tmpl orelse "" }) |roc| {
+                const quoted = try std.mem.concat(std.testing.allocator, u8, &.{ "\"", roc });
+                defer std.testing.allocator.free(quoted);
+                try checkPrefix(quoted);
+            }
             if (h.def.len > 0) {
                 try std.testing.expect(std.mem.startsWith(u8, h.def, h.name));
                 try std.testing.expect(std.mem.startsWith(u8, h.def[h.name.len..], " = "));
@@ -8818,6 +8842,7 @@ test "translator templates have no hard-coded binder names outside Emitter.fresh
     for (num_named) |h| try Check.checkHelper(h);
     for (num_widths) |h| try Check.checkHelper(h);
 
+    for ([_][]const u8{ @embedFile("translate.zig"), @embedFile("query.zig"), @embedFile("elm.zig"), @embedFile("numbers.zig") }) |src| try Check.checkPrefix(src);
     try Check.checkSourceStrings("src/punk/translate.zig", @embedFile("translate.zig"), 1);
     try Check.checkSourceStrings("src/punk/query.zig", @embedFile("query.zig"), 0);
 }

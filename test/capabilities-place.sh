@@ -39,7 +39,7 @@ cmp -s "$work/uses.txt" "$work/uses-module.txt" || { diff "$work/uses.txt" "$wor
 mv .punk/capabilities.json src/capabilities.json
 "$punk" check --json src/Main.punk > "$work/old.json" 2>&1 || true
 grep -q '"code": "P603"' "$work/old.json" || { cat "$work/old.json" >&2; fail "no P603 warning for the old place"; }
-grep -q punk_p603 "$work/old.json" && fail "the compiler's raw warning about punk_p603 reached the user"
+grep -q punk__p603 "$work/old.json" && fail "the compiler's raw warning about punk__p603 reached the user"
 grep -q '"errors": 0' "$work/old.json" || { cat "$work/old.json" >&2; fail "the old place is an error"; }
 
 # Both places: an error.

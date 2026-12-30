@@ -1008,4 +1008,29 @@ main! _ =
     Stdout.line! (String.fromInt (firstOf [ 2 ]))
 PUNK
 
+# 6. A camelCase name such as `punkListHead` becomes `punk_list_head` in Roc;
+#    the translator's helpers are called `punk__list_head` (#636). The module
+#    of case 2 uses every wrapper: next to each helper it got, a definition
+#    with the helper's name in camelCase must be just another name.
+mkdir -p "$work/roc"
+(cd "$work/all_letters_and_wrappers" && PUNK_DUMP_ROC="$work/roc" "$punk" check --no-cache src/Main.punk > "$work/out" 2>&1) || {
+    cat "$work/out" >&2
+    fail "could not write the Roc of all_letters_and_wrappers"
+}
+cat "$work"/roc/* | sed -nE 's/^punk__([a-z0-9_]+) = .*/\1/p' | sort -u > "$work/helpers"
+# Every helper of elm.zig is there, so a new one gets its case here.
+sed -nE 's/.*define\("([a-z0-9_]+)".*/\1/p' src/punk/elm.zig | sort -u > "$work/defined"
+missing=$(comm -23 "$work/defined" "$work/helpers")
+[ -z "$missing" ] || fail "case 2 doesn't use these helpers: $missing"
+{
+    cat "$work/all_letters_and_wrappers/src/Main.punk"
+    camel=$(sed -E 's/^/_/; s/_([a-z0-9])/\U\1/g' "$work/helpers")
+    # A fold with two accumulators keeps them in a record named by the translator.
+    printf '\n\ncountAndSum : List Int -> { size : Int, total : Int }\ncountAndSum nums =\n    fold num in nums into size = 0, total = 0\n        { size = size + 1, total = total + num + punkFold1 }\n\n\nexpect (countAndSum [ 2, 3 ]).total == 7\n'
+    for name in $camel Fold1; do
+        printf '\n\npunk%s : Int\npunk%s =\n    1\n\n\nexpect punk%s == 1\n' "$name" "$name" "$name"
+    done
+} > "$work/camel.punk"
+check_clean camel_case_helpers < "$work/camel.punk"
+
 echo "fresh-names.sh: ok"

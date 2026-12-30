@@ -967,6 +967,9 @@ queries, bodies, headers, credentials or error messages. Their fresh host-owned
 silently drops an app's own plain `traceparent`/`tracestate`/`baggage` headers
 and refuses them as secret headers, including with export disabled, so app code
 cannot forward baggage or override host context.
+Hosted `Secret.verifyHmacSha256!` counts accepted/rejected outcomes in
+`punk.secret.verifications`, without secret spans, names or values. Pure
+comparisons with `Secret.matches`, signing and secret reads are not counted.
 Remaining telemetry acceptance work follows in #331.
 
 The generated report includes `[limits]`. The server can reduce ambit's

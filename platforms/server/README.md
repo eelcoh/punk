@@ -774,7 +774,11 @@ with fixed operation labels and no collection/filter/document data. Outbound
 HTTP calls produce children with a bounded method, an allowed origin host/port,
 the response status when present, and fixed failure categories. Their fresh
 `traceparent` reaches the peer; app context headers cannot override it. See
-[HTTP telemetry](host/telemetry-outbound.md). Remaining acceptance work follows in
+[HTTP telemetry](host/telemetry-outbound.md). Hosted `Secret.verifyHmacSha256!`
+checks increment `punk.secret.verifications` with only an `outcome` attribute
+(`accepted` or `rejected`), without secret spans, names or values. Pure
+`Secret.matches`, signing and secret reads are not counted; see
+[verification metrics](host/telemetry-verification.md). Remaining acceptance work follows in
 [#331](https://github.com/eelcoh/punk/issues/331).
 Hosts from before v0.1.13 need a fresh `.punk/host` from `punk new`, preserving
 reviewed app-specific changes; adding a Cargo feature to an old host is not

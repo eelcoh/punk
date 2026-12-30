@@ -3,7 +3,7 @@ use super::Runtime;
 use crate::Request;
 use crate::telemetry_config::ParentMode;
 use ambit_caps::Random;
-use punk_server_telemetry::metrics::RequestFailure;
+use punk_server_telemetry::metrics::{RequestFailure, VerificationOutcome};
 use punk_server_telemetry::{
     Context, Failure, Method, Operation, SpanId, StatusCode, TraceId, TraceParent,
 };
@@ -33,6 +33,19 @@ impl Ingress {
             parent_mode: runtime.parent_mode(),
         }))
     }
+    /// Outcome only: no secret, setting name, message, MAC or span is accepted.
+    /// A disabled app returns before touching recorder state or a clock.
+    pub(crate) fn verification(&self, accepted: bool) {
+        let Some(active) = &self.0 else {
+            return;
+        };
+        active.recorder.verification(if accepted {
+            VerificationOutcome::Accepted
+        } else {
+            VerificationOutcome::Rejected
+        });
+    }
+
     pub(crate) fn begin(&self, request: &Request, random: &dyn Random) -> Option<Scope> {
         // No header lookup/parsing, IDs, allocation or clock read when disabled.
         let active = self.0.as_ref()?;

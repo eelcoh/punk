@@ -123,4 +123,7 @@ HTTP calls also get child spans and a fresh host-owned `traceparent`, without
 URL paths, queries, payloads, headers or credentials in OTLP. Do not copy incoming
 context headers into outbound requests: plain context headers are removed and
 secret context headers are refused even with export disabled. Remaining
-acceptance work follows in #331; do not build telemetry into endpoints.
+acceptance work follows in #331. Hosted `Secret.verifyHmacSha256!` calls already
+count accepted/rejected outcomes without secret spans or identifying labels.
+Pure `Secret.matches`, signing and secret reads are not counted. Do not build
+telemetry into endpoints.

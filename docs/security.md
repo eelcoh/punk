@@ -345,6 +345,10 @@ program, exfiltrate data.
     They never contain URL paths, queries, bodies, headers or error messages.
     App context headers cannot override the host's fresh `traceparent`;
     `tracestate` and `baggage` are dropped, including with export disabled.
+    Hosted HMAC verification increments only an accepted/rejected outcome
+    counter, with no secret spans, names or values. Pure `Secret.matches`,
+    signing and secret reads are not counted; see
+    [verification metrics](../platforms/server/host/telemetry-verification.md).
     See [ADR 0031](adr/0031-host-level-opentelemetry.md).
   - `punk check --schema` records `[limits]` in `capabilities.json`. The host
     checks `request-body` before calling the handler, applies

@@ -1103,7 +1103,7 @@ not a tab stop and cannot receive selection or navigation events.
 
 | Attribute | Browser | TUI |
 | --- | --- | --- |
-| `Input.pressed True/False` on `Input.button` | `aria-pressed="true"/"false"` on the real button | `[x] ` / `[ ] ` before its ordinary label |
+| `Input.pressed True/False` on `Input.button` | `aria-pressed="true"/"false"` on the real button | `[on] ` / `[off] ` before its ordinary label |
 | `Region.current` on a link | `aria-current="step"` on its real anchor | `> ` before its ordinary label |
 | No corresponding attribute | Remove the state property; ordinary button/link | No state marker |
 
@@ -1112,12 +1112,19 @@ exclusive radio selection. It neither creates a handler nor toggles the
 model; `onPress = Nothing` stays inactive and the model still supplies the
 state. Keep the accessible button name stable across toggle states, following
 [WAI's button pattern](https://www.w3.org/WAI/ARIA/apg/patterns/button/).
-The first version has no mixed/tri-state value.
+The first version has no mixed/tri-state value. The terminal keeps the
+button's ordinary focus/frame behavior and uses word markers so a toggle
+button is distinct from a checkbox's `[x]`/`[ ]`. Reserve the width of the
+longer marker (including its gap) for both states so its label does not shift.
 
 `current` is the fixed step token specified by the Direction, not arbitrary
 `aria-current` strings or `aria-selected`. An app puts it on only one link in
 a logical step set and removes it when the current step changes. It adds no
 navigation, URL permission, focus movement or automatic collection inference.
+The module placement is deliberate: `Input` owns attributes that describe
+an input control's state, hence `Input.pressed`; `Region` owns a location's
+structural or navigational meaning, hence the current step. `Region.current`
+is our closed extension, not an elm-ui function or a new general Link module.
 Link URL authorization remains unchanged. This distinction follows
 [WAI-ARIA 1.2's current-state definition](https://www.w3.org/TR/wai-aria-1.2/#aria-current).
 
@@ -1135,7 +1142,7 @@ still fail frame validation. There is no generic role/attribute setter.
 | `navigation` | `role="navigation"` on a layout container | Ordinary content/layout |
 | `aside` | `role="complementary"` on a layout container | Ordinary content/layout |
 | `footer` | `role="contentinfo"` on a layout container | Ordinary content/layout |
-| `heading n` | `role="heading"` and `aria-level` 1–6 | Bold content, unchanged spacing |
+| `heading n` | `role="heading"` and `aria-level` 1–6 | Bold where supported, otherwise plain; unchanged spacing |
 | `description text` | Plain-text `aria-label`, as in elm-ui | Ordinary visible content; no extra focus target |
 
 These roles annotate existing `el`, row, column, wrapped-row or paragraph
@@ -1174,8 +1181,11 @@ The toggle and current-step markers above are visible with `NO_COLOR` and
 without colour or an application's custom styling. Include marker width in
 layout/clipping, preserve labels, and handle narrow screens and wide Unicode
 characters under the existing cell-grid rules. Region roles add no tab stops;
-headings/landmarks keep their ordinary content. This does not claim terminal
-screen-reader support beyond the existing text output.
+headings/landmarks keep their ordinary content. `NO_COLOR` preserves bold
+where the terminal supports it; a terminal without bold shows headings as
+plain text with the same content and layout. The text markers remain visible
+regardless of bold support. This does not claim terminal screen-reader
+support beyond the existing text output.
 
 #### Shared format and bounds
 
@@ -1194,12 +1204,31 @@ labels and names. Duplicate state properties have deterministic last-wins
 semantics; a group has only one selected-index field. Reject unknown or
 malformed wire data with the existing error view, without crashing the host.
 
-Bump the major format version from today's 4 to 5 (or the next free major if
-another accepted change lands first). Old hosts must reject the new frame;
-they must not silently erase accessible state or treat each option as a plain
-button. Test mismatched versions as well as well-formed old/new frames. No
-CSP relaxation, egress declaration, clipboard/storage operation or OS grant
-is needed.
+Each implementation ticket introducing its new node/attribute codes takes
+its own major frame-version bump: from today's 4 to 5 for #646, then 5 to 6
+for #647 (use the next free majors if another accepted change lands first).
+The second ticket does not reuse the first ticket's version, even if they
+ship in one release. This removes a same-release scheduling dependency. Old
+hosts must reject the new frame rather than silently erase accessible state
+or treat each option as a plain button.
+
+Every such implementation PR must also set the minimum host release in
+`src/punk/project_cli.zig` to the first release shipping its new format, and
+add a too-old-host regression. The current code separates server
+`oldest_host` from UI `oldest_tui_host`; raise the UI floor as needed, without
+raising the server floor for a UI-only change. The browser's bundled/prebuilt
+Wasm host, module copies and DOM shim must likewise be packaged with the
+matching format. At the audit revision both native floors are v0.1.13, which
+is still unreleased; do not assume that is still the next release when
+implementation starts.
+
+If #647 ships after the release containing #646, it raises the UI host floor
+again to its own release. If both first ship in the same release, their
+format majors are still distinct but the minimum shipping release can be
+the same. Test old native hosts failing with the upgrade instruction before
+execution, matching browser bundles, and mismatched frames failing with the
+existing error view. No CSP relaxation, egress declaration, clipboard/storage
+operation or OS grant is needed.
 
 ### Consequences
 
@@ -1237,7 +1266,8 @@ compiler/reference files under concurrent review.
    names and visible no-colour markers. Fixtures cover true/false/absent
    state, inactive buttons, multiple landmarks, dynamic heading levels,
    conflicting/inapplicable attributes, hostile text and focus preservation.
-3. **Release acceptance shared by both tickets:** version mismatch/malformed-frame and
+3. **Release acceptance shared by both tickets:** separate format bumps and
+   minimum UI-host release checks as specified above; version mismatch/malformed-frame and
    existing frame-limit tests; compiler tables, module copies and docs drift
    checks; browser accessibility-tree role/name/checked/current assertions;
    keyboard-only and terminal snapshots, including `NO_COLOR`, narrow cells

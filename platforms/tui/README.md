@@ -78,7 +78,7 @@ asks again after every update, so the model decides what the app listens to.
 | `Command` | host commands of the embedding program ([ADR 0028](../../docs/adr/0028-tui-host-commands-and-jobs.md)): `Command.define name encode decode`, `Command.run command arg toMsg` (`Result reply Command.Error`); jobs with `Command.job name encode progress done`, `Command.start key job arg toMsg` (`Progress p` any number of times, then one `Done (Result done Command.Error)`) and `Command.cancel key`; `Command.Error` is `Failed why`, `BadReply why` or `Cancelled` |
 | `Clock` | `Clock.now toMsg` (a `Cmd`: milliseconds since 1970), `Clock.every ms toMsg` (a `Sub`: the time, every `ms` milliseconds) |
 | `Time` | elm/time, shared with the browser (`platforms/ui/time`): `Time.here toMsg` (the zone, with its changes from 1970 to 2100; the program gives it with `App::with_zone`, which `punk new tui` reads from `TZ` or `/etc/localtime`, else UTC), `Time.utc`, `Time.customZone`, `toYear`/`toMonth`/`toDay`/`toWeekday`/`toHour`/`toMinute`/`toSecond`/`toMillis zone posix`, `millisToPosix`, `posixToMillis` |
-| `Element`, `Font`, `Background`, `Border`, `Events`, `Input` | elm-ui's API ([ADR 0027](../../docs/adr/0027-shared-element-ui-layer.md)): `el`, `row`, `column`, `paragraph`, `table`, `indexedTable`, `text`, `none`, `map`; `width`/`height` with `fill`, `shrink`, `px`, `fillPortion`, `minimum`, `maximum`; `padding`, `spacing`, alignment, `scrollbarY` and `inView`, nearby elements (`behindContent`, `inFront`, `above`, `below`, `onLeft`, `onRight`), `id`, `rgb255`; `Font.bold`, `Font.color`, ...; `Background.color`; `Border.width`, `Border.rounded`, `Border.title`; `Events.onClick`, `Events.onKey`, `Events.onFocus`, `Events.onLoseFocus`; `Input.button`, `Input.text`, `Input.checkbox` with labels and placeholders |
+| `Element`, `Font`, `Background`, `Border`, `Events`, `Input` | elm-ui's API ([ADR 0027](../../docs/adr/0027-shared-element-ui-layer.md)): `el`, `row`, `column`, `paragraph`, `table`, `indexedTable`, `text`, `none`, `map`; `width`/`height` with `fill`, `shrink`, `px`, `fillPortion`, `minimum`, `maximum`; `padding`, `spacing`, alignment, `scrollbarY` and `inView`, nearby elements (`behindContent`, `inFront`, `above`, `below`, `onLeft`, `onRight`), `id`, `rgb255`; `Font.bold`, `Font.color`, ...; `Background.color`; `Border.width`, `Border.rounded`, `Border.title`; `Events.onClick`, `Events.onKey`, `Events.onFocus`, `Events.onLoseFocus`; `Input.button`, `Input.text`, `Input.checkbox`, `Input.radio`, `Input.radioRow` with labels and placeholders |
 
 Lengths are pixels, as on the web: the terminal draws 8 px as one column and
 16 px as one row (half up, at least one when not zero). The layout rules are
@@ -88,7 +88,8 @@ elm-ui's, in `platforms/ui/layout` (shared with the conformance suite in
 Focus belongs to the platform. Tab and BackTab move it through inputs and
 elements with `onClick` or `onKey`, in tree order; the focused element is
 drawn reversed. A key goes first to the focused input (text editing, Enter or
-Space on a button, Space on a checkbox), then to `Events.onKey` of the focused
+Space on a button, Space on a checkbox, Space and the arrows in a radio group,
+which is one stop for Tab), then to `Events.onKey` of the focused
 element and its ancestors (nearest first), then to `Sub.onKey`. Focus is kept
 by `Element.id`, or else by the element's place in the tree.
 

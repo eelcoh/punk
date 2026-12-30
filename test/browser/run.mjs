@@ -10,6 +10,8 @@
 // The page presses keys with `await press("Tab", "a", "Ctrl+d")`: a binding
 // asks this script, which sends them as real keyboard input (so Tab moves
 // focus and Enter presses a button, as for a person), then answers.
+// `await accessible()` gives what a screen reader gets to see: the role, name
+// and checked state of every element in the browser's accessibility tree.
 import { spawn } from "node:child_process";
 
 const [chrome, url, profile, mode] = process.argv.slice(2);
@@ -52,6 +54,20 @@ socket.addEventListener("message", (event) => {
   if (reply.method === "Runtime.bindingCalled" && reply.params.name === "punkPress") {
     const { id, keys } = JSON.parse(reply.params.payload);
     pressKeys(keys).then(() => send("Runtime.evaluate", { expression: `window.__punkPressed(${Number(id)})` }));
+  }
+  if (reply.method === "Runtime.bindingCalled" && reply.params.name === "punkAccessible") {
+    const id = Number(reply.params.payload);
+    send("Accessibility.getFullAXTree").then((tree) => {
+      // The answer is breadth first; a screen reader reads in document order.
+      const byId = new Map(tree.result.nodes.map((n) => [n.nodeId, n]));
+      const read = (n) => (n === undefined ? [] : [n, ...(n.childIds ?? []).flatMap((c) => read(byId.get(c)))]);
+      const nodes = read(tree.result.nodes[0]).filter((n) => !n.ignored).map((n) => ({
+        role: n.role?.value,
+        name: n.name?.value ?? "",
+        checked: n.properties?.find((p) => p.name === "checked")?.value.value ?? null,
+      }));
+      return send("Runtime.evaluate", { expression: `window.__punkAccessible(${id}, ${JSON.stringify(nodes)})` });
+    });
   }
   if (reply.id !== undefined) pending.get(reply.id)?.(reply);
 });
@@ -101,6 +117,7 @@ function send(method, params = {}) {
 }
 await send("Runtime.enable");
 await send("Runtime.addBinding", { name: "punkPress" });
+await send("Runtime.addBinding", { name: "punkAccessible" });
 await send("Page.enable");
 await send("Page.addScriptToEvaluateOnNewDocument", {
   source: `window.__punkViolations = [];

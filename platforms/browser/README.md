@@ -55,6 +55,12 @@ The pieces:
   `rel="noopener noreferrer"`), images also `loading="lazy"`; the fixture
   `test/browser/links` checks them, and hostile URLs from data, under the
   built page's policy.
+- `Input.radio` is a `<div role="radiogroup">` with the browser's own radio
+  buttons, each inside its `<label>`. The shim gives each group a name of its
+  own, makes it one stop for Tab, moves with the arrows itself (browsers
+  differ, and one key must be one message), and after each event shows again
+  what the app says is chosen. The fixture is `test/ui/radio`, the same app
+  as the terminal's.
 - `Nav` sends the page's fragment to the app as a step (kind 5) when the
   app starts to listen (a flag in each step) and after every change, and
   pushes, replaces and goes back as commands (6, 7, 8) with

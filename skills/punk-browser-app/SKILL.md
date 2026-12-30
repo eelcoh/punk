@@ -36,7 +36,7 @@ headless Chrome.
    elm-ui, `focused` also applies while something inside the element has
    focus (CSS `:focus-within`), so it works on a row around an input. There is no CSS: what elm-ui can't say, the page
    can't either. Use
-   `Input.button`, `Input.text` and `Input.checkbox` for controls: they
+   `Input.button`, `Input.text`, `Input.checkbox` and `Input.radio` for controls: they
    become real `<button>`, `<input>` and `<label for>` elements, so the
    keyboard and screen readers work. `Input.multiline` is a `<textarea>`,
    `Input.currentPassword` and `Input.newPassword` are password fields the

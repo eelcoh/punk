@@ -1256,7 +1256,7 @@ these unassigned Backlog tickets. They do not inherit this coder claim or a
 Todo position. Recheck file ownership before implementation, especially shared
 compiler/reference files under concurrent review.
 
-1. **Radio groups (#646):** shared `option`/`radio`/`radioRow`, frame encoding and
+1. **Radio groups (#646, implemented):** shared `option`/`radio`/`radioRow`, frame encoding and
    validation, generated/synced module exposure, browser native controls and
    grouped focus, matching terminal controls. Browser and terminal fixtures
    cover initial/absent selection, empty groups, duplicate values, label

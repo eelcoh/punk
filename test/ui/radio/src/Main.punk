@@ -1,0 +1,208 @@
+module Main exposing (Model, Msg, Size, main)
+
+import Platform.Tui as Tui
+import Platform.Cmd as Cmd
+import Platform.Sub as Sub
+import Platform.Element as Element
+import Platform.Events as Events
+import Platform.Input as Input
+
+
+{-| Radio groups (ADR 0027, amendment "accessible choices"): the fixture of
+the conformance suite. Keys change what the page shows: `f` leaves out the
+last option of the first group, `n` chooses none, `e` empties it, `d` opens a
+dialog with a group of its own.
+-}
+
+type Size
+    = Small
+    | Medium
+    | Large Int
+
+
+type alias Model =
+    { size : Maybe Size
+    , sizes : List Size
+    , sizeMsgs : Int
+    , asked : Int
+    , twin : Str
+    , twinMsgs : Int
+    , dialog : Maybe Bool
+    , keys : Int
+    , outer : Int
+    }
+
+
+type Msg
+    = SizeChosen Size
+    | Asked Int
+    | TwinChosen Str
+    | Answered Bool
+    | Outer
+    | Pressed Tui.Key
+
+
+main =
+    { init = init, update = update, view = view, subscriptions = subscriptions }
+
+
+init : (Model, Cmd Msg)
+init =
+    ( { size = Nothing
+        , sizes = [Small, Medium, Large 2]
+        , sizeMsgs = 0
+        , asked = 0
+        , twin = "a"
+        , twinMsgs = 0
+        , dialog = Nothing
+        , keys = 0
+        , outer = 0
+        }
+    , Cmd.none
+    )
+
+
+update : Msg -> Model -> (Model, Cmd Msg)
+update msg model =
+    case msg of
+        SizeChosen size ->
+            ( { model | size = Just size, sizeMsgs = model.sizeMsgs + 1 }
+            , Cmd.none
+            )
+
+        -- This group stays as it is, whatever is asked.
+        Asked _ ->
+            ({ model | asked = model.asked + 1 }, Cmd.none)
+
+        TwinChosen twin ->
+            ( { model | twin = twin, twinMsgs = model.twinMsgs + 1 }
+            , Cmd.none
+            )
+
+        Answered answer ->
+            ({ model | dialog = Just answer }, Cmd.none)
+
+        Outer ->
+            ({ model | outer = model.outer + 1 }, Cmd.none)
+
+        Pressed (Char "f") ->
+            ( { model | sizes = List.take (List.length model.sizes - 1) model.sizes }
+            , Cmd.none
+            )
+
+        Pressed (Char "n") ->
+            ({ model | size = Nothing }, Cmd.none)
+
+        Pressed (Char "e") ->
+            ({ model | sizes = [] }, Cmd.none)
+
+        Pressed (Char "d") ->
+            ({ model | dialog = Just False }, Cmd.none)
+
+        Pressed (Char "g") ->
+            (model, Cmd.focus "twins")
+
+        Pressed Esc ->
+            ({ model | dialog = Nothing }, Cmd.none)
+
+        Pressed (Ctrl "c") ->
+            (model, Cmd.quit)
+
+        Pressed _ ->
+            ({ model | keys = model.keys + 1 }, Cmd.none)
+
+
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.onKey Pressed
+
+
+sizeName : Size -> Str
+sizeName size =
+    case size of
+        Small ->
+            "Small"
+
+        Medium ->
+            "Medium"
+
+        Large n ->
+            "Large " ++ String.repeat n "大"
+
+
+count : Str -> Int -> Element Msg
+count name n =
+    Element.el
+        [Element.id name]
+        (Element.text (name ++ " " ++ String.fromInt n))
+
+
+outerKey : Tui.Key -> Maybe Msg
+outerKey key =
+    case key of
+        Enter ->
+            Just Outer
+
+        Up ->
+            Just Outer
+
+        _ ->
+            Nothing
+
+
+view : Model -> Element Msg
+view model =
+    Element.column
+        [Element.inFront (dialog model.dialog)]
+        [ Input.radio [Element.id "sizes", Events.onKey outerKey]
+            { onChange = SizeChosen
+            , options =
+                List.map
+                    (fn size = Input.option size (Element.text (sizeName size)))
+                    model.sizes
+            , selected = model.size
+            , label = Input.labelAbove [] (Element.text "Size")
+            }
+        , Input.radioRow [Element.id "locked"]
+            { onChange = Asked
+            , options =
+                [ Input.option 1 (Element.text "One")
+                , Input.option 2 (Element.text "Two")
+                ]
+            , selected = Just 2
+            , label = Input.labelLeft [] (Element.text "Locked")
+            }
+        , Input.radioRow [Element.id "twins", Element.spacing 8]
+            { onChange = TwinChosen
+            , options =
+                [ Input.option "a" (Element.text "A")
+                , Input.option "a" (Element.text "A too")
+                , Input.option "b" (Element.text "B")
+                ]
+            , selected = Just model.twin
+            , label = Input.labelHidden "Twins"
+            }
+        , count "size" model.sizeMsgs
+        , count "asked" model.asked
+        , count "twin" model.twinMsgs
+        , count "keys" model.keys
+        , count "outer" model.outer
+        ]
+
+
+dialog : Maybe Bool -> Element Msg
+dialog answer =
+    case answer of
+        Nothing ->
+            Element.none
+
+        Just yes ->
+            Input.radioRow [Element.id "answer", Element.alignBottom]
+                { onChange = Answered
+                , options =
+                    [ Input.option True (Element.text "Yes")
+                    , Input.option False (Element.text "No")
+                    ]
+                , selected = Just yes
+                , label = Input.labelLeft [] (Element.text "Sure?")
+                }

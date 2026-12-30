@@ -20,6 +20,10 @@ pub enum Part {
     Field,
     /// The box of a checkbox.
     Icon,
+    /// The options of a radio group.
+    Options,
+    /// The marker of a radio option.
+    Marker,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -28,7 +32,8 @@ pub struct Role {
     pub part: Part,
 }
 
-/// Where the text input with focus has its cursor: a char index into its text.
+/// The element with focus, and where in it: a char index into the text of a text input, or
+/// which option of a radio group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Focus {
     pub node: Option<usize>,
@@ -96,6 +101,64 @@ fn convert(frame: &Frame, at: usize, roles: &mut Vec<Role>) -> layout::Node {
             wrapper.children = order(label, label_node, icon, roles, at);
             wrapper.nearby = convert_nearby(frame, node, roles);
             wrapper
+        }
+        Kind::RadioGroup => {
+            let label = node.attr(tag::LABEL).map_or(3, |a| a.a);
+            let across = node.attr(tag::RADIO).is_some_and(|a| a.b == 1);
+            roles.push(role(Part::Wrapper));
+            let mut wrapper = wrapper_node(node, label);
+            // The spacing is that between the options, as in elm-ui.
+            (wrapper.spacing_x, wrapper.spacing_y) = (8, 0);
+            let label_node = node
+                .children
+                .first()
+                .filter(|_| label != 3)
+                .map(|&c| convert(frame, c, roles));
+            roles.push(role(Part::Options));
+            let mut options = layout::Node::new(
+                if across {
+                    layout::Kind::Row
+                } else {
+                    layout::Kind::Column
+                },
+                Vec::new(),
+            );
+            boxed(&mut options, node);
+            // Beside each other, a marker must not touch the option before it.
+            options.spacing_x = if across { 16 } else { 0 };
+            if let Some(a) = node.attr(tag::SPACING) {
+                (options.spacing_x, options.spacing_y) = (px(a.a), px(a.b));
+            }
+            if wrapper.width.length != layout::Length::Shrink {
+                options.width = layout::Size::new(layout::Length::Fill(1));
+            }
+            options.children = node
+                .options()
+                .iter()
+                .map(|&c| convert(frame, c, roles))
+                .collect();
+            wrapper.children = order(label, label_node, options, roles, at);
+            wrapper.nearby = convert_nearby(frame, node, roles);
+            wrapper
+        }
+        Kind::RadioOption => {
+            roles.push(role(Part::Whole));
+            roles.push(role(Part::Marker));
+            let chosen = node.parent.is_some_and(|p| {
+                let group = &frame.nodes[p];
+                group.attr(tag::RADIO).is_some_and(|a| a.a >= 0)
+                    && group.options().get(group.entry()) == Some(&at)
+            });
+            let marker = if chosen { "(*)" } else { "( )" };
+            let mut out = layout::Node::new(layout::Kind::Row, Vec::new());
+            out.spacing_x = 8;
+            out.children = vec![layout::Node::new(
+                layout::Kind::Text(marker.to_string()),
+                Vec::new(),
+            )];
+            out.children
+                .extend(node.children.iter().map(|&c| convert(frame, c, roles)));
+            out
         }
         Kind::Table => {
             roles.push(role(Part::Whole));
@@ -511,10 +574,18 @@ impl Painter<'_> {
         }
         // The element with focus is drawn reversed (a text input shows its cursor instead),
         // unless its own `Element.focused` says how it looks then.
-        if self.focus.node == Some(role.node)
-            && !focus_within
-            && matches!(role.part, Part::Whole | Part::Icon)
-            && !(role.part == Part::Whole && node.kind == Kind::Checkbox)
+        // In a radio group it is one option that is reversed, always: `Element.focused` is about
+        // the group, and doesn't say where in it the focus is.
+        let focused_option = node.kind == Kind::RadioOption
+            && role.part == Part::Whole
+            && self.focus.node.is_some()
+            && self.focus.node == node.parent
+            && self.focus.cursor + 1 == node.nth;
+        if focused_option
+            || self.focus.node == Some(role.node)
+                && !focus_within
+                && matches!(role.part, Part::Whole | Part::Icon)
+                && !(role.part == Part::Whole && node.kind == Kind::Checkbox)
         {
             buf.set_style(
                 to_area(clip),

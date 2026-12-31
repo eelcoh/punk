@@ -26,10 +26,10 @@ hmac = "0.13.0"
 sha2 = "0.11.1"
 tracing = "0.1"
 
-# Host-owned subscriber/exporter lifecycle, enabled only by generated otel wiring.
+# Generated hosts select the formatter; exporter lifecycle remains opt-in.
 punk-server-telemetry = { path = "../telemetry", optional = true }
 punk-server-telemetry-runtime = { path = "../telemetry-runtime", optional = true }
-punk-server-telemetry-tracing = { path = "../telemetry-tracing", optional = true }
+punk-server-telemetry-tracing = { path = "../telemetry-tracing", default-features = false, optional = true }
 tracing-subscriber = { version = "0.3", optional = true }
 
 # `pthread_sigmask` + `sigwait` for graceful `SIGTERM` shutdown (`src/shutdown.rs`).
@@ -41,7 +41,8 @@ libc = "0.2"
 # Runs the app's `simulations` (platforms/server/Sim.roc): `punk_server::sim::Simulations`. An
 # app's crate turns it on for its tests only, so a server doesn't carry the simulated world.
 sim = ["dep:ambit-caps-sim"]
-otel = ["dep:punk-server-telemetry", "dep:punk-server-telemetry-runtime", "dep:punk-server-telemetry-tracing", "dep:tracing-subscriber"]
+logging = ["dep:punk-server-telemetry-tracing", "dep:tracing-subscriber"]
+otel = ["logging", "dep:punk-server-telemetry", "dep:punk-server-telemetry-runtime", "punk-server-telemetry-tracing/otel"]
 
 [package.metadata.ambit]
 report = true

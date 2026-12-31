@@ -9,6 +9,11 @@
 
 ### Server
 
+- Native server hosts accept `LOG_FORMAT=json` for Cloud Logging severity,
+  message and RFC 3339 time on stdout, including startup and Lockdown warnings.
+  Plain logging remains the default and disables ANSI on redirected stdout;
+  existing sanitization, redaction and typed OTel trace correlation are retained.
+
 - **A test can read the HTTP requests the app sent ([#599](https://github.com/eelcoh/punk/issues/599)).** `Sim.sentTo! Post url` gives them as `List HttpClient.Request`, oldest first, so an `expect!` can check that a mail has the right text, or that nothing was sent (`Sim.equal! [] (Sim.sentTo! Post url)`). A secret header shows its name and no value. It needs a host from v0.1.13 or newer.
 
 - **Pool checkout metrics ([#331](https://github.com/eelcoh/punk/issues/331)).** Host telemetry now records Postgres/Mongo checkout duration in `punk.db.pool_wait_ms` with only the fixed backend label. It includes queue/connection acquisition and failed attempts, including startup/probe checkouts, and excludes query execution. No pool identity, addresses, connection strings or query data are exported. With no exporter, Postgres reads no extra telemetry clock and Mongo installs no callback.

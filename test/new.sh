@@ -1121,6 +1121,7 @@ s/({ count = 0, paused = False }, Cmd.none)/({ count = 0, paused = False }, File
         fi
     done
 )
+python3 "$root/test/logging.py"
 python3 "$root/test/telemetry-startup.py"
 python3 "$root/test/telemetry-queries.py"
 python3 "$root/test/telemetry-mongo.py"

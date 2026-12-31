@@ -2,6 +2,7 @@
 
 pub fn validate_app_settings(names: &[&str]) -> Result<(), &'static str> {
     use punk_server::telemetry_config::{HEADERS, SETTING_NAMES};
+    punk_server::logging::validate_app_settings(names)?;
     if names
         .iter()
         .any(|key| SETTING_NAMES.contains(key) || *key == HEADERS)
@@ -19,8 +20,8 @@ pub fn validate_app_settings(names: &[&str]) -> Result<(), &'static str> {
 
 fn declared() -> Result<bool, &'static str> {
     use punk_server::capabilities::Json;
-    let root =
-        Json::parse(@crate@::CAPABILITIES).map_err(|_| "invalid host capability record")?;
+    let root = Json::parse(@crate@::CAPABILITIES)
+        .map_err(|_| "invalid host capability record")?;
     let enabled = match root.get("telemetry") {
         None => false,
         Some(Json::String(value)) if value == "otlp" => true,
@@ -109,4 +110,33 @@ pub fn activate(
         Err(punk_server::telemetry::Error::Stopped) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+// Read deployment settings before lockdown; the library formatter does no env I/O.
+#[cfg(not(target_os = "hermit"))]
+pub fn log_format() -> Result<punk_server::logging::LogFormat, &'static str> {
+    match std::env::var("LOG_FORMAT") {
+        Ok(value) => punk_server::logging::LogFormat::parse(Some(&value)),
+        Err(std::env::VarError::NotPresent) => punk_server::logging::LogFormat::parse(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err("LOG_FORMAT must be plain or json"),
+    }
+}
+
+#[cfg(not(target_os = "hermit"))]
+pub fn log_ansi() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
+}
+
+#[cfg(all(not(feature = "otel"), not(target_os = "hermit")))]
+pub fn init_logging() -> Result<(), &'static str> {
+    punk_server::logging::init(log_format()?, log_ansi())
+}
+
+#[cfg(not(target_os = "hermit"))]
+pub fn apply_lockdown(lockdown: ambit_lockdown::Lockdown) -> Result<(), ambit_lockdown::LockError> {
+    if let Some(warning) = lockdown.apply()?.warning() {
+        tracing::warn!("@app@: {warning}");
+    }
+    Ok(())
 }

@@ -68,6 +68,12 @@ prepared transport synchronously without a worker or network call. If worker
 creation fails, startup fails with a fixed category; it must not publish the
 application. Hermit selects `ansi = false`.
 
+Generated native hosts call `install_subscriber_with_format` with the parsed
+`LOG_FORMAT` and terminal/`NO_COLOR` state. It writes plain or JSON events to
+stdout before startup and Lockdown warnings. Without OTel, the generated
+`logging` feature installs the same formatter with no typed exporter dependency.
+`LOG_FORMAT` remains a host setting, separate from application `SETTINGS`.
+
 The returned `Runtime` owns shutdown; its telemetry/recorder handles do not.
 Keep it alive until accepting stops and handlers drain, then call `shutdown`
 from the existing shutdown callback for one bounded best-effort flush. An unset
@@ -76,7 +82,8 @@ runtime exporter also exposes a prepared state for this ordering; its existing
 one-step `start` keeps its previous behavior. No additional signal handler is
 installed.
 
-Default production dependencies remain unchanged with `otel` off. Optional
+The library's default dependency graph remains unchanged. Generated hosts
+select `logging`; `otel` additionally selects typed export. Optional
 subscriber packages are the same already reviewed fmt stack used by the tracing
 helper and ambit's logger. Default host tests compile the helper through dev
 dependencies so the existing ACL job exercises its real installed layer stack.

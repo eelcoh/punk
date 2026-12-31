@@ -1111,8 +1111,15 @@ Run, use `/readyz` as the startup probe and `/livez` as the liveness probe.
 `PORT` is read by the host wiring (`SETTINGS` must list `"PORT"` if app code
 reads `Config.int "PORT"`), Postgres supports both TLS (`sslmode=verify-full`
 with `DATABASE_CA`) and Cloud SQL Unix sockets (`Grant::UnixSocket`), and
-native servers drain in-flight requests on `SIGTERM` (8 s default deadline;
-`#546` tracks Cloud Logging JSON lines).
+native servers drain in-flight requests on `SIGTERM` (8 s default deadline).
+Current generated native hosts accept `LOG_FORMAT=json` for Cloud Logging:
+stdout is JSON lines with `severity`, `message` and RFC 3339 `time`, including
+startup and Lockdown warnings. Plain text stays the default (`LOG_FORMAT=plain`)
+and has no ANSI when stdout is not a terminal; `NO_COLOR` also disables color.
+Keep `LOG_FORMAT` out of app `SETTINGS`. Both formats retain `Log` sanitization
+and secret redaction. With OTel enabled, existing typed trace/span IDs populate
+Cloud Logging's trace fields; outside those spans they are omitted. No raw
+path becomes a route field. Older generated hosts need refreshed wiring.
 
 Route with a `case` on `(Http.method req, Http.segments req)` into a
 `type Route` of the app's own, not on the text of `req.path`: the `case` in

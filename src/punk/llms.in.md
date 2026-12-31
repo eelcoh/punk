@@ -679,8 +679,9 @@ A module of your own can be in a folder too, and is named after it from the
 folder of the main module: `src/Api/Price.punk` starts with
 `module Api.Price exposing (...)`, and every module imports it as
 `import Api.Price as Price`, also one in `src/Api/` itself. A library does
-the same from its `source-dir`. A module can't give an import its own last
-name: `Shop.Price` writes `import Api.Price as ApiPrice` (P705).
+the same from its `source-dir`. `Shop.Price` can write
+`import Api.Price as Price` too: `Price.x` is then always the import's, and
+its own names are written without a module.
 
 Everything a module exposes needs a type annotation (rule P201).
 
@@ -947,7 +948,7 @@ types), and then for every definition too. A syntax error the parser finds
 | `P702` | a qualified name (`Catalog.entries`) that its module doesn't define, also of a builtin module (`U64.toText`: Roc's builtins have no such name), or of a module that isn't imported (`Stderr.line!` without `import Platform.Stderr as Stderr`; the fix adds the import) |
 | `P703` | a qualified name, or a name in `exposing`, that its module doesn't expose: add it to that module's `exposing` list (`Shape(..)` for the tags) |
 | `P704` | an unqualified name (a value or a type) has two meanings: two imports expose it, or an import exposes a name the module defines itself. Take it out of one `exposing` list and qualify it there |
-| `P705` | two imports bind the same name, or an import binds the last name of the module itself: give it another `as` alias |
+| `P705` | two imports bind the same name: give one of them its own `as` alias |
 | `P707` | the imports go round in a circle (A imports B, which imports A): move what both need into a module of its own |
 | `P708` | a lowercase name without a module in front is not defined: not a local name, not at the top of the module, not in an import's `exposing` list, and not one of Elm's basics (`identity`, `max`, `toInt`). Often a typo: when exactly one name in scope is close, the fix changes it. Tags are not checked (Roc has structural tags), and neither is a module with an import that exposes everything (`exposing (..)`) |
 | `P709` | a local name hides a top-level name or an exposed import (shadowing): rename the local one; the fix does it |

@@ -80,7 +80,7 @@ Before handing off a change, read the changed code using **Style** in
 | `P603` (warning) | `capabilities.json` is in its old place next to the app | run `punk check --schema`: it moves the file to `.punk/capabilities.json` |
 | `P701` / `P702` / `P703` | an import of a module that isn't there, or a name its module doesn't define or expose | check the spelling and folder (`Api.Price` is `Api/Price.punk` in the main module's folder, whichever module imports it); add the name to that module's `exposing` (`Shape(..)` for tags) |
 | `P704` / `P709` | an exposed name that has two meanings, or a local name that hides a top-level or exposed one | qualify the imported name instead of exposing it; rename the local name (the `P709` fix does it) |
-| `P705` / `P707` | two imports with the same alias, an import with the last name of the module itself, or modules that import each other in a circle | give one import its own `as`; move what both modules need into a third |
+| `P705` / `P707` | two imports with the same alias, or modules that import each other in a circle | give one import its own `as`; move what both modules need into a third |
 | `P708` | a name that isn't defined anywhere in scope: often a typo, or a function of another module without the module in front | take the fix when there is one (a close name is a guess: check it); else write `Module.name` or add it to the import's `exposing` |
 | `P710` | a name you define starts with `punk_`, which is reserved for the compiler | rename it (record fields may keep such a name) |
 | `roc/type-mismatch` | the types don't agree; the message shows both in punk syntax | read the expected type; often an argument order (value last, as in Elm) |

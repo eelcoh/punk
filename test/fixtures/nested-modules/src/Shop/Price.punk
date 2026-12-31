@@ -1,15 +1,45 @@
-module Shop.Price exposing (free)
+module Shop.Price exposing (Price(..), free, label)
 
-import Api.Price as ApiPrice
+import Api.Price as Price
 
 
-{-| It has the same last name as the module it imports, so that one gets
-another alias (P705).
+{-| It has the same last name as the module it imports, and a type of that
+name too: `Price.x` is the import's, `Price` is its own.
 -}
-free : ApiPrice.Price -> Bool
+type Price
+    = Named Str Price.Price
+    | Unknown
+
+
+free : Price.Price -> Bool
 free price =
-    ApiPrice.amount price == 0
+    Price.amount price == 0
+
+
+label : Price -> Str
+label price =
+    case price of
+        Named name Price.Free ->
+            "${name}: free"
+
+        Named name p ->
+            "${name}: ${String.fromInt (Price.amount p)}"
+
+        Unknown ->
+            "?"
 
 
 expect
-    free ApiPrice.Free
+    free Price.Free
+
+
+expect
+    label (Named "tea" (Price.twice (Price.Cents 2))) == "tea: 4"
+
+
+expect
+    List.map label [Named "air" Price.Free, Unknown] == ["air: free", "?"]
+
+
+expect
+    List.map Price.amount [Price.Cents 3, Price.Free] == [3, 0]

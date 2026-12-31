@@ -1363,6 +1363,7 @@ fn emitAs(e: *Emitter, name: []const u8, args: []*Expr, roc_fn: []const u8, what
     if (e.db_user.items.len == 0) {
         return e.errAtRule(name, .not_allowed, try std.fmt.allocPrint(a, "no policy of a table in this module looks at the user, so '{s}' has nothing to give it: use {s}.run!, or a policy such as 'read fn user link = link.owner == user.id'", .{ name, alias }));
     }
+    const db = try e.rocAlias(alias);
     const tmp = try e.freshName();
     try e.markAt(name, 0);
     try e.w("{");
@@ -1372,13 +1373,13 @@ fn emitAs(e: *Emitter, name: []const u8, args: []*Expr, roc_fn: []const u8, what
     try e.w(" = ");
     try e.emitExpr(args[0]);
     try e.nl();
-    try e.w(alias);
+    try e.w(db);
     try e.w(".");
     try e.w(roc_fn);
     try e.w("([");
     for (e.db_user.items, 0..) |f, i| {
         if (i > 0) try e.w(", ");
-        try e.w(alias);
+        try e.w(db);
         try e.w(".setting_");
         try e.w(kindName(f.ty.base));
         try e.w("(\"");
@@ -1652,13 +1653,13 @@ fn unwrapClose(e: *Emitter, ty: ColType) Error!void {
 /// `Db.param_text(x)` for a value of a non-Maybe type: unwrapped from its
 /// own type, and a JSON `Value` written as text.
 fn emitParamOf(e: *Emitter, ty: ColType, x: union(enum) { expr: *Expr, name: []const u8 }) Error!void {
-    const alias = e.db_alias.?;
-    try e.w(alias);
+    const db = try e.rocAlias(e.db_alias.?);
+    try e.w(db);
     try e.w(".param_");
     try e.w(kindName(ty.base));
     try e.w("(");
     if (ty.base == .json) {
-        try e.w(e.json_alias.?);
+        try e.w(try e.rocAlias(e.json_alias.?));
         try e.w(".encode(0, ");
     }
     try unwrapOpen(e, ty);
@@ -1672,14 +1673,14 @@ fn emitParamOf(e: *Emitter, ty: ColType, x: union(enum) { expr: *Expr, name: []c
 }
 
 fn emitParams(e: *Emitter, params: []const Param) Error!void {
-    const alias = e.db_alias.?;
+    const db = try e.rocAlias(e.db_alias.?);
     try e.w("[");
     for (params, 0..) |p, i| {
         if (i > 0) try e.w(", ");
         if (p.ty.nullable) {
             var one = p.ty;
             one.nullable = false;
-            try e.w(alias);
+            try e.w(db);
             try e.w(".param_nullable(");
             try e.emitExpr(p.expr);
             try e.w(", ");
@@ -1689,7 +1690,7 @@ fn emitParams(e: *Emitter, params: []const Param) Error!void {
                 try e.buf.print(e.a, "|{s}| ", .{v});
                 try emitParamOf(e, one, .{ .name = v });
             } else {
-                try e.w(alias);
+                try e.w(db);
                 try e.w(".param_");
                 try e.w(kindName(one.base));
             }
@@ -1700,7 +1701,7 @@ fn emitParams(e: *Emitter, params: []const Param) Error!void {
 }
 
 fn beginQuery(e: *Emitter, constructor: []const u8, encoded: []const u8, params: []const Param) Error!void {
-    try e.w(e.db_alias.?);
+    try e.w(try e.rocAlias(e.db_alias.?));
     try e.w(constructor);
     try emitParams(e, params);
     try e.w(", ");
@@ -1723,13 +1724,13 @@ fn emitRocString(e: *Emitter, value: []const u8) Error!void {
 
 fn emitDecoder(e: *Emitter, table: *const Table, shape: Shape) Error!void {
     const a = e.a;
-    const alias = e.db_alias.?;
+    const db = try e.rocAlias(e.db_alias.?);
     switch (shape) {
         .single => |out| {
-            try e.w(alias);
+            try e.w(db);
             try e.w(".field(");
             try emitReader(e, out.ty);
-            try e.buf.print(a, ", \"{s}\", {s}.done)", .{ out.plain, alias });
+            try e.buf.print(a, ", \"{s}\", {s}.done)", .{ out.plain, db });
         },
         .row, .record => {
             var fields: std.ArrayList(struct { field: []const u8, var_name: []const u8 }) = .empty;
@@ -1742,13 +1743,13 @@ fn emitDecoder(e: *Emitter, table: *const Table, shape: Shape) Error!void {
                     .{ shape.record[i].field, shape.record[i].plain, shape.record[i].ty };
                 const v = try e.freshName();
                 try fields.append(a, .{ .field = try tr.snake(a, field), .var_name = v });
-                try e.w(alias);
+                try e.w(db);
                 try e.w(".field(");
                 try emitReader(e, ty);
                 try e.buf.print(a, ", \"{s}\", |{s}| ", .{ plain, v });
                 count += 1;
             }
-            try e.w(alias);
+            try e.w(db);
             try e.w(".done({ ");
             for (fields.items, 0..) |f, i| {
                 if (i > 0) try e.w(", ");
@@ -1761,26 +1762,26 @@ fn emitDecoder(e: *Emitter, table: *const Table, shape: Shape) Error!void {
 }
 
 fn emitReader(e: *Emitter, ty: ColType) Error!void {
-    const alias = e.db_alias.?;
+    const db = try e.rocAlias(e.db_alias.?);
     if (ty.nullable) {
-        try e.w(alias);
+        try e.w(db);
         try e.w(".read_nullable(");
     }
     if (ty.wrap != null) {
-        try e.w(alias);
+        try e.w(db);
         try e.w(".read_wrap(");
     }
     if (ty.base == .json) {
         // `Db.read_try(Db.read_json, |punk_1| Value.parse(punk_1))`
-        try e.w(alias);
+        try e.w(db);
         try e.w(".read_try(");
     }
-    try e.w(alias);
+    try e.w(db);
     try e.w(".read_");
     try e.w(kindName(ty.base));
     if (ty.base == .json) {
         const t = try e.freshName();
-        try e.buf.print(e.a, ", |{s}| {s}.parse({s}))", .{ t, e.json_alias.?, t });
+        try e.buf.print(e.a, ", |{s}| {s}.parse({s}))", .{ t, try e.rocAlias(e.json_alias.?), t });
     }
     if (ty.wrap) |w| {
         const name = try e.freshName();

@@ -8,3 +8,4 @@ strict-modules = ["Price"]
 
 [capabilities.postgres]
 items = ["read"]
+counts = ["read"]

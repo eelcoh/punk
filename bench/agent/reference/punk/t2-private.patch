@@ -1,13 +1,16 @@
 diff --git a/.punk/capabilities.json b/.punk/capabilities.json
-index e34c4e0..b7e45d0 100644
+index a9a468a..ae6e739 100644
 --- a/.punk/capabilities.json
 +++ b/.punk/capabilities.json
-@@ -9,13 +9,13 @@
+@@ -14,16 +14,16 @@
      }
    },
    "postgres_schema": {
--    "notes": {"id": { "type": "uuid", "nullable": false }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }, "owner": { "type": "str", "nullable": false }}
-+    "notes": {"id": { "type": "uuid", "nullable": false }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }, "owner": { "type": "str", "nullable": false }, "private": { "type": "bool", "nullable": false }}
+-    "notes": {"id": { "type": "uuid", "nullable": false, "key_order": 1 }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }, "owner": { "type": "str", "nullable": false }}
++    "notes": {"id": { "type": "uuid", "nullable": false, "key_order": 1 }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }, "owner": { "type": "str", "nullable": false }, "private": { "type": "bool", "nullable": false }}
+   },
+   "postgres_keys": {
+     "notes": ["id"]
    },
    "postgres_query_ir": [
 -    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":false,\"order\":{\"column\":\"created\",\"descending\":true}}",
@@ -22,7 +25,7 @@ index e34c4e0..b7e45d0 100644
    "uses": {
      "clock": ["Main"],
 diff --git a/src/Main.punk b/src/Main.punk
-index f4d03ac..72976c6 100644
+index 56a3060..c1d5755 100644
 --- a/src/Main.punk
 +++ b/src/Main.punk
 @@ -27,7 +27,9 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
@@ -240,7 +243,7 @@ index f4d03ac..72976c6 100644
          (bodyText created)
      Sim.check! "the id is a UUID" (Uuid.fromString id != Nothing)
      shown =
-@@ -582,6 +648,22 @@ expect! "a user removes only their own notes"
+@@ -622,6 +688,22 @@ expect! "a user removes only their own notes"
      Sim.equal! 404 (Sim.request! (Http.request Get path)).status
 
 
@@ -263,7 +266,7 @@ index f4d03ac..72976c6 100644
  -- The migration of the chapter on users: notes made before version 3 of
  -- `schema.sql` get the owner "", nobody: everyone reads them, and no user
  -- can remove them.
-@@ -592,7 +674,7 @@ expect! "the migration gives old notes no owner"
+@@ -632,7 +714,7 @@ expect! "the migration gives old notes no owner"
          "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a"
 
      Sim.equal!

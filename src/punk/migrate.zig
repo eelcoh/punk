@@ -62,7 +62,7 @@ pub const MigrateDecl = struct {
 const Snap = struct {
     name: []const u8,
     columns: []const SnapCol,
-    key: ?[]const u8,
+    keys: []const []const u8,
     /// The SQL condition of each policy, null for `nobody`.
     policies: [4]?[]const u8,
 
@@ -319,7 +319,7 @@ fn parseHistory(e: *Emitter, text: []const u8) Error!History {
         } else if (std.mem.startsWith(u8, line, "-- table ")) {
             const rest = line["-- table ".len..];
             const colon = std.mem.find(u8, rest, " : ") orelse return badHistory(e, line);
-            var snap: Snap = .{ .name = rest[0..colon], .columns = &.{}, .key = null, .policies = .{ null, null, null, null } };
+            var snap: Snap = .{ .name = rest[0..colon], .columns = &.{}, .keys = &.{}, .policies = .{ null, null, null, null } };
             var list: std.ArrayList(SnapCol) = .empty;
             var parts = std.mem.splitSequence(u8, rest[colon + 3 ..], ", ");
             while (parts.next()) |part| {
@@ -334,12 +334,55 @@ fn parseHistory(e: *Emitter, text: []const u8) Error!History {
                 ty.base = baseOf(w) orelse return badHistory(e, line);
                 if (words.next()) |k| {
                     if (!std.mem.eql(u8, k, "key")) return badHistory(e, line);
-                    snap.key = name;
+                    if (snap.keys.len != 0) return badHistory(e, line);
+                    snap.keys = try a.dupe([]const u8, &.{name});
                 }
                 try list.append(a, .{ .name = name, .ty = ty });
             }
             snap.columns = list.items;
             try tables.append(a, snap);
+        } else if (std.mem.startsWith(u8, line, "-- key ")) {
+            const rest = line["-- key ".len..];
+            const colon = std.mem.find(u8, rest, " : ") orelse return badHistory(e, line);
+            const snap = for (tables.items) |*candidate| {
+                if (std.mem.eql(u8, candidate.name, rest[0..colon])) break candidate;
+            } else return badHistory(e, line);
+            if (snap.keys.len != 0) return badHistory(e, line);
+            var keys: std.ArrayList([]const u8) = .empty;
+            var names = std.mem.tokenizeScalar(u8, rest[colon + 3 ..], ' ');
+            while (names.next()) |name| {
+                if (snap.column(name) == null) return badHistory(e, line);
+                for (keys.items) |prior| if (std.mem.eql(u8, prior, name)) return badHistory(e, line);
+                try keys.append(a, name);
+            }
+            if (keys.items.len == 0) return badHistory(e, line);
+            snap.keys = try keys.toOwnedSlice(a);
+        } else if (std.mem.startsWith(u8, line, "-- enum ")) {
+            const rest = line["-- enum ".len..];
+            const colon = std.mem.find(u8, rest, " : ") orelse return badHistory(e, line);
+            var target = std.mem.tokenizeScalar(u8, rest[0..colon], ' ');
+            const table_name = target.next() orelse return badHistory(e, line);
+            const column_name = target.next() orelse return badHistory(e, line);
+            if (target.next() != null) return badHistory(e, line);
+            const snap = for (tables.items) |*candidate| {
+                if (std.mem.eql(u8, candidate.name, table_name)) break candidate;
+            } else return badHistory(e, line);
+            const column = for (@constCast(snap.columns)) |*candidate| {
+                if (std.mem.eql(u8, candidate.name, column_name)) break candidate;
+            } else return badHistory(e, line);
+            if (column.ty.base != .str or column.ty.enumeration != null) return badHistory(e, line);
+            var alts: std.ArrayList(*tr.Type) = .empty;
+            var tags = std.mem.tokenizeScalar(u8, rest[colon + 3 ..], ' ');
+            while (tags.next()) |tag| {
+                if (tag.len == 0 or !std.ascii.isUpper(tag[0])) return badHistory(e, line);
+                for (tag) |char| if (!std.ascii.isAlphanumeric(char) and char != '_') return badHistory(e, line);
+                for (alts.items) |alt| if (std.mem.eql(u8, alt.name, tag)) return badHistory(e, line);
+                const alt = try a.create(tr.Type);
+                alt.* = .{ .name = tag };
+                try alts.append(a, alt);
+            }
+            if (alts.items.len == 0) return badHistory(e, line);
+            column.ty.enumeration = .{ .name = "", .alts = try alts.toOwnedSlice(a) };
         } else if (std.mem.startsWith(u8, line, "-- policy ")) {
             var words = std.mem.tokenizeScalar(u8, line["-- policy ".len..], ' ');
             const name = words.next() orelse return badHistory(e, line);
@@ -376,9 +419,15 @@ fn snapshotLines(a: Allocator, out: *std.ArrayList(u8), t: *const Table) Allocat
     for (t.columns, 0..) |c, i| {
         if (i > 0) try out.appendSlice(a, ", ");
         try out.print(a, "{s} {s}", .{ c.name, try c.ty.storage().name(a) });
-        if (t.key != null and t.key.? == i) try out.appendSlice(a, " key");
+        if (t.keys.len == 1 and t.keys[0] == i) try out.appendSlice(a, " key");
     }
     try out.append(a, '\n');
+    if (t.keys.len > 1) try out.print(a, "-- key {s} : {s}\n", .{ t.decl.name, try std.mem.join(a, " ", try t.keyNames(a)) });
+    for (t.columns) |column| if (column.ty.enumeration) |en| {
+        try out.print(a, "-- enum {s} {s} :", .{ t.decl.name, column.name });
+        for (en.alts) |alt| try out.print(a, " {s}", .{alt.name});
+        try out.append(a, '\n');
+    };
     for (t.access, 0..) |access, i| {
         const op: Op = @fromBackingInt(@intCast(i));
         try out.print(a, "-- policy {s} {s} {s}\n", .{ t.decl.name, op.verb(), query.policyCond(access) orelse "-" });
@@ -396,10 +445,10 @@ fn tableChange(e: *Emitter, t: *const Table, snap: *const Snap, mig: ?MigrateDec
         const then = snap.policies[i];
         if ((now == null) != (then == null) or (now != null and !std.mem.eql(u8, now.?, then.?))) policies_same = false;
     }
-    const key_now: ?[]const u8 = if (t.key) |k| t.columns[k].name else null;
+    const key_now = try t.keyNames(a);
     const columns_same = blk: {
         if (t.columns.len != snap.columns.len) break :blk false;
-        if (!optEql(key_now, snap.key)) break :blk false;
+        if (!keysEql(key_now, snap.keys)) break :blk false;
         for (t.columns) |c| {
             const old = snap.column(c.name) orelse break :blk false;
             if (!old.ty.eql(c.ty.storage())) break :blk false;
@@ -419,7 +468,7 @@ fn tableChange(e: *Emitter, t: *const Table, snap: *const Snap, mig: ?MigrateDec
     }
 
     // Only new Maybe columns: they are NULL for the rows there are.
-    const only_added = mig == null and optEql(key_now, snap.key) and blk: {
+    const only_added = mig == null and keysEql(key_now, snap.keys) and blk: {
         for (snap.columns) |old| {
             const c = t.column(old.name) orelse break :blk false;
             if (!c.ty.storage().eql(old.ty)) break :blk false;
@@ -438,9 +487,10 @@ fn tableChange(e: *Emitter, t: *const Table, snap: *const Snap, mig: ?MigrateDec
     try plan.write(body, report);
 }
 
-fn optEql(x: ?[]const u8, y: ?[]const u8) bool {
-    if (x == null or y == null) return x == null and y == null;
-    return std.mem.eql(u8, x.?, y.?);
+fn keysEql(x: []const []const u8, y: []const []const u8) bool {
+    if (x.len != y.len) return false;
+    for (x, y) |left, right| if (!std.mem.eql(u8, left, right)) return false;
+    return true;
 }
 
 /// What changed in a table, for an error: "owner added, note removed".
@@ -452,8 +502,8 @@ fn describeChange(a: Allocator, t: *const Table, snap: *const Snap) Allocator.Er
         } else try sep(a, &out, try std.fmt.allocPrint(a, "{s} added", .{c.name}));
     }
     for (snap.columns) |old| if (t.column(old.name) == null) try sep(a, &out, try std.fmt.allocPrint(a, "{s} removed", .{old.name}));
-    const key_now: ?[]const u8 = if (t.key) |k| t.columns[k].name else null;
-    if (!optEql(key_now, snap.key)) try sep(a, &out, try std.fmt.allocPrint(a, "the key is {s}, was {s}", .{ key_now orelse "none", snap.key orelse "none" }));
+    const key_now = try t.keyNames(a);
+    if (!keysEql(key_now, snap.keys)) try sep(a, &out, try std.fmt.allocPrint(a, "the key is {s}, was {s}", .{ if (key_now.len == 0) "none" else try std.mem.join(a, " ", key_now), if (snap.keys.len == 0) "none" else try std.mem.join(a, " ", snap.keys) }));
     return out.items;
 }
 
@@ -588,16 +638,21 @@ const Plan = struct {
     fn oldTable(plan: *Plan) Error!*const Table {
         const a = plan.e.a;
         var cols: std.ArrayList(query.Column) = .empty;
-        var key: ?usize = null;
-        for (plan.snap.columns, 0..) |c, i| {
+        var keys: std.ArrayList(usize) = .empty;
+        for (plan.snap.columns) |c| {
             const plain = try tr.snakeCase(a, c.name);
             try cols.append(a, .{ .name = c.name, .sql = try query.sqlIdent(a, plain), .plain = plain, .ty = c.ty });
-            if (plan.snap.key != null and std.mem.eql(u8, plan.snap.key.?, c.name)) key = i;
         }
         const t = try a.create(Table);
         t.* = plan.t.*;
         t.columns = cols.items;
-        t.key = key;
+        for (plan.snap.keys) |name| {
+            for (cols.items, 0..) |c, i| if (std.mem.eql(u8, c.name, name)) {
+                try keys.append(a, i);
+                break;
+            };
+        }
+        t.keys = try keys.toOwnedSlice(a);
         return t;
     }
 
@@ -609,15 +664,24 @@ const Plan = struct {
         try dropPolicies(a, body, t);
         // The owner of the table changes every row, whatever the policies say.
         try body.print(a, "ALTER TABLE {s} NO FORCE ROW LEVEL SECURITY;\n", .{t.sql});
-        const key_now: ?[]const u8 = if (t.key) |k| t.columns[k].name else null;
+        const key_now = try t.keyNames(a);
         const key_renamed = blk: {
-            for (plan.steps.items) |s| if (s.how == .keep and snap.key != null and std.mem.eql(u8, s.how.keep, snap.key.?)) {
-                break :blk key_now != null and std.mem.eql(u8, s.column.name, key_now.?);
-            };
-            break :blk false;
+            if (key_now.len != snap.keys.len) break :blk false;
+            for (snap.keys, key_now) |old_name, new_name| {
+                const kept = for (plan.steps.items) |step| {
+                    if (step.how == .keep and std.mem.eql(u8, step.how.keep, old_name) and std.mem.eql(u8, step.column.name, new_name) and step.column.ty.storage().eql(snap.column(old_name).?.ty)) break true;
+                } else false;
+                if (!kept) break :blk false;
+            }
+            break :blk true;
         };
-        const key_changes = !key_renamed and !(snap.key == null and key_now == null);
-        if (key_changes and snap.key != null) try body.print(a, "ALTER TABLE {s} DROP CONSTRAINT IF EXISTS {s};\n", .{ t.sql, try query.sqlIdent(a, try std.fmt.allocPrint(a, "{s}_pkey", .{t.plain()})) });
+        const key_changes = !key_renamed;
+        if (key_changes and snap.keys.len > 0) try body.print(a, "ALTER TABLE {s} DROP CONSTRAINT IF EXISTS {s};\n", .{ t.sql, try query.sqlIdent(a, try std.fmt.allocPrint(a, "{s}_pkey", .{t.plain()})) });
+
+        // Recreate enum CHECKs after data/column transitions, including tag additions.
+        for (old_table.columns) |column| if (column.ty.enumeration != null) {
+            try body.print(a, "ALTER TABLE {s} DROP CONSTRAINT IF EXISTS {s};\n", .{ t.sql, try query.enumConstraintName(a, old_table, column) });
+        };
 
         // New columns first, under a name of their own while an old column
         // still has theirs, then their values, from the old columns.
@@ -667,16 +731,24 @@ const Plan = struct {
                 .keep => |from| old_table.column(from).?.ty.nullable,
                 else => true,
             };
-            const is_key = key_now != null and std.mem.eql(u8, s.column.name, key_now.?);
+            const is_key = blk: {
+                for (key_now) |name| if (std.mem.eql(u8, s.column.name, name)) break :blk true;
+                break :blk false;
+            };
             if (was_nullable and !s.column.ty.nullable and !is_key) {
                 try body.print(a, "ALTER TABLE {s} ALTER COLUMN {s} SET NOT NULL;\n", .{ t.sql, s.column.sql });
             } else if (!was_nullable and s.column.ty.nullable) {
                 try body.print(a, "ALTER TABLE {s} ALTER COLUMN {s} DROP NOT NULL;\n", .{ t.sql, s.column.sql });
             }
         }
-        if (key_changes) if (t.key) |k| {
-            try body.print(a, "ALTER TABLE {s} ADD PRIMARY KEY ({s});\n", .{ t.sql, t.columns[k].sql });
-            try report.print(a, "  {s}: the key is {s}\n", .{ t.decl.name, t.columns[k].name });
+        if (key_changes and t.keys.len > 0) {
+            try body.print(a, "ALTER TABLE {s} ADD PRIMARY KEY ({s});\n", .{ t.sql, try t.keySql(a) });
+            try report.print(a, "  {s}: the key is {s}\n", .{ t.decl.name, try std.mem.join(a, " ", key_now) });
+        }
+        for (t.columns) |column| if (column.ty.enumeration != null) {
+            try body.print(a, "ALTER TABLE {s} ADD CONSTRAINT {s} CHECK (", .{ t.sql, try query.enumConstraintName(a, t, column) });
+            try query.enumCheck(a, body, column);
+            try body.appendSlice(a, ");\n");
         };
         try body.print(a, "ALTER TABLE {s} FORCE ROW LEVEL SECURITY;\n", .{t.sql});
         try query.policiesSql(a, body, t);

@@ -111,6 +111,9 @@ pub const Resolver = struct {
     /// True for a module in a folder below the root of its program or
     /// package (`Api/Price.punk`).
     in_folder: bool = false,
+    /// One IR version for every module's query sites in the app.
+    query_version: u8 = 1,
+    query_version_of_app: ?*const fn (ctx: ?*anyopaque, arena: Allocator) Allocator.Error!u8 = null,
     /// SQL from the native IR renderer, for the pure inspection API.
     /// Analysis that does not build an app leaves this unset.
     query_sql: ?*const fn (ctx: ?*anyopaque, arena: Allocator, encoded: []const u8) Allocator.Error![]const u8 = null,
@@ -257,7 +260,15 @@ pub fn translateWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resol
 /// Where a piece of the Roc translation came from in the punkroc source:
 /// `roc_len` bytes at `roc` in the translation were written for the
 /// `punk_len` bytes at `punk` in the source (a name, a literal, an operator).
-pub const Mark = struct { roc: u32, roc_len: u32, punk: u32, punk_len: u32 };
+pub const Mark = struct {
+    roc: u32,
+    roc_len: u32,
+    punk: u32,
+    punk_len: u32,
+    /// Generated full-key type checks. Roc remains the type authority;
+    /// diagnostics within this range use the query's P403 vocabulary.
+    key_check_len: u32 = 0,
+};
 
 /// A translation together with its source map: the marks, in the order of
 /// their place in the translation.
@@ -1714,6 +1725,14 @@ pub const Parser = struct {
             if (t.tag != .lower) return p.errAt(t, "expected a line of the table, such as 'key id' or 'read everyone', but found '{s}'", .{describe(t)});
             const word = p.advance();
             const arg = p.tok();
+            if (std.mem.eql(u8, word.text, "key")) {
+                // Preserve the source names and their order for P401 diagnostics.
+                const start = p.pos;
+                while (p.tok().tag != .eof and !p.tok().first_on_line) _ = p.advance();
+                const names = if (p.pos == start) "" else p.src[p.toks[start].start..p.toks[p.pos - 1].end];
+                try lines.append(p.a, .{ .word = word.text, .arg = names });
+                continue;
+            }
             if (arg.tag == .kw_fn and !arg.first_on_line) {
                 // `read fn user link = link.owner == user.id`: the policy is
                 // a function, which ends where the next line of the table starts.
@@ -3075,6 +3094,16 @@ pub const Emitter = struct {
 
     pub fn importedType(e: *Emitter, ty: query.ColType, alias: []const u8) Error!query.ColType {
         var out = ty;
+        if (ty.enumeration) |en| {
+            if (std.mem.findScalar(u8, en.name, '.') == null) {
+                const last = if (std.mem.findScalarLast(u8, alias, '.')) |d| alias[d + 1 ..] else alias;
+                out.enumeration = .{
+                    .name = try std.fmt.allocPrint(e.a, "{s}.{s}", .{ alias, en.name }),
+                    .alts = en.alts,
+                    .prefix = if (std.mem.eql(u8, en.name, last)) alias else try std.fmt.allocPrint(e.a, "{s}.{s}", .{ alias, en.name }),
+                };
+            }
+        }
         const wrap = ty.wrap orelse return out;
         if (std.mem.findScalar(u8, wrap.name, '.') != null) return out;
         const last = if (std.mem.findScalarLast(u8, alias, '.')) |d| alias[d + 1 ..] else alias;
@@ -4572,6 +4601,8 @@ pub const Emitter = struct {
                 try iface.value_types.put(e.a, name, an.ty);
             },
             .type_nominal => |tn| {
+                var scalar_name: Type = .{ .name = tn.name };
+                if (query.columnType(items, &scalar_name)) |scalar| try iface.scalar_types.put(e.a, tn.name, scalar);
                 var tags: std.ArrayList([]const u8) = .empty;
                 for (tn.alts) |alt| switch (alt.*) {
                     .name => |n| {
@@ -4594,7 +4625,7 @@ pub const Emitter = struct {
                     var inner = ta.ty;
                     while (inner.* == .paren) inner = inner.paren;
                     if (inner.* == .record) {
-                        try iface.record_aliases.put(e.a, ta.name, try query.recordColumns(e.a, items, ta.ty));
+                        try iface.record_aliases.put(e.a, ta.name, try query.recordColumns(e, items, ta.ty));
                     }
                 }
             },
@@ -5915,6 +5946,11 @@ pub const Emitter = struct {
             }
         }
         try e.w("]");
+    }
+
+    pub fn emitColumnType(e: *Emitter, column: query.ColType) Error!void {
+        var ty: Type = .{ .name = if (column.enumeration) |en| en.name else if (column.wrap) |wrap| wrap.name else query.ColType.baseName(column.base) };
+        try e.emitType(&ty, false);
     }
 
     fn emitType(e: *Emitter, t: *Type, in_args: bool) Error!void {

@@ -1474,6 +1474,32 @@ Run `punk check --schema app.punk` after changing a query or a table.
 It updates `capabilities.json` with the query IR and `schema.sql` with
 the table versions the wiring applies in order.
 
+`key group member` declares an ordered composite primary key. Every
+component is non-optional `Uuid`, `Int`, `Str`, a nominal wrapper of one,
+or a closed enum with no payloads. Enums store their exact constructor
+names as text with a CHECK constraint, and decode to the same enum,
+including imported types. Single-column scalar keys keep their existing
+types. Duplicate, unknown, nullable or missing key components are P401.
+
+Use `memberships |> Db.byKey { group, member } |> Db.first` for a complete
+identity. The closed record contains exactly the key fields with their
+declared types (P403); field order does not matter. `Db.byKey` applies once
+to a declared base table, before joins, grouping or projection (P402).
+Subsequent filters may narrow it. `Db.update` and `Db.delete` work after
+it too; every key component is immutable, even when assigned its current
+value. A partial lookup uses `Db.filter` and may match several rows.
+Policies still control access: possessing a key record grants none.
+See `examples/memberships` for two- and three-component keys.
+
+Adding, removing, reordering or replacing key components, changing their
+types or enum tag sets needs an explicit `migrate`, as for a single key.
+The database rejects invalid existing rows atomically; the compiler does
+not invent a data transition. Apps with composite keys use query IR v2,
+ordered `postgres_keys` metadata and a server host from v0.1.13 or newer,
+even without query sites. Regenerate the manifest and rebuild the host.
+Mongo table pipelines and policies are postponed (P402); the separate
+Mongo collection API has no table-policy semantics.
+
 ```punk
 import Platform.Db as Db
 import Platform.Time as Time exposing [Posix]
@@ -1585,6 +1611,7 @@ top-level `&&` conditions into separate `Db.filter` steps. Group a long
 Db.join : table -> (row -> row2 -> Bool) -> query -- JOIN ... ON; the steps after it take a row of each
 Db.leftJoin : table -> (row -> row2 -> Bool) -> query -- LEFT JOIN: the steps after it take a row and a Maybe row2
 Db.filter : (row -> Bool) -> query -> query -- several filters: AND
+Db.byKey : keyRecord -> query -> query -- exactly every declared key field, once on a base table
 
 -- GROUP BY: subsequent steps take the key and the rows.
 -- A Db.filter after it keeps groups (HAVING).

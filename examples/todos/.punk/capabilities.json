@@ -11,7 +11,10 @@
     }
   },
   "postgres_schema": {
-    "todos": {"id": { "type": "str", "nullable": false }, "title": { "type": "str", "nullable": false }, "done": { "type": "bool", "nullable": false }, "estimate": { "type": "dec", "nullable": true }, "details": { "type": "json", "nullable": true }}
+    "todos": {"id": { "type": "str", "nullable": false, "key_order": 1 }, "title": { "type": "str", "nullable": false }, "done": { "type": "bool", "nullable": false }, "estimate": { "type": "dec", "nullable": true }, "details": { "type": "json", "nullable": true }}
+  },
+  "postgres_keys": {
+    "todos": ["id"]
   },
   "postgres_query_ir": [
     "{\"version\":1,\"operation\":\"insert\",\"table\":\"todos\",\"columns\":[\"id\",\"title\",\"done\",\"estimate\",\"details\"],\"slots\":[1,2,3,4,5],\"ignore_conflict\":false}",

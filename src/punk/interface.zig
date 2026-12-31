@@ -50,6 +50,9 @@ pub const Interface = struct {
     /// with their storable columns, or null when a field cannot be stored as a
     /// table column. Lets another module declare `table rows : Row`.
     record_aliases: std.StringHashMapUnmanaged(?[]const query.Column) = .empty,
+    /// Storable nominal scalar and closed enum definitions, resolved in the
+    /// defining module so imports cannot guess storage from a type's spelling.
+    scalar_types: std.StringHashMapUnmanaged(query.ColType) = .empty,
     /// The names of the tables the module declares (`table links : Link`).
     /// A table is not a value: it can be exposed and imported, so that
     /// another module's queries start from it.

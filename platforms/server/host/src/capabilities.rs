@@ -42,6 +42,132 @@ impl Json {
     }
 }
 
+/// Validate the schema/key contract even when the app has no query sites.
+/// Legacy v1 manifests without this metadata retain their previous behavior.
+pub fn validate_postgres_keys(manifest: &Json) -> Result<bool, String> {
+    let version = match manifest.get("postgres_query_ir_version") {
+        None => 1,
+        Some(Json::Number(n)) if n == "2" => 2,
+        _ => return Err("unsupported postgres_query_ir_version; expected 2".into()),
+    };
+    let keys = match manifest.get("postgres_keys") {
+        None if version == 1 => {
+            if let Some(Json::Object(schema)) = manifest.get("postgres_schema") {
+                for (_, columns) in schema {
+                    if let Json::Object(columns) = columns
+                        && columns
+                            .iter()
+                            .any(|(_, column)| column.get("key_order").is_some())
+                    {
+                        return Err("missing postgres_keys for declared key components".into());
+                    }
+                }
+            }
+            return Ok(false);
+        }
+        Some(Json::Object(keys)) => keys,
+        _ => return Err("postgres_keys must be an object for query IR v2".into()),
+    };
+    let Some(Json::Object(schema)) = manifest.get("postgres_schema") else {
+        return Err("postgres_keys requires postgres_schema".into());
+    };
+    let mut composite = false;
+    for (position, (table, key)) in keys.iter().enumerate() {
+        if keys[..position].iter().any(|(prior, _)| prior == table) {
+            return Err("repeated table in postgres_keys".into());
+        }
+        let Some(Json::Object(columns)) =
+            manifest.get("postgres_schema").and_then(|s| s.get(table))
+        else {
+            return Err("postgres_keys names an undeclared table".into());
+        };
+        let Json::Array(key) = key else {
+            return Err("postgres_keys entries must be arrays".into());
+        };
+        if key.is_empty() {
+            return Err("postgres_keys entries must not be empty".into());
+        }
+        composite |= key.len() > 1;
+        for (index, component) in key.iter().enumerate() {
+            let Json::String(name) = component else {
+                return Err("a key component must be a column name".into());
+            };
+            if key[..index].contains(component) {
+                return Err("repeated key component".into());
+            }
+            let column = columns
+                .iter()
+                .find(|(column, _)| column == name)
+                .map(|(_, ty)| ty)
+                .ok_or("undeclared key component")?;
+            if column.get("nullable") != Some(&Json::Bool(false)) {
+                return Err("a key component must be non-null".into());
+            }
+            if !matches!(column.get("type"), Some(Json::String(kind)) if matches!(kind.as_str(), "str" | "int" | "float" | "bool" | "posix" | "uuid" | "dec" | "json"))
+            {
+                return Err("unsupported key component type".into());
+            }
+            if key.len() > 1
+                && !matches!(column.get("type"), Some(Json::String(kind)) if matches!(kind.as_str(), "str" | "int" | "uuid"))
+            {
+                return Err("unsupported composite key component type".into());
+            }
+            if column.get("key_order") != Some(&Json::Number((index + 1).to_string())) {
+                return Err("key component order does not match postgres_schema".into());
+            }
+        }
+    }
+    for (position, (table, columns)) in schema.iter().enumerate() {
+        if schema[..position].iter().any(|(prior, _)| prior == table) {
+            return Err("repeated table in postgres_schema".into());
+        }
+        let Json::Object(columns) = columns else {
+            return Err("postgres_schema tables must be objects".into());
+        };
+        for (position, (name, column)) in columns.iter().enumerate() {
+            if columns[..position].iter().any(|(prior, _)| prior == name) {
+                return Err("repeated schema column".into());
+            }
+            if column.get("key_order").is_some() {
+                let Some(Json::Array(key)) =
+                    manifest.get("postgres_keys").and_then(|k| k.get(table))
+                else {
+                    return Err("missing key metadata for declared key component".into());
+                };
+                if !key.contains(&Json::String(name.clone())) {
+                    return Err("missing key component in postgres_keys".into());
+                }
+            }
+            if let Some(tags) = column.get("enum") {
+                let Json::Array(tags) = tags else {
+                    return Err("enum metadata must be an array".into());
+                };
+                if tags.is_empty() || column.get("type") != Some(&Json::String("str".into())) {
+                    return Err("enum storage requires a nonempty string tag set".into());
+                }
+                for (i, tag) in tags.iter().enumerate() {
+                    let Json::String(tag_name) = tag else {
+                        return Err("enum tags must be strings".into());
+                    };
+                    if tag_name.is_empty()
+                        || !tag_name.as_bytes()[0].is_ascii_uppercase()
+                        || !tag_name
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                        || tags[..i].contains(tag)
+                    {
+                        return Err("invalid or repeated enum storage tag".into());
+                    }
+                }
+            }
+        }
+    }
+    if composite != (version == 2) {
+        return Err("composite keys require postgres_query_ir_version 2".into());
+    }
+    Ok(version == 2)
+}
+
 /// How deep arrays and objects may nest; `capabilities.json` needs three.
 const MAX_DEPTH: usize = 32;
 
@@ -391,5 +517,83 @@ mod tests {
                 .is_err()
         );
         assert!(limits(r#"{"limits":["memory"]}"#).is_err());
+    }
+}
+
+#[cfg(test)]
+mod composite_keys_tests {
+    use super::{Json, validate_postgres_keys};
+
+    const CONTRACT: &str = r#"{"postgres_query_ir_version":2,"postgres_keys":{"memberships":["group","member"]},"postgres_schema":{"memberships":{"member":{"type":"int","nullable":false,"key_order":2},"group":{"type":"uuid","nullable":false,"key_order":1}}}}"#;
+
+    #[test]
+    fn validates_unused_table_keys_and_preserves_legacy_manifests() {
+        assert_eq!(
+            validate_postgres_keys(&Json::parse("{}").unwrap()),
+            Ok(false)
+        );
+        assert_eq!(
+            validate_postgres_keys(&Json::parse(CONTRACT).unwrap()),
+            Ok(true)
+        );
+    }
+
+    #[test]
+    fn rejects_bad_metadata_without_needing_a_query() {
+        let invalid = [
+            CONTRACT.replace("[\"group\",\"member\"]", "[\"member\",\"group\"]"),
+            CONTRACT.replace("[\"group\",\"member\"]", "[\"group\",\"group\"]"),
+            CONTRACT.replace("[\"group\",\"member\"]", "[\"group\",\"absent\"]"),
+            CONTRACT.replace("[\"group\",\"member\"]", "[]"),
+            CONTRACT.replace(
+                "\"nullable\":false,\"key_order\":2",
+                "\"nullable\":true,\"key_order\":2",
+            ),
+            CONTRACT.replace("\"type\":\"int\"", "\"type\":\"float\""),
+            CONTRACT.replace("\"postgres_query_ir_version\":2,", ""),
+            CONTRACT.replace(
+                "\"postgres_query_ir_version\":2",
+                "\"postgres_query_ir_version\":3",
+            ),
+            CONTRACT.replace("\"key_order\":2", "\"key_order\":4"),
+            CONTRACT.replace(
+                "\"postgres_keys\":{\"memberships\":[\"group\",\"member\"]}",
+                "\"postgres_keys\":{}",
+            ),
+            CONTRACT.replace("\"postgres_query_ir_version\":2,", "").replace(
+                "\"postgres_keys\":{\"memberships\":[\"group\",\"member\"]},", "",
+            ),
+            CONTRACT.replace(
+                "\"postgres_schema\":{",
+                "\"postgres_schema\":{\"memberships\":{},",
+            ),
+            CONTRACT.replace(
+                "\"postgres_schema\":{",
+                "\"postgres_schema\":{\"unused\":{\"tag\":{\"type\":\"str\",\"nullable\":false,\"enum\":[\"North\",\"North\"]}},",
+            ),
+        ];
+        for input in invalid {
+            assert!(
+                validate_postgres_keys(&Json::parse(&input).unwrap()).is_err(),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn single_keys_keep_existing_types_but_reject_unknown_storage() {
+        for kind in [
+            "str", "int", "float", "bool", "posix", "uuid", "dec", "json",
+        ] {
+            let input = format!(
+                r#"{{"postgres_keys":{{"items":["id"]}},"postgres_schema":{{"items":{{"id":{{"type":"{kind}","nullable":false,"key_order":1}}}}}}}}"#
+            );
+            assert_eq!(
+                validate_postgres_keys(&Json::parse(&input).unwrap()),
+                Ok(false)
+            );
+            let invalid = input.replace(&format!("\"{kind}\""), "\"unknown\"");
+            assert!(validate_postgres_keys(&Json::parse(&invalid).unwrap()).is_err());
+        }
     }
 }

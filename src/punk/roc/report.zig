@@ -43,8 +43,17 @@ pub fn remapReport(report: *Report) Allocator.Error!void {
     // renames method names (`is_lt` -> `isLt`).
     const constraint_info = detectConstraintReport(report);
     const try_on_maybe = isTryOnMaybe(report);
+    const key_mismatch = std.ascii.eqlIgnoreCase(report.title, "Type Mismatch") and
+        documentIsKeyCheck(&report.document);
     try remapDocument(&report.headline);
     try remapDocument(&report.document);
+    if (key_mismatch) {
+        report.headline.deinit();
+        report.headline = Document.init(report.allocator);
+        try report.headline.addReflowingTextWithBackticks(
+            "P403: `Db.byKey` needs a closed record containing exactly the table's key fields with their declared types.",
+        );
+    }
     if (try_on_maybe) {
         const replacement = try tryOnMaybeReport(report);
         report.deinit();
@@ -57,6 +66,34 @@ pub fn remapReport(report: *Report) Allocator.Error!void {
             report.* = replacement;
         }
     }
+}
+
+fn documentIsKeyCheck(document: *const Document) bool {
+    for (document.elements.items) |element| if (elementIsKeyCheck(element)) return true;
+    return false;
+}
+
+fn keyCheckAt(filename: ?[]const u8, line: u32, column: u32) bool {
+    const path = isPunk(filename) orelse return false;
+    return punk.isKeyCheck(path, .{ .line = line, .column = column });
+}
+
+fn elementIsKeyCheck(element: DocumentElement) bool {
+    return switch (element) {
+        .vertical_stack, .horizontal_concat => |children| for (children) |child| {
+            if (elementIsKeyCheck(child)) break true;
+        } else false,
+        .source_code_region => |r| keyCheckAt(r.filename, r.start_line, r.start_column),
+        .source_code_with_underlines => |r| if (r.underline_regions.len > 0)
+            keyCheckAt(r.display_region.filename, r.underline_regions[0].start_line, r.underline_regions[0].start_column)
+        else
+            false,
+        .source_code_multi_region => |r| if (r.regions.len > 0)
+            keyCheckAt(r.filename, r.regions[0].start_line, r.regions[0].start_column)
+        else
+            false,
+        else => false,
+    };
 }
 
 /// When `report` is the build failing to read a `.punk` file (or a virtual

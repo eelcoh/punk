@@ -1,0 +1,35 @@
+module Store exposing (Membership, Grant, memberships, grants, allMemberships)
+
+import Platform.Db as Db
+import Domain exposing (MemberId(..), Region(..))
+
+
+type alias Membership =
+    { member : MemberId, group : Str, note : Str }
+
+
+-- Self-managed notes do not confer permissions. Production membership
+-- writes need an authority check in addition to this row-ownership policy.
+table memberships : Membership
+    key group member
+    read fn user row = row.member == user.id
+    insert fn user row = row.member == user.id
+    update fn user row = row.member == user.id
+    delete fn user row = row.member == user.id
+
+
+type alias Grant =
+    { member : MemberId, group : Str, region : Region, note : Str }
+
+
+table grants : Grant
+    key region group member
+    read fn user row = row.member == user.id
+    insert fn user row = row.member == user.id
+    update fn user row = row.member == user.id
+    delete fn user row = row.member == user.id
+
+
+allMemberships : Db.Query (List Membership)
+allMemberships =
+    memberships |> Db.all

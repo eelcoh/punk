@@ -374,7 +374,7 @@ pub fn inspectAt(
         for (t.columns) |c| {
             try cols.append(arena, .{ .name = c.name, .ty = try c.ty.name(arena) });
         }
-        const key_name = if (t.key) |idx| t.columns[idx].name else "";
+        const key_name = try std.mem.join(arena, ", ", try t.keyNames(arena));
         var access: [4]AccessSummary = undefined;
         for (t.access, 0..) |acc, i| {
             access[i] = switch (acc) {

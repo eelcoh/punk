@@ -13,7 +13,10 @@
     }
   },
   "postgres_schema": {
-    "links": {"id": { "type": "str", "nullable": false }, "url": { "type": "str", "nullable": false }, "created": { "type": "int", "nullable": false }}
+    "links": {"id": { "type": "str", "nullable": false, "key_order": 1 }, "url": { "type": "str", "nullable": false }, "created": { "type": "int", "nullable": false }}
+  },
+  "postgres_keys": {
+    "links": ["id"]
   },
   "postgres_query_ir": [
     "{\"version\":1,\"operation\":\"select\",\"table\":\"links\",\"columns\":[\"id\",\"url\",\"created\"],\"first\":true,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"str\"}}",

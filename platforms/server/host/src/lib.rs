@@ -409,6 +409,9 @@ impl App {
         let limits = Limits::from_capabilities_json(json).map_err(|e| BadSettings {
             problems: vec![format!("capabilities.json: {e}")],
         })?;
+        capabilities::validate_postgres_keys(&manifest).map_err(|message| BadSettings {
+            problems: vec![format!("capabilities.json: P0502: {message}")],
+        })?;
         self.query_sql = Arc::new(Self::render_database_queries(self.database.as_ref(), json)?);
         self.capabilities_json = Some(json.into());
         Ok(self.with_limits(limits))

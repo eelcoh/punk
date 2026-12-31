@@ -1,0 +1,298 @@
+module Main exposing (Settings, main)
+
+import Platform.Config as Config
+import Platform.Http as Http exposing [Request, Response]
+import Platform.Db as Db
+import Platform.Sim as Sim exposing [Simulation]
+import Domain exposing (MemberId(..), Region(..))
+import Store exposing (Membership, memberships, grants)
+
+
+main =
+    { settings = Config.succeed {}, handle! = handle! }
+
+
+type alias Settings =
+    {}
+
+
+type alias User =
+    { id : MemberId }
+
+
+type alias MembershipKey =
+    { group : Str, member : MemberId }
+
+
+find : MembershipKey -> Db.Query (Maybe Membership)
+find key =
+    memberships |> Db.byKey key |> Db.first
+
+
+change : MembershipKey -> Str -> Db.Query Int
+change key note =
+    memberships |> Db.byKey key |> Db.update (fn row = { row | note = note })
+
+
+remove : MembershipKey -> Db.Query Int
+remove key =
+    memberships
+        |> Db.byKey { member = key.member, group = key.group }
+        |> Db.delete
+
+
+joined : MembershipKey -> Db.Query (List { note : Str, grant : Maybe Str, present : Bool })
+joined key =
+    memberships
+        |> Db.leftJoin
+            grants
+            (fn membership grant =
+                membership.member == grant.member
+                    && membership.group == grant.group
+            )
+        |> Db.filter
+            (fn membership _ =
+                membership.group == key.group && membership.member == key.member
+            )
+        |> Db.map
+            (fn membership grant =
+                { note = membership.note
+                , grant = Maybe.map .note grant
+                , present = grant /= Nothing
+                }
+            )
+        |> Db.all
+
+
+handle! : Settings -> Request => Response
+handle! _ req =
+    user =
+        { id = MemberId (header "x-user" req) }
+
+    case route! user req of
+        Ok response ->
+            response
+
+        Err (PgErr problem) ->
+            text
+                (if problem.code == "23505" then 409 else if problem.code == "42501" then 403 else 500)
+                problem.code
+
+        Err (RowErr problem) ->
+            text 500 problem
+
+
+route! : User -> Request => Result Response _
+route! user req =
+    case Http.segments req of
+        ["memberships"] ->
+            rows =
+                try Db.runAs! user Store.allMemberships
+
+            Ok (text 200 (String.fromInt (List.length rows)))
+
+        ["memberships", group, member] ->
+            key =
+                { group, member = MemberId member }
+
+            case Http.method req of
+                Post ->
+                    count =
+                        try Db.runAs!
+                            user
+                            (memberships |> Db.insert { member = key.member, group, note = req.body |> Str.fromUtf8 |> Result.withDefault "" })
+
+                    Ok (text 201 (String.fromInt count))
+
+                Put ->
+                    count =
+                        try Db.runAs!
+                            user
+                            (change
+                                key
+                                (req.body |> Str.fromUtf8 |> Result.withDefault "")
+                            )
+
+                    Ok
+                        (text
+                            (if count == 0 then 404 else 200)
+                            (String.fromInt count)
+                        )
+
+                Delete ->
+                    count =
+                        try Db.runAs! user (remove key)
+
+                    Ok (text (if count == 0 then 404 else 204) "")
+
+                _ ->
+                    row =
+                        try Db.runAs! user (find key)
+
+                    Ok (case row of
+                        Just found ->
+                           text 200 found.note
+
+                        Nothing ->
+                           text 404 "missing"
+                    )
+
+        ["joined", group, member] ->
+            rows =
+                try Db.runAs! user (joined { group, member = MemberId member })
+
+            Ok
+                (text
+                    200
+                    (rows
+                        |> List.head
+                        |> Maybe.map
+                            (fn row =
+                                if row.present then
+                                    Maybe.withDefault "missing" row.grant
+
+                                else
+                                    "none"
+                            )
+                        |> Maybe.withDefault "none"
+                    )
+                )
+
+        ["grants", group, member] ->
+            key =
+                { region = North, group, member = MemberId member }
+
+            case Http.method req of
+                Post ->
+                    count =
+                        try Db.runAs!
+                            user
+                            (grants |> Db.insertIfNew { region = North, group, member = key.member, note = "first note" })
+
+                    Ok (text 200 (String.fromInt count))
+
+                _ ->
+                    row =
+                        try Db.runAs! user (grants |> Db.byKey key |> Db.first)
+
+                    Ok (case row of
+                        Just found ->
+                           text 200 (case found.region of
+                               North ->
+                                   found.note
+
+                               South ->
+                                   "south"
+                           )
+
+                        Nothing ->
+                           text 404 "missing"
+                    )
+
+        _ ->
+            Ok (text 404 "missing")
+
+
+header : Str -> Request -> Str
+header name req =
+    req.headers
+        |> List.filter (fn (key, _) = key == name)
+        |> List.head
+        |> Maybe.map Tuple.second
+        |> Maybe.withDefault ""
+
+
+text : U16 -> Str -> Response
+text status body =
+    { status, headers = [], body = Str.toUtf8 body }
+
+
+send! : Str -> Str -> Str -> Str => Response
+send! user method path body =
+    Sim.request!
+        { method
+        , path
+        , query = ""
+        , headers = [("x-user", user)]
+        , body = Str.toUtf8 body
+        }
+
+
+expect! "a full key selects updates and deletes only one membership"
+    Sim.equal! 201 (send! "ada" "POST" "/memberships/a/ada" "first note").status
+    Sim.equal! 201 (send! "ada" "POST" "/memberships/b/ada" "other").status
+    Sim.equal! 201 (send! "bob" "POST" "/memberships/a/bob" "bob").status
+    Sim.equal! 409 (send! "ada" "POST" "/memberships/a/ada" "duplicate").status
+    Sim.equal!
+        200
+        (send! "ada" "PUT" "/memberships/a/ada" "updated note").status
+    Sim.equal!
+        "updated note"
+        ((send! "ada" "GET" "/memberships/a/ada" "").body |> Str.fromUtf8 |> Result.withDefault "")
+    Sim.equal! 204 (send! "ada" "DELETE" "/memberships/a/ada" "").status
+    Sim.equal! 404 (send! "ada" "GET" "/memberships/a/ada" "").status
+    Sim.equal! 200 (send! "ada" "GET" "/memberships/b/ada" "").status
+    Sim.equal! 200 (send! "bob" "GET" "/memberships/a/bob" "").status
+
+
+expect! "a key record grants no access to another member"
+    Sim.equal! 403 (send! "ada" "POST" "/memberships/a/bob" "forged").status
+    Sim.equal! 201 (send! "bob" "POST" "/memberships/a/bob" "first note").status
+    Sim.equal! 404 (send! "ada" "GET" "/memberships/a/bob" "").status
+    Sim.equal! 404 (send! "ada" "PUT" "/memberships/a/bob" "changed").status
+    Sim.equal! 404 (send! "ada" "DELETE" "/memberships/a/bob" "").status
+
+
+expect! "three key components roundtrip an imported enum and nominal id"
+    Sim.equal!
+        "1"
+        ((send! "ada" "POST" "/grants/a/ada" "").body |> Str.fromUtf8 |> Result.withDefault "")
+    Sim.equal!
+        "0"
+        ((send! "ada" "POST" "/grants/a/ada" "").body |> Str.fromUtf8 |> Result.withDefault "")
+    Sim.equal!
+        "first note"
+        ((send! "ada" "GET" "/grants/a/ada" "").body |> Str.fromUtf8 |> Result.withDefault "")
+    Sim.equal! 404 (send! "bob" "GET" "/grants/a/ada" "").status
+
+
+simulations : List Simulation
+simulations =
+    [{ name = "concurrent full-key inserts", settings = [], run! = concurrent! }]
+
+
+concurrent! : () => {}
+concurrent! () =
+    request =
+        { method = "POST"
+        , path = "/memberships/team/ada"
+        , query = ""
+        , headers = [("x-user", "ada")]
+        , body = Str.toUtf8 "first note"
+        }
+
+    responses =
+        Sim.together! [request, request]
+
+    Sim.equal! [201, 409] (responses |> List.map .status |> List.sort)
+    Sim.equal! 200 (send! "ada" "GET" "/memberships/team/ada" "").status
+
+
+expect! "a composite left join distinguishes an absent grant"
+    Sim.equal! 201 (send! "ada" "POST" "/memberships/a/ada" "first note").status
+    Sim.equal!
+        "none"
+        ((send! "ada" "GET" "/joined/a/ada" "").body |> Str.fromUtf8 |> Result.withDefault "")
+    Sim.equal! 200 (send! "ada" "POST" "/grants/a/ada" "").status
+    Sim.equal!
+        "first note"
+        ((send! "ada" "GET" "/joined/a/ada" "").body |> Str.fromUtf8 |> Result.withDefault "")
+
+
+expect! "the migration retains old text as a personal note"
+    Sim.migrate! 1
+    Sim.sql! "INSERT INTO memberships (member, \"group\", role) VALUES ('ada', 'team', 'old note')"
+    Sim.migrate! 2
+    Sim.equal!
+        "old note"
+        ((send! "ada" "GET" "/memberships/team/ada" "").body |> Str.fromUtf8 |> Result.withDefault "")

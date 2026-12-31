@@ -50,6 +50,13 @@ pub const ColType = struct {
     nullable: bool = false,
     /// The type of the module around the base, if any.
     wrap: ?Wrap = null,
+    enumeration: ?Enumeration = null,
+
+    pub const Enumeration = struct {
+        name: []const u8,
+        alts: []*tr.Type,
+        prefix: ?[]const u8 = null,
+    };
 
     pub const Base = enum { str, int, float, bool, posix, uuid, dec, json };
 
@@ -57,6 +64,12 @@ pub const ColType = struct {
     pub const Wrap = struct { name: []const u8, tag: []const u8 };
 
     pub fn eql(a: ColType, b: ColType) bool {
+        if ((a.enumeration == null) != (b.enumeration == null)) return false;
+        if (a.enumeration) |en| {
+            const other = b.enumeration.?;
+            if (!std.mem.eql(u8, en.name, other.name) or en.alts.len != other.alts.len) return false;
+            for (en.alts, other.alts) |left, right| if (!std.mem.eql(u8, left.name, right.name)) return false;
+        }
         if ((a.wrap == null) != (b.wrap == null)) return false;
         if (a.wrap) |w| if (!std.mem.eql(u8, w.name, b.wrap.?.name)) return false;
         return a.base == b.base and a.nullable == b.nullable;
@@ -64,7 +77,9 @@ pub const ColType = struct {
 
     /// The type as the database stores it: without the wrapping type.
     pub fn storage(t: ColType) ColType {
-        return .{ .base = t.base, .nullable = t.nullable };
+        var stored: ColType = .{ .base = t.base, .nullable = t.nullable };
+        if (t.enumeration) |en| stored.enumeration = .{ .name = "", .alts = en.alts };
+        return stored;
     }
 
     pub fn baseName(b: Base) []const u8 {
@@ -81,7 +96,7 @@ pub const ColType = struct {
     }
 
     pub fn name(t: ColType, a: Allocator) Allocator.Error![]const u8 {
-        const base = if (t.wrap) |w| w.name else baseName(t.base);
+        const base = if (t.enumeration != null and t.enumeration.?.name.len > 0) t.enumeration.?.name else if (t.wrap) |w| w.name else baseName(t.base);
         return if (t.nullable) std.fmt.allocPrint(a, "Maybe {s}", .{base}) else base;
     }
 
@@ -144,8 +159,27 @@ pub const Table = struct {
     decl: TableDecl,
     sql: []const u8,
     columns: []const Column,
-    key: ?usize,
+    keys: []const usize,
     access: [4]Access,
+
+    pub fn isKey(t: *const Table, index: usize) bool {
+        return std.mem.findScalar(usize, t.keys, index) != null;
+    }
+
+    pub fn keyNames(t: *const Table, a: Allocator) Allocator.Error![]const []const u8 {
+        const names = try a.alloc([]const u8, t.keys.len);
+        for (t.keys, names) |index, *name| name.* = t.columns[index].name;
+        return names;
+    }
+
+    pub fn keySql(t: *const Table, a: Allocator) Allocator.Error![]const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        for (t.keys, 0..) |index, i| {
+            if (i > 0) try out.appendSlice(a, ", ");
+            try out.appendSlice(a, t.columns[index].sql);
+        }
+        return out.items;
+    }
 
     /// The table's name in the database (`databaseName`), without quotes.
     pub fn plain(t: *const Table) []const u8 {
@@ -153,7 +187,7 @@ pub const Table = struct {
     }
 
     pub fn sameStorageColumns(t: *const Table, other: *const Table) bool {
-        if (t.columns.len != other.columns.len) return false;
+        if (t.columns.len != other.columns.len or !std.mem.eql(usize, t.keys, other.keys)) return false;
         for (t.columns, other.columns) |left, right| {
             if (!std.mem.eql(u8, left.plain, right.plain) or
                 !left.ty.storage().eql(right.ty.storage())) return false;
@@ -178,12 +212,24 @@ pub const Table = struct {
 
 // Tables
 
+fn ensurePostgresTarget(e: *Emitter, at: []const u8) Error!void {
+    const resolver = e.resolver orelse return;
+    const source = resolver.manifest(resolver.ctx, e.a, false) orelse return;
+    var problem: @import("toml.zig").Problem = .{ .line = 0, .message = "" };
+    const manifest = @import("capabilities.zig").parseManifestWith(e.a, source, &problem, .{ .in_workspace = resolver.in_workspace }) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Invalid => return,
+    };
+    if (manifest.mongo != null and manifest.postgres == null) return e.errAtRule(at, .not_in_database, "table policies and composite-key table pipelines are not supported on Mongo yet; use a Postgres target");
+}
+
 /// Checks the table declarations of a module against its type aliases and
 /// adds them to `e.tables`.
 pub fn resolveTables(e: *Emitter, items: []const tr.Item) Error!void {
     for (items) |item| {
         if (item.kind != .table) continue;
         const decl = item.kind.table;
+        try ensurePostgresTarget(e, decl.name);
         if (e.tables.contains(decl.name)) {
             return e.errAtRule(decl.name, .table_decl, try std.fmt.allocPrint(e.a, "there is already a table '{s}'", .{decl.name}));
         }
@@ -202,13 +248,14 @@ pub fn resolveTables(e: *Emitter, items: []const tr.Item) Error!void {
 
 /// The storable columns of a closed, non-empty record type alias, or null when
 /// any field cannot be stored as a table column.
-pub fn recordColumns(a: Allocator, items: []const tr.Item, ty: *const tr.Type) Allocator.Error!?[]const Column {
+pub fn recordColumns(e: *Emitter, items: []const tr.Item, ty: *const tr.Type) Error!?[]const Column {
+    const a = e.a;
     var inner = ty;
     while (inner.* == .paren) inner = inner.paren;
     if (inner.* != .record or inner.record.ext != null or inner.record.fields.len == 0) return null;
     var columns: std.ArrayList(Column) = .empty;
     for (inner.record.fields) |f| {
-        const col_ty = columnType(items, f.ty) orelse return null;
+        const col_ty = (try columnTypeResolved(e, items, f.ty)) orelse return null;
         const plain = try tr.snakeCase(a, f.name);
         try columns.append(a, .{ .name = f.name, .sql = try sqlIdent(a, plain), .plain = plain, .ty = col_ty });
     }
@@ -248,7 +295,7 @@ fn resolveTable(e: *Emitter, items: []const tr.Item, decl: TableDecl) Error!*Tab
             return e.errAtRule(decl.row_type, .table_decl, try std.fmt.allocPrint(a, "the rows of a table are a record: 'type alias {s} = {{ id : Str, ... }}'", .{decl.row_type}));
         }
         for (inner.record.fields) |f| {
-            const col_ty = columnType(items, f.ty) orelse {
+            const col_ty = (try columnTypeResolved(e, items, f.ty)) orelse {
                 return e.errAtRule(f.name, .table_decl, try std.fmt.allocPrint(a, "the column '{s}' of the table '{s}' can't be stored: a column is a Str, Int, Float, Bool, Posix, Uuid, Dec or Value (JSON), a type with one tag that holds one of these (type LinkId = LinkId Str), or a Maybe of one of these when it can be empty", .{ f.name, decl.name }));
             };
             if (col_ty.base == .json and e.json_alias == null) {
@@ -270,20 +317,29 @@ fn resolveTable(e: *Emitter, items: []const tr.Item, decl: TableDecl) Error!*Tab
 
     var table = try a.create(Table);
     const plain_name = try databaseName(a, decl.name);
-    table.* = .{ .decl = decl, .sql = try sqlIdent(a, plain_name), .columns = columns.items, .key = null, .access = undefined };
+    table.* = .{ .decl = decl, .sql = try sqlIdent(a, plain_name), .columns = columns.items, .keys = &.{}, .access = undefined };
     var seen = [4]bool{ false, false, false, false };
+    var seen_key = false;
     for (decl.lines) |line| {
         if (std.mem.eql(u8, line.word, "key")) {
-            if (table.key != null) return e.errAtRule(line.word, .table_decl, "a table has one key");
-            for (table.columns, 0..) |c, i| if (std.mem.eql(u8, c.name, line.arg)) {
-                table.key = i;
-            };
-            const key = table.key orelse {
-                return e.errAtRule(line.arg, .table_decl, try std.fmt.allocPrint(a, "the table '{s}' has no column '{s}' for its key (it has {s})", .{ decl.name, line.arg, try table.columnNames(a) }));
-            };
-            if (table.columns[key].ty.nullable) {
-                return e.errAtRule(line.arg, .table_decl, try std.fmt.allocPrint(a, "the key '{s}' can't be a Maybe: every row has a key", .{line.arg}));
+            if (seen_key) return e.errAtRule(line.word, .table_decl, "a table has one key line; put its component names on that line");
+            seen_key = true;
+            var keys: std.ArrayList(usize) = .empty;
+            var names = std.mem.tokenizeAny(u8, line.arg, " \t\r");
+            while (names.next()) |name| {
+                const index = for (table.columns, 0..) |c, i| {
+                    if (std.mem.eql(u8, c.name, name)) break i;
+                } else return e.errAtRule(name, .table_decl, try std.fmt.allocPrint(a, "the table '{s}' has no column '{s}' for its key (it has {s})", .{ decl.name, name, try table.columnNames(a) }));
+                if (std.mem.findScalar(usize, keys.items, index) != null) return e.errAtRule(name, .table_decl, "a key component may appear only once");
+                if (table.columns[index].ty.nullable) return e.errAtRule(name, .table_decl, try std.fmt.allocPrint(a, "the key '{s}' can't be a Maybe: every row has a key", .{name}));
+                try keys.append(a, index);
             }
+            if (keys.items.len == 0) return e.errAtRule(line.word, .table_decl, "a key line needs at least one column name");
+            if (keys.items.len > 1) for (keys.items) |index| {
+                const c = table.columns[index];
+                if (c.ty.base != .uuid and c.ty.base != .int and c.ty.base != .str) return e.errAtRule(c.name, .table_decl, "a composite key component is a non-optional Uuid, Int, Str, nominal wrapper or closed enum");
+            };
+            table.keys = try keys.toOwnedSlice(a);
             continue;
         }
         const op = std.meta.stringToEnum(Op, line.word) orelse {
@@ -379,6 +435,15 @@ pub fn columnType(items: []const tr.Item, ty: *tr.Type) ?ColType {
         .paren => |inner| return columnType(items, inner),
         .name => |n| {
             if (baseType(n) orelse importedBaseType(items, n)) |b| return .{ .base = b };
+            for (items) |item| if (item.kind == .type_nominal) {
+                const tn = item.kind.type_nominal;
+                if (!std.mem.eql(u8, tn.name, n) or tn.params.len != 0 or tn.alts.len == 0) continue;
+                const closed = closed: for (tn.alts) |alt| {
+                    if (alt.* != .name or alt.name.len == 0 or !std.ascii.isUpper(alt.name[0])) break false;
+                    for (alt.name) |c| if (!std.ascii.isAlphanumeric(c) and c != '_') break :closed false;
+                } else true;
+                if (closed) return .{ .base = .str, .enumeration = .{ .name = tn.name, .alts = tn.alts } };
+            };
             return wrapType(items, n);
         },
         .app => |app| {
@@ -388,6 +453,44 @@ pub fn columnType(items: []const tr.Item, ty: *tr.Type) ?ColType {
             var t = inner;
             t.nullable = true;
             return t;
+        },
+        else => return null,
+    }
+}
+
+fn columnTypeResolved(e: *Emitter, items: []const tr.Item, ty: *const tr.Type) Error!?ColType {
+    if (columnType(items, @constCast(ty))) |column| return column;
+    switch (ty.*) {
+        .paren => |inner| return columnTypeResolved(e, items, inner),
+        .app => |app| {
+            if (!std.mem.eql(u8, app.head, "Maybe") or app.args.len != 1) return null;
+            var column = (try columnTypeResolved(e, items, app.args[0])) orelse return null;
+            if (column.nullable) return null;
+            column.nullable = true;
+            return column;
+        },
+        .name => |name| {
+            if (std.mem.findScalarLast(u8, name, '.')) |dot| {
+                const alias = name[0..dot];
+                const iface = e.modules.get(alias) orelse return null;
+                const member_name = name[dot + 1 ..];
+                if (!iface.exposesUpper(member_name)) return null;
+                return try e.importedType(iface.scalar_types.get(member_name) orelse return null, alias);
+            }
+            for (items) |item| {
+                if (item.kind != .raw) continue;
+                const imp = Emitter.parseImport(item.kind.raw) orelse continue;
+                const list = imp.exposing orelse continue;
+                var names = std.mem.tokenizeAny(u8, list, " ,\t\r\n");
+                while (names.next()) |entry| {
+                    const bare = Emitter.withoutTags(entry);
+                    if (!std.mem.eql(u8, bare, name)) continue;
+                    const iface = e.modules.get(imp.alias) orelse return null;
+                    if (!iface.exposesUpper(name)) return null;
+                    return try e.importedType(iface.scalar_types.get(name) orelse return null, imp.alias);
+                }
+            }
+            return null;
         },
         else => return null,
     }
@@ -513,10 +616,35 @@ pub fn sqlIdent(a: Allocator, plain: []const u8) Allocator.Error![]const u8 {
 pub fn createSql(a: Allocator, out: *std.ArrayList(u8), t: *const Table) Allocator.Error!void {
     try out.print(a, "CREATE TABLE {s} (\n", .{t.sql});
     for (t.columns, 0..) |c, i| {
-        const constraint: []const u8 = if (t.key != null and t.key.? == i) " PRIMARY KEY" else if (c.ty.nullable) "" else " NOT NULL";
-        try out.print(a, "    {s} {s}{s}{s}\n", .{ c.sql, sqlType(c.ty), constraint, if (i + 1 < t.columns.len) "," else "" });
+        const constraint: []const u8 = if (t.keys.len == 1 and t.keys[0] == i) " PRIMARY KEY" else if (c.ty.nullable) "" else " NOT NULL";
+        try out.print(a, "    {s} {s}{s}", .{ c.sql, sqlType(c.ty), constraint });
+        if (c.ty.enumeration != null) {
+            try out.print(a, " CONSTRAINT {s} CHECK (", .{try enumConstraintName(a, t, c)});
+            try enumCheck(a, out, c);
+            try out.appendSlice(a, ")");
+        }
+        try out.appendSlice(a, if (i + 1 < t.columns.len or t.keys.len > 1) ",\n" else "\n");
     }
+    if (t.keys.len > 1) try out.print(a, "    PRIMARY KEY ({s})\n", .{try t.keySql(a)});
     try out.appendSlice(a, ");\n");
+}
+
+pub fn enumConstraintName(a: Allocator, table: *const Table, column: Column) Allocator.Error![]const u8 {
+    return std.fmt.allocPrint(a, "punk__enum_{x}_{x}", .{ std.hash.Wyhash.hash(0, table.plain()), std.hash.Wyhash.hash(0, column.plain) });
+}
+
+pub fn enumCheck(a: Allocator, out: *std.ArrayList(u8), column: Column) Allocator.Error!void {
+    try out.print(a, "{s} IN (", .{column.sql});
+    for (column.ty.enumeration.?.alts, 0..) |alt, i| {
+        if (i > 0) try out.appendSlice(a, ", ");
+        try out.print(a, "'{s}'", .{alt.name});
+    }
+    try out.appendSlice(a, ")");
+}
+
+fn enumTag(e: *Emitter, en: ColType.Enumeration, tag: []const u8) Error![]const u8 {
+    if (en.prefix) |prefix| return std.fmt.allocPrint(e.a, "{s}.{s}", .{ prefix, tag });
+    return std.fmt.allocPrint(e.a, "{s}.{s}", .{ en.name, tag });
 }
 
 /// The Postgres type of a column.
@@ -580,7 +708,7 @@ pub fn policyCond(access: Access) ?[]const u8 {
 
 // Queries
 
-pub const Member = enum { filter, map, join, leftJoin, groupBy, count, sum, min, max, avg, sortBy, sortByDescending, take, drop, all, first, insert, insertIfNew, update, delete, runAs, transactionAs };
+pub const Member = enum { byKey, filter, map, join, leftJoin, groupBy, count, sum, min, max, avg, sortBy, sortByDescending, take, drop, all, first, insert, insertIfNew, update, delete, runAs, transactionAs };
 
 /// The query-language function `name` names (`Db.filter`), if it is one.
 pub fn member(e: *const Emitter, name: []const u8) ?Member {
@@ -642,13 +770,13 @@ const Step = struct {
     /// For a join: the table it joins.
     table: ?*const Table = null,
 
-    const Kind = enum { join, leftJoin, filter, groupBy, sortBy, sortByDescending, drop, take, map };
+    const Kind = enum { join, leftJoin, byKey, filter, groupBy, sortBy, sortByDescending, drop, take, map };
 
     /// The order steps come in: joins, filters, groupBy, sorts, drop, take, map.
     fn phase(s: Step) u8 {
         return switch (s.kind) {
             .join, .leftJoin => 0,
-            .filter => 1,
+            .byKey, .filter => 1,
             .groupBy => 2,
             .sortBy, .sortByDescending => 3,
             .drop => 4,
@@ -778,9 +906,20 @@ pub const EmittedQuery = struct {
     encoded: []const u8,
 };
 
-fn encodeTableQuery(a: Allocator, table: *const Table, operation: QueryOperation, first: bool, projection: ?[]const ReadProjection, assignments: ?UpdateIr, filters: []const FilterFields, orders: []const ReadOrder, limit: ?usize, offset: ?usize) Allocator.Error![]const u8 {
+pub fn irVersion(e: *Emitter) Allocator.Error!u8 {
+    var version: u8 = 1;
+    if (e.resolver) |resolver| {
+        version = resolver.query_version;
+        if (resolver.query_version_of_app) |read| version = @max(version, try read(resolver.ctx, e.a));
+    }
+    for (e.program_tables.items) |entry| if (entry.table.keys.len > 1) return 2;
+    return version;
+}
+
+fn encodeTableQuery(a: Allocator, version: u8, table: *const Table, operation: QueryOperation, first: bool, projection: ?[]const ReadProjection, assignments: ?UpdateIr, filters: []const FilterFields, orders: []const ReadOrder, limit: ?usize, offset: ?usize) Allocator.Error![]const u8 {
     const single: FilterFields = if (filters.len == 1) filters[0] else .{};
     const value = TableQueryIr{
+        .version = version,
         .operation = operation,
         .table = table.plain(),
         .columns = try queryColumns(a, table),
@@ -837,7 +976,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     if (m == .transactionAs) return emitAs(e, name, args, "transaction_as!", "a function that runs queries", "(fn _ = ...)");
     const want: usize = switch (m) {
         .count, .sum, .min, .max, .avg => return e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(a, "'{s}' works on the rows of a group, in the {s}.map after a {s}.groupBy: orders |> {s}.groupBy .owner |> {s}.map (fn owner rows = {{ owner, n = {s}.count rows }}) |> {s}.all", .{ name, alias, alias, alias, alias, alias, alias })),
-        .filter, .map, .join, .leftJoin, .groupBy, .sortBy, .sortByDescending, .take, .drop => return e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(a, "a query ends in {s}.all, {s}.first, {s}.update or {s}.delete, which say what it gives: links |> {s}.filter (fn link = ...) |> {s}.all", .{ alias, alias, alias, alias, alias, alias })),
+        .byKey, .filter, .map, .join, .leftJoin, .groupBy, .sortBy, .sortByDescending, .take, .drop => return e.errAtRule(name, .not_in_database, try std.fmt.allocPrint(a, "a query ends in {s}.all, {s}.first, {s}.update or {s}.delete, which say what it gives: links |> {s}.filter (fn link = ...) |> {s}.all", .{ alias, alias, alias, alias, alias, alias })),
         .all, .first, .delete => 1,
         .update, .insert, .insertIfNew => 2,
         .runAs, .transactionAs => unreachable,
@@ -864,6 +1003,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
                 const step_name = if (f.* == .ident) f.ident else return notATableExpr(e, name);
                 const step = member(e, step_name) orelse return notATable(e, step_name);
                 const kind: Step.Kind = switch (step) {
+                    .byKey => .byKey,
                     .filter => .filter,
                     .map => .map,
                     .join => .join,
@@ -879,6 +1019,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
                 const wants: usize = if (is_join) 3 else 2;
                 if (app.args.len != wants) {
                     const example = switch (kind) {
+                        .byKey => "|> Db.byKey { id = id }",
                         .filter => "|> Db.filter (fn link = link.id == id)",
                         .map => "|> Db.map .url",
                         .join => "|> Db.join users (fn link user = link.owner == user.id)",
@@ -907,6 +1048,58 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     };
     std.mem.reverse(Step, steps.items);
 
+    var by_key: ?struct { source: *Expr, value_name: []const u8, at: []const u8 } = null;
+    var expanded: std.ArrayList(Step) = .empty;
+    for (steps.items, 0..) |step, position| {
+        if (step.kind != .byKey) {
+            try expanded.append(a, step);
+            continue;
+        }
+        if (by_key != null) return e.errAtRule(step.name, .not_in_database, "a query has at most one Db.byKey step");
+        if (table.keys.len == 0) return e.errAtRule(step.name, .not_in_database, "Db.byKey needs a declared table with a key");
+        for (steps.items[0..position]) |before| if (before.kind != .filter) return e.errAtRule(step.name, .not_in_database, "Db.byKey applies to a base table before joins, grouping, projection, sorting or paging");
+        const source = unparen(step.arg);
+        if (source.* == .record) {
+            if (source.record.base != null or source.record.fields.len != table.keys.len) return e.errAtRule(step.name, .query_type, "Db.byKey needs a closed record with exactly the table's key fields");
+            for (source.record.fields) |field| {
+                const column = table.column(field.name) orelse return unknownColumn(e, table, field.name);
+                var is_key = false;
+                for (table.keys) |index| if (std.mem.eql(u8, table.columns[index].name, field.name)) {
+                    is_key = true;
+                    break;
+                };
+                if (!is_key) return e.errAtRule(field.name, .query_type, "Db.byKey accepts only key fields");
+                if (field.value) |value| try checkLiteral(e, value, column.ty, field.name);
+            }
+        }
+        const value_name = try e.freshName();
+        by_key = .{ .source = step.arg, .value_name = value_name, .at = step.name };
+        const row_name = try e.freshName();
+        for (table.keys) |index| {
+            const column = table.columns[index];
+            const row = try a.create(Expr);
+            row.* = .{ .ident = row_name };
+            const key = try a.create(Expr);
+            key.* = .{ .ident_raw = value_name };
+            const left = try a.create(Expr);
+            left.* = .{ .field = .{ .target = row, .name = column.name } };
+            const right = try a.create(Expr);
+            right.* = .{ .field = .{ .target = key, .name = column.name } };
+            const equal = try a.create(Expr);
+            equal.* = .{ .binop = .{ .op = "==", .lhs = left, .rhs = right } };
+            const param = try a.create(tr.Pattern);
+            param.* = .{ .ident = row_name };
+            const body = try a.create(Block);
+            body.* = .{ .stmts = &.{}, .result = equal };
+            const lambda_params = try a.alloc(*tr.Pattern, 1);
+            lambda_params[0] = param;
+            const lambda = try a.create(Expr);
+            lambda.* = .{ .lambda = .{ .params = lambda_params, .body = body } };
+            try expanded.append(a, .{ .kind = .filter, .name = step.name, .arg = lambda });
+        }
+    }
+    steps = expanded;
+
     // The steps come in their order, each kind at most once where one is enough.
     var last_phase: u8 = 0;
     var sources: std.ArrayList(Source) = .empty;
@@ -928,6 +1121,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         }
         last_phase = ph;
         switch (s.kind) {
+            .byKey => unreachable,
             .join, .leftJoin => {
                 try joins.append(a, s);
                 try sources.append(a, .{ .table = s.table.?, .maybe = s.kind == .leftJoin });
@@ -1107,7 +1301,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     const plan_projection = if (complete_plan) try planProjection(a, table, shape) else null;
     const offset_slot = if (drop != null) params.items.len else null;
     const encoded = if (plan_projection) |outputs| try std.json.Stringify.valueAlloc(a, .{
-        .version = @as(u8, 1),
+        .version = try irVersion(e),
         .operation = QueryOperation.select,
         .table = table.plain(),
         .columns = try queryColumns(a, table),
@@ -1124,6 +1318,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         .offset = offset_slot,
     }, .{ .emit_null_optional_fields = false }) else if (supported) try encodeTableQuery(
         a,
+        try irVersion(e),
         table,
         operation,
         m == .first,
@@ -1136,17 +1331,44 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     ) else return e.errAtRule(name, .not_in_database, "this pipeline has no Postgres query IR encoding");
     if (e.queries) |entries| try entries.append(a, .{ .at = name, .encoded = encoded });
 
+    var by_key_mark: ?usize = null;
+    if (by_key) |key| {
+        const check_mark = e.marks.items.len;
+        by_key_mark = check_mark;
+        try e.markAt(key.at, 0);
+        const identity = try e.freshName();
+        const argument = try e.freshName();
+        try e.buf.print(a, "{{\n{0s} : ", .{identity});
+        for (0..2) |side| {
+            if (side > 0) try e.w(" -> ");
+            try e.w("{ ");
+            for (table.keys, 0..) |index, j| {
+                if (j > 0) try e.w(", ");
+                try e.buf.print(a, "{s}: ", .{try tr.snake(a, table.columns[index].name)});
+                // Check the closed shape here. The typed parameter encoders
+                // below check each value, including platform types imported
+                // under another name or through a table's defining module.
+                try e.buf.print(a, "key{d}", .{j});
+            }
+            try e.w(" }");
+        }
+        try e.buf.print(a, "\n{s} = |{s}| {s}\n{s} = {s}(", .{ identity, argument, argument, key.value_name, identity });
+        try e.emitExpr(key.source);
+        try e.w(")\n");
+    }
     try e.markAt(name, 0);
     try beginQuery(e, switch (m) {
         .all => ".all_rows(",
         .first => ".first_row(",
         else => ".changes(",
     }, encoded, params.items);
+    if (by_key_mark) |index| e.marks.items[index].key_check_len = @intCast(e.buf.items.len - e.marks.items[index].roc);
     if (m == .all or m == .first) {
         try e.w(", ");
         try emitDecoder(e, table, shape);
     }
     try e.w(")");
+    if (by_key != null) try e.w("\n}");
 }
 
 const PredicateCapture = enum { none, direct, plan };
@@ -1259,7 +1481,8 @@ fn captureNode(q: *Sql, body: *Expr, next: *usize, depth: u8) Error!?*const Expr
                 if (op != .eq and op != .ne) return null;
                 const side = if (lhs_nothing) b.rhs else b.lhs;
                 const operand = if (q.boundOf(side)) |bound| operand: {
-                    const key = bound.table.key orelse return null;
+                    if (bound.table.keys.len == 0) return null;
+                    const key = bound.table.keys[0];
                     const column = try a.create(ExpressionIr);
                     column.* = columnExpression(bound, bound.table.columns[key]);
                     break :operand column;
@@ -1518,9 +1741,9 @@ fn updateSet(e: *Emitter, table: *const Table, f: *Expr, params: *std.ArrayList(
     var assignments: ?[]AssignmentIr = try a.alloc(AssignmentIr, body.record.fields.len);
     for (body.record.fields, 0..) |fld, i| {
         const col = table.column(fld.name) orelse return unknownColumn(e, table, fld.name);
-        if (table.key != null and &table.columns[table.key.?] == col) {
+        for (table.keys) |key_index| if (std.mem.eql(u8, table.columns[key_index].name, fld.name)) {
             return e.errAtRule(fld.name, .not_in_database, try std.fmt.allocPrint(a, "'{s}' is the key of the table '{s}': a row keeps its key", .{ fld.name, table.decl.name }));
-        }
+        };
         const value = fld.value orelse return e.errAtRule(fld.name, .not_in_database, try std.fmt.allocPrint(a, "write the new value of '{s}': {{ {s} | {s} = ... }}", .{ fld.name, lam.row.?, fld.name }));
         var q: Sql = .{ .e = e, .table = table, .row = lam.row, .params = params };
         const previous_params = params.items.len;
@@ -1565,7 +1788,7 @@ fn emitInsert(e: *Emitter, name: []const u8, m: Member, row_expr: *Expr, table_e
         slots[i] = i + 1;
     }
     const encoded = try std.json.Stringify.valueAlloc(a, .{
-        .version = @as(u8, 1),
+        .version = try irVersion(e),
         .operation = "insert",
         .table = table.plain(),
         .columns = columns,
@@ -1639,10 +1862,15 @@ fn kindName(b: ColType.Base) []const u8 {
 /// Around a value of a wrapping type (`type LinkId = LinkId Str`): the
 /// value it holds, `match x { LinkId(punk_1) => punk_1 }`.
 fn unwrapOpen(e: *Emitter, ty: ColType) Error!void {
-    if (ty.wrap != null) try e.w("match ");
+    if (ty.wrap != null or ty.enumeration != null) try e.w("match ");
 }
 
 fn unwrapClose(e: *Emitter, ty: ColType) Error!void {
+    if (ty.enumeration) |en| {
+        try e.w(" { ");
+        for (en.alts) |alt| try e.buf.print(e.a, "{s} => \"{s}\" ", .{ try enumTag(e, en, alt.name), alt.name });
+        return e.w("}");
+    }
     const w = ty.wrap orelse return;
     const name = try e.freshName();
     try e.w(" { ");
@@ -1662,12 +1890,25 @@ fn emitParamOf(e: *Emitter, ty: ColType, x: union(enum) { expr: *Expr, name: []c
         try e.w(try e.rocAlias(e.json_alias.?));
         try e.w(".encode(0, ");
     }
-    try unwrapOpen(e, ty);
+    // Keep an enum encoder polymorphic in its input, even when the query
+    // binds a known constructor. Matching that constructor directly emits
+    // an unconditional-condition warning from the authoritative compiler.
+    const encoder = if (ty.enumeration != null) try e.freshName() else null;
+    if (encoder) |function| {
+        const argument = try e.freshName();
+        try e.buf.print(e.a, "{{\n{s} : ", .{function});
+        try e.emitColumnType(ty);
+        try e.buf.print(e.a, " -> Str\n{s} = |{s}| ", .{ function, argument });
+        try unwrapOpen(e, ty);
+        try e.w(argument);
+        try unwrapClose(e, ty);
+        try e.buf.print(e.a, "\n{s}(", .{function});
+    } else try unwrapOpen(e, ty);
     switch (x) {
         .expr => |ex| try e.emitExpr(ex),
         .name => |n| try e.w(n),
     }
-    try unwrapClose(e, ty);
+    if (encoder != null) try e.w(")\n}") else try unwrapClose(e, ty);
     if (ty.base == .json) try e.w(")");
     try e.w(")");
 }
@@ -1684,7 +1925,7 @@ fn emitParams(e: *Emitter, params: []const Param) Error!void {
             try e.w(".param_nullable(");
             try e.emitExpr(p.expr);
             try e.w(", ");
-            if (one.wrap != null or one.base == .json) {
+            if (one.wrap != null or one.enumeration != null or one.base == .json) {
                 // `|punk_1| Db.param_text(match punk_1 { LinkId(punk_2) => punk_2 })`
                 const v = try e.freshName();
                 try e.buf.print(e.a, "|{s}| ", .{v});
@@ -1771,6 +2012,10 @@ fn emitReader(e: *Emitter, ty: ColType) Error!void {
         try e.w(db);
         try e.w(".read_wrap(");
     }
+    if (ty.enumeration != null) {
+        try e.w(db);
+        try e.w(".read_try(");
+    }
     if (ty.base == .json) {
         // `Db.read_try(Db.read_json, |punk_1| Value.parse(punk_1))`
         try e.w(db);
@@ -1782,6 +2027,12 @@ fn emitReader(e: *Emitter, ty: ColType) Error!void {
     if (ty.base == .json) {
         const t = try e.freshName();
         try e.buf.print(e.a, ", |{s}| {s}.parse({s}))", .{ t, try e.rocAlias(e.json_alias.?), t });
+    }
+    if (ty.enumeration) |en| {
+        const raw = try e.freshName();
+        try e.buf.print(e.a, ", |{s}| match {s} {{ ", .{ raw, raw });
+        for (en.alts) |alt| try e.buf.print(e.a, "\"{s}\" => Ok({s}) ", .{ alt.name, try enumTag(e, en, alt.name) });
+        try e.w("_ => Err(\"unknown enum storage tag\") })");
     }
     if (ty.wrap) |w| {
         const name = try e.freshName();
@@ -1801,6 +2052,7 @@ fn checkLiteral(e: *Emitter, value: *Expr, ty: ColType, column: []const u8) Erro
         else => null,
     };
     const base = lit orelse return;
+    if (ty.enumeration != null) return e.errAtRule(exprText(v) orelse column, .query_type, "an enum key needs a constructor of its declared type, not a string or number");
     if (ty.wrap) |w| {
         return e.errAtRule(exprText(v) orelse column, .query_type, try std.fmt.allocPrint(e.a, "this value doesn't fit {s}, which is {s}: give {s} ({s} {s})", .{ column, try ty.an(e.a), try (ColType{ .base = ty.base, .wrap = w }).an(e.a), w.tag, exprText(v) orelse "..." }));
     }
@@ -2188,7 +2440,7 @@ pub const Sql = struct {
                     if (q.depth == expression_depth_limit) return expressionTooDeep(q.e, side);
                     const negate = std.mem.eql(u8, op, "/=") or std.mem.eql(u8, op, "!=");
                     if (!negate and !std.mem.eql(u8, op, "==")) return q.e.errAtRule(op, .query_type, "compare with Nothing using == or /=");
-                    if (b.table.key == null) {
+                    if (b.table.keys.len == 0) {
                         return q.e.errAtRule(exprText(side) orelse op, .query_type, try std.fmt.allocPrint(a, "the table '{s}' has no key, so punk can't tell whether a row of it was found", .{b.table.decl.name}));
                     }
                     return .{ .base = .bool };
@@ -2277,7 +2529,7 @@ fn isArith(op: []const u8) bool {
 }
 
 fn isNumber(t: ColType) bool {
-    return t.wrap == null and (t.base == .int or t.base == .float or t.base == .dec);
+    return t.wrap == null and t.enumeration == null and (t.base == .int or t.base == .float or t.base == .dec);
 }
 
 pub fn unparen(x_in: *Expr) *Expr {

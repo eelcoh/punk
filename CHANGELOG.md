@@ -44,6 +44,8 @@
 
 ### Server
 
+- **Composite table keys ([#572](https://github.com/eelcoh/punk/issues/572)).** `key group member` declares an ordered Postgres primary key. `Db.byKey { group, member }` looks up the whole identity for reads, updates and deletes; every component stays immutable. Components may be `Uuid`, `Int`, `Str`, their nominal wrappers, or closed enums stored by constructor name. Explicit migrations can change keys, with database constraints and atomic publication protecting existing rows. Apps with composite keys use query IR v2 and require a host from v0.1.13, even without queries. Mongo table pipelines remain unsupported (P402).
+
 - Native server hosts accept `LOG_FORMAT=json` for Cloud Logging severity,
   message and RFC 3339 time on stdout, including startup and Lockdown warnings.
   Plain logging remains the default and disables ANSI on redirected stdout;

@@ -2,6 +2,7 @@
 # and Roc on programs Roc accepts. One file per line, then the reason.
 # test/infer-shadow.py fails when a file not listed here gets a problem,
 # or when a listed file has none any more.
+examples/memberships/src/Main.punk            Db.runAs! user query: the translator turns the user into settings
 examples/notes/src/Main.punk                  Db.runAs! user query: the translator turns the user into settings
 examples/tutorial/notes-users/src/Main.punk   Db.runAs! user query: the translator turns the user into settings
 test/browser/tags/src/Main.punk                bare Success of RemoteData next to the module's own: Roc picks by type, the checker takes the module's own

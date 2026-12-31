@@ -556,6 +556,101 @@ fn a_failed_version_changes_nothing() {
 }
 
 #[test]
+fn composite_rekey_failure_preserves_rows_constraints_and_history() {
+    let before = include_str!("../tests/fixtures/composite-schema.sql");
+    let after = include_str!("../tests/fixtures/composite-key-change.sql");
+    assert!(after.starts_with(before));
+    let Some((owner, db)) = testing::database("composite_rekey", before) else {
+        return;
+    };
+    owner
+        .batch(
+            "INSERT INTO memberships VALUES ('ada', 'team', 'reader'), ('bob', 'team', 'editor')",
+        )
+        .unwrap();
+    assert_eq!(owner.migrate(after).unwrap_err().code, "23505");
+    // Both rows and the old pair's identity survive the failed publication.
+    for member in ["ada", "bob"] {
+        let rows = db
+            .run_as(
+                &[("punk.user_id".into(), member.into())],
+                "SELECT member FROM memberships",
+                &[],
+            )
+            .unwrap();
+        assert_eq!(rows.rows, [vec![Value::Text(member.into())]]);
+    }
+    assert_eq!(owner.migrate(before).unwrap(), Vec::<u32>::new());
+    owner
+        .batch("INSERT INTO memberships VALUES ('ada', 'team', 'duplicate')")
+        .unwrap_err();
+    owner
+        .batch("DELETE FROM memberships WHERE member = 'bob'")
+        .unwrap();
+    assert_eq!(owner.migrate(after).unwrap(), [3]);
+    assert_eq!(
+        owner
+            .batch("INSERT INTO memberships VALUES ('bob', 'team', 'duplicate')")
+            .unwrap_err()
+            .code,
+        "23505"
+    );
+}
+
+#[test]
+fn a_null_in_a_new_key_rolls_back_the_whole_version() {
+    let before = "-- punk version 1\nCREATE TABLE pairs (a text, b bigint);\n";
+    let after = format!(
+        "{before}\n-- punk version 2\nALTER TABLE pairs ADD COLUMN changed boolean DEFAULT true;\nALTER TABLE pairs ADD PRIMARY KEY (a, b);\n"
+    );
+    let Some((owner, db)) = testing::database("composite_null_key", before) else {
+        return;
+    };
+    owner
+        .batch("INSERT INTO pairs VALUES ('one', NULL)")
+        .unwrap();
+    assert_eq!(owner.migrate(&after).unwrap_err().code, "23502");
+    assert_eq!(
+        db.run("SELECT * FROM pairs", &[]).unwrap().rows,
+        [vec![Value::Text("one".into()), Value::Null]]
+    );
+    assert_eq!(owner.migrate(before).unwrap(), Vec::<u32>::new());
+    owner.batch("UPDATE pairs SET b = 1").unwrap();
+    assert_eq!(owner.migrate(&after).unwrap(), [2]);
+}
+
+#[test]
+fn composite_enum_migration_rebuilds_the_declared_check_set() {
+    let before = include_str!("../tests/fixtures/composite-schema.sql");
+    let after = include_str!("../tests/fixtures/composite-enum-change.sql");
+    assert!(after.starts_with(before));
+    let Some((owner, _)) = testing::database("composite_enum_tags", before) else {
+        return;
+    };
+    owner
+        .batch("INSERT INTO grants VALUES ('ada', 'team', 'North', 'reader')")
+        .unwrap();
+    assert_eq!(
+        owner
+            .batch("INSERT INTO grants VALUES ('ada', 'team', 'East', 'reader')")
+            .unwrap_err()
+            .code,
+        "23514"
+    );
+    assert_eq!(owner.migrate(after).unwrap(), [3]);
+    owner
+        .batch("INSERT INTO grants VALUES ('ada', 'team', 'East', 'reader')")
+        .unwrap();
+    assert_eq!(
+        owner
+            .batch("INSERT INTO grants VALUES ('ada', 'team', 'Unknown', 'reader')")
+            .unwrap_err()
+            .code,
+        "23514"
+    );
+}
+
+#[test]
 fn versions_count_up_from_one() {
     let Some((owner, _)) = owner("count") else {
         return;

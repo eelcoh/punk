@@ -17,6 +17,13 @@ def check_renderer_fixture(renderer):
         "postgres_schema": json.loads((fixtures / "query-ir-direct-schema.json").read_bytes()),
         "postgres_query_ir": [line.split(b"\t", 1)[0].decode() for line in expected.splitlines()],
     }
+    manifest["postgres_keys"] = {
+        table: [name for name, _ in sorted(
+            ((name, column["key_order"]) for name, column in columns.items()
+             if "key_order" in column), key=lambda entry: entry[1])]
+        for table, columns in manifest["postgres_schema"].items()
+        if any("key_order" in column for column in columns.values())
+    }
     actual = subprocess.run(
         [renderer], input=json.dumps(manifest).encode(), capture_output=True, check=True
     )
@@ -26,6 +33,11 @@ def check_renderer_fixture(renderer):
     invalid = subprocess.run([renderer], input=json.dumps(manifest).encode(), capture_output=True)
     if invalid.returncode == 0 or invalid.stdout or b"unsupported query IR version 2" not in invalid.stderr:
         raise SystemExit(f"expected version error without output: {invalid}")
+    composite = Path("examples/memberships/.punk/capabilities.json").read_bytes()
+    actual = subprocess.run([renderer], input=composite, capture_output=True, check=True)
+    expected = (fixtures / "query-ir-composite.tsv").read_bytes()
+    if actual.stdout != expected:
+        raise SystemExit("composite-key query IR differs from its golden SQL")
 
 
 def render_app(renderer, collector, entry, cwd=None):
@@ -120,6 +132,7 @@ def main(renderer, collector, punk=None):
     collector = Path(collector).resolve()
     punk = Path(punk).resolve() if punk else None
     check_renderer_fixture(renderer)
+    render_corpus(renderer, collector, "composite-key app", ["examples/memberships/src/Main.punk"])
     if punk:
         # A query-free CLI app must work even without the Postgres helper.
         with tempfile.TemporaryDirectory() as directory:

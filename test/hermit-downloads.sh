@@ -4,12 +4,23 @@ set -eu
 
 template=tools/new/server/unikernel.sh
 pins() { sed -n '/^# Hermit download pins/,/^# End Hermit download pins/p' "$1"; }
+default_rust() {
+    # Current launchers accept an optional channel argument; older copies
+    # contain a literal. Compare the default without executing the launcher.
+    sed -n -e 's/^rust=\${2:-\([^}]*\)}$/\1/p' -e 's/^rust=\([0-9][0-9.]*\)$/\1/p' "$1"
+}
+same_rust() {
+    if [ "$2" != "$3" ]; then
+        echo "hermit-downloads.sh: $1: expected Rust '$3', found '$2'" >&2
+        exit 1
+    fi
+}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 pins "$template" > "$work/pins"
 test -s "$work/pins"
 rust=$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' platforms/server/host/rust-toolchain.toml)
-test "$rust" = "$(sed -n 's/^std_rust=//p' "$work/pins")"
+same_rust "$template download pins" "$(sed -n 's/^std_rust=//p' "$work/pins")" "$rust"
 check_no_unverified_curl() {
     if sed '/^# Hermit download pins/,/^# End Hermit download pins/d' "$1" |
         grep -En '(^|[^[:alnum:]_])curl([^[:alnum:]_]|$)'; then
@@ -23,7 +34,7 @@ test -s "$work/launchers"
 while IFS= read -r script; do
     pins "$script" > "$work/example-pins"
     diff -u "$work/pins" "$work/example-pins"
-    [ "$(sed -n 's/^rust=//p' "$script")" = "$(sed -n 's/^std_rust=//p' "$script")" ]
+    same_rust "$script default channel" "$(default_rust "$script")" "$(sed -n 's/^std_rust=//p' "$script")"
     check_no_unverified_curl "$script"
 done < "$work/launchers"
 

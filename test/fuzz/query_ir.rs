@@ -25,7 +25,7 @@ fn fuzz_query_encodings() {
             .replace('\n', "\\n")
             .replace('\t', "\\t");
         query_ir::render_manifest(&format!(
-            r#"{{"postgres_schema":{schema},"postgres_query_ir":["{escaped}"]}}"#
+            r#"{{"postgres_schema":{schema},"postgres_keys":{{"notes":["note_id"],"order":["order_id"],"drafts":["draft_id"],"counters":["counter_id"]}},"postgres_query_ir":["{escaped}"]}}"#
         ))
     };
     for (fixture, line) in corpus.lines().enumerate() {

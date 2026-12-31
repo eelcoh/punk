@@ -11,6 +11,8 @@ import tempfile
 
 punk = str(Path(sys.argv[1] if len(sys.argv) > 1 else "zig-out/bin/punk").resolve())
 fixture = Path("examples/memberships")
+schema_fixture = Path("platforms/server/postgres/tests/fixtures/composite-schema.sql")
+assert schema_fixture.read_bytes() == (fixture / "src/schema.sql").read_bytes(), "composite schema fixture differs from example"
 source = (fixture / "src/Main.punk").read_text()
 prefix = source[:source.index("find :")]
 handler = """
@@ -53,10 +55,10 @@ with tempfile.TemporaryDirectory(prefix="punk-composite-keys-") as temporary:
 # Migration fixtures are compiler output, not handwritten approximations of its DDL.
 for name, changed_file, before, after, directive, fixture_name in [
     ("rekey", "Store.punk", "key group member", "key group",
-     "migrate memberships\n    fn old = { group = old.group, member = old.member, role = old.role }\n",
+     "migrate memberships\n    fn old = { group = old.group, member = old.member, note = old.note }\n",
      "composite-key-change.sql"),
     ("enum tags", "Domain.punk", "| South", "| South\n    | East",
-     "migrate grants\n    fn old = { group = old.group, member = old.member, region = old.region, role = old.role }\n",
+     "migrate grants\n    fn old = { group = old.group, member = old.member, region = old.region, note = old.note }\n",
      "composite-enum-change.sql"),
 ]:
     with tempfile.TemporaryDirectory(prefix="punk-composite-migration-") as temporary:
@@ -74,7 +76,7 @@ for name, changed_file, before, after, directive, fixture_name in [
         assert published.returncode == 0, (name, published.stdout, published.stderr)
         expected = Path("platforms/server/postgres/tests/fixtures") / fixture_name
         assert (app / "src/schema.sql").read_bytes() == expected.read_bytes(), name
-        assert (app / "src/migrations/0002.punk").is_file(), name
+        assert (app / "src/migrations/0003.punk").is_file(), name
         print(f"ok   composite keys: generated {name} migration fixture")
 
 # The generated closed-record check must not assume a platform type's

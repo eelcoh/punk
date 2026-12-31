@@ -1,0 +1,15 @@
+-- Migration recorded by punk check --schema
+-- schema.sql version 2
+-- SQL SHA-256: 21a954354d503b34e865b74a4f3656d69ebda9f20b049d65d24a3d94cea671bd
+
+migrate memberships
+    fn old = { member = old.member, group = old.group, note = old.role }
+
+
+migrate grants
+    fn old =
+        { member = old.member
+        , group = old.group
+        , region = old.region
+        , note = old.role
+        }

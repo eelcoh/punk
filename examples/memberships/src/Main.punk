@@ -30,8 +30,8 @@ find key =
 
 
 change : MembershipKey -> Str -> Db.Query Int
-change key role =
-    memberships |> Db.byKey key |> Db.update (fn row = { row | role = role })
+change key note =
+    memberships |> Db.byKey key |> Db.update (fn row = { row | note = note })
 
 
 remove : MembershipKey -> Db.Query Int
@@ -41,7 +41,7 @@ remove key =
         |> Db.delete
 
 
-joined : MembershipKey -> Db.Query (List { role : Str, grant : Maybe Str, present : Bool })
+joined : MembershipKey -> Db.Query (List { note : Str, grant : Maybe Str, present : Bool })
 joined key =
     memberships
         |> Db.leftJoin
@@ -56,8 +56,8 @@ joined key =
             )
         |> Db.map
             (fn membership grant =
-                { role = membership.role
-                , grant = Maybe.map .role grant
+                { note = membership.note
+                , grant = Maybe.map .note grant
                 , present = grant /= Nothing
                 }
             )
@@ -100,7 +100,7 @@ route! user req =
                     count =
                         try Db.runAs!
                             user
-                            (memberships |> Db.insert { member = key.member, group, role = req.body |> Str.fromUtf8 |> Result.withDefault "" })
+                            (memberships |> Db.insert { member = key.member, group, note = req.body |> Str.fromUtf8 |> Result.withDefault "" })
 
                     Ok (text 201 (String.fromInt count))
 
@@ -131,7 +131,7 @@ route! user req =
 
                     Ok (case row of
                         Just found ->
-                           text 200 found.role
+                           text 200 found.note
 
                         Nothing ->
                            text 404 "missing"
@@ -167,7 +167,7 @@ route! user req =
                     count =
                         try Db.runAs!
                             user
-                            (grants |> Db.insertIfNew { region = North, group, member = key.member, role = "reader" })
+                            (grants |> Db.insertIfNew { region = North, group, member = key.member, note = "first note" })
 
                     Ok (text 200 (String.fromInt count))
 
@@ -179,7 +179,7 @@ route! user req =
                         Just found ->
                            text 200 (case found.region of
                                North ->
-                                   found.role
+                                   found.note
 
                                South ->
                                    "south"
@@ -219,13 +219,15 @@ send! user method path body =
 
 
 expect! "a full key selects updates and deletes only one membership"
-    Sim.equal! 201 (send! "ada" "POST" "/memberships/a/ada" "reader").status
+    Sim.equal! 201 (send! "ada" "POST" "/memberships/a/ada" "first note").status
     Sim.equal! 201 (send! "ada" "POST" "/memberships/b/ada" "other").status
     Sim.equal! 201 (send! "bob" "POST" "/memberships/a/bob" "bob").status
     Sim.equal! 409 (send! "ada" "POST" "/memberships/a/ada" "duplicate").status
-    Sim.equal! 200 (send! "ada" "PUT" "/memberships/a/ada" "editor").status
     Sim.equal!
-        "editor"
+        200
+        (send! "ada" "PUT" "/memberships/a/ada" "updated note").status
+    Sim.equal!
+        "updated note"
         ((send! "ada" "GET" "/memberships/a/ada" "").body |> Str.fromUtf8 |> Result.withDefault "")
     Sim.equal! 204 (send! "ada" "DELETE" "/memberships/a/ada" "").status
     Sim.equal! 404 (send! "ada" "GET" "/memberships/a/ada" "").status
@@ -235,7 +237,7 @@ expect! "a full key selects updates and deletes only one membership"
 
 expect! "a key record grants no access to another member"
     Sim.equal! 403 (send! "ada" "POST" "/memberships/a/bob" "forged").status
-    Sim.equal! 201 (send! "bob" "POST" "/memberships/a/bob" "reader").status
+    Sim.equal! 201 (send! "bob" "POST" "/memberships/a/bob" "first note").status
     Sim.equal! 404 (send! "ada" "GET" "/memberships/a/bob" "").status
     Sim.equal! 404 (send! "ada" "PUT" "/memberships/a/bob" "changed").status
     Sim.equal! 404 (send! "ada" "DELETE" "/memberships/a/bob" "").status
@@ -249,7 +251,7 @@ expect! "three key components roundtrip an imported enum and nominal id"
         "0"
         ((send! "ada" "POST" "/grants/a/ada" "").body |> Str.fromUtf8 |> Result.withDefault "")
     Sim.equal!
-        "reader"
+        "first note"
         ((send! "ada" "GET" "/grants/a/ada" "").body |> Str.fromUtf8 |> Result.withDefault "")
     Sim.equal! 404 (send! "bob" "GET" "/grants/a/ada" "").status
 
@@ -266,7 +268,7 @@ concurrent! () =
         , path = "/memberships/team/ada"
         , query = ""
         , headers = [("x-user", "ada")]
-        , body = Str.toUtf8 "reader"
+        , body = Str.toUtf8 "first note"
         }
 
     responses =
@@ -277,11 +279,20 @@ concurrent! () =
 
 
 expect! "a composite left join distinguishes an absent grant"
-    Sim.equal! 201 (send! "ada" "POST" "/memberships/a/ada" "reader").status
+    Sim.equal! 201 (send! "ada" "POST" "/memberships/a/ada" "first note").status
     Sim.equal!
         "none"
         ((send! "ada" "GET" "/joined/a/ada" "").body |> Str.fromUtf8 |> Result.withDefault "")
     Sim.equal! 200 (send! "ada" "POST" "/grants/a/ada" "").status
     Sim.equal!
-        "reader"
+        "first note"
         ((send! "ada" "GET" "/joined/a/ada" "").body |> Str.fromUtf8 |> Result.withDefault "")
+
+
+expect! "the migration retains old text as a personal note"
+    Sim.migrate! 1
+    Sim.sql! "INSERT INTO memberships (member, \"group\", role) VALUES ('ada', 'team', 'old note')"
+    Sim.migrate! 2
+    Sim.equal!
+        "old note"
+        ((send! "ada" "GET" "/memberships/team/ada" "").body |> Str.fromUtf8 |> Result.withDefault "")

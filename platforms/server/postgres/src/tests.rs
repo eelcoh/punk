@@ -557,7 +557,7 @@ fn a_failed_version_changes_nothing() {
 
 #[test]
 fn composite_rekey_failure_preserves_rows_constraints_and_history() {
-    let before = include_str!("../../../../examples/memberships/src/schema.sql");
+    let before = include_str!("../tests/fixtures/composite-schema.sql");
     let after = include_str!("../tests/fixtures/composite-key-change.sql");
     assert!(after.starts_with(before));
     let Some((owner, db)) = testing::database("composite_rekey", before) else {
@@ -587,7 +587,7 @@ fn composite_rekey_failure_preserves_rows_constraints_and_history() {
     owner
         .batch("DELETE FROM memberships WHERE member = 'bob'")
         .unwrap();
-    assert_eq!(owner.migrate(after).unwrap(), [2]);
+    assert_eq!(owner.migrate(after).unwrap(), [3]);
     assert_eq!(
         owner
             .batch("INSERT INTO memberships VALUES ('bob', 'team', 'duplicate')")
@@ -621,7 +621,7 @@ fn a_null_in_a_new_key_rolls_back_the_whole_version() {
 
 #[test]
 fn composite_enum_migration_rebuilds_the_declared_check_set() {
-    let before = include_str!("../../../../examples/memberships/src/schema.sql");
+    let before = include_str!("../tests/fixtures/composite-schema.sql");
     let after = include_str!("../tests/fixtures/composite-enum-change.sql");
     assert!(after.starts_with(before));
     let Some((owner, _)) = testing::database("composite_enum_tags", before) else {
@@ -637,7 +637,7 @@ fn composite_enum_migration_rebuilds_the_declared_check_set() {
             .code,
         "23514"
     );
-    assert_eq!(owner.migrate(after).unwrap(), [2]);
+    assert_eq!(owner.migrate(after).unwrap(), [3]);
     owner
         .batch("INSERT INTO grants VALUES ('ada', 'team', 'East', 'reader')")
         .unwrap();

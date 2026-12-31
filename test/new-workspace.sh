@@ -121,3 +121,6 @@ expected_libs=$(printf 'libs/base\nlibs/contract')
 [ "$libs_out" = "$expected_libs" ] || fail "unexpected workspace-libs for apps/server: $libs_out"
 
 echo "new-workspace.sh: ok"
+
+# The mixed Rust layout uses its own temporary workspace.
+(cd "$root" && sh test/rust-host-workspace.sh)

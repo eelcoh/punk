@@ -7,10 +7,13 @@ use std::process::Command;
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let app_dir = manifest.join("../..").canonicalize().unwrap();
-    let app = std::env::var_os("PUNK_ENTRY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| app_dir.join("@project-entry@"));
+    // Explicit hosts can live under rust/ rather than the member's .punk/host.
+    // punk build passes this root; direct Cargo builds configure the same member.
+    let app_dir = std::env::var_os("PUNK_APP_DIR")
+        .map(|path| manifest.join(path))
+        .unwrap_or_else(|| manifest.join("../.."))
+        .canonicalize()
+        .expect("PUNK_APP_DIR must name the punk member directory");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let punk = std::env::var_os("PUNK")
         .map(PathBuf::from)
@@ -29,9 +32,30 @@ fn main() {
         }
     }
     println!("cargo:rerun-if-env-changed=PUNK_ENTRY");
+    println!("cargo:rerun-if-env-changed=PUNK_APP_DIR");
+    println!("cargo:rerun-if-env-changed=PUNK_CAPABILITIES");
     if punk.is_absolute() {
         println!("cargo:rerun-if-changed={}", punk.display());
     }
+    // punk build already selected and checked its entry. Direct Cargo builds
+    // resolve it here, through the same project model and workspace pin.
+    let app = std::env::var_os("PUNK_ENTRY")
+        .map(|path| app_dir.join(path))
+        .unwrap_or_else(|| {
+            let selected = Command::new(punk_project(&punk))
+                .arg(&punk)
+                .arg("host-entry")
+                .current_dir(&app_dir)
+                .output()
+                .expect("could not resolve the punk member for this host");
+            assert!(
+                selected.status.success(),
+                "could not resolve punk host member: {}",
+                String::from_utf8_lossy(&selected.stderr)
+            );
+            let selected = String::from_utf8(selected.stdout).expect("member entry is not UTF-8");
+            PathBuf::from(selected.trim_end())
+        });
     let platform = "@platform@";
     if platform == "server" {
         let configured = Command::new(&punk)
@@ -103,6 +127,7 @@ fn main() {
         .arg(format!("--target={target}"))
         .arg(format!("--output={}", archive.display()))
         .arg(&app)
+        .current_dir(&app_dir)
         .status()
         .unwrap_or_else(|e| {
             panic!(
@@ -131,7 +156,9 @@ fn main() {
     // The app's .punk/capabilities.json (`punk check --schema`), for the limits the server
     // applies; without one, an empty object: no limits. For one release the old place next to
     // the app still works, with a warning; both at once is an error (ADR 0029).
-    let capabilities = manifest.join("../capabilities.json");
+    let capabilities = std::env::var_os("PUNK_CAPABILITIES")
+        .map(|path| app_dir.join(path))
+        .unwrap_or_else(|| app_dir.join(".punk/capabilities.json"));
     let old = source_dir.join("capabilities.json");
     // Only a file that is there: cargo reruns a build script on every build for a missing one.
     for path in [&capabilities, &old] {

@@ -14,7 +14,7 @@ const tui_commands = @import("tui_commands.zig");
 const mod = @import("mod.zig");
 const workspace_cli = @import("workspace_cli.zig");
 
-const Command = enum { run, build, @"test", check, fmt, @"scaffold-name", @"platform-name", @"tui-commands", @"main-of", @"hosted-symbols", @"workspace-libs", @"host-features", @"host-name" };
+const Command = enum { run, build, @"test", check, fmt, @"scaffold-name", @"platform-name", @"tui-commands", @"main-of", @"hosted-symbols", @"workspace-libs", @"host-features", @"host-name", @"host-entry" };
 const Host = enum { server, tui };
 
 /// Prints the workspace-relative paths of the `libs/*` packages that the member
@@ -230,6 +230,13 @@ fn run(init: std.process.Init) !void {
         // built with one from before a change in the code (ADR 0032).
         if (try workspace_cli.staleRecord(context, member)) |stale| fail("{s}", .{try stale.format(arena)});
     };
+    if (command == .@"host-entry") {
+        const entry_file = manifest.main orelse fail("the host needs an app member with a main module", .{});
+        var buffer: [std.fs.max_path_bytes + 1]u8 = undefined;
+        var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
+        try stdout.interface.print("{s}\n", .{try std.fs.path.join(arena, &.{ here.dir, entry_file })});
+        return stdout.interface.flush();
+    }
     if (command == .@"host-name") {
         var buffer: [512]u8 = undefined;
         var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
@@ -281,6 +288,7 @@ fn run(init: std.process.Init) !void {
         init.environ_map.contains("PUNK_PREBUILT_SERVER_HOSTS"))
     {
         if (manifest.mongo != null) fail("the experimental prebuilt linker supports HTTP and Postgres servers", .{});
+        if (manifest.host != null) fail("an explicit [app].host cannot use PUNK_PREBUILT_SERVER_HOSTS: unset it to build the configured host", .{});
         if (manifest.telemetry_otlp) fail("the experimental prebuilt linker does not support telemetry: unset PUNK_PREBUILT_SERVER_HOSTS to build the configured host", .{});
         const variant = if (manifest.postgres != null) "postgres" else "http";
         const path = if (command == .build) try outputPath(arena, io, manifest) else "";
@@ -295,7 +303,7 @@ fn run(init: std.process.Init) !void {
         };
         return std.process.replace(io, .{ .argv = &.{ "sh", linker, compiler, command_name, entry, path, variant } });
     }
-    if (std.meta.stringToEnum(Host, platform)) |host| return runHost(init, compiler, command, manifest, host, app_args);
+    if (std.meta.stringToEnum(Host, platform)) |host| return runHost(init, compiler, command, manifest, host, if (here.member) |member| member.host_manifest else null, app_args);
     if (std.mem.eql(u8, platform, "text")) {
         // `punk build --opt=size` wins over `[app] opt` (#437).
         const opt = if (command == .build and app_args.len == 1) app_args[0]["--opt=".len..] else manifest.opt orelse "speed";
@@ -719,11 +727,11 @@ fn findHostManifest(arena: std.mem.Allocator, io: std.Io, host: Host) ![]const u
     fail("the {s} project needs its Rust host at {s}", .{ @tagName(host), path });
 }
 
-fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manifest: capabilities.Manifest, host: Host, app_args: []const []const u8) !void {
+fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manifest: capabilities.Manifest, host: Host, selected_host: ?[]const u8, app_args: []const []const u8) !void {
     const arena = init.arena.allocator();
     const io = init.io;
     const cwd = std.Io.Dir.cwd();
-    const host_manifest = try findHostManifest(arena, io, host);
+    const host_manifest = selected_host orelse try findHostManifest(arena, io, host);
     const host_dir = std.fs.path.dirname(host_manifest).?;
     const vendor_marker = try std.fs.path.join(arena, &.{ host_dir, ".cargo/punk-vendor-version" });
     const offline = if (cwd.access(io, vendor_marker, .{})) |_| true else |err| switch (err) {
@@ -760,6 +768,8 @@ fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manif
         }
     }
     try env.put("PUNK_ENTRY", entry);
+    try env.put("PUNK_APP_DIR", project_dir);
+    try env.put("PUNK_CAPABILITIES", try std.fs.path.join(arena, &.{ project_dir, ".punk/capabilities.json" }));
     if (host == .server) try env.put("PUNK_APP_NAME", try appName(arena, io, manifest));
     try project_run.check(arena, io, env.get("PUNK") orelse compiler, entry, env);
 
@@ -775,7 +785,7 @@ fn runHost(init: std.process.Init, compiler: []const u8, command: Command, manif
     if (command == .@"test") {
         // Zig 0.17.1's process replacement honors its cwd option on Darwin only.
         try std.process.setCurrentPath(io, host_dir);
-        const argv = try hostCargoArgs(arena, "test", offline, manifest.telemetry_otlp, false);
+        const argv = try std.mem.concat(arena, []const u8, &.{ try hostCargoArgs(arena, "test", offline, manifest.telemetry_otlp, false), &.{ "--manifest-path", host_manifest } });
         return switch (std.process.replace(io, .{ .argv = argv, .environ_map = env })) {
             error.FileNotFound => noCargo("test"),
             else => |err| err,
@@ -888,7 +898,7 @@ fn noCargo(verb: []const u8) noreturn {
 fn buildHost(init: std.process.Init, host: Host, manifest: capabilities.Manifest, host_manifest: []const u8, host_dir: []const u8, offline: bool) ![]const u8 {
     const arena = init.arena.allocator();
     const io = init.io;
-    const argv = try hostCargoArgs(arena, "build", offline, manifest.telemetry_otlp, true);
+    const argv = try std.mem.concat(arena, []const u8, &.{ try hostCargoArgs(arena, "build", offline, manifest.telemetry_otlp, true), &.{ "--manifest-path", host_manifest } });
     var cargo = std.process.spawn(io, .{
         .argv = argv,
         .cwd = .{ .path = host_dir },

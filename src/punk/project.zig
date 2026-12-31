@@ -151,6 +151,16 @@ pub fn locate(arena: std.mem.Allocator, path: []const u8, reader: mod.Reader) st
     return .{ .project = project, .role = .module, .beside_manifest = false, .workspace_problem = standalone_problem };
 }
 
+/// The folder of the main module of the app that the module at `path` is
+/// part of. Null for a package, and for a module outside a project.
+pub fn mainFolder(arena: std.mem.Allocator, path: []const u8, reader: mod.Reader) std.mem.Allocator.Error!?[]const u8 {
+    const loc = (try locate(arena, path, reader)) orelse return null;
+    if (loc.role == .standalone) return null;
+    const manifest = loc.project.manifest orelse return null;
+    const main = manifest.main orelse return null;
+    return std.fs.path.dirname(try std.fs.path.join(arena, &.{ loc.project.dir, main })) orelse ".";
+}
+
 /// Whether the folder `dir` is `root` or below it. Both are resolved, so
 /// relative ones are relative to the same folder (`.` holds every relative
 /// folder that doesn't start with `..`).

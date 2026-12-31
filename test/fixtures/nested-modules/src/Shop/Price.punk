@@ -1,0 +1,15 @@
+module Shop.Price exposing (free)
+
+import Api.Price as ApiPrice
+
+
+{-| It has the same last name as the module it imports, so that one gets
+another alias (P705).
+-}
+free : ApiPrice.Price -> Bool
+free price =
+    ApiPrice.amount price == 0
+
+
+expect
+    free ApiPrice.Free

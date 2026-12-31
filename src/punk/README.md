@@ -72,7 +72,11 @@ zig-out/bin/punk check examples/aoc_day2_functional.punk
 ```
 
 `import Foo` finds `Foo.punk` when there is no `Foo.roc` next to it: the
-layer answers for `Foo.roc` with the translation of `Foo.punk`. A module
+layer answers for `Foo.roc` with the translation of `Foo.punk`. A module in
+a folder, `import Api.Price`, becomes `import /Api/Price` in Roc: its
+`Api.Price` is the module `Price` of a package `Api`. The `/` is the folder
+of the program's main module (a library's source folder), which is also what
+the translator resolves imports from (`programRoot` in `mod.zig`). A module
 file starts with an Elm-style header; it becomes a Roc type module:
 
 ```
@@ -503,8 +507,9 @@ The translation is the same with and without strict mode. The policy is
 checked while a module is translated, which every command does before it looks
 in a cache, so a build from before can't pass a stricter `punk.toml`.
 `punk check` gets the text report from the compiler with
-`check --schema FILE` and `PUNK_ARITHMETIC=1` in the environment, which is
-between those two programs only. `test/arithmetic.py` compares constants of
+`check --schema FILE` and a fixed word in `PUNK_ARITHMETIC`, which is
+between those two programs only: with any other value it is a plain
+`check --schema`. `test/arithmetic.py` compares constants of
 every width with Python's integers and with a compiled program.
 
 ## A platform of its own

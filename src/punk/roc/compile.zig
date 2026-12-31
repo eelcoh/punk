@@ -92,7 +92,7 @@ fn checkedFile(args: []const []const u8) ?[]const u8 {
 /// that the errors of the check stay the last thing on the screen.
 fn reportArithmetic(arena: Allocator, io: std.Io, compiler: []const u8, file: []const u8, own_env: *const std.process.Environ.Map, stdout: std.process.SpawnOptions.StdIo) !void {
     var env = try own_env.clone(arena);
-    try env.put("PUNK_ARITHMETIC", "1");
+    try env.put("PUNK_ARITHMETIC", @import("../arithmetic_report.zig").request);
     var child = try std.process.spawn(io, .{
         .argv = &.{ compiler, "check", "--schema", file },
         .environ_map = &env,

@@ -15,8 +15,13 @@
 //!           "message": "P101: 'crash' is only allowed inside an 'expect' test. ...",
 //!           "fix": null
 //!         }
-//!       ]
+//!       ],
+//!       "arithmetic": { "version": 1, "complete": true, ... }
 //!     }
+//!
+//! `arithmetic` is the report of arithmetic that can fail (ADR 0036): see
+//! src/punk/arithmetic_report.zig. It doesn't change `errors` or the exit
+//! code.
 //!
 //! `code` is stable: a punk rule's code (`P101`, see src/punk/rules.zig),
 //! `P001` for any other punkroc syntax error, and `roc/<title>` for the
@@ -171,7 +176,10 @@ pub fn write(
         }
         try writeProblem(a, w, path, report, .find, &first, config);
     };
-    try w.writeAll(if (first) "]\n}\n" else "\n  ]\n}\n");
+    try w.writeAll(if (first) "],\n  \"arithmetic\": " else "\n  ],\n  \"arithmetic\": ");
+    const io = std.Io.Threaded.global_single_threaded.io();
+    try punk.arithmetic_report.json(w, try @import("vfs.zig").arithmetic(a, io, path));
+    try w.writeAll("\n}\n");
 }
 
 /// The `.punk` file of `report` when it is the report of the file's

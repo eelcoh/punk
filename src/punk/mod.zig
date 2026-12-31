@@ -170,6 +170,9 @@ pub const Reader = struct {
 };
 
 pub const query_renderer = @import("query_renderer.zig");
+const arithmetic_policy = @import("arithmetic_policy.zig");
+/// What `punk check` says about arithmetic that can fail (ADR 0036).
+pub const arithmetic_report = @import("arithmetic_report.zig");
 
 /// Finds the directory of URL packages for `Reader.packageDir`.
 pub const PackageFinder = struct {
@@ -535,6 +538,14 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
         }
         const dir = std.fs.path.dirname(path) orelse ".";
         load_ctx = .{ .reader = r, .dir = dir, .path = path, .stack = try arena.allocator().dupe([]const u8, &.{path}) };
+        const policy = try arithmetic_policy.of(arena.allocator(), path, r);
+        if (policy.problem) |message| {
+            syntax_errors.set(path, try std.fmt.allocPrint(arena.allocator(), "{s}:1:1: P502: {s}", .{ path, message }));
+            syntax_fixes.set(path, null);
+            syntax_more.set(path, &.{});
+            source_maps.set(path, src, "", &.{});
+            return error.ParseError;
+        }
         const in_pkg = !isApp(src) and (try packageRootDir(r, arena.allocator(), dir)) != null;
         resolver = .{
             .ctx = &load_ctx,
@@ -550,6 +561,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             .query_sql = if (r.check_query_manifest and r.render_queries != null) loadQuerySql else null,
             .in_package = in_pkg,
             .in_workspace = in_ws,
+            .strict_arithmetic = policy.strict(),
             .warnings = !r.building,
             .tests = !r.leave_out_tests,
             .infer_arity = r.infer_arity,
@@ -1358,6 +1370,41 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
     return .{ .json = json, .starter = try capabilities.starter(arena, if (stem.len > 0 and !std.mem.eql(u8, stem, ".")) stem else "app", summary), .unused = &.{}, .queries = queries.items, .located = located.items };
 }
 
+/// The arithmetic of the module at `path` (ADR 0036), whose imports are read
+/// from the folder `root`. Null when there is no such file.
+pub fn arithmeticAt(arena: std.mem.Allocator, path: []const u8, root: []const u8, reader: Reader) std.mem.Allocator.Error!?ArithmeticRead {
+    const text = reader.read(reader.ctx, arena, path) orelse return null;
+    const dir = if (root.len == 0) "." else root;
+    var src = switch (try appSource(arena, path, text, reader)) {
+        .src => |s| s,
+        .problem => |p| return .{ .src = text, .result = .{ .problem = try std.fmt.allocPrint(arena, "line {d}: {s}", .{ p.line, p.message }) } },
+    };
+    if (reader.platform) |find| src = (try platforms.resolve(arena, src, path, .{ .ctx = reader.ctx, .find = find })).src;
+    const ctx = try arena.create(LoadCtx);
+    ctx.* = .{ .reader = reader, .dir = dir, .path = path, .stack = try arena.dupe([]const u8, &.{path}) };
+    var diag: Diagnostic = .{};
+    const found = translate_mod.arithmeticWith(arena, src, &diag, .{
+        .ctx = ctx,
+        .load = load,
+        .manifest = loadManifest,
+        .package_header = readPackageHeader,
+        .reads_url_packages = reader.packageDir != null,
+        .resolve_package_module = resolvePackageModule,
+        .module_exists = moduleExistsInRoot,
+        .packages = try projectPackages(arena, path, dir, reader),
+        .in_workspace = (try project.contextOf(arena, path, dir, reader)).workspace_root != null,
+    }) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.ParseError => return .{ .src = src, .result = .{ .problem = try std.fmt.allocPrint(arena, "line {d}: {s}", .{ diag.line, diag.message }) } },
+    };
+    return .{ .src = src, .result = .{ .found = found } };
+}
+
+pub const ArithmeticRead = struct {
+    src: []const u8,
+    result: union(enum) { found: translate_mod.Arithmetic, problem: []const u8 },
+};
+
 /// The name of the platform in the app header (`platform "server"`), or
 /// its path when it is given by path.
 fn platformName(src: []const u8) []const u8 {
@@ -1367,7 +1414,7 @@ fn platformName(src: []const u8) []const u8 {
     return src[start..end];
 }
 
-fn colOf(src: []const u8, at: []const u8) u32 {
+pub fn colOf(src: []const u8, at: []const u8) u32 {
     const base = @intFromPtr(src.ptr);
     const ptr = @intFromPtr(at.ptr);
     if (ptr < base or ptr > base + src.len) return 1;
@@ -1376,7 +1423,7 @@ fn colOf(src: []const u8, at: []const u8) u32 {
     return @intCast(off - line_start + 1);
 }
 
-fn lineOf(src: []const u8, at: []const u8) u32 {
+pub fn lineOf(src: []const u8, at: []const u8) u32 {
     const base = @intFromPtr(src.ptr);
     const ptr = @intFromPtr(at.ptr);
     if (ptr < base or ptr > base + src.len) return 0;
@@ -1704,7 +1751,7 @@ pub fn packageRootDir(reader: Reader, arena: std.mem.Allocator, dir: []const u8)
 /// Resolves the root directory of an imported package from the explicit app
 /// header path, an enclosing `punk.toml`, an enclosing package `main.roc`, or
 /// a built-in package name.
-fn resolvePackageDir(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: translate_mod.Import) std.mem.Allocator.Error!?[]const u8 {
+pub fn resolvePackageDir(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: translate_mod.Import) std.mem.Allocator.Error!?[]const u8 {
     const pkg_name = imp.package orelse return null;
     if (imp.package_path) |pkg| {
         return packageSpecToDir(reader, dir, arena, pkg);

@@ -654,6 +654,9 @@ pub const Manifest = struct {
     /// Null: no `[capabilities.images]`. Otherwise the normalized origins
     /// an image may come from.
     images: ?[]const []const u8 = null,
+    /// `[arithmetic]`: which modules may not have arithmetic that can fail
+    /// (ADR 0036, arithmetic_policy.zig).
+    arithmetic: Arithmetic = .{},
     /// `[assets] dir`: the folder `punk build` copies into build/assets/.
     assets: ?[]const u8 = null,
 
@@ -676,6 +679,15 @@ pub const Manifest = struct {
         for (m.http orelse return false) |o| if (std.mem.eql(u8, o, origin)) return true;
         return false;
     }
+};
+
+pub const ArithmeticMode = enum { report, strict };
+
+pub const Arithmetic = struct {
+    mode: ArithmeticMode = .report,
+    /// The modules that are strict also when the project is not.
+    strict_modules: []const []const u8 = &.{},
+    strict_line: u32 = 0,
 };
 
 const ops = [_][]const u8{ "read", "insert", "update", "delete" };
@@ -711,6 +723,16 @@ pub fn isWorkspaceManifest(src: []const u8) bool {
     return false;
 }
 
+/// `Invoice` or `Api.Checkout`.
+fn isModuleName(name: []const u8) bool {
+    var parts = std.mem.splitScalar(u8, name, '.');
+    while (parts.next()) |part| {
+        if (part.len == 0 or !std.ascii.isUpper(part[0])) return false;
+        for (part) |c| if (!std.ascii.isAlphanumeric(c) and c != '_') return false;
+    }
+    return true;
+}
+
 /// Reads a `punk.toml`. On `error.Invalid`, `problem` says where and why.
 pub fn parseManifest(a: Allocator, src: []const u8, problem: *toml.Problem) toml.Error!Manifest {
     return parseManifestWith(a, src, problem, .{});
@@ -723,7 +745,7 @@ pub fn parseManifestWith(a: Allocator, src: []const u8, problem: *toml.Problem, 
     var grants: std.ArrayList(Grant) = .empty;
     var limit_list: std.ArrayList(Limit) = .empty;
     var packages: std.ArrayList(Package) = .empty;
-    const known_tables = [_][]const u8{ "workspace", "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "capabilities.http", "capabilities.http.secret-origins", "limits", "server", "telemetry", "tui.commands", "fonts", "capabilities.links", "capabilities.images", "assets" };
+    const known_tables = [_][]const u8{ "workspace", "app", "package", "packages", "capabilities", "capabilities.postgres", "capabilities.mongo", "capabilities.http", "capabilities.http.secret-origins", "limits", "server", "telemetry", "tui.commands", "fonts", "capabilities.links", "capabilities.images", "assets", "arithmetic" };
     var package_line: ?u32 = null;
     var commands_line: ?u32 = null;
     var fonts_line: ?u32 = null;
@@ -749,7 +771,7 @@ pub fn parseManifestWith(a: Allocator, src: []const u8, problem: *toml.Problem, 
         const known = for (known_tables) |k| {
             if (std.mem.eql(u8, k, t.name)) break true;
         } else false;
-        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [workspace], [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo], [capabilities.http], [capabilities.http.secret-origins], [capabilities.links], [capabilities.images], [limits], [server], [telemetry], [tui.commands], [fonts] and [assets]", .{t.name}));
+        if (!known) return invalid(problem, t.line, try std.fmt.allocPrint(a, "punk.toml has no table [{s}]; it has [workspace], [app] or [package], [packages], [capabilities], [capabilities.postgres], [capabilities.mongo], [capabilities.http], [capabilities.http.secret-origins], [capabilities.links], [capabilities.images], [limits], [server], [telemetry], [tui.commands], [fonts], [assets] and [arithmetic]", .{t.name}));
         if (std.mem.eql(u8, t.name, "workspace")) {
             m.workspace_table = true;
             m.workspace_line = t.line;
@@ -941,6 +963,21 @@ pub fn parseManifestWith(a: Allocator, src: []const u8, problem: *toml.Problem, 
                 if (!dup) try origins.append(a, norm);
             }
             if (links) m.links = origins.items else m.images = origins.items;
+        } else if (std.mem.eql(u8, en.table, "arithmetic")) {
+            if (std.mem.eql(u8, en.key, "mode")) {
+                if (v != .text) return wrongKind(a, problem, en, "\"report\" or \"strict\"");
+                m.arithmetic.mode = std.meta.stringToEnum(ArithmeticMode, v.text) orelse return invalid(problem, en.line, try std.fmt.allocPrint(a, "mode is \"report\" or \"strict\", not \"{s}\"", .{v.text}));
+            } else if (std.mem.eql(u8, en.key, "strict-modules")) {
+                if (v != .list) return wrongKind(a, problem, en, "a list of module names, as in [\"Invoice\", \"Api.Checkout\"]");
+                for (v.list, 0..) |name, i| {
+                    if (!isModuleName(name)) return invalid(problem, en.line, try std.fmt.allocPrint(a, "\"{s}\" is not the name of a module, as in \"Api.Checkout\"", .{name}));
+                    for (v.list[0..i]) |prev| if (std.mem.eql(u8, prev, name)) return invalid(problem, en.line, try std.fmt.allocPrint(a, "strict-modules has \"{s}\" twice", .{name}));
+                }
+                m.arithmetic.strict_modules = v.list;
+                m.arithmetic.strict_line = en.line;
+            } else {
+                return invalid(problem, en.line, try std.fmt.allocPrint(a, "[arithmetic] has no '{s}'; it has mode and strict-modules", .{en.key}));
+            }
         } else if (std.mem.eql(u8, en.table, "assets")) {
             if (!std.mem.eql(u8, en.key, "dir")) return invalid(problem, en.line, try std.fmt.allocPrint(a, "[assets] has no '{s}'; it has dir", .{en.key}));
             if (v != .text) return wrongKind(a, problem, en, "a folder of the project, as in dir = \"assets\"");

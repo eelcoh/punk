@@ -1,0 +1,11 @@
+Arithmetic: 1 unproven, 0 proven safe and 0 checked in 2 modules, all strict.
+
+src/Main.punk (strict)
+  function main!
+    8:46  + on Int: overflow
+
+Not complete: src/Broken.punk has an error, so operations can be missing (line 7: expected an expression but found 'end of file').
+Not complete: src/Main.punk has an error, so operations can be missing (line 8: P708: 'unknown' is not defined: it is not a local name, not defined at the top of this module, and not in the exposing list of an import. Define it, or write the name of the module it comes from in front of it.).
+Not looked at: the platform.
+This is about the code of these modules. What they call in a platform, a package or a database, memory and recursion can still fail.
+exit 1

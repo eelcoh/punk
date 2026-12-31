@@ -16,7 +16,8 @@ loop is clean.
 3. `punk check --json File.punk`. It writes one JSON document on stdout:
    `errors`, `warnings` and `problems`, and each problem has a `code`, a
    1-based `line`/`column` in the `.punk` file and a `message`. Exit code 1
-   means errors.
+   means errors. `arithmetic` in it is a report of arithmetic that can trap,
+   not a list of problems.
 4. Fix **the first problem only**, then go back to step 2. Later problems are
    often caused by earlier ones. punk lists the errors of every top-level
    definition, so problems in other definitions are usually independent:
@@ -58,6 +59,7 @@ Before handing off a change, read the changed code using **Style** in
 | `P101` / `P102` | `crash` / `dbg` outside an `expect` | return a `Result` or `Maybe` with your own error tag |
 | `P103` | imports a `.roc` file next to the program | write the module in punk (`.punk`), or use it as a package (`[packages]` in punk.toml, or the app header) |
 | `P106` | module defines `isEq` or `toHash` | equality and hashing are structural: keep the constructor private and normalize in a constructor function |
+| `P107` | arithmetic that can fail in a module that `punk.toml` makes strict | the checked function the message names (`a \|> Int.checkedAdd b`), and return or match its `Result`; don't hide the error with `Result.withDefault 0`, and don't loosen `[arithmetic]` |
 | `P201` | an exposed function of a module has no annotation | add `name : Type` above it |
 | `P301` | SQL built with `${}` or `++` | a literal with `$1`, values as `Sql.text x` parameters |
 | `P302` | Mongo collection or field name is not a literal, or starts with `$` | pass a plain string literal (no `$` operators) |

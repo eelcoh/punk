@@ -1,0 +1,10 @@
+[app]
+name = "kinds"
+platform = "server"
+main = "src/Main.punk"
+
+[arithmetic]
+strict-modules = ["Price"]
+
+[capabilities.postgres]
+items = ["read"]

@@ -1,0 +1,38 @@
+{
+  "file": "src/Main.punk",
+  "errors": 1,
+  "warnings": 0,
+  "problems": [
+    {
+      "severity": "error",
+      "code": "P001",
+      "title": "Syntax Error",
+      "file": "src/Broken.punk",
+      "line": 6, "column": 9, "endLine": 6, "endColumn": 10,
+      "message": "There is a syntax error in src/Broken.punk.\n\nexpected an expression but found 'end of file'\n\n6 │     (1 +\n  │         ^",
+      "fix": null
+    }
+  ],
+  "arithmetic": {
+    "version": 1,
+    "complete": false,
+    "counts": { "unproven": 1, "provenSafe": 0, "checked": 0 },
+    "limitation": "This is about the code of these modules. What they call in a platform, a package or a database, memory and recursion can still fail.",
+    "modules": [
+      { "file": "src/Broken.punk", "module": "Broken", "mode": "strict", "incomplete": "line 7: expected an expression but found 'end of file'" },
+      { "file": "src/Main.punk", "module": "Main", "mode": "strict", "incomplete": "line 8: P708: 'unknown' is not defined: it is not a local name, not defined at the top of this module, and not in the exposing list of an import. Define it, or write the name of the module it comes from in front of it." }
+    ],
+    "exclusions": [
+      { "kind": "platform", "name": "Platform" }
+    ],
+    "owners": [
+      {
+        "file": "src/Main.punk", "name": "main!", "kind": "function",
+        "operations": [
+          { "operation": "add", "symbol": "+", "numericType": "I64", "state": "unproven", "risks": ["overflow"], "reason": "its operands are not constants", "line": 8, "column": 46, "endLine": 8, "endColumn": 47 }
+        ]
+      }
+    ]
+  }
+}
+exit 1

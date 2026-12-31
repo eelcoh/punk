@@ -62,5 +62,8 @@ wiring applies each new version once, in order, at startup.
   wiring refuses a version that changed after it was applied.
 - A host built for an older schema version stops before serving. Plan a
   database restore or a new recovery migration separately from an app rollback.
+- Arithmetic in a `migrate` runs in the database, on the rows that are there.
+  Strict arithmetic (`[arithmetic]`) doesn't cover it, and a row that
+  overflows fails the migration: look at the largest values first.
 - Policies are security. Narrowing one (`everyone` to a function of the
   user) is a change of behaviour, so say so in the PR.

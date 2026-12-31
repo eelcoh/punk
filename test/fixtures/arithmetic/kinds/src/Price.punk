@@ -1,0 +1,6 @@
+module Price exposing (total)
+
+
+total : Int -> Int -> Int
+total price fee =
+    price |> Int.checkedAdd fee |> Result.withDefault (I64.highest - 1)

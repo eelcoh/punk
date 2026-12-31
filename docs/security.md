@@ -567,6 +567,10 @@ package boundary.
 
 `+`, `-` and `*` still trap on overflow. The request boundary turns the trap
 into a 500. [ADR 0009](adr/0009-request-isolation.md)
+`punk check` lists the operations that can trap, and `[arithmetic]` in
+`punk.toml` makes them an error (P107) in the modules a project chooses. That
+covers those modules' own code, not what they call in a package, the platform
+or the database. [ADR 0036](adr/0036-strict-arithmetic.md)
 
 ### Logging
 

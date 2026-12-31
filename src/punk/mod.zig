@@ -547,6 +547,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             .resolve_package_module = resolvePackageModule,
             .module_exists = moduleExists,
             .complete = complete,
+            .query_version_of_app = loadQueryVersion,
             .query_sql = if (r.check_query_manifest and r.render_queries != null) loadQuerySql else null,
             .in_package = in_pkg,
             .in_workspace = in_ws,
@@ -703,6 +704,7 @@ fn missingQueryManifestEntry(
 }
 
 const QueryManifest = struct {
+    version: u8 = 1,
     path: []const u8,
     text: ?[]const u8 = null,
     entries: std.StringHashMapUnmanaged(void) = .empty,
@@ -723,6 +725,9 @@ fn queryManifest(a: std.mem.Allocator, ctx: *LoadCtx) std.mem.Allocator.Error!Qu
             error.OutOfMemory => return error.OutOfMemory,
             else => .null,
         };
+        if (parsed == .object) if (parsed.object.get("postgres_query_ir_version")) |version| {
+            if (version == .integer and version.integer == 2) manifest.version = 2;
+        };
         const list = if (parsed == .object) parsed.object.get("postgres_query_ir") orelse .null else .null;
         if (list == .array) for (list.array.items) |entry| {
             if (entry == .string) try manifest.entries.put(a, entry.string, {});
@@ -730,6 +735,11 @@ fn queryManifest(a: std.mem.Allocator, ctx: *LoadCtx) std.mem.Allocator.Error!Qu
     }
     ctx.query_manifest = manifest;
     return manifest;
+}
+
+fn loadQueryVersion(ctx_ptr: ?*anyopaque, a: std.mem.Allocator) std.mem.Allocator.Error!u8 {
+    const ctx: *LoadCtx = @ptrCast(@alignCast(ctx_ptr.?));
+    return (try queryManifest(a, ctx)).version;
 }
 
 fn loadQuerySql(ctx_ptr: ?*anyopaque, a: std.mem.Allocator, encoded: []const u8) std.mem.Allocator.Error![]const u8 {
@@ -943,6 +953,18 @@ const source_maps = struct {
 
 /// A position in a file: line and column, both counted from 1.
 pub const Position = struct { line: u32, column: u32 };
+
+/// Whether Roc is reporting a mismatch in a generated Db.byKey type check.
+pub fn isKeyCheck(path: []const u8, position: Position) bool {
+    source_maps.lock();
+    defer source_maps.mutex.unlock();
+    const entry = source_maps.map.get(path) orelse return false;
+    const offset = offsetOf(entry.roc_lines, position);
+    for (entry.marks) |mark| {
+        if (mark.key_check_len > 0 and offset >= mark.roc and offset < mark.roc + mark.key_check_len) return true;
+    }
+    return false;
+}
 
 /// A part of a `.punk` file, for an error message.
 pub const SourceRegion = struct {
@@ -1278,6 +1300,7 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
     var queue: std.ArrayList(struct { file: []const u8, path: []const u8, src: []const u8 }) = .empty;
     try queue.append(arena, .{ .file = std.fs.path.basename(path), .path = path, .src = src_in });
     try seen.put(arena, std.fs.path.basename(path), {});
+    var query_version: u8 = 1;
     var i: usize = 0;
     while (i < queue.items.len) : (i += 1) {
         const m = queue.items[i];
@@ -1286,7 +1309,11 @@ pub fn capabilitiesAt(arena: std.mem.Allocator, path: []const u8, src_raw: []con
         const ctx = try arena.create(LoadCtx);
         ctx.* = .{ .reader = reader, .dir = dir };
         file.* = m.file;
-        const result = try translate_mod.usesWith(arena, src, diag, .{ .ctx = ctx, .load = load, .reads_url_packages = reader.packageDir != null, .resolve_package_module = resolvePackageModule, .packages = try projectPackages(arena, m.path, dir, reader) });
+        const result = try translate_mod.usesWith(arena, src, diag, .{ .ctx = ctx, .load = load, .reads_url_packages = reader.packageDir != null, .resolve_package_module = resolvePackageModule, .query_version = query_version, .packages = try projectPackages(arena, m.path, dir, reader) });
+        for (result.tables) |entry| if (entry.table.keys.len > 1) {
+            query_version = 2;
+            break;
+        };
         for (result.queries) |entry| {
             try query_ir.put(arena, entry.encoded, {});
             try queries.append(arena, .{

@@ -1,0 +1,10 @@
+module Domain exposing (MemberId(..), Region(..))
+
+
+type MemberId
+    = MemberId Str
+
+
+type Region
+    = North
+    | South

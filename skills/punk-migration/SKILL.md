@@ -56,6 +56,15 @@ wiring applies each new version once, in order, at startup.
 
 ## Rules
 
+- A key may name several columns (`key group member`), in identity order.
+  Adding, removing, reordering or replacing components, changing a key's
+  type or enum tag set, or switching between single and composite keys
+  needs an explicit `migrate`. The generated version drops the old primary
+  key and adds the new one. Existing duplicates or nulls make that version
+  fail atomically; plan the data transition yourself. A rename preserving
+  the ordered component identities stays a rename. Keep old schema history
+  unchanged, including its single-column `key` markers.
+
 - Commit `schema.sql` and the generated migration record together with the
   change of the table.
 - Never change or remove a version that is already in `schema.sql`: the

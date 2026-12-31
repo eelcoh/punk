@@ -2,7 +2,8 @@
   "notes": {
     "note_id": {
       "type": "str",
-      "nullable": false
+      "nullable": false,
+      "key_order": 1
     },
     "user": {
       "type": "str",
@@ -12,13 +13,15 @@
   "order": {
     "order_id": {
       "type": "str",
-      "nullable": false
+      "nullable": false,
+      "key_order": 1
     }
   },
   "drafts": {
     "draft_id": {
       "type": "str",
-      "nullable": false
+      "nullable": false,
+      "key_order": 1
     },
     "title": {
       "type": "str",
@@ -28,7 +31,8 @@
   "counters": {
     "counter_id": {
       "type": "str",
-      "nullable": false
+      "nullable": false,
+      "key_order": 1
     },
     "owner": {
       "type": "str",

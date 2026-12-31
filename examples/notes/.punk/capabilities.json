@@ -12,8 +12,12 @@
     }
   },
   "postgres_schema": {
-    "notes": {"id": { "type": "str", "nullable": false }, "owner": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "public": { "type": "bool", "nullable": false }, "pinned": { "type": "bool", "nullable": false }},
-    "people": {"id": { "type": "str", "nullable": false }, "name": { "type": "str", "nullable": false }}
+    "notes": {"id": { "type": "str", "nullable": false, "key_order": 1 }, "owner": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "public": { "type": "bool", "nullable": false }, "pinned": { "type": "bool", "nullable": false }},
+    "people": {"id": { "type": "str", "nullable": false, "key_order": 1 }, "name": { "type": "str", "nullable": false }}
+  },
+  "postgres_keys": {
+    "notes": ["id"],
+    "people": ["id"]
   },
   "postgres_query_ir": [
     "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"owner\",\"body\",\"public\",\"pinned\"],\"first\":false}",

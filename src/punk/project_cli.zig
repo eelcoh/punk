@@ -829,7 +829,8 @@ fn newArguments(host: Host, manifest: capabilities.Manifest) []const u8 {
 /// v0.1.12: frame version 4 and `Links` (#364, #365), `Secret.signHmacSha256!`
 /// (#361), secret headers (#362), and computed reads in query IR (#346).
 /// v0.1.13: generated hosts select and wire deployment telemetry (#331),
-/// `Sim.sentTo!` (#599), and native LOG_FORMAT logging (#546).
+/// `Sim.sentTo!` (#599), native LOG_FORMAT logging (#546), and key-aware
+/// query IR v2/startup schema validation (#572), even in apps without queries.
 /// The tui host reads frame version 6, with radio
 /// groups (#646), `Input.pressed` and `Region` (#647).
 /// v0.1.13 is the next release, so this is still its floor.

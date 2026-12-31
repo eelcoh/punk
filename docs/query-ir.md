@@ -34,6 +34,9 @@ remain in `schema.sql`.
 
 ## Version 1 model
 
+Apps with composite keys use version 2, described below. The operation
+model and canonical field order remain the same for both versions.
+
 A query has a version and an operation. The v1 host rejects unsupported
 versions during startup and identifies the received and supported
 versions in its diagnostic. Read queries identify their
@@ -216,6 +219,41 @@ result conversions.
 Type checks apply within each form. The host rejects unknown variants.
 The renderer keeps the existing order of sort keys, which gives the last
 pipeline sort first priority.
+
+## Version 2: composite keys
+
+An app declaring any composite key emits `postgres_query_ir_version: 2`.
+Every query site in that app, including sites in imported modules and
+queries on other tables, uses `version: 2`. The canonical operation fields
+above remain unchanged. Other apps continue emitting v1.
+
+`postgres_keys` maps keyed SQL table names to ordered arrays of SQL column
+names, for example `{"memberships":["group","member"]}`. A keyless table
+has no entry. Each key column in `postgres_schema` also has a one-based
+`key_order`. Enum columns have an `enum` array of exact constructor names
+and storage type `str`; their SQL CHECK constraints and decoders enforce
+that closed set.
+
+`Db.byKey` accepts exactly the named key record. The compiler expands it
+to equality predicates for all components, joined by AND, in declaration
+order. Values remain typed parameters. A partial lookup uses ordinary
+`Db.filter`. Updates may assign no key component, including an assignment
+to its existing value. A left join uses the first non-null key component
+to distinguish absence from a present row with nullable fields.
+
+Startup validates keys against the schema even for unused tables and
+apps with no query sites: nonempty distinct components, known non-null
+columns, allowed component types, matching order, and enum tag sets.
+It rejects v2 without matching metadata, inconsistent query versions,
+and key assignments in updates. Native, Hermit and simulation hosts
+share this validation. Legacy v1 without key metadata remains supported;
+its absent metadata does not prove that a table is keyless.
+
+These apps require a server host from v0.1.13 or newer, including when
+they declare a composite table without querying it. Regenerate
+`capabilities.json` and rebuild the host together. Table pipelines and
+policies targeting Mongo remain unsupported and report P402; Mongo's
+separate collection API does not acquire these table semantics.
 
 ## Golden SQL and execution
 

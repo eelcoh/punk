@@ -1,0 +1,9 @@
+[app]
+name = "memberships"
+platform = "server"
+main = "src/Main.punk"
+
+[capabilities]
+[capabilities.postgres]
+memberships = ["read", "insert", "update", "delete"]
+grants = ["read", "insert"]

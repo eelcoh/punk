@@ -4619,7 +4619,10 @@ test "capabilities: punk.toml is what the program may do (P501, P502)" {
         \\    }
         \\  },
         \\  "postgres_schema": {
-        \\    "notes": {"id": { "type": "str", "nullable": false }, "title": { "type": "str", "nullable": false }}
+        \\    "notes": {"id": { "type": "str", "nullable": false, "key_order": 1 }, "title": { "type": "str", "nullable": false }}
+        \\  },
+        \\  "postgres_keys": {
+        \\    "notes": ["id"]
         \\  },
         \\  "postgres_query_ir": [
         \\    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\"],\"first\":false}",
@@ -8977,4 +8980,171 @@ test "P604 leaves other results alone" {
             return error.TestUnexpectedResult;
         };
     }
+}
+
+test "composite keys preserve declaration order and schema history" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const source =
+        \\type alias Membership =
+        \\    { member : Int, group : Str, role : Str }
+        \\table memberships : Membership
+        \\    key group member
+        \\    read everyone
+        \\    insert everyone
+        \\    update everyone
+        \\    delete everyone
+        \\
+    ;
+    const first = try schemaOf(a, source, null);
+    try std.testing.expect(std.mem.find(u8, first, "PRIMARY KEY (\"group\", member)") != null);
+    try std.testing.expect(std.mem.find(u8, first, "-- key memberships : group member\n") != null);
+    try std.testing.expectEqualStrings(first, try schemaOf(a, source, first));
+    const reordered = try std.mem.replaceOwned(u8, a, source, "key group member", "key member group");
+    var diag: punk.Diagnostic = .{};
+    try std.testing.expectError(error.ParseError, punk.schema(a, reordered, first, &diag));
+    try std.testing.expect(std.mem.find(u8, diag.message, "P405:") != null);
+    const migrated = try std.fmt.allocPrint(a, "{s}\nmigrate memberships\n    fn old = {{ member = old.member, group = old.group, role = old.role }}\n", .{reordered});
+    const second = try schemaOf(a, migrated, first);
+    try std.testing.expect(std.mem.startsWith(u8, second, first));
+    try std.testing.expect(std.mem.find(u8, second[first.len..], "DROP CONSTRAINT IF EXISTS memberships_pkey") != null);
+    try std.testing.expect(std.mem.find(u8, second[first.len..], "ADD PRIMARY KEY (member, \"group\")") != null);
+}
+
+test "composite keys reject empty duplicate unknown nullable and unsupported components" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cases = [_]struct { columns: []const u8, key: []const u8 }{
+        .{ .columns = "a : Int, b : Str", .key = "" },
+        .{ .columns = "a : Int, b : Str", .key = "a a" },
+        .{ .columns = "a : Int, b : Str", .key = "a absent" },
+        .{ .columns = "a : Int, b : Maybe Str", .key = "a b" },
+        .{ .columns = "a : Int, b : Float", .key = "a b" },
+        .{ .columns = "a : Int, b : Bool", .key = "a b" },
+        .{ .columns = "a : Int, b : Dec", .key = "a b" },
+        .{ .columns = "a : Int, b : Str", .key = "a\n    key b" },
+    };
+    for (cases) |case| {
+        const source = try std.fmt.allocPrint(a, "type alias Row =\n    {{ {s} }}\ntable rows : Row\n    key {s}\n    read everyone\n    insert everyone\n    update everyone\n    delete everyone\n", .{ case.columns, case.key });
+        var diag: punk.Diagnostic = .{};
+        try std.testing.expectError(error.ParseError, punk.schema(a, source, null, &diag));
+        try std.testing.expect(std.mem.startsWith(u8, diag.message, "P401:"));
+    }
+}
+
+test "composite keys keep every component immutable through updates" {
+    const header =
+        \\app [main!] { pf: platform "p.roc" }
+        \\import pf.Db
+        \\type alias Membership =
+        \\    { member : Int, group : Str, role : Str }
+        \\table memberships : Membership
+        \\    key group member
+        \\    read everyone
+        \\    insert everyone
+        \\    update everyone
+        \\    delete everyone
+        \\
+    ;
+    try checkError(header ++ "q = memberships |> Db.update (fn row = { row | group = row.group })\n", 11, "keeps its key");
+    try checkError(header ++ "q = memberships |> Db.update (fn row = { row | member = row.member })\n", 11, "keeps its key");
+    try translateOk(header ++ "q role = memberships |> Db.update (fn row = { row | role = role })\n");
+}
+
+test "composite keys byKey orders named fields and rejects incomplete identities" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const header =
+        \\app [main!] { pf: platform "p.roc" }
+        \\import pf.Db
+        \\type alias Membership =
+        \\    { member : Int, group : Str, role : Str }
+        \\table memberships : Membership
+        \\    key group member
+        \\    read everyone
+        \\    insert everyone
+        \\    update everyone
+        \\    delete everyone
+        \\
+    ;
+    var diag: punk.Diagnostic = .{};
+    const out = try punk.translate(a, header ++ "q groupId memberId = memberships |> Db.byKey { member = memberId, group = groupId } |> Db.first\n", &diag);
+    try std.testing.expect(std.mem.find(u8, out, " : { group: Str, member: I64 } -> { group: Str, member: I64 }") != null);
+    const group_at = std.mem.find(u8, out, ".group)").?;
+    const member_at = std.mem.find(u8, out, ".member)").?;
+    try std.testing.expect(group_at < member_at);
+    try translateOk(header ++ "q key = memberships |> Db.byKey key |> Db.delete\n");
+    try translateOk(header ++ "q key role = memberships |> Db.byKey key |> Db.filter (fn row = row.role == role) |> Db.all\n");
+    try checkError(header ++ "q = memberships |> Db.byKey { group = \"g\" } |> Db.first\n", 11, "P403:");
+    try checkError(header ++ "q = memberships |> Db.byKey { group = \"g\", member = \"bad\" } |> Db.first\n", 11, "P403:");
+    try checkError(header ++ "q key = memberships |> Db.byKey key |> Db.byKey key |> Db.first\n", 11, "P402:");
+}
+
+test "composite keys store closed enums by constructor name and migrate their constraints" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const source =
+        \\type Region = North | South
+        \\type alias District =
+        \\    { region : Region, number : Int }
+        \\table districts : District
+        \\    key region number
+        \\    read everyone
+        \\    insert everyone
+        \\    update everyone
+        \\    delete everyone
+        \\
+    ;
+    const first = try schemaOf(a, source, null);
+    try std.testing.expect(std.mem.find(u8, first, "region IN ('North', 'South')") != null);
+    try std.testing.expect(std.mem.find(u8, first, "-- enum districts region : North South\n") != null);
+    try std.testing.expectEqualStrings(first, try schemaOf(a, source, first));
+    const extended = try std.mem.replaceOwned(u8, a, source, "North | South", "North | South | East");
+    var diag: punk.Diagnostic = .{};
+    try std.testing.expectError(error.ParseError, punk.schema(a, extended, first, &diag));
+    const migration = try std.fmt.allocPrint(a, "{s}\nmigrate districts\n    fn old = {{ region = old.region, number = old.number }}\n", .{extended});
+    const second = try schemaOf(a, migration, first);
+    try std.testing.expect(std.mem.startsWith(u8, second, first));
+    try std.testing.expect(std.mem.find(u8, second[first.len..], "region IN ('North', 'South', 'East')") != null);
+}
+
+test "composite keys resolve imported enum and nominal column identities" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const domain =
+        \\module Domain exposing (Region(..), MemberId(..))
+        \\type Region = North | South
+        \\type MemberId = MemberId Int
+        \\
+    ;
+    const source =
+        \\app [main!] { pf: platform "../pf/main.roc" }
+        \\import pf.Db
+        \\import Domain
+        \\type alias Membership =
+        \\    { region : Domain.Region, member : Domain.MemberId }
+        \\table memberships : Membership
+        \\    key region member
+        \\    read everyone
+        \\    insert everyone
+        \\    update everyone
+        \\    delete everyone
+        \\find key = memberships |> Db.byKey key |> Db.first
+        \\
+    ;
+    const domain_files = Files{ .entries = &.{.{ "app/Domain.punk", domain }} };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&domain_files)), .read = Files.read };
+    var diag: punk.Diagnostic = .{};
+    const schema = (try mod.schemaAt(a, "app/main.punk", source, null, &diag, reader)).sql;
+    try std.testing.expect(std.mem.find(u8, schema, "region IN ('North', 'South')") != null);
+    const complete = Files{ .entries = &.{ .{ "app/Domain.punk", domain }, .{ "app/schema.sql", schema } } };
+    const out = try mod.toRocWith(a, "app/main.punk", source, .{ .ctx = @ptrCast(@constCast(&complete)), .read = Files.read });
+    try std.testing.expect(std.mem.find(u8, out, "Domain.Region") != null);
+    try std.testing.expect(std.mem.find(u8, out, "Domain.MemberId") != null);
+    try std.testing.expect(std.mem.find(u8, out, "Domain.Region.North") != null);
 }

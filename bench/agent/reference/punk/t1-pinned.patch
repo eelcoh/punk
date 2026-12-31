@@ -1,8 +1,8 @@
 diff --git a/.punk/capabilities.json b/.punk/capabilities.json
-index e34c4e0..2ad6937 100644
+index a9a468a..9377606 100644
 --- a/.punk/capabilities.json
 +++ b/.punk/capabilities.json
-@@ -5,17 +5,18 @@
+@@ -10,20 +10,21 @@
      "random": true,
      "log": true,
      "postgres": {
@@ -11,8 +11,11 @@ index e34c4e0..2ad6937 100644
      }
    },
    "postgres_schema": {
--    "notes": {"id": { "type": "uuid", "nullable": false }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }, "owner": { "type": "str", "nullable": false }}
-+    "notes": {"id": { "type": "uuid", "nullable": false }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }, "owner": { "type": "str", "nullable": false }, "pinned": { "type": "bool", "nullable": false }}
+-    "notes": {"id": { "type": "uuid", "nullable": false, "key_order": 1 }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }, "owner": { "type": "str", "nullable": false }}
++    "notes": {"id": { "type": "uuid", "nullable": false, "key_order": 1 }, "title": { "type": "str", "nullable": false }, "body": { "type": "str", "nullable": false }, "created": { "type": "posix", "nullable": false }, "owner": { "type": "str", "nullable": false }, "pinned": { "type": "bool", "nullable": false }}
+   },
+   "postgres_keys": {
+     "notes": ["id"]
    },
    "postgres_query_ir": [
 -    "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":false,\"order\":{\"column\":\"created\",\"descending\":true}}",
@@ -27,7 +30,7 @@ index e34c4e0..2ad6937 100644
    ],
    "uses": {
      "clock": ["Main"],
-@@ -24,6 +25,7 @@
+@@ -32,6 +33,7 @@
      "postgres notes delete": ["Main"],
      "postgres notes insert": ["Main"],
      "postgres notes read": ["Main"],
@@ -36,7 +39,7 @@ index e34c4e0..2ad6937 100644
    }
  }
 diff --git a/punk.toml b/punk.toml
-index fa2e477..ff45404 100644
+index 0cf2372..742b999 100644
 --- a/punk.toml
 +++ b/punk.toml
 @@ -20,7 +20,7 @@ kv = false
@@ -49,7 +52,7 @@ index fa2e477..ff45404 100644
  # Limits: the server applies request-memory and request-body, the deploy
  # memory and request-timeout.
 diff --git a/src/Main.punk b/src/Main.punk
-index f4d03ac..a739a0c 100644
+index 56a3060..e448307 100644
 --- a/src/Main.punk
 +++ b/src/Main.punk
 @@ -25,10 +25,14 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
@@ -286,7 +289,7 @@ index f4d03ac..a739a0c 100644
          (bodyText created)
      Sim.check! "the id is a UUID" (Uuid.fromString id != Nothing)
      shown =
-@@ -582,6 +661,51 @@ expect! "a user removes only their own notes"
+@@ -622,6 +701,51 @@ expect! "a user removes only their own notes"
      Sim.equal! 404 (Sim.request! (Http.request Get path)).status
 
 
@@ -338,7 +341,7 @@ index f4d03ac..a739a0c 100644
  -- The migration of the chapter on users: notes made before version 3 of
  -- `schema.sql` get the owner "", nobody: everyone reads them, and no user
  -- can remove them.
-@@ -592,7 +716,7 @@ expect! "the migration gives old notes no owner"
+@@ -632,7 +756,7 @@ expect! "the migration gives old notes no owner"
          "/notes/0190c3a5-7b1e-7cc0-8a3b-2f1e7d6c5b4a"
 
      Sim.equal!

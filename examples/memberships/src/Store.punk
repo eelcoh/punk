@@ -1,0 +1,33 @@
+module Store exposing (Membership, Grant, memberships, grants, allMemberships)
+
+import Platform.Db as Db
+import Domain exposing (MemberId(..), Region(..))
+
+
+type alias Membership =
+    { member : MemberId, group : Str, role : Str }
+
+
+table memberships : Membership
+    key group member
+    read fn user row = row.member == user.id
+    insert fn user row = row.member == user.id
+    update fn user row = row.member == user.id
+    delete fn user row = row.member == user.id
+
+
+type alias Grant =
+    { member : MemberId, group : Str, region : Region, role : Str }
+
+
+table grants : Grant
+    key region group member
+    read fn user row = row.member == user.id
+    insert fn user row = row.member == user.id
+    update fn user row = row.member == user.id
+    delete fn user row = row.member == user.id
+
+
+allMemberships : Db.Query (List Membership)
+allMemberships =
+    memberships |> Db.all

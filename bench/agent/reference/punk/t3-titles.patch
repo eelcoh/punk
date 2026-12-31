@@ -1,8 +1,8 @@
 diff --git a/.punk/capabilities.json b/.punk/capabilities.json
-index e34c4e0..27a88e8 100644
+index a9a468a..671ac43 100644
 --- a/.punk/capabilities.json
 +++ b/.punk/capabilities.json
-@@ -14,6 +14,7 @@
+@@ -22,6 +22,7 @@
    "postgres_query_ir": [
      "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":false,\"order\":{\"column\":\"created\",\"descending\":true}}",
      "{\"version\":1,\"operation\":\"select\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"first\":true,\"equal\":{\"column\":\"id\",\"slot\":1,\"type\":\"uuid\"}}",
@@ -11,7 +11,7 @@ index e34c4e0..27a88e8 100644
      "{\"version\":1,\"operation\":\"insert\",\"table\":\"notes\",\"columns\":[\"id\",\"title\",\"body\",\"created\",\"owner\"],\"slots\":[1,2,3,4,5],\"ignore_conflict\":false}"
    ],
 diff --git a/src/Main.punk b/src/Main.punk
-index f4d03ac..31636ce 100644
+index 56a3060..f39f5aa 100644
 --- a/src/Main.punk
 +++ b/src/Main.punk
 @@ -23,6 +23,8 @@ who a JSON Web Token says (its `sub`), signed with the server's key.
@@ -113,7 +113,7 @@ index f4d03ac..31636ce 100644
  expect
      D.parse newNote "{\"title\": \"Milk\"}"
          == Err "the value: Expecting an OBJECT with a field named `body`, but got {\"title\":\"Milk\"}"
-@@ -582,6 +634,27 @@ expect! "a user removes only their own notes"
+@@ -622,6 +674,27 @@ expect! "a user removes only their own notes"
      Sim.equal! 404 (Sim.request! (Http.request Get path)).status
 
 

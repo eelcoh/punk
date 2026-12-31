@@ -58,6 +58,7 @@ run_compiler() {
     ensure_compiler
     ensure_cli_host
     sh test/golden.sh
+    python3 -I test/composite-keys.py zig-out/bin/punk
     # The README's samples are copies of checked files, and its app runs.
     sh test/readme.sh
     # `punk check` on a module of an app checks the app (#342).
@@ -181,6 +182,7 @@ run_examples() {
     (cd examples/shortener-mongo/.punk/host && cargo test --locked)
     (cd examples/notes/.punk/host && cargo test --locked)
     (cd examples/todos/.punk/host && cargo test --locked)
+    (cd examples/memberships && PUNK="$root/zig-out/bin/punk" "$root/zig-out/bin/punk" test)
     # The notes API of the tutorial (docs/tutorial), before and after its migration.
     zig-out/bin/punk check examples/tutorial/notes-v1/src/Main.punk
     (cd examples/tutorial/notes/.punk/host && PUNK="$root/zig-out/bin/punk" cargo test --locked)

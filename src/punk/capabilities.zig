@@ -1835,13 +1835,46 @@ pub fn json(
             for (table.columns, 0..) |column, j| {
                 if (j > 0) try out.appendSlice(a, ", ");
                 try jsonString(a, &out, column.plain);
-                try out.print(a, ": {{ \"type\": \"{s}\", \"nullable\": {} }}", .{
+                try out.print(a, ": {{ \"type\": \"{s}\", \"nullable\": {}", .{
                     @tagName(column.ty.base), column.ty.nullable,
                 });
+                for (table.keys, 0..) |key_index, order| if (key_index == j) {
+                    try out.print(a, ", \"key_order\": {d}", .{order + 1});
+                };
+                if (column.ty.enumeration) |en| {
+                    try out.appendSlice(a, ", \"enum\": [");
+                    for (en.alts, 0..) |alt, tag_index| {
+                        if (tag_index > 0) try out.appendSlice(a, ", ");
+                        try jsonString(a, &out, alt.name);
+                    }
+                    try out.appendSlice(a, "]");
+                }
+                try out.appendSlice(a, " }");
             }
             try out.appendSlice(a, "}");
         }
         try out.appendSlice(a, "\n  },\n");
+    }
+    if (tables.len > 0) {
+        const composite = for (tables) |table| {
+            if (table.keys.len > 1) break true;
+        } else false;
+        if (composite) try out.appendSlice(a, "  \"postgres_query_ir_version\": 2,\n");
+        try out.appendSlice(a, "  \"postgres_keys\": {");
+        var first_key = true;
+        for (tables) |table| {
+            if (table.keys.len == 0) continue;
+            try out.appendSlice(a, if (first_key) "\n    " else ",\n    ");
+            first_key = false;
+            try jsonString(a, &out, table.plain());
+            try out.appendSlice(a, ": [");
+            for (table.keys, 0..) |index, j| {
+                if (j > 0) try out.appendSlice(a, ", ");
+                try jsonString(a, &out, table.columns[index].plain);
+            }
+            try out.appendSlice(a, "]");
+        }
+        try out.appendSlice(a, if (first_key) "},\n" else "\n  },\n");
     }
     if (query_ir.len > 0) {
         try out.appendSlice(a, "  \"postgres_query_ir\": [");

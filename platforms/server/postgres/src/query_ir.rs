@@ -1,10 +1,11 @@
-//! Validate and render the table query subset of query IR v1.
+//! Validate and render table query IR v1 and the key-aware v2 contract.
 use punk_server::capabilities::Json;
 
 /// Return each original encoding and its SQL, in manifest order.
 /// A missing list is valid for apps compiled before query IR.
 pub fn render_manifest(manifest: &str) -> Result<Vec<(String, String)>, String> {
     let manifest = Json::parse(manifest)?;
+    let v2 = punk_server::capabilities::validate_postgres_keys(&manifest)?;
     let Some(list) = manifest.get("postgres_query_ir") else {
         return Ok(Vec::new());
     };
@@ -18,10 +19,56 @@ pub fn render_manifest(manifest: &str) -> Result<Vec<(String, String)>, String> 
                 let Json::String(encoded) = entry else {
                     return Err("expected an encoded query string".into());
                 };
-                Ok((
-                    encoded.clone(),
-                    render_query(encoded, manifest.get("postgres_schema"))?,
-                ))
+                let query = Json::parse(encoded)?;
+                let version = query.get("version");
+                if v2 && version != Some(&Json::Number("2".into())) {
+                    return Err("all query sites in a composite-key app must use IR v2".into());
+                }
+                if !v2 && version == Some(&Json::Number("2".into())) {
+                    return Err(
+                        "unsupported query IR version 2 without matching postgres_keys metadata"
+                            .into(),
+                    );
+                }
+                let normalized = if v2 {
+                    let tail = encoded
+                        .strip_prefix("{\"version\":2,")
+                        .ok_or("noncanonical query IR v2 encoding")?;
+                    format!("{{\"version\":1,{tail}")
+                } else {
+                    encoded.clone()
+                };
+                let sql = render_query(&normalized, manifest.get("postgres_schema"))?;
+                if query.get("operation") == Some(&Json::String("update".into()))
+                    && let Some(Json::Array(keys)) = query
+                        .get("table")
+                        .and_then(|table| text(Some(table)))
+                        .and_then(|table| {
+                            manifest
+                                .get("postgres_keys")
+                                .and_then(|keys| keys.get(table))
+                        })
+                {
+                    let (field, assignments) =
+                        if let Some(Json::Array(a)) = query.get("assignments") {
+                            (false, a)
+                        } else if let Some(Json::Array(a)) = query.get("set_expressions") {
+                            (true, a)
+                        } else {
+                            return Err("invalid update assignments".into());
+                        };
+                    for assignment in assignments {
+                        let column = if field {
+                            assignment.get("column")
+                        } else {
+                            Some(assignment)
+                        };
+                        if column.is_some_and(|column| keys.contains(column)) {
+                            return Err("an update may not assign a primary-key component".into());
+                        }
+                    }
+                }
+                Ok((encoded.clone(), sql))
             };
             render().map_err(|message: String| format!("postgres_query_ir[{index}]: {message}"))
         })
@@ -1391,6 +1438,75 @@ mod tests {
             render_query(&ir, Some(&schema))
                 .unwrap_err()
                 .contains("declared order")
+        );
+    }
+}
+
+#[cfg(test)]
+mod composite_keys_tests {
+    use super::render_manifest;
+
+    fn manifest(query: &str) -> String {
+        let escaped = query.replace('"', "\\\"");
+        format!(
+            r#"{{"postgres_query_ir_version":2,"postgres_schema":{{"memberships":{{"group":{{"type":"str","nullable":false,"key_order":1}},"member":{{"type":"int","nullable":false,"key_order":2}},"role":{{"type":"str","nullable":false}}}}}},"postgres_keys":{{"memberships":["group","member"]}},"postgres_query_ir":["{escaped}"]}}"#
+        )
+    }
+
+    #[test]
+    fn renders_v2_and_keeps_the_original_cache_identity() {
+        let query = r#"{"version":2,"operation":"select","table":"memberships","columns":["group","member","role"],"first":true,"filters":[{"equal":{"column":"group","slot":1,"type":"str"}},{"equal":{"column":"member","slot":2,"type":"int"}}]}"#;
+        let rendered = render_manifest(&manifest(query)).unwrap();
+        assert_eq!(rendered[0].0, query);
+        assert!(rendered[0].1.contains("$1"));
+        assert!(rendered[0].1.contains("$2"));
+        assert!(rendered[0].1.contains("AND"));
+        assert!(
+            render_manifest(&manifest(&query.replacen(
+                "\"version\":2",
+                "\"version\":1",
+                1
+            )))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn rejects_all_key_assignments_even_if_the_value_would_be_unchanged() {
+        for column in ["group", "member"] {
+            let query = format!(
+                r#"{{"version":2,"operation":"update","table":"memberships","columns":["group","member","role"],"first":false,"assignments":["{column}"]}}"#
+            );
+            let error = render_manifest(&manifest(&query)).unwrap_err();
+            assert!(error.contains("primary-key component"), "{error}");
+            let expression = format!(
+                r#"{{"version":2,"operation":"update","table":"memberships","columns":["group","member","role"],"first":false,"set_expressions":[{{"column":"{column}","value":{{"column":"{column}"}}}}]}}"#
+            );
+            let error = render_manifest(&manifest(&expression)).unwrap_err();
+            assert!(error.contains("primary-key component"), "{error}");
+        }
+    }
+
+    #[test]
+    fn legacy_absent_key_metadata_does_not_assert_that_a_table_is_keyless() {
+        // Old manifests did not describe identity. Keep their previous renderer
+        // behavior; the new compiler and manifests enforce immutable keys.
+        let query = r#"{"version":1,"operation":"update","table":"items","columns":["id"],"first":false,"assignments":["id"]}"#;
+        let escaped = query.replace('"', "\\\"");
+        let legacy = format!(
+            r#"{{"postgres_schema":{{"items":{{"id":{{"type":"str","nullable":false}}}}}},"postgres_query_ir":["{escaped}"]}}"#
+        );
+        assert!(render_manifest(&legacy).is_ok());
+        let current = legacy
+            .replace("\"nullable\":false", "\"nullable\":false,\"key_order\":1")
+            .replace(
+                "\"postgres_schema\":",
+                "\"postgres_keys\":{\"items\":[\"id\"]},\"postgres_schema\":",
+            );
+        assert!(
+            render_manifest(&current)
+                .unwrap_err()
+                .contains("primary-key component")
         );
     }
 }

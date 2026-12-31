@@ -86,6 +86,8 @@ pub const Member = struct {
     manifest_path: []const u8,
     manifest_text: []const u8,
     manifest: capabilities.Manifest,
+    /// Canonical Cargo.toml of an explicit host; null selects the generated host.
+    host_manifest: ?[]const u8 = null,
     kind: MemberKind,
     /// For implicit library members under `libs/`, the directory basename.
     pkg_name: ?[]const u8 = null,
@@ -582,7 +584,7 @@ pub fn load(arena: Allocator, root_file: mod.ProjectFile, reader: mod.Reader) Al
         if (try checkNestedWorkspace(arena, real_dir, real_root, member_manifest_path, member_text, reader)) |err_diag| {
             return .{ .problem = err_diag };
         }
-        const parsed = try parseMember(arena, member_dir, real_dir, real_root, member_manifest_path, member_text, null);
+        const parsed = try parseMember(arena, member_dir, real_dir, real_root, member_manifest_path, member_text, null, reader);
         switch (parsed) {
             .problem => |d| return .{ .problem = d },
             .member => |m| try members.append(arena, m),
@@ -632,7 +634,7 @@ pub fn load(arena: Allocator, root_file: mod.ProjectFile, reader: mod.Reader) Al
                         );
                     }
                 }
-                const parsed = try parseMember(arena, lib_dir, real_dir, real_root, lib_manifest_path, lib_text, name);
+                const parsed = try parseMember(arena, lib_dir, real_dir, real_root, lib_manifest_path, lib_text, name, reader);
                 switch (parsed) {
                     .problem => |d| return .{ .problem = d },
                     .member => |m| {
@@ -778,6 +780,7 @@ fn parseMember(
     manifest_path: []const u8,
     text: []const u8,
     pkg_name: ?[]const u8,
+    reader: mod.Reader,
 ) Allocator.Error!ParseMemberResult {
     var problem: toml.Problem = .{ .line = 0, .message = "" };
     const m = capabilities.parseManifestWith(arena, text, &problem, .{ .in_workspace = true }) catch |err| switch (err) {
@@ -841,6 +844,47 @@ fn parseMember(
         }
     }
 
+    var host_manifest: ?[]const u8 = null;
+    if (m.host) |host| {
+        const reason: ?[]const u8 = if (std.fs.path.isAbsolute(host) or std.mem.find(u8, host, "://") != null or std.mem.eql(u8, host, ".") or std.mem.eql(u8, host, ".."))
+            "host must be a crate name under rust/ or a relative path inside the workspace"
+        else if (!std.mem.eql(u8, m.platform orelse "", "tui") and !std.mem.eql(u8, m.platform orelse "", "server"))
+            "host selects a Rust crate for the tui or server platform"
+        else
+            null;
+        if (reason) |message| return .{ .problem = .{ .file = manifest_path, .line = m.host_line, .col = 1, .code = rules.Rule.workspace_layout.code(), .message = message } };
+        const target = if (std.mem.findScalar(u8, host, '/') == null)
+            try std.fs.path.resolve(arena, &.{ real_root, "rust", host, "Cargo.toml" })
+        else
+            try std.fs.path.resolve(arena, &.{ real_dir, host, "Cargo.toml" });
+        const real = try canonicalize(arena, target, reader);
+        if (!project.within(real, real_root)) return .{ .problem = .{
+            .file = manifest_path,
+            .line = m.host_line,
+            .col = 1,
+            .code = rules.Rule.workspace_layout.code(),
+            .message = try std.fmt.allocPrint(arena, "host \"{s}\" escapes the workspace root", .{host}),
+        } };
+        const cargo_text = reader.read(reader.ctx, arena, real) orelse return .{ .problem = .{
+            .file = manifest_path,
+            .line = m.host_line,
+            .col = 1,
+            .code = rules.Rule.workspace_layout.code(),
+            .message = try std.fmt.allocPrint(arena, "host \"{s}\" is missing its crate Cargo.toml", .{host}),
+        } };
+        // Cargo owns its full TOML grammar (arrays of tables, inline deps).
+        // Do not feed it to punk's deliberately smaller manifest parser.
+        var is_crate = false;
+        var cargo_lines = std.mem.splitScalar(u8, cargo_text, '\n');
+        while (cargo_lines.next()) |line| {
+            const header = std.mem.trim(u8, line[0 .. std.mem.findScalar(u8, line, '#') orelse line.len], " \t\r");
+            if (header.len >= 2 and header[0] == '[' and header[header.len - 1] == ']' and
+                std.mem.eql(u8, std.mem.trim(u8, header[1 .. header.len - 1], " \t\"'"), "package")) is_crate = true;
+        }
+        if (!is_crate) return .{ .problem = .{ .file = manifest_path, .line = m.host_line, .col = 1, .code = rules.Rule.workspace_layout.code(), .message = "host Cargo.toml must declare a [package] crate" } };
+        host_manifest = real;
+    }
+
     const rel_id = try project.relativeFrom(arena, real_root, real_dir);
     const kind: MemberKind = if (m.package_table) .package else .app;
     const source_dir = if (kind == .package and m.source_dir != null)
@@ -859,6 +903,7 @@ fn parseMember(
         .manifest_path = manifest_path,
         .manifest_text = text,
         .manifest = m,
+        .host_manifest = host_manifest,
         .kind = kind,
         .pkg_name = pkg_name,
         .source_dir = source_dir,
@@ -1773,4 +1818,42 @@ test "workspace: members can use bundled markdown without making it implicit" {
     try std.testing.expect(std.mem.find(u8, vmain, "packages/markdown/main.roc\"") != null);
 }
 
+test "workspace: explicit Rust hosts resolve names and paths through symlinks" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    for ([_][]const u8{ "ui-host", "../../rust/ui-host", "../../rust/alias" }) |host| {
+        var fs: FakeFs = .{ .files = &.{
+            .{ .path = "/ws/rust/ui-host/Cargo.toml", .content = "[package]\nname = \"ui-host\"\n[[bin]]\nname = \"ui\"\n" },
+        }, .links = &.{.{ .path = "/ws/rust/alias/Cargo.toml", .real = "/ws/rust/ui-host/Cargo.toml" }} };
+        const text = try std.fmt.allocPrint(a, "[app]\nplatform = \"tui\"\nhost = \"{s}\"\n", .{host});
+        const result = try parseMember(a, "/ws/apps/ui", "/ws/apps/ui", "/ws", "/ws/apps/ui/punk.toml", text, null, fs.reader());
+        try std.testing.expectEqualStrings("/ws/rust/ui-host/Cargo.toml", result.member.host_manifest.?);
+        try std.testing.expect(!result.member.manifest.clock);
+        try std.testing.expect(!result.member.manifest.random);
+    }
+}
 
+test "workspace: explicit Rust hosts fail closed at the host declaration" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const cases = [_]struct { host: []const u8, platform: []const u8 = "tui", needle: []const u8 }{
+        .{ .host = "missing", .needle = "missing its crate" },
+        .{ .host = "../../rust/escape", .needle = "escapes the workspace" },
+        .{ .host = "../../../outside", .needle = "escapes the workspace" },
+        .{ .host = "/outside", .needle = "relative path" },
+        .{ .host = "virtual", .needle = "[package] crate" },
+        .{ .host = "ui-host", .platform = "browser", .needle = "tui or server" },
+    };
+    for (cases) |case| {
+        var fs: FakeFs = .{ .files = &.{
+            .{ .path = "/ws/rust/virtual/Cargo.toml", .content = "[workspace]\nmembers = []\n" },
+        }, .links = &.{.{ .path = "/ws/rust/escape/Cargo.toml", .real = "/outside/Cargo.toml" }} };
+        const text = try std.fmt.allocPrint(a, "[app]\nplatform = \"{s}\"\nhost = \"{s}\"\n", .{ case.platform, case.host });
+        const result = try parseMember(a, "/ws/apps/ui", "/ws/apps/ui", "/ws", "/ws/apps/ui/punk.toml", text, null, fs.reader());
+        try std.testing.expectEqualStrings("P801", result.problem.code);
+        try std.testing.expectEqual(@as(u32, 3), result.problem.line);
+        try std.testing.expect(std.mem.find(u8, result.problem.message, case.needle) != null);
+    }
+}

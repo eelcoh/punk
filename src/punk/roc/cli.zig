@@ -148,12 +148,13 @@ fn writePackage(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, pa
 
 /// The path of the project's host `build.rs` when it reads
 /// `capabilities.json` only from the old place next to the app: one made by
-/// a `punk new` from before ADR 0029. The new block reads
-/// `manifest.join("../capabilities.json")`, `.punk/capabilities.json`.
+/// a `punk new` from before ADR 0029. Modern hosts read the record from
+/// `.punk/capabilities.json`; v0.1.12 used the host-relative path instead.
 fn oldHost(arena: Allocator, io: std.Io, root: []const u8) Allocator.Error!?[]const u8 {
     const build_rs = try std.fs.path.join(arena, &.{ root, ".punk", "host", "build.rs" });
     const text = std.Io.Dir.cwd().readFileAlloc(io, build_rs, arena, .limited(1024 * 1024)) catch return null;
     if (std.mem.find(u8, text, "capabilities.json") == null) return null;
+    if (std.mem.find(u8, text, "\".punk/capabilities.json\"") != null) return null;
     if (std.mem.find(u8, text, "\"../capabilities.json\"") != null) return null;
     return build_rs;
 }

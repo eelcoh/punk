@@ -95,6 +95,11 @@ Cargo. An existing host based on the generated `build.rs` uses
 PUNK_APP_DIR = { value = "../apps/ui", relative = true }
 ```
 
+With several punk members sharing `rust/`, a direct Cargo build supports
+only the member named by this `PUNK_APP_DIR`; `punk build` works for each
+member. Supporting several members from direct Cargo builds belongs to the
+shared `punk-build` follow-up.
+
 Then `cd apps/ui && punk build` and
 `cd rust && cargo build --manifest-path ui-host/Cargo.toml` use the same
 member and root release pin. Update the host's generated build script when

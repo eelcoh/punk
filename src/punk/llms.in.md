@@ -716,7 +716,8 @@ and the legacy lookup work as before. `punk build` passes `PUNK_APP_DIR`,
 `PUNK_ENTRY` and `PUNK_CAPABILITIES` to the host build independently of its
 Cargo directory. For direct Cargo builds of a host using the current
 generated build script, set `PUNK_APP_DIR` to the member root; the enclosing
-workspace's release pin is checked there too. Keep build scripts outside
+workspace's release pin is checked there too. A Cargo-wide `PUNK_APP_DIR`
+selects one member; use `punk build` for other members. Keep build scripts outside
 `rust/apps/`; see the workspace skill for a Cargo configuration example.
 
 ## Differences from Elm

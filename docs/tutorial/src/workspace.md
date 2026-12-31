@@ -184,6 +184,11 @@ Set it for direct Cargo builds in `rust/.cargo/config.toml`:
 PUNK_APP_DIR = { value = "../apps/ui", relative = true }
 ```
 
+With several punk members sharing `rust/`, a direct Cargo build supports
+only the member named by this `PUNK_APP_DIR`; `punk build` works for each
+member. Supporting several members from direct Cargo builds belongs to the
+shared `punk-build` follow-up.
+
 Then `cd apps/ui && punk build` and
 `cd rust && cargo build --manifest-path ui-host/Cargo.toml` compile the same
 app and check the same workspace release pin. `punk build` also passes the

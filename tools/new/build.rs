@@ -37,23 +37,25 @@ fn main() {
     if punk.is_absolute() {
         println!("cargo:rerun-if-changed={}", punk.display());
     }
-    // Resolve the member through punk's project model, including its workspace
-    // pin. This also follows a changed [app].main during a direct Cargo build.
-    let selected = Command::new(punk_project(&punk))
-        .arg(&punk)
-        .arg("host-entry")
-        .current_dir(&app_dir)
-        .output()
-        .expect("could not resolve the punk member for this host");
-    assert!(
-        selected.status.success(),
-        "could not resolve punk host member: {}",
-        String::from_utf8_lossy(&selected.stderr)
-    );
-    let selected = String::from_utf8(selected.stdout).expect("member entry is not UTF-8");
+    // punk build already selected and checked its entry. Direct Cargo builds
+    // resolve it here, through the same project model and workspace pin.
     let app = std::env::var_os("PUNK_ENTRY")
         .map(|path| app_dir.join(path))
-        .unwrap_or_else(|| PathBuf::from(selected.trim_end()));
+        .unwrap_or_else(|| {
+            let selected = Command::new(punk_project(&punk))
+                .arg(&punk)
+                .arg("host-entry")
+                .current_dir(&app_dir)
+                .output()
+                .expect("could not resolve the punk member for this host");
+            assert!(
+                selected.status.success(),
+                "could not resolve punk host member: {}",
+                String::from_utf8_lossy(&selected.stderr)
+            );
+            let selected = String::from_utf8(selected.stdout).expect("member entry is not UTF-8");
+            PathBuf::from(selected.trim_end())
+        });
     let platform = "@platform@";
     if platform == "server" {
         let configured = Command::new(&punk)

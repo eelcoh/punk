@@ -1,12 +1,12 @@
 # ADR 0038: Typed Business Events and a Transactional Outbox
 
-- **Status**: Proposed; requires Eelco's acceptance before implementation
+- **Status**: Accepted (2026-12-31, Eelco); implementation follows in separate issues
 - **Context**: [#332](https://github.com/eelcoh/punk/issues/332), ADR step only per [Direction](https://github.com/eelcoh/punk/issues/332#issuecomment-8244581215)
 - **Related**: [ADR 0009](0009-request-isolation.md), [ADR 0010](0010-incoming-request-timeout.md), [ADR 0017](0017-migration-history-and-schema-version-guard.md), [ADR 0023](0023-ambit-roc-platforms.md), [ADR 0024](0024-query-ir-rendered-by-platform.md), [ADR 0025](0025-request-needs-and-middleware.md), [ADR 0029](0029-project-model-and-name-resolution.md), [ADR 0031](0031-host-level-opentelemetry.md), [ADR 0034](0034-punk-language-and-backends.md)
 
 ## Summary
 
-Proposed decisions for Eelco:
+Decisions:
 
 1. Anchor events to declared business operations: named functions in the app's
    business-logic modules, invoked through generated transactional entry points.
@@ -87,7 +87,7 @@ emit in a request `Need`. A need can provide validated input or identity under
 ADR 0025, but cannot know whether a later mutation will commit. Keep ordinary
 `=>`, `Result` and `try`; no per-request TEA or new effect notation.
 
-## Proposed decision
+## Decision
 
 ### 1. External contract types, operation registry and event envelope
 

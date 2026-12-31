@@ -6,4 +6,9 @@ firstOr default xs =
     found =
         List.get 0 xs
 
-    Result.withDefault default found
+    case found of
+        Ok x ->
+            x
+
+        Err _ ->
+            default

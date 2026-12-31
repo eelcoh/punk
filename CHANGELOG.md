@@ -25,6 +25,16 @@
   | `Dict.update key (fn old = Ok (Result.withDefault 0 old + 1))` | `Dict.update key (fn old = Just (Maybe.withDefault 0 old + 1))` |
 
   Where the lookup and the old use of its result are together, the new rule `P604` says what changed; `punk fix --check` counts it as code of an older release. Elsewhere it is a type mismatch. `try` on a `Maybe` now says to name the error with `Result.fromMaybe`, instead of speaking of Roc's `?`. A package that you import by URL must fit too: `punk-json` needs v1.0.1 and `punk-jwt` v0.2.1.
+- **Arithmetic that can fail is in the report of `punk check`, and a project can forbid it ([#511](https://github.com/eelcoh/punk/issues/511), [ADR 0036](docs/adr/0036-strict-arithmetic.md)).** `+` on two `Int`s traps when the result doesn't fit. `punk check` now lists every such operation per function, handler and test: overflow, division by zero, shifts and conversions. Constants that fit and conversions that always fit count as proven safe. `punk check --json` has the same in the new object `arithmetic`. The report changes no exit code.
+
+  With this in `punk.toml`, such an operation is the error `P107`, which names the checked function to use:
+
+  ```toml
+  [arithmetic]
+  strict-modules = ["Invoice"]   # or mode = "strict" for the whole project
+  ```
+
+  Without it, every program compiles as before. A strict module covers its own code, not what it calls in a package, the platform or the database.
 - **`??` is gone ([#657](https://github.com/eelcoh/punk/issues/657)).** It was Roc's operator, worked on a `Result` only and was never documented. Write `|> Maybe.withDefault 8080`, or `Result.withDefault` for a `Result`.
 
 ### Browser and terminal

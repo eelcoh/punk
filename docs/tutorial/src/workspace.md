@@ -76,7 +76,8 @@ punk build
 ```
 
 Each command goes through all members, first the library and then the apps
-that use it. A line says which member is next:
+that use it. A line says which member is next (the lists of arithmetic that
+can fail, at the start of each check, are left out here):
 
 ```text
 ── libs/contract

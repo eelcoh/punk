@@ -382,7 +382,8 @@ first, so `7 |> Int.checkedSub 2` gives `Ok 5` and `7 |> Int.checkedDiv 2`
 gives `Ok 3`. Add, subtract and multiply return `Err Overflow`; division
 returns `Err DivByZero` or `Err Overflow`; remainder returns `Err DivByZero`
 (`I64.lowest |> Int.checkedRem -1` is `Ok 0`). Match on the result or
-propagate the error with `try`.
+propagate the error with `try`. To let the compiler ask for this, see
+"Strict arithmetic".
 
 Every bounded integer width (`I8`, `I16`, `I32`, `I64`, `I128`, `U8`, `U16`,
 `U32`, `U64`, `U128`) provides the same `checkedAdd`, `checkedSub`,
@@ -395,6 +396,58 @@ integer widths and to/from `F64`/`F32` (`to<T>`, `checkedTo<T>`, plus `Int` /
 `Float` aliases and top-level `toInt`/`fromInt`/`toFloat`) are exact and
 range-checked: out-of-range, non-finite, fractional, or inexact values return
 `Err OutOfRange` in the checked form and trap in the unchecked form.
+
+### Strict arithmetic
+
+`punk check` reports the arithmetic that can fail, per function: each `+`,
+`-`, `*`, `//`, `%`, shift and exact conversion, also as a function value
+(`List.map fromInt xs`). An operation is one of three:
+
+- **unproven**: it can trap, or punk can't show that it doesn't;
+- **proven safe**: a calculation on constants that fits (`60 * 60 * 24`), or
+  a conversion that always fits (`U8.toI64`);
+- **checked**: a function that gives a `Result` (`Int.checkedAdd`).
+
+`Float` arithmetic doesn't trap, so it isn't in the report. The report changes
+no exit code. In `punk check --json` it is the object `arithmetic`.
+
+A project can forbid unproven arithmetic, everywhere or in some modules, in
+its `punk.toml`:
+
+```toml
+[arithmetic]
+mode = "strict"                              # default "report": forbid nothing
+strict-modules = ["Invoice", "Api.Checkout"] # these also when mode is "report"
+```
+
+In a strict module an unproven operation is the error `P107`, in `check`,
+`build`, `run` and `test`, and in its tests too:
+
+```punk
+-- P107: '+' on Int in 'total' can fail (overflow)
+total : Int -> Int -> Int
+total subtotal fee =
+    subtotal + fee
+
+
+-- strict
+total : Int -> Int -> Result Int [Overflow]
+total subtotal fee =
+    subtotal |> Int.checkedAdd fee
+```
+
+Give the caller the `Result`, or handle it where you know what to do. Don't
+hide it behind `Result.withDefault 0`: a wrong total is worse than a trap.
+punk proves constants only: `x % 2` with a variable `x`, or a division behind
+`if n /= 0`, is unproven too. A function on any `number` is always unproven:
+give it a type (`Int`) and checked functions, or put it in a module that isn't
+strict. `Dec` has no checked functions: count in the smallest unit (cents)
+with an `Int`. For a checked negation write `0 |> Int.checkedSub n`.
+
+A strict module says something about its own code only. What it calls in a
+module that isn't strict, a package, the platform or the database can still
+trap, and so can memory and deep recursion. The report names what it did not
+look at. In a workspace each member has its own `[arithmetic]`.
 
 A character literal `'a'` is a number (its code). `Str.toUtf8 s` gives the
 bytes of a string as `List U8`, and `'0'` compares with them, so the digit of
@@ -820,9 +873,29 @@ Number functions keep Roc's order: `U64.toStr n`, `U64.fromStr s`,
       "message": "There is a syntax error in app.punk.\n\nP708: 'notDefined' is not defined: ...",
       "fix": null
     }
-  ]
+  ],
+  "arithmetic": {
+    "version": 1,
+    "complete": true,
+    "counts": { "unproven": 1, "provenSafe": 0, "checked": 0 },
+    "limitation": "This is about the code of these modules. ...",
+    "modules": [{ "file": "app.punk", "module": null, "mode": "report", "incomplete": null }],
+    "exclusions": [{ "kind": "platform", "name": "Platform" }],
+    "owners": [
+      {
+        "file": "app.punk", "name": "total", "kind": "function",
+        "operations": [
+          { "operation": "add", "symbol": "+", "numericType": "I64", "state": "unproven", "risks": ["overflow"], "reason": "its operands are not constants", "line": 5, "column": 14, "endLine": 5, "endColumn": 15 }
+        ]
+      }
+    ]
+  }
 }
 ```
+
+`arithmetic` is a report, not a list of problems (see "Strict arithmetic"):
+fix something there only when the task asks for it, or when `P107` is in
+`problems`. `complete` is false when an error in a module can hide operations.
 
 Positions are 1-based and in the `.punk` file. Each error is a problem of
 its own, with its own `fix`: punk checks every top-level definition, also
@@ -841,6 +914,7 @@ types), and then for every definition too. A syntax error the parser finds
 | `P104` | `expect!` outside the app module of a server app: test pure functions with `expect` |
 | `P105` | `Secret.fromText` outside an `expect` or `expect!` test: read secrets from settings (`Config.secret`) |
 | `P106` | a module defines `isEq` or `toHash`: equality and hashing are structural; keep the constructor private and normalize in a constructor function instead |
+| `P107` | arithmetic that can fail in a module that `[arithmetic]` in `punk.toml` makes strict: use the checked function the message names and handle its `Result` (see "Strict arithmetic") |
 | `P201` | an exposed value of a module has no type annotation |
 | `P301` | the SQL of `Sql.query` is not a string literal: pass values as parameters (`$1`) |
 | `P303` | the SQL of `Sql.query` names a table the module doesn't declare or a column it doesn't have, gives a parameter of another type than its column (`hits > $1` wants `Sql.int`), or the list doesn't have `$1` up to the last parameter; or the SQL changes settings or the role (`SET`, `RESET`, `set_config`, `DO`, `'punk.user_id'`) |
@@ -976,6 +1050,9 @@ memory = "128Mi"        # whole-process budget for the deployment
 request-memory = "32Mi" # live Roc allocations for one request
 request-timeout = "5s"  # incoming request deadline (default 30s)
 request-body = "1Mi"    # maximum HTTP request body
+
+[arithmetic]            # see "Strict arithmetic"
+strict-modules = ["Invoice"]
 ```
 
 `punk check --schema app.punk` writes `.punk/capabilities.json` in the

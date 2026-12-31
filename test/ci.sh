@@ -111,6 +111,8 @@ run_compiler() {
     python3 -I test/conformance.py zig-out/bin/punk
     # Checked arithmetic, traps, shifts, and exact conversions across every width (#548).
     python3 -I test/int-widths.py zig-out/bin/punk
+    # Strict arithmetic (#511, ADR 0036): the report, P107 and [arithmetic].
+    python3 -I test/arithmetic.py zig-out/bin/punk
     # punk's own type checker in shadow (#355): it must agree with Roc on
     # every program here and on the conformance variants above (#456), and
     # find the errors in test/infer/fail/.

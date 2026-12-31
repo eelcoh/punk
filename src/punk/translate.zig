@@ -26,6 +26,7 @@ const elm = @import("elm.zig");
 const numbers = @import("numbers.zig");
 const rules = @import("rules.zig");
 const query = @import("query.zig");
+const arithmetic = @import("arithmetic.zig");
 const rawsql = @import("rawsql.zig");
 const capabilities = @import("capabilities.zig");
 const migrate = @import("migrate.zig");
@@ -135,6 +136,9 @@ pub const Resolver = struct {
     warnings: bool = true,
     /// Whether the module's `expect`s are written (`Reader.leave_out_tests`).
     tests: bool = true,
+    /// Whether the module may not have arithmetic that can fail (P107):
+    /// what `[arithmetic]` in its `punk.toml` says (arithmetic_policy.zig).
+    strict_arithmetic: bool = false,
     /// Whether the translator uses the type checker's arity (#432, ADR
     /// 0021 amendment): off until the amendment's four conditions hold,
     /// except in its own tests.
@@ -483,6 +487,108 @@ pub fn usesWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: 
         if (imp.package == null) try imports.append(arena, imp.module);
     }
     return .{ .uses = capabilities.inSourceOrder(e.uses.items), .imports = imports.items, .tables = e.program_tables.items, .queries = queries.items };
+}
+
+/// The arithmetic of the module at `src` (arithmetic.zig, ADR 0036), and what
+/// it imports.
+pub const Arithmetic = struct {
+    inventory: arithmetic.Inventory,
+    /// The modules of the program it imports.
+    imports: []const []const u8,
+    /// The modules of packages it imports.
+    packages: []const PackageImport,
+    /// Why operations can be missing. Null when none are.
+    incomplete: ?[]const u8 = null,
+};
+
+pub const PackageImport = struct {
+    /// As the program writes it: `Json.Decode`.
+    name: []const u8,
+    import: Import,
+    platform: bool,
+};
+
+pub fn arithmeticWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: ?Resolver) Error!Arithmetic {
+    const toks = try lex(arena, src, diag);
+    var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
+    const items = try p.parseModule();
+    if (try resolve.elmImports(arena, src, items)) |err| {
+        diag.* = err;
+        return error.ParseError;
+    }
+    try checkImportAliases(arena, src, items, diag);
+    var incomplete: ?[]const u8 = null;
+    var failed: resolve.Failed = .empty;
+    resolve.checkNames(arena, src, items, diag, &failed) catch |err| switch (err) {
+        error.ParseError => {
+            incomplete = try std.fmt.allocPrint(arena, "line {d}: {s}", .{ diag.line, diag.message });
+            diag.* = .{};
+        },
+        else => return err,
+    };
+    const written = try arena.alloc([]const u8, items.len);
+    for (items, written) |item, *name| {
+        name.* = "";
+        if (item.kind != .raw or !std.mem.startsWith(u8, item.kind.raw, "import ")) continue;
+        var words = std.mem.tokenizeAny(u8, item.kind.raw["import ".len..], " \t\r\n");
+        name.* = words.next() orelse "";
+    }
+    try renamePackages(arena, items, resolver);
+    var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
+    try e.findSqlQuery(items);
+    try e.loadImports(items);
+    query.resolveTables(&e, items) catch |err| switch (err) {
+        error.ParseError => {
+            if (incomplete == null) incomplete = try std.fmt.allocPrint(arena, "line {d}: {s}", .{ diag.line, diag.message });
+            diag.* = .{};
+        },
+        else => return err,
+    };
+    const table = try arena.create(resolve.Symbols);
+    table.* = try resolve.symbols(&e, items);
+    e.symbols = table;
+    // Behind a name that means nothing there can be an operation.
+    if (incomplete == null) {
+        var uses = table.uses.iterator();
+        while (uses.next()) |use| if (use.value_ptr.problem orelse use.value_ptr.missing) |problem| {
+            // The query language's `Db.filter` is no function of the platform.
+            if (use.key_ptr.*.* == .ident and query.member(&e, use.key_ptr.*.ident) != null) continue;
+            // Any of them: the map has no order, so not which one.
+            incomplete = switch (problem.rule) {
+                .not_exposed => "it uses a name that its module does not expose",
+                else => "it uses a name that is not defined",
+            };
+            if (problem.rule != .not_exposed) break;
+        };
+    }
+    var imports: std.ArrayList([]const u8) = .empty;
+    var packages: std.ArrayList(PackageImport) = .empty;
+    var known: []const Package = if (resolver) |r| r.packages orelse &.{} else &.{};
+    for (items) |item| if (item.kind == .raw and std.mem.startsWith(u8, item.kind.raw, "app")) {
+        known = try Emitter.appPackages(arena, item.kind.raw);
+    };
+    for (items, written) |item, name| {
+        if (item.kind != .raw) continue;
+        const imp = Emitter.parseImport(item.kind.raw) orelse continue;
+        const pkg = imp.package orelse {
+            try imports.append(arena, imp.module);
+            continue;
+        };
+        const path: ?[]const u8 = for (known) |k| {
+            if (std.mem.eql(u8, k.alias, pkg)) break k.path;
+        } else null;
+        try packages.append(arena, .{
+            .name = name,
+            .import = .{ .package = pkg, .module = imp.module, .package_path = path },
+            .platform = Emitter.isPlatformAlias(items, known, pkg),
+        });
+    }
+    return .{
+        .inventory = try arithmetic.analyze(&e, items),
+        .imports = imports.items,
+        .packages = packages.items,
+        .incomplete = incomplete,
+    };
 }
 
 /// Checks that two different imports in the same module do not bind the same
@@ -3118,6 +3224,21 @@ pub const Emitter = struct {
         }
     }
 
+    /// Rule P107 (ADR 0036), for a strict module: each operation that can
+    /// fail is an error, next to the other errors of the module.
+    fn checkArithmetic(e: *Emitter, items: []const Item) Error!void {
+        const found = try arithmetic.analyze(e, items);
+        for (found.owners) |owner| for (owner.operations) |op| {
+            if (op.state != .unproven) continue;
+            switch (e.errAtRule(op.at, .unproven_arithmetic, try arithmetic.message(e.a, owner, op))) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.ParseError => {},
+            }
+            try e.errors.append(e.a, e.diag.*);
+            e.diag.* = .{};
+        };
+    }
+
     /// Where the walk was before a top-level definition.
     const Saved = struct { indent: @FieldType(Emitter, "indent"), test_depth: usize, scope: usize };
 
@@ -3172,6 +3293,7 @@ pub const Emitter = struct {
             table.* = try resolve.symbols(e, items);
             e.symbols = table;
         }
+        if (e.resolver) |r| if (r.strict_arithmetic) try e.checkArithmetic(items);
         try e.bindItems(items);
         try e.checkCustomEquality(items);
         if (moduleHeaderName(items) != null) {
@@ -4441,7 +4563,19 @@ pub const Emitter = struct {
                 row.* = .{ .name = t.row_type };
                 try iface.table_rows.put(e.a, t.name, row);
             },
-            .raw, .expect, .expect_fx, .migrate => {},
+            .raw => |raw| if (parseImport(raw)) |imp| if (imp.exposing) |list| {
+                const all = std.mem.eql(u8, std.mem.trim(u8, list, " \t\r\n"), "..");
+                if (all) {
+                    if (e.modules.get(imp.alias)) |from| {
+                        var types = from.types.keyIterator();
+                        while (types.next()) |name| try iface.imported_types.put(e.a, name.*, {});
+                    }
+                    continue;
+                }
+                var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
+                while (names.next()) |name| if (std.ascii.isUpper(name[0])) try iface.imported_types.put(e.a, withoutTags(name), {});
+            },
+            .expect, .expect_fx, .migrate => {},
         };
         if (moduleHeaderName(items)) |m| if (iface.types.get(m)) |tags| if (tags.len == 0 and !hasNominal(items, m)) {
             iface.own_alias = m;
@@ -4490,6 +4624,7 @@ pub const Emitter = struct {
                 const roc = try snake(e.a, name);
                 try iface.values.put(e.a, roc, from.values.get(roc) orelse null);
                 if (from.value_types.get(roc)) |t| try iface.value_types.put(e.a, roc, t);
+                try iface.passed_on.put(e.a, roc, {});
             }
         }
         if (iface.exposing) |ex| for (ex.items.items) |raw| {

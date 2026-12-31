@@ -218,6 +218,23 @@ by module, to `.punk/capabilities.json`. It warns when `punk.toml` allows
 more than the code uses. `punk check --uses` shows the exact places: the
 file, line and column of each use.
 
+## Arithmetic that can fail
+
+`+` on two `Int`s stops the request with a 500 when the result doesn't fit.
+`punk check` starts with a list of such places, per function. A part of the
+app where that must not happen, such as an invoice, can forbid them in
+`punk.toml`:
+
+```toml
+[arithmetic]
+strict-modules = ["Invoice"]
+```
+
+`subtotal + fee` in `src/Invoice.punk` is then an error (`P107`), and
+`punk check` says to write `subtotal |> Int.checkedAdd fee`, which gives a
+`Result`. The [language reference](reference.md) has the details under
+"Strict arithmetic".
+
 ## For agents
 
 `AGENTS.md` tells a coding agent (Claude Code, Codex and others) what this

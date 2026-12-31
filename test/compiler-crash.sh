@@ -30,6 +30,8 @@ run() {
 # fixes the crashes we know: it crashes, unless asked for the other way.
 cat > "$work/roc" <<'SH'
 #!/bin/sh
+# The report of arithmetic that a check starts with (#511).
+[ -z "${PUNK_ARITHMETIC:-}" ] || { echo "the report"; exit 0; }
 case "$*" in
     *Slow.punk*) echo "warning before" >&2; kill -TERM $$ ;;
     *--specialize=yes*)
@@ -71,7 +73,8 @@ compile 134 check Worse.punk
 grep -q "no such thing" "$work/err" || fail "check hides a crash that it can't get around"
 # Nothing changes without a crash, or for a crash the user asked for.
 compile 2 check Fine.punk
-[ "$(cat "$work/out" "$work/err")" = "answer
+[ "$(cat "$work/out" "$work/err")" = "the report
+answer
 a note" ] || fail "check changes the output of the compiler"
 compile 134 check --specialize=no Wrong.punk
 grep -q "Roc hit" "$work/err" || fail "check --specialize=no hides the crash"

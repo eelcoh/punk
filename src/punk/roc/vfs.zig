@@ -573,6 +573,21 @@ pub fn translateRaw(allocator: Allocator, io: std.Io, path: []const u8, source: 
     return try punk.toRocWith(allocator, path, source, reader);
 }
 
+/// What `punk check` reports about arithmetic (ADR 0036), of the program
+/// at `path`. It reads the files again, from the OS's filesystem.
+pub fn arithmetic(allocator: Allocator, io: std.Io, path: []const u8) Allocator.Error!punk.arithmetic_report.Report {
+    var raw: Raw = .{ .ctx = null, .io = io, .os = CoreCtx.os(allocator, allocator, io) };
+    const cwd = std.process.currentPathAlloc(io, allocator) catch "";
+    return punk.arithmetic_report.collect(allocator, try std.fs.path.resolve(allocator, &.{ cwd, path }), cwd, .{
+        .ctx = &raw,
+        .read = readRawDisk,
+        .packageDir = packageDir,
+        .platform = findPlatform,
+        .listDir = listDirRaw,
+        .realPath = realPathRaw,
+    });
+}
+
 fn renderQueries(ctx_ptr: ?*anyopaque, allocator: Allocator, manifest: []const u8) Allocator.Error!punk.query_renderer.Result {
     const raw: *Raw = @ptrCast(@alignCast(ctx_ptr.?));
     const override = if (std.c.getenv("PUNK_QUERY_RENDERER")) |path| std.mem.span(path) else null;

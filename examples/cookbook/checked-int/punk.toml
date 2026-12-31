@@ -1,2 +1,5 @@
 [app]
 platform = "cli"
+
+[arithmetic]
+mode = "strict"

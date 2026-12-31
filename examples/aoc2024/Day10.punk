@@ -75,10 +75,10 @@ trailheads grid =
 heightAt : (Int, Int) -> Dict (Int, Int) Int -> Int
 heightAt pos grid =
     case Dict.get pos grid of
-        Ok h ->
+        Just h ->
             h
 
-        Err _ ->
+        Nothing ->
             -1
 
 

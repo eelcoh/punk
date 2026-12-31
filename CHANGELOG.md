@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### Language
+
+- **`Maybe` when there is nothing, `Result` when something went wrong ([#657](https://github.com/eelcoh/punk/issues/657), [ADR 0037](docs/adr/0037-maybe-and-result.md)).** This breaks programs. The lookups that came from Roc returned a `Result` with an error such as `ListWasEmpty`; they return a `Maybe` now, like `List.head` and `String.toInt`:
+  - `List.first`, `last`, `min`, `max`, `get`, `getWrap`, `subscript`, `findFirst`, `findLast`, `findFirstIndex`, `findLastIndex`, `splitFirst` and `splitLast`;
+  - `Dict.get` and `Dict.subscript`;
+  - `Str.splitFirst`, `Str.splitLast` and `Str.dropPrefixCaselessAscii`;
+  - `Iter.min`, `Iter.max`, `Iter.product`, `Iter.lenIfKnown` and `Range.lenIfKnown`;
+  - `fromStr` of every number type (`I64.fromStr`, `U64.fromStr`, `F64.fromStr`, ...).
+
+  `List.filterMap` takes a function that returns a `Maybe`, and `Dict.update` one from `Maybe v` to `Maybe v`, as in Elm. `List.keepOks` still takes one that returns a `Result`. New is `Maybe.map2`. Changing an element that isn't there (`List.set`), decoding and checked arithmetic still give a `Result`.
+
+  To change a program, run `punk check`:
+
+  | Before | Now |
+  |--------|-----|
+  | `Ok x ->` and `Err _ ->` after `case List.get 0 xs of` | `Just x ->` and `Nothing ->` |
+  | `Dict.get key d \|> Result.withDefault 0` | `Dict.get key d \|> Maybe.withDefault 0` |
+  | `try U64.fromStr text` | `try (U64.fromStr text \|> Result.fromMaybe NotANumber)` |
+  | `List.filterMap f` where `f` returns a `Result` | `List.keepOks f` |
+  | `List.keepOks U64.fromStr` | `List.filterMap U64.fromStr` |
+  | `Dict.update key (fn old = Ok (Result.withDefault 0 old + 1))` | `Dict.update key (fn old = Just (Maybe.withDefault 0 old + 1))` |
+
+  Where the lookup and the old use of its result are together, the new rule `P604` says what changed; `punk fix --check` counts it as code of an older release. Elsewhere it is a type mismatch. `try` on a `Maybe` now says to name the error with `Result.fromMaybe`, instead of speaking of Roc's `?`. A package that you import by URL must fit too: `punk-json` needs v1.0.1 and `punk-jwt` v0.2.1.
+- **`??` is gone ([#657](https://github.com/eelcoh/punk/issues/657)).** It was Roc's operator, worked on a `Result` only and was never documented. Write `|> Maybe.withDefault 8080`, or `Result.withDefault` for a `Result`.
+
 ### Browser and terminal
 
 - **Radio groups ([#646](https://github.com/eelcoh/punk/issues/646), [ADR 0027 amendment](docs/adr/0027-shared-element-ui-layer.md#amendment-accessible-choices-toggle-state-and-regions)).** `Input.radio` and `Input.radioRow` let a person choose one of several `Input.option`s, as in elm-ui, with values of your own type. The browser draws its own radio buttons, with a name and a state for a screen reader; the terminal draws `(*)` and `( )`. In both, a group is one stop for Tab and the arrows choose. The frame format is now version 5: run `punk build` again for a page, and a terminal app needs a host from v0.1.13 or newer (a fresh `.punk/host`).

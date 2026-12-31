@@ -37,8 +37,8 @@ def parse_fn(mod):
     return (
         f"parse{mod} s =\n"
         f"    case {mod}.fromStr s of\n"
-        f"        Ok v -> v\n"
-        f"        Err _ -> {zero}\n"
+        f"        Just v -> v\n"
+        f"        Nothing -> {zero}\n"
     )
 
 

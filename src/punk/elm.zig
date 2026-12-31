@@ -86,6 +86,55 @@ pub fn rename(name: []const u8) []const u8 {
     return renames.get(name) orelse name;
 }
 
+/// The version since which `returnsMaybe` holds, for the message about code
+/// that still takes a `Result`.
+pub const maybe_since = "v0.1.13";
+
+/// Whether the punk name `snake_name` returned a `Result` until
+/// `maybe_since` and returns a `Maybe` now (ADR 0037).
+pub fn returnsMaybe(snake_name: []const u8) bool {
+    return now_maybe.has(snake_name);
+}
+
+/// How many functions `returnsMaybe` holds for, for the test that checks
+/// that each is a function of Roc.
+pub fn returnsMaybeCount() usize {
+    return now_maybe.kvs.len;
+}
+
+const now_maybe = std.StaticStringMap(void).initComptime(.{
+    .{"List.first"},           .{"List.last"},
+    .{"List.min"},             .{"List.max"},
+    .{"List.get"},             .{"List.subscript"},
+    .{"List.get_wrap"},        .{"List.find_first"},
+    .{"List.find_last"},       .{"List.find_first_index"},
+    .{"List.find_last_index"}, .{"List.split_first"},
+    .{"List.split_last"},      .{"Dict.get"},
+    .{"Dict.subscript"},       .{"Str.split_first"},
+    .{"Str.split_last"},       .{"Str.drop_prefix_caseless_ascii"},
+    .{"Iter.min"},             .{"Iter.max"},
+    .{"Iter.product"},         .{"Iter.len_if_known"},
+    .{"Range.len_if_known"},   .{"I8.from_str"},
+    .{"I16.from_str"},         .{"I32.from_str"},
+    .{"I64.from_str"},         .{"I128.from_str"},
+    .{"U8.from_str"},          .{"U16.from_str"},
+    .{"U32.from_str"},         .{"U64.from_str"},
+    .{"U128.from_str"},        .{"F32.from_str"},
+    .{"F64.from_str"},         .{"Dec.from_str"},
+});
+
+/// The code of a helper that calls a Roc function and gives a `Maybe` for
+/// its `Try`: `Nothing` says all its error did (ADR 0037).
+fn lookup1(comptime roc: []const u8) []const u8 {
+    return "|$0| match " ++ roc ++ "($0) { Ok($1) => Just($1), Err(_) => Nothing }";
+}
+
+/// The same for a function of two arguments, of which Roc takes the value
+/// it works on first and punk last.
+fn lookup2(comptime roc: []const u8) []const u8 {
+    return "|$0, $1| match " ++ roc ++ "($1, $0) { Ok($2) => Just($2), Err(_) => Nothing }";
+}
+
 /// The Roc spelling of one of Elm's type names, or null.
 pub fn typeName(name: []const u8) ?[]const u8 {
     return types.get(name);
@@ -111,7 +160,6 @@ const renames = std.StaticStringMap([]const u8).initComptime(.{
     .{ "List.reverse", "List.rev" },
     .{ "List.member", "List.contains" },
     .{ "List.concat_map", "List.join_map" },
-    .{ "List.filter_map", "List.keep_oks" },
     .{ "String.is_empty", "Str.is_empty" },
     .{ "String.trim", "Str.trim" },
     .{ "String.trim_left", "Str.trim_start" },
@@ -144,10 +192,32 @@ const helpers = std.StaticStringMap(Helper).initComptime(.{
     .{ "List.drop", define("list_drop", 2, "|$0, $1| if $0 <= 0 { $1 } else { List.drop_first($1, $0.to_u64_wrap()) }", &.{}) },
     .{ "List.singleton", define("list_singleton", 1, "|$0| [$0]", &.{}) },
     .{ "List.is_member", define("list_is_member", 2, "|$0, $1| List.contains($1, $0)", &.{}) },
+    .{ "List.first", define("list_first", 1, lookup1("List.first"), &.{}) },
+    .{ "List.last", define("list_last", 1, lookup1("List.last"), &.{}) },
+    .{ "List.min", define("list_min", 1, lookup1("List.min"), &.{}) },
+    .{ "List.max", define("list_max", 1, lookup1("List.max"), &.{}) },
+    .{ "List.get", define("list_get", 2, lookup2("List.get"), &.{}) },
+    .{ "List.subscript", define("list_subscript", 2, lookup2("List.subscript"), &.{}) },
+    .{ "List.get_wrap", define("list_get_wrap", 2, lookup2("List.get_wrap"), &.{}) },
+    .{ "List.find_first", define("list_find_first", 2, lookup2("List.find_first"), &.{}) },
+    .{ "List.find_last", define("list_find_last", 2, lookup2("List.find_last"), &.{}) },
+    .{ "List.find_first_index", define("list_find_first_index", 2, lookup2("List.find_first_index"), &.{}) },
+    .{ "List.find_last_index", define("list_find_last_index", 2, lookup2("List.find_last_index"), &.{}) },
+    .{ "List.split_first", define("list_split_first", 2, lookup2("List.split_first"), &.{}) },
+    .{ "List.split_last", define("list_split_last", 2, lookup2("List.split_last"), &.{}) },
+    .{ "List.filter_map", define("list_filter_map", 2, "|$0, $1| List.keep_oks($1, |$2| match $0($2) { Just($3) => Ok($3), Nothing => Err({}) })", &.{}) },
     // Dict
+    .{ "Dict.get", define("dict_get", 2, lookup2("Dict.get"), &.{}) },
+    .{ "Dict.subscript", define("dict_subscript", 2, lookup2("Dict.subscript"), &.{}) },
+    .{ "Dict.update", define("dict_update", 3, "|$0, $1, $2| Dict.update($2, $0, |$3| match $1(match $3 { Ok($4) => Just($4), Err(_) => Nothing }) { Just($5) => Ok($5), Nothing => Err(Missing) })", &.{}) },
     .{ "Dict.filter", define("dict_filter", 2, "|$0, $1| Dict.keep_if($1, |($2, $3)| $0($2, $3))", &.{}) },
     // Iter
     .{ "Iter.take", define("iter_take", 2, "|$0, $1| if $0 <= 0 { Iter.take_first($1, 0) } else { Iter.take_first($1, $0.to_u64_wrap()) }", &.{}) },
+    .{ "Iter.min", define("iter_min", 1, lookup1("Iter.min"), &.{}) },
+    .{ "Iter.max", define("iter_max", 1, lookup1("Iter.max"), &.{}) },
+    .{ "Iter.product", define("iter_product", 1, lookup1("Iter.product"), &.{}) },
+    .{ "Iter.len_if_known", define("iter_len_if_known", 1, lookup1("Iter.len_if_known"), &.{}) },
+    .{ "Range.len_if_known", define("range_len_if_known", 1, lookup1("Range.len_if_known"), &.{}) },
     // Tuple
     .{ "Tuple.first", template("tuple_first", 1, "$0.0") },
     .{ "Tuple.second", template("tuple_second", 1, "$0.1") },
@@ -157,6 +227,7 @@ const helpers = std.StaticStringMap(Helper).initComptime(.{
     // Maybe
     .{ "Maybe.with_default", define("maybe_with_default", 2, "|$0, $1| match $1 { Just($2) => $2, Nothing => $0 }", &.{}) },
     .{ "Maybe.map", define("maybe_map", 2, "|$0, $1| match $1 { Just($2) => Just($0($2)), Nothing => Nothing }", &.{}) },
+    .{ "Maybe.map2", define("maybe_map2", 3, "|$0, $1, $2| match ($1, $2) { (Just($3), Just($4)) => Just($0($3, $4)), _ => Nothing }", &.{}) },
     .{ "Maybe.and_then", define("maybe_and_then", 2, "|$0, $1| match $1 { Just($2) => $0($2), Nothing => Nothing }", &.{}) },
     .{ "Result.and_then", define("result_and_then", 2, "|$0, $1| match $1 { Ok($2) => $0($2), Err($3) => Err($3) }", &.{}) },
     .{ "Result.to_maybe", define("result_to_maybe", 1, "|$0| match $0 { Ok($1) => Just($1), Err(_) => Nothing }", &.{}) },
@@ -184,6 +255,23 @@ const helpers = std.StaticStringMap(Helper).initComptime(.{
     .{ "String.append", define("string_append", 2, "|$0, $1| Str.concat($0, $1)", &.{}) },
     .{ "String.concat", define("string_concat", 1, "|$0| Str.join_with($0, \"\")", &.{}) },
     .{ "String.repeat", define("string_repeat", 2, "|$0, $1| if $0 <= 0 { \"\" } else { Str.repeat($1, $0.to_u64_wrap()) }", &.{}) },
+    .{ "Str.split_first", define("str_split_first", 2, lookup2("Str.split_first"), &.{}) },
+    .{ "Str.split_last", define("str_split_last", 2, lookup2("Str.split_last"), &.{}) },
+    .{ "Str.drop_prefix_caseless_ascii", define("str_drop_prefix_caseless_ascii", 2, lookup2("Str.drop_prefix_caseless_ascii"), &.{}) },
+    // Numbers
+    .{ "I8.from_str", define("i8_from_str", 1, lookup1("I8.from_str"), &.{}) },
+    .{ "I16.from_str", define("i16_from_str", 1, lookup1("I16.from_str"), &.{}) },
+    .{ "I32.from_str", define("i32_from_str", 1, lookup1("I32.from_str"), &.{}) },
+    .{ "I64.from_str", define("i64_from_str", 1, lookup1("I64.from_str"), &.{}) },
+    .{ "I128.from_str", define("i128_from_str", 1, lookup1("I128.from_str"), &.{}) },
+    .{ "U8.from_str", define("u8_from_str", 1, lookup1("U8.from_str"), &.{}) },
+    .{ "U16.from_str", define("u16_from_str", 1, lookup1("U16.from_str"), &.{}) },
+    .{ "U32.from_str", define("u32_from_str", 1, lookup1("U32.from_str"), &.{}) },
+    .{ "U64.from_str", define("u64_from_str", 1, lookup1("U64.from_str"), &.{}) },
+    .{ "U128.from_str", define("u128_from_str", 1, lookup1("U128.from_str"), &.{}) },
+    .{ "F32.from_str", define("f32_from_str", 1, lookup1("F32.from_str"), &.{}) },
+    .{ "F64.from_str", define("f64_from_str", 1, lookup1("F64.from_str"), &.{}) },
+    .{ "Dec.from_str", define("dec_from_str", 1, lookup1("Dec.from_str"), &.{}) },
     // Basics
     .{ "compare", define("compare", 2, "|$0, $1| if $0 < $1 { LT } else if $0 > $1 { GT } else { EQ }", &.{}) },
     .{ "Basics.compare", define("compare", 2, "|$0, $1| if $0 < $1 { LT } else if $0 > $1 { GT } else { EQ }", &.{}) },

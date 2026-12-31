@@ -24,7 +24,7 @@ Add `Tokens` to `punk.toml` (`Json` comes with punk):
 
 ```toml
 [packages]
-Tokens = "https://github.com/eelcoh/punk-jwt/releases/download/v0.2.0/B9WchNmg7SMa1pnS2ZRR41QCuuBW5jgJvWUoe7fVCnwr.tar.zst"
+Tokens = "https://github.com/eelcoh/punk-jwt/releases/download/v0.2.1/Fo8bFepkT2BEKwgmU6GNALxwdbRWZcJVD9zuP8JUxTE6.tar.zst"
 ```
 
 List the env var names in `.punk/host/src/lib.rs` (`SETTINGS`), read them with

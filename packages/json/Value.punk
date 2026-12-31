@@ -47,11 +47,11 @@ parse text =
 -- string, and inside one it is a control character, which is an error too.
 at : List U8 -> U64 -> U8
 at bytes i =
-    case List.get i bytes of
-        Ok b ->
+    case List.dropFirst i bytes of
+        [b, ..] ->
             b
 
-        Err _ ->
+        _ ->
             0
 
 

@@ -369,7 +369,7 @@ trailing `?`:
 
 ```
 -- punk                                 # Roc
-x = try U64.fromStr a                   x = U64.from_str(a)?
+x = try parse a                         x = parse(a)?
 Ok (try parse a, try parse b)           Ok((parse(a)?, parse(b)?))
 input |> try List.mapTry parseRange     List.map_try(input, parse_range)?
 ```
@@ -405,8 +405,13 @@ of `List.indexedMap`); Roc's own keep `U64` (`List.len`). `toInt` turns a
 `U64` into an `Int` and `fromInt` back, for `List.len` and `List.get`;
 `toFloat` turns an `Int` into a `Float`.
 
-Roc's functions that may fail keep returning a `Result` (`List.first`,
-`Dict.get`); the Elm-only ones return a `Maybe` (`List.head`, `String.toInt`).
+A function returns a `Maybe` when the answer can be "there is none", and a
+`Result` when something went wrong
+([ADR 0037](../../docs/adr/0037-maybe-and-result.md)). Roc's lookups
+(`List.get`, `Dict.get`, `U64.from_str`, ...) return a `Try`; punk's are
+helpers that make a `Maybe` of it. `absence_test.zig` lists the
+functions that return a `Result` with an error that says as little as
+`Nothing` would, each with its reason.
 
 ## Design rules (the punk check layer)
 
@@ -497,8 +502,8 @@ The translator gives Roc its lowercase names (`pf`, `json`).
 
 - **Accessor functions.** `.name` on its own is `fn r = r.name`:
   `List.map .name people`, `List.map .0 pairs`.
-- **`Result.andThen`** chains steps that may fail (a helper the translator writes, like `Maybe.andThen`):
-  `grid |> List.get row |> Result.andThen (List.get col)`.
+- **`Maybe.andThen`** and **`Result.andThen`** chain steps that may give nothing or fail (helpers the translator writes):
+  `grid |> List.get row |> Maybe.andThen (List.get col)`.
 - **`Set.empty` and `Dict.empty`** are values, as in Elm (Roc's `Set.empty()`).
   So is a constant of a Roc module written as a function without arguments
   (`Cmd.none : () -> Cmd(msg)`: Roc has no polymorphic constants).

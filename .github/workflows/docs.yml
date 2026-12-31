@@ -39,7 +39,6 @@ concurrency:
 
 env:
   MDBOOK_VERSION: 0.4.52
-  BROWSER_JSON_VERSION: v0.1.8
 
 jobs:
   build:
@@ -115,7 +114,7 @@ jobs:
         uses: ./.github/actions/setup-zig
         with:
           scope: ${{ github.event_name == 'pull_request' && 'docs-pr' || 'docs' }}
-          extra-key: -${{ hashFiles('packages/json/**', 'platforms/browser/**') }}-${{ env.BROWSER_JSON_VERSION }}
+          extra-key: -${{ hashFiles('packages/json/**', 'platforms/browser/**') }}
       - name: Setup Rust cache for CLI host
         if: steps.plan.outputs.run_browser == 'true'
         uses: ./.github/actions/setup-rust-cache
@@ -126,13 +125,6 @@ jobs:
         run: |
           PUNK_HOME="$RUNNER_TEMP/punk" PUNK_BIN_DIR="$RUNNER_TEMP/punk-bin" sh install.sh
           echo "$RUNNER_TEMP/punk-bin" >> "$GITHUB_PATH"
-          json_source="$RUNNER_TEMP/punk/versions/$BROWSER_JSON_VERSION/packages/json"
-          if [ ! -d "$json_source" ]; then
-            PUNK_VERSION="$BROWSER_JSON_VERSION" PUNK_HOME="$RUNNER_TEMP/punk-json" \
-              PUNK_BIN_DIR="$RUNNER_TEMP/punk-json-bin" sh install.sh
-            json_source="$RUNNER_TEMP/punk-json/versions/$BROWSER_JSON_VERSION/packages/json"
-          fi
-          echo "BROWSER_JSON_SOURCE=$json_source" >> "$GITHUB_ENV"
       - name: Cache browser previews on main
         id: browser-cache-main
         if: github.event_name != 'pull_request'
@@ -141,7 +133,7 @@ jobs:
           path: |
             zig-out/browser
             zig-out/browser-counter
-          key: browser-wasm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.zig', 'build.zig.zon', 'src/punk/**', 'platforms/browser/**', 'packages/json/**') }}-${{ env.BROWSER_JSON_VERSION }}
+          key: browser-wasm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.zig', 'build.zig.zon', 'src/punk/**', 'platforms/browser/**', 'packages/json/**') }}
       - name: Clear stale browser previews before restoring from main
         if: github.event_name == 'pull_request' && steps.plan.outputs.run_browser == 'true' && steps.plan.outputs.rebuild_wasm == 'false' && steps.zig.outputs.cache-hit != 'true'
         run: rm -rf zig-out/browser zig-out/browser-counter
@@ -153,7 +145,7 @@ jobs:
           path: |
             zig-out/browser
             zig-out/browser-counter
-          key: browser-wasm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.zig', 'build.zig.zon', 'src/punk/**', 'platforms/browser/**', 'packages/json/**') }}-${{ env.BROWSER_JSON_VERSION }}
+          key: browser-wasm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.zig', 'build.zig.zon', 'src/punk/**', 'platforms/browser/**', 'packages/json/**') }}
       - name: Build the browser previews and the native compiler
         if: steps.plan.outputs.run_browser == 'true'
         timeout-minutes: 45
@@ -188,8 +180,7 @@ jobs:
             set -- -Doptimize=ReleaseSafe "$@"
           fi
           if [ "$has_browser" != "true" ]; then
-            zig build browser-runner -Doptimize=ReleaseSmall \
-              -Dbrowser-json-source="$BROWSER_JSON_SOURCE"
+            zig build browser-runner -Doptimize=ReleaseSmall
             zig build install browser-counter "$@"
           else
             zig build install "$@"

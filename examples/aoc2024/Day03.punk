@@ -50,7 +50,7 @@ number digits =
         Str.toUtf8 digits
 
     if List.len bytes >= 1 && List.len bytes <= 3 && List.all isDigit bytes then
-        U64.fromStr digits
+        U64.fromStr digits |> Result.fromMaybe NotANumber
 
     else
         Err NotANumber

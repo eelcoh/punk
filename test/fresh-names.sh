@@ -56,7 +56,7 @@ m id =
 
 first : List (Maybe Int) -> List Int
 first items =
-    List.filterMap (fn item = Result.fromMaybe Nope item) items
+    List.keepOks (fn item = Result.fromMaybe Nope item) items
 
 
 expect first [ Just 1, Nothing, Just 3 ] == [ 1, 3 ]
@@ -445,6 +445,314 @@ singleOf =
 hasOne : List Int -> Bool
 hasOne =
     List.isMember 1
+
+
+-- Lookups that give a Maybe where Roc gives a Try (ADR 0037)
+firstOf : List Int -> Maybe Int
+firstOf =
+    List.first
+
+
+expect firstOf [ 4, 6 ] == Just 4
+
+
+lastOf : List Int -> Maybe Int
+lastOf =
+    List.last
+
+
+expect lastOf [ 4, 6 ] == Just 6
+
+
+minFromRoc : List Int -> Maybe Int
+minFromRoc =
+    List.min
+
+
+expect minFromRoc [ 4, 6 ] == Just 4
+
+
+maxFromRoc : List Int -> Maybe Int
+maxFromRoc =
+    List.max
+
+
+expect maxFromRoc [ 4, 6 ] == Just 6
+
+
+getAt1 : List Int -> Maybe Int
+getAt1 =
+    List.get 1
+
+
+expect getAt1 [ 4, 6 ] == Just 6
+
+
+subscriptAt1 : List Int -> Maybe Int
+subscriptAt1 =
+    List.subscript 1
+
+
+expect subscriptAt1 [ 4, 6 ] == Just 6
+
+
+getWrapAt1 : List Int -> Maybe Int
+getWrapAt1 =
+    List.getWrap 1
+
+
+expect getWrapAt1 [ 4, 6 ] == Just 6
+
+
+findFirstBig : List Int -> Maybe Int
+findFirstBig =
+    List.findFirst (fn argVal = argVal > 1)
+
+
+expect findFirstBig [ 4, 6 ] == Just 4
+
+
+findLastBig : List Int -> Maybe Int
+findLastBig =
+    List.findLast (fn argVal = argVal > 1)
+
+
+expect findLastBig [ 4, 6 ] == Just 6
+
+
+findFirstIndexBig : List Int -> Maybe U64
+findFirstIndexBig =
+    List.findFirstIndex (fn argVal = argVal > 1)
+
+
+expect findFirstIndexBig [ 4, 6 ] == Just 0
+
+
+findLastIndexBig : List Int -> Maybe U64
+findLastIndexBig =
+    List.findLastIndex (fn argVal = argVal > 1)
+
+
+expect findLastIndexBig [ 4, 6 ] == Just 1
+
+
+splitFirstAt4 : List Int -> Maybe { before : List Int, after : List Int }
+splitFirstAt4 =
+    List.splitFirst 4
+
+
+expect splitFirstAt4 [ 4, 6 ] == Just { before = [], after = [ 6 ] }
+
+
+splitLastAt4 : List Int -> Maybe { before : List Int, after : List Int }
+splitLastAt4 =
+    List.splitLast 4
+
+
+expect splitLastAt4 [ 4, 6 ] == Just { before = [], after = [ 6 ] }
+
+
+readNums : List Str -> List Int
+readNums =
+    List.filterMap String.toInt
+
+
+expect readNums [ "1", "no" ] == [ 1 ]
+
+
+getKeyA : Dict Str Int -> Maybe Int
+getKeyA =
+    Dict.get "a"
+
+
+expect getKeyA (Dict.single "a" 1) == Just 1
+
+
+subscriptKeyA : Dict Str Int -> Maybe Int
+subscriptKeyA =
+    Dict.subscript "a"
+
+
+expect subscriptKeyA (Dict.single "a" 1) == Just 1
+
+
+bumpKeyA : Dict Str Int -> Dict Str Int
+bumpKeyA =
+    Dict.update "a" (Maybe.map (fn argVal = argVal + 1))
+
+
+expect bumpKeyA (Dict.single "a" 1) == Dict.single "a" 2
+
+
+minOfIter : Iter Int -> Maybe Int
+minOfIter =
+    Iter.min
+
+
+expect minOfIter (List.iter [ 4, 6 ]) == Just 4
+
+
+maxOfIter : Iter Int -> Maybe Int
+maxOfIter =
+    Iter.max
+
+
+expect maxOfIter (List.iter [ 4, 6 ]) == Just 6
+
+
+productOfIter : Iter Int -> Maybe Int
+productOfIter =
+    Iter.product
+
+
+expect productOfIter (List.iter [ 4, 6 ]) == Just 24
+
+
+knownLen : Iter Int -> Maybe U64
+knownLen =
+    Iter.lenIfKnown
+
+
+expect knownLen (List.iter [ 4, 6 ]) == Just 2
+
+
+expect Range.lenIfKnown (1 ..< 3) == Just 2
+
+
+addMaybe : Maybe Int -> Maybe Int
+addMaybe =
+    Maybe.map2 (fn argOne argTwo = argOne + argTwo) (Just 1)
+
+
+expect addMaybe (Just 2) == Just 3
+
+
+splitFirstEq : Str -> Maybe { before : Str, after : Str }
+splitFirstEq =
+    Str.splitFirst "="
+
+
+expect splitFirstEq "a=b" == Just { before = "a", after = "b" }
+
+
+splitLastEq : Str -> Maybe { before : Str, after : Str }
+splitLastEq =
+    Str.splitLast "="
+
+
+expect splitLastEq "a=b" == Just { before = "a", after = "b" }
+
+
+dropAb : Str -> Maybe Str
+dropAb =
+    Str.dropPrefixCaselessAscii "AB"
+
+
+expect dropAb "abc" == Just "c"
+
+
+readI8 : Str -> Maybe I8
+readI8 =
+    I8.fromStr
+
+
+expect readI8 "7" == Just 7
+
+
+readI16 : Str -> Maybe I16
+readI16 =
+    I16.fromStr
+
+
+expect readI16 "7" == Just 7
+
+
+readI32 : Str -> Maybe I32
+readI32 =
+    I32.fromStr
+
+
+expect readI32 "7" == Just 7
+
+
+readI64 : Str -> Maybe I64
+readI64 =
+    I64.fromStr
+
+
+expect readI64 "7" == Just 7
+
+
+readI128 : Str -> Maybe I128
+readI128 =
+    I128.fromStr
+
+
+expect readI128 "7" == Just 7
+
+
+readU8 : Str -> Maybe U8
+readU8 =
+    U8.fromStr
+
+
+expect readU8 "7" == Just 7
+
+
+readU16 : Str -> Maybe U16
+readU16 =
+    U16.fromStr
+
+
+expect readU16 "7" == Just 7
+
+
+readU32 : Str -> Maybe U32
+readU32 =
+    U32.fromStr
+
+
+expect readU32 "7" == Just 7
+
+
+readU64 : Str -> Maybe U64
+readU64 =
+    U64.fromStr
+
+
+expect readU64 "7" == Just 7
+
+
+readU128 : Str -> Maybe U128
+readU128 =
+    U128.fromStr
+
+
+expect readU128 "7" == Just 7
+
+
+readF32 : Str -> Maybe F32
+readF32 =
+    F32.fromStr
+
+
+expect readF32 "7" == Just 7
+
+
+readF64 : Str -> Maybe F64
+readF64 =
+    F64.fromStr
+
+
+expect readF64 "7" == Just 7
+
+
+readDec : Str -> Maybe Dec
+readDec =
+    Dec.fromStr
+
+
+expect readDec "7" == Just 7
 
 
 -- Dict and Iter helpers

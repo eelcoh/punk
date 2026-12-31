@@ -42,13 +42,18 @@ parseEquation line =
     case Str.splitOn ": " line of
         [target, numbers] ->
             Ok
-                { target = try U64.fromStr target
+                { target = try number target
                 , numbers =
-                    numbers |> Str.splitOn " " |> try List.mapTry U64.fromStr
+                    numbers |> Str.splitOn " " |> try List.mapTry number
                 }
 
         _ ->
             Err (BadLine line)
+
+
+number : Str -> Result U64 _
+number text =
+    U64.fromStr text |> Result.fromMaybe (NotANumber text)
 
 
 calibration : List Op -> List Equation -> U64

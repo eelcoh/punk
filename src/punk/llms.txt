@@ -29,7 +29,7 @@ Everything not listed there works as in Elm.
 | `punk check --uses [--json] [app.punk]` | The place (file, line, column) of each use of a capability: what `.punk/capabilities.json` lists per module. Without a file: the app of `punk.toml`. |
 | `punk fmt [app.punk ...]` | Lay files out in the one canonical form: those you name, or all of the project of this folder. `--check` only lists files that are not formatted. |
 | `punk fix [app.punk]` | Apply every fix that `punk check --json` marks `machineApplicable` (such as the `as` of an import, P602) in the app and the modules it imports, then format the changed files. It only changes files inside the current directory. Without a file: the app of `punk.toml`, or each module a package exposes. |
-| `punk fix --check [app.punk]` | Change nothing; exit with 1 if `punk fix` would change something or code of an older release is left (P502, P601, P602, P603). For CI after an upgrade, next to `punk check`, which it doesn't replace (a type error passes it). |
+| `punk fix --check [app.punk]` | Change nothing; exit with 1 if `punk fix` would change something or code of an older release is left (P502, P601, P602, P603, P604). For CI after an upgrade, next to `punk check`, which it doesn't replace (a type error passes it). |
 | `punk fmt --stdin --path app.punk` | Format stdin to stdout, resolving imports relative to `app.punk` and leaving it untouched. |
 | `punk repl` | Try an expression: it prints the value and its type in punk (`[ 2.0, 4.0 ] : List Dec`). Definitions (`f x = ...`, `type ...`) stay for the next entries; redefining one re-checks the ones after it. Pure code only (a `!` call is refused); errors are `punk check`'s, placed in the entry (`repl:1:8`). In a project (a folder with `punk.toml`, or below one) an entry can `import` the project's modules; `:reload` reads them again after an edit. `:type EXPR`, `:reload`, `:reset`, `:quit`. An unannotated number is `Dec` there: annotate (`x : Int`) for integer arithmetic. |
 | `punk run [-- ARGS...]` | Run the app in the current project, passing the arguments after `--` to it. |
@@ -368,7 +368,7 @@ functions of the source type:
 | `U64` to `Int`, `Int` to `U64` | `toInt n`, `fromInt n` |
 | always fits (`U8` to `I64`, `I32` to `I64`, ...) | `U8.toI64 b`, `I32.toI64 n` |
 | may not fit | `I64.toU8Try n` (a `Result`), or `I64.toU8Wrap n` (wraps around) |
-| to and from text | `I64.toStr n`, `U64.fromStr s` (a `Result`), `String.fromInt`, `String.toInt` (a `Maybe`) |
+| to and from text | `I64.toStr n`, `U64.fromStr s` (a `Maybe`), `String.fromInt`, `String.toInt` (a `Maybe`) |
 
 Ordinary `+`, `-`, `*`, `//`, `%`, `modBy` and `remainderBy` trap on
 overflow or a zero divisor (on the server, a trap ends only that request with
@@ -399,6 +399,26 @@ range-checked: out-of-range, non-finite, fractional, or inexact values return
 A character literal `'a'` is a number (its code). `Str.toUtf8 s` gives the
 bytes of a string as `List U8`, and `'0'` compares with them, so the digit of
 a byte `b` is `U8.toI64 (b - '0')`.
+
+### `Maybe` or `Result`
+
+Two questions decide what a function returns:
+
+- Can the answer be "there is none"? It returns a `Maybe`: `List.get`,
+  `List.head`, `List.findFirst`, `Dict.get`, `String.toInt`, `U64.fromStr`.
+- Did something go wrong that the caller may want to report? It returns a
+  `Result`: `File.read!`, `Str.fromUtf8`, `Int.checkedDiv`, and changing an
+  element that isn't there (`List.set`).
+
+`Kv.get! : Str => Result (Maybe Str) [KvErr Str]` shows both: the store can
+fail, and a store that works may not have the key. Do the same in your own
+functions.
+
+Take a `Maybe` apart with `case`, or use `Maybe.withDefault`, `Maybe.map`,
+`Maybe.map2` and `Maybe.andThen`. There is no `??`:
+`port |> Maybe.withDefault 8080`. When a value that isn't there is a failure
+for you, name it: `List.head lines |> Result.fromMaybe EmptyOrder`.
+`Result.toMaybe` goes the other way.
 
 ### Errors are tags
 
@@ -488,10 +508,15 @@ parseLine : Str -> Result (I64, I64) _
 parseLine line =
     case String.split "," line of
         [a, b] ->
-            Ok (try I64.fromStr a, try I64.fromStr b)
+            Ok (try number a, try number b)
 
         _ ->
             Err (BadLine line)
+
+
+number : Str -> Result I64 _
+number text =
+    I64.fromStr text |> Result.fromMaybe (NotANumber text)
 
 
 parseAll : Str -> Result (List (I64, I64)) _
@@ -507,6 +532,10 @@ parseAll text =
 In a pipeline, `try` checks the result of that step. `try` takes one call
 (`try f a b`); for more use parentheses:
 `try (s |> String.trim |> parse)`. There is no postfix `?`.
+
+`try` takes a `Result` only. For a `Maybe`, first say what went wrong when
+there is nothing, as `number` does above. In a function that returns a
+`Maybe` itself, use `Maybe.andThen` or `case`.
 
 ### Loops: `fold`
 
@@ -632,7 +661,7 @@ source-dir = "src"
 exposes = ["Greeting"]
 
 [packages]
-Json = "https://github.com/eelcoh/punk-json/releases/download/v1.0.0/FA8DK1AmiXSuYnfanj9Po5aqmhAhgmksmj7Z9uZSjZyT.tar.zst"
+Json = "https://github.com/eelcoh/punk-json/releases/download/v1.0.1/DQSEZZ6t2eVy89jGr1A22VhMRUBcuzpjvVTM1ryboZnA.tar.zst"
 ```
 
 Apps get `Json` automatically without listing it. Packages that need JSON
@@ -735,8 +764,6 @@ selects one member; use `punk build` for other members. Keep build scripts outsi
 | `x // 0 == 0` | `//`, `%`, `modBy`, `remainderBy` trap on a zero divisor, and `I64.lowest // -1` traps too (`I64.lowest % -1 == 0`); use `Int.checkedDiv` / `Int.checkedRem` for `Result` |
 | `"a" ++ String.fromInt n` | works, but `"a${String.fromInt n}"` is the usual way |
 | `Debug.log` | `dbg`, only inside `expect` |
-| `Maybe` everywhere | Roc's functions return `Result` (`List.first`, `List.get`, `Dict.get`); the Elm-only ones return `Maybe` (`List.head`, `String.toInt`) |
-| `List.filterMap` with `Maybe` | `List.filterMap` keeps the `Ok`s of a function that returns a `Result` |
 | `case` on `x :: xs` | list patterns `[x, ..xs]`; `::` does not exist |
 | `(+)`, `(::)` | write a lambda: `fn a b = a + b` |
 | `Html`, `Browser` | use the CLI, server or TUI platforms for app APIs. The browser counter exercises the Wasm host as a spike. See [ADR 0007](https://github.com/eelcoh/punk/blob/main/docs/adr/0007-browser-webassembly.md). |
@@ -761,6 +788,8 @@ Write punk syntax and use the interfaces documented here:
 | `match x { A => 1, B => 2 }` | `case x of` with `A -> 1` lines |
 | `if c { a } else { b }` | `if c then a else b` |
 | `x?` | `try x` |
+| `x ?? default` | `x \|> Maybe.withDefault default` (`Result.withDefault` for a `Result`) |
+| `List.get`, `List.first`, `List.find_first`, `Dict.get`, `Str.split_first`, `U64.from_str`, ... return a `Try` | they return a `Maybe`; `Dict.update` takes a function from `Maybe v` to `Maybe v`, and `List.filterMap` one that returns a `Maybe` (`List.keepOks` one that returns a `Result`) |
 | `List.keep_if`, snake_case | `List.filter` (Elm name) or `List.keepIf`; camelCase everywhere |
 | `List.walk(xs, 0, \|s, x\| ...)` | `List.foldl (fn x s = ...) 0 xs`: the state comes last in the lambda |
 | `Shape := [Circle(F64)]` | `type Shape = Circle F64` |
@@ -833,6 +862,7 @@ types), and then for every definition too. A syntax error the parser finds
 | `P601` | the module imports the tui platform's `View`, which was removed in v0.1.11. Write the view as an `Element msg` with `Platform.Element`; the message says what each `View` function becomes |
 | `P602` | the file calls an import by its last part (`Element.text`) without `as`. Write `import Platform.Element as Element`; the fix does it, and `punk fix` does it for the whole app |
 | `P603` | a warning: `capabilities.json` is in its old place next to the app. Run `punk check --schema`, which moves it to `.punk/capabilities.json`; the old place stops working in the next release |
+| `P604` | code of before v0.1.13 takes a `Result` where a builtin now returns a `Maybe` (`List.get`, `Dict.get`, `U64.fromStr`, ...): match on `Just` and `Nothing`, use `Maybe.withDefault`, and before `try` name the error with `Result.fromMaybe` |
 | `P701` | an import names no module: no `.punk` file of the program has that name, and no package or platform gives it. Check the spelling and the folder |
 | `P702` | a qualified name (`Catalog.entries`) that its module doesn't define, also of a builtin module (`U64.toText`: Roc's builtins have no such name), or of a module that isn't imported (`Stderr.line!` without `import Platform.Stderr as Stderr`; the fix adds the import) |
 | `P703` | a qualified name, or a name in `exposing`, that its module doesn't expose: add it to that module's `exposing` list (`Shape(..)` for the tags) |
@@ -923,7 +953,7 @@ name = "notes"        # default: the project folder's name
 main = "src/Main.punk" # default; the module that exposes what the platform wants
 
 [packages]                       # by the name the app imports them with
-Tokens = "https://github.com/eelcoh/punk-jwt/releases/download/v0.2.0/B9WchNmg7SMa1pnS2ZRR41QCuuBW5jgJvWUoe7fVCnwr.tar.zst"
+Tokens = "https://github.com/eelcoh/punk-jwt/releases/download/v0.2.1/Fo8bFepkT2BEKwgmU6GNALxwdbRWZcJVD9zuP8JUxTE6.tar.zst"
 
 [capabilities]        # only what is on: anything not listed is denied
 clock = true          # Clock, Time.now!, Time.here, Uuid.generate!
@@ -1924,7 +1954,7 @@ toSaved response =
         Http.GoodStatus_ _ body -> Ok body
         Http.BadStatus_ metadata _ ->
             if metadata.statusCode == 429 then
-                Err (TooMany (Result.withDefault "60" (Dict.get "retry-after" metadata.headers)))
+                Err (TooMany (Maybe.withDefault "60" (Dict.get "retry-after" metadata.headers)))
             else
                 Err Other
         _ -> Err Other
@@ -2364,7 +2394,7 @@ application.
 ```punk
 List.map : (a -> b) -> List a -> List b
 List.filter : (a -> Bool) -> List a -> List a
-List.filterMap : (before -> Result after err) -> List before -> List after
+List.filterMap : (a -> Maybe b) -> List a -> List b
 List.concatMap : (a -> List b) -> List a -> List b
 List.indexedMap : (Int -> a -> b) -> List a -> List b
 List.map2 : (a -> b -> c) -> List a -> List b -> List c
@@ -2376,9 +2406,9 @@ List.len : List item -> U64
 List.isEmpty : List item -> Bool
 List.head : List a -> Maybe a
 List.tail : List a -> Maybe (List a)
-List.first : List item -> Result item [ListWasEmpty]
-List.last : List item -> Result item [ListWasEmpty]
-List.get : U64 -> List item -> Result item [OutOfBounds]
+List.first : List a -> Maybe a
+List.last : List a -> Maybe a
+List.get : U64 -> List a -> Maybe a
 List.set : U64 -> a -> List a -> Result (List a) [OutOfBounds]
 List.update : U64 -> (a -> a) -> List a -> Result (List a) [OutOfBounds]
 List.range : Int -> Int -> List Int
@@ -2393,7 +2423,7 @@ List.all : (a -> Bool) -> List a -> Bool
 List.member : a -> List a -> Bool
 List.countIf : (a -> Bool) -> List a -> U64
 List.dropIf : (a -> Bool) -> List a -> List a
-List.findFirst : (a -> Bool) -> List a -> Result a [NotFound]
+List.findFirst : (a -> Bool) -> List a -> Maybe a
 List.mapTry : (a -> Result b err) -> List a -> Result (List b) err
 List.append : a -> List a -> List a
 List.concat : List item -> List item -> List item
@@ -2443,7 +2473,7 @@ Str.toUtf8 : Str -> List U8
 Str.fromUtf8 : List U8 -> Result Str [BadUtf8 { problem : Str.Utf8Problem, index : U64 }]
 Str.dropPrefix : Str -> Str -> Str
 Str.dropSuffix : Str -> Str -> Str
-Str.splitFirst : Str -> Str -> Result { before : Str, after : Str } [NotFound]
+Str.splitFirst : Str -> Str -> Maybe { before : Str, after : Str }
 ```
 
 ### Maybe
@@ -2451,6 +2481,7 @@ Str.splitFirst : Str -> Str -> Result { before : Str, after : Str } [NotFound]
 ```punk
 Maybe.withDefault : a -> Maybe a -> a
 Maybe.map : (a -> b) -> Maybe a -> Maybe b
+Maybe.map2 : (a -> b -> c) -> Maybe a -> Maybe b -> Maybe c
 Maybe.andThen : (a -> Maybe b) -> Maybe a -> Maybe b
 ```
 
@@ -2506,8 +2537,8 @@ Tuple.mapSecond : (b -> y) -> (a, b) -> (a, y)
 ```punk
 Dict.empty : Dict k v
 Dict.insert : k -> v -> Dict k v -> Dict k v
-Dict.get : k -> Dict k v -> Result v [KeyNotFound]
-Dict.update : k -> (Result v [Missing] -> Result v [Missing]) -> Dict k v -> Dict k v
+Dict.get : k -> Dict k v -> Maybe v
+Dict.update : k -> (Maybe v -> Maybe v) -> Dict k v -> Dict k v
 Dict.remove : k -> Dict k v -> Dict k v
 Dict.contains : k -> Dict k v -> Bool
 Dict.keys : Dict k v -> List k
@@ -2558,10 +2589,10 @@ Iter.keepIf : (a -> Bool) -> Iter a -> Iter a
 Iter.dropIf : (a -> Bool) -> Iter a -> Iter a
 Iter.fold : (a -> acc -> acc) -> acc -> Iter a -> acc
 Iter.sum : Iter item -> item
-Iter.product : Iter item -> Result item [IterWasEmpty]
-Iter.min : Iter item -> Result item [IterWasEmpty]
-Iter.max : Iter item -> Result item [IterWasEmpty]
-Iter.lenIfKnown : Iter item -> Result U64 [Unknown]
+Iter.product : Iter number -> Maybe number
+Iter.min : Iter comparable -> Maybe comparable
+Iter.max : Iter comparable -> Maybe comparable
+Iter.lenIfKnown : Iter a -> Maybe U64
 Iter.take : Int -> Iter a -> Iter a
 Iter.takeFirst : U64 -> Iter item -> Iter item
 Iter.dropFirst : U64 -> Iter item -> Iter item
@@ -2652,10 +2683,15 @@ parseLine : Str -> Result (U64, U64) _
 parseLine line =
     case line |> Str.splitOn " " |> List.dropIf Str.isEmpty of
         [a, b] ->
-            Ok (try U64.fromStr a, try U64.fromStr b)
+            Ok (try number a, try number b)
 
         _ ->
             Err (BadLine line)
+
+
+number : Str -> Result U64 _
+number text =
+    U64.fromStr text |> Result.fromMaybe (NotANumber text)
 
 
 part1 : List U64 -> List U64 -> U64
@@ -2758,10 +2794,10 @@ trailheads grid =
 heightAt : (Int, Int) -> Dict (Int, Int) Int -> Int
 heightAt pos grid =
     case Dict.get pos grid of
-        Ok h ->
+        Just h ->
             h
 
-        Err _ ->
+        Nothing ->
             -1
 
 
@@ -3700,7 +3736,7 @@ idChars n left chars =
         char =
             alphabet
                 |> List.get (n % 62)
-                |> Result.withDefault '0'
+                |> Maybe.withDefault '0'
 
         idChars (n // 62) (left - 1) (List.append char chars)
 
@@ -4112,7 +4148,7 @@ idChars n left chars =
         char =
             alphabet
                 |> List.get (n % 62)
-                |> Result.withDefault '0'
+                |> Maybe.withDefault '0'
 
         idChars (n // 62) (left - 1) (List.append char chars)
 

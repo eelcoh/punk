@@ -143,13 +143,11 @@ pub fn build(b: *std.Build) void {
 
 fn addBrowserRunner(b: *std.Build, roc: *std.Build.Dependency) void {
     const browser = b.step("browser-runner", "Build the WebAssembly translator and evaluator for editable examples");
-    const json_dir = b.option([]const u8, "browser-json-source", "Path to packages/json from punk-lang v0.1.8") orelse {
-        browser.dependOn(&b.addFail("Set -Dbrowser-json-source to packages/json from punk-lang v0.1.8").step);
-        return;
-    };
     const snapshot = b.addWriteFiles();
     for ([_][]const u8{ "Value.punk", "Encode.punk" }) |file| {
-        const source: std.Build.LazyPath = .{ .cwd_relative = b.pathJoin(&.{ json_dir, file }) };
+        // The package of this checkout: the translator is too, and a source of
+        // an older release may not fit it (ADR 0037).
+        const source = b.path(b.pathJoin(&.{ "packages/json", file }));
         _ = snapshot.addCopyFile(source, file);
         browser.dependOn(&b.addInstallFileWithDir(source, .{ .custom = "browser" }, file).step);
     }

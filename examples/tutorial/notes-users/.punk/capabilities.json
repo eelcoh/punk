@@ -3,7 +3,7 @@
   "server": { "liveness": "/livez", "readiness": "/readyz", "postgres": true, "mongo": false },
   "packages": {
     "Json": { "bundled": "dev" },
-    "Tokens": { "url": "https://github.com/eelcoh/punk-jwt/releases/download/v0.2.0/B9WchNmg7SMa1pnS2ZRR41QCuuBW5jgJvWUoe7fVCnwr.tar.zst", "hash": "B9WchNmg7SMa1pnS2ZRR41QCuuBW5jgJvWUoe7fVCnwr" }
+    "Tokens": { "url": "https://github.com/eelcoh/punk-jwt/releases/download/v0.2.1/Fo8bFepkT2BEKwgmU6GNALxwdbRWZcJVD9zuP8JUxTE6.tar.zst", "hash": "Fo8bFepkT2BEKwgmU6GNALxwdbRWZcJVD9zuP8JUxTE6" }
   },
   "capabilities": {
     "clock": true,

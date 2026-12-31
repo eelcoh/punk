@@ -65,7 +65,7 @@ release by URL and hash (pinned in `packages/json/published.txt`):
 
 ```toml
 [packages]
-Json = "https://github.com/eelcoh/punk-json/releases/download/v1.0.0/FA8DK1AmiXSuYnfanj9Po5aqmhAhgmksmj7Z9uZSjZyT.tar.zst"
+Json = "https://github.com/eelcoh/punk-json/releases/download/v1.0.1/DQSEZZ6t2eVy89jGr1A22VhMRUBcuzpjvVTM1ryboZnA.tar.zst"
 ```
 
 ## Publishing updates

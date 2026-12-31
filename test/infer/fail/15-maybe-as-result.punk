@@ -1,0 +1,14 @@
+module Main exposing (firstOr)
+
+
+firstOr : Int -> List Int -> Int
+firstOr default xs =
+    found =
+        List.get 0 xs
+
+    case found of
+        Ok x ->
+            x
+
+        Err _ ->
+            default

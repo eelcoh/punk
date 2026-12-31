@@ -181,6 +181,19 @@ them is a compile error too.
 error when it fails, like `?` in Rust. So `try Db.run! allNotes` is the list
 of notes, or `route!` stops there with the database's error.
 
+Two questions tell you which type to expect, here and in your own functions:
+
+- Can the answer be "there is none"? Then it is a `Maybe`, as with
+  `Uuid.fromString`, `List.head` and `Dict.get`.
+- Did something go wrong that you may want to report? Then it is a `Result`,
+  as with `Db.run!`.
+
+A function can need both. `Kv.get! : Str => Result (Maybe Str) [KvErr Str]`
+reads a key from the key-value store: the store can fail, and a store that
+works may not have the key. In the same way `Db.first` gives a `Maybe` row
+inside the `Result` of `Db.run!`. `try` is for the `Result`; the `Maybe` you
+take apart with `case` or `Maybe.withDefault`.
+
 ## Helpers
 
 ```punk

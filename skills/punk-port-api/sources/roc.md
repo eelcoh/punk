@@ -19,7 +19,7 @@ its syntax, standard library, and server capabilities follow Elm rather than raw
 
 ## HS256 JWT auth & settings
 
-Add `Json` and `Tokens` (`https://github.com/eelcoh/punk-jwt/releases/download/v0.2.0/B9WchNmg7SMa1pnS2ZRR41QCuuBW5jgJvWUoe7fVCnwr.tar.zst`)
+Add `Json` and `Tokens` (`https://github.com/eelcoh/punk-jwt/releases/download/v0.2.1/Fo8bFepkT2BEKwgmU6GNALxwdbRWZcJVD9zuP8JUxTE6.tar.zst`)
 under `[packages]` in `punk.toml`, export env names in `SETTINGS` in `.punk/host/src/lib.rs`,
 and wire `Config.signingKey` + `Secret.verifyHmacSha256!` + `Tokens.Jwt` inside `Need.custom`.
 
@@ -35,6 +35,10 @@ and wire `Config.signingKey` + `Secret.verifyHmacSha256!` + `Tokens.Jwt` inside 
 - **Stdlib names (`roc/name-not-in-scope`):** Use `List.filter` (not `keep_if`),
   `String.startsWith` / `Str.splitFirst` (not `Str.starts_with`), `Just`/`Nothing`
   (with `Maybe`), and `E.object` / `E.encode 0` (`Json` package).
+- **Lookups give a `Maybe` (`P604`):** `List.get`, `List.first`, `List.findFirst`, `Dict.get`
+  and `U64.fromStr` return `Just`/`Nothing` (not `Ok`/`Err`). Before `try`, name the error:
+  `try (Dict.get id users |> Result.fromMaybe UnknownUser)`. There is no `??`: use
+  `Maybe.withDefault`.
 - **Capabilities (`P501`) & loops:** No `crash` (`P101`) or `dbg` (`P102`) in app
   code, no `while`/`for` loops, and declare `clock`, `random`, `log`, `postgres`,
   `http`, etc. explicitly in `punk.toml`.

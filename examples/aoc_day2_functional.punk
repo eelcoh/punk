@@ -59,10 +59,15 @@ parseRange : Str -> Try (U64, U64) _
 parseRange rangeStr =
     case Str.splitOn "-" rangeStr of
         [a, b] ->
-            Ok (try U64.fromStr a, try U64.fromStr b)
+            Ok (try number a, try number b)
 
         _ ->
             Err InvalidRangeFormat
+
+
+number : Str -> Try U64 _
+number text =
+    U64.fromStr text |> Result.fromMaybe (NotANumber text)
 
 
 -- Split a range into sub-ranges where all numbers have the same digit count

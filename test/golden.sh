@@ -441,8 +441,9 @@ check_shadowing shadowing 8:5 'message = "inner"'
 check_shadowing parameter-shadowing 7:8 'render message ='
 
 # Extensible records across modules (#55): inline expects in both modules, and
-# negative cases verifying the diagnostics reported today.
-for f in cookbook/extensible-records/src/Records.punk cookbook/extensible-records/src/Main.punk cookbook/checked-int/src/CheckedInt.punk; do
+# negative cases verifying the diagnostics reported today. maybe.punk has the
+# tests of every builtin that returns a `Maybe` (ADR 0037).
+for f in cookbook/extensible-records/src/Records.punk cookbook/extensible-records/src/Main.punk cookbook/checked-int/src/CheckedInt.punk maybe.punk; do
     if "$roc" test "examples/$f" >"$work/ext-test.out" 2>&1; then
         echo "ok   test $f"
         passed=$((passed + 1))

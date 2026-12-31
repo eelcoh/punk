@@ -117,7 +117,7 @@ handle! config req =
             text
                 200
                 (String.fromInt
-                    (toInt (U64.fromStr req.query |> Result.withDefault 0))
+                    (toInt (U64.fromStr req.query |> Maybe.withDefault 0))
                 )
 
         "/repeat" ->
@@ -446,10 +446,10 @@ httpGet! () =
         Ok resp ->
             hdr =
                 case List.first resp.headers of
-                    Ok (k, v) ->
+                    Just (k, v) ->
                         "${k}=${v}"
 
-                    Err _ ->
+                    Nothing ->
                         ""
 
             text 200 "${U16.toStr resp.status}:${hdr}:${body resp}"

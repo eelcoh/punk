@@ -19,7 +19,7 @@ main! _ =
     stones =
         example
             |> Str.splitOn " "
-            |> List.keepOks U64.fromStr
+            |> List.filterMap U64.fromStr
             |> List.map (fn n = (n, 1))
             |> Dict.fromList
 
@@ -47,7 +47,7 @@ blink stones =
 
 addCount : (U64, U64) -> Counts -> Counts
 addCount (stone, count) counts =
-    Dict.update stone (fn old = Ok (Result.withDefault 0 old + count)) counts
+    Dict.update stone (fn old = Just (Maybe.withDefault 0 old + count)) counts
 
 
 change : U64 -> List U64
@@ -67,7 +67,7 @@ change stone =
 
         [List.takeFirst (len // 2) bytes, List.dropFirst (len // 2) bytes]
             |> List.keepOks Str.fromUtf8
-            |> List.keepOks U64.fromStr
+            |> List.filterMap U64.fromStr
 
     else
         [stone * 2024]

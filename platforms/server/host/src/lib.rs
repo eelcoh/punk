@@ -19,6 +19,8 @@ mod database;
 pub mod health;
 #[cfg(any(target_os = "hermit", test))]
 pub mod hermit_secrets;
+#[cfg(any(feature = "logging", test))]
+pub mod logging;
 pub mod microvm;
 pub mod pool_metrics;
 pub mod shutdown;

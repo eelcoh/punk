@@ -12,7 +12,9 @@ use crate::telemetry_config::{self, Config, ParentMode};
 use punk_server_telemetry::ServiceName;
 use punk_server_telemetry_runtime::{Exporter, Prepared as PreparedExporter};
 use std::fmt;
-use tracing_subscriber::{fmt::MakeWriter, util::SubscriberInitExt};
+#[cfg(test)]
+use tracing_subscriber::fmt::MakeWriter;
+use tracing_subscriber::util::SubscriberInitExt;
 
 pub use punk_server_telemetry_runtime::{Recorder, Shutdown, Transport};
 pub use punk_server_telemetry_tracing::Telemetry;
@@ -129,8 +131,23 @@ impl<T: Transport> Prepared<T> {
     /// Install logging before startup work, without starting an exporter thread.
     /// Call Installed::start only after applying the authorized egress grant.
     pub fn install_subscriber(self, ansi: bool) -> Result<Installed<T>, Error> {
-        self.install_subscriber_with(std::io::stderr, ansi)
+        self.install_subscriber_with_format(ansi, crate::logging::LogFormat::Plain)
     }
+    /// Logging policy is independent of whether an exporter is configured.
+    pub fn install_subscriber_with_format(
+        self,
+        ansi: bool,
+        format: crate::logging::LogFormat,
+    ) -> Result<Installed<T>, Error> {
+        let parts = self.parts();
+        parts
+            .telemetry
+            .subscriber_with_format(std::io::stdout, ansi, format)
+            .try_init()
+            .map_err(|_| Error::Subscriber)?;
+        Ok(Installed { parts })
+    }
+    #[cfg(test)]
     fn install_subscriber_with<W>(self, writer: W, ansi: bool) -> Result<Installed<T>, Error>
     where
         W: for<'a> MakeWriter<'a> + Send + Sync + 'static,

@@ -42,7 +42,10 @@ fn main() -> std::process::ExitCode {
     // containerd's shim may run this binary as its microVM runtime (ADR 0020).
     punk_server::microvm::exit_if_runtime_call();
     #[cfg(not(feature = "otel"))]
-    ambit_server_native::init_tracing();
+    if let Err(error) = crate::telemetry::init_logging() {
+        eprintln!("@app@: {error}");
+        return std::process::ExitCode::FAILURE;
+    }
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
@@ -66,7 +69,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "otel")]
     let collector_port = prepared.inspect_transport(|transport| transport.port());
     #[cfg(feature = "otel")]
-    let installed = prepared.install_subscriber(true)?;
+    let installed = prepared.install_subscriber_with_format(
+        crate::telemetry::log_ansi(),
+        crate::telemetry::log_format()?,
+    )?;
 
     let setting = |name: &str, default: &str| std::env::var(name).unwrap_or(default.to_owned());
     let url = setting("DATABASE_URL", APP_URL);
@@ -152,7 +158,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some(port) => lockdown.allow(&Grant::Connect(port)),
         None => lockdown,
     };
-    lockdown.apply_or_warn("@app@")?;
+    crate::telemetry::apply_lockdown(lockdown)?;
 
     tracing::info!("@app@ listens on http://{}", server_addr);
     let settings = Settings::from_process(@crate@::SETTINGS)?;

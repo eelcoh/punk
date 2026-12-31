@@ -95,7 +95,14 @@ The host wiring owns `PORT` (default `8080`); list `"PORT"` in `SETTINGS`
 only if app code decodes `Config.int "PORT"`. On Cloud Run, Postgres supports
 both TLS and Cloud SQL Unix sockets (`Grant::UnixSocket`), and `SIGTERM` drains
 in-flight requests (8 s default deadline); see `platforms/server/README.md`
-("On Cloud Run") for details and the pending JSON-log format (`#546`).
+("On Cloud Run") for details. For current generated native hosts, set the
+operator environment `LOG_FORMAT=json` for Cloud Logging stdout JSON lines
+with severity, message and time, including startup and Lockdown warnings.
+Plain text is the default and has no ANSI on redirected stdout. Keep this
+host-only setting out of application `SETTINGS`; invalid values fail startup.
+Both formats preserve sanitization/redaction. Existing OTel context adds trace
+fields only inside typed spans; never add raw paths or client IDs for correlation.
+Older generated hosts need refreshed wiring, not just a dependency update.
 
 
 ## Host telemetry

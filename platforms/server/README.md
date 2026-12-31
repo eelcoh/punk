@@ -897,9 +897,27 @@ contract locally with `sh test/cloudrun-local.sh`.
   accepting, drains in-flight requests, runs `on_drain` (ready for `#331`'s
   telemetry flush), and exits `0`.
 - **Known gap (pending).**
-  - **Logs:** `ambit_server_native::init_tracing()` currently writes
-    ANSI-colored plain text to stdout without Cloud Logging's JSON `severity`
-    field (#546, planned on top of #331).
+  - **Logs:** set `LOG_FORMAT=json` in the deployment. Current generated native
+    hosts write one JSON object per stdout line, including startup and Lockdown
+    warnings, with `severity` (`DEBUG`, `INFO`, `WARNING`, `ERROR`), `message`
+    and RFC 3339 `time`. Plain text is the default (`LOG_FORMAT=plain`) and
+    uses ANSI only on a terminal unless `NO_COLOR` is set. Both formats keep
+    the existing `Log` sanitization and secret redaction. `LOG_FORMAT` belongs
+    to the host; do not add it to application `SETTINGS`. Unknown values fail
+    startup with a fixed error that does not echo the value. Older generated
+    hosts need the current wiring as well as an updated `punk-server` crate.
+    With OTel active, existing typed trace/span IDs also populate
+    `logging.googleapis.com/trace`, `logging.googleapis.com/spanId` and
+    `logging.googleapis.com/trace_sampled`; no ID or GCP project configuration
+    is invented. The trace field contains only the bare 32-character hexadecimal
+    trace ID, without a `projects/PROJECT_ID/traces/` prefix. This supplies
+    correlation data; local tests verify the emitted fields, not Cloud Trace
+    console linking in a particular deployment. Logs outside a typed boundary
+    omit these fields. Route metadata is still unavailable (#331): no raw path
+    is promoted into span fields.
+    See [Cloud Logging's structured fields](https://docs.cloud.google.com/logging/docs/structured-logging)
+    and [trace ID formats](https://docs.cloud.google.com/trace/docs/trace-log-integration).
+    This is native deployment logging; Hermit keeps its serial/startup protocol.
 
 **Attack-surface notes (#538).** Two additive APIs were added in `eelcoh/ambit`
 (zero new dependencies, `#![forbid(unsafe_code)]`, `attack-surface.md`

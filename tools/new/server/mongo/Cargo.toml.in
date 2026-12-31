@@ -23,7 +23,7 @@ ambit-caps = { @ambit@ }
 ambit-lockdown = { @ambit@ }
 ambit-server = { @ambit@ }
 ambit-server-native = { @ambit@ }
-punk-server = { @punk:platforms/server/host@ }
+punk-server = { @punk:platforms/server/host@, features = ["logging"] }
 punk-server-http = { @punk:platforms/server/http@, optional = true }
 punk-server-mongo = { @punk:platforms/server/mongo@ }
 tracing = "0.1"

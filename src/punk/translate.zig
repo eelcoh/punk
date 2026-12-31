@@ -550,8 +550,12 @@ pub fn arithmeticWith(arena: Allocator, src: []const u8, diag: *Diagnostic, reso
     if (incomplete == null) {
         var uses = table.uses.iterator();
         while (uses.next()) |use| if (use.value_ptr.problem orelse use.value_ptr.missing) |problem| {
-            // The query language's `Db.filter` is no function of the platform.
-            if (use.key_ptr.*.* == .ident and query.member(&e, use.key_ptr.*.ident) != null) continue;
+            // The query language's `Db.filter` is no function of the platform,
+            // and a table (`Tables.notes`) no value of its module.
+            if (use.key_ptr.*.* == .ident) {
+                const name = use.key_ptr.*.ident;
+                if (query.member(&e, name) != null or e.tables.contains(name)) continue;
+            }
             // Any of them: the map has no order, so not which one.
             incomplete = switch (problem.rule) {
                 .not_exposed => "it uses a name that its module does not expose",

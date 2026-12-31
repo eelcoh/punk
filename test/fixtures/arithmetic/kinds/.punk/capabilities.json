@@ -6,16 +6,20 @@
   },
   "capabilities": {
     "postgres": {
-      "items": ["read"]
+      "items": ["read"],
+      "counts": ["read"]
     }
   },
   "postgres_schema": {
-    "items": {"id": { "type": "int", "nullable": false }, "price": { "type": "int", "nullable": false }}
+    "items": {"id": { "type": "int", "nullable": false }, "price": { "type": "int", "nullable": false }},
+    "counts": {"id": { "type": "int", "nullable": false }, "amount": { "type": "int", "nullable": false }}
   },
   "postgres_query_ir": [
-    "{\"version\":1,\"operation\":\"select\",\"table\":\"items\",\"columns\":[\"id\",\"price\"],\"first\":false,\"predicate\":{\"expression\":{\"binary\":{\"op\":\"gt\",\"left\":{\"binary\":{\"op\":\"mul\",\"left\":{\"column\":\"price\"},\"right\":{\"parameter\":{\"slot\":1,\"type\":\"int\",\"nullable\":false}}}},\"right\":{\"parameter\":{\"slot\":2,\"type\":\"int\",\"nullable\":false}}}},\"grouped\":false}}"
+    "{\"version\":1,\"operation\":\"select\",\"table\":\"items\",\"columns\":[\"id\",\"price\"],\"first\":false,\"predicate\":{\"expression\":{\"binary\":{\"op\":\"gt\",\"left\":{\"binary\":{\"op\":\"mul\",\"left\":{\"column\":\"price\"},\"right\":{\"parameter\":{\"slot\":1,\"type\":\"int\",\"nullable\":false}}}},\"right\":{\"parameter\":{\"slot\":2,\"type\":\"int\",\"nullable\":false}}}},\"grouped\":false}}",
+    "{\"version\":1,\"operation\":\"select\",\"table\":\"counts\",\"columns\":[\"id\",\"amount\"],\"first\":false,\"comparison\":{\"column\":\"amount\",\"slot\":1,\"type\":\"int\",\"operator\":\"gt\"}}"
   ],
   "uses": {
+    "postgres counts read": ["Main"],
     "postgres items read": ["Main"]
   }
 }

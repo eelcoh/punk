@@ -10,7 +10,8 @@
     "limitation": "This is about the code of these modules. What they call in a platform, a package or a database, memory and recursion can still fail.",
     "modules": [
       { "file": "src/Main.punk", "module": "Main", "mode": "report", "incomplete": null },
-      { "file": "src/Price.punk", "module": "Price", "mode": "strict", "incomplete": null }
+      { "file": "src/Price.punk", "module": "Price", "mode": "strict", "incomplete": null },
+      { "file": "src/Stock.punk", "module": "Stock", "mode": "report", "incomplete": null }
     ],
     "exclusions": [
       { "kind": "platform", "name": "Platform" },
@@ -21,51 +22,51 @@
       {
         "file": "src/Main.punk", "name": "day", "kind": "value",
         "operations": [
-          { "operation": "multiply", "symbol": "*", "numericType": "I64", "state": "proven-safe", "risks": ["overflow"], "reason": "a calculation on constants that fits", "line": 35, "column": 8, "endLine": 35, "endColumn": 9 },
-          { "operation": "multiply", "symbol": "*", "numericType": "I64", "state": "proven-safe", "risks": ["overflow"], "reason": "a calculation on constants that fits", "line": 35, "column": 13, "endLine": 35, "endColumn": 14 }
+          { "operation": "multiply", "symbol": "*", "numericType": "I64", "state": "proven-safe", "risks": ["overflow"], "reason": "a calculation on constants that fits", "line": 36, "column": 8, "endLine": 36, "endColumn": 9 },
+          { "operation": "multiply", "symbol": "*", "numericType": "I64", "state": "proven-safe", "risks": ["overflow"], "reason": "a calculation on constants that fits", "line": 36, "column": 13, "endLine": 36, "endColumn": 14 }
         ]
       },
       {
         "file": "src/Main.punk", "name": "handle!", "kind": "handler",
         "operations": [
-          { "operation": "convert", "symbol": "toInt", "numericType": "U64", "state": "unproven", "risks": ["out-of-range"], "reason": "its operands are not constants", "line": 45, "column": 52, "endLine": 45, "endColumn": 57 }
+          { "operation": "convert", "symbol": "toInt", "numericType": "U64", "state": "unproven", "risks": ["out-of-range"], "reason": "its operands are not constants", "line": 46, "column": 52, "endLine": 46, "endColumn": 57 }
         ]
       },
       {
         "file": "src/Main.punk", "name": "double", "kind": "function",
         "operations": [
-          { "operation": "multiply", "symbol": "*", "numericType": null, "state": "unproven", "risks": ["overflow"], "reason": "the type of these numbers isn't known here", "line": 54, "column": 7, "endLine": 54, "endColumn": 8 }
+          { "operation": "multiply", "symbol": "*", "numericType": null, "state": "unproven", "risks": ["overflow"], "reason": "the type of these numbers isn't known here", "line": 55, "column": 7, "endLine": 55, "endColumn": 8 }
         ]
       },
       {
         "file": "src/Main.punk", "name": "scaled", "kind": "function",
         "operations": [
-          { "operation": "multiply", "symbol": "Int.checkedMul", "numericType": "I64", "state": "checked", "risks": ["overflow"], "reason": "gives a Result", "line": 59, "column": 10, "endLine": 59, "endColumn": 24 }
+          { "operation": "multiply", "symbol": "Int.checkedMul", "numericType": "I64", "state": "checked", "risks": ["overflow"], "reason": "gives a Result", "line": 60, "column": 10, "endLine": 60, "endColumn": 24 }
         ]
       },
       {
         "file": "src/Main.punk", "name": "dearer", "kind": "function",
         "operations": [
-          { "operation": "add", "symbol": "+", "numericType": "I64", "state": "unproven", "risks": ["overflow"], "reason": "its operands are not constants", "line": 65, "column": 56, "endLine": 65, "endColumn": 57 }
+          { "operation": "add", "symbol": "+", "numericType": "I64", "state": "unproven", "risks": ["overflow"], "reason": "its operands are not constants", "line": 66, "column": 56, "endLine": 66, "endColumn": 57 }
         ]
       },
       {
         "file": "src/Main.punk", "name": "average", "kind": "function",
         "operations": [
-          { "operation": "convert", "symbol": "toFloat", "numericType": "I64", "state": "unproven", "risks": ["inexact"], "reason": "its operands are not constants", "line": 71, "column": 24, "endLine": 71, "endColumn": 31 },
-          { "operation": "convert", "symbol": "toInt", "numericType": "U64", "state": "unproven", "risks": ["out-of-range"], "reason": "its operands are not constants", "line": 71, "column": 33, "endLine": 71, "endColumn": 38 }
+          { "operation": "convert", "symbol": "toFloat", "numericType": "I64", "state": "unproven", "risks": ["inexact"], "reason": "its operands are not constants", "line": 72, "column": 24, "endLine": 72, "endColumn": 31 },
+          { "operation": "convert", "symbol": "toInt", "numericType": "U64", "state": "unproven", "risks": ["out-of-range"], "reason": "its operands are not constants", "line": 72, "column": 33, "endLine": 72, "endColumn": 38 }
         ]
       },
       {
         "file": "src/Main.punk", "name": "expect", "kind": "test",
         "operations": [
-          { "operation": "multiply", "symbol": "*", "numericType": "I64", "state": "proven-safe", "risks": ["overflow"], "reason": "a calculation on constants that fits", "line": 75, "column": 19, "endLine": 75, "endColumn": 20 }
+          { "operation": "multiply", "symbol": "*", "numericType": "I64", "state": "proven-safe", "risks": ["overflow"], "reason": "a calculation on constants that fits", "line": 76, "column": 19, "endLine": 76, "endColumn": 20 }
         ]
       },
       {
         "file": "src/Main.punk", "name": "the double of three", "kind": "test",
         "operations": [
-          { "operation": "add", "symbol": "+", "numericType": null, "state": "unproven", "risks": ["overflow"], "reason": "the type of these numbers isn't known here", "line": 82, "column": 21, "endLine": 82, "endColumn": 22 }
+          { "operation": "add", "symbol": "+", "numericType": null, "state": "unproven", "risks": ["overflow"], "reason": "the type of these numbers isn't known here", "line": 83, "column": 21, "endLine": 83, "endColumn": 22 }
         ]
       },
       {

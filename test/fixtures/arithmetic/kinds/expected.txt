@@ -1,17 +1,17 @@
-Arithmetic: 6 unproven, 4 proven safe and 2 checked in 2 modules, 1 of them strict.
+Arithmetic: 6 unproven, 4 proven safe and 2 checked in 3 modules, 1 of them strict.
 
 src/Main.punk
   handler handle!
-    45:52  toInt on U64: a number out of range
+    46:52  toInt on U64: a number out of range
   function double
-    54:7  *: overflow
+    55:7  *: overflow
   function dearer
-    65:56  + on Int: overflow
+    66:56  + on Int: overflow
   function average
-    71:24  toFloat on Int: a number that doesn't fit exactly
-    71:33  toInt on U64: a number out of range
+    72:24  toFloat on Int: a number that doesn't fit exactly
+    72:33  toInt on U64: a number out of range
   test the double of three
-    82:21  +: overflow
+    83:21  +: overflow
 
 Not looked at: the platform, package module Json.Decode (report mode), 1 calculation that the database does for src/Main.punk.
 This is about the code of these modules. What they call in a platform, a package or a database, memory and recursion can still fail.

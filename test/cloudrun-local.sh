@@ -245,7 +245,6 @@ if [ "$bad_code" != "400" ]; then
     exit 1
 fi
 echo "ok   workspace: invalid POST /predictions -> 400"
-docker rm -f "$ws_app" > /dev/null
 
 echo "=== 8. Verifying workspace build cache ignores sibling apps, unused libs, infra/ and tools/ ==="
 printf '\n-- edited browser\n' >> "$ws_dir/apps/browser/src/Main.punk"
@@ -278,7 +277,11 @@ echo "ok   workspace cache: editing apps/browser, libs/unused, infra/ and tools/
 
 echo "=== 9. Checking Cloud Logging JSON lines ==="
 for container in "$pg_app" "$pg_app_unix" "$ws_app"; do
-    docker logs "$container" > "$work/logs.jsonl" 2> "$work/logs.stderr"
+    if ! docker logs "$container" > "$work/logs.jsonl" 2> "$work/logs.stderr"; then
+        echo "cloudrun-local.sh: FAIL: cannot read logs for $container" >&2
+        cat "$work/logs.stderr" >&2
+        exit 1
+    fi
     python3 - "$work/logs.jsonl" <<'JSON'
 import datetime, json, pathlib, sys
 lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
@@ -293,5 +296,6 @@ assert any("listens on" in json.loads(line)["message"] for line in lines)
 JSON
     echo "ok   Cloud Logging: $container stdout is JSON with severity and time"
 done
+docker rm -f "$ws_app" > /dev/null
 
 echo "cloudrun-local.sh: Cloud Run checks passed"

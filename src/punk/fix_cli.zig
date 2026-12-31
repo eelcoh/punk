@@ -47,9 +47,9 @@ const Report = struct { problems: []const Problem };
 const max_rounds = 500;
 
 /// Problems that mean the code is written for an older release: the
-/// migration rules of src/punk/rules.zig (P601-P603) and the app header of a
+/// migration rules of src/punk/rules.zig (P601-P604) and the app header of a
 /// project that has a punk.toml (P502).
-const deprecated = [_][]const u8{ "P502", "P601", "P602", "P603" };
+const deprecated = [_][]const u8{ "P502", "P601", "P602", "P603", "P604" };
 
 fn isDeprecated(code: []const u8) bool {
     for (deprecated) |d| if (std.mem.eql(u8, code, d)) return true;

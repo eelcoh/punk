@@ -72,10 +72,10 @@ maxDepth =
 at : List U8 -> U64 -> U8
 at bytes i =
     case List.get i bytes of
-        Ok b ->
+        Just b ->
             b
 
-        Err _ ->
+        Nothing ->
             0
 
 
@@ -328,10 +328,10 @@ ordered bytes i =
 
     number =
         case I64.fromStr (slice bytes i end) of
-            Ok n ->
+            Just n ->
                 n
 
-            Err _ ->
+            Nothing ->
                 1
 
     if end - i > 9 || (delimiter != '.' && delimiter != ')') then
@@ -380,10 +380,10 @@ blocks depth lines =
 collect : U64 -> List Str -> U64 -> List Block -> List Block
 collect depth lines i acc =
     case List.get i lines of
-        Err _ ->
+        Nothing ->
             acc
 
-        Ok line ->
+        Just line ->
             if isBlank line then
                 collect depth lines (i + 1) acc
 
@@ -441,10 +441,10 @@ blockAt depth lines i line =
 codeBlock : List Str -> U64 -> U8 -> U64 -> U64 -> Str -> List Str -> (Block, U64)
 codeBlock lines i b n indent info body =
     case List.get i lines of
-        Err _ ->
+        Nothing ->
             (CodeBlock info (Str.joinWith "\n" body), i)
 
-        Ok line ->
+        Just line ->
             if closesFence line b n then
                 (CodeBlock info (Str.joinWith "\n" body), i + 1)
 
@@ -483,10 +483,10 @@ closesFence line b n =
 paragraph : List Str -> U64 -> List Str -> (Block, U64)
 paragraph lines i text =
     case List.get i lines of
-        Err _ ->
+        Nothing ->
             (Paragraph (inlines (Str.joinWith "\n" text)), i)
 
-        Ok line ->
+        Just line ->
             if List.isEmpty text then
                 paragraph lines (i + 1) [String.trim line]
 
@@ -562,10 +562,10 @@ interrupts line =
 quote : U64 -> List Str -> U64 -> List Str -> (Block, U64)
 quote depth lines i inner =
     case List.get i lines of
-        Err _ ->
+        Nothing ->
             (BlockQuote (blocks (depth + 1) inner), i)
 
-        Ok line ->
+        Just line ->
             case start line of
                 Quote ->
                     quote depth lines (i + 1) (List.append (unquote line) inner)
@@ -604,10 +604,10 @@ unquote line =
 lastOr : Str -> List Str -> Str
 lastOr default xs =
     case List.last xs of
-        Ok x ->
+        Just x ->
             x
 
-        Err _ ->
+        Nothing ->
             default
 
 
@@ -655,10 +655,10 @@ list depth lines i marker column item items =
 listItems : U64 -> List Str -> U64 -> (Start -> Maybe U64) -> U64 -> List Str -> List (List Block) -> (List (List Block), U64)
 listItems depth lines i marker column item items =
     case List.get i lines of
-        Err _ ->
+        Nothing ->
             (List.append (blocks (depth + 1) item) items, i)
 
-        Ok line ->
+        Just line ->
             if List.isEmpty item then
                 -- The first line of an item: its marker's line.
                 listItems
@@ -729,10 +729,10 @@ listItems depth lines i marker column item items =
 continues : List Str -> U64 -> (Start -> Maybe U64) -> U64 -> Bool
 continues lines i marker column =
     case List.get i lines of
-        Err _ ->
+        Nothing ->
             False
 
-        Ok line ->
+        Just line ->
             if isBlank line then
                 continues lines (i + 1) marker column
 
@@ -802,14 +802,14 @@ pairBrackets bytes i open pairs =
 
     else if b == ']' then
         case List.last open of
-            Ok o ->
+            Just o ->
                 pairBrackets
                     bytes
                     (i + 1)
                     (List.dropLast 1 open)
                     (setAt o (i + 1) pairs)
 
-            Err _ ->
+            Nothing ->
                 pairBrackets bytes (i + 1) open pairs
 
     else
@@ -890,7 +890,7 @@ flush style buf out =
 trimEnd : List U8 -> List U8
 trimEnd buf =
     case List.last buf of
-        Ok ' ' ->
+        Just ' ' ->
             trimEnd (List.dropLast 1 buf)
 
         _ ->
@@ -1138,10 +1138,10 @@ link depth style bytes h i from buf out =
 
     close =
         case List.get (from - 1) h.brackets of
-            Ok c ->
+            Just c ->
                 c
 
-            Err _ ->
+            Nothing ->
                 0
 
     target =

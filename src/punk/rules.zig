@@ -34,6 +34,7 @@
 //! | P601 | the program doesn't use a part of a platform that was removed: the tui platform's `View` (ADR 0027) |
 //! | P602 | an import of a module with a dotted name (`Platform.Element`) is used by its last part (`Element.text`) only when it says so: `import Platform.Element as Element` (ADR 0029) |
 //! | P603 | (a warning, for one release) the app's `capabilities.json` is in `.punk/`, not in its old place next to the main file (ADR 0029) |
+//! | P604 | what a builtin returns as a `Maybe` since v0.1.13 (`List.get`, `Dict.get`, `U64.fromStr`, ...) is not used as a `Result` (ADR 0037) |
 //! | P701 | an import names a module that exists: in the project, the platform, a package (ADR 0029) |
 //! | P702 | a qualified name (`Catalog.entries`, `U64.toStr`) is defined in the module it names, a builtin one in Roc's builtins, and that module is imported or is a module of the program |
 //! | P703 | a qualified name, or a name in `exposing`, is exposed by its module |
@@ -84,6 +85,7 @@ pub const Rule = enum {
     removed,
     old_capabilities,
     short_import,
+    maybe_as_result,
     unknown_module,
     unknown_name,
     not_exposed,
@@ -131,6 +133,7 @@ pub const Rule = enum {
             .removed => "P601",
             .old_capabilities => "P603",
             .short_import => "P602",
+            .maybe_as_result => "P604",
             .unknown_module => "P701",
             .unknown_name => "P702",
             .not_exposed => "P703",

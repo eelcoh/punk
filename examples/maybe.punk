@@ -1,0 +1,595 @@
+app [main!] { Platform: platform "cli" }
+
+import Platform.Stdout as Stdout
+
+
+{-| `Maybe` when there may be nothing, `Result` when something went wrong
+(ADR 0037). The program asks a price list; the tests below it take every
+builtin that looks something up through its uses: something there, nothing
+there, in a pipeline, partly applied and as a value.
+-}
+priceList : Str
+priceList =
+    "tea=3\ncoffee=4\nwater=free"
+
+
+prices : Dict Str Int
+prices =
+    priceList
+        |> String.lines
+        |> List.filterMap parsePrice
+        |> Dict.fromList
+
+
+-- A line that isn't a price gives nothing, and `filterMap` leaves it out.
+parsePrice : Str -> Maybe (Str, Int)
+parsePrice line =
+    case Str.splitFirst "=" line of
+        Just { before, after } ->
+            Maybe.map (Tuple.pair before) (String.toInt after)
+
+        Nothing ->
+            Nothing
+
+
+-- Here nothing is a failure: it gets a name, and then `try` can stop at it.
+total : List Str -> Result Int _
+total names =
+    amounts =
+        names |> try List.mapTry price
+
+    Ok (List.sum amounts)
+
+
+price : Str -> Result Int _
+price name =
+    Dict.get name prices |> Result.fromMaybe (NotForSale name)
+
+
+describe : Result Int _ -> Str
+describe result =
+    case result of
+        Ok amount ->
+            "that is ${String.fromInt amount}"
+
+        Err (NotForSale name) ->
+            "we don't sell ${name}"
+
+
+main! _ =
+    Stdout.line! (describe (total ["tea", "coffee"]))
+    Stdout.line! (describe (total ["tea", "water"]))
+    cheapest =
+        Dict.values prices |> List.minimum |> Maybe.withDefault 0
+
+    Stdout.line! "from ${String.fromInt cheapest}"
+
+
+ints : List Int
+ints =
+    [1, 3]
+
+
+noInts : List Int
+noInts =
+    []
+
+
+ages : Dict Str Int
+ages =
+    Dict.single "a" 1
+
+
+noAges : Dict Str Int
+noAges =
+    Dict.empty
+
+
+isBig : Int -> Bool
+isBig n =
+    n > 1
+
+
+bump : Maybe Int -> Maybe Int
+bump age =
+    Just (Maybe.withDefault 0 age + 1)
+
+
+add : Int -> Int -> Int
+add a b =
+    a + b
+
+
+apply3 f a b c =
+    f a b c
+
+
+-- List.first
+expect List.first ints == Just 1
+
+
+expect (noInts |> List.first) == Nothing
+
+
+expect List.map List.first [ints, noInts] == [Just 1, Nothing]
+
+
+-- List.last
+expect List.last ints == Just 3
+
+
+expect (noInts |> List.last) == Nothing
+
+
+expect List.map List.last [ints, noInts] == [Just 3, Nothing]
+
+
+-- List.min
+expect List.min ints == Just 1
+
+
+expect (noInts |> List.min) == Nothing
+
+
+expect List.map List.min [ints, noInts] == [Just 1, Nothing]
+
+
+-- List.max
+expect List.max ints == Just 3
+
+
+expect (noInts |> List.max) == Nothing
+
+
+expect List.map List.max [ints, noInts] == [Just 3, Nothing]
+
+
+-- List.get
+expect List.get 1 ints == Just 3
+
+
+expect (noInts |> List.get 1) == Nothing
+
+
+expect List.map (List.get 1) [ints, noInts] == [Just 3, Nothing]
+
+
+expect List.map2 List.get [1] [ints] == [Just 3]
+
+
+-- List.subscript
+expect List.subscript 1 ints == Just 3
+
+
+expect (noInts |> List.subscript 1) == Nothing
+
+
+expect List.map (List.subscript 1) [ints, noInts] == [Just 3, Nothing]
+
+
+expect List.map2 List.subscript [1] [ints] == [Just 3]
+
+
+-- List.getWrap
+expect List.getWrap 5 ints == Just 3
+
+
+expect (noInts |> List.getWrap 5) == Nothing
+
+
+expect List.map (List.getWrap 5) [ints, noInts] == [Just 3, Nothing]
+
+
+expect List.map2 List.getWrap [5] [ints] == [Just 3]
+
+
+-- List.findFirst
+expect List.findFirst isBig [3, 1, 2] == Just 3
+
+
+expect (noInts |> List.findFirst isBig) == Nothing
+
+
+expect List.map (List.findFirst isBig) [[3, 1, 2], noInts] == [Just 3, Nothing]
+
+
+expect List.map2 List.findFirst [isBig] [[3, 1, 2]] == [Just 3]
+
+
+-- List.findLast
+expect List.findLast isBig [3, 1, 2] == Just 2
+
+
+expect (noInts |> List.findLast isBig) == Nothing
+
+
+expect List.map (List.findLast isBig) [[3, 1, 2], noInts] == [Just 2, Nothing]
+
+
+expect List.map2 List.findLast [isBig] [[3, 1, 2]] == [Just 2]
+
+
+-- List.findFirstIndex
+expect List.findFirstIndex isBig [3, 1, 2] == Just 0
+
+
+expect (noInts |> List.findFirstIndex isBig) == Nothing
+
+
+expect List.map (List.findFirstIndex isBig)
+    [ [3, 1, 2]
+    , noInts
+    ]
+    == [Just 0, Nothing]
+
+
+expect List.map2 List.findFirstIndex [isBig] [[3, 1, 2]] == [Just 0]
+
+
+-- List.findLastIndex
+expect List.findLastIndex isBig [3, 1, 2] == Just 2
+
+
+expect (noInts |> List.findLastIndex isBig) == Nothing
+
+
+expect List.map (List.findLastIndex isBig)
+    [ [3, 1, 2]
+    , noInts
+    ]
+    == [Just 2, Nothing]
+
+
+expect List.map2 List.findLastIndex [isBig] [[3, 1, 2]] == [Just 2]
+
+
+-- List.splitFirst
+expect List.splitFirst 1 [1, 2, 1] == Just { before = [], after = [2, 1] }
+
+
+expect (noInts |> List.splitFirst 1) == Nothing
+
+
+expect List.map (List.splitFirst 1)
+    [ [1, 2, 1]
+    , noInts
+    ]
+    == [Just { before = [], after = [2, 1] }, Nothing]
+
+
+expect List.map2 List.splitFirst [1] [[1, 2, 1]] == [Just { before = [], after = [2, 1] }]
+
+
+-- List.splitLast
+expect List.splitLast 1 [1, 2, 1] == Just { before = [1, 2], after = [] }
+
+
+expect (noInts |> List.splitLast 1) == Nothing
+
+
+expect List.map (List.splitLast 1)
+    [ [1, 2, 1]
+    , noInts
+    ]
+    == [Just { before = [1, 2], after = [] }, Nothing]
+
+
+expect List.map2 List.splitLast [1] [[1, 2, 1]] == [Just { before = [1, 2], after = [] }]
+
+
+-- List.filterMap
+expect List.filterMap String.toInt ["1", "x", "3"] == [1, 3]
+
+
+expect (["x"] |> List.filterMap I64.fromStr) == []
+
+
+expect List.map (List.filterMap String.toInt) [["1"], ["x"]] == [[1], []]
+
+
+expect List.map2 List.filterMap [String.toInt] [["1"]] == [[1]]
+
+
+-- Dict.get
+expect Dict.get "a" ages == Just 1
+
+
+expect (noAges |> Dict.get "a") == Nothing
+
+
+expect List.map (Dict.get "a") [ages, noAges] == [Just 1, Nothing]
+
+
+expect List.map2 Dict.get ["a"] [ages] == [Just 1]
+
+
+-- Dict.subscript
+expect Dict.subscript "a" ages == Just 1
+
+
+expect (noAges |> Dict.subscript "a") == Nothing
+
+
+expect List.map (Dict.subscript "a") [ages, noAges] == [Just 1, Nothing]
+
+
+expect List.map2 Dict.subscript ["a"] [ages] == [Just 1]
+
+
+-- Dict.update
+expect Dict.toList (Dict.update "a" bump ages) == [("a", 2)]
+
+
+expect (noAges |> Dict.update "a" bump |> Dict.toList) == [("a", 1)]
+
+
+expect Dict.toList (Dict.update "a" (fn _ = Nothing) ages) == []
+
+
+expect Dict.toList (Dict.update "b" (fn _ = Nothing) ages) == [("a", 1)]
+
+
+expect (List.map (Dict.update "a" bump) [ages] |> List.map Dict.toList) == [[("a", 2)]]
+
+
+expect Dict.toList (apply3 Dict.update "a" bump ages) == [("a", 2)]
+
+
+-- Str.splitFirst
+expect Str.splitFirst "=" "a=b=c" == Just { before = "a", after = "b=c" }
+
+
+expect ("" |> Str.splitFirst "=") == Nothing
+
+
+expect List.map (Str.splitFirst "=")
+    [ "a=b=c"
+    , ""
+    ]
+    == [Just { before = "a", after = "b=c" }, Nothing]
+
+
+expect List.map2 Str.splitFirst ["="] ["a=b=c"] == [Just { before = "a", after = "b=c" }]
+
+
+-- Str.splitLast
+expect Str.splitLast "=" "a=b=c" == Just { before = "a=b", after = "c" }
+
+
+expect ("" |> Str.splitLast "=") == Nothing
+
+
+expect List.map (Str.splitLast "=")
+    [ "a=b=c"
+    , ""
+    ]
+    == [Just { before = "a=b", after = "c" }, Nothing]
+
+
+expect List.map2 Str.splitLast ["="] ["a=b=c"] == [Just { before = "a=b", after = "c" }]
+
+
+-- Str.dropPrefixCaselessAscii
+expect Str.dropPrefixCaselessAscii "AB" "abc" == Just "c"
+
+
+expect ("" |> Str.dropPrefixCaselessAscii "AB") == Nothing
+
+
+expect List.map (Str.dropPrefixCaselessAscii "AB")
+    [ "abc"
+    , ""
+    ]
+    == [Just "c", Nothing]
+
+
+expect List.map2 Str.dropPrefixCaselessAscii ["AB"] ["abc"] == [Just "c"]
+
+
+-- Iter.min
+expect Iter.min (List.iter [2, 3, 1]) == Just 1
+
+
+expect ((List.iter noInts) |> Iter.min) == Nothing
+
+
+expect List.map Iter.min
+    [ (List.iter [2, 3, 1])
+    , (List.iter noInts)
+    ]
+    == [Just 1, Nothing]
+
+
+-- Iter.max
+expect Iter.max (List.iter [2, 3, 1]) == Just 3
+
+
+expect ((List.iter noInts) |> Iter.max) == Nothing
+
+
+expect List.map Iter.max
+    [ (List.iter [2, 3, 1])
+    , (List.iter noInts)
+    ]
+    == [Just 3, Nothing]
+
+
+-- Iter.product
+expect Iter.product (List.iter [2, 3, 1]) == Just 6
+
+
+expect ((List.iter noInts) |> Iter.product) == Nothing
+
+
+expect List.map Iter.product
+    [ (List.iter [2, 3, 1])
+    , (List.iter noInts)
+    ]
+    == [Just 6, Nothing]
+
+
+-- Iter.lenIfKnown
+expect Iter.lenIfKnown (List.iter ints) == Just 2
+
+
+expect ((Iter.keepIf isBig (List.iter ints)) |> Iter.lenIfKnown) == Nothing
+
+
+expect List.map Iter.lenIfKnown
+    [ (List.iter ints)
+    , (Iter.keepIf isBig (List.iter ints))
+    ]
+    == [Just 2, Nothing]
+
+
+-- Range.lenIfKnown
+expect Range.lenIfKnown (1 ..< 4) == Just 3
+
+
+expect (1 ..= 4 |> Range.lenIfKnown) == Just 4
+
+
+-- I8.fromStr
+expect I8.fromStr "12" == Just 12
+
+
+expect ("x" |> I8.fromStr) == Nothing
+
+
+expect List.map I8.fromStr ["12", "x"] == [Just 12, Nothing]
+
+
+-- I16.fromStr
+expect I16.fromStr "12" == Just 12
+
+
+expect ("x" |> I16.fromStr) == Nothing
+
+
+expect List.map I16.fromStr ["12", "x"] == [Just 12, Nothing]
+
+
+-- I32.fromStr
+expect I32.fromStr "12" == Just 12
+
+
+expect ("x" |> I32.fromStr) == Nothing
+
+
+expect List.map I32.fromStr ["12", "x"] == [Just 12, Nothing]
+
+
+-- I64.fromStr
+expect I64.fromStr "12" == Just 12
+
+
+expect ("x" |> I64.fromStr) == Nothing
+
+
+expect List.map I64.fromStr ["12", "x"] == [Just 12, Nothing]
+
+
+-- I128.fromStr
+expect I128.fromStr "12" == Just 12
+
+
+expect ("x" |> I128.fromStr) == Nothing
+
+
+expect List.map I128.fromStr ["12", "x"] == [Just 12, Nothing]
+
+
+-- U8.fromStr
+expect U8.fromStr "12" == Just 12
+
+
+expect ("x" |> U8.fromStr) == Nothing
+
+
+expect List.map U8.fromStr ["12", "x"] == [Just 12, Nothing]
+
+
+-- U16.fromStr
+expect U16.fromStr "12" == Just 12
+
+
+expect ("x" |> U16.fromStr) == Nothing
+
+
+expect List.map U16.fromStr ["12", "x"] == [Just 12, Nothing]
+
+
+-- U32.fromStr
+expect U32.fromStr "12" == Just 12
+
+
+expect ("x" |> U32.fromStr) == Nothing
+
+
+expect List.map U32.fromStr ["12", "x"] == [Just 12, Nothing]
+
+
+-- U64.fromStr
+expect U64.fromStr "12" == Just 12
+
+
+expect ("x" |> U64.fromStr) == Nothing
+
+
+expect List.map U64.fromStr ["12", "x"] == [Just 12, Nothing]
+
+
+-- U128.fromStr
+expect U128.fromStr "12" == Just 12
+
+
+expect ("x" |> U128.fromStr) == Nothing
+
+
+expect List.map U128.fromStr ["12", "x"] == [Just 12, Nothing]
+
+
+-- F32.fromStr
+expect F32.fromStr "12" == Just 12
+
+
+expect ("x" |> F32.fromStr) == Nothing
+
+
+expect List.map F32.fromStr ["12", "x"] == [Just 12, Nothing]
+
+
+-- F64.fromStr
+expect F64.fromStr "12" == Just 12
+
+
+expect ("x" |> F64.fromStr) == Nothing
+
+
+expect List.map F64.fromStr ["12", "x"] == [Just 12, Nothing]
+
+
+-- Dec.fromStr
+expect Dec.fromStr "12" == Just 12
+
+
+expect ("x" |> Dec.fromStr) == Nothing
+
+
+expect List.map Dec.fromStr ["12", "x"] == [Just 12, Nothing]
+
+
+-- Maybe.map2
+expect Maybe.map2 add (Just 1) (Just 2) == Just 3
+
+
+expect (Nothing |> Maybe.map2 add (Just 1)) == Nothing
+
+
+expect Maybe.map2 add Nothing (Just 2) == Nothing
+
+
+expect List.map (Maybe.map2 add (Just 1)) [Just 2, Nothing] == [Just 3, Nothing]
+
+
+expect apply3 Maybe.map2 add (Just 1) (Just 2) == Just 3

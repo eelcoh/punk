@@ -211,14 +211,14 @@ toLimit response =
 
         Http.BadStatus_ metadata body ->
             case Dict.get "x-long" metadata.headers of
-                Ok long ->
+                Just long ->
                     Err
                         (Wait
                             (String.fromInt (String.length long))
                             (String.fromInt (String.length body))
                         )
 
-                Err _ ->
+                Nothing ->
                     Err (Wait (headerOf "retry-after" metadata) body)
 
         Http.BadUrl_ url ->
@@ -239,7 +239,7 @@ toLimit response =
 
 headerOf : Str -> Http.Metadata -> Str
 headerOf name metadata =
-    Result.withDefault "?" (Dict.get name metadata.headers)
+    Maybe.withDefault "?" (Dict.get name metadata.headers)
 
 
 limitText : RemoteData Problem Str -> Str

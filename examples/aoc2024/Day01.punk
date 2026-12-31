@@ -59,10 +59,15 @@ parseLine : Str -> Result (U64, U64) _
 parseLine line =
     case line |> Str.splitOn " " |> List.dropIf Str.isEmpty of
         [a, b] ->
-            Ok (try U64.fromStr a, try U64.fromStr b)
+            Ok (try number a, try number b)
 
         _ ->
             Err (BadLine line)
+
+
+number : Str -> Result U64 _
+number text =
+    U64.fromStr text |> Result.fromMaybe (NotANumber text)
 
 
 part1 : List U64 -> List U64 -> U64

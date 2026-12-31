@@ -71,7 +71,7 @@ parse input =
                     |> Str.splitOn "\n"
                     |> try List.mapTry
                         (fn line =
-                            line |> Str.splitOn "," |> List.mapTry U64.fromStr
+                            line |> Str.splitOn "," |> List.mapTry number
                         )
 
             Ok { rules = rules, updates = updates }
@@ -84,10 +84,15 @@ parseRule : Str -> Result (U64, U64) _
 parseRule line =
     case Str.splitOn "|" line of
         [before, after] ->
-            Ok (try U64.fromStr before, try U64.fromStr after)
+            Ok (try number before, try number after)
 
         _ ->
             Err (BadRule line)
+
+
+number : Str -> Result U64 _
+number text =
+    U64.fromStr text |> Result.fromMaybe (NotANumber text)
 
 
 order : Rules -> U64 -> U64 -> Order
@@ -111,7 +116,7 @@ middle : List U64 -> U64
 middle pages =
     pages
         |> List.get (List.len pages // 2)
-        |> Result.withDefault 0
+        |> Maybe.withDefault 0
 
 
 part1 : Rules -> List (List U64) -> U64

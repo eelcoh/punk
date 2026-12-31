@@ -66,6 +66,8 @@ run_compiler() {
     sh test/workspace.sh
     sh test/check-all-errors.sh
     sh test/constraints.sh
+    # `Maybe` where a `Result` is needed (ADR 0037).
+    sh test/maybe.sh
     sh test/fresh-names.sh
     # The arity from the types (#432), with its switch on.
     sh test/infer-arity.sh

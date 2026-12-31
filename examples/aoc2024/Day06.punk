@@ -39,7 +39,7 @@ solve! input =
         Grid.parse input
 
     case Grid.find '^' grid of
-        Ok start ->
+        Just start ->
             guard =
                 { pos = start, dir = { row = -1, col = 0 } }
 
@@ -49,7 +49,7 @@ solve! input =
             Stdout.line! "Part 1: ${U64.toStr (Set.len visited)}"
             Stdout.line! "Part 2: ${U64.toStr (part2 grid guard visited)}"
 
-        Err _ ->
+        Nothing ->
             Stdout.line! "no guard on the map"
 
 

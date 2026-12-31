@@ -1792,6 +1792,8 @@ pub const Parser = struct {
 
     pub fn opInfo(text: []const u8) ?OpInfo {
         const table = .{
+            // `??` is not an operator of punk: it is here so that the parser
+            // gets to it, and says what to write (`parseExprBp`).
             .{ "|>", 0, false },  .{ "<|", 0, true },
             .{ "??", 1, false },  .{ "||", 2, true },
             .{ "..=", 5, false }, .{ "..<", 5, false },
@@ -1826,6 +1828,7 @@ pub const Parser = struct {
         while (p.binopHere()) |info| {
             if (info.prec < min_prec) break;
             const op_tok = p.advance();
+            if (std.mem.eql(u8, op_tok.text, "??")) return p.errAt(op_tok, "punk has no '??': give the default with 'Maybe.withDefault', as in 'settings.port |> Maybe.withDefault 8080' ('Result.withDefault' for a Result)", .{});
             const rhs = try p.parseExprBp(if (info.right) info.prec else info.prec + 1);
             lhs = try p.makeBinop(op_tok.text, lhs, rhs);
         }
@@ -4979,6 +4982,7 @@ pub const Emitter = struct {
         const groups = e.typedGroups(call.node orelse node);
         const f_ident = if (func.* == .paren and func.paren.* == .ident) func.paren else func;
         if (f_ident.* == .ident) try e.checkSecretFromText(f_ident.ident);
+        try e.checkResultCall(f_ident, args);
         if (f_ident.* == .ident and e.isSqlQuery(f_ident.ident)) try e.checkSqlLiteral(f_ident.ident, args);
         if (f_ident.* == .ident) if (e.mongoName(f_ident.ident)) |m| try e.checkMongoName(f_ident.ident, m, args);
         if (f_ident.* == .ident) try e.checkMongoStage(f_ident.ident, args);
@@ -5055,6 +5059,72 @@ pub const Emitter = struct {
             try e.nl();
             try e.w("}");
         }
+    }
+
+    /// The name of the function when `x` is a call of a builtin that returned
+    /// a `Result` before ADR 0037 and returns a `Maybe` now (`List.get 0 xs`),
+    /// with `missing` arguments fewer than it takes.
+    fn maybeCall(e: *Emitter, x_in: *const Expr, missing: usize) Error!?[]const u8 {
+        var x = x_in;
+        while (x.* == .paren) x = x.paren;
+        if (x.* != .app) return null;
+        var func: *const Expr = x.app.func;
+        while (func.* == .paren) func = func.paren;
+        if (func.* != .ident) return null;
+        const h = try e.helperFor(func, func.ident) orelse return null;
+        if (x.app.args.len + missing != h.arity or !elm.returnsMaybe(try snakeQualified(e.a, func.ident))) return null;
+        return func.ident;
+    }
+
+    /// P604: `x` is used as a `Result`, so it can't be the call of a
+    /// builtin that returns a `Maybe`. Roc would only see types that don't
+    /// fit; this says which function changed. A result that has a name first
+    /// (`found = List.get 0 xs`) is Roc's to report.
+    fn checkNotMaybe(e: *Emitter, x: *const Expr, missing: usize) Error!void {
+        const name = try e.maybeCall(x, missing) orelse return;
+        return e.errAtRule(name, .maybe_as_result, try std.fmt.allocPrint(e.a, "'{s}' returns a 'Maybe' since {s}: use 'Just' and 'Nothing' instead of 'Ok' and 'Err', and the functions of 'Maybe' instead of those of 'Result' ('Result.fromMaybe' makes a 'Result' of it)", .{ name, elm.maybe_since }));
+    }
+
+    /// `checkNotMaybe` for what a function of `Result` takes as a `Result`:
+    /// its last argument, and for `Result.map2` the two after the function.
+    fn checkResultCall(e: *Emitter, func: *const Expr, args: []const *Expr) Error!void {
+        if (func.* != .ident) return;
+        const name = func.ident;
+        const member = if (std.mem.startsWith(u8, name, "Result.")) name["Result.".len..] else return;
+        if (std.mem.eql(u8, member, "fromMaybe")) return;
+        const s = try e.symbolOf(func, name);
+        if (s.kind != .builtin and s.kind != .helper) return;
+        const n = s.arity orelse return;
+        if (std.mem.eql(u8, member, "map2") and args.len > 1) try e.checkNotMaybe(args[1], 0);
+        if (n > 0 and args.len >= n) try e.checkNotMaybe(args[n - 1], 0);
+    }
+
+    /// `checkNotMaybe` for a value that `pat` matches with `Ok` or `Err`, also
+    /// in a tuple (`case ( List.get 0 a, List.get 0 b ) of ( Ok x, Ok y )`).
+    fn checkPatternOf(e: *Emitter, pat: *const Pattern, x_in: *const Expr) Error!void {
+        var x = x_in;
+        while (x.* == .paren) x = x.paren;
+        switch (pat.*) {
+            .tag => |tg| if (isResultTag(tg.name)) try e.checkNotMaybe(x, 0),
+            .as_ => |as| try e.checkPatternOf(as.pat, x),
+            .tuple => |ps| if (x.* == .tuple and x.tuple.len == ps.len) {
+                for (ps, x.tuple) |p, part| try e.checkPatternOf(p, part);
+            },
+            else => {},
+        }
+    }
+
+    fn isResultTag(tag: ?[]const u8) bool {
+        const name = tag orelse return false;
+        return std.mem.eql(u8, name, "Ok") or std.mem.eql(u8, name, "Err");
+    }
+
+    /// The tag of a value written with one: `Ok 3`, `(Err NotFound)`.
+    fn tagHead(x_in: *const Expr) ?[]const u8 {
+        var x = x_in;
+        while (x.* == .paren) x = x.paren;
+        if (x.* == .app) x = x.app.func;
+        return if (x.* == .upper) x.upper else null;
     }
 
     pub fn newExpr(e: *Emitter, v: Expr) Error!*Expr {
@@ -5342,6 +5412,14 @@ pub const Emitter = struct {
             .app => |app| try e.emitCall(x, app.func, app.args),
             .binop => |b| {
                 try e.checkStringOrderOp(b.op, b.lhs, b.rhs);
+                if (std.mem.eql(u8, b.op, "==") or std.mem.eql(u8, b.op, "/=") or std.mem.eql(u8, b.op, "!=")) {
+                    // `xs |> List.get 0 == Ok 1` too: `==` binds more
+                    // tightly than `|>`, so the list is not here yet.
+                    for ([_]usize{ 0, 1 }) |missing| {
+                        if (isResultTag(tagHead(b.rhs))) try e.checkNotMaybe(b.lhs, missing);
+                        if (isResultTag(tagHead(b.lhs))) try e.checkNotMaybe(b.rhs, missing);
+                    }
+                }
                 const info = Parser.opInfo(b.op).?;
                 // `a // b` is `punk__int_div(a, b)` (see numbers.zig).
                 if (numbers.operator(b.op)) |h| {
@@ -5378,6 +5456,7 @@ pub const Emitter = struct {
                 try e.emitAtomic(inner);
             },
             .try_ => |inner| {
+                if (try e.maybeCall(inner, 0)) |name| return e.errAtRule(name, .maybe_as_result, try std.fmt.allocPrint(e.a, "'{s}' returns a 'Maybe' since {s}, and 'try' takes a 'Result': say what went wrong when there is nothing, as in 'try ({s} ... |> Result.fromMaybe NotThere)'", .{ name, elm.maybe_since, name }));
                 try e.emitAtomic(inner);
                 try e.w("?");
             },
@@ -5426,6 +5505,7 @@ pub const Emitter = struct {
                 try e.w("}");
             },
             .case => |c| {
+                for (c.arms) |arm| for (arm.pats) |pat| try e.checkPatternOf(pat, c.subject);
                 try e.w("match ");
                 try e.emitExpr(c.subject);
                 try e.w(" {");

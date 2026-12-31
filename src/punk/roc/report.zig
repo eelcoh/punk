@@ -42,8 +42,15 @@ pub fn remapReport(report: *Report) Allocator.Error!void {
     // Detect Roc static-dispatch / where-clause reports before `camel`
     // renames method names (`is_lt` -> `isLt`).
     const constraint_info = detectConstraintReport(report);
+    const try_on_maybe = isTryOnMaybe(report);
     try remapDocument(&report.headline);
     try remapDocument(&report.document);
+    if (try_on_maybe) {
+        const replacement = try tryOnMaybeReport(report);
+        report.deinit();
+        report.* = replacement;
+        return;
+    }
     if (constraint_info) |info| {
         if (try rewriteConstraintReport(report, info)) |replacement| {
             report.deinit();
@@ -434,6 +441,33 @@ fn addSyntaxErrorSource(report: *Report, path: []const u8, line: []const u8, col
         .filename = path,
     }, &.{.{ .start_line = shown_line, .start_column = c, .end_line = shown_line, .end_column = c + 1, .annotation = .error_highlight }});
     return true;
+}
+
+/// Whether `report` is Roc's error about `x?` where `x` is a `Maybe`: punk's
+/// `try` on a value that may be absent (ADR 0037).
+fn isTryOnMaybe(report: *const Report) bool {
+    if (!docContainsText(&report.headline, "expects a") and !docContainsText(&report.document, "expects a")) return false;
+    const about_try = docContainsText(&report.headline, "operator expects a") or docContainsText(&report.document, "operator expects a");
+    if (!about_try) return false;
+    const code = (firstCodeBlock(report.allocator, &report.document) catch return false) orelse return false;
+    defer report.allocator.free(code);
+    return std.mem.find(u8, code, "Just(") != null and std.mem.find(u8, code, "Nothing") != null;
+}
+
+/// The report for `try` on a `Maybe`, in punk's words.
+fn tryOnMaybeReport(report: *const Report) Allocator.Error!Report {
+    var out = try Report.init(report.allocator, report.title, "", report.severity);
+    errdefer out.deinit();
+    out.file = if (report.file) |f| try out.addOwnedString(f) else null;
+    try out.headline.addReflowingTextWithBackticks("`try` takes a `Result`, but this is a `Maybe`.");
+    _ = try copyFirstSourceHighlight(&out.document, &report.document);
+    try out.document.addLineBreaks(2);
+    try out.document.addReflowingTextWithBackticks("Say what went wrong when there is nothing, with `Result.fromMaybe`:");
+    try out.document.addLineBreaks(2);
+    try out.document.addCodeBlock("try (List.head lines |> Result.fromMaybe EmptyOrder)");
+    try out.document.addLineBreaks(2);
+    try out.document.addReflowingTextWithBackticks("In a function that returns a `Maybe` itself, use `Maybe.andThen` or `case`.");
+    return out;
 }
 
 const ConstraintKind = enum { equatable, comparable, number };

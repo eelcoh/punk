@@ -67,6 +67,19 @@ pub const source =
     \\concat : List (List a) -> List a
     \\concatMap : (a -> List b) -> List a -> List b
     \\joinMap : List a -> (a -> List b) -> List b
+    \\first : List a -> Maybe a
+    \\last : List a -> Maybe a
+    \\min : List comparable -> Maybe comparable
+    \\max : List comparable -> Maybe comparable
+    \\get : U64 -> List a -> Maybe a
+    \\subscript : U64 -> List a -> Maybe a
+    \\getWrap : U64 -> List a -> Maybe a
+    \\findFirst : (a -> Bool) -> List a -> Maybe a
+    \\findLast : (a -> Bool) -> List a -> Maybe a
+    \\findFirstIndex : (a -> Bool) -> List a -> Maybe U64
+    \\findLastIndex : (a -> Bool) -> List a -> Maybe U64
+    \\splitFirst : equatable -> List equatable -> Maybe { before : List equatable, after : List equatable }
+    \\splitLast : equatable -> List equatable -> Maybe { before : List equatable, after : List equatable }
     \\head : List a -> Maybe a
     \\tail : List a -> Maybe (List a)
     \\take : Int -> List a -> List a
@@ -88,6 +101,9 @@ pub const source =
     \\-- module Dict
     \\filter : (k -> v -> Bool) -> Dict k v -> Dict k v
     \\keepIf : (( k, v ) -> Bool) -> Dict k v -> Dict k v
+    \\get : equatable -> Dict equatable v -> Maybe v
+    \\subscript : equatable -> Dict equatable v -> Maybe v
+    \\update : equatable -> (Maybe v -> Maybe v) -> Dict equatable v -> Dict equatable v
     \\iter : Dict k v -> Iter ( k, v )
     \\fromIter : Iter ( k, v ) -> Dict k v
     \\
@@ -109,10 +125,10 @@ pub const source =
     \\keepIf : (a -> Bool) -> Iter a -> Iter a
     \\dropIf : (a -> Bool) -> Iter a -> Iter a
     \\sum : Iter number -> number
-    \\product : Iter number -> Result number e
-    \\min : Iter comparable -> Result comparable e
-    \\max : Iter comparable -> Result comparable e
-    \\lenIfKnown : Iter a -> Result U64 e
+    \\product : Iter number -> Maybe number
+    \\min : Iter comparable -> Maybe comparable
+    \\max : Iter comparable -> Maybe comparable
+    \\lenIfKnown : Iter a -> Maybe U64
     \\take : Int -> Iter a -> Iter a
     \\takeFirst : U64 -> Iter a -> Iter a
     \\dropFirst : U64 -> Iter a -> Iter a
@@ -163,6 +179,51 @@ pub const source =
     \\dropSuffix : Str -> Str -> Str
     \\countUtf8Bytes : Str -> U64
     \\inspect : a -> Str
+    \\splitFirst : Str -> Str -> Maybe { before : Str, after : Str }
+    \\splitLast : Str -> Str -> Maybe { before : Str, after : Str }
+    \\dropPrefixCaselessAscii : Str -> Str -> Maybe Str
+    \\
+    \\-- module I8
+    \\fromStr : Str -> Maybe I8
+    \\
+    \\-- module I16
+    \\fromStr : Str -> Maybe I16
+    \\
+    \\-- module I32
+    \\fromStr : Str -> Maybe I32
+    \\
+    \\-- module I64
+    \\fromStr : Str -> Maybe Int
+    \\
+    \\-- module I128
+    \\fromStr : Str -> Maybe I128
+    \\
+    \\-- module U8
+    \\fromStr : Str -> Maybe U8
+    \\
+    \\-- module U16
+    \\fromStr : Str -> Maybe U16
+    \\
+    \\-- module U32
+    \\fromStr : Str -> Maybe U32
+    \\
+    \\-- module U64
+    \\fromStr : Str -> Maybe U64
+    \\
+    \\-- module U128
+    \\fromStr : Str -> Maybe U128
+    \\
+    \\-- module F32
+    \\fromStr : Str -> Maybe F32
+    \\
+    \\-- module F64
+    \\fromStr : Str -> Maybe Float
+    \\
+    \\-- module Dec
+    \\fromStr : Str -> Maybe Dec
+    \\
+    \\-- module Range
+    \\lenIfKnown : Range a -> Maybe U64
     \\
     \\-- module Maybe
     \\map : (a -> b) -> Maybe a -> Maybe b

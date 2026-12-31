@@ -15,4 +15,4 @@ nameFromArgs args =
             name
 
         _ ->
-            args |> List.first |> Result.withDefault "world"
+            args |> List.head |> Maybe.withDefault "world"

@@ -35,7 +35,7 @@ parseReport : Str -> List I64
 parseReport line =
     line
         |> Str.splitOn " "
-        |> List.keepOks I64.fromStr
+        |> List.filterMap I64.fromStr
 
 
 isSafe : List I64 -> Bool

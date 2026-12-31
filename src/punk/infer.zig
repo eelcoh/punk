@@ -1624,11 +1624,6 @@ pub const Checker = struct {
             try c.unifyOrReport(l, r, "both sides of ++ have one type", .{});
             return l;
         }
-        if (eql(u8, op, "??")) {
-            // `maybe ?? default`
-            try c.unifyOrReport(try c.con("Maybe", &.{r}), l, "?? takes a Maybe and its default", .{});
-            return r;
-        }
         if (eql(u8, op, "..=") or eql(u8, op, "..<")) {
             try c.unifyOrReport(l, r, "both ends of a range have one type", .{});
             return c.con("Range", &.{l});

@@ -66,6 +66,11 @@ pub fn helperByName(name: []const u8) ?elm.Helper {
     return null;
 }
 
+/// The names of the number functions (`Int.checked_add`), for tests.
+pub fn helperNames() [2][]const []const u8 {
+    return .{ named_helpers.keys(), width_helpers.keys() };
+}
+
 /// Every helper defined in this file (operators, named, and width helpers),
 /// for tests that check helper templates.
 pub fn ownHelpers() struct { []const elm.Helper, []const elm.Helper, []const elm.Helper } {

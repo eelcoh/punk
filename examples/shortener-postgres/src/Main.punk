@@ -203,7 +203,7 @@ idChars n left chars =
         char =
             alphabet
                 |> List.get (n % 62)
-                |> Result.withDefault '0'
+                |> Maybe.withDefault '0'
 
         idChars (n // 62) (left - 1) (List.append char chars)
 

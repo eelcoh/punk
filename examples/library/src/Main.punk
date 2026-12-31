@@ -364,7 +364,7 @@ matches query b =
         String.toLower "${b.title} ${b.author} ${b.series}"
 
     case Str.splitFirst ":" query of
-        Ok parts ->
+        Just parts ->
             term =
                 String.trimLeft parts.after
 
@@ -381,7 +381,7 @@ matches query b =
                 _ ->
                     String.contains query everything
 
-        Err _ ->
+        Nothing ->
             String.contains query everything
 
 

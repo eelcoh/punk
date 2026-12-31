@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
@@ -13,14 +12,12 @@ const punk = compiler.includes(sep) ? resolve(compiler) : compiler;
 const artifacts = new URL("../../../zig-out/browser/", import.meta.url);
 const fixture = file => readFile(new URL(file, import.meta.url), "utf8");
 
-// The encoder and value modules shipped in punk-lang v0.1.8.
-const jsonDigests = {
-  "Encode.punk": "b404a9822ac03d1661e63dc29ce1c3fd48435520bcc7a9813c8c1e9975abf83d",
-  "Value.punk": "8ed99f19c3097459a96f13a0d272807a1458d2db19c27553e18f17a15b2b97ea",
-};
-for (const [file, digest] of Object.entries(jsonDigests)) {
-  const bytes = await readFile(new URL(file, artifacts));
-  assert.equal(createHash("sha256").update(bytes).digest("hex"), digest, `${file} must come from punk-lang v0.1.8`);
+// The runner embeds the JSON modules of this checkout.
+const jsonModules = ["Encode.punk", "Value.punk"];
+for (const file of jsonModules) {
+  const [built, source] = await Promise.all([artifacts, new URL("../../../packages/json/", import.meta.url)]
+    .map(folder => readFile(new URL(file, folder), "utf8")));
+  assert.equal(built, source, `${file} must be the one of packages/json: run zig build browser-runner again`);
 }
 
 const started = performance.now();
@@ -94,7 +91,7 @@ assert.deepEqual(browserCounts, [1, 2, 0]);
 
 const work = await realpath(await mkdtemp(join(tmpdir(), "punk-browser-parity-")));
 try {
-  for (const file of Object.keys(jsonDigests)) {
+  for (const file of jsonModules) {
     await cp(new URL(file, artifacts), join(work, file));
   }
 

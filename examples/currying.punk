@@ -108,7 +108,7 @@ main! _ =
     parsed =
         ["1", "2", "x"]
             |> List.map I64.fromStr
-            |> List.map (Result.withDefault 0)
+            |> List.map (Maybe.withDefault 0)
 
     Stdout.line! "parsed: ${Str.inspect parsed}"
 

@@ -12,6 +12,7 @@ currying.punk
 elm.punk
 fold.punk
 int-widths.punk
+maybe.punk
 numbers.punk
 strings.punk
 

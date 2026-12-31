@@ -164,11 +164,11 @@ int =
         (fn v =
             case v of
                 JNumber text ->
-                    case I64.fromStr text of
-                        Ok n ->
+                    case String.toInt text of
+                        Just n ->
                             Ok n
 
-                        Err _ ->
+                        Nothing ->
                             Err (Failure "Expecting an INT" v)
 
                 _ ->
@@ -185,11 +185,13 @@ dec =
         (fn v =
             case v of
                 JNumber text ->
-                    case Dec.fromStr text of
-                        Ok x ->
+                    -- As a list: `Dec.fromStr` gives a `Maybe` since punk
+                    -- v0.1.13, and this works before that too.
+                    case List.filterMap Dec.fromStr [text] of
+                        [x] ->
                             Ok x
 
-                        Err _ ->
+                        _ ->
                             Err (Failure "Expecting a DECIMAL" v)
 
                 _ ->
@@ -203,11 +205,13 @@ float =
         (fn v =
             case v of
                 JNumber text ->
-                    case F64.fromStr text of
-                        Ok x ->
+                    -- As a list: `F64.fromStr` gives a `Maybe` since punk
+                    -- v0.1.13, and this works before that too.
+                    case List.filterMap F64.fromStr [text] of
+                        [x] ->
                             Ok x
 
-                        Err _ ->
+                        _ ->
                             Err (Failure "Expecting a FLOAT" v)
 
                 _ ->
@@ -352,11 +356,11 @@ index i (Decoder run) =
                         Err (Failure "Expecting a LONGER array, with an element at index ${String.fromInt i}" v)
 
                     else
-                        case List.get (fromInt i) items of
-                            Ok item ->
+                        case List.dropFirst (fromInt i) items of
+                            [item, ..] ->
                                 Result.mapError (fn e = Index i e) (run item)
 
-                            Err _ ->
+                            _ ->
                                 Err (Failure "Expecting a LONGER array, with an element at index ${String.fromInt i}" v)
 
                 _ ->

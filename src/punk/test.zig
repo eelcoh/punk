@@ -551,7 +551,7 @@ test "comments, headers, effects, try" {
         \\-}
         \\main! args =
         \\    -- greet everyone
-        \\    name = try List.first args
+        \\    name = try Str.fromUtf8 args
         \\    Stdout.line! "Hello, ${name}!"
         \\    Ok {}
     ,
@@ -562,7 +562,7 @@ test "comments, headers, effects, try" {
         \\## Says hello.
         \\main! = |args| {
         \\    # greet everyone
-        \\    name = List.first(args)?
+        \\    name = Str.from_utf8(args)?
         \\    Stdout.line!("Hello, ${name}!")
         \\    Ok({})
         \\}
@@ -573,11 +573,11 @@ test "comments, headers, effects, try" {
 test "try binds to the whole call" {
     try check(
         \\f a =
-        \\    x = try U64.fromStr a
+        \\    x = try I64.toU64Try a
         \\    Ok x
     ,
         \\f = |a| {
-        \\    x = U64.from_str(a)?
+        \\    x = I64.to_u64_try(a)?
         \\    Ok(x)
         \\}
         \\
@@ -729,7 +729,7 @@ test "builtins take the value they work on last" {
         \\c = Str.joinWith ", " names
         \\d = List.fold (fn x acc = acc + x) 0 xs
         \\e = List.map2 (fn x y = x + y) xs ys
-        \\f = Result.withDefault 0 (U64.fromStr s)
+        \\f = Result.withDefault 0 (I64.toU64Try s)
         \\g = Result.map double r
         \\h = Dict.insert key value dict
         \\i = U64.pow 10 digits
@@ -739,7 +739,7 @@ test "builtins take the value they work on last" {
         \\c = Str.join_with(names, ", ")
         \\d = List.fold(xs, 0, |acc, x| acc + x)
         \\e = List.map2(xs, ys, |x, y| x + y)
-        \\f = Try.ok_or(U64.from_str(s), 0)
+        \\f = Try.ok_or(I64.to_u64_try(s), 0)
         \\g = Try.map_ok(r, double)
         \\h = Dict.insert(dict, key, value)
         \\i = U64.pow(10, digits)
@@ -2177,8 +2177,8 @@ test "fmt: indentation, spaces and blank lines" {
         \\      ys = xs |> List.map (fn x->x*2)   |>   List.keepIf (fn x = x>2)
         \\      names = List.map .a [r]
         \\      case List.first ys of
-        \\          Ok v ->   Stdout.line! "${I64.toStr (v + total xs + r.b)}"
-        \\          Err _ -> Stdout.line! "none"   
+        \\          Just v ->   Stdout.line! "${I64.toStr (v + total xs + r.b)}"
+        \\          Nothing -> Stdout.line! "none"   
     ,
         \\app [main!] { pf: platform "../platform/main.roc" }
         \\
@@ -2207,10 +2207,10 @@ test "fmt: indentation, spaces and blank lines" {
         \\        List.map .a [r]
         \\
         \\    case List.first ys of
-        \\        Ok v ->
+        \\        Just v ->
         \\            Stdout.line! "${I64.toStr (v + total xs + r.b)}"
         \\
-        \\        Err _ ->
+        \\        Nothing ->
         \\            Stdout.line! "none"
         \\
     );
@@ -4243,6 +4243,7 @@ test {
     _ = @import("repl.zig");
     _ = @import("repl_cli.zig");
     _ = @import("stdlib.zig");
+    _ = @import("absence_test.zig");
 }
 
 // Fixes (`Diagnostic.fix`, given by `punk check --json`): the error has the
@@ -8922,5 +8923,58 @@ test "the expects of another project are left out under `punk test` (#580)" {
         defer std.testing.allocator.free(roc);
         try std.testing.expect(std.mem.find(u8, roc, "points = ") != null);
         try std.testing.expectEqual(leave_out, std.mem.find(u8, roc, "expect") == null);
+    }
+}
+
+test "?? is refused with what to write instead (ADR 0037)" {
+    try checkError("f port = port ?? 8080\n", 1, "Maybe.withDefault");
+    // At its own place, also on a continuation line.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var diag: punk.Diagnostic = .{};
+    try std.testing.expectError(error.ParseError, punk.translate(arena.allocator(), "f port =\n    port\n        ?? 8080\n", &diag));
+    try std.testing.expectEqual(@as(u32, 3), diag.line);
+    try std.testing.expectEqual(@as(u32, 9), diag.col);
+    try std.testing.expect(diag.fix == null);
+}
+
+test "P604: a builtin that returns a Maybe now is not used as a Result (ADR 0037)" {
+    const wants = "'List.get' returns a 'Maybe' since v0.1.13: use 'Just' and 'Nothing'";
+    // Matched, also in a tuple.
+    try checkWithError("f xs =\n    case List.get 0 xs of\n        Ok x ->\n            x\n\n        Err _ ->\n            0\n", 2, wants);
+    try checkWithError("f xs =\n    case (xs |> List.get 0) of\n        Err _ ->\n            0\n\n        _ ->\n            1\n", 2, wants);
+    try checkWithError("f xs =\n    case (1, List.get 0 xs) of\n        (_, Ok x) ->\n            x\n\n        _ ->\n            0\n", 2, wants);
+    // Given to a function of Result, also in a pipeline.
+    try checkWithError("f xs = Result.withDefault 0 (List.get 0 xs)\n", 1, wants);
+    try checkWithError("f xs =\n    xs\n        |> List.get 0\n        |> Result.map (fn n = n + 1)\n", 3, wants);
+    try checkWithError("f xs = Result.andThen g (List.get 0 xs)\n\ng x = Ok x\n", 1, wants);
+    try checkWithError("f xs = Result.map2 g (List.get 0 xs) (Ok 1)\n\ng x y = x + y\n", 1, wants);
+    try checkWithError("f d = Result.withDefault 0 (Dict.get \"a\" d)\n", 1, "'Dict.get' returns a 'Maybe'");
+    try checkWithError("f s = Result.withDefault 0 (U64.fromStr s)\n", 1, "'U64.fromStr' returns a 'Maybe'");
+    // Compared with one.
+    try checkWithError("expect List.get 0 [ 1 ] == Ok 1\n", 1, wants);
+    try checkWithError("expect [ 1 ] |> List.get 0 == Ok 1\n", 1, wants);
+    try checkWithError("expect Err OutOfBounds /= List.get 0 [ 1 ]\n", 1, wants);
+    // After try.
+    try checkWithError("f xs =\n    x = try (List.get 0 xs)\n    Ok x\n", 2, "Result.fromMaybe");
+}
+
+test "P604 leaves other results alone" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{
+        "f xs =\n    case List.get 0 xs of\n        Just (Ok x) ->\n            x\n\n        _ ->\n            0\n",
+        "f xs = List.get 0 xs |> Result.fromMaybe Gone |> Result.withDefault 0\n",
+        "f xs = Result.withDefault (List.get 0 xs) (Ok Nothing)\n",
+        "f xs =\n    case List.set 0 1 xs of\n        Ok ys ->\n            ys\n\n        Err _ ->\n            xs\n",
+        "f xs = Result.map2 g (Ok 1) (Ok 2)\n\ng x y = x\n",
+    }) |src| {
+        var diag: punk.Diagnostic = .{};
+        const resolver = punk.Resolver{ .ctx = @ptrCast(@constCast(&files)), .load = testLoad };
+        _ = punk.translateWith(a, src, &diag, resolver) catch {
+            std.debug.print("{s}: {s}\n", .{ src, diag.message });
+            return error.TestUnexpectedResult;
+        };
     }
 }

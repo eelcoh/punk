@@ -8,11 +8,10 @@ result alongside the mdBook tutorial.
 
 With a published punk-lang release, mdBook 0.4.52, Node.js, Python 3.9 or
 later, and the Zig version in `build.zig.zon`, run from the repository root.
-The browser runner takes its JSON sources from the installed v0.1.8 release.
+The browser runner takes its JSON sources from `packages/json`.
 
 ```sh
-zig build browser-runner -Doptimize=ReleaseSmall \
-    -Dbrowser-json-source="$HOME/.punk/versions/v0.1.8/packages/json"
+zig build browser-runner -Doptimize=ReleaseSmall
 PUNK="$(command -v punk)" zig build browser-counter
 sh docs/site/build.sh
 python3 -m http.server --bind 127.0.0.1 --directory docs/tutorial/book

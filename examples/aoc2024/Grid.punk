@@ -28,8 +28,8 @@ at grid { row, col } =
     else
         grid
             |> List.get (I64.toU64Wrap row)
-            |> Result.andThen (List.get (I64.toU64Wrap col))
-            |> Result.withDefault ' '
+            |> Maybe.andThen (List.get (I64.toU64Wrap col))
+            |> Maybe.withDefault ' '
 
 
 -- Every point of the grid, row by row
@@ -48,7 +48,7 @@ points grid =
 
 
 -- The first point that holds `char`
-find : U8 -> Grid -> Result Point _
+find : U8 -> Grid -> Maybe Point
 find char grid =
     grid
         |> points

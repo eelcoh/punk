@@ -264,7 +264,7 @@ fn startup_rejects_invalid_query_ir_without_applying_grants() {
         assert_eq!(
             error.problems,
             [
-                "capabilities.json: database (P0502): postgres_query_ir[1]: unsupported query IR version 2; expected 1"
+                "capabilities.json: database (P0502): postgres_query_ir[1]: unsupported query IR version 2 without matching postgres_keys metadata"
             ],
             "manifest_first={manifest_first}"
         );

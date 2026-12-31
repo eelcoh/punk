@@ -156,3 +156,37 @@ libraries), so changes elsewhere in the repository do not invalidate the server
 image's build cache. When the server starts depending on another library under
 `libs/`, add a `COPY libs/<name> ./libs/<name>` line to its Dockerfile.
 
+
+## A Rust host in the same repository
+
+A mixed punk-lang repository can keep its existing Rust host outside the
+punk app. For `apps/ui`, write:
+
+```toml
+[app]
+platform = "tui"
+host = "ui-host"
+```
+
+This selects `rust/ui-host/Cargo.toml`. A path with `/`, such as
+`../../rust/ui-host`, is relative to the app's manifest. The crate must
+remain inside the workspace after resolving symlinks. Missing or escaping
+hosts are errors; they never select `.punk/host` instead. Selecting a host
+changes no capability grants.
+
+Use a Cargo workspace at `rust/Cargo.toml`, with host crates outside
+`rust/apps/` because ambit forbids build scripts on app crates. A host based
+on the current generated `build.rs` accepts `PUNK_APP_DIR` for its member.
+Set it for direct Cargo builds in `rust/.cargo/config.toml`:
+
+```toml
+[env]
+PUNK_APP_DIR = { value = "../apps/ui", relative = true }
+```
+
+Then `cd apps/ui && punk build` and
+`cd rust && cargo build --manifest-path ui-host/Cargo.toml` compile the same
+app and check the same workspace release pin. `punk build` also passes the
+absolute entry point and capability record to Cargo. When moving a
+previously generated `.punk/host`, update its build script, correct relative
+Cargo dependency paths and put its pinned Rust toolchain in `rust/`.

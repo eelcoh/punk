@@ -603,6 +603,9 @@ pub const Manifest = struct {
     /// (Settings, main)`) and has no `app` header.
     platform: ?[]const u8 = null,
     main: ?[]const u8 = null,
+    /// Existing Rust host crate (ADR 0032), resolved by the workspace.
+    host: ?[]const u8 = null,
+    host_line: u32 = 0,
     /// `[app] opt`: how `punk build` optimizes a text module, "speed" (the
     /// default) or "size" (#437).
     opt: ?[]const u8 = null,
@@ -813,14 +816,18 @@ pub fn parseManifestWith(a: Allocator, src: []const u8, problem: *toml.Problem, 
                 m.member_punk_line = en.line;
                 continue;
             }
-            const field: ?*?[]const u8 = if (std.mem.eql(u8, en.key, "name")) &m.name else if (std.mem.eql(u8, en.key, "platform")) &m.platform else if (std.mem.eql(u8, en.key, "main")) &m.main else if (std.mem.eql(u8, en.key, "opt")) &m.opt else null;
-            const f = field orelse return invalid(problem, en.line, try std.fmt.allocPrint(a, "[app] has no '{s}'; it has name, platform, main and opt", .{en.key}));
+            const field: ?*?[]const u8 = if (std.mem.eql(u8, en.key, "name")) &m.name else if (std.mem.eql(u8, en.key, "platform")) &m.platform else if (std.mem.eql(u8, en.key, "main")) &m.main else if (std.mem.eql(u8, en.key, "opt")) &m.opt else if (std.mem.eql(u8, en.key, "host")) &m.host else null;
+            const f = field orelse return invalid(problem, en.line, try std.fmt.allocPrint(a, "[app] has no '{s}'; it has name, platform, main, opt and host", .{en.key}));
             if (v != .text or v.text.len == 0) return wrongKind(a, problem, en, "a text");
             if (f == &m.opt and !isOptLevel(v.text)) {
                 return invalid(problem, en.line, try std.fmt.allocPrint(a, "opt is \"speed\" or \"size\", not \"{s}\"", .{v.text}));
             }
             if (f == &m.main and (!std.mem.endsWith(u8, v.text, ".punk") or !isProjectPath(v.text))) {
                 return invalid(problem, en.line, "main must be a .punk path relative to the project, such as \"src/Main.punk\"");
+            }
+            if (f == &m.host) {
+                if (!opts.in_workspace) return invalid(problem, en.line, "[app].host requires a workspace");
+                m.host_line = en.line;
             }
             f.* = v.text;
         } else if (std.mem.eql(u8, en.table, "package")) {

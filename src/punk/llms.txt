@@ -707,6 +707,19 @@ Contract = "contract"      # libs/contract: import Contract.Prediction as Predic
   change shows in the review of each server that uses it. At the root
   `punk check --schema` does this for every app that keeps a record.
 
+For a mixed Rust repository, a server or tui member can set
+`[app] host = "ui-host"` to select `rust/ui-host/Cargo.toml` in its workspace.
+A host value containing `/` resolves from the member manifest, such as
+`"../../rust/ui-host"`. Symlinks are resolved before checking that the crate
+stays inside the workspace (P801). A bad explicit host never falls back to
+the generated host and grants no capabilities. Without `host`, `.punk/host`
+and the legacy lookup work as before. `punk build` passes `PUNK_APP_DIR`,
+`PUNK_ENTRY` and `PUNK_CAPABILITIES` to the host build independently of its
+Cargo directory. For direct Cargo builds of a host using the current
+generated build script, set `PUNK_APP_DIR` to the member root; the enclosing
+workspace's release pin is checked there too. Keep build scripts outside
+`rust/apps/`; see the workspace skill for a Cargo configuration example.
+
 ## Differences from Elm
 
 | Elm | punk |

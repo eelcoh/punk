@@ -75,6 +75,33 @@ The new folder has its own `AGENTS.md`, `README.md` and `.claude/skills/`;
 delete those that the root has already. A new server (`punk new server`) gets a
 workspace-context `Dockerfile` and uses the root `.dockerignore`.
 
+## Use an existing Rust host
+
+For an embedded TUI or a server, `[app] host = "ui-host"` selects
+`rust/ui-host/Cargo.toml`. A value containing `/` resolves from the member:
+`host = "../../rust/ui-host"`. The crate must stay inside the workspace,
+even through symlinks. An invalid explicit host is an error, and selecting a
+host adds no capabilities. Leave `host` out to use `.punk/host` as before.
+
+Keep one Cargo workspace in `rust/Cargo.toml`. Put host build scripts in
+`rust/ui-host`, outside `rust/apps/` (ambit forbids app build scripts).
+`punk build` passes the member root, entry point and capability record to
+Cargo. An existing host based on the generated `build.rs` uses
+`PUNK_APP_DIR` to locate the member when built directly with Cargo. For
+`apps/ui`, configure `rust/.cargo/config.toml`:
+
+```toml
+[env]
+PUNK_APP_DIR = { value = "../apps/ui", relative = true }
+```
+
+Then `cd apps/ui && punk build` and
+`cd rust && cargo build --manifest-path ui-host/Cargo.toml` use the same
+member and root release pin. Update the host's generated build script when
+moving an older `.punk/host`; it must support `PUNK_APP_DIR`. Adjust any
+relative Cargo dependency paths for the new host location. Put the pinned
+Rust toolchain in `rust/` so both invocations select it.
+
 ## Build a container
 
 Build a workspace server image from the workspace root:

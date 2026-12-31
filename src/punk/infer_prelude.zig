@@ -231,6 +231,15 @@ pub const source =
     \\andThen : (a -> Maybe b) -> Maybe a -> Maybe b
     \\withDefault : a -> Maybe a -> a
     \\
+    \\-- module Result
+    \\map : (a -> b) -> Result a e -> Result b e
+    \\mapError : (e -> f) -> Result a e -> Result a f
+    \\map2 : (a -> b -> c) -> Result a e -> Result b e -> Result c e
+    \\andThen : (a -> Result b e) -> Result a e -> Result b e
+    \\withDefault : a -> Result a e -> a
+    \\toMaybe : Result a e -> Maybe a
+    \\fromMaybe : e -> Maybe a -> Result a e
+    \\
     \\-- module Tuple
     \\first : ( a, b ) -> a
     \\second : ( a, b ) -> b

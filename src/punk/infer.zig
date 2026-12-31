@@ -25,6 +25,7 @@ const Interface = interface.Interface;
 const prelude_src = @import("infer_prelude.zig").source;
 const stdlib = @import("stdlib.zig");
 const elm = @import("elm.zig");
+const number_functions = @import("numbers.zig");
 
 pub const Error = Allocator.Error;
 
@@ -1223,6 +1224,14 @@ pub const Checker = struct {
         return c.fresh();
     }
 
+    /// The type of a builtin as a program writes it (`List.keepOks`), as
+    /// text, or null when the checker doesn't know it.
+    pub fn typeOf(c: *Checker, name: []const u8) Error!?[]const u8 {
+        const before = c.unknown;
+        const ty = try c.lookup(&.{ .parent = null }, name);
+        return if (c.unknown == before) try c.text(ty) else null;
+    }
+
     /// `Element.text` where `Element` is an import of a Roc module (a
     /// platform's): the module's value, in Roc's argument order.
     fn platformValue(c: *Checker, name: []const u8) Error!?*Ty {
@@ -1271,7 +1280,8 @@ pub const Checker = struct {
     }
 
     /// A qualified name of a builtin module that punk passes to Roc's
-    /// builtin (not to one of its own helpers, which the prelude types).
+    /// builtin, or a function of numbers.zig (not one of punk's other
+    /// helpers, which the prelude types).
     fn qualifiedBuiltin(c: *Checker, name: []const u8) Error!?*Ty {
         const dot = std.mem.findScalarLast(u8, name, '.') orelse return null;
         if (c.globals.contains(name) and !std.ascii.isUpper(name[0])) return null;
@@ -1283,8 +1293,19 @@ pub const Checker = struct {
                 try snake_name.append(c.a, std.ascii.toLower(ch));
             } else try snake_name.append(c.a, ch);
         }
+        if (number_functions.signature(snake_name.items)) |sg| return try c.numberType(sg);
         if (elm.helper(snake_name.items) != null) return null;
         return c.builtinType(stdlib.rocName(snake_name.items));
+    }
+
+    /// `Int -> Int -> Result Int e` for `Int.checkedAdd`. The error stays
+    /// open, as it does for Roc's tag unions (RocSig).
+    fn numberType(c: *Checker, sg: number_functions.Signature) Error!*Ty {
+        const result = try c.con(sg.result, &.{});
+        const ret = if (sg.checked) try c.con("Result", &.{ result, try c.fresh() }) else result;
+        const of = try c.con(sg.of, &.{});
+        if (sg.first) |first| return c.chain(&.{ try c.con(first, &.{}), of }, ret);
+        return c.chain(&.{of}, ret);
     }
 
     fn tagType(c: *Checker, name: []const u8) Error!*Ty {
@@ -1825,7 +1846,7 @@ fn exprName(e: *const Expr) []const u8 {
 }
 
 /// `sum_of_squares` as punk writes it, `sumOfSquares`.
-fn camelCase(a: Allocator, name: []const u8) Error![]const u8 {
+pub fn camelCase(a: Allocator, name: []const u8) Error![]const u8 {
     if (std.mem.indexOfScalar(u8, name, '_') == null) return name;
     var out: std.ArrayList(u8) = .empty;
     var up = false;
@@ -2433,12 +2454,11 @@ const RocSig = struct {
             }
             return p.c.mk(.{ .record = .{ .fields = fields.items, .rest = rest } });
         }
-        if (ch == '_') {
-            p.i += 1;
-            return p.c.fresh();
-        }
         const n = p.name();
         if (n.len == 0) return error.Syntax;
+        // `_` is any type. `_k` is a variable like `k`: Roc writes it so when
+        // the name is there for the reader (`Dict(_k, _v) -> U64`).
+        if (n[0] == '_') return if (n.len == 1) p.c.fresh() else p.variable(n);
         if (std.ascii.isLower(n[0])) return p.variable(n);
         var args: std.ArrayList(*Ty) = .empty;
         if (p.i < p.src.len and p.src[p.i] == '(') {

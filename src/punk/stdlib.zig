@@ -96,6 +96,11 @@ pub fn rocName(name: []const u8) []const u8 {
     return aliases.get(name) orelse elm.rename(name);
 }
 
+/// The names of `Result` that are functions of Roc's `Try`, for tests.
+pub fn resultNames() []const []const u8 {
+    return aliases.keys();
+}
+
 const aliases = std.StaticStringMap([]const u8).initComptime(.{
     .{ "Result.map", "Try.map_ok" },
     .{ "Result.map_error", "Try.map_err" },

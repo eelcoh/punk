@@ -32,6 +32,8 @@ pub const source =
     \\modBy : Int -> Int -> Int
     \\remainderBy : Int -> Int -> Int
     \\toFloat : Int -> Float
+    \\toInt : U64 -> Int
+    \\fromInt : Int -> U64
     \\round : Float -> Int
     \\floor : Float -> Int
     \\ceiling : Float -> Int
@@ -59,14 +61,15 @@ pub const source =
     \\isEmpty : List a -> Bool
     \\reverse : List a -> List a
     \\member : equatable -> List equatable -> Bool
-    \\contains : List equatable -> equatable -> Bool
+    \\isMember : equatable -> List equatable -> Bool
+    \\contains : equatable -> List equatable -> Bool
     \\all : (a -> Bool) -> List a -> Bool
     \\any : (a -> Bool) -> List a -> Bool
     \\countIf : (a -> Bool) -> List a -> U64
-    \\append : List a -> List a -> List a
-    \\concat : List (List a) -> List a
+    \\append : a -> List a -> List a
+    \\concat : List a -> List a -> List a
     \\concatMap : (a -> List b) -> List a -> List b
-    \\joinMap : List a -> (a -> List b) -> List b
+    \\joinMap : (a -> List b) -> List a -> List b
     \\first : List a -> Maybe a
     \\last : List a -> Maybe a
     \\min : List comparable -> Maybe comparable
@@ -92,7 +95,7 @@ pub const source =
     \\sortBy : (a -> comparable) -> List a -> List a
     \\sortWith : (a -> a -> Order) -> List a -> List a
     \\range : Int -> Int -> List Int
-    \\repeat : Int -> a -> List a
+    \\repeat : U64 -> a -> List a
     \\singleton : a -> List a
     \\partition : (a -> Bool) -> List a -> ( List a, List a )
     \\iter : List a -> Iter a
@@ -162,13 +165,18 @@ pub const source =
     \\lines : Str -> List Str
     \\words : Str -> List Str
     \\reverse : Str -> Str
+    \\slice : Int -> Int -> Str -> Str
+    \\toList : Str -> List Str
+    \\uncons : Str -> Maybe ( Str, Str )
+    \\indexes : Str -> Str -> List Int
+    \\indices : Str -> Str -> List Int
     \\compare : Str -> Str -> Order
     \\
     \\-- module Str
     \\toUtf8 : Str -> List U8
     \\fromUtf8 : List U8 -> Result Str e
     \\splitOn : Str -> Str -> List Str
-    \\joinWith : List Str -> Str -> Str
+    \\joinWith : Str -> List Str -> Str
     \\concat : Str -> Str -> Str
     \\isEmpty : Str -> Bool
     \\startsWith : Str -> Str -> Bool

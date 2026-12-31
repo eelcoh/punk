@@ -660,7 +660,7 @@ source-dir = "src"
 exposes = ["Greeting"]
 
 [packages]
-Json = "https://github.com/eelcoh/punk-json/releases/download/v1.0.0/FA8DK1AmiXSuYnfanj9Po5aqmhAhgmksmj7Z9uZSjZyT.tar.zst"
+Json = "https://github.com/eelcoh/punk-json/releases/download/v1.0.1/DQSEZZ6t2eVy89jGr1A22VhMRUBcuzpjvVTM1ryboZnA.tar.zst"
 ```
 
 Apps get `Json` automatically without listing it. Packages that need JSON
@@ -952,7 +952,7 @@ name = "notes"        # default: the project folder's name
 main = "src/Main.punk" # default; the module that exposes what the platform wants
 
 [packages]                       # by the name the app imports them with
-Tokens = "https://github.com/eelcoh/punk-jwt/releases/download/v0.2.0/B9WchNmg7SMa1pnS2ZRR41QCuuBW5jgJvWUoe7fVCnwr.tar.zst"
+Tokens = "https://github.com/eelcoh/punk-jwt/releases/download/v0.2.1/Fo8bFepkT2BEKwgmU6GNALxwdbRWZcJVD9zuP8JUxTE6.tar.zst"
 
 [capabilities]        # only what is on: anything not listed is denied
 clock = true          # Clock, Time.now!, Time.here, Uuid.generate!

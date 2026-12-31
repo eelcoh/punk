@@ -17,7 +17,7 @@ Covers `wisp` + `mist` + `pog`/`pgo` JSON APIs on PostgreSQL.
 
 ## HS256 JWT auth & settings
 
-Add `Json` and `Tokens` (`https://github.com/eelcoh/punk-jwt/releases/download/v0.2.0/B9WchNmg7SMa1pnS2ZRR41QCuuBW5jgJvWUoe7fVCnwr.tar.zst`)
+Add `Json` and `Tokens` (`https://github.com/eelcoh/punk-jwt/releases/download/v0.2.1/Fo8bFepkT2BEKwgmU6GNALxwdbRWZcJVD9zuP8JUxTE6.tar.zst`)
 under `[packages]` in `punk.toml`, export env names in `SETTINGS` in `.punk/host/src/lib.rs`,
 and wire `Config.signingKey` + `Secret.verifyHmacSha256!` + `Tokens.Jwt` inside `Need.custom`.
 

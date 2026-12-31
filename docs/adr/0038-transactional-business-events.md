@@ -8,14 +8,16 @@
 
 Proposed decisions for Eelco:
 
-1. Keep event payload types in ordinary app modules. The manifest lists event
-   names, versions, associated tables, payload type references and export approval.
-2. Require an event only for opted-in business tables, once per table per
-   transaction; add an advisory lint for omissions. This does not prove that the
-   event describes the business change correctly.
-3. Emit explicitly inside an existing Postgres transaction. The host commits the
-   mutation and outbox together, or rolls both back, including on a caught emit
-   failure. Transaction scope is a runtime check in v1.
+1. Anchor events to declared business operations: named functions in the app's
+   business-logic modules, invoked through generated transactional entry points.
+   Routes call those operations; database tables are internal implementation.
+2. Reuse payload types from the external API/event contract, including a shared
+   workspace contract library. The manifest registers operation/function and
+   event/type references, contract versions and export approval, not table names.
+3. A successful declared operation must emit its required event before its
+   transaction commits. The host commits changes and outbox together or rolls
+   both back, including on a caught emit failure. A lint helps find omissions;
+   neither check proves the business meaning of the event.
 4. Allow only approved, bounded scalar/enum payloads, with no personal identifiers
    in v1. This supports counts and sums, not per-entity follow-up; classification
    and review reduce exposure but do not prove all computed values non-sensitive.
@@ -33,8 +35,11 @@ An HTTP 200 is not an order completion, and logging a completion before a
 transaction rolls back gives a false business signal.
 
 The Direction proposes declared event types, explicit typed emission and an
-outbox in the mutation's transaction. It rejects mandatory annotations on every
-technical write as the starting point. This ADR proposes that narrower contract;
+outbox in the mutation's transaction. Eelco's [revision request](https://github.com/eelcoh/punk/pull/664#issuecomment-8248682330)
+places the contract one level above tables: a business intent belongs in the
+business-logic layer, and its event follows the external interface. A table
+write is a consequence of that intent, not the event's identity. This proposal
+therefore replaces per-table obligations with declared operation obligations;
 it does not implement a language feature or claim that observability proves
 business correctness.
 
@@ -53,15 +58,24 @@ outbox delivery path would be new work.
 
 ## Options considered
 
-| Enforcement | Benefit | Cost or limitation |
+| Anchor | Benefit | Cost or limitation |
 | --- | --- | --- |
-| (a) Opt in per table | A reviewed business table has a commit-time contract; technical tables stay quiet | Someone must select the business tables and event definitions |
-| (b) Warn on writes to tables with declared events when emission is not evident | Helps agents find omissions early | A syntactic warning cannot prove coverage through branches, helpers or dynamic effects |
-| (c) Require events or an opt-out on every write | Broad inventory | Encourages meaningless events and repeated opt-outs for sessions, caches and counters |
+| Per table (previous proposal) | The host can observe writes directly | Couples business signals to storage layout; a table split changes obligations without changing business intent |
+| Per business operation (recommended) | Names the intent once, shares it across routes, and follows the external contract | Needs a declared function and a host-visible operation boundary; does not discover undeclared business intents |
+| Per API route/handler | A visible interface boundary with a clear request entry point | Several routes can express one operation, one route can dispatch several, and non-HTTP callers need the same domain contract |
 
-**Recommendation: (a) plus (b).** Only opted-in tables get a hard runtime
-obligation. Warnings on other associated tables are advisory. A clean warning
-report is not a proof that every business path emits an event.
+**Recommendation: opt in per business operation, plus an advisory omission
+lint.** A business operation is a named top-level effectful function in an app's
+business-logic module, such as `Orders.completeOrder!`, not a table, SQL query or
+HTTP handler. A registry reference resolves that symbol under ADR 0029. A
+route uses a generated entry point for the operation after its needs have
+validated the input/identity. A different route or a future non-HTTP adapter can
+reuse that same entry point without inventing another event contract.
+
+Requiring an event for every write, or an opt-out on every technical function,
+remains rejected. Unregistered technical work has no obligation. Neither the
+registry nor a clean lint report proves that every business intent was declared;
+that inventory remains part of application/API review.
 
 For persistence, emitting directly to a collector before commit can publish a
 rolled-back change; emitting after commit can lose an event on process death.
@@ -75,9 +89,10 @@ ADR 0025, but cannot know whether a later mutation will commit. Keep ordinary
 
 ## Proposed decision
 
-### 1. App payload types, policy registry and a generated event envelope
+### 1. External contract types, operation registry and event envelope
 
-Choose app-module payload types over declaring their fields in the manifest.
+Choose types from the external API/event contract over declaring payload fields
+in the manifest or deriving them from table rows.
 This keeps ordinary data modeling in punk, as in Elm, and follows the split of
 `[tui.commands]`: configuration names a contract whose types live in code. Putting
 all fields in `punk.toml` would let a manifest-only reader see the schema, but
@@ -85,7 +100,8 @@ would introduce a second type-definition language and drift between it and app
 code. Instead, the compiler resolves the app's type references and includes the
 resolved field schema in `.punk/capabilities.json` and `punk review`.
 
-An app defines a plain payload record and its finite enum in its own module:
+An app defines a plain payload record and its finite enum in its API contract
+module (or a shared contract library in an ADR 0032 workspace):
 
 ```elm
 type Channel
@@ -105,16 +121,34 @@ The manifest holds only policy/registry facts. An illustrative registry entry is
 ```text
 Event name: OrderCompleted
 Version: 1
-Payload type: AppEvents.OrderCompleted
-Table: orders, events required
+Payload type: Contract.OrderCompleted
+Operation: completeOrder
+Function: Orders.completeOrder!
+Required event on success: OrderCompleted
+Contract version: 1
 Export: approved
 ```
 
 The project model resolves that type and generates a platform `Event` envelope
 with one typed variant per registered event, such as
-`OrderCompleted AppEvents.OrderCompleted`. It generates serialization from those
+`OrderCompleted Contract.OrderCompleted`. It generates serialization from those
 resolved payload fields, not hand-written JSON. No hand edits to generated Rust
 or Cargo features. An unregistered payload cannot be wrapped in that envelope.
+
+The payload is the externally published event-contract type, alongside the
+interface's encoders/decoders, not an automatically copied database record or a
+whole HTTP response. Existing API contracts with forbidden fields must expose a
+separate approved business-event contract type; export does not inherit approval
+merely because a type is public. Generated wire encoding must match that version's
+published field names and representations, with conformance tests against the
+shared contract's encoders/decoders rather than executing arbitrary app encoders
+inside the host.
+
+The database and external contract may drift apart: renaming/splitting tables or
+rebuilding a storage projection does not rename an operation or change its event.
+Business code maps internal data into the external contract explicitly. Event
+schema versions follow that external contract's compatibility policy, independently
+of table migrations; unrelated API changes need not change an event version.
 
 The registry entry and generated names are design notation, not supported
 manifest syntax or a module available today. The implementation issue must test
@@ -139,7 +173,53 @@ version and the already validated payload with each outbox row; a new binary
 must still drain rows of older deployed versions. Unknown/corrupt versions are
 quarantined, not reinterpreted or discarded.
 
-### 2. Emission belongs to an explicit Postgres transaction
+### 2. A declared operation owns its transaction and required event
+
+The registry binds an operation ID to one resolved app function, its command/result
+types and its required event name/version. V1 permits one required event kind per
+operation; the function may emit several instances of that kind. The compiler
+generates a named entry point such as `Operation.completeOrder! user command`.
+It invokes the registered function, not an arbitrary caller-supplied callback,
+inside `Db.transactionAs! user` (or `Db.transaction!` for an explicitly anonymous
+operation). The identity still comes from the caller's validated need under
+ADR 0025; declaring an operation does not authorize an untrusted caller.
+
+The generated entry point is the only supported way to invoke a registered
+operation function. The front end rejects direct resolved calls/references to
+that function, including aliases and passing it as a value, except the generated
+binding. Ordinary private helper functions remain composable inside it. Nested
+operation entry points and starting one in an already active transaction are
+rejected; v1 has one operation invocation per transaction. A route needing several
+atomic changes declares a larger business operation, not several nested wrappers.
+This adds a checked declaration/call boundary, not a new effect system.
+
+The illustrative flow is design notation, not an API available today:
+
+```text
+HTTP route:
+    validate needs -> Operation.completeOrder! user command
+
+Generated operation entry point:
+    begin Postgres transaction as user
+    enter host-owned completeOrder scope, with OrderCompleted required
+    call Orders.completeOrder! command
+    on Err: roll back
+    on Ok: require a successful OrderCompleted emit, then commit
+
+Orders.completeOrder! command:
+    perform domain validation
+    read/write internal tables through the current transaction
+    map business result into Contract.OrderCompleted
+    try Event.emit! (OrderCompleted approvedPayload)
+    return Ok contractResult
+```
+
+This records the operation's intent even when it touches several tables or none.
+An `Ok` completion always owes its event; zero affected rows do not automatically
+cancel the obligation. Domain code must decide whether a no-op is a successful
+business outcome (and emit the declared event with that documented meaning) or a
+rejected/no-change outcome returned as `Err`. The host cannot infer that meaning
+from a row count. Maintenance writes outside a declared operation owe no event.
 
 The proposed generated server module exposes this API shape (not implemented):
 
@@ -148,6 +228,8 @@ Event.emit! : Event => Result {} EventError
 
 EventError
     = NoTransaction
+    | NoOperation
+    | WrongEvent
     | UnsupportedBackend
     | InvalidPayload
     | OutboxUnavailable
@@ -156,79 +238,80 @@ EventError
 ```
 
 `Event` is the closed generated envelope from section 1. `Ok {}` means the
-validated row was inserted in the current transaction, not committed or delivered.
-The error union uses fixed categories without raw database errors or payloads.
-A commit failure still comes from `Db.transaction!`/`Db.transactionAs!`, separately
-from this emit result.
+validated row was inserted in the operation's current transaction, not committed
+or delivered. The host validates the event kind/version against the active
+operation ID; an emit in another transaction/scope cannot satisfy its obligation.
+It never creates an independent transaction or sends directly to OTel.
 
-Successful emission is available only within an active `Db.transaction!` or
-`Db.transactionAs!`. V1 enforces this in the host at runtime: the current
-transaction API passes a `{} => Result a e` callback with no scoped transaction
-token, and `=>` does not distinguish transaction-bound effects. Existing `Db.run!`
-can run outside an explicit transaction, so its type is not a static scope proof
-either. Expressing that guarantee would require a scoped capability/typestate or
-effect-system change across database APIs; this ADR does not introduce one. A
-call outside scope therefore compiles but returns `Err NoTransaction`, without
-persisting an event. The advisory lint may help find it, but is not the guarantee.
+Successful emission requires both the transaction and the operation scope.
+Outside a transaction it returns `Err NoTransaction`; inside an ordinary explicit
+transaction with no operation it returns `Err NoOperation`. The current transaction
+API has a `{} => Result a e` callback with no scoped token, and `=>` does not track
+transaction/operation effects. Existing `Db.run!` also works outside transactions.
+V1 therefore uses host runtime checks for helper calls to `Event.emit!`, alongside
+the resolved call restrictions on operation entry. No static scope proof from
+the signature or the advisory lint is claimed.
 
-An illustrative handler has this sequence (not executable syntax):
+The generated operation entry point preserves the command/result types and
+returns a `Result` distinguishing a domain rejection from a host operation failure.
+For example (design notation):
 
 ```text
-Db.transactionAs! user:
-    affected = try Db.run! (completeOrder order)
-    if affected > 0:
-        try Event.emit! (OrderCompleted { amount, itemCount, channel })
-    return Ok response
+Operation.completeOrder! : user -> Contract.CompleteOrder
+    => Result Contract.Completion (OperationError OrderError)
+
+OperationError e
+    = Rejected e
+    | AlreadyInTransaction
+    | MissingEvent
+    | EventFailure EventError
+    | StorageFailure
 ```
 
-An event is linked to its registry table, and `Event.emit!` inserts a validated
-row on the active transaction's connection. Outside an explicit transaction it
-returns a fixed error; it never creates an independent transaction or sends to
-OTel. Existing nested-transaction rejection remains. No connection is shared
-across requests. No cross-database atomicity is promised.
+The error categories contain no raw DB errors or payloads. Missing emission is a
+commit-gate failure, separate from `Event.emit!` returning `Ok {}` earlier. No
+HTTP response/status mapping is baked into the operation; ADR 0025's error
+boundary chooses the response after the operation has committed or rolled back.
 
-Before COMMIT, the punk Postgres adapter checks its host-owned obligation set:
-for each opted-in table with at least one successful write affecting rows, the
-transaction must contain at least one associated event. A missing event aborts
-the transaction with a stable error category. The scope is **per table per
-transaction**, not per row or per statement; it does not prove that the payload
-accurately describes all changed rows. Batched changes need an explicit summary
-event or several emits. Zero-row writes create no obligation. Technical tables
-without opt-in need no event and no `no_event` annotation.
+Before COMMIT, the punk Postgres adapter checks its host-owned active operation
+record: an `Ok` operation must have inserted at least one of its required events
+successfully. Missing/wrong emission aborts the transaction. This is **per operation
+invocation**, not per table, row or statement, and cannot prove that the payload
+accurately represents the business outcome. The outbox and all of the operation's
+Postgres changes use the same connection/transaction, including supported raw SQL,
+triggers and cascades. Their table targets do not define additional event duties.
+External DB writers and effects in another system are outside that atomicity
+promise; this is not a distributed transaction or an automatic audit of all writes.
 
-The host records obligations from validated query IR/table metadata, including
-insert/update/delete and conflict-handling outcomes. Static metadata resolving
-to several possible tables conservatively covers every table actually written.
-Raw SQL whose write targets cannot be resolved is rejected in apps with protected
-tables; allowing a raw SQL entry point to bypass the ledger is not acceptable. The
-contract covers writes through punk's host, not arbitrary external database
-writers, triggers with undisclosed targets, or administrator access. Unsupported
-trigger/cascade write paths must be rejected for protected tables until their
-obligations can be tracked; they cannot silently count as covered.
-
-Outbox insert/validation/quota failure poisons the transaction even if app code
-catches its `Err`; it cannot then commit protected mutations. The host checks
-again at commit. A later error, trap, timeout or killed connection rolls back
-both mutations and pending events. Already committed transactions remain committed
-if response encoding subsequently fails. A lost COMMIT response may leave the
-caller uncertain about success; the host must not automatically rerun the
-business transaction. Request idempotency is a separate application concern.
+Outbox insert/validation/quota failure, including a wrong event in an active
+operation, poisons that operation's transaction even if app code catches its
+`Err`. It cannot then commit business changes. The host checks again at commit.
+A later error, trap, timeout or killed connection rolls back both changes and
+pending events. Already committed operations remain committed if response encoding
+subsequently fails. A lost COMMIT response may leave the caller uncertain; the host
+must not automatically rerun the business operation. Request idempotency remains
+an application concern. No connection or operation state is shared across requests.
 
 ### 3. Compiler assistance stays within the existing front end
 
-Resolve event constructors, table associations and imports through ADR 0029.
-Reject undeclared event names/versions and malformed manifest fields with source
-locations. Use the app-module payload types, generated envelope signatures and the existing
-final type checker; do not promote the shadow checker to diagnostic
+Resolve registered operation functions, contract payload types, event constructors
+and imports through ADR 0029. Reject unknown function/type references, duplicate
+operation IDs, malformed registry entries and bypass calls with source locations.
+Operation targets must have a concrete supported command/result signature; the
+implementation must reject unresolved/generic declarations rather than invent a
+schema. Use app contract types, generated envelope/entry signatures and the
+existing final type checker; do not promote the shadow checker to diagnostic
 authority or change Roc. The host independently validates the closed payload
-schema and bounds at the ABI boundary.
+schema and bounds at the ABI boundary, and owns operation identity/state.
 
-Add a warning for a resolved writing function with no evident associated emit,
-and say when analysis is inconclusive (for example through an effectful helper).
-Show text and JSON diagnostics with the table, source location and a concrete
-suggestion to put the write and emit in the same transaction. Do not promise
-complete control-flow, taint or business-semantic proof from that lint. Runtime
-commit enforcement remains decisive for opted-in tables.
+Add a warning for a declared operation whose function has no evident required
+emit, and say when analysis is inconclusive (for example through an effectful
+helper). Show text and JSON diagnostics with the operation/function, source
+location and a concrete suggestion to emit the declared contract event before
+returning success. Table/query metadata may help explain implementation paths,
+but table writes and raw affected-row counts are never the contract or the lint's
+trigger. Do not promise complete control-flow, taint or business-semantic proof.
+Runtime commit enforcement remains decisive for declared operations.
 
 ### 4. Privacy is an explicit contract, not inferred from scalar types
 
@@ -333,26 +416,31 @@ gap within one Postgres transaction. It cannot verify the business meaning of
 an event, nor guarantee exactly-once end-to-end analytics.
 
 The costs are a generated typed API, a new opt-in manifest/schema contract,
-commit-time host bookkeeping, internal DB permissions/migrations, bounded durable
-storage and a reliable logs transport separate from best-effort spans. Fail-closed
+operation entry/commit-time host bookkeeping, internal DB permissions/migrations,
+bounded durable storage and a reliable logs transport separate from best-effort spans. Fail-closed
 quota behavior can reduce write availability during a collector outage. These
 costs must be measured and documented instead of hidden behind “automatic OTel”.
 
 ## Acceptance and follow-up work
 
 This ADR-only PR remains `Part of #332`. No implementation issue is started and
-no accepted status is claimed while Eelco is unavailable.
+no accepted status is claimed without Eelco's explicit acceptance.
 
 - [ ] Claude reviews the proposed contract and the concrete open decisions below.
-- [ ] Eelco accepts or revises (a)+(b), Postgres-only v1, the payload/privacy limit,
-      the transaction-level coverage guarantee and fail-closed quota behavior.
+- [ ] Eelco accepts or revises the named-operation anchor and external contract
+      payloads, Postgres-only v1, the payload/privacy limit, the per-operation
+      success guarantee and fail-closed quota behavior.
 - [ ] After acceptance, create separately scoped implementation issues for the
-      registry/generated API/diagnostics; Postgres obligations/outbox/migrations
-      and grants; reliable logs delivery/operator controls; documentation and
+      operation registry/generated entry/API/diagnostics; Postgres
+      obligations/outbox/migrations and grants; reliable logs delivery/operator controls; documentation and
       Linux/Hermit conformance. Only Claude schedules them into Todo.
-- [ ] Tests must include commit/rollback, caught emit failure, zero-row and
-      multi-table writes, aliases/helpers, raw SQL rejection, trap/deadline,
-      COMMIT uncertainty, and no effect on existing apps without declarations.
+- [ ] Tests must include commit/rollback, caught/wrong emit failure, successful
+      zero-row and multi-table operations, aliases/helpers and direct-call bypass
+      rejection, multiple routes sharing one operation, ordinary transactions
+      without operation scope, nested operation rejection, trap/deadline and
+      COMMIT uncertainty. Table splits must leave the external contract unchanged;
+      shared contract version/encoding tests cover event schema changes. Existing
+      apps without declarations keep their behavior.
 - [ ] Crash/restart and two-dispatcher tests cover lease expiry/stale ack, success
       before DB ack, retryable/permanent/partial/malformed OTLP responses, capture
       only, schema upgrades with pending rows, retention and shared quota limits.

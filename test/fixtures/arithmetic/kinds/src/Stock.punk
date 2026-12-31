@@ -1,0 +1,18 @@
+module Stock exposing (Count, counts)
+
+
+type alias Count =
+    { id : Int
+    , amount : Int
+    }
+
+
+{-| A table that the main module names through this one: `Stock.counts` is no
+value, and doesn't make the report incomplete.
+-}
+table counts : Count
+    key id
+    read everyone
+    insert everyone
+    update everyone
+    delete everyone

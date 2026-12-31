@@ -48,7 +48,7 @@ passes "run" run
 passes "build" build
 [ "$(./build/nested-modules)" = "$expected" ] || fail "the built app printed: $(./build/nested-modules)"
 passes "test" test
-grep -qF "All (4) tests passed" "$work/out" || fail "test: $(cat "$work/out")"
+grep -qF "All (7) tests passed" "$work/out" || fail "test: $(cat "$work/out")"
 passes "fmt --check" fmt --check
 passes "fix" fix
 
@@ -80,13 +80,29 @@ sed 's/== 13/== 14/' "$work/Bill.punk" > src/Api/V1/Bill.punk
 rejects "a failing expect in a nested module" "src/Api/V1/Bill.punk" test
 cp "$work/Bill.punk" src/Api/V1/Bill.punk
 
-# An import with the name of the module itself: Price is Shop.Price here, so
-# Price.amount would be its own. With and without `as`.
-for import in "import Api.Price as Price" "import Api.Price"; do
-    sed "s/^import Api.Price as ApiPrice$/$import/" "$work/Price.punk" > src/Shop/Price.punk
-    rejects "'$import' in Shop.Price" "P705: 'import Api.Price' binds 'Price', the name of this module itself: give it another alias, as in 'import Api.Price as ApiPrice'" check
-done
+# `Price` in Shop.Price is the import (#675), also in what an error says.
+sed 's/Price.amount price == 0/Price.amount price == "x"/' "$work/Price.punk" > src/Shop/Price.punk
+rejects "a type error with the import Price" "src/Shop/Price.punk" check
+if grep -q 'Punk__' "$work/out"; then fail "an error shows the import's name in Roc: $(cat "$work/out")"; fi
+sed 's/Price.amount price == 0/Price.amounts price == 0/' "$work/Price.punk" > src/Shop/Price.punk
+rejects "an unknown name of the import Price" "P702: Price has no amounts" check
 cp "$work/Price.punk" src/Shop/Price.punk
 passes "check afterwards" check
+
+# The same in a library.
+mkdir "$work/library"
+cp -R "$app/src" "$work/library/src"
+rm "$work/library/src/Main.punk"
+cat > "$work/library/punk.toml" <<'EOF'
+[package]
+name = "prices"
+version = "1.0.0"
+source-dir = "src"
+exposes = ["Shop.Price"]
+EOF
+cd "$work/library"
+passes "the header of a library" check --schema punk.toml
+passes "check of a library" check
+passes "test of a library's module" test src/Shop/Price.punk
 
 echo "nested-modules.sh: modules in folders check, run, build and test in an app"

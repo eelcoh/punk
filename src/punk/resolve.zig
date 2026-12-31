@@ -969,10 +969,11 @@ pub fn types(e: *const t.Emitter, items: []const Item) Error!Types {
             // which goes by the import's alias
             // (`import Platform.RemoteData as Remote exposing (RemoteData(..))`).
             const own_type = t.Emitter.lastSegment(imp.module);
-            if (!std.mem.eql(u8, imp.alias, own_type) and e.isModuleType(imp, own_type)) {
+            const alias = try e.rocAlias(imp.alias);
+            if (!std.mem.eql(u8, alias, own_type) and e.isModuleType(imp, own_type)) {
                 var exposed = std.mem.tokenizeAny(u8, list, ", \t\r\n");
                 while (exposed.next()) |name| {
-                    if (std.mem.eql(u8, t.Emitter.withoutTags(name), own_type)) try out.roc.put(a, own_type, imp.alias);
+                    if (std.mem.eql(u8, t.Emitter.withoutTags(name), own_type)) try out.roc.put(a, own_type, alias);
                 }
             }
             const iface = e.modules.get(imp.alias) orelse continue;
@@ -983,11 +984,11 @@ pub fn types(e: *const t.Emitter, items: []const Item) Error!Types {
                     try out.records.put(a, name, .{ .alias = imp.alias, .columns = cols });
                 };
                 if (iface.own_alias) |own| if (std.mem.eql(u8, name, own)) {
-                    try out.roc.put(a, name, try std.fmt.allocPrint(a, "{s}.{s}Alias", .{ imp.alias, own }));
+                    try out.roc.put(a, name, try std.fmt.allocPrint(a, "{s}.{s}Alias", .{ alias, own }));
                     continue;
                 };
                 if (iface.own_nested) |own| if (std.mem.eql(u8, t.Emitter.withoutTags(name), own)) {
-                    try out.roc.put(a, own, try std.fmt.allocPrint(a, "{s}.{s}", .{ imp.alias, own }));
+                    try out.roc.put(a, own, try std.fmt.allocPrint(a, "{s}.{s}", .{ alias, own }));
                 };
             }
         },
@@ -1327,12 +1328,12 @@ const Resolver = struct {
         // is `BadUrl`), or tags of its own nominal type, which Roc writes
         // without the module too (`RemoteData.Success` is `Success`).
         if (r.e.platform_imports.contains(module)) return raw[dot + 1 ..];
-        const iface = r.e.modules.get(module) orelse return raw;
-        if (iface.kind != .punk) return raw;
-        const ty = iface.tagType(raw[dot + 1 ..]) orelse return raw;
+        const iface = r.e.modules.get(module) orelse return r.e.rocQualified(raw);
+        if (iface.kind != .punk) return r.e.rocQualified(raw);
+        const ty = iface.tagType(raw[dot + 1 ..]) orelse return r.e.rocQualified(raw);
         const last = if (std.mem.findScalarLast(u8, module, '.')) |d| module[d + 1 ..] else module;
-        if (std.mem.eql(u8, ty, last) and iface.own_nested == null) return raw;
-        return std.fmt.allocPrint(r.a, "{s}.{s}.{s}", .{ module, ty, raw[dot + 1 ..] });
+        if (std.mem.eql(u8, ty, last) and iface.own_nested == null) return r.e.rocQualified(raw);
+        return std.fmt.allocPrint(r.a, "{s}.{s}.{s}", .{ try r.e.rocAlias(module), ty, raw[dot + 1 ..] });
     }
 
     /// The tags with a value of `Maybe` and `Result`, which every module has.

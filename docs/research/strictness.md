@@ -1,9 +1,11 @@
 # Strictness and refinement research for punk-lang: preliminary evidence
 
 Status: research only, part of [#44](https://github.com/eelcoh/punk/issues/44).
-The accompanying [ADR 0038 proposal](../adr/0038-strictness-evidence.md)
-proposes an evidence process. It does not choose a language surface or
-implement a checker. Eelco has not accepted it.
+[The architect's stage boundary](https://github.com/eelcoh/punk/issues/44#issuecomment-8243436709)
+keeps this first stage to the report. Actual strict-mode measurements follow
+#511; an ADR recommendation is revisited after those numbers, and only then
+is an ADR written for Eelco. This report does not choose a language surface
+or implement a checker.
 
 The useful next question is how much explicit error handling a small,
 understandable proof system can remove. It is not yet possible to answer

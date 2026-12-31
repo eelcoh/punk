@@ -4,6 +4,27 @@
 - **Context**: [#332](https://github.com/eelcoh/punk/issues/332), ADR step only per [Direction](https://github.com/eelcoh/punk/issues/332#issuecomment-8244581215)
 - **Related**: [ADR 0009](0009-request-isolation.md), [ADR 0010](0010-incoming-request-timeout.md), [ADR 0017](0017-migration-history-and-schema-version-guard.md), [ADR 0023](0023-ambit-roc-platforms.md), [ADR 0024](0024-query-ir-rendered-by-platform.md), [ADR 0025](0025-request-needs-and-middleware.md), [ADR 0029](0029-project-model-and-name-resolution.md), [ADR 0031](0031-host-level-opentelemetry.md), [ADR 0034](0034-punk-language-and-backends.md)
 
+## Summary
+
+Proposed decisions for Eelco:
+
+1. Keep event payload types in ordinary app modules. The manifest lists event
+   names, versions, associated tables, payload type references and export approval.
+2. Require an event only for opted-in business tables, once per table per
+   transaction; add an advisory lint for omissions. This does not prove that the
+   event describes the business change correctly.
+3. Emit explicitly inside an existing Postgres transaction. The host commits the
+   mutation and outbox together, or rolls both back, including on a caught emit
+   failure. Transaction scope is a runtime check in v1.
+4. Allow only approved, bounded scalar/enum payloads, with no personal identifiers
+   in v1. This supports counts and sums, not per-entity follow-up; classification
+   and review reduce exposure but do not prove all computed values non-sensitive.
+5. Export the durable outbox separately from lossy traces. Retries can duplicate
+   an event; no ordering or exactly-once delivery is promised. A full outbox fails
+   new event-bearing writes rather than dropping unsent events.
+6. Start with Postgres on Linux and Hermit. Mongo and implementation wait for
+   later work; this proposal needs acceptance first.
+
 ## Context
 
 punk-lang already checks table policies and runs database effects through its
@@ -54,25 +75,53 @@ ADR 0025, but cannot know whether a later mutation will commit. Keep ordinary
 
 ## Proposed decision
 
-### 1. Declared events, generated typed constructors
+### 1. App payload types, policy registry and a generated event envelope
 
-The server app's project model owns a finite registry of event names, positive
-schema versions, associated tables and payload fields. Use `punk.toml` as the
-source of truth, generate a platform module of typed constructors, and include
-the resolved registry in `.punk/capabilities.json` and `punk review`. No hand
-edits to generated Rust or Cargo features. An illustrative contract is:
+Choose app-module payload types over declaring their fields in the manifest.
+This keeps ordinary data modeling in punk, as in Elm, and follows the split of
+`[tui.commands]`: configuration names a contract whose types live in code. Putting
+all fields in `punk.toml` would let a manifest-only reader see the schema, but
+would introduce a second type-definition language and drift between it and app
+code. Instead, the compiler resolves the app's type references and includes the
+resolved field schema in `.punk/capabilities.json` and `punk review`.
 
-```text
-Event: OrderCompleted, version 1
-Table: orders, events required
-Payload: amount : Dec, itemCount : Int, channel : [Web, Counter]
+An app defines a plain payload record and its finite enum in its own module:
+
+```elm
+type Channel
+    = Web
+    | Counter
+
+
+type alias OrderCompleted =
+    { amount : Dec
+    , itemCount : Int
+    , channel : Channel
+    }
 ```
 
-This is design notation, not supported manifest or punk syntax. The
-implementation issue must specify and test the concrete manifest form, generated
-module names and collision rules before changing examples or the reference.
-Each payload field is required and statically typed; there is no generic JSON,
-key/value map, raw request or caller-chosen event name escape hatch.
+The manifest holds only policy/registry facts. An illustrative registry entry is:
+
+```text
+Event name: OrderCompleted
+Version: 1
+Payload type: AppEvents.OrderCompleted
+Table: orders, events required
+Export: approved
+```
+
+The project model resolves that type and generates a platform `Event` envelope
+with one typed variant per registered event, such as
+`OrderCompleted AppEvents.OrderCompleted`. It generates serialization from those
+resolved payload fields, not hand-written JSON. No hand edits to generated Rust
+or Cargo features. An unregistered payload cannot be wrapped in that envelope.
+
+The registry entry and generated names are design notation, not supported
+manifest syntax or a module available today. The implementation issue must test
+the concrete manifest form, imports, generated module names and collision rules
+before changing examples or the reference. Each payload field is required and
+statically typed; there is no generic JSON, key/value map, raw request or
+caller-chosen event name escape hatch.
 
 Version 1 allows finite enums, Bool, Int and Dec, with bounded field count and
 encoded size. Free text, byte arrays, nested containers, arbitrary JSON, Secret,
@@ -80,6 +129,9 @@ and user/customer identifiers are excluded. This deliberately gives up the
 original issue's unqualified `orderId` example: a UUID or opaque wrapper alone
 does not establish that an identifier is safe to export. The host generates a
 fresh event ID; correlation with an individual person is not a v1 feature.
+V1 events support counts and sums, not per-entity follow-up. A host-derived
+pseudonymous entity ID scoped per deployment is a possible later design, outside
+v1 and requiring a separate privacy decision.
 
 A registry change is reviewed as schema and egress policy. Renaming/removing a
 field or changing its meaning/type requires a new event version. Persist the
@@ -88,6 +140,36 @@ must still drain rows of older deployed versions. Unknown/corrupt versions are
 quarantined, not reinterpreted or discarded.
 
 ### 2. Emission belongs to an explicit Postgres transaction
+
+The proposed generated server module exposes this API shape (not implemented):
+
+```text
+Event.emit! : Event => Result {} EventError
+
+EventError
+    = NoTransaction
+    | UnsupportedBackend
+    | InvalidPayload
+    | OutboxUnavailable
+    | OutboxFull
+    | TransactionFailed
+```
+
+`Event` is the closed generated envelope from section 1. `Ok {}` means the
+validated row was inserted in the current transaction, not committed or delivered.
+The error union uses fixed categories without raw database errors or payloads.
+A commit failure still comes from `Db.transaction!`/`Db.transactionAs!`, separately
+from this emit result.
+
+Successful emission is available only within an active `Db.transaction!` or
+`Db.transactionAs!`. V1 enforces this in the host at runtime: the current
+transaction API passes a `{} => Result a e` callback with no scoped transaction
+token, and `=>` does not distinguish transaction-bound effects. Existing `Db.run!`
+can run outside an explicit transaction, so its type is not a static scope proof
+either. Expressing that guarantee would require a scoped capability/typestate or
+effect-system change across database APIs; this ADR does not introduce one. A
+call outside scope therefore compiles but returns `Err NoTransaction`, without
+persisting an event. The advisory lint may help find it, but is not the guarantee.
 
 An illustrative handler has this sequence (not executable syntax):
 
@@ -136,8 +218,8 @@ business transaction. Request idempotency is a separate application concern.
 
 Resolve event constructors, table associations and imports through ADR 0029.
 Reject undeclared event names/versions and malformed manifest fields with source
-locations. Use generated constructor signatures and the existing final type
-checker for payload types; do not promote the shadow checker to diagnostic
+locations. Use the app-module payload types, generated envelope signatures and the existing
+final type checker; do not promote the shadow checker to diagnostic
 authority or change Roc. The host independently validates the closed payload
 schema and bounds at the ABI boundary.
 

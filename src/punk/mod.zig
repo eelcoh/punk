@@ -31,7 +31,7 @@ pub const schema = translate_mod.schema;
 pub fn schemaAt(arena: std.mem.Allocator, path: []const u8, src_in: []const u8, existing: ?[]const u8, diag: *Diagnostic, reader: Reader) Error!translate_mod.SchemaResult {
     const src = try appSourceOrFail(arena, path, src_in, diag, reader);
     const ctx = try arena.create(LoadCtx);
-    ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse "." };
+    ctx.* = .{ .reader = reader, .dir = try programRoot(arena, path, src, reader) };
     const result = translate_mod.schemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load, .module_exists = moduleExists, .reads_url_packages = reader.packageDir != null, .resolve_package_module = resolvePackageModule, .packages = try projectPackages(arena, path, ctx.dir, reader) });
     try failIfBroken(ctx, diag);
     return result;
@@ -52,7 +52,7 @@ fn failIfBroken(ctx: *const LoadCtx, diag: *Diagnostic) error{ParseError}!void {
 pub fn mongoSchemaAt(arena: std.mem.Allocator, path: []const u8, src_in: []const u8, existing: ?[]const u8, diag: *Diagnostic, reader: Reader) Error!?[]const u8 {
     const src = try appSourceOrFail(arena, path, src_in, diag, reader);
     const ctx = try arena.create(LoadCtx);
-    ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse "." };
+    ctx.* = .{ .reader = reader, .dir = try programRoot(arena, path, src, reader) };
     const result = translate_mod.mongoSchemaWith(arena, src, existing, diag, .{ .ctx = ctx, .load = load, .module_exists = moduleExists, .reads_url_packages = reader.packageDir != null, .resolve_package_module = resolvePackageModule, .packages = try projectPackages(arena, path, ctx.dir, reader) });
     try failIfBroken(ctx, diag);
     return result;
@@ -73,7 +73,7 @@ fn appSourceOrFail(arena: std.mem.Allocator, path: []const u8, src: []const u8, 
 /// `reader`, without its `schema.sql` (for `punk fmt`).
 pub fn resolverFor(arena: std.mem.Allocator, path: []const u8, reader: Reader) std.mem.Allocator.Error!translate_mod.Resolver {
     const ctx = try arena.create(LoadCtx);
-    ctx.* = .{ .reader = reader, .dir = std.fs.path.dirname(path) orelse ".", .path = path, .stack = try arena.dupe([]const u8, &.{path}) };
+    ctx.* = .{ .reader = reader, .dir = try programRoot(arena, path, reader.read(reader.ctx, arena, path) orelse "", reader), .path = path, .stack = try arena.dupe([]const u8, &.{path}) };
     const mod_ctx = try project.contextOf(arena, path, ctx.dir, reader);
     return .{
         .ctx = ctx,
@@ -536,7 +536,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
                 return error.ParseError;
             },
         }
-        const dir = std.fs.path.dirname(path) orelse ".";
+        const dir = try programRoot(arena.allocator(), path, src, r);
         load_ctx = .{ .reader = r, .dir = dir, .path = path, .stack = try arena.allocator().dupe([]const u8, &.{path}) };
         const policy = try arithmetic_policy.of(arena.allocator(), path, r);
         if (policy.problem) |message| {
@@ -546,7 +546,6 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             source_maps.set(path, src, "", &.{});
             return error.ParseError;
         }
-        const in_pkg = !isApp(src) and (try packageRootDir(r, arena.allocator(), dir)) != null;
         resolver = .{
             .ctx = &load_ctx,
             .load = load,
@@ -559,7 +558,7 @@ pub fn toRocWith(allocator: std.mem.Allocator, path: []const u8, src_in: []const
             .module_exists = moduleExists,
             .complete = complete,
             .query_sql = if (r.check_query_manifest and r.render_queries != null) loadQuerySql else null,
-            .in_package = in_pkg,
+            .in_folder = !std.mem.eql(u8, dir, std.fs.path.dirname(path) orelse "."),
             .in_workspace = in_ws,
             .strict_arithmetic = policy.strict(),
             .warnings = !r.building,
@@ -1390,7 +1389,7 @@ pub fn arithmeticAt(arena: std.mem.Allocator, path: []const u8, root: []const u8
         .package_header = readPackageHeader,
         .reads_url_packages = reader.packageDir != null,
         .resolve_package_module = resolvePackageModule,
-        .module_exists = moduleExistsInRoot,
+        .module_exists = moduleExists,
         .packages = try projectPackages(arena, path, dir, reader),
         .in_workspace = (try project.contextOf(arena, path, dir, reader)).workspace_root != null,
     }) catch |err| switch (err) {
@@ -1643,12 +1642,10 @@ fn load(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, imp: translate_mod.Impor
 
 /// Whether the module of a local import (`import Catalog`) is a file of the
 /// program: a `.punk` or `.roc` file where `loadAt` looks for it (P701).
-fn moduleExists(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, imp: translate_mod.Import, up: usize) std.mem.Allocator.Error!bool {
+fn moduleExists(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, imp: translate_mod.Import) std.mem.Allocator.Error!bool {
     const ctx: *LoadCtx = @ptrCast(@alignCast(ctx_ptr.?));
     if (imp.package != null) return true;
-    var root = ctx.dir;
-    for (0..up) |_| root = std.fs.path.dirname(root) orelse ".";
-    const base = (try packageRootDir(ctx.reader, arena, ctx.dir)) orelse root;
+    const base = (try packageRootDir(ctx.reader, arena, ctx.dir)) orelse ctx.dir;
     const rel = try arena.dupe(u8, imp.module);
     std.mem.replaceScalar(u8, rel, '.', '/');
     for ([_][]const u8{ ".roc", extension }) |ext| {
@@ -1658,10 +1655,40 @@ fn moduleExists(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, imp: translate_m
     return false;
 }
 
-/// `moduleExists` for the imports of an imported module, whose `dir` is the
-/// program's root already.
-fn moduleExistsInRoot(ctx_ptr: ?*anyopaque, arena: std.mem.Allocator, imp: translate_mod.Import, _: usize) std.mem.Allocator.Error!bool {
-    return moduleExists(ctx_ptr, arena, imp, 0);
+/// The folder that the names of a program's modules start from, for the
+/// module at `path`: `Api.Price` is `Api/Price.punk` in it, in whichever
+/// module the import is (ADR 0029). For a package that is its source folder,
+/// for an app the folder of its main module. Without a project the module's
+/// own name says it: `module Api.Price` is one folder below.
+pub fn programRoot(arena: std.mem.Allocator, path: []const u8, src: []const u8, reader: Reader) std.mem.Allocator.Error![]const u8 {
+    const dir = std.fs.path.dirname(path) orelse ".";
+    if (try packageRootDir(reader, arena, dir)) |root| return root;
+    var up = moduleDepth(src);
+    if (try project.mainFolder(arena, path, reader)) |main_dir| {
+        const here = try workspace.canonicalize(arena, dir, reader);
+        const there = try workspace.canonicalize(arena, main_dir, reader);
+        if (project.within(here, there)) {
+            up = 0;
+            var at = here;
+            while (!std.mem.eql(u8, at, there)) : (up += 1) at = std.fs.path.dirname(at) orelse break;
+        }
+    }
+    var root = dir;
+    for (0..up) |_| root = std.fs.path.dirname(root) orelse ".";
+    return root;
+}
+
+/// How many folders below the program's root a module says it is: the dots
+/// in its own name (`module Domain.Activity` is 1).
+fn moduleDepth(src: []const u8) usize {
+    var lines = std.mem.splitScalar(u8, src, '\n');
+    while (lines.next()) |line| {
+        if (!std.mem.startsWith(u8, line, "module ")) continue;
+        const rest = std.mem.trimStart(u8, line["module ".len..], " \t");
+        const end = std.mem.findAny(u8, rest, " \t\r(") orelse rest.len;
+        return std.mem.count(u8, rest[0..end], ".");
+    }
+    return 0;
 }
 
 /// Keeps the first error, which is the deepest: the others can follow from it.
@@ -1902,10 +1929,9 @@ fn loadAt(reader: Reader, dir: []const u8, arena: std.mem.Allocator, imp: transl
                 resolver = .{
                     .ctx = ctx,
                     .load = load,
-                    .module_exists = moduleExistsInRoot,
+                    .module_exists = moduleExists,
                     .reads_url_packages = reader.packageDir != null,
                     .resolve_package_module = resolvePackageModule,
-                    .in_package = (try packageRootDir(reader, arena, base)) != null,
                     .in_workspace = mod_ctx.workspace_root != null,
                     .packages = if (mod_ctx.role == .standalone and !mod_ctx.in_workspace_package) null else mod_ctx.packages,
                 };

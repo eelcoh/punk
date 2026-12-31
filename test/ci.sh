@@ -62,6 +62,8 @@ run_compiler() {
     sh test/readme.sh
     # `punk check` on a module of an app checks the app (#342).
     sh test/check-module.sh
+    # Modules in folders of an app, with every command (#672).
+    sh test/nested-modules.sh
     # Workspace discovery, libs/, and P801-P805 validation (ADR 0032, #556).
     sh test/workspace.sh
     sh test/check-all-errors.sh

@@ -1,0 +1,25 @@
+module Main exposing (main!)
+
+import Api.Price as Price
+import Api.V1.Bill
+import Platform.Stdout as Stdout
+import Shop.Price as ShopPrice
+
+
+main! _ =
+    Stdout.line! "total ${String.fromInt (Api.V1.Bill.total Api.V1.Bill.bill)}"
+    Stdout.line! "twice ${String.fromInt (Price.amount (Price.twice (Price.Cents 7)))}"
+    Stdout.line! (freeText (ShopPrice.free Price.Free))
+
+
+freeText : Bool -> Str
+freeText isFree =
+    if isFree then
+        "free"
+
+    else
+        "not free"
+
+
+expect
+    freeText True == "free"

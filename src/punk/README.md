@@ -72,7 +72,11 @@ zig-out/bin/punk check examples/aoc_day2_functional.punk
 ```
 
 `import Foo` finds `Foo.punk` when there is no `Foo.roc` next to it: the
-layer answers for `Foo.roc` with the translation of `Foo.punk`. A module
+layer answers for `Foo.roc` with the translation of `Foo.punk`. A module in
+a folder, `import Api.Price`, becomes `import /Api/Price` in Roc: its
+`Api.Price` is the module `Price` of a package `Api`. The `/` is the folder
+of the program's main module (a library's source folder), which is also what
+the translator resolves imports from (`programRoot` in `mod.zig`). A module
 file starts with an Elm-style header; it becomes a Roc type module:
 
 ```

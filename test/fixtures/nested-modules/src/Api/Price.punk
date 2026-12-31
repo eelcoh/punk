@@ -1,0 +1,30 @@
+module Api.Price exposing (Price(..), amount, twice)
+
+import Shared
+
+
+{-| A module in a folder, with a type, a function and an import of a module
+beside the main module.
+-}
+type Price
+    = Free
+    | Cents Int
+
+
+amount : Price -> Int
+amount price =
+    case price of
+        Free ->
+            0
+
+        Cents cents ->
+            cents
+
+
+twice : Price -> Price
+twice price =
+    Cents (Shared.add (amount price) (amount price))
+
+
+expect
+    amount (twice (Cents 2)) == 4

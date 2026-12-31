@@ -598,13 +598,9 @@ pub fn arithmeticWith(arena: Allocator, src: []const u8, diag: *Diagnostic, reso
 /// local name (ADR 0014 §5.3, e.g. `import Library.A.Util` and
 /// `import Library.B.Util` both binding `Util`). Runs before `renamePackages`
 /// so diagnostics show the original punk import spelling and suggest `as`.
-/// An import may not bind the module's own name either: `Price` in
-/// `Shop.Price` is the module itself in the translation, so `Price.one`
-/// of `import Api.Price as Price` would call the module's own `one`.
 fn checkImportAliases(a: Allocator, src: []const u8, items: []const Item, diag: *Diagnostic) Error!void {
     const Seen = struct { target: []const u8 };
     var seen: std.StringHashMapUnmanaged(Seen) = .empty;
-    const own = Emitter.moduleHeaderName(items);
     for (items) |item| {
         if (item.kind != .raw) continue;
         const raw = item.kind.raw;
@@ -615,10 +611,8 @@ fn checkImportAliases(a: Allocator, src: []const u8, items: []const Item, diag: 
         var tail_words = std.mem.tokenizeAny(u8, after_kw[path_end..], " \t\r\n");
         const had_as = if (tail_words.next()) |w| std.mem.eql(u8, w, "as") else false;
 
-        const is_own = if (own) |name| std.mem.eql(u8, name, imp.alias) else false;
-        const previous = seen.get(imp.alias);
-        if (is_own or previous != null) {
-            if (!is_own and std.mem.eql(u8, previous.?.target, target)) continue;
+        if (seen.get(imp.alias)) |prev| {
+            if (std.mem.eql(u8, prev.target, target)) continue;
             var line: u32 = 1;
             var col: u32 = 1;
             const base = @intFromPtr(src.ptr);
@@ -631,13 +625,8 @@ fn checkImportAliases(a: Allocator, src: []const u8, items: []const Item, diag: 
                     } else col += 1;
                 }
             }
-            const suggestion = try suggestImportAlias(a, target, imp.alias);
-            const msg = if (is_own) try std.fmt.allocPrint(
-                a,
-                "'import {s}' binds '{s}', the name of this module itself: give it another alias, as in 'import {s} as {s}'",
-                .{ target, imp.alias, target, suggestion },
-            ) else if (!had_as) blk: {
-                const prev = previous.?;
+            const msg = if (!had_as) blk: {
+                const suggestion = try suggestImportAlias(a, target, imp.alias);
                 break :blk try std.fmt.allocPrint(
                     a,
                     "both 'import {s}' and 'import {s}' bind '{s}': add 'as' to give one a distinct alias, as in 'import {s} as {s}'",
@@ -646,7 +635,7 @@ fn checkImportAliases(a: Allocator, src: []const u8, items: []const Item, diag: 
             } else try std.fmt.allocPrint(
                 a,
                 "both 'import {s}' and 'import {s}' bind '{s}': give them distinct 'as' aliases",
-                .{ previous.?.target, target, imp.alias },
+                .{ prev.target, target, imp.alias },
             );
             const coded = try std.fmt.allocPrint(a, "{s}: {s}", .{ Rule.alias_clash.code(), msg });
             const err = fail(diag, line, col, coded);
@@ -2953,6 +2942,10 @@ pub const Emitter = struct {
     /// Resolved flat Roc bindings for nested package imports, keyed by local alias
     /// (`DG` -> `Domain__Greeting`, ADR 0014).
     import_bindings: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// The alias of an import that is also the module's own name, as in
+    /// `import Api.Price as Price` in `Shop.Price` (#675). In Roc `Price` is
+    /// the module there, so the import goes by `rebound_prefix` and the name.
+    rebound: ?[]const u8 = null,
     /// The modules of the program or package itself that this one imports.
     own_modules: std.StringHashMapUnmanaged(void) = .empty,
     /// The module's own name when it has a type alias of that name; see
@@ -3085,12 +3078,13 @@ pub const Emitter = struct {
         const wrap = ty.wrap orelse return out;
         if (std.mem.findScalar(u8, wrap.name, '.') != null) return out;
         const last = if (std.mem.findScalarLast(u8, alias, '.')) |d| alias[d + 1 ..] else alias;
+        const roc = try e.rocAlias(alias);
         out.wrap = .{
             .name = try std.fmt.allocPrint(e.a, "{s}.{s}", .{ alias, wrap.name }),
             .tag = if (std.mem.eql(u8, wrap.name, last))
-                try std.fmt.allocPrint(e.a, "{s}.{s}", .{ alias, wrap.tag })
+                try std.fmt.allocPrint(e.a, "{s}.{s}", .{ roc, wrap.tag })
             else
-                try std.fmt.allocPrint(e.a, "{s}.{s}.{s}", .{ alias, wrap.name, wrap.tag }),
+                try std.fmt.allocPrint(e.a, "{s}.{s}.{s}", .{ roc, wrap.name, wrap.tag }),
         };
         return out;
     }
@@ -3290,6 +3284,11 @@ pub const Emitter = struct {
             else => {},
         };
         try e.findSqlQuery(items);
+        if (moduleHeaderName(items)) |own| for (items) |item| {
+            if (item.kind != .raw) continue;
+            const imp = parseImport(item.kind.raw) orelse continue;
+            if (std.mem.eql(u8, imp.alias, own)) e.rebound = own;
+        };
         try e.loadImports(items);
         try e.findReexports(items);
         try query.resolveTables(e, items);
@@ -3393,6 +3392,25 @@ pub const Emitter = struct {
         return e.types orelse e.errAtText(at, "internal error (#391): the translator has no type table");
     }
 
+    /// What the name of an import starts with in Roc when it is not its alias
+    /// (`rebound`). No name of a program becomes `Punk__` and a name.
+    pub const rebound_prefix = "Punk__";
+
+    /// The name in Roc of the import that a program calls `alias`.
+    pub fn rocAlias(e: *const Emitter, alias: []const u8) Allocator.Error![]const u8 {
+        const own = e.rebound orelse return alias;
+        if (!std.mem.eql(u8, alias, own)) return alias;
+        return std.mem.concat(e.a, u8, &.{ rebound_prefix, alias });
+    }
+
+    /// A name as the program writes it, with its import's name in Roc:
+    /// `Price.one` is `Punk__Price.one` in `Shop.Price`.
+    pub fn rocQualified(e: *const Emitter, name: []const u8) Allocator.Error![]const u8 {
+        const own = e.rebound orelse return name;
+        if (name.len <= own.len or name[own.len] != '.' or !std.mem.startsWith(u8, name, own)) return name;
+        return std.mem.concat(e.a, u8, &.{ rebound_prefix, name });
+    }
+
     /// How a type name is written in Roc. A type alias with the name of its
     /// module (`Grid` in `module Grid`) becomes `GridAlias`, because in Roc
     /// the module itself is the type `Grid`.
@@ -3403,10 +3421,10 @@ pub const Emitter = struct {
         if ((try e.typeTable(n)).roc.get(n)) |roc| return roc;
         if (std.mem.findScalarLast(u8, n, '.')) |dot| {
             if (e.modules.get(n[0..dot])) |iface| if (iface.own_alias) |own| if (std.mem.eql(u8, n[dot + 1 ..], own)) {
-                return std.fmt.allocPrint(e.a, "{s}Alias", .{n});
+                return std.fmt.allocPrint(e.a, "{s}Alias", .{try e.rocQualified(n)});
             };
         }
-        return n;
+        return e.rocQualified(n);
     }
 
     fn moduleHeaderName(items: []const Item) ?[]const u8 {
@@ -3584,7 +3602,7 @@ pub const Emitter = struct {
                     try e.w(p);
                 }
                 try e.w(" : ");
-                try e.w((try e.typeTable(name)).roc.get(name) orelse try std.fmt.allocPrint(e.a, "{s}.{s}", .{ alias, name }));
+                try e.w((try e.typeTable(name)).roc.get(name) orelse try std.fmt.allocPrint(e.a, "{s}.{s}", .{ try e.rocAlias(alias), name }));
                 for (params) |p| {
                     try e.w(" ");
                     try e.w(p);
@@ -3593,7 +3611,7 @@ pub const Emitter = struct {
                 const roc = try snake(e.a, name);
                 try e.w(roc);
                 try e.w(" = ");
-                try e.w(alias);
+                try e.w(try e.rocAlias(alias));
                 try e.w(".");
                 try e.w(roc);
             }
@@ -4042,7 +4060,7 @@ pub const Emitter = struct {
     /// itself is written (#391).
     fn emitIdent(e: *Emitter, raw: []const u8, sym: ?resolve.Symbol) Error!void {
         if (sym) |s| if (s.missing) |p| return if (p.not_imported) |m| e.notImported(raw, m) else e.errAtRule(raw, p.rule, p.message);
-        try e.wFrom(raw, stdlib.rocName(try snakeQualified(e.a, raw)));
+        try e.wFrom(raw, try e.rocQualified(stdlib.rocName(try snakeQualified(e.a, raw))));
     }
 
     // currying
@@ -4324,7 +4342,7 @@ pub const Emitter = struct {
     /// `/Path/Module` form (ADR 0014, #672).
     fn emitImport(e: *Emitter, raw: []const u8) Error!void {
         const parsed = parseImport(raw) orelse return e.w(raw);
-        const line = try e.rewriteImportTarget(raw, parsed);
+        const line = try e.rebindImport(try e.rewriteImportTarget(raw, parsed), parsed);
         const span = exposingSpan(line) orelse return e.w(line);
         var list: std.ArrayList(u8) = .empty;
         var names = std.mem.tokenizeAny(u8, line[span.open + 1 .. span.close], ", \t\r\n");
@@ -4375,6 +4393,21 @@ pub const Emitter = struct {
     /// `Ui.Element` is `Element`.
     pub fn lastSegment(module: []const u8) []const u8 {
         return if (std.mem.findScalarLast(u8, module, '.')) |d| module[d + 1 ..] else module;
+    }
+
+    /// The import line `line` with `as Punk__Price` for an import with the
+    /// module's own name (`rebound`).
+    fn rebindImport(e: *Emitter, line: []const u8, parsed: ParsedImport) Allocator.Error![]const u8 {
+        const own = e.rebound orelse return line;
+        if (!std.mem.eql(u8, parsed.alias, own)) return line;
+        var words = std.mem.tokenizeAny(u8, line, " \t\r\n");
+        _ = words.next(); // import
+        _ = words.next(); // the module
+        const target_end = words.index;
+        if (words.next()) |word| {
+            if (std.mem.eql(u8, word, "as")) _ = words.next() else words.index = target_end;
+        }
+        return std.fmt.allocPrint(e.a, "{s} as {s}{s}", .{ line[0..target_end], try e.rocAlias(own), line[words.index..] });
     }
 
     fn rewriteImportTarget(e: *Emitter, raw: []const u8, parsed: ParsedImport) Allocator.Error![]const u8 {

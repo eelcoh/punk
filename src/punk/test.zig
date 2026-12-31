@@ -7135,6 +7135,76 @@ test "modules: folders of an app are named from the folder of its main module (#
     }
 }
 
+test "modules: an import with the module's own name goes by another name in Roc (#675)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fs = Files{ .entries = &.{
+        .{ "app/Main.punk", "module Main exposing (main!)\n\nmain! _ =\n    {}\n" },
+        .{ "app/punk.toml", "[app]\nname = \"demo\"\nplatform = \"server\"\nmain = \"Main.punk\"\n" },
+        .{
+            "app/Api/Price.punk",
+            \\module Api.Price exposing (Price(..), Row, amount)
+            \\
+            \\type Price
+            \\    = Free
+            \\    | Cents Int
+            \\
+            \\type alias Row =
+            \\    { id : Str
+            \\    }
+            \\
+            \\amount : Price -> Int
+            \\amount price =
+            \\    1
+            \\
+        },
+    } };
+    const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+
+    // Types, tags, patterns, functions and names in a string. The module's
+    // own Price keeps its name.
+    try std.testing.expectEqualStrings(
+        \\import /Api/Price as Punk__Price
+        \\
+        \\Price := [Tagged(Punk__Price.Price)].{
+        \\    is_eq = |punk_1, punk_2| match (punk_1, punk_2) {
+        \\        (Tagged(punk_3), Tagged(punk_4)) => punk_3 == punk_4
+        \\    }
+        \\
+        \\    to_hash = |punk_5, punk_6| match punk_5 {
+        \\        Tagged(punk_7) => punk_7.to_hash(Hasher.write_u64(punk_6, 0))
+        \\    }
+        \\
+        \\    label : Price -> Str
+        \\    label = |price| match price {
+        \\        Tagged(Punk__Price.Cents(n)) => "${punk__string_from_int(Punk__Price.amount(Punk__Price.Cents(n)))}"
+        \\        Tagged(p) => punk__string_from_int(Punk__Price.amount(p))
+        \\    }
+        \\
+        \\    punk__string_from_int = |punk_8| I64.to_str(punk_8)
+        \\}
+        \\
+    , try mod.toRocWith(a, "app/Shop/Price.punk",
+        \\module Shop.Price exposing (Price(..), label)
+        \\
+        \\import Api.Price as Price
+        \\
+        \\type Price
+        \\    = Tagged Price.Price
+        \\
+        \\label : Price -> Str
+        \\label price =
+        \\    case price of
+        \\        Tagged (Price.Cents n) ->
+        \\            "${String.fromInt (Price.amount (Price.Cents n))}"
+        \\
+        \\        Tagged p ->
+        \\            String.fromInt (p |> Price.amount)
+        \\
+    , reader));
+}
+
 test "names: P701 for a missing module, P707 for an import cycle, codes on name errors (ADR 0029)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -7177,10 +7247,6 @@ test "names: P701 for a missing module, P707 for an import cycle, codes on name 
     const clash = "module Main exposing (x)\n\nimport Math\nimport Other as Math\n\nx : Int\nx =\n    1\n";
     try std.testing.expectError(error.ParseError, mod.toRocWith(a, "ok/Main.punk", clash, reader));
     try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "ok/Main.punk")).?, "P705: both 'import Math' and 'import Other' bind 'Math'") != null);
-    // ... and for an import with the name of the module itself (#672).
-    const own = "module Shop.Math exposing (x)\n\nimport Math\n\nx : Int\nx =\n    Math.double 1\n";
-    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "ok/Shop/Math.punk", own, reader));
-    try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "ok/Shop/Math.punk")).?, "P705: 'import Math' binds 'Math', the name of this module itself: give it another alias, as in 'import Math as OtherMath'") != null);
 
     // P707: Main imports Other, which imports Third, which imports Main.
     try std.testing.expectError(error.ParseError, mod.toRocWith(a, "cyc/Main.punk", fs.entries[0][1], reader));

@@ -54,8 +54,10 @@ def realias(src):
     # A module that is a type (`Platform.Element`, `Json.Value`) is that
     # type by the name it is imported as, as in Roc: `Element msg`. With a
     # new alias, the type is written by the new alias too, unless an
-    # exposing list brings in a type of the old name.
+    # exposing list brings in a type of the old name, or the file has one of
+    # its own (`Shop.Price` with a type `Price` that imports `Api.Price`).
     types = []
+    own = set(re.findall(r"^type\s+(?:alias\s+)?([A-Z]\w*)", src, re.M))
     for n, line in enumerate(lines):
         m = IMPORT.match(line)
         if not m:
@@ -66,7 +68,7 @@ def realias(src):
         new = (alias or last) + "Q"
         lines[n] = f"import {path} as {new}{rest}"
         exposed = re.findall(r"[A-Z][A-Za-z0-9_]*", rest.split("exposing", 1)[1]) if "exposing" in rest else []
-        if (alias or last) not in exposed:
+        if (alias or last) not in exposed and (alias or last) not in own:
             types.append((alias or last, new))
         if alias:
             renames.append((alias, new))

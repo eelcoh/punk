@@ -9122,7 +9122,7 @@ test "composite keys byKey orders named fields and rejects incomplete identities
     ;
     var diag: punk.Diagnostic = .{};
     const out = try punk.translate(a, header ++ "q groupId memberId = memberships |> Db.byKey { member = memberId, group = groupId } |> Db.first\n", &diag);
-    try std.testing.expect(std.mem.find(u8, out, " : { group: Str, member: I64 } -> { group: Str, member: I64 }") != null);
+    try std.testing.expect(std.mem.find(u8, out, " : { group: key0, member: key1 } -> { group: key0, member: key1 }") != null);
     const group_at = std.mem.find(u8, out, ".group)").?;
     const member_at = std.mem.find(u8, out, ".member)").?;
     try std.testing.expect(group_at < member_at);

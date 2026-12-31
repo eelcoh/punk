@@ -1331,8 +1331,10 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
     ) else return e.errAtRule(name, .not_in_database, "this pipeline has no Postgres query IR encoding");
     if (e.queries) |entries| try entries.append(a, .{ .at = name, .encoded = encoded });
 
+    var by_key_mark: ?usize = null;
     if (by_key) |key| {
         const check_mark = e.marks.items.len;
+        by_key_mark = check_mark;
         try e.markAt(key.at, 0);
         const identity = try e.freshName();
         const argument = try e.freshName();
@@ -1343,14 +1345,16 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
             for (table.keys, 0..) |index, j| {
                 if (j > 0) try e.w(", ");
                 try e.buf.print(a, "{s}: ", .{try tr.snake(a, table.columns[index].name)});
-                try e.emitColumnType(table.columns[index].ty);
+                // Check the closed shape here. The typed parameter encoders
+                // below check each value, including platform types imported
+                // under another name or through a table's defining module.
+                try e.buf.print(a, "key{d}", .{j});
             }
             try e.w(" }");
         }
         try e.buf.print(a, "\n{s} = |{s}| {s}\n{s} = {s}(", .{ identity, argument, argument, key.value_name, identity });
         try e.emitExpr(key.source);
         try e.w(")\n");
-        e.marks.items[check_mark].key_check_len = @intCast(e.buf.items.len - e.marks.items[check_mark].roc);
     }
     try e.markAt(name, 0);
     try beginQuery(e, switch (m) {
@@ -1358,6 +1362,7 @@ pub fn emit(e: *Emitter, name: []const u8, m: Member, args: []*Expr) Error!void 
         .first => ".first_row(",
         else => ".changes(",
     }, encoded, params.items);
+    if (by_key_mark) |index| e.marks.items[index].key_check_len = @intCast(e.buf.items.len - e.marks.items[index].roc);
     if (m == .all or m == .first) {
         try e.w(", ");
         try emitDecoder(e, table, shape);

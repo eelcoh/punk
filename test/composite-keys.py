@@ -76,3 +76,44 @@ for name, changed_file, before, after, directive, fixture_name in [
         assert (app / "src/schema.sql").read_bytes() == expected.read_bytes(), name
         assert (app / "src/migrations/0002.punk").is_file(), name
         print(f"ok   composite keys: generated {name} migration fixture")
+
+# The generated closed-record check must not assume a platform type's
+# import spelling. Field types are checked by the real parameter encoders.
+with tempfile.TemporaryDirectory(prefix="punk-composite-uuid-") as temporary:
+    app = Path(temporary)
+    (app / "src").mkdir()
+    (app / "punk.toml").write_text(
+        '[app]\nplatform = "server"\n[capabilities]\n'
+        '[capabilities.postgres]\nentries = ["read"]\n'
+    )
+    program = """module Main exposing (Settings, main)
+import Platform.Config as Config
+import Platform.Http as Http exposing [Request, Response]
+import Platform.Db as Db
+import Platform.Uuid as Id
+main = { settings = Config.succeed {}, handle! = handle! }
+type alias Settings = {}
+type alias Row = { owner : Id.Uuid, slot : Int }
+table entries : Row
+    key owner slot
+    read everyone
+    insert nobody
+    update nobody
+    delete nobody
+lookup : { owner : OWNER, slot : Int } -> Db.Query (Maybe Row)
+lookup key = entries |> Db.byKey key |> Db.first
+handle! : Settings -> Request => Response
+handle! _ _ = { status = 200, headers = [], body = [] }
+"""
+    entry = app / "src/Main.punk"
+    for owner_type, expected in [("Id.Uuid", None), ("Str", "P403")]:
+        entry.write_text(program.replace("OWNER", owner_type))
+        subprocess.run([punk, "check", "--schema", entry], capture_output=True)
+        checked = subprocess.run([punk, "check", "--json", entry], capture_output=True)
+        result = json.loads(checked.stdout)
+        codes = [problem["code"] for problem in result["problems"]]
+        if expected is None:
+            assert checked.returncode == 0 and not codes, result
+        else:
+            assert expected in codes, result
+        print(f"ok   composite keys: aliased Uuid with {owner_type} record")

@@ -16,6 +16,11 @@ const package_modules = @import("package_modules.zig");
 const translate = @import("translate.zig");
 const workspace = @import("workspace.zig");
 
+/// The value of `PUNK_ARITHMETIC` that asks the compiler for the report. One
+/// that nobody has in the environment by accident, where it would take the
+/// place of `check --schema`.
+pub const request = "report-for-punk-check";
+
 pub const Module = struct {
     /// Its path, from the folder the check runs in.
     file: []const u8,

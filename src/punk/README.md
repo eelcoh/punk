@@ -503,8 +503,9 @@ The translation is the same with and without strict mode. The policy is
 checked while a module is translated, which every command does before it looks
 in a cache, so a build from before can't pass a stricter `punk.toml`.
 `punk check` gets the text report from the compiler with
-`check --schema FILE` and `PUNK_ARITHMETIC=1` in the environment, which is
-between those two programs only. `test/arithmetic.py` compares constants of
+`check --schema FILE` and a fixed word in `PUNK_ARITHMETIC`, which is
+between those two programs only: with any other value it is a plain
+`check --schema`. `test/arithmetic.py` compares constants of
 every width with Python's integers and with a compiled program.
 
 ## A platform of its own

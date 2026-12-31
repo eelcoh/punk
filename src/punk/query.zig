@@ -2013,7 +2013,7 @@ fn emitReader(e: *Emitter, ty: ColType) Error!void {
         try e.w(".read_wrap(");
     }
     if (ty.enumeration != null) {
-        try e.w(alias);
+        try e.w(db);
         try e.w(".read_try(");
     }
     if (ty.base == .json) {

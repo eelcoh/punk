@@ -4245,6 +4245,7 @@ test {
     _ = @import("stdlib.zig");
     _ = @import("absence_test.zig");
     _ = @import("arithmetic_test.zig");
+    _ = @import("infer_names_test.zig");
 }
 
 // Fixes (`Diagnostic.fix`, given by `punk check --json`): the error has the

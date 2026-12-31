@@ -66,6 +66,43 @@ pub fn helperByName(name: []const u8) ?elm.Helper {
     return null;
 }
 
+/// The type of a number function of a module (`U8.checked_shift_left`), by
+/// Roc's names of the number types: `first -> of -> result`, without `first`
+/// for a function of one argument. A checked one gives a `Result`.
+pub const Signature = struct {
+    first: ?[]const u8 = null,
+    of: []const u8,
+    result: []const u8,
+    checked: bool,
+};
+
+/// The type of `snake_name`, which its name says, or null when it is no
+/// function of this file that is in a module.
+pub fn signature(snake_name: []const u8) ?Signature {
+    const dot = std.mem.findScalar(u8, snake_name, '.') orelse return null;
+    if (helper(snake_name) == null) return null;
+    const of = typeCalled(snake_name[0..dot]) orelse return null;
+    const checked_prefix = "checked_";
+    const function = snake_name[dot + 1 ..];
+    const checked = std.mem.startsWith(u8, function, checked_prefix);
+    const name = if (checked) function[checked_prefix.len..] else function;
+    if (std.mem.startsWith(u8, name, "to_")) {
+        return .{ .of = of, .result = typeCalled(name["to_".len..]) orelse return null, .checked = checked };
+    }
+    // The number of bits to shift is a U8, the right operand is one of its own.
+    const first = if (std.mem.startsWith(u8, name, "shift_")) "U8" else of;
+    return .{ .first = first, .of = of, .result = of, .checked = checked };
+}
+
+/// `I64` for `i64`, `I64`, `int` and `Int`.
+fn typeCalled(name: []const u8) ?[]const u8 {
+    if (std.ascii.eqlIgnoreCase(name, "int")) return "I64";
+    if (std.ascii.eqlIgnoreCase(name, "float")) return "F64";
+    for (int_widths) |w| if (std.ascii.eqlIgnoreCase(name, w.lower)) return w.module;
+    for (float_widths) |w| if (std.ascii.eqlIgnoreCase(name, w.lower)) return w.module;
+    return null;
+}
+
 /// The names of the number functions (`Int.checked_add`), for tests.
 pub fn helperNames() [2][]const []const u8 {
     return .{ named_helpers.keys(), width_helpers.keys() };

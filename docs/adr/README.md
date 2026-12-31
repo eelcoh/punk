@@ -42,3 +42,4 @@ sequentially, following the format of [ADR 0009](0009-request-isolation.md).
 | [0034](0034-punk-language-and-backends.md) | punk-lang, an Independent Language with a Replaceable Backend | Accepted (2026-12-27) | [#510](https://github.com/eelcoh/punk/issues/510) |
 | [0035](0035-no-type-classes.md) | Module Conventions and Built-in Constraints Instead of Type Classes | Accepted (2026-12-28) | [#207](https://github.com/eelcoh/punk/issues/207) |
 | [0036](0036-strict-arithmetic.md) | Explicit Arithmetic Failure in punk-lang | Accepted (2026-12-30) | [#511](https://github.com/eelcoh/punk/issues/511) |
+| [0037](0037-maybe-and-result.md) | Maybe for Absence, Result for Failure | Accepted (2026-12-30) | [ADR 0036](0036-strict-arithmetic.md) |

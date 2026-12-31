@@ -9,6 +9,7 @@
 //! so after a crash the other way finds the errors that the first one hid.
 
 const std = @import("std");
+const test_report = @import("test_report.zig");
 const Allocator = std.mem.Allocator;
 
 /// How a crash report of Roc starts (`src/base/ice_context.zig`).
@@ -26,6 +27,9 @@ const aborted = 128 + 6;
 /// The crash report is held back until then, so the errors come first. Only on
 /// a terminal it stays where it is, above the errors: Roc shows the progress
 /// of a slow build only when it writes to the terminal itself.
+///
+/// For `test`, the driver also rewrites Roc's test failure reports and verbose
+/// `PASS:` lines back to `.punk` paths, positions and snippets (#582).
 pub fn run(arena: Allocator, io: std.Io, compiler: []const u8, args: []const []const u8, env: *const std.process.Environ.Map) !u8 {
     return runWith(arena, io, compiler, args, env, .inherit);
 }
@@ -39,6 +43,9 @@ pub fn runWith(arena: Allocator, io: std.Io, compiler: []const u8, args: []const
         try test_env.put("PUNK_COMMAND", "test");
         break :env &test_env;
     } else own_env;
+    if (shouldRewriteTest(args)) {
+        return runTest(arena, io, compiler, args, env, stdout);
+    }
     const stderr = std.Io.File.stderr();
     const errors_check = try errorsCheck(arena, compiler, args);
     const hold = errors_check != null and !(stderr.isTty(io) catch false);
@@ -62,17 +69,146 @@ pub fn runWith(arena: Allocator, io: std.Io, compiler: []const u8, args: []const
     const crash = filter.rest();
     if (!crashed(term) or errors_check == null) {
         stderr.writeStreamingAll(io, crash) catch {};
-        return switch (term) {
-            .exited => |code| code,
-            .signal => |signal| 128 +| @as(u8, @truncate(@backingInt(signal))),
-            else => 1,
-        };
+        return termExitCode(term);
+    }
+    return handleCrash(arena, io, args, errors_check.?, env, stdout, stderr, crash);
+}
+
+fn shouldRewriteTest(args: []const []const u8) bool {
+    if (args.len == 0 or !std.mem.eql(u8, args[0], "test")) return false;
+    for (args[1..]) |arg| {
+        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h") or std.mem.startsWith(u8, arg, "--watch")) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn hasNoColorFlag(args: []const []const u8) bool {
+    for (args) |arg| {
+        if (std.mem.eql(u8, arg, "--no-color")) return true;
+    }
+    return false;
+}
+
+const FileSink = struct {
+    file: std.Io.File,
+    io: std.Io,
+
+    pub fn writeAll(self: *const FileSink, bytes: []const u8) error{}!void {
+        if (bytes.len == 0) return;
+        self.file.writeStreamingAll(self.io, bytes) catch {};
+    }
+};
+
+const StdoutStreamer = struct {
+    src_file: std.Io.File,
+    dst_file: std.Io.File,
+    io: std.Io,
+    compiler: []const u8,
+    env: *const std.process.Environ.Map,
+    entry: ?[]const u8,
+
+    fn run(self: *StdoutStreamer) void {
+        var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena_state.deinit();
+        const a = arena_state.allocator();
+        var disk_src = test_report.DiskSource.init(a, self.io, self.compiler, self.env, self.entry);
+        var rw = test_report.Rewriter.init(a, disk_src.source());
+        var stream = test_report.StdoutStream.init(&rw);
+        const sink: FileSink = .{ .file = self.dst_file, .io = self.io };
+        var buffer: [4096]u8 = undefined;
+        while (true) {
+            const n = self.src_file.readStreaming(self.io, &.{&buffer}) catch break;
+            if (n == 0) break;
+            stream.feed(buffer[0..n], &sink) catch break;
+        }
+        stream.finish(&sink) catch {};
+    }
+};
+
+fn testEntry(args: []const []const u8) ?[]const u8 {
+    for (args[1..]) |arg| {
+        if (!std.mem.startsWith(u8, arg, "-") and (std.mem.endsWith(u8, arg, ".punk") or std.mem.endsWith(u8, arg, ".roc"))) {
+            return arg;
+        }
+    }
+    return null;
+}
+
+fn runTest(arena: Allocator, io: std.Io, compiler: []const u8, args: []const []const u8, env: *const std.process.Environ.Map, stdout_mode: std.process.SpawnOptions.StdIo) !u8 {
+    const stdout = std.Io.File.stdout();
+    const stderr = std.Io.File.stderr();
+    const errors_check = try errorsCheck(arena, compiler, args);
+    const entry = testEntry(args);
+
+    var child_env_storage = try env.clone(arena);
+    const stderr_tty = stderr.isTty(io) catch false;
+    const stdout_tty = stdout_mode == .inherit and (stdout.isTty(io) catch false);
+    if ((stderr_tty or stdout_tty) and !hasNoColorFlag(args) and !child_env_storage.contains("NO_COLOR")) {
+        try child_env_storage.put("FORCE_COLOR", "1");
     }
 
+    const pipe_stdout = stdout_mode == .inherit;
+    var child = try std.process.spawn(io, .{
+        .argv = try std.mem.concat(arena, []const u8, &.{ &.{compiler}, args }),
+        .environ_map = &child_env_storage,
+        .stdout = if (pipe_stdout) .pipe else stdout_mode,
+        .stderr = .pipe,
+    });
+    defer child.kill(io);
+
+    var out_streamer: StdoutStreamer = .{
+        .src_file = if (pipe_stdout) child.stdout.? else undefined,
+        .dst_file = stdout,
+        .io = io,
+        .compiler = compiler,
+        .env = env,
+        .entry = entry,
+    };
+    const stdout_thread: ?std.Thread = if (pipe_stdout)
+        try std.Thread.spawn(.{}, StdoutStreamer.run, .{&out_streamer})
+    else
+        null;
+
+    var disk_src = test_report.DiskSource.init(arena, io, compiler, env, entry);
+    var rewriter = test_report.Rewriter.init(arena, disk_src.source());
+    var err_stream = test_report.StderrStream.init(&rewriter);
+    const err_sink: FileSink = .{ .file = stderr, .io = io };
+
+    var filter: Filter = .{ .arena = arena, .marker = crash_start[1..] };
+    var buffer: [4096]u8 = undefined;
+    while (true) {
+        const n = child.stderr.?.readStreaming(io, &.{&buffer}) catch break;
+        if (n == 0) break;
+        const chunk = if (errors_check != null) try filter.feed(buffer[0..n]) else buffer[0..n];
+        if (chunk.len > 0) try err_stream.feed(chunk, &err_sink);
+    }
+    try err_stream.finish(&err_sink);
+    if (stdout_thread) |t| t.join();
+    const term = try child.wait(io);
+    const crash = filter.rest();
+
+    if (!crashed(term) or errors_check == null) {
+        stderr.writeStreamingAll(io, crash) catch {};
+        return termExitCode(term);
+    }
+    return handleCrash(arena, io, args, errors_check.?, env, stdout_mode, stderr, crash);
+}
+
+fn termExitCode(term: std.process.Child.Term) u8 {
+    return switch (term) {
+        .exited => |code| code,
+        .signal => |signal| 128 +| @as(u8, @truncate(@backingInt(signal))),
+        else => 1,
+    };
+}
+
+fn handleCrash(arena: Allocator, io: std.Io, args: []const []const u8, errors_check: []const []const u8, env: *const std.process.Environ.Map, stdout: std.process.SpawnOptions.StdIo, stderr: std.Io.File, crash: []const u8) !u8 {
     const is_check = std.mem.eql(u8, args[0], "check");
     const reason = panicLine(crash) orelse "the report is above";
     // Only `check` itself has the stdout of this check, where its JSON goes.
-    const found = try errorsOf(arena, io, errors_check.?, env, if (is_check) stdout else .ignore);
+    const found = try errorsOf(arena, io, errors_check, env, if (is_check) stdout else .ignore);
     if (found.code == 1) {
         stderr.writeStreamingAll(io, found.stderr) catch {};
         std.debug.print(
@@ -173,6 +309,7 @@ fn panicLine(crash: []const u8) ?[]const u8 {
 /// Passes output on as it comes, up to the start of a crash report.
 const Filter = struct {
     arena: Allocator,
+    marker: []const u8 = crash_start,
     /// What isn't passed on: a crash report, or a part that can start one.
     held: std.ArrayList(u8) = .empty,
     in_crash: bool = false,
@@ -182,10 +319,10 @@ const Filter = struct {
         try self.held.appendSlice(self.arena, chunk);
         if (self.in_crash) return "";
         const all = self.held.items;
-        const keep_from = std.mem.find(u8, all, crash_start);
+        const keep_from = std.mem.find(u8, all, self.marker);
         self.in_crash = keep_from != null;
-        const from = keep_from orelse for (all.len -| (crash_start.len - 1)..all.len) |i| {
-            if (std.mem.startsWith(u8, crash_start, all[i..])) break i;
+        const from = keep_from orelse for (all.len -| (self.marker.len - 1)..all.len) |i| {
+            if (std.mem.startsWith(u8, self.marker, all[i..])) break i;
         } else all.len;
         const out = try self.arena.dupe(u8, all[0..from]);
         self.held.replaceRangeAssumeCapacity(0, from, "");

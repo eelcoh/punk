@@ -4244,6 +4244,7 @@ test {
     _ = @import("repl_cli.zig");
     _ = @import("stdlib.zig");
     _ = @import("absence_test.zig");
+    _ = @import("arithmetic_test.zig");
 }
 
 // Fixes (`Diagnostic.fix`, given by `punk check --json`): the error has the
@@ -7091,6 +7092,51 @@ test "project: a sibling of the app sees the project's platform (#339)" {
     try std.testing.expectEqual(mod.project.Role.module, (try mod.project.contextOf(a, "Ui/View.punk", "Ui", cwd_reader)).role);
 }
 
+test "modules: folders of an app are named from the folder of its main module (#672)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const has = struct {
+        fn f(text: []const u8, part: []const u8) !void {
+            if (std.mem.find(u8, text, part) != null) return;
+            std.debug.print("no '{s}' in:\n{s}\n", .{ part, text });
+            return error.TestUnexpectedResult;
+        }
+    }.f;
+    const price = "module Api.Price exposing (one)\n\nimport Shared\n\none : Int -> Int\none x =\n    Shared.same x\n";
+    const bill = "module Api.V1.Bill exposing (two)\n\nimport Api.Price\nimport Shared\n\ntwo : Int\ntwo =\n    Shared.same (Api.Price.one 2)\n";
+    const main = "module Main exposing (main!)\n\nimport Api.Price as Price\nimport Api.V1.Bill\nimport Shared\n\nmain! _ =\n    Price.one (Shared.same Api.V1.Bill.two)\n";
+    const shared = "module Shared exposing (same)\n\nsame : Int -> Int\nsame x =\n    x\n";
+    const manifest = "[app]\nname = \"demo\"\nplatform = \"cli\"\nmain = \"src/Main.punk\"\n";
+    // With a project, and for modules without one, whose own name says it.
+    for ([_][]const u8{ manifest, "" }) |text| {
+        const fs = Files{ .entries = &.{
+            .{ "app/src/Main.punk", main },
+            .{ "app/src/Api/Price.punk", price },
+            .{ "app/src/Api/V1/Bill.punk", bill },
+            .{ "app/src/Shared.punk", shared },
+            .{ if (text.len > 0) "app/punk.toml" else "elsewhere/punk.toml", text },
+        } };
+        const reader = mod.Reader{ .ctx = @ptrCast(@constCast(&fs)), .read = Files.read };
+        if (text.len > 0) {
+            // Roc's `Api.Price` is the module Price of the package Api.
+            const main_roc = try mod.toRocWith(a, "app/src/Main.punk", main, reader);
+            try has(main_roc, "import /Api/Price as Price\n");
+            try has(main_roc, "import /Api/V1/Bill\n");
+            try has(main_roc, "import Shared\n");
+        }
+        const bill_roc = try mod.toRocWith(a, "app/src/Api/V1/Bill.punk", bill, reader);
+        try has(bill_roc, "import /Api/Price\n");
+        // Not `Api/V1/Shared.punk`.
+        try has(bill_roc, "import /Shared");
+        try has(try mod.toRocWith(a, "app/src/Api/Price.punk", price, reader), "import /Shared");
+
+        const missing = "module Api.V1.Bill exposing (two)\n\nimport Api.V2.Tax\n\ntwo : Int\ntwo =\n    2\n";
+        try std.testing.expectError(error.ParseError, mod.toRocWith(a, "app/src/Api/V1/Bill.punk", missing, reader));
+        try has((try mod.syntaxError(a, "app/src/Api/V1/Bill.punk")).?, "P701: there is no module Api.V2.Tax: no file Api/V2/Tax.punk in the folder of the program's main module");
+    }
+}
+
 test "names: P701 for a missing module, P707 for an import cycle, codes on name errors (ADR 0029)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -7133,6 +7179,10 @@ test "names: P701 for a missing module, P707 for an import cycle, codes on name 
     const clash = "module Main exposing (x)\n\nimport Math\nimport Other as Math\n\nx : Int\nx =\n    1\n";
     try std.testing.expectError(error.ParseError, mod.toRocWith(a, "ok/Main.punk", clash, reader));
     try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "ok/Main.punk")).?, "P705: both 'import Math' and 'import Other' bind 'Math'") != null);
+    // ... and for an import with the name of the module itself (#672).
+    const own = "module Shop.Math exposing (x)\n\nimport Math\n\nx : Int\nx =\n    Math.double 1\n";
+    try std.testing.expectError(error.ParseError, mod.toRocWith(a, "ok/Shop/Math.punk", own, reader));
+    try std.testing.expect(std.mem.find(u8, (try mod.syntaxError(a, "ok/Shop/Math.punk")).?, "P705: 'import Math' binds 'Math', the name of this module itself: give it another alias, as in 'import Math as OtherMath'") != null);
 
     // P707: Main imports Other, which imports Third, which imports Main.
     try std.testing.expectError(error.ParseError, mod.toRocWith(a, "cyc/Main.punk", fs.entries[0][1], reader));

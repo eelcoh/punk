@@ -13,6 +13,7 @@
 //! | P104 | an `expect!` test (with effects) is in the app module of a server app |
 //! | P105 | `Secret.fromText` only inside an `expect` or `expect!` test |
 //! | P106 | equality and hashing are structural: a module can't define `isEq` or `toHash` (ADR 0035) |
+//! | P107 | a module that `[arithmetic]` in `punk.toml` makes strict has no arithmetic that can fail: overflow, division by zero, a conversion that doesn't fit (ADR 0036) |
 //! | P201 | what a module exposes has a type annotation |
 //! | P301 | the SQL of `Sql.query` is text written in the program |
 //! | P303 | the SQL of `Sql.query` names tables and columns of the program, its parameters have the types of the columns they meet, and it doesn't change settings or the role |
@@ -39,7 +40,7 @@
 //! | P702 | a qualified name (`Catalog.entries`, `U64.toStr`) is defined in the module it names, a builtin one in Roc's builtins, and that module is imported or is a module of the program |
 //! | P703 | a qualified name, or a name in `exposing`, is exposed by its module |
 //! | P704 | an unqualified name (a value or a type) has exactly one meaning: no two imports expose it, and no import exposes a name the module defines itself |
-//! | P705 | an import's alias does not hide another import |
+//! | P705 | an import's alias does not hide another import or the module itself |
 //! | P706 | a module of the program is inside the project (reserved; ADR 0029 step b) |
 //! | P707 | the imports of the program have no cycle |
 //! | P708 | a lowercase name that is not qualified is defined: locally, at the top level, by an `exposing`, or as one of Elm's basics (not checked yet in a module with an `exposing (..)` import) |
@@ -64,6 +65,7 @@ pub const Rule = enum {
     expect_fx_place,
     secret_from_text_outside_test,
     custom_equality,
+    unproven_arithmetic,
     exposed_without_annotation,
     sql_not_literal,
     mongo_name_not_literal,
@@ -112,6 +114,7 @@ pub const Rule = enum {
             .expect_fx_place => "P104",
             .secret_from_text_outside_test => "P105",
             .custom_equality => "P106",
+            .unproven_arithmetic => "P107",
             .exposed_without_annotation => "P201",
             .sql_not_literal => "P301",
             .mongo_name_not_literal => "P302",

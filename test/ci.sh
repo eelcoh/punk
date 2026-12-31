@@ -63,6 +63,8 @@ run_compiler() {
     sh test/readme.sh
     # `punk check` on a module of an app checks the app (#342).
     sh test/check-module.sh
+    # Modules in folders of an app, with every command (#672).
+    sh test/nested-modules.sh
     # Workspace discovery, libs/, and P801-P805 validation (ADR 0032, #556).
     sh test/workspace.sh
     sh test/check-all-errors.sh
@@ -112,6 +114,8 @@ run_compiler() {
     python3 -I test/conformance.py zig-out/bin/punk
     # Checked arithmetic, traps, shifts, and exact conversions across every width (#548).
     python3 -I test/int-widths.py zig-out/bin/punk
+    # Strict arithmetic (#511, ADR 0036): the report, P107 and [arithmetic].
+    python3 -I test/arithmetic.py zig-out/bin/punk
     # punk's own type checker in shadow (#355): it must agree with Roc on
     # every program here and on the conformance variants above (#456), and
     # find the errors in test/infer/fail/.

@@ -72,7 +72,11 @@ zig-out/bin/punk check examples/aoc_day2_functional.punk
 ```
 
 `import Foo` finds `Foo.punk` when there is no `Foo.roc` next to it: the
-layer answers for `Foo.roc` with the translation of `Foo.punk`. A module
+layer answers for `Foo.roc` with the translation of `Foo.punk`. A module in
+a folder, `import Api.Price`, becomes `import /Api/Price` in Roc: its
+`Api.Price` is the module `Price` of a package `Api`. The `/` is the folder
+of the program's main module (a library's source folder), which is also what
+the translator resolves imports from (`programRoot` in `mod.zig`). A module
 file starts with an Elm-style header; it becomes a Roc type module:
 
 ```
@@ -155,7 +159,8 @@ the `.punk` file (1-based line and column, and where it ends) and the message
 as plain text. When there is one obvious change, `fix` holds a `title` and
 non-overlapping `edits` (`file`, `line`, `column`, `endLine`, `endColumn`,
 `oldText`, `newText`) that an agent or editor can apply directly (null
-otherwise). The exit code is 1 when there are errors.
+otherwise). The exit code is 1 when there are errors. `arithmetic` holds the
+report of arithmetic that can fail (see [Strict arithmetic](#strict-arithmetic)).
 
 **`punk review [--base BASE.punk] [--json] FILE.punk`** writes a compiler-
 generated audit or PR review brief (`src/punk/review.zig`, ADR 0002): the
@@ -428,6 +433,7 @@ tool or an agent can recognise it without reading the text
 | `P104` | An `expect!` test (with effects) belongs in the app module of a server app. |
 | `P105` | `Secret.fromText` is only allowed inside an `expect` or `expect!` test. Read secrets from settings (`Config.secret` / `Config.signingKey`) instead of writing them in the program. |
 | `P106` | Equality and hashing are structural, so a module cannot define `isEq` or `toHash` (ADR 0035). Keep the constructor private and normalize values in a constructor function instead. |
+| `P107` | A module that `[arithmetic]` in `punk.toml` makes strict has no arithmetic that can fail (ADR 0036). Use a checked function (`Int.checkedAdd`) and handle its `Result`. |
 | `P201` | Everything a module exposes has a type annotation (with `exposing (..)`: every top-level value). Apps are exempt: the platform fixes the type of `main!`. |
 | `P301` | The SQL of `Sql.query` (server platform) is a string literal without `${...}`, and `Sql.query` is only used by calling it. Values go in as parameters (`$1`), so no request can change what a query does. |
 | `P303` | The SQL of `Sql.query` names only tables the module declares (`table links : Link`) and their columns; a bare column is in one table only; each parameter `$n` has the `Sql` type of the column it is compared with or goes into, `LIMIT`/`OFFSET` take `Sql.int`, `Sql.null` only goes into a `Maybe` column, and the list gives exactly `$1` up to the last one. It doesn't change settings or the role (`SET`, `RESET`, `DISCARD`, `DO`, `set_config`, or text naming `punk.user_id`): the policies read the user from those settings, and on a connection of the pool such a change would outlive the request. What the check doesn't read (columns of a `WITH` or subquery, `$1::text`) Postgres checks when it prepares the query. |
@@ -478,6 +484,33 @@ The same `checkedAdd`, `checkedSub`, `checkedMul`, `checkedDiv` and
 `Float` aliases and top-level `toInt`/`fromInt`/`toFloat`). See
 [examples/int-widths.punk](../../examples/int-widths.punk) and the
 [ADR 0001 amendment](../../docs/adr/0001-integer-overflow.md).
+
+### Strict arithmetic
+
+`punk check` reports each arithmetic operation that can trap, and `[arithmetic]`
+in `punk.toml` can forbid them, with P107
+([ADR 0036](../../docs/adr/0036-strict-arithmetic.md)). What an author
+needs to know is in `llms.txt`; the parts are:
+
+- `arithmetic.zig` finds the operations of one module in its syntax tree, says
+  who they belong to and proves constants. `classify` says for each builtin of
+  a number type whether it can fail. A builtin it doesn't know counts as one
+  that can, and a unit test fails until a new one is in its tables. It finds
+  number types by itself, from annotations and signatures, and doesn't ask the
+  shadow type checker.
+- `arithmetic_policy.zig` finds the `punk.toml` a module belongs to and says
+  whether the module is strict.
+- `arithmetic_report.zig` follows the imports and writes the report as text and
+  as JSON.
+
+The translation is the same with and without strict mode. The policy is
+checked while a module is translated, which every command does before it looks
+in a cache, so a build from before can't pass a stricter `punk.toml`.
+`punk check` gets the text report from the compiler with
+`check --schema FILE` and a fixed word in `PUNK_ARITHMETIC`, which is
+between those two programs only: with any other value it is a plain
+`check --schema`. `test/arithmetic.py` compares constants of
+every width with Python's integers and with a compiled program.
 
 ## A platform of its own
 

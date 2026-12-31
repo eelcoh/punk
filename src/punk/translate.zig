@@ -26,6 +26,7 @@ const elm = @import("elm.zig");
 const numbers = @import("numbers.zig");
 const rules = @import("rules.zig");
 const query = @import("query.zig");
+const arithmetic = @import("arithmetic.zig");
 const rawsql = @import("rawsql.zig");
 const capabilities = @import("capabilities.zig");
 const migrate = @import("migrate.zig");
@@ -101,16 +102,15 @@ pub const Resolver = struct {
     /// Whether a module without a package (`import Catalog`) is a file of the
     /// program, for P701. Null when the resolver can't tell (`punk fmt`,
     /// tests, the browser).
-    /// `up` is how many folders above the module's own the program's root
-    /// is: 1 for `module Domain.Activity`.
-    module_exists: ?*const fn (ctx: ?*anyopaque, arena: Allocator, imp: Import, up: usize) Allocator.Error!bool = null,
+    module_exists: ?*const fn (ctx: ?*anyopaque, arena: Allocator, imp: Import) Allocator.Error!bool = null,
     /// Whether every module `load` was asked for so far could be read, with
     /// the modules those import. When not, the tables of the program aren't
     /// all known, and nothing may be concluded from one that is missing
     /// (#612).
     complete: *const fn (ctx: ?*anyopaque) bool = alwaysComplete,
-    /// True when translating a module inside a punk package (ADR 0014 §5.5).
-    in_package: bool = false,
+    /// True for a module in a folder below the root of its program or
+    /// package (`Api/Price.punk`).
+    in_folder: bool = false,
     /// One IR version for every module's query sites in the app.
     query_version: u8 = 1,
     query_version_of_app: ?*const fn (ctx: ?*anyopaque, arena: Allocator) Allocator.Error!u8 = null,
@@ -138,6 +138,9 @@ pub const Resolver = struct {
     warnings: bool = true,
     /// Whether the module's `expect`s are written (`Reader.leave_out_tests`).
     tests: bool = true,
+    /// Whether the module may not have arithmetic that can fail (P107):
+    /// what `[arithmetic]` in its `punk.toml` says (arithmetic_policy.zig).
+    strict_arithmetic: bool = false,
     /// Whether the translator uses the type checker's arity (#432, ADR
     /// 0021 amendment): off until the amendment's four conditions hold,
     /// except in its own tests.
@@ -496,13 +499,119 @@ pub fn usesWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: 
     return .{ .uses = capabilities.inSourceOrder(e.uses.items), .imports = imports.items, .tables = e.program_tables.items, .queries = queries.items };
 }
 
+/// The arithmetic of the module at `src` (arithmetic.zig, ADR 0036), and what
+/// it imports.
+pub const Arithmetic = struct {
+    inventory: arithmetic.Inventory,
+    /// The modules of the program it imports.
+    imports: []const []const u8,
+    /// The modules of packages it imports.
+    packages: []const PackageImport,
+    /// Why operations can be missing. Null when none are.
+    incomplete: ?[]const u8 = null,
+};
+
+pub const PackageImport = struct {
+    /// As the program writes it: `Json.Decode`.
+    name: []const u8,
+    import: Import,
+    platform: bool,
+};
+
+pub fn arithmeticWith(arena: Allocator, src: []const u8, diag: *Diagnostic, resolver: ?Resolver) Error!Arithmetic {
+    const toks = try lex(arena, src, diag);
+    var p = Parser{ .a = arena, .src = src, .toks = toks, .diag = diag };
+    const items = try p.parseModule();
+    if (try resolve.elmImports(arena, src, items)) |err| {
+        diag.* = err;
+        return error.ParseError;
+    }
+    try checkImportAliases(arena, src, items, diag);
+    var incomplete: ?[]const u8 = null;
+    var failed: resolve.Failed = .empty;
+    resolve.checkNames(arena, src, items, diag, &failed) catch |err| switch (err) {
+        error.ParseError => {
+            incomplete = try std.fmt.allocPrint(arena, "line {d}: {s}", .{ diag.line, diag.message });
+            diag.* = .{};
+        },
+        else => return err,
+    };
+    const written = try arena.alloc([]const u8, items.len);
+    for (items, written) |item, *name| {
+        name.* = "";
+        if (item.kind != .raw or !std.mem.startsWith(u8, item.kind.raw, "import ")) continue;
+        var words = std.mem.tokenizeAny(u8, item.kind.raw["import ".len..], " \t\r\n");
+        name.* = words.next() orelse "";
+    }
+    try renamePackages(arena, items, resolver);
+    var e = Emitter{ .a = arena, .diag = diag, .src = src, .resolver = resolver };
+    try e.findSqlQuery(items);
+    try e.loadImports(items);
+    query.resolveTables(&e, items) catch |err| switch (err) {
+        error.ParseError => {
+            if (incomplete == null) incomplete = try std.fmt.allocPrint(arena, "line {d}: {s}", .{ diag.line, diag.message });
+            diag.* = .{};
+        },
+        else => return err,
+    };
+    const table = try arena.create(resolve.Symbols);
+    table.* = try resolve.symbols(&e, items);
+    e.symbols = table;
+    // Behind a name that means nothing there can be an operation.
+    if (incomplete == null) {
+        var uses = table.uses.iterator();
+        while (uses.next()) |use| if (use.value_ptr.problem orelse use.value_ptr.missing) |problem| {
+            // The query language's `Db.filter` is no function of the platform.
+            if (use.key_ptr.*.* == .ident and query.member(&e, use.key_ptr.*.ident) != null) continue;
+            // Any of them: the map has no order, so not which one.
+            incomplete = switch (problem.rule) {
+                .not_exposed => "it uses a name that its module does not expose",
+                else => "it uses a name that is not defined",
+            };
+            if (problem.rule != .not_exposed) break;
+        };
+    }
+    var imports: std.ArrayList([]const u8) = .empty;
+    var packages: std.ArrayList(PackageImport) = .empty;
+    var known: []const Package = if (resolver) |r| r.packages orelse &.{} else &.{};
+    for (items) |item| if (item.kind == .raw and std.mem.startsWith(u8, item.kind.raw, "app")) {
+        known = try Emitter.appPackages(arena, item.kind.raw);
+    };
+    for (items, written) |item, name| {
+        if (item.kind != .raw) continue;
+        const imp = Emitter.parseImport(item.kind.raw) orelse continue;
+        const pkg = imp.package orelse {
+            try imports.append(arena, imp.module);
+            continue;
+        };
+        const path: ?[]const u8 = for (known) |k| {
+            if (std.mem.eql(u8, k.alias, pkg)) break k.path;
+        } else null;
+        try packages.append(arena, .{
+            .name = name,
+            .import = .{ .package = pkg, .module = imp.module, .package_path = path },
+            .platform = Emitter.isPlatformAlias(items, known, pkg),
+        });
+    }
+    return .{
+        .inventory = try arithmetic.analyze(&e, items),
+        .imports = imports.items,
+        .packages = packages.items,
+        .incomplete = incomplete,
+    };
+}
+
 /// Checks that two different imports in the same module do not bind the same
 /// local name (ADR 0014 §5.3, e.g. `import Library.A.Util` and
 /// `import Library.B.Util` both binding `Util`). Runs before `renamePackages`
 /// so diagnostics show the original punk import spelling and suggest `as`.
+/// An import may not bind the module's own name either: `Price` in
+/// `Shop.Price` is the module itself in the translation, so `Price.one`
+/// of `import Api.Price as Price` would call the module's own `one`.
 fn checkImportAliases(a: Allocator, src: []const u8, items: []const Item, diag: *Diagnostic) Error!void {
     const Seen = struct { target: []const u8 };
     var seen: std.StringHashMapUnmanaged(Seen) = .empty;
+    const own = Emitter.moduleHeaderName(items);
     for (items) |item| {
         if (item.kind != .raw) continue;
         const raw = item.kind.raw;
@@ -513,8 +622,10 @@ fn checkImportAliases(a: Allocator, src: []const u8, items: []const Item, diag: 
         var tail_words = std.mem.tokenizeAny(u8, after_kw[path_end..], " \t\r\n");
         const had_as = if (tail_words.next()) |w| std.mem.eql(u8, w, "as") else false;
 
-        if (seen.get(imp.alias)) |prev| {
-            if (std.mem.eql(u8, prev.target, target)) continue;
+        const is_own = if (own) |name| std.mem.eql(u8, name, imp.alias) else false;
+        const previous = seen.get(imp.alias);
+        if (is_own or previous != null) {
+            if (!is_own and std.mem.eql(u8, previous.?.target, target)) continue;
             var line: u32 = 1;
             var col: u32 = 1;
             const base = @intFromPtr(src.ptr);
@@ -527,8 +638,13 @@ fn checkImportAliases(a: Allocator, src: []const u8, items: []const Item, diag: 
                     } else col += 1;
                 }
             }
-            const msg = if (!had_as) blk: {
-                const suggestion = try suggestImportAlias(a, target, imp.alias);
+            const suggestion = try suggestImportAlias(a, target, imp.alias);
+            const msg = if (is_own) try std.fmt.allocPrint(
+                a,
+                "'import {s}' binds '{s}', the name of this module itself: give it another alias, as in 'import {s} as {s}'",
+                .{ target, imp.alias, target, suggestion },
+            ) else if (!had_as) blk: {
+                const prev = previous.?;
                 break :blk try std.fmt.allocPrint(
                     a,
                     "both 'import {s}' and 'import {s}' bind '{s}': add 'as' to give one a distinct alias, as in 'import {s} as {s}'",
@@ -537,7 +653,7 @@ fn checkImportAliases(a: Allocator, src: []const u8, items: []const Item, diag: 
             } else try std.fmt.allocPrint(
                 a,
                 "both 'import {s}' and 'import {s}' bind '{s}': give them distinct 'as' aliases",
-                .{ prev.target, target, imp.alias },
+                .{ previous.?.target, target, imp.alias },
             );
             const coded = try std.fmt.allocPrint(a, "{s}: {s}", .{ Rule.alias_clash.code(), msg });
             const err = fail(diag, line, col, coded);
@@ -2852,6 +2968,8 @@ pub const Emitter = struct {
     /// Resolved flat Roc bindings for nested package imports, keyed by local alias
     /// (`DG` -> `Domain__Greeting`, ADR 0014).
     import_bindings: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// The modules of the program or package itself that this one imports.
+    own_modules: std.StringHashMapUnmanaged(void) = .empty,
     /// The module's own name when it has a type alias of that name; see
     /// `Interface.own_alias`.
     own_alias: ?[]const u8 = null,
@@ -3147,6 +3265,21 @@ pub const Emitter = struct {
         }
     }
 
+    /// Rule P107 (ADR 0036), for a strict module: each operation that can
+    /// fail is an error, next to the other errors of the module.
+    fn checkArithmetic(e: *Emitter, items: []const Item) Error!void {
+        const found = try arithmetic.analyze(e, items);
+        for (found.owners) |owner| for (owner.operations) |op| {
+            if (op.state != .unproven) continue;
+            switch (e.errAtRule(op.at, .unproven_arithmetic, try arithmetic.message(e.a, owner, op))) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.ParseError => {},
+            }
+            try e.errors.append(e.a, e.diag.*);
+            e.diag.* = .{};
+        };
+    }
+
     /// Where the walk was before a top-level definition.
     const Saved = struct { indent: @FieldType(Emitter, "indent"), test_depth: usize, scope: usize };
 
@@ -3201,6 +3334,7 @@ pub const Emitter = struct {
             table.* = try resolve.symbols(e, items);
             e.symbols = table;
         }
+        if (e.resolver) |r| if (r.strict_arithmetic) try e.checkArithmetic(items);
         try e.bindItems(items);
         try e.checkCustomEquality(items);
         if (moduleHeaderName(items) != null) {
@@ -4075,6 +4209,9 @@ pub const Emitter = struct {
             if (imp.package) |pkg| for (packages) |known| {
                 if (std.mem.eql(u8, known.alias, pkg)) package_path = known.path;
             };
+            // A module of the program itself, in Roc by its place from the
+            // program's root (rewriteImportTarget).
+            if (imp.package == null and !namesPackage(imp.module, packages)) try e.own_modules.put(e.a, imp.module, {});
             const load_imp: Import = .{ .package = imp.package, .package_path = package_path, .module = imp.module };
             // A module of one of punk's own platforms: its names are in
             // platform_members.zig (#421).
@@ -4111,12 +4248,12 @@ pub const Emitter = struct {
             const iface = try resolver.load(resolver.ctx, e.a, load_imp) orelse {
                 // P701: a module of the program that isn't there. Roc would
                 // say only that a .roc file is missing.
-                if (imp.package == null and !namesPackage(imp.module, packages)) if (resolver.module_exists) |exists| if (!try exists(resolver.ctx, e.a, load_imp, ownDepth(items))) {
+                if (imp.package == null and !namesPackage(imp.module, packages)) if (resolver.module_exists) |exists| if (!try exists(resolver.ctx, e.a, load_imp)) {
                     if (isBuiltinModule(imp.module))
                         return e.errAtRule(imp.module, .unknown_module, try std.fmt.allocPrint(e.a, "{s} is built in, so it needs no import: write {s}.name where you use it", .{ imp.module, imp.module }));
                     const file = try std.mem.concat(e.a, u8, &.{ imp.module, ".punk" });
                     std.mem.replaceScalar(u8, file[0..imp.module.len], '.', '/');
-                    return e.errAtRule(imp.module, .unknown_module, try std.fmt.allocPrint(e.a, "there is no module {s}: no file {s} next to this one (or in the folder of the program's main module), and no package or platform gives it", .{ imp.module, file }));
+                    return e.errAtRule(imp.module, .unknown_module, try std.fmt.allocPrint(e.a, "there is no module {s}: no file {s} in the folder of the program's main module (for a library: its source folder), and no package or platform gives it", .{ imp.module, file }));
                 };
                 // A module of the platform has no punk interface: the
                 // platform's modules are known by name (platforms.zig). Any
@@ -4204,25 +4341,12 @@ pub const Emitter = struct {
         return false;
     }
 
-    /// How many folders below the program's root a module is: the dots in
-    /// its own name (`module Domain.Activity` is 1).
-    fn ownDepth(items: []const Item) usize {
-        for (items) |item| {
-            if (item.kind != .raw) continue;
-            const raw = item.kind.raw;
-            if (!std.mem.startsWith(u8, raw, "module ")) continue;
-            const rest = std.mem.trimStart(u8, raw["module ".len..], " \t");
-            const end = std.mem.findAny(u8, rest, " \t\r\n") orelse rest.len;
-            return std.mem.count(u8, rest[0..end], ".");
-        }
-        return 0;
-    }
-
     /// Writes an import line for Roc. The exposing list may use Elm's
     /// parentheses (`exposing (Grid, at, Shape(..))`); Roc wants brackets,
     /// snake_case names, and no `(..)` after a type. Nested package imports
-    /// use their resolved flat Roc binding with explicit `as`, and intra-package
-    /// nested local imports use Roc's `/Path/Module` form (ADR 0014).
+    /// use their resolved flat Roc binding with explicit `as`, and imports
+    /// of the program's or package's own modules in folders use Roc's
+    /// `/Path/Module` form (ADR 0014, #672).
     fn emitImport(e: *Emitter, raw: []const u8) Error!void {
         const parsed = parseImport(raw) orelse return e.w(raw);
         const line = try e.rewriteImportTarget(raw, parsed);
@@ -4296,8 +4420,10 @@ pub const Emitter = struct {
             return raw;
         }
 
-        const in_package = if (e.resolver) |r| r.in_package else false;
-        if (in_package and std.mem.findScalar(u8, parsed.module, '.') != null) {
+        // Roc looks for `Api.Price` in a package `Api`, and for `Price` next
+        // to the module that imports it. `/Api/Price` is from the root.
+        const dotted = std.mem.findScalar(u8, parsed.module, '.') != null;
+        if (e.own_modules.contains(parsed.module) and (dotted or e.resolver.?.in_folder)) {
             const slash = try e.a.dupe(u8, parsed.module);
             std.mem.replaceScalar(u8, slash, '.', '/');
             return std.fmt.allocPrint(e.a, "{s}/{s}{s}", .{ raw[0..path_start], slash, tail });
@@ -4472,7 +4598,19 @@ pub const Emitter = struct {
                 row.* = .{ .name = t.row_type };
                 try iface.table_rows.put(e.a, t.name, row);
             },
-            .raw, .expect, .expect_fx, .migrate => {},
+            .raw => |raw| if (parseImport(raw)) |imp| if (imp.exposing) |list| {
+                const all = std.mem.eql(u8, std.mem.trim(u8, list, " \t\r\n"), "..");
+                if (all) {
+                    if (e.modules.get(imp.alias)) |from| {
+                        var types = from.types.keyIterator();
+                        while (types.next()) |name| try iface.imported_types.put(e.a, name.*, {});
+                    }
+                    continue;
+                }
+                var names = std.mem.tokenizeAny(u8, list, ", \t\r\n");
+                while (names.next()) |name| if (std.ascii.isUpper(name[0])) try iface.imported_types.put(e.a, withoutTags(name), {});
+            },
+            .expect, .expect_fx, .migrate => {},
         };
         if (moduleHeaderName(items)) |m| if (iface.types.get(m)) |tags| if (tags.len == 0 and !hasNominal(items, m)) {
             iface.own_alias = m;
@@ -4521,6 +4659,7 @@ pub const Emitter = struct {
                 const roc = try snake(e.a, name);
                 try iface.values.put(e.a, roc, from.values.get(roc) orelse null);
                 if (from.value_types.get(roc)) |t| try iface.value_types.put(e.a, roc, t);
+                try iface.passed_on.put(e.a, roc, {});
             }
         }
         if (iface.exposing) |ex| for (ex.items.items) |raw| {

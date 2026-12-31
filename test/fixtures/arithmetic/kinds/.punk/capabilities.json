@@ -1,0 +1,21 @@
+{
+  "platform": "server",
+  "server": { "liveness": "/livez", "readiness": "/readyz", "postgres": true, "mongo": false },
+  "packages": {
+    "Json": { "bundled": "dev" }
+  },
+  "capabilities": {
+    "postgres": {
+      "items": ["read"]
+    }
+  },
+  "postgres_schema": {
+    "items": {"id": { "type": "int", "nullable": false }, "price": { "type": "int", "nullable": false }}
+  },
+  "postgres_query_ir": [
+    "{\"version\":1,\"operation\":\"select\",\"table\":\"items\",\"columns\":[\"id\",\"price\"],\"first\":false,\"predicate\":{\"expression\":{\"binary\":{\"op\":\"gt\",\"left\":{\"binary\":{\"op\":\"mul\",\"left\":{\"column\":\"price\"},\"right\":{\"parameter\":{\"slot\":1,\"type\":\"int\",\"nullable\":false}}}},\"right\":{\"parameter\":{\"slot\":2,\"type\":\"int\",\"nullable\":false}}}},\"grouped\":false}}"
+  ],
+  "uses": {
+    "postgres items read": ["Main"]
+  }
+}

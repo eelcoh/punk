@@ -708,7 +708,7 @@ pub fn policyCond(access: Access) ?[]const u8 {
 
 // Queries
 
-const Member = enum { byKey, filter, map, join, leftJoin, groupBy, count, sum, min, max, avg, sortBy, sortByDescending, take, drop, all, first, insert, insertIfNew, update, delete, runAs, transactionAs };
+pub const Member = enum { byKey, filter, map, join, leftJoin, groupBy, count, sum, min, max, avg, sortBy, sortByDescending, take, drop, all, first, insert, insertIfNew, update, delete, runAs, transactionAs };
 
 /// The query-language function `name` names (`Db.filter`), if it is one.
 pub fn member(e: *const Emitter, name: []const u8) ?Member {
@@ -2570,7 +2570,7 @@ pub fn exprText(x_in: *Expr) ?[]const u8 {
 }
 
 /// Whether the name `name` occurs in `x` (so `x` depends on the row).
-fn mentions(x: *const Expr, name: []const u8) bool {
+pub fn mentions(x: *const Expr, name: []const u8) bool {
     return switch (x.*) {
         .ident => |n| std.mem.eql(u8, n, name),
         .ident_raw, .upper, .literal, .string, .unit, .underscore => false,

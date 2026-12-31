@@ -25,6 +25,16 @@
   | `Dict.update key (fn old = Ok (Result.withDefault 0 old + 1))` | `Dict.update key (fn old = Just (Maybe.withDefault 0 old + 1))` |
 
   Where the lookup and the old use of its result are together, the new rule `P604` says what changed; `punk fix --check` counts it as code of an older release. Elsewhere it is a type mismatch. `try` on a `Maybe` now says to name the error with `Result.fromMaybe`, instead of speaking of Roc's `?`. A package that you import by URL must fit too: `punk-json` needs v1.0.1 and `punk-jwt` v0.2.1.
+- **Arithmetic that can fail is in the report of `punk check`, and a project can forbid it ([#511](https://github.com/eelcoh/punk/issues/511), [ADR 0036](docs/adr/0036-strict-arithmetic.md)).** `+` on two `Int`s traps when the result doesn't fit. `punk check` now lists every such operation per function, handler and test: overflow, division by zero, shifts and conversions. Constants that fit and conversions that always fit count as proven safe. `punk check --json` has the same in the new object `arithmetic`. The report changes no exit code.
+
+  With this in `punk.toml`, such an operation is the error `P107`, which names the checked function to use:
+
+  ```toml
+  [arithmetic]
+  strict-modules = ["Invoice"]   # or mode = "strict" for the whole project
+  ```
+
+  Without it, every program compiles as before. A strict module covers its own code, not what it calls in a package, the platform or the database.
 - **`??` is gone ([#657](https://github.com/eelcoh/punk/issues/657)).** It was Roc's operator, worked on a `Result` only and was never documented. Write `|> Maybe.withDefault 8080`, or `Result.withDefault` for a `Result`.
 
 ### Browser and terminal
@@ -69,6 +79,7 @@
 
 ### Fixes
 
+- **An app can import its own modules from folders ([#672](https://github.com/eelcoh/punk/issues/672)).** `import Api.Price` for `src/Api/Price.punk` failed with an error about a Roc file, so an app could only have modules beside its main module. It now works as in a library, at any depth and from every module, and `punk test src/Api/Price.punk` runs one module's tests. When the module isn't there, the error `P701` names the file it looked for. New is an error (`P705`) for an import with the last name of the module itself, such as `import Api.Price as Price` in `Shop.Price`: `Price.total` was then the module's own, and could call itself forever.
 - **Failing `expect` tests in imported modules, workspace libraries and nested modules report their `.punk` path and position ([#582](https://github.com/eelcoh/punk/issues/582)).** Previously, `punk test` showed virtual `.roc` paths and translated line numbers (and Roc source snippets) for failing `expect` tests and `--verbose` `PASS:` lines because Roc's test runner bypasses the compiler's diagnostic rewriter. The driver now maps test failure headers, source snippets and verbose `PASS:` lines back through the translator's source map (failing closed to `<file>.punk (line unknown)` if a position cannot be mapped), so `.roc` paths never appear in `punk test` output.
 - **A type with its module's name can be exposed under another alias.** `import Platform.RemoteData as Remote exposing (RemoteData(..))` and then `RemoteData Problem Str` in an annotation gave "The type RemoteData is not declared in this scope". The same went for a module of the app, such as `import Grid as G exposing (Grid)`.
 - **A name such as `punkCompare` no longer clashes with a helper of the compiler ([#636](https://github.com/eelcoh/punk/issues/636)).** In Roc it became `punk_compare`, which was also the name of the code behind `compare`, so a program with both got a duplicate definition and a type error. The compiler's own names now start with `punk__`, which no name in a program becomes.

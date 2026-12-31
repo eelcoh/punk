@@ -1,0 +1,9 @@
+module Main exposing (firstOr)
+
+
+firstOr : Int -> List Int -> Int
+firstOr default xs =
+    found =
+        List.get 0 xs
+
+    Result.withDefault default found

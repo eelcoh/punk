@@ -131,9 +131,11 @@ def split(src):
         out = []
         for imp in imports:
             m = IMPORT.match(imp)
-            alias = m.group(2) or m.group(1).rsplit(".", 1)[-1]
+            # Without `as` a module is called by its whole name (P602), and
+            # the type of a module such as Json.Value by the last part.
+            names = [m.group(2)] if m.group(2) else [m.group(1), m.group(1).rsplit(".", 1)[-1]]
             exposing = m.group(3).split("exposing", 1)[1] if "exposing" in m.group(3) else ""
-            words = [alias] + re.findall(r"[A-Za-z_][A-Za-z0-9_!]*", exposing)
+            words = names + re.findall(r"[A-Za-z_][A-Za-z0-9_!]*", exposing)
             if any(re.search(r"(?<![\w.])" + re.escape(w) + r"(?![\w])", text) for w in words):
                 out.append(imp)
         return out

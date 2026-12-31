@@ -61,6 +61,11 @@ from `(Http.method req, Http.segments req)`. Models to copy from are
 - Keep SQL out of strings. Use the query language, and `Sql.query` with
   parameters only for what it can't do (see `llms.txt`).
 
+- Numbers from a request can be anything. Calculate with
+  `Int.checkedAdd`, `checkedSub`, `checkedMul` and `checkedDiv`, and answer a
+  400 or 422 when they give an `Err`: plain `+` traps on overflow, which is a
+  500. `punk check` lists what can still trap, per handler.
+
 ## Outbound API credentials
 
 Read the setting with `Config.secret` and pass

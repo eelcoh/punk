@@ -43,6 +43,7 @@ pub fn runWith(arena: Allocator, io: std.Io, compiler: []const u8, args: []const
         try test_env.put("PUNK_COMMAND", "test");
         break :env &test_env;
     } else own_env;
+    if (stdout == .inherit) if (checkedFile(args)) |file| try reportArithmetic(arena, io, compiler, file, env, stdout);
     if (shouldRewriteTest(args)) {
         return runTest(arena, io, compiler, args, env, stdout);
     }
@@ -72,6 +73,34 @@ pub fn runWith(arena: Allocator, io: std.Io, compiler: []const u8, args: []const
         return termExitCode(term);
     }
     return handleCrash(arena, io, args, errors_check.?, env, stdout, stderr, crash);
+}
+
+/// The file of a `check` that reports to a person: not `--json`, which has
+/// the arithmetic report in it, or `--schema`.
+fn checkedFile(args: []const []const u8) ?[]const u8 {
+    if (args.len < 2 or !std.mem.eql(u8, args[0], "check")) return null;
+    var file: ?[]const u8 = null;
+    for (args[1..]) |arg| {
+        for ([_][]const u8{ "--json", "--schema", "--help", "-h" }) |other| if (std.mem.eql(u8, arg, other)) return null;
+        if (std.mem.startsWith(u8, arg, "--watch")) return null;
+        if (!std.mem.startsWith(u8, arg, "-") and (std.mem.endsWith(u8, arg, ".punk") or std.mem.endsWith(u8, arg, ".roc"))) file = arg;
+    }
+    return file;
+}
+
+/// The report of arithmetic that can fail (ADR 0036). It comes first, so
+/// that the errors of the check stay the last thing on the screen.
+fn reportArithmetic(arena: Allocator, io: std.Io, compiler: []const u8, file: []const u8, own_env: *const std.process.Environ.Map, stdout: std.process.SpawnOptions.StdIo) !void {
+    var env = try own_env.clone(arena);
+    try env.put("PUNK_ARITHMETIC", @import("../arithmetic_report.zig").request);
+    var child = try std.process.spawn(io, .{
+        .argv = &.{ compiler, "check", "--schema", file },
+        .environ_map = &env,
+        .stdout = stdout,
+        // What it can't read is an error of the check itself.
+        .stderr = .ignore,
+    });
+    _ = try child.wait(io);
 }
 
 fn shouldRewriteTest(args: []const []const u8) bool {

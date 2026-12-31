@@ -75,6 +75,14 @@ pub fn format(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, path
 /// of its modules) writes its `main.roc` from the `[package]` of its
 /// `punk.toml`.
 pub fn checkSchema(gpa: Allocator, io: std.Io, stdout: *Writer, stderr: *Writer, path: []const u8) Failed!void {
+    // `punk check` asks for the arithmetic report this way (compile.zig):
+    // Roc's command line has no place for one more command.
+    if (std.c.getenv("PUNK_ARITHMETIC")) |request| if (std.mem.eql(u8, std.mem.span(request), punk.arithmetic_report.request)) {
+        var arena_state = std.heap.ArenaAllocator.init(gpa);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        return punk.arithmetic_report.text(arena, stdout, try @import("vfs.zig").arithmetic(arena, io, path));
+    };
     {
         var arena_state = std.heap.ArenaAllocator.init(gpa);
         defer arena_state.deinit();

@@ -1,0 +1,7 @@
+[app]
+name = "nested-modules"
+platform = "cli"
+main = "src/Main.punk"
+
+[arithmetic]
+strict-modules = ["Api.Price"]

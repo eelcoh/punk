@@ -16,7 +16,8 @@ loop is clean.
 3. `punk check --json File.punk`. It writes one JSON document on stdout:
    `errors`, `warnings` and `problems`, and each problem has a `code`, a
    1-based `line`/`column` in the `.punk` file and a `message`. Exit code 1
-   means errors.
+   means errors. `arithmetic` in it is a report of arithmetic that can trap,
+   not a list of problems.
 4. Fix **the first problem only**, then go back to step 2. Later problems are
    often caused by earlier ones. punk lists the errors of every top-level
    definition, so problems in other definitions are usually independent:
@@ -58,6 +59,7 @@ Before handing off a change, read the changed code using **Style** in
 | `P101` / `P102` | `crash` / `dbg` outside an `expect` | return a `Result` or `Maybe` with your own error tag |
 | `P103` | imports a `.roc` file next to the program | write the module in punk (`.punk`), or use it as a package (`[packages]` in punk.toml, or the app header) |
 | `P106` | module defines `isEq` or `toHash` | equality and hashing are structural: keep the constructor private and normalize in a constructor function |
+| `P107` | arithmetic that can fail in a module that `punk.toml` makes strict | the checked function the message names (`a \|> Int.checkedAdd b`), and return or match its `Result`; don't hide the error with `Result.withDefault 0`, and don't loosen `[arithmetic]` |
 | `P201` | an exposed function of a module has no annotation | add `name : Type` above it |
 | `P301` | SQL built with `${}` or `++` | a literal with `$1`, values as `Sql.text x` parameters |
 | `P302` | Mongo collection or field name is not a literal, or starts with `$` | pass a plain string literal (no `$` operators) |
@@ -76,9 +78,9 @@ Before handing off a change, read the changed code using **Style** in
 | `P801` - `P806` | the workspace: its members, release, packages and records | see the skill `punk-workspace` |
 | `P602` | an import called by its last part (`Element.text`) without `as` | `import Platform.Element as Element`; `punk fix` adds every missing `as` |
 | `P603` (warning) | `capabilities.json` is in its old place next to the app | run `punk check --schema`: it moves the file to `.punk/capabilities.json` |
-| `P701` / `P702` / `P703` | an import of a module that isn't there, or a name its module doesn't define or expose | check the spelling and folder; add the name to that module's `exposing` (`Shape(..)` for tags) |
+| `P701` / `P702` / `P703` | an import of a module that isn't there, or a name its module doesn't define or expose | check the spelling and folder (`Api.Price` is `Api/Price.punk` in the main module's folder, whichever module imports it); add the name to that module's `exposing` (`Shape(..)` for tags) |
 | `P704` / `P709` | an exposed name that has two meanings, or a local name that hides a top-level or exposed one | qualify the imported name instead of exposing it; rename the local name (the `P709` fix does it) |
-| `P705` / `P707` | two imports with the same alias, or modules that import each other in a circle | give one import its own `as`; move what both modules need into a third |
+| `P705` / `P707` | two imports with the same alias, an import with the last name of the module itself, or modules that import each other in a circle | give one import its own `as`; move what both modules need into a third |
 | `P708` | a name that isn't defined anywhere in scope: often a typo, or a function of another module without the module in front | take the fix when there is one (a close name is a guess: check it); else write `Module.name` or add it to the import's `exposing` |
 | `P710` | a name you define starts with `punk_`, which is reserved for the compiler | rename it (record fields may keep such a name) |
 | `roc/type-mismatch` | the types don't agree; the message shows both in punk syntax | read the expected type; often an argument order (value last, as in Elm) |

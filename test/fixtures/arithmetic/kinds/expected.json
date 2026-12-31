@@ -1,0 +1,81 @@
+{
+  "file": "src/Main.punk",
+  "errors": 0,
+  "warnings": 0,
+  "problems": [],
+  "arithmetic": {
+    "version": 1,
+    "complete": true,
+    "counts": { "unproven": 6, "provenSafe": 4, "checked": 2 },
+    "limitation": "This is about the code of these modules. What they call in a platform, a package or a database, memory and recursion can still fail.",
+    "modules": [
+      { "file": "src/Main.punk", "module": "Main", "mode": "report", "incomplete": null },
+      { "file": "src/Price.punk", "module": "Price", "mode": "strict", "incomplete": null }
+    ],
+    "exclusions": [
+      { "kind": "platform", "name": "Platform" },
+      { "kind": "package", "name": "Json.Decode", "mode": "report" },
+      { "kind": "database", "name": "src/Main.punk", "operations": 1 }
+    ],
+    "owners": [
+      {
+        "file": "src/Main.punk", "name": "day", "kind": "value",
+        "operations": [
+          { "operation": "multiply", "symbol": "*", "numericType": "I64", "state": "proven-safe", "risks": ["overflow"], "reason": "a calculation on constants that fits", "line": 35, "column": 8, "endLine": 35, "endColumn": 9 },
+          { "operation": "multiply", "symbol": "*", "numericType": "I64", "state": "proven-safe", "risks": ["overflow"], "reason": "a calculation on constants that fits", "line": 35, "column": 13, "endLine": 35, "endColumn": 14 }
+        ]
+      },
+      {
+        "file": "src/Main.punk", "name": "handle!", "kind": "handler",
+        "operations": [
+          { "operation": "convert", "symbol": "toInt", "numericType": "U64", "state": "unproven", "risks": ["out-of-range"], "reason": "its operands are not constants", "line": 45, "column": 52, "endLine": 45, "endColumn": 57 }
+        ]
+      },
+      {
+        "file": "src/Main.punk", "name": "double", "kind": "function",
+        "operations": [
+          { "operation": "multiply", "symbol": "*", "numericType": null, "state": "unproven", "risks": ["overflow"], "reason": "the type of these numbers isn't known here", "line": 54, "column": 7, "endLine": 54, "endColumn": 8 }
+        ]
+      },
+      {
+        "file": "src/Main.punk", "name": "scaled", "kind": "function",
+        "operations": [
+          { "operation": "multiply", "symbol": "Int.checkedMul", "numericType": "I64", "state": "checked", "risks": ["overflow"], "reason": "gives a Result", "line": 59, "column": 10, "endLine": 59, "endColumn": 24 }
+        ]
+      },
+      {
+        "file": "src/Main.punk", "name": "dearer", "kind": "function",
+        "operations": [
+          { "operation": "add", "symbol": "+", "numericType": "I64", "state": "unproven", "risks": ["overflow"], "reason": "its operands are not constants", "line": 65, "column": 56, "endLine": 65, "endColumn": 57 }
+        ]
+      },
+      {
+        "file": "src/Main.punk", "name": "average", "kind": "function",
+        "operations": [
+          { "operation": "convert", "symbol": "toFloat", "numericType": "I64", "state": "unproven", "risks": ["inexact"], "reason": "its operands are not constants", "line": 71, "column": 24, "endLine": 71, "endColumn": 31 },
+          { "operation": "convert", "symbol": "toInt", "numericType": "U64", "state": "unproven", "risks": ["out-of-range"], "reason": "its operands are not constants", "line": 71, "column": 33, "endLine": 71, "endColumn": 38 }
+        ]
+      },
+      {
+        "file": "src/Main.punk", "name": "expect", "kind": "test",
+        "operations": [
+          { "operation": "multiply", "symbol": "*", "numericType": "I64", "state": "proven-safe", "risks": ["overflow"], "reason": "a calculation on constants that fits", "line": 75, "column": 19, "endLine": 75, "endColumn": 20 }
+        ]
+      },
+      {
+        "file": "src/Main.punk", "name": "the double of three", "kind": "test",
+        "operations": [
+          { "operation": "add", "symbol": "+", "numericType": null, "state": "unproven", "risks": ["overflow"], "reason": "the type of these numbers isn't known here", "line": 82, "column": 21, "endLine": 82, "endColumn": 22 }
+        ]
+      },
+      {
+        "file": "src/Price.punk", "name": "total", "kind": "function",
+        "operations": [
+          { "operation": "add", "symbol": "Int.checkedAdd", "numericType": "I64", "state": "checked", "risks": ["overflow"], "reason": "gives a Result", "line": 6, "column": 14, "endLine": 6, "endColumn": 28 },
+          { "operation": "subtract", "symbol": "-", "numericType": "I64", "state": "proven-safe", "risks": ["overflow"], "reason": "a calculation on constants that fits", "line": 6, "column": 68, "endLine": 6, "endColumn": 69 }
+        ]
+      }
+    ]
+  }
+}
+exit 0

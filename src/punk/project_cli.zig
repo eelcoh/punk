@@ -55,6 +55,16 @@ fn workspaceLibs(arena: std.mem.Allocator, io: std.Io, compiler: []const u8, dir
 /// ADR 0029): prints the main module of the project `file` is a module
 /// of, or `file` itself when it is the main module or not in a project.
 fn mainOf(arena: std.mem.Allocator, io: std.Io, compiler: []const u8, file: []const u8) !void {
+    const out = try appMain(arena, io, compiler, file) orelse file;
+    var buffer: [std.fs.max_path_bytes + 1]u8 = undefined;
+    var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
+    try stdout.interface.print("{s}\n", .{out});
+    return stdout.interface.flush();
+}
+
+/// The main module of the app that `file` is a module of, from the current
+/// folder. Null when it is the main module itself, or no module of an app.
+fn appMain(arena: std.mem.Allocator, io: std.Io, compiler: []const u8, file: []const u8) !?[]const u8 {
     var disk: mod.Disk = .{ .io = io };
     const reader = disk.reader(mod.Disk.versionOf(arena, io, compiler));
     // From a real absolute path, so that searching for punk.toml works from
@@ -64,18 +74,32 @@ fn mainOf(arena: std.mem.Allocator, io: std.Io, compiler: []const u8, file: []co
     const cwd = try std.process.currentPathAlloc(io, arena);
     const abs = try std.fs.path.resolve(arena, &.{ cwd, file });
     const real = cwd_dir.realPathFileAlloc(io, abs, arena) catch abs;
-    var out = file;
-    if (try mod.project.locate(arena, real, reader)) |loc| if (loc.role == .module) {
-        if (loc.project.manifest) |m| if (m.main) |main_file| {
-            const main_abs = try std.fs.path.resolve(arena, &.{ loc.project.dir, main_file });
-            const main_real = cwd_dir.realPathFileAlloc(io, main_abs, arena) catch main_abs;
-            out = try std.fs.path.relativeAlloc(arena, cwd, null, cwd, main_real);
-        };
-    };
-    var buffer: [std.fs.max_path_bytes + 1]u8 = undefined;
-    var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
-    try stdout.interface.print("{s}\n", .{out});
-    return stdout.interface.flush();
+    const loc = try mod.project.locate(arena, real, reader) orelse return null;
+    if (loc.role != .module) return null;
+    const manifest = loc.project.manifest orelse return null;
+    const main_file = manifest.main orelse return null;
+    const main_abs = try std.fs.path.resolve(arena, &.{ loc.project.dir, main_file });
+    const main_real = cwd_dir.realPathFileAlloc(io, main_abs, arena) catch main_abs;
+    return try std.fs.path.relativeAlloc(arena, cwd, null, cwd, main_real);
+}
+
+/// `args`, with the app's main module added for a `test` of one module of
+/// the app in a folder (#672). Roc takes the folder of the tested file for
+/// the root of the program, and `Api.Price` is from the app's.
+fn withMain(arena: std.mem.Allocator, io: std.Io, compiler: []const u8, args: []const []const u8) ![]const []const u8 {
+    if (args.len == 0 or !std.mem.eql(u8, args[0], "test")) return args;
+    var file: ?[]const u8 = null;
+    for (args[1..]) |arg| {
+        if (std.mem.startsWith(u8, arg, "--main")) return args;
+        if (mod.isPunkPath(arg) and !std.mem.startsWith(u8, arg, "-")) file = arg;
+    }
+    const main_file = try appMain(arena, io, compiler, file orelse return args) orelse return args;
+    const cwd = std.Io.Dir.cwd();
+    const root = cwd.realPathFileAlloc(io, std.fs.path.dirname(main_file) orelse ".", arena) catch return args;
+    const dir = cwd.realPathFileAlloc(io, std.fs.path.dirname(file.?) orelse ".", arena) catch return args;
+    if (std.mem.eql(u8, root, dir)) return args;
+    const main_arg = try std.fmt.allocPrint(arena, "--main={s}", .{main_file});
+    return std.mem.concat(arena, []const u8, &.{ args[0..1], &.{main_arg}, args[1..] });
 }
 
 pub fn main(init: std.process.Init) void {
@@ -170,7 +194,7 @@ fn run(init: std.process.Init) !void {
     if (std.mem.eql(u8, args[2], "compile")) {
         const file_args = try arena.alloc([]const u8, args.len - 3);
         for (file_args, args[3..]) |*dest, arg| dest.* = arg;
-        std.process.exit(try compile.run(arena, io, compiler, file_args, init.environ_map));
+        std.process.exit(try compile.run(arena, io, compiler, try withMain(arena, io, compiler, file_args), init.environ_map));
     }
     const command = std.meta.stringToEnum(Command, args[2]) orelse fail("unknown project command {s}", .{args[2]});
     if (command == .@"main-of") {

@@ -61,6 +61,12 @@ pub const Interface = struct {
     /// Roc spelling like `values`. Only for `.punk` modules: every exposed
     /// value has an annotation there (P201).
     value_types: std.StringHashMapUnmanaged(*const Type) = .empty,
+    /// The values it exposes from one of its own imports (Roc spelling).
+    /// Their type in `value_types` is written with that module's names.
+    passed_on: std.StringHashMapUnmanaged(void) = .empty,
+    /// The type names its imports expose to it: in its annotations they
+    /// don't mean a builtin, nor a type of its own.
+    imported_types: std.StringHashMapUnmanaged(void) = .empty,
     /// Each type the module defines, with its parameters and either its
     /// tags (a custom type) or what it stands for (a type alias).
     type_defs: std.StringHashMapUnmanaged(TypeDef) = .empty,

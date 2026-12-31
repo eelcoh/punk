@@ -1,0 +1,27 @@
+module Api.V1.Bill exposing (Bill, bill, total)
+
+import Api.Price exposing (Price(..))
+import Shared
+
+
+{-| Two folders deep. It imports a module of the folder above, by its whole
+name.
+-}
+type alias Bill =
+    { price : Price
+    , shipping : Int
+    }
+
+
+bill : Bill
+bill =
+    { price = Api.Price.twice (Cents 5), shipping = 3 }
+
+
+total : Bill -> Int
+total b =
+    Shared.add (Api.Price.amount b.price) b.shipping
+
+
+expect
+    total bill == 13

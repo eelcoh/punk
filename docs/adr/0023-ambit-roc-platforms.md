@@ -166,3 +166,28 @@ path; no core crate depends on it. It contains:
   decision; `ambit-roc` API changes need one too, recorded in ambit.
 - Moving code into ambit is outside this ADR's PR; it starts only after Eelco
   accepts it, beginning with step 1.
+
+
+## Amendment: punk-lang runtime name (2027-01-01)
+
+Status: rename requested by Eelco in #512; repository transfers completed by
+Eelco on 2027-01-01. Implementation and the package mapping await review.
+
+The existing `eelcoh/ambit` repository is now `punk-lang/runtime`. Its Rust
+packages adopt the `punk-runtime-` prefix in place of `ambit-`; the checking
+tool becomes `cargo-punk-runtime` (`cargo punk-runtime`). Rust imports use
+`punk_runtime_`. The tool's package metadata moves from
+`[package.metadata.ambit]` to `[package.metadata.punk-runtime]` in the same
+coordinated consumer update. This changes names and source locations only.
+Capability boundaries, the core public operations, the separate `roc/`
+workspace and usability without punk remain unchanged.
+
+The existing Roc fork is now `punk-lang/roc`, retaining `punkroc` as its default
+branch and its upstream fork association. Existing immutable revisions stay
+valid through redirects. Consumers pin the reviewed runtime rename commit;
+old commits cannot provide the renamed Cargo packages. No code or settings
+are changed in `roc-lang/roc`.
+
+Historical references above and in earlier ADRs retain their original names.
+The transfer plan and full proposed package mapping are in
+[organization-transfer.md](../organization-transfer.md).

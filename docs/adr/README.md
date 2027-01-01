@@ -1,5 +1,11 @@
 # Architecture Decision Records
 
+Historical naming: `eelcoh/ambit` moved to `punk-lang/runtime` on 2027-01-01.
+The coordinated package/tool rename is recorded in ADR0023's runtime-name
+amendment. Earlier ADR text retains the names used when those decisions were
+made. The owned Roc fork moved to `punk-lang/roc`; upstream remains unchanged.
+
+
 Architecture Decision Records (ADRs) for punk-lang live in this directory.
 Every design or architecture decision gets an ADR in English, numbered
 sequentially, following the format of [ADR 0009](0009-request-isolation.md).

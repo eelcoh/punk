@@ -8,6 +8,10 @@ authorized by Eelco on 2027-01-01. The periodic codex-2 watcher remains paused.
 | `eelcoh/roc` | `punk-lang/roc` | `punkroc` (default), all existing branches/tags |
 | `eelcoh/ambit` | `punk-lang/runtime` | `main`, all existing branches/tags |
 
+Both repository transfers were completed by Eelco on 2027-01-01; old Git URLs
+were verified against the same heads. Package/tool and consumer renames remain
+under review.
+
 Use a repository transfer, not a new repository or a replacement fork. Eelco
 performs the transfers under the issue Direction. The runtime transfer includes
 its new repository name. This document does not initiate a transfer or change
